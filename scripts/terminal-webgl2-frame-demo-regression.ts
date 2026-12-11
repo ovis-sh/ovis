@@ -21,7 +21,8 @@ const DESKTOP = { width: 1000, height: 700, deviceScaleFactor: 1 };
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2 };
 
 async function open(browser: Browser, server: number, prefix: string, renderer: string | null, screen = DESKTOP): Promise<Page> {
-  const context = await appContext(browser, { viewport: { width: screen.width, height: screen.height }, deviceScaleFactor: screen.deviceScaleFactor });
+  // this script picks the renderer itself, Auto included: a run's OVIS_TEST_RENDERER does not apply
+  const context = await appContext(browser, { viewport: { width: screen.width, height: screen.height }, deviceScaleFactor: screen.deviceScaleFactor }, { testRenderer: false });
   await context.addInitScript(() => {
     localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", defaultView: "terminal", terminalInputMode: "direct", alertsOn: false }));
   });
@@ -196,8 +197,10 @@ await withDemoBrowser({
     console.log("PASS WebGL2 context lost and restored at once: the pane stays WebGL2 and draws");
 
     await page.evaluate(() => window.ovisRendererTest!.lose());
-    // not given back: past the second's wait the page drops to DOM for good
+    // lost again within the minute: two losses drop the page to DOM for good, without waiting for it to come back
     await page.waitForFunction((pane) => document.querySelector(pane)?.getAttribute("data-renderer-kind") === "dom", PANE, { timeout: 5000 });
+    // a page that forced WebGL2 leaves Auto's session alone: Auto may try the GPU again after a reload
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("ovis:renderer-lost")), null, "lost for good under a forced choice: Auto's session flag is not set");
     await page.locator(`${PANE} .ghostty-row`, { hasText: "FRAME-DRAWN" }).first().waitFor();
     const rows = await page.evaluate((pane) => ({
       rows: document.querySelectorAll(`${pane} .ghostty-text > .ghostty-row`).length,
@@ -215,6 +218,27 @@ await withDemoBrowser({
     await page.waitForFunction(() => document.querySelectorAll("[data-layout-pane] .pane-terminal[data-renderer-kind]").length === 2);
     const reasons = await page.evaluate(() => [...document.querySelectorAll("[data-layout-pane] .pane-terminal[data-renderer-kind]")].map((pane) => `${pane.getAttribute("data-renderer-kind")}/${pane.getAttribute("data-renderer-fallback")}`));
     assert.deepEqual(reasons, ["dom/context-lost", "dom/context-lost"], "lost for good: a pane opened later says why it draws with DOM too");
+    await page.context().close();
+  }
+  {
+    // one loss on a fresh page that is not given back: past the second's wait the page drops to DOM
+    const page = await open(browser, port, prefix, "webgl2");
+    assert.equal(await kind(page), "webgl2", "one loss: forced WebGL2");
+    await page.evaluate(() => window.ovisRendererTest!.lose());
+    await page.waitForFunction((pane) => document.querySelector(pane)?.getAttribute("data-renderer-kind") === "dom", PANE, { timeout: 5000 });
+    assert.equal(await page.evaluate((pane) => document.querySelector(pane)?.getAttribute("data-renderer-fallback"), PANE), "context-lost", "one loss not given back: the pane says why");
+    console.log("PASS WebGL2 one loss not given back within a second: the pane drops to DOM and says why");
+    await page.context().close();
+  }
+  {
+    // under Auto, a session that lost its context again and again draws with DOM and says why, after a reload as well
+    const page = await open(browser, port, prefix, null);
+    await page.evaluate(() => sessionStorage.setItem("ovis:renderer-lost", "1"));
+    await page.reload();
+    await page.locator(`${PANE} .ghostty-row`, { hasText: "BEFORE-LOAD" }).first().waitFor();
+    const shown = await page.evaluate((pane) => `${document.querySelector(pane)?.getAttribute("data-renderer-kind")}/${document.querySelector(pane)?.getAttribute("data-renderer-fallback")}`, PANE);
+    assert.equal(shown, "dom/context-lost", "Auto after repeated loss this session: DOM, and the pane says why");
+    console.log("PASS WebGL2 Auto after repeated loss: the session draws with DOM and the pane says why, after a reload too");
     await page.context().close();
   }
   {

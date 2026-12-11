@@ -111,7 +111,11 @@ export function readAgentAliases(read: (kind: string) => Promise<string | null>)
   aliasOf = read;
 }
 
-export async function agentLaunch(paneId: string, agent: AgentPayload, launched?: (pid: number) => void, locator?: ShellAgentLocator, options: { platform?: string; settingsDir?: string; home?: string; resumeLock?: ResumeLock } = {}): Promise<{ agent_started: true } | { agent_started: false; error: { code: string; message: string } }> {
+/**
+ * `socket`: the herdr every call of this launch goes to, in place of the one the server serves (a reopen bound to the herdr
+ * it checked, runtime-move-reopen.ts); a shell-started agent, whose start cannot name a socket, is refused there.
+ */
+export async function agentLaunch(paneId: string, agent: AgentPayload, launched?: (pid: number) => void, locator?: ShellAgentLocator, options: { platform?: string; settingsDir?: string; home?: string; resumeLock?: ResumeLock; socket?: string } = {}): Promise<{ agent_started: true } | { agent_started: false; error: { code: string; message: string } }> {
   let program: string | undefined;
   let resumeLock: ResumeLock | undefined;
   try {
@@ -121,8 +125,10 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
     const coreCmd = kind === "cmd" && capabilities().launcher;
     // another machine of the core: its path would be this PC's, and its start is never seen there (no pids)
     if (shell && hcMachine() !== null) return { agent_started: false, error: { code: "other_machine", message: `${kind} starts only on the PC that runs Ovis` } };
+    if (shell && !coreCmd && options.socket !== undefined) return { agent_started: false, error: { code: "agent_pane_unsupported", message: `${kind} starts only in the herdr this server serves` } };
+    const { socket } = options;
     const session = storedSessionOfLaunch(kind, plain ?? []);
-    const resume = session && !options.resumeLock?.matches(kind, session) ? await beginPersonResume(kind, session, sessionSnapshot) : null;
+    const resume = session && !options.resumeLock?.matches(kind, session) ? await beginPersonResume(kind, session, () => sessionSnapshot(socket)) : null;
     if (resume && "error" in resume) return resume;
     resumeLock = resume?.lock;
     const coreCmdProgram = !coreCmd ? null
@@ -130,7 +136,7 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
     if (coreCmd && coreCmdProgram === null) return { agent_started: false, error: { code: "agent_start_failed", message: `${kind} is not on this server's PATH or its login shell's` } };
     // an agent another machine of the core starts could not reach this PC's hub
     // a Claude's status line is the one its project's settings set, above the user's (apps/host/approvals/claude.ts)
-    const paneCwd = (): Promise<string | null> => kind === "claude" ? paneGet(paneId).then((pane) => pane.cwd ?? null, () => null) : Promise.resolve(null);
+    const paneCwd = (): Promise<string | null> => kind === "claude" ? paneGet(paneId, socket).then((pane) => pane.cwd ?? null, () => null) : Promise.resolve(null);
     let args = plain;
     if (approvals !== null && approvals.hub.handles(kind) && hcMachine() === null) {
       const probe = await approvals.probe(kind);
@@ -164,14 +170,14 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
       for (let attempt = 1; ; ) {
         try {
           await startAgent(ovisWriter("agent"), {
-            name: given ?? freeAgentName(kind, (await sessionSnapshot()).agents.map((running) => running.name)),
+            name: given ?? freeAgentName(kind, (await sessionSnapshot(socket)).agents.map((running) => running.name)),
             kind,
             paneId,
             ...(startArgs === undefined ? {} : { args: startArgs }),
             ...(executable === undefined ? {} : { program: executable }),
             ...(aliased === null ? {} : { agentProgram: aliased }),
             timeoutMs: 60_000,
-          });
+          }, socket);
           break;
         } catch (error) {
           if (!(error instanceof HerdrError)) throw error;

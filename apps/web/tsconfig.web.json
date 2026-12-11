@@ -5,6 +5,7 @@
     "lib": [
       "ES2022",
       "ES2024.Promise",
+      "ESNext.Disposable",
       "DOM",
       "DOM.Iterable"
     ],
@@ -33,6 +34,9 @@
     },
     {
       "path": "../../packages/fap-link/tsconfig.web.json"
+    },
+    {
+      "path": "../../packages/sdk/tsconfig.web.json"
     },
     {
       "path": "../../packages/crypto/tsconfig.web.json"

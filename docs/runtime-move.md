@@ -64,6 +64,29 @@ conversation, unless the pane has an agent again or the conversation runs elsewh
 names those). Each step is written to `runtime-move-<port>.json` in the state folder before it is
 taken; a server that stops mid-move leaves the move `interrupted`, and nothing is retried by itself.
 
+Before it starts an agent on herdr-core, the move records the terminal it starts it in. An interrupted
+move's result lists each agent by what the core it went to lists of that terminal, read straight over
+the core's socket: still running there (that agent's own program in front), ended (no terminal at that
+address, or it finished), or unknown (no answer, no recorded terminal, another move's label there, a
+shell or anything else in front: an agent suspended in the background looks like a shell). Another
+terminal naming the same conversation is not counted. An ended agent the move had ended in herdr can
+be reopened in its own pane once, with one click that names the move and the agents shown: only when
+its pane is a plain shell and no herdr pane names its conversation (what a launch's live-pane check
+refuses), only from a server that serves herdr on the very socket the move came from (its real path),
+under that session's move lock, and claimed in the journal before the start (`apps/host/services/machines/runtime-move-reopen.ts`).
+A start whose answer was lost is listed apart, for the person to check that pane first.
+
+The journal has one lock, `flock(2)` on `runtime-move-<port>.journal.lock` beside it (`apps/host/services/machines/runtime-move-journal.ts`),
+so servers that reach the state folder by another path or from another namespace still share it.
+A move holds it from its first save to its outcome, and a reopen while it runs, so a journal whose lock
+is held belongs to a live writer: nothing settles it, sets it aside or starts a move over it, and other
+servers show a move in progress. The kernel frees it when that server dies, and the next server to read
+the journal settles it, an idle one included. Setting a result aside takes the lock and names the move
+it showed (a DELETE carries that journal id); another move there now is looked at again, never set aside.
+A new move sets the last result aside only once its plan and the earlier-terminal check hold. A journal that cannot be read is kept and shown
+as a result; a new move sets it aside, never deleted.
+Settings > Runtime keeps the result reachable while an earlier move's terminals still run there.
+
 To go back after a move, switch the runtime to herdr in Settings: herdr's workspaces, tabs and
 shells are where they were, but the agents the move ended there stay ended (their conversations
 run on herdr-core); end those on herdr-core first, then reopen them in herdr from Earlier sessions.

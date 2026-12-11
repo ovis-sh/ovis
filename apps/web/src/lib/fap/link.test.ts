@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import type { WebSocketLike } from "../transport.ts";
-import { LinkUnavailableError, socketLink, StreamEndedError } from "./link.ts";
+import type { Transport, WebSocketLike } from "../transport.ts";
+import { createWebOvisTransport, LinkUnavailableError, OvisError, socketLink, StreamEndedError } from "./link.ts";
 import { linkSupport } from "./support.ts";
 
 /** A socket held in memory: the test opens or refuses it, reads what the link sent, and answers. */
@@ -317,6 +317,60 @@ describe("the web's agent link", () => {
     expect(await fake.next()).toEqual({ jsonrpc: "2.0", method: "cancel", params: { id: 2 } });
   });
 
+  it("keeps socketLink strictly local on /ws/fap and refuses remote machineId cleanly", async () => {
+    const paths: string[] = [];
+    const localFake = fakeSocket();
+    const localLink = socketLink((path) => { paths.push(path); return localFake.socket; });
+    const localReady = localLink.hello();
+    localFake.open();
+    await localFake.next();
+    localFake.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    await localReady;
+    expect(paths).toEqual(["/ws/fap"]);
+    await localLink.close();
+
+    let caught: unknown;
+    try {
+      socketLink(() => fakeSocket().socket, { machineId: "pc-east" });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(OvisError);
+    expect(caught).toMatchObject({ kind: "unsupported", code: "remote_fap_unsupported" });
+  });
+
+  it("createWebOvisTransport attaches x-herdr-machine: 1 on /api/machines requests only", async () => {
+    const seen: { path: string; headers: Headers }[] = [];
+    const baseTransport: Transport = {
+      kind: "native",
+      async fetch(input, init) {
+        const path = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        seen.push({ path, headers: new Headers(init?.headers) });
+        return Response.json({ ok: true });
+      },
+      openSocket: () => fakeSocket().socket,
+      openEventSource: () => ({ readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener() {}, close() {} }),
+      resourceUrl: (path) => path,
+    };
+
+    const webTransport = createWebOvisTransport(baseTransport);
+    await webTransport.fetch("/api/session/passive", {
+      method: "GET",
+      headers: { accept: "application/json" },
+    });
+    await webTransport.fetch("/api/machines?compact=1");
+    await webTransport.fetch("/api/machines/pc-2/session?passive=1", {
+      method: "GET",
+      headers: { accept: "application/json" },
+    });
+
+    expect(seen[0]?.headers.get("x-herdr-machine")).toBeNull();
+    expect(seen[0]?.headers.get("accept")).toBe("application/json");
+    expect(seen[1]?.headers.get("x-herdr-machine")).toBe("1");
+    expect(seen[2]?.headers.get("x-herdr-machine")).toBe("1");
+    expect(seen[2]?.headers.get("accept")).toBe("application/json");
+  });
+
   it("closes the in-progress socket immediately and skips probe when connect() is aborted mid-hello (A4-1)", async () => {
     let probeCalls = 0;
     const sockets: ReturnType<typeof fakeSocket>[] = [];
@@ -445,5 +499,4 @@ describe("the web's agent link", () => {
     expect((caught as LinkUnavailableError).why).toEqual({ reason: "closed" });
     expect(listeners).toBe(0);
   });
-
 });

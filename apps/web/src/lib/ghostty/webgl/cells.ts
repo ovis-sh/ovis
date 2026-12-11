@@ -6,6 +6,22 @@ export function shownCells(x: number, cells: number, cols: number): number {
   return Math.max(0, Math.min(cells, cols - x));
 }
 
+/**
+ * Where a wide glyph's ink goes, in device pixels from its cell's left edge: laid out as the DOM rows lay it out
+ * (glyphBox's fit), its fractional advance `natural` widened by `fit` and centred in its two cells (`full` wide), then
+ * clipped to the part of them the grid shows (`shown`, less on the last column). `source` and `sourceLeft` are the part
+ * of the glyph's atlas slot that box shows, at the glyph's own size.
+ */
+export function wideGlyph(natural: number, fit: { readonly scale: number; readonly stretch: number }, full: number, shown: number): { left: number; width: number; sourceLeft: number; source: number } {
+  const widen = fit.scale * fit.stretch;
+  const drawn = natural * widen;
+  const start = (full - drawn) / 2;
+  const from = Math.max(0, start), to = Math.min(shown, start + drawn);
+  const left = Math.round(from), width = Math.max(0, Math.round(to) - left);
+  // the source is the clipped box mapped back at the glyph's own size, kept fractional: no edge texel is dropped
+  return { left, width, sourceLeft: (from - start) / widen, source: (to - from) / widen };
+}
+
 type Span = readonly [number, number] | null;
 
 /**

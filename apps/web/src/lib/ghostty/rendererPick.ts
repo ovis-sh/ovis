@@ -21,18 +21,57 @@ export function pickRenderer(probe: GpuProbe, forced: RendererKind | null = null
   return renderer !== null && renderer.trim() !== "" && !softwareRenderer(renderer) ? "webgl2" : "dom";
 }
 
-/** Reads the GPU name from the page's one context: the unmasked renderer where the browser gives it, else the masked one. */
+/** what Auto picks, and why a pane that would draw with WebGL2 draws with DOM instead (shown in data-renderer-fallback) */
+export interface AutoPick { readonly kind: RendererKind; readonly reason?: "context-lost" }
+
+/**
+ * Settings' Auto: WebGL2 on a desktop (a fine pointer) with a real GPU; DOM on a phone or a tablet until one is measured,
+ * on a software GPU or with no WebGL2, and for the rest of the session once the context was lost again and again.
+ */
+export function autoRenderer(probe: GpuProbe, page: { readonly desktop: boolean; readonly lost: boolean }): AutoPick {
+  if (!page.desktop) return { kind: "dom" };
+  // before the GPU: a session that lost its context makes none to read the GPU's name
+  if (page.lost) return { kind: "dom", reason: "context-lost" };
+  return { kind: pickRenderer(probe) };
+}
+
+/** Settings > Terminal's choice */
+export type RendererChoice = "auto" | RendererKind;
+
+export const RENDERER_CHOICES: readonly RendererChoice[] = ["auto", "webgl2", "dom"];
+
+/**
+ * This tab's Settings choice, as Settings holds it (SettingsProvider keeps it here): a terminal opened in this tab takes
+ * it even where storage refused to keep it. null until Settings has loaded; storage answers then.
+ */
+let chosenHere: RendererChoice | null = null;
+export function followSettings(choice: RendererChoice): void { chosenHere = choice; }
+export function settingsRenderer(): RendererChoice | null { return chosenHere; }
+
+/** the stored choice: Settings writes it as JSON, the switch before it wrote the bare word; anything else is Auto */
+export function storedChoice(stored: string | null): RendererChoice {
+  if (stored === null) return "auto";
+  let value: unknown = stored;
+  try { value = JSON.parse(stored); } catch { /* the bare word of the old switch */ }
+  return RENDERER_CHOICES.find((choice) => choice === value) ?? "auto";
+}
+
+/**
+ * Reads the GPU name from a context: the unmasked renderer only. A browser that hides it gives a generic masked name
+ * ("WebKit WebGL") that a software GPU gives too, so it names no GPU and Auto keeps the DOM.
+ */
 export function probeGpu(gl: WebGL2RenderingContext | null): GpuProbe {
-  if (!gl) return { renderer: null };
-  const info = gl.getExtension("WEBGL_debug_renderer_info");
-  const name: unknown = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+  const info = gl?.getExtension("WEBGL_debug_renderer_info");
+  if (!gl || !info) return { renderer: null };
+  const name: unknown = gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
   return { renderer: typeof name === "string" ? name : null };
 }
 
 export const RENDERER_KEY = "ovis:renderer";
 
-/** The force switch: `?renderer=dom|webgl2` in the address, else `localStorage["ovis:renderer"]`, else none (auto). */
+/** The force switch: `?renderer=dom|webgl2` in the address, else Settings' choice (`localStorage["ovis:renderer"]`), else none (Auto). */
 export function forcedRenderer(search: string, stored: string | null): RendererKind | null {
-  const asked = new URLSearchParams(search).get("renderer") ?? stored;
+  const addressed = new URLSearchParams(search).get("renderer");
+  const asked = addressed === "dom" || addressed === "webgl2" ? addressed : storedChoice(stored);
   return asked === "dom" || asked === "webgl2" ? asked : null;
 }
