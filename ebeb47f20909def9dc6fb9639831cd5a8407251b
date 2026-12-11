@@ -1,0 +1,19 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): bridge-fallback.test.ts's fallback test on this commit's parent product code 4fff02cdc, then on this commit. On the parent the fallback's warning names the bridge's bundle version and no fixed reason, so no line matches.
+
+HEAD ebeb47f20 fix(machines): log the bridge fallback with a fixe
+== RED C5: this commit's test on the parent's product code (4fff02cdc)
+- [
+-   "ssh_bridge_fallback reason=no_channel machine=44d5cf1e-24f0-4ed5-a97d-99f3a91029c7",
+- ]
++ []
+- Expected  - 3
++ Received  + 1
+(fail) the protected channel's fallback for bridges too old for it > reaches an older bridge this build cannot update as before, records the PC as a fallback PC and names it on its row [27.69ms]
+ 0 pass
+ 1 fail
+== GREEN C5
+(pass) the protected channel's fallback for bridges too old for it > reaches an older bridge this build cannot update as before, records the PC as a fallback PC and names it on its row [15.78ms]
+(pass) the protected channel's fallback for bridges too old for it > refuses a registration without the channel once the PC's bridge has opened it, after a restart too, and sends it nothing [45.39ms]
+(pass) the protected channel's fallback for bridges too old for it > lists exactly the PCs reached through the fallback [26.07ms]
+ 3 pass
+ 0 fail
