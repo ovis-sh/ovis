@@ -14,7 +14,7 @@ import "./RuntimeMove.css";
 
 import type { MovePane, MovePlanResponse, MoveStopAllOffer } from "../../../../packages/protocol/runtime-move.ts";
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
-import { cancelMove, confirmStopAll, fetchBridgeHealth, fetchMovePlan, installHerdrCore, prepareStopAll, startMove, stopMovePane } from "../lib/api.ts";
+import { cancelMove, confirmStopAll, fetchBridgeHealth, fetchMovePlan, installHerdrCore, prepareStopAll, reopenMoveAgents, startMove, stopMovePane } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
 import { paneLifetimes } from "../lib/paneLifetime.ts";
 import { moveInProgress, runningCommands, said } from "../lib/runtimeMove.ts";
@@ -199,6 +199,16 @@ function RuntimeMoveDialog({ answer, onAnswer, onClose, onSwitchOnly, onOpenPane
   });
   const cancel = () => act(async () => { await cancelMove(); onAnswer(await fetchMovePlan()); });
   const again = () => act(async () => { onAnswer(await fetchMovePlan()); setAcknowledged(true); });
+  // the person's one ask: the server reopens each listed agent whose conversation runs nowhere, and never again. A second
+  // press before the button is drawn disabled sends nothing
+  const reopening = useRef(false);
+  const reopen = () => {
+    if (reopening.current) return;
+    reopening.current = true;
+    void act(async () => {
+      try { await reopenMoveAgents(); } finally { onAnswer(await fetchMovePlan()); }
+    }).finally(() => { reopening.current = false; });
+  };
   const stopping = status.state === "waiting" ? status.stopping ?? [] : [];
   // the command each row shows: the server ends none that runs in its place
   const shown = (pane: MovePane): string | null => pane.verdict.kind === "busy" ? pane.verdict.command : null;
@@ -250,6 +260,7 @@ function RuntimeMoveDialog({ answer, onAnswer, onClose, onSwitchOnly, onOpenPane
           {(view === "moving" || view === "done") && <button ref={first} type="button" className="btn" onClick={onClose}>{t("Close")}</button>}
           {view === "result" && <>
             <button ref={first} type="button" className="btn" disabled={pending} onClick={onClose}>{t("Close")}</button>
+            {status.state === "interrupted" && status.reopen === true && <button type="button" className="btn" disabled={pending} onClick={reopen}>{t("Reopen these agents")}</button>}
             <button type="button" className="btn btn-primary" disabled={pending} onClick={() => void again()}>{t("Try again")}</button>
           </>}
         </footer>
