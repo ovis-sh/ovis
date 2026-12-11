@@ -52,7 +52,18 @@ type Internals = {
 };
 
 const cleanups: (() => void | Promise<void>)[] = [];
-afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); mock.restore(); forgetSshAddresses(); });
+afterEach(async () => {
+  const failures: unknown[] = [];
+  try {
+    for (const cleanup of cleanups.splice(0).reverse()) {
+      try { await cleanup(); } catch (error) { failures.push(error); }
+    }
+  } finally {
+    mock.restore();
+    forgetSshAddresses();
+  }
+  if (failures.length > 0) throw new AggregateError(failures, "a fixture's cleanup failed");
+});
 
 /** How the stand-in SSH answers a start: `hold` waits until the connection is closed; a function decides. */
 type SshAnswer = "hold" | "connect" | Error | ((ssh: SshConnection, prompt: ((prompt: string, hostKey: boolean) => Promise<string>) | undefined) => Promise<void>);
