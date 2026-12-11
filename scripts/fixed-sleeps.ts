@@ -159,19 +159,21 @@ const listed = (file: string, text: string, at: readonly Wait[]): string[] => {
  * the call (where its marker may stand) to the one the call closes on, as written, indentation and all. A wait matches
  * another only with all of its call, its reason and which call on its line is the one counted.
  */
-const keyed = (text: string, at: readonly Wait[]): string[] => {
+const keyed = (text: string, file: string, at: readonly Wait[]): string[] => {
   const lines = text.split("\n");
-  // a wait whose call could not be read whole matches no other: it moves no entry
-  return at.map(({ line, end, column }) => end === null ? `${column}\0${line}\0${crypto.randomUUID()}` : [column, ...lines.slice(Math.max(0, line - 2), end)].join("\n"));
+  // a wait whose call could not be read whole moves no entry: its key names its file, so it matches no other file's, and
+  // stays the same while the wait is unchanged there
+  return at.map(({ line, end, column }) => end === null ? ["\0unread", file, column, ...lines.slice(Math.max(0, line - 2), line)].join("\n")
+    : [column, ...lines.slice(Math.max(0, line - 2), end)].join("\n"));
 };
 
 export const fixedSleeps = (file: string, text = read(file)): string[] => listed(file, text, setWaits(text).fixed);
 
 export const markedWaits = (file: string, text = read(file)): string[] => listed(file, text, setWaits(text).marked);
 
-export const fixedSleepKeys = (text: string): string[] => keyed(text, setWaits(text).fixed);
+export const fixedSleepKeys = (text: string, file: string): string[] => keyed(text, file, setWaits(text).fixed);
 
-export const markedWaitKeys = (text: string): string[] => keyed(text, setWaits(text).marked);
+export const markedWaitKeys = (text: string, file: string): string[] => keyed(text, file, setWaits(text).marked);
 
 function countsOf(find: (file: string, text: string) => string[], within: readonly string[], root: string = repo): Record<string, number> {
   const counts: Record<string, number> = {};

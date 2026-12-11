@@ -558,6 +558,14 @@ describe("waits marked fixed", () => {
       }
     });
 
+    it("passes a move into a file whose own unchanged template wait cannot move", () => {
+      const nested = ["export async function nested(): Promise<void> {", "  // fixed wait: a settle gap herdr needs", "  await new Promise<void>((resolve) => setTimeout(resolve, `${10}`.length * 10));", "}"];
+      expect(judge({
+        start: { [a]: [...settle(0), ...settle(1)], [b]: [...nested, ...plain("b")] }, before: { [a]: 2, [b]: 1 },
+        change: { [a]: settle(0), [b]: [...nested, ...plain("b"), ...settle(1)] }, record: { [a]: 1, [b]: 2 },
+      })).toEqual({ grown: [], raised: [] });
+    });
+
     it("fails a move that counts another call of the same line than the one the old file counted", () => {
       const line = "  await first(10); await second(20); // fixed wait: a settle gap herdr needs";
       const binding = (sleeps: string, none: string) => [`const ${sleeps} = Bun.sleep;`, `const ${none} = async (_ms: number): Promise<void> => {};`];
