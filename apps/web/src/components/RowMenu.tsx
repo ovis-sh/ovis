@@ -32,11 +32,11 @@ export interface RowMenuItem {
 
 interface Props {
   anchor: HTMLElement;
-  point?: { x: number; y: number };
-  restoreFocusTo?: HTMLElement | null;
+  point?: { x: number; y: number } | undefined;
+  restoreFocusTo?: HTMLElement | null | undefined;
   title: string;
-  subtitle?: string;
-  alert?: string;
+  subtitle?: string | undefined;
+  alert?: string | undefined;
   detail?: string | undefined;
   header?: ReactNode;
   items: RowMenuItem[];
