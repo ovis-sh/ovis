@@ -6,25 +6,9 @@
 import { legacyOrigin } from "../../account/admission-order.ts";
 import type { AccountRowSource } from "../../account/account-devices.ts";
 import type { PcAccountState } from "../../account/pc-binding.ts";
-import { isIsoTime } from "../../../../packages/crypto/account-records.ts";
-import type { AccountTombstone, BeforeMove, StoredDevice } from "./device-registry.ts";
+import type { AccountTombstone, StoredDevice } from "./device-registry.ts";
+import { futureLegacyPairing, tombstoneApplies, unnumberedPairing } from "./device-store-parts.ts";
 import type { DeviceStoreState } from "./devices.ts";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-export function tombstoneApplies(tombstone: AccountTombstone, before?: BeforeMove): boolean {
-  return before === undefined || tombstone.record_id === "local" || tombstone.account === before.account;
-}
-
-/** An unstamped Step-1 registry row, including a pairing written during rollback. */
-function unnumberedPairing(row: StoredDevice): boolean {
-  return row.origin === undefined && !row.imported && !row.invalid_origin && row.held === undefined
-    && row.carried_notice === undefined && row.paired_over === undefined && isIsoTime(row.created_at);
-}
-
-export function futureLegacyPairing(row: StoredDevice, now: number): boolean {
-  return !row.imported && (row.origin?.from === "legacy" || unnumberedPairing(row)) && isIsoTime(row.created_at) && Date.parse(row.created_at) > now + DAY_MS;
-}
 
 /** What the load group asks of the DeviceStore it belongs to: read at each call, as the store's own fields were. */
 export interface RegistryLoadPorts {
