@@ -68,7 +68,8 @@ function pcs() {
       if (authorization !== `Bearer ${descriptor.token}`) return new Response("unauthorized", { status: 401 });
       const path = new URL(request.url).pathname;
       if (path === "/api/bridge") return Response.json({ ...descriptor, socket_id: "fixture:1", herdr: { version: "0.9.3", protocol: 22 } });
-      if (path === "/api/session") return Response.json({ snapshot: { panes: [], workspaces: [] } });
+      // a bridge's session as it sends one: panes and agents, both lists (remote-frames.ts remoteSnapshot)
+      if (path === "/api/session") return Response.json({ snapshot: { panes: [], agents: [], workspaces: [] } });
       if (path === "/ws" && server.upgrade(request)) return;
       return new Response("not found", { status: 404 });
     }, websocket: { message() {} } });
