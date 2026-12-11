@@ -7,7 +7,9 @@
 - The app records its session in `hc-session` only once its core has started at the address its
   removal will look at, before and after the start, so a launch that fails, reaches a core through
   `HC_SOCKET` or hc's config, or runs under another runtime folder no longer points the app's
-  removal at another core. The uninstallers run the hc `hc-current` names.
+  removal at another core. The record also names the address that core listened at, and removal
+  stops a core only there: a record without one, or a core of the same name at another address, is
+  left running. The uninstallers run the hc `hc-current` names.
 
 ### Changed
 - No Ovis server restarts the herdr-core it reaches to clear an agent's `NO_COLOR` any more: no
