@@ -25,7 +25,7 @@
     },
     {
       "id": "SSH-1",
-      "what": "The SSH bridge channel ships only with its hardening: the registry permission check proves a group-writable folder's group is the account's own through the shared harmless-groups rule.",
+      "what": "The SSH bridge channel ships only with its hardening: a group-writable registry folder's group is proven the account's own (harmless-groups.ts), the opened registration is the object checked and read, each pin file is created exclusively, a partial frame is held within the process budget, and a Windows check error refuses with the path.",
       "pending": {
         "issue": 6336,
         "until": "2027-01-08"
@@ -37,7 +37,23 @@
       "requires": [
         {
           "path": "apps/host/services/machines/remote-host.ts",
-          "contains": "harmless-groups"
+          "contains": "privateGroup("
+        },
+        {
+          "path": "apps/host/services/machines/remote-host.ts",
+          "contains": "/dev/fd/3"
+        },
+        {
+          "path": "apps/host/services/machines/bridge-pins.ts",
+          "contains": "openSync(file, \"wx\""
+        },
+        {
+          "path": "apps/host/services/machines/bridge-channel.ts",
+          "contains": "private dropPartial()"
+        },
+        {
+          "path": "apps/host/services/machines/remote-host.ts",
+          "contains": "RegistryUnsafe"
         }
       ]
     }
