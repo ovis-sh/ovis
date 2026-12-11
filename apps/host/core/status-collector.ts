@@ -1,7 +1,7 @@
 /**
- * The handlers the status hub gives herdr's status collector (status.ts): what the hub does at each event the collector
- * hears (a status, a focus, a baseline or resync of every pane, a pane that ends, closes or moves, a lost holder) and
- * the snapshot it gives the collector. The queue's gate stays the hub's; the handlers ask it through StatusCollectorHub.
+ * What the status hub gives herdr's status collector (status.ts): its handlers, what the hub does at each event the
+ * collector hears (a status, a focus, a baseline or resync of every pane, a pane that ends, closes or moves, a lost
+ * holder), and the snapshot it reads. The queue's gate stays the hub's; the handlers ask it through StatusCollectorHub.
  */
 import type { AgentStatus, CoreStatusTime, HerdrPane, PaneContext, PlanSummary, ServerMessage, SessionSnapshot, TabInfo } from "../../../packages/protocol/protocol.ts";
 import { alertStatus } from "../../../packages/protocol/notify-policy.ts";
@@ -10,7 +10,7 @@ import type { BackgroundWait } from "../panes/background-wait.ts";
 import type { CardWaits } from "../panes/card-waits.ts";
 import type { ClaudeTurnEnds } from "../agents/claude/claude-turn-ends.ts";
 import type { CodexTurnEnds } from "../agents/codex/codex-turn-ends.ts";
-import type { StatusCollectorHandlers } from "../herdr-host/collector.ts";
+import type { startStatusCollector } from "../herdr-host/collector.ts";
 import type { CompletionTracker } from "../panes/completion.ts";
 import type { StatusVerification } from "./status-verification.ts";
 import type { HerdrLifetime } from "../herdr-host/herdr-lifetime.ts";
@@ -73,9 +73,9 @@ export type StatusCollectorHub = {
   holderLostAt: number;
 };
 
-export function statusCollectorHandlers(hub: StatusCollectorHub): StatusCollectorHandlers {
+export function statusCollectorArgs(hub: StatusCollectorHub): Parameters<typeof startStatusCollector> {
   const { onStatus, lifetime, broadcastAll, completions, paneStatus, alert, waitingOn, resting, push, logPushError, alertRoster, options, machines, finishes, paneGone, codexAlertTurn, toldFailures, toldClaudePrompts, claudeFailed, stoppedOnHook, hookPrompts, copilotPrompted, droppedPrompts, lateClaudeFailure, claudeFailHeld, paneMoved, startup, rawSnapshot, gate } = hub;
-  return {
+  return [{
     onStatus,
     herdrLive: { boundary: lifetime, identity: () => lifetime.observe(), onChange: (identity) => { hub.liveHerdr = identity; } },
     onFocus: (paneId, passing) => {
@@ -210,5 +210,5 @@ export function statusCollectorHandlers(hub: StatusCollectorHub): StatusCollecto
     if (!current()) return snapshot;
     await hub.verification.read(snapshot, checkpoint, current);
     return snapshot;
-  } };
+  } }];
 }
