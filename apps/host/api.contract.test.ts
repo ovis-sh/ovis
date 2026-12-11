@@ -50,9 +50,9 @@ import type { RuntimeService, SwitchAnswer } from "./herdr-core/runtime-choice.t
 import { MAX_MUTED_PANES, type SharedPreferences } from "../../packages/protocol/preferences.ts";
 import { OmoStatus } from "./agents/common/line-status.ts";
 import { omoJobTasks } from "./agents/common/omo-jobs.ts";
-import { ClaudeSubagentStatus } from "./agents/claude/claude-subagents.ts";
 import { setFilePoolOptions } from "./platform/file-pool.ts";
 import { SLEEP } from "../../scripts/fixtures/sleep.ts";
+import { ClaudeSubagentStatus } from "./agents/claude/claude-subagent-status.ts";
 
 /** forwards and adapters of the tunnels a test opened (tunnelTo), ended after it */
 const tunnels: (() => void)[] = [];
@@ -6023,7 +6023,7 @@ describe("access facts on /api/health", () => {
   });
 
   it("tells the runtime facts to a driving owner only, and takes a switch from that owner's own page only", async () => {
-    const facts: HerdrRuntimeFacts = { serving: "herdr", source: "detected", tui: { installed: true, running: true }, app_installed: true, switch_to: "herdr-core", locked: null };
+    const facts: HerdrRuntimeFacts = { serving: "herdr", source: "detected", tui: { installed: true, running: true }, app_installed: true, switch_to: "herdr-core", locked: null, default_runtime: "herdr" };
     const asked: unknown[] = [];
     let answer: SwitchAnswer = { ok: true };
     const runtime: RuntimeService = { facts: () => facts, request: (target) => { asked.push(target); return answer; } };

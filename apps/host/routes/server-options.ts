@@ -19,7 +19,7 @@ import type { CLIProxyService } from "../services/usage/cliproxy.ts";
 import type { UsageLoginService } from "../services/usage/usage-login.ts";
 import type { VoiceService } from "../services/voice.ts";
 import type { MachineHc } from "../services/files/machine-files.ts";
-import type { AlertTiming } from "../services/notify/push.ts";
+import type { AlertTiming } from "../services/notify/push-payload.ts";
 import type { BackgroundAgentDeps } from "../panes/background-agent.ts";
 import type { ShellAgentLocator } from "../agents/shell-agents.ts";
 import type { AgentDetector } from "../panes/agent-catalog-detect.ts";
@@ -37,6 +37,8 @@ export type ServerOptions = {
   /** where VAPID keys and push subscriptions persist; tests pass a temp dir */
   stateDir?: string;
   siblingStateDir?: string | null;
+  /** the built web client this server serves; unset, dist/ under OVIS_ASSETS or the checkout (static.ts). Tests pass a synthetic build. */
+  distDir?: string;
   /** the PC's own Tailscale login, for the identity check; tests set it, otherwise `tailscale status` says */
   tailscaleOwner?: string | null;
   /** the operator declares `tailscale serve` as this install's only ingress; OVIS_TAILSCALE_SERVE_ONLY=1 says the same */
@@ -104,7 +106,7 @@ export type ServerOptions = {
   pendingStartTimeoutMs?: number;
   piReceiptLimit?: number;
   alertTiming?: Partial<AlertTiming>;
-  /** accept plain-http loopback push endpoints (apps/host/services/notify/push.ts); only tests delivering to push.fake.ts set it */
+  /** accept plain-http loopback push endpoints (apps/host/services/notify/push-payload.ts); only tests delivering to push.fake.ts set it */
   pushLoopbackHttp?: boolean;
   desktopActivity?: boolean;
   /** Step 2 defaults to on unless OVIS_ACCOUNT_OPENS_ALL=0; screen proof (apps/host/account/local-confirm.ts) exists only with it. */
