@@ -500,7 +500,7 @@ export interface SetupJob {
 }
 export type SetupAction = { action: "answer"; challenge_id: string; answer: string } | { action: "approve" } | { action: "cancel" } | { action: "start_headless" };
 /**
- * A device lost its access (docs/account.md, "On the PC"): revoked on this PC (`by` "pc", or the device that
+ * A device lost its access (docs/relay.md, "Ending access"): revoked on this PC (`by` "pc", or the device that
  * revoked it), or removed by an account record (`by` the member that signed it). Told to driving streams only.
  */
 export interface DeviceRemovedEvent {
@@ -524,7 +524,7 @@ export interface DevicePairedEvent {
   device_id: string;
   label: string;
   enrolled_at: string;
-  /** the account member that approved it from another device (docs/account.md, "Who may admit a device"); absent when approved on this PC or by a code */
+  /** the account member that approved it from another device (docs/relay.md, "Who gets in"); absent when approved on this PC or by a code */
   approved_by?: { device_id: string; label: string };
 }
 /**
@@ -535,7 +535,7 @@ export interface DevicePairedSeenEvent {
   type: "device-paired-seen";
   event_id: string;
 }
-/** What a comparison asks for (docs/account.md, "Negotiation"): pairing this PC only, or joining the account. */
+/** What a comparison asks for (docs/relay.md, "Who gets in"): pairing this PC only, or joining the account. */
 export type PairingIntent = "pc" | "account";
 /**
  * An account join taken outside the pairing window, as this PC's own window lists it (GET /api/relay/joins): never its

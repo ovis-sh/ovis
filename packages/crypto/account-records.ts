@@ -1,5 +1,5 @@
 /**
- * Account records (docs/account.md, "Records"): `add`, `remove` and `link`, each signed on its own
+ * Account records (docs/account.md, "PC API"): `add`, `remove` and `link`, each signed on its own
  * by a client's account key. Safety records (`block`, `freeze`, `lift`, `lock`, `unlock`, `forget`) are the
  * entries of a PC's safety log; they have a parser of their own, so nothing that reads the three
  * older kinds ever sees one.
@@ -173,7 +173,7 @@ export async function exportAccountKey(publicKey: CryptoKey): Promise<string> {
   return toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", publicKey)));
 }
 
-/** The id a PC gives a device an `add` puts there; the client works out the same to sign in (docs/account.md, "Account members"). */
+/** The id a PC gives a device an `add` puts there; the client works out the same to sign in. */
 export function accountDeviceId(serverId: string, devicePublicKey: string): string {
   return bytesToHex(sha256(utf8ToBytes(`ovis-account-device/1${serverId}${devicePublicKey}`))).slice(0, 16);
 }

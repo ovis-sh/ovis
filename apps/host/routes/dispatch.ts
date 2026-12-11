@@ -407,7 +407,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   // a repository's checkouts are its folders' paths and branches, those not open in herdr too; the worktree
   // dialog that lists them is a drive feature, and the sidebar names a branch only for a driving device (#2250)
   const worktreeList = /^\/api\/(?:machines\/[^/]+\/)?worktree\/(?:list|inventory)$/.test(pathname);
-  // the digits of a waiting comparison are what approving it takes (docs/account.md, "Who may admit a device")
+  // the digits of a waiting comparison are what approving it takes (docs/relay.md, "Who gets in")
   const pairingDigits = pathname === "/api/relay/pairings";
   // a device that waits to link (it paired with a code made for a PC in no account) has the role with the fewest
   // rights, and sends one mutation: its own link, which makes it a device (apps/host/account/routes.ts). Its relay

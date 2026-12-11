@@ -2085,7 +2085,7 @@ describe("ovis link, on the PC itself", () => {
 
   /**
    * A PC added in one press has no member yet, so the first device that opens it sends a first join: six digits only
-   * this PC may let in (docs/account.md, "Who may admit a device"). With no screen, its terminal does.
+   * this PC may let in (docs/relay.md, "Who gets in"). With no screen, its terminal does.
    */
   describe("after Added, at a terminal: the first device that opens this PC", () => {
     const WATCH = ADDED_HERE;
@@ -3456,7 +3456,7 @@ describe("ovis link, on the PC itself", () => {
     expectQrCode(drawn[1]!);
   });
 
-  // a PC that makes its codes for the account the command names (docs/account.md, "A code made for an account")
+  // a PC that makes its codes for the account the command names (docs/relay.md, "Who gets in")
   const TIED = {};
   const OLDER = "The Ovis on this PC is older than this command. Update it in Settings → Updates on this PC before you pair a new device.";
   const UNKNOWN = "The Ovis on this PC no longer knows the code shown (it restarted), so that code does not work. A new one comes when it would have run out.\n";

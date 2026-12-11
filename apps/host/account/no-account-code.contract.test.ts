@@ -72,7 +72,7 @@ function holdRecordCheck() {
   return { reached: reached.promise, release: () => gate.resolve() };
 }
 
-/** The enrollment barrier as it is on disk (docs/account.md, "Enrolling a PC"), null with none. */
+/** The enrollment barrier as it is on disk (docs/account.md, "Adding a PC"), null with none. */
 function barrier(f: Pc): unknown {
   const path = join(f.stateDir, "account-enrolling.json");
   return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null;
