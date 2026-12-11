@@ -1,13 +1,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync, type WriteStream } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, type WriteStream } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join, posix } from "node:path";
 import type { Saved } from "../../../packages/protocol/desktop-command-listener.ts";
 import { WINDOW_SECRET_ENV } from "../../../packages/protocol/machines.ts";
 import { RENAMED } from "../../host/platform/legacy-env.ts";
-import { APP_SESSION, APP_SESSION_FILE, appCore, writeAppSession } from "../../../packages/hc/app-session.ts";
+import { APP_SESSION, APP_SESSION_FILE, reachesOwnAddress, writeAppSession } from "../../../packages/hc/app-session.ts";
+import { coreAnswers, sessionSocket } from "../../../packages/hc/core-socket.ts";
 import { isFile, processStart, runProcess, windowsProcessQuery, withoutInherited } from "../../../packages/protocol/desktop-process.ts";
 
 type Env = Record<string, string | undefined>;
@@ -107,54 +108,78 @@ export function tail(text: string, lines = 20): string {
 }
 
 /**
- * The hc the core runs from: a copy of the bundled one in the app's data folder, never the bundled
- * file itself. The core and its terminal holders outlive the app, and the bundled file does not
- * stay where it was (an AppImage's mount ends with the app; an update replaces the app). A newer
- * bundled hc replaces the copy the way hc's installer does (`hc update --from`), so the terminals
- * keep running. On Windows hc runs its terminals on the ConPTY beside it (`conpty\`): a first copy
- * takes that folder too, before the exe, and `hc update --from` brings the bundled one's along.
- * `hc update` restarts the running core onto the copy, so it runs only where that core is positively the
- * app's (app-session.ts appCore, with this launch's session as the app's: its record is published once
- * its core runs, startAppCore). Anywhere else hc is not asked at all: the copy is replaced as a file,
- * which a running core keeps running from the one it started with, and a core there runs on as it is.
+ * The hc the core runs from: a copy of the bundled one in the app's data folder (`dir`, with the ConPTY Windows runs
+ * its terminals on beside it in `conpty\\`), never the bundled file itself. The core and its terminal holders outlive
+ * the app, and the bundled file does not stay where it was (an AppImage's mount ends with the app; an update replaces
+ * the app). A newer bundled hc never touches a running core (no `hc update`, which restarts one): it is staged whole
+ * in `<dir>.next`, and takes the place of `dir` only at a start no core answers at, the app's session's own address
+ * named for certain (stagedSetFits). The set before stays whole in `<dir>.prev`, and one that cannot be switched (a
+ * file Windows holds in use) stays as it was. A core that keeps running keeps its hc until it stops.
  */
-export async function installCore(bundled: string, dir: string, env: Env, log: WriteStream, timeoutMs = 120_000): Promise<string> {
+export async function installCore(bundled: string, dir: string, env: Env, log: WriteStream): Promise<string> {
   const installed = join(dir, basename(bundled));
-  if (isFile(installed) && sameBytes(bundled, installed)) return installed;
+  const next = `${dir}.next`;
+  settleSwitch(dir, next, `${dir}.prev`);
   if (!isFile(installed)) {
-    placeCopy(bundled, dir, installed);
+    stageSet(bundled, next);
+    renameSync(next, dir);
     return installed;
   }
   // an hc newer than this app's (left by a newer app, before a rollback) is kept: hc refuses to go back
   const [have, want] = await Promise.all([hcVersion(installed, env), hcVersion(bundled, env)]);
-  if (have !== null && want !== null && compareVersions(have, want) >= 0) return installed;
-  const core = appCore(env, coreSession(env));
-  switch (core.kind) {
-    case "none":
-    case "unknown": {
-      if (core.kind === "unknown") log.write(`herdr-core: the running core is not known to be this app's (${core.reason}): left as it runs, and this app's hc is replaced as a file, asking hc nothing\n`);
-      try { placeCopy(bundled, dir, installed); }
-      catch (error) { log.write(`herdr-core: this app's hc in ${dir} could not be replaced (${error instanceof Error ? error.message : String(error)}); the older one stays\n`); }
-      return installed;
-    }
-    case "app":
-      break;
-    default: { const unreachable: never = core; throw new Error(`unknown app core ${JSON.stringify(unreachable)}`); }
+  if (sameBytes(bundled, installed) || (have !== null && want !== null && compareVersions(have, want) >= 0)) {
+    rmSync(next, { recursive: true, force: true });
+    return installed;
   }
-  // the update reaches the core identified as the app's, at its socket, whatever else the environment names
-  const { code, output } = await runProcess(installed, ["update", "--from", bundled], { ...env, HC_SESSION: coreSession(env), HC_SOCKET: core.socket }, log, timeoutMs);
-  if (code !== 0) throw new Error(`herdr-core in ${dir} could not be updated to this app's (${code === null ? "timed out" : `exit code ${code}`})\n${tail(output)}`);
+  const staged = join(next, basename(bundled));
+  if (!(isFile(staged) && sameBytes(bundled, staged))) stageSet(bundled, next);
+  if (!(await stagedSetFits(env))) {
+    log.write(`herdr-core: this app's newer hc waits in ${next}, for a start no core answers at\n`);
+    return installed;
+  }
+  try { switchSet(dir, next, `${dir}.prev`); }
+  catch (error) { log.write(`herdr-core: this app's newer hc in ${next} could not take the place of ${dir} (${error instanceof Error ? error.message : String(error)}); the set there stays as it was\n`); }
   return installed;
 }
 
-/** The bundled hc (and on Windows its ConPTY folder) put in `dir` as `installed`: written aside, then renamed into place. */
-function placeCopy(bundled: string, dir: string, installed: string): void {
-  mkdirSync(dir, { recursive: true });
+/**
+ * Whether a staged set may take the place of the installed one now: hc in `env` names the app's session's own address
+ * for certain (app-session.ts reachesOwnAddress), and no core answers there. Otherwise one may be running from it.
+ */
+async function stagedSetFits(env: Env): Promise<boolean> {
+  return reachesOwnAddress(env) && !(await coreAnswers(sessionSocket(coreSession(env), { env })));
+}
+
+/** The bundled hc, and the ConPTY beside it where there is one, written whole into a folder aside, then renamed to `next`. */
+function stageSet(bundled: string, next: string): void {
+  const aside = `${next}.${process.pid}`;
+  rmSync(aside, { recursive: true, force: true });
+  mkdirSync(aside, { recursive: true });
   const conpty = join(dirname(bundled), "conpty");
-  if (existsSync(conpty)) cpSync(conpty, join(dir, "conpty"), { recursive: true });
-  copyFileSync(bundled, `${installed}.new`);
-  chmodSync(`${installed}.new`, 0o755);
-  renameSync(`${installed}.new`, installed);
+  if (existsSync(conpty)) cpSync(conpty, join(aside, "conpty"), { recursive: true });
+  const exe = join(aside, basename(bundled));
+  copyFileSync(bundled, exe);
+  chmodSync(exe, 0o755);
+  rmSync(next, { recursive: true, force: true });
+  renameSync(aside, next);
+}
+
+/** `next` takes the place of `dir`, which becomes `previous`; a failed second step puts `dir` back. */
+function switchSet(dir: string, next: string, previous: string): void {
+  rmSync(previous, { recursive: true, force: true });
+  renameSync(dir, previous);
+  try { renameSync(next, dir); }
+  catch (error) {
+    renameSync(previous, dir);
+    throw error;
+  }
+}
+
+/** A switch a crash cut short between its two steps: `dir` is gone, so the staged set (or else the one before) takes its place. */
+function settleSwitch(dir: string, next: string, previous: string): void {
+  if (existsSync(dir)) return;
+  if (existsSync(next)) renameSync(next, dir);
+  else if (existsSync(previous)) renameSync(previous, dir);
 }
 
 export async function hcVersion(hc: string, env: Env): Promise<number[] | null> {
@@ -192,13 +217,15 @@ export async function startCore(hc: string, env: Env, log: WriteStream, timeoutM
 /**
  * The app's core for this launch: its copy installed (installCore, this launch's session the app's for now), its core
  * started or found running there (startCore), and only then that session recorded as the app's in
- * `<userData>/hc-session` (app-session.ts), which its uninstall and its server read. A launch that fails keeps the
- * record it had. Gives the app's hc.
+ * `<userData>/hc-session` (app-session.ts), which its uninstall and its server read, where hc reached that session's own
+ * address. A launch that fails, or reached another address, keeps the record it had. Gives the app's hc.
  */
 export async function startAppCore(bundled: string, userData: string, env: Env, log: WriteStream): Promise<string> {
   const hc = await installCore(bundled, join(userData, "bin"), env, log);
   await startCore(hc, env, log);
-  writeAppSession(join(userData, APP_SESSION_FILE), coreSession(env));
+  // a start succeeds on a core already running where HC_SOCKET or hc's config points too: no record of a session whose own address it did not reach
+  if (reachesOwnAddress(env)) writeAppSession(join(userData, APP_SESSION_FILE), coreSession(env));
+  else log.write("herdr-core: this launch's core is reached through HC_SOCKET or a socket hc's config may name, so the session the app recorded stays as it was\n");
   return hc;
 }
 

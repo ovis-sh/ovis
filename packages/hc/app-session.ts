@@ -45,10 +45,10 @@ export const appOwnsSession = (session: string, recorded: string | null): boolea
 
 /**
  * What a running core where hc in an environment reaches is to the app: positively its own (`app`, at `socket`, whose
- * `identity` is one spelling of it), none there, or not known to be its own (`unknown`, and why). Only `app` lets the
- * app contact that core (`hc update --from`, `server.restart`); `none` lets it touch no core at all.
+ * `identity` is one spelling of it, held by the one process `pid`), none there, or not known to be its own (`unknown`,
+ * and why). Only `app` lets the server ask that core for a restart, over a line that reaches that very process.
  */
-export type AppCore = { kind: "app"; socket: string; identity: string } | { kind: "none" } | { kind: "unknown"; reason: string };
+export type AppCore = { kind: "app"; socket: string; identity: string; pid: number } | { kind: "none" } | { kind: "unknown"; reason: string };
 
 type Env = Record<string, string | undefined>;
 
@@ -75,9 +75,18 @@ export function appCore(env: Env, recorded: string | null, platform: NodeJS.Plat
   if (listeners.length === 0) return { kind: "none" };
   if (listeners.length > 1) return unknown("more than one listener is bound there");
   const holders = socketHolders(listeners[0]!);
-  if (holders.length === 0) return unknown("no process is seen to hold the listener");
-  for (const pid of holders) if (!servesSession(pid, session, identity, platform)) return unknown(`process ${pid} does not serve session ${session} there by its own environment`);
-  return { kind: "app", socket, identity };
+  if (holders.length !== 1) return unknown(holders.length === 0 ? "no process is seen to hold the listener" : "more than one process holds the listener");
+  const pid = holders[0]!;
+  if (!servesSession(pid, session, identity, platform)) return unknown(`process ${pid} does not serve session ${session} there by its own environment`);
+  return { kind: "app", socket, identity, pid };
+}
+
+/**
+ * Whether hc in `env` reaches the session it names at that session's own address for certain: no HC_SOCKET, and a
+ * config that names no socket (configMayNameSocket). Only then does a start there say anything about that session.
+ */
+export function reachesOwnAddress(env: Env, platform: NodeJS.Platform = process.platform): boolean {
+  return !env["HC_SOCKET"] && !configMayNameSocket(configFile(env, platform));
 }
 
 /** Windows lists pipes but cannot say which session the server behind one serves: listed (or a case-only twin), never the app's for certain */

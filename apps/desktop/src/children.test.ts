@@ -276,8 +276,8 @@ describe("installCore", () => {
     const bundled = fakeHc(join(root, "bundle"), "0.1.18");
     const installed = fakeHc(join(root, "data", "bin"), "0.1.17");
     const log = openLog(join(root, "ovis.log"));
-    // a session that is not the app's, whose socket does not answer: a probe that fails is no leave to run the updater
-    const env = { ...process.env, HC_SESSION: "work", HC_SOCKET: join(root, "none.sock") };
+    // a session whose own address nothing answers at: a probe that fails is no leave to run the updater, and hc is asked nothing
+    const env = { PATH: process.env["PATH"], HOME: root, HC_SESSION: "work", XDG_RUNTIME_DIR: join(root, "run"), XDG_CONFIG_HOME: join(root, "config") };
     expect(await installCore(bundled, join(root, "data", "bin"), env, log)).toBe(installed);
     expect(existsSync(join(root, "data", "bin", "ran"))).toBe(false);
     expect(readFileSync(installed, "utf8")).toBe(readFileSync(bundled, "utf8"));

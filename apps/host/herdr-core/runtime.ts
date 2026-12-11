@@ -336,13 +336,21 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
       coreFix = Promise.resolve("not-own");
     } else if (!coresFixed.has(core.identity)) {
       coresFixed.add(core.identity);
+      // every call of the fix goes over the one line the server has now, and only while it reaches the process the check
+      // named: a line that ended is never opened again, so a core that took the address meanwhile hears nothing
+      const line = won.pin();
       coreFix = reading.then(async (): Promise<CoreEnvironmentFix> => {
         const source = hcEnv() ?? process.env;
         const read = answeredTerminalEnv(source);
         if (read === null || connection !== won) return "unchanged";
+        const { pid } = await line.call("server.status", {});
+        if (pid !== core.pid) {
+          console.log(`[herdr-core] left the running core's environment as it is: the server's line reaches pid ${pid}, not the checked ${core.pid}`);
+          return "not-own";
+        }
         // the read keeps only what differs from this server's own: a PATH it left out is this server's
         const login = { ...(source["PATH"] ? { PATH: source["PATH"] } : {}), ...read };
-        if (!(await fixCoreEnvironment(won, login))) return "unchanged";
+        if (!(await fixCoreEnvironment(line, login))) return "unchanged";
         console.log("[herdr-core] restarted the running core with the login shell's PATH and colour; its programs kept running");
         return "restarted";
       }).catch((error: unknown) => {
