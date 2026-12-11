@@ -77,6 +77,17 @@ export class NoHerdrCoreError extends Error {
   }
 }
 
+/**
+ * The state folder is not this server's to use: a link, another account's, or held by another Ovis. Nothing may be
+ * written there, so no other runtime is served from it either.
+ */
+export class StateFolderRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StateFolderRefusal";
+  }
+}
+
 export function hcMachine(): { name: string; id: string } | null {
   const name = process.env["OVIS_HC_MACHINE"];
   const id = process.env["OVIS_HC_MACHINE_ID"];
@@ -238,8 +249,8 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     // Windows has no owner uid or mode bits to check: the folder is in the user's own profile. A folder that is a link
     // is refused before anything is changed (its lock never follows one either), so that refusal changes nothing
-    if (unix && lstatSync(stateDir).isSymbolicLink()) throw new Error(`the herdr-core state directory is a link: ${stateDir}`);
-    if (unix && lstatSync(stateDir).uid !== process.geteuid?.()) throw new Error("the herdr-core state directory is not owned by this user");
+    if (unix && lstatSync(stateDir).isSymbolicLink()) throw new StateFolderRefusal(`the herdr-core state directory is a link: ${stateDir}`);
+    if (unix && lstatSync(stateDir).uid !== process.geteuid?.()) throw new StateFolderRefusal("the herdr-core state directory is not owned by this user");
     // made the owner's alone before it is opened to be held: an owner's folder it may not read is repaired, not refused
     if (unix) chmodSync(stateDir, 0o700);
     // one server serves herdr-core from a state folder: a second one's labels, resumes and moves would race the first's.
@@ -251,7 +262,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     const held = unix ? stateDir : join(stateDir, STATE_OWNER);
     try { release = unix ? holdFolderForLife(stateDir) : holdForLife(held, "exclusive"); }
     catch (error) {
-      if (error instanceof OwnerGuardBusy) throw new Error(`Another Ovis owns this state directory: ${held} is held`);
+      if (error instanceof OwnerGuardBusy) throw new StateFolderRefusal(`Another Ovis owns this state directory: ${held} is held`);
       throw error;
     }
   } catch (error) {
@@ -271,7 +282,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     // a server of the previous version takes no lock: its adapter's socket (or this version's presence) says it serves
     // the folder. Asked before
     // this server reaches the core, so a refused start restarts nothing there
-    if (await coreAnswers(address)) throw new Error("Another Ovis owns this state directory: the herdr-core socket is still listening");
+    if (await coreAnswers(address)) throw new StateFolderRefusal("Another Ovis owns this state directory: the herdr-core socket is still listening");
     // a core this server's `hc connect` may start keeps the environment it is started in: wait for the read.
     // One already running has its own, and its terminals wait for the read themselves (terminalEnvFor), so
     // the server does not wait on a slow profile at its start
