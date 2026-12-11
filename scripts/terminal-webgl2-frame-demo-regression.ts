@@ -21,7 +21,8 @@ const DESKTOP = { width: 1000, height: 700, deviceScaleFactor: 1 };
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2 };
 
 async function open(browser: Browser, server: number, prefix: string, renderer: string | null, screen = DESKTOP): Promise<Page> {
-  const context = await appContext(browser, { viewport: { width: screen.width, height: screen.height }, deviceScaleFactor: screen.deviceScaleFactor });
+  // this script picks the renderer itself, Auto included: a run's OVIS_TEST_RENDERER does not apply
+  const context = await appContext(browser, { viewport: { width: screen.width, height: screen.height }, deviceScaleFactor: screen.deviceScaleFactor }, { testRenderer: false });
   await context.addInitScript(() => {
     localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", defaultView: "terminal", terminalInputMode: "direct", alertsOn: false }));
   });

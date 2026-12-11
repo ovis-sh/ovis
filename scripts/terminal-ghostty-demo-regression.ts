@@ -178,8 +178,10 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
     const want = [1, 3, 5].map((at) => parseInt(expected.slice(at, at + 2), 16));
     assert.ok(ink.every((value, i) => Math.abs(value - want[i]!) <= 28), `core: ANSI red follows the theme token (or xterm's default), made readable as xterm makes it (${hex(ink)} drawn, ${expected} wanted)`);
 
-    // (a plain e after the X, unaccented, for the screen's measure)
-    await print(page, "e\u0301\u754cXe\r\n", "COMBINED");
+    // (the X in blue, so the screen tells it by colour, and a plain e after it, unaccented, for the screen's measure)
+    await print(page, "e\u0301\u754c\x1b[38;2;0;0;220mX\x1b[0me\r\n", "COMBINED");
+    await page.evaluate(() => document.fonts.ready);
+    await settled(page);
     // the DOM rows are measured by their markup; under WebGL2, where the rows are a mirror, by the ink on screen
     let plainX = 0;
     if (await drawnWithGl(page)) {
@@ -187,7 +189,8 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
       const combined = await rowInk(page, "\u754cXe", 5);
       const counts = [0, 1, 2, 3, 4].map((column) => combined.ink(column).count);
       plainX = counts[3]!;
-      assert.ok(counts[1]! > 0 && counts[2]! > 0 && plainX > 0, `core: the CJK character fills columns 1 and 2, and X is at column 3 (ink by column ${counts.join(",")})`);
+      const blue = combined.ink(3).colour;
+      assert.ok(counts[1]! > 0 && counts[2]! > 0 && blue !== null && blue[2]! > blue[0]! + 40 && blue[2]! > blue[1]! + 40, `core: the CJK character fills columns 1 and 2, and the blue X is at column 3 (ink by column ${counts.join(",")}, column 3 ${blue?.join(",") ?? "blank"})`);
       // an accented e holds more ink than the plain e after the X: the accent is drawn, on its letter
       assert.ok(counts[0]! >= counts[4]! + 3, `core: the accent is drawn on its letter (${counts[0]} pixels of ink against an unaccented e's ${counts[4]})`);
     } else {
@@ -196,6 +199,8 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
 
     // an emoji ZWJ sequence is one two-column cell, as xterm (the cursor, selection and links) counts it
     await print(page, "ABC\u{1F468}\u200D\u{1F469}\u200D\u{1F467}XYZ\r\n", "ZWJ");
+    await page.evaluate(() => document.fonts.ready);
+    await settled(page);
     const zwjGl = await drawnWithGl(page);
     if (zwjGl) {
       const family = await rowInk(page, "XYZ", 8);
@@ -227,7 +232,8 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
     assert.ok(Math.abs(await cursorLeft() - afterText / 2) < 0.5, `core: a Left arrow moves the drawn cursor back one cell (${afterText} -> ${await cursorLeft()})`);
     await print(page, "\r\n", "ARROWS");
 
-    await print(page, "\x1b[4m\uD55C\x1b[24m\ue0a0Q|\ue0b0\r\nPLAIN-Q\r\n", "GLYPHS");
+    // (the Q after the icon in red, so the screen tells it from any of the icon's ink by colour)
+    await print(page, "\x1b[4m\uD55C\x1b[24m\ue0a0\x1b[38;2;220;0;0mQ\x1b[0m|\ue0b0\r\nPLAIN-\x1b[38;2;220;0;0mQ\x1b[0m\r\n", "GLYPHS");
     await page.evaluate(() => document.fonts.ready);
     await settled(page);
     const glyphsGl = await drawnWithGl(page);
@@ -242,6 +248,8 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
       assert.ok(icon.count > 0 && icon.top > 0 && icon.bottom < row.height - 1, `core: a fitted icon stands inside its row (${icon.top} to ${icon.bottom} of ${row.height})`);
       assert.ok((separator.bottom - separator.top + 1) / row.height >= 0.75, `core: a Powerline separator keeps the row's full height (${separator.bottom - separator.top + 1} of ${row.height})`);
       // the cell after the icon holds a Q and nothing of the icon: as much ink as a plain Q, on the same baseline
+      const red = (rgb: number[] | null) => rgb !== null && rgb[0]! > rgb[1]! + 40 && rgb[0]! > rgb[2]! + 40;
+      assert.ok(red(q.colour) && !red(icon.colour), `core: the red Q is at column 3, apart from the icon (${q.colour?.join(",") ?? "blank"} against ${icon.colour?.join(",") ?? "blank"})`);
       assert.ok(Math.abs(q.count - plainQ.count) <= plainQ.count * 0.25 && Math.abs(q.bottom - plainQ.bottom) <= 1, `core: the text after them starts at xterm's column 3, on the row's baseline (Q ${q.count} pixels to ${q.bottom}, a plain Q ${plainQ.count} to ${plainQ.bottom})`);
     }
     const glyphs = glyphsGl ? null : await page.evaluate(() => {
@@ -399,17 +407,26 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
     // Settings covers the pane: under WebGL2, whose columns are read off the screen, it is closed after each step
     const closeEach = await drawnWithGl(page);
     const steps = ["Increase", "Increase", "Increase", "Decrease", "Decrease"];
+    const cellHeight = () => page.evaluate(() => parseFloat(getComputedStyle(document.querySelector(".pane-frame.is-current .ghostty-layer")!).getPropertyValue("--ghostty-ch")));
     for (const [index, step] of steps.entries()) {
       if (index === 0 || closeEach) {
         await page.getByRole("button", { name: "Settings", exact: true }).first().click();
         await openSettingsPage(page, "Appearance");
       }
+      const before = await cellHeight();
       await staleFit();
       await page.getByRole("button", { name: `${step} terminal font size`, exact: true }).click();
       if (closeEach) {
         await page.keyboard.press("Escape");
         await page.locator(".settings-dialog").waitFor({ state: "detached" });
       }
+      // the terminal took the new size: its cells grew or shrank, so the ruler is read at the new cells, never off a
+      // frame drawn at the old ones
+      const resized = await page.waitForFunction(([was, grow]) => {
+        const now = parseFloat(getComputedStyle(document.querySelector(".pane-frame.is-current .ghostty-layer")!).getPropertyValue("--ghostty-ch"));
+        return grow ? now > was : now < was;
+      }, [before, step === "Increase"] as const, { timeout: 5000 }).then(() => true, () => false);
+      assert.ok(resized, `core, ${step} terminal font size: the terminal's cells change size (${before}px, then ${await cellHeight()}px)`);
       await columnsKept(`${step} terminal font size after a fit against the old screen`);
     }
     if (!closeEach) {

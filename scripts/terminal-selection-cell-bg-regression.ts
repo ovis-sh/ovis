@@ -137,13 +137,16 @@ setInterval(() => {}, 1 << 30);
     const letterPixels = await pixels(Array.from({ length: 49 }, (_, i) => ({ x: letterCell.x + ((i % 7) - 3) * letterCell.width / 8, y: letterCell.y + (Math.floor(i / 7) - 3) * letterCell.width / 5 })));
     const far = (pixel: Rgb): number => pixel.reduce((sum, value, i) => sum + Math.abs(value - blankSelected![i]!), 0);
     const inked = letterPixels.filter((pixel) => far(pixel) >= 60);
-    check(inked.length >= 3, `the selected letter is drawn: ${inked.length} of its cell's samples are ink`);
+    // a drawn letter leaves the selection showing around its strokes: a cell all of one other colour is a fill, not ink
+    const around = letterPixels.filter((pixel) => far(pixel) <= 9).length;
+    check(inked.length >= 3 && around >= 10, `the selected letter is drawn on the selection: ${inked.length} of its cell's samples are ink, ${around} show the selection`);
     check(!letterPixels.some((pixel) => near(pixel, [230, 230, 230])), "no light fill is left in the selected letter's cell");
     const luminance = (pixel: Rgb): number => 0.2126 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2];
     const inkRgb = inked.length > 0 ? inked.reduce((best, pixel) => (luminance(pixel) < luminance(best) ? pixel : best)) : blankSelected!;
     const dark = `rgb(${inkRgb.join(", ")})`;
     const hex = (rgb: string): string => `#${rgb.match(/\d+/g)!.slice(0, 3).map((n) => Number(n).toString(16).padStart(2, "0")).join("")}`;
-    const darkContrast = contrastRatio(hex(dark), hex(box))!;
+    // against the selection as drawn next to it
+    const darkContrast = contrastRatio(hex(dark), hex(`rgb(${blankSelected!.join(", ")})`))!;
     check(darkContrast >= MINIMUM_CONTRAST - 0.05, `selected text is readable on the selection: ${dark} on ${box} is ${darkContrast.toFixed(2)}:1`);
 
     await page.mouse.click(bottom.x, bottom.y + bottom.width * 6);

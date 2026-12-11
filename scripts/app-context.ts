@@ -21,10 +21,13 @@ const fresh = new WeakSet<Page>();
  */
 const TEST_RENDERER = process.env["OVIS_TEST_RENDERER"];
 
-/** A context that starts from APP_CONTEXT. `overrides` are the script's own choices and win, key by key. */
-export async function appContext(browser: Browser, overrides: BrowserContextOptions = {}): Promise<BrowserContext> {
+/**
+ * A context that starts from APP_CONTEXT. `overrides` are the script's own choices and win, key by key. A script that
+ * picks the renderer itself (Auto included) passes `{ testRenderer: false }`, so OVIS_TEST_RENDERER leaves it alone.
+ */
+export async function appContext(browser: Browser, overrides: BrowserContextOptions = {}, { testRenderer = true } = {}): Promise<BrowserContext> {
   const context = await browser.newContext({ ...APP_CONTEXT, ...overrides });
-  if (TEST_RENDERER === "webgl2" || TEST_RENDERER === "dom") {
+  if (testRenderer && (TEST_RENDERER === "webgl2" || TEST_RENDERER === "dom")) {
     await context.addInitScript((choice) => {
       localStorage.setItem("ovis:renderer", JSON.stringify(choice));
       if (choice !== "webgl2") return;
