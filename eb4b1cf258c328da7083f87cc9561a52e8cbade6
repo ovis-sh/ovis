@@ -1,0 +1,1 @@
+Red runs before the fix (probe = today's mobile registry loop as RegistryCheck.READ, require a no-op): Android pen-cc-15 via dori heavy: 8 tests completed, 6 failed (RegistryCheckTest). iOS eamac swift test --filter RegistryCheckTests: 8 tests, 6 failing tests (20 assertion failures). Parity test pen-cc-06: POSIX_REGISTRATIONS not exported, 1 fail.
