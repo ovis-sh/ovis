@@ -414,7 +414,7 @@ try {
       const unfold: { from: number | null } = { from: null };
       Object.assign(window, { unfoldDuringListScroll: unfold });
       const scrollTo = Element.prototype.scrollTo;
-      Element.prototype.scrollTo = function (this: Element, ...args: [ScrollToOptions?] | [number, number]) {
+      Element.prototype.scrollTo = function (this: Element, ...args: [(ScrollToOptions | undefined)?] | [number, number]) {
         (scrollTo as (this: Element, ...args: unknown[]) => void).apply(this, args);
         // the list scrolls the chat at once (behavior "auto" or "instant", by its version)
         const [options] = args;
