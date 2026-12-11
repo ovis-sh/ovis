@@ -263,6 +263,27 @@ describe.skipIf(!bin || process.platform !== "linux")("removing the .deb, agains
     expect({ exit: removed.exit, asked: askedOf(asked), socketLeft: existsSync(socket), listening }).toEqual({ exit: 0, asked: [], socketLeft: true, listening: false });
   }, TEST_MS);
 
+  it("asks hc to stop the listener at a recorded address whose name holds a backslash", async () => {
+    const asked = join(tmpFolder(), "asked");
+    const place = account("ovis", { asked }, null);
+    roots.push(place.root);
+    // a name awk would read \\t in as a tab if it were handed the path as a -v value
+    const folder = join(place.root, "a\\tb");
+    mkdirSync(folder, { mode: 0o700 });
+    const socket = join(folder, "ovis.sock");
+    writeFileSync(join(place.data, "hc-session"), `ovis\n${socket}\n`);
+    const child = Bun.spawn([process.execPath, "-e", `require("net").createServer().listen(process.argv[1], () => console.log("up"))`, socket], {
+      env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: join(place.root, "home"), HC_SESSION: "ovis", HC_SOCKET: socket },
+      stdin: "ignore", stdout: "pipe", stderr: "inherit",
+    });
+    children.push(child);
+    expect(new TextDecoder().decode((await child.stdout.getReader().read()).value)).toBe("up\n");
+
+    const removed = await removePackage(place);
+
+    expect({ exit: removed.exit, asked: askedOf(asked) }).toEqual({ exit: 0, asked: ["server stop"] });
+  }, TEST_MS);
+
   it("asks hc nothing when more than one listener is bound at the app's session's address", async () => {
     const asked = join(tmpFolder(), "asked");
     const place = account("ovis", { asked });
