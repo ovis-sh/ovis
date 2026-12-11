@@ -418,6 +418,21 @@ describe("a link from a row on disk (linkAccountKey)", () => {
     expect(w.store.replaceConfirmed({ row: s.id, key: moved, source: "screen" })).toBeNull();
   });
 
+  it("tells no link and relinks nothing when the confirmed replacement's enrollment refuses it", async () => {
+    const w = world();
+    const s = await screenApproved(w, "S");
+    const moved = await key();
+    w.store.linkAccountKey(s.id, s.key, moved, ACCOUNT, "s1", true, true);
+    // the account rows turn unreadable as the confirm writes the row: enroll lets it in no further and answers false
+    let confirming = false;
+    w.store.attachAccountRows({ blocked: () => confirming && w.log.includes("write devices.json") ? "account rows unreadable" : null, missing: () => false, rows: () => [], row: () => null, rowsByKey: () => [] } as never);
+    w.log.splice(0);
+    confirming = true;
+    expect(w.store.replaceConfirmed({ row: s.id, key: moved, source: "screen" })).toBeNull();
+    expect(w.log).toContain("write devices.json");
+    expect(w.log.filter(line => line.startsWith("relinked"))).toEqual([]);
+  });
+
   it("drops a declined replacement", async () => {
     const w = world();
     const s = await screenApproved(w, "S");
