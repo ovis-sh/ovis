@@ -32,7 +32,8 @@ export interface UseFapThreadsOptions {
   readonly bootId: string;
   readonly harness?: string | undefined;
   readonly cwd?: string | undefined;
-  readonly terminalConnected?: boolean | undefined;
+  /** Whether this PC's terminal socket is up, asked when the link needs it (a probe), never sampled earlier. */
+  readonly terminalConnected?: (() => boolean) | undefined;
   readonly transport?: Transport | undefined;
   readonly support?: LinkSupportHandle | undefined;
   readonly client?: OvisClient | undefined;
@@ -143,11 +144,13 @@ export function parseFapHarnessList(result: JsonObject): string[] {
  * React hook for discovering and creating local FAP agent threads via `transportLinkSupport`.
  * Used when `FapThreadView` is opened without a specific `threadId` (e.g., `?fap=1`).
  */
+const connectedAlways = (): boolean => true;
+
 export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResult {
   const {
     bootId,
     harness: preferredHarness,
-    terminalConnected = true,
+    terminalConnected = connectedAlways,
     transport,
     support,
     client,
@@ -178,6 +181,9 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
 
     agentsRef.current = undefined;
     offeredOpsRef.current = [];
+    // each connection offers its own harnesses: none carried from a previous host or attempt
+    harnessesRef.current = [];
+    setHarnesses([]);
     readOnlyRef.current = true;
     setConnectionStatus("connecting");
     setUnavailable(undefined);
@@ -190,7 +196,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
       support ??
       transportLinkSupport(
         activeTransport,
-        () => terminalConnectedRef.current,
+        () => terminalConnectedRef.current(),
       );
     activeSupportRef.current = activeSupport;
 

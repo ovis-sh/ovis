@@ -18,8 +18,10 @@ import {
 } from "../lib/fap/useFapThread.ts";
 import { useFapThreads } from "../lib/fap/useFapThreads.ts";
 
-export interface FapThreadViewProps extends Omit<UseFapThreadOptions, "threadId"> {
+export interface FapThreadViewProps extends Omit<UseFapThreadOptions, "threadId" | "bootId"> {
   readonly threadId?: string | undefined;
+  /** This PC's server lifetime, once its health has said it: undefined until then. */
+  readonly bootId?: string | undefined;
   readonly cwd?: string | undefined;
   readonly className?: string | undefined;
   readonly onSwitchToTerminal?: (() => void) | undefined;
@@ -274,7 +276,8 @@ function FapUnavailableCard({
   );
 }
 
-interface FapThreadLauncherProps extends Omit<FapThreadViewProps, "threadId" | "onThreadChange"> {
+interface FapThreadLauncherProps extends Omit<FapThreadViewProps, "threadId" | "onThreadChange" | "bootId"> {
+  readonly bootId: string;
   readonly onSelectThread: (threadId: string, harness?: string, offeredHarnesses?: readonly string[]) => void;
 }
 
@@ -354,7 +357,7 @@ function FapThreadLauncher({
     <div className={className ? `fap-thread ${className}` : "fap-thread"} data-testid="fap-launcher">
       <header className="fap-header">
         <div className="fap-header-identity">
-          <span className="fap-thread-title">{hostName !== undefined ? `Agent Link on ${hostName}` : "Agent Link"}</span>
+          <span className="fap-thread-title">{`Agent Link on ${hostName ?? "this PC"}`}</span>
           <span className="fap-status-pill" data-status={statusTag}>
             {statusLabel}
           </span>
@@ -515,6 +518,10 @@ interface FapActiveThreadViewProps extends UseFapThreadOptions {
   readonly className?: string | undefined;
   readonly initialDraft: string;
   readonly onDraftChange: (threadId: string, value: string) => void;
+  /** The revision of the thread's kept draft now, for a send to name the draft it sent. */
+  readonly draftRevision: (threadId: string) => number | undefined;
+  /** Clears the thread's kept draft only if it is still that revision; true when it did. */
+  readonly clearDraftIf: (threadId: string, revision: number | undefined) => boolean;
   readonly onSwitchToTerminal?: (() => void) | undefined;
   readonly onBackToThreads?: (() => void) | undefined;
 }
@@ -523,6 +530,8 @@ function FapActiveThreadView({
   className,
   initialDraft,
   onDraftChange,
+  draftRevision,
+  clearDraftIf,
   onSwitchToTerminal,
   onBackToThreads,
   ...options
@@ -534,8 +543,6 @@ function FapActiveThreadView({
 
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  /** Counts every edit: a send's reply clears the draft only if no edit came after it. */
-  const draftRevisionRef = useRef(0);
   const composingRef = useRef(false);
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -549,7 +556,6 @@ function FapActiveThreadView({
     (next: string | ((current: string) => string)) => {
       const resolved = typeof next === "function" ? next(draftRef.current) : next;
       draftRef.current = resolved;
-      draftRevisionRef.current += 1;
       onDraftChange(options.threadId, resolved);
       if (mountedRef.current) {
         setDraft(resolved);
@@ -588,12 +594,16 @@ function FapActiveThreadView({
     event?.preventDefault();
     const trimmed = draftRef.current.trim();
     if (trimmed.length === 0 || writesDisabled || sending) return;
-    const sentRevision = draftRevisionRef.current;
+    const sentRevision = draftRevision(options.threadId);
     setSending(true);
     try {
       const sent = await thread.send(trimmed);
-      // text typed while the send was out is the person's next message, even if it reads the same: keep it
-      if (sent && draftRevisionRef.current === sentRevision) updateDraft("");
+      // text typed while the send was out (here, or in this thread reopened since) is the person's next message,
+      // even if it reads the same: only the draft that was sent is cleared
+      if (sent && clearDraftIf(options.threadId, sentRevision) && mountedRef.current) {
+        draftRef.current = "";
+        setDraft("");
+      }
     } finally {
       if (mountedRef.current) setSending(false);
     }
@@ -851,6 +861,40 @@ function FapActiveThreadView({
   );
 }
 
+/** The boot drafts are filed under before the PC's health has named one. */
+const PENDING_BOOT = "";
+
+/** Unsent drafts by thread, filed under the host lifetime they were typed on. */
+interface DraftShelf {
+  readonly drafts: Map<string, { readonly text: string; readonly revision: number }>;
+  boot: string;
+  /** Moves only on a host restart: the thread view starts over on the new lifetime. */
+  epoch: number;
+  /** One count for every edit of every draft, so a revision is never reused. */
+  revisions: number;
+}
+
+function draftKey(shelf: DraftShelf, threadId: string): string {
+  return `${shelf.boot}\u0000${threadId}`;
+}
+
+/**
+ * Learns the host lifetime: the first one named takes the drafts typed while it was unknown (the same PC, which had
+ * not said its id yet); a later, different one is a restart, which keeps nothing from before.
+ */
+function fileDraftsUnder(shelf: DraftShelf, bootId: string | undefined): void {
+  if (bootId === undefined || bootId === PENDING_BOOT || bootId === shelf.boot) return;
+  if (shelf.boot === PENDING_BOOT) {
+    for (const [key, draft] of [...shelf.drafts]) {
+      shelf.drafts.delete(key);
+      shelf.drafts.set(`${bootId}${key}`, draft);
+    }
+  } else {
+    shelf.epoch += 1;
+  }
+  shelf.boot = bootId;
+}
+
 /**
  * Coexisting structured Agent Surface component rendering either a thread directory + 1-click
  * launcher (when `threadId` is omitted, e.g. `?fap=1`) or a live V2 thread timeline with
@@ -865,6 +909,7 @@ export function FapThreadView({
   onSwitchToTerminal,
   onThreadChange,
   hostName,
+  bootId,
   ...rest
 }: FapThreadViewProps) {
   const [syncedProp, setSyncedProp] = useState<{
@@ -875,11 +920,11 @@ export function FapThreadView({
     () => ({ id: threadId, harness }),
   );
   const [openedFromLauncher, setOpenedFromLauncher] = useState(threadId === undefined);
-  /** Drafts by host boot and thread: a thread id names a thread on one boot of one host only. */
-  const draftsByThreadRef = useRef<Map<string, string>>(new Map());
-  const bootId = rest.bootId;
-  const draftKey = useCallback((targetThreadId: string) => `${bootId}\u0000${targetThreadId}`, [bootId]);
-  const offeredHarnessesRef = useRef<readonly string[] | undefined>(undefined);
+  const shelfRef = useRef<DraftShelf>({ drafts: new Map(), boot: PENDING_BOOT, epoch: 0, revisions: 0 });
+  const shelf = shelfRef.current;
+  fileDraftsUnder(shelf, bootId);
+  /** The harnesses the launcher's host listed, good only for that host lifetime. */
+  const offeredHarnessesRef = useRef<{ readonly epoch: number; readonly list: readonly string[] } | undefined>(undefined);
 
   if (syncedProp.id !== threadId || syncedProp.harness !== harness) {
     setSyncedProp({ id: threadId, harness });
@@ -890,17 +935,32 @@ export function FapThreadView({
   const activeHarness = selected.harness ?? harness;
 
   const handleDraftChange = useCallback((targetThreadId: string, value: string) => {
+    const current = shelfRef.current;
+    current.revisions += 1;
     if (value.length === 0) {
-      draftsByThreadRef.current.delete(draftKey(targetThreadId));
+      current.drafts.delete(draftKey(current, targetThreadId));
     } else {
-      draftsByThreadRef.current.set(draftKey(targetThreadId), value);
+      current.drafts.set(draftKey(current, targetThreadId), { text: value, revision: current.revisions });
     }
-  }, [draftKey]);
+  }, []);
+
+  const draftRevision = useCallback(
+    (targetThreadId: string) => shelfRef.current.drafts.get(draftKey(shelfRef.current, targetThreadId))?.revision,
+    [],
+  );
+
+  const clearDraftIf = useCallback((targetThreadId: string, revision: number | undefined) => {
+    const current = shelfRef.current;
+    const key = draftKey(current, targetThreadId);
+    if (revision === undefined || current.drafts.get(key)?.revision !== revision) return false;
+    current.drafts.delete(key);
+    return true;
+  }, []);
 
   const handleSelectThread = useCallback(
     (nextThreadId: string, nextHarness?: string, offeredHarnesses?: readonly string[]) => {
       if (offeredHarnesses !== undefined) {
-        offeredHarnessesRef.current = offeredHarnesses;
+        offeredHarnessesRef.current = { epoch: shelfRef.current.epoch, list: offeredHarnesses };
       }
       const resolvedHarness = nextHarness ?? harness;
       setOpenedFromLauncher(true);
@@ -919,6 +979,7 @@ export function FapThreadView({
     return (
       <FapThreadLauncher
         {...rest}
+        bootId={shelf.boot}
         hostName={hostName}
         harness={activeHarness}
         cwd={cwd}
@@ -931,13 +992,16 @@ export function FapThreadView({
 
   return (
     <FapActiveThreadView
-      key={draftKey(activeThreadId)}
+      key={`${shelf.epoch}\u0000${activeThreadId}`}
       {...rest}
+      bootId={shelf.boot}
       threadId={activeThreadId}
       harness={activeHarness}
-      offeredHarnesses={offeredHarnessesRef.current}
-      initialDraft={draftsByThreadRef.current.get(draftKey(activeThreadId)) ?? ""}
+      offeredHarnesses={offeredHarnessesRef.current?.epoch === shelf.epoch ? offeredHarnessesRef.current.list : undefined}
+      initialDraft={shelf.drafts.get(draftKey(shelf, activeThreadId))?.text ?? ""}
       onDraftChange={handleDraftChange}
+      draftRevision={draftRevision}
+      clearDraftIf={clearDraftIf}
       className={className}
       onSwitchToTerminal={onSwitchToTerminal}
       onBackToThreads={openedFromLauncher || onThreadChange !== undefined ? handleBackToThreads : undefined}

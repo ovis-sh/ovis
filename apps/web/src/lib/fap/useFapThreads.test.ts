@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { act, createElement, useEffect } from "react";
 import { openPage, type Page } from "../page.fixture.ts";
-import type { WebSocketLike } from "../transport.ts";
+import type { Transport, WebSocketLike } from "../transport.ts";
 import { linkSupport, type LinkSupportHandle } from "./support.ts";
 import { parseFapHarnessList, useFapThreads, type UseFapThreadsOptions, type UseFapThreadsResult } from "./useFapThreads.ts";
 
@@ -43,6 +43,12 @@ function fakeSocket() {
     open() {
       socket.readyState = 1;
       socket.onopen?.({} as Event);
+    },
+    /** The socket is refused before it opens, as a host without the agent link refuses the upgrade. */
+    refuse() {
+      socket.readyState = 3;
+      socket.onerror?.({} as Event);
+      socket.onclose?.({ code: 1006 } as CloseEvent);
     },
     answer(frame: object) {
       socket.onmessage?.({ data: JSON.stringify(frame) } as MessageEvent);
@@ -428,6 +434,89 @@ describe("useFapThreads hook", () => {
       fake.answer({ jsonrpc: "2.0", id: createCall["id"], result: { kind: "ok", thread: "thr-default" } });
       await createPromise;
     });
+  });
+
+  it("asks whether this PC's terminal socket is up when the probe needs it, not when the view last rendered", async () => {
+    let terminalUp = true;
+    let probes = 0;
+    const refused = fakeSocket();
+    const transport: Transport = {
+      kind: "native",
+      async fetch() {
+        probes += 1;
+        return new Response("<html></html>", { status: 200 });
+      },
+      openSocket: () => refused.socket,
+      openEventSource: () => ({ readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener() {}, close() {} }),
+      resourceUrl: (path) => path,
+    };
+    const { latest, waitForState } = await mountHook({
+      bootId: "boot-carrier",
+      transport,
+      terminalConnected: () => terminalUp,
+    });
+    // the socket drops with no render in between; the refused link is then probed
+    terminalUp = false;
+    await act(async () => {
+      refused.refuse();
+    });
+    await waitForState((state) => state.connectionStatus === "unavailable", "unavailable after the refusal");
+    expect(probes).toBe(1);
+    // a carrier that is down says nothing about the agent link: lost, not "not offered"
+    expect(latest().unavailable).toEqual({ reason: "lost" });
+  });
+
+  it("starts each connection with no harness list: a retry on a host without one offers none and refuses the old", async () => {
+    const sockets: ReturnType<typeof fakeSocket>[] = [];
+    const shared = linkSupport(
+      () => {
+        const next = fakeSocket();
+        sockets.push(next);
+        queueMicrotask(() => next.open());
+        return next.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+    const { latest, waitForState } = await mountHook({ bootId: "boot-retry-list", support: shared });
+    const first = sockets[0]!;
+    const hello = await first.next();
+    await act(async () => {
+      first.answer({ jsonrpc: "2.0", id: hello["id"], result: { ...HELLO_BASE, access: "operate" } });
+    });
+    const calls = [await first.next(), await first.next()];
+    const listCall = calls.find((sent) => (sent["params"] as { op?: string }).op === "thread_list")!;
+    const harnessCall = calls.find((sent) => (sent["params"] as { op?: string }).op === "harnesses")!;
+    await act(async () => {
+      first.answer({ jsonrpc: "2.0", id: listCall["id"], result: { kind: "ok", threads: [] } });
+      first.answer({ jsonrpc: "2.0", id: harnessCall["id"], result: { kind: "ok", harnesses: ["claude"] } });
+    });
+    await waitForState((state) => !state.loading && state.harnesses.length === 1, "the first host's list");
+
+    await act(async () => {
+      first.socket.close();
+    });
+    await waitForState((state) => state.connectionStatus === "unavailable", "unavailable after the drop");
+    await act(async () => {
+      latest().retry();
+    });
+    const second = sockets[1]!;
+    const hello2 = await second.next();
+    await act(async () => {
+      // this host lists threads but no harnesses
+      second.answer({ jsonrpc: "2.0", id: hello2["id"], result: { ...HELLO_BASE, ops: ["thread_list", "thread_create"], access: "operate" } });
+    });
+    const list2 = await second.next();
+    await act(async () => {
+      second.answer({ jsonrpc: "2.0", id: list2["id"], result: { kind: "ok", threads: [] } });
+    });
+    await waitForState((state) => state.connectionStatus === "connected" && !state.loading, "the second host loaded");
+    expect(latest().harnesses).toEqual([]);
+    let created: Awaited<ReturnType<UseFapThreadsResult["createThread"]>> | "pending" = "pending";
+    await act(async () => {
+      created = await latest().createThread({ harness: "claude" });
+    });
+    expect(created).toBeUndefined();
   });
 
   it("offers only the harnesses the host lists: none before its list, none for an empty list, and refuses another", async () => {

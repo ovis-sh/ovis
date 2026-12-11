@@ -706,7 +706,7 @@ export function App() {
   const statusBarShown = wideScreen && keyboardLikely && selectedPane !== null && crumb !== null && !guideShown && !fapOpen;
   // the agent link is always this PC's: its carrier is the local terminal socket, read live, not the selected pane's
   // chip (another PC's, or a reconnect grace) nor the last HTTP health read
-  const fapHostConnected = machineSessions.peek(LOCAL_MACHINE)?.socket.connected === true;
+  const fapHostConnected = (): boolean => machineSessions.peek(LOCAL_MACHINE)?.socket.connected === true;
   // one count per screen: More's dot when no status bar or drawer is shown
   const waitingDot = waitingInMore && !statusBarShown && !drawerModal;
   const moreLabel = waitingDot ? `${moreBase} · ${t("{count} waiting for you", { count: moreWaiting })}` : moreBase;
@@ -832,7 +832,7 @@ export function App() {
             <LazySurface mode="page" onClose={closeFapSurface} resetKey={fapLink?.threadId ?? "list"}>
               <FapThreadView
                 threadId={fapLink?.threadId}
-                bootId={health?.web_ui?.boot_id ?? "local"}
+                bootId={health?.web_ui?.boot_id}
                 harness={fapLink?.harness}
                 cwd={
                   fapLink?.cwd ??

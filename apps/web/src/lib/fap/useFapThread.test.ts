@@ -869,7 +869,15 @@ describe("useFapThread hook", () => {
       () => true,
     );
 
-    const { latest, waitForState } = await mountHook({ threadId: "thr-req", bootId: "boot-req", support });
+    // resolves once the hook has taken in the live event with this seq, which may be before it renders
+    const intake = new Map<number, () => void>();
+    const received = (seq: number) => new Promise<void>((resolve) => intake.set(seq, resolve));
+    const { latest, waitForState } = await mountHook({
+      threadId: "thr-req",
+      bootId: "boot-req",
+      support,
+      onLiveEvent: (event) => intake.get((event as { readonly seq: number }).seq)?.(),
+    });
     const helloFrame = await fake.next();
     await act(async () => {
       fake.answer({ jsonrpc: "2.0", id: helloFrame["id"], result: FULL_HELLO });
@@ -993,19 +1001,22 @@ describe("useFapThread hook", () => {
     const shownWith = (digest: string) => (r: { readonly requestId: string; readonly digest?: string | undefined }) =>
       r.requestId === "req-swap" && r.digest === digest;
     await act(async () => {
-      fake.answer(swapEvent(3, { command: "ls" }, "sha256:aaaa"));
+      fake.answer({ jsonrpc: "2.0", method: "event", params: { sub: subId, event: { v: 2, kind: "replay_complete", seq: 3, at: "2026-12-11T00:00:02Z" } } });
+      fake.answer(swapEvent(4, { command: "ls" }, "sha256:aaaa"));
     });
     await waitForState((s) => s.state.pendingRequests.some(shownWith("sha256:aaaa")), "the first request shown");
     const oldCard = latest().state.pendingRequests.find(shownWith("sha256:aaaa"))!;
     await act(async () => {
-      fake.answer(swapEvent(4, { command: "rm -rf build" }, "sha256:bbbb"));
-    });
-    await waitForState((s) => s.state.pendingRequests.some(shownWith("sha256:bbbb")), "the replacement shown");
-    await act(async () => {
+      const replacementIn = received(5);
+      fake.answer(swapEvent(5, { command: "rm -rf build" }, "sha256:bbbb"));
+      await replacementIn;
+      // the hook has the replacement, the render still shows the old card: answering it now must send nothing
+      expect(latest().state.pendingRequests.find((r) => r.requestId === "req-swap")?.digest).toBe("sha256:aaaa");
       await latest().answerRequest(oldCard, "allow_once");
     });
     expect(latest().actionError).toContain("changed");
     expect(fake.unread()).toBe(0);
+    await waitForState((s) => s.state.pendingRequests.some(shownWith("sha256:bbbb")), "the replacement shown");
     const newCard = latest().state.pendingRequests.find((r) => r.requestId === "req-swap")!;
     let swapAnswer!: Promise<void>;
     await act(async () => {

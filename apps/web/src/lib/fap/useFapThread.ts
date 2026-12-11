@@ -117,6 +117,8 @@ export interface FapRequestItem {
   readonly deadline?: string | undefined;
   readonly url?: string | undefined;
   readonly at?: string | undefined;
+  /** The stream position of the event this card shows: a later event with the same request id replaces it. */
+  readonly seq: number;
 }
 
 export type FapRequestAnswerInput =
@@ -675,6 +677,7 @@ export function reduceFapEvent(state: FapThreadState, event: Delivered): FapThre
         deadline: known.deadline,
         url: known.url,
         at: known.at,
+        seq: known.seq,
       };
       const existingIndex = base.pendingRequests.findIndex((req) => req.requestId === item.requestId);
       const pendingRequests =
@@ -935,7 +938,8 @@ export interface UseFapThreadOptions {
   readonly reasoning?: string | undefined;
   readonly availableModels?: readonly string[] | undefined;
   readonly availableReasoning?: readonly string[] | undefined;
-  readonly terminalConnected?: boolean | undefined;
+  /** Whether this PC's terminal socket is up, asked when the link needs it (a probe), never sampled earlier. */
+  readonly terminalConnected?: (() => boolean) | undefined;
   readonly transport?: Transport | undefined;
   readonly support?: LinkSupportHandle | undefined;
   readonly client?: OvisClient | undefined;
@@ -967,6 +971,8 @@ export interface UseFapThreadResult {
  * - Provides optimistic `"interrupting"` state immediately on `interrupt()`.
  * - Exposes instant `setModel`, `setReasoning`, `answerRequest`, and `cancelEntity`.
  */
+const connectedAlways = (): boolean => true;
+
 export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   const {
     threadId,
@@ -977,7 +983,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
     reasoning,
     availableModels,
     availableReasoning,
-    terminalConnected = true,
+    terminalConnected = connectedAlways,
     transport,
     support,
     client,
@@ -1006,6 +1012,11 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
 
   const terminalConnectedRef = useRef(terminalConnected);
   terminalConnectedRef.current = terminalConnected;
+  /**
+   * The pending requests as the stream last said them, by request id: the seq of the newest request event, gone once
+   * resolved. Kept at intake, ahead of any render, so a card a render has not replaced yet still cannot be answered.
+   */
+  const receivedRequestsRef = useRef(new Map<string, number>());
 
   const onLiveEventRef = useRef(onLiveEvent);
   onLiveEventRef.current = onLiveEvent;
@@ -1042,7 +1053,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
     const activeTransport = transport ?? getTransport();
     const activeSupport =
       support ??
-      transportLinkSupport(activeTransport, () => terminalConnectedRef.current);
+      transportLinkSupport(activeTransport, () => terminalConnectedRef.current());
     activeSupportRef.current = activeSupport;
 
     void (async () => {
@@ -1163,8 +1174,14 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
 
       try {
         let sawReplayComplete = false;
+        receivedRequestsRef.current = new Map();
         for await (const event of threadHandle.subscribe({ replay: true, signal: streamController.signal })) {
           if (cancelled) break;
+          if (isEntityLine(event) && event.kind === "request") {
+            receivedRequestsRef.current.set((event as { readonly request_id: string }).request_id, event.seq);
+          } else if (isEntityLine(event) && event.kind === "request_resolved") {
+            receivedRequestsRef.current.delete((event as { readonly request_id: string }).request_id);
+          }
           dispatch({ type: "event", event });
           if (isEntityLine(event) && event.kind === "replay_complete") {
             sawReplayComplete = true;
@@ -1268,10 +1285,9 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
       const handle = threadRef.current;
       if (handle === undefined || readOnlyRef.current) return;
       const requestId = shown.requestId;
-      // a request event with the same id replaces the item: an answer made on the replaced card is for something
-      // no longer pending, and must not borrow the new request's digest
-      const current = stateRef.current.pendingRequests.find((req) => req.requestId === requestId);
-      if (current !== shown) {
+      // a request event with the same id replaces the card, and a resolved one ends it: an answer made on a card that
+      // is not the newest received event for its id is for something no longer pending (its digest is the shown one)
+      if (receivedRequestsRef.current.get(requestId) !== shown.seq) {
         setActionError("This request changed or ended; review it again before answering.");
         return;
       }
@@ -1314,6 +1330,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
             },
           );
         }
+        receivedRequestsRef.current.delete(requestId);
         dispatch({ type: "resolve_request_optimistic", requestId });
       } catch (error) {
         handleActionFailure(error, "Failed to answer request.");

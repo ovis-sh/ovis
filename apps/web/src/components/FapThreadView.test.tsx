@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { act, createElement } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import type { Transport, WebSocketLike } from "../lib/transport.ts";
-import { fapSocketPath } from "../lib/fap/link.ts";
+import { createWebOvisClient, fapSocketPath } from "../lib/fap/link.ts";
 import { linkSupport } from "../lib/fap/support.ts";
 import { FapThreadView } from "./FapThreadView.tsx";
 
@@ -1035,6 +1035,197 @@ describe("FapThreadView", () => {
       socketA2.answer({ jsonrpc: "2.0", id: last["id"], result: { kind: "ok", thread: "thr-a", turn_id: "turn-last" } });
     });
     expect(textareaA2.value).toBe("");
+  });
+
+  it("keeps the draft typed in a reopened thread when an earlier send from that thread is answered", async () => {
+    page = openPage("https://ovis.test/");
+    const fake = fakeSocket();
+    const transport: Transport = {
+      kind: "native",
+      fetch: async () => new Response(null, { status: 404 }),
+      openSocket() {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      openEventSource: () => ({ readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener() {}, close() {} }),
+      resourceUrl: (path) => path,
+    };
+    // the caller's client keeps its link across views, so a send outlives the view it came from
+    const client = createWebOvisClient(transport);
+    const frame = async (match: (sent: Record<string, unknown>) => boolean): Promise<Record<string, unknown>> => {
+      for (;;) {
+        const sent = await fake.next();
+        if (match(sent)) return sent;
+      }
+    };
+    const setTextareaValue = (textarea: HTMLTextAreaElement, value: string) => {
+      Object.getOwnPropertyDescriptor(page!.window.HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, value);
+      textarea.dispatchEvent(new page!.window.Event("input", { bubbles: true }) as unknown as Event);
+    };
+    let greeted = false;
+    const open = async (threadId: string): Promise<HTMLTextAreaElement> => {
+      await page!.render(createElement(FapThreadView, { threadId, bootId: "boot-client", client }));
+      if (!greeted) {
+        greeted = true;
+        const hello = await frame((sent) => sent["method"] === "hello");
+        await act(async () => {
+          fake.answer({ jsonrpc: "2.0", id: hello["id"], result: HELLO_OPERATE });
+        });
+      }
+      const sub = await frame((sent) => sent["method"] === "subscribe");
+      await act(async () => {
+        fake.answer({ jsonrpc: "2.0", id: sub["id"], result: { sub: sub["id"] } });
+      });
+      return await waitForDom(
+        page!,
+        () => {
+          const textarea = page!.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
+          return textarea !== null && !textarea.disabled ? textarea : null;
+        },
+        `composer of ${threadId}`,
+      );
+    };
+
+    try {
+      const first = await open("thr-a");
+      await act(async () => {
+        setTextareaValue(first, "first");
+      });
+      await act(async () => {
+        page!.container.querySelector<HTMLFormElement>("form.fap-composer-row")!
+          .dispatchEvent(new page!.window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+      });
+      const sendCall = await frame((sent) => (sent["params"] as { op?: string } | undefined)?.op === "thread_send");
+
+      await open("thr-b");
+      const reopened = await open("thr-a");
+      expect(reopened.value).toBe("first");
+      await act(async () => {
+        setTextareaValue(reopened, "second");
+      });
+      // the first send's answer arrives after the person moved on to their next message
+      await act(async () => {
+        fake.answer({ jsonrpc: "2.0", id: sendCall["id"], result: { kind: "ok", thread: "thr-a", turn_id: "turn-1" } });
+      });
+      expect(reopened.value).toBe("second");
+
+      await open("thr-b");
+      const again = await open("thr-a");
+      expect(again.value).toBe("second");
+    } finally {
+      await page.render(null);
+      await client.close();
+    }
+  });
+
+  it("keeps a draft typed before the PC's boot id is known once it arrives, and starts over after a restart", async () => {
+    page = openPage("https://ovis.test/");
+    const sockets: ReturnType<typeof fakeSocket>[] = [];
+    const support = linkSupport(
+      () => {
+        const fake = fakeSocket();
+        sockets.push(fake);
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+    const completeConnect = async (fake: ReturnType<typeof fakeSocket>) => {
+      const hello = await fake.next();
+      await act(async () => {
+        fake.answer({ jsonrpc: "2.0", id: hello["id"], result: HELLO_OPERATE });
+      });
+      const sub = await fake.next();
+      await fake.next(); // credit
+      await act(async () => {
+        fake.answer({ jsonrpc: "2.0", id: sub["id"], result: { sub: sub["id"] } });
+      });
+    };
+    const composer = () => page!.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+    const show = async (threadId: string, bootId: string | undefined) => {
+      await page!.render(createElement(FapThreadView, { threadId, bootId, support }));
+      await completeConnect(sockets.at(-1)!);
+    };
+
+    await show("thr-a", undefined);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(page!.window.HTMLTextAreaElement.prototype, "value")!.set!.call(composer(), "typed before health");
+      composer().dispatchEvent(new page!.window.Event("input", { bubbles: true }) as unknown as Event);
+    });
+    const typedIn = composer();
+
+    // the PC's health names its boot: the same PC, so the draft and its composer stay
+    await show("thr-a", "boot-1");
+    expect(composer()).toBe(typedIn);
+    expect(composer().value).toBe("typed before health");
+    await show("thr-b", "boot-1");
+    expect(composer().value).toBe("");
+    await show("thr-a", "boot-1");
+    expect(composer().value).toBe("typed before health");
+
+    // another boot is a restart: nothing typed for the old lifetime carries over
+    await show("thr-a", "boot-2");
+    expect(composer().value).toBe("");
+  });
+
+  it("names the PC in the launcher title before the roster has, and trusts no harness list across a restart", async () => {
+    page = openPage("https://ovis.test/");
+    const sockets: ReturnType<typeof fakeSocket>[] = [];
+    const support = linkSupport(
+      () => {
+        const next = fakeSocket();
+        sockets.push(next);
+        queueMicrotask(() => next.open());
+        return next.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+    const ops = [...HELLO_OPERATE.ops, "thread_list", "thread_create", "harnesses", "models"];
+    const render = (bootId: string) => page!.render(createElement(FapThreadView, { bootId, harness: "codex", support }));
+
+    await render("boot-1");
+    expect(page.container.querySelector(".fap-thread-title")?.textContent).toBe("Agent Link on this PC");
+    const launcher = sockets[0]!;
+    const hello = await launcher.next();
+    await act(async () => {
+      launcher.answer({ jsonrpc: "2.0", id: hello["id"], result: { ...HELLO_OPERATE, ops } });
+    });
+    const calls = [await launcher.next(), await launcher.next()];
+    const listCall = calls.find((sent) => (sent["params"] as { op?: string }).op === "thread_list")!;
+    const harnessesCall = calls.find((sent) => (sent["params"] as { op?: string }).op === "harnesses")!;
+    await act(async () => {
+      launcher.answer({ jsonrpc: "2.0", id: listCall["id"], result: { kind: "ok", threads: [] } });
+      launcher.answer({ jsonrpc: "2.0", id: harnessesCall["id"], result: { kind: "ok", harnesses: ["codex"] } });
+    });
+    const createBtn = await waitForDom(
+      page,
+      () => {
+        const button = page!.container.querySelector<HTMLButtonElement>('[data-testid="fap-new-thread-btn"]');
+        return button !== null && !button.disabled ? button : null;
+      },
+      "create enabled",
+    );
+    await act(async () => {
+      createBtn.click();
+    });
+    const createCall = await launcher.next();
+    await act(async () => {
+      launcher.answer({ jsonrpc: "2.0", id: createCall["id"], result: { kind: "ok", thread: "thr-new", harness: "codex" } });
+    });
+
+    // the PC restarts: the launcher's list was that lifetime's, so the thread asks the new host before models
+    await render("boot-2");
+    const restarted = sockets.at(-1)!;
+    const restartedHello = await restarted.next();
+    expect(restartedHello["method"]).toBe("hello");
+    await act(async () => {
+      restarted.answer({ jsonrpc: "2.0", id: restartedHello["id"], result: { ...HELLO_OPERATE, ops } });
+    });
+    const afterHello = [await restarted.next(), await restarted.next(), await restarted.next()];
+    const ops2 = afterHello.filter((sent) => sent["method"] === "call").map((sent) => (sent["params"] as { op?: string }).op);
+    expect(ops2).toEqual(["harnesses"]);
   });
 
   it("does not send on Enter during IME composition (isComposing, keyCode 229, or compositionstart) and sends on normal Enter", async () => {
