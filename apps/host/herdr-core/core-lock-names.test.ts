@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { canonicalSocket, coreEndpoint, coreLockName, type PathLookup } from "./core-lock.ts";
+import { canonicalSocket, coreEndpoint, coreLockName, type PathLookup, takeCoreLock } from "./core-lock.ts";
 
 /**
  * A case-insensitive volume, simulated (the VMs have none): its entries looked up in any case, and realpath answering
@@ -9,7 +9,7 @@ function volume(entries: readonly string[], caseInsensitive: boolean): PathLooku
   const key = (path: string) => caseInsensitive ? path.toLowerCase() : path;
   const made = new Map(entries.map((entry) => [key(entry), entry]));
   return {
-    lstat: (path) => made.has(key(path)) ? { isSymbolicLink: () => false } : undefined,
+    lstat: (path) => made.has(key(path)) ? { isSymbolicLink: () => false, isDirectory: () => !path.endsWith(".sock") } : undefined,
     readlink: (path) => { throw new Error(`not a link: ${path}`); },
     realpath: (path) => {
       const entry = made.get(key(path));
@@ -27,6 +27,22 @@ it("names one socket for every case spelling of it on a case-insensitive volume,
   expect(canonicalSocket("/users/u/run/New.sock", insensitive)).toBe("/Users/u/Run/New.sock");
   const sensitive = volume([...made, "/Users/u/run", "/Users/u/run/hc.sock"], false);
   expect(canonicalSocket("/Users/u/Run/hc.sock", sensitive)).not.toBe(canonicalSocket("/Users/u/run/hc.sock", sensitive));
+});
+
+it.skipIf(process.platform === "win32")("lets two cold starts that spell a socket not made yet in two cases exclude each other on a case-insensitive volume, and not on a case-sensitive one", () => {
+  // a folder of this run's own: the lock names are the machine's, shared with every other run
+  const run = `Run${process.pid}x${Math.floor(Math.random() * 1e9)}`;
+  const made = ["/Users", "/Users/u", `/Users/u/${run}`];
+  const insensitive = volume(made, true);
+  const first = takeCoreLock(coreEndpoint(`/Users/u/${run}/hc.sock`, "linux", insensitive), "linux");
+  expect(first).not.toBeNull();
+  try { expect(takeCoreLock(coreEndpoint(`/users/U/${run.toUpperCase()}/HC.SOCK`, "linux", insensitive), "linux")).toBeNull(); }
+  finally { first!(); }
+  const sensitive = volume(made, false);
+  const lower = takeCoreLock(coreEndpoint(`/Users/u/${run}/hc.sock`, "linux", sensitive), "linux");
+  const upper = takeCoreLock(coreEndpoint(`/Users/u/${run}/HC.SOCK`, "linux", sensitive), "linux");
+  try { expect({ lower: lower !== null, upper: upper !== null }).toEqual({ lower: true, upper: true }); }
+  finally { lower?.(); upper?.(); }
 });
 
 it("names a Windows pipe's lock in the machine-wide namespace the pipe lives in, one name for every spelling of the pipe", () => {

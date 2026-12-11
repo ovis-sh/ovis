@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { HcConnection } from "../../../packages/hc/connection.ts";
@@ -42,6 +42,17 @@ it.skipIf(!posix)("reads `..` as a lookup does, after a folder link the parent o
   symlinkSync("up/../hc.sock", join(dir, "linked.sock"));
   for (const spelling of [`${dir}/up/../hc.sock`, `${dir}/./up/../hc.sock`, join(dir, "linked.sock")]) {
     expect({ spelling, path: coreEndpoint(spelling, "linux").path }).toEqual({ spelling, path: join(dir, "real", "a", "hc.sock") });
+  }
+});
+
+it.skipIf(!posix)("refuses a path that goes through a file as if it were a folder, in a path given or in a link's target", () => {
+  const dir = folder();
+  mkdirSync(join(dir, "Run"));
+  writeFileSync(join(dir, "Run", "marker"), "");
+  // a lookup fails there (ENOTDIR): a join would make it <dir>/Run/hc.sock, another core than the one named
+  symlinkSync("Run/marker/../hc.sock", join(dir, "linked.sock"));
+  for (const spelling of [`${dir}/Run/marker/../hc.sock`, `${dir}/Run/marker/hc.sock`, join(dir, "linked.sock")]) {
+    expect({ spelling, refused: (() => { try { coreEndpoint(spelling, "linux"); return false; } catch (error) { return error instanceof CoreLockRefusal; } })() }).toEqual({ spelling, refused: true });
   }
 });
 
