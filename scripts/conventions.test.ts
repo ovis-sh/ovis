@@ -1396,7 +1396,7 @@ describe("import cycles", () => {
     expect(inTwo([["a.ts", "b.ts", "c.ts"], ["a.ts", "b.ts"]])).toEqual(['a.ts: in ["a.ts","b.ts","c.ts"] and ["a.ts","b.ts"]', 'b.ts: in ["a.ts","b.ts","c.ts"] and ["a.ts","b.ts"]']);
   });
 
-  it(`adds no cycle of value imports among ${named(host)}, ${named(web)}, ${named(shared)} and ${named(hc)} that ${CYCLES} does not hold`, () => {
+  it(`adds no cycle of value imports among ${named(host)}, ${named(web)}, ${named(shared)}, ${named(hc)} and ${named(relay)} that ${CYCLES} does not hold`, () => {
     const graph = cycleGraph();
     const cycles = importCycles(graph);
     fail(cycles.filter((cycle) => !within(cycle, recorded)).map((cycle) => {
