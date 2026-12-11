@@ -269,7 +269,7 @@ export function createServer(
   // whose identity this account may not even look up (no search permission) is neither repaired nor merged from, and,
   // as it may be this install's, keeps paired devices and tailnet sign-ins out as a held one does
   const siblingSeen = !candidate || !realStateDirectory(candidate) ? null
-    : process.platform !== "win32" && lstatSync(candidate).uid !== process.geteuid?.() ? null
+    : process.platform !== "win32" && lstatSync(candidate, { throwIfNoEntry: false })?.uid !== process.geteuid?.() ? null
     : !searchable(candidate) ? { use: false, refused: `its identity cannot be read (no permission to look inside it). Give your account access to it (chmod u+rwx ${candidate}), or remove it if it is not this install's` }
     : sameIdentity(candidate) ? siblingStatus(candidate) : null;
   const sibling = candidate && siblingSeen?.use === true ? candidate : null;
