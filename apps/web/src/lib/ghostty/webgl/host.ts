@@ -29,6 +29,8 @@ export interface PaneBuffers {
 const RESTORE_WAIT_MS = 1000;
 const LOSSES_IN = 60_000;
 const MAX_LOSSES = 2;
+/** what the backdrop's context asks for; Auto's look at the GPU asks for the same */
+const CONTEXT: WebGLContextAttributes = { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: true, powerPreference: "low-power" };
 /** sessionStorage: the context was lost MAX_LOSSES times in a minute, so Auto draws with DOM for the rest of the session */
 const LOST_KEY = "ovis:renderer-lost";
 
@@ -217,7 +219,7 @@ export class GlHost {
     canvas.setAttribute("aria-hidden", "true");
     // no failIfMajorPerformanceCaveat: a forced WebGL2 must draw on a software GPU too; Auto reads the GPU's name before it makes one (pageGpu).
     // The buffer is kept: a pane draws only when it changed, and every other pane's text must stay on the backdrop
-    const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: true, powerPreference: "low-power" });
+    const gl = canvas.getContext("webgl2", CONTEXT);
     if (!gl) return null;
     if ((gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) < ATLAS_SIZE) return null;
     try {
@@ -522,7 +524,8 @@ let gpu: GpuProbe | undefined;
 let watchingLoss = false;
 function pageGpu(): GpuProbe {
   if (gpu !== undefined) return gpu;
-  const gl = typeof document === "undefined" ? null : document.createElement("canvas").getContext("webgl2");
+  // the attributes the host's context asks for, so the browser picks the GPU the host will draw on
+  const gl = typeof document === "undefined" ? null : document.createElement("canvas").getContext("webgl2", CONTEXT);
   gpu = probeGpu(gl);
   gl?.getExtension("WEBGL_lose_context")?.loseContext();
   return gpu;
@@ -542,7 +545,7 @@ export function pageRenderer(): AutoPick {
     const desktop = typeof matchMedia === "function" && matchMedia("(pointer: fine)").matches;
     const lost = lostThisSession();
     // a phone, or a session that lost its context, never makes a context to look
-    pick = !desktop || lost ? autoRenderer({ renderer: null }, { desktop, lost }) : autoRenderer(pageGpu(), { desktop, lost });
+    pick = autoRenderer(!desktop || lost ? { renderer: null } : pageGpu(), { desktop, lost });
     if (pick.kind === "dom") return pick;
   }
   // asked for even where no host can draw: the renderer then draws with DOM and names why (renderer.ts)

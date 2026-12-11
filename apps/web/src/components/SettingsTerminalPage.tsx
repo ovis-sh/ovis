@@ -44,7 +44,7 @@ export function TerminalPage({ keyBarButtonRef, onEditKeyBar, picturesByDefault,
         </SettingsSelect>
       </SettingsRow>}
       <PredictiveEchoSetting />
-      <SettingsRow label={t("Terminal drawing")} description={t("What draws a terminal's text on this device. Auto draws on the GPU (WebGL2) on a computer with a real graphics chip, and with the page's own text on a phone, a tablet or a software GPU; if the GPU keeps failing, it goes back to the page's text until the tab is reloaded. A terminal opened after a change takes it.")} icon={Cpu} htmlFor="terminal-renderer" reset={["terminalRenderer"]}>
+      <SettingsRow label={t("Terminal drawing")} description={t("What draws a terminal's text on this device. Auto draws on the GPU (WebGL2) on a computer with a real graphics chip, and with the page's own text on a phone, a tablet or a software GPU; if the GPU keeps failing, it goes back to the page's text until this tab is closed. A terminal opened after a change takes it.")} icon={Cpu} htmlFor="terminal-renderer" reset={["terminalRenderer"]}>
         <SettingsSelect id="terminal-renderer" value={settings.terminalRenderer} onChange={(event) => update({ terminalRenderer: RENDERER_CHOICES.find((choice) => choice === event.target.value) ?? "auto" })}>
           <option value="auto">{t("Auto")}</option><option value="webgl2">{t("GPU (WebGL2)")}</option><option value="dom">{t("Page text (DOM)")}</option>
         </SettingsSelect>

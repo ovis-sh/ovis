@@ -5,7 +5,7 @@ import type { DrawnRun, RendererFallback, RendererStyle } from "../renderer.ts";
 import type { Grid, RowSelection, TextLayer } from "../textLayer.ts";
 import { STYLE_BOLD, STYLE_ITALIC, type GhosttyColors, type GhosttyRun } from "../vt.ts";
 import { isColourGlyph, type GlyphAtlas } from "./atlas.ts";
-import { selectionSpans, shownCells } from "./cells.ts";
+import { selectionSpans, shownCells, wideGlyph } from "./cells.ts";
 import { cellLines } from "./lines.ts";
 import { orderMoves, RowSlots } from "./slots.ts";
 import { PASSES, PER_CELL, type BackdropPane, type GlHost, type Pass, type PaneBuffers } from "./host.ts";
@@ -330,7 +330,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
             const fit = cell.wide || mayBePrivateUse(cell.text) ? glyphBox(cell, glyph.natural / dpr, style.fontSize, grid.cellW) : null;
             // the glyph's own advance, never past its slot (the packer's gutter is not cleared when it starts over)
             const inked = Math.min(glyph.w, Math.ceil(glyph.natural));
-            let left = x0, width = Math.min(glyph.w, x1 - x0), source = width, scale = 1;
+            let at = x0, width = Math.min(glyph.w, x1 - x0), source = width, sourceLeft = 0, scale = 1;
             if (fit?.kind === "powerline") {
               width = x1 - x0;
               source = inked;
@@ -339,16 +339,15 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
               width = Math.min(Math.round(glyph.w * scale), x1 - x0);
               source = Math.min(inked, Math.round(width / scale));
             } else if (fit?.kind === "wide") {
-              const drawn = Math.round(inked * fit.scale * fit.stretch);
-              if (drawn <= x1 - x0) {
-                scale = fit.scale;
-                left = x0 + Math.round((x1 - x0 - drawn) / 2);
-                width = drawn;
-                source = inked;
-              }
+              const box = wideGlyph(glyph.natural, fit, left(x + 2) - x0, x1 - x0);
+              scale = fit.scale;
+              at = x0 + box.left;
+              width = box.width;
+              sourceLeft = box.sourceLeft;
+              source = Math.min(box.source, glyph.w - box.sourceLeft);
             }
-            glyphs.push4(left, baseline - Math.round(atlas.baselinePx * scale), width, Math.round(glyph.h * scale));
-            glyphs.push4(glyph.x, glyph.y, source, glyph.h);
+            glyphs.push4(at, baseline - Math.round(atlas.baselinePx * scale), width, Math.round(glyph.h * scale));
+            glyphs.push4(glyph.x + sourceLeft, glyph.y, source, glyph.h);
             glyphs.push4(r, g, b, a);
             glyphs.push1(isColourGlyph(cell.text) ? 1 : 0);
           }

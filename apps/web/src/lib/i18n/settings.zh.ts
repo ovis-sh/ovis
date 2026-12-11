@@ -51,7 +51,7 @@ export const SETTINGS_ZH: Record<string, string> = {
   "Always": "始终",
   "Underline early typing": "先画字符加下划线",
   "Terminal drawing": "终端绘制",
-  "What draws a terminal's text on this device. Auto draws on the GPU (WebGL2) on a computer with a real graphics chip, and with the page's own text on a phone, a tablet or a software GPU; if the GPU keeps failing, it goes back to the page's text until the tab is reloaded. A terminal opened after a change takes it.": "决定此设备上用什么绘制终端文字。自动在有真实图形芯片的电脑上用 GPU（WebGL2）绘制，在手机、平板或软件 GPU 上用页面文字绘制；如果 GPU 反复失败，会在重新加载标签页之前改回页面文字。更改后打开的终端才会使用。",
+  "What draws a terminal's text on this device. Auto draws on the GPU (WebGL2) on a computer with a real graphics chip, and with the page's own text on a phone, a tablet or a software GPU; if the GPU keeps failing, it goes back to the page's text until this tab is closed. A terminal opened after a change takes it.": "决定此设备上用什么绘制终端文字。自动在有真实图形芯片的电脑上用 GPU（WebGL2）绘制，在手机、平板或软件 GPU 上用页面文字绘制；如果 GPU 反复失败，会在关闭此标签页之前改回页面文字。更改后打开的终端才会使用。",
   "GPU (WebGL2)": "GPU（WebGL2）",
   "Page text (DOM)": "页面文字（DOM）",
   "A faint underline under letters drawn before the PC sent them back. It goes once the PC answers.": "在 PC 尚未回显的字符下画一条淡下划线，PC 回应后消失。",

@@ -29,8 +29,10 @@ export interface AutoPick { readonly kind: RendererKind; readonly reason?: "cont
  * on a software GPU or with no WebGL2, and for the rest of the session once the context was lost again and again.
  */
 export function autoRenderer(probe: GpuProbe, page: { readonly desktop: boolean; readonly lost: boolean }): AutoPick {
-  if (!page.desktop || pickRenderer(probe) === "dom") return { kind: "dom" };
-  return page.lost ? { kind: "dom", reason: "context-lost" } : { kind: "webgl2" };
+  if (!page.desktop) return { kind: "dom" };
+  // before the GPU: a session that lost its context makes none to read the GPU's name
+  if (page.lost) return { kind: "dom", reason: "context-lost" };
+  return { kind: pickRenderer(probe) };
 }
 
 /** Settings > Terminal's choice */
@@ -46,11 +48,14 @@ export function storedChoice(stored: string | null): RendererChoice {
   return RENDERER_CHOICES.find((choice) => choice === value) ?? "auto";
 }
 
-/** Reads the GPU name from the page's one context: the unmasked renderer where the browser gives it, else the masked one. */
+/**
+ * Reads the GPU name from a context: the unmasked renderer only. A browser that hides it gives a generic masked name
+ * ("WebKit WebGL") that a software GPU gives too, so it names no GPU and Auto keeps the DOM.
+ */
 export function probeGpu(gl: WebGL2RenderingContext | null): GpuProbe {
-  if (!gl) return { renderer: null };
-  const info = gl.getExtension("WEBGL_debug_renderer_info");
-  const name: unknown = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+  const info = gl?.getExtension("WEBGL_debug_renderer_info");
+  if (!gl || !info) return { renderer: null };
+  const name: unknown = gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
   return { renderer: typeof name === "string" ? name : null };
 }
 
@@ -58,6 +63,7 @@ export const RENDERER_KEY = "ovis:renderer";
 
 /** The force switch: `?renderer=dom|webgl2` in the address, else Settings' choice (`localStorage["ovis:renderer"]`), else none (Auto). */
 export function forcedRenderer(search: string, stored: string | null): RendererKind | null {
-  const asked = new URLSearchParams(search).get("renderer") ?? storedChoice(stored);
+  const addressed = new URLSearchParams(search).get("renderer");
+  const asked = addressed === "dom" || addressed === "webgl2" ? addressed : storedChoice(stored);
   return asked === "dom" || asked === "webgl2" ? asked : null;
 }

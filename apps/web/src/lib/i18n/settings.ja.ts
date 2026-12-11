@@ -51,7 +51,7 @@ export const SETTINGS_JA: Record<string, string> = {
   "Always": "常に",
   "Underline early typing": "先に描いた文字に下線",
   "Terminal drawing": "ターミナルの描画",
-  "What draws a terminal's text on this device. Auto draws on the GPU (WebGL2) on a computer with a real graphics chip, and with the page's own text on a phone, a tablet or a software GPU; if the GPU keeps failing, it goes back to the page's text until the tab is reloaded. A terminal opened after a change takes it.": "このデバイスでターミナルの文字を何で描くかを決めます。自動は、実際のグラフィックチップがあるコンピューターではGPU(WebGL2)で、スマートフォン・タブレットやソフトウェアGPUではページの文字で描きます。GPUが失敗し続けると、タブを再読み込みするまでページの文字に戻ります。変更後に開いたターミナルから適用されます。",
+  "What draws a terminal's text on this device. Auto draws on the GPU (WebGL2) on a computer with a real graphics chip, and with the page's own text on a phone, a tablet or a software GPU; if the GPU keeps failing, it goes back to the page's text until this tab is closed. A terminal opened after a change takes it.": "このデバイスでターミナルの文字を何で描くかを決めます。自動は、実際のグラフィックチップがあるコンピューターではGPU(WebGL2)で、スマートフォン・タブレットやソフトウェアGPUではページの文字で描きます。GPUが失敗し続けると、このタブを閉じるまでページの文字に戻ります。変更後に開いたターミナルから適用されます。",
   "GPU (WebGL2)": "GPU(WebGL2)",
   "Page text (DOM)": "ページの文字(DOM)",
   "A faint underline under letters drawn before the PC sent them back. It goes once the PC answers.": "PC がまだ返していない文字の下に薄い下線を引きます。PC が応えると消えます。",
