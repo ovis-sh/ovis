@@ -90,6 +90,7 @@ export const RUNTIME_MOVE_JA: Record<string, string> = {
   "Bring everything in once all work is done": "作業がすべて終わったらまとめて取り込む",
   "herdr's work now runs in the app. herdr keeps its own shells as they were.": "herdr の作業はアプリで動いています。herdr のシェルはそのまま残ります。",
   "End each command and close each agent marked above in herdr yourself; the import goes on by itself once nothing runs there.": "上に示したコマンドとエージェントは herdr で手動で終了するか閉じてください。herdr で何も動いていなければ自動で取り込みます。",
+  "herdr stopped answering, so the import stopped before anything was built.": "herdr が応答しなくなったため、何も作る前に取り込みを止めました。",
   "See the last import…": "前回の取り込みを見る…",
   "Some terminals the import started in the app may still run.": "取り込みがアプリで開いたターミナルの一部が、まだ動いているかもしれません。",
   "Some terminals the move started on herdr-core may still run.": "移行が herdr-core で開いたターミナルの一部が、まだ動いているかもしれません。",

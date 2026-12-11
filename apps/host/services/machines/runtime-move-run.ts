@@ -279,11 +279,12 @@ async function rollBack(journal: MoveJournal, source: MoveSource | null, destina
   try { await destination.endMove(id); } catch { destinationClear = false; }
   // what the move started there may still run, whether or not it ended anything in the source
   if (!destinationClear) journal.uncleared = true;
+  // an import ends nothing in herdr (no source, nothing in `ended`): there is nothing to reopen
+  if (source === null) return;
   for (const entry of journal.ended) {
     // a copy on herdr-core not proven gone, an agent back in the pane, or the conversation running in
     // another pane: starting it again could run one conversation twice, so it is left to the person
     if (!destinationClear) { journal.left.push({ pane_id: entry.pane_id, agent: entry.agent, why: "herdr_core_not_cleared" }); continue; }
-    if (source === null) { journal.left.push({ pane_id: entry.pane_id, agent: entry.agent, why: "read_only" }); continue; }
     try {
       let now = await source.pane(entry.pane_id);
       for (const deadline = clock() + settleMs; now && !(now.agent === null && now.shellInFront === true) && clock() < deadline;) {

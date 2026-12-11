@@ -90,6 +90,7 @@ export const RUNTIME_MOVE_ZH: Record<string, string> = {
   "Bring everything in once all work is done": "所有工作结束后一次性导入",
   "herdr's work now runs in the app. herdr keeps its own shells as they were.": "herdr 的工作现在在应用中运行。herdr 自己的 Shell 保持原样。",
   "End each command and close each agent marked above in herdr yourself; the import goes on by itself once nothing runs there.": "请在 herdr 中手动结束上面标出的命令、关闭上面标出的 Agent，herdr 中没有任何运行后会自动导入。",
+  "herdr stopped answering, so the import stopped before anything was built.": "herdr 不再响应，因此导入在创建任何内容之前就停止了。",
   "See the last import…": "查看上次导入…",
   "Some terminals the import started in the app may still run.": "导入在应用中打开的部分终端可能仍在运行。",
   "Some terminals the move started on herdr-core may still run.": "迁移在 herdr-core 上打开的部分终端可能仍在运行。",

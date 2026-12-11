@@ -59,8 +59,9 @@ export interface MovePlan {
  * Why no move is offered: the server does not serve herdr, the PC has no herdr-core or the runtime
  * cannot be switched from here, or the Herdr app is installed and may arrange the core itself.
  * `no_herdr_tui`: the desktop app's import finds no herdr on this PC, or none answering on the socket it found.
+ * `herdr_socket_link`: herdr's socket file is itself a link, so the import could not share its lock with an Ovis serving that herdr.
  */
-export type MoveUnavailable = "not_herdr" | "no_herdr_core" | "runtime_locked" | "herdr_app" | "no_herdr_tui";
+export type MoveUnavailable = "not_herdr" | "no_herdr_core" | "runtime_locked" | "herdr_app" | "no_herdr_tui" | "herdr_socket_link";
 
 /**
  * Where the move is: `idle` (none asked for), `waiting` (asked for; it goes by itself once no pane is

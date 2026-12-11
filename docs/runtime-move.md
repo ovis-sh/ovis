@@ -83,7 +83,9 @@ for the person to end it in herdr (End, Force end and End all are not offered, a
 them). A start pins the herdr its plan was read from (its socket's real path, behind any linked folder) together
 with that herdr's move lock, so an Ovis serving that herdr does not move it meanwhile; if discovery later
 resolves to another herdr, the wait is dropped and nothing is built. A herdr whose socket is still there
-but answers nothing offers no import, and an interrupted one is still shown. The import builds only on the core the app's server has held since it
+but answers nothing offers no import, ends a waiting one (nothing is built yet, and its lock is let go of),
+and an interrupted one is still shown. A socket file that is itself a link is refused: an Ovis serving herdr
+by that name locks the link's folder, so the two locks would not exclude each other. The import builds only on the core the app's server has held since it
 started, never on one hc's settings name later, and none is started without one. Its journal is kept as
 `runtime-move-import.json`, so an import a crash interrupted is shown after the app comes back on another
 port, and while herdr is closed. A rollback that cannot confirm the app's copies are gone says so. The

@@ -90,6 +90,7 @@ export const RUNTIME_MOVE_KO: Record<string, string> = {
   "Bring everything in once all work is done": "작업이 모두 끝나면 한꺼번에 가져오기",
   "herdr's work now runs in the app. herdr keeps its own shells as they were.": "이제 herdr의 작업이 앱에서 돌고 있습니다. herdr의 셸은 그대로 남아 있습니다.",
   "End each command and close each agent marked above in herdr yourself; the import goes on by itself once nothing runs there.": "위에 표시된 명령과 에이전트는 herdr에서 직접 끝내거나 닫아 주세요. herdr에서 아무것도 돌지 않으면 자동으로 가져옵니다.",
+  "herdr stopped answering, so the import stopped before anything was built.": "herdr가 응답하지 않아, 아무것도 만들기 전에 가져오기를 멈췄습니다.",
   "See the last import…": "지난 가져오기 보기…",
   "Some terminals the import started in the app may still run.": "가져오기가 앱에 열어 둔 터미널 일부가 아직 돌고 있을 수 있습니다.",
   "Some terminals the move started on herdr-core may still run.": "이동이 herdr-core에 열어 둔 터미널 일부가 아직 돌고 있을 수 있습니다.",

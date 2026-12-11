@@ -404,7 +404,9 @@ export function moveService(given: MoveServiceOptions): MoveService {
   };
   const plan = async (): Promise<MovePlan> => {
     const at = herdrAt();
-    const current = await planMove(await deps.snapshot(), facts);
+    // one plan reads one herdr: its snapshot and every pane's process at the address taken for it, never looked up again
+    const reads = at === undefined || options.stopDeps !== undefined ? deps : herdrStopDeps(() => at);
+    const current = await planMove(await reads.snapshot(), { ...facts, processInfo: reads.processInfo });
     // an import's plan names the herdr it was read from: the same panes read from another herdr are another plan
     return at === undefined ? current : { ...current, revision: Bun.hash(`${current.revision}\0${at}`).toString(36) };
   };
@@ -477,18 +479,22 @@ export function moveService(given: MoveServiceOptions): MoveService {
       if (held === lock) release();
     }
   };
-  /** a waiting import whose herdr discovery now finds elsewhere: dropped, never followed there. The plan it waited on, if it dropped one */
-  const dropMovedSource = (): MovePlan | null => {
-    if (status.state !== "waiting" || !sourceMoved()) return null;
-    const dropped = confirmed;
+  /** the plan a wait dropped for a moved herdr was confirmed on: told with that result until a new start, never one read from the moved herdr */
+  let droppedPlan: MovePlan | null = null;
+  /** an import's wait ended before anything was built: its lock let go, the reason said */
+  const endWait = (reason: "source_changed" | "herdr_stopped"): void => {
+    if (reason === "source_changed") droppedPlan = confirmed;
     generation++;
     if (timer) clearTimeout(timer);
     timer = null;
     confirmed = null;
     tries.clear();
-    status = { state: "rolled_back", reason: "source_changed", left: [] };
+    status = { state: "rolled_back", reason, left: [] };
     release();
-    return dropped;
+  };
+  /** a waiting import whose herdr discovery now finds elsewhere: dropped, never followed there */
+  const dropMovedSource = (): void => {
+    if (status.state === "waiting" && sourceMoved()) endWait("source_changed");
   };
   const look = async (wait: number): Promise<void> => {
     timer = null;
@@ -506,7 +512,10 @@ export function moveService(given: MoveServiceOptions): MoveService {
         await go(current);
         return;
       }
-    } catch { }
+    } catch (error) {
+      // herdr died and left its socket: the import's wait ends, and its lock is let go of
+      if (importing && error instanceof HerdrError && wait === generation && status.state === "waiting") { endWait("herdr_stopped"); return; }
+    }
     if (wait === generation && status.state === "waiting") timer = setTimeout(() => void look(wait), WAIT_LOOK_MS);
   };
   const stillWaiting = (wait: number): boolean => !stopped && wait === generation && status.state === "waiting";
@@ -616,9 +625,9 @@ export function moveService(given: MoveServiceOptions): MoveService {
   return {
     read: async () => {
       if (status.state === "moving" && status.step === "switching" && !running) status = settle();
-      // the wait just dropped is told with the plan it waited on: this read follows the moved herdr no more than the wait did
-      const dropped = dropMovedSource();
-      if (dropped !== null) return { available: true, plan: dropped, status, mode: "import" };
+      // a wait dropped for a moved herdr, here or by the wait's own timer, is told with the plan it waited on
+      dropMovedSource();
+      if (droppedPlan !== null && status.state === "rolled_back") return { available: true, plan: droppedPlan, status, mode: "import" };
       const mode = importing ? { mode: "import" as const } : {};
       const reason = unavailable();
       if (reason !== null) {
@@ -629,7 +638,11 @@ export function moveService(given: MoveServiceOptions): MoveService {
       try { current = await plan(); } catch (error) {
         // herdr died and left its socket entry: the import's own result (an interrupted one, say) needs no plan, and no
         // new import is offered until one can be read
-        if (importing && error instanceof HerdrError) return { available: false, reason: "no_herdr_tui", status, ...mode };
+        if (importing && error instanceof HerdrError) {
+          // a wait cannot go on without herdr: it ends, so its lock is let go of and Cancel is no longer needed
+          if (status.state === "waiting") endWait("herdr_stopped");
+          return { available: false, reason: "no_herdr_tui", status, ...mode };
+        }
         throw error;
       }
       // an earlier import's terminals are the person's work in the app: never offered to end; a new import refuses beside them
@@ -668,7 +681,7 @@ export function moveService(given: MoveServiceOptions): MoveService {
         const refused = refusalOf(await lookAtEarlier(importing ? probe.core : undefined));
         if (refused !== null) return refused;
         // a new start after a move a stopped server left: the person has seen it; it is set aside, never deleted
-        if (status.state === "interrupted" || status.state === "rolled_back") { setAsideJournal(options.stateDir, key); status = { state: "idle" }; }
+        if (status.state === "interrupted" || status.state === "rolled_back") { setAsideJournal(options.stateDir, key); status = { state: "idle" }; droppedPlan = null; }
         // the herdr the plan is read from now is the one the wait and the run keep, with its lock
         if (importFrom !== undefined) {
           const found = importFrom.source();

@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { lstatSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { herdrConfigPath } from "../../../../packages/hc/config-file.ts";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
@@ -143,12 +143,15 @@ export function moveUnavailable(serving: RuntimeName, facts: HerdrRuntimeFacts |
 }
 
 /**
- * Why the desktop app's import is not offered: no herdr socket on this PC, or Windows, where the wait's End reaches
- * Unix process groups and the move's lock refuses (runtime-move-lock.ts).
+ * Why the desktop app's import is not offered: no herdr socket on this PC, Windows, where the wait's End reaches
+ * Unix process groups and the move's lock refuses (runtime-move-lock.ts), or a socket file that is itself a link: an
+ * Ovis serving herdr by that name takes the move lock in the link's folder (moveLockPath), the import in the real one, so
+ * the two would not exclude each other. A linked folder on the way is fine: both resolve it alike.
  */
 export function importUnavailable(herdrSocket: string | null, platform: NodeJS.Platform = process.platform): MoveUnavailable | null {
   if (platform === "win32") return "runtime_locked";
-  return herdrSocket === null ? "no_herdr_tui" : null;
+  if (herdrSocket === null) return "no_herdr_tui";
+  try { return lstatSync(herdrSocket).isSymbolicLink() ? "herdr_socket_link" : null; } catch { return null; }
 }
 
 /**
