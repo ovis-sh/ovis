@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { corePids, isolatedHcEnv, stopTestCores } from "../../../../scripts/test-hc.ts";
+import { privateTestHerdr } from "../../../../scripts/test-herdr.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MovePlan } from "../../../../packages/protocol/runtime-move.ts";
@@ -101,6 +102,27 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
     expect((await sessionSnapshot()).panes.filter((pane) => ours.has(pane.pane_id))).toHaveLength(3);
   }, TEST_MS);
 
+  // the route moves a whole herdr session: a pane another run left at work in the shared test session (one killed
+  // before its cleanup, say) would hold every move here at "waiting", so these run on a herdr session of their own
+  let foreign: string | null = null;
+  let own: { socket: string; stop: () => Promise<void> } | null = null;
+  const sharedSocket = process.env["HERDR_SOCKET"];
+  beforeAll(async () => {
+    const left = await workspaceCreate({ cwd: root, label: "another-run" });
+    foreign = left.workspace.workspace_id;
+    await herdrRpc("pane.report_agent", { pane_id: left.root_pane.pane_id, source: "manual", agent: "codex", state: "working" });
+    own = await privateTestHerdr(join(root, "own-herdr"));
+  }, TEST_MS);
+  afterAll(async () => {
+    process.env["HERDR_SOCKET"] = sharedSocket;
+    await own?.stop();
+    if (foreign) await workspaceClose(foreign).catch(() => undefined);
+  }, TEST_MS);
+  const onOwnHerdr = async <T>(run: () => Promise<T>): Promise<T> => {
+    process.env["HERDR_SOCKET"] = own!.socket;
+    try { return await run(); } finally { process.env["HERDR_SOCKET"] = sharedSocket; }
+  };
+
   const facts: HerdrRuntimeFacts = { serving: "herdr", source: "detected", tui: { installed: true, running: true }, app_installed: false, switch_to: "herdr-core", locked: null };
   async function viaRoute(answer: { ok: true } | { ok: false; status: number; code: string; message: string }) {
     const asked: unknown[] = [];
@@ -133,7 +155,7 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
   }
   const live = async () => (await hc!.call("terminal.list", { all: true })).terminals.filter((terminal) => terminal.state === "live" && terminal.labels?.["ovis.move"]);
 
-  it("waits for a pane at work, goes once it is done, builds everything on herdr-core and switches", async () => {
+  it("waits for a pane at work, goes once it is done, builds everything on herdr-core and switches", () => onOwnHerdr(async () => {
     const before = new Set((await live()).map((terminal) => terminal.address));
     const { status, asked } = await viaRoute({ ok: true });
     expect(status).toEqual({ state: "done" });
@@ -141,9 +163,9 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
     const built = (await live()).filter((terminal) => !before.has(terminal.address));
     expect(built.length).toBe((await sessionSnapshot()).panes.length + 1);
     for (const terminal of built) await hc!.call("terminal.kill", { terminal: terminal.address });
-  }, TEST_MS);
+  }), TEST_MS);
 
-  it("ends everything it built on herdr-core when the launcher refuses the switch, and leaves herdr as it was", async () => {
+  it("ends everything it built on herdr-core when the launcher refuses the switch, and leaves herdr as it was", () => onOwnHerdr(async () => {
     const before = new Set((await live()).map((terminal) => terminal.address));
     const panesBefore = (await sessionSnapshot()).panes.length;
     const { status, asked, pane } = await viaRoute({ ok: false, status: 409, code: "runtime_locked", message: "locked" });
@@ -152,7 +174,7 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
     expect((await live()).filter((terminal) => !before.has(terminal.address))).toEqual([]);
     expect((await sessionSnapshot()).panes.length).toBe(panesBefore);
     expect(pane).not.toBe("");
-  }, TEST_MS);
+  }), TEST_MS);
 
   // a resumed agent in a split whose folder is gone: its shell starts home, not in the first pane's folder,
   // and the move goes on only once the agent runs the conversation it was given

@@ -172,14 +172,50 @@ export async function useTestHerdr(): Promise<string | null> {
 }
 
 async function startTestHerdr(herdr: string, socket: string): Promise<string> {
+  await serveTestHerdr(herdr, socket);
+  process.env["HERDR_SOCKET"] = socket;
+  return socket;
+}
+
+/** The environment a test herdr server at `socket` runs and is stopped in: none of this process's herdr or agent variables. */
+function serverEnv(socket: string): { clean: Record<string, string | undefined>; own: Record<string, string> } {
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(HERDR|OMO|SENPI|PI)_/.test(name)));
+  return { clean, own: { XDG_CONFIG_HOME: testConfigHome(socket), XDG_STATE_HOME: join(dirname(socket), "state"), HERDR_SOCKET_PATH: socket } };
+}
+
+/**
+ * A herdr server of a test file's own, at `dir`/herdr.sock, set up as the shared test session is: for a test that reads
+ * a whole session (a runtime move plans every pane), which a pane another run left in the shared one would change.
+ * `stop` ends it; the file points HERDR_SOCKET at `socket` itself, and back.
+ */
+export async function privateTestHerdr(dir: string): Promise<{ socket: string; stop: () => Promise<void> }> {
+  const herdr = herdrBinary();
+  if (!herdr) throw new Error("no herdr to start a session of its own (OVIS_HERDR_BIN, or herdr on PATH)");
+  mkdirSync(dir, { recursive: true });
+  const socket = join(dir, "herdr.sock");
+  await serveTestHerdr(herdr, socket);
+  return {
+    socket,
+    stop: async () => {
+      const { clean, own } = serverEnv(socket);
+      Bun.spawnSync([herdr, "server", "stop"], { env: { ...clean, ...own } });
+      for (const deadline = Date.now() + 15_000; await answers(socket);) {
+        if (Date.now() > deadline) throw new Error(`The test herdr at ${socket} did not stop`);
+        await Bun.sleep(100);
+      }
+    },
+  };
+}
+
+/** Starts the test herdr at `socket` unless a server set up as this one answers there, and gives it a resident workspace. */
+async function serveTestHerdr(herdr: string, socket: string): Promise<void> {
   // herdr runs every plugin in its config folder's plugins.json (XDG_CONFIG_HOME/herdr), in each server it starts:
   // the user's installed Ovis would start the user's own Ovis from inside this session. The server reads a
   // config and state folder of its own instead (no plugins, nor the user's config.toml, nor writes to the user's
   // state), and listens where the session's socket is (HERDR_SOCKET_PATH), so `herdr --session <name> server stop`
   // still stops it. This process stops it by that socket too, whichever herdr answers there.
   const config = testConfigHome(socket);
-  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(HERDR|OMO|SENPI|PI)_/.test(name)));
-  const own = { XDG_CONFIG_HOME: config, XDG_STATE_HOME: join(dirname(socket), "state"), HERDR_SOCKET_PATH: socket };
+  const { clean, own } = serverEnv(socket);
   // an empty ZDOTDIR: a pane's zsh (macOS's login shell) reads none of the user's own files,
   // where a shell integration can start a CLI herdr takes for an agent, ending the agent a test
   // reported, or set a title that names the pane's tab
@@ -192,7 +228,7 @@ async function startTestHerdr(herdr: string, socket: string): Promise<string> {
   if ((!existsSync(zdotdir) || !existsSync(config) || (standIns !== null && !existsSync(join(standIns, "muse"))) || await runsPlugins(socket)) && await answers(socket)) {
     Bun.spawnSync([herdr, "server", "stop"], { env: { ...clean, ...own } });
     for (const deadline = Date.now() + 15_000; await answers(socket);) {
-      if (Date.now() > deadline) throw new Error(`The test herdr session "${TEST_SESSION}" did not stop`);
+      if (Date.now() > deadline) throw new Error(`The test herdr at ${socket} did not stop`);
       await Bun.sleep(100);
     }
   }
@@ -218,15 +254,13 @@ async function startTestHerdr(herdr: string, socket: string): Promise<string> {
     }).unref();
     const deadline = Date.now() + 15_000;
     while (!(existsSync(socket) && await answers(socket))) {
-      if (Date.now() > deadline) throw new Error(`The test herdr session "${TEST_SESSION}" did not start; see ${join(dirname(socket), "test-server.log")}`);
+      if (Date.now() > deadline) throw new Error(`The test herdr at ${socket} did not start; see ${join(dirname(socket), "test-server.log")}`);
       await Bun.sleep(100);
     }
   }
   if ((await sessionSnapshot(socket)).workspaces.length === 0) {
     await workspaceCreate({ cwd: homedir(), label: "ovis-test-resident" }, socket);
   }
-  process.env["HERDR_SOCKET"] = socket;
-  return socket;
 }
 
 await useTestHerdr();
