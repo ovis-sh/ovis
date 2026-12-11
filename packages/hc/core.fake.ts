@@ -285,7 +285,7 @@ export class FakeHcCore {
   onStart: ((program: FakeProgram) => void) | null = null;
   /** told every call as it arrives, before it is answered: a test waits here for a client to reach a step */
   heard: ((method: string, params: Record<string, unknown>) => void) | null = null;
-  private readonly exec?: (params: MachineExecParams) => ExecResult;
+  private readonly exec?: ((params: MachineExecParams) => ExecResult) | undefined;
   private readonly corePid: number | undefined;
   private readonly version: string;
   private readonly features: readonly string[];
