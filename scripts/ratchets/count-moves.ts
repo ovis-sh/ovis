@@ -282,8 +282,9 @@ export function countChanges(base: string, rule: MoveRule, cwd: string = repo): 
 
 /**
  * `record`, a count record now, with the moves since the ratchets' base written in, as every writer of moves writes
- * them. Each entry of a file the change touches (`changed`, or above its entry) is written again from the base, never
- * from what an earlier run wrote: its entry at the base (`before`; a file renamed or copied since, by `renames`, the
+ * them. Each entry of a file the change touches (`changed`, above its entry, or one the record raises above the base,
+ * though its file is gone since and git lists no change of it) is written again from the base, never from what an
+ * earlier run wrote: its entry at the base (`before`; a file renamed or copied since, by `renames`, the
  * one of the path it came from, less what the files before it that take that entry hold, its own path first) and what
  * `moved` says moved into it, never above its count (`now`). The record that comes out passes raisedAbove, and with
  * `oneTaker` lets no two files take one base entry (claimedTwice): a file whose credit or share the check refuses keeps
@@ -297,6 +298,7 @@ export function carried(record: Readonly<Record<string, number>>, before: Readon
   const count = (file: string): number => now[file] ?? 0;
   const touched = new Set([...changed].filter((file) => file in record || count(file) > 0));
   for (const file of Object.keys(now)) if (count(file) > (record[file] ?? 0)) touched.add(file);
+  for (const [file, entry] of Object.entries(record)) if (entry > (before[from(file)] ?? 0)) touched.add(file);
   const order = [...touched].sort((x, y) => Number(from(x) !== x) - Number(from(y) !== y) || (x < y ? -1 : x > y ? 1 : 0));
   const claimed = new Set(order.filter((file) => (record[file] ?? 0) > (before[from(file)] ?? 0)));
   const refused = new Set<string>();
