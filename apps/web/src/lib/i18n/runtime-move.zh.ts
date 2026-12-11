@@ -1,11 +1,10 @@
 /**
  * Simplified Chinese for the keys only the move to herdr-core uses:
- * components/RuntimeMove.tsx, components/RuntimeMoveViews.tsx, lib/runtimeMove.ts.
+ * components/RuntimeMove.tsx, components/RuntimeMoveViews.tsx, components/RuntimeMovePrevious.tsx, lib/runtimeMove.ts.
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const RUNTIME_MOVE_ZH: Record<string, string> = {
   "Move everything to herdr-core": "全部迁移到 herdr-core",
-  "Install herdr-core and move everything": "安装 herdr-core 并全部迁移",
   "Installs herdr-core {version} into ~/.local/bin, then shows what moves before anything does.": "将 herdr-core {version} 安装到 ~/.local/bin,然后先显示将迁移的内容。",
   "Install and move…": "安装并迁移…",
   "Could not install: {detail}": "无法安装:{detail}",
@@ -66,6 +65,19 @@ export const RUNTIME_MOVE_ZH: Record<string, string> = {
   "Running on herdr-core.": "正在 herdr-core 上运行。",
   "The server was switching its runtime.": "服务器正在切换运行时。",
   "An agent did not reopen its conversation on herdr-core.": "有代理未能在 herdr-core 上重新打开同一对话。",
-  "Every workspace, tab and agent reopens on herdr-core, all at once, after a list shows what moves. Scrollback and programs running in shells do not come along.": "所有工作区、标签页和 Agent 会一次性在 herdr-core 上重新打开，开始前会先列出要迁移的内容。历史输出（回滚缓冲）和 Shell 中运行的程序不会迁移。",
+  "Switch the view only, without moving": "不迁移，只切换显示",
   "Installing…": "正在安装…",
+  "An earlier move left one terminal running on herdr-core. Move again once it is ended, so nothing is copied twice.": "之前的迁移在 herdr-core 上留下了 1 个仍在运行的终端。为避免重复创建，请先结束它，再重新迁移。",
+  "An earlier move left {n} terminals running on herdr-core. Move again once they are ended, so nothing is copied twice.": "之前的迁移在 herdr-core 上留下了 {n} 个仍在运行的终端。为避免重复创建，请先结束它们，再重新迁移。",
+  "A program runs in these, so Ovis leaves them alone. End them on herdr-core first, for example after switching the view to herdr-core:": "以下终端中有程序在运行，Ovis 不会动它们。请先在 herdr-core 上结束它们，例如先把视图切换到 herdr-core：",
+  "Ends these shells on herdr-core. When Ovis last looked, only the shell was in front in each; a line typed there and not run is lost:": "将结束 herdr-core 上的以下 Shell。Ovis 上次查看时，每个前台都只有 Shell；已输入但未运行的内容会丢失：",
+  "End the shell…": "结束 Shell…",
+  "End {n} shells…": "结束 {n} 个 Shell…",
+  "Ovis could not check herdr-core for terminals an earlier move left there, so it does not move now. Look again in a moment.": "无法检查之前的迁移是否在 herdr-core 上留下了终端，因此现在不迁移。请稍后再查看。",
+  "One of them was left by a move from another Ovis on this PC: end it on herdr-core yourself.": "其中 1 个是本 PC 上另一个 Ovis 迁移时留下的：请在 herdr-core 上自行结束。",
+  "{n} of them were left by moves from another Ovis on this PC: end those on herdr-core yourself.": "其中 {n} 个是本 PC 上另一个 Ovis 迁移时留下的：请在 herdr-core 上自行结束。",
+  "One changed since you looked and was left running.": "您查看后有 1 个发生了变化，已保留。",
+  "{n} changed since you looked and were left running.": "您查看后有 {n} 个发生了变化，已保留。",
+  "An earlier move's terminals still run on herdr-core.": "之前迁移的终端仍在 herdr-core 上运行。",
+  "herdr-core could not be checked for an earlier move's terminals.": "无法检查 herdr-core 上是否有之前迁移的终端。",
 };

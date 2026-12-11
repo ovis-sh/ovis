@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { asCodexTitle, codexOpenRollout, codexProcessesOf, codexTranscriptPath, limitCodexHistoryForTests, windowsShellCodex } from "./codex.ts";
+import { asCodexTitle, codexOpenRollout, codexProcessesOf, codexTranscriptPath, windowsShellCodex } from "./codex.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
 import * as codexModule from "./codex.ts";
 import * as conversationModule from "../../panes/conversation.ts";
@@ -15,6 +15,7 @@ import * as tmux from "./tmux-terminal.ts";
 import * as restartManager from "../../platform/windows-restart-manager.ts";
 import * as herdr from "../../herdr/client.ts";
 import { paneTranscript } from "../../panes/conversation.ts";
+import { limitCodexHistoryForTests } from "./codex-held-threads.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 
 const thread = "01a0c7a1-56d9-7e20-9f08-f7a2d973bc01";
@@ -1452,7 +1453,7 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
   };
   /** an `ss` that names no unix peer, as on a kernel built without CONFIG_UNIX_DIAG */
   const kernelWithoutUnixDiag = () => ssThrough(`$1 == "u_str" { $NF = 0 } { print }`);
-  /** A folder as Ovis writes one for a Codex launch (approvals/codex.ts launch), which outlives an Ovis restart. */
+  /** A folder as Ovis writes one for a Codex launch (approvals/codex-servers.ts launch), which outlives an Ovis restart. */
   const launchFolder = () => {
     const dir = join(root, "ovis-codex-a1b2c3");
     mkdirSync(dir, { mode: 0o700 });
