@@ -209,6 +209,13 @@ describe("shared preferences", () => {
     expect(new PreferenceStore(dir).get()).toEqual(named({ revision: 4, settings: { showThinking: false, theme: "dark", agentOrder: "activity" }, pins: [], muted_panes: [] }));
   });
 
+  it("keeps the move suggestion's dismissal for every browser of this PC, across a restart", async () => {
+    const dir = root();
+    const answer = await put(new PreferenceStore(dir), JSON.stringify({ settings: { moveSuggestionDismissed: true } }));
+    expect((await answer.json()).settings).toEqual({ moveSuggestionDismissed: true });
+    expect(new PreferenceStore(dir).get().settings).toEqual({ moveSuggestionDismissed: true });
+  });
+
   it("refuses what is not a preferences document", async () => {
     const store = new PreferenceStore(root());
     expect((await put(store, "{")).status).toBe(400);
