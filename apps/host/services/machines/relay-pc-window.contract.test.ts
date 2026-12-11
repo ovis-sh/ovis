@@ -640,13 +640,31 @@ test("only the own window may close a temporary PC; closing an open one drops it
   const gone = spyOn(source.app.context.services.core.push, "gone");
   cleanup.push(() => gone.mockRestore());
 
-  const beforeClose = notices.latest();
+  // the window is told of the drop by a new notice whose roster read no longer names the PC; a notice of any other
+  // roster change reads it still there and is not taken for the close's (the end of its events has its own test)
+  const reads: boolean[] = [];
+  const firstRead = deferred<void>();
+  const toldOfDrop = (async () => {
+    for (let told = notices.latest();;) {
+      const next = await notices.after(told);
+      if (next === null) throw new Error("The window's machine events ended before it was told of the drop");
+      told = next;
+      const named = (await roster()).includes(machine.id);
+      reads.push(named);
+      firstRead.resolve();
+      if (!named) return;
+    }
+  })();
+  // another change of the roster before the close: the PC renamed
+  expect((await request(`/api/machines/${machine.id}`, "PATCH", { name: "Renamed" })).status).toBe(200);
+  await bounded(firstRead.promise);
+  expect(reads[0]).toBe(true);
+
   const closing = await request(`${routes}/close`, "POST", closeBody);
   expect(closing.status).toBe(200);
   expect(await closing.json()).toEqual({ ok: true });
   await bounded(closed.promise);
-  // the window is told of the drop by a new notice before it reads the roster (the end of its events has its own test)
-  expect(await notices.after(beforeClose)).toBeGreaterThan(beforeClose);
+  await bounded(toldOfDrop);
   expect(await roster()).not.toContain(machine.id);
   expect(gone.mock.calls.some(([panes, , id]) => id === machine.id && panes.length === 0)).toBe(true);
 
