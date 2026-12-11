@@ -7,8 +7,10 @@
 //   bun scripts/ratchets/lint.ts <oxlint flags> <folders>   what package.json's lint script runs
 //   bun scripts/ratchets/lint.ts --measure <category>       prints each file's count in that category, as a record is written
 //   bun scripts/ratchets/lint.ts --moves                    writes into each record the violations moved since the ratchets' base
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
+import { DECLARATION_BUILD, TSC, tscEnv } from "../declarations.ts";
 import { repo } from "../source-scan.ts";
 import { type CountChanges, atBase, changedSince, movesInto, raisedAbove } from "./count-moves.ts";
 import { LINT_CORRECTNESS, codeIn, lintArguments, lintFolderList } from "./measure.ts";
@@ -58,6 +60,8 @@ export type Held = {
   record: string; codes: ReadonlySet<string>; counts: Readonly<Record<string, number>>; introduced?: boolean; exists?: (file: string) => boolean;
   before?: Readonly<Record<string, number>>;
   moved?: (files: readonly string[], record: Readonly<Record<string, number>>) => ReadonlyMap<string, number>;
+  /** why some moves could not be told, once `moved` has been asked */
+  notes?: () => readonly string[];
 };
 export type Raised = { record: string; line: string };
 
@@ -70,7 +74,7 @@ export type Raised = { record: string; line: string };
  * entry above its file's count is the tighten job's to lower. And each entry above the base's record by more than moved
  * into its file, or a total above the base's (`raised`).
  */
-export function judge(diagnostics: readonly Diagnostic[], ceilings: readonly Held[]): { others: Diagnostic[]; over: Over[]; seed: Seed[]; raised: Raised[] } {
+export function judge(diagnostics: readonly Diagnostic[], ceilings: readonly Held[]): { others: Diagnostic[]; over: Over[]; seed: Seed[]; raised: Raised[]; notes: string[] } {
   const others = diagnostics.filter(({ code }) => !ceilings.some(({ codes }) => codes.has(code)));
   const over = ceilings.flatMap(({ record, codes, counts }) => Object.entries(countCodes(diagnostics, codes))
     .filter(([file, count]) => count > (counts[file] ?? 0))
@@ -82,7 +86,7 @@ export function judge(diagnostics: readonly Diagnostic[], ceilings: readonly Hel
   });
   const raised = ceilings.flatMap(({ record, counts, before, moved }) =>
     before === undefined ? [] : raisedAbove(counts, before, new Map(), moved && ((files) => moved(files, counts))).map((line) => ({ record, line })));
-  return { others, over, seed, raised };
+  return { others, over, seed, raised, notes: ceilings.flatMap(({ notes }) => notes?.() ?? []) };
 }
 
 /** What a line's indentation and leading `export` take up: a move between files and scopes may add, drop or change them. */
@@ -113,50 +117,67 @@ export function lintKeys(found: readonly Diagnostic[], text: string, lines: Map<
   });
 }
 
+/** What lint found in files of the ratchets' base, each file's text there, and why a type-aware rule was left out, if it was. */
+export type BaseLint = { found: Diagnostic[]; texts: ReadonlyMap<string, string>; note?: string };
+
+/** Runs `command` in `cwd` and throws a LintSetupError naming `what` unless it exits 0. */
+function mustRun(command: readonly string[], cwd: string, what: string): void {
+  const run = Bun.spawnSync([...command], { cwd, stdout: "pipe", stderr: "pipe" });
+  if (run.exitCode !== 0) throw new LintSetupError(`${what} failed (exit ${run.exitCode}):\n${run.stderr.toString()}`);
+}
+
 /**
- * The diagnostics oxlint gives, with `flags`, for the text each of `files` had at `base` in the checkout at `root`, by
- * the file's path. Each base text is linted from a file of its own beside the path (its folder made for the run when
- * gone), so its imports and its project's settings are the ones it is read with now; the files and folders made are
- * taken out again.
+ * oxlint with `flags` on each of `files` that the commit `base` has, in a checkout of that commit of its own: a fresh
+ * folder in `parent` that `git archive` fills from the checkout at `root`, taken out again whether the run passes or
+ * throws. Its imports and its project's settings are the base's. A type-aware rule reads the base's packages and
+ * declarations: the base shares `root`'s node_modules only when its bun.lock is the same, and builds its declarations as
+ * typecheck.ts does; when either cannot be had, the run leaves --type-aware out and says why in `note`, so no violation
+ * of a type-aware rule is found there to be moved.
  */
-export function lintAtBase(base: string, root: string, flags: readonly string[], files: readonly string[]): Diagnostic[] {
-  const shadows = new Map<string, string>();
-  const made: string[] = [];
+export function lintAtBase(base: string, root: string, flags: readonly string[], files: readonly string[], parent: string = tmpdir()): BaseLint {
+  const at = mkdtempSync(join(parent, "ovis-lint-base-"));
   try {
-    files.forEach((file, at) => {
-      const text = atBase(base, file, root);
-      if (text === null) return;
-      for (let folder = posix.dirname(file); folder !== "." && !existsSync(join(root, folder)); folder = posix.dirname(folder)) made.push(folder);
-      mkdirSync(join(root, posix.dirname(file)), { recursive: true });
-      const shadow = posix.join(posix.dirname(file), `lint-base-${process.pid}-${at}-${posix.basename(file)}`);
-      writeFileSync(join(root, shadow), text);
-      shadows.set(shadow, file);
-    });
-    if (shadows.size === 0) return [];
-    return lintDiagnostics([...flags, ...shadows.keys()], root).filter(({ filename }) => shadows.has(filename)).map((found) => ({ ...found, filename: shadows.get(found.filename)! }));
+    const tar = join(at, ".base.tar");
+    mustRun(["git", "archive", "--format=tar", "-o", tar, base], root, `git archive ${base}`);
+    mustRun(["tar", "-xf", tar], at, `unpacking ${base}`);
+    rmSync(tar);
+    const texts = new Map(files.filter((file) => existsSync(join(at, file))).map((file) => [file, readFileSync(join(at, file), "utf8")]));
+    let note: string | undefined;
+    if (flags.includes("--type-aware")) {
+      const lock = (folder: string): string | null => existsSync(join(folder, "bun.lock")) ? readFileSync(join(folder, "bun.lock"), "utf8") : null;
+      if (lock(at) !== lock(root)) note = "bun.lock changed since the ratchets' base, so the base's packages are not these";
+      else {
+        if (existsSync(join(root, "node_modules"))) symlinkSync(join(root, "node_modules"), join(at, "node_modules"), "junction");
+        if (existsSync(join(at, "tsconfig.build.json"))) {
+          const built = Bun.spawnSync([...TSC, ...DECLARATION_BUILD], { cwd: at, env: tscEnv(), stdout: "pipe", stderr: "pipe" });
+          if (built.exitCode !== 0) note = `the base's declarations did not build (tsc ${DECLARATION_BUILD.join(" ")}: exit ${built.exitCode})`;
+        }
+      }
+    }
+    const used = note === undefined ? flags : flags.filter((flag) => flag !== "--type-aware");
+    return { found: texts.size > 0 ? lintDiagnostics([...used, ...texts.keys()], at) : [], texts, ...note === undefined ? {} : { note } };
   } finally {
-    for (const shadow of shadows.keys()) rmSync(join(root, shadow), { force: true });
-    for (const folder of made) rmSync(join(root, folder), { recursive: true, force: true });
+    rmSync(at, { recursive: true, force: true });
   }
 }
 
 /**
  * The lint violations of `codes` in each file that changed since `base` in the checkout at `root`, by their move keys
- * (lintKeys), as movesInto reads them: now `diagnostics`, and at the base what `atBaseLint` finds in the base's text of
- * the files `worth` names (those a move could take from or into), each its own base path. A file git calls renamed or
+ * (lintKeys), as movesInto reads them: now `diagnostics`, and at the base what `atBaseLint` (lintAtBase) finds in the
+ * files `worth` names (those a move could take from or into), each its own base path. A file git calls renamed or
  * copied is a file taken out or kept and a new one: what moves is only the violations its diagnostics match.
  * `readsNow` and `readsAtBase` tell the files the lint run reads now and read at the base, and only a base path read
  * there may give a violation.
  */
 export function lintChanges(base: string, root: string, diagnostics: readonly Diagnostic[], codes: ReadonlySet<string>,
-  readsNow: (file: string) => boolean, readsAtBase: (file: string) => boolean, worth: (file: string) => boolean, atBaseLint: (files: readonly string[]) => Diagnostic[]): CountChanges {
+  readsNow: (file: string) => boolean, readsAtBase: (file: string) => boolean, worth: (file: string) => boolean, atBaseLint: (files: readonly string[]) => BaseLint): CountChanges {
   const lines = new Map<string, string>();
   const keysIn = (found: readonly Diagnostic[], file: string, text: string): string[] => lintKeys(found.filter((one) => one.filename === file && codes.has(one.code)), text, lines);
   const textNow = (file: string): string => existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "";
   const changed = [...changedSince(base, root, new Map())].sort().filter((file) => readsAtBase(file) || readsNow(file));
   const linted = changed.filter((file) => readsAtBase(file) && worth(file));
-  const foundAtBase = linted.length > 0 ? atBaseLint(linted) : [];
-  const before = (file: string): string[] => linted.includes(file) ? keysIn(foundAtBase, file, atBase(base, file, root) ?? "") : [];
+  const { found: foundAtBase, texts } = linted.length > 0 ? atBaseLint(linted) : { found: [], texts: new Map<string, string>() };
+  const before = (file: string): string[] => texts.has(file) ? keysIn(foundAtBase, file, texts.get(file)!) : [];
   const files = new Map<string, { before: string[]; after: string[]; source: string }>();
   const sources = new Map<string, string[]>();
   for (const file of changed) {
@@ -346,8 +367,14 @@ export function withMoves(ceilings: readonly Held[], since: string, root: string
     const now = countCodes(diagnostics, held.codes);
     const worth = (file: string): boolean => (before[file] ?? 0) > 0 || (now[file] ?? 0) > 0;
     let changes: CountChanges | undefined;
-    const changesNow = (): CountChanges => changes ??= lintChanges(since, root, diagnostics, held.codes, readsNow, readsAtBase, worth, (files) => lintAtBase(since, root, flags, files));
-    return { ...held, moved: (files, record) => movesInto(files, changesNow(), record, before, { partial: true }) };
+    const notes: string[] = [];
+    const atBaseLint = (files: readonly string[]): BaseLint => {
+      const linted = lintAtBase(since, root, flags, files);
+      if (linted.note !== undefined) notes.push(`${held.record}: ${linted.note}, so no violation of a type-aware rule counts as moved in this change.`);
+      return linted;
+    };
+    const changesNow = (): CountChanges => changes ??= lintChanges(since, root, diagnostics, held.codes, readsNow, readsAtBase, worth, atBaseLint);
+    return { ...held, moved: (files, record) => movesInto(files, changesNow(), record, before, { partial: true }), notes: () => notes };
   });
 }
 
@@ -373,12 +400,12 @@ export function movedRecords(ceilings: readonly Held[], since: string, root: str
 }
 
 /** The failure report of a lint run, one line per diagnostic; empty when the run passes. */
-export function report({ others, over, seed, raised }: ReturnType<typeof judge>): string[] {
+export function report({ others, over, seed, raised, notes }: ReturnType<typeof judge>): string[] {
   const line = (found: Diagnostic): string => {
     const at = found.labels?.[0]?.span;
     return `${found.filename}${at ? `:${at.line}:${at.column}` : ""} ${found.code} ${found.message}`;
   };
-  return [
+  const failures = [
     ...others.map(line),
     ...over.flatMap(({ file, count, ceiling, record, diagnostics }) => [
       `${file}: ${count} diagnostics its ceiling in ${record} holds, ceiling ${ceiling}. Fix the one this change added (the file's list follows); never raise ${record} by hand. Violations moved here byte for byte, with their whole lines, from a file that drops them in this change move its entry along: \`bun scripts/ratchets/lint.ts --moves\` after typecheck.`,
@@ -387,6 +414,7 @@ export function report({ others, over, seed, raised }: ReturnType<typeof judge>)
     ...seed.map(({ file, count, ceiling, record }) => `${file}: ${record}, which this change introduces, gives it ${ceiling} where it has ${count}. A new record is the measure itself: write it with \`bun scripts/ratchets/lint.ts --measure <category>\` after typecheck.`),
     ...raised.map(({ record, line }) => `${record} may only fall: ${line}. An entry rises only by the violations its file took in, byte for byte with their whole lines, from files whose counts and entries fell by as many in this change (\`bun scripts/ratchets/lint.ts --moves\` writes that); fix a new violation instead.`),
   ];
+  return failures.length > 0 ? [...failures, ...notes] : failures;
 }
 
 /**

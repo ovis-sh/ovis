@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { repo } from "../source-scan.ts";
-import { type BaseRecord, type Diagnostic, type Git, LintSetupError, type OxlintRun, baseRecord, carryMoves, ceilingCodes, gitAt, countCodes, judge, lint, lintDiagnostics, readCeilingRecord, readReport, readRules } from "../ratchets/lint.ts";
+import { type BaseRecord, type Diagnostic, type Git, LintSetupError, type OxlintRun, baseRecord, carryMoves, ceilingCodes, gitAt, countCodes, judge, lint, lintAtBase, lintDiagnostics, readCeilingRecord, readReport, readRules } from "../ratchets/lint.ts";
 import { LINT_CORRECTNESS, lintArguments } from "../ratchets/measure.ts";
 import { tightenCounts } from "../ratchets/tighten.ts";
 
@@ -25,8 +25,8 @@ describe("the lint ceilings", () => {
 
   it("fails a file above its ceiling and a file the record leaves out, and passes one at or under it", () => {
     const at = [diagnostic("a.ts", "eslint(no-control-regex)"), diagnostic("a.ts", "eslint(no-control-regex)")];
-    expect(judge(at, held({ "a.ts": 2 }))).toEqual({ others: [], over: [], seed: [], raised: [] });
-    expect(judge(at.slice(1), held({ "a.ts": 2 }))).toEqual({ others: [], over: [], seed: [], raised: [] });
+    expect(judge(at, held({ "a.ts": 2 }))).toEqual({ others: [], over: [], seed: [], raised: [], notes: [] });
+    expect(judge(at.slice(1), held({ "a.ts": 2 }))).toEqual({ others: [], over: [], seed: [], raised: [], notes: [] });
     expect(judge([...at, diagnostic("a.ts", "eslint(no-control-regex)")], held({ "a.ts": 2 })).over.map(({ file, count, ceiling }) => [file, count, ceiling])).toEqual([["a.ts", 3, 2]]);
     expect(judge([diagnostic("b.ts", "eslint(no-control-regex)")], held({ "a.ts": 2 })).over.map(({ file, ceiling }) => [file, ceiling])).toEqual([["b.ts", 0]]);
   });
@@ -231,9 +231,10 @@ describe("a violation moved to another file", () => {
    * `git mv` leaves a move, with `bun scripts/ratchets/lint.ts --moves` run first when `carry`. Gives what fails and the
    * record linted against.
    */
-  const judgeMove = (change: Record<string, string[] | null>, { carry = true, record, start = [kept, ...moved], also = {}, held = { "src/a.ts": 2 } }: {
-    carry?: boolean; record?: Record<string, number>; start?: string[]; also?: Record<string, string[]>; held?: Record<string, number>;
+  const judgeMove = (change: Record<string, string[] | null>, { carry = true, record, start = [kept, ...moved], also = {}, held = { "src/a.ts": 2 }, typed = false }: {
+    carry?: boolean; record?: Record<string, number>; start?: string[]; also?: Record<string, string[]>; held?: Record<string, number>; typed?: boolean;
   } = {}) => {
+    const args = typed ? ["--type-aware", "src"] : ["src"];
     const root = mkdtempSync(join(tmpdir(), "ovis-lint-moves-"));
     try {
       const git = gitAt(root);
@@ -250,8 +251,17 @@ describe("a violation moved to another file", () => {
         git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "c");
       };
       git("init", "-q");
+      if (typed) {
+        // the type-aware rules read the project through this repository's installed packages, at the base as now
+        symlinkSync(join(repo, "node_modules"), join(root, "node_modules"));
+        put({
+          ".gitignore": "node_modules\n", "bun.lock": "the same lock at the base and now\n",
+          "tsconfig.json": JSON.stringify({ compilerOptions: { strict: true, target: "ESNext", module: "ESNext", moduleResolution: "bundler", allowImportingTsExtensions: true, noEmit: true, skipLibCheck: true }, include: ["src"] }),
+        });
+      }
       put({
-        "package.json": JSON.stringify({ scripts: { lint: "bun scripts/ratchets/lint.ts src" } }), ".oxlintrc.json": JSON.stringify({ categories: { correctness: "error" } }),
+        "package.json": JSON.stringify({ scripts: { lint: `bun scripts/ratchets/lint.ts ${args.join(" ")}` } }),
+        ".oxlintrc.json": JSON.stringify({ plugins: ["typescript"], categories: { correctness: "error" } }),
         [LINT_CORRECTNESS]: JSON.stringify(held), "src/a.ts": [...start, ""].join("\n"),
         ...Object.fromEntries(Object.entries(also).map(([file, lines]) => [file, [...lines, ""].join("\n")])),
       });
@@ -260,9 +270,9 @@ describe("a violation moved to another file", () => {
       put(Object.fromEntries(Object.entries(change).map(([file, lines]) => [file, lines === null ? null : [...lines, ""].join("\n")])));
       if (record) put({ [LINT_CORRECTNESS]: JSON.stringify(record) });
       git("add", "-A");
-      if (carry) carryMoves(root, base, lintDiagnostics(["src"], root), ["src"]);
+      if (carry) carryMoves(root, base, lintDiagnostics(args, root), args);
       commit();
-      return { failures: lint(["src"], root, undefined, base), record: JSON.parse(readFileSync(join(root, LINT_CORRECTNESS), "utf8")) as Record<string, number> };
+      return { failures: lint(args, root, undefined, base), record: JSON.parse(readFileSync(join(root, LINT_CORRECTNESS), "utf8")) as Record<string, number> };
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -329,6 +339,45 @@ describe("a violation moved to another file", () => {
     const copied = { "src/a.ts": ['import "./b.ts";', kept, ...filler], "src/b.ts": [kept, ...filler], "src/c.ts": ["export const c = 4;"] };
     const { failures } = judgeMove(copied, { start: [kept, ...filler], also: { "src/c.ts": ["export const c = /\\x04/;"] }, held: { "src/a.ts": 1, "src/c.ts": 1 }, carry: false, record: { "src/a.ts": 1, "src/b.ts": 1 } });
     expect(failures.map(raise)).toEqual([`${LINT_CORRECTNESS} may only fall: src/b.ts: 1, the base has 0`]);
+  });
+
+  describe("with the type-aware rules, the base linted in a checkout of its own", () => {
+    const show = ['import type { Id } from "./types.ts";', "export const show = (id: Id): string => String(id);"];
+    const old = "export const old = /\\x01/;";
+
+    it("passes a typed violation moved with the types it had at the base", () => {
+      const start = [...show, ...filler];
+      const { failures, record } = judgeMove({ "src/a.ts": filler, "src/b.ts": show }, { typed: true, start, also: { "src/types.ts": ["export type Id = { n: number };"] }, held: { "src/a.ts": 1 } });
+      expect({ failures, record }).toEqual({ failures: [], record: { "src/b.ts": 1 } });
+    });
+
+    it("fails a violation only a type changed since the base makes, though its lines left a donor whose count fell", () => {
+      const change = { "src/types.ts": ["export type Id = { n: number };"], "src/a.ts": filler, "src/b.ts": show };
+      const { failures, record } = judgeMove(change, { typed: true, start: [...show, old, ...filler], also: { "src/types.ts": ["export type Id = string;"] }, held: { "src/a.ts": 1 } });
+      expect(record).toEqual({});
+      expect(failures[0]).toStartWith("src/b.ts: 1 diagnostics its ceiling");
+    });
+  });
+
+  it("takes the base's checkout out of the temporary folder after a run, and after one that fails", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-lint-base-root-"));
+    const parent = mkdtempSync(join(tmpdir(), "ovis-lint-base-parent-"));
+    try {
+      const git = gitAt(root);
+      git("init", "-q");
+      mkdirSync(join(root, "src"));
+      writeFileSync(join(root, "src/a.ts"), `${kept}\n`);
+      git("add", "-A");
+      git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "c");
+      const base = git("rev-parse", "HEAD").stdout.trim();
+      expect(lintAtBase(base, root, [], ["src/a.ts"], parent).found.map(({ code }) => code)).toEqual(["eslint(no-control-regex)"]);
+      expect(readdirSync(parent)).toEqual([]);
+      expect(() => lintAtBase(base, root, ["--no-such-oxlint-flag"], ["src/a.ts"], parent)).toThrow(LintSetupError);
+      expect(readdirSync(parent)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(parent, { recursive: true, force: true });
+    }
   });
 
   it("passes a renamed file, which takes its entry along", () => {
