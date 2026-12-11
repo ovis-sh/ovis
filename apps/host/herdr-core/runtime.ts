@@ -242,21 +242,10 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   const stateDir = unix ? stateDirGiven.replace(/\/+$/, "") || (stateDirGiven === "" ? "" : "/") : stateDirGiven;
   // this start's hold on the state folder, let go of by its own failure or stop only
   let release: () => void = () => {};
+  let address: string;
   try {
-    // before the first `hc connect`: the plugin's or a service's PATH may not hold hc, or hold another one
-    const refused: string[] = [];
-    const core = await find((bin, reason) => { refused.push(`${bin}: ${reason}`); });
-    if (core === null) {
-      const passedOver = refused.length === 0 ? "" : ` Passed over as another account could change them: ${refused.join("; ")}. ${unix ? "Make the folder yours alone (`chmod g-w <folder>`)" : "Keep hc inside your profile folder"} or set OVIS_HC_BIN to the hc you trust.`;
-      const named = process.env["OVIS_HC_BIN"];
-      if (named && process.env["OVIS_HC_BIN_BUNDLED"] === "1") throw new NoHerdrCoreError(`no herdr-core found: the app's own hc (OVIS_HC_BIN=${named}) did not answer \`--version\` with \`hc …\` within ${BUNDLED_PROBE_TIMEOUT_MS / 1000}s, nor did herdr-core or hc in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, mise, Nix, cargo, the PATH or the login shell's PATH. Reinstall the app, or install herdr-core (https://herdr.dev/core).${passedOver}`);
-      if (named) throw new NoHerdrCoreError(`no herdr-core found: OVIS_HC_BIN (${named}) did not answer \`--version\` with \`hc …\`, and no other hc is run while it is set. Fix OVIS_HC_BIN or unset it.${passedOver}`);
-      throw new NoHerdrCoreError(`no herdr-core found: no OVIS_HC_BIN, nor herdr-core or hc in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, mise, Nix, cargo, the PATH or the login shell's PATH, answered \`--version\` with \`hc …\` (one in a folder another account can change is not run). Install herdr-core (https://herdr.dev/core) or set OVIS_HC_BIN to its full path.${passedOver}`);
-    }
-    // the app's own hc did not answer: say which one runs instead, once, as the server starts
-    if (core.insteadOf) console.warn(`[herdr-core] the app's own hc (${core.insteadOf}) did not answer \`--version\` within ${BUNDLED_PROBE_TIMEOUT_MS / 1000}s; using ${core.bin} (hc ${core.version}) instead`);
-    found = core.bin;
-    search = find;
+    // the folder is checked, held and its address looked at first: no later failure (a core gone since the server's
+    // choice included) can skip that, and a server that falls back to herdr only ever does so on a folder found safe
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     // Windows has no owner uid or mode bits to check: the folder is in the user's own profile. A folder that is a link
     // is refused before anything is changed (its lock never follows one either), so that refusal changes nothing
@@ -276,7 +265,31 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
       if (error instanceof OwnerGuardBusy) throw new StateFolderRefusal(`Another Ovis owns this state directory: ${held} is held`);
       throw error;
     }
+    // on Windows the pipe is named after the folder itself: a junction or a short (8.3) spelling of it names the same pipe
+    address = adapterAddress(unix ? stateDir : realpathSync.native(stateDir), platform);
+    // a server of the previous version takes no lock: its adapter's socket (or this version's presence) says it serves
+    // the folder. Asked before this server reaches the core, so a refused start restarts nothing there
+    if (await coreAnswers(address)) throw new StateFolderRefusal("Another Ovis owns this state directory: the herdr-core socket is still listening");
+    // before the first `hc connect`: the plugin's or a service's PATH may not hold hc, or hold another one
+    const refused: string[] = [];
+    const core = await find((bin, reason) => { refused.push(`${bin}: ${reason}`); });
+    if (core === null) {
+      const passedOver = refused.length === 0 ? "" : ` Passed over as another account could change them: ${refused.join("; ")}. ${unix ? "Make the folder yours alone (`chmod g-w <folder>`)" : "Keep hc inside your profile folder"} or set OVIS_HC_BIN to the hc you trust.`;
+      const named = process.env["OVIS_HC_BIN"];
+      if (named && process.env["OVIS_HC_BIN_BUNDLED"] === "1") throw new NoHerdrCoreError(`no herdr-core found: the app's own hc (OVIS_HC_BIN=${named}) did not answer \`--version\` with \`hc …\` within ${BUNDLED_PROBE_TIMEOUT_MS / 1000}s, nor did herdr-core or hc in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, mise, Nix, cargo, the PATH or the login shell's PATH. Reinstall the app, or install herdr-core (https://herdr.dev/core).${passedOver}`);
+      if (named) throw new NoHerdrCoreError(`no herdr-core found: OVIS_HC_BIN (${named}) did not answer \`--version\` with \`hc …\`, and no other hc is run while it is set. Fix OVIS_HC_BIN or unset it.${passedOver}`);
+      throw new NoHerdrCoreError(`no herdr-core found: no OVIS_HC_BIN, nor herdr-core or hc in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, mise, Nix, cargo, the PATH or the login shell's PATH, answered \`--version\` with \`hc …\` (one in a folder another account can change is not run). Install herdr-core (https://herdr.dev/core) or set OVIS_HC_BIN to its full path.${passedOver}`);
+    }
+    // the app's own hc did not answer: say which one runs instead, once, as the server starts
+    if (core.insteadOf) console.warn(`[herdr-core] the app's own hc (${core.insteadOf}) did not answer \`--version\` within ${BUNDLED_PROBE_TIMEOUT_MS / 1000}s; using ${core.bin} (hc ${core.version}) instead`);
+    found = core.bin;
+    search = find;
   } catch (error) {
+    // the hold this start took is let go of with its failure, so a later start in this process begins afresh
+    const letGo = release;
+    release = () => {};
+    try { letGo(); }
+    catch (releaseError) { console.warn(`[herdr-core] a failed start did not let go of the state folder: ${releaseError instanceof Error ? releaseError.message : String(releaseError)}`); }
     await reading;
     throw error;
   }
@@ -285,30 +298,30 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   let presence: Presence | null = null;
   let resumes: ReturnType<RuntimeAgents["resumeReports"]> = null;
   let hc: HcConnection | null = null;
-  let address: string;
   let coreRuns = false;
   try {
-    // on Windows the pipe is named after the folder itself: a junction or a short (8.3) spelling of it names the same pipe
-    address = adapterAddress(unix ? stateDir : realpathSync.native(stateDir), platform);
-    // a server of the previous version takes no lock: its adapter's socket (or this version's presence) says it serves
-    // the folder. Asked before
-    // this server reaches the core, so a refused start restarts nothing there
-    if (await coreAnswers(address)) throw new StateFolderRefusal("Another Ovis owns this state directory: the herdr-core socket is still listening");
     // a core this server's `hc connect` may start keeps the environment it is started in: wait for the read.
     // One already running has its own, and its terminals wait for the read themselves (terminalEnvFor), so
     // the server does not wait on a slow profile at its start
     coreRuns = await coreAnswers(coreSocketPath());
     if (!coreRuns) terminalEnvironment = await reading;
-    hc = coreConnection();
-    const reached_ = hc;
-    if (coreRuns) void reading.then((env) => { if (connection === reached_) terminalEnvironment = env; });
-    // herdr-core's answers (core-wire.ts): this server's own calls reach them in this process at the address
-    // (apps/host/herdr/wire.ts), and nothing of herdr-core listens for another process. A presence at the address
-    // (platform/presence.ts), which speaks nothing, is what an SSH peer checks and what keeps a server of the previous
-    // version, which takes no folder lock, out: its probe (POSIX) or its bind (a Windows pipe) finds it held
-    core = coreWire(hc, (terminal, turn, labels) => coreSeenMarker().observe(terminal, turn, labels),
-      // another machine's OpenCode keeps its sessions there: none of its panes is bound to one here
-      hcMachine() !== null ? { otherMachine: true } : { ...agents.adapter, terminalEnv: terminalEnvFor(hc, reading, hcEnv() ?? process.env, coreEnvironment, unix ? join(stateDir, "shell") : undefined) });
+    // the line to the core and its answers: what fails here is herdr-core itself (CoreStartFailed), which a found or
+    // saved herdr-core falls back to herdr from; nothing else in this start is
+    try {
+      hc = coreConnection();
+      const reached_ = hc;
+      if (coreRuns) void reading.then((env) => { if (connection === reached_) terminalEnvironment = env; });
+      // herdr-core's answers (core-wire.ts): this server's own calls reach them in this process at the address
+      // (apps/host/herdr/wire.ts), and nothing of herdr-core listens for another process
+      core = coreWire(hc, (terminal, turn, labels) => coreSeenMarker().observe(terminal, turn, labels),
+        // another machine's OpenCode keeps its sessions there: none of its panes is bound to one here
+        hcMachine() !== null ? { otherMachine: true } : { ...agents.adapter, terminalEnv: terminalEnvFor(hc, reading, hcEnv() ?? process.env, coreEnvironment, unix ? join(stateDir, "shell") : undefined) });
+    } catch (error) {
+      throw new CoreStartFailed(`herdr-core could not be reached: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    }
+    // A presence at the address (platform/presence.ts), which speaks nothing, is what an SSH peer checks and what keeps a
+    // server of the previous version, which takes no folder lock, out: its probe (POSIX) or its bind (a Windows pipe)
+    // finds it held
     presence = await holdPresence(address, platform);
     unserve = serveWire(address, core.wire);
     // how its Claude or Codex comes back after hc lost a kept terminal, read off this PC's processes: another machine's are not here
