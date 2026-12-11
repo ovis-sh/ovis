@@ -1,6 +1,6 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { holdFolderForLife, holdForLife, OwnerGuardBusy } from "./owner-guard.ts";
+import { holdFolderForLife, holdForLife, OwnerGuardBusy, pinFolder } from "./owner-guard.ts";
 
 /** on Windows, the file whose lock says which server serves herdr-core from a state folder */
 const STATE_OWNER = "herdr-core.own";
@@ -57,26 +57,50 @@ const busy = (held: string, error: unknown): unknown =>
  * The lock one server serving herdr-core from a state folder holds for its life: a kernel lock (owner-guard.ts), which a
  * killed holder lets go of, and which another spelling of the folder reaches as the same one: on the folder itself on
  * POSIX, so a start that is refused afterwards leaves nothing in it, and on a file in it on Windows (LockFileEx), where
- * a folder cannot be locked.
+ * a folder cannot be locked: there the folder is pinned first (holdOnWindows).
  */
 export function holdStateFolder(stateDir: string, platform: NodeJS.Platform = process.platform): () => void {
-  const held = platform === "win32" ? join(stateDir, STATE_OWNER) : stateDir;
-  try { return platform === "win32" ? holdForLife(held, "exclusive") : holdFolderForLife(stateDir); }
-  catch (error) { throw busy(held, error); }
+  if (platform === "win32") return holdOnWindows(stateDir, "exclusive");
+  try { return holdFolderForLife(stateDir); }
+  catch (error) { throw busy(stateDir, error); }
+}
+
+/**
+ * A hold on `stateDir` on Windows: the folder pinned (pinFolder: never a junction, and not to be renamed or replaced by
+ * one while held), then its lock file STATE_OWNER made and locked in it, `exclusive` for herdr-core and `shared` for a
+ * server serving herdr, so the two keep each other out and servers serving herdr share it.
+ */
+function holdOnWindows(stateDir: string, kind: "shared" | "exclusive"): () => void {
+  let unpin: () => void;
+  try { unpin = pinFolder(stateDir); }
+  catch (error) {
+    // a junction put in the folder's place since it was checked is refused as one
+    refuseStateFolderEntry(stateDir, "win32");
+    throw error;
+  }
+  const held = join(stateDir, STATE_OWNER);
+  let release: () => void;
+  try { release = holdForLife(held, kind); }
+  catch (error) { unpin(); throw busy(held, error); }
+  return () => {
+    try { release(); }
+    finally { unpin(); }
+  };
 }
 
 /**
  * What every server checks of its state folder, named by stateFolderEntry, before its first write there (telemetry.json
  * first of all), whichever runtime it serves: the folder, made only when there is none, is a real directory of this
- * account's. On POSIX the server then holds a shared lease on it for its life, so herdr-core's hold and any other
- * server's lease keep each other out for as long as either runs, whichever started first, while servers serving herdr
- * share it. A server serving herdr-core already holds the folder (startRuntime): `heldHere` takes no second hold. On
- * Windows no lease is taken, as there a shared hold would be exclusive. Returns the lease's release.
+ * account's. The server then holds a shared lease on it for its life, so herdr-core's hold and any other server's lease
+ * keep each other out for as long as either runs, whichever started first, while servers serving herdr share it: on the
+ * folder itself on POSIX, on its lock file in the pinned folder on Windows (holdOnWindows). A server serving herdr-core
+ * already holds the folder (startRuntime): `heldHere` takes no second hold. Returns the lease's release.
  */
 export function claimStateFolder(stateDir: string, { heldHere }: { heldHere: boolean }, platform: NodeJS.Platform = process.platform): () => void {
   if (lstatSync(stateDir, { throwIfNoEntry: false }) === undefined) mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   refuseStateFolderEntry(stateDir, platform);
-  if (heldHere || platform === "win32") return () => {};
+  if (heldHere) return () => {};
+  if (platform === "win32") return holdOnWindows(stateDir, "shared");
   try { return holdFolderForLife(stateDir, "shared"); }
   catch (error) { throw busy(stateDir, error); }
 }
