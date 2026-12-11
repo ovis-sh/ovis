@@ -205,7 +205,7 @@ export class MachineManager {
         if (!Array.isArray(saved)) throw new Error(`Invalid ${basename(path)}; registrations were preserved`);
         for (const item of saved as StoredMachine[]) {
           if (!/^[a-f0-9-]{36}$/.test(item.id) || typeof item.name !== "string" || typeof item.enabled !== "boolean") throw new Error("Invalid machine registration");
-          const common = { id: item.id, name: item.name, enabled: item.enabled, state: "disconnected" as const, snapshot: item.snapshot ?? null, error: null };
+          const common = { id: item.id, name: item.name, enabled: item.enabled, state: "disconnected" as const, snapshot: remoteSnapshot(item.snapshot ?? null), error: null };
           let machine: Machine;
           if (relayPcs) {
             if (item.kind !== "relay") throw new Error("Invalid machine registration");
