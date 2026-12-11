@@ -1946,6 +1946,25 @@ describe("tab creation", () => {
   }, 30_000);
 });
 
+/**
+ * A repository with one commit, and git run in it as the fixture's author. It is made whatever the account's git
+ * config asks of a commit (a shared VM's agent turned on commit signing with a signer that refuses), and is gone
+ * again, with git's own words thrown, when git refuses anyway.
+ */
+function committedRepo(prefix: string, env: Record<string, string | undefined> = process.env): { repo: string; git: (...args: string[]) => ReturnType<typeof Bun.spawnSync> } {
+  const repo = mkdtempSync(join(tmpdir(), prefix));
+  const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: repo, env: { ...env }, stdout: "pipe", stderr: "pipe" });
+  writeFileSync(join(repo, "README.md"), "fixture\n");
+  for (const args of [["init", "-q", "-b", "main"], ["add", "README.md"], ["commit", "-q", "-m", "fixture"]]) {
+    const ran = git(...args);
+    if (ran.exitCode !== 0) {
+      rmSync(repo, { recursive: true, force: true });
+      throw new Error(`git ${args.join(" ")} exited ${ran.exitCode}: ${ran.stderr.toString().trim()}`);
+    }
+  }
+  return { repo, git };
+}
+
 describe("workspace and discovery endpoints", () => {
   let workspaceId: string | null = null;
   let paneId: string | null = null;
@@ -2234,13 +2253,24 @@ describe("workspace and discovery endpoints", () => {
     }
   }, 20_000);
 
+  it("makes its fixture repository where the account's git config signs commits with a signer that refuses", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "ovis-refusing-signer-"));
+    const config = join(scratch, "gitconfig");
+    writeFileSync(config, "[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n[gpg \"ssh\"]\n\tprogram = false\n[user]\n\tsigningkey = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOvisTestKeyThatNoAgentHolds\n");
+    let repo: string | null = null;
+    try {
+      const made = committedRepo("ovis-signed-", { ...process.env, GIT_CONFIG_GLOBAL: config });
+      repo = made.repo;
+      expect(made.git("config", "--get", "commit.gpgsign").stdout.toString().trim()).toBe("true");
+      expect(made.git("log", "--format=%s").stdout.toString().trim()).toBe("fixture");
+    } finally {
+      if (repo) rmSync(repo, { recursive: true, force: true });
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
   it("pushes session-changed when a tab, workspace or worktree create answers, not after the collector's debounce", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "ovis-create-push-"));
-    const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" });
-    expect(git("init", "-q", "-b", "main").exitCode).toBe(0);
-    writeFileSync(join(repo, "README.md"), "create push fixture\n");
-    expect(git("add", "README.md").exitCode).toBe(0);
-    expect(git("commit", "-q", "-m", "fixture").exitCode).toBe(0);
+    const { repo } = committedRepo("ovis-create-push-");
     const socket = await RecordingSocket.connect(`ws://localhost:${server.port}/ws`);
     const owned: string[] = [];
     const ownPanes: string[] = [];
@@ -2320,12 +2350,7 @@ describe("workspace and discovery endpoints", () => {
 
   it("creates a worktree of an owned repository as a grouped workspace, lists it, and opens it again", async () => {
     // a repository with one commit: a worktree needs a branch to start from
-    const repo = mkdtempSync(join(tmpdir(), "ovis-worktree-"));
-    const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" });
-    expect(git("init", "-q", "-b", "main").exitCode).toBe(0);
-    writeFileSync(join(repo, "README.md"), "worktree fixture\n");
-    expect(git("add", "README.md").exitCode).toBe(0);
-    expect(git("commit", "-q", "-m", "fixture").exitCode).toBe(0);
+    const { repo } = committedRepo("ovis-worktree-");
     const parent = await workspaceCreate({ cwd: repo, label: "ovis-test-worktree-parent" });
     const owned = [parent.workspace.workspace_id];
     const checkouts = `${repo}-checkouts`;
@@ -2431,12 +2456,7 @@ describe("workspace and discovery endpoints", () => {
   });
 
   it("starts a worktree asked from a workspace on a linked checkout at the repository's own workspace", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "ovis-worktree-linked-"));
-    const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" });
-    expect(git("init", "-q", "-b", "main").exitCode).toBe(0);
-    writeFileSync(join(repo, "README.md"), "worktree fixture\n");
-    expect(git("add", "README.md").exitCode).toBe(0);
-    expect(git("commit", "-q", "-m", "fixture").exitCode).toBe(0);
+    const { repo, git } = committedRepo("ovis-worktree-linked-");
     const checkouts = `${repo}-checkouts`;
     // a checkout git made, opened as a plain workspace: herdr does not mark it as a worktree
     expect(git("worktree", "add", "-q", "-b", "ovis-test-linked", join(checkouts, "linked")).exitCode).toBe(0);
