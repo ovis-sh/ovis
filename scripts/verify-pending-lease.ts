@@ -1,9 +1,9 @@
 /**
  * Targeted AST pin for `.claude/skills/verify-pending-lease`: hashes only the covered lease,
- * attachment, connection, transport-guard and first-message declarations/call sites across the 14
+ * attachment, connection, transport-guard and first-message declarations/call sites across the 15
  * covered files (`computePendingLeasePins`), with comments stripped and control-flow guards recorded. Unrelated edits in shared
  * files (`server-core.ts`, `workspace-routes.ts`, `herdr/client.ts`, `composer.ts`, `socket.ts`,
- * `pending.ts`) leave the pin unchanged, while an unverified pending-lease change fails
+ * `pending.ts`, `pending-dispatch.ts`) leave the pin unchanged, while an unverified pending-lease change fails
  * `scripts/verify-pending-lease.test.ts` in `check fast`.
  */
 import { readFileSync, writeFileSync } from "node:fs";
@@ -37,19 +37,25 @@ const HERDR_WRITE_DECLS = new Set(["writeRequest", "herdrRpc", "wireCall", "pane
 /** Codex's own server: the steer and turn/start requests a pending message goes as, each asking its guard right before */
 const CODEX_WRITE_METHODS = new Set(["steer", "startTurn"]);
 
+/**
+ * What pending.ts pins of its lease calls, and pending-dispatch.ts the same: dispatchPendingText, which types a pending
+ * message, was split out of createPendingDelivery into it, and its guards are held by the same names in either file.
+ */
+const PENDING_DELIVERY_CALLS: { pattern: RegExp; wholeDecls: ReadonlySet<string> } = {
+  wholeDecls: new Set([
+    "FIRST_MESSAGE_RETRY_CODES", "pendingLease", "authorizePending", "holdPending",
+    "holdPendingPane", "holdRequested", "closeConnection", "askFirstMessage", "queueFirstMessage",
+    // the typing guard dispatchPendingText hands herdr, and the refusal that holds the pane (RefusedHoldPane)
+    "allowed", "unannounced",
+    // the queue going behind a turn Codex's own server tells the end of (SentAsTurn, DataBusy, TurnOver)
+    "behindCodexTurn",
+  ]),
+  pattern: /\b(?:pendingAuthorities|pendingLease|authorizePending|authorizeSocket|holdPending|holdPendingPane|holdRequested|closeConnection|askFirstMessage|queueFirstMessage|typists|paneSendText|paneSendKeys|typeWithSkills|freeClaudeBox|refusedFirstWrite|behindCodexTurn|target\.send|pending\.(?:enqueue|next|claim|settle|discard|hold|holdItem|rehold|holdPane|move|close|awaitTurn|turnOver|waiting)|item\.lease|way\.(?:at|left)|arrived)\b/,
+};
+
 export const CALLER_PATTERNS: ReadonlyArray<{ file: string; pattern: RegExp; wholeDecls?: ReadonlySet<string> }> = [
-  {
-    file: "apps/host/core/pending.ts",
-    wholeDecls: new Set([
-      "FIRST_MESSAGE_RETRY_CODES", "pendingLease", "authorizePending", "holdPending",
-      "holdPendingPane", "holdRequested", "closeConnection", "askFirstMessage", "queueFirstMessage",
-      // the typing guard dispatchPendingText hands herdr, and the refusal that holds the pane (RefusedHoldPane)
-      "allowed", "unannounced",
-      // the queue going behind a turn Codex's own server tells the end of (SentAsTurn, DataBusy, TurnOver)
-      "behindCodexTurn",
-    ]),
-    pattern: /\b(?:pendingAuthorities|pendingLease|authorizePending|authorizeSocket|holdPending|holdPendingPane|holdRequested|closeConnection|askFirstMessage|queueFirstMessage|typists|paneSendText|paneSendKeys|typeWithSkills|freeClaudeBox|refusedFirstWrite|behindCodexTurn|target\.send|pending\.(?:enqueue|next|claim|settle|discard|hold|holdItem|rehold|holdPane|move|close|awaitTurn|turnOver|waiting)|item\.lease|way\.(?:at|left)|arrived)\b/,
-  },
+  { file: "apps/host/core/pending.ts", ...PENDING_DELIVERY_CALLS },
+  { file: "apps/host/core/pending-dispatch.ts", ...PENDING_DELIVERY_CALLS },
   {
     file: "apps/host/core/terminals.ts",
     pattern: /\b(?:sightingFacts|holdPending|holdPendingPane|closeAttachment|closeAttachments|detachClaimed|dropClaims|drainingAttachments|attachment\.clients\.(?:add|delete)|client\.data\.attached\.(?:set|delete|has|get))\b/,
