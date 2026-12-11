@@ -129,21 +129,21 @@ export interface RequestServices {
   readonly clientConnectionLog: ClientConnectionLog;
   readonly requestLog: RequestLog;
   /** acts waiting for this PC's screen (apps/host/account/local-confirm.ts); only with the Step 2 release flag */
-  readonly localConfirms?: LocalConfirms;
+  readonly localConfirms?: LocalConfirms | undefined;
   /** releases `ovis recover` made since this start (apps/host/account/recovery.ts); only with the release flag */
   /** devices waiting for this PC's screen to approve their key (apps/host/account/pending.ts); only with the release flag */
-  readonly pendingRedemptions?: PendingRedemptions;
+  readonly pendingRedemptions?: PendingRedemptions | undefined;
   /** pairings that prove their key and wait for this PC's screen (apps/host/account/key-proof.ts); Linux with the flag only */
-  readonly keyProofPairings?: KeyProofPairings;
+  readonly keyProofPairings?: KeyProofPairings | undefined;
   /**
    * Opens this PC's local confirm page in a browser on its own desktop, as `ovis confirm` does, so its port stays in no
    * answer (R8). False when no page listens or there is no desktop to open it on.
    */
-  readonly openConfirmPage?: () => Promise<boolean>;
+  readonly openConfirmPage?: (() => Promise<boolean>) | undefined;
   /** the tailscale CLI /api/access reads and POST /api/access/tailscale/serve runs; unset, the one this PC has */
   readonly tailscaleBinary?: string | null | undefined;
   /** puts a waiting key on this PC's screen */
-  readonly askScreenForKey?: (entry: PendingRedemption) => void;
+  readonly askScreenForKey?: ((entry: PendingRedemption) => void) | undefined;
   readonly portalStartupResult: PortalStartup | undefined;
   readonly portalStartup: Promise<PortalStartup>;
 }

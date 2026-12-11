@@ -771,11 +771,11 @@ export function promptChanged(): Response {
 
 export interface PromptRequestOptions {
   serialize?: <T>(paneId: string, task: () => Promise<T>) => Promise<T>;
-  codexHome?: string;
+  codexHome?: string | undefined;
   claudeTranscript?: (paneId: string) => string | null;
   /** the requester can only watch: it gets the screen's card, never the plan file's text or path */
   readOnly?: boolean;
-  openCodeStateDir?: string;
+  openCodeStateDir?: string | undefined;
   openCodeState?: OpenCodePromptState;
   onAnswering?: (paneId: string) => (way: AnswerWay | null) => void;
   /** the approvals an agent this server started holds through its hook */
@@ -840,7 +840,7 @@ export async function withPlanFile(prompt: InteractivePrompt | null, transcript:
  * it was read from: what a question's alert offers as buttons (apps/host/services/notify/push-payload.ts promptActions, which checks
  * the one against the other). Null when none stands, or the read is not one an answer could be checked against.
  */
-export async function currentPrompt(paneId: string, options: { codexHome?: string; openCodeStateDir?: string; openCodeState?: OpenCodePromptState; signal?: AbortSignal }): Promise<{ prompt: InteractivePrompt; screen?: string } | null> {
+export async function currentPrompt(paneId: string, options: { codexHome?: string | undefined; openCodeStateDir?: string | undefined; openCodeState?: OpenCodePromptState; signal?: AbortSignal }): Promise<{ prompt: InteractivePrompt; screen?: string } | null> {
   const read = await readPrompt(paneId, options.codexHome, options.openCodeStateDir, options.openCodeState ?? defaultOpenCodeState, options.signal);
   if (read.stale || read.inputUnverified || !read.prompt || heldOnly(read.prompt)) return null;
   return { prompt: read.prompt, ...(read.screen === undefined ? {} : { screen: read.screen }) };

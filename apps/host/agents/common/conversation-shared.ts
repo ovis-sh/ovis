@@ -172,8 +172,8 @@ export function answerVersion(key: string, signature: string): string {
 }
 
 export type ConversationPage = {
-  before?: string; since?: string; from?: string; history_id?: string;
-  prompts?: number;
+  before?: string | undefined; since?: string | undefined; from?: string | undefined; history_id?: string | undefined;
+  prompts?: number | undefined;
 };
 
 /**
