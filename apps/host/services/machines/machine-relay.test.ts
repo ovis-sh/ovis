@@ -368,3 +368,16 @@ describe("MachineRelay input-ledger hop rule", () => {
     expect(await readThrough(newForwarder, ["submit"])).toEqual({ features: false, snapshot: false });
   });
 });
+
+describe("MachineRelay input-ledger stamps", () => {
+  // a mixed-version or malformed PC's frame: the bytes go on, a `writes` that is no stamp does not
+  test("forwards a pty-data frame whose writes is no stamp without it, and a stamp unchanged", async () => {
+    const frame = (writes: unknown) => JSON.stringify({ type: "pty-data", pane_id: "w1:p1", data: "x\u001b[0m", writes });
+    for (const writes of [{ through: 6, foreign: false }, { through: "6", foreign: true }, { through: 6, foreign: true, unknown: false }]) {
+      expect([writes, JSON.parse(await newForwarder(frame(writes)))]).toEqual([writes, { type: "pty-data", pane_id: "w1:p1", data: "x\u001b[0m" }]);
+    }
+    for (const writes of [{ through: 6, foreign: true }, { through: 6, foreign: true, unknown: true }]) {
+      expect(await newForwarder(frame(writes))).toBe(frame(writes));
+    }
+  });
+});

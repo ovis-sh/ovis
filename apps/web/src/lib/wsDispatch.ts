@@ -193,10 +193,16 @@ const STEPS: readonly Step[] = [
   }),
   on(["pty-data"], (message, conn) => { conn.outputSeen.add(message.pane_id); }),
   // a stamp is the attached pane's: output still on its way after a detach sets none. A frame with no stamp (output
-  // the bridge made itself) says nothing of the pane's writes; one that is no stamp leaves the pane unknown
-  on(["pty-data"], (message, conn) => {
-    if (!conn.attached.has(message.pane_id) || message.writes === undefined) return;
+  // the bridge made itself) says nothing of the pane's writes; one that is no stamp leaves the pane unknown, and goes on
+  // to every later step and listener with its bytes but without it
+  on(["pty-data"], (message, conn, _ports, frame) => {
+    if (message.writes === undefined) return;
     const stamp = parseWriteStamp(message.writes);
+    if (stamp === null) {
+      const { writes: _notStamp, ...bytes } = message;
+      frame.message = bytes;
+    }
+    if (!conn.attached.has(message.pane_id)) return;
     if (stamp) conn.paneWrites.set(message.pane_id, stamp); else conn.paneWrites.delete(message.pane_id);
   }),
   on(["input-ready", "pty-data"], (message, conn) => {

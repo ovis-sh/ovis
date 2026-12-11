@@ -1654,6 +1654,27 @@ it("reads the input ledger only where every forwarding PC on the way vouched for
   } finally { client.close(); }
 });
 
+// a stamp that is not one never reaches a listener: the frame goes on with its bytes and no `writes`
+it("delivers a frame whose writes is no stamp without it, and a stamp as it came", () => {
+  const client = new HerdrSocket("ws://test/ws");
+  const heard: unknown[] = [];
+  client.on((message) => { if (message.type === "pty-data") heard.push(message); });
+  try {
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    client.attach("w1:p1", 80, 24);
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "a", writes: { through: 6, foreign: false } });
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "b", writes: { through: 7, foreign: true } });
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "c", writes: { through: 8, foreign: true, unknown: false } });
+    expect(heard).toEqual([
+      { type: "pty-data", pane_id: "w1:p1", data: "a" },
+      { type: "pty-data", pane_id: "w1:p1", data: "b", writes: { through: 7, foreign: true } },
+      { type: "pty-data", pane_id: "w1:p1", data: "c" },
+    ]);
+  } finally { client.close(); }
+});
+
 it("types a plain arrow as xterm encodes it only for a server whose attach carries the program's modes", () => {
   const client = new HerdrSocket("ws://test/ws");
   let trusted = false;
