@@ -7,7 +7,8 @@ import * as transcriptState from "./transcript-state.ts";
 import * as transcriptPaths from "./transcript-paths.ts";
 import * as client from "../herdr/client.ts";
 import { commandInvocations } from "./outcome.ts";
-import { handlePromptRequest, noteSubmitted } from "./prompt.ts";
+import { noteSubmitted } from "./command-sends.ts";
+import { handlePromptRequest } from "./prompt.ts";
 import type { PanePromptResponse } from "../../../packages/protocol/protocol.ts";
 
 const realStat = fs.statSync;
