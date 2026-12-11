@@ -5,7 +5,7 @@ name: Relay deploy
 on:
   push:
     branches: [main]
-    paths: ['apps/relay/**', 'packages/crypto/relay-server-proof.ts', 'packages/protocol/relay-pass.ts', 'scripts/with-relay-build-layout.ts', 'package.json', 'bun.lock', '.github/workflows/relay-deploy.yml', 'scripts/relay-deploy-fingerprint.ts']
+    paths: ['apps/relay/**', 'packages/crypto/relay-server-proof.ts', 'packages/protocol/relay-pass.ts', 'scripts/with-relay-build-layout.ts', 'package.json', 'bun.lock', '.github/workflows/relay-deploy.yml', 'scripts/relay-deploy-fingerprint.ts', 'scripts/source-scan.ts', 'tsconfig.json', 'apps/relay/tsconfig.json']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,7 +35,7 @@ jobs:
       actions: read
       checks: read
     outputs:
-      deploy: ${{ steps.compare.outputs.deploy }}
+      deploy: ${{ steps.answer.outputs.deploy }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,6 +52,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/relay-deploy-fingerprint.ts --compare "$RUNNER_TEMP/relay-fingerprint"
+      # GitHub compares strings without case, so only the comparison's exact lowercase `false` becomes a skip
+      - name: Publish the answer
+        id: answer
+        env:
+          ANSWER: ${{ steps.compare.outputs.deploy }}
+        run: |
+          case "$ANSWER" in
+            false) echo "deploy=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "deploy=true" >> "$GITHUB_OUTPUT" ;;
+          esac
   deploy:
     needs: [validate, changes]
     # a push skips the production environment only when the comparison finished and said deploy=false; a run started
@@ -91,8 +101,11 @@ jobs:
             exit 0
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
+      # an input the fingerprint cannot read stops only the receipt, not an approved deploy (the next push then asks)
       - name: Fingerprint what deploys
+        id: fingerprint
         if: steps.secrets.outputs.ready == 'true'
+        continue-on-error: true
         run: bun scripts/relay-deploy-fingerprint.ts --write "$RUNNER_TEMP/relay-fingerprint"
       - name: Deploy the Worker
         id: deploy
@@ -105,7 +118,7 @@ jobs:
       # the receipt the next push compares with: written right after the upload, so a failed health check below still
       # records what production now runs
       - name: Record what was deployed
-        if: steps.deploy.outcome == 'success'
+        if: steps.deploy.outcome == 'success' && steps.fingerprint.outcome == 'success'
         run: echo "::notice title=Relay deploy receipt::relay-deploy-receipt $(cat "$RUNNER_TEMP/relay-fingerprint")"
       - name: Check the relay answers
         if: steps.secrets.outputs.ready == 'true'

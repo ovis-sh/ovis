@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { DEPLOY_JOB, DEPLOY_STEP, RECEIPT_LINE, WORKFLOW, checkoutInputs, decide, decideSafely, deployCommand, fingerprint, production, productionSettings, type DeployStep, type Inputs } from "./relay-deploy-fingerprint.ts";
+import { DEPLOY_JOB, DEPLOY_STEP, RECEIPT_LINE, UNCOVERED, WORKFLOW, checkoutInputs, compareWith, decide, decideSafely, deployCommand, fingerprint, production, productionSettings, type DeployStep, type Inputs, type Pages } from "./relay-deploy-fingerprint.ts";
 import { parseWorkflow } from "./shell-workflow-rules.ts";
 
 const repo = join(import.meta.dir, "..");
@@ -58,13 +58,33 @@ describe("the deploy decision against the newest receipt", () => {
     expect(await verdict({ toml: `# a note\n${base.toml}` })).toBe(false);
     expect(await verdict({ toml: base.toml.replace('name = "ovis-relay-staging"', 'name = "ovis-relay-staging-2"') })).toBe(false);
     const entry = relayCopy();
+    const other = { relay: entry.relay, toml: base.toml.replace('main = "worker.ts"', 'main = "other.ts"') };
     writeFileSync(join(entry.relay, "other.ts"), "export default { fetch: () => new Response(\"other\") };\n");
-    expect(await verdict({ relay: entry.relay, toml: base.toml.replace('main = "worker.ts"', 'main = "other.ts"') })).toBe(true);
+    expect(await verdict(other)).toBe(true);
+    const switched = await deployed({ ...base, ...other });
+    writeFileSync(join(entry.relay, "other.ts"), "export default { fetch: () => new Response(\"other, edited\") };\n");
+    expect(decide(await fingerprint({ ...base, ...other }), switched).deploy).toBe(true);
+  });
+
+  it("deploys a change to what the build wrapper imports", async () => {
+    const root = mkdtempSync(join(tmpdir(), "relay-fingerprint-root-"));
+    made.push(root);
+    for (const folder of ["apps", "packages", "node_modules"]) symlinkSync(join(repo, folder), join(root, folder), "dir");
+    for (const file of ["bun.lock", "tsconfig.json", WORKFLOW, "scripts/with-relay-build-layout.ts", "scripts/source-scan.ts"]) {
+      mkdirSync(join(root, file, ".."), { recursive: true });
+      cpSync(join(repo, file), join(root, file));
+    }
+    const receipt = await deployed(base);
+    expect(decide(await fingerprint(checkoutInputs(root)), receipt).deploy).toBe(false);
+    edit(join(root, "scripts/source-scan.ts"), (text) => `${text}\n// changed\n`);
+    expect(decide(await fingerprint(checkoutInputs(root)), receipt).deploy).toBe(true);
   });
 
   it("asks for approval when the comparison cannot finish", async () => {
     expect(await decideSafely(async () => { throw new Error("GitHub did not answer"); })).toEqual({ deploy: true, reason: "could not compare, so asking for approval: GitHub did not answer" });
-    await expect(fingerprint({ ...base, toml: `${base.toml}\n[assets]\ndirectory = "public"\n` })).rejects.toThrow("static files");
+    for (const key of UNCOVERED) {
+      await expect(fingerprint({ ...base, toml: `${key} = "x"\n${base.toml}` })).rejects.toThrow(`sets ${key}`);
+    }
     expect(() => deployCommand(base.workflow.replaceAll(/wrangler@\d+\.\d+\.\d+/g, "wrangler"))).toThrow("pinned wrangler");
     expect(productionSettings(base.toml)["env"]).toBeUndefined();
   });
@@ -104,6 +124,31 @@ describe("what production holds", () => {
     expect(line).toContain('::notice title=Relay deploy receipt::relay-deploy-receipt $(cat "$RUNNER_TEMP/relay-fingerprint")');
     expect(RECEIPT_LINE.exec(`relay-deploy-receipt ${"c".repeat(64)}`)?.[1]).toBe("c".repeat(64));
     expect(RECEIPT_LINE.test(`relay-deploy-receipt ${"c".repeat(63)}`)).toBe(false);
+  });
+});
+
+describe("reading the deploy history", () => {
+  // two pages of runs; the newest upload (run 2, attempt 2) is only on the second page of run 2's jobs
+  const stale = "a".repeat(64);
+  const fresh = "b".repeat(64);
+  const job = (id: number, attempt: number, startedAt: string, conclusion = "success") => ({ id, name: DEPLOY_JOB, run_attempt: attempt, steps: [{ name: DEPLOY_STEP, conclusion, started_at: startedAt }] });
+  const github = (annotations: Record<number, { message: string }[][]>): Pages => <T>(path: string): T[] => {
+    if (path.includes("/workflows/relay-deploy.yml/runs?")) return [{ workflow_runs: [{ id: 1 }] }, { workflow_runs: [{ id: 2 }] }] as T[];
+    if (path.includes("/runs/1/jobs?filter=all")) return [{ jobs: [job(11, 1, "2026-12-01T00:00:00Z")] }] as T[];
+    if (path.includes("/runs/2/jobs?filter=all")) return [{ jobs: [job(21, 1, "2026-12-02T00:00:00Z")] }, { jobs: [job(22, 2, "2026-12-03T00:00:00Z")] }] as T[];
+    const id = Number(/check-runs\/(\d+)\/annotations/.exec(path)?.[1]);
+    return (annotations[id] ?? [[]]) as T[];
+  };
+  const receipt = (hash: string) => ({ message: `relay-deploy-receipt ${hash}` });
+
+  it("finds the newest upload on a later page, past a matching stale receipt", async () => {
+    const pages = github({ 11: [[receipt(stale)]], 21: [[receipt(stale)]], 22: [[], [receipt(fresh)]] });
+    expect(await compareWith(stale, pages, "ovis-sh/ovis")).toMatchObject({ deploy: true });
+    expect(await compareWith(fresh, pages, "ovis-sh/ovis")).toMatchObject({ deploy: false });
+  });
+
+  it("treats two receipts on one job, across pages, as unknown", async () => {
+    expect(await compareWith(fresh, github({ 22: [[receipt(fresh)], [receipt(stale)]] }), "ovis-sh/ovis")).toMatchObject({ deploy: true });
   });
 });
 
@@ -151,6 +196,8 @@ describe("relay-deploy.yml", () => {
     expect(run({ deploy: "true" })).toBe(true);
     expect(run({})).toBe(true);
     expect(run({ deploy: "nonsense" })).toBe(true);
+    // GitHub's == ignores case, so the comparison job publishes only an exact lowercase false (next test)
+    expect(run({ deploy: "FALSE" })).toBe(false);
     expect(run({ changes: "failure" })).toBe(true);
     expect(run({ changes: "cancelled", deploy: "false" })).toBe(true);
     expect(run({ event: "workflow_dispatch", deploy: "false" })).toBe(true);
@@ -166,14 +213,15 @@ describe("relay-deploy.yml", () => {
     const at = steps.findIndex((step) => step.name === DEPLOY_STEP);
     expect(steps[at]!.id).toBe("deploy");
     expect(steps[at - 1]!.run).toBe('bun scripts/relay-deploy-fingerprint.ts --write "$RUNNER_TEMP/relay-fingerprint"');
-    expect(steps[at + 1]!.if).toBe("steps.deploy.outcome == 'success'");
+    expect(steps[at + 1]!.if).toBe("steps.deploy.outcome == 'success' && steps.fingerprint.outcome == 'success'");
     expect(steps[at - 1]!.env).toBeUndefined();
+    expect(steps[at - 1]!.id).toBe("fingerprint");
   });
 
   it("compares with no secret or environment, builds its fingerprint before any token, and reads only", () => {
     const changes = jobs["changes"]!;
     expect(changes.permissions).toEqual({ contents: "read", actions: "read", checks: "read" });
-    expect(changes.outputs).toEqual({ deploy: "${{ steps.compare.outputs.deploy }}" });
+    expect(changes.outputs).toEqual({ deploy: "${{ steps.answer.outputs.deploy }}" });
     expect(JSON.stringify(changes)).not.toContain("secrets.");
     const steps = changes.steps!;
     const write = steps.findIndex((step) => step.run?.includes("--write"));
@@ -183,10 +231,27 @@ describe("relay-deploy.yml", () => {
     expect(steps.slice(0, compare).every((step) => step.env === undefined)).toBe(true);
     expect(steps[compare]!.env).toEqual({ GH_TOKEN: "${{ github.token }}" });
     expect(steps[compare]!.run).toBe('bun scripts/relay-deploy-fingerprint.ts --compare "$RUNNER_TEMP/relay-fingerprint"');
+    expect(steps[compare + 1]!.id).toBe("answer");
+    expect(steps[compare + 1]!.env).toEqual({ ANSWER: "${{ steps.compare.outputs.deploy }}" });
+  });
+
+  it.skipIf(process.platform === "win32")("publishes deploy=false only for the comparison's exact lowercase false", () => {
+    const script = jobs["changes"]!.steps!.find((step) => step.id === "answer")!.run!;
+    const dir = mkdtempSync(join(tmpdir(), "relay-answer-"));
+    made.push(dir);
+    const answer = (value: string | undefined) => {
+      const output = join(dir, `out-${Math.random()}`);
+      writeFileSync(output, "");
+      const done = Bun.spawnSync(["bash", "-c", script], { env: { PATH: process.env["PATH"] ?? "", GITHUB_OUTPUT: output, ...(value === undefined ? {} : { ANSWER: value }) } });
+      expect(done.exitCode).toBe(0);
+      return readFileSync(output, "utf8");
+    };
+    expect(answer("false")).toBe("deploy=false\n");
+    for (const value of ["False", "FALSE", "", undefined, "true", " false", "nonsense"]) expect(answer(value)).toBe("deploy=true\n");
   });
 
   it("starts on every input the fingerprint reads", () => {
-    for (const path of ["apps/relay/**", "bun.lock", "package.json", "scripts/with-relay-build-layout.ts", WORKFLOW, "scripts/relay-deploy-fingerprint.ts"]) {
+    for (const path of ["apps/relay/**", "bun.lock", "package.json", "tsconfig.json", "scripts/with-relay-build-layout.ts", "scripts/source-scan.ts", WORKFLOW, "scripts/relay-deploy-fingerprint.ts"]) {
       expect(workflow.on.push.paths).toContain(path);
     }
   });
