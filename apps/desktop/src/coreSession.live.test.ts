@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { coreFolder, IsolatedCore, isolatedHcEnv, pidAlive, stoppedCleanly } from "../../../scripts/test-hc.ts";
@@ -19,12 +19,15 @@ describe.skipIf(!bin || process.platform !== "linux")("the switch between sessio
   const cores: IsolatedCore[] = [];
   const servers: Bun.Subprocess[] = [];
   const listeners: Server[] = [];
+  /** folders a test made without a core whose stop removes them */
+  const roots: string[] = [];
 
   afterEach(async () => {
     for (const server of servers.splice(0)) { if (server.exitCode === null && server.signalCode === null) server.kill("SIGKILL"); await server.exited; }
     for (const listener of listeners.splice(0)) listener.close();
     const reports = [];
     for (const core of cores.splice(0)) reports.push(await core.stop());
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
     expect(reports.filter((report) => !stoppedCleanly(report))).toEqual([]);
   }, TEST_MS);
 
@@ -35,16 +38,20 @@ describe.skipIf(!bin || process.platform !== "linux")("the switch between sessio
     return core;
   }
 
-  /** a real Ovis server serving `core` (apps/host/index.ts), resolved once it says it listens */
-  async function serving(core: IsolatedCore): Promise<string> {
-    const state = join(core.root, "ovis-state");
+  /**
+   * A real Ovis server for `core` (apps/host/index.ts) in a state folder of its own: where to open it once it says it
+   * listens, or what it said as it exited without listening, as S3's refusal.
+   */
+  async function attempt(core: IsolatedCore): Promise<{ origin: string } | { refused: string }> {
+    const state = join(core.root, `ovis-state-${servers.length}`);
     mkdirSync(state, { mode: 0o700 });
     const child = Bun.spawn([process.execPath, join(ROOT, "apps", "host", "index.ts")], {
       cwd: core.root,
       env: { ...core.env, HOST: "127.0.0.1", PORT: "0", OVIS_STATE_DIR: state, OVIS_RUNTIME: "herdr-core", OVIS_HC_BIN: bin!, TMPDIR: core.root, HERDR_TEST_MODE: "unit" },
-      stdin: "ignore", stdout: "pipe", stderr: "inherit",
+      stdin: "ignore", stdout: "pipe", stderr: "pipe",
     });
     servers.push(child);
+    const said = new Response(child.stderr).text();
     const reader = child.stdout.getReader();
     const decoder = new TextDecoder();
     let text = "";
@@ -54,9 +61,22 @@ describe.skipIf(!bin || process.platform !== "linux")("the switch between sessio
       if (origin === undefined) continue;
       // read on to its end, so the server never blocks on a full pipe
       void (async () => { while (!(await reader.read()).done) { /* drained */ } })();
-      return origin;
+      return { origin };
     }
-    throw new Error(`the server exited before it listened:\n${text}`);
+    return { refused: `${text}${await said}`.trim() || "the server exited before it listened" };
+  }
+
+  /** a launch or restore as the switch asks it: null once the server listens, else its refusal */
+  const serve = async (core: IsolatedCore): Promise<string | null> => {
+    const result = await attempt(core);
+    return "origin" in result ? null : result.refused;
+  };
+
+  /** a real Ovis server that must listen for `core`: where to open it */
+  async function serving(core: IsolatedCore): Promise<string> {
+    const result = await attempt(core);
+    if ("refused" in result) throw new Error(`the server exited before it listened:\n${result.refused}`);
+    return result.origin;
   }
 
   /** the app's own session as an install from before has it: its choice, and a core with a terminal live in it */
@@ -84,7 +104,7 @@ describe.skipIf(!bin || process.platform !== "linux")("the switch between sessio
       probe: () => probeCore(PROBE, target),
       stopServer: async () => { asked.push("stop server"); },
       launch: async (session) => { asked.push(`launch ${session}`); return null; },
-      restore: async (session) => { asked.push(`launch ${session}`); },
+      restore: async (session) => { asked.push(`launch ${session}`); return null; },
     };
     return { asked, given };
   }
@@ -107,6 +127,7 @@ describe.skipIf(!bin || process.platform !== "linux")("the switch between sessio
 
   it("switches once the target is free, and asks nothing of what listens on the session it leaves, a peer it never proved the app's", async () => {
     const folder = coreFolder();
+    roots.push(folder.root);
     mkdirSync(join(folder.root, "run", "herdr-core"), { mode: 0o700 });
     const data = join(folder.root, "data");
     mkdirSync(data);
@@ -122,5 +143,35 @@ describe.skipIf(!bin || process.platform !== "linux")("the switch between sessio
     expect(await switchSession(data, "ovis", "default", given)).toEqual({ switched: true });
 
     expect({ asked, connections, choice: readFileSync(join(data, CHOICE_FILE), "utf8") }).toEqual({ asked: ["stop server", "launch default"], connections: 0, choice: "default\n" });
+  }, TEST_MS);
+
+  /** steps that launch and restore by starting real servers, the target's on `target` and the left session's on `left`; the probe said the target was free, as it was a moment before */
+  function racing(target: IsolatedCore, left: IsolatedCore): SwitchSteps {
+    return { probe: async () => ({ free: true }), stopServer: async () => {}, launch: () => serve(target), restore: () => serve(left) };
+  }
+
+  it("restores the session it left, proven by its own server listening there again, where another Ovis took the target after the probe", async () => {
+    const own = await source();
+    const target = await started();
+    await serving(target);
+
+    const result = await switchSession(own.data, "ovis", "default", racing(target, own.core));
+
+    expect(result.switched).toBe(false);
+    expect(result.switched ? null : { restored: result.restored, refusal: result.refusal.includes("Another Ovis already serves this herdr-core") }).toEqual({ restored: true, refusal: true });
+    expect(readFileSync(join(own.data, CHOICE_FILE), "utf8")).toBe("ovis\n");
+  }, TEST_MS);
+
+  it("says neither session is served, with both refusals, where another Ovis took each", async () => {
+    const own = await source();
+    await serving(own.core);
+    const target = await started();
+    await serving(target);
+
+    const result = await switchSession(own.data, "ovis", "default", racing(target, own.core));
+
+    expect(result.switched || result.restored ? null : { refusal: result.refusal.includes("Another Ovis already serves"), restoreFailure: result.restoreFailure.includes("Another Ovis already serves") })
+      .toEqual({ refusal: true, restoreFailure: true });
+    expect(readFileSync(join(own.data, CHOICE_FILE), "utf8")).toBe("ovis\n");
   }, TEST_MS);
 });

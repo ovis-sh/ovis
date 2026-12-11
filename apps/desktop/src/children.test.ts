@@ -111,6 +111,13 @@ describe("environments", () => {
     for (const name of ["HERDR_PLUGIN_ROOT", "OVIS_MANAGED", "HERDR_SOCKET", "OVIS_TOKEN"]) expect(env).not.toHaveProperty(name);
   });
 
+  it("hands the server none of a machine bridge's own overrides, so the session it serves is the one the switch probed and saves", async () => {
+    const inherited = { OVIS_HC_ENV: JSON.stringify({ HC_SESSION: "ovis", HC_SOCKET: "/run/user/1000/herdr-core/ovis.sock" }), OVIS_HC_MACHINE: "box", OVIS_HC_MACHINE_ID: "m1" };
+    const env = await serverEnv(inherited, { ...options, session: "default" });
+    expect({ session: env["HC_SESSION"], overrides: Object.keys(env).filter((name) => name.startsWith("OVIS_HC_") && name !== "OVIS_HC_BIN" && name !== "OVIS_HC_BIN_BUNDLED") })
+      .toEqual({ session: "default", overrides: [] });
+  });
+
   it("passes the terminal command folder when the app names one", async () => {
     expect(await serverEnv({}, { ...options, commandDir: "/app/cli" })).toHaveProperty("OVIS_TERMINAL_COMMAND_DIR", "/app/cli");
   });

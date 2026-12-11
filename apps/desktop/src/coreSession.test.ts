@@ -1,15 +1,12 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APP_SESSION_FILE } from "../../../packages/hc/app-session.ts";
-import { CHOICE_FILE, chosenSession, sessionState, switchSession, type SwitchSteps } from "./coreSession.ts";
+import { CHOICE_FILE, chosenSession, sessionState, switchSession, type OwnCore, type SwitchSteps } from "./coreSession.ts";
 
 const dirs: string[] = [];
-const listeners: Server[] = [];
 afterEach(() => {
-  for (const listener of listeners.splice(0)) listener.close();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -58,37 +55,35 @@ describe("the session a launch runs the app's core on", () => {
 
 describe("what Settings offers", () => {
   const env = (dir: string) => ({ PATH: "/usr/bin:/bin", HOME: join(dir, "home"), XDG_RUNTIME_DIR: join(dir, "run"), XDG_CONFIG_HOME: join(dir, "config") });
+  /** what the app's own session's address is said to hold, whatever this host's platform */
+  const seen = (said: OwnCore) => (): OwnCore => said;
 
   it("offers the shared session to an install on the app's own session, and nothing where HC_SESSION names one", () => {
     const own = userData({ choice: "ovis\n" });
-    expect(sessionState(env(own), own, "linux")).toEqual({ session: "ovis", offer: "shared" });
-    expect(sessionState({ ...env(own), HC_SESSION: " ost " }, own, "linux")).toEqual({ session: "ost", offer: null });
+    expect(sessionState(env(own), own, seen("present"))).toEqual({ session: "ovis", offer: "shared" });
+    expect(sessionState({ ...env(own), HC_SESSION: " ost " }, own, seen("present"))).toEqual({ session: "ost", offer: null });
   });
 
-  it("offers nothing on the shared session while no core runs on the app's own", () => {
+  it.each([
+    ["no core there", "absent", null],
+    ["a core positively the app's", "present", "own"],
+    // a listener that cannot be told for the app's (Windows' pipes, macOS's sockets, another session's core): no claim the user's terminals are there
+    ["a listener that cannot be told for the app's", "unknown", null],
+  ] as const)("on the shared session, offers the way back only for %s", (_, said, offer) => {
     const dir = userData({ choice: "default\n" });
-    expect(sessionState(env(dir), dir, "linux")).toEqual({ session: "default", offer: null });
-  });
-
-  it.skipIf(process.platform !== "linux")("offers the way back while a core still listens on the app's own session", async () => {
-    const dir = userData({ choice: "default\n" });
-    mkdirSync(join(dir, "run", "herdr-core"), { recursive: true });
-    const listener = createServer();
-    listeners.push(listener);
-    await new Promise<void>((resolve) => listener.listen(join(dir, "run", "herdr-core", "ovis.sock"), resolve));
-    expect(sessionState(env(dir), dir, "linux")).toEqual({ session: "default", offer: "own" });
+    expect(sessionState(env(dir), dir, seen(said))).toEqual({ session: "default", offer });
   });
 });
 
 describe("the switch between sessions", () => {
-  /** steps that write down what was asked of them, the target's probe answering `probe` and a launch answering `launch` */
-  function steps(probe: Awaited<ReturnType<SwitchSteps["probe"]>>, launch: (session: string) => string | null = () => null) {
+  /** steps that write down what was asked of them: the target's probe answers `probe`, a launch and the restore answer as given */
+  function steps(probe: Awaited<ReturnType<SwitchSteps["probe"]>>, answers: { launch?: (session: string) => Promise<string | null>; restore?: () => Promise<string | null> } = {}) {
     const asked: string[] = [];
     const given: SwitchSteps = {
       probe: async (session) => { asked.push(`probe ${session}`); return probe; },
       stopServer: async () => { asked.push("stop server"); },
-      launch: async (session) => { asked.push(`launch ${session}`); return launch(session); },
-      restore: async (session) => { asked.push(`launch ${session}`); },
+      launch: async (session) => { asked.push(`launch ${session}`); return (answers.launch ?? (async () => null))(session); },
+      restore: async (session) => { asked.push(`restore ${session}`); return (answers.restore ?? (async () => null))(); },
     };
     return { asked, given };
   }
@@ -96,7 +91,7 @@ describe("the switch between sessions", () => {
   it("stops and changes nothing where another Ovis already serves the target, and gives its refusal", async () => {
     const dir = userData({ choice: "ovis\n" });
     const { asked, given } = steps({ free: false, message: "Another Ovis already serves this herdr-core (/run/default.sock)" });
-    expect(await switchSession(dir, "ovis", "default", given)).toEqual({ switched: false, refusal: "Another Ovis already serves this herdr-core (/run/default.sock)" });
+    expect(await switchSession(dir, "ovis", "default", given)).toEqual({ switched: false, refusal: "Another Ovis already serves this herdr-core (/run/default.sock)", restored: true });
     expect({ asked, choice: choiceIn(dir) }).toEqual({ asked: ["probe default"], choice: "ovis\n" });
   });
 
@@ -107,20 +102,37 @@ describe("the switch between sessions", () => {
     expect({ asked, choice: choiceIn(dir) }).toEqual({ asked: ["probe default", "stop server", "launch default"], choice: "default\n" });
   });
 
-  it("starts again on the session it had, its choice unchanged, where the target refuses after all", async () => {
+  it("restores the session it had, its choice unchanged, where the target refuses after all", async () => {
     const dir = userData({ choice: "ovis\n" });
-    const { asked, given } = steps({ free: true }, (session) => session === "default" ? "Another Ovis already serves this herdr-core" : null);
-    expect(await switchSession(dir, "ovis", "default", given)).toEqual({ switched: false, refusal: "Another Ovis already serves this herdr-core" });
-    expect({ asked, choice: choiceIn(dir) }).toEqual({ asked: ["probe default", "stop server", "launch default", "launch ovis"], choice: "ovis\n" });
+    const { asked, given } = steps({ free: true }, { launch: async (session) => session === "default" ? "Another Ovis already serves this herdr-core" : null });
+    expect(await switchSession(dir, "ovis", "default", given)).toEqual({ switched: false, refusal: "Another Ovis already serves this herdr-core", restored: true });
+    expect({ asked, choice: choiceIn(dir) }).toEqual({ asked: ["probe default", "stop server", "launch default", "restore ovis"], choice: "ovis\n" });
   });
 
-  it("starts again on the session it had, its choice unchanged, where the choice cannot be saved", async () => {
+  it("restores the session it had where the target's launch rejects, as a port that cannot be chosen does", async () => {
+    const dir = userData({ choice: "ovis\n" });
+    const { asked, given } = steps({ free: true }, { launch: async () => { throw new Error("listen EADDRINUSE"); } });
+    expect(await switchSession(dir, "ovis", "default", given)).toEqual({ switched: false, refusal: "listen EADDRINUSE", restored: true });
+    expect({ asked, choice: choiceIn(dir) }).toEqual({ asked: ["probe default", "stop server", "launch default", "restore ovis"], choice: "ovis\n" });
+  });
+
+  it.each([
+    ["is refused too, as where another Ovis took the session it left", async () => "Another Ovis already serves this herdr-core (/run/ovis.sock)", "Another Ovis already serves this herdr-core (/run/ovis.sock)"],
+    ["rejects", async () => { throw new Error("listen EADDRINUSE"); }, "listen EADDRINUSE"],
+  ] as const)("says the session it had is not served again where its restore %s, with both reasons", async (_, restore, down) => {
+    const dir = userData({ choice: "ovis\n" });
+    const { given } = steps({ free: true }, { launch: async () => "Another Ovis already serves this herdr-core (/run/default.sock)", restore });
+    expect(await switchSession(dir, "ovis", "default", given)).toEqual({ switched: false, refusal: "Another Ovis already serves this herdr-core (/run/default.sock)", restored: false, restoreFailure: down });
+    expect(choiceIn(dir)).toBe("ovis\n");
+  });
+
+  it("restores the session it had, its choice unchanged, where the choice cannot be saved", async () => {
     const dir = userData({ choice: "ovis\n" });
     // the choice is written aside, then renamed into place: a folder where its file would go fails the write
     mkdirSync(join(dir, `${CHOICE_FILE}.tmp`));
     const { asked, given } = steps({ free: true });
     const result = await switchSession(dir, "ovis", "default", given);
-    expect(result.switched).toBe(false);
-    expect({ asked, choice: choiceIn(dir) }).toEqual({ asked: ["probe default", "stop server", "launch default", "stop server", "launch ovis"], choice: "ovis\n" });
+    expect({ switched: result.switched, restored: result.switched ? null : result.restored }).toEqual({ switched: false, restored: true });
+    expect({ asked, choice: choiceIn(dir) }).toEqual({ asked: ["probe default", "stop server", "launch default", "stop server", "restore ovis"], choice: "ovis\n" });
   });
 });
