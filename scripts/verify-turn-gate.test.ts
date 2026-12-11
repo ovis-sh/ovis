@@ -94,6 +94,10 @@ describe("verify-turn-gate enforcement", () => {
     expect(swapped).not.toBe(caller);
     expect(extractCallerGateSlice("apps/host/core/pending.ts", swapped))
       .not.toBe(extractCallerGateSlice("apps/host/core/pending.ts", caller));
+    const framesSwapped = caller.replace(/(createPendingFrames\(\{[^}]*?)\bdrainPending, /, "$1drainPending: () => {}, ");
+    expect(framesSwapped).not.toBe(caller);
+    expect(extractCallerGateSlice("apps/host/core/pending.ts", framesSwapped))
+      .not.toBe(extractCallerGateSlice("apps/host/core/pending.ts", caller));
 
     const statusCode = read("apps/host/core/status.ts");
     expect(extractCallerGateSlice("apps/host/core/status.ts", statusCode.replace("pending.status(paneId,", "if (false) pending.status(paneId,")))
