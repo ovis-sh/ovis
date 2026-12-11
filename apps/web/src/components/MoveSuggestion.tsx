@@ -8,6 +8,7 @@
  * panes, the progress) to Settings → Runtime.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 import "./LanExposureNotice.css";
@@ -41,7 +42,7 @@ function suggested(answer: MovePlanResponse, facts: MoveSuggestionFacts): boolea
   return answer.available ? answer.previous === undefined : answer.install !== undefined;
 }
 
-/** what the suggestion made of the server's answers, on its anchor for the tests: off (not asked), asking, none, shown, confirming */
+/** what the suggestion made of the server's answers, marked on the body for the tests: off (not asked), asking, none, shown, confirming */
 type Phase = "off" | "asking" | "none" | "shown" | "confirming";
 
 /**
@@ -61,6 +62,8 @@ export function MoveSuggestion({ enabled, pc, onStarted }: { enabled: boolean; p
   const [confirming, setConfirming] = useState(false);
   const [refocus, setRefocus] = useState(0);
   const anchor = useRef<HTMLSpanElement>(null);
+  // where the focus goes once what held it went
+  const next = useRef<HTMLElement | null>(null);
   const dialog = useRef<HTMLDivElement | null>(null);
   // the confirm's start went out: from then on nothing closes it, and nothing sends it again
   const sending = useRef(false);
@@ -110,18 +113,24 @@ export function MoveSuggestion({ enabled, pc, onStarted }: { enabled: boolean; p
         if (asked.signal.aborted || !facts.answered || answeredHere.current || sending.current) return;
         const held = dialog.current?.contains(document.activeElement) === true;
         // answered on the PC already: the line goes too, and nothing is sent from here
+        if (held) focusNext();
         setAnswered(true);
         setConfirming(false);
-        if (held) setRefocus((count) => count + 1);
       }, () => {});
     }, POLL_MS);
     return () => { asked.abort(); clearInterval(timer); };
   }, [confirming]);
-  // the control that opened what just went is gone with it: the focus goes to the next one, not to the page
+  // the control that opened what just went is gone with it: the focus goes to the next one, not to the page. That one is
+  // found while the anchor (after the line) is still there, since a suggestion that went leaves nothing in the column
   useLayoutEffect(() => {
-    if (refocus === 0 || anchor.current === null) return;
-    controlAfter(anchor.current)?.focus({ preventScroll: true });
+    if (refocus === 0) return;
+    next.current?.focus({ preventScroll: true });
+    next.current = null;
   }, [refocus]);
+  function focusNext(): void {
+    next.current = anchor.current === null ? null : controlAfter(anchor.current);
+    setRefocus((count) => count + 1);
+  }
 
   const answer = (): void => {
     answeredHere.current = true;
@@ -130,13 +139,15 @@ export function MoveSuggestion({ enabled, pc, onStarted }: { enabled: boolean; p
     setAnswered(true);
   };
   const leave = (): void => {
+    focusNext();
     answer();
-    setRefocus((count) => count + 1);
   };
   const phase: Phase = confirming ? "confirming" : !asking ? "off" : read === null ? "asking" : read.suggest ? "shown" : "none";
+  // nothing of an idle or answered suggestion sits in the pane column, whose first child decides the phone's glass header
+  // (App.tsx) and the fold cover's layout: its phase, for the tests, is marked on the body instead
   return (
     <>
-      <span ref={anchor} hidden data-move-suggestion={phase} />
+      {createPortal(<span hidden data-move-suggestion={phase} />, document.body)}
       {phase === "shown" && (
         <div className="update-notice" role="status" data-testid="move-suggestion">
           <span>{t("herdr-core uses several times less CPU and keys respond faster. Move this PC's terminals and agents to it?")}</span>
@@ -147,6 +158,7 @@ export function MoveSuggestion({ enabled, pc, onStarted }: { enabled: boolean; p
           </div>
         </div>
       )}
+      {(phase === "shown" || phase === "confirming") && <span ref={anchor} hidden />}
       {confirming && read?.answer && <MoveConfirm answer={read.answer} sending={sending} holder={dialog} onAnswer={answer}
         onClose={() => { if (sending.current) return; leave(); setConfirming(false); }}
         onStarted={() => { setConfirming(false); onStarted(); }} />}
