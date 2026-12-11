@@ -205,6 +205,15 @@ describe("check", () => {
     expect(check(released({ "apps/host/index.ts": "b", "apps/telemetry/worker.ts": "new" }), false)).toEqual({ version: null, problems: [] });
   });
 
+  it("fails a release whose tree holds a gate's first half without the rest", () => {
+    const dir = released({
+      [GATES_FILE]: JSON.stringify({ gates: [{ id: "G-1", what: "Host with web.", when: { path: "apps/host/index.ts", contains: "SENDS" }, requires: [{ path: "apps/web/src/App.tsx", contains: "handles" }] }] }),
+      "apps/host/index.ts": "SENDS",
+    });
+    releasePr(dir);
+    expect(check(dir, false).problems.join("\n")).toContain("Release gate G-1");
+  });
+
   it("passes a release PR that changed only the client", () => {
     const dir = released({ "apps/web/src/App.tsx": "b" });
     releasePr(dir);

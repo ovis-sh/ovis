@@ -7,7 +7,7 @@
  * Reads tags, so a shallow checkout fetches them first (ci.yml does).
  */
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import ts from "typescript-api";
 import { releaseNotes } from "./release-notes.ts";
@@ -197,6 +197,7 @@ export function readGates(text: string): Gate[] {
 
 export function check(cwd: string, publishing: boolean, base?: string): Verdict {
   const read = (path: string) => readFileSync(join(cwd, path), "utf8");
+  const readOrNull = (path: string) => (existsSync(join(cwd, path)) ? read(path) : null);
   const version = (JSON.parse(read("package.json")) as { version: string }).version;
   const tags = git(cwd, "tag", "--list").out.split("\n").filter(Boolean);
   if (!tags.some((tag) => /^v\d/.test(tag))) throw new Error("No v* tags: fetch them first (git fetch --tags), or a release cannot be told apart from any other tree.");
@@ -228,7 +229,7 @@ export function check(cwd: string, publishing: boolean, base?: string): Verdict 
       ...metadataProblems(read, version),
       ...bundleProblems({ version: bundle, published, changed, publishing }),
       ...workerProblems(workerFingerprint(WORKER_SOURCES.map(read)), deployed),
-      ...gateProblems((path) => { try { return read(path); } catch { return null; } }, readGates(read(GATES_FILE))),
+      ...gateProblems(readOrNull, existsSync(join(cwd, GATES_FILE)) ? readGates(read(GATES_FILE)) : []),
     ],
   };
 }
