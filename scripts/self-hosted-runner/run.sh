@@ -985,7 +985,7 @@ runner_idle() {
 # and its labels and goes on taking jobs: the next refresh looks again.
 RETIRE_WARN_SECONDS=1800
 swap_idle_runners() {
-  local slot name id have
+  local slot name id have answer
   prune_retiring
   image_ready || return 0
   for slot in $(seq 1 "$COUNT"); do
@@ -1001,9 +1001,16 @@ swap_idle_runners() {
       echo "[image] $name: could not record it as retiring in $RETIRING_DIR: its registration stays" >&2
       continue
     fi
-    if ! timeout 120 gh api -X DELETE "repos/$REPO/actions/runners/$RUNNER_ID" >/dev/null 2>&1; then
-      rm -f "$RETIRING_DIR/$id"
-      echo "[image] $name: GitHub kept its registration (a job of its, or no answer): it keeps running, and the next refresh looks again" >&2
+    if ! answer="$(timeout 120 gh api -X DELETE "repos/$REPO/actions/runners/$RUNNER_ID" 2>&1 >/dev/null)"; then
+      # GitHub may have removed it with its answer lost (a timeout, a 5xx, the network): the record goes only on a
+      # refusal GitHub stated (a 4xx) for a runner it still lists by that id
+      if [[ $answer == *"(HTTP 4"[0-9][0-9]")"* ]] &&
+        [ "$(timeout 120 gh api "repos/$REPO/actions/runners/$RUNNER_ID" --jq .id 2>/dev/null)" = "$RUNNER_ID" ]; then
+        rm -f "$RETIRING_DIR/$id"
+        echo "[image] $name: GitHub kept its registration (a job of its): it keeps running, and the next refresh looks again" >&2
+      else
+        echo "[image] $name: no clear answer from GitHub to the removal of its registration (${answer:-none}): it is kept as retiring and left to end on its own" >&2
+      fi
       continue
     fi
     date +%s > "$RETIRING_DIR/$id" || true
@@ -1052,7 +1059,7 @@ retiring_note() {
 }
 
 slot_loop() {
-  local slot="$1" name token container_status running problem labels="$LABELS"
+  local slot="$1" name token container_status held problem labels="$LABELS"
   name="${PREFIX}${slot}"
   if [ "$slot" -le "$((10#$RESERVED))" ]; then labels="$RESERVED_LABELS"; fi
   delay=30
@@ -1060,11 +1067,13 @@ slot_loop() {
     # A container of this slot that an earlier launcher started may still run its job: a new one would
     # register the same runner name (--replace) and take that job's registration, so wait for it to end.
     # One that is not running (created, or stopped without --rm's removal) would hold the name forever.
-    while running="$(docker container inspect -f '{{.State.Running}}' "$name" 2>/dev/null)"; do
-      [ "$running" = true ] && { retiring_note "$name"; sleep 5; continue; }
+    # It is looked at by id and state together, and only that id is removed, without force: docker refuses to remove a
+    # running container, so a new one that took the name in between, or this one started again, is never touched; the
+    # loop then looks again.
+    while held="$(docker container inspect -f '{{.Id}} {{.State.Running}}' "$name" 2>/dev/null)"; do
+      [ "${held##* }" = true ] && { retiring_note "$name"; sleep 5; continue; }
       echo "[$name] removing a container left in this slot's name that is not running" >&2
-      docker rm -f "$name" >/dev/null 2>&1 || true
-      break
+      docker rm "${held%% *}" >/dev/null 2>&1 || sleep 5
     done
     # Two seconds before every container of the slot, the first one after this launcher started
     # included. The promoter (build-cache-promote.sh) tells a container's own job from a job of an
