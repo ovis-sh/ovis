@@ -6,12 +6,13 @@ import { RECORD, advisories, readRecord, verdict, type AuditRecord } from "./dep
 
 const repo = join(import.meta.dir, "..");
 const record = readRecord(readFileSync(join(repo, RECORD), "utf8"));
-const git = (...args: string[]) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+type Git = (...args: string[]) => { status: number | null; stdout: string; stderr: string };
+const realGit: Git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
 
 // The advisories reviewed when the list was introduced; a base commit without the list holds it to these.
 const INTRODUCED = ["GHSA-c6wh-w8c3-cv3g", "GHSA-g3hv-75wg-m249", "GHSA-c859-jr93-m5j4", "GHSA-w5hq-g745-h8pq"];
 
-function baseAccepted(env: Record<string, string | undefined> = process.env): Set<string> {
+function baseAccepted(env: Record<string, string | undefined> = process.env, git: Git = realGit): Set<string> {
   const named = env["RATCHET_BASE"];
   let at: string | null = null;
   if (named) {
@@ -91,9 +92,14 @@ describe(RECORD, () => {
   });
 
   it("holds a base without the list to the four it was introduced with, and fails a base it cannot read", () => {
-    const root = git("rev-list", "--max-parents=0", "HEAD").stdout.trim().split("\n")[0]!;
+    const root = realGit("rev-list", "--max-parents=0", "HEAD").stdout.trim().split("\n")[0]!;
     expect(baseAccepted({ RATCHET_BASE: root })).toEqual(new Set(INTRODUCED));
-    const tree = git("rev-parse", "HEAD^{tree}").stdout.trim();
-    expect(() => baseAccepted({ RATCHET_BASE: tree })).toThrow();
+    const answer = (over: Record<string, { status: number; stdout?: string }>): Git => (...args) => ({ stdout: "", stderr: "failed", ...over[args[0]!] ?? { status: 0 } });
+    const base = { RATCHET_BASE: "abc" };
+    expect(baseAccepted(base, answer({ "ls-tree": { status: 0, stdout: "" } }))).toEqual(new Set(INTRODUCED));
+    expect(() => baseAccepted(base, answer({ "ls-tree": { status: 128 } }))).toThrow("git ls-tree abc failed");
+    expect(() => baseAccepted(base, answer({ "ls-tree": { status: 0, stdout: RECORD }, show: { status: 128 } }))).toThrow("git show abc");
+    expect(baseAccepted(base, answer({ "ls-tree": { status: 0, stdout: RECORD }, show: { status: 0, stdout: JSON.stringify({ about: "", accepted: { "GHSA-aaaa-bbbb-cccc": { package: "p", reason: "r" } } }) } }))).toEqual(new Set(["GHSA-aaaa-bbbb-cccc"]));
+    expect(() => baseAccepted({}, answer({ "merge-base": { status: 1 } }))).toThrow("no base commit");
   });
 });
