@@ -102,6 +102,7 @@ import { handleRequest, type RequestServices, type ServerContext } from "./route
 import type { ServerOptions } from "./routes/server-options.ts";
 import { catalogLocate, startSideQuestions } from "./panes/side-question.ts";
 import { lanHttpsCertificate, lanHttpsConfig, privateLanAddresses, privateLanPeer } from "./services/access/lan-https.ts";
+import { jsonResponse } from "./platform/http.ts";
 
 
 
@@ -754,7 +755,7 @@ export function createServer(
     hostname: "127.0.0.1", port: 0, maxRequestBodySize: BUN_BODY_CEILING,
     fetch: (request, bunServer) => cameThroughChannel(request, channelSecret)
       ? handleRequest(request, { ...socketContext(bunServer), get port() { return server.port; }, peer: { kind: "channel" } })
-      : Response.json({ error: { code: "unauthorized", message: "Not through this server's channel" } }, { status: 401 }),
+      : jsonResponse({ error: { code: "unauthorized", message: "Not through this server's channel" } }, 401),
     websocket: core.websocket,
   }) : null;
   const bridgeChannel = channelKey && channelListener ? serveBridgeChannel(channelKey, channelListener.port ?? 0, { secret: channelSecret }) : null;
