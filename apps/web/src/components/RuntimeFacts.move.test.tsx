@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { act } from "react";
 
 import type { HerdrCoreFacts, HerdrRuntimeFacts } from "../../../../packages/protocol/machines.ts";
@@ -29,6 +29,8 @@ const INSTALL_OFFERED: MovePlanResponse = { available: false, reason: "no_herdr_
 let page: Page;
 let fetch: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
 let requests: string[];
+/** the signal each GET /api/runtime/move was asked with, in order */
+let moveSignals: (AbortSignal | null)[];
 let reads: number;
 let readWaiters: { count: number; resolve: () => void }[];
 /** resolves once the page has read `count` move answers in all: what follows a read is promise steps only, flushed in act */
@@ -47,6 +49,7 @@ const descriptors = new Map<string, PropertyDescriptor | undefined>();
 beforeEach(() => {
   page = openPage();
   requests = [];
+  moveSignals = [];
   reads = 0;
   readWaiters = [];
   requestWaiters = [];
@@ -58,6 +61,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   try { await page.close(); } finally {
+    jest.useRealTimers();
     fetch.mockRestore();
     for (const [key, descriptor] of descriptors) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -67,7 +71,10 @@ afterEach(async () => {
   }
 });
 
-/** GET /api/runtime/move answers `answer(call)`, its nth call counted from 0; "fail" answers 503 */
+/**
+ * GET /api/runtime/move answers `answer(call)`, its nth call counted from 0; "fail" answers 503, and a promise that
+ * never settles stands for a server that never answers: the request then ends only when its signal aborts, as fetch's does
+ */
 function serve(facts: HerdrRuntimeFacts, answer: (call: number) => MovePlanResponse | "fail" | Promise<MovePlanResponse>) {
   let calls = 0;
   fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
@@ -81,7 +88,11 @@ function serve(facts: HerdrRuntimeFacts, answer: (call: number) => MovePlanRespo
     switch (url.pathname) {
       case "/api/health": return Response.json({ herdr_runtime: facts, web_ui: { boot_id: "boot-1" } });
       case "/api/runtime/move": {
-        const body = await answer(calls++);
+        const signal = init?.signal ?? null;
+        moveSignals.push(signal);
+        const aborted = new Promise<never>((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
+        let body: MovePlanResponse | "fail";
+        try { body = await Promise.race([answer(calls++), aborted]); } catch (error) { readOne(); throw error; }
         if (body === "fail") { readOne(); return Response.json({ error: { code: "internal", message: "down" } }, { status: 503 }); }
         const response = Response.json(body);
         const json = response.json.bind(response);
@@ -93,9 +104,10 @@ function serve(facts: HerdrRuntimeFacts, answer: (call: number) => MovePlanRespo
   }, { preconnect: globalThis.fetch.preconnect }));
 }
 
-const render = (facts: HerdrRuntimeFacts, core: HerdrCoreFacts) => page.render(<SettingsProvider>
-  <RuntimeFacts version="0.48.0" runtime="herdr" core={core} facts={facts} bootId="boot-1" onOpenPane={() => {}} />
+const render = (facts: HerdrRuntimeFacts, core: HerdrCoreFacts, bootId = "boot-1") => page.render(<SettingsProvider>
+  <RuntimeFacts version="0.48.0" runtime="herdr" core={core} facts={facts} bootId={bootId} onOpenPane={() => {}} />
 </SettingsProvider>);
+const never = () => new Promise<MovePlanResponse>(() => {});
 
 async function mount(facts: HerdrRuntimeFacts, core: HerdrCoreFacts, move: MovePlanResponse | "fail") {
   serve(facts, () => move);
@@ -148,6 +160,40 @@ describe("Settings → Runtime on a PC serving herdr TUI", () => {
     await act(async () => { coreRowButton().click(); });
     expect(switchConfirm()).not.toBeNull();
     expect(moveDialog()).toBeNull();
+  });
+
+  it("falls back to the plain switch when the move lookup never answers, and gives the lookup up", async () => {
+    jest.useFakeTimers();
+    serve(servingHerdr("herdr-core"), never);
+    await render(servingHerdr("herdr-core"), CORE);
+    expect(coreRowButton().disabled).toBe(true);
+    jest.advanceTimersByTime(60_000);
+    expect(moveSignals[0]?.aborted).toBe(true);
+    await act(async () => { await movesRead(1); });
+    await act(async () => { coreRowButton().click(); });
+    expect(switchConfirm()).not.toBeNull();
+  });
+
+  it("gives the move lookup up when the page goes", async () => {
+    serve(servingHerdr("herdr-core"), never);
+    await render(servingHerdr("herdr-core"), CORE);
+    await page.render(<></>);
+    expect(moveSignals[0]?.aborted).toBe(true);
+  });
+
+  it("waits again for the move answer of a new boot, even after one that offered no move", async () => {
+    let release!: (answer: MovePlanResponse) => void;
+    const held = new Promise<MovePlanResponse>((resolve) => { release = resolve; });
+    serve(servingHerdr("herdr-core"), (call) => call === 0 ? NO_MOVE : held);
+    await render(servingHerdr("herdr-core"), CORE, "boot-1");
+    await act(async () => { await movesRead(1); });
+    await render(servingHerdr("herdr-core"), CORE, "boot-2");
+    expect(coreRowButton().disabled).toBe(true);
+    await act(async () => { coreRowButton().click(); });
+    expect(switchConfirm()).toBeNull();
+    await act(async () => { release(MOVE_OFFERED); await movesRead(2); });
+    await act(async () => { coreRowButton().click(); });
+    expect(moveDialog()).not.toBeNull();
   });
 
   it("asks to switch from the herdr-core row when no move is offered", async () => {
