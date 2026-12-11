@@ -1,10 +1,12 @@
 import { afterEach, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript-api";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { CompletionTracker } from "../../panes/completion.ts";
+import { HerdrProfileState } from "./herdr-profile-state.ts";
 import type { PushService } from "../notify/push-payload.ts";
 import { MachineManager } from "./machines.ts";
 import { type FieldKind, ROW_FIELDS, remoteSnapshot } from "./remote-frames.ts";
@@ -76,6 +78,21 @@ it("refuses a snapshot with any row field of another kind, wherever the row is",
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+it("restores a herdr profile's approvals without a cached snapshot it cannot read, and keeps one it can", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-remote-frames-"));
+  dirs.push(dir);
+  // the binding herdr-profile-state.ts keeps for a profile of destination "pc" on the default session
+  const bound = createHash("sha256").update(JSON.stringify(["pc", null, "default"])).digest("hex");
+  writeFileSync(join(dir, "herdr-profile-state.json"), JSON.stringify([
+    { profile_id: "kept", binding: bound, approved: true, connectionApproved: true, snapshot: snapshot([pane]) },
+    { profile_id: "unreadable", binding: bound, approved: true, connectionApproved: true, snapshot: snapshot([null]) },
+  ]));
+  const state = new HerdrProfileState(dir);
+  expect(state.snapshot("kept")?.panes.map((row) => row.pane_id)).toEqual(["p1"]);
+  expect(state.snapshot("unreadable")).toBeNull();
+  expect([state.approved("unreadable", { destination: "pc" }), state.connectionApproved("unreadable", { destination: "pc" })]).toEqual([true, true]);
+});
 
 it("restores a saved PC without a saved snapshot it cannot read, and keeps one it can", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ovis-remote-frames-"));
