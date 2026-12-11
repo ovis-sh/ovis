@@ -9,15 +9,19 @@ import { SecurityOfferChangedError, type RelaySocket } from "../../../../package
 import { TypedCodeError } from "../../../../packages/mux/relay-code-offer.ts";
 import { exportPublicKey, generateKeyPair, importPublicKey } from "../../../../packages/mux/relay-e2ee.ts";
 import { encodeOffer, type RelayOffer } from "../../../../packages/mux/relay-offer.ts";
-import { windowPcId, type Machine } from "../../../../packages/protocol/machines.ts";
+import { WINDOW_PC_GRACE_MS, windowPcId, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { CompletionTracker } from "../../panes/completion.ts";
 import type { PushService } from "../notify/push-payload.ts";
 import { AccountPcError } from "./account-pc-offer.ts";
-import { ACCOUNT_PC_CHECK_CACHE_MAX, ACCOUNT_PC_CHECK_WINDOW_MS, ACCOUNT_PC_CHECKS_PER_WINDOW, ACCOUNT_PC_MS, ACCOUNT_PC_NEGATIVE_CACHE_MS, RELAY_FOUND_MS, type HeldAccountPc, type Runtime } from "./machines-parts.ts";
+import { ACCOUNT_PC_CHECK_CACHE_MAX, ACCOUNT_PC_CHECK_WINDOW_MS, ACCOUNT_PC_CHECKS_PER_WINDOW, ACCOUNT_PC_MS, ACCOUNT_PC_NEGATIVE_CACHE_MS, RELAY_FOUND_MS, type HeldAccountPc, type JobState, type Runtime, WindowSignatureTimeout } from "./machines-parts.ts";
+import { AccountAddChannel } from "./account-add-channel.ts";
+import { relayClock } from "../../relay/clock.ts";
+import type { RelayIdentity } from "../../relay/identity.ts";
+import type { SshConnection } from "./ssh.ts";
 import { MachineManager, WindowPcError } from "./machines.ts";
 import * as identities from "../../relay/identity.ts";
 import * as relayPcs from "./relay-pc.ts";
-import { RelayPcKey, RelayPcRefused, RouteRefusals, WindowRelayPcKey } from "./relay-pc.ts";
+import { RelayPcKey, RelayPcRefused, RouteRefusals, WindowRelayPcKey, type RelayPcTunnel } from "./relay-pc.ts";
 
 // Characterisation pins for MachineManager's account PC group (the PCs of the account it checks, keys, pairs and opens
 // through the relay, the PCs typed codes find, and an account add's take over SSH): every refusal, what each one
@@ -34,7 +38,9 @@ type Inside = {
   routeRefusals: Map<string, RouteRefusals>;
   openingWindowPcs: Map<string, { abort: AbortController; opened: Promise<Machine> }>;
   machines: Map<string, Runtime>;
+  jobs: Map<string, JobState>;
   runtime(machine: Machine): Runtime;
+  inspectForAccount(job: JobState, ssh: SshConnection, generation: number): Promise<unknown>;
 };
 const inside = (manager: MachineManager): Inside => manager as unknown as Inside;
 
@@ -261,6 +267,45 @@ it("refuses a window open before it dials anything: a bad entry or sign-in key, 
 
   await manager.stop();
   expect(await failureOf(manager.openAccountPc(pcEntry(), key))).toBe("window:machine_unavailable");
+  expect(relay.dialed).toEqual([]);
+  expect(inside(manager).openingWindowPcs.size).toBe(0);
+});
+
+it("a sign-in key that is not one changes nothing the window opened", async () => {
+  const { manager } = makeManager({ relaySocket: closingRelay().socket });
+  standIns();
+  const pc = pcEntry();
+  const key = await windowKey();
+  const opened = await manager.openAccountPc(pc, key);
+  for (const bad of [key.slice(1), `${key.slice(1)}+`]) expect(await failureOf(manager.openAccountPc(pcEntry(), bad))).toBe("window:invalid_body");
+  expect(inside(manager).machines.get(opened.id)?.machine).toBe(opened);
+});
+
+it("ends a window open the window gave up on while its key was read, before any tunnel", async () => {
+  const { manager } = makeManager({ relaySocket: closingRelay().socket });
+  const { open } = standIns();
+  const pc = pcEntry();
+  const read = WindowRelayPcKey.open.bind(WindowRelayPcKey);
+  const keyRead = spyOn(WindowRelayPcKey, "open").mockImplementation(async (offer: RelayOffer, key: string, direct: readonly string[]) => {
+    manager.closeAccountPc(pc.server_id);
+    return read(offer, key, direct);
+  });
+  ends.push(() => keyRead.mockRestore());
+  expect(await failureOf(manager.openAccountPc(pc, await windowKey()))).toBe("window:machine_unavailable");
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("lets the window PCs of a window with no sign stream expire after their grace", async () => {
+  const { manager } = makeManager({ relaySocket: closingRelay().socket });
+  standIns();
+  const timers: { run: () => void; ms: number }[] = [];
+  const clock = spyOn(relayClock, "setTimeout").mockImplementation((run: () => void, ms: number) => { timers.push({ run, ms }); return () => {}; });
+  ends.push(() => clock.mockRestore());
+  const pc = pcEntry();
+  const opened = await manager.openAccountPc(pc, await windowKey());
+  expect(timers.map((timer) => timer.ms)).toEqual([WINDOW_PC_GRACE_MS]);
+  timers[0]!.run();
+  expect(inside(manager).machines.has(opened.id)).toBe(false);
 });
 
 it("a pressed open forgets that PC's refused routes even when it is refused itself; an automatic one keeps them", async () => {
@@ -304,6 +349,8 @@ it("lets a refused saved pairing's own row fall back to a window open, and keeps
   expect(inside(manager).openingWindowPcs.size).toBe(0);
   expect(inside(manager).machines.has(windowPcId(saved.server_id))).toBe(false);
   expect(relay.dialed).toEqual([]);
+  // a refused row, but not the one the fallback names
+  expect(await failureOf(manager.openAccountPc(saved, await windowKey(), randomUUID()))).toBe("window:already_listed");
 });
 
 it("closes only a PC the window opened, ends an open under way, and says so once", async () => {
@@ -569,6 +616,286 @@ it("writes a key it made for an Add only while that PC's comparison runs or once
   await manager.stop();
   expect(wanted()).toBe(false);
   expect(relay.dialed).toEqual([]);
+});
+
+/** a tunnel that opened (its endpoint refuses at once, so the PC's first read fails) and counts its closes */
+function fakeTunnel() {
+  const tunnel = { closed: 0, endpoint: { url: "http://127.0.0.1:1", token: "t" }, route: "relay", directVia: undefined, role: "drive", security: undefined, carrier: "c1",
+    noticeSeen: async () => false, close() { tunnel.closed++; } };
+  return tunnel;
+}
+
+/** RelayPcKey.create and openRelayPcTunnel stood in for: each key "written" at its path as an admitted key is */
+function standIns(options: { beforeTunnel?: () => void | Promise<void>; tunnel?: () => Promise<RelayPcTunnel> } = {}) {
+  const made: { path: string; wanted: () => boolean }[] = [];
+  const tunnels: ReturnType<typeof fakeTunnel>[] = [];
+  const create = spyOn(RelayPcKey, "create").mockImplementation(async (path: string, _offer: RelayOffer, wanted: () => boolean) => {
+    made.push({ path, wanted });
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, "{}");
+    return { list: async () => [{ public_spki: "spki", label: "Ovis on this PC" }] } as unknown as RelayPcKey;
+  });
+  const open = spyOn(relayPcs, "openRelayPcTunnel").mockImplementation(async () => {
+    await options.beforeTunnel?.();
+    if (options.tunnel) return options.tunnel();
+    const tunnel = fakeTunnel();
+    tunnels.push(tunnel);
+    return tunnel as unknown as RelayPcTunnel;
+  });
+  ends.push(() => { create.mockRestore(); open.mockRestore(); });
+  return { made, tunnels, open };
+}
+
+const linkOf = (pc: ReturnType<typeof pcEntry>) => encodeOffer(offerOf(pc, { code: "123456", name: pc.name }), "https://app.example");
+
+it("adds a relay PC only once its registration is on disk, and announces it after that write", async () => {
+  const { manager, dir } = makeManager({ relaySocket: closingRelay().socket });
+  const { made, tunnels } = standIns();
+  const pc = pcEntry();
+  const seen: boolean[] = [];
+  manager.subscribe((event) => {
+    if (event.type !== "machines" || !event.machines.some((machine) => machine.relay?.server_id === pc.server_id)) return;
+    seen.push(existsSync(join(dir, "relay-pcs.json")) && Bun.file(join(dir, "relay-pcs.json")).size > 2);
+  });
+  const machine = await manager.addRelay(linkOf(pc), " Lab ");
+  expect(machine).toMatchObject({ kind: "relay", name: "Lab", relay: { server_id: pc.server_id, relay: pc.relay } });
+  expect(seen[0]).toBe(true);
+  expect(made).toHaveLength(1);
+  expect(made[0]!.path).toBe(join(dir, "relay-pcs", `${machine.id}.json`));
+  expect(relayKeys(dir)).toEqual([`${machine.id}.json`]);
+  expect(tunnels).toHaveLength(1);
+  // its key is written while this server runs, and not once it stops
+  expect(made[0]!.wanted()).toBe(true);
+  await manager.stop();
+  expect(made[0]!.wanted()).toBe(false);
+});
+
+it("keeps no key or tunnel of a relay PC whose tunnel failed, or that was listed or the server stopped while it opened", async () => {
+  const { manager, dir } = makeManager({ relaySocket: closingRelay().socket });
+  const pc = pcEntry();
+  let step: "fail" | "listed" | "stop" = "fail";
+  const { tunnels } = standIns({ beforeTunnel: () => {
+    if (step === "fail") throw new Error("relay away");
+    if (step === "listed") {
+      const runtime = inside(manager).runtime({ id: randomUUID(), name: "Other", kind: "relay", relay: { server_id: pc.server_id, relay: pc.relay }, enabled: false, state: "disconnected", error: null, snapshot: null });
+      inside(manager).machines.set(runtime.machine.id, runtime);
+    } else void manager.stop();
+  } });
+  expect(await failureOf(manager.addRelay(linkOf(pc)))).toBe("That PC could not be reached through the relay: relay away");
+  expect(relayKeys(dir)).toEqual([]);
+  step = "listed";
+  expect(await failureOf(manager.addRelay(linkOf(pc)))).toBe("That PC is already added.");
+  expect([relayKeys(dir), tunnels.map((tunnel) => tunnel.closed)]).toEqual([[], [1]]);
+  inside(manager).machines.clear();
+  step = "stop";
+  expect(await failureOf(manager.addRelay(linkOf(pc)))).toBe("Server stopping");
+  expect([relayKeys(dir), tunnels.map((tunnel) => tunnel.closed)]).toEqual([[], [1, 1]]);
+  expect(existsSync(join(dir, "relay-pcs.json"))).toBe(false);
+});
+
+it("leaves no PC, key or open tunnel behind when a relay PC's registration cannot be saved", async () => {
+  const { manager, dir } = makeManager({ relaySocket: closingRelay().socket });
+  const { tunnels } = standIns();
+  mkdirSync(join(dir, "machines.json"));
+  const pc = pcEntry();
+  let events = 0;
+  manager.subscribe(() => { events++; });
+  events = 0;
+  expect(await failureOf(manager.addRelay(linkOf(pc)))).toStartWith("This PC could not be saved (");
+  expect(manager.list().some((machine) => machine.kind === "relay")).toBe(false);
+  expect(inside(manager).machines.size).toBe(0);
+  expect([relayKeys(dir), tunnels.map((tunnel) => tunnel.closed), events]).toEqual([[], [1], 0]);
+});
+
+it("opens a window PC once, in memory only, shares an open under way and reuses an open one", async () => {
+  const { manager, dir } = makeManager({ relaySocket: closingRelay().socket });
+  const { open, tunnels } = standIns();
+  const pc = pcEntry();
+  const key = await windowKey();
+  const [one, two] = await Promise.all([manager.openAccountPc(pc, key), manager.openAccountPc(pc, key)]);
+  expect(one).toBe(two);
+  expect(one).toMatchObject({ id: windowPcId(pc.server_id), kind: "relay", view_only: true, own_window_drives: true, relay: { server_id: pc.server_id } });
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(await manager.openAccountPc(pc, key)).toBe(one);
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(existsSync(join(dir, "relay-pcs.json"))).toBe(false);
+  // another sign-in key closes what the previous one opened
+  const other = pcEntry();
+  await manager.openAccountPc(other, await windowKey());
+  expect([inside(manager).machines.has(windowPcId(pc.server_id)), tunnels[0]!.closed]).toEqual([false, 1]);
+});
+
+it("refuses a window open the window gave up on, or that a saved PC or a stop overtook while it opened", async () => {
+  const { manager } = makeManager({ relaySocket: closingRelay().socket });
+  const pc = pcEntry();
+  const key = await windowKey();
+  let step: "close" | "listed" | "stop" = "close";
+  const { tunnels } = standIns({ beforeTunnel: () => {
+    if (step === "close") manager.closeAccountPc(pc.server_id);
+    else if (step === "listed") {
+      const runtime = inside(manager).runtime({ id: randomUUID(), name: "Saved", kind: "relay", relay: { server_id: pc.server_id, relay: pc.relay }, enabled: false, state: "disconnected", error: null, snapshot: null });
+      inside(manager).machines.set(runtime.machine.id, runtime);
+    } else void manager.stop();
+  } });
+  expect(await failureOf(manager.openAccountPc(pc, key))).toBe("window:machine_unavailable");
+  expect(tunnels.map((tunnel) => tunnel.closed)).toEqual([1]);
+  step = "listed";
+  expect(await failureOf(manager.openAccountPc(pc, key))).toBe("window:already_listed");
+  expect(tunnels.map((tunnel) => tunnel.closed)).toEqual([1, 1]);
+  inside(manager).machines.clear();
+  step = "stop";
+  expect(await failureOf(manager.openAccountPc(pc, key))).toBe("window:machine_unavailable");
+  expect(tunnels.map((tunnel) => tunnel.closed)).toEqual([1, 1, 1]);
+  expect(inside(manager).machines.has(windowPcId(pc.server_id))).toBe(false);
+});
+
+it("lists a window PC whose window did not sign in time, unconnected, except for a saved pairing's fallback", async () => {
+  const saved = pcEntry("Saved");
+  const dir = stateDir();
+  const savedId = savedPc(dir, saved.server_id);
+  const { manager } = makeManager({ dir, relaySocket: closingRelay().socket });
+  standIns({ tunnel: () => Promise.reject(new WindowSignatureTimeout()) });
+  const pc = pcEntry();
+  const machine = await manager.openAccountPc(pc, await windowKey());
+  expect(machine).toMatchObject({ id: windowPcId(pc.server_id), own_window_drives: true });
+  expect(machine.state).not.toBe("connected");
+  expect(inside(manager).machines.has(machine.id)).toBe(true);
+  inside(manager).machines.get(savedId)!.machine.pairing_refused = true;
+  expect(await failureOf(manager.openAccountPc(saved, await windowKey(), savedId))).toBe("window:machine_unavailable");
+  expect(inside(manager).machines.has(windowPcId(saved.server_id))).toBe(false);
+});
+
+it("drops a saved pairing's fallback window PC again when it does not connect", async () => {
+  const saved = pcEntry("Saved");
+  const dir = stateDir();
+  const savedId = savedPc(dir, saved.server_id);
+  const { manager } = makeManager({ dir, relaySocket: closingRelay().socket });
+  const { tunnels } = standIns();
+  inside(manager).machines.get(savedId)!.machine.pairing_refused = true;
+  expect(await failureOf(manager.openAccountPc(saved, await windowKey(), savedId))).toBe("window:machine_unavailable");
+  expect([inside(manager).machines.has(windowPcId(saved.server_id)), tunnels[0]!.closed]).toEqual([false, 1]);
+});
+
+it("makes no key for an Add once the server began stopping during its check", async () => {
+  const { manager } = makeManager({ relaySocket: closingRelay().socket });
+  const vouched = spyOn(relayPcs, "vouchedSupport").mockImplementation(async () => { void manager.stop(); return "ready"; });
+  ends.push(() => vouched.mockRestore());
+  const { made } = standIns();
+  expect(await failureOf(manager.startAccountPc(pcEntry()))).toBe("Server stopping");
+  expect(made).toEqual([]);
+});
+
+it("adds a PC whose comparison its member allowed, and lets go of the key held for it", async () => {
+  const { manager, dir } = makeManager({ now: () => 4_000, relaySocket: closingRelay().socket });
+  const reader = spyOn(identities, "savedIdentityReader").mockImplementation(() => () => ({}) as RelayIdentity);
+  ends.push(() => reader.mockRestore());
+  const { open } = standIns();
+  const pc = pcEntry();
+  const { held, ticket } = hold(manager, pc, 4_000);
+  const machine = await manager.pairAccountPc(ticket, never, new AbortController().signal);
+  expect(machine).toMatchObject({ id: held.id, kind: "relay", name: pc.name, relay: { server_id: pc.server_id } });
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(inside(manager).accountPcs.has(pc.server_id)).toBe(false);
+  expect(held.running).toBeUndefined();
+  expect(Bun.file(join(dir, "relay-pcs.json")).size).toBeGreaterThan(2);
+});
+
+/** a job an SSH add reached, as setup leaves it: its PC's runtime, connection and the forward to that PC's own Ovis */
+function reachedJob(manager: MachineManager, take: () => Promise<unknown>) {
+  const target = pcEntry();
+  const ssh = { live: true, connected() { return ssh.live; } };
+  const channel = { open: true, closed: 0, take, inspect: async () => null as unknown, close: async () => { channel.closed++; channel.open = false; } };
+  const runtime = inside(manager).runtime({ id: randomUUID(), name: "Box", kind: "ssh", enabled: false, state: "connected", error: null, snapshot: null });
+  runtime.ssh = ssh as unknown as SshConnection;
+  inside(manager).machines.set(runtime.machine.id, runtime);
+  const job = { public: { machine_id: runtime.machine.id, phase: "connected" },
+    accountAdd: { remoteSocket: "/run/ovis/recovery.sock", reached: { channel, ssh, generation: runtime.generation, serverId: target.server_id } } } as unknown as JobState;
+  const id = randomUUID();
+  inside(manager).jobs.set(id, job);
+  return { id, job, runtime, ssh, channel, target };
+}
+
+const wordOf = (pc: ReturnType<typeof pcEntry>, account: string | null) => ({ server_id: pc.server_id, public_key: pc.server_public_key, relay: pc.relay, label: "Box", account });
+const codeOf = (promise: Promise<unknown>): Promise<string> => promise.then(() => "no failure", (error: unknown) => (error as { code?: string }).code ?? String(error));
+
+it("takes an account add only on the job's own connection, at the generation it reached, while it is connected", async () => {
+  const { manager } = makeManager();
+  const answer = { account: "acct_1", relay: { phase: "online", blocked: null } };
+  const job = reachedJob(manager, async () => answer);
+  expect(await manager.accountTake(job.id, job.target.server_id, "acct_1")).toEqual({ account: "acct_1", relay: { phase: "online", blocked: null } });
+  for (const change of ["phase", "generation", "ssh", "channel"] as const) {
+    const other = reachedJob(manager, async () => answer);
+    if (change === "phase") (other.job.public as { phase: string }).phase = "verifying";
+    if (change === "generation") other.runtime.generation++;
+    if (change === "ssh") other.runtime.ssh = { connected: () => true } as unknown as SshConnection;
+    if (change === "channel") other.channel.open = false;
+    expect([change, await codeOf(manager.accountTake(other.id, other.target.server_id, "acct_1"))]).toEqual([change, change === "phase" ? "job_not_found" : "disconnected"]);
+    expect([change, other.channel.closed]).toEqual([change, change === "phase" ? 0 : 1]);
+  }
+  expect(await codeOf(manager.accountTake("unknown", job.target.server_id, "acct_1"))).toBe("job_not_found");
+});
+
+it("says what a take's answer says: its error and code, another account, or a relay word it cannot use", async () => {
+  const { manager } = makeManager();
+  for (const [answer, expected] of [
+    [{ error: "No admission", code: "no_admission" }, "no_admission"],
+    [{ error: "Refused" }, "refused"],
+    [{ account: "acct_2" }, "account_mismatch"],
+    [null, "account_mismatch"],
+  ] as const) {
+    const job = reachedJob(manager, async () => answer);
+    expect([answer, await codeOf(manager.accountTake(job.id, job.target.server_id, "acct_1"))]).toEqual([answer, expected]);
+  }
+  const odd = reachedJob(manager, async () => ({ account: "acct_1", relay: { phase: "sideways" } }));
+  expect(await manager.accountTake(odd.id, odd.target.server_id, "acct_1")).toEqual({ account: "acct_1", relay: null });
+});
+
+it("asks a PC whose take got no answer once more, on its own forward, and believes only its word for the PC the add reached", async () => {
+  const { manager } = makeManager();
+  let word: unknown = null;
+  const asked: ReturnType<typeof reachedJob>["channel"][] = [];
+  const open = spyOn(AccountAddChannel, "open").mockImplementation(async () => {
+    const channel = { open: true, closed: 0, take: async () => null, inspect: async () => word, close: async () => { channel.closed++; } };
+    asked.push(channel);
+    return channel as unknown as AccountAddChannel;
+  });
+  ends.push(() => open.mockRestore());
+  const lost = async () => { throw new Error("forward dropped"); };
+  for (const [said, expected] of [["acct_1", "unanswered"], ["acct_2", "refused"], [null, "refused"], ["other PC", "take_unanswered"], ["unreadable", "take_unanswered"]] as const) {
+    const job = reachedJob(manager, lost);
+    word = said === "other PC" ? wordOf(pcEntry(), "acct_1") : said === "unreadable" ? { nonsense: true } : wordOf(job.target, said);
+    const result = await manager.accountTake(job.id, job.target.server_id, "acct_1").then((taken) => taken.unanswered ? "unanswered" : "taken", (error: unknown) => (error as { code: string }).code);
+    expect([said, result, asked.at(-1)?.closed]).toEqual([said, expected, 1]);
+  }
+  // a connection that ended is not asked
+  const gone = reachedJob(manager, lost);
+  gone.ssh.live = false;
+  word = wordOf(gone.target, "acct_1");
+  const before = asked.length;
+  expect(await codeOf(manager.accountTake(gone.id, gone.target.server_id, "acct_1"))).toBe("take_unanswered");
+  expect(asked).toHaveLength(before);
+});
+
+it("reads an account add's target only from an Ovis that names its socket, and keeps the connection and generation it read it on", async () => {
+  const { manager } = makeManager();
+  let word: unknown = null;
+  const channel = { open: true, inspect: async () => word, close: async () => {} };
+  const open = spyOn(AccountAddChannel, "open").mockImplementation(async () => channel as unknown as AccountAddChannel);
+  ends.push(() => open.mockRestore());
+  const ssh = {} as SshConnection;
+  const jobWith = (remoteSocket?: string) => ({ accountAdd: { ...(remoteSocket ? { remoteSocket } : {}) } }) as unknown as JobState;
+  const message = (promise: Promise<unknown>) => promise.then(() => "no failure", (error: unknown) => (error as Error).message);
+  expect(await message(inside(manager).inspectForAccount(jobWith(), ssh, 3))).toBe("That PC's Ovis is too old to be added over SSH. Update it there, then try again.");
+  expect(open).not.toHaveBeenCalled();
+  word = { error: "Recovery is off on that PC" };
+  expect(await message(inside(manager).inspectForAccount(jobWith("/r.sock"), ssh, 3))).toBe("Recovery is off on that PC");
+  word = { server_id: "nope" };
+  expect(await message(inside(manager).inspectForAccount(jobWith("/r.sock"), ssh, 3))).toContain("answered with something this app cannot use");
+  const pc = pcEntry();
+  word = wordOf(pc, null);
+  const job = jobWith("/r.sock");
+  expect(await inside(manager).inspectForAccount(job, ssh, 3)).toEqual(wordOf(pc, null));
+  expect(job.accountAdd).toEqual({ remoteSocket: "/r.sock", channel, reached: { channel, ssh, generation: 3, serverId: pc.server_id } });
 });
 
 it("makes a new key for a PC whose held key is older than ACCOUNT_PC_MS and not in a comparison, and drops that key's tickets", async () => {
