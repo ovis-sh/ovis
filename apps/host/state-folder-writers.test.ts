@@ -160,10 +160,15 @@ it.skipIf(posixOnly)("registers no bridge in the bridges folder of a state folde
   const own = join(root, "own");
   for (const dir of [legacy, own]) mkdirSync(dir, { recursive: true, mode: 0o700 });
   heldByCore(legacy);
-  const home = process.env["HOME"];
-  process.env["HOME"] = join(root, "home");
-  cleanup.push(() => { if (home === undefined) delete process.env["HOME"]; else process.env["HOME"] = home; });
-  const server = createServer({ port: 0, stateDir: own, hostname: "127.0.0.1", tailscaleOwner: null, machines: false, registerBridge: true });
-  cleanup.push(() => server.stop());
-  expect({ listening: server.port > 0, written: readdirSync(legacy) }).toEqual({ listening: true, written: [] });
-});
+  // a process of its own, so the home it reads (os.homedir, read once) is the test's
+  const script = `const { createServer } = await import(${JSON.stringify(join(import.meta.dir, "index.ts"))});
+const server = createServer({ port: 0, stateDir: process.argv[1], hostname: "127.0.0.1", tailscaleOwner: null, machines: false, registerBridge: true });
+console.log(server.port > 0 ? "listening" : "not listening");
+await server.stop();
+process.exit(0);`;
+  const run = Bun.spawn([process.execPath, "-e", script, own], { env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: join(root, "home"), XDG_CONFIG_HOME: join(root, "home", ".config") }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+  cleanup.push(async () => { run.kill(); await run.exited; });
+  const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+  expect({ out: out.trim(), written: readdirSync(legacy) }).toEqual({ out: "listening", written: [] });
+  expect(err).toContain("not registered as a bridge");
+}, 90_000);
