@@ -51,7 +51,7 @@ linux:
   syncDesktopName: true
   maintainer: devswha <devswha@users.noreply.github.com>
 deb:
-  # stops the herdr-core server the app started for the user removing the package (linux/before-remove.sh)
+  # says that removing the package stops no herdr-core server (linux/before-remove.sh)
   fpm:
     - --before-remove
     - linux/before-remove.sh

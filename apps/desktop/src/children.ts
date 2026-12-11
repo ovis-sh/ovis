@@ -8,6 +8,8 @@ import type { Saved } from "../../../packages/protocol/desktop-command-listener.
 import { WINDOW_SECRET_ENV } from "../../../packages/protocol/machines.ts";
 import { RENAMED } from "../../host/platform/legacy-env.ts";
 import { isFile, processStart, runProcess, windowsProcessQuery, withoutInherited } from "../../../packages/protocol/desktop-process.ts";
+import { coreSocket } from "../../../packages/hc/core-socket.ts";
+import { createdCore, recordOwnCore } from "./coreOwner.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -157,10 +159,22 @@ function sameBytes(a: string, b: string): boolean {
  * made without a folder opens in the core's, and the app's own (where the installer and the Start
  * menu start it on Windows) is replaced by an update and removed with the app. A home folder that
  * is not there leaves it in the app's: a missing folder would keep the core from starting at all.
+ * A core this start created is recorded in `owner` as the app's own (coreOwner.ts); one that already
+ * answered is not, and the record of a core an earlier start of the app's created stays as it was.
  */
-export async function startCore(hc: string, env: Env, log: WriteStream, timeoutMs = 30_000, home = homedir()): Promise<void> {
+export async function startCore(hc: string, env: Env, log: WriteStream, { owner, timeoutMs = 30_000, home = homedir() }: CoreStart): Promise<void> {
+  const began = performance.now();
   const { code, output } = await runProcess(hc, ["server", "start"], env, log, timeoutMs, isDirectory(home) ? home : undefined);
   if (code !== 0) throw new Error(`herdr-core did not start (${code === null ? "timed out" : `exit code ${code}`})\n${tail(output)}`);
+  const pid = createdCore(output, performance.now() - began);
+  if (pid !== null) await recordOwnCore(owner, pid, { program: hc, session: coreSession(env), socket: coreSocket({ env }).path });
+}
+
+export interface CoreStart {
+  /** the app's record of its own core (`<userData>/core-owner.json`, coreOwner.ts) */
+  owner: string;
+  timeoutMs?: number;
+  home?: string;
 }
 
 export interface RunningServer {

@@ -42,35 +42,45 @@ terminals and their agents running. The logs are in `<user data>/logs/ovis.log`.
 
 ## Removing the app
 
-Removing the app stops its core (`herdr-core server stop` for the `ovis` session), with the
-terminals and agents in it. Ovis's own data stays.
+Removing the app stops no herdr-core server, on any platform: its core and the terminals and agents
+in it keep running, and so does any other core. Ovis's own data stays, its copy of hc
+(`<userData>/bin/herdr-core`) included. The removal asks hc nothing.
 
-The core counts as the app's only when the program it runs from is the app's own copy of hc, the
-one the app starts it from (`<userData>/bin/herdr-core`, `~/.config/Ovis/bin/herdr-core` on Linux).
-Another process of the user can make that true only by running that copy itself. A core on the
-`ovis` session started some other way (the herdr-core CLI, the Herdr app, another Ovis, another hc
-build) is not the app's: the removal leaves it running and says which program runs it. When the
-session has no core, nothing is asked of hc, since any hc command but `--version` would start one.
+It cannot stop only its own core: hc's `server stop` reaches whatever core holds the session's
+socket at that moment, which may be one another client started, and ending the core's process is
+no stop, since the holder of its terminals starts a core again within seconds.
 
-- **.deb**: the package's `prerm` (`linux/before-remove.sh`) stops it for the user who removed the
-  package with `sudo` or `pkexec`. A removal by root alone (no `SUDO_UID` or `PKEXEC_UID`) or an app
-  that ran with its data outside `~/.config/Ovis` leaves it running.
-- **AppImage** and **macOS** run nothing as they go. Stop the core first. These commands stop
-  whatever core runs on the `ovis` session, so check first that the program `server status` names
-  by its `pid` is the app's copy (`readlink /proc/<pid>/exe` on Linux, `ps -o comm= -p <pid>` on
-  macOS):
+- **.deb**: the package's `prerm` (`linux/before-remove.sh`) says so and does nothing else.
+- **Windows** (Settings > Apps, or `Uninstall Ovis.exe`): says so in its details, and removes
+  `%LOCALAPPDATA%\ovis-desktop-updater`. `%APPDATA%\Ovis` stays.
+- **AppImage** and **macOS** run nothing as they go.
 
-  ```sh
-  HC_SESSION=ovis ~/.config/Ovis/bin/herdr-core server status                              # Linux
-  HC_SESSION=ovis ~/.config/Ovis/bin/herdr-core server stop
-  HC_SESSION=ovis ~/Library/Application\ Support/Ovis/bin/herdr-core server status        # macOS
-  HC_SESSION=ovis ~/Library/Application\ Support/Ovis/bin/herdr-core server stop
-  ```
+Stopping a core is a separate, deliberate step of your own, from hc, once you know which core holds
+the session you mean: `server stop` stops whatever core that is, its terminals and agents with it,
+and `server status` starts one when none runs.
 
-- **Windows** (Settings > Apps, or `Uninstall Ovis.exe`): stops the core (`windows/stop-own-core.ps1`) and removes
-  `%LOCALAPPDATA%\ovis-desktop-updater`. `%APPDATA%\Ovis` stays. A core started under another
-  `HC_SESSION` or from another `--user-data-dir` (the try-it setups below) is not found: stop it by
-  hand.
+### Which core is the app's
+
+The core the app's own `hc server start` created, and only while it is still that process. The
+app records it in `<userData>/core-owner.json` (`src/coreOwner.ts`, written in `src/children.ts`
+startCore), only when that start created the core: the core's uptime in what `hc server start`
+printed fits inside the call. A core that already answered is never recorded, even one run from the
+app's own copy of hc, and the record of an earlier start stays as it was. The record is one JSON
+object, written to a temporary file and renamed into place:
+
+| Field | Value |
+| --- | --- |
+| `version` | `1` |
+| `pid` | the core's process id, a positive integer |
+| `start` | when that process started: field 22 of `/proc/<pid>/stat` on Linux, its creation time in UTC (ISO 8601, from CIM) on Windows, `ps -o lstart=` on macOS |
+| `program` | the program it runs from, links resolved: the app's copy of hc |
+| `session` | its hc session (`ovis`) |
+| `socket` | the socket hc works out for that session (`packages/hc/core-socket.ts`) |
+
+A live core is the app's (`ownsCore`) only when the record parses, names the app's copy, session
+and socket, and the process with that pid has the same start time and program now (on Linux it
+also listens on that socket). Anything missing, unparsable, stale or different means the core is
+not the app's.
 
 On Windows the installer replaces Ovis for Windows (`apps/mobile/windows`) through
 `windows/replace-old-setup.ps1`. It never runs that app's own Remove, and herdr, the Ovis server it
