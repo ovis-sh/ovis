@@ -161,6 +161,8 @@ export class GlHost {
     canvas.addEventListener("webglcontextlost", (event) => {
       event.preventDefault();
       this.programs = null;
+      // the backdrop draws nothing while the context is away: the panes' own DOM selection shows meanwhile
+      this.container?.setAttribute("data-backdrop-lost", "");
       const now = performance.now();
       this.losses.push(now);
       while (this.losses.length > 0 && now - this.losses[0]! > LOSSES_IN) this.losses.shift();
@@ -179,6 +181,7 @@ export class GlHost {
       }
       if (this.restoreTimer !== null) clearTimeout(this.restoreTimer);
       this.restoreTimer = null;
+      this.container?.removeAttribute("data-backdrop-lost");
       // a new context holds nothing: every pane is placed and drawn again, whatever moved while it was gone
       this.layoutChanged();
       this.repaint();
@@ -475,6 +478,7 @@ export class GlHost {
     this.sizer?.disconnect();
     this.canvas.remove();
     this.container?.removeAttribute("data-backdrop");
+    this.container?.removeAttribute("data-backdrop-lost");
     this.scale?.removeEventListener("change", this.scaleChanged);
     if (this.composeFrame !== 0) cancelAnimationFrame(this.composeFrame);
     this.composeFrame = 0;

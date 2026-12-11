@@ -4,7 +4,7 @@ import type { DrawnRun, RendererStyle } from "../renderer.ts";
 import type { Grid, RowSelection, TextLayer } from "../textLayer.ts";
 import { STYLE_BOLD, STYLE_ITALIC, type GhosttyColors, type GhosttyRun } from "../vt.ts";
 import { isColourGlyph, type GlyphAtlas } from "./atlas.ts";
-import { shownCells } from "./cells.ts";
+import { selectionSpans, shownCells } from "./cells.ts";
 import { cellLines } from "./lines.ts";
 import { orderMoves, RowSlots } from "./slots.ts";
 import { PASSES, PER_CELL, type BackdropPane, type GlHost, type Pass, type PaneBuffers } from "./host.ts";
@@ -188,7 +188,8 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
    * encodes `runs` into the scratch of each pass and writes them to `slot`, from the top of the row: where the row is
    * drawn is the slot's place. A background is as tall as the row it is drawn in (height -1, shaders.ts)
    */
-  const writeRow = (target: PaneBuffers, slot: number, runs: readonly GhosttyRun[] | null, selected: readonly [number, number] | null, height: number, atlas: GlyphAtlas, dpr: number, baseline: number): void => {
+  const writeRow = (target: PaneBuffers, slot: number, runs: readonly GhosttyRun[] | null, spans: ReturnType<typeof selectionSpans>, height: number, atlas: GlyphAtlas, dpr: number, baseline: number): void => {
+    const { rect, cells: selected } = spans;
     const cols = target.cols;
     scratch.under.reset(cols * PER_CELL.under * RECT_FLOATS);
     scratch.glyphs.reset(cols * PER_CELL.glyphs * GLYPH_FLOATS);
@@ -200,9 +201,9 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     const line = Math.max(1, Math.round(dpr));
     // the selection under the row's text, one rectangle over its columns in the selection's colour, as the DOM selection
     // layer draws it (layers.ts paintSelection); a selected cell leaves its own background out (cellPaint)
-    if (selected !== null && selected[1] > selected[0]) {
+    if (rect !== null && rect[1] > rect[0]) {
       const [r, g, b, a] = rgba(style.theme?.selectionBackground ?? colors.foreground);
-      const x0 = left(selected[0]), x1 = left(Math.min(selected[1], cols));
+      const x0 = left(rect[0]), x1 = left(Math.min(rect[1], cols));
       if (x1 > x0) { under.push4(x0, 0, x1 - x0, -1); under.push4(r, g, b, a); }
     }
     for (const run of runs ?? []) {
@@ -318,7 +319,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     // the row over the first shows its strip of the selection too while the view sits between rows (paintSelection)
     const edgeSel = showEdge ? selKey(-1) : "";
     if (!edgeWritten || edgeWritten.runs !== edgeRuns || edgeWritten.sel !== edgeSel || edgeWritten.epoch !== atlas.epoch || edgeWritten.pane !== target) {
-      writeRow(target, grid.rows, edgeRuns, showEdge ? lastSelection(-1) : null, height, atlas, dpr, baseline);
+      writeRow(target, grid.rows, edgeRuns, selectionSpans(-1, showEdge ? lastSelection(-1) : null), height, atlas, dpr, baseline);
       edgeWritten = { runs: edgeRuns, sel: edgeSel, epoch: atlas.epoch, pane: target };
     }
     const changed = new Map<number, string>();
@@ -328,7 +329,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       changed.set(y, `${rowKey(runs)}\u0000${sel}`);
       seen[y] = { runs, sel };
     }
-    for (const [y, slot] of gpuSlots.assign(changed)) writeRow(target, slot, rowRuns[y] ?? null, lastSelection(y), height, atlas, dpr, baseline);
+    for (const [y, slot] of gpuSlots.assign(changed)) writeRow(target, slot, rowRuns[y] ?? null, selectionSpans(y, lastSelection(y)), height, atlas, dpr, baseline);
   };
 
   const stopRepaint = host.onRepaint(() => { forgetGpu(); render(); });
