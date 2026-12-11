@@ -130,12 +130,11 @@ beforeEach(() => {
     },
   });
   const nativeScrollTo = proto.scrollTo;
-  const nativeScrollBy = proto.scrollBy;
   Object.defineProperties(proto, {
     scrollBy: { configurable: true, value(this: HTMLElement, options: ScrollToOptions) {
-      if (!isScroller(this)) return nativeScrollBy.call(this, options.left ?? 0, options.top ?? 0);
-      scrolledBy.push(options.top ?? 0);
-      scroller.scrollTop += options.top ?? 0;
+      if (isScroller(this)) scrolledBy.push(options.top ?? 0);
+      this.scrollTop += options.top ?? 0;
+      this.scrollLeft += options.left ?? 0;
     } },
     scrollTo: { configurable: true, value(this: HTMLElement, options: ScrollToOptions) {
       if (!isScroller(this)) return nativeScrollTo.call(this, options.left ?? this.scrollLeft, options.top ?? this.scrollTop);
