@@ -15,12 +15,18 @@ export class StateFolderRefusal extends Error {
 }
 
 /**
- * The state folder's entry as every check and writer names it: on POSIX a trailing slash makes a path to a link name the
- * folder it points to, so it is checked, held and written as written without one, and nothing else of the spelling is
- * changed.
+ * The state folder's entry as every check and writer names it. On POSIX a trailing slash makes a path to a link name the
+ * folder it points to, so it is checked, held and written as written without one. A `.` or `..` segment is refused, not
+ * resolved (as releaseIn in update-state.ts refuses one): a lookup follows a link before the `..` after it, where a
+ * `join` drops both first, so the lease and the files written would be in two folders, and a trailing `/.` names the
+ * folder a link points to. Nothing else of the spelling is changed, so a symlinked ancestor stays allowed.
  */
 export function stateFolderEntry(given: string, platform: NodeJS.Platform = process.platform): string {
-  return platform === "win32" ? given : given.replace(/\/+$/, "") || (given === "" ? "" : "/");
+  if (platform === "win32") return given;
+  if (given.split("/").some((segment) => segment === "." || segment === "..")) {
+    throw new StateFolderRefusal(`the state directory ${given} has a "." or ".." in it, which names one folder to a lock and another to the files written there: set OVIS_STATE_DIR (or XDG_CONFIG_HOME) without them`);
+  }
+  return given.replace(/\/+$/, "") || (given === "" ? "" : "/");
 }
 
 /**

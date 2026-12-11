@@ -834,7 +834,12 @@ export async function serve(): Promise<void> {
   if (!profile) void sweepSshDirs();
   // resolved once, for the same reason as in createServer, and spelled once (stateFolderEntry) as every check and writer
   // below names it: the runtime's start, the folder's claim, telemetry, recover/ and the account state
-  const stateDir = stateFolderEntry(ownership?.stateDir ?? defaultStateDir());
+  let stateDir: string;
+  try { stateDir = stateFolderEntry(ownership?.stateDir ?? defaultStateDir()); }
+  catch (err) {
+    console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
+    process.exit(1);
+  }
   if (!profile && fleetPreview() && process.platform !== "win32") {
     try {
       mkdirSync(stateDir, { recursive: true, mode: 0o700 });
