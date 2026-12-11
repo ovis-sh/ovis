@@ -45,11 +45,33 @@ describe("the pins of bridges that advertised the protected channel", () => {
   it.skipIf(process.platform === "win32")("flushes the pins' folder and the folder above it, and fails when a flush fails", () => {
     const parent = temp(), store = join(parent, "bridge-pins");
     const opened: string[] = [];
-    const open = spyOn(privateStateFs, "openSync").mockImplementation(((path: string, flags: string) => { opened.push(path); return openSync(path, flags); }) as typeof privateStateFs.openSync);
+    const open = spyOn(privateStateFs, "openSync").mockImplementation(((path: string, flags: string, mode?: number) => { opened.push(path); return openSync(path, flags, mode); }) as typeof privateStateFs.openSync);
     try { new BridgePins(store).add("e".repeat(64)); } finally { open.mockRestore(); }
-    expect(opened).toEqual([store, parent]);
-    const failing = spyOn(privateStateFs, "fsyncSync").mockImplementation(() => { throw new Error("EIO"); });
+    // the pin's own file first, then its folder and the one above
+    expect(opened).toEqual([join(store, "e".repeat(64)), store, parent]);
+    // the pin's file flushes; the first folder flush fails
+    const fsync = privateStateFs.fsyncSync;
+    let flushes = 0;
+    const failing = spyOn(privateStateFs, "fsyncSync").mockImplementation(((fd: number) => { if (flushes++ > 0) throw new Error("EIO"); fsync(fd); }) as typeof fsync);
     try { expect(() => new BridgePins(store).add("f".repeat(64))).toThrow(`Could not save ${store} durably`); } finally { failing.mockRestore(); }
+  });
+
+  it("writes the pin through however many writes it takes, and closes the file even when a write fails", () => {
+    const store = join(temp(), "bridge-pins");
+    const write = privateStateFs.writeSync;
+    const short = spyOn(privateStateFs, "writeSync").mockImplementation(((fd: number, bytes: Uint8Array, offset: number, _length: number, position: number | null) => write(fd, bytes, offset, 1, position)) as typeof privateStateFs.writeSync);
+    try { new BridgePins(store).add("a".repeat(64)); } finally { short.mockRestore(); }
+    expect(readFileSync(join(store, "a".repeat(64)), "utf8")).toBe("a".repeat(64));
+    const opened: number[] = [], closed: number[] = [];
+    const open = privateStateFs.openSync, close = privateStateFs.closeSync;
+    const spies = [
+      spyOn(privateStateFs, "openSync").mockImplementation(((...args: Parameters<typeof open>) => { const fd = open(...args); opened.push(fd); return fd; }) as typeof open),
+      spyOn(privateStateFs, "closeSync").mockImplementation(((fd: number) => { closed.push(fd); close(fd); }) as typeof close),
+      spyOn(privateStateFs, "writeSync").mockImplementation(() => { throw new Error("EIO"); }),
+    ];
+    try { expect(() => new BridgePins(store).add("b".repeat(64))).toThrow("EIO"); } finally { for (const spy of spies) spy.mockRestore(); }
+    expect(opened.length).toBe(1);
+    expect(closed).toEqual(opened);
   });
 
   it("never takes a store it cannot read for none", () => {

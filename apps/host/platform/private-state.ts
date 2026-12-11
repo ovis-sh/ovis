@@ -76,6 +76,15 @@ export function privateStateRefusal(path: string, platform: NodeJS.Platform = pr
 
 export const privateStateFs = { mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, unlinkSync };
 
+/** Writes all of `bytes` to `fd`, however many writes it takes (from `position`, when given); `what` names it in the error. */
+export function writeAll(fd: number, bytes: Uint8Array, what: string, position?: number): void {
+  for (let written = 0; written < bytes.length;) {
+    const count = privateStateFs.writeSync(fd, bytes, written, bytes.length - written, position === undefined ? null : position + written);
+    if (count <= 0) throw new Error(`wrote no bytes to ${what}`);
+    written += count;
+  }
+}
+
 export interface PrivateStateWrite {
   /** false when the parent-directory fsync after the rename failed or was not attempted (Windows) */
   directorySynced: boolean;
@@ -112,11 +121,7 @@ export function preparePrivateState(path: string, value: unknown, platform: Node
   // "wx": O_CREAT | O_EXCL, so this call never writes into a file it did not create
   let fd: number | null = fs.openSync(temporary, "wx", mode);
   try {
-    for (let written = 0; written < bytes.length;) {
-      const count = fs.writeSync(fd, bytes, written, bytes.length - written);
-      if (count <= 0) throw new Error(`wrote no bytes to ${temporary}`);
-      written += count;
-    }
+    writeAll(fd, bytes, temporary);
     // Restamp has already refused an untrusted destination. Match the original's metadata on the temp file,
     // never by changing the existing file in place.
     if (preservePermissions && existing) {
