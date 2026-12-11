@@ -9,10 +9,12 @@ import { sshClient, SshConnection } from "./ssh.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import type { ownUpdateOffer } from "./own-update.ts";
 import { detectHost, HERDR_INSTALL_CMD, type HostInspection, installLockOwner, type RemoteHost } from "./remote-host.ts";
-import { independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED } from "./machine-setup.ts";
+import { BRIDGE_UNPINNED, BridgePortTaken, independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { sameSshSession } from "./herdr-profiles.ts";
 import { shellQuote } from "../access/machine-security.ts";
-import { coreSocketConfined, ownedRegistration } from "./bridge-proof.ts";
+import { channelReady, coreSocketConfined, ownedRegistration, registeredBridge, stoppable, stopRegisteredBridge } from "./bridge-proof.ts";
+import { carriesChannelBundle } from "./remote-bundle.ts";
+import { remoteIdentity } from "./bridge-pins.ts";
 import { parseFoundHerdrSessions, throwawayPath, validHerdrSocket } from "../../herdr-host/herdr-discovery.ts";
 import { isCoreAdapterSocket } from "../../herdr-core/pipe.ts";
 import { installPlanFor } from "./pc-install.ts";
@@ -97,8 +99,39 @@ interface PrepareContext {
   currentBridge: VerifiedBridge | undefined;
   ownUpdate: RemoteOvis | undefined;
   hasBundle: boolean;
+  /** this app carries a bridge bundle of its own that answers the channel, for the PC's platform (carriesChannelBundle) */
+  ownBundle: boolean;
   installs: string[];
   verified: VerifiedBridge;
+}
+
+/**
+ * The registered bridge this preparation would update or replace, proved to be the one registered: through its tunnel
+ * when it answers the proof, and what it says of itself; else (one too old to, never sent its token) on the PC, where
+ * the process at its pid must be the one that registered it, and what its registration says. Null when neither holds.
+ */
+async function replaceable(c: PrepareContext, descriptor: BridgeDescriptor): Promise<Pick<BridgeDescriptor, "pid" | "managed_remote" | "bundle_version"> | null> {
+  if (channelReady(descriptor)) return (await c.manager.verify(c.ssh, descriptor, c.expectedSocket, true)).identity;
+  return await registeredBridge(c.ssh, c.host.kind, descriptor) ? descriptor : null;
+}
+
+/**
+ * Whether this app replaces this bridge by itself with one that answers the channel: a bridge it started with none, a
+ * channel bundle of its own for the PC's platform (carriesChannelBundle), and a stop bound to the process (stoppable). The
+ * tunnel's rule reads the same answer (bridge-proof.ts bridgeTransport), so a bridge this is false for falls back instead.
+ */
+function channelUpdate(c: PrepareContext, d: BridgeDescriptor): boolean {
+  return d.managed_remote !== false && !channelReady(d) && c.ownBundle && stoppable(d, c.host.kind, c.platform);
+}
+
+/**
+ * Whether a registration is of this app's version and reachable as it is. A bridge of this app's with no protected channel
+ * (bridge-channel.ts) is not, when this app can replace it by itself (channelUpdate): that bundle, whatever version number
+ * it shares with the published one, is installed in its place (a v60 bridge on a build before `remote-v61` is published).
+ * Otherwise it is current, and the tunnel reaches it as before the channel (bridge-proof.ts bridgeTransport's fallback).
+ */
+function current(c: PrepareContext, d: BridgeDescriptor): boolean {
+  return d.bridge_protocol === BRIDGE_PROTOCOL && d.bundle_version === REMOTE_BUNDLE_VERSION && !channelUpdate(c, d);
 }
 
 function learnServer(c: PrepareContext, seen: Pick<BridgeDescriptor, "managed_remote">, verified = false) {
@@ -166,6 +199,8 @@ async function detect(c: PrepareContext): Promise<void> {
     c.session = c.target.session;
     c.moving = !!c.job && (!sameSshSession(c.target, c.runtime.machine.target!) || c.target.herdr_socket !== c.runtime.machine.target!.herdr_socket || c.target.own_ovis !== c.runtime.machine.target!.own_ovis);
     ({ host: c.host, inspection: c.inspection } = await detectHost(c.ssh, c.session, c.target.herdr_socket));
+    // who the PC is, for the pins of its bridges (bridge-pins.ts): read before anything is asked of a bridge
+    c.runtime.remoteIdentity = remoteIdentity(c.inspection.hostKeys ?? [], c.inspection.login ?? "", `${c.target.destination}:${c.target.port ?? ""}`);
     // the owner's socket an account add needs is POSIX only (apps/host/account/recovery.ts); a Windows PC adds itself by its number
     if (c.job?.accountAdd && c.host.kind !== "posix") throw new MachineActionRequired(ACCOUNT_ADD_WINDOWS, "setup");
     if (c.job) c.job.defaultSocket = !c.session && !!c.target.herdr_socket && c.inspection.expectedSocket === c.inspection.defaultSocket;
@@ -199,6 +234,9 @@ async function chooseOwnOvis(c: PrepareContext): Promise<void> {
       const found: FoundOvis[] = [];
       const sessions = new Map<string, FoundHerdrSession>();
       let answered = false, unlisted = false, named = false;
+      // why a candidate of this account's gave no proof it holds its token (bridge-proof.ts provenTunnel): another program on
+      // this PC answered its forward, or it is too old to prove itself. Either is told as it is, never as "not answering"
+      let refusal: BridgePortTaken | MachineActionRequired | undefined;
       if (c.target.own_ovis) {
         const chosen = c.inspection.descriptors.find((d) => d?.managed_remote === false && d.socket_path === c.target.own_ovis);
         if (!chosen || !Number.isSafeInteger(chosen.pid) || chosen.pid <= 0 || !await c.host.alive(c.ssh, chosen.pid)) throw await ownOvisGone(c);
@@ -221,6 +259,7 @@ async function chooseOwnOvis(c: PrepareContext): Promise<void> {
           else { if (listed.length) for (const row of parseFoundHerdrSessions(listed, c.inspection.home)) sessions.set(row.socket_path, row); named = true; }
         } catch (error) {
           if (c.runtime.generation !== c.generation || c.manager.stopped || c.job?.abort.signal.aborted) throw error;
+          if (owned && (error instanceof BridgePortTaken || error instanceof MachineActionRequired)) refusal ??= error;
           // A stale or inaccessible registration grants no connection and no permission to start anything. A live one of
           // this account's whose identity could not be established right now (no answer, an HTTP error) stays a choice: it
           // is neither dropped nor replaced by a new herdr. Only one proven not owned or not live is dropped (above).
@@ -236,7 +275,7 @@ async function chooseOwnOvis(c: PrepareContext): Promise<void> {
       };
       if (c.target.own_ovis) {
         if (!found.length) throw await coreUnavailable(c);
-        if (!answered) throw !c.job || c.job.auto ? new Error(OWN_OVIS_UNANSWERED) : await offer(OWN_OVIS_UNANSWERED);
+        if (!answered) throw refusal ?? (!c.job || c.job.auto ? new Error(OWN_OVIS_UNANSWERED) : await offer(OWN_OVIS_UNANSWERED));
         c.expectedSocket = c.target.own_ovis;
       } else if (c.adding && answered && found.length === 1 && !c.session) {
         // A PC added beside its one answering Ovis connects to it, whatever else runs there, with nothing to choose: a herdr
@@ -244,7 +283,7 @@ async function chooseOwnOvis(c: PrepareContext): Promise<void> {
         c.target.own_ovis = found[0]!.socket_path;
         c.expectedSocket = c.target.own_ovis;
       } else if (found.length) {
-        const choice = answered ? "Choose this PC's Ovis server or a running herdr session." : OWN_OVIS_UNANSWERED;
+        const choice = answered ? "Choose this PC's Ovis server or a running herdr session." : refusal?.message ?? OWN_OVIS_UNANSWERED;
         const served = c.adding && await servedAlready(c);
         if (!served) throw await offer(choice);
         if (unlisted) { for (const row of await localSessions(c)) sessions.set(row.socket_path, row); unlisted = false; }
@@ -281,8 +320,12 @@ async function findBridge(c: PrepareContext): Promise<void> {
       const match = /herdr (\d+)\.(\d+)\.(\d+)/.exec(version);
       if (!match || Number(match[1]) === 0 && Number(match[2]) < 9) throw new Error("The installed herdr is incompatible. Update it explicitly to 0.9+ before connecting; it was left unchanged.");
     }
+    c.ownBundle = await carriesChannelBundle(c.platform);
+    // what the tunnel's rule reads for this PC (bridge-proof.ts bridgeTransport): a bridge this build can update is never
+    // reached without the channel
+    c.runtime.channelUpdate = (d) => channelUpdate(c, d);
     c.descriptors = c.inspection.descriptors.filter((d) => d.socket_path === c.expectedSocket);
-    c.descriptor = c.descriptors.find((d) => d.bridge_protocol === BRIDGE_PROTOCOL && d.bundle_version === REMOTE_BUNDLE_VERSION) ?? c.descriptors[0];
+    c.descriptor = c.descriptors.find((d) => current(c, d)) ?? c.descriptors[0];
     // a descriptor whose bridge is gone (a crash, a reboot, a Windows kill): the next bridge
     // replaces it, but until then it is still the first one listed
     c.stalePid = null;
@@ -325,10 +368,10 @@ async function findBridge(c: PrepareContext): Promise<void> {
 async function decideUpdate(c: PrepareContext): Promise<void> {
   try {
     c.update = c.job?.update === true;
-    if (c.descriptor && c.update && c.descriptor.bridge_protocol === BRIDGE_PROTOCOL && c.descriptor.bundle_version === REMOTE_BUNDLE_VERSION) {
+    if (c.descriptor && c.update && current(c, c.descriptor)) {
       try { c.currentBridge = await c.manager.verify(c.ssh, c.descriptor, c.expectedSocket); }
       catch (error) {
-        if (c.target.own_ovis && !(error instanceof MachineActionRequired)) throw await chosenOvisFailed(c);
+        if (c.target.own_ovis && !(error instanceof MachineActionRequired || error instanceof BridgePortTaken)) throw await chosenOvisFailed(c);
         if (error instanceof MachineActionRequired && error.action === "update_bridge") {
           throw new MachineActionRequired("The running bridge is incompatible with this app. Another app may have reconnected with a different version. Update or disconnect the other app, then reconnect here. The remote bridge was left running.", "bridge_conflict");
         }
@@ -340,15 +383,21 @@ async function decideUpdate(c: PrepareContext): Promise<void> {
     // verification. A managed descriptor cannot grant those writes over a remembered
     // independent server: verify the live successor first, without discarding its guard.
     if (c.runtime.ownOvisAt && sameSshSession(c.runtime.ownOvisAt, c.target) && c.descriptor?.managed_remote
-      && (c.update || c.descriptor.bridge_protocol !== BRIDGE_PROTOCOL || c.descriptor.bundle_version !== REMOTE_BUNDLE_VERSION)) {
-      const owner = await c.manager.verify(c.ssh, c.descriptor, c.expectedSocket, true);
+      && (c.update || !current(c, c.descriptor))) {
+      const owner = await replaceable(c, c.descriptor);
       if (c.runtime.generation !== c.generation || c.manager.stopped || c.job?.abort.signal.aborted) throw new Error("Setup cancelled");
-      if (owner.identity.managed_remote === false) throw new MachineActionRequired(independentBridge(owner.identity.bundle_version), "setup", newerBundle(owner.identity.bundle_version));
-      if (owner.identity.managed_remote !== true || owner.identity.pid !== c.descriptor.pid) throw new Error("Bridge process verification failed; no update was authorized");
-      if (newerBundle(owner.identity.bundle_version)) throw new MachineActionRequired(newerBridge(owner.identity.bundle_version), "bridge_conflict", true);
+      if (owner?.managed_remote === false) throw new MachineActionRequired(independentBridge(owner.bundle_version), "setup", newerBundle(owner.bundle_version));
+      if (owner?.managed_remote !== true || owner.pid !== c.descriptor.pid) throw new Error("Bridge process verification failed; no update was authorized");
+      if (newerBundle(owner.bundle_version)) throw new MachineActionRequired(newerBridge(owner.bundle_version), "bridge_conflict", true);
     }
     if (c.descriptor && c.descriptor.managed_remote && newerBundle(c.descriptor.bundle_version)) throw new MachineActionRequired(newerBridge(c.descriptor.bundle_version), "bridge_conflict");
-    if (c.descriptor && (c.update || c.descriptor.bridge_protocol !== BRIDGE_PROTOCOL || c.descriptor.bundle_version !== REMOTE_BUNDLE_VERSION)) {
+    // a bridge of this app's that this update would stop, but that cannot be told from a process that took its pid, or
+    // stopped through a handle bound to it (a Mac): never stopped from here, and nothing is installed for it first. A person
+    // stops it there (no update repeats on its own for this)
+    if (c.update && c.descriptor?.managed_remote && !stoppable(c.descriptor, c.host.kind, c.platform)) {
+      throw new MachineActionRequired(BRIDGE_UNPINNED, "setup");
+    }
+    if (c.descriptor && (c.update || !current(c, c.descriptor))) {
       if (!c.descriptor.managed_remote) {
         if (newerBundle(c.descriptor.bundle_version)) throw new MachineActionRequired(independentBridge(c.descriptor.bundle_version), "setup");
         const { revision: offeredRevision, fix, ...offer } = await c.manager.ownOffer(c.ssh, c.descriptor, c.target, c.job?.abort.signal);
@@ -360,7 +409,7 @@ async function decideUpdate(c: PrepareContext): Promise<void> {
         c.ownUpdate = offer;
         c.update = false;
         if (c.job) c.job.own = true;
-      } else if (!c.update) throw new MachineActionRequired("This PC runs a bridge from a different version. Update the bridge to reconnect; herdr sessions keep running.", "update_bridge");
+      } else if (!c.update) throw new MachineActionRequired(UPDATE_BRIDGE, "update_bridge");
     }
   } catch (error) {
     c.fail(error);
@@ -436,13 +485,13 @@ async function runUpdates(c: PrepareContext): Promise<void> {
     }
     if (c.update && c.job && c.descriptor) {
       if (!c.descriptor.managed_remote) throw new Error("This socket uses an independently managed web server. Update it through its own Settings; it was left running.");
-      const verified = await c.manager.verify(c.ssh, c.descriptor, c.expectedSocket, true);
-      if (verified.identity.managed_remote !== true || verified.identity.pid !== c.descriptor.pid) throw new Error("Bridge process verification failed; no process was stopped");
-      if (newerBundle(verified.identity.bundle_version)) throw new MachineActionRequired(newerBridge(verified.identity.bundle_version), "bridge_conflict");
+      const running = await replaceable(c, c.descriptor);
+      if (running?.managed_remote !== true || running.pid !== c.descriptor.pid) throw new Error("Bridge process verification failed; no process was stopped");
+      if (newerBundle(running.bundle_version)) throw new MachineActionRequired(newerBridge(running.bundle_version), "bridge_conflict");
       if (c.job.abort.signal.aborted || c.runtime.generation !== c.generation || c.manager.stopped) throw new Error("Setup cancelled");
       c.manager.stage(c.job, "starting", { code: "restart_bridge" });
       c.manager.progress(c.job, "restart", 0, null);
-      await c.host.stop(c.ssh, c.descriptor.pid);
+      if (!await stopRegisteredBridge(c.ssh, c.host.kind, c.descriptor, c.platform)) throw new Error("Bridge process verification failed; no process was stopped");
       const deadline = Date.now() + 10_000;
       while (await c.host.alive(c.ssh, c.descriptor.pid)) {
         if (c.job.abort.signal.aborted || c.manager.stopped) throw new Error("Setup cancelled");
@@ -533,7 +582,7 @@ async function verifyAndPublish(c: PrepareContext): Promise<void> {
     try { c.verified = c.currentBridge ?? await c.manager.verify(c.ssh, c.descriptor!, c.expectedSocket); }
     catch (error) {
       if (c.ownUpdate && c.job && error instanceof MachineActionRequired) ownRefused(c, c.ownUpdate, error, c.job);
-      if (c.target.own_ovis && !(error instanceof MachineActionRequired)) throw await chosenOvisFailed(c);
+      if (c.target.own_ovis && !(error instanceof MachineActionRequired || error instanceof BridgePortTaken)) throw await chosenOvisFailed(c);
       throw error;
     }
     if (c.runtime.generation !== c.generation || c.manager.stopped || c.job?.abort.signal.aborted) throw new Error("Setup cancelled");

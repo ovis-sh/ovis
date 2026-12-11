@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel clears its cipher states and then closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws or returns anything), never handed over once the daemon's opener rejected, a client or daemon its hook closed stays closed, an abandoned client or daemon handshake destroyed, every client end committed (closed, handshake destroyed, retry stopped) before outside code runs, a daemon opener cancelled by a close requested through its transport, openKeyedSecureChannel() for a protected channel from given keys, a protected channel whose transport refuses its callbacks clears both states and stays closed, close() closes the transport even when a close callback throws, a keyed channel drops records undecrypted once its owner cancels it, and the hybrid suite 2 (NKhfs) beside NK: the dual offer under `ovis`, its selection and refusals, payload version 2, suite() and handshakeHash() on the channel, and handshake secrets wiped on every path, a failed construction or send included.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel clears its cipher states and then closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws or returns anything), never handed over once the daemon's opener rejected, a client or daemon its hook closed stays closed, an abandoned client or daemon handshake destroyed, every client end committed (closed, handshake destroyed, retry stopped) before outside code runs, a daemon opener cancelled by a close requested through its transport, openKeyedSecureChannel() for a protected channel from given keys, a protected channel whose transport refuses its callbacks clears both states and stays closed, close() closes the transport even when a close callback throws, a keyed channel drops records undecrypted once its owner cancels it, and the hybrid suite 2 (NKhfs) beside NK: the dual offer under `ovis`, its selection and refusals, payload version 2, suite() and handshakeHash() on the channel, and handshake secrets wiped on every path, a failed construction or send included, and a `prologue` option that replaces the classical handshake's prologue on both ends.
 /// <reference lib="dom" />
 /**
  * Endpoint security for relay-carried daemon sessions.
@@ -102,6 +102,8 @@ export interface ClientSecureChannelOptions {
   events?: SecureChannelEvents;
   /** See {@link DaemonSecureChannelOptions.onResumeKey}. A client the callback closes is not opened. */
   onResumeKey?: (key: Uint8Array) => undefined;
+  /** See {@link DaemonSecureChannelOptions.prologue}. */
+  prologue?: Uint8Array;
 }
 
 export interface DaemonSecureChannelOptions {
@@ -125,6 +127,12 @@ export interface DaemonSecureChannelOptions {
    * handshake fails. Without a callback the key is zeroed at the split. It is not called once the opener rejected.
    */
   onResumeKey?: (key: Uint8Array) => undefined;
+  /**
+   * Ovis: the classical handshake's prologue in place of upstream's `paseo-relay-e2ee/1`, binding the channel to one use: a
+   * peer that expects another prologue never completes the handshake, even with the same static key. Both ends must name
+   * the same one. Suite 2 keeps its own prologue.
+   */
+  prologue?: Uint8Array;
 }
 
 /** A protected channel made from keys a resume derived, with no handshake on its transport. */
@@ -252,6 +260,7 @@ export async function openClientSecureChannel(
     daemonPublicKey,
     minimumMode,
     options.onResumeKey,
+    options.prologue ?? NOISE_PROLOGUE,
   );
 
   const emitSendError = (error: unknown) => {
@@ -286,6 +295,7 @@ function startClient(
   daemonPublicKey: Uint8Array,
   minimumMode: SecurityMode,
   onResumeKey: ((key: Uint8Array) => undefined) | undefined,
+  prologue: Uint8Array,
 ): { channel: ClientSecureChannel; helloText: string } {
   const offered: NegotiatedParams = { binaryCiphertext: true };
   const suites = [SUITE_NKHFS, SUITE_NK];
@@ -294,7 +304,7 @@ function startClient(
   let legacySecret: Uint8Array | null = null;
   let legacySharedKey: Uint8Array | null = null;
   try {
-    noise = createNoiseInitiator({ remoteStatic: daemonPublicKey, prologue: NOISE_PROLOGUE });
+    noise = createNoiseInitiator({ remoteStatic: daemonPublicKey, prologue });
     const msg1 = noise.writeMessage(encodeParams(offered));
     hybridNoise = hybrid
       ? createNoiseInitiator({ remoteStatic: daemonPublicKey, prologue: hybridPrologue(suites, msg1), pattern: "NKhfs" })
@@ -705,6 +715,7 @@ export async function openDaemonSecureChannel(
                   helloText,
                   options.onResumeKey,
                   opener,
+                  options.prologue ?? NOISE_PROLOGUE,
                 )
             : await acceptLegacyHello(
                 transport,
@@ -754,12 +765,13 @@ async function acceptProtectedHello(
   helloText: string,
   onResumeKey: ((key: Uint8Array) => undefined) | undefined,
   opener: Opener,
+  prologue: Uint8Array,
 ): Promise<SecureChannel> {
   const envelope = hello.protected!;
   if (envelope.v !== PROTECTED_ENVELOPE_VERSION) {
     throw new NoiseProtocolError("unsupported protected envelope version");
   }
-  const noise = createNoiseResponder({ localStatic: daemonKeyPair, prologue: NOISE_PROLOGUE });
+  const noise = createNoiseResponder({ localStatic: daemonKeyPair, prologue });
   const message1 = (): Uint8Array => new Uint8Array(base64ToArrayBuffer(envelope.message));
   return await answerHello(transport, events, noise, message1, SUITE_NK, helloText, onResumeKey, opener);
 }

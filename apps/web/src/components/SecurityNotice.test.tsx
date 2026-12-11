@@ -28,7 +28,7 @@ afterEach(async () => {
 const offer = { v: 1 as const, server_id: "0123456789abcdef0123456789abcdef", server_public_key: "", relay: "wss://relay.example" };
 /** the notice's words, without its OK control */
 const shown = (): string => browser.container.querySelector(".security-notice-text")?.textContent ?? "";
-const draw = (pc: string | undefined, machineId = "local", row?: { id: string; security_notice?: "pc_older" | "pc_suite_off"; security_carrier?: string }): Promise<void> => browser.render(createElement(SettingsProvider, null, createElement(SecurityNotice, { machineId, pc, ...(row ? { row } : {}) })));
+const draw = (pc: string | undefined, machineId = "local", row?: { id: string; security_notice?: "pc_older" | "pc_suite_off"; security_carrier?: string; bridge_fallback?: true }): Promise<void> => browser.render(createElement(SettingsProvider, null, createElement(SecurityNotice, { machineId, pc, ...(row ? { row } : {}) })));
 
 /** A relay transport whose every carrier reports `notice`, as the channel does after a weaker suite than this device had. */
 async function relayWith(notice: SuiteNotice) {
@@ -259,6 +259,20 @@ describe("the notice of a weaker security suite", () => {
     await draw("Laptop", "account-pc1", { id: "account-pc1", security_notice: "pc_older", security_carrier: "carrier-b" });
     await ok();
     expect({ shown: shown(), posted: posted.length }).toEqual({ shown: "", posted: 1 });
+  });
+
+  it("asks quietly to update Ovis on an SSH PC its server reaches without the protected channel, until OK", async () => {
+    setTransport({ ...nativeTransport, security: { suite: 1 } });
+    // a PC of its own: an OK hides a row's note for the rest of the page's life
+    const id = `ssh-desk-${crypto.randomUUID()}`;
+    await draw("Desk", id, { id, bridge_fallback: true });
+    expect(shown()).toBe("Update Ovis on Desk for a safer connection.");
+    expect(browser.container.querySelector("[data-security-notice]")?.getAttribute("role")).toBe("status");
+    await ok();
+    expect(shown()).toBe("");
+    await browser.render(null);
+    await draw("Desk", id, { id, bridge_fallback: true });
+    expect(shown()).toBe("");
   });
 
   it("keeps a roster row's notice dismissed for its carrier after another PC was selected, and shows the next carrier's", async () => {

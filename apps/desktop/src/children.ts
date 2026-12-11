@@ -7,7 +7,7 @@ import { basename, dirname, join, posix } from "node:path";
 import type { Saved } from "../../../packages/protocol/desktop-command-listener.ts";
 import { WINDOW_SECRET_ENV } from "../../../packages/protocol/machines.ts";
 import { RENAMED } from "../../host/platform/legacy-env.ts";
-import { APP_SESSION, APP_SESSION_FILE, removableAddress, writeAppSession } from "../../../packages/hc/app-session.ts";
+import { APP_SESSION_FILE, SHARED_SESSION, removableAddress, writeAppSession } from "../../../packages/hc/app-session.ts";
 import { selectedHc, selectHc } from "../../../packages/hc/app-hc.ts";
 import { isFile, processStart, runProcess, windowsProcessQuery, withoutInherited } from "../../../packages/protocol/desktop-process.ts";
 
@@ -25,22 +25,21 @@ export function layout(root: string, platform: NodeJS.Platform = process.platfor
   return { bun: join(root, "bin", `bun${exe}`), hc: join(root, "bin", `herdr-core${exe}`), server: join(root, "server"), serverBinary: join(root, "server", `ovis-server${exe}`) };
 }
 
-/** hc's session for the app's own core, apart from the `default` one another hc client may run. */
-export const HC_SESSION = APP_SESSION;
-export const coreSession = (env: Env): string => env["HC_SESSION"]?.trim() || HC_SESSION;
+/** hc's session for the app's core: the one HC_SESSION names, else the one the install chose (coreSession.ts chosenSession) */
+export const coreSession = (env: Env, chosen: string): string => env["HC_SESSION"]?.trim() || chosen;
 
 /** the lists an AppImage's AppRun puts its own folders in front of */
 const APPIMAGE_LISTS = ["PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS", "GSETTINGS_SCHEMA_DIR"];
 
 /**
- * The environment hc runs in: the caller's, with the app's own core session unless one is named.
+ * The environment hc runs in: the caller's, with the session the install chose (`chosen`) unless one is named.
  * Electron's own settings are not passed on, nor an AppImage's: the core and its terminals outlive
  * the app, and its mount (APPDIR) goes away with it, so they would load its libraries meanwhile
  * and then point at a folder that is gone. Only this app's own mount (`execPath` inside it): an
  * AppImage's settings the app was merely started under stay, as for any other program.
  */
-export function coreEnv(base: Env, execPath: string = process.execPath): Env {
-  const env: Env = { ...base, HC_SESSION: coreSession(base) };
+export function coreEnv(base: Env, chosen: string, execPath: string = process.execPath): Env {
+  const env: Env = { ...base, HC_SESSION: coreSession(base, chosen) };
   // the app's own core: never one another client named with HC_SOCKET
   delete env["HC_SOCKET"];
   delete env["ELECTRON_RUN_AS_NODE"];
@@ -60,13 +59,13 @@ export function coreEnv(base: Env, execPath: string = process.execPath): Env {
 }
 
 /**
- * The server's environment: herdr-core as its runtime, through the bundled hc, on loopback only,
+ * The server's environment: herdr-core as its runtime, through the bundled hc, on the session the install chose (`session`), on loopback only,
  * with its state in the app's own folder. A herdr plugin's or supervisor's settings the app was
  * started under are dropped: this server is neither.
  */
-export async function serverEnv(base: Env, options: { hc: string; stateDir: string; port: number; appSessionFile?: string; commandDir?: string; windowSecret?: string; terminalPath?: () => Promise<string | null> }, platform: NodeJS.Platform = process.platform): Promise<Env> {
+export async function serverEnv(base: Env, options: { hc: string; stateDir: string; port: number; session: string; appSessionFile?: string; commandDir?: string; windowSecret?: string; terminalPath?: () => Promise<string | null> }, platform: NodeJS.Platform = process.platform): Promise<Env> {
   const env: Env = {
-    ...coreEnv(base),
+    ...coreEnv(base, options.session),
     OVIS_RUNTIME: "herdr-core",
     OVIS_HC_BIN: options.hc,
     // the app's own hc, not one the user named: one that does not answer leaves the server to find another, and say so
@@ -83,7 +82,7 @@ export async function serverEnv(base: Env, options: { hc: string; stateDir: stri
     ...(options.windowSecret ? { [WINDOW_SECRET_ENV]: options.windowSecret } : {}),
   };
   // an endpoint the app did not name (none on Windows) is not taken from the environment it was started in
-  const dropped = new Set(["HERDR_PLUGIN_ROOT", "HERDR_SOCKET", "OVIS_MANAGED", "OVIS_BOOT_ID", "OVIS_TOKEN", ...(options.windowSecret ? [] : [WINDOW_SECRET_ENV])]);
+  const dropped = new Set(["HERDR_PLUGIN_ROOT", "HERDR_SOCKET", "OVIS_MANAGED", "OVIS_BOOT_ID", "OVIS_TOKEN", "OVIS_HC_ENV", "OVIS_HC_MACHINE", "OVIS_HC_MACHINE_ID", ...(options.windowSecret ? [] : [WINDOW_SECRET_ENV])]);
   // the server would take a dropped setting back from its name before the rename (apps/host/platform/legacy-env.ts)
   for (const name of Object.keys(env)) if (dropped.has(name) || dropped.has(RENAMED[name] ?? "")) delete env[name];
   if (platform === "darwin" && options.terminalPath) {
@@ -201,7 +200,7 @@ export async function startAppCore(bundled: string, userData: string, env: Env, 
   const hc = await installCore(bundled, join(userData, "bin"), env, log);
   const before = removableAddress(env);
   await startCore(hc, env, log);
-  if (before !== null && removableAddress(env) === before) writeAppSession(join(userData, APP_SESSION_FILE), coreSession(env), before);
+  if (before !== null && removableAddress(env) === before) writeAppSession(join(userData, APP_SESSION_FILE), coreSession(env, SHARED_SESSION), before);
   else log.write("herdr-core: removal would not find this launch's core where it listens (HC_SOCKET, a socket hc's config may name, or another runtime folder), so the session the app recorded stays as it was\n");
   return hc;
 }
@@ -286,6 +285,14 @@ async function freePort(): Promise<number> {
       probe.close(() => resolve(port));
     });
   });
+}
+
+/**
+ * A launch that settles however it ends: one that rejects (a port that cannot be chosen, a log that cannot be opened)
+ * is handed to `failed` with its reason, so the connection screen shows it with Try again instead of Starting.
+ */
+export async function settleLaunch(run: () => Promise<void>, failed: (reason: string) => void): Promise<void> {
+  try { await run(); } catch (error) { failed(error instanceof Error ? error.message : String(error)); }
 }
 
 /**

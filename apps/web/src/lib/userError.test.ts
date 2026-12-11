@@ -86,10 +86,20 @@ describe("saysHerdrAway", () => {
 describe("machineErrorText", () => {
   const inKorean = (key: string) => translate("ko", key);
 
+  it("shows a registration path Ovis did not trust in the UI language, the path as it is", () => {
+    const path = "/home/u/.config/herdr-web-ui/bridges/a1.json";
+    const shown = machineErrorText(`This PC's bridge registration at ${path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on ${path}: owned by you, not writable by group or others, and not a link.`, (key, vars) => translate("ko", key, vars));
+    expect(shown).toBe(translate("ko", "This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.", { path }));
+    expect(shown).toContain(path);
+  });
+
   it("shows the server's sentences for an unusable PC answer in the UI language", () => {
     for (const sentence of [new RemoteResponseTooLarge().message, new RemoteResponseInvalid().message, "Start Ovis on that PC, or start a new herdr here", "Ovis on this PC is running but not answering right now. Try it again in a moment, or start a new herdr here.",
       "The Ovis chosen on this PC serves herdr-core from a socket that is not this SSH account's own, so it was not used. Choose again, or start a new herdr here.",
       "Choosing this PC's Ovis server over SSH requires Linux or macOS", "Choose this PC's Ovis server or a running herdr session.",
+      "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.",
+      "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.",
+      "Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.",
       "A herdr session is already running on this PC. Choose it, or start a new one.", "The herdr session chosen for this PC is no longer running. Start it on that PC and reconnect, or choose again."]) {
       const shown = machineErrorText(sentence, inKorean);
       expect(shown).toBe(translate("ko", sentence));
