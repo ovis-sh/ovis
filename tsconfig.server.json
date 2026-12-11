@@ -23,6 +23,9 @@
       "path": "./packages/tsconfig.bun.json"
     },
     {
+      "path": "./packages/fap-link/tsconfig.bun.json"
+    },
+    {
       "path": "./packages/crypto/tsconfig.bun.json"
     }
   ],

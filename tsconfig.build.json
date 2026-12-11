@@ -17,6 +17,9 @@
       "path": "./packages/tsconfig.bun.json"
     },
     {
+      "path": "./packages/fap-link/tsconfig.web.json"
+    },
+    {
       "path": "./packages/fap-link/tsconfig.bun.json"
     },
     {

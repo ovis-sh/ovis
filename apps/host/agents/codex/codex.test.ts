@@ -4,11 +4,13 @@ import { appendFileSync, chmodSync, readFileSync, mkdirSync, mkdtempSync, readdi
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { Database } from "bun:sqlite";
-import { codexCallFailed, codexLastTurnEnd, codexTurnEnd, codexHistoryTail, CodexStoreChanged, openCodexStore, codexHomeInPsLine, codexRolloutPath, interactiveCodexRollout, processCodexHome, forgetHistoryChains, matchCodexFirstExchange, matchCodexTranscript, matchShortCodexAnswers, parseCodexTranscript, codexPeersIn, resumedThread, rolloutInsideStore, storedCwdCondition, unansweredCodexQuestions, footedShortTranscript, footedTailTranscript } from "./codex.ts";
+import { codexHistoryTail, CodexStoreChanged, openCodexStore, codexHomeInPsLine, codexRolloutPath, interactiveCodexRollout, processCodexHome, forgetHistoryChains, matchCodexFirstExchange, matchCodexTranscript, matchShortCodexAnswers, codexPeersIn, resumedThread, rolloutInsideStore, storedCwdCondition, unansweredCodexQuestions, footedShortTranscript, footedTailTranscript } from "./codex.ts";
 import { sameDirectory, storedCwds, withoutVerbatimPrefix } from "../../platform/directory-key.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { splitTurn } from "../../../web/src/lib/workBlocks.ts";
 import rolloutHeaders from "../../fixtures/codex-rollout-headers.json";
+import { codexCallFailed, parseCodexTranscript } from "./codex-transcript-parser.ts";
+import { codexLastTurnEnd, codexTurnEnd } from "./codex-turn-end.ts";
 
 const ts = "2026-09-22T01:00:00.000Z";
 const item = (payload: unknown, timestamp = ts) => ({ type: "response_item", timestamp, payload });
@@ -304,6 +306,22 @@ describe("Codex conversation records", () => {
       message("user", "continue"),
       event({ type: "user_message", message: "continue" }, "2026-09-22T01:00:02.000Z"),
     ))).toHaveLength(2);
+  });
+
+  it("pairs a display record with its model record up to a second apart, not later", () => {
+    const apart = (timestamp: string) => parseCodexTranscript(jsonl(
+      message("user", "continue"),
+      event({ type: "user_message", message: "continue" }, timestamp),
+    )).length;
+    expect(apart("2026-09-22T01:00:01.000Z")).toBe(1);
+    expect(apart("2026-09-22T01:00:01.001Z")).toBe(2);
+  });
+
+  it("hides metadata after a fence indented four spaces, which is no fence", () => {
+    const text = "Code:\n    ~~~xml\n<oai-mem-citation>hidden</oai-mem-citation>\n    ~~~\nAfter";
+    expect(parseCodexTranscript(jsonl(message("assistant", text)))[0]?.parts).toEqual([
+      { kind: "text", text: "Code:\n    ~~~xml\n\n    ~~~\nAfter" },
+    ]);
   });
 
   it("folds matched function/freeform tool output and commentary, keeping only the final answer outside", () => {
@@ -765,6 +783,8 @@ describe("Codex rollout resolution", () => {
     const shownDocument = done(`${recordedAnswer} Read the notes.`, footer, `────────────\n${idle.replace("\n\n", "\n────────────\n")}`);
     const linked = said("linked", ...turn("doc1", asked, document("</project/field notes.md>")));
     expect(matchCodexTranscript(shownDocument, [linked])).toBe("linked");
+    // a conversation with no prompt read may be the one that asked what this screen shows
+    expect(matchCodexTranscript(shownDocument, [linked, said("still-answering", event({ type: "agent_message", message: "Short." }))])).toBeNull();
     expect(matchCodexTranscript(shownDocument, [linked, said("other-file", ...turn("doc2", asked, document("/other/notes.md")))])).toBeNull();
     expect(matchCodexTranscript(shownDocument, [linked, said("plain", ...turn("plain", asked, `${recordedAnswer} Read the notes.`))])).toBeNull();
     expect(matchCodexTranscript(shownDocument, [said("web", ...turn("web", asked, document("https://example.org/notes.md")))])).toBeNull();
@@ -1232,7 +1252,7 @@ describe("Codex native call id and state", () => {
   });
 
   it("append and full poll replacement preserve call id and update or omit state", async () => {
-    const { createCodexTranscriptParser } = await import("./codex.ts");
+    const { createCodexTranscriptParser } = await import("./codex-transcript-parser.ts");
     const parser = createCodexTranscriptParser();
     const first = jsonl(message("user", "Plan"), plan("call_a"), plan("call_b"));
     parser.write(first);
@@ -1253,7 +1273,7 @@ describe("Codex native call id and state", () => {
 
 describe("incremental Codex records", () => {
   it("pairs citation-bearing answers across writes and previews without changing earlier snapshots", async () => {
-    const { createCodexTranscriptParser } = await import("./codex.ts");
+    const { createCodexTranscriptParser } = await import("./codex-transcript-parser.ts");
     const parser = createCodexTranscriptParser();
     const text = "Match `<oai-mem-citation>` literally.\nThe answer continues.";
     parser.write(jsonl(event({ type: "agent_message", message: text })));
@@ -1268,7 +1288,7 @@ describe("incremental Codex records", () => {
   });
 
   it("pairs duplicates and tool results across writes without mutating earlier snapshots", async () => {
-    const { createCodexTranscriptParser } = await import("./codex.ts");
+    const { createCodexTranscriptParser } = await import("./codex-transcript-parser.ts");
     const parser = createCodexTranscriptParser();
     const first = jsonl(event({ type: "task_started" }), message("user", "Inspect"), item({ type: "function_call", call_id: "long", name: "exec_command", arguments: '{"cmd":"pwd"}' }));
     parser.write(first);
@@ -1626,6 +1646,47 @@ describe("a Codex pane whose last answer the screen never shows whole (#3262 cas
     expect(matchCodexTranscript(screen, [{ path, text: finishedOn(said) }])).toBeNull();
     expect(footedTailTranscript(screen, [{ path, text: shortTurn("t1", asked, said) }], owners)).toBeNull();
     expect(footedTailTranscript(screen.replace("• Ran the full", "• We ran the full"), [{ path, text: shortTurn("t1", asked, `We r${said.slice(1)}`) }], owners)).toBe(path);
+  });
+
+  describe("another candidate that said the answer shown", () => {
+    const said = "We ran the full test suite and verified that all checks pass successfully across the migrated legacy records and reports.";
+    const elsewhereAsked = (answer: string) => shortTurn("t2", "Something else entirely?", answer);
+    const bound = (shown: string, otherText: string) => footedTailTranscript(codexTurnScreen(asked, [`• ${shown}`]),
+      [{ path, text: shortTurn("t1", asked, shown) }, { path: other, text: otherText }], both);
+
+    it("counts it in a log line once the line's escapes are read", () => {
+      expect(bound(said, elsewhereAsked("Unrelated answer."))).toBe(path);
+      const escaped = said.replaceAll(" ", "\\n").replaceAll("a", "\\u0061");
+      expect(bound(said, `${elsewhereAsked("Unrelated answer.")}\nlog ${escaped}`)).toBeNull();
+    });
+
+    it("counts it when it said only a stretch from the middle of the answer", () => {
+      const letters = [...said.matchAll(/[\p{L}\p{N}]/gu)].map((found) => found.index);
+      expect(bound(said, elsewhereAsked(said.slice(letters[10], letters[70])))).toBeNull();
+    });
+
+    it("counts it when it differs from the answer shown only in its figures", () => {
+      const words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "juliet"];
+      const figured = (from: number) => `${words.map((word, at) => `${word} ${from + at}`).join(" ")}.`;
+      expect(bound(figured(11), elsewhereAsked("Unrelated answer."))).toBe(path);
+      expect(bound(figured(11), elsewhereAsked(figured(31)))).toBeNull();
+    });
+  });
+
+  it("binds an answer older than the last eight only through its footed turn, which a candidate with no prompt still answering holds back", () => {
+    const said = "We ran the full test suite and verified that all checks pass successfully across the migrated legacy records and reports.";
+    const screen = codexTurnScreen(asked, [`\u2022 ${said}`]);
+    // the turn the screen shows, then nine short answers and no later completion: the shown one is not among the last eight
+    const own = { path, text: jsonl(
+      event({ type: "item_completed", turn_id: "t1", item: { type: "UserMessage", content: [{ type: "text", text: asked }] } }),
+      message("assistant", said, "final_answer"),
+      event({ type: "task_complete", turn_id: "t1", last_agent_message: said }),
+      ...Array.from({ length: 9 }, (_, at) => event({ type: "agent_message", message: `Note ${at + 1}.` })),
+    ) };
+    const short = event({ type: "agent_message", message: "Short." });
+    // a completion without a turn's id ends that answer, though it finishes no turn the footer could be
+    expect(matchCodexTranscript(screen, [own, { path: other, text: jsonl(short, event({ type: "task_complete" })) }])).toBe(path);
+    expect(matchCodexTranscript(screen, [own, { path: other, text: jsonl(short) }])).toBeNull();
   });
 
   it("leaves the terminal standing when the screen shows another answer", () => {
