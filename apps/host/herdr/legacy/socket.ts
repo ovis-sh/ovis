@@ -294,3 +294,14 @@ export async function socketAccepts(socketPath: string): Promise<boolean> {
     return true;
   } catch { return false; }
 }
+
+/**
+ * On Linux and macOS a herdr that was killed, or lost to a reboot, leaves its socket file
+ * behind, and the kernel refuses a connection to it (live-verified, herdr 0.9.0 and 0.9.3;
+ * `herdr server` starts over such a file). Any other failure, a daemon that is slow or a
+ * file that may not be read, is not proof that the daemon is gone.
+ */
+export async function refusedSocket(path: string): Promise<boolean> {
+  try { (await Bun.connect({ unix: path, socket: { data() {} } })).end(); return false; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ECONNREFUSED"; }
+}

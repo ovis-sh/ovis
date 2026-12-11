@@ -49,10 +49,40 @@ function legacyImports(file: string, code: string, known: ReadonlySet<string>, p
     .map((use) => `${file}:${use.line}: ${code.split("\n")[use.line - 1]!.trim().slice(0, 160)}`);
 }
 
-/** Each line of a runner's text that names a path under LEGACY, by its folder or its package subpath, as `file:line: text`. */
+/**
+ * How a path into LEGACY may be written from anywhere: `herdr/legacy/` (the folder from the repository, the host's
+ * folder or its package), or `legacy/<file>` for a file it holds (from apps/host/herdr itself).
+ */
+function legacySpellings(known: Iterable<string>): string[] {
+  return ["herdr/legacy/", ...[...known].filter((file) => file.startsWith(LEGACY)).map((file) => `legacy/${file.slice(LEGACY.length)}`)];
+}
+
+/** Each line of a runner's text that names a path into LEGACY, from whatever folder it runs in, as `file:line: text`. */
 function legacyMentions(file: string, text: string, spellings: readonly string[]): string[] {
   return text.split("\n").flatMap((line, at) => spellings.some((spelling) => line.includes(spelling)) ? [`${file}:${at + 1}: ${line.trim().slice(0, 160)}`] : []);
 }
+
+/**
+ * Each string in `code` that names a path into LEGACY: a name kept in a constant and imported later, which no import
+ * scan can follow. Comments are not strings, so prose may name the folder.
+ */
+function legacyStrings(file: string, code: string, spellings: readonly string[]): string[] {
+  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+  const found = new Set<number>();
+  const visit = (node: ts.Node): void => {
+    const text = ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node) ? node.text : null;
+    if (text !== null && spellings.some((spelling) => text.includes(spelling))) found.add(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return [...found].map((line) => `${file}:${line}: ${code.split("\n")[line - 1]!.trim().slice(0, 160)}`);
+}
+
+/** Code that names LEGACY's files as text to read, never to load. */
+const READS_LEGACY_TEXT: Record<string, string> = {
+  [`${folders(scripts)[0]}/verify-pending-lease.ts`]: "hashes herdr's socket write in its file for the pending-lease model's pin; never loads it",
+  [`${folders(scripts)[0]}/verify-status-collector.ts`]: "hashes herdr's socket subscription in its file for the collector's pin; never loads it",
+};
 
 describe("legacy herdr", () => {
   const all = repositoryFiles();
@@ -60,7 +90,7 @@ describe("legacy herdr", () => {
   const code = all.filter((file) => isCode(file) && !isTestCode(file));
   const packages = packageFolders(all);
   const hostPackage = [...packages].find(([, folder]) => folder === host)?.[0];
-  const spellings = [LEGACY, `${hostPackage}/${LEGACY.slice(host.length + 1)}`];
+  const spellings = legacySpellings(known);
 
   it("reads every root", () => {
     for (const root of [...[host, web, tui, shared, ...folders(scripts), ...folders(hc)].map((folder) => `${folder}/`), ".claude/skills/"]) {
@@ -78,7 +108,9 @@ describe("legacy herdr", () => {
   it(`imports ${LEGACY} only from ${LEGACY} and ${SELECTOR}`, () => {
     const imports = code.filter((file) => !mayImportLegacy(file)).flatMap((file) => legacyImports(file, read(file), known, packages));
     const mentions = all.filter((file) => isRunner(file)).flatMap((file) => legacyMentions(file, read(file), spellings));
-    fail([...imports, ...mentions],
+    const strings = code.filter((file) => !mayImportLegacy(file) && !(file in READS_LEGACY_TEXT)).flatMap((file) => legacyStrings(file, read(file), spellings));
+    for (const file of Object.keys(READS_LEGACY_TEXT)) expect(known.has(file), `${file} is gone: drop its entry`).toBe(true);
+    fail([...imports, ...mentions, ...strings],
       `Legacy herdr is reached only through the runtime selector, ${SELECTOR}, so ${LEGACY} can go with one edit there. Call the runtime through the wrappers in ${CLIENT}, which reach herdr's socket or a runtime served in this process alike; what only herdr's socket can do belongs in ${LEGACY}, exported to the selector.`);
   });
 
@@ -112,9 +144,17 @@ describe("legacy herdr", () => {
     expect(found(`const legacy = await import("${to}");`)).toBe(1);
     expect(found(`const legacy = require("${to.replace(/\.ts$/, ".js")}");`)).toBe(1);
     expect(found(`type Reply = import("${subpath}").Reply;`)).toBe(1);
+    expect(found(`import type Legacy = require("${subpath}");\nexport type Reply = Legacy.Reply;`)).toBe(1);
     expect(found(`export { socketCall } from "${subpath}";`)).toBe(1);
     expect(found(`import { herdrRpc } from "../herdr/client.ts";\n// "${to}" was the dial`)).toBe(0);
-    expect(legacyMentions(".github/workflows/x.yml", `run: bun ${SOCKET_CLIENT}`, [LEGACY])).toHaveLength(1);
-    expect(legacyMentions("package.json", `"x": "bun -e 'import(\\"${subpath}\\")'"`, [LEGACY, `@ovis/host/${LEGACY.slice(host.length + 1)}`])).toHaveLength(1);
+    expect(legacyImports(`${host}/core/x.cts`, `import legacy = require("${to}");`, new Set([...known, `${host}/core/x.cts`]), packages)).toHaveLength(1);
+    const spellings = legacySpellings(known);
+    expect(legacyStrings(from, `const dial = "${to}";\nconst legacy = await import(dial);`, spellings)).toHaveLength(1);
+    expect(legacyStrings(from, `const dial = \`./${to}\`;`, spellings)).toHaveLength(1);
+    expect(legacyStrings(from, `// ${to} was the dial\nconst note = "the herdr socket";`, spellings)).toHaveLength(0);
+    expect(legacyMentions(".github/workflows/x.yml", `run: bun ${SOCKET_CLIENT}`, spellings)).toHaveLength(1);
+    expect(legacyMentions(".github/workflows/x.yml", `working-directory: ${host}\nrun: bun -e 'import("./herdr/legacy/socket.ts")'`, spellings)).toHaveLength(1);
+    expect(legacyMentions(`${host}/package.json`, "\"x\": \"cd herdr && bun legacy/socket.ts\"", spellings)).toHaveLength(1);
+    expect(legacyMentions("package.json", `"x": "bun -e 'import(\\"${subpath}\\")'"`, spellings)).toHaveLength(1);
   });
 });
