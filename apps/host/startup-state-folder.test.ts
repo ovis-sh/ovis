@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { saveRuntime } from "./herdr-core/runtime-file.ts";
 import { launcherPaths } from "./services/updates/launcher-bin.ts";
@@ -238,7 +238,36 @@ for (const [parent, argv] of PARENTS) {
     expect({ code: run.code, entries: run.entries }).toEqual({ code: 1, entries: [] });
     expect(run.stderr).toContain("Another Ovis owns this state directory");
   }, 90_000);
+
+  it.skipIf(skip)(`${parent} exits, making nothing anywhere, when the state folder's spelling or XDG_CONFIG_HOME has a \`..\``, async () => {
+    const { dir, env } = pc();
+    const deep = join(dir, "a", "b");
+    mkdirSync(deep, { recursive: true, mode: 0o700 });
+    symlinkSync(deep, join(dir, "up"));
+    const { OVIS_STATE_DIR: _override, ...xdgOnly } = env;
+    // a lookup goes through `up` to a/b before its `..`, a join drops `up/..` first: neither folder may be made
+    for (const [setting, spelled, made] of [
+      ["OVIS_STATE_DIR", withGit({ ...env, OVIS_STATE_DIR: `${join(dir, "up")}/../state` }), [join(dir, "a", "state"), join(dir, "state")]],
+      ["XDG_CONFIG_HOME", withGit({ ...xdgOnly, XDG_CONFIG_HOME: `${join(dir, "up")}/../cfg` }), [join(dir, "a", "cfg"), join(dir, "cfg")]],
+    ] as const) {
+      const run = await starting(argv(), spelled, dir);
+      expect({ setting, code: run.code, made: made.filter((folder) => existsSync(folder)) }).toEqual({ setting, code: 1, made: [] });
+      expect(run.stderr).toContain(setting === "XDG_CONFIG_HOME" ? "XDG_CONFIG_HOME" : "the state directory");
+    }
+  }, 90_000);
 }
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("the launch plan leaves a state folder of the owner's it may not read to the server's start, which repairs it", async () => {
+  const { env, state } = pc();
+  mkdirSync(state, { mode: 0o700 });
+  chmodSync(state, 0o300);
+  cleanup = ((then) => () => { chmodSync(state, 0o700); then(); })(cleanup);
+  const plan = Bun.spawn([process.execPath, join(import.meta.dir, "launch-plan.ts")], { env: { ...env, PATH: `${env.PATH}:/usr/bin:/bin` }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+  started.push({ kill: async () => { plan.kill(); await plan.exited; } });
+  const [code, stdout, stderr] = await Promise.all([plan.exited, new Response(plan.stdout).text(), new Response(plan.stderr).text()]);
+  expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+  expect(JSON.parse(stdout.trim().split("\n").at(-1)!)).toMatchObject({ env: { OVIS_STATE_DIR: state } });
+}, 90_000);
 
 it.skipIf(process.platform === "win32")("lets two servers that serve herdr share one state folder", async () => {
   const { env, port } = pc();
