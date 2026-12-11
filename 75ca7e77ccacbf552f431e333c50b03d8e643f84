@@ -1,0 +1,23 @@
+Red run (recorded 2026-12-11 via dori heavy; no commit rewritten): this commit's tests on its parent product code
+7421de221 (bridge-proof.ts, prepare-run.ts, remote-entry.ts, machine-setup.ts; pinned-stop.ts absent). The parent's stop
+signalled by pid number, stopped a Mac's bridge, and has no pinned stop:
+
+== RED M5: committed tests on parent product code (7421de221); stop sends kill: 1
+error: expect(received).toBe(expected)
+Expected: false
+Received: true
+(fail) telling a bridge too old to prove itself from another process at its pid > stops the bridge through a handle bound to the process it checked, and leaves another process at that pid running [7.69ms]
+ 0 pass
+ 1 fail
+error: expect(received).toBe(expected)
+Expected: "failed"
+Received: "approval"
+(fail) approved bridge replacement > never stops, and installs nothing for, a Mac's older bridge, which no handle bound to it could stop [31.28ms]
+ 0 pass
+ 1 fail
+error: Cannot find module './pinned-stop.ts' from 'apps/host/platform/pinned-stop.test.ts'
+ 0 pass
+ 1 fail
+
+Green on this commit: bridge-proof.test.ts, pinned-stop.test.ts and machine-prepare-order.test.ts 27/27; machine-update
+all pass; typecheck 0, lint 0/0.
