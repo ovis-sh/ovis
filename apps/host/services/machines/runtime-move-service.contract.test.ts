@@ -295,19 +295,23 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
       const read = async () => (await (await fetch(url, { headers })).json()) as Extract<MovePlanResponse, { available: true }>;
       const post = async (path: string, body: unknown) => { const response = await fetch(`${url}${path}`, { method: "POST", headers, body: JSON.stringify(body) }); return [response.status, await response.json()] as [number, Record<string, unknown> & { error?: { code: string } }]; };
       const before = await read();
-      const sorted = <T extends { running?: { cwd: string }[] }>(previous: T | undefined) => previous && previous.running ? { ...previous, running: [...previous.running].sort((a, b) => a.cwd.localeCompare(b.cwd)) } : previous;
-      expect(sorted(before.previous as { running?: { cwd: string }[] })).toEqual({ checked: true, shells: 1, running: [
-        { command: "sleep", cwd: dirs.sleeping }, { command: "sleep", cwd: dirs.replaced }, { command: "sh", cwd: dirs.scripted },
-      ].sort((a, b) => a.cwd.localeCompare(b.cwd)), others: 1 });
+      // hc lists terminals in the order it made them: compared by folder
+      type Left = { checked?: boolean; shells?: number; running?: { command: string; cwd: string }[]; others?: number };
+      const byCwd = (a: { cwd: string }, b: { cwd: string }) => a.cwd.localeCompare(b.cwd);
+      const sorted = (previous: unknown): Left => { const left = previous as Left; return left.running ? { ...left, running: [...left.running].sort(byCwd) } : left; };
+      expect(sorted(before.previous)).toEqual({ checked: true, shells: 1, running: [
+        { command: "sleep", cwd: dirs.sleeping! }, { command: "sleep", cwd: dirs.replaced! }, { command: "sh", cwd: dirs.scripted! },
+      ].sort(byCwd), others: 1 });
       expect((await post("", { revision: before.plan.revision })).map((part, index) => index === 0 ? part : (part as { error?: { code: string } }).error?.code)).toEqual([409, "previous_move_running"]);
 
       // the confirm names what it ends, and ends exactly that
       const [offered, offer] = await post("/end-previous", {});
       expect([offered, (offer as { shells?: unknown }).shells]).toEqual([200, [{ cwd: dirs.idle }]]);
       const [confirmed, result] = await post("/end-previous", { token: offer["token"] });
-      const shown = sorted(before.previous as { running?: { cwd: string }[] });
-      expect([confirmed, { ...result, previous: sorted(result["previous"] as { running?: { cwd: string }[] }) }]).toEqual([200, { ended: 1, skipped: 0, previous: { ...shown, shells: 0 } }]);
-      expect((await live()).map((terminal) => terminal.cwd).sort()).toEqual([dirs.sleeping, dirs.replaced, dirs.scripted, dirs.other].sort());
+      expect(confirmed).toBe(200);
+      expect({ ended: result["ended"], skipped: result["skipped"], previous: sorted(result["previous"]) }).toEqual({ ended: 1, skipped: 0, previous: { ...sorted(before.previous), shells: 0 } });
+      const byText = (a: string, b: string) => a.localeCompare(b);
+      expect((await live()).map((terminal) => terminal.cwd).sort(byText)).toEqual([dirs.sleeping!, dirs.replaced!, dirs.scripted!, dirs.other!].sort(byText));
       expect((await post("/end-previous", { token: offer["token"] }))[1].error?.code).toBe("no_offer");
       await endBuilt((await live()).map((terminal) => terminal.address));
       expect((await read()).previous).toBeUndefined();

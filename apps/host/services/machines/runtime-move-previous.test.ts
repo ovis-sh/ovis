@@ -241,7 +241,7 @@ it("refuses a second server's start while the first holds the lock, and a later 
   const [a, b] = await Promise.all([first.read(), second.read()]);
   expect([a.previous, b.previous]).toEqual([undefined, undefined]);
   const starts = await Promise.all([first.service.start(a.plan.revision), second.service.start(b.plan.revision)]);
-  expect(starts.sort()).toEqual(["locked", null].sort());
+  expect(starts.map(String).sort((a, b) => a.localeCompare(b))).toEqual(["locked", "null"]);
   // the one that held it lets go, with its copy built there
   for (const world_ of [first, second]) world_.service.cancel();
   shared.terminals.push(terminal("copy", "m1"));
