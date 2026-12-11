@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MovedTerminal } from "./runtime-move-previous.ts";
 import type { HerdrRuntimeFacts } from "../../../../packages/protocol/machines.ts";
@@ -9,6 +9,7 @@ import { moveService, type MoveService, type MoveServiceOptions } from "./runtim
 import { moveLockPath, takeMoveLock } from "./runtime-move-lock.ts";
 import { herdrImportSocket } from "./runtime-move.ts";
 import type { MoveDestination } from "./runtime-move-run.ts";
+import { HerdrError } from "../../herdr/client.ts";
 
 /**
  * The desktop app's import of herdr's work: the plan of herdr's own session, built on the core the app's server holds,
@@ -46,10 +47,12 @@ interface Setup {
   build?: MoveServiceOptions["destination"];
   port?: number;
   root?: string;
+  /** `herdr`: the plan's reads go to herdr's socket through the real client; `unreachable`: herdr's socket answers nothing */
+  reads?: "fake" | "herdr" | "unreachable";
 }
 
 /** herdr's session, the app's core, and what the import did */
-function setup({ agent = false, command = false, earlier = [], source, held, build, port = 0, root: given }: Setup = {}) {
+function setup({ agent = false, command = false, earlier = [], source, held, build, port = 0, root: given, reads = "fake" }: Setup = {}) {
   const root = given ?? mkdtempSync("/tmp/ovis-move-import-");
   if (given === undefined) undo.push(() => rmSync(root, { recursive: true, force: true }));
   // hc's own settings name another core than the one this server holds: the import never reads them
@@ -83,7 +86,10 @@ function setup({ agent = false, command = false, earlier = [], source, held, bui
     // the lock a move of this server's own runtime would take: an import takes herdr's
     lock: { path: moveLockPath(join(root, "own.sock")) },
     importFrom: { source: source ? source(root) : () => fixed, core: () => heldCore },
-    stopDeps: { snapshot: async () => snapshot, processInfo: async () => info, sendKeys: async () => { did.push("sendKeys"); }, signalGroup: () => { did.push("signalGroup"); }, ownGroup: async () => 5, terminalGroup: async () => 20 },
+    ...reads === "herdr" ? {} : { stopDeps: {
+      snapshot: async () => { if (reads === "unreachable") throw new HerdrError("connect_failed", "cannot reach herdr"); return snapshot; },
+      processInfo: async () => info, sendKeys: async () => { did.push("sendKeys"); }, signalGroup: () => { did.push("signalGroup"); }, ownGroup: async () => 5, terminalGroup: async () => 20,
+    } },
     previousCore: {
       open: async (at) => {
         looked.push(at);
@@ -95,7 +101,31 @@ function setup({ agent = false, command = false, earlier = [], source, held, bui
   undo.push(() => { service.cancel(); service.stop(); });
   const read = async () => await service.read();
   const revision = async () => ((await read()) as Extract<MovePlanResponse, { available: true }>).plan.revision;
-  return { service, did, read, revision, closed, built, looked, heldCore, fixed, root };
+  return { service, did, read, revision, closed, built, looked, heldCore, fixed, root, snapshot, info };
+}
+
+/** herdr as its socket answers the plan's two reads (line-delimited JSON), counting every call it is asked */
+function standInHerdr(path: string, answers: { snapshot: SessionSnapshot; info: PaneProcessInfo }) {
+  mkdirSync(join(path, ".."), { recursive: true });
+  const asked: string[] = [];
+  const server = Bun.listen<{ line: string }>({
+    unix: path,
+    socket: {
+      open(socket) { socket.data = { line: "" }; },
+      data(socket, bytes) {
+        socket.data.line += Buffer.from(bytes).toString();
+        for (let at = socket.data.line.indexOf("\n"); at !== -1; at = socket.data.line.indexOf("\n")) {
+          const request = JSON.parse(socket.data.line.slice(0, at)) as { id: string; method: string };
+          socket.data.line = socket.data.line.slice(at + 1);
+          asked.push(request.method);
+          const result = request.method === "session.snapshot" ? { snapshot: answers.snapshot } : request.method === "pane.process_info" ? { process_info: answers.info } : null;
+          socket.write(`${JSON.stringify(result === null ? { id: request.id, error: { code: "unknown_method", message: request.method } } : { id: request.id, result })}\n`);
+        }
+      },
+    },
+  });
+  undo.push(() => server.stop(true));
+  return asked;
 }
 
 it("answers herdr's own plan as an import, builds it on the core this server holds, and switches nothing", async () => {
@@ -104,7 +134,8 @@ it("answers herdr's own plan as an import, builds it on the core this server hol
   expect(await service.start(await revision())).toBeNull();
   await closed.promise;
   expect(built).toEqual([heldCore]);
-  expect(looked.every((at) => at === heldCore)).toBe(true);
+  // the start's look and go()'s look under the lock, both on the held core
+  expect(looked).toEqual([heldCore, heldCore]);
   expect(did).toContain("createWorkspace");
   expect(did).not.toContain("switchRuntime");
   expect((await read()).status).toEqual({ state: "done" });
@@ -122,8 +153,7 @@ it("builds on the core the server holds when hc's config names another one after
   expect(await service.start(await revision())).toBeNull();
   await closed.promise;
   expect(built).toEqual([heldCore]);
-  expect(looked.length).toBeGreaterThan(0);
-  expect(looked.every((at) => at === heldCore)).toBe(true);
+  expect(looked).toEqual([heldCore, heldCore]);
 });
 
 it("refuses an import while the server holds no core, before anything is read on a core or built", async () => {
@@ -217,21 +247,51 @@ it("refuses a start whose plan was read from the herdr discovery found before", 
   expect(did).toEqual([]);
 });
 
+/** what a server that stopped while its import built left in its state folder */
+const stoppedWhileBuilding = (root: string) => {
+  mkdirSync(join(root, "state"), { recursive: true });
+  writeFileSync(join(root, "state", "runtime-move-import.json"), JSON.stringify({ id: "i1", state: "building", ended: [], left: [], core: join(root, "held.sock") }));
+};
+
 it("keeps an interrupted import for the next server on another port, and shows it while herdr is closed", async () => {
   const root = mkdtempSync("/tmp/ovis-move-import-rec-");
   undo.push(() => rmSync(root, { recursive: true, force: true }));
-  // the first server stops while it builds: its build never answers
-  const building = Promise.withResolvers<void>();
-  const stuck: MoveDestination & { close: () => void } = {
-    appArranged: async () => false, createWorkspace: () => { building.resolve(); return new Promise<never>(() => {}); },
-    createTab: () => new Promise<never>(() => {}), renameTab: async () => {}, split: () => new Promise<never>(() => {}), setRatio: async () => {}, renamePane: async () => {},
-    start: async () => {}, confirmResumed: async () => true, endMove: async () => {}, close: () => {},
-  };
-  const first = setup({ root, port: 4100, build: async () => stuck });
-  expect(await first.service.start(await first.revision())).toBeNull();
-  await building.promise;
-  first.service.stop();
+  stoppedWhileBuilding(root);
   // the app comes back on another port, with herdr closed
   const next = setup({ root, port: 4200, source: () => () => null });
-  expect(await next.read()).toMatchObject({ available: false, reason: "no_herdr_tui", mode: "import", status: { state: "interrupted", reason: "server_stopped" } });
+  expect(await next.read()).toEqual({ available: false, reason: "no_herdr_tui", mode: "import", status: { state: "interrupted", reason: "server_stopped", left: [] } });
+});
+
+it("shows an interrupted import with no plan when herdr's socket is there but answers nothing, and starts nothing", async () => {
+  const root = mkdtempSync("/tmp/ovis-move-import-dead-");
+  undo.push(() => rmSync(root, { recursive: true, force: true }));
+  stoppedWhileBuilding(root);
+  // herdr died and left its socket entry behind
+  const { read, did } = setup({ root, port: 4300, reads: "unreachable" });
+  expect(await read()).toEqual({ available: false, reason: "no_herdr_tui", mode: "import", status: { state: "interrupted", reason: "server_stopped", left: [] } });
+  expect(did).toEqual([]);
+});
+
+it("pins herdr's socket where it really is: a config folder link moved from A to B stops the wait, and B is never read", async () => {
+  const root = mkdtempSync("/tmp/ovis-move-import-link-");
+  undo.push(() => rmSync(root, { recursive: true, force: true }));
+  const env = { HOME: join(root, "home") };
+  const link = join(root, "home", ".config", "herdr");
+  mkdirSync(join(root, "home", ".config"), { recursive: true });
+  symlinkSync(join(root, "A"), link);
+  const { service, read, revision, snapshot, info } = setup({ root, agent: true, reads: "herdr", source: () => () => herdrImportSocket(env, "linux") });
+  const atA = standInHerdr(join(root, "A", "herdr.sock"), { snapshot, info });
+  const atB = standInHerdr(join(root, "B", "herdr.sock"), { snapshot, info });
+  expect(await service.start(await revision())).toBeNull();
+  expect((await read()).status.state).toBe("waiting");
+  expect(atA.length).toBeGreaterThan(0);
+  expect(await takeMoveLock(moveLockPath(join(root, "A", "herdr.sock")))).toBeNull();
+  // the same spelling now leads to another herdr session
+  unlinkSync(link);
+  symlinkSync(join(root, "B"), link);
+  expect((await read()).status).toMatchObject({ state: "rolled_back", reason: "source_changed" });
+  expect(atB).toEqual([]);
+  const lockA = await takeMoveLock(moveLockPath(join(root, "A", "herdr.sock")));
+  expect(lockA).not.toBeNull();
+  lockA?.release();
 });

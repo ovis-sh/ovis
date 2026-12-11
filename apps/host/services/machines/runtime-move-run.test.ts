@@ -227,12 +227,11 @@ describe("runMove, the desktop app's import", () => {
     expect(journalStatus(journal)).toEqual({ state: "rolled_back", reason: "failed: split failed", left: [], uncleared: true });
   });
 
-  it("types and starts nothing through a read-only source: an agent to end stops the run before anything is built", async () => {
+  it("acts on no source at all for an import: an agent to end stops the run before anything is built", async () => {
     const dir = stateDir();
-    const { world, source, destination, options } = fakes();
+    const { world, destination, options } = fakes();
     const { switchRuntime: _switch, ...imports } = options;
-    const { sendExit: _exit, start: _start, ...readOnly } = source;
-    const journal = await runMove(dir, PORT, "i3", plan, readOnly, destination, imports);
+    const journal = await runMove(dir, PORT, "i3", plan, null, destination, imports);
     expect([journal.state, journal.reason]).toEqual(["rolled_back", "read_only"]);
     expect(journal.ended).toEqual([]);
     expect(world.calls.filter((call) => call.startsWith("herdr") || call.startsWith("core workspace"))).toEqual([]);

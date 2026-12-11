@@ -81,11 +81,15 @@ test("offers bringing herdr's work in from the herdr TUI row of the desktop app,
 });
 
 test("while it waits, leaves herdr's agents and commands to the person: no End, no End all, no pane the app does not have", async () => {
-  const running: MovePlan = { ...plan, panes: [...plan.panes, { pane_id: "p3", cwd: "/w/logs", name: null, verdict: { kind: "busy", reason: "command_running", agent: null, command: "sleep" } }] };
+  // p3 was tried and may be forced; p4 was never tried, so a move would offer End and End all for it
+  const running: MovePlan = { ...plan, panes: [...plan.panes,
+    { pane_id: "p3", cwd: "/w/logs", name: null, verdict: { kind: "busy", reason: "command_running", agent: null, command: "sleep" } },
+    { pane_id: "p4", cwd: "/w/build", name: null, verdict: { kind: "busy", reason: "command_running", agent: null, command: "make" } }] };
   answer = { available: true, mode: "import", plan: running, status: { state: "waiting", revision: "r", stopping: [{ pane_id: "p3", force: true }] } };
   await open("Waiting…");
   expect(dialog()?.dataset["view"]).toBe("waiting");
   expect(text()).toContain("sleep running");
+  expect(text()).toContain("make running");
   expect(text()).toContain("End each command and close each agent marked above in herdr yourself");
   for (const label of ["End", "Force end", "Ending…", "End all and move now", "Open the agent's pane"]) expect(button(label)).toBeNull();
 });
