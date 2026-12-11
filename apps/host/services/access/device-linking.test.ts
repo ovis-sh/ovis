@@ -418,7 +418,7 @@ describe("a link from a row on disk (linkAccountKey)", () => {
     expect(w.store.replaceConfirmed({ row: s.id, key: moved, source: "screen" })).toBeNull();
   });
 
-  it("tells no link and relinks nothing when the confirmed replacement's enrollment refuses it", async () => {
+  it("tells no link, relinks nothing and ends the row's sessions when the confirmed replacement's enrollment refuses it", async () => {
     const w = world();
     const s = await screenApproved(w, "S");
     const moved = await key();
@@ -431,6 +431,8 @@ describe("a link from a row on disk (linkAccountKey)", () => {
     expect(w.store.replaceConfirmed({ row: s.id, key: moved, source: "screen" })).toBeNull();
     expect(w.log).toContain("write devices.json");
     expect(w.log.filter(line => line.startsWith("relinked"))).toEqual([]);
+    // the row holds the new key on disk by then: every session signed in with the old one ends
+    expect(w.log.at(-1)).toBe("closed S");
   });
 
   it("drops a declined replacement", async () => {
