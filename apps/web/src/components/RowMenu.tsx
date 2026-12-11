@@ -37,7 +37,7 @@ interface Props {
   title: string;
   subtitle?: string;
   alert?: string;
-  detail?: string;
+  detail?: string | undefined;
   header?: ReactNode;
   items: RowMenuItem[];
   align?: "start" | "end";
