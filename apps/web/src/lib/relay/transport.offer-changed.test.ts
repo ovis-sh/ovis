@@ -38,8 +38,11 @@ type Lane = "relay" | "direct";
 /** What a lane's next open does: open a channel, refuse, or wait for the test (`held`). */
 type Step = "open" | "offer-changed" | "unreachable" | { readonly held: Promise<"open" | Error> };
 
-/** `learns`: the relay's AUTH_OK names the PC's LAN address, as the PC's own does (RelayChannel directCarriers) */
-async function harness(plan: Record<Lane, Step[]> & { readonly learns?: true }, options: Partial<RelayTransportOptions> = {}) {
+/**
+ * `learns`: the relay's AUTH_OK names the PC's LAN address, as the PC's own does (RelayChannel directCarriers).
+ * `browserPage`: no direct carrier at all, as on a browser page (no `directSocket`).
+ */
+async function harness(plan: Record<Lane, Step[]> & { readonly learns?: true; readonly browserPage?: true }, options: Partial<RelayTransportOptions> = {}) {
   const app = relayFixture();
   cleanups.push(() => app.close());
   const device = await relayDevice(app);
@@ -83,7 +86,8 @@ async function harness(plan: Record<Lane, Step[]> & { readonly learns?: true }, 
     return open(lane, config);
   };
   const transport = new RelayTransport(offer, {
-    clock, store: new MemoryStore(), relayWinners: new Set(), directSocket: () => { throw new Error("the plan opens no socket"); },
+    clock, store: new MemoryStore(), relayWinners: new Set(),
+    ...(plan.browserPage ? {} : { directSocket: () => { throw new Error("the plan opens no socket"); } }),
     onFatal: (error) => { fatal.push(error); fatalSeen.resolve(); },
     openChannel: (_offer, config = {}) => {
       const lane: Lane = config.direct === undefined ? "relay" : "direct";
@@ -222,7 +226,7 @@ describe("a security offer changed on the way (4012)", () => {
   });
 
   it("is final at once on a relay lane with no direct carrier to try (a browser page)", async () => {
-    const run = await harness({ relay: ["offer-changed"], direct: [] }, { directSocket: undefined });
+    const run = await harness({ relay: ["offer-changed"], direct: [], browserPage: true });
     const refusal = await bounded(run.opening.then(() => null, (error: unknown) => error));
     expect(offerChangedOf(refusal, offer)).toMatchObject({ kind: "offer-changed", path: "relay" });
     expect(run.opens).toEqual(["relay"]);
