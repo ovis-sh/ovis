@@ -80,11 +80,15 @@ const filesystem: PathLookup = {
 const LINKS_FOLLOWED = 40;
 
 /**
- * A path as one key spells it in every case: one Unicode form (NFC), each code point upper-cased then lower-cased on its
- * own, so letters with more than one lower form (final sigma and sigma) meet, and none depends on the letters around it.
- * Folding past a volume's own (ß and ss here) only makes two names share a key: a second server is refused, never let in.
+ * A path as one key spells it in every case: one Unicode form (NFC), then upper-cased and lower-cased again until that
+ * changes nothing, so every spelling a full case fold takes as one meets (final sigma and sigma, capital sharp s, sharp s
+ * and ss). Folding past a volume's own only makes two names share a key: a second server is refused, never let in.
  */
-const foldCase = (path: string): string => path.normalize("NFC").replace(/./gsu, (letter) => letter.toUpperCase().toLowerCase()).normalize("NFC");
+function foldCase(path: string): string {
+  let folded = path.normalize("NFC");
+  for (let next = folded.toUpperCase().toLowerCase(); next !== folded; next = folded.toUpperCase().toLowerCase()) folded = next;
+  return folded.normalize("NFC");
+}
 
 /** a path's last name, as a socket's must be: not empty (a trailing slash), not "." or ".." */
 const namesAFile = (path: string): boolean => !/(?:^|\/)(?:\.\.?)?$/.test(path);
