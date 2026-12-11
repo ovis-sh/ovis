@@ -2569,13 +2569,21 @@ describe("ovis link, on the PC itself", () => {
   });
 
   it("says a new code comes on the screen of each code but the third, the last it shows", async () => {
-    const { text } = await scanning();
-    expect(text.split("A new one comes when this one runs out. ").length - 1).toBe(2);
+    const { out } = await scanning();
+    // each code's card ends with how to stop; the renewal is promised on the first two and not on the third
+    const cards = out.filter((line) => line.includes("Press Ctrl+C to stop."));
+    expect(cards.map((card) => card.includes("A new one comes when this one runs out. "))).toEqual([true, true, false]);
   });
 
   it("takes the code back by the relay's own route at an Ovis that has no pairing to cancel by (404)", async () => {
-    const { paths } = await scanning({ cancel: () => Response.json({ error: { code: "not_found", message: "Not found" } }, { status: 404 }) });
-    expect(paths.indexOf("POST /api/relay/code/cancel")).toBeGreaterThan(paths.lastIndexOf("POST /api/devices/pair/cancel"));
+    const { paths, out } = await scanning({
+      cancel: () => Response.json({ error: { code: "not_found", message: "Not found" } }, { status: 404 }),
+      refuse: (path) => path === "/api/relay/code/cancel" ? Response.json({ ok: true }) : undefined,
+    });
+    const pairing = paths.lastIndexOf("POST /api/devices/pair/cancel");
+    expect(pairing).toBeGreaterThan(-1);
+    expect(paths.indexOf("POST /api/relay/code/cancel", pairing)).toBeGreaterThan(pairing);
+    expect(out.join("")).toContain("The code no longer works. The QR code works until it runs out, as this Ovis cannot take it back.\n");
   });
 
   it("Ctrl+C takes the QR code off the screen and back, and removes a device that got in just before", async () => {
