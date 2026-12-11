@@ -1044,8 +1044,26 @@ prune_retiring() {
   done
 }
 
-# The GitHub id of the runner $1, from this repository's runners read once for the launcher's stop (RUNNERS_AT_STOP);
-# fails when they cannot be read or do not list it.
+# The registrations of this launcher's own slots, <prefix>1 to <prefix><count>, that docker says hold no container, so
+# have no listener: removed at the start, before any runner container of this launcher runs, since at its stop a slot
+# that holds no container may be about to (its docker run in flight) and then registers. A launcher copy's prefix starts
+# with this one's (herdr-ci-<host>-main-) and a slot past the count may be another launcher's that still runs, so
+# neither is touched; a slot docker cannot answer for keeps its registration.
+remove_stale_registrations() {
+  local slot name answer
+  for slot in $(seq 1 "$COUNT"); do
+    name="${PREFIX}${slot}"
+    answer="$(docker container inspect -f '{{.Id}}' "$name" 2>&1)" && continue
+    case "$answer" in *"No such container: $name"|*"No such object: $name") ;; *) continue ;; esac
+    runner_id_at_stop "$name" || continue
+    gh api -X DELETE "repos/$REPO/actions/runners/$RUNNER_ID" >/dev/null 2>&1 || true
+  done
+  # the stop reads the runners again: those of this moment are stale by then
+  RUNNERS_AT_STOP="" RUNNERS_AT_STOP_READ=""
+}
+
+# The GitHub id of the runner $1, from this repository's runners read once (RUNNERS_AT_STOP), at the start and again at
+# the launcher's stop; fails when they cannot be read or do not list it.
 RUNNERS_AT_STOP="" RUNNERS_AT_STOP_READ=""
 runner_id_at_stop() {
   if [ -z "$RUNNERS_AT_STOP_READ" ]; then
@@ -1145,7 +1163,9 @@ slot_loop() {
       echo "[$name] the default branch's scripts/self-hosted-runner changed while this slot got ready; starting again" >&2
       continue
     fi
-    if printf '%s\n' "$token" | docker run ${PLACE_ARGS[@]+"${PLACE_ARGS[@]}"} --rm -i \
+    # --sig-proxy=false: a signal to the launcher, or to its whole process group (Ctrl+C, a group TERM), ends at this
+    # client and never reaches the runner, whose job runs to its end (the one rule above retire_runner)
+    if printf '%s\n' "$token" | docker run ${PLACE_ARGS[@]+"${PLACE_ARGS[@]}"} --rm -i --sig-proxy=false \
       --name "$name" \
       --network "$name-net" \
       --security-opt no-new-privileges \
@@ -1192,16 +1212,16 @@ cleanup() {
   for pid in "${PIDS[@]:-}"; do
     [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
   done
-  EMPTY_SLOTS=()
   for slot in $(seq 1 "$COUNT"); do
     slot_name="${PREFIX}${slot}"
     # The one rule (retire_runner): no runner container is stopped here. A slot's container is retired and left to end
     # on its own (its job, if one reached it, runs to the end), and the next launcher's slot waits for it as for any
-    # container an earlier launcher left. A slot docker says holds no container has no listener either: only its
-    # registration is removed, below. One docker or GitHub cannot answer for is left as it is.
+    # container an earlier launcher left. A slot that holds no container now may hold one in a moment (its docker run
+    # in flight), which then registers: its registration is left too, for the next launcher's start
+    # (remove_stale_registrations). One docker or GitHub cannot answer for is left as it is.
     if ! slot_container="$(docker container inspect -f '{{.Id}}' "$slot_name" 2>&1)"; then
       case "$slot_container" in
-        *"No such container: $slot_name"|*"No such object: $slot_name") EMPTY_SLOTS+=("$slot_name") ;;
+        *"No such container: $slot_name"|*"No such object: $slot_name") ;;
         *) echo "[$slot_name] could not tell which container holds this slot (${slot_container:-no answer}): leaving it and its registration as they are" >&2 ;;
       esac
       continue
@@ -1221,13 +1241,6 @@ cleanup() {
   done
   docker stop -t 5 "$SLOTS" >/dev/null 2>&1 || true
   docker stop -t 5 "${PREFIX}net" >/dev/null 2>&1 || true
-  # the registrations of this launcher's own slots that docker says hold no container, so no listener: <prefix>1 to
-  # <prefix><count> only, since a launcher copy's prefix starts with this one's (herdr-ci-<host>-main-) and a slot past
-  # the count may be another launcher's that still runs
-  for slot_name in ${EMPTY_SLOTS[@]+"${EMPTY_SLOTS[@]}"}; do
-    runner_id_at_stop "$slot_name" || continue
-    gh api -X DELETE "repos/$REPO/actions/runners/$RUNNER_ID" >/dev/null 2>&1 || true
-  done
   if [ -n "$STATE_DIR" ]; then rm -rf "$STATE_DIR"; fi
 }
 trap cleanup EXIT
@@ -1263,6 +1276,7 @@ if [ -n "$BUILD_CACHE_ROOT" ]; then
   set +m
 fi
 
+remove_stale_registrations
 for slot in $(seq 1 "$COUNT"); do
   slot_loop "$slot" &
   PIDS+=("$!")

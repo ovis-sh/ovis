@@ -233,6 +233,10 @@ function runRunner(options: {
   heldSlot?: { image: string; busy: boolean; worker?: "always" | "after-delete" | "after-first-top"; refuseDelete?: boolean; deleteLost?: boolean; listFails?: boolean; unregistered?: boolean; inspectDown?: boolean; inspectOtherError?: boolean };
   /** Slot 1's name holds a stopped container at the slot's first look and a running new one after that. */
   takeover?: boolean;
+  /** Each runner container runs a job until a signal reaches it. */
+  runHold?: boolean;
+  /** GitHub lists the runners only once a runner container has been started. */
+  runnersAfterRun?: boolean;
   /** The repository's runners the fake gh lists; "<host>" in a name stands for this host's short name. */
   runners?: { id: number; name: string; busy: boolean }[];
 } = {}) {
@@ -398,6 +402,8 @@ case " $* " in
     echo 7 ;;
   *" graphql "*|*"/actions/runners --paginate "*)
     case " $* " in *" graphql "*) json="\${RUNNER_TEST_QUEUE_JSON:-}" ;; *) json="\${RUNNER_TEST_RUNNERS_JSON:-}"; [ -z "\${RUNNER_TEST_RUNNERS_FAIL:-}" ] || exit 1 ;; esac
+    # RUNNER_TEST_RUNNERS_AFTER_RUN: the runners register only once a runner container has been started
+    if [ -n "\${RUNNER_TEST_RUNNERS_AFTER_RUN:-}" ] && ! grep -Eq '^docker run (--cpuset-cpus [^ ]+ )?(--cgroup-parent [^ ]+ )?--rm -i ' "$RUNNER_TEST_LOG"; then json='{"runners":[]}'; fi
     [ -n "$json" ] || exit 0
     while [ "$#" -gt 0 ]; do
       if [ "$1" = --jq ]; then printf '%s' "$json" | jq -r "$2"; exit; fi
@@ -574,6 +580,7 @@ case "$1" in
       # started-elsewhere: the name is taken by a keeper another slot's loop is starting
       *" -d "*) [ "\${RUNNER_TEST_SLOTS:-}" = started-elsewhere ] && { : > "$RUNNER_TEST_LOG.keeper-looks"; exit 125; }; : > "$RUNNER_TEST_LOG.keeper"; exit 0 ;;
     esac
+    all=" $* "
     shift
     name=""
     while [ "$#" -gt 0 ]; do
@@ -596,6 +603,18 @@ case "$1" in
       exit "\${DOCKER_CACHE_EXIT:-0}" ;;
     esac
     IFS= read -r token || exit 1
+    # RUNNER_TEST_RUN_HOLD: the runner runs a job until a signal; the client passes a signal it gets on into the
+    # container (docker's default) unless it was started with --sig-proxy=false
+    if [ -n "\${RUNNER_TEST_RUN_HOLD:-}" ]; then
+      case "$all" in
+        *" --sig-proxy=false "*) trap 'exit 143' TERM INT ;;
+        *) trap 'printf "docker run proxied a signal into %s\\n" "$name" >> "$RUNNER_TEST_LOG"; exit 143' TERM INT ;;
+      esac
+      printf 'docker run job running in %s\n' "$name" >> "$RUNNER_TEST_LOG"
+      "$(dirname "$0")/hang-sleep" 120 &
+      wait "$!"
+      exit 0
+    fi
     if [ "\${name##*-}" = "\${DOCKER_FAIL_SLOT:-}" ]; then
       exit "\${DOCKER_EXIT_CODE:-42}"
     fi
@@ -824,6 +843,8 @@ for arg; do case "$arg" in /*) [ -z "$(find "$arg" -maxdepth "$depth" -name fore
       if (options.heldSlot.deleteLost) env.RUNNER_TEST_DELETE_LOST = "1";
       if (options.heldSlot.inspectOtherError) env.RUNNER_TEST_INSPECT_OTHER_ERROR = "1";
     }
+    if (options.runHold) env.RUNNER_TEST_RUN_HOLD = "1";
+    if (options.runnersAfterRun) env.RUNNER_TEST_RUNNERS_AFTER_RUN = "1";
     if (options.takeover) {
       writeFileSync(join(tempDir, "slot-held"), "false\n");
       env.RUNNER_TEST_SLOT_HELD = join(tempDir, "slot-held");
@@ -1099,7 +1120,26 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
     }
   }, HUNG_RUN_MS);
 
-  it("removes only its own slots' runners from GitHub at its end, never those of a launcher copy on this host", () => {
+  it("leaves a runner container with a job running when its launcher's whole process group gets SIGTERM", async () => {
+    const launched = launchRunner({ args: ["--no-cache"], runHold: true });
+    try {
+      await launched.until(/^docker run job running in /m, "started a runner that runs a job");
+      process.kill(-launched.child.pid!, "SIGTERM");
+      expect(await launched.ended()).not.toBe("still running");
+      expect(launched.calls()).not.toContain("docker run proxied a signal");
+      expect(launched.calls().split("\n").find((call) => runnerRun.test(call))).toContain(" --sig-proxy=false ");
+    } finally {
+      await launched.stop();
+    }
+  }, HUNG_RUN_MS);
+
+  it("keeps at its stop the registration of a slot's runner that registered after the stop looked at the slot", () => {
+    const { result, calls } = runRunner({ count: 1, args: ["--no-cache"], runnersAfterRun: true, runners: [{ id: 7, name: "herdr-ci-<host>-1", busy: false }] });
+    expect(result.status).toBe(0);
+    expect(calls.split("\n").filter((call) => call.startsWith("gh api -X DELETE "))).toEqual([]);
+  });
+
+  it("removes the registrations of its own slots that hold no container at its start, before any runner of its own, never those of a launcher copy on this host", () => {
     // slots 10 and 12 are not this launcher's at --count 2: one started with a higher count may still run there
     const { result, calls } = runRunner({
       count: 2,
@@ -1116,10 +1156,12 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
       ],
     });
     expect(result.status).toBe(0);
-    expect(calls.split("\n").filter((call) => call.startsWith("gh api -X DELETE "))).toEqual([
+    const lines = calls.split("\n");
+    expect(lines.filter((call) => call.startsWith("gh api -X DELETE "))).toEqual([
       "gh api -X DELETE repos/owner/repo/actions/runners/7",
       "gh api -X DELETE repos/owner/repo/actions/runners/8",
     ]);
+    expect(lines.findLastIndex((call) => call.startsWith("gh api -X DELETE "))).toBeLessThan(lines.findIndex((call) => runnerRun.test(call)));
   });
 
   it("refuses a host env file it cannot read before starting anything", () => {
