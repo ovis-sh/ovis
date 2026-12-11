@@ -56,6 +56,17 @@ it.skipIf(!posix)("refuses a path that goes through a file as if it were a folde
   }
 });
 
+it.skipIf(!posix)("refuses a socket named with a trailing slash, which only a folder can have, in a path given or in a link's target", () => {
+  const dir = folder();
+  mkdirSync(join(dir, "Run"));
+  writeFileSync(join(dir, "Run", "hc.sock"), "");
+  symlinkSync("Run/hc.sock/", join(dir, "linked.sock"));
+  symlinkSync("Run/gone.sock/", join(dir, "linked-gone.sock"));
+  for (const spelling of [`${dir}/Run/hc.sock/`, `${dir}/Run/gone.sock/`, join(dir, "linked.sock"), join(dir, "linked-gone.sock")]) {
+    expect({ spelling, refused: (() => { try { coreEndpoint(spelling, "linux"); return false; } catch (error) { return error instanceof CoreLockRefusal; } })() }).toEqual({ spelling, refused: true });
+  }
+});
+
 it.skipIf(!posix)("refuses a `..` after a folder that is not there, which no lookup can follow", () => {
   const dir = folder();
   symlinkSync("gone/../hc.sock", join(dir, "linked.sock"));
