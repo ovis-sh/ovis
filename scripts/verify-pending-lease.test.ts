@@ -136,6 +136,11 @@ describe("verify-pending-lease enforcement", () => {
       expect(extractLeaseCallerSlice(DISPATCH, unawaited, dispatchCaller.pattern, dispatchCaller.wholeDecls))
         .not.toBe(extractLeaseCallerSlice(DISPATCH, dispatchCode, dispatchCaller.pattern, dispatchCaller.wholeDecls));
     }
+    // the factory returning a wrapper in place of dispatchPendingText, one that drops its committing argument
+    const wrapped = dispatchCode.replace("  return dispatchPendingText;\n}", "  return (...args: Parameters<typeof dispatchPendingText>) => dispatchPendingText(args[0], args[1], args[2], args[3], args[4], args[5], args[6], undefined, ...args.slice(8) as []);\n}");
+    expect(wrapped).not.toBe(dispatchCode);
+    expect(extractLeaseCallerSlice(DISPATCH, wrapped, dispatchCaller.pattern, dispatchCaller.wholeDecls))
+      .not.toBe(extractLeaseCallerSlice(DISPATCH, dispatchCode, dispatchCaller.pattern, dispatchCaller.wholeDecls));
     // the delivery handing dispatchPendingText another function as behindCodexTurn, while both files' calls stay as they are
     const swapped = pendingCode.replace(/(createPendingTextDispatch\(\{[^}]*?)\bbehindCodexTurn, /, "$1behindCodexTurn: () => {}, ");
     expect(swapped).not.toBe(pendingCode);

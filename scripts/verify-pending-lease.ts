@@ -128,6 +128,18 @@ function isLogicalOperator(kind: ts.SyntaxKind): boolean {
     || kind === ts.SyntaxKind.QuestionQuestionToken;
 }
 
+/** The factories that hand a split-out part of createPendingDelivery its functions: what each returns is pinned whole,
+ * so a wrapper returned in place of the part, passing other arguments, trips the pin. */
+const PIN_FACTORY_RETURNS: ReadonlySet<string> = new Set(["createPendingTextDispatch"]);
+
+/** What `node` returns, when it is a return statement of one of those factories' own bodies (not of a function inside). */
+function factoryReturn(node: ts.Node): ts.Expression | undefined {
+  if (!ts.isReturnStatement(node) || !node.expression) return undefined;
+  let up: ts.Node | undefined = node.parent;
+  while (up && !ts.isFunctionLike(up)) up = up.parent;
+  return up && ts.isFunctionDeclaration(up) && up.name && PIN_FACTORY_RETURNS.has(up.name.text) ? node.expression : undefined;
+}
+
 function controlContextPath(node: ts.Node, sf: ts.SourceFile): string {
   const parts: string[] = [];
   for (let cur: ts.Node | undefined = node.parent; cur && !ts.isSourceFile(cur); cur = cur.parent) {
@@ -258,6 +270,8 @@ export function extractLeaseCallerSlice(
         return;
       }
     }
+    const returned = factoryReturn(node);
+    if (returned) hits.push(`${controlContextPath(node, sf)} => return:${printer.printNode(ts.EmitHint.Unspecified, returned, sf)}`);
     if (ts.isCallExpression(node)) {
       const callee = printer.printNode(ts.EmitHint.Unspecified, node.expression, sf);
       if (pattern.test(callee)) {

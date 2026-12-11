@@ -85,6 +85,10 @@ describe("verify-turn-gate enforcement", () => {
       .not.toBe(extractCallerGateSlice("apps/host/core/pending.ts", caller));
     expect(extractCallerGateSlice(DISPATCH, dispatch.replace("          behindCodexTurn(paneId, viaData.over);\n          noteSubmitted(", "          noteSubmitted(")))
       .not.toBe(extractCallerGateSlice(DISPATCH, dispatch));
+    // the factory returning a wrapper in place of dispatchPendingText, one that drops its committing argument
+    const wrapped = dispatch.replace("  return dispatchPendingText;\n}", "  return (...args: Parameters<typeof dispatchPendingText>) => dispatchPendingText(args[0], args[1], args[2], args[3], args[4], args[5], args[6], undefined, ...args.slice(8) as []);\n}");
+    expect(wrapped).not.toBe(dispatch);
+    expect(extractCallerGateSlice(DISPATCH, wrapped)).not.toBe(extractCallerGateSlice(DISPATCH, dispatch));
     // the delivery handing dispatchPendingText another function as behindCodexTurn, while both files' calls stay as they are
     const swapped = caller.replace(/(createPendingTextDispatch\(\{[^}]*?)\bbehindCodexTurn, /, "$1behindCodexTurn: () => {}, ");
     expect(swapped).not.toBe(caller);
