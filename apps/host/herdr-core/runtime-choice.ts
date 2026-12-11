@@ -66,7 +66,10 @@ export function runtimeTraces(options: TraceOptions = {}): RuntimeTraces {
   return { tuiInstalled, tuiRunning, appInstalled, coreRunning: coreSocket({ env, home, platform }).running };
 }
 
-/** `detected`: what the PC's facts pick by themselves, OVIS_RUNTIME and the saved choice left out; Settings calls it the default */
+/**
+ * `detected`: what this server picks by itself, which Settings calls the default: the runtime OVIS_RUNTIME names (the
+ * server never serves another), else what the PC's facts pick, the saved choice left out
+ */
 export interface RuntimeChoice {
   runtime: Runtime;
   source: RuntimeSource;
@@ -89,8 +92,8 @@ export interface ChooseOptions extends TraceOptions {
 
 export async function chooseRuntime(options: ChooseOptions): Promise<RuntimeChoice> {
   const named = environmentRuntime(options.env ?? process.env);
+  if (named !== undefined) return { runtime: named, source: "env", reason: `OVIS_RUNTIME=${named}`, detected: named };
   const detected = await detectRuntime(options);
-  if (named !== undefined) return { runtime: named, source: "env", reason: `OVIS_RUNTIME=${named}`, detected: detected.runtime };
   // an OS that does not serve herdr-core gets herdr whatever Settings saved
   const saved = servesCore(options.platform ?? process.platform) ? readSavedRuntime(options.stateDir, options.port) : null;
   if (saved !== null) return { runtime: saved.runtime, source: "saved", reason: `chosen in Settings (${runtimeFile(options.port)})`, detected: detected.runtime };
