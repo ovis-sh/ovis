@@ -33,8 +33,8 @@ const run = async (args: string[]): Promise<void> => {
 await run(DECLARATION_BUILD);
 
 // The tests, fixtures, fakes and test helpers of every root run on Bun beside the DOM, and reach into the code under
-// test, so tsconfig.json checks them with the sources (a built declaration drops a private member's type); so does
-// apps/cli/main.ts, whose plugin and TUI entries reach browser code. tsconfig.tools.json checks the scripts. Each keeps
+// test, so tsconfig.json checks them with the sources (a built declaration drops a private member's type).
+// tsconfig.tools.json checks the scripts and the command line's tests (its sources are apps/cli/tsconfig.json's). Each keeps
 // what it learned in .tsbuild/, so a run after a small change rechecks only what the change can reach. One at a time:
 // in a check run typecheck shares the machine with the build and the unit tests.
 for (const [project, name] of TYPECHECK_PROJECTS) {
