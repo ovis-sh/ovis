@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { repo } from "../source-scan.ts";
-import { type Diagnostic, LintSetupError, type OxlintRun, ceilingCodes, countCodes, judge, lint, lintDiagnostics, readCeilingRecord, readReport, readRules } from "../ratchets/lint.ts";
+import { type BaseRecord, type Diagnostic, type Git, LintSetupError, type OxlintRun, baseRecord, ceilingCodes, gitAt, countCodes, judge, lint, lintDiagnostics, readCeilingRecord, readReport, readRules } from "../ratchets/lint.ts";
 import { LINT_CORRECTNESS, lintArguments } from "../ratchets/measure.ts";
 import { tightenCounts } from "../ratchets/tighten.ts";
 
@@ -25,8 +25,8 @@ describe("the lint ceilings", () => {
 
   it("fails a file above its ceiling and a file the record leaves out, and passes one at or under it", () => {
     const at = [diagnostic("a.ts", "eslint(no-control-regex)"), diagnostic("a.ts", "eslint(no-control-regex)")];
-    expect(judge(at, held({ "a.ts": 2 }))).toEqual({ others: [], over: [] });
-    expect(judge(at.slice(1), held({ "a.ts": 2 }))).toEqual({ others: [], over: [] });
+    expect(judge(at, held({ "a.ts": 2 }))).toEqual({ others: [], over: [], seed: [] });
+    expect(judge(at.slice(1), held({ "a.ts": 2 }))).toEqual({ others: [], over: [], seed: [] });
     expect(judge([...at, diagnostic("a.ts", "eslint(no-control-regex)")], held({ "a.ts": 2 })).over.map(({ file, count, ceiling }) => [file, count, ceiling])).toEqual([["a.ts", 3, 2]]);
     expect(judge([diagnostic("b.ts", "eslint(no-control-regex)")], held({ "a.ts": 2 })).over.map(({ file, ceiling }) => [file, ceiling])).toEqual([["b.ts", 0]]);
   });
@@ -57,10 +57,11 @@ describe("lint with planted violations", () => {
     return root;
   };
   const regex = (name: string) => `export const ${name} = /\\x01/;\n`;
-  const run = (files: Record<string, string>, record?: Record<string, unknown>): string[] => {
+  /** Lints a checkout of `files`; `base` is the record at the ratchets' base, its counts by default (a record already there). */
+  const run = (files: Record<string, string>, record?: Record<string, unknown>, base: BaseRecord = {}): string[] => {
     const root = checkout(files, record);
     try {
-      return lint(["src"], root);
+      return lint(["src"], root, () => base);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -158,51 +159,78 @@ describe("a ceiling record", () => {
   });
 });
 
-type Git = (...args: string[]) => { status: number | null; stdout: string; stderr: string };
-const realGit: Git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+describe("a ceiling record this change introduces", () => {
+  const a = { filename: "src/a.ts", code: "eslint(no-control-regex)", message: "m", severity: "error" };
+  const held = (counts: Record<string, number>, introduced: boolean) => [{ record: LINT_CORRECTNESS, codes: new Set([a.code]), counts, introduced }];
+  const seeds = (counts: Record<string, number>, introduced: boolean) => judge([a, a], held(counts, introduced)).seed.map(({ file, ceiling, count }) => `${file} ${ceiling}/${count}`);
 
-/**
- * The record at the ratchets' base (RATCHET_BASE, or where HEAD left origin/main), read by readCeilingRecord; null when
- * the base's tree has no record, as before this record was introduced. A base that is not there or cannot be read fails.
- */
-function baseCeilings(env: Record<string, string | undefined> = process.env, git: Git = realGit): Record<string, number> | null {
-  const named = env["RATCHET_BASE"];
-  let at: string | null = null;
-  if (named) {
-    if (git("cat-file", "-e", `${named}^{commit}`).status !== 0) throw new Error(`RATCHET_BASE ${named} is not in this checkout: fetch it first`);
-    at = named;
-  } else {
-    const found = git("merge-base", "HEAD", "origin/main");
-    if (found.status === 0) at = found.stdout.trim();
-  }
-  if (at === null) throw new Error("no base commit to compare with: set RATCHET_BASE or fetch origin/main");
-  const listed = git("ls-tree", "--name-only", at, "--", LINT_CORRECTNESS);
-  if (listed.status !== 0) throw new Error(`git ls-tree ${at} failed: ${listed.stderr}`);
-  if (listed.stdout.trim() === "") return null;
-  const shown = git("show", `${at}:${LINT_CORRECTNESS}`);
-  if (shown.status !== 0) throw new Error(`git show ${at}:${LINT_CORRECTNESS} failed: ${shown.stderr}`);
-  return readCeilingRecord(shown.stdout, `${LINT_CORRECTNESS} at ${at}`);
-}
+  it("must equal the measure: an entry above its file's count, or for a file with none, fails, and the exact record passes", () => {
+    expect(seeds({ "src/a.ts": 2 }, true)).toEqual([]);
+    expect(seeds({ "src/a.ts": 3 }, true)).toEqual(["src/a.ts 3/2"]);
+    expect(seeds({ "src/a.ts": 2, "src/b.ts": 1 }, true)).toEqual(["src/b.ts 1/0"]);
+    expect(seeds({ "src/a.ts": 2, "src/b.ts": 0 }, true)).toEqual(["src/b.ts 0/0"]);
+  });
+
+  it("leaves an entry above its count to the tighten job once the base has the record", () => {
+    expect(seeds({ "src/a.ts": 3, "src/b.ts": 1 }, false)).toEqual([]);
+  });
+});
+
+describe("lint against the record at the base", () => {
+  const regex = (name: string) => `export const ${name} = /\\x01/;\n`;
+  /** Lints a checkout holding one violation in src/a.ts, with `record` and `base` as the record now and at the base. */
+  const run = (record: Record<string, number>, base: BaseRecord): string[] => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-lint-seed-"));
+    const files = {
+      "package.json": JSON.stringify({ scripts: { lint: "bun scripts/ratchets/lint.ts src" } }),
+      ".oxlintrc.json": JSON.stringify({ plugins: ["typescript"], categories: { correctness: "error" } }),
+      [LINT_CORRECTNESS]: JSON.stringify(record),
+      "src/a.ts": regex("a"),
+      "src/b.ts": "export const b = 1;\n",
+    };
+    try {
+      for (const [file, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(root, file)), { recursive: true });
+        writeFileSync(join(root, file), text);
+      }
+      return lint(["src"], root, () => base);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  it("fails an introduced record inflated above the measure, or with an entry for a clean file, and passes the exact one", () => {
+    expect(run({ "src/a.ts": 1 }, "introduced")).toEqual([]);
+    expect(run({ "src/a.ts": 2 }, "introduced")[0]).toStartWith(`src/a.ts: ${LINT_CORRECTNESS}, which this change introduces, gives it 2 where it has 1.`);
+    expect(run({ "src/a.ts": 1, "src/b.ts": 1 }, "introduced")[0]).toStartWith(`src/b.ts: ${LINT_CORRECTNESS}, which this change introduces, gives it 1 where it has 0.`);
+  });
+
+  it("allows an entry above the count once the base has the record, or with no base to compare with, until tighten lowers it", () => {
+    expect(run({ "src/a.ts": 2, "src/b.ts": 1 }, { "src/a.ts": 2, "src/b.ts": 1 })).toEqual([]);
+    expect(run({ "src/a.ts": 2 }, null)).toEqual([]);
+  });
+});
 
 describe(LINT_CORRECTNESS, () => {
   it("never rises above the one at the ratchets' base: tighten.ts lowers it, and a new violation is fixed instead", () => {
-    const before = baseCeilings();
+    const before = baseRecord(LINT_CORRECTNESS);
     const now = readCeilingRecord(readFileSync(join(repo, LINT_CORRECTNESS), "utf8"), LINT_CORRECTNESS);
-    if (before === null) return;
+    if (before === null) throw new Error("no base commit to compare with: set RATCHET_BASE or fetch origin/main");
+    if (before === "introduced") return;
     expect(Object.entries(now).filter(([file, count]) => count > (before[file] ?? 0)).map(([file, count]) => `${file}: ${count}, the base has ${before[file] ?? 0}`)).toEqual([]);
   });
 
-  it("takes a base without the record as its introduction, and fails a base it cannot read", () => {
-    const root = realGit("rev-list", "--max-parents=0", "HEAD").stdout.trim().split("\n")[0]!;
-    expect(baseCeilings({ RATCHET_BASE: root })).toBeNull();
+  it("takes a base without the record as its introduction, has none with no base, and fails a base it cannot read", () => {
+    const root = gitAt(repo)("rev-list", "--max-parents=0", "HEAD").stdout.trim().split("\n")[0]!;
+    expect(baseRecord(LINT_CORRECTNESS, { RATCHET_BASE: root })).toBe("introduced");
     const answer = (over: Record<string, { status: number; stdout?: string }>): Git => (...args) => ({ stdout: "", stderr: "failed", ...over[args[0]!] ?? { status: 0 } });
     const base = { RATCHET_BASE: "abc" };
-    expect(baseCeilings(base, answer({ "ls-tree": { status: 0, stdout: "" } }))).toBeNull();
-    expect(() => baseCeilings(base, answer({ "cat-file": { status: 128 } }))).toThrow("is not in this checkout");
-    expect(() => baseCeilings(base, answer({ "ls-tree": { status: 128 } }))).toThrow("git ls-tree abc failed");
-    expect(() => baseCeilings(base, answer({ "ls-tree": { status: 0, stdout: LINT_CORRECTNESS }, show: { status: 128 } }))).toThrow("git show abc");
-    expect(() => baseCeilings(base, answer({ "ls-tree": { status: 0, stdout: LINT_CORRECTNESS }, show: { status: 0, stdout: '{"src/a.ts": "many"}' } }))).toThrow("is no count");
-    expect(baseCeilings(base, answer({ "ls-tree": { status: 0, stdout: LINT_CORRECTNESS }, show: { status: 0, stdout: '{"src/a.ts": 3}' } }))).toEqual({ "src/a.ts": 3 });
-    expect(() => baseCeilings({}, answer({ "merge-base": { status: 1 } }))).toThrow("no base commit");
+    expect(baseRecord(LINT_CORRECTNESS, base, answer({ "ls-tree": { status: 0, stdout: "" } }))).toBe("introduced");
+    expect(() => baseRecord(LINT_CORRECTNESS, base, answer({ "cat-file": { status: 128 } }))).toThrow("is not in this checkout");
+    expect(() => baseRecord(LINT_CORRECTNESS, base, answer({ "ls-tree": { status: 128 } }))).toThrow("git ls-tree abc failed");
+    expect(() => baseRecord(LINT_CORRECTNESS, base, answer({ "ls-tree": { status: 0, stdout: LINT_CORRECTNESS }, show: { status: 128 } }))).toThrow("git show abc");
+    expect(() => baseRecord(LINT_CORRECTNESS, base, answer({ "ls-tree": { status: 0, stdout: LINT_CORRECTNESS }, show: { status: 0, stdout: '{"src/a.ts": "many"}' } }))).toThrow("is no count");
+    expect(baseRecord(LINT_CORRECTNESS, base, answer({ "ls-tree": { status: 0, stdout: LINT_CORRECTNESS }, show: { status: 0, stdout: '{"src/a.ts": 3}' } }))).toEqual({ "src/a.ts": 3 });
+    expect(baseRecord(LINT_CORRECTNESS, {}, answer({ "merge-base": { status: 1 } }))).toBeNull();
   });
 });

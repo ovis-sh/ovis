@@ -45,12 +45,27 @@ export type Over = { file: string; count: number; ceiling: number; record: strin
  * What fails: the diagnostics no ceiling holds, and each file whose diagnostics of a held category outnumber its entry
  * in that category's record (no entry is a ceiling of none).
  */
-export function judge(diagnostics: readonly Diagnostic[], ceilings: readonly { record: string; codes: ReadonlySet<string>; counts: Readonly<Record<string, number>> }[]): { others: Diagnostic[]; over: Over[] } {
+export type Seed = { file: string; count: number; ceiling: number; record: string };
+export type Held = { record: string; codes: ReadonlySet<string>; counts: Readonly<Record<string, number>>; introduced?: boolean };
+
+/**
+ * What fails: the diagnostics no ceiling holds, each file whose diagnostics of a held category outnumber its entry in
+ * that category's record (no entry is a ceiling of none), and, for a record this change introduces (`introduced`: the
+ * base has none), each entry not equal to its file's count, or given to a file with none: the first record is the
+ * measure itself, so no ceiling starts with room for a new violation. Later, an entry above its file's count is the
+ * tighten job's to lower.
+ */
+export function judge(diagnostics: readonly Diagnostic[], ceilings: readonly Held[]): { others: Diagnostic[]; over: Over[]; seed: Seed[] } {
   const others = diagnostics.filter(({ code }) => !ceilings.some(({ codes }) => codes.has(code)));
   const over = ceilings.flatMap(({ record, codes, counts }) => Object.entries(countCodes(diagnostics, codes))
     .filter(([file, count]) => count > (counts[file] ?? 0))
     .map(([file, count]) => ({ file, count, ceiling: counts[file] ?? 0, record, diagnostics: diagnostics.filter((found) => found.filename === file && codes.has(found.code)) })));
-  return { others, over };
+  const seed = ceilings.filter(({ introduced }) => introduced).flatMap(({ record, codes, counts }) => {
+    const found = countCodes(diagnostics, codes);
+    return Object.entries(counts).filter(([file, ceiling]) => ceiling > (found[file] ?? 0) || !found[file])
+      .map(([file, ceiling]) => ({ file, count: found[file] ?? 0, ceiling, record }));
+  });
+  return { others, over, seed };
 }
 
 /**
@@ -149,15 +164,53 @@ const text = (root: string, file: string): string => {
 const configuredRules = (root: string): string[] =>
   Object.keys((JSON.parse(text(root, ".oxlintrc.json")) as { rules?: Record<string, unknown> }).rules ?? {});
 
-/** The ceilings of the checkout at `root`, each with the codes it holds and its record's counts, the records read by readCeilingRecord. */
-export function ceilingsAt(root: string, rules: readonly Rule[] = oxlintRules()): { record: string; codes: Set<string>; counts: Record<string, number> }[] {
+export type Git = (...args: string[]) => { status: number | null; stdout: string; stderr: string };
+
+/** git in the checkout at `root`. */
+export const gitAt = (root: string): Git => (...args) => {
+  const run = Bun.spawnSync(["git", ...args], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  return { status: run.exitCode, stdout: run.stdout.toString(), stderr: run.stderr.toString() };
+};
+
+/** A ceiling record at the ratchets' base: its counts, "introduced" when the base's tree has none, null when there is no base. */
+export type BaseRecord = Record<string, number> | "introduced" | null;
+
+/**
+ * The ceiling record at `path` as the ratchets' base holds it: RATCHET_BASE, or where HEAD left origin/main. With no
+ * base to compare with (neither is there) it is null. A named base that is not in the checkout, or a tree or record
+ * git cannot read, throws: only a successful listing that names no record is an introduction.
+ */
+export function baseRecord(path: string, env: Record<string, string | undefined> = process.env, git: Git = gitAt(repo)): BaseRecord {
+  const named = env["RATCHET_BASE"];
+  let at: string;
+  if (named) {
+    if (git("cat-file", "-e", `${named}^{commit}`).status !== 0) throw new LintSetupError(`RATCHET_BASE ${named} is not in this checkout: fetch it first`);
+    at = named;
+  } else {
+    const found = git("merge-base", "HEAD", "origin/main");
+    if (found.status !== 0) return null;
+    at = found.stdout.trim();
+  }
+  const listed = git("ls-tree", "--name-only", at, "--", path);
+  if (listed.status !== 0) throw new LintSetupError(`git ls-tree ${at} failed: ${listed.stderr}`);
+  if (listed.stdout.trim() === "") return "introduced";
+  const shown = git("show", `${at}:${path}`);
+  if (shown.status !== 0) throw new LintSetupError(`git show ${at}:${path} failed: ${shown.stderr}`);
+  return readCeilingRecord(shown.stdout, `${path} at ${at}`);
+}
+
+/**
+ * The ceilings of the checkout at `root`, each with the codes it holds, its record's counts (read by readCeilingRecord)
+ * and whether this change introduces the record, which `base` tells.
+ */
+export function ceilingsAt(root: string, rules: readonly Rule[] = oxlintRules(), base: (record: string) => BaseRecord = (record) => baseRecord(record, process.env, gitAt(root))): Held[] {
   const configured = configuredRules(root);
   const reads = codeIn(lintFolderList(text(root, "package.json")), text(root, ".oxlintrc.json"));
-  return CEILINGS.map(({ record, category }) => ({ record, codes: ceilingCodes(rules, category, configured), counts: readCeilingRecord(text(root, record), record, reads) }));
+  return CEILINGS.map(({ record, category }) => ({ record, codes: ceilingCodes(rules, category, configured), counts: readCeilingRecord(text(root, record), record, reads), introduced: base(record) === "introduced" }));
 }
 
 /** The failure report of a lint run, one line per diagnostic; empty when the run passes. */
-export function report({ others, over }: ReturnType<typeof judge>): string[] {
+export function report({ others, over, seed }: ReturnType<typeof judge>): string[] {
   const line = (found: Diagnostic): string => {
     const at = found.labels?.[0]?.span;
     return `${found.filename}${at ? `:${at.line}:${at.column}` : ""} ${found.code} ${found.message}`;
@@ -168,12 +221,13 @@ export function report({ others, over }: ReturnType<typeof judge>): string[] {
       `${file}: ${count} diagnostics its ceiling in ${record} holds, ceiling ${ceiling}. Fix the one this change added (the file's list follows); never raise ${record}.`,
       ...diagnostics.map((found) => `  ${line(found)}`),
     ]),
+    ...seed.map(({ file, count, ceiling, record }) => `${file}: ${record}, which this change introduces, gives it ${ceiling} where it has ${count}. A new record is the measure itself: write it with \`bun scripts/ratchets/lint.ts --measure <category>\` after typecheck.`),
   ];
 }
 
-/** Lints the checkout at `root` with `args` and gives what fails. */
-export function lint(args: readonly string[], root: string = repo): string[] {
-  return report(judge(lintDiagnostics(args, root), ceilingsAt(root)));
+/** Lints the checkout at `root` with `args` and gives what fails; `base` tells each record at the ratchets' base. */
+export function lint(args: readonly string[], root: string = repo, base?: (record: string) => BaseRecord): string[] {
+  return report(judge(lintDiagnostics(args, root), ceilingsAt(root, oxlintRules(), base)));
 }
 
 /**
