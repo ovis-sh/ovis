@@ -112,8 +112,11 @@ function sleepHelpers(code: string, source: string): { names: Set<string>; defin
   return { names, definitions, yields };
 }
 
-/** A wait in a file: the line its call starts on, the line the call closes on, and the column its counted call starts at. */
-type Wait = { line: number; end: number; column: number };
+/**
+ * A wait in a file: the line its call starts on, the line the call closes on (null when its call's parenthesis is not
+ * where the count matched it), and the column its counted call starts at.
+ */
+type Wait = { line: number; end: number | null; column: number };
 
 /** The waits in `text` that pass a set time: `fixed` ones, and `marked` ones a `// fixed wait:` excuses. */
 function setWaits(text: string): { fixed: Wait[]; marked: Wait[] } {
@@ -134,7 +137,9 @@ function setWaits(text: string): { fixed: Wait[]; marked: Wait[] } {
     const before = codeLine.slice(0, match.index - (code.lastIndexOf("\n", match.index) + 1));
     if (/^\s*(?:while|for)\s*\(/.test(before) && BOUND.test(before)) continue;
     if (inBoundedLoop(code, match.index)) continue;
-    const end = lineOf(code, closing(code, code.indexOf("(", match.index)));
+    // the counted call's own parenthesis: a `new Promise<...>(` match may hold parentheses of its type argument first
+    const open = match.index + (/^new Promise(?:<[^>]*>)?\(/.exec(match[0])?.[0] ?? match[0]).length - 1;
+    const end = code[open] === "(" ? lineOf(code, closing(code, open)) : null;
     const wait = { line, end, column: match.index - (code.lastIndexOf("\n", match.index) + 1) };
     (MARKER.test(lines[line - 1]!) || MARKER.test(lines[line - 2] ?? "") ? marked : fixed).push(wait);
   }
@@ -153,7 +158,8 @@ const listed = (file: string, text: string, at: readonly Wait[]): string[] => {
  */
 const keyed = (text: string, at: readonly Wait[]): string[] => {
   const lines = text.split("\n");
-  return at.map(({ line, end, column }) => [column, ...lines.slice(Math.max(0, line - 2), end)].join("\n"));
+  // a wait whose call could not be read whole matches no other: it moves no entry
+  return at.map(({ line, end, column }) => end === null ? `${column}\0${line}\0${crypto.randomUUID()}` : [column, ...lines.slice(Math.max(0, line - 2), end)].join("\n"));
 };
 
 export const fixedSleeps = (file: string, text = read(file)): string[] => listed(file, text, setWaits(text).fixed);

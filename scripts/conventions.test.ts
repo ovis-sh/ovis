@@ -542,6 +542,13 @@ describe("waits marked fixed", () => {
       expect(judge({ start, before, change: { [a]: settle(0), [b]: long(900) }, record: { [a]: 1, [b]: 1 } })).toEqual({ grown: [], raised: [`${b}: 1, the base has 0`] });
     });
 
+    it("fails a moved wait whose typed new Promise changed after its first line, though its type argument holds parentheses", () => {
+      const typed = (ms: number) => ["export async function typed(): Promise<void> {", "  // fixed wait: a settle gap herdr needs", "  await new Promise<void | { run(): void }>((resolve) => setTimeout(resolve,", `    ${ms},`, "  ));", "}"];
+      const start = { [a]: [...settle(0), ...typed(10)] }, before = { [a]: 2 };
+      expect(judge({ start, before, change: { [a]: settle(0), [b]: typed(10) }, record: { [a]: 1, [b]: 1 } })).toEqual({ grown: [], raised: [] });
+      expect(judge({ start, before, change: { [a]: settle(0), [b]: typed(900) }, record: { [a]: 1, [b]: 1 } })).toEqual({ grown: [], raised: [`${b}: 1, the base has 0`] });
+    });
+
     it("fails a move that counts another call of the same line than the one the old file counted", () => {
       const line = "  await first(10); await second(20); // fixed wait: a settle gap herdr needs";
       const binding = (sleeps: string, none: string) => [`const ${sleeps} = Bun.sleep;`, `const ${none} = async (_ms: number): Promise<void> => {};`];
