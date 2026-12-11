@@ -34,7 +34,7 @@ export type PendingFramesContext = {
   PI_RESUME_LIMIT: number;
   pending: PendingInputs<PendingOwner, PendingLease | null>;
   elapsed: () => number;
-  resumeKey: (client: Client, paneId: string, id?: string | undefined) => string | undefined;
+  resumeKey: (client: Client, paneId: string, id?: string) => string | undefined;
   PI_RESUME_MS: number;
   completed: { paneId: string; key: string; id: string; outcome: "sent" | "discarded" | "consumed" | "held" | "uncertain" | "sending"; at: number; hash?: string; gone?: true; }[];
   submitting: Set<string>;
@@ -382,7 +382,11 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
       return;
     },
     async "pending-action"(client: Client, message: Frame<"pending-action">): Promise<void> {
-      const known = ({ unannounced: _, ...reply }: SubmitReply): SubmitReply => reply.code === LAUNCH_GONE.code && message.launch_ended !== true ? { ...reply, code: TARGET_CHANGED.code } : reply;
+      const known = (full: SubmitReply): SubmitReply => {
+        const reply: SubmitReply = { ...full };
+        delete reply.unannounced;
+        return reply.code === LAUNCH_GONE.code && message.launch_ended !== true ? { ...reply, code: TARGET_CHANGED.code } : reply;
+      };
       const result = (reply: SubmitReply) => send(client, { type: "pending-result", id: message.id, pane_id: message.pane_id, pending_id: message.pending_id, ...known(reply) });
       if (!Number.isSafeInteger(message.id) || typeof message.pane_id !== "string" || !message.pane_id
         || typeof message.pending_id !== "string" || !message.pending_id || !["steer", "discard"].includes(message.action)) {
