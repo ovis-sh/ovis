@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from "bun:test";
-import { act } from "react";
+import { act, useLayoutEffect, type ReactNode } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 
 import { FakeAccountService } from "../../../../packages/mux/account-service-fake.ts";
@@ -889,7 +889,13 @@ describe("the relay tab's Sign in in the desktop app", () => {
     fake.opensAll = true;
     const signedIn = Promise.withResolvers<void>();
     const account = { service: SERVICE, opensAll: () => true, onOpen: () => undefined, onSignedIn: () => signedIn.resolve() };
-    const tab = (signedIn: boolean) => <SettingsProvider><RelayTab relay={relay} closesGate={false} signedIn={signedIn} accountId={signedIn ? "acct_new" : null} joinBySignIn={false} account={account} phone={false} machines={[{ id: "local", kind: "local", name: "Mac", server_id: "srv_mac" } as never]} pcAddFromAccount onConnectMachine={() => {}} /></SettingsProvider>;
+    /** what has the focus as the first signed-in draw commits: a parent's layout effect runs after the tab's own and before any passive effect */
+    let focusedAtCommit: Element | null | undefined;
+    const FocusProbe = ({ signedIn, children }: { readonly signedIn: boolean; readonly children: ReactNode }) => {
+      useLayoutEffect(() => { if (signedIn && focusedAtCommit === undefined) focusedAtCommit = page.window.document.activeElement; });
+      return children;
+    };
+    const tab = (signedIn: boolean) => <SettingsProvider><FocusProbe signedIn={signedIn}><RelayTab relay={relay} closesGate={false} signedIn={signedIn} accountId={signedIn ? "acct_new" : null} joinBySignIn={false} account={account} phone={false} machines={[{ id: "local", kind: "local", name: "Mac", server_id: "srv_mac" } as never]} pcAddFromAccount onConnectMachine={() => {}} /></FocusProbe></SettingsProvider>;
     await page.render(tab(false));
     // the tab reads the move journal only once it knows the PC's account: from then on the signed-in draw has its buttons
     await turnsUntil(() => journalReads() > 0);
@@ -897,9 +903,9 @@ describe("the relay tab's Sign in in the desktop app", () => {
     await press("Continue with Google");
     answer.resolve(await returned(await opened.promise));
     await act(async () => { await signedIn.promise; });
-    // the focus moves as the signed-in tab is drawn (a layout effect), with no turn after it
+    // the focus moves as the signed-in tab is drawn, in its layout effect
     await page.render(tab(true));
-    const focused = page.window.document.activeElement;
+    const focused = focusedAtCommit ?? null;
     expect(focused?.tagName).toBe("BUTTON");
     expect(focused === null ? null : text(focused).trim()).toBe("Move this PC to this account");
   });
