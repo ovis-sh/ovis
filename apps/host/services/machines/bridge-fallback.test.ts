@@ -452,7 +452,8 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     expect(posix).toContain("/proc/$born_of/stat");
     expect(posix).toContain("1b4e28ba-2fa1-41d2-883f-0016d3cca427:987");
     expect(posix).toMatch(/\*ovis-server\*remote\*\) kill 4321;;/);
-    expect(posix).not.toMatch(/pkill|killall|kill -f/);
+    // the one signal it sends, to that pid alone
+    expect([...posix.matchAll(/\bkill\S* [^;]*/g)].map((match) => match[0])).toEqual(["kill 4321"]);
     const windows = leftoverStopCommand({ pid: 4321, birth: { platform: "win32", value: "1734000000000" } }, "windows")!;
     expect(windows).toContain("ProcessId=4321");
     expect(windows).toContain("ToUnixTimeMilliseconds() -eq 1734000000000");
