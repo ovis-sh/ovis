@@ -55,7 +55,6 @@ export interface UseFapThreadsResult {
   readonly retry: () => void;
 }
 
-const DEFAULT_HARNESSES: readonly string[] = ["claude", "codex", "opencode", "omo", "agy"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -135,9 +134,9 @@ export function parseOfferedHarnesses(result: JsonObject): string[] {
   return uniqueStrings(found);
 }
 
+/** The harnesses the host confirms; none confirmed means none offered (a thread is then created on the host's default). */
 export function parseFapHarnessList(result: JsonObject): string[] {
-  const found = parseOfferedHarnesses(result);
-  return found.length > 0 ? found : [...DEFAULT_HARNESSES];
+  return parseOfferedHarnesses(result);
 }
 
 /**
@@ -158,7 +157,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
   const [unavailable, setUnavailable] = useState<LinkUnavailable | undefined>(undefined);
   const [readOnly, setReadOnly] = useState(false);
   const [threads, setThreads] = useState<readonly FapThreadSummary[]>([]);
-  const [harnesses, setHarnesses] = useState<readonly string[]>(() => [...DEFAULT_HARNESSES]);
+  const [harnesses, setHarnesses] = useState<readonly string[]>([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -166,7 +165,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
 
   const agentsRef = useRef<AgentsApi | undefined>(undefined);
   const offeredOpsRef = useRef<readonly string[]>([]);
-  const harnessesRef = useRef<readonly string[]>(DEFAULT_HARNESSES);
+  const harnessesRef = useRef<readonly string[]>([]);
   const activeSupportRef = useRef<LinkSupportHandle | undefined>(undefined);
   const readOnlyRef = useRef(true);
   const terminalConnectedRef = useRef(terminalConnected);
@@ -355,7 +354,13 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
           preferredHarness !== undefined && harnessesRef.current.includes(preferredHarness)
             ? preferredHarness
             : undefined;
-        const harnessChoice = nonEmptyString(input?.harness) ?? nonEmptyString(offeredPreferred);
+        const asked = nonEmptyString(input?.harness);
+        // only a harness the host listed is asked for; with none listed the host's own default is used
+        if (asked !== undefined && !harnessesRef.current.includes(asked)) {
+          setError("That agent is not offered on this PC.");
+          return undefined;
+        }
+        const harnessChoice = asked ?? nonEmptyString(offeredPreferred);
         const cwdChoice = nonEmptyString(input?.cwd);
         const nameChoice = nonEmptyString(input?.name);
         const created = await api.create({

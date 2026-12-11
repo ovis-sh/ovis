@@ -9,6 +9,9 @@ describe("fapSurface query parsing", () => {
     expect(hasFapQueryParam("?pane=p1&file=/work/fap_thread.md")).toBe(false);
     expect(hasFapQueryParam("?fap_other=1")).toBe(false);
     expect(hasFapQueryParam("?myfap=1")).toBe(false);
+    // a `?` inside a value starts no key
+    expect(hasFapQueryParam("?file=/work/readme?fap=1")).toBe(false);
+    expect(hasFapQueryParam("?file=/a?fap_thread=x&pane=p1")).toBe(false);
 
     expect(hasFapQueryParam("?fap=1")).toBe(true);
     expect(hasFapQueryParam("?pane=p1&fap=true")).toBe(true);

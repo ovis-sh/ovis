@@ -953,7 +953,8 @@ export interface UseFapThreadResult {
   readonly interrupt: () => Promise<void>;
   readonly setModel: (model: string) => Promise<void>;
   readonly setReasoning: (level: string) => Promise<void>;
-  readonly answerRequest: (requestId: string, answer: FapRequestAnswerInput) => Promise<void>;
+  /** Answers the request as it was shown: refused when that request has since changed or gone. */
+  readonly answerRequest: (shown: FapRequestItem, answer: FapRequestAnswerInput) => Promise<void>;
   readonly cancelEntity: (entityId: string, entity?: CancelEntityKind) => Promise<void>;
   readonly clearError: () => void;
   readonly retry: () => void;
@@ -1153,9 +1154,8 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
               }
             })
             .catch(() => undefined);
-        } else {
-          prefetchModels();
         }
+        // with neither list, the harness is unconfirmed: nothing is asked for it
       }
 
       threadRef.current = threadHandle;
@@ -1174,10 +1174,15 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
             onLiveEventRef.current?.(event);
           }
         }
-      } catch (error) {
-        if (cancelled || streamController.signal.aborted || linkEnded) return;
-        setActionError(error instanceof Error ? error.message : "Thread event stream ended.");
+      } catch {
+        // the reason is given below as the thread's state, not as a passing banner
       }
+      // The thread's stream ends only when this view stops it. Any other end (refused, finished, or failed while the
+      // socket stays open) leaves nothing live to write to: the thread is unavailable until a manual Retry.
+      if (cancelled || streamController.signal.aborted || linkEnded) return;
+      threadRef.current = undefined;
+      setUnavailable({ reason: "lost" });
+      setConnectionStatus("unavailable");
     })();
 
     return () => {
@@ -1259,10 +1264,18 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   );
 
   const answerRequest = useCallback(
-    async (requestId: string, input: FapRequestAnswerInput): Promise<void> => {
+    async (shown: FapRequestItem, input: FapRequestAnswerInput): Promise<void> => {
       const handle = threadRef.current;
       if (handle === undefined || readOnlyRef.current) return;
-      const pending = stateRef.current.pendingRequests.find((req) => req.requestId === requestId);
+      const requestId = shown.requestId;
+      // a request event with the same id replaces the item: an answer made on the replaced card is for something
+      // no longer pending, and must not borrow the new request's digest
+      const current = stateRef.current.pendingRequests.find((req) => req.requestId === requestId);
+      if (current !== shown) {
+        setActionError("This request changed or ended; review it again before answering.");
+        return;
+      }
+      const pending = shown;
       const optionId =
         typeof input === "string"
           ? input
@@ -1271,10 +1284,9 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
             : undefined;
       const comment = typeof input === "string" ? undefined : input.comment;
       const matchedOption =
-        optionId !== undefined ? pending?.options.find((opt) => opt.id === optionId) : undefined;
+        optionId !== undefined ? pending.options.find((opt) => opt.id === optionId) : undefined;
 
       if (
-        pending !== undefined &&
         isApprovalBlocked(pending) &&
         (matchedOption === undefined || !isDeclineRequestOption(matchedOption))
       ) {
@@ -1284,7 +1296,8 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
 
       setActionError(undefined);
       try {
-        const digest = pending?.digest;
+        // the digest of the card the person saw; the agent host refuses it if the request has moved on
+        const digest = pending.digest;
         if (optionId !== undefined) {
           await handle.answerRequest(requestId, undefined, {
             option_id: matchedOption?.id ?? optionId,

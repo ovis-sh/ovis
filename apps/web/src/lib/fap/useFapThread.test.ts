@@ -64,6 +64,8 @@ function fakeSocket() {
       sent.length > 0
         ? Promise.resolve(sent.shift() as Record<string, unknown>)
         : new Promise<Record<string, unknown>>((resolve) => waiters.push(resolve)),
+    /** Frames sent that no one has read yet. */
+    unread: () => sent.length,
   };
 }
 
@@ -937,7 +939,7 @@ describe("useFapThread hook", () => {
 
     // Attempting to approve the unshowable request is refused client-side without sending any RPC.
     await act(async () => {
-      await latest().answerRequest("req-unshowable", "allow_once");
+      await latest().answerRequest(latest().state.pendingRequests.find((r) => r.requestId === "req-unshowable")!, "allow_once");
     });
     expect(latest().actionError).toContain("Cannot approve");
     expect(latest().state.pendingRequests.some((r) => r.requestId === "req-unshowable")).toBe(true);
@@ -945,7 +947,7 @@ describe("useFapThread hook", () => {
     // Answering the showable request sends option_id + digest (never option.value).
     let answerPromise!: Promise<void>;
     await act(async () => {
-      answerPromise = latest().answerRequest("req-showable", "allow_once");
+      answerPromise = latest().answerRequest(latest().state.pendingRequests.find((r) => r.requestId === "req-showable")!, "allow_once");
     });
     const answerFrame = await fake.next();
     expect(answerFrame).toEqual({
@@ -967,6 +969,40 @@ describe("useFapThread hook", () => {
       await answerPromise;
     });
     expect(latest().state.pendingRequests.some((r) => r.requestId === "req-showable")).toBe(false);
+
+    // A request replaced under the same id and title: the decision made on the old card sends nothing, and never
+    // the new request's digest; the new card answers with its own.
+    const swapEvent = (seq: number, subject: object, digest: string) => ({
+      jsonrpc: "2.0",
+      method: "event",
+      params: {
+        sub: subId,
+        event: {
+          kind: "request", v: 2, seq, turn_id: "t1", at: "2026-12-11T00:00:02Z", request_id: "req-swap",
+          request_kind: "approval", approval_kind: "command", title: "Run command?", subject, digest,
+          options: [{ option_id: "allow_once", label: "Allow", kind: "allow_once" }], blocking: true,
+        },
+      },
+    });
+    act(() => fake.answer(swapEvent(3, { command: "ls" }, "sha256:aaaa")));
+    const oldCard = latest().state.pendingRequests.find((r) => r.requestId === "req-swap")!;
+    act(() => fake.answer(swapEvent(4, { command: "rm -rf build" }, "sha256:bbbb")));
+    await act(async () => {
+      await latest().answerRequest(oldCard, "allow_once");
+    });
+    expect(latest().actionError).toContain("changed");
+    expect(fake.unread()).toBe(0);
+    const newCard = latest().state.pendingRequests.find((r) => r.requestId === "req-swap")!;
+    let swapAnswer!: Promise<void>;
+    await act(async () => {
+      swapAnswer = latest().answerRequest(newCard, "allow_once");
+    });
+    const swapFrame = await fake.next();
+    expect((swapFrame["params"] as { params: { digest?: string } }).params.digest).toBe("sha256:bbbb");
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: swapFrame["id"], result: { kind: "ok" } });
+      await swapAnswer;
+    });
   });
 
   it("moves to unavailable on connect() rejection and post-hello link loss, and reconnects on manual retry()", async () => {
@@ -1025,6 +1061,19 @@ describe("useFapThread hook", () => {
       s2.answer({ jsonrpc: "2.0", id: h2["id"], result: FULL_HELLO });
     });
     await waitForState((state) => state.connectionStatus === "connected", "reconnected after second retry");
+    const sub2 = await s2.next();
+    await s2.next(); // credit
+    await act(async () => {
+      s2.answer({ jsonrpc: "2.0", id: sub2["id"], result: { sub: sub2["id"] } });
+    });
+
+    // The host ends the thread's stream while the socket stays open: nothing live is left to write to.
+    await act(async () => {
+      s2.answer({ jsonrpc: "2.0", method: "end", params: { sub: sub2["id"] } });
+    });
+    await waitForState((state) => state.connectionStatus === "unavailable", "unavailable after the stream ended");
+    expect(s2.socket.readyState).toBe(1);
+    expect(await latest().send("after the stream ended")).toBe(false);
   });
 
   it("fails closed as read-only when hello.access is missing or unknown and blocks mutations", async () => {
@@ -1047,8 +1096,13 @@ describe("useFapThread hook", () => {
           if (op === "thread_send") sendCalls += 1;
           return { kind: "ok" as const };
         },
-        subscribe() {
-          return { async *[Symbol.asyncIterator]() {} };
+        // a live stream: open until the view stops it
+        subscribe(params: Parameters<import("./link.ts").FapLink["subscribe"]>[0]) {
+          return {
+            async *[Symbol.asyncIterator]() {
+              await new Promise<void>((resolve) => params.signal?.addEventListener("abort", () => resolve(), { once: true }));
+            },
+          };
         },
         async close() {},
         cancel() {},
@@ -1128,6 +1182,41 @@ describe("useFapThread hook", () => {
       method: "call",
       params: { op: "thread_set_reasoning", params: { thread: "thr-unoffered", level: "high" } },
     });
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: nextCall["id"], result: { kind: "ok" } });
+      await rsnPromise;
+    });
+  });
+
+  it("asks nothing for a URL harness a host without a harness list cannot confirm", async () => {
+    const fake = fakeSocket();
+    const support = linkSupport(
+      () => {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+    const { latest } = await mountHook({ threadId: "thr-noharnesses", bootId: "boot-noharnesses", harness: "claude", support });
+    const helloFrame = await fake.next();
+    await act(async () => {
+      // models is offered, harnesses is not
+      fake.answer({ jsonrpc: "2.0", id: helloFrame["id"], result: { ...FULL_HELLO, ops: [...FULL_HELLO.ops, "models"] } });
+    });
+    const subFrame = await fake.next();
+    expect(subFrame["method"]).toBe("subscribe");
+    await fake.next(); // credit
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: subFrame["id"], result: { sub: subFrame["id"] } });
+    });
+    // the next call is the one asked for, so no models call went out before it
+    let rsnPromise!: Promise<void>;
+    await act(async () => {
+      rsnPromise = latest().setReasoning("low");
+    });
+    const nextCall = await fake.next();
+    expect((nextCall["params"] as { op?: string }).op).toBe("thread_set_reasoning");
     await act(async () => {
       fake.answer({ jsonrpc: "2.0", id: nextCall["id"], result: { kind: "ok" } });
       await rsnPromise;

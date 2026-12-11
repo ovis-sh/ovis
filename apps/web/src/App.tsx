@@ -704,7 +704,9 @@ export function App() {
   // from 769px with a mouse the pane column ends in the Herdr app's status bar: where the pane is, its branch,
   // the connection.
   const statusBarShown = wideScreen && keyboardLikely && selectedPane !== null && crumb !== null && !guideShown && !fapOpen;
-  const fapHostConnected = chipConnected || (localFreshness !== "unavailable" && health !== null);
+  // the agent link is always this PC's: its carrier is the local terminal socket, read live, not the selected pane's
+  // chip (another PC's, or a reconnect grace) nor the last HTTP health read
+  const fapHostConnected = machineSessions.peek(LOCAL_MACHINE)?.socket.connected === true;
   // one count per screen: More's dot when no status bar or drawer is shown
   const waitingDot = waitingInMore && !statusBarShown && !drawerModal;
   const moreLabel = waitingDot ? `${moreBase} · ${t("{count} waiting for you", { count: moreWaiting })}` : moreBase;
@@ -839,6 +841,7 @@ export function App() {
                     : undefined)
                 }
                 terminalConnected={fapHostConnected}
+                hostName={machines.find((machine) => machine.id === LOCAL_MACHINE)?.name}
                 onSwitchToTerminal={closeFapSurface}
                 onThreadChange={handleFapThreadChange}
               />

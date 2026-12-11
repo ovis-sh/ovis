@@ -429,4 +429,41 @@ describe("useFapThreads hook", () => {
       await createPromise;
     });
   });
+
+  it("offers only the harnesses the host lists: none before its list, none for an empty list, and refuses another", async () => {
+    expect(parseFapHarnessList({ harnesses: [] })).toEqual([]);
+    const fake = fakeSocket();
+    const support = linkSupport(
+      () => {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+    const { latest, waitForState } = await mountHook({ bootId: "boot-empty-harnesses", support });
+    const helloFrame = await fake.next();
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: helloFrame["id"], result: { ...HELLO_BASE, access: "operate" } });
+    });
+    const callA = await fake.next();
+    const callB = await fake.next();
+    // the host has not answered yet: no choice is offered
+    expect(latest().harnesses).toEqual([]);
+    const listCall = [callA, callB].find((f) => (f["params"] as { op?: string })?.op === "thread_list")!;
+    const harnessCall = [callA, callB].find((f) => (f["params"] as { op?: string })?.op === "harnesses")!;
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: listCall["id"], result: { kind: "ok", threads: [] } });
+      fake.answer({ jsonrpc: "2.0", id: harnessCall["id"], result: { kind: "ok", harnesses: [] } });
+    });
+    await waitForState((state) => !state.loading, "loaded an empty harness list");
+    expect(latest().harnesses).toEqual([]);
+
+    let refused: Awaited<ReturnType<UseFapThreadsResult["createThread"]>> | "pending" = "pending";
+    await act(async () => {
+      refused = await latest().createThread({ harness: "claude" });
+    });
+    expect(refused).toBeUndefined();
+    expect(latest().error).toContain("not offered");
+  });
 });

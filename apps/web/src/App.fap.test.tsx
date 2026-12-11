@@ -530,6 +530,8 @@ describe("App FAP surface integration", () => {
         );
         await nextFapSocket();
         expect(cwdInput.value).toBe("");
+        // launched from another PC's pane, the launcher names the PC the thread will run on
+        expect(document.body.querySelector(".fap-thread-title")?.textContent).toBe("Agent Link on Test PC");
       },
       { extraMachines: [remoteMachine], initialMachineId: "remote-pc", initialPaneId: "rp1" },
     );

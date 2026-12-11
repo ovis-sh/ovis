@@ -7,7 +7,8 @@ export interface FapSurfaceLink {
 }
 
 const FAP_PARAMS = ["fap", "fap_thread", "fap_harness", "fap_cwd"] as const;
-const FAP_PARAM_BOUNDARY = /(?:^|[?&])(?:fap|fap_thread|fap_harness|fap_cwd)(?:=|&|$)/;
+/** A key starts the query (after its one leading `?`) or follows an `&`; a `?` inside a value starts no key. */
+const FAP_PARAM_BOUNDARY = /(?:^\??|&)(?:fap|fap_thread|fap_harness|fap_cwd)(?:=|&|$)/;
 
 function hasControlOrWhitespace(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {

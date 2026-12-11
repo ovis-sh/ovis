@@ -24,6 +24,8 @@ export interface FapThreadViewProps extends Omit<UseFapThreadOptions, "threadId"
   readonly className?: string | undefined;
   readonly onSwitchToTerminal?: (() => void) | undefined;
   readonly onThreadChange?: ((threadId: string | undefined, harness?: string) => void) | undefined;
+  /** The PC the agent link runs threads on, named so a launch from another PC's pane says where it lands. */
+  readonly hostName?: string | undefined;
 }
 
 function formatCompactCount(count: number): string {
@@ -146,7 +148,7 @@ function RequestCard({
 }: {
   readonly request: FapRequestItem;
   readonly disabled: boolean;
-  readonly onAnswer: (requestId: string, answer: FapRequestAnswerInput) => Promise<void>;
+  readonly onAnswer: (shown: FapRequestItem, answer: FapRequestAnswerInput) => Promise<void>;
 }) {
   const [textAnswer, setTextAnswer] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -157,7 +159,7 @@ function RequestCard({
   const submitOption = async (optionId: string) => {
     setSubmitting(true);
     try {
-      await onAnswer(request.requestId, optionId);
+      await onAnswer(request, optionId);
     } finally {
       setSubmitting(false);
     }
@@ -169,7 +171,7 @@ function RequestCard({
     if (trimmed.length === 0 || approvalBlocked) return;
     setSubmitting(true);
     try {
-      await onAnswer(request.requestId, { answer: { text: trimmed } });
+      await onAnswer(request, { answer: { text: trimmed } });
       setTextAnswer("");
     } finally {
       setSubmitting(false);
@@ -278,6 +280,7 @@ interface FapThreadLauncherProps extends Omit<FapThreadViewProps, "threadId" | "
 
 function FapThreadLauncher({
   className,
+  hostName,
   cwd: initialCwd,
   harness: initialHarness,
   onSwitchToTerminal,
@@ -301,7 +304,7 @@ function FapThreadLauncher({
   const [selectedHarness, setSelectedHarness] = useState<string>(() =>
     initialHarness !== undefined && directory.harnesses.includes(initialHarness)
       ? initialHarness
-      : (directory.harnesses[0] ?? "claude"),
+      : (directory.harnesses[0] ?? ""),
   );
   const [harnessTouched, setHarnessTouched] = useState(false);
   const [cwdTouched, setCwdTouched] = useState(false);
@@ -329,14 +332,15 @@ function FapThreadLauncher({
         ? "Connecting..."
         : "Connected";
 
-  const createDisabled = directory.connectionStatus !== "connected" || directory.readOnly || directory.creating;
+  // the choices are the host's: nothing is created before its list arrives
+  const createDisabled =
+    directory.connectionStatus !== "connected" || directory.readOnly || directory.creating || directory.loading;
 
   const handleCreate = async (event: FormEvent) => {
     event.preventDefault();
     if (createDisabled) return;
-    const chosenHarness = directory.harnesses.includes(selectedHarness)
-      ? selectedHarness
-      : directory.harnesses[0];
+    // with no harness listed, the host creates on its own default
+    const chosenHarness = directory.harnesses.includes(selectedHarness) ? selectedHarness : directory.harnesses[0];
     const created = await directory.createThread({
       harness: chosenHarness,
       cwd: cwdInput.trim().length > 0 ? cwdInput.trim() : undefined,
@@ -350,7 +354,7 @@ function FapThreadLauncher({
     <div className={className ? `fap-thread ${className}` : "fap-thread"} data-testid="fap-launcher">
       <header className="fap-header">
         <div className="fap-header-identity">
-          <span className="fap-thread-title">Agent Link</span>
+          <span className="fap-thread-title">{hostName !== undefined ? `Agent Link on ${hostName}` : "Agent Link"}</span>
           <span className="fap-status-pill" data-status={statusTag}>
             {statusLabel}
           </span>
@@ -530,6 +534,8 @@ function FapActiveThreadView({
 
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  /** Counts every edit: a send's reply clears the draft only if no edit came after it. */
+  const draftRevisionRef = useRef(0);
   const composingRef = useRef(false);
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -543,6 +549,7 @@ function FapActiveThreadView({
     (next: string | ((current: string) => string)) => {
       const resolved = typeof next === "function" ? next(draftRef.current) : next;
       draftRef.current = resolved;
+      draftRevisionRef.current += 1;
       onDraftChange(options.threadId, resolved);
       if (mountedRef.current) {
         setDraft(resolved);
@@ -579,21 +586,14 @@ function FapActiveThreadView({
 
   const handleSend = async (event?: FormEvent) => {
     event?.preventDefault();
-    const sentDraft = draftRef.current;
-    const trimmed = sentDraft.trim();
+    const trimmed = draftRef.current.trim();
     if (trimmed.length === 0 || writesDisabled || sending) return;
+    const sentRevision = draftRevisionRef.current;
     setSending(true);
     try {
       const sent = await thread.send(trimmed);
-      if (sent) {
-        updateDraft((current) =>
-          current === sentDraft
-            ? ""
-            : current.startsWith(sentDraft)
-              ? current.slice(sentDraft.length)
-              : current,
-        );
-      }
+      // text typed while the send was out is the person's next message, even if it reads the same: keep it
+      if (sent && draftRevisionRef.current === sentRevision) updateDraft("");
     } finally {
       if (mountedRef.current) setSending(false);
     }
@@ -864,6 +864,7 @@ export function FapThreadView({
   className,
   onSwitchToTerminal,
   onThreadChange,
+  hostName,
   ...rest
 }: FapThreadViewProps) {
   const [syncedProp, setSyncedProp] = useState<{
@@ -874,7 +875,10 @@ export function FapThreadView({
     () => ({ id: threadId, harness }),
   );
   const [openedFromLauncher, setOpenedFromLauncher] = useState(threadId === undefined);
+  /** Drafts by host boot and thread: a thread id names a thread on one boot of one host only. */
   const draftsByThreadRef = useRef<Map<string, string>>(new Map());
+  const bootId = rest.bootId;
+  const draftKey = useCallback((targetThreadId: string) => `${bootId}\u0000${targetThreadId}`, [bootId]);
   const offeredHarnessesRef = useRef<readonly string[] | undefined>(undefined);
 
   if (syncedProp.id !== threadId || syncedProp.harness !== harness) {
@@ -887,11 +891,11 @@ export function FapThreadView({
 
   const handleDraftChange = useCallback((targetThreadId: string, value: string) => {
     if (value.length === 0) {
-      draftsByThreadRef.current.delete(targetThreadId);
+      draftsByThreadRef.current.delete(draftKey(targetThreadId));
     } else {
-      draftsByThreadRef.current.set(targetThreadId, value);
+      draftsByThreadRef.current.set(draftKey(targetThreadId), value);
     }
-  }, []);
+  }, [draftKey]);
 
   const handleSelectThread = useCallback(
     (nextThreadId: string, nextHarness?: string, offeredHarnesses?: readonly string[]) => {
@@ -915,6 +919,7 @@ export function FapThreadView({
     return (
       <FapThreadLauncher
         {...rest}
+        hostName={hostName}
         harness={activeHarness}
         cwd={cwd}
         className={className}
@@ -926,12 +931,12 @@ export function FapThreadView({
 
   return (
     <FapActiveThreadView
-      key={activeThreadId}
+      key={draftKey(activeThreadId)}
       {...rest}
       threadId={activeThreadId}
       harness={activeHarness}
       offeredHarnesses={offeredHarnessesRef.current}
-      initialDraft={draftsByThreadRef.current.get(activeThreadId) ?? ""}
+      initialDraft={draftsByThreadRef.current.get(draftKey(activeThreadId)) ?? ""}
       onDraftChange={handleDraftChange}
       className={className}
       onSwitchToTerminal={onSwitchToTerminal}

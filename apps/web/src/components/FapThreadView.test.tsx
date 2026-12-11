@@ -1009,6 +1009,32 @@ describe("FapThreadView", () => {
     });
 
     expect(textareaA2.value).toBe("follow-up");
+
+    // Each next draft typed while a send is out survives its reply, even when it reads like the sent text.
+    for (const [index, retyped] of ["follow-up", "follow-up slower"].entries()) {
+      await act(async () => {
+        form.dispatchEvent(new page!.window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+      });
+      const again = await socketA2.next();
+      await act(async () => {
+        setTextareaValue(textareaA2, "");
+        setTextareaValue(textareaA2, retyped);
+      });
+      await act(async () => {
+        socketA2.answer({ jsonrpc: "2.0", id: again["id"], result: { kind: "ok", thread: "thr-a", turn_id: `turn-r${index}` } });
+      });
+      expect(textareaA2.value).toBe(retyped);
+    }
+
+    // With no edit during the send, its reply clears the draft.
+    await act(async () => {
+      form.dispatchEvent(new page!.window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    const last = await socketA2.next();
+    await act(async () => {
+      socketA2.answer({ jsonrpc: "2.0", id: last["id"], result: { kind: "ok", thread: "thr-a", turn_id: "turn-last" } });
+    });
+    expect(textareaA2.value).toBe("");
   });
 
   it("does not send on Enter during IME composition (isComposing, keyCode 229, or compositionstart) and sends on normal Enter", async () => {
