@@ -147,7 +147,9 @@ export const installerRun = (release: string, from = installerAt(release)): stri
   + `OVIS_REF=${release} OVIS_RUNTIME=herdr OVIS_NO_OPEN=1 sh "$script" </dev/null 2>&1; status=$?; `
   + `kill "$watch" 2>/dev/null; printf '\\novis-install-exit=%s\\n' "$status"`;
 /** connects the PC once Ovis answers there (MachineManager.setup, keys only): resolves null once connected, else why not */
-export type InstallConnect = (request: { target: SshTarget; name?: string; machine_id?: string; update: boolean; revision?: string; onJob?(job_id: string): void }) => { job_id: string; finished: Promise<string | null>; cancel(): void };
+export type InstallConnect = (request: { target: SshTarget; name?: string; machine_id?: string; update: boolean; revision?: string; onJob?(job_id: string): void;
+  /** a server found only in the folder older releases used, left running beside the new one: its PC's row says so once */
+  leftover?: Pick<BridgeDescriptor, "pid" | "birth"> }) => { job_id: string; finished: Promise<string | null>; cancel(): void };
 /** `token`: the shown server's descriptor token, so a server that took its pid since is never the one stopped */
 export interface InstallPlan { mode: "replace" | "restart"; pid: number; token?: string; socket?: string }
 /**
@@ -404,6 +406,7 @@ export class PcInstaller {
       // the installer would keep it as it is and only start it, whatever release it was asked for
       const installed = facts.launcher !== "none";
       let gone = false;
+      let leftover: BridgeDescriptor | undefined;
       if (!plan) {
         if (live.some((d) => d.managed_remote)) throw new InstallFailed("bridge_there", "That PC runs this app's bridge for herdr; update it from its card with Update instead.");
         if (live.length) throw new InstallFailed("ovis_there", "Ovis already runs on that PC. Add it with Add PC, or update it from its card.");
@@ -415,12 +418,16 @@ export class PcInstaller {
         // nor through a herdr plugin (one left from before the move, say): its Ovis, or the headless herdr started for it,
         // comes back on herdr's default socket, never as the herdr-core Ovis this PC uses
         if (core && (facts.launcher === "plugin" || facts.launcher === "plugin-legacy")) throw new InstallFailed("no_launcher", "Ovis on that PC is set up as a herdr plugin, not as the herdr-core Ovis this PC uses; update it there.");
+        // a server found only in the folder older releases used is never stopped from here (a process known from that
+        // folder alone may be one planted there): the new Ovis starts beside it, and the PC's row says it is still running
+        const owned = live.filter((d) => !d.legacy);
+        leftover = live.find((d) => d.legacy && d.pid === plan.pid);
         // only the very process the plan was made for, only a server this app did not start, and only while that pid
         // still runs an Ovis server: a pid reused by another program since is never signalled
-        const shown = live.find((d) => d.pid === plan.pid && !d.managed_remote && (plan.token === undefined || d.token === plan.token));
+        const shown = owned.find((d) => d.pid === plan.pid && !d.managed_remote && (plan.token === undefined || d.token === plan.token));
         let besideDefault = false;
-        if (core) for (const d of registered) if (d.socket_path === inspection.expectedSocket && Number.isSafeInteger(d.pid) && d.pid > 0 && await posixHost.alive(ssh, d.pid)) besideDefault = true;
-        gone = !shown && live.length === 0 && !besideDefault;
+        if (core) for (const d of registered) if (!d.legacy && d.socket_path === inspection.expectedSocket && Number.isSafeInteger(d.pid) && d.pid > 0 && await posixHost.alive(ssh, d.pid)) besideDefault = true;
+        gone = !shown && owned.length === 0 && !besideDefault;
         // which process it is (when it started, whose it is), read on both sides of its command line: the copy and the stop
         // below go ahead only while it is still this one, never a process that took its pid since
         const identity = shown ? (await ssh.run(processIdentity(plan.pid))).trim() : "";
@@ -434,7 +441,7 @@ export class PcInstaller {
         // shows the launcher starts a herdr-core Ovis at that socket (an ovis.service on herdr's runtime would not), and
         // once the launcher is asked the stopped server is not restored.
         if (core && plan.mode === "replace" && !gone) throw new InstallFailed("no_launcher", "Ovis on that PC was started by hand; update it there, or start it with its launcher first.");
-        if (gone && plan.mode === "replace") stopped = true;
+        if (gone && plan.mode === "replace" && !leftover) stopped = true;
         if (plan.mode === "restart" && !installed) throw new InstallFailed("no_launcher", "That PC's Ovis was not installed as a herdr plugin or a user service, so it cannot be restarted from here. Restart it on that PC (Settings → Updates there tells how), then update it.");
         if (plan.mode === "replace" && !gone) {
           step("stopping", `Stopping that PC's Ovis (process ${plan.pid}); herdr and its sessions keep running…`);
@@ -472,7 +479,8 @@ export class PcInstaller {
             if (Date.now() >= until) {
               // the launcher started an Ovis of its own beside the planned one: only that new one (a token not seen
               // before, an Ovis server's command line) is stopped again, so one Ovis serves the socket, as before.
-              for (const extra of (await this.registrations(ssh, target, [socket, inspection.expectedSocket], inspection)).filter((d) => (d.socket_path === socket || d.socket_path === inspection.expectedSocket) && !d.managed_remote && !before.has(d.token) && Number.isSafeInteger(d.pid) && d.pid > 0 && d.pid !== plan.pid)) {
+              // never one found only in the folder older releases used
+              for (const extra of (await this.registrations(ssh, target, [socket, inspection.expectedSocket], inspection)).filter((d) => !d.legacy && (d.socket_path === socket || d.socket_path === inspection.expectedSocket) && !d.managed_remote && !before.has(d.token) && Number.isSafeInteger(d.pid) && d.pid > 0 && d.pid !== plan.pid)) {
                 if (OVIS_COMMAND.test(await ssh.run(`ps -o args= -p ${extra.pid} 2>/dev/null || true`))) await ssh.run(`kill -TERM ${extra.pid} 2>/dev/null || true`);
               }
               throw new InstallFailed("not_stopped", `That PC's Ovis (process ${plan.pid}) was not started by its launcher, so restarting the launcher did not restart it; the one the launcher started beside it was stopped again. Stop it on that PC, then update it.`);
@@ -511,6 +519,7 @@ export class PcInstaller {
       ssh.close();
       step("connecting_pc", "Connecting to that PC's Ovis…");
       const connect = this.options.connect({ target, ...(request.name ? { name: request.name } : {}), ...(request.machine_id ? { machine_id: request.machine_id } : {}), ...(request.revision ? { revision: request.revision } : {}), update,
+        ...(leftover ? { leftover: { pid: leftover.pid, ...(leftover.birth !== undefined ? { birth: leftover.birth } : {}) } } : {}),
         onJob: (id) => { job.connect_job = id; this.options.onChange?.(job); } });
       state.connect = connect;
       job.connect_job = connect.job_id;

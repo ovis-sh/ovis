@@ -21,6 +21,8 @@ const descriptor = (pid: number, managed = false, token = "a".repeat(64)): Descr
 interface Pc {
   /** what the folder older releases used holds on that PC (read only for a slot that never advertised the channel) */
   legacy?: Descriptor[];
+  /** the Ovis the installer or launcher starts registers only in the folder older releases used */
+  registersInOldFolder?: boolean;
   /** the bridge slots of that PC that advertised the channel, by herdr socket */
   pinnedSockets?: string[];
   refused?: string;
@@ -84,7 +86,8 @@ function fixture(pc: Pc) {
   const dying = new Map<number, number>();
   const commands: string[] = [];
   const challenges: unknown[] = [];
-  const register = (socket = SOCKET) => { if (pc.neverStarts) return; const next = { ...descriptor(pc.newPid ?? 5555, false, "b".repeat(64)), socket_path: socket }; listed.push(next); alive.add(next.pid); };
+  const oldFolder: Descriptor[] = [...(pc.legacy ?? [])];
+  const register = (socket = SOCKET) => { if (pc.neverStarts) return; const next = { ...descriptor(pc.newPid ?? 5555, false, "b".repeat(64)), socket_path: socket }; (pc.registersInOldFolder ? oldFolder : listed).push(next); alive.add(next.pid); };
   const registerInstalled = () => register(pc.ovisSocket);
   SshConnection.prototype.start = async (challenge?: unknown) => { challenges.push(challenge); if (pc.refused) throw new Error(pc.refused); };
   SshConnection.prototype.close = () => {};
@@ -148,7 +151,7 @@ function fixture(pc: Pc) {
     if (pc.launcherFails && (script.includes("devswha.ovis.start") || script.includes("ovis.service"))) throw new Error(pc.launcherFails);
     if (script.includes("devswha.ovis.start") || script.includes("ovis.service")) { if (!pc.besideLauncher && (script.includes("devswha.ovis.stop") || script.includes("restart"))) for (const d of listed) alive.delete(d.pid); registerInstalled(); return ""; }
     // the old folder, read only as the fallback: nothing there unless a test puts it there
-    if (script.includes(".config/herdr-web-ui/bridges/")) return (pc.legacy ?? []).map((d) => registryLine(d, `/home/fx/.config/herdr-web-ui/bridges/${d.pid}.json`)).join("\n") + "\n";
+    if (script.includes(".config/herdr-web-ui/bridges/")) return oldFolder.map((d) => registryLine(d, `/home/fx/.config/herdr-web-ui/bridges/${d.pid}.json`)).join("\n") + "\n";
     throw new Error(`Unexpected remote command: ${script}`);
   };
   const connects: Parameters<InstallConnect>[0][] = [];
@@ -808,6 +811,26 @@ describe("installing Ovis on a PC over SSH", () => {
     expect(job.phase).toBe("connected");
     expect(pc.commands.some((command) => command.includes("herdr plugin action invoke"))).toBe(false);
     expect(pc.commands.some((command) => command.includes("nohup herdr server </dev/null"))).toBe(true);
+  });
+
+  it("never stops a server found only in the old folder for a replace: installs beside it, and names it for the PC's row", async () => {
+    const older = descriptor(4242);
+    const pc = fixture({ legacy: [older] });
+    const job = await pc.settled(pc.installer.start({ target, machine_id: "pc-1", plan: { mode: "replace", pid: 4242 } }));
+    expect(job).toMatchObject({ phase: "connected", mode: "replace" });
+    expect(pc.commands.filter((command) => /kill -TERM 4242/.test(command))).toEqual([]);
+    expect(pc.alive.has(4242)).toBe(true);
+    expect(installs(pc.commands)).not.toEqual([]);
+    expect(pc.connects).toEqual([{ target, machine_id: "pc-1", update: false, leftover: { pid: 4242, ...(older.birth !== undefined ? { birth: older.birth } : {}) } }]);
+  });
+
+  it("never stops a server found only in the old folder for a restart, nor one its launcher started there beside it", async () => {
+    // the planned server and the one its launcher starts both register only in the folder older releases used
+    const pc = fixture({ legacy: [descriptor(4242)], launcher: "plugin", besideLauncher: true, registersInOldFolder: true });
+    const job = await pc.settled(pc.installer.start({ target, machine_id: "pc-1", plan: { mode: "restart", pid: 4242 } }));
+    expect(pc.commands.filter((command) => /kill -TERM (4242|5555)/.test(command))).toEqual([]);
+    expect([pc.alive.has(4242), pc.alive.has(5555)]).toEqual([true, true]);
+    expect(job.phase).toBe("connected");
   });
 
   it("connects nothing when the launcher's restart leaves the planned server running beside it", async () => {

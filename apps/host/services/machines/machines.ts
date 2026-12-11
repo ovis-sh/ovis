@@ -34,7 +34,7 @@ import { type PrepareManager, prepareRun } from "./prepare-run.ts";
 import { type OwnUpdateManager, ownUpdateOffer, runOwnUpdate } from "./own-update.ts";
 import { MachineSetups, type SetupOptions, type SetupPorts } from "./machines-setup.ts";
 import { openWebForward } from "./port-forward.ts";
-import { reachBridge } from "./bridge-proof.ts";
+import { leftoverStopCommand, reachBridge } from "./bridge-proof.ts";
 import { BridgePins } from "./bridge-pins.ts";
 import { warmSshAddresses } from "./ssh-address.ts";
 import { readMoveOffer } from "./remote-move.ts";
@@ -571,7 +571,17 @@ export class MachineManager {
   installJob(id: string): PcInstallJob | undefined { return this.installer.job(id); }
   cancelInstall(id: string): void { this.installer.cancel(id); }
   resolveFor(body: unknown): Promise<void> { return this.setups.resolveFor(body); }
-  private installConnect: InstallConnect = (request) => this.setups.installConnect(request);
+  private installConnect: InstallConnect = (request) => {
+    const connect = this.setups.installConnect(request);
+    // a server the install left running beside the new one (found only in the old folder): its row says so, once
+    const runtime = request.leftover ? this.machines.get(this.jobs.get(connect.job_id)?.public.machine_id ?? request.machine_id ?? "") : undefined;
+    if (runtime && request.leftover && !runtime.machine.leftover_bridge) {
+      runtime.machine.leftover_bridge = { command: leftoverStopCommand(request.leftover, "posix") };
+      console.warn(`ssh_bridge_left_running reason=old_folder_only machine=${runtime.machine.id}`);
+      this.emit();
+    }
+    return connect;
+  };
   private showInstall(job: PcInstallJob): void { this.setups.showInstall(job); }
   updateAll(ownWindow = false): PcUpdateAll { return this.updates.updateAll(ownWindow); }
   cancelUpdate(id: string): boolean { return this.updates.cancelUpdate(id); }
