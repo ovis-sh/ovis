@@ -301,4 +301,63 @@ describe("the web's agent link", () => {
     expect(await fake.next()).toEqual({ jsonrpc: "2.0", method: "cancel", params: { id: 2 } });
   });
 
+  it("routes socketLink with machineId to /ws/fap?machine_id=<id> and keeps local on /ws/fap", async () => {
+    const paths: string[] = [];
+    const localFake = fakeSocket();
+    const localLink = socketLink((path) => { paths.push(path); return localFake.socket; });
+    const localReady = localLink.hello();
+    localFake.open();
+    await localFake.next();
+    localFake.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    await localReady;
+
+    const remoteFake = fakeSocket();
+    const remoteLink = socketLink((path) => { paths.push(path); return remoteFake.socket; }, { machineId: "pc-east" });
+    const remoteReady = remoteLink.hello();
+    remoteFake.open();
+    await remoteFake.next();
+    remoteFake.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    await remoteReady;
+
+    expect(paths).toEqual(["/ws/fap", "/ws/fap?machine_id=pc-east"]);
+    await localLink.close();
+    await remoteLink.close();
+  });
+
+  it("probes and caches linkSupport independently per (bootId, machineId)", async () => {
+    const openedPaths: string[] = [];
+    const probedPaths: (string | undefined)[] = [];
+    const support = linkSupport(
+      (path) => {
+        openedPaths.push(path);
+        const fake = fakeSocket();
+        if (path === "/ws/fap?machine_id=pc-b") {
+          queueMicrotask(() => {
+            fake.open();
+            void fake.next().then((hello) => fake.answer({ jsonrpc: "2.0", id: hello["id"], result: HELLO }));
+          });
+        } else {
+          queueMicrotask(() => fake.refuse());
+        }
+        return fake.socket;
+      },
+      async (path) => {
+        probedPaths.push(path);
+        return 200;
+      },
+      () => true,
+    );
+
+    expect(await support.connect("boot-1", "pc-a")).toEqual({ unavailable: { reason: "not_offered" } });
+    // Cached for (boot-1, pc-a)
+    expect(await support.connect("boot-1", "pc-a")).toEqual({ unavailable: { reason: "not_offered" } });
+    // Same bootId on another machine (pc-b) probes and connects independently
+    const connected = await support.connect("boot-1", "pc-b");
+    expect("link" in connected).toBe(true);
+    if ("link" in connected) await connected.link.close();
+
+    expect(openedPaths).toEqual(["/ws/fap?machine_id=pc-a", "/ws/fap?machine_id=pc-b"]);
+    expect(probedPaths).toEqual(["/ws/fap?machine_id=pc-a"]);
+  });
+
 });

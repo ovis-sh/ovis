@@ -1,0 +1,517 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { act, createElement } from "react";
+import type { Delivered } from "../../../../../packages/fap-link/link.ts";
+import { openPage, type Page } from "../page.fixture.ts";
+import type { Transport, WebSocketLike } from "../transport.ts";
+import { linkSupport } from "./support.ts";
+import {
+  createInitialFapThreadState,
+  reduceFapEvent,
+  useFapThread,
+  type UseFapThreadOptions,
+  type UseFapThreadResult,
+} from "./useFapThread.ts";
+
+function fakeSocket() {
+  const sent: Record<string, unknown>[] = [];
+  const waiters: ((frame: Record<string, unknown>) => void)[] = [];
+  const socket = {
+    CONNECTING: 0,
+    OPEN: 1,
+    CLOSING: 2,
+    CLOSED: 3,
+    readyState: 0,
+    bufferedAmount: 0,
+    binaryType: "blob" as BinaryType,
+    onopen: null as ((event: Event) => void) | null,
+    onmessage: null as ((event: MessageEvent) => void) | null,
+    onclose: null as ((event: CloseEvent) => void) | null,
+    onerror: null as ((event: Event) => void) | null,
+    send(data: string) {
+      const frame = JSON.parse(data) as Record<string, unknown>;
+      const waiter = waiters.shift();
+      if (waiter) waiter(frame);
+      else sent.push(frame);
+    },
+    close() {
+      socket.readyState = 3;
+      socket.onclose?.({ code: 1000 } as CloseEvent);
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  return {
+    socket: socket as unknown as WebSocketLike,
+    open() {
+      socket.readyState = 1;
+      socket.onopen?.({} as Event);
+    },
+    refuse() {
+      socket.readyState = 3;
+      socket.onerror?.({} as Event);
+      socket.onclose?.({ code: 1006 } as CloseEvent);
+    },
+    answer(frame: object) {
+      socket.onmessage?.({ data: JSON.stringify(frame) } as MessageEvent);
+    },
+    next: () =>
+      sent.length > 0
+        ? Promise.resolve(sent.shift() as Record<string, unknown>)
+        : new Promise<Record<string, unknown>>((resolve) => waiters.push(resolve)),
+  };
+}
+
+const FULL_HELLO = {
+  link: 1,
+  wire: 1,
+  ops: [
+    "thread_send",
+    "thread_interrupt",
+    "thread_set_model",
+    "thread_set_reasoning",
+    "request_answer",
+    "entity_cancel",
+  ],
+  access: "operate",
+  preset_ceiling: "auto",
+  vocabularies: [1, 2],
+};
+
+describe("reduceFapEvent", () => {
+  it("reduces V2 messages, streaming chunks, tool calls, plans, subagents, usage, config, requests, notices, and turns", () => {
+    let state = createInitialFapThreadState({ model: "claude-sonnet-4-5" });
+
+    const events: Delivered[] = [
+      { kind: "cursor", seq: 0 },
+      { kind: "info", v: 2, seq: 1, turn_id: "t1", at: "2026-12-11T00:00:00Z", title: "Refactor SDK" },
+      {
+        kind: "config",
+        v: 2,
+        seq: 2,
+        turn_id: "t1",
+        at: "2026-12-11T00:00:01Z",
+        options: [
+          { id: "model", currentValue: "claude-opus-4-6", options: ["claude-sonnet-4-5", "claude-opus-4-6"] },
+          { id: "reasoning", currentValue: "high", options: ["low", "medium", "high"] },
+        ],
+      },
+      { kind: "turn_started", seq: 3, turn_id: "t1", at: "2026-12-11T00:00:02Z", model: "claude-opus-4-6" },
+      {
+        kind: "message_chunk",
+        v: 2,
+        seq: 4,
+        turn_id: "t1",
+        at: "2026-12-11T00:00:03Z",
+        message_id: "m1",
+        role: "assistant",
+        content: { type: "text", text: "Hello " },
+      },
+      {
+        kind: "message_chunk",
+        v: 2,
+        seq: 5,
+        turn_id: "t1",
+        at: "2026-12-11T00:00:04Z",
+        message_id: "m1",
+        role: "assistant",
+        content: { type: "text", text: "world" },
+      },
+      {
+        kind: "tool_call",
+        v: 2,
+        seq: 6,
+        turn_id: "t1",
+        at: "2026-12-11T00:00:05Z",
+        tool_call_id: "tc1",
+        name: "bash",
+        title: "Run tests",
+        status: "in_progress",
+      },
+      {
+        kind: "tool_call_chunk",
+        v: 2,
+        seq: 7,
+        turn_id: "t1",
+        at: "2026-12-11T00:00:06Z",
+        tool_call_id: "tc1",
+        content: { type: "text", text: "PASS 12 tests" },
+      },
+      {
+        kind: "plan",
+        v: 2,
+        seq: 8,
+        turn_id: "t1",
+        at: "2026-12-11T00:00:07Z",
+        plan_id: "p1",
+        entries: [
+          { id: "s1", text: "Wire SDK", status: "completed" },
+          { id: "s2", text: "Build UI", status: "in_progress" },
+        ],
+      },
+      {
+        kind: "subagent",
+        v: 2,
+        seq: 9,
+        turn_id: "t1",
+        at: "2026-12-11T00:00:08Z",
+        thread: "sub-1",
+        title: "Verify build",
+        agent_type: "verifier",
+        state: "running",
+      },
+      {
+        kind: "request",
+        v: 2,
+        seq: 10,
+        turn_id: "t1",
+        at: "2026-12-11T00:00:09Z",
+        request_id: "req-1",
+        request_kind: "approval",
+        approval_kind: "command",
+        title: "Allow git push?",
+        description: "Push branch to origin",
+        options: [
+          { option_id: "allow", label: "Allow once", value: "allow" },
+          { option_id: "deny", label: "Deny", value: "deny" },
+        ],
+        blocking: true,
+      },
+      {
+        kind: "usage",
+        v: 2,
+        seq: 11,
+        turn_id: "t1",
+        at: "2026-12-11T00:00:10Z",
+        input_tokens: 1200,
+        output_tokens: 300,
+        total_tokens: 1500,
+        context_used: 45000,
+        context_size: 200000,
+        cost: { usd: 0.042, currency: "USD" },
+      },
+      {
+        kind: "notice",
+        v: 2,
+        seq: 12,
+        turn_id: "t1",
+        at: "2026-12-11T00:00:11Z",
+        severity: "warning",
+        title: "Context approaching 25%",
+      },
+    ];
+
+    for (const event of events) state = reduceFapEvent(state, event);
+
+    expect(state.title).toBe("Refactor SDK");
+    expect(state.turnStatus).toBe("running");
+    expect(state.config.model).toBe("claude-opus-4-6");
+    expect(state.config.reasoning).toBe("high");
+    expect(state.config.availableModels).toEqual(["claude-opus-4-6", "claude-sonnet-4-5"]);
+    expect(state.messages).toHaveLength(1);
+    expect(state.messages[0]).toMatchObject({ id: "m1", role: "assistant", text: "Hello world", streaming: true });
+    expect(state.toolCalls).toHaveLength(1);
+    expect(state.toolCalls[0]).toMatchObject({ id: "tc1", name: "bash", outputText: "PASS 12 tests", status: "in_progress" });
+    expect(state.plans).toHaveLength(1);
+    expect(state.plans[0]?.entries).toHaveLength(2);
+    expect(state.subagents).toHaveLength(1);
+    expect(state.subagents[0]).toMatchObject({ id: "sub-1", title: "Verify build", state: "running", cancellable: true });
+    expect(state.pendingRequests).toHaveLength(1);
+    expect(state.pendingRequests[0]?.options.map((opt) => opt.label)).toEqual(["Allow once", "Deny"]);
+    expect(state.usage).toMatchObject({ contextUsed: 45000, contextSize: 200000, totalTokens: 1500, costUsd: 0.042 });
+    expect(state.notices).toHaveLength(1);
+
+    // Resolve request, remove plan, finalize message, end turn
+    state = reduceFapEvent(state, {
+      kind: "request_resolved",
+      v: 2,
+      seq: 13,
+      turn_id: "t1",
+      at: "2026-12-11T00:00:12Z",
+      request_id: "req-1",
+      outcome: "answered",
+      answer: "allow",
+    });
+    state = reduceFapEvent(state, {
+      kind: "plan_removed",
+      v: 2,
+      seq: 14,
+      turn_id: "t1",
+      at: "2026-12-11T00:00:13Z",
+      plan_id: "p1",
+    });
+    state = reduceFapEvent(state, {
+      kind: "message",
+      v: 2,
+      seq: 15,
+      turn_id: "t1",
+      at: "2026-12-11T00:00:14Z",
+      message_id: "m1",
+      role: "assistant",
+      content: [{ type: "text", text: "Hello world!" }],
+    });
+    state = reduceFapEvent(state, {
+      kind: "turn_ended",
+      seq: 16,
+      turn_id: "t1",
+      at: "2026-12-11T00:00:15Z",
+      status: "success",
+      response: "Hello world!",
+    });
+
+    expect(state.pendingRequests).toHaveLength(0);
+    expect(state.plans).toHaveLength(0);
+    expect(state.messages[0]).toMatchObject({ id: "m1", text: "Hello world!", streaming: false });
+    expect(state.turnStatus).toBe("idle");
+    expect(state.interrupting).toBe(false);
+    expect(state.lastTurnStatus).toBe("success");
+  });
+});
+
+describe("useFapThread hook", () => {
+  let page: Page | undefined;
+
+  afterEach(async () => {
+    if (page !== undefined) {
+      await page.close();
+      page = undefined;
+    }
+  });
+
+  async function mountHook(options: UseFapThreadOptions): Promise<{ latest: () => UseFapThreadResult }> {
+    page = openPage("https://ovis.test/");
+    let current!: UseFapThreadResult;
+    function Harness() {
+      current = useFapThread(options);
+      return null;
+    }
+    await page.render(createElement(Harness));
+    return { latest: () => current };
+  }
+
+  it("reports unavailable gracefully when FAP is not offered on the host", async () => {
+    const support = linkSupport(
+      () => {
+        const fake = fakeSocket();
+        queueMicrotask(() => fake.refuse());
+        return fake.socket;
+      },
+      async () => 200,
+      () => true,
+    );
+
+    const { latest } = await mountHook({ threadId: "thr-1", bootId: "boot-old", support });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(latest().connectionStatus).toBe("unavailable");
+    expect(latest().unavailable).toEqual({ reason: "not_offered" });
+  });
+
+  it("sets optimistic interrupting state immediately on interrupt() and clears on turn_ended", async () => {
+    const fake = fakeSocket();
+    const support = linkSupport(
+      () => {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+
+    const { latest } = await mountHook({ threadId: "thr-int", bootId: "boot-1", support });
+
+    const helloFrame = await fake.next();
+    expect(helloFrame["method"]).toBe("hello");
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: helloFrame["id"], result: FULL_HELLO });
+    });
+
+    const subFrame = await fake.next();
+    expect(subFrame).toMatchObject({ method: "subscribe", params: { thread: "thr-int", replay: true, vocabulary: 2 } });
+    const subId = subFrame["id"] as number;
+    await fake.next(); // initial credit frame
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: subId, result: { sub: subId } });
+      fake.answer({ jsonrpc: "2.0", method: "event", params: { sub: subId, event: { kind: "cursor", seq: 0 } } });
+      fake.answer({
+        jsonrpc: "2.0",
+        method: "event",
+        params: { sub: subId, event: { kind: "turn_started", seq: 1, turn_id: "t1", at: "2026-12-11T00:00:00Z", model: "claude-opus-4-6" } },
+      });
+    });
+
+    expect(latest().state.turnStatus).toBe("running");
+    expect(latest().state.interrupting).toBe(false);
+
+    // Click interrupt: UI enters optimistic interrupting state BEFORE RPC reply arrives.
+    let interruptPromise!: Promise<void>;
+    await act(async () => {
+      interruptPromise = latest().interrupt();
+    });
+    expect(latest().state.interrupting).toBe(true);
+
+    const interruptFrame = await fake.next();
+    expect(interruptFrame).toMatchObject({ method: "call", params: { op: "thread_interrupt", params: { thread: "thr-int" } } });
+
+    // RPC resolves, but claude-sdk teardown hasn't emitted turn_ended yet -> still interrupting.
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: interruptFrame["id"], result: { kind: "ok" } });
+      await interruptPromise;
+    });
+    expect(latest().state.interrupting).toBe(true);
+
+    // Once turn_ended arrives, interrupting clears.
+    await act(async () => {
+      fake.answer({
+        jsonrpc: "2.0",
+        method: "event",
+        params: {
+          sub: subId,
+          event: { kind: "turn_ended", seq: 2, turn_id: "t1", at: "2026-12-11T00:00:01Z", status: "interrupted", response: "" },
+        },
+      });
+    });
+    expect(latest().state.interrupting).toBe(false);
+    expect(latest().state.turnStatus).toBe("idle");
+  });
+
+  it("handles openInTerminal takeover, writes_held, and releaseHandoff through @ovis/sdk", async () => {
+    const fake = fakeSocket();
+    const fetchCalls: { path: string; method: string; body: unknown }[] = [];
+    const customTransport: Transport = {
+      kind: "native",
+      async fetch(input, init) {
+        const path = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        fetchCalls.push({ path, method: init?.method ?? "GET", body });
+        if (path === "/api/fap/handoff-terminal") {
+          return Response.json({
+            ok: true,
+            workspaceId: "ws-1",
+            tabId: "tab-1",
+            paneId: "pane-99",
+            mode: "takeover",
+            requiresLock: true,
+            warning: "Exclusive terminal takeover active.",
+          });
+        }
+        if (path === "/api/fap/release-handoff") {
+          return Response.json({ ok: true, released: true, thread: "thr-h" });
+        }
+        return Response.json({ ok: true });
+      },
+      openSocket: () => fake.socket,
+      openEventSource: () => ({ readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener() {}, close() {} }),
+      resourceUrl: (path) => path,
+    };
+
+    const support = linkSupport(
+      () => {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+
+    const { latest } = await mountHook({
+      threadId: "thr-h",
+      bootId: "boot-1",
+      support,
+      transport: customTransport,
+    });
+
+    const helloFrame = await fake.next();
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: helloFrame["id"], result: FULL_HELLO });
+    });
+    const subFrame = await fake.next();
+    await fake.next();
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: subFrame["id"], result: { sub: subFrame["id"] } });
+    });
+
+    let result: unknown;
+    await act(async () => {
+      result = await latest().openInTerminal("takeover");
+    });
+
+    expect(result).toMatchObject({
+      workspaceId: "ws-1",
+      tabId: "tab-1",
+      paneId: "pane-99",
+      mode: "takeover",
+      warning: "Exclusive terminal takeover active.",
+    });
+    expect(latest().writesHeld).toMatchObject({ paneId: "pane-99", reason: "handed_off_to_pane" });
+    expect(fetchCalls[0]).toEqual({
+      path: "/api/fap/handoff-terminal",
+      method: "POST",
+      body: { thread: "thr-h", mode: "takeover" },
+    });
+
+    await act(async () => {
+      await latest().releaseHandoff();
+    });
+    expect(latest().writesHeld).toBeUndefined();
+    expect(fetchCalls[1]).toEqual({
+      path: "/api/fap/release-handoff",
+      method: "POST",
+      body: { thread: "thr-h", paneId: "pane-99" },
+    });
+  });
+
+  it("handles writes_held returned on send and surfaces read-only access", async () => {
+    const fake = fakeSocket();
+    const support = linkSupport(
+      () => {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+
+    const { latest } = await mountHook({ threadId: "thr-rw", bootId: "boot-1", support });
+    const helloFrame = await fake.next();
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: helloFrame["id"], result: FULL_HELLO });
+    });
+    const subFrame = await fake.next();
+    await fake.next();
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: subFrame["id"], result: { sub: subFrame["id"] } });
+    });
+
+    let sendPromise!: Promise<void>;
+    await act(async () => {
+      sendPromise = latest().send("hello");
+    });
+    const callFrame = await fake.next();
+    expect(callFrame).toMatchObject({ method: "call", params: { op: "thread_send" } });
+    await act(async () => {
+      fake.answer({
+        jsonrpc: "2.0",
+        id: callFrame["id"],
+        result: {
+          kind: "error",
+          error: {
+            code: "writes_held",
+            message: "Handed off to terminal pane",
+            details: { reason: "handed_off_to_pane", pane_id: "pane-42" },
+          },
+        },
+      });
+      await sendPromise;
+    });
+
+    expect(latest().writesHeld).toEqual({
+      reason: "handed_off_to_pane",
+      paneId: "pane-42",
+      message: "Handed off to terminal pane",
+    });
+  });
+});
