@@ -227,7 +227,6 @@ describe("herdr socket", () => {
   // subscription: a second subscribe on an open one is ignored, so it reopens with the full set.
   const UNIX_CONNECT_ALLOWED: Record<string, string> = {
     [`${host}/herdr/legacy/socket.ts`]: "the one client of herdr's socket, behind client.ts's wrappers: one connection per call, plus subscribeEvents",
-    [`${host}/herdr-host/herdr-marker.ts`]: "a liveness probe: connects and ends at once, sends no request",
     [`${host}/account/recovery.ts`]: "ovis recover's own private recovery socket in this PC's state folder, not herdr's",
     [SOCKET_TRANSPORT]: "herdr-core's socket, not herdr's: a line that never starts a core, for a client that must not",
     [`${host}/agents/prime/prime.ts`]: "Prime Agent's daemon socket, not herdr's: one read-only `list` per connection, named by the kernel as the pane's TUI's peer",

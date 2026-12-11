@@ -2,6 +2,9 @@ import { herdrSocketPath, type HerdrSubscription, type SubscribeHandlers, type S
 import { servedWire, wireCall, wireSubscription } from "./wire.ts";
 import { socketAccepts, socketAddress, socketCall, socketMayListen, socketSubscribe } from "./legacy/socket.ts";
 
+/** Whether nobody listens on a herdr socket file a killed herdr left behind (legacy/socket.ts): the remote entry's check before it starts a new daemon. */
+export { refusedSocket } from "./legacy/socket.ts";
+
 /**
  * The runtime selector: which runtime answers a call to `socketPath`. A runtime served in this process under that
  * address (herdr-core, wire.ts) answers it there; any other address is dialled as herdr's socket (legacy/socket.ts).
