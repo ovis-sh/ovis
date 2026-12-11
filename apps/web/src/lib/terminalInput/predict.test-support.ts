@@ -52,7 +52,7 @@ export interface PredictHarness {
   readonly clock: ReturnType<typeof manualClock>;
   /** what the screen and the mount say now: the setting, a view scrolled back, a gate the mount closes, frames asked
    *  for, the rows read (one a decision), and the pane's lifetime (a reset, input this page did not type) */
-  readonly state: { mode: PredictiveEcho; scrolledBack: boolean; closed: boolean; shared: boolean; frames: number; rowReads: number; lifetime: number };
+  readonly state: { mode: PredictiveEcho; scrolledBack: boolean; closed: boolean; viewers: "sole" | "shared" | "unknown"; frames: number; rowReads: number; lifetime: number };
   server(bytes: string): void;
   arrive(bytes: string): void;
   parse(): void;
@@ -67,14 +67,16 @@ export interface PredictHarness {
 export async function predictHarness({ cols = 40, rows = 6, mode = "always" as PredictiveEcho } = {}): Promise<PredictHarness> {
   const vt = await GhosttyVt.create(cols, rows);
   const clock = manualClock();
-  const state = { mode, scrolledBack: false, closed: false, shared: false, frames: 0, rowReads: 0, lifetime: 0 };
+  const state = { mode, scrolledBack: false, closed: false, viewers: "sole" as "sole" | "shared" | "unknown", frames: 0, rowReads: 0, lifetime: 0 };
   let received = 0;
   let parsed = 0;
   let editorEnds = 0;
+  let editorStarted = 0;
   const queued: { seq: number; bytes: string }[] = [];
-  const write = (bytes: string, seq: number): void => {
+  const write = (bytes: string, seq: number, live = true): void => {
     vt.write(bytes);
     editorEnds += bytes.split("\x1b[?2004l").length - 1;
+    if (live && bytes.includes("\x1b[?2004h")) editorStarted = seq;
     parsed = Math.max(parsed, seq);
   };
   const cells = (y: number) => vt.rowCells(vt.history().scrollback + y);
@@ -87,7 +89,8 @@ export async function predictHarness({ cols = 40, rows = 6, mode = "always" as P
     received: () => received,
     parsed: () => parsed,
     lifetime: () => state.lifetime,
-    shared: () => state.shared,
+    lineEditorStarted: () => editorStarted,
+    viewers: () => state.viewers,
     mode: () => state.mode,
     requestFrame: () => { state.frames++; },
   };
@@ -100,7 +103,7 @@ export async function predictHarness({ cols = 40, rows = 6, mode = "always" as P
     server: (bytes) => write(bytes, ++received),
     arrive: (bytes) => { queued.push({ seq: ++received, bytes }); },
     parse: () => { for (const { seq, bytes } of queued.splice(0)) write(bytes, seq); },
-    replay: (bytes) => { const seq = ++received; predictor.drop(); write(bytes, seq); },
+    replay: (bytes) => { const seq = ++received; predictor.drop(); write(bytes, seq, false); },
     type: (data, predictable = true) => predictor.typed(data, predictable),
     frame(): Drawn {
       const patch = predictor.frame();

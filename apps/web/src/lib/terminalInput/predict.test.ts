@@ -324,7 +324,16 @@ describe("mismatch and expiry", () => {
     h.server("l");
     h.frame();
     h.type("s");
-    expect(h.frame().rows[0]).toBe("$ ls");
+    expect(h.frame().rows[0]).toBe("$ l");
+    h.type("\r");
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    h.type("a");
+    h.frame();
+    h.server("a");
+    h.frame();
+    h.type("b");
+    expect(h.frame().rows[1]).toBe("$ ab");
   });
 
   test("a drawn prediction that outlives four round trips is erased by a frame it asks for, and prediction stops until the next prompt", async () => {
@@ -490,7 +499,11 @@ describe("output as it arrives", () => {
     const h = await confirmedPrompt();
     h.type("s");
     expect(h.frame().rows[0]).toBe("$ ls");
-    h.state.shared = true;
+    h.state.viewers = "shared";
+    expect(patchCells(h.frame().patch)).toEqual([]);
+    h.state.viewers = "sole";
+    h.state.viewers = "unknown";
+    h.type("t");
     expect(patchCells(h.frame().patch)).toEqual([]);
   });
 
@@ -537,16 +550,70 @@ describe("output as it arrives", () => {
     h.server("\x1b[?2004h");
     h.frame();
     expect(h.predictor.status()).toBe("fast");
-    h.state.shared = true;
+    h.state.viewers = "shared";
     h.frame();
     expect(h.predictor.status()).toBe("viewer");
-    h.state.shared = false;
+    h.state.viewers = "unknown";
+    h.frame();
+    expect(h.predictor.status()).toBe("unverified");
+    h.state.viewers = "sole";
     h.state.mode = "always";
     h.frame();
     expect(h.predictor.status()).toBe("active");
     h.state.mode = "off";
     h.frame();
     expect(h.predictor.status()).toBe("off");
+  });
+});
+
+describe("fresh prompts", () => {
+  test("after Enter, a key at whatever reads next starts nothing until a new prompt turned bracketed paste on (the command's own echo still in flight)", async () => {
+    const h = await confirmedPrompt();
+    const { frame, seen } = recorder(h);
+    h.type("x");
+    frame();
+    h.type("\r");
+    h.type("x");
+    frame();
+    h.server("x");
+    frame();
+    h.type("y");
+    frame();
+    expect(patchCells(seen[0]!.patch)).toEqual(["0:3:x"]);
+    expect(seen.slice(1).map((drawn) => patchCells(drawn.patch))).toEqual([[], [], []]);
+  });
+
+  test("the first line after an attach waits for a prompt drawn live: a replayed prompt starts nothing", async () => {
+    const h = await harness();
+    h.replay(PROMPT);
+    h.type("l");
+    h.frame();
+    h.server("l");
+    h.frame();
+    h.type("s");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+    h.type("\r");
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    h.type("c");
+    h.frame();
+    h.server("c");
+    h.frame();
+    h.type("d");
+    expect(patchCells(h.frame().patch)).toEqual(["1:3:d"]);
+  });
+
+  test("a key typed and erased with a frame between: the insertion's echo never shows", async () => {
+    const h = await confirmedPrompt();
+    const { frame, seen } = recorder(h);
+    h.type("x");
+    h.type("\x7f");
+    frame();
+    h.server("x");
+    frame();
+    h.server("\b \b");
+    frame();
+    expect(seen.map((drawn) => drawn.rows[0])).toEqual(["$ l", "$ l", "$ l"]);
   });
 });
 

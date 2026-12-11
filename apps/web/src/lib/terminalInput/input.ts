@@ -57,11 +57,12 @@ export interface TerminalInputHost {
   lineEditor?(): boolean;
   lineEditorEnds?(): number;
   // Output frames of the pane: the last one's receive number, and the highest one parsed; a count that moves when the
-  // screen or its typists change; another device viewing the pane.
+  // screen or its typists change; who views the pane; the last live frame that turned bracketed paste on.
   outputReceived?(): number;
   outputParsed?(): number;
   predictionLifetime?(): number;
-  predictionShared?(): boolean;
+  predictionViewers?(): "sole" | "shared" | "unknown";
+  lineEditorStarted?(): number;
   hasSelection?(): boolean;
   selectionText?(): string;
   selectAll?(): void;
@@ -163,7 +164,8 @@ export class TerminalInput {
       received: () => host.outputReceived?.() ?? 0,
       parsed: () => host.outputParsed?.() ?? 0,
       lifetime: () => host.predictionLifetime?.() ?? 0,
-      shared: () => host.predictionShared?.() ?? false,
+      viewers: () => host.predictionViewers?.() ?? "unknown",
+      lineEditorStarted: () => host.lineEditorStarted?.() ?? 0,
       open: () => (host.predictionOpen?.() ?? false) && !(host.secretUp?.() ?? false) && !this._composition.isComposing,
       mode: () => host.predictiveEcho?.() ?? "off",
       requestFrame: () => host.requestFrame?.(),
@@ -237,6 +239,8 @@ export class TerminalInput {
   public dropPredictions(): void { this.predictor.drop(); }
   /** why typing is drawn ahead of its echo or not, as the last frame found */
   public predictionStatus(): PredictStatus { return this.predictor.status(); }
+  /** a guess waits to be judged: output parsed may change what it draws */
+  public predictionPending(): boolean { return this.predictor.pending(); }
 
   public input(data: string, wasUserInput = true): void {
     this._composition.clearTextarea();

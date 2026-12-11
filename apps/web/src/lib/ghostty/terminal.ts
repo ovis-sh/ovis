@@ -57,11 +57,11 @@ export interface GhosttyTerminalOptions {
   predictiveEchoUnderline?: () => boolean;
   /** the mount lets typing be drawn ahead of its echo now: a pane this device types into, no draft held for it */
   predictionAllowed?: () => boolean;
-  /** another device views the pane (it may type into it) */
-  predictionShared?: () => boolean;
+  /** who views the pane, as the PC says: `unknown` until a PC that counts its viewers says (useTerminalMount.ts) */
+  predictionViewers?: () => "sole" | "shared" | "unknown";
   /** a count the mount moves when input this page did not type left for the pane, or another client sized it */
   predictionLifetime?: () => number;
-  /** why typing is drawn ahead of its echo or not, told when it changes (Settings shows the pane in use's) */
+  /** why typing is drawn ahead of its echo or not, told at every frame (Settings shows the pane in use's) */
   onPredictionStatus?: (status: PredictStatus) => void;
 }
 
@@ -112,7 +112,13 @@ export class GhosttyTerminal {
   private resets = 0;
   /** the last write ended in ESC: a RIS split across writes still counts */
   private escPending = false;
-  private predictionStatus: PredictStatus | null = null;
+  /** times the program turned bracketed paste on, the count at the last frame parsed, and the receive number of the last
+   *  live frame that turned it on: a prompt the line editor drew anew */
+  private lineEditorStarts = 0;
+  private startsAtParse = 0;
+  private lineEditorStarted = 0;
+  /** frames received that are not the pane's live output (a replay, another stream, a watched view), until parsed */
+  private readonly notLive = new Set<number>();
 
   private readonly onDataEmitter = new Emitter<string>();
   private readonly onBinaryEmitter = new Emitter<string>();
@@ -207,6 +213,10 @@ export class GhosttyTerminal {
       return false;
     });
     this.parser.registerCsiHandler({ intermediates: "!", final: "p" }, () => { this.resets++; return false; });
+    this.parser.registerCsiHandler({ prefix: "?", final: "h" }, (params) => {
+      if (params.some((param) => param === 2004)) this.lineEditorStarts++;
+      return false;
+    });
     answerModesAsXterm(this.parser, () => this.textarea ? this.textarea.ownerDocument.activeElement === this.textarea : null, (data) => this.reply(data));
     this.options = new Proxy(values, {
       set: (target, key, value) => {
@@ -383,7 +393,8 @@ export class GhosttyTerminal {
       outputReceived: () => this.outputReceived,
       outputParsed: () => this.outputParsed,
       predictionLifetime: () => this.resets + (this.options.predictionLifetime?.() ?? 0),
-      predictionShared: () => this.options.predictionShared?.() ?? false,
+      predictionViewers: () => this.options.predictionViewers?.() ?? "unknown",
+      lineEditorStarted: () => this.lineEditorStarted,
       macOptionClickForcesSelection: this.options.macOptionClickForcesSelection,
     });
     this.inputLayer = input;
@@ -743,7 +754,7 @@ export class GhosttyTerminal {
         if (this.inputLayer) this.inputLayer.disableStdin = this.options.disableStdin || this.broken;
         break;
       case "cursorBlink": case "cursorStyle": case "macOptionClickForcesSelection": case "secretUp":
-      case "predictiveEcho": case "predictiveEchoUnderline": case "predictionAllowed": case "predictionShared": case "predictionLifetime": case "onPredictionStatus":
+      case "predictiveEcho": case "predictiveEchoUnderline": case "predictionAllowed": case "predictionViewers": case "predictionLifetime": case "onPredictionStatus":
       case "wordSeparator": break;
     }
   }
@@ -781,14 +792,20 @@ export class GhosttyTerminal {
    */
   noteOutputReceived(seq: number, live: boolean): void {
     this.outputReceived = Math.max(this.outputReceived, seq);
-    if (!live) this.dropPredictions();
+    if (live) return;
+    this.notLive.add(seq);
+    this.dropPredictions();
   }
 
   /** the frame received as `seq` is parsed, image conversions included */
   noteOutputParsed(seq: number): void {
+    const live = !this.notLive.delete(seq);
+    if (this.lineEditorStarts !== this.startsAtParse && live) this.lineEditorStarted = seq;
+    this.startsAtParse = this.lineEditorStarts;
     if (seq <= this.outputParsed) return;
     this.outputParsed = seq;
-    this.schedule();
+    // only a guess waiting to be judged needs this frame: output's own frame is paced through a flood (frames.ts)
+    if (this.inputLayer?.predictionPending()) this.schedule();
   }
 
   private cursorInView(): { x: number; y: number } | null {
@@ -923,11 +940,8 @@ export class GhosttyTerminal {
     try {
       // judged against the screen this frame shows, so a wrong guess goes in the same frame that shows the echo
       renderer.setPatch(this.inputLayer?.predictFrame() ?? NO_PREDICTION, this.options.predictiveEchoUnderline?.() ?? true);
-      const status = this.inputLayer?.predictionStatus() ?? null;
-      if (status !== null && status !== this.predictionStatus) {
-        this.predictionStatus = status;
-        this.options.onPredictionStatus?.(status);
-      }
+      const status = this.inputLayer?.predictionStatus();
+      if (status !== undefined) this.options.onPredictionStatus?.(status);
       const hadOutput = this.written;
       const drawn = this.selection?.drawnSelection() ?? null;
       if (this.nativeScrollOn && !vt.alternate()) {

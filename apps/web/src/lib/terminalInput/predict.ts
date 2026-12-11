@@ -45,14 +45,16 @@ export interface PredictScreen {
   /** a count that moves when the pane's screen or its typists change: a terminal reset, input this page did not type,
    *  another client sizing it */
   lifetime(): number;
-  /** another device views the pane (it may type into it): nothing is drawn */
-  shared(): boolean;
+  /** who views the pane, as the PC says (`unknown` until a PC that counts its viewers says): only `sole` draws */
+  viewers(): "sole" | "shared" | "unknown";
+  /** the receive number of the last live frame that turned bracketed paste on: a prompt the line editor drew anew */
+  lineEditorStarted(): number;
   mode(): PredictiveEcho;
   requestFrame(): void;
 }
 
 /** why guesses are drawn or not, for Settings: `active` draws them once a line is confirmed */
-export type PredictStatus = "active" | "off" | "viewer" | "editor" | "fast";
+export type PredictStatus = "active" | "off" | "viewer" | "unverified" | "editor" | "fast";
 
 export interface PredictedCell { readonly x: number; readonly text: string }
 /** what a frame draws over the screen: guessed cells by row, and the cursor where the guesses leave it, if elsewhere */
@@ -137,12 +139,14 @@ export class EchoPredictor {
   private autoOn = false;
   private timer: unknown = null;
   private shownStatus: PredictStatus = "off";
+  /** the receive number when the last epoch ended (or the pane was attached): only a prompt drawn after it starts one */
+  private promptAfter = 0;
 
   constructor(private readonly screen: PredictScreen, private readonly timers: ReadTimers) {}
 
   /** a key that left for the pane (`predictable`: plain typing entered as such, not a chord, a paste or a named key) */
   typed(data: string, predictable: boolean): void {
-    if (this.screen.mode() === "off" || !this.screen.lineEditor() || this.screen.shared()) { this.drop(); return; }
+    if (this.screen.mode() === "off" || !this.screen.lineEditor() || this.screen.viewers() !== "sole") { this.drop(); return; }
     this.resume();
     switch (this.state.kind) {
       case "suspended": return;
@@ -152,8 +156,9 @@ export class EchoPredictor {
     const current = this.state.kind === "epoch" && this.state.epoch.editorEnds === this.screen.lineEditorEnds()
       && this.state.epoch.lifetime === this.screen.lifetime() ? this.state.epoch : null;
     // a screen behind what arrived is no place to start a line from
-    const behind = this.screen.parsed() < this.screen.received();
-    const epoch = edit === null ? null : current ?? (behind ? null : this.begin());
+    // and a new line starts only at a prompt drawn after the last one ended: not on the previous command's late echo
+    const fresh = this.screen.parsed() >= this.screen.received() && this.screen.lineEditorStarted() > this.promptAfter;
+    const epoch = edit === null ? null : current ?? (fresh ? this.begin() : null);
     if (edit === null || epoch === null || !this.apply(epoch, edit)) { this.drop(); return; }
     this.screen.requestFrame();
   }
@@ -161,8 +166,9 @@ export class EchoPredictor {
   /** Run as a frame is drawn, before its rows are painted: judges the guesses against the screen and returns the patch. */
   frame(): PredictionPatch {
     const mode = this.screen.mode();
-    this.shownStatus = mode === "off" ? "off" : this.screen.shared() ? "viewer" : !this.screen.lineEditor() ? "editor"
-      : mode === "auto" && !this.autoOn ? "fast" : "active";
+    const viewers = this.screen.viewers();
+    this.shownStatus = mode === "off" ? "off" : viewers === "shared" ? "viewer" : viewers === "unknown" ? "unverified"
+      : !this.screen.lineEditor() ? "editor" : mode === "auto" && !this.autoOn ? "fast" : "active";
     if (mode === "off") { this.end(); return NO_PREDICTION; }
     this.resume();
     const at = this.screen.cursor();
@@ -175,6 +181,9 @@ export class EchoPredictor {
 
   /** why guesses are drawn or not, as the last frame found */
   status(): PredictStatus { return this.shownStatus; }
+
+  /** an epoch waits to be judged: output parsed may change what it draws */
+  pending(): boolean { return this.state.kind === "epoch"; }
 
   /** a new attach, a replay, a resize, a composition: every guess goes in a frame asked for now, and the next key waits;
    *  a stop after a wrong guess stays (only the line editor stopping and starting lifts it) */
@@ -259,7 +268,7 @@ export class EchoPredictor {
 
   private judge(epoch: Epoch, at: { readonly x: number; readonly y: number }): PredictionPatch {
     const row = this.screen.row(epoch.y);
-    if (!this.screen.open() || !this.screen.lineEditor() || this.screen.shared() || this.screen.lineEditorEnds() !== epoch.editorEnds
+    if (!this.screen.open() || !this.screen.lineEditor() || this.screen.viewers() !== "sole" || this.screen.lineEditorEnds() !== epoch.editorEnds
       || this.screen.lifetime() !== epoch.lifetime || at.y !== epoch.y
       || row.slice(0, epoch.anchor).map((cell) => cell.text || " ").join("") !== epoch.prompt) {
       this.end();
@@ -277,11 +286,14 @@ export class EchoPredictor {
       const passed = live && at.x > x;
       // an echo on its way may show an earlier guess first; past the cursor, never what the cell showed before them
       const catching = guess.earlier.includes(shown) || (!passed && shown === guess.original);
-      if (shown === guess.text) {
+      // a cell settles only on output received after its key: one that already shows the guess (an erase over a blank)
+      // keeps covering it, so an echo still on its way never shows through
+      if (shown === guess.text && live) {
         epoch.guesses.delete(x);
-        if (live) this.sample(now - guess.sentAt);
+        this.sample(now - guess.sentAt);
         if (guess.witness && passed) epoch.confirmed = true;
-      } else if (!catching || now >= guess.expires) wrong = true;
+      } else if (shown !== guess.text && (!catching || now >= guess.expires)) wrong = true;
+      else if (shown === guess.text && now >= guess.expires) epoch.guesses.delete(x);
     }
     const cursorX = epoch.anchor + epoch.cur;
     if (epoch.cursorPending) {
@@ -326,5 +338,6 @@ export class EchoPredictor {
   private end(): void {
     this.disarm();
     this.state = IDLE;
+    this.promptAfter = this.screen.received();
   }
 }

@@ -23,6 +23,15 @@ export function createSessionListeners(m: TerminalMount) {
   /** the stream the pane's output comes in now (`flow.stream_id`), and every stream seen: a frame of an older one is no live output */
   let outputStream: string | undefined;
   const streams = new Set<string>();
+  /** Numbers an output frame of the pane as it arrives: another stream, an older one, a replay or a watched view is no
+   *  live output, which ends the guesses at once. */
+  const numberOutput = (stream: string | undefined, maybeLive: boolean): number => {
+    const newStream = stream !== undefined && !streams.has(stream);
+    if (newStream) { streams.add(stream); outputStream = stream; }
+    const seq = ++m.outputFramesReceived;
+    term.noteOutputReceived(seq, maybeLive && (stream === undefined || stream === outputStream) && !(newStream && streams.size > 1));
+    return seq;
+  };
   let off: (() => void) | null = null;
   let offCarrier: (() => void) | null = null;
   let offDisconnect: (() => void) | null = null;
@@ -61,6 +70,11 @@ export function createSessionListeners(m: TerminalMount) {
         && chatMountedRef.current && document.visibilityState !== "hidden") {
         chatDeltaRef.current?.(message);
       }
+      // numbered as it arrives, before the readiness it brings can send a held key (noteInputReady): only frames received
+      // after a key can echo it (terminalInput/predict.ts)
+      const outputSeq = message.type === "pty-data" && message.pane_id === paneRef.current && !releasedRef.current ? numberOutput(message.flow?.stream_id, message.replay !== true)
+        : message.type === "watch-data" && message.pane_id === paneRef.current && releasedRef.current && watchingRef.current && presentedRef.current ? numberOutput(undefined, false)
+          : null;
       noteInputReady();
       // the attach an idle pane started for typing will not take it (held, stalled, failed, ended): the typing is
       // held as typing offline is, and never goes by itself when a later attach takes input
@@ -89,13 +103,7 @@ export function createSessionListeners(m: TerminalMount) {
         // raw pty bytes: append, never repaint, so xterm keeps the screen and selection
         const acknowledge = socket.outputAcknowledgement(message);
         const owner = message.pane_id;
-        // numbered as it arrives: only frames received after a key, of the pane's current stream and no replay, can echo it
-        // (terminalInput/predict.ts); another stream, an older one or a replay ends the guesses at once
-        const stream = message.flow?.stream_id;
-        const newStream = stream !== undefined && !streams.has(stream);
-        if (newStream) { streams.add(stream); outputStream = stream; }
-        const seq = ++m.outputFramesReceived;
-        term.noteOutputReceived(seq, message.replay !== true && (stream === undefined || stream === outputStream) && !(newStream && streams.size > 1));
+        const seq = outputSeq!;
         if (message.replay === true && m.recoveringPane === owner) {
           if (m.joinReplay) m.joinReplay = false;
           else if (m.rejoin) {
@@ -180,7 +188,9 @@ export function createSessionListeners(m: TerminalMount) {
         // a masked prompt drawn while the tab only watches: what is typed to take the pane back is not kept for it
         const stream = m.outputOwner;
         m.unreadWatched = m.unreadWatched?.pane === owner && m.unreadWatched.owner === stream ? { ...m.unreadWatched, frames: m.unreadWatched.frames + 1 } : { pane: owner, owner: stream, frames: 1 };
+        const seq = outputSeq!;
         writeOutput(message.data, false, () => {
+          term.noteOutputParsed(seq);
           if (m.unreadWatched?.pane === owner && m.unreadWatched.owner === stream) m.unreadWatched = m.unreadWatched.frames > 1 ? { ...m.unreadWatched, frames: m.unreadWatched.frames - 1 } : null;
           if (!m.disposed && paneRef.current === owner && releasedRef.current) secretRef.current = secretScreen.read(owner);
         });
