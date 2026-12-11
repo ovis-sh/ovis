@@ -1,0 +1,27 @@
+Red run (recorded 2026-12-11 via dori heavy; no commit rewritten): on this commit's parent 75ca7e77c the slow-reader test of
+bridge-channel.test.ts failed intermittently: 1 failure in the affected suites (r2v60b), 5 in 10 file runs (r2v60c), 1 in 90
+(r2diag). A diagnostic build logging each close showed the bridge's transport closing ("done"), then the app's side seeing
+the connection end without its last frames, which the bridge's raw socket.end() had cut off:
+
+== failing run (lines 343..361)
+(pass) the bridge channel's byte limits > reads no more of a caller while its channel opens than what was already on its way, and ends it at the deadline [509.68ms]
+DIAG transport.close code=1000 reason=done at close (packages/mux/relay-e2ee.ts:180:12) | at close (packages/crypto/vendor/paseo-e2ee/secure-channel.ts:1119:22)
+DIAG transport.ended closed=true at close (apps/host/services/machines/bridge-channel.ts:304:46) | at end (unknown)
+DIAG transport.ended closed=false at close (apps/host/services/machines/bridge-channel.ts:364:44)
+DIAG pipe.close at onclose (apps/host/services/machines/bridge-channel.ts:357:27) | at onclose (packages/mux/relay-e2ee.ts:277:25)
+229 |       },
+230 |       close() { done.resolve(); },
+231 |     } });
+232 |     stops.push(() => client.terminate());
+233 |     await done.promise;
+234 |     expect(received).toBe(total);
+                           ^
+error: expect(received).toBe(expected)
+
+Expected: 67108864
+Received: 66570496
+
+      at <anonymous> (apps/host/services/machines/bridge-channel.test.ts:234:22)
+(fail) the bridge channel's byte limits > holds a bounded number of bytes for a caller that reads slower than the bridge sends [1074.94ms]
+
+Green on this commit: bridge-channel.test.ts --rerun-each 30: 270 pass, 0 fail.
