@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { HcError } from "../../../packages/hc/connection.ts";
 import { FakeHcCore } from "../../../packages/hc/core.fake.ts";
 import { coreConnection, type RuntimeAgents, startRuntime } from "./runtime.ts";
 
@@ -54,7 +55,10 @@ it.skipIf(process.platform === "win32")("keeps the line on the core whose lock i
   process.env["HC_SOCKET"] = other;
   await before.close();
   await fake(first, 101);
-  expect((await coreConnection().call("server.status", {})).pid).toBe(101);
+  // a call the ending line still took is refused with it (`closed`); the one after opens the new line
+  const status = () => coreConnection().call("server.status", {});
+  const after = await status().catch((error: unknown) => error instanceof HcError && error.kind === "closed" ? status() : Promise.reject(error));
+  expect(after.pid).toBe(101);
 });
 
 it.skipIf(process.platform === "win32")("keeps the next server out while the one that holds the core is still stopping, and lets it in once that one is done", async () => {
