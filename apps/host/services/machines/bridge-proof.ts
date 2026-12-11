@@ -100,7 +100,7 @@ export async function provenTunnel(ssh: SshConnection, descriptor: BridgeDescrip
  * be saved throws, and nothing is sent. A PC reached without the channel is recorded as a fallback PC
  * (Machine.bridge_fallback), with a line in the log that names no secret.
  */
-export async function reachBridge(ssh: SshConnection, descriptor: BridgeDescriptor, pc: { machine: Machine; channelUpdate?: (descriptor: BridgeDescriptor) => boolean; remoteIdentity?: string } | undefined,
+export async function reachBridge(ssh: SshConnection, descriptor: BridgeDescriptor, pc: { machine: Machine; channelUpdate?: ((descriptor: BridgeDescriptor) => boolean) | undefined; remoteIdentity?: string | undefined } | undefined,
   pins: BridgePins, changed: () => void): Promise<{ url: string; token: string }> {
   const machine = pc?.machine;
   const pin = pc?.remoteIdentity && typeof descriptor.socket_path === "string" ? remotePin(pc.remoteIdentity, descriptor.socket_path) : undefined;
