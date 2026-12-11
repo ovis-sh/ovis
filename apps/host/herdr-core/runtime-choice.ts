@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
-import type { HerdrCoreFacts, HerdrRuntimeFacts, RuntimeLock, RuntimeSource } from "../../../packages/protocol/machines.ts";
+import type { HerdrCoreFacts, HerdrRuntimeFacts, RuntimeFallback, RuntimeLock, RuntimeSource } from "../../../packages/protocol/machines.ts";
 import { herdrConfigPath } from "../../../packages/hc/config-file.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { coreSocket } from "../../../packages/hc/core-socket.ts";
@@ -134,7 +134,7 @@ export interface RuntimeServiceOptions {
   port: number;
   serving: Runtime;
   source: RuntimeSource;
-  fallback?: "no_herdr_core";
+  fallback?: RuntimeFallback;
   env: Env;
   core: () => HerdrCoreFacts | undefined;
   restart: (id: string) => void;

@@ -53,7 +53,7 @@ import { bridgePins } from "./herdr-core/pin-label.ts";
 import { herdrCoreFacts, rediscoverHc } from "./herdr-core/discovery.ts";
 import { HC_RELEASE, hcInstallTarget, installHc } from "./herdr-core/install.ts";
 import { userHome } from "../../packages/protocol/user-home.ts";
-import { LOCAL_MACHINE, WINDOW_SECRET_ENV } from "../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE, type RuntimeFallback, WINDOW_SECRET_ENV } from "../../packages/protocol/machines.ts";
 import { defaultStateDir } from "./services/notify/push.ts";
 import { mergeSiblingState, recordedLegacyCredential, siblingStateDir } from "./services/state-merge.ts";
 import { mergeTailnetNodes, TailnetNodes } from "./services/access/tailnet-nodes.ts";
@@ -853,7 +853,7 @@ export async function serve(): Promise<void> {
   const startEnv = { ...process.env };
   let herdrCore: Awaited<ReturnType<typeof startRuntime>>;
   let choice: RuntimeChoice;
-  let fallback: "no_herdr_core" | undefined;
+  let fallback: RuntimeFallback | undefined;
   let machineRefusal: () => string | null | Promise<string | null> = () => null;
   try {
     if (profile) {

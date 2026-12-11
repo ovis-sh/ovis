@@ -349,9 +349,11 @@ export type RuntimeLock = "desktop" | "env" | "unmanaged" | "platform";
 /**
  * Which runtime this server serves and what Settings may switch it to (GET /api/health, a driving
  * owner only). `switch_to`: the other runtime when this PC has it and nothing locks the choice.
- * `fallback`: the saved choice was herdr-core, but no herdr-core answered (`no_herdr_core`), so herdr
- * is served.
+ * `fallback`: herdr-core was chosen but herdr is served: the saved choice found no herdr-core
+ * (`no_herdr_core`), or a herdr-core found here or saved in Settings did not start (`herdr_core_failed`;
+ * the server's log names the error). Clients ignore a value they do not know.
  */
+export type RuntimeFallback = "no_herdr_core" | "herdr_core_failed";
 export interface HerdrRuntimeFacts {
   serving: RuntimeName;
   source: RuntimeSource;
@@ -359,7 +361,7 @@ export interface HerdrRuntimeFacts {
   app_installed: boolean;
   switch_to: RuntimeName | null;
   locked: RuntimeLock | null;
-  fallback?: "no_herdr_core";
+  fallback?: RuntimeFallback;
 }
 /**
  * What this PC has of herdr-core, the Herdr app's runtime, whichever runtime the server serves

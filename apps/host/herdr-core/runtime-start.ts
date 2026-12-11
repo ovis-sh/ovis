@@ -1,3 +1,4 @@
+import type { RuntimeFallback } from "../../../packages/protocol/machines.ts";
 import { NoHerdrCoreError, type ServedRuntime, setRuntime } from "./runtime.ts";
 import type { RuntimeChoice } from "./runtime-choice.ts";
 
@@ -5,22 +6,23 @@ export interface StartedRuntime {
   /** the runtime this server serves: herdr after a fallback */
   choice: RuntimeChoice;
   served: ServedRuntime | null;
-  fallback?: "no_herdr_core";
+  fallback?: RuntimeFallback;
 }
 
 /**
- * Starts the runtime chooseRuntime picked. A herdr-core saved from Settings that no hc answers for
- * falls back to herdr.
+ * Starts the runtime chooseRuntime picked. A herdr-core that cannot start falls back to herdr, so the
+ * server stays up and Settings can say why, unless OVIS_RUNTIME named it: the desktop app serves its
+ * own herdr-core and nothing else.
  */
 export async function startChosenRuntime(choice: RuntimeChoice, start: () => Promise<ServedRuntime | null>): Promise<StartedRuntime> {
   setRuntime(choice.runtime);
   try {
     return { choice, served: await start() };
   } catch (err) {
-    const missing = choice.runtime === "herdr-core" && err instanceof NoHerdrCoreError ? "no_herdr_core" : null;
-    if (choice.source !== "saved" || missing === null) throw err;
-    console.error(`The ${choice.runtime} chosen in Settings cannot start (${err instanceof Error ? err.message : String(err)}); serving herdr.`);
+    if (choice.runtime !== "herdr-core" || choice.source === "env") throw err;
+    const saved = choice.source === "saved";
+    console.error(`The herdr-core ${saved ? "chosen in Settings" : `found on this PC (${choice.reason})`} cannot start (${err instanceof Error ? err.message : String(err)}); serving herdr.`);
     setRuntime("herdr");
-    return { choice: { ...choice, runtime: "herdr" }, served: null, fallback: missing };
+    return { choice: { ...choice, runtime: "herdr" }, served: null, fallback: saved && err instanceof NoHerdrCoreError ? "no_herdr_core" : "herdr_core_failed" };
   }
 }
