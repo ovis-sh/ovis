@@ -797,7 +797,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
         agentChangedAt.set(paneId, exitedAt);
         handsChanged(paneId);
       }
-      if (last?.agent) lastPanes.set(paneId, { ...last, agent: null, agent_session: undefined });
+      if (last?.agent) lastPanes.set(paneId, { ...last, agent: null, agent_session: null });
       if (waited) broadcastAll({ type: "session-changed" });
     }
     const was = settling;
@@ -833,7 +833,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       agentSession.delete(paneId);
       agentChangedAt.set(paneId, readAt);
       const last = lastPanes.get(paneId);
-      if (last?.agent_session) lastPanes.set(paneId, { ...last, agent_session: undefined });
+      if (last?.agent_session) lastPanes.set(paneId, { ...last, agent_session: null });
     }
     agentNow.set(paneId, named[0]!.agent ?? null);
     agentRead.set(paneId, readAt);
@@ -879,7 +879,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     const agent = agentNow.get(pane.pane_id) ?? pane.agent ?? null;
     const kept = agentSession.get(pane.pane_id);
     const session = pane.agent_session?.agent === agent ? pane.agent_session
-      : kept?.agent === agent ? kept : undefined;
+      : kept?.agent === agent ? kept : null;
     return {
       ...pane,
       // a status event told before the program in front was known names no agent: the snapshot's then stands
