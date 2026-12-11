@@ -15,7 +15,8 @@ import { ADMISSION_WAIT_MS, LINK_RETRY_MAX_MS } from "./accountController.ts";
 import { readSeenPcs } from "../account/seenPcs.ts";
 import { prepareHandoff } from "./pairingHandoff.ts";
 import { setShellRoute } from "./shellRoute.ts";
-import { ACCOUNT_STEPS_WAIT_MS, mountRelayShell } from "./shell.tsx";
+import { mountRelayShell } from "./shell.tsx";
+import { ACCOUNT_STEPS_WAIT_MS } from "./shellConnect.ts";
 import { createShellTestPage } from "./shell.test.tsx";
 import { RelayTransport, type RelayTransportOptions } from "./transport.ts";
 
