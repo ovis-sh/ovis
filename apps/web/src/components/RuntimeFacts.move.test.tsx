@@ -29,13 +29,27 @@ const INSTALL_OFFERED: MovePlanResponse = { available: false, reason: "no_herdr_
 let page: Page;
 let fetch: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
 let requests: string[];
-/** resolves once the page has read the move answer: what follows it is promise steps only, flushed in act */
-let moveRead: Promise<void>;
+let reads: number;
+let readWaiters: { count: number; resolve: () => void }[];
+/** resolves once the page has read `count` move answers in all: what follows a read is promise steps only, flushed in act */
+const movesRead = (count: number) => new Promise<void>((resolve) => { if (reads >= count) resolve(); else readWaiters.push({ count, resolve }); });
+let requestWaiters: { line: string; count: number; resolve: () => void }[];
+/** resolves once `line` ("GET /api/health") has been requested `count` times */
+const requested = (line: string, count: number) => new Promise<void>((resolve) => {
+  if (requests.filter((seen) => seen === line).length >= count) resolve(); else requestWaiters.push({ line, count, resolve });
+});
+const readOne = () => {
+  reads += 1;
+  readWaiters = readWaiters.filter((waiter) => { if (reads < waiter.count) return true; waiter.resolve(); return false; });
+};
 
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
 beforeEach(() => {
   page = openPage();
   requests = [];
+  reads = 0;
+  readWaiters = [];
+  requestWaiters = [];
   // the dialogs' focus trap and sheet code read these as globals
   for (const [key, value] of Object.entries({ HTMLElement: page.window.HTMLElement, Event: page.window.Event, matchMedia: page.window.matchMedia.bind(page.window) })) {
     descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -53,27 +67,40 @@ afterEach(async () => {
   }
 });
 
-async function mount(facts: HerdrRuntimeFacts, core: HerdrCoreFacts, move: MovePlanResponse) {
-  let read!: () => void;
-  moveRead = new Promise((resolve) => { read = resolve; });
+/** GET /api/runtime/move answers `answer(call)`, its nth call counted from 0; "fail" answers 503 */
+function serve(facts: HerdrRuntimeFacts, answer: (call: number) => MovePlanResponse | "fail" | Promise<MovePlanResponse>) {
+  let calls = 0;
   fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input, "http://localhost");
     requests.push(`${init?.method ?? "GET"} ${url.pathname}`);
+    requestWaiters = requestWaiters.filter((waiter) => {
+      if (requests.filter((seen) => seen === waiter.line).length < waiter.count) return true;
+      waiter.resolve();
+      return false;
+    });
     switch (url.pathname) {
       case "/api/health": return Response.json({ herdr_runtime: facts, web_ui: { boot_id: "boot-1" } });
       case "/api/runtime/move": {
-        const response = Response.json(move);
+        const body = await answer(calls++);
+        if (body === "fail") { readOne(); return Response.json({ error: { code: "internal", message: "down" } }, { status: 503 }); }
+        const response = Response.json(body);
         const json = response.json.bind(response);
-        return Object.assign(response, { json: async () => { const body: unknown = await json(); read(); return body; } });
+        return Object.assign(response, { json: async () => { const read: unknown = await json(); readOne(); return read; } });
       }
       case "/api/runtime/move/install": return new Response(null, { status: 204 });
       default: throw new Error(`Unexpected request: ${url.href}`);
     }
   }, { preconnect: globalThis.fetch.preconnect }));
-  await page.render(<SettingsProvider>
-    <RuntimeFacts version="0.48.0" runtime="herdr" core={core} facts={facts} bootId="boot-1" onOpenPane={() => {}} />
-  </SettingsProvider>);
-  await act(async () => { await moveRead; });
+}
+
+const render = (facts: HerdrRuntimeFacts, core: HerdrCoreFacts) => page.render(<SettingsProvider>
+  <RuntimeFacts version="0.48.0" runtime="herdr" core={core} facts={facts} bootId="boot-1" onOpenPane={() => {}} />
+</SettingsProvider>);
+
+async function mount(facts: HerdrRuntimeFacts, core: HerdrCoreFacts, move: MovePlanResponse | "fail") {
+  serve(facts, () => move);
+  await render(facts, core);
+  await act(async () => { await movesRead(1); });
 }
 
 function coreRowButton(): HTMLButtonElement {
@@ -102,6 +129,27 @@ describe("Settings → Runtime on a PC serving herdr TUI", () => {
     expect(switchConfirm()).not.toBeNull();
   });
 
+  it("keeps the herdr-core row from opening the plain switch while the move answer is on its way", async () => {
+    let release!: (answer: MovePlanResponse) => void;
+    const held = new Promise<MovePlanResponse>((resolve) => { release = resolve; });
+    serve(servingHerdr("herdr-core"), () => held);
+    await render(servingHerdr("herdr-core"), CORE);
+    expect(coreRowButton().disabled).toBe(true);
+    await act(async () => { coreRowButton().click(); });
+    expect(switchConfirm()).toBeNull();
+    await act(async () => { release(MOVE_OFFERED); await movesRead(1); });
+    await act(async () => { coreRowButton().click(); });
+    expect(moveDialog()).not.toBeNull();
+    expect(switchConfirm()).toBeNull();
+  });
+
+  it("falls back to the plain switch when the move answer cannot be read", async () => {
+    await mount(servingHerdr("herdr-core"), CORE, "fail");
+    await act(async () => { coreRowButton().click(); });
+    expect(switchConfirm()).not.toBeNull();
+    expect(moveDialog()).toBeNull();
+  });
+
   it("asks to switch from the herdr-core row when no move is offered", async () => {
     await mount(servingHerdr("herdr-core"), CORE, NO_MOVE);
     await act(async () => { coreRowButton().click(); });
@@ -115,5 +163,17 @@ describe("Settings → Runtime on a PC serving herdr TUI", () => {
     expect(requests).toContain("POST /api/runtime/move/install");
     expect(switchConfirm()).toBeNull();
     expect(page.container.querySelectorAll(".settings-row")).toHaveLength(2);
+  });
+
+  it("opens the move after the install, and its plan still offers the plain switch before the page's facts catch up", async () => {
+    serve(servingHerdr(null), (call) => call === 0 ? INSTALL_OFFERED : MOVE_OFFERED);
+    await render(servingHerdr(null), NO_CORE);
+    await act(async () => { await movesRead(1); });
+    // the plan opens right after the install asks the server for its boot, the health read before the dialog shows
+    await act(async () => { coreRowButton().click(); await requested("GET /api/health", 2); });
+    expect(moveDialog()).not.toBeNull();
+    await act(async () => { document.querySelector<HTMLButtonElement>(".runtime-move-switch-only")!.click(); });
+    expect(moveDialog()).toBeNull();
+    expect(switchConfirm()).not.toBeNull();
   });
 });
