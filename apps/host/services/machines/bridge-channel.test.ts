@@ -74,6 +74,26 @@ describe("the bridge's protected channel", () => {
     ws.close();
   });
 
+  // the adapter carries one request a connection (bridge-channel.ts admitted): a caller told nothing of it keeps the
+  // connection for its next request and, when the end has not reached it yet, loses that request to a reset
+  it("tells its caller that a connection ends with its answer, so no next request is sent on it", async () => {
+    const { descriptor } = bridge();
+    const adapter = bridgeAdapter(descriptor.channel_port!, descriptor.bridge_key!, TOKEN, 5_000);
+    stops.push(() => adapter.stop());
+    let answer = "";
+    const ended = Promise.withResolvers<void>();
+    await Bun.connect({ hostname: "127.0.0.1", port: adapter.port, socket: {
+      open(socket) { socket.write(`GET /x HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer ${adapter.secret}\r\n\r\n`); },
+      data(_socket, chunk) { answer += Buffer.from(chunk).toString("latin1"); },
+      close() { ended.resolve(); },
+      error() { ended.resolve(); },
+    } });
+    await ended.promise;
+    const head = answer.slice(0, answer.indexOf("\r\n\r\n")).split("\r\n");
+    expect(head[0]).toBe("HTTP/1.1 200 OK");
+    expect(head.filter((line) => /^(connection|keep-alive):/i.test(line))).toEqual(["connection: close"]);
+  });
+
   it("leaves a program that carries its bytes nothing to read: the token never crosses it in the clear", async () => {
     const { descriptor } = bridge();
     let carrier: ReturnType<typeof relay> | undefined;
