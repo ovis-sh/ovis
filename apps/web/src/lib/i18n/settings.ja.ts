@@ -291,7 +291,7 @@ export const SETTINGS_JA: Record<string, string> = {
   "Restarting Ovis on the Herdr app…": "Herdr アプリで Ovis を再起動しています…",
   "Restarting Ovis on herdr TUI…": "herdr TUI で Ovis を再起動しています…",
   "The Herdr app was chosen here, but no herdr-core answered, so herdr TUI is shown.": "ここで Herdr アプリが選ばれていますが、応答する herdr-core がないため herdr TUI を表示しています。",
-  "herdr-core is on this PC but did not start, so herdr TUI is shown. Ovis's log says why, and Ovis tries herdr-core again when it next starts.": "この PC には herdr-core がありますが起動しなかったため、herdr TUI を表示しています。理由は Ovis のログにあり、Ovis は次回の起動時に herdr-core をもう一度試します。",
+  "Ovis could not start herdr-core, so herdr TUI is shown for this run. Ovis's log says why.": "Ovis が herdr-core を起動できなかったため、今回の実行では herdr TUI を表示しています。理由は Ovis のログにあります。",
   "The Ovis desktop app always shows its own Herdr app's terminals. To show herdr TUI's terminals, run Ovis as a herdr plugin instead.": "Ovis デスクトップアプリは常に内蔵の Herdr アプリのターミナルを表示します。herdr TUI のターミナルを表示するには、Ovis を herdr プラグインとして実行してください。",
   "OVIS_RUNTIME in Ovis's environment decides which terminals this PC shows; change it there to switch.": "この PC で表示するターミナルは Ovis の起動環境の OVIS_RUNTIME が決めます。切り替えるにはそこを変更してください。",
   "Show the Herdr app's terminals?": "Herdr アプリのターミナルを表示しますか？",
