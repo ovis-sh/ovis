@@ -438,13 +438,30 @@ const SEARCH = `query($q: String!, $after: String, $since: DateTime!) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest { number mergedAt mergeCommit { oid }
       timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT], since: $since, first: 100) {
-        totalCount nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } } } } }
+        pageInfo { hasNextPage } nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } } } } }
   }
 }`;
 
+export interface SearchNode {
+  readonly number: number;
+  readonly mergedAt: string | null;
+  readonly mergeCommit: { readonly oid: string } | null;
+  readonly timelineItems: { readonly pageInfo: { readonly hasNextPage: boolean }; readonly nodes: PullRequest["dequeues"] };
+}
+
 interface SearchPage {
-  data: { search: { issueCount: number; pageInfo: { hasNextPage: boolean; endCursor: string | null };
-    nodes: { number: number; mergedAt: string | null; mergeCommit: { oid: string } | null; timelineItems: { totalCount: number; nodes: PullRequest["dequeues"][number][] } }[] } };
+  data: { search: { issueCount: number; pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: SearchNode[] } };
+}
+
+/**
+ * Search nodes as pull requests, and how many have removals past the first page. The page flag is the signal: the
+ * connection's totalCount counts the pull request's whole timeline, whatever itemTypes and since ask for.
+ */
+export function searchNodes(nodes: readonly SearchNode[]): { prs: PullRequest[]; cutTimelines: number } {
+  return {
+    prs: nodes.map((n) => ({ number: n.number, mergedAt: n.mergedAt, mergeCommit: n.mergeCommit, dequeues: n.timelineItems.nodes })),
+    cutTimelines: nodes.filter((n) => n.timelineItems.pageInfo.hasNextPage).length,
+  };
 }
 
 /** Pull requests a search finds (at most 1000, GitHub's cap), with their queue removals since `since`, and what fell short. */
@@ -456,10 +473,9 @@ async function search(get: Get, q: string, since: Date, pages = 10): Promise<{ t
   for (let page = 0; page < pages; page++) {
     const res: SearchPage = await get<SearchPage>(["graphql", "-f", `query=${SEARCH}`, "-f", `q=${q}`, "-f", `since=${iso(since)}`, ...after ? ["-f", `after=${after}`] : []]);
     total = res.data.search.issueCount;
-    for (const n of res.data.search.nodes) {
-      if (n.timelineItems.totalCount > n.timelineItems.nodes.length) cutTimelines++;
-      prs.push({ number: n.number, mergedAt: n.mergedAt, mergeCommit: n.mergeCommit, dequeues: n.timelineItems.nodes });
-    }
+    const read = searchNodes(res.data.search.nodes);
+    prs.push(...read.prs);
+    cutTimelines += read.cutTimelines;
     if (!res.data.search.pageInfo.hasNextPage) break;
     after = res.data.search.pageInfo.endCursor;
   }

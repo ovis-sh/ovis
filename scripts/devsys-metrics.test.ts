@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   apiRange, Budget, classifyRunner, dayShards, dequeueReasons, failuresByJob, fastChecksByRunner, gap, greenToMerged, inWindow, jobDurations,
-  mergeStats, options, percentile, renderMarkdown, runDurationStats, sampleEvenly, stableStringify, waitStats, windowOf,
+  mergeStats, options, percentile, renderMarkdown, runDurationStats, sampleEvenly, searchNodes, stableStringify, waitStats, windowOf,
   type Job, type PullRequest, type Report, type Run, type Window,
 } from "./devsys-metrics.ts";
 
@@ -65,6 +65,14 @@ test("a read shorter than the server's total is named, a whole one is not", () =
   expect(gap("closed pull requests", 1000, 1067)).toEqual(["closed pull requests: read 1000 of 1067"]);
   expect(gap("closed pull requests", 1067, 1067)).toEqual([]);
   expect(gap("runs", 0, 0)).toEqual([]);
+});
+
+test("a pull request counts as cut only when its removals have a next page", () => {
+  const node = (hasNextPage: boolean) => ({ number: 1, mergedAt: null, mergeCommit: null, timelineItems: { pageInfo: { hasNextPage }, nodes: [{ createdAt: at(1), reason: "manual" }] } });
+  const read = searchNodes([node(false), node(true), node(false)]);
+  expect(read.cutTimelines).toBe(1);
+  expect(read.prs).toHaveLength(3);
+  expect(read.prs[0]).toEqual({ number: 1, mergedAt: null, mergeCommit: null, dequeues: [{ createdAt: at(1), reason: "manual" }] });
 });
 
 test("the call budget allows exactly its limit and then throws before the next call", () => {
