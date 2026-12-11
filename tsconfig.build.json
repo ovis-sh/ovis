@@ -35,6 +35,12 @@
       "path": "./packages/fap-link/tsconfig.bun.json"
     },
     {
+      "path": "./packages/sdk/tsconfig.web.json"
+    },
+    {
+      "path": "./packages/sdk/tsconfig.bun.json"
+    },
+    {
       "path": "./packages/ghostty-wasm/tsconfig.web.json"
     },
     {

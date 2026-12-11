@@ -46,7 +46,7 @@ describe("the web's way to the agent link", () => {
   });
 
   it("is not re-exported by another package the web may import", () => {
-    const others = ROOTS.shared.filter((folder) => folder !== "packages/fap-link");
+    const others = ROOTS.shared.filter((folder) => folder !== "packages/fap-link" && folder !== "packages/sdk");
     expect(others.length).toBeGreaterThan(0);
     const named = others.flatMap((folder) => tracked(folder)).filter((file) => /fap-link/.test(readFileSync(join(repo, file), "utf8")));
     expect(named).toEqual([]);

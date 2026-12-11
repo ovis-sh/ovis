@@ -1,0 +1,571 @@
+import { describe, expect, it } from "bun:test";
+import { HcError, type HcTransport, encodeFrame } from "@ovis/hc/connection.ts";
+import {
+  OvisError,
+  type OvisTransport,
+  type OvisWebSocketLike,
+  createHttpTransport,
+  createOvisClient,
+  encodeBase64,
+  openOvisEvents,
+} from "./index.ts";
+import { connectLocalHc, fromHcError } from "./local.ts";
+
+class MockSocket implements OvisWebSocketLike {
+  readonly CONNECTING = 0 as const;
+  readonly OPEN = 1 as const;
+  readonly CLOSING = 2 as const;
+  readonly CLOSED = 3 as const;
+  readyState = 0;
+  onopen: ((event: unknown) => void) | null = null;
+  onmessage: ((event: { readonly data: unknown }) => void) | null = null;
+  onclose: ((event: { readonly code?: number; readonly reason?: string }) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  readonly sent: Record<string, unknown>[] = [];
+  closed = false;
+
+  constructor(private readonly onSend?: (frame: Record<string, unknown>, socket: MockSocket) => void) {}
+
+  open(): void {
+    this.readyState = this.OPEN;
+    this.onopen?.({});
+  }
+
+  receive(frame: object): void {
+    this.onmessage?.({ data: JSON.stringify(frame) });
+  }
+
+  send(data: string | ArrayBufferLike | ArrayBufferView): void {
+    const raw = typeof data === "string" ? data : new TextDecoder().decode(ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data));
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    this.sent.push(parsed);
+    this.onSend?.(parsed, this);
+  }
+
+  close(code?: number, reason?: string): void {
+    if (this.readyState === this.CLOSED) return;
+    this.readyState = this.CLOSED;
+    this.closed = true;
+    this.onclose?.({ ...(code !== undefined ? { code } : {}), ...(reason !== undefined ? { reason } : {}) });
+  }
+}
+
+function jsonResp(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+describe("createHttpTransport", () => {
+  it("attaches Bearer or Device auth, Origin, and X-Herdr-Machine: 1 for machine paths", async () => {
+    const seen: { url: string; headers: Headers }[] = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      seen.push({ url, headers: new Headers(init?.headers) });
+      return jsonResp({ ok: true });
+    }) as typeof fetch;
+
+    const bearer = createHttpTransport({
+      url: "https://host.example:4190",
+      token: "tok-123",
+      fetchImpl,
+    });
+    await bearer.fetch("/api/session");
+    await bearer.fetch("/api/machines");
+    await bearer.fetch("/api/machines/pc-1/session");
+
+    expect(seen[0]?.headers.get("authorization")).toBe("Bearer tok-123");
+    expect(seen[0]?.headers.get("origin")).toBe("https://host.example:4190");
+    expect(seen[0]?.headers.get("x-herdr-machine")).toBeNull();
+    expect(seen[1]?.headers.get("x-herdr-machine")).toBe("1");
+    expect(seen[2]?.headers.get("x-herdr-machine")).toBe("1");
+
+    let wsArgs: { url: string; options: unknown } | undefined;
+    class CapturingWs extends MockSocket {
+      constructor(url: string, options?: unknown) {
+        super();
+        wsArgs = { url, options };
+      }
+    }
+
+    const device = createHttpTransport({
+      url: "http://127.0.0.1:4190",
+      deviceToken: "dev-xyz",
+      origin: "http://custom.origin",
+      fetchImpl,
+      WebSocketImpl: CapturingWs,
+    });
+    await device.fetch("/api/session");
+    expect(seen[3]?.headers.get("authorization")).toBe("Device dev-xyz");
+    expect(seen[3]?.headers.get("origin")).toBe("http://custom.origin");
+
+    device.openSocket("/ws/fap?machine_id=pc-1");
+    expect(wsArgs?.url).toBe("ws://127.0.0.1:4190/ws/fap?machine_id=pc-1");
+    expect(wsArgs?.options).toEqual({
+      headers: { Origin: "http://custom.origin", Authorization: "Device dev-xyz" },
+    });
+  });
+
+  it("rejects conflicting auth or invalid URL with usage OvisError", () => {
+    expect(() => createHttpTransport({ url: "ftp://bad" })).toThrow(OvisError);
+    expect(() => createHttpTransport({ url: "http://127.0.0.1:4190", token: "a", deviceToken: "b" })).toThrow(OvisError);
+  });
+});
+
+describe("createOvisClient domain APIs", () => {
+  it("routes agents, terminals, workspaces, files, usage, and machine-scoped calls", async () => {
+    const requests: { method: string; path: string; body?: unknown }[] = [];
+    const socketPaths: string[] = [];
+    const fapOps: { op: string; params: unknown }[] = [];
+    let activeFapSocket: MockSocket | undefined;
+
+    const transport: OvisTransport = {
+      async fetch(path, init) {
+        const method = init?.method ?? "GET";
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        requests.push({ method, path, body });
+
+        if (path === "/api/machines") {
+          return jsonResp({ machines: [{ id: "local", name: "Local", kind: "local", enabled: true, state: "connected", error: null }] });
+        }
+        if (path.endsWith("/api/session") || path.endsWith("/session")) {
+          return jsonResp({
+            snapshot: {
+              protocol: 22,
+              version: "1.0",
+              workspaces: [{ workspace_id: "w1", label: "main", number: 1, focused: true, active_tab_id: "t1", tab_count: 1, pane_count: 1, agent_status: "idle" }],
+              tabs: [],
+              panes: [{ pane_id: "p1", tab_id: "t1", workspace_id: "w1", terminal_id: "term1", focused: true, agent_status: "idle", revision: 1 }],
+              agents: [],
+              layouts: [],
+            },
+          });
+        }
+        if (path.startsWith("/api/pane/read")) {
+          return jsonResp({ read: { pane_id: "p1", tab_id: "t1", workspace_id: "w1", source: "visible", format: "text", revision: 2, truncated: false, text: "$ ready\n" } });
+        }
+        if (path === "/api/pane/input" || path === "/api/pane/keys" || path === "/api/pane/rename" || path === "/api/pane/close") {
+          return jsonResp({ ok: true });
+        }
+        if (path === "/api/pane/resize") {
+          return jsonResp({ ok: true, changed: true, reason: null });
+        }
+        if (path === "/api/pane/split") {
+          return jsonResp({ ok: true, pane: { pane_id: "p2", tab_id: "t1", workspace_id: "w1", terminal_id: "term2", focused: false, agent_status: "idle", revision: 1 } });
+        }
+        if (path === "/api/workspace/create" || path === "/api/tab/create") {
+          return jsonResp({ workspace_id: "w2", pane_id: "p3", agent_started: false });
+        }
+        if (path === "/api/workspace/rename" || path === "/api/workspace/close") {
+          return jsonResp({ ok: true });
+        }
+        if (path.startsWith("/api/worktree/list")) {
+          return jsonResp({ source: { repo_key: "r", repo_name: "ovis", repo_root: "/repo", source_checkout_path: "/repo", source_workspace_id: "w1" }, worktrees: [] });
+        }
+        if (path === "/api/worktree/create") {
+          return jsonResp({ workspace_id: "w3", pane_id: "p4", already_open: false, path: "/wt/feat", branch: "feat" });
+        }
+        if (path === "/api/worktree/remove") {
+          return jsonResp({ ok: true, path: "/wt/feat", forced: false });
+        }
+        if (path.startsWith("/api/fs/file")) {
+          return new Response("hello file", { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
+        }
+        if (path.startsWith("/api/fs/stat")) {
+          return jsonResp({ path: "/repo/a.ts", name: "a.ts", size: 10, modified: "2026-12-11T00:00:00Z", mime: "text/plain", kind: "text" });
+        }
+        if (path.startsWith("/api/workspace/diff/files")) {
+          return jsonResp({ repository: { root: "/repo", branch: "main", head: "abc", detached: false, unborn: false }, scope: "workspace", base: null, head: null, comparison: null, files: [], total: 0, truncated: false, limits: { max_files: 100, max_list_bytes: 10000 } });
+        }
+        if (path.startsWith("/api/workspace/diff/file")) {
+          return jsonResp({ repository: { root: "/repo", branch: "main", head: "abc", detached: false, unborn: false }, scope: "workspace", base: null, head: null, comparison: null, file: { path: "a.ts", old_path: null, status: "modified", additions: 1, deletions: 0, binary: false }, patch: "diff --git a/a.ts b/a.ts", unavailable: null, truncated: false, limits: { max_patch_bytes: 10000, context_lines: 3 } });
+        }
+        if (path.startsWith("/api/pane/conversation/search")) {
+          return jsonResp({ matches: [], cursor: null });
+        }
+        if (path === "/api/pane/image") {
+          return jsonResp({ ok: true, path: "/tmp/img.png" });
+        }
+        if (path.startsWith("/api/usage/accounts")) {
+          return new Response(null, { status: 204 });
+        }
+        if (path.startsWith("/api/usage")) {
+          return jsonResp({
+            server_time: "2026-12-11T00:00:00Z",
+            providers: [{ id: "claude", key: "claude:u1", account: "a@b.com", plan: "max", windows: [], problem: null, checked_at: "2026-12-11T00:00:00Z" }],
+            removed: [{ id: "codex", key: "codex:u2", account: "c@d.com", plan: "pro", windows: [], problem: null, checked_at: null }],
+          });
+        }
+        if (path.endsWith("/fap/handoff-terminal")) {
+          return jsonResp({ ok: true, workspaceId: "w1", tabId: "t1", paneId: "p9", thread: body.thread, mode: body.mode ?? "auto", requiresLock: false });
+        }
+        if (path.endsWith("/fap/release-handoff")) {
+          return jsonResp({ ok: true, released: true, thread: body.thread });
+        }
+        return jsonResp({ error: { code: "not_found", message: `Unhandled ${path}` } }, 404);
+      },
+      openSocket(path) {
+        socketPaths.push(path);
+        const ws = new MockSocket((frame, s) => {
+          if (frame["method"] === "hello") {
+            s.receive({
+              jsonrpc: "2.0",
+              id: frame["id"],
+              result: {
+                link: 1,
+                wire: 1,
+                vocabularies: [1, 2],
+                ops: [
+                  "harnesses",
+                  "models",
+                  "thread_list",
+                  "thread_create",
+                  "thread_read",
+                  "thread_send",
+                  "thread_interrupt",
+                  "thread_retract",
+                  "thread_set_model",
+                  "thread_set_reasoning",
+                  "thread_config_get",
+                  "thread_config_set",
+                  "thread_rename",
+                  "thread_close",
+                  "request_answer",
+                  "entity_cancel",
+                  "sessions",
+                ],
+                access: "operate",
+                preset_ceiling: "auto",
+              },
+            });
+          } else if (frame["method"] === "call") {
+            const params = frame["params"] as { op: string; params: Record<string, unknown> };
+            fapOps.push({ op: params.op, params: params.params });
+            if (params.op === "thread_create") {
+              s.receive({ jsonrpc: "2.0", id: frame["id"], result: { kind: "ok", thread: { thread: "th-1" } } });
+            } else if (params.op === "thread_send") {
+              s.receive({ jsonrpc: "2.0", id: frame["id"], result: { kind: "ok", turn_id: "turn-99" } });
+              if (activeFapSocket !== undefined && subIdForStream > 0) {
+                activeFapSocket.receive({
+                  jsonrpc: "2.0",
+                  method: "event",
+                  params: { sub: subIdForStream, event: { kind: "assistant", seq: 1, turn_id: "turn-99", at: "2026-12-11T00:00:00Z", text: "hi!" } },
+                });
+                activeFapSocket.receive({
+                  jsonrpc: "2.0",
+                  method: "event",
+                  params: { sub: subIdForStream, event: { kind: "turn_ended", seq: 2, turn_id: "turn-99", at: "2026-12-11T00:00:01Z", status: "success", response: "hi!" } },
+                });
+              }
+            } else {
+              s.receive({ jsonrpc: "2.0", id: frame["id"], result: { kind: "ok", op: params.op } });
+            }
+          } else if (frame["method"] === "subscribe") {
+            subIdForStream = frame["id"] as number;
+            s.receive({ jsonrpc: "2.0", id: subIdForStream, result: { sub: subIdForStream } });
+            s.receive({ jsonrpc: "2.0", method: "event", params: { sub: subIdForStream, event: { kind: "cursor", seq: 0 } } });
+          }
+        });
+        let subIdForStream = 0;
+        activeFapSocket = ws;
+        queueMicrotask(() => ws.open());
+        return ws;
+      },
+    };
+
+    await using client = createOvisClient({ transport });
+
+    // Machines
+    const roster = await client.machines.list();
+    expect(roster.machines.length).toBe(1);
+
+    // Agents + ThreadHandle + sendAndStream + handoff
+    await client.agents.harnesses();
+    await client.agents.models({ harness: "codex" });
+    await client.agents.list({ limit: 5 });
+    await client.agents.sessions();
+    const { thread } = await client.agents.create({ harness: "codex", cwd: "/repo" });
+    expect(thread.id).toBe("th-1");
+    await thread.read({ tail: 10 });
+    await thread.interrupt();
+    await thread.retract({ turn_id: "t1" });
+    await thread.setModel("gpt-5", { reasoning: "high" });
+    await thread.setReasoning("medium");
+    await thread.getConfig();
+    await thread.setConfig({ foo: "bar" });
+    await thread.rename("Renamed");
+    await thread.answerRequest("req-1", { approved: true });
+    await thread.cancelEntity("ent-1");
+
+    const streamed: string[] = [];
+    for await (const ev of thread.sendAndStream("hello")) {
+      streamed.push(ev.kind);
+    }
+    expect(streamed).toEqual(["cursor", "assistant", "turn_ended"]);
+
+    const handoff = await thread.openInTerminal({ mode: "co-attach", placement: "split", paneId: "p1" });
+    expect(handoff.ok).toBe(true);
+    expect(handoff.mode).toBe("co-attach");
+    const released = await thread.releaseHandoff();
+    expect(released.ok).toBe(true);
+    expect(released.released).toBe(true);
+    await thread.close();
+
+    // Terminals (including expect match & mismatch & force)
+    const panes = await client.terminals.list();
+    expect(panes[0]?.pane_id).toBe("p1");
+    const term = client.terminals.get("p1");
+    await term.send("ls", { expect: "ready", key: "enter" });
+    await expect(term.send("rm", { expect: "NOPE" })).rejects.toMatchObject({ kind: "conflict", code: "expect_mismatch" });
+    await term.send("forced", { expect: "NOPE", force: true });
+    await term.interrupt();
+    await term.resize("right", { amount: 0.2 });
+    await term.rename("Shell");
+    await term.close();
+
+    // Workspaces & worktrees
+    const wss = await client.workspaces.list();
+    expect(wss[0]?.workspace_id).toBe("w1");
+    await client.workspaces.create({ label: "New" });
+    await client.workspaces.rename("w1", "Main");
+    await client.workspaces.createTab("w1", { label: "Tab 2" });
+    await client.workspaces.split("p1", "right", { focus: true });
+    await client.workspaces.worktrees.list("w1");
+    await client.workspaces.worktrees.create({ workspaceId: "w1", branch: "feat" });
+    await client.workspaces.worktrees.remove("w1", { force: false });
+    await client.workspaces.close("w1");
+
+    // Files
+    const file = await client.files.read({ path: "/repo/a.ts", paneId: "p1" });
+    expect(file.text()).toBe("hello file");
+    const stat = await client.files.stat({ path: "/repo/a.ts" });
+    expect(stat.name).toBe("a.ts");
+    const diffList = await client.files.diff({ paneId: "p1" });
+    expect("files" in diffList).toBe(true);
+    const diffPatch = await client.files.diff({ paneId: "p1", path: "a.ts" });
+    expect("patch" in diffPatch).toBe(true);
+    await client.files.searchConversation({ paneId: "p1", query: "hello" });
+    const uploaded = await client.files.uploadImage({
+      paneId: "p1",
+      contentType: "image/png",
+      data: new Uint8Array([1, 2, 3]),
+      name: "shot.png",
+    });
+    expect(uploaded.path).toBe("/tmp/img.png");
+    expect(encodeBase64(new Uint8Array([104, 105]))).toBe("aGk=");
+
+    // Usage
+    const quotas = await client.usage.quotas({ refresh: true, providers: ["claude"] });
+    expect(quotas.providers.length).toBe(1);
+    const accounts = await client.usage.accounts();
+    expect(accounts.accounts.length).toBe(1);
+    expect(accounts.removed.length).toBe(1);
+    await client.usage.removeAccount("claude:u1");
+    await client.usage.restoreAccount("codex:u2");
+
+    // Machine-scoped client routes HTTP through /api/machines/:id/... and FAP through /ws/fap?machine_id=:id
+    const remote = client.machine("east-1");
+    await remote.terminals.list();
+    await remote.agents.harnesses();
+    expect(requests.some((r) => r.path === "/api/machines/east-1/session")).toBe(true);
+    expect(socketPaths).toContain("/ws/fap?machine_id=east-1");
+    expect(fapOps.length).toBeGreaterThanOrEqual(15);
+  });
+
+  it("machines.fanout bounds concurrency, enforces per-item timeouts, and skips items after abort", async () => {
+    const transport: OvisTransport = {
+      fetch: async () => jsonResp({ ok: true }),
+      openSocket: () => new MockSocket(),
+    };
+    await using client = createOvisClient({ transport });
+
+    let active = 0;
+    let peak = 0;
+    const res = await client.machines.fanout(
+      ["m1", "m2", "m3", "m4", "m5"],
+      async (_machine, id, signal) => {
+        active += 1;
+        peak = Math.max(peak, active);
+        try {
+          if (id === "m2") throw new OvisError({ kind: "unreachable", code: "offline", message: "Down" });
+          if (id === "m3") {
+            return await new Promise<string>((_resolve, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            });
+          }
+          await Promise.resolve();
+          return `ok:${id}`;
+        } finally {
+          active -= 1;
+        }
+      },
+      { concurrency: 2, timeoutMs: 25 },
+    );
+
+    expect(peak).toBeLessThanOrEqual(2);
+    expect(res.fulfilled.map((f) => f.id).sort()).toEqual(["m1", "m4", "m5"]);
+    expect(res.rejected.map((r) => ({ id: r.id, kind: r.error.kind })).sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+      { id: "m2", kind: "unreachable" },
+      { id: "m3", kind: "timeout" },
+    ]);
+    expect(res.skipped).toEqual([]);
+
+    // Aborting mid-fanout places remaining unstarted items in skipped.
+    const abort = new AbortController();
+    const aborted = await client.machines.fanout(
+      ["a", "b", "c"],
+      async (_machine, id) => {
+        if (id === "a") abort.abort();
+        return id;
+      },
+      { concurrency: 1, signal: abort.signal },
+    );
+    expect(aborted.fulfilled.map((x) => x.id)).toEqual(["a"]);
+    expect(aborted.skipped.map((x) => x.id)).toEqual(["b", "c"]);
+  });
+
+  it("openOvisEvents is snapshot-first, collapses overflow to missed + resync, and aborts cleanly", async () => {
+    let ws!: MockSocket;
+    let resyncCalls = 0;
+    let markResyncStarted: (() => void) | undefined;
+    const resyncStarted = new Promise<void>((resolve) => {
+      markResyncStarted = resolve;
+    });
+
+    const transport: OvisTransport = {
+      async fetch(path) {
+        if (path === "/api/session") {
+          resyncCalls += 1;
+          markResyncStarted?.();
+          return jsonResp({
+            snapshot: { protocol: 22, version: "resynced", workspaces: [], tabs: [], panes: [], agents: [], layouts: [] },
+          });
+        }
+        return jsonResp({}, 404);
+      },
+      openSocket() {
+        ws = new MockSocket();
+        queueMicrotask(() => {
+          ws.open();
+          // Send features and an early frame BEFORE snapshot to verify snapshot-first ordering.
+          ws.receive({ type: "features", features: ["ping"], connection: "conn-1" });
+          ws.receive({ type: "pane-status", pane_id: "p1", agent_status: "working" });
+          ws.receive({
+            type: "snapshot",
+            snapshot: { protocol: 22, version: "initial", workspaces: [], tabs: [], panes: [], agents: [], layouts: [] },
+          });
+        });
+        return ws;
+      },
+    };
+
+    const controller = new AbortController();
+    await using stream = openOvisEvents(transport, undefined, { maxQueue: 2, signal: controller.signal });
+    const iter = stream[Symbol.asyncIterator]();
+
+    const first = await iter.next();
+    expect(first.done).toBe(false);
+    expect(first.value?.kind).toBe("snapshot");
+    if (first.value?.kind === "snapshot") {
+      expect(first.value.snapshot.version).toBe("initial");
+      expect(first.value.connection).toBe("conn-1");
+    }
+
+    const second = await iter.next();
+    expect(second.value?.kind).toBe("frame");
+
+    // Overflow the bounded queue (maxQueue=2) while consumer isn't reading.
+    ws.receive({ type: "session-changed" });
+    ws.receive({ type: "session-changed" });
+    ws.receive({ type: "session-changed" });
+    await resyncStarted;
+
+    const missed = await iter.next();
+    expect(missed.value).toEqual({ kind: "missed", dropped: 3 });
+
+    const resynced = await iter.next();
+    expect(resynced.value?.kind).toBe("snapshot");
+    if (resynced.value?.kind === "snapshot") {
+      expect(resynced.value.snapshot.version).toBe("resynced");
+    }
+    expect(resyncCalls).toBe(1);
+
+    controller.abort();
+    const ended = await iter.next();
+    expect(ended.done).toBe(true);
+    expect(ws.closed).toBe(true);
+  });
+});
+
+describe("connectLocalHc (@ovis/sdk/local)", () => {
+  it("completes framed hello and calls hc RPCs over an injected transport", async () => {
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const readable = new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c;
+      },
+    });
+    let resolveExited!: () => void;
+    const exited = new Promise<void>((r) => {
+      resolveExited = r;
+    });
+
+    const mockTransport: HcTransport = {
+      readable,
+      exited,
+      kill() {
+        try {
+          controller.close();
+        } catch {
+          // already closed
+        }
+        resolveExited();
+      },
+      write(bytes) {
+        const text = decoder.decode(bytes);
+        if (text.includes('"method":"hello"')) {
+          controller.enqueue(
+            encoder.encode(
+              `${JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                result: {
+                  generation: 1,
+                  framed: true,
+                  version: "0.1.23",
+                  core: { id: "core-1", name: "local" },
+                  methods: ["templates.list"],
+                  features: [],
+                },
+              })}\n`,
+            ),
+          );
+          return;
+        }
+        // Framed JSON-RPC request on channel 0: 9-byte header + JSON payload.
+        const payload = JSON.parse(decoder.decode(bytes.subarray(9))) as { id: number; method: string };
+        const reply = JSON.stringify({ jsonrpc: "2.0", id: payload.id, result: { templates: [] } });
+        controller.enqueue(encodeFrame(0, 0, reply));
+      },
+    };
+
+    await using hc = await connectLocalHc({
+      socketPath: "/tmp/fake-hc.sock",
+      connect: async () => mockTransport,
+    });
+    const hello = await hc.hello();
+    expect(hello.core.id).toBe("core-1");
+    const templates = await hc.call("templates.list", {});
+    expect(templates).toEqual({ templates: [] });
+  });
+
+  it("maps HcError kinds into OvisError", () => {
+    expect(fromHcError(new HcError("no_core", "missing")).kind).toBe("unreachable");
+    expect(fromHcError(new HcError("live_core_refused", "test guard")).kind).toBe("forbidden");
+    expect(fromHcError(new HcError("not_found", "no pane")).kind).toBe("not_found");
+    expect(fromHcError(new HcError("timeout", "slow")).kind).toBe("timeout");
+  });
+});
