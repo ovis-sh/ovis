@@ -1,5 +1,8 @@
 import type { InteractivePrompt, PromptAnswer } from "../../../packages/protocol/protocol.ts";
-import { HerdrError, paneRead, paneSendKeys, paneSendText } from "../herdr/client.ts";
+import { HerdrError, paneRead } from "../herdr/client.ts";
+import { ovisWriter, sendKeys, sendText } from "../terminal/input-ledger.ts";
+
+const CARD = ovisWriter("card");
 import { kiroRecordStillOpenInFile } from "../agents/kiro/kiro.ts";
 import { kiroRecord } from "../dialogs/kiro-record.ts";
 import { gjcCallStillOpen, gjcCallStillOpenInFile } from "./gjc-ask.ts";
@@ -372,7 +375,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
           if (!inTime()) throw new MoveLapsed();
           const { sending } = await verifyThenSend(deadline, deadlineAt, deadlineAt,
             (shown) => shown !== null && from(shown) && inTime(),
-            () => ({ sending: paneSendKeys(body.pane_id, [key], undefined, inTime, undefined, true) })).catch((error: unknown) => {
+            () => ({ sending: sendKeys(CARD, body.pane_id, [key], { guard: inTime, automatic: true }) })).catch((error: unknown) => {
             throw error instanceof KeyRefused ? new MoveLapsed() : error;
           });
           sending.catch(() => undefined);
@@ -542,7 +545,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         if (opensOmo) {
           // Alt+Up opens the form even with whitespace in the composer; no draft is submitted.
           // A remapped shortcut or a different question fails closed before any answer text.
-          await paneSendKeys(body.pane_id, [KEY.openQueue]);
+          await sendKeys(CARD, body.pane_id, [KEY.openQueue]);
           const deadline = Date.now() + SETTLE_MS;
           let opened: InteractivePrompt | null = null;
           while (Date.now() < deadline) {
@@ -722,8 +725,8 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
             } : undefined;
             try {
               // the card's own keys: no draft of the person's for herdr-core to hold their next chat message for (#5518)
-              if (step.keys) await paneSendKeys(body.pane_id, step.keys, undefined, guard, confirm, true);
-              else if (step.text !== undefined) await paneSendText(body.pane_id, step.text, undefined, guard, confirm, true);
+              if (step.keys) await sendKeys(CARD, body.pane_id, step.keys, { guard, confirm, automatic: true });
+              else if (step.text !== undefined) await sendText(CARD, body.pane_id, step.text, { guard, confirm, automatic: true });
             } catch (error) {
               // herdr was never reached, or the write was cancelled, so nothing was pressed: the card is still to be answered
               if (first && error instanceof HerdrError && (error.code === "connect_failed" || error.code === "cancelled")) committed = false;

@@ -5,7 +5,8 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { UsageProviderId } from "../../../../packages/protocol/protocol.ts";
 import type { UsageLoginFollowed, UsageLoginPrompt, UsageLoginStarted } from "../../../../packages/protocol/usage-login.ts";
 import { knownUsageProviders } from "../../../../packages/protocol/usage.ts";
-import { paneClose, paneProcessInfo, paneSendKeys, paneSendText, sessionSnapshot, tabCreate, workspaceCreate } from "../../herdr/client.ts";
+import { paneClose, paneProcessInfo, sessionSnapshot, tabCreate, workspaceCreate } from "../../herdr/client.ts";
+import { ovisWriter, sendKeys, sendText } from "../../terminal/input-ledger.ts";
 import { loginPrompt, screenText, type PromptProvider } from "./usage-login-prompt.ts";
 import { homeBefore, loginAccount, type LoginAccount, type LoginTarget } from "./usage-login-account.ts";
 import { isSecureRequest, parseCookies } from "../access/auth.ts";
@@ -652,11 +653,11 @@ export class UsageLoginService {
         const info = await paneProcessInfo(paneId);
         const shell = paneShell(info?.foreground_processes?.[0]?.argv?.[0] ?? "powershell.exe");
         const command = `${place || asDefault ? credentialHomePrefix(shell, homeVariable, againHome) : ""}${shellCommandLine(shell, executable, args)}`;
-        await paneSendText(paneId, `${command}${shell === "cmd" ? " & exit" : "; exit $LASTEXITCODE"}`);
+        await sendText(ovisWriter("agent"), paneId, `${command}${shell === "cmd" ? " & exit" : "; exit $LASTEXITCODE"}`);
         unusedCredentialHome = null;
-        await paneSendKeys(paneId, ["Enter"]);
+        await sendKeys(ovisWriter("agent"), paneId, ["Enter"]);
       } else {
-        await paneSendText(paneId, `${manual ? "printf 'Type /login in Claude to sign in.\\n'; " : ""}exec ${place || asDefault ? credentialHomePrefix("posix", homeVariable, againHome) : ""}${shellCommandLine("posix", executable, args)}\r`);
+        await sendText(ovisWriter("agent"), paneId, `${manual ? "printf 'Type /login in Claude to sign in.\\n'; " : ""}exec ${place || asDefault ? credentialHomePrefix("posix", homeVariable, againHome) : ""}${shellCommandLine("posix", executable, args)}\r`);
         unusedCredentialHome = null;
       }
       reserved = null;

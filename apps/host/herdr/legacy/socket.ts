@@ -1,5 +1,5 @@
 import { makeLineReader } from "../../../../packages/hc/line-reader.ts";
-import { checkedHerdrSocket, type EventFrame, HerdrError, type HerdrSubscription, isRecord, LARGE_REPLY_BYTES, LARGE_REPLY_METHODS, LINE_BYTES, refuseLiveHerdr, type SubscribeHandlers, type Subscription } from "../channel.ts";
+import { checkedHerdrSocket, type EventFrame, type HandOff, HerdrError, type HerdrSubscription, isRecord, LARGE_REPLY_BYTES, LARGE_REPLY_METHODS, LINE_BYTES, refuseLiveHerdr, type SubscribeHandlers, type Subscription } from "../channel.ts";
 
 /**
  * The client of herdr's own socket: legacy herdr, the runtime herdr-core replaces. The runtime selector
@@ -50,19 +50,22 @@ function readReply(frame: unknown, id: string): Reply | string {
 /**
  * One request over herdr's socket, for herdrRpc (client.ts): one request, one connection. The herdr server closes the
  * connection after a single response, so a pooled or reused socket would never see a second reply. `connected` is
- * told once the connect has settled with a socket.
+ * told once the connect has settled with a socket. `handOff` begins once the request's last byte, its newline, is
+ * written, when herdr can act on it, and ends when the call settles: herdr may still be typing until it answers.
  */
-export function socketCall(socketPath: string, id: string, method: string, params: object, timeoutMs: number, guard: (() => boolean) | undefined, confirm: (() => Promise<boolean>) | undefined, connected: () => void): Promise<unknown> {
+export function socketCall(socketPath: string, id: string, method: string, params: object, timeoutMs: number, guard: (() => boolean) | undefined, confirm: (() => Promise<boolean>) | undefined, connected: () => void, handOff?: HandOff): Promise<unknown> {
   return new Promise<unknown>((resolve, reject) => {
   let settled = false;
   let socket: { end: () => void; write: (data: Uint8Array) => number } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let request: Buffer | null = null;
   let written = 0;
+  let handedOver: (() => void) | undefined;
 
   const finish = (fn: () => void) => {
     if (settled) return;
     settled = true;
+    handedOver?.();
     if (timer) clearTimeout(timer);
     try {
       socket?.end();
@@ -127,6 +130,7 @@ export function socketCall(socketPath: string, id: string, method: string, param
         return;
       }
       written += accepted;
+      if (written === request.length && handOff) handedOver = handOff.begin();
     } catch (error) {
       // A connected failure must not be mistaken for proof that no request was sent:
       // prompt answers treat connect_failed as permission to retry the same asking.

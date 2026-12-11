@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, expect, it, spyOn } from "bun:test";
 import * as runtime from "../herdr-core/runtime.ts";
 import { typeTerminalCommand, useTerminalCommandDeps } from "./type-command.ts";
+import { inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
 
 // what hc says of the pane, read before the checks and once more right before the keys
 type Shown = { state: "idle" | "done" | "working" | "blocked"; pid: number; finished?: number };
@@ -8,17 +9,20 @@ let reads: Shown[] = [];
 let sent: unknown[] = [];
 let held: unknown[] = [];
 let inBox: "empty" | "draft" = "empty";
+/** hc's answer to the line's terminal.send, held until a test lets it go */
+let sendHeld: Promise<void> = Promise.resolve();
+let arrived = Promise.withResolvers<void>();
 const terminal = (shown: Shown) => ({ address: "t1", foreground: { pid: shown.pid }, finished_ms: shown.finished ?? null, status: { state: shown.state } });
 const core = spyOn(runtime, "coreConnection").mockReturnValue({
   call: async (method: string, params: Record<string, unknown>) => {
     if (method === "terminal.get") return terminal(reads.length > 1 ? reads.shift()! : reads[0]!);
-    if (method === "terminal.send") { sent.push(params); return {}; }
+    if (method === "terminal.send") { sent.push(params); arrived.resolve(); await sendHeld; return {}; }
     throw new Error(`unexpected ${method}`);
   },
 } as never);
 afterAll(() => { core.mockRestore(); useTerminalCommandDeps(null); });
 beforeEach(() => {
-  reads = []; sent = []; held = []; inBox = "empty";
+  reads = []; sent = []; held = []; inBox = "empty"; sendHeld = Promise.resolve(); arrived = Promise.withResolvers<void>();
   useTerminalCommandDeps({
     heldApprovals: () => held,
     freeInput: async () => { if (inBox === "draft") throw Object.assign(new Error("draft"), { code: "input_draft" }); },
@@ -67,4 +71,22 @@ it("types nothing once another program took the foreground, or the agent began w
 it("says so where safe typing is not running on this PC", async () => {
   useTerminalCommandDeps(null);
   expect(await typeTerminalCommand("t1", "claude", "/model x", atPrompt)).toMatchObject({ code: "unavailable" });
+});
+
+it("records the line where hc takes it and again once hc answers, for the writer that asked", async () => {
+  reads = [{ state: "idle", pid: 7 }];
+  const answer = Promise.withResolvers<void>();
+  sendHeld = answer.promise;
+  const readNow = (after: number) => inputLedger.stamp("t1", after, inputLedger.mark("t1"), "viewer");
+  const kind = (stamp: { unknown?: true }) => stamp.unknown ? "unknown" : "foreign";
+  const start = inputLedger.mark("t1");
+  const typing = typeTerminalCommand("t1", "claude", "/model x", atPrompt, ovisWriter("composer", "viewer"));
+  await arrived.promise;
+  const first = readNow(start);
+  const second = readNow(first.through);
+  expect([kind(first), kind(second)]).toEqual(["foreign", "unknown"]);
+  answer.resolve();
+  expect(await typing).toBeNull();
+  const after = readNow(second.through);
+  expect([kind(after), kind(readNow(after.through))]).toEqual(["foreign", "unknown"]);
 });

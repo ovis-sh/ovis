@@ -19,6 +19,7 @@ class FakeCore implements HcTransport {
   private controller!: ReadableStreamDefaultController<Uint8Array>;
   private plain = true;
   private answered = Promise.withResolvers<void>();
+  private asked = Promise.withResolvers<void>();
   private waiters: (() => void)[] = [];
   private readonly frames = makeFrameReader((frame) => this.onFrame(frame), () => {});
   private heldReply: (() => void) | null = null;
@@ -30,6 +31,11 @@ class FakeCore implements HcTransport {
 
   get attached(): Promise<void> {
     return this.answered.promise;
+  }
+
+  /** resolves once the attach request has come, so a held reply can be let go */
+  get askedAttach(): Promise<void> {
+    return this.asked.promise;
   }
 
   write(bytes: Uint8Array): void {
@@ -78,6 +84,7 @@ class FakeCore implements HcTransport {
     const message = JSON.parse(new TextDecoder().decode(frame.payload)) as { id: number; method: string; params: Record<string, unknown> };
     if (message.method !== "terminal.attach") return;
     this.attachParams = message.params;
+    this.asked.resolve();
     if (this.options.paintFirst) this.output(this.options.paintFirst);
     const reply = () => {
       this.controller.enqueue(encodeFrame(0, FRAME_DATA, JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { channel: CHANNEL, ...(this.options.confirmAutomatic ? { automatic_input: true } : {}) } })));
@@ -488,4 +495,38 @@ describe("CoreAttachSession, automatic input", () => {
       session.kill();
     });
   }
+});
+
+describe("CoreAttachSession hand-over", () => {
+  /** A hand-off that notes `label` when the session tells it the bytes reached hc's channel. */
+  const hand = (events: string[], label: string) => ({
+    now: () => { events.push(label); },
+    begin: (): (() => void) => { throw new Error("an attach write reaches hc's channel whole, never held"); },
+  });
+
+  it("tells a write's hand-over when hc's channel takes it: a write queued while the attach opens, once the open flushes it", async () => {
+    const { core, session } = attach(() => {}, { holdReply: true });
+    const events: string[] = [];
+    expect(session.write("a", false, hand(events, "a"))).toBe(true);
+    expect(session.typeLiterally("b", hand(events, "b"))).toBe(true);
+    await core.askedAttach;
+    expect(events).toEqual([]);
+    core.reply();
+    await core.until(FRAME_DATA, 2);
+    expect(events).toEqual(["a", "b"]);
+    session.write("c", false, hand(events, "c"));
+    expect(events).toEqual(["a", "b", "c"]);
+  });
+
+  it("tells no hand-over for a write that types nothing: a report the session takes itself, or one after it closed", async () => {
+    const { core, session } = attach();
+    await core.attached;
+    const events: string[] = [];
+    // a focus report goes to hc as the viewer's focus, never as the pane's input
+    expect(session.write("\x1b[I", false, hand(events, "focus"))).toBe(true);
+    session.kill();
+    expect(session.write("x", false, hand(events, "closed"))).toBe(false);
+    expect(session.typeLiterally("y", hand(events, "closed"))).toBe(false);
+    expect(events).toEqual([]);
+  });
 });

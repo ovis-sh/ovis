@@ -4,7 +4,8 @@ import { freeAgentName } from "./agent-name.ts";
 import { launchedAgents } from "./launched-agents.ts";
 import { isShellAgentKind, shellAgentExecutable, startShellAgent, type ShellAgentLocator } from "../agents/shell-agents.ts";
 import { cmdLauncher } from "../approvals/cmd.ts";
-import { agentStart, HerdrError, paneGet, sessionSnapshot } from "../herdr/client.ts";
+import { HerdrError, paneGet, sessionSnapshot } from "../herdr/client.ts";
+import { ovisWriter, startAgent } from "../terminal/input-ledger.ts";
 import { requestFault } from "../herdr/worded-errors.ts";
 import { agentStartArgs } from "../agents/claude/claude-settings-file.ts";
 import type { ApprovalHub } from "../approvals/hub.ts";
@@ -168,7 +169,7 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
       const shellDeadline = Date.now() + 10_000;
       for (let attempt = 1; ; ) {
         try {
-          await agentStart({
+          await startAgent(ovisWriter("agent"), {
             name: given ?? freeAgentName(kind, (await sessionSnapshot(socket)).agents.map((running) => running.name)),
             kind,
             paneId,

@@ -4,6 +4,8 @@ import { ACCOUNT_OPENS_ALL_CAPABILITY } from "../../../../packages/protocol/acco
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/terminal-flow.ts";
 import { TERMINAL_ZSTD } from "../../../../packages/protocol/terminal-zstd.ts";
 import { MACHINE_ACTIONS } from "../../../../packages/protocol/machines.ts";
+import { inputLedgerReaches, type WriteStamp } from "../../../../packages/protocol/input-ledger.ts";
+import { forwardersTo } from "./relay/otherPcs.ts";
 import { ConnectionTrace } from "./connectionTrace.ts";
 import { abandonNativeReads, getTransport, type Transport, type WebSocketLike } from "./transport.ts";
 import { backoffDelay, type CarrierNotice, type ConnectionState } from "./connectionState.ts";
@@ -232,6 +234,8 @@ export class HerdrSocket {
     this.conn.connectionState = "connecting";
     this.trace.record("connect", { attempt: this.conn.retries });
     this.conn.features = new Set();
+    this.conn.inputLedgerHops = 0;
+    this.conn.paneWrites.clear();
     this.conn.inputReady.clear();
     this.conn.outputSeen.clear();
     this.conn.zstdStreams.clear();
@@ -676,6 +680,7 @@ export class HerdrSocket {
 
   attach(paneId: string, cols: number, rows: number, keepSize = false, windowsFit = false): void {
     this.conn.outputSeen.delete(paneId);
+    this.conn.paneWrites.delete(paneId);
     this.conn.inputReady.delete(paneId);
     this.changeLease(paneId);
     this.conn.attached.set(paneId, { cols, rows, keepSize, releaseSizeOwed: !keepSize, windowsFit, announcementOwed: keepSize || this.conn.mode === "observe" });
@@ -723,6 +728,7 @@ export class HerdrSocket {
 
   detach(paneId: string): void {
     this.conn.outputSeen.delete(paneId);
+    this.conn.paneWrites.delete(paneId);
     this.conn.inputReady.delete(paneId);
     this.changeLease(paneId);
     this.conn.attached.delete(paneId);
@@ -778,6 +784,20 @@ export class HerdrSocket {
    */
   typesArrows(): boolean {
     return this.conn.features.has("terminal-modes");
+  }
+
+  /**
+   * Whether this PC's output stamps reach this page whole: it lists `input-ledger` and each forwarding PC on the route
+   * the socket takes (forwardersTo) marked its hop. Used by nothing yet; prediction reads it next.
+   */
+  inputLedger(): boolean {
+    const machine = new URL(this.url, "http://localhost").searchParams.get("machine_id");
+    return inputLedgerReaches({ features: [...this.conn.features], input_ledger_hops: this.conn.inputLedgerHops }, forwardersTo(machine));
+  }
+
+  /** The stamp of the pane's last output frame (`input-ledger`), or undefined. */
+  paneWrites(paneId: string): WriteStamp | undefined {
+    return this.conn.paneWrites.get(paneId);
   }
 
   unwatch(paneId: string): void {
