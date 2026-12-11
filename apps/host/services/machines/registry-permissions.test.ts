@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { join } from "node:path";
@@ -147,7 +147,43 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     const shims = join(home, "shims");
     mkdirSync(shims);
     writeFileSync(join(shims, "id"), `#!/bin/sh\nif [ "$1" = "-u" ]; then echo 4242; else exec /usr/bin/id "$@"; fi\n`, { mode: 0o755 });
-    expect(await read(home, shims)).toBe(registryUnsafe(join(home, ".config")));
+    expect(await read(home, shims)).toBe(registryUnsafe(realpathSync(home)));
+  });
+
+  it("refuses a registration whose home folder another account could change", async () => {
+    const { home } = pc();
+    chmodSync(home, 0o757);
+    expect(await read(home)).toBe(registryUnsafe(realpathSync(home)));
+  });
+
+  it("refuses a ~/.config that links to a folder another account could swap out from under it", async () => {
+    const { home } = pc();
+    const shared = join(home, "shared");
+    mkdirSync(join(shared, "config"), { recursive: true, mode: 0o700 });
+    chmodSync(shared, 0o777);
+    await Bun.$`mv ${join(home, ".config", "herdr-web-ui")} ${join(shared, "config", "herdr-web-ui")}`;
+    rmSync(join(home, ".config"), { recursive: true });
+    symlinkSync(join(shared, "config"), join(home, ".config"));
+    expect(await read(home)).toBe(registryUnsafe(realpathSync(shared)));
+  });
+
+  it("checks the folders above a link's target outside the home folder, up to /", async () => {
+    const { home } = pc();
+    // the herdr-web-ui folder moved to /tmp, which every account may write to
+    const outside = mkdtempSync(join(tmpdir(), "ovis-registry-outside-"));
+    homes.push(outside);
+    await Bun.$`mv ${join(home, ".config", "herdr-web-ui")} ${join(outside, "herdr-web-ui")}`;
+    symlinkSync(join(outside, "herdr-web-ui"), join(home, ".config", "herdr-web-ui"));
+    expect(await read(home)).toBe(registryUnsafe(realpathSync(tmpdir())));
+  });
+
+  it("reads a registration only from the file it opened and checked, never another one its path names by then", async () => {
+    const { home, file } = pc();
+    // the open file as the PC sees it, another file than the one its path names (what a swap after the open looks like)
+    const shims = join(home, "shims");
+    mkdirSync(shims);
+    writeFileSync(join(shims, "stat"), `#!/bin/sh\nfor a in "$@"; do if [ "$a" = /dev/fd/3 ]; then echo 1:1; exit 0; fi; done\nexec /usr/bin/stat "$@"\n`, { mode: 0o755 });
+    expect(await read(home, shims)).toBe(registryUnsafe(file));
   });
 
   it("follows a ~/.config that is a link to a folder of the account's own", async () => {
