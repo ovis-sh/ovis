@@ -8,7 +8,7 @@ import type { UpdateService } from "../services/updates/update-api.ts";
 import type { HerdrUpdater } from "../services/updates/herdr-update.ts";
 import type { HerdrCoreFacts } from "../../../packages/protocol/machines.ts";
 import type { RuntimeService } from "../herdr-core/runtime-choice.ts";
-import type { HcInstaller } from "../services/machines/runtime-move-service.ts";
+import type { HcInstaller, ImportFrom } from "../services/machines/runtime-move-service.ts";
 import type { PortalService } from "../services/access/portal.ts";
 import type { RelayService } from "../relay/service.ts";
 import type { Telemetry } from "../services/telemetry.ts";
@@ -65,6 +65,8 @@ export type ServerOptions = {
   herdrCoreFacts?: (() => HerdrCoreFacts | undefined) | undefined;
   runtimeService?: RuntimeService | undefined;
   herdrCoreInstaller?: HcInstaller | undefined;
+  /** the desktop app's server: herdr's own socket on this PC and the core this server holds, for the import (runtime-move-service.ts ImportFrom) */
+  herdrImport?: ImportFrom | undefined;
   launchAccepted?: () => boolean;
   portal?: PortalService | undefined;
   relay?: RelayService | (() => RelayService);
@@ -92,6 +94,8 @@ export type ServerOptions = {
   bridgeOnly?: boolean;
   /** false: the panes' files are on another machine (apps/host/machine-entry.ts), so no route reads or makes files on this disk for them */
   localFiles?: boolean;
+  /** true: this server is an hc-only machine proxy (apps/host/machine-entry.ts) and does not expose `/ws/fap` */
+  fapDisabled?: boolean;
   /** with `localFiles: false`, the core that reads that machine's files there (herdr-core/machine-files.ts); without it they are all refused */
   machineFiles?: () => MachineHc;
   herdrProfiles?: () => Promise<HerdrMachineProfile[]>;

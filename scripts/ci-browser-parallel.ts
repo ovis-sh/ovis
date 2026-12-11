@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { QUARANTINE, QUARANTINE_MAX_DAYS, type QuarantineEntry } from "./ci-browser-quarantine.ts";
 import { flakeRecord, passesOnRetry, recordLines, recordsFlakes, reportFlakes, soakRun, workflowData } from "./queue-flakes.ts";
 import { refuseHeavyHere } from "./no-heavy-here.ts";
+import { ensureBuiltClient } from "./built-client.ts";
 import { reportResources, resourceClock, type Resources } from "./runner-resources.ts";
 
 const repo = join(import.meta.dir, "..");
@@ -56,6 +57,9 @@ const isFile = (path: string): boolean => existsSync(path) && statSync(path).isF
 const COMPUTED_IMPORT = /\b(?:import|require)\s*(?:\/\*[\s\S]*?\*\/\s*)*\(\s*(?!["'][^"'\n]*["']\s*[),]|`data:)[^\s)]|import\.meta\.glob|new URL\(\s*(?!["'`][^"'`$\n]+["'`]\s*,\s*import\.meta\.url)[^;]*?,\s*import\.meta\.url\s*\)/;
 const CODE = /\.(?:[cm]?[jt]sx?)$/;
 
+/** A file's imports importClosure could follow, and whether they are all it loads. */
+export interface FileImports { readonly imports: string[]; readonly whole: boolean }
+
 /**
  * The repository files `entry` loads, itself included, by its static and dynamic imports and the
  * files it names with `new URL("…", import.meta.url)` (a worker, an entry it bundles), followed
@@ -63,23 +67,24 @@ const CODE = /\.(?:[cm]?[jt]sx?)$/;
  * followed. `unresolved` is true when an import names a file that is not there, a code file
  * does not parse, or a file loads one whose name it works out as it runs (import() or require() of
  * anything but a plain string, import.meta.glob, a `new URL` entry that is not a plain string): no caller may take the set as proof of what the
- * entry does not load then.
+ * entry does not load then. The imports such a file names plainly are still followed: what it does load is in the set.
  */
-export function importClosure(root: string, entry: string, cache = new Map<string, string[] | null>()): { files: Set<string>; unresolved: boolean } {
+export function importClosure(root: string, entry: string, cache = new Map<string, FileImports>()): { files: Set<string>; unresolved: boolean } {
   const files = new Set([entry]);
   const next = [entry];
   let unresolved = false;
   while (next.length > 0) {
     const file = next.pop()!;
-    let found = cache.get(file);
-    if (found === undefined) {
-      found = [];
+    let known = cache.get(file);
+    if (known === undefined) {
+      const found: string[] = [];
+      let whole = true;
       const text = readFileSync(join(root, file), "utf8");
       let imports: { path: string }[] = [];
       if (CODE.test(file)) {
-        try { imports = new Bun.Transpiler({ loader: /\.[jt]sx$/.test(file) ? "tsx" : "ts" }).scanImports(text); } catch { imports = []; found = null; }
+        try { imports = new Bun.Transpiler({ loader: /\.[jt]sx$/.test(file) ? "tsx" : "ts" }).scanImports(text); } catch { whole = false; }
       }
-      if (found === null || COMPUTED_IMPORT.test(text)) { cache.set(file, null); unresolved = true; continue; }
+      if (COMPUTED_IMPORT.test(text)) whole = false;
       const urls = [...text.matchAll(/new URL\(\s*["'`]([^"'`$]+)["'`]\s*,\s*import\.meta\.url\s*\)/g)].map((match) => ({ path: match[1]! }));
       for (const { path: written } of [...imports, ...urls]) {
         const path = written.replace(/[?#].*$/, "");
@@ -88,13 +93,14 @@ export function importClosure(root: string, entry: string, cache = new Map<strin
         const target = [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts"), join(base, "index.tsx"), base.replace(/\.js$/, ".ts")].find(isFile);
         // a URL may name a folder (vite.config.ts's own, the shared folder's), which loads nothing by itself
         if (target === undefined && urls.some((url) => url.path === written) && existsSync(base) && statSync(base).isDirectory()) continue;
-        if (target === undefined) { found = null; break; }
+        if (target === undefined) { whole = false; continue; }
         found.push(relative(root, target));
       }
-      cache.set(file, found);
+      known = { imports: found, whole };
+      cache.set(file, known);
     }
-    if (found === null) { unresolved = true; continue; }
-    for (const dependency of found) if (!files.has(dependency)) { files.add(dependency); next.push(dependency); }
+    if (!known.whole) unresolved = true;
+    for (const dependency of known.imports) if (!files.has(dependency)) { files.add(dependency); next.push(dependency); }
   }
   return { files, unresolved };
 }
@@ -111,7 +117,7 @@ const NAMES_SERVER = /(["'`])(?:(?:[^"'`\n]*\/)?(?:server|apps\/(?:host|cli)|pac
  * cannot reach them. None at all when the demo app itself loads a file of apps/host/.
  */
 export function demoOnlyScripts(scripts: string[], root = repo): string[] {
-  const cache = new Map<string, string[] | null>();
+  const cache = new Map<string, FileImports>();
   const loadsServer = (entry: string): boolean => {
     const { files, unresolved } = importClosure(root, entry, cache);
     // the client and the demo run in the browser, where a server path names no file; anything else may read one
@@ -268,6 +274,17 @@ export async function buildShell(command = [process.execPath, "run", "build:shel
  * (several lanes at once share one, so that their builds do not meet: scripts/soak-part.ts's zoom card), else one built
  * here for this run, which it removes when done.
  */
+/**
+ * The web client the lane's scripts serve, prepared once before any worker starts (scripts/built-client.ts) and handed
+ * to every one as OVIS_TEST_CLIENT_DIR, so no worker builds its own: Vite builds one project at a time. None when no
+ * script serves it. A folder the run made goes when this process ends, after every worker has.
+ */
+export async function prepareClient(scripts: readonly string[], ensure: () => Promise<string> = () => ensureBuiltClient("the browser lane"), root = repo): Promise<Record<string, string>> {
+  const cache = new Map<string, FileImports>();
+  const serves = scripts.some((script) => importClosure(root, script, cache).files.has("scripts/built-client.ts"));
+  return serves ? { OVIS_TEST_CLIENT_DIR: await ensure() } : {};
+}
+
 export function givenDemoBuild(env: Record<string, string | undefined>): string | null {
   // absolute, as the scripts read it from the repository, not from where this run was started
   const given = env["HERDR_DEMO_BUILD"] ? resolve(env["HERDR_DEMO_BUILD"]) : null;
@@ -541,6 +558,14 @@ async function main(): Promise<void> {
   const givenDemo = givenDemoBuild(process.env);
   const demoBuild = givenDemo ?? mkdtempSync(join(tmpdir(), "herdr-demo-parallel-"));
   if (givenDemo === null) await buildDemo(demoBuild);
+  let client: Record<string, string>;
+  try {
+    client = await prepareClient(scripts);
+  } catch (error) {
+    // what this run made goes with it; a demo build the caller named stays
+    if (givenDemo === null) rmSync(demoBuild, { recursive: true, force: true });
+    throw error;
+  }
 
   const checkDir = process.env.CHECK_DIR;
   const baseEvidenceDir = checkDir ? join(checkDir, "browser-evidence") : process.env.CI ? ".ci/browser-evidence" : undefined;
@@ -584,6 +609,7 @@ async function main(): Promise<void> {
       const env = {
         CHROME_PATH: chromePath,
         HERDR_DEMO_BUILD: demoBuild,
+        ...client,
         UI_EVIDENCE_DIR: shouldDisableEvidence ? "" : (evidenceDir ?? ""),
         CHECK_BROWSER_EVIDENCE_DIR: evidenceDir ?? "",
       };

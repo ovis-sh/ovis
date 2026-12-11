@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
-import { ArrowLeft, ChevronDown, Plus, RefreshCw, Square, Terminal } from "lucide-react";
+import { ArrowLeft, Plus, RefreshCw, Square } from "lucide-react";
 
 import "./FapThreadView.css";
 
@@ -8,8 +8,6 @@ import {
   type FapPlanItem,
   type FapRequestItem,
   type FapUsageSnapshot,
-  type HandoffMode,
-  type HandoffTerminalResult,
   type Json,
   type LinkUnavailable,
   type UseFapThreadOptions,
@@ -21,7 +19,6 @@ export interface FapThreadViewProps extends Omit<UseFapThreadOptions, "threadId"
   readonly cwd?: string | undefined;
   readonly className?: string | undefined;
   readonly onSwitchToTerminal?: (() => void) | undefined;
-  readonly onHandoffComplete?: ((result: HandoffTerminalResult) => void) | undefined;
   readonly onThreadChange?: ((threadId: string | undefined, harness?: string) => void) | undefined;
 }
 
@@ -246,7 +243,7 @@ function FapUnavailableCard({
   );
 }
 
-interface FapThreadLauncherProps extends Omit<FapThreadViewProps, "threadId" | "onThreadChange" | "onHandoffComplete"> {
+interface FapThreadLauncherProps extends Omit<FapThreadViewProps, "threadId" | "onThreadChange"> {
   readonly onSelectThread: (threadId: string, harness?: string) => void;
 }
 
@@ -257,7 +254,6 @@ function FapThreadLauncher({
   onSwitchToTerminal,
   onSelectThread,
   bootId,
-  machineId,
   terminalConnected,
   transport,
   support,
@@ -265,7 +261,6 @@ function FapThreadLauncher({
 }: FapThreadLauncherProps) {
   const directory = useFapThreads({
     bootId,
-    machineId,
     harness: initialHarness,
     cwd: initialCwd,
     terminalConnected,
@@ -314,9 +309,6 @@ function FapThreadLauncher({
       <header className="fap-header">
         <div className="fap-header-identity">
           <span className="fap-thread-title">Agent Link</span>
-          {machineId !== undefined && machineId !== "local" && (
-            <span className="fap-harness-badge">{machineId}</span>
-          )}
           <span className="fap-status-pill" data-status={statusTag}>
             {statusLabel}
           </span>
@@ -473,36 +465,21 @@ function FapThreadLauncher({
 interface FapActiveThreadViewProps extends UseFapThreadOptions {
   readonly className?: string | undefined;
   readonly onSwitchToTerminal?: (() => void) | undefined;
-  readonly onHandoffComplete?: ((result: HandoffTerminalResult) => void) | undefined;
   readonly onBackToThreads?: (() => void) | undefined;
 }
 
 function FapActiveThreadView({
   className,
   onSwitchToTerminal,
-  onHandoffComplete,
   onBackToThreads,
-  onTerminalHandoff,
   ...options
 }: FapActiveThreadViewProps) {
-  const handleTerminalHandoff = useCallback(
-    (result: HandoffTerminalResult) => {
-      onTerminalHandoff?.(result);
-      onHandoffComplete?.(result);
-    },
-    [onTerminalHandoff, onHandoffComplete],
-  );
-
-  const thread = useFapThread({
-    ...options,
-    onTerminalHandoff: handleTerminalHandoff,
-  });
+  const thread = useFapThread(options);
   const { state } = thread;
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
-  const [handoffOpen, setHandoffOpen] = useState(false);
 
-  const writesDisabled = thread.connectionStatus !== "connected" || thread.readOnly || thread.writesHeld !== undefined;
+  const writesDisabled = thread.connectionStatus !== "connected" || thread.readOnly;
   const isWorking = state.turnStatus === "running" || state.interrupting;
   const statusTag =
     thread.connectionStatus === "unavailable"
@@ -527,11 +504,6 @@ function FapActiveThreadView({
   const messagesById = new Map(state.messages.map((item) => [item.id, item]));
   const toolCallsById = new Map(state.toolCalls.map((item) => [item.id, item]));
   const noticesById = new Map(state.notices.map((item) => [item.id, item]));
-
-  const handleHandoff = async (mode: HandoffMode) => {
-    setHandoffOpen(false);
-    await thread.openInTerminal(mode);
-  };
 
   const handleSend = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -622,56 +594,6 @@ function FapActiveThreadView({
             </span>
           )}
 
-          <div className="fap-handoff-wrap">
-            <button
-              type="button"
-              className="fap-handoff-primary"
-              disabled={thread.connectionStatus !== "connected" || thread.handoffPending || thread.readOnly}
-              onClick={() => void handleHandoff("auto")}
-            >
-              <Terminal size={13} aria-hidden="true" />
-              <span>{thread.handoffPending ? "Opening..." : "Open in Terminal"}</span>
-            </button>
-            <button
-              type="button"
-              className="fap-handoff-toggle"
-              aria-label="Terminal handoff options"
-              aria-expanded={handoffOpen}
-              disabled={thread.connectionStatus !== "connected" || thread.handoffPending || thread.readOnly}
-              onClick={() => setHandoffOpen((open) => !open)}
-            >
-              <ChevronDown size={13} aria-hidden="true" />
-            </button>
-            {handoffOpen && !thread.readOnly && (
-              <div className="fap-handoff-popover" data-handoff-options="true">
-                <button
-                  type="button"
-                  className="fap-handoff-option"
-                  onClick={() => void handleHandoff("auto")}
-                >
-                  <span>Auto (Co-attach / Fork)</span>
-                  <span className="fap-handoff-option-note">Keep web writes active when supported</span>
-                </button>
-                <button
-                  type="button"
-                  className="fap-handoff-option"
-                  onClick={() => void handleHandoff("fork")}
-                >
-                  <span>Fork Session</span>
-                  <span className="fap-handoff-option-note">Open an independent terminal copy</span>
-                </button>
-                <button
-                  type="button"
-                  className="fap-handoff-option"
-                  onClick={() => void handleHandoff("takeover")}
-                >
-                  <span>Takeover (--resume)</span>
-                  <span className="fap-handoff-option-note">Exclusive terminal control; locks web writes</span>
-                </button>
-              </div>
-            )}
-          </div>
-
           {onSwitchToTerminal !== undefined && (
             <button
               type="button"
@@ -684,19 +606,6 @@ function FapActiveThreadView({
           )}
         </div>
       </header>
-
-      {thread.handoffResult !== undefined && (
-        <div
-          className={thread.handoffResult.warning ? "fap-banner fap-banner-warning" : "fap-banner fap-banner-readonly"}
-          role="status"
-          data-testid="fap-handoff-banner"
-        >
-          <span>
-            Opened in terminal pane {thread.handoffResult.paneId} ({thread.handoffResult.mode}).
-            {thread.handoffResult.warning ? ` ${thread.handoffResult.warning}` : ""}
-          </span>
-        </div>
-      )}
 
       <main className="fap-timeline">
         {thread.connectionStatus === "unavailable" ? (
@@ -806,22 +715,6 @@ function FapActiveThreadView({
           </div>
         )}
 
-        {thread.writesHeld !== undefined && (
-          <div className="fap-banner fap-banner-held" role="status" data-testid="fap-writes-held-banner">
-            <span>
-              Handed off to terminal pane{thread.writesHeld.paneId ? ` (${thread.writesHeld.paneId})` : ""}. Web writes are paused.
-            </span>
-            <button
-              type="button"
-              className="fap-banner-action"
-              disabled={thread.releasePending}
-              onClick={() => void thread.releaseHandoff()}
-            >
-              {thread.releasePending ? "Resuming..." : "Resume here"}
-            </button>
-          </div>
-        )}
-
         {thread.actionError !== undefined && (
           <div className="fap-banner fap-banner-error" role="alert">
             <span>{thread.actionError}</span>
@@ -836,11 +729,9 @@ function FapActiveThreadView({
             className="fap-composer-input"
             aria-label="Message"
             placeholder={
-              thread.writesHeld !== undefined
-                ? "Handed off to terminal pane..."
-                : thread.readOnly
-                  ? "Read-only session"
-                  : "Send a message to the agent..."
+              thread.readOnly
+                ? "Read-only session"
+                : "Send a message to the agent..."
             }
             value={draft}
             disabled={writesDisabled}
@@ -874,8 +765,8 @@ function FapActiveThreadView({
 /**
  * Coexisting structured Agent Surface component rendering either a thread directory + 1-click
  * launcher (when `threadId` is omitted, e.g. `?fap=1`) or a live V2 thread timeline with
- * instant model/reasoning pickers, usage badge, terminal handoff split button, subagent
- * cancellation, V2 approval/question request cards, and optimistic interrupt controls.
+ * instant model/reasoning pickers, usage badge, subagent cancellation, V2 approval/question
+ * request cards, and optimistic interrupt controls.
  */
 export function FapThreadView({
   threadId,
@@ -883,7 +774,6 @@ export function FapThreadView({
   cwd,
   className,
   onSwitchToTerminal,
-  onHandoffComplete,
   onThreadChange,
   ...rest
 }: FapThreadViewProps) {
@@ -936,7 +826,6 @@ export function FapThreadView({
       harness={activeHarness}
       className={className}
       onSwitchToTerminal={onSwitchToTerminal}
-      onHandoffComplete={onHandoffComplete}
       onBackToThreads={openedFromLauncher || onThreadChange !== undefined ? handleBackToThreads : undefined}
     />
   );

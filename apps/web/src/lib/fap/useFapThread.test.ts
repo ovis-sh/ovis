@@ -447,93 +447,7 @@ describe("useFapThread hook", () => {
     expect(latest().state.turnStatus).toBe("idle");
   });
 
-  it("handles openInTerminal takeover, writes_held, and releaseHandoff through @ovis/sdk", async () => {
-    const fake = fakeSocket();
-    const fetchCalls: { path: string; method: string; body: unknown }[] = [];
-    const customTransport: Transport = {
-      kind: "native",
-      async fetch(input, init) {
-        const path = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-        fetchCalls.push({ path, method: init?.method ?? "GET", body });
-        if (path === "/api/fap/handoff-terminal") {
-          return Response.json({
-            ok: true,
-            workspaceId: "ws-1",
-            tabId: "tab-1",
-            paneId: "pane-99",
-            mode: "takeover",
-            requiresLock: true,
-            warning: "Exclusive terminal takeover active.",
-          });
-        }
-        if (path === "/api/fap/release-handoff") {
-          return Response.json({ ok: true, released: true, thread: "thr-h" });
-        }
-        return Response.json({ ok: true });
-      },
-      openSocket: () => fake.socket,
-      openEventSource: () => ({ readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener() {}, close() {} }),
-      resourceUrl: (path) => path,
-    };
-
-    const support = linkSupport(
-      () => {
-        queueMicrotask(() => fake.open());
-        return fake.socket;
-      },
-      async () => 426,
-      () => true,
-    );
-
-    const { latest } = await mountHook({
-      threadId: "thr-h",
-      bootId: "boot-1",
-      support,
-      transport: customTransport,
-    });
-
-    const helloFrame = await fake.next();
-    await act(async () => {
-      fake.answer({ jsonrpc: "2.0", id: helloFrame["id"], result: FULL_HELLO });
-    });
-    const subFrame = await fake.next();
-    await fake.next();
-    await act(async () => {
-      fake.answer({ jsonrpc: "2.0", id: subFrame["id"], result: { sub: subFrame["id"] } });
-    });
-
-    let result: unknown;
-    await act(async () => {
-      result = await latest().openInTerminal("takeover");
-    });
-
-    expect(result).toMatchObject({
-      workspaceId: "ws-1",
-      tabId: "tab-1",
-      paneId: "pane-99",
-      mode: "takeover",
-      warning: "Exclusive terminal takeover active.",
-    });
-    expect(latest().writesHeld).toMatchObject({ paneId: "pane-99", reason: "handed_off_to_pane" });
-    expect(fetchCalls[0]).toEqual({
-      path: "/api/fap/handoff-terminal",
-      method: "POST",
-      body: { thread: "thr-h", mode: "takeover" },
-    });
-
-    await act(async () => {
-      await latest().releaseHandoff();
-    });
-    expect(latest().writesHeld).toBeUndefined();
-    expect(fetchCalls[1]).toEqual({
-      path: "/api/fap/release-handoff",
-      method: "POST",
-      body: { thread: "thr-h", paneId: "pane-99" },
-    });
-  });
-
-  it("handles writes_held returned on send and surfaces read-only access", async () => {
+  it("surfaces actionError and returns false when thread_send fails, and detects read-only access", async () => {
     const fake = fakeSocket();
     const support = linkSupport(
       () => {
@@ -569,9 +483,9 @@ describe("useFapThread hook", () => {
         result: {
           kind: "error",
           error: {
-            code: "writes_held",
-            message: "Handed off to terminal pane",
-            details: { reason: "handed_off_to_pane", pane_id: "pane-42" },
+            code: "device_unavailable",
+            message: "Busy",
+            details: { reason: "busy" },
           },
         },
       });
@@ -579,60 +493,31 @@ describe("useFapThread hook", () => {
     });
 
     expect(sendResult).toBe(false);
-    expect(latest().writesHeld).toEqual({
-      reason: "handed_off_to_pane",
-      paneId: undefined,
-      message: "Writes are currently held.",
-    });
-  });
+    expect(latest().actionError).toBe("Ovis host is busy; retry shortly.");
 
-  it("hydrates writesHeld immediately from initial thread_read handed_off_to_pane on mount/remount", async () => {
-    const fake = fakeSocket();
-    const support = linkSupport(
+    await page?.close();
+    page = undefined;
+
+    const roFake = fakeSocket();
+    const roSupport = linkSupport(
       () => {
-        queueMicrotask(() => fake.open());
-        return fake.socket;
+        queueMicrotask(() => roFake.open());
+        return roFake.socket;
       },
       async () => 426,
       () => true,
     );
-
-    const { latest } = await mountHook({ threadId: "thr-held", bootId: "boot-1", support });
-    const helloFrame = await fake.next();
+    const roHook = await mountHook({ threadId: "thr-ro", bootId: "boot-ro", support: roSupport });
+    const roHello = await roFake.next();
     await act(async () => {
-      fake.answer({
-        jsonrpc: "2.0",
-        id: helloFrame["id"],
-        result: { ...FULL_HELLO, ops: [...FULL_HELLO.ops, "thread_read"] },
-      });
+      roFake.answer({ jsonrpc: "2.0", id: roHello["id"], result: { ...FULL_HELLO, access: "read" } });
     });
-
-    const readFrame = await fake.next();
-    expect(readFrame).toMatchObject({
-      method: "call",
-      params: { op: "thread_read", params: { thread: "thr-held", limit: 1 } },
-    });
+    const roSub = await roFake.next();
+    await roFake.next();
     await act(async () => {
-      fake.answer({
-        jsonrpc: "2.0",
-        id: readFrame["id"],
-        result: { kind: "ok", thread: "thr-held", handed_off_to_pane: "pane-t3" },
-      });
+      roFake.answer({ jsonrpc: "2.0", id: roSub["id"], result: { sub: roSub["id"] } });
     });
-
-    const subFrame = await fake.next();
-    expect(subFrame["method"]).toBe("subscribe");
-    await fake.next(); // credit
-    await act(async () => {
-      fake.answer({ jsonrpc: "2.0", id: subFrame["id"], result: { sub: subFrame["id"] } });
-    });
-
-    expect(latest().connectionStatus).toBe("connected");
-    expect(latest().writesHeld).toEqual({
-      reason: "handed_off_to_pane",
-      paneId: "pane-t3",
-      message: "Thread thr-held is handed off to terminal pane pane-t3.",
-    });
+    expect(roHook.latest().readOnly).toBe(true);
   });
 
   it("prefetches agents.models() even when an explicit client prop is supplied", async () => {
@@ -816,185 +701,10 @@ describe("useFapThread hook", () => {
     expect(latest().state.config.reasoning).toBe("high");
   });
 
-  it("aborts an in-flight openInTerminal request and suppresses onTerminalHandoff when unmounted", async () => {
-    const fake = fakeSocket();
-    const heldResponse = Promise.withResolvers<Response>();
-    const handoffStarted = Promise.withResolvers<AbortSignal | null | undefined>();
-    const handoffCallbacks: unknown[] = [];
-
-    const customTransport: Transport = {
-      kind: "native",
-      fetch(input, init) {
-        const path = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-        if (path === "/api/fap/handoff-terminal") {
-          handoffStarted.resolve(init?.signal);
-          return heldResponse.promise;
-        }
-        return Promise.resolve(Response.json({ ok: true }));
-      },
-      openSocket: () => fake.socket,
-      openEventSource: () => ({ readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener() {}, close() {} }),
-      resourceUrl: (path) => path,
-    };
-
-    const support = linkSupport(
-      () => {
-        queueMicrotask(() => fake.open());
-        return fake.socket;
-      },
-      async () => 426,
-      () => true,
-    );
-
-    const { latest, unmount } = await mountHook({
-      threadId: "thr-unmount-handoff",
-      bootId: "boot-1",
-      support,
-      transport: customTransport,
-      onTerminalHandoff: (result) => {
-        handoffCallbacks.push(result);
-      },
-    });
-
-    const helloFrame = await fake.next();
-    await act(async () => {
-      fake.answer({ jsonrpc: "2.0", id: helloFrame["id"], result: FULL_HELLO });
-    });
-    const subFrame = await fake.next();
-    await fake.next();
-    await act(async () => {
-      fake.answer({ jsonrpc: "2.0", id: subFrame["id"], result: { sub: subFrame["id"] } });
-    });
-
-    let handoffPromise!: Promise<unknown>;
-    await act(async () => {
-      handoffPromise = latest().openInTerminal("auto");
-    });
-
-    const signal = await handoffStarted.promise;
-    expect(signal).toBeInstanceOf(AbortSignal);
-    expect(signal?.aborted).toBe(false);
-
-    await unmount();
-    expect(signal?.aborted).toBe(true);
-
-    // Even if the underlying fetch resolves late after unmount, onTerminalHandoff must not fire.
-    heldResponse.resolve(
-      Response.json({
-        ok: true,
-        workspaceId: "ws-late",
-        tabId: "tab-late",
-        paneId: "pane-late",
-        mode: "fork",
-      }),
-    );
-    expect(await handoffPromise).toBeUndefined();
-    expect(handoffCallbacks).toEqual([]);
-  });
-
-  it("aborts an in-flight openInTerminal request and suppresses stale callbacks when threadId changes", async () => {
-    const sockets: ReturnType<typeof fakeSocket>[] = [];
-    const heldResponse = Promise.withResolvers<Response>();
-    const handoffStarted = Promise.withResolvers<AbortSignal | null | undefined>();
-    const handoffCallbacks: unknown[] = [];
-
-    const customTransport: Transport = {
-      kind: "native",
-      fetch(input, init) {
-        const path = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-        if (path === "/api/fap/handoff-terminal") {
-          handoffStarted.resolve(init?.signal);
-          return heldResponse.promise;
-        }
-        return Promise.resolve(Response.json({ ok: true }));
-      },
-      openSocket: () => sockets.at(-1)!.socket,
-      openEventSource: () => ({ readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener() {}, close() {} }),
-      resourceUrl: (path) => path,
-    };
-
-    const support = linkSupport(
-      () => {
-        const next = fakeSocket();
-        sockets.push(next);
-        queueMicrotask(() => next.open());
-        return next.socket;
-      },
-      async () => 426,
-      () => true,
-    );
-
-    const baseOptions: Omit<UseFapThreadOptions, "threadId"> = {
-      bootId: "boot-1",
-      support,
-      transport: customTransport,
-      onTerminalHandoff: (result) => {
-        handoffCallbacks.push(result);
-      },
-    };
-
-    const { latest, rerender } = await mountHook({ ...baseOptions, threadId: "thr-a" });
-    const socketA = sockets[0]!;
-    const helloA = await socketA.next();
-    await act(async () => {
-      socketA.answer({ jsonrpc: "2.0", id: helloA["id"], result: FULL_HELLO });
-    });
-    const subA = await socketA.next();
-    await socketA.next();
-    await act(async () => {
-      socketA.answer({ jsonrpc: "2.0", id: subA["id"], result: { sub: subA["id"] } });
-    });
-
-    let handoffPromise!: Promise<unknown>;
-    await act(async () => {
-      handoffPromise = latest().openInTerminal("takeover");
-    });
-
-    const signal = await handoffStarted.promise;
-    expect(signal).toBeInstanceOf(AbortSignal);
-    expect(signal?.aborted).toBe(false);
-
-    // Switch to another thread while thr-a's handoff request is still pending.
-    await rerender({ ...baseOptions, threadId: "thr-b" });
-    expect(signal?.aborted).toBe(true);
-
-    const socketB = sockets[1]!;
-    const helloB = await socketB.next();
-    await act(async () => {
-      socketB.answer({ jsonrpc: "2.0", id: helloB["id"], result: FULL_HELLO });
-    });
-    const subB = await socketB.next();
-    await socketB.next();
-    await act(async () => {
-      socketB.answer({ jsonrpc: "2.0", id: subB["id"], result: { sub: subB["id"] } });
-    });
-
-    // Late resolution from thr-a must neither call onTerminalHandoff nor pollute thr-b's state.
-    await act(async () => {
-      heldResponse.resolve(
-        Response.json({
-          ok: true,
-          workspaceId: "ws-stale",
-          tabId: "tab-stale",
-          paneId: "pane-stale",
-          mode: "takeover",
-          requiresLock: true,
-        }),
-      );
-      expect(await handoffPromise).toBeUndefined();
-    });
-
-    expect(handoffCallbacks).toEqual([]);
-    expect(latest().handoffResult).toBeUndefined();
-    expect(latest().writesHeld).toBeUndefined();
-    expect(latest().handoffPending).toBe(false);
-  });
-
   it("keeps cold replay of historical failures silent and delivers subsequent live failures cleanly", async () => {
     const fake = fakeSocket();
     const liveEvents: Delivered[] = [];
     const fetchCalls: string[] = [];
-    const handoffCallbacks: unknown[] = [];
 
     const customTransport: Transport = {
       kind: "native",
@@ -1021,7 +731,6 @@ describe("useFapThread hook", () => {
       bootId: "boot-replay",
       support,
       transport: customTransport,
-      onTerminalHandoff: (result) => handoffCallbacks.push(result),
       onLiveEvent: (event) => liveEvents.push(event),
     });
 
@@ -1096,7 +805,6 @@ describe("useFapThread hook", () => {
     expect(latest().state.turnStatus).toBe("idle");
     expect(latest().actionError).toBeUndefined();
     expect(liveEvents).toEqual([]);
-    expect(handoffCallbacks).toEqual([]);
     expect(fetchCalls).toEqual([]);
 
     // Subsequent live failure after replay_complete updates cleanly and notifies live listeners.
@@ -1139,67 +847,6 @@ describe("useFapThread hook", () => {
     expect(latest().actionError).toBeUndefined();
     expect(liveEvents).toHaveLength(2);
     expect(liveEvents[1]).toMatchObject({ kind: "turn_ended", turn_id: "turn-live", status: "failed" });
-    expect(handoffCallbacks).toEqual([]);
     expect(fetchCalls).toEqual([]);
-  });
-
-  it("handles 403 feature_disabled, 404, and 400 from handoff endpoints gracefully without crashing", async () => {
-    for (const [status, payload] of [
-      [403, { error: { code: "feature_disabled", message: "Disabled" } }],
-      [404, { error: "not_found" }],
-      [400, { code: "invalid_arguments" }],
-    ] as const) {
-      const fake = fakeSocket();
-      const customTransport: Transport = {
-        kind: "native",
-        async fetch() {
-          return new Response(JSON.stringify(payload), {
-            status,
-            headers: { "content-type": "application/json" },
-          });
-        },
-        openSocket: () => fake.socket,
-        openEventSource: () => ({ readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener() {}, close() {} }),
-        resourceUrl: (path) => path,
-      };
-      const support = linkSupport(
-        () => {
-          queueMicrotask(() => fake.open());
-          return fake.socket;
-        },
-        async () => 426,
-        () => true,
-      );
-
-      const { latest } = await mountHook({
-        threadId: `thr-err-${status}`,
-        bootId: `boot-err-${status}`,
-        support,
-        transport: customTransport,
-      });
-
-      const helloFrame = await fake.next();
-      await act(async () => {
-        fake.answer({ jsonrpc: "2.0", id: helloFrame["id"], result: FULL_HELLO });
-      });
-      const subFrame = await fake.next();
-      await fake.next();
-      await act(async () => {
-        fake.answer({ jsonrpc: "2.0", id: subFrame["id"], result: { sub: subFrame["id"] } });
-      });
-
-      let result: unknown;
-      await act(async () => {
-        result = await latest().openInTerminal("auto");
-      });
-
-      expect(result).toBeUndefined();
-      expect(latest().writesHeld).toBeUndefined();
-      expect(latest().handoffPending).toBe(false);
-      expect(latest().actionError).toBeTruthy();
-
-      await page?.close();
-      page = undefined;
-    }
   });
 });

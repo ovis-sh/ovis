@@ -18,16 +18,8 @@ import type {
 import { getTransport, type Transport, type WebSocketLike } from "../transport.ts";
 import {
   createAgentsApi,
-  normalizeOptionalMachineId,
   type AgentsApi,
   type CancelEntityKind,
-  type HandoffMode,
-  type HandoffPlacement,
-  type HandoffTerminalResult,
-  type OpenInTerminalOptions,
-  type OvisTransport,
-  type ReleaseHandoffOptions,
-  type ReleaseHandoffResult,
   type ThreadHandle,
 } from "./agents.ts";
 import {
@@ -50,18 +42,11 @@ export type {
   AgentsApi,
   CancelEntityKind,
   FapSocketPath,
-  HandoffMode,
-  HandoffPlacement,
-  HandoffTerminalResult,
   LinkUnavailable,
-  OpenInTerminalOptions,
-  OvisTransport,
-  ReleaseHandoffOptions,
-  ReleaseHandoffResult,
   ThreadHandle,
 };
 
-const FAP_BASE_PATH: FapSocketPath = "/ws/fap";
+const FAP_SOCKET_PATH: FapSocketPath = "/ws/fap";
 
 /** The events granted at a time, and how few may be left before more are granted: the spec's 64 and 32. */
 const WINDOW = 64;
@@ -71,27 +56,9 @@ const TOP_UP_AT = 32;
 export const WIRE = 1;
 export const FAP_WIRE = WIRE;
 
-export type FapLinkMode = "operate" | "read";
-
-export type FapAnySocketPath =
-  | FapSocketPath
-  | `${FapSocketPath}?machine_id=${string}`
-  | `${FapSocketPath}?mode=read`
-  | `${FapSocketPath}?machine_id=${string}&mode=read`;
-
-/** Bivariant opener so callers typed against `FapSocketPath`, `FapAnySocketPath`, or `string` all fit cleanly. */
-export type FapSocketOpener = {
-  open(path: FapAnySocketPath): WebSocketLike;
-}["open"];
-
-export interface CreateFapLinkOptions {
-  readonly machineId?: string | undefined;
-  readonly mode?: FapLinkMode | undefined;
-  readonly fapMode?: FapLinkMode | undefined;
-}
+export type FapSocketOpener = (path: FapSocketPath) => WebSocketLike;
 
 export interface FapLink extends Link {
-  readonly mode: FapLinkMode;
   readonly ended: Promise<LinkUnavailable>;
   opened(): boolean;
   hello(signal?: StopSignal): Promise<SocketHello>;
@@ -101,21 +68,13 @@ export interface FapLink extends Link {
 
 export interface OvisClient {
   readonly agents: AgentsApi;
-  fapLink(machineId?: string): FapLink;
-  machine(machineId: string): { readonly agents: AgentsApi };
+  fapLink(): FapLink;
   close(): Promise<void>;
 }
 
-/** Returns `/ws/fap` for local operate or appends `machine_id` / `mode=read` query parameters. */
-export function fapSocketPath(machineId?: string, mode: FapLinkMode = "operate"): FapAnySocketPath {
-  const normalized = normalizeOptionalMachineId(machineId);
-  if (mode === "read") {
-    return normalized === undefined
-      ? `${FAP_BASE_PATH}?mode=read`
-      : `${FAP_BASE_PATH}?machine_id=${encodeURIComponent(normalized)}&mode=read`;
-  }
-  if (normalized === undefined) return FAP_BASE_PATH;
-  return `${FAP_BASE_PATH}?machine_id=${encodeURIComponent(normalized)}`;
+/** Returns the local `/ws/fap` socket path. */
+export function fapSocketPath(): FapSocketPath {
+  return FAP_SOCKET_PATH;
 }
 
 type Reply = {
@@ -144,39 +103,17 @@ function preferredVocabulary(offered: SocketHello, requested: EventVocabulary | 
   return undefined;
 }
 
-function resolveRequestedMode(options?: CreateFapLinkOptions): FapLinkMode {
-  if (options?.mode !== undefined && options?.fapMode !== undefined && options.mode !== options.fapMode) {
-    throw new OvisError({
-      kind: "usage",
-      code: "conflicting_fap_mode",
-      message: "Specify matching mode and fapMode values (or only one).",
-    });
-  }
-  const mode = options?.mode ?? options?.fapMode ?? "operate";
-  if (mode !== "operate" && mode !== "read") {
-    throw new OvisError({
-      kind: "usage",
-      code: "invalid_fap_mode",
-      message: `Invalid FAP mode "${String(mode)}": expected "operate" or "read".`,
-    });
-  }
-  return mode;
-}
-
 /**
- * The agent link over one /ws/fap socket (or `/ws/fap?machine_id=<id>` when `options.machineId` is set),
- * opened by `open` (the page's transport, so it rides the relay when the page does). Implements the
- * `packages/fap-link` contract with abortable handshake, 64/32 stream credit flow control, and V2
- * vocabulary preference.
+ * The agent link over one local `/ws/fap` socket, opened by `open` (the page's transport, so it rides the relay
+ * when the page does). Implements the `packages/fap-link` contract with abortable handshake, 64/32 stream credit
+ * flow control, and V2 vocabulary preference.
  */
-export function socketLink(open: FapSocketOpener, options?: CreateFapLinkOptions): FapLink {
-  const requestedMode = resolveRequestedMode(options);
-  const socketPath = fapSocketPath(options?.machineId, requestedMode);
+export function socketLink(open: FapSocketOpener): FapLink {
   let socket: WebSocketLike | undefined;
   let wasOpen = false;
   let nextId = 1;
   let greeting: Promise<SocketHello> | undefined;
-  let helloSettled = false;
+  let greeted = false;
   let finished: LinkUnavailable | undefined;
   let protocolFailure: string | undefined;
   let markEnded: (why: LinkUnavailable) => void = () => undefined;
@@ -241,7 +178,7 @@ export function socketLink(open: FapSocketOpener, options?: CreateFapLinkOptions
       if (socket !== undefined) return;
       let ws: WebSocketLike;
       try {
-        ws = open(socketPath);
+        ws = open(FAP_SOCKET_PATH);
       } catch {
         finish({ reason: "lost" });
         return;
@@ -336,7 +273,7 @@ export function socketLink(open: FapSocketOpener, options?: CreateFapLinkOptions
     }
   };
 
-  const close = async (): Promise<void> => {
+  const closeLink = (): void => {
     if (finished?.reason === "closed") return;
     const live = finished === undefined;
     finished = undefined;
@@ -345,88 +282,53 @@ export function socketLink(open: FapSocketOpener, options?: CreateFapLinkOptions
   };
 
   const hello = (signal?: StopSignal): Promise<SocketHello> => {
-    if (signal?.aborted && !helloSettled) {
-      void close();
+    if (finished?.reason === "closed") return Promise.reject(new LinkUnavailableError({ reason: "closed" }));
+    if (signal?.aborted) {
+      if (!greeted) closeLink();
       return Promise.reject(new LinkUnavailableError({ reason: "closed" }));
     }
-    if (finished?.reason === "closed") return Promise.reject(new LinkUnavailableError({ reason: "closed" }));
     greeting ??= (async () => {
-      try {
-        const reply = await request("hello", { versions: [1] }).answer;
-        if (protocolFailure !== undefined) {
+      const reply = await request("hello", { versions: [1] }).answer;
+      // A stop that came in the same turn as the reply has closed the link: its greeting is refused, not accepted.
+      if (finished?.reason === "closed") throw new LinkUnavailableError({ reason: "closed" });
+      if (protocolFailure !== undefined) {
+        throw new OvisError({
+          kind: "protocol",
+          code: "protocol_error",
+          message: protocolFailure,
+        });
+      }
+      if (reply?.result !== undefined) {
+        if (typeof reply.result !== "object" || reply.result === null || Array.isArray(reply.result)) {
+          failProtocol("Invalid hello result received on FAP socket.");
           throw new OvisError({
             kind: "protocol",
             code: "protocol_error",
-            message: protocolFailure,
+            message: "Invalid hello result received on FAP socket.",
           });
         }
-        if (reply?.result !== undefined) {
-          if (typeof reply.result !== "object" || reply.result === null || Array.isArray(reply.result)) {
-            failProtocol("Invalid hello result received on FAP socket.");
-            throw new OvisError({
-              kind: "protocol",
-              code: "protocol_error",
-              message: "Invalid hello result received on FAP socket.",
-            });
-          }
-          const answered = reply.result as unknown as SocketHello;
-          if (answered.wire > WIRE) throw new LinkUnavailableError({ reason: "app_outdated" });
-          if (requestedMode === "read" && answered.access !== "read") {
-            await close();
-            throw new OvisError({
-              kind: "forbidden",
-              code: "read_mode_required",
-              message: "Host did not negotiate a read-only agent link.",
-              details: { expectedAccess: "read", actualAccess: answered.access },
-            });
-          }
-          return answered;
-        }
-        if (reply?.error?.code === 101 && reply.error.data?.reason !== undefined) {
-          throw new LinkUnavailableError(
-            reply.error.data.detail === undefined
-              ? { reason: reply.error.data.reason }
-              : { reason: reply.error.data.reason, detail: reply.error.data.detail },
-          );
-        }
-        if (reply?.error?.code === 3) throw new LinkUnavailableError({ reason: "app_outdated" });
-        throw new LinkUnavailableError(finished ?? { reason: "lost" });
-      } finally {
-        helloSettled = true;
+        const answered = reply.result as unknown as SocketHello;
+        if (answered.wire > WIRE) throw new LinkUnavailableError({ reason: "app_outdated" });
+        greeted = true;
+        return answered;
       }
+      if (reply?.error?.code === 101 && reply.error.data?.reason !== undefined) {
+        throw new LinkUnavailableError(
+          reply.error.data.detail === undefined
+            ? { reason: reply.error.data.reason }
+            : { reason: reply.error.data.reason, detail: reply.error.data.detail },
+        );
+      }
+      if (reply?.error?.code === 3) throw new LinkUnavailableError({ reason: "app_outdated" });
+      throw new LinkUnavailableError(finished ?? { reason: "lost" });
     })();
-
-    if (signal === undefined || helloSettled) {
-      return greeting;
-    }
-
-    return new Promise<SocketHello>((resolve, reject) => {
-      const onAbort = () => {
-        if (!helloSettled) {
-          void close();
-        }
-      };
-      if (signal.aborted) {
-        onAbort();
-        reject(new LinkUnavailableError({ reason: "closed" }));
-        return;
-      }
-      signal.addEventListener("abort", onAbort, { once: true });
-      greeting!.then(
-        (value) => {
-          signal.removeEventListener("abort", onAbort);
-          if (signal.aborted) {
-            void close();
-            reject(new LinkUnavailableError({ reason: "closed" }));
-            return;
-          }
-          resolve(value);
-        },
-        (error) => {
-          signal.removeEventListener("abort", onAbort);
-          reject(error);
-        },
-      );
+    if (signal === undefined) return greeting;
+    const onAbort = () => {
+      if (!greeted) closeLink();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    return greeting.finally(() => {
+      signal.removeEventListener("abort", onAbort);
     });
   };
 
@@ -666,90 +568,43 @@ export function socketLink(open: FapSocketOpener, options?: CreateFapLinkOptions
   }
 
   return {
-    mode: requestedMode,
     ended,
     opened: () => wasOpen,
     hello,
     call,
     subscribe,
     cancel,
-    close,
+    async close() {
+      closeLink();
+    },
   };
 }
 
 export const createFapLink = socketLink;
 
-function isMachinePrefixedPath(path: string): boolean {
-  let pathname = path;
-  if (path.startsWith("http://") || path.startsWith("https://")) {
-    try {
-      pathname = new URL(path).pathname;
-    } catch {
-      pathname = path;
-    }
-  } else {
-    const queryIndex = path.indexOf("?");
-    if (queryIndex >= 0) pathname = path.slice(0, queryIndex);
-  }
-  return pathname === "/api/machines" || pathname.startsWith("/api/machines/");
-}
-
-/**
- * Adapts the browser page's `Transport` (native or relay) into a portable `OvisTransport`.
- * Attaches `x-herdr-machine: 1` on `/api/machines/...` requests so host machine-proxy routes accept them.
- */
-export function createWebOvisTransport(transport: Transport = getTransport()): OvisTransport {
-  return {
-    fetch: (path, init) => {
-      if (!isMachinePrefixedPath(path)) return transport.fetch(path, init);
-      const headers = new Headers(init?.headers);
-      if (!headers.has("x-herdr-machine")) {
-        headers.set("x-herdr-machine", "1");
-      }
-      return transport.fetch(path, { ...init, headers });
-    },
-    openSocket: (path) => transport.openSocket(path),
-    openEventSource: (path) => transport.openEventSource(path),
-  };
-}
-
-/**
- * Creates a minimal FAP `OvisClient` backed by the browser page's active `Transport`.
- */
+/** Creates a local FAP `OvisClient` backed by the browser page's active `Transport`. */
 export function createWebOvisClient(transport: Transport = getTransport()): OvisClient {
-  const webTransport = createWebOvisTransport(transport);
-  const links = new Map<string, FapLink>();
+  let activeLink: FapLink | undefined;
 
-  const fapLink = (machineId?: string): FapLink => {
-    const normalized = normalizeOptionalMachineId(machineId);
-    const key = normalized ?? "local";
-    const existing = links.get(key);
-    if (existing !== undefined) return existing;
-    const created = socketLink(
-      (path) => webTransport.openSocket(path),
-      normalized !== undefined ? { machineId: normalized } : undefined,
-    );
-    links.set(key, created);
+  const fapLink = (): FapLink => {
+    if (activeLink !== undefined) return activeLink;
+    const created = socketLink((path) => transport.openSocket(path));
+    activeLink = created;
     void created.ended.then(() => {
-      if (links.get(key) === created) links.delete(key);
+      if (activeLink === created) activeLink = undefined;
     });
     return created;
   };
 
-  const localAgents = createAgentsApi(webTransport, () => fapLink(undefined));
+  const agents = createAgentsApi(() => fapLink());
 
   return {
-    agents: localAgents,
+    agents,
     fapLink,
-    machine(machineId: string): { readonly agents: AgentsApi } {
-      const normalized = normalizeOptionalMachineId(machineId);
-      if (normalized === undefined) return { agents: localAgents };
-      return { agents: createAgentsApi(webTransport, () => fapLink(normalized), normalized) };
-    },
     async close(): Promise<void> {
-      const active = [...links.values()];
-      links.clear();
-      await Promise.all(active.map((link) => link.close()));
+      const current = activeLink;
+      activeLink = undefined;
+      if (current !== undefined) await current.close();
     },
   };
 }

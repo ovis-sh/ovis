@@ -7,15 +7,7 @@ import type {
   Result,
   StopSignal,
 } from "../../../../../packages/fap-link/link.ts";
-import type { EventSourceLike, WebSocketLike } from "../transport.ts";
-import { OvisError, StreamEndedError, fromFapError, fromHttpResponse, toOvisError } from "./errors.ts";
-
-/** Portable transport interface matching the browser's `Transport` (native or relay). */
-export interface OvisTransport {
-  fetch(path: string, init?: RequestInit): Promise<Response>;
-  openSocket(path: string): WebSocketLike;
-  openEventSource?(path: string): EventSourceLike;
-}
+import { OvisError, StreamEndedError, fromFapError } from "./errors.ts";
 
 export interface FapCallOptions {
   readonly signal?: StopSignal | undefined;
@@ -133,47 +125,6 @@ export interface SessionsOptions extends FapCallOptions {
   readonly surface?: string | undefined;
 }
 
-export type HandoffMode = "auto" | "co-attach" | "fork" | "takeover";
-export type HandoffPlacement = "new-workspace" | "new-tab" | "split";
-export type HandoffDirection = "right" | "down";
-
-export interface OpenInTerminalOptions {
-  readonly mode?: HandoffMode | undefined;
-  readonly placement?: HandoffPlacement | undefined;
-  readonly direction?: HandoffDirection | undefined;
-  readonly workspaceId?: string | undefined;
-  readonly tabId?: string | undefined;
-  readonly paneId?: string | undefined;
-  readonly machineId?: string | undefined;
-  readonly signal?: AbortSignal | undefined;
-}
-
-export interface HandoffTerminalResult {
-  readonly ok: true;
-  readonly workspaceId: string;
-  readonly tabId: string;
-  readonly paneId: string;
-  readonly mode: Exclude<HandoffMode, "auto">;
-  readonly strategy?: string | undefined;
-  readonly requiresLock?: boolean | undefined;
-  readonly warning?: string | undefined;
-  readonly threadId?: string | undefined;
-  readonly harness?: string | undefined;
-}
-
-export interface ReleaseHandoffOptions {
-  readonly paneId?: string | undefined;
-  readonly machineId?: string | undefined;
-  readonly signal?: AbortSignal | undefined;
-}
-
-export interface ReleaseHandoffResult {
-  readonly ok: true;
-  readonly released: boolean;
-  readonly threadId?: string | undefined;
-  readonly paneId?: string | undefined;
-}
-
 export interface ThreadHandle {
   readonly id: string;
   read(options?: ThreadReadOptions): Promise<JsonObject>;
@@ -189,8 +140,6 @@ export interface ThreadHandle {
   close(options?: ThreadCloseOptions): Promise<JsonObject>;
   answerRequest(requestId: string, answer?: Json, options?: ThreadAnswerRequestOptions): Promise<JsonObject>;
   cancelEntity(entityId: string, entity: CancelEntityKind, options?: ThreadScopeOptions): Promise<JsonObject>;
-  openInTerminal(options?: OpenInTerminalOptions): Promise<HandoffTerminalResult>;
-  releaseHandoff(options?: ReleaseHandoffOptions): Promise<ReleaseHandoffResult>;
 }
 
 export interface AgentsApi {
@@ -200,33 +149,6 @@ export interface AgentsApi {
   create(options?: CreateThreadOptions): Promise<{ readonly thread: ThreadHandle; readonly result: JsonObject }>;
   get(threadId: string): ThreadHandle;
   sessions(options: SessionsOptions): Promise<JsonObject>;
-}
-
-const VALID_MACHINE_ID_RE = /^[A-Za-z0-9._-]+$/;
-
-export function normalizeOptionalMachineId(machineId?: string): string | undefined {
-  if (machineId === undefined) return undefined;
-  const trimmed = machineId.trim();
-  if (trimmed === "" || trimmed === "local") return undefined;
-  if (!VALID_MACHINE_ID_RE.test(trimmed)) {
-    throw new OvisError({
-      kind: "usage",
-      code: "invalid_machine_id",
-      message: `Invalid machineId "${machineId}".`,
-    });
-  }
-  return trimmed;
-}
-
-/** Rewrites `/api/...` paths to `/api/machines/<id>/...` when targeting a remote machine. */
-export function machinePath(path: string, machineId?: string): string {
-  const normalized = normalizeOptionalMachineId(machineId);
-  if (normalized === undefined) return path;
-  if (path.startsWith("/api/machines/")) return path;
-  if (path.startsWith("/api/")) {
-    return `/api/machines/${encodeURIComponent(normalized)}/${path.slice("/api/".length)}`;
-  }
-  return path;
 }
 
 function compactJson(entries: Record<string, Json | undefined>): JsonObject {
@@ -273,54 +195,8 @@ function extractThreadId(result: JsonObject): string {
   });
 }
 
-async function sendJson<T>(
-  transport: OvisTransport,
-  method: "POST",
-  path: string,
-  body: Record<string, unknown>,
-  signal?: AbortSignal,
-): Promise<T> {
-  let response: Response;
-  try {
-    response = await transport.fetch(path, {
-      method,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-      ...(signal !== undefined ? { signal } : {}),
-    });
-  } catch (error) {
-    throw toOvisError(error, "unreachable", "network_error");
-  }
-
-  let parsed: unknown;
-  const text = await response.text().catch(() => "");
-  if (text.length > 0) {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = undefined;
-    }
-  }
-
-  if (!response.ok) {
-    throw fromHttpResponse(response.status, parsed);
-  }
-  if (parsed === undefined) {
-    throw new OvisError({
-      kind: "protocol",
-      code: "invalid_json",
-      message: `Unexpected empty or non-JSON response from ${path}.`,
-    });
-  }
-  return parsed as T;
-}
-
-/** Creates a FAP-backed `AgentsApi` for a local or machine-scoped browser session. */
-export function createAgentsApi(
-  transport: OvisTransport,
-  getFapLink: () => Link,
-  machineId?: string,
-): AgentsApi {
+/** Creates a FAP-backed `AgentsApi` for a local browser session. */
+export function createAgentsApi(getFapLink: () => Link): AgentsApi {
   const invoke = async (op: string, params: JsonObject, signal?: StopSignal): Promise<JsonObject> => {
     const link = getFapLink();
     const limits = signal !== undefined ? { signal } : undefined;
@@ -520,41 +396,6 @@ export function createAgentsApi(
             entity,
             entity_id: requireNonEmpty(entityId, "entityId", "agents.cancelEntity"),
           }),
-          options?.signal,
-        );
-      },
-      openInTerminal(options?: OpenInTerminalOptions): Promise<HandoffTerminalResult> {
-        const effectiveMachineId = normalizeOptionalMachineId(options?.machineId ?? machineId);
-        const body: Record<string, unknown> = {
-          thread: id,
-          ...(options?.mode !== undefined ? { mode: options.mode } : {}),
-          ...(options?.placement !== undefined ? { placement: options.placement } : {}),
-          ...(options?.direction !== undefined ? { direction: options.direction } : {}),
-          ...(options?.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
-          ...(options?.tabId !== undefined ? { tabId: options.tabId } : {}),
-          ...(options?.paneId !== undefined ? { paneId: options.paneId } : {}),
-          ...(effectiveMachineId !== undefined ? { machineId: effectiveMachineId } : {}),
-        };
-        return sendJson<HandoffTerminalResult>(
-          transport,
-          "POST",
-          machinePath("/api/fap/handoff-terminal", effectiveMachineId),
-          body,
-          options?.signal,
-        );
-      },
-      releaseHandoff(options?: ReleaseHandoffOptions): Promise<ReleaseHandoffResult> {
-        const effectiveMachineId = normalizeOptionalMachineId(options?.machineId ?? machineId);
-        const body: Record<string, unknown> = {
-          thread: id,
-          ...(options?.paneId !== undefined ? { paneId: options.paneId } : {}),
-          ...(effectiveMachineId !== undefined ? { machineId: effectiveMachineId } : {}),
-        };
-        return sendJson<ReleaseHandoffResult>(
-          transport,
-          "POST",
-          machinePath("/api/fap/release-handoff", effectiveMachineId),
-          body,
           options?.signal,
         );
       },

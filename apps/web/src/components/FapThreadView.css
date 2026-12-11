@@ -122,89 +122,6 @@
   color: var(--accent);
 }
 
-.fap-handoff-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: stretch;
-}
-
-.fap-handoff-primary,
-.fap-handoff-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 4px var(--space-2);
-  border: var(--hairline) solid var(--border-strong);
-  background: var(--bg-elevated);
-  color: var(--text-strong);
-  font: inherit;
-  font-size: var(--fs-xs);
-  cursor: pointer;
-}
-
-.fap-handoff-primary {
-  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
-}
-
-.fap-handoff-toggle {
-  border-left: 0;
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  padding: 4px var(--space-1-5);
-}
-
-.fap-handoff-primary:hover:not(:disabled),
-.fap-handoff-toggle:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-
-.fap-handoff-primary:disabled,
-.fap-handoff-toggle:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.fap-handoff-popover {
-  position: absolute;
-  top: calc(100% + var(--space-1));
-  right: 0;
-  z-index: 20;
-  min-width: 220px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-half);
-  padding: var(--space-1);
-  border: var(--hairline) solid var(--border-strong);
-  border-radius: var(--radius-md);
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-pop);
-}
-
-.fap-handoff-option {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  width: 100%;
-  padding: var(--space-1-5) var(--space-2);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--text);
-  text-align: left;
-  font: inherit;
-  font-size: var(--fs-xs);
-  cursor: pointer;
-}
-
-.fap-handoff-option:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-
-.fap-handoff-option-note {
-  color: var(--text-dim);
-  font-size: var(--fs-2xs);
-}
-
 .fap-banner {
   display: flex;
   flex-wrap: wrap;
@@ -213,16 +130,6 @@
   padding: var(--space-2) var(--space-3);
   border-bottom: var(--hairline) solid var(--border);
   font-size: var(--fs-xs);
-}
-
-.fap-banner-warning {
-  background: var(--notice-tint);
-  color: var(--notice);
-}
-
-.fap-banner-held {
-  background: var(--accent-tint);
-  color: var(--text-strong);
 }
 
 .fap-banner-readonly {

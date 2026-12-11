@@ -3,7 +3,6 @@ import type { JsonObject } from "../../../../../packages/fap-link/link.ts";
 import { getTransport, type Transport } from "../transport.ts";
 import {
   createAgentsApi,
-  createWebOvisTransport,
   type AgentsApi,
   type FapLink,
   type LinkUnavailable,
@@ -30,7 +29,6 @@ export interface CreateFapThreadInput {
 
 export interface UseFapThreadsOptions {
   readonly bootId: string;
-  readonly machineId?: string | undefined;
   readonly harness?: string | undefined;
   readonly cwd?: string | undefined;
   readonly terminalConnected?: boolean | undefined;
@@ -138,13 +136,12 @@ export function parseFapHarnessList(result: JsonObject, preferredHarness?: strin
 }
 
 /**
- * React hook for discovering and creating FAP agent threads via `@ovis/sdk` and `transportLinkSupport`.
+ * React hook for discovering and creating local FAP agent threads via `transportLinkSupport`.
  * Used when `FapThreadView` is opened without a specific `threadId` (e.g., `?fap=1`).
  */
 export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResult {
   const {
     bootId,
-    machineId,
     harness: preferredHarness,
     terminalConnected = true,
     transport,
@@ -190,7 +187,6 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
       transportLinkSupport(
         activeTransport,
         () => terminalConnectedRef.current,
-        machineId !== undefined ? { machineId } : undefined,
       );
 
     void (async () => {
@@ -199,7 +195,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
       let isReadOnly = false;
 
       if (client !== undefined) {
-        const link = client.fapLink(machineId);
+        const link = client.fapLink();
         try {
           const hello = await link.hello(controller.signal);
           if (cancelled) return;
@@ -217,14 +213,10 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
           setError(err instanceof Error ? err.message : "Failed to connect.");
           return;
         }
-        agentsApi =
-          machineId !== undefined && machineId !== "" && machineId !== "local"
-            ? client.machine(machineId).agents
-            : client.agents;
+        agentsApi = client.agents;
       } else {
         const result = await activeSupport.connect(bootId, {
           signal: controller.signal,
-          machineId,
         });
         if (cancelled || controller.signal.aborted) {
           if ("link" in result) void result.link.close();
@@ -260,8 +252,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
           void result.link.close();
           return;
         }
-        const sdkTransport = createWebOvisTransport(activeTransport);
-        agentsApi = createAgentsApi(sdkTransport, () => result.link, machineId);
+        agentsApi = createAgentsApi(() => result.link);
       }
 
       if (cancelled || controller.signal.aborted) return;
@@ -310,7 +301,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
         void ownedLink.close();
       }
     };
-  }, [bootId, machineId, preferredHarness, transport, support, client, attempt]);
+  }, [bootId, preferredHarness, transport, support, client, attempt]);
 
   const refresh = useCallback(async (): Promise<void> => {
     const api = agentsRef.current;
@@ -362,9 +353,9 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
   }, []);
 
   const retry = useCallback(() => {
-    support?.reset(bootId, machineId);
+    support?.reset(bootId);
     setAttempt((current) => current + 1);
-  }, [support, bootId, machineId]);
+  }, [support, bootId]);
 
   return {
     connectionStatus,

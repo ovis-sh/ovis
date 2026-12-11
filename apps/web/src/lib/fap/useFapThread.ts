@@ -24,28 +24,18 @@ import type {
 import { getTransport, type Transport } from "../transport.ts";
 import {
   createAgentsApi,
-  createWebOvisTransport,
-  isOvisError,
   type AgentsApi,
   type CancelEntityKind,
   type FapLink,
-  type HandoffMode,
-  type HandoffPlacement,
-  type HandoffTerminalResult,
   type LinkUnavailable,
-  type OpenInTerminalOptions,
   type OvisClient,
   type ThreadHandle,
 } from "./link.ts";
 import { transportLinkSupport, type LinkSupportHandle } from "./support.ts";
 
 export type {
-  HandoffMode,
-  HandoffPlacement,
-  HandoffTerminalResult,
   Json,
   LinkUnavailable,
-  OpenInTerminalOptions,
 };
 
 export type FapConnectionStatus = "connecting" | "connected" | "unavailable";
@@ -149,12 +139,6 @@ export interface FapConfigState {
   readonly reasoning?: string | undefined;
   readonly availableModels: readonly string[];
   readonly availableReasoning: readonly string[];
-}
-
-export interface FapWritesHeldState {
-  readonly reason: string;
-  readonly paneId?: string | undefined;
-  readonly message: string;
 }
 
 export type FapTimelineEntry =
@@ -878,20 +862,6 @@ function threadReducer(state: FapThreadState, action: ReducerAction): FapThreadS
   }
 }
 
-function extractWritesHeld(error: unknown): FapWritesHeldState | undefined {
-  if (!isOvisError(error)) return undefined;
-  if (error.kind !== "writes_held" && error.code !== "writes_held") return undefined;
-  const details = error.details;
-  const paneCandidate = details?.["pane_id"] ?? details?.["paneId"];
-  const paneId = typeof paneCandidate === "string" && paneCandidate.length > 0 ? paneCandidate : undefined;
-  const reason = typeof details?.["reason"] === "string" ? details["reason"] : "handed_off_to_pane";
-  return {
-    reason,
-    paneId,
-    message: error.message || "Thread writes are currently held by a terminal pane.",
-  };
-}
-
 function parseModelListResponse(result: JsonObject): string[] {
   const list = result["models"] ?? result["items"];
   return extractOptionValues(list);
@@ -900,7 +870,6 @@ function parseModelListResponse(result: JsonObject): string[] {
 export interface UseFapThreadOptions {
   readonly threadId: string;
   readonly bootId: string;
-  readonly machineId?: string | undefined;
   readonly harness?: string | undefined;
   readonly model?: string | undefined;
   readonly reasoning?: string | undefined;
@@ -910,7 +879,6 @@ export interface UseFapThreadOptions {
   readonly transport?: Transport | undefined;
   readonly support?: LinkSupportHandle | undefined;
   readonly client?: OvisClient | undefined;
-  readonly onTerminalHandoff?: ((result: HandoffTerminalResult) => void) | undefined;
   /** Invoked only for live stream events received after `replay_complete`; cold replay stays silent. */
   readonly onLiveEvent?: ((event: Delivered) => void) | undefined;
 }
@@ -919,10 +887,6 @@ export interface UseFapThreadResult {
   readonly connectionStatus: FapConnectionStatus;
   readonly unavailable?: LinkUnavailable | undefined;
   readonly readOnly: boolean;
-  readonly writesHeld?: FapWritesHeldState | undefined;
-  readonly handoffResult?: HandoffTerminalResult | undefined;
-  readonly handoffPending: boolean;
-  readonly releasePending: boolean;
   readonly actionError?: string | undefined;
   readonly state: FapThreadState;
   readonly send: (message: string) => Promise<boolean>;
@@ -931,27 +895,21 @@ export interface UseFapThreadResult {
   readonly setReasoning: (level: string) => Promise<void>;
   readonly answerRequest: (requestId: string, answer: Json) => Promise<void>;
   readonly cancelEntity: (entityId: string, entity?: CancelEntityKind) => Promise<void>;
-  readonly openInTerminal: (
-    mode?: HandoffMode,
-    options?: Omit<OpenInTerminalOptions, "mode">,
-  ) => Promise<HandoffTerminalResult | undefined>;
-  readonly releaseHandoff: (paneId?: string) => Promise<void>;
   readonly clearError: () => void;
   readonly retry: () => void;
 }
 
 /**
- * React hook managing a FAP agent thread over `@ovis/sdk` and `linkSupport`:
- * - Probes availability cleanly per `(bootId, machineId)` and surfaces `unavailable` when absent.
+ * React hook managing a local FAP agent thread over `linkSupport`:
+ * - Probes availability cleanly per `bootId` and surfaces `unavailable` when absent.
  * - Subscribes to V2 `EntityLine` streams (with V1 fallback) and reduces into reactive UI state.
  * - Provides optimistic `"interrupting"` state immediately on `interrupt()`.
- * - Exposes instant `setModel`, `setReasoning`, `answerRequest`, `cancelEntity`, `openInTerminal`, and `releaseHandoff`.
+ * - Exposes instant `setModel`, `setReasoning`, `answerRequest`, and `cancelEntity`.
  */
 export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   const {
     threadId,
     bootId,
-    machineId,
     harness,
     model,
     reasoning,
@@ -961,7 +919,6 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
     transport,
     support,
     client,
-    onTerminalHandoff,
     onLiveEvent,
   } = options;
 
@@ -973,10 +930,6 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   const [connectionStatus, setConnectionStatus] = useState<FapConnectionStatus>("connecting");
   const [unavailable, setUnavailable] = useState<LinkUnavailable | undefined>(undefined);
   const [readOnly, setReadOnly] = useState(false);
-  const [writesHeld, setWritesHeld] = useState<FapWritesHeldState | undefined>(undefined);
-  const [handoffResult, setHandoffResult] = useState<HandoffTerminalResult | undefined>(undefined);
-  const [handoffPending, setHandoffPending] = useState(false);
-  const [releasePending, setReleasePending] = useState(false);
   const [actionError, setActionError] = useState<string | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);
 
@@ -987,14 +940,8 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   const terminalConnectedRef = useRef(terminalConnected);
   terminalConnectedRef.current = terminalConnected;
 
-  const onTerminalHandoffRef = useRef(onTerminalHandoff);
-  onTerminalHandoffRef.current = onTerminalHandoff;
-
   const onLiveEventRef = useRef(onLiveEvent);
   onLiveEventRef.current = onLiveEvent;
-
-  const handoffGenRef = useRef(0);
-  const handoffControllerRef = useRef<AbortController | undefined>(undefined);
 
   const initialConfigRef = useRef<InitialFapThreadConfig>({
     model,
@@ -1005,12 +952,6 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   initialConfigRef.current = { model, reasoning, availableModels, availableReasoning };
 
   const handleActionFailure = useCallback((error: unknown, fallbackMessage: string) => {
-    const held = extractWritesHeld(error);
-    if (held !== undefined) {
-      setWritesHeld(held);
-      setActionError(undefined);
-      return;
-    }
     setActionError(error instanceof Error && error.message.length > 0 ? error.message : fallbackMessage);
   }, []);
 
@@ -1020,15 +961,9 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
     let ownedLink: FapLink | undefined;
 
     threadRef.current = undefined;
-    handoffGenRef.current += 1;
-    handoffControllerRef.current?.abort();
-    handoffControllerRef.current = undefined;
     setConnectionStatus("connecting");
     setUnavailable(undefined);
     setReadOnly(false);
-    setWritesHeld(undefined);
-    setHandoffResult(undefined);
-    setHandoffPending(false);
     setActionError(undefined);
     dispatch({
       type: "reset",
@@ -1038,7 +973,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
     const activeTransport = transport ?? getTransport();
     const activeSupport =
       support ??
-      transportLinkSupport(activeTransport, () => terminalConnectedRef.current, machineId !== undefined ? { machineId } : undefined);
+      transportLinkSupport(activeTransport, () => terminalConnectedRef.current);
 
     void (async () => {
       let threadHandle: ThreadHandle;
@@ -1046,7 +981,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
       let offeredOps: readonly string[] = [];
 
       if (client !== undefined) {
-        const link = client.fapLink(machineId);
+        const link = client.fapLink();
         try {
           const hello = await link.hello(streamController.signal);
           if (cancelled || streamController.signal.aborted) return;
@@ -1059,15 +994,11 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
           setActionError(error instanceof Error ? error.message : "Failed to connect.");
           return;
         }
-        agentsApi =
-          machineId !== undefined && machineId !== "" && machineId !== "local"
-            ? client.machine(machineId).agents
-            : client.agents;
+        agentsApi = client.agents;
         threadHandle = agentsApi.get(threadId);
       } else {
         const result = await activeSupport.connect(bootId, {
           signal: streamController.signal,
-          machineId,
         });
         if (cancelled || streamController.signal.aborted) {
           if ("link" in result) void result.link.close();
@@ -1098,8 +1029,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
           return;
         }
 
-        const sdkTransport = createWebOvisTransport(activeTransport);
-        agentsApi = createAgentsApi(sdkTransport, () => result.link, machineId);
+        agentsApi = createAgentsApi(() => result.link);
         threadHandle = agentsApi.get(threadId);
       }
 
@@ -1115,23 +1045,6 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
             if (parsed.length > 0) dispatch({ type: "merge_models", models: parsed });
           })
           .catch(() => undefined);
-      }
-
-      if (offeredOps.includes("thread_read")) {
-        try {
-          const readResult = await threadHandle.read({ limit: 1, signal: streamController.signal });
-          if (cancelled || streamController.signal.aborted) return;
-          const paneId = readResult["handed_off_to_pane"];
-          if (typeof paneId === "string" && paneId.length > 0) {
-            setWritesHeld({
-              reason: "handed_off_to_pane",
-              paneId,
-              message: `Thread ${threadId} is handed off to terminal pane ${paneId}.`,
-            });
-          }
-        } catch {
-          if (cancelled || streamController.signal.aborted) return;
-        }
       }
 
       threadRef.current = threadHandle;
@@ -1152,27 +1065,19 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
         }
       } catch (error) {
         if (cancelled || streamController.signal.aborted) return;
-        const held = extractWritesHeld(error);
-        if (held !== undefined) {
-          setWritesHeld(held);
-        } else {
-          setActionError(error instanceof Error ? error.message : "Thread event stream ended.");
-        }
+        setActionError(error instanceof Error ? error.message : "Thread event stream ended.");
       }
     })();
 
     return () => {
       cancelled = true;
       streamController.abort();
-      handoffGenRef.current += 1;
-      handoffControllerRef.current?.abort();
-      handoffControllerRef.current = undefined;
       threadRef.current = undefined;
       if (ownedLink !== undefined) {
         void ownedLink.close();
       }
     };
-  }, [threadId, bootId, machineId, harness, transport, support, client, attempt]);
+  }, [threadId, bootId, harness, transport, support, client, attempt]);
 
   const send = useCallback(
     async (message: string): Promise<boolean> => {
@@ -1281,106 +1186,19 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
     [handleActionFailure],
   );
 
-  const openInTerminal = useCallback(
-    async (
-      mode: HandoffMode = "auto",
-      handoffOptions?: Omit<OpenInTerminalOptions, "mode">,
-    ): Promise<HandoffTerminalResult | undefined> => {
-      const handle = threadRef.current;
-      if (handle === undefined) return undefined;
-      handoffControllerRef.current?.abort();
-      const controller = new AbortController();
-      handoffControllerRef.current = controller;
-      const gen = (handoffGenRef.current += 1);
-
-      const callerSignal = handoffOptions?.signal;
-      const onCallerAbort = () => controller.abort();
-      if (callerSignal !== undefined) {
-        if (callerSignal.aborted) {
-          controller.abort();
-        } else {
-          callerSignal.addEventListener("abort", onCallerAbort, { once: true });
-        }
-      }
-
-      setHandoffPending(true);
-      setActionError(undefined);
-      try {
-        const result = await handle.openInTerminal({
-          ...(handoffOptions ?? {}),
-          mode,
-          signal: controller.signal,
-        });
-        if (controller.signal.aborted || handoffGenRef.current !== gen) {
-          return undefined;
-        }
-        setHandoffResult(result);
-        if (result.requiresLock === true || result.mode === "takeover") {
-          setWritesHeld({
-            reason: "handed_off_to_pane",
-            paneId: result.paneId,
-            message: result.warning ?? "Handed off to terminal pane.",
-          });
-        }
-        onTerminalHandoffRef.current?.(result);
-        return result;
-      } catch (error) {
-        if (controller.signal.aborted || handoffGenRef.current !== gen) {
-          return undefined;
-        }
-        handleActionFailure(error, "Failed to open thread in terminal.");
-        return undefined;
-      } finally {
-        callerSignal?.removeEventListener("abort", onCallerAbort);
-        if (handoffControllerRef.current === controller) {
-          handoffControllerRef.current = undefined;
-        }
-        if (handoffGenRef.current === gen) {
-          setHandoffPending(false);
-        }
-      }
-    },
-    [handleActionFailure],
-  );
-
-  const releaseHandoff = useCallback(
-    async (paneId?: string): Promise<void> => {
-      const handle = threadRef.current;
-      if (handle === undefined) return;
-      setReleasePending(true);
-      setActionError(undefined);
-      try {
-        const effectivePaneId = paneId ?? writesHeld?.paneId;
-        await handle.releaseHandoff(
-          effectivePaneId !== undefined ? { paneId: effectivePaneId } : undefined,
-        );
-        setWritesHeld(undefined);
-      } catch (error) {
-        handleActionFailure(error, "Failed to release terminal handoff.");
-      } finally {
-        setReleasePending(false);
-      }
-    },
-    [handleActionFailure, writesHeld?.paneId],
-  );
-
   const clearError = useCallback(() => {
     setActionError(undefined);
   }, []);
 
   const retry = useCallback(() => {
-    support?.reset(bootId, machineId);
+    support?.reset(bootId);
     setAttempt((current) => current + 1);
-  }, [support, bootId, machineId]);
+  }, [support, bootId]);
 
   return {
     connectionStatus,
     unavailable,
     readOnly,
-    writesHeld,
-    handoffResult,
-    handoffPending,
-    releasePending,
     actionError,
     state,
     send,
@@ -1389,8 +1207,6 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
     setReasoning,
     answerRequest,
     cancelEntity,
-    openInTerminal,
-    releaseHandoff,
     clearError,
     retry,
   };

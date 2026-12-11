@@ -259,4 +259,73 @@ describe("an agent link socket session", () => {
     session.message(frame({ jsonrpc: "2.0", id: 3, method: "call", params: { op: "thread_list", params: {} } }));
     expect(await next()).toMatchObject({ id: 3, result: { kind: "ok" } });
   });
+
+  it("caps hello to access read and READ_OFFERED in read mode, refusing write and non-passive ops before link.call", async () => {
+    const richHello: Hello = {
+      link: 1,
+      ops: ["thread_list", "thread_read", "harnesses", "models", "sessions", "thread_config_get", "thread_create", "thread_send", "install", "session_delete"],
+      access: "full",
+      preset_ceiling: "auto",
+      skill_head: "fake",
+    };
+    const { session, next, hello, calls, push } = await greeted(memoryLink(async () => richHello), { mode: "read" });
+    expect(hello).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      result: { ...richHello, ops: ["thread_list", "thread_read", "harnesses"], access: "read", wire: 1 },
+    });
+
+    let id = 2;
+    for (const op of ["thread_create", "thread_send", "models", "sessions", "thread_config_get", "install", "session_delete"]) {
+      session.message(frame({ jsonrpc: "2.0", id, method: "call", params: { op, params: {} } }));
+      expect(await next()).toMatchObject({ id, error: { code: 102, data: { op } } });
+      id += 1;
+    }
+    expect(calls).toEqual([]);
+
+    for (const [op, params] of [["thread_list", {}], ["thread_read", { thread: "t1" }], ["harnesses", {}]] as const) {
+      session.message(frame({ jsonrpc: "2.0", id, method: "call", params: { op, params } }));
+      expect(await next()).toEqual({ jsonrpc: "2.0", id, result: { kind: "ok", op } });
+      id += 1;
+    }
+    expect(calls).toEqual([
+      { op: "thread_list", params: {} },
+      { op: "thread_read", params: { thread: "t1" } },
+      { op: "harnesses", params: {} },
+    ]);
+
+    // subscribe stays allowed in read mode (fixed key list, no all_scope)
+    session.message(frame({ jsonrpc: "2.0", id, method: "subscribe", params: { thread: "t1", replay: true } }));
+    expect(await next()).toEqual({ jsonrpc: "2.0", id, result: { sub: id } });
+    push({ kind: "cursor", seq: 0 });
+    session.message(frame({ jsonrpc: "2.0", method: "credit", params: { sub: id, n: 1 } }));
+    expect(await next()).toEqual({ jsonrpc: "2.0", method: "event", params: { sub: id, event: { kind: "cursor", seq: 0 } } });
+  });
+
+  it("refuses all_scope expansion in read mode before link.call while allowing explicit all_scope: false", async () => {
+    const richHello: Hello = {
+      link: 1,
+      ops: ["thread_list", "thread_read", "harnesses"],
+      access: "operate",
+      preset_ceiling: "auto",
+    };
+    const { session, next, calls } = await greeted(memoryLink(async () => richHello), { mode: "read" });
+    let id = 2;
+    for (const [op, badParams] of [
+      ["thread_list", { all_scope: true }],
+      ["thread_read", { thread: "t1", all_scope: true }],
+      ["thread_list", { all_scope: 1 }],
+      ["thread_read", { thread: "t1", all_scope: "yes" }],
+      ["thread_list", { all_scope: null }],
+    ] as const) {
+      session.message(frame({ jsonrpc: "2.0", id, method: "call", params: { op, params: badParams } }));
+      expect(await next()).toMatchObject({ id, error: { code: 102, data: { field: "all_scope" } } });
+      id += 1;
+    }
+    expect(calls).toEqual([]);
+
+    session.message(frame({ jsonrpc: "2.0", id, method: "call", params: { op: "thread_list", params: { all_scope: false } } }));
+    expect(await next()).toEqual({ jsonrpc: "2.0", id, result: { kind: "ok", op: "thread_list" } });
+    expect(calls).toEqual([{ op: "thread_list", params: { all_scope: false } }]);
+  });
 });

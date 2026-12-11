@@ -27,22 +27,6 @@ const baseSnapshot: SessionSnapshot = {
   ],
 };
 
-const afterHandoffSnapshot: SessionSnapshot = {
-  ...NOTICE_SNAPSHOT,
-  workspaces: [
-    ...baseSnapshot.workspaces,
-    { workspace_id: "w-handoff", label: "Handoff Workspace", active_tab_id: "t-handoff", number: 3, tab_count: 1, pane_count: 1, focused: true, agent_status: "idle", worktree: null },
-  ],
-  tabs: [
-    ...baseSnapshot.tabs,
-    { tab_id: "t-handoff", workspace_id: "w-handoff", label: "Agent Terminal", number: 1, pane_count: 1, focused: true, agent_status: "idle" },
-  ],
-  panes: [
-    ...baseSnapshot.panes,
-    { pane_id: "p-handoff", workspace_id: "w-handoff", tab_id: "t-handoff", terminal_id: "term-handoff", revision: 1, focused: true, agent_status: "idle", cwd: "/work/demo", restore_error: "No test terminal" },
-  ],
-};
-
 interface FakeFapWire {
   readonly sent: Record<string, unknown>[];
   readonly waiters: Array<(frame: Record<string, unknown>) => void>;
@@ -106,12 +90,6 @@ const HELLO_FULL = {
   vocabularies: [1, 2],
 };
 
-interface HeldRequest {
-  readonly signal: AbortSignal | null | undefined;
-  readonly body: unknown;
-  readonly release: () => void;
-}
-
 describe("App FAP surface integration", () => {
   let page: Page;
 
@@ -129,10 +107,6 @@ describe("App FAP surface integration", () => {
     check: (ctx: {
       readonly fapSockets: FakeFapWire[];
       readonly nextFapSocket: (timeoutMs?: number) => Promise<FakeFapWire>;
-      readonly setHandedOff: (value: boolean) => void;
-      readonly handoffBodies: unknown[];
-      readonly holdNextHandoff: () => Promise<HeldRequest>;
-      readonly holdNextMachinesRefresh: () => Promise<HeldRequest>;
     }) => Promise<void>,
   ): Promise<void> {
     await page.close();
@@ -171,35 +145,6 @@ describe("App FAP surface integration", () => {
     };
 
     const agentSocketPath = fapSocketPath();
-    let handedOff = false;
-    const handoffBodies: unknown[] = [];
-
-    let pendingHandoffHold:
-      | {
-          readonly started: ReturnType<typeof Promise.withResolvers<HeldRequest>>;
-          readonly gate: ReturnType<typeof Promise.withResolvers<void>>;
-        }
-      | undefined;
-    let pendingMachinesHold:
-      | {
-          readonly started: ReturnType<typeof Promise.withResolvers<HeldRequest>>;
-          readonly gate: ReturnType<typeof Promise.withResolvers<void>>;
-        }
-      | undefined;
-
-    const holdNextHandoff = (): Promise<HeldRequest> => {
-      const started = Promise.withResolvers<HeldRequest>();
-      const gate = Promise.withResolvers<void>();
-      pendingHandoffHold = { started, gate };
-      return started.promise;
-    };
-
-    const holdNextMachinesRefresh = (): Promise<HeldRequest> => {
-      const started = Promise.withResolvers<HeldRequest>();
-      const gate = Promise.withResolvers<void>();
-      pendingMachinesHold = { started, gate };
-      return started.promise;
-    };
 
     class MixedWebSocket extends DeviceNoticeWire {
       readonly CONNECTING = 0 as const;
@@ -305,7 +250,7 @@ describe("App FAP surface integration", () => {
       undo.push(() => account.mockRestore());
       const fetch = spyOn(globalThis, "fetch").mockImplementation(
         Object.assign(
-          async (input: RequestInfo | URL, init?: RequestInit) => {
+          async (input: RequestInfo | URL) => {
             const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
             const { pathname } = new URL(rawUrl, window.location.href);
             if (pathname === "/api/health") {
@@ -316,16 +261,6 @@ describe("App FAP surface integration", () => {
               });
             }
             if (pathname === "/api/machines") {
-              if (pendingMachinesHold !== undefined) {
-                const hold = pendingMachinesHold;
-                pendingMachinesHold = undefined;
-                hold.started.resolve({
-                  signal: init?.signal,
-                  body: undefined,
-                  release: () => hold.gate.resolve(),
-                });
-                await hold.gate.promise;
-              }
               return Response.json({
                 machines: [
                   {
@@ -335,31 +270,9 @@ describe("App FAP surface integration", () => {
                     enabled: true,
                     state: "connected",
                     error: null,
-                    snapshot: handedOff ? afterHandoffSnapshot : baseSnapshot,
+                    snapshot: baseSnapshot,
                   },
                 ],
-              });
-            }
-            if (pathname === "/api/fap/handoff-terminal") {
-              const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-              handoffBodies.push(body);
-              if (pendingHandoffHold !== undefined) {
-                const hold = pendingHandoffHold;
-                pendingHandoffHold = undefined;
-                hold.started.resolve({
-                  signal: init?.signal,
-                  body,
-                  release: () => hold.gate.resolve(),
-                });
-                await hold.gate.promise;
-              }
-              handedOff = true;
-              return Response.json({
-                ok: true,
-                workspaceId: "w-handoff",
-                tabId: "t-handoff",
-                paneId: "p-handoff",
-                mode: "fork",
               });
             }
             return new Response(null, { status: 404 });
@@ -376,14 +289,8 @@ describe("App FAP surface integration", () => {
         await check({
           fapSockets,
           nextFapSocket,
-          setHandedOff: (value) => { handedOff = value; },
-          handoffBodies,
-          holdNextHandoff,
-          holdNextMachinesRefresh,
         });
       } finally {
-        pendingHandoffHold?.gate.resolve();
-        pendingMachinesHold?.gate.resolve();
         await page.render(null);
       }
     } finally {
@@ -424,7 +331,7 @@ describe("App FAP surface integration", () => {
             at: "2026-12-11T00:00:00Z",
             message_id: "m1",
             role: "assistant",
-            content: [{ type: "text", text: "Ready to hand off!" }],
+            content: [{ type: "text", text: "Live thread ready!" }],
           },
         },
       });
@@ -481,10 +388,10 @@ describe("App FAP surface integration", () => {
     });
   });
 
-  it("lazily mounts FapThreadView on ?fap=1, creates a thread, hands off to terminal, and focuses the new pane", async () => {
+  it("lazily mounts FapThreadView on ?fap=1, creates a thread, toggles back to terminals, and closes when picking a pane", async () => {
     await mountApp(
       "http://localhost:4884/?fap=1&fap_harness=claude&fap_cwd=/work/demo",
-      async ({ nextFapSocket, handoffBodies }) => {
+      async ({ nextFapSocket }) => {
         await waitForDom(page.window, () => document.body.querySelector('[data-testid="fap-launcher"]'), "FAP launcher");
         expect(document.body.querySelector('[data-testid="fap-toggle-btn"]')).not.toBeNull();
 
@@ -538,34 +445,11 @@ describe("App FAP surface integration", () => {
 
         await waitForDom(
           page.window,
-          () => (document.body.textContent?.includes("Ready to hand off!") ? true : null),
+          () => (document.body.textContent?.includes("Live thread ready!") ? true : null),
           "assistant message in FapThreadView",
         );
 
-        // Click "Open in Terminal": refreshes roster, closes FAP overlay, and focuses the new workspace/pane.
-        const openInTerminalBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-          (btn) => btn.textContent?.trim() === "Open in Terminal",
-        )!;
-        expect(openInTerminalBtn.disabled).toBe(false);
-        await act(async () => {
-          openInTerminalBtn.click();
-        });
-
-        expect(handoffBodies).toEqual([{ thread: "thr-e2e-1", mode: "auto" }]);
-        await waitForDom(page.window, () => (document.body.querySelector('[data-testid="fap-surface"]') === null ? true : null), "FAP surface closed");
-        await waitForDom(
-          page.window,
-          () => document.body.querySelector('[role="tablist"][aria-label="Tabs of Handoff Workspace"]'),
-          "newly created Handoff Workspace focused",
-        );
-
-        // Toggle back via "Agent Link" button, then close via "Back to Terminals".
-        const toggleBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="fap-toggle-btn"]')!;
-        await act(async () => {
-          toggleBtn.click();
-        });
-        await waitForDom(page.window, () => document.body.querySelector('[data-testid="fap-surface"]'), "FAP surface reopened");
-
+        // Close via "Back to Terminals", then toggle back via "Agent Link" button.
         const closeBtn = await waitForDom(
           page.window,
           () => document.body.querySelector<HTMLButtonElement>('[data-testid="fap-close-btn"]'),
@@ -575,109 +459,28 @@ describe("App FAP surface integration", () => {
           closeBtn.click();
         });
         expect(document.body.querySelector('[data-testid="fap-surface"]')).toBeNull();
-      },
-    );
-  });
 
-  it("does not override a newer pane selection made while /api/fap/handoff-terminal is pending", async () => {
-    await mountApp(
-      "http://localhost:4884/?fap=1&fap_thread=thr-race-1&fap_harness=claude",
-      async ({ nextFapSocket, holdNextHandoff }) => {
-        await waitForDom(page.window, () => document.body.querySelector('[data-testid="fap-thread-view"]'), "live FapThreadView");
-        const threadWire = await nextFapSocket();
-        await completeThreadMount(threadWire);
-
-        await waitForDom(
-          page.window,
-          () => document.body.querySelector<HTMLElement>('[data-pane="p2"]'),
-          "Beta sidebar row",
-        );
-
-        const heldHandoffPromise = holdNextHandoff();
-        const openInTerminalBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-          (btn) => btn.textContent?.trim() === "Open in Terminal",
-        )!;
+        const toggleBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="fap-toggle-btn"]')!;
         await act(async () => {
-          openInTerminalBtn.click();
+          toggleBtn.click();
         });
+        await waitForDom(page.window, () => document.body.querySelector('[data-testid="fap-surface"]'), "FAP surface reopened");
 
-        const heldHandoff = await heldHandoffPromise;
-        expect(heldHandoff.signal?.aborted).toBe(false);
-
-        // User explicitly clicks Beta pane while the handoff HTTP request is still pending.
-        const betaBtn = document.body.querySelector<HTMLElement>('[data-pane="p2"]')!;
-        await act(async () => {
-          betaBtn.click();
-        });
-
-        // Unmounting FapThreadView aborts the in-flight handoff request immediately.
-        expect(heldHandoff.signal?.aborted).toBe(true);
-        await waitForDom(
-          page.window,
-          () => document.body.querySelector('[role="tablist"][aria-label="Tabs of Beta"]'),
-          "Beta tab strip focused",
-        );
-
-        // Even after the held handoff HTTP request resolves, user remains on Beta.
-        await act(async () => {
-          heldHandoff.release();
-        });
-        expect(document.body.querySelector('[role="tablist"][aria-label="Tabs of Beta"]')).not.toBeNull();
-        expect(document.body.querySelector('[role="tablist"][aria-label="Tabs of Handoff Workspace"]')).toBeNull();
-      },
-    );
-  });
-
-  it("does not override a newer pane selection made while the post-handoff roster refresh is pending", async () => {
-    await mountApp(
-      "http://localhost:4884/?fap=1&fap_thread=thr-race-2&fap_harness=claude",
-      async ({ nextFapSocket, holdNextMachinesRefresh }) => {
-        await waitForDom(page.window, () => document.body.querySelector('[data-testid="fap-thread-view"]'), "live FapThreadView");
-        const threadWire = await nextFapSocket();
-        await completeThreadMount(threadWire);
-
+        // Selecting a pane from the sidebar closes the FAP surface and focuses that pane.
         const betaBtn = await waitForDom(
           page.window,
           () => document.body.querySelector<HTMLElement>('[data-pane="p2"]'),
           "Beta sidebar row",
         );
-
-        // Hold the roster refresh that handleFapHandoff triggers after /api/fap/handoff-terminal resolves.
-        const heldRosterPromise = holdNextMachinesRefresh();
-        const openInTerminalBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-          (btn) => btn.textContent?.trim() === "Open in Terminal",
-        )!;
-        await act(async () => {
-          openInTerminalBtn.click();
-        });
-
-        const heldRoster = await heldRosterPromise;
-
-        // While roster load is pending, user explicitly clicks Beta pane in the sidebar.
         await act(async () => {
           betaBtn.click();
         });
+        expect(document.body.querySelector('[data-testid="fap-surface"]')).toBeNull();
         await waitForDom(
           page.window,
           () => document.body.querySelector('[role="tablist"][aria-label="Tabs of Beta"]'),
-          "Beta tab strip focused while roster refresh pending",
+          "Beta tab strip focused after sidebar pick",
         );
-
-        // Release the held roster refresh (which returns afterHandoffSnapshot with Handoff Workspace / p-handoff).
-        await act(async () => {
-          heldRoster.release();
-        });
-
-        // Wait until the refreshed roster's new workspace appears in the sidebar, proving load() settled.
-        await waitForDom(
-          page.window,
-          () => document.body.querySelector('[data-pane="p-handoff"]'),
-          "Handoff pane present in refreshed sidebar",
-        );
-
-        // Selection must remain on Beta, NOT be pulled to Handoff Workspace.
-        expect(document.body.querySelector('[role="tablist"][aria-label="Tabs of Beta"]')).not.toBeNull();
-        expect(document.body.querySelector('[role="tablist"][aria-label="Tabs of Handoff Workspace"]')).toBeNull();
       },
     );
   });

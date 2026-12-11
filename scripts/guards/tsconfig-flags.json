@@ -1,9 +1,11 @@
 {
-  "withoutExactOptionalPropertyTypes": [
-    "packages/crypto/vendor/paseo-e2ee/tsconfig.json",
-    "tsconfig.json",
-    "tsconfig.tools.json"
-  ],
+  "withoutExactOptionalPropertyTypes": [],
+  "exceptions": {
+    "packages/crypto/vendor/paseo-e2ee/tsconfig.json": {
+      "reason": "A vendored fork of getpaseo/paseo's packages/relay, kept as upstream writes it.",
+      "decision": "docs/decisions/0010-paseo-e2ee-flag-exception.md"
+    }
+  },
   "withoutOtherFlags": {
     "packages/crypto/vendor/paseo-e2ee/tsconfig.json": {
       "flags": ["noUncheckedIndexedAccess", "verbatimModuleSyntax"],

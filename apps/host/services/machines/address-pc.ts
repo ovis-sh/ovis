@@ -195,11 +195,12 @@ export function openAddressPcForward(origin: string, deviceToken: string, onLost
   };
   // a 401 from one of that PC's routes, or a socket that never opened, may be that route's own answer: that PC is
   // asked once whether it still takes this one, and only a 401 there too is a revocation. It is answered before the
-  // 401 or the socket's close is passed on, so the manager hears the refusal before the failure
+  // 401 or the socket's close is passed on, so the manager hears the refusal before the failure. It asks the passive
+  // roster route, which delivers nothing there: a PC without it (0.5.16) still checks the credential first, 401 or 404
   const checkRefused = async (): Promise<void> => {
     if (closed) return;
     try {
-      const response = await fetch(`${origin}/api/session`, { headers: { authorization: `Device ${deviceToken}` }, redirect: "error", signal: AbortSignal.timeout(PAIR_MS) });
+      const response = await fetch(`${origin}/api/session/passive`, { headers: { authorization: `Device ${deviceToken}` }, redirect: "error", signal: AbortSignal.timeout(PAIR_MS) });
       void response.body?.cancel();
       if (response.status === 401) refused();
     } catch { }

@@ -4,13 +4,14 @@
 
 # Run as the user. Stops the core of the hc session the app recorded as its own (<userData>/hc-session, written at
 # each launch; packages/hc/app-session.ts), with the terminals in it, and nothing else (README.md "Removing the app").
-# No record, an unusable one, or the shared `default` session: nothing. A socket named in hc's config: nothing, as the
-# address then no longer tells the session. Otherwise hc is asked only while a process listens on exactly that
-# session's socket and every process holding that listener serves the session by its own environment (HC_SESSION,
-# and HC_SOCKET or the socket hc derives from it); a stale socket file, or anything unreadable, is nothing to stop.
-# hc gets that socket as HC_SOCKET, so no inherited HC_SOCKET or config can point the stop elsewhere, and only a
-# reply that says it stopped counts. The session's socket is worked out as core-socket.ts sessionSocket does
-# (app-session.test.ts runs app_session and session_socket against the TypeScript).
+# No record, an unusable one, one with no address, or the shared `default` session: nothing. A socket named in hc's
+# config: nothing, as the address then no longer tells the session. Otherwise hc is asked only while a process listens
+# on exactly the address the app recorded its core at (under the launch's own runtime folder too)
+# and every process holding that listener serves the session there by its own environment (HC_SESSION, and HC_SOCKET
+# or the socket hc derives from it, as core-socket.ts sessionSocket does: app-session.test.ts runs session_socket
+# against the TypeScript); a stale socket file, or anything unreadable, is nothing to stop. hc gets that socket as
+# HC_SOCKET, so no inherited HC_SOCKET or config can point the stop elsewhere, and only a reply that says it stopped
+# counts.
 HAND="To stop it yourself: check which core listens on that session's socket, then run hc server stop with HC_SOCKET set to it."
 
 # the record in hc-session $1, as app-session.ts readAppRecord reads it: the session on its first line, then the
@@ -95,9 +96,10 @@ config_names_socket() {
 # the inodes of the listening sockets bound at exactly $1, from /proc/net/unix: Num: RefCount Protocol Flags Type St
 # Inode Path, the path being the rest of the line, spaces and all; Flags 00010000 is a listening socket
 listening_inodes() {
-  awk -v path="$1" 'NR > 1 && match($0, /^ *[0-9A-Fa-f]+: [0-9A-Fa-f]+ [0-9A-Fa-f]+ [0-9A-Fa-f]+ [0-9A-Fa-f]+ [0-9A-Fa-f]+ +[0-9]+ /) {
+  # the path through the environment: awk reads escapes such as \t in a -v value, never in ENVIRON
+  LISTENING_PATH="$1" awk 'NR > 1 && match($0, /^ *[0-9A-Fa-f]+: [0-9A-Fa-f]+ [0-9A-Fa-f]+ [0-9A-Fa-f]+ [0-9A-Fa-f]+ [0-9A-Fa-f]+ +[0-9]+ /) {
     split(substr($0, 1, RLENGTH), field, " ")
-    if (field[4] == "00010000" && substr($0, RLENGTH + 1) == path) print field[7]
+    if (field[4] == "00010000" && substr($0, RLENGTH + 1) == ENVIRON["LISTENING_PATH"]) print field[7]
   }' /proc/net/unix
 }
 
@@ -133,10 +135,13 @@ peer_serves() {
 }
 
 stop_app_core() {
-  local user="$1" data="$2" hc session endpoint socket inodes holders pid out code
-  session="$(app_session "$data/hc-session")"
+  local user="$1" data="$2" hc record session endpoint socket inodes holders pid out code
+  # read once: the session and the address come from the same record, whatever the app writes meanwhile
+  record="$(app_record "$data/hc-session")"
+  session="$(printf '%s\n' "$record" | sed -n 1p)"
+  endpoint="$(printf '%s\n' "$record" | sed -n 2p)"
   if [ -z "$session" ]; then
-    echo "Ovis: this install records no hc session of its own ($data/hc-session), so no herdr-core server is stopped for $user."
+    echo "Ovis: this install records no hc session of its own ($data/hc-session), so nothing was stopped automatically for $user. If the app's core still runs, stop it yourself: find the address it listens at (the app's default session is ovis), then run hc server stop with HC_SOCKET set to that address. That also ends its terminals."
     return 0
   fi
   if [ "$session" = default ]; then
@@ -147,11 +152,19 @@ stop_app_core() {
     echo "Ovis: hc's config names a socket of its own, so the address no longer tells the session: the herdr-core server of session $session for $user is not stopped. $HAND"
     return 0
   fi
-  socket="$(session_socket "$session")"
-  # the app recorded where its core listened: another core of that session's name somewhere else is not the app's
-  endpoint="$(app_endpoint "$data/hc-session")"
-  if [ "$endpoint" != "$socket" ]; then
-    echo "Ovis: this install recorded ${endpoint:-no address} for session $session, not $socket where removal finds it, so no herdr-core server is stopped for $user. $HAND"
+  # the app recorded where its core listened (under its launch's own runtime folder too): only a core there is looked
+  # at, and only one whose every holder serves the session at that very address by its own environment (peer_serves)
+  case "$endpoint" in
+    /*) socket="$endpoint" ;;
+    *)
+      echo "Ovis: this install recorded no address for session $session, so no herdr-core server is stopped for $user. $HAND"
+      return 0
+      ;;
+  esac
+  # the listeners are read by the path they were bound at, and hc reaches the path as it resolves now: a path through
+  # a link could lead elsewhere by now, so only a path with no link in it is taken
+  if [ "$(readlink -f -- "$socket" 2>/dev/null)" != "$socket" ]; then
+    echo "Ovis: the address this install recorded for session $session ($socket) goes through a link, so it may lead to another core now; no herdr-core server is stopped for $user. $HAND"
     return 0
   fi
   if ! inodes="$(listening_inodes "$socket" 2>/dev/null)"; then
@@ -200,7 +213,11 @@ uid="$(printf '%s' "$entry" | cut -d: -f3)"
 home="$(printf '%s' "$entry" | cut -d: -f6)"
 [ "$uid" != 0 ] || exit 0
 data="$home/.config/Ovis"
-[ -n "$user" ] && [ -d "$data" ] || exit 0
+[ -n "$user" ] || exit 0
+if [ ! -d "$data" ]; then
+  echo "Ovis: this install has no data folder for $user ($data), so nothing was stopped automatically. If the app's core still runs, stop it yourself: find the address it listens at (the app's default session is ovis), then run hc server stop with HC_SOCKET set to that address. That also ends its terminals."
+  exit 0
+fi
 
 runtime="/run/user/$uid"
 [ -d "$runtime" ] || runtime=""

@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { TYPECHECK_PROJECTS } from "./declarations.ts";
 import { repo } from "./source-scan.ts";
 
 /**
@@ -71,6 +72,17 @@ const PLANTS: Plant[] = [
     fails: "apps/web/tsconfig.web.json", error: "TS2375" },
   { what: "a browser file the terminal screen imports uses the DOM", file: "apps/web/src/lib/status.ts", code: "export const planted = () => document.title;",
     fails: "apps/tui/tsconfig.json", error: "TS2584" },
+];
+
+/**
+ * Plants in files only the projects typecheck checks with tsc -p once the build is done hold (TYPECHECK_PROJECTS: the
+ * root and the tools project, which the build does not list): each is built as typecheck builds, then checked alone.
+ */
+const CHECKED_PLANTS: readonly Plant[] = [
+  { what: "a server test sets an optional property to undefined", file: "apps/host/account/account-devices.test.ts", code: "export const planted: { optional?: string } = { optional: undefined };",
+    fails: "tsconfig.json", error: "TS2375" },
+  { what: "a repository script sets an optional property to undefined", file: "scripts/browser-page.ts", code: "export const planted: { optional?: string } = { optional: undefined };",
+    fails: "tsconfig.tools.json", error: "TS2375" },
 ];
 
 const LIMIT = 180_000;
@@ -193,6 +205,28 @@ describe("bun run typecheck's environments", () => {
       // tsc's exit for errors whose output was not skipped (each project's end is the .tsbuildinfo check); every other project still ran to its end without one
       expect(planted.outcome, planted.output).toEqual({ exit: { error: undefined, signal: null, status: 2 }, started: targets, finished: targets, failing: [plant.fails], unattributed: [] });
       expect(planted.errors(plant.fails).some((line) => line.includes(`error ${plant.error}:`)), planted.output).toBe(true);
+    }), LIMIT);
+  }
+
+  for (const plant of CHECKED_PLANTS) {
+    it(`fail only ${plant.fails} of the checked projects when ${plant.what}`, onCopy((root) => {
+      appendFileSync(join(root, plant.file), `\n${plant.code}\n`);
+      // the build typecheck runs first completes cleanly, so the plant is the only thing that can fail
+      const built = buildAll(root);
+      const targets = buildTargets(root);
+      expect(built.outcome, built.output).toEqual({ exit: { error: undefined, signal: null, status: 0 }, started: targets, finished: targets, failing: [], unattributed: [] });
+      // every checked project ran to its end: the planted one exits non-zero (tsc -p --noEmit answers 1 for diagnostics) with
+      // the plant's error and nothing else, every other one exits 0 with none (a tsc a signal ended, or that never started, answers neither)
+      for (const [project] of TYPECHECK_PROJECTS) {
+        const checked = run(root, ["--bun", "tsc", "-p", project, "--noEmit", "--pretty", "false"]);
+        const errors = checked.output.split("\n").filter((line) => /\berror TS\d+:/.test(line));
+        if (project === plant.fails) {
+          expect([checked.exit.error, checked.exit.signal, (checked.exit.status ?? 0) > 0], checked.output).toEqual([undefined, null, true]);
+          expect(errors.length > 0 && errors.every((line) => line.startsWith(`${plant.file}(`) && line.includes(`error ${plant.error}:`)), checked.output).toBe(true);
+        } else {
+          expect([checked.exit, errors], checked.output).toEqual([{ error: undefined, signal: null, status: 0 }, []]);
+        }
+      }
     }), LIMIT);
   }
 });

@@ -7,7 +7,8 @@ import { GLYPH_FLOATS, GLYPH_FRAGMENT, GLYPH_VERTEX, RECT_FLOATS, RECT_FRAGMENT,
 export const PASSES = ["under", "glyphs", "over"] as const;
 export type Pass = (typeof PASSES)[number];
 /** instances one grid row may hold in each pass: a background and a glyph a cell, an underline and a strike a cell */
-export const PER_CELL: Readonly<Record<Pass, number>> = { under: 1, glyphs: 1, over: LINES_PER_CELL };
+/** a row's background pass holds a background a cell and the selection's one rectangle: two a column is room for both */
+export const PER_CELL: Readonly<Record<Pass, number>> = { under: 2, glyphs: 1, over: LINES_PER_CELL };
 const FLOATS: Readonly<Record<Pass, number>> = { under: RECT_FLOATS, glyphs: GLYPH_FLOATS, over: RECT_FLOATS };
 
 /**
@@ -81,7 +82,7 @@ function instanced(gl: WebGL2RenderingContext, quad: WebGLBuffer, buffer: WebGLB
 
 const ATTRIBUTES: Readonly<Record<Pass, readonly number[]>> = { under: [4, 4], glyphs: [4, 4, 4, 1], over: [4, 4] };
 
-function build(gl: WebGL2RenderingContext): Programs {
+function build(gl: WebGL2RenderingContext, onFace: () => void): Programs {
   const quad = gl.createBuffer()!;
   gl.bindBuffer(gl.ARRAY_BUFFER, quad);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
@@ -92,7 +93,7 @@ function build(gl: WebGL2RenderingContext): Programs {
   for (const param of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, param, gl.CLAMP_TO_EDGE);
   const rect = compile(gl, RECT_VERTEX, RECT_FRAGMENT), glyph = compile(gl, GLYPH_VERTEX, GLYPH_FRAGMENT);
   return {
-    rect, glyph, quad, atlas: new GlyphAtlas(gl, texture),
+    rect, glyph, quad, atlas: new GlyphAtlas(gl, texture, onFace),
     rectSize: gl.getUniformLocation(rect, "size")!, glyphSize: gl.getUniformLocation(glyph, "size")!,
     rectPlaces: gl.getUniformLocation(rect, "places")!, rectPerSlot: gl.getUniformLocation(rect, "perSlot")!,
     glyphPlaces: gl.getUniformLocation(glyph, "places")!, glyphPerSlot: gl.getUniformLocation(glyph, "perSlot")!,
@@ -155,11 +156,13 @@ export class GlHost {
   private constructor(private readonly canvas: HTMLCanvasElement, private readonly gl: WebGL2RenderingContext) {
     this.gpu = probeGpu(gl);
     this.loseContext = gl.getExtension("WEBGL_lose_context");
-    this.programs = build(gl);
+    this.programs = build(gl, () => this.facesArrived());
     this.generation++;
     canvas.addEventListener("webglcontextlost", (event) => {
       event.preventDefault();
       this.programs = null;
+      // the backdrop draws nothing while the context is away: the panes' own DOM selection shows meanwhile
+      this.container?.setAttribute("data-backdrop-lost", "");
       const now = performance.now();
       this.losses.push(now);
       while (this.losses.length > 0 && now - this.losses[0]! > LOSSES_IN) this.losses.shift();
@@ -169,7 +172,7 @@ export class GlHost {
     canvas.addEventListener("webglcontextrestored", () => {
       if (this.dropped) return;
       try {
-        this.programs = build(gl);
+        this.programs = build(gl, () => this.facesArrived());
         this.generation++;
       } catch (error) {
         // a context that came back but cannot build its programs draws nothing: the page goes to DOM now
@@ -178,12 +181,23 @@ export class GlHost {
       }
       if (this.restoreTimer !== null) clearTimeout(this.restoreTimer);
       this.restoreTimer = null;
+      this.container?.removeAttribute("data-backdrop-lost");
       // a new context holds nothing: every pane is placed and drawn again, whatever moved while it was gone
       this.layoutChanged();
       this.repaint();
     });
     // a face that loads late (the Hangul and icon fonts load on demand) changes glyphs a slot already holds: start over
-    document.fonts?.addEventListener("loadingdone", () => {
+    document.fonts?.addEventListener("loadingdone", () => this.facesArrived());
+  }
+
+  private facesPending = false;
+
+  /** faces arrived (a face the atlas asked for, or any document face): its glyphs are drawn again, once per task */
+  private facesArrived(): void {
+    if (this.facesPending) return;
+    this.facesPending = true;
+    queueMicrotask(() => {
+      this.facesPending = false;
       if (!this.programs || this.dropped) return;
       this.programs.atlas.fontsChanged();
       this.repaint();
@@ -321,12 +335,6 @@ export class GlHost {
     const width = Math.max(1, Math.round(container.clientWidth * dpr)), height = Math.max(1, Math.round(container.clientHeight * dpr));
     if (this.canvas.width !== width) this.canvas.width = width;
     if (this.canvas.height !== height) this.canvas.height = height;
-  }
-
-  /** a frame that does not fit an empty atlas cannot be drawn this way: the page goes to DOM */
-  giveUp(): void {
-    // after the frame that found it returns: the DOM layer then starts from a full paint, not from that frame's rows
-    queueMicrotask(() => this.drop("a frame's glyphs do not fit an empty atlas"));
   }
 
   private repaint(): void {
@@ -474,6 +482,7 @@ export class GlHost {
     this.sizer?.disconnect();
     this.canvas.remove();
     this.container?.removeAttribute("data-backdrop");
+    this.container?.removeAttribute("data-backdrop-lost");
     this.scale?.removeEventListener("change", this.scaleChanged);
     if (this.composeFrame !== 0) cancelAnimationFrame(this.composeFrame);
     this.composeFrame = 0;
@@ -489,6 +498,11 @@ export function glHost(): GlHost | null {
   return host && !host.dropped ? host : null;
 }
 
+/** whether the page had a host and dropped it to DOM for good (else it never had one: the browser cannot draw this way) */
+export function hostDropped(): boolean {
+  return host?.dropped === true;
+}
+
 function storedRenderer(): string | null {
   try { return localStorage.getItem(RENDERER_KEY); } catch { return null; }
 }
@@ -499,8 +513,8 @@ function storedRenderer(): string | null {
  */
 export function pageRendererKind(): RendererKind {
   if (typeof location === "undefined" || forcedRenderer(location.search, storedRenderer()) !== "webgl2") return "dom";
+  // asked for even where no host can draw: the renderer then draws with DOM and names why (renderer.ts)
   const page = glHost();
-  if (!page) return "dom";
-  (globalThis as { ovisRendererTest?: unknown }).ovisRendererTest ??= { lose: () => page.loseForTest(), restore: () => page.restoreForTest(), stats: () => ({ ...page.counts }), clearAtlas: () => page.atlas?.clear() };
+  if (page) (globalThis as { ovisRendererTest?: unknown }).ovisRendererTest ??= { lose: () => page.loseForTest(), restore: () => page.restoreForTest(), stats: () => ({ ...page.counts }), clearAtlas: () => page.atlas?.clear(), refuseGlyph: (text: string) => page.atlas?.refuseForTest(text) };
   return "webgl2";
 }

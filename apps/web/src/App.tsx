@@ -138,7 +138,6 @@ import { LazyFilesHost, LazySurface } from "./components/LazySurface.tsx";
 import { FapThreadView, FilesDialog, SettingsDialog, SetupGuide } from "./components/lazySurfaces.ts";
 import { FileViewer } from "./components/lazyViewers.ts";
 import { readFapLink, stripFapParams, writeFapParams, type FapSurfaceLink } from "./lib/fapSurface.ts";
-import type { HandoffTerminalResult } from "./lib/fap/useFapThread.ts";
 
 import { AppHeader, AppStarting } from "./AppHeader.tsx";
 import { AppPaneSlots } from "./AppPaneSlots.tsx";
@@ -172,12 +171,9 @@ export function App() {
   const fapLink = fapSurface.link;
   const fapOpen = fapSurface.open;
   const fapActivated = fapSurface.activated;
-  const fapMachineId = fapLink?.machineId;
   const fapOpenRef = useRef(fapOpen);
   fapOpenRef.current = fapOpen;
-  const fapHandoffSeqRef = useRef(0);
   const closeFapSurface = useCallback(() => {
-    fapHandoffSeqRef.current += 1;
     fapOpenRef.current = false;
     setFapSurface((prev) => (prev.open ? { ...prev, open: false } : prev));
     const nextSearch = stripFapParams(pageSearch());
@@ -186,7 +182,6 @@ export function App() {
     }
   }, []);
   const toggleFapSurface = useCallback(() => {
-    fapHandoffSeqRef.current += 1;
     const nextOpen = !fapOpenRef.current;
     fapOpenRef.current = nextOpen;
     if (nextOpen) {
@@ -205,7 +200,6 @@ export function App() {
     }
   }, [fapLink]);
   const handleFapThreadChange = useCallback((threadId: string | undefined, harness?: string) => {
-    fapHandoffSeqRef.current += 1;
     setFapSurface((prev) => {
       const next: FapSurfaceLink = {
         ...(prev.link ?? {}),
@@ -222,11 +216,9 @@ export function App() {
   const handleFapPop = useCallback((search: string) => {
     const parsed = readFapLink(search);
     if (parsed !== null) {
-      fapHandoffSeqRef.current += 1;
       fapOpenRef.current = true;
       setFapSurface({ link: parsed, open: true, activated: true });
     } else if (fapOpenRef.current) {
-      fapHandoffSeqRef.current += 1;
       fapOpenRef.current = false;
       setFapSurface((prev) => (prev.open ? { ...prev, open: false } : prev));
     }
@@ -440,19 +432,6 @@ export function App() {
     selectTargetRef.current(machineId, view.selection, undefined, true);
   };
   const { takeNotificationTargetRef } = useNotificationTargets({ machinesRef, selectTargetRef, selectionHint, pendingLink, pendingFile, setLinkLanded, linkSince, rosterSeq, setLinkTick, load, onLanding: closeSettingsForLanding });
-
-
-  const handleFapHandoff = useCallback((result: HandoffTerminalResult) => {
-    if (!fapOpenRef.current) return;
-    const targetMachine = fapMachineId ?? selectedMachineId ?? LOCAL_MACHINE;
-    const at = picks.current;
-    const ticket = (fapHandoffSeqRef.current += 1);
-    void load().finally(() => {
-      if (fapHandoffSeqRef.current !== ticket || picks.current !== at || !fapOpenRef.current) return;
-      closeFapSurface();
-      selectTargetRef.current(targetMachine, result.paneId, "terminal");
-    });
-  }, [closeFapSurface, fapMachineId, load, picks, selectedMachineId, selectTargetRef]);
 
 
   const { selectedPane } = useSelectedPane({ snapshot, selectedPaneId });
@@ -725,9 +704,7 @@ export function App() {
   // from 769px with a mouse the pane column ends in the Herdr app's status bar: where the pane is, its branch,
   // the connection.
   const statusBarShown = wideScreen && keyboardLikely && selectedPane !== null && crumb !== null && !guideShown && !fapOpen;
-  const fapHostConnected = chipConnected || (fapMachineId === undefined
-    ? localFreshness !== "unavailable" && health !== null
-    : machines.find((machine) => machine.id === fapMachineId)?.state === "connected");
+  const fapHostConnected = chipConnected || (localFreshness !== "unavailable" && health !== null);
   // one count per screen: More's dot when no status bar or drawer is shown
   const waitingDot = waitingInMore && !statusBarShown && !drawerModal;
   const moreLabel = waitingDot ? `${moreBase} · ${t("{count} waiting for you", { count: moreWaiting })}` : moreBase;
@@ -850,16 +827,14 @@ export function App() {
             data-testid="fap-surface"
             style={{ display: "flex", flex: "1 1 auto", flexDirection: "column", minWidth: 0, minHeight: 0 }}
           >
-            <LazySurface mode="page" onClose={closeFapSurface} resetKey={`${fapMachineId ?? "local"}:${fapLink?.threadId ?? "list"}`}>
+            <LazySurface mode="page" onClose={closeFapSurface} resetKey={fapLink?.threadId ?? "list"}>
               <FapThreadView
                 threadId={fapLink?.threadId}
                 bootId={health?.web_ui?.boot_id ?? "local"}
-                machineId={fapMachineId}
                 harness={fapLink?.harness}
                 cwd={fapLink?.cwd ?? selectedPane?.foreground_cwd ?? selectedPane?.cwd ?? undefined}
                 terminalConnected={fapHostConnected}
                 onSwitchToTerminal={closeFapSurface}
-                onHandoffComplete={handleFapHandoff}
                 onThreadChange={handleFapThreadChange}
               />
             </LazySurface>

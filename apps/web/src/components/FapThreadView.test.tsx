@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { act, createElement } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
-import type { Transport, WebSocketLike } from "../lib/transport.ts";
+import type { WebSocketLike } from "../lib/transport.ts";
 import { linkSupport } from "../lib/fap/support.ts";
 import { FapThreadView } from "./FapThreadView.tsx";
 
@@ -168,45 +168,9 @@ describe("FapThreadView", () => {
     expect(switched).toBe(true);
   });
 
-  it("renders V2 timeline, usage badge, plan, subagent cancel, request card, pickers, optimistic interrupt, and terminal handoff", async () => {
+  it("renders V2 timeline, usage badge, plan, subagent cancel, request card, pickers, and optimistic interrupt", async () => {
     page = openPage("https://ovis.test/");
     const fake = fakeSocket();
-    const handoffRequests: { path: string; body: unknown }[] = [];
-
-    const transport: Transport = {
-      kind: "native",
-      async fetch(input, init) {
-        const path = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-        handoffRequests.push({ path, body });
-        if (path === "/api/fap/handoff-terminal") {
-          const mode = (body as { mode?: string } | undefined)?.mode ?? "auto";
-          return Response.json({
-            ok: true,
-            workspaceId: "ws-1",
-            tabId: "tab-1",
-            paneId: mode === "takeover" ? "pane-takeover" : "pane-auto",
-            mode,
-            requiresLock: mode === "takeover",
-            warning: mode === "takeover" ? "Exclusive terminal session active." : undefined,
-          });
-        }
-        if (path === "/api/fap/release-handoff") {
-          return Response.json({ ok: true, released: true });
-        }
-        return Response.json({ ok: true });
-      },
-      openSocket: () => fake.socket,
-      openEventSource: () => ({
-        readyState: 0,
-        onopen: null,
-        onmessage: null,
-        onerror: null,
-        addEventListener() {},
-        close() {},
-      }),
-      resourceUrl: (path) => path,
-    };
 
     const support = linkSupport(
       () => {
@@ -227,7 +191,6 @@ describe("FapThreadView", () => {
         reasoning: "medium",
         availableReasoning: ["low", "medium", "high"],
         support,
-        transport,
       }),
     );
 
@@ -443,49 +406,9 @@ describe("FapThreadView", () => {
       });
     });
     expect(findButton("Interrupting...")).toBeUndefined();
-
-    // Test split "Open in Terminal" -> Takeover (--resume) -> writes_held banner -> "Resume here"
-    const toggleBtn = findButton("Terminal handoff options");
-    expect(toggleBtn).toBeDefined();
-    await act(async () => {
-      toggleBtn!.click();
-    });
-    const takeoverBtn = [...page.container.querySelectorAll<HTMLButtonElement>("button")].find((btn) =>
-      btn.textContent?.includes("Takeover (--resume)"),
-    );
-    expect(takeoverBtn).toBeDefined();
-    await act(async () => {
-      takeoverBtn!.click();
-    });
-
-    expect(handoffRequests[0]).toEqual({
-      path: "/api/fap/handoff-terminal",
-      body: { thread: "thr-ui", mode: "takeover" },
-    });
-    expect(page.container.querySelector('[data-testid="fap-handoff-banner"]')?.textContent).toContain(
-      "Exclusive terminal session active.",
-    );
-    expect(page.container.querySelector('[data-testid="fap-writes-held-banner"]')?.textContent).toContain(
-      "Handed off to terminal pane (pane-takeover)",
-    );
-
-    const textarea = page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
-    expect(textarea.disabled).toBe(true);
-
-    const resumeBtn = findButton("Resume here");
-    expect(resumeBtn).toBeDefined();
-    await act(async () => {
-      resumeBtn!.click();
-    });
-    expect(handoffRequests[1]).toEqual({
-      path: "/api/fap/release-handoff",
-      body: { thread: "thr-ui", paneId: "pane-takeover" },
-    });
-    expect(page.container.querySelector('[data-testid="fap-writes-held-banner"]')).toBeNull();
-    expect(textarea.disabled).toBe(false);
   });
 
-  it("shows read-only banner and disables composer when host grants read access", async () => {
+  it("shows read-only banner and disables composer and pickers when host grants read access", async () => {
     page = openPage("https://ovis.test/");
     const fake = fakeSocket();
     const support = linkSupport(
@@ -501,6 +424,10 @@ describe("FapThreadView", () => {
       createElement(FapThreadView, {
         threadId: "thr-ro",
         bootId: "boot-ro",
+        model: "claude-sonnet-4-5",
+        availableModels: ["claude-sonnet-4-5", "claude-opus-4-6"],
+        reasoning: "medium",
+        availableReasoning: ["low", "medium", "high"],
         support,
       }),
     );
@@ -520,18 +447,15 @@ describe("FapThreadView", () => {
     );
     const textarea = page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
     expect(textarea.disabled).toBe(true);
-    const openInTerminalBtn = findButton("Open in Terminal");
-    expect(openInTerminalBtn).toBeDefined();
-    expect(openInTerminalBtn!.disabled).toBe(true);
-    const handoffToggleBtn = findButton("Terminal handoff options");
-    expect(handoffToggleBtn).toBeDefined();
-    expect(handoffToggleBtn!.disabled).toBe(true);
+    expect(page.container.querySelector<HTMLSelectElement>('select[aria-label="Model"]')!.disabled).toBe(true);
+    expect(page.container.querySelector<HTMLSelectElement>('select[aria-label="Reasoning"]')!.disabled).toBe(true);
+    expect(findButton("Send")!.disabled).toBe(true);
   });
 
   it("lists existing threads and creates a new thread when mounted without a threadId", async () => {
     page = openPage("https://ovis.test/");
     const sockets: ReturnType<typeof fakeSocket>[] = [];
-    const selectedEvents: Array<{ threadId: string | undefined; harness?: string }> = [];
+    const selectedEvents: Array<{ threadId: string | undefined; harness?: string | undefined }> = [];
     let switched = false;
 
     const support = linkSupport(
@@ -641,86 +565,9 @@ describe("FapThreadView", () => {
     expect(switched).toBe(true);
   });
 
-  it("immediately shows writes-held banner and disables composer on remount when thread_read reports handed_off_to_pane", async () => {
-    page = openPage("https://ovis.test/");
-    const fake = fakeSocket();
-    const support = linkSupport(
-      () => {
-        queueMicrotask(() => fake.open());
-        return fake.socket;
-      },
-      async () => 426,
-      () => true,
-    );
-
-    await page.render(
-      createElement(FapThreadView, {
-        threadId: "thr-remount-locked",
-        bootId: "boot-remount",
-        support,
-      }),
-    );
-
-    const helloFrame = await fake.next();
-    await act(async () => {
-      fake.answer({
-        jsonrpc: "2.0",
-        id: helloFrame["id"],
-        result: { ...HELLO_OPERATE, ops: [...HELLO_OPERATE.ops, "thread_read"] },
-      });
-    });
-
-    const readFrame = await fake.next();
-    expect(readFrame).toMatchObject({
-      method: "call",
-      params: { op: "thread_read", params: { thread: "thr-remount-locked", limit: 1 } },
-    });
-    await act(async () => {
-      fake.answer({
-        jsonrpc: "2.0",
-        id: readFrame["id"],
-        result: { kind: "ok", thread: "thr-remount-locked", handed_off_to_pane: "t3" },
-      });
-    });
-
-    const subFrame = await fake.next();
-    await fake.next(); // credit
-    await act(async () => {
-      fake.answer({ jsonrpc: "2.0", id: subFrame["id"], result: { sub: subFrame["id"] } });
-    });
-
-    expect(page.container.querySelector('[data-testid="fap-writes-held-banner"]')?.textContent).toContain(
-      "Handed off to terminal pane (t3). Web writes are paused.",
-    );
-    const textarea = page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
-    expect(textarea.disabled).toBe(true);
-    const sendBtn = findButton("Send")!;
-    expect(sendBtn.disabled).toBe(true);
-  });
-
   it("preserves the composer draft when send fails and clears it only after send succeeds", async () => {
     page = openPage("https://ovis.test/");
     const fake = fakeSocket();
-    const transport: Transport = {
-      kind: "native",
-      async fetch(input) {
-        const path = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-        if (path === "/api/fap/release-handoff") {
-          return Response.json({ ok: true, released: true });
-        }
-        return Response.json({ ok: true });
-      },
-      openSocket: () => fake.socket,
-      openEventSource: () => ({
-        readyState: 0,
-        onopen: null,
-        onmessage: null,
-        onerror: null,
-        addEventListener() {},
-        close() {},
-      }),
-      resourceUrl: (path) => path,
-    };
     const support = linkSupport(
       () => {
         queueMicrotask(() => fake.open());
@@ -735,7 +582,6 @@ describe("FapThreadView", () => {
         threadId: "thr-draft",
         bootId: "boot-draft",
         support,
-        transport,
       }),
     );
 
@@ -765,7 +611,7 @@ describe("FapThreadView", () => {
       form.dispatchEvent(new page!.window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
     });
 
-    // Draft is still intact while send is in flight, and stays intact when send fails with writes_held.
+    // Draft is still intact while send is in flight, and stays intact when send fails.
     expect(textarea.value).toBe("Keep this draft intact");
     const firstSend = await fake.next();
     expect(firstSend).toMatchObject({
@@ -779,25 +625,18 @@ describe("FapThreadView", () => {
         result: {
           kind: "error",
           error: {
-            code: "writes_held",
-            message: "Handed off to terminal pane t9",
-            details: { reason: "handed_off_to_pane", pane_id: "t9" },
+            code: "device_unavailable",
+            message: "Host busy",
+            details: { reason: "busy" },
           },
         },
       });
     });
 
     expect(textarea.value).toBe("Keep this draft intact");
-    expect(page.container.querySelector('[data-testid="fap-writes-held-banner"]')).not.toBeNull();
+    expect(page.container.querySelector('[role="alert"]')?.textContent).toContain("Ovis host is busy");
 
-    // Release handoff, then submit again -> draft clears only once send succeeds.
-    const resumeBtn = findButton("Resume here")!;
-    await act(async () => {
-      resumeBtn.click();
-    });
-    expect(textarea.disabled).toBe(false);
-    expect(textarea.value).toBe("Keep this draft intact");
-
+    // Submit again -> draft clears only once send succeeds.
     await act(async () => {
       form.dispatchEvent(new page!.window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
     });

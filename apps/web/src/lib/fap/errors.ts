@@ -37,7 +37,7 @@ export class StreamEndedError extends Error {
   }
 }
 
-/** Structured error categories shared across HTTP host APIs and FAP agent links. */
+/** Structured error categories shared across FAP agent links. */
 export type OvisErrorKind =
   | "usage"
   | "unauthorized"
@@ -45,7 +45,6 @@ export type OvisErrorKind =
   | "not_found"
   | "conflict"
   | "busy"
-  | "writes_held"
   | "unsupported"
   | "unreachable"
   | "timeout"
@@ -84,40 +83,6 @@ function defaultRetryable(kind: OvisErrorKind): boolean {
   return kind === "busy" || kind === "unreachable" || kind === "timeout";
 }
 
-function safeHttpErrorMessage(status: number, kind: OvisErrorKind, code?: string): string {
-  if (code === "feature_disabled") {
-    return "This feature is not enabled on the Ovis host.";
-  }
-  switch (kind) {
-    case "unauthorized":
-      return `Authentication required (HTTP ${status}).`;
-    case "forbidden":
-      return `Request forbidden by Ovis host (HTTP ${status}).`;
-    case "not_found":
-      return `Requested resource was not found (HTTP ${status}).`;
-    case "conflict":
-      return `Request conflicted with current state (HTTP ${status}).`;
-    case "writes_held":
-      return `Writes are currently held by the Ovis host (HTTP ${status}).`;
-    case "busy":
-      return `Ovis host is busy or rate-limited (HTTP ${status}).`;
-    case "timeout":
-      return `Request timed out (HTTP ${status}).`;
-    case "unsupported":
-      return `Operation is not supported by this Ovis host (HTTP ${status}).`;
-    case "usage":
-      return `Request was rejected by the Ovis host (HTTP ${status}).`;
-    case "unreachable":
-      return `Ovis host or upstream bridge is unavailable (HTTP ${status}).`;
-    case "internal":
-      return `Ovis host encountered an internal error (HTTP ${status}).`;
-    case "outcome_unknown":
-      return `Operation outcome is unknown (HTTP ${status}).`;
-    case "protocol":
-      return `Unexpected HTTP protocol response (${status}).`;
-  }
-}
-
 function safeKindMessage(kind: OvisErrorKind, code?: string): string {
   switch (kind) {
     case "unauthorized":
@@ -128,8 +93,6 @@ function safeKindMessage(kind: OvisErrorKind, code?: string): string {
       return "Requested resource was not found.";
     case "conflict":
       return "Operation conflicted with current state.";
-    case "writes_held":
-      return "Writes are currently held.";
     case "busy":
       return "Ovis host is busy; retry shortly.";
     case "timeout":
@@ -174,55 +137,6 @@ export function isOvisError(value: unknown): value is OvisError {
   return value instanceof OvisError;
 }
 
-/** Converts a non-2xx HTTP response from the host into a normalized `OvisError`. */
-export function fromHttpResponse(status: number, body?: unknown, fallbackMessage?: string): OvisError {
-  const record = isPlainRecord(body) ? body : undefined;
-  const nestedError = record !== undefined && isPlainRecord(ownProperty(record, "error"))
-    ? (ownProperty(record, "error") as Record<string, unknown>)
-    : undefined;
-  const rawCode =
-    (nestedError !== undefined ? ownProperty(nestedError, "code") : undefined) ??
-    (record !== undefined ? ownProperty(record, "code") : undefined) ??
-    (record !== undefined && typeof ownProperty(record, "error") === "string"
-      ? ownProperty(record, "error")
-      : undefined);
-  const code = sanitizeCode(rawCode, `http_${status}`);
-
-  let kind: OvisErrorKind;
-  if (status === 401) {
-    kind = "unauthorized";
-  } else if (status === 403) {
-    kind = code === "feature_disabled" ? "unsupported" : "forbidden";
-  } else if (status === 404) {
-    kind = "not_found";
-  } else if (status === 408 || status === 504) {
-    kind = "timeout";
-  } else if (status === 409) {
-    kind = code === "writes_held" ? "writes_held" : "conflict";
-  } else if (status === 429) {
-    kind = "busy";
-  } else if (status === 400 || status === 422) {
-    kind = "usage";
-  } else if (status === 501) {
-    kind = "unsupported";
-  } else if (status === 502 || status === 503) {
-    kind = code === "busy" ? "busy" : "unreachable";
-  } else if (status >= 500) {
-    kind = "internal";
-  } else {
-    kind = "protocol";
-  }
-
-  return new OvisError({
-    kind,
-    code,
-    message: fallbackMessage ?? safeHttpErrorMessage(status, kind, code),
-    retryable: defaultRetryable(kind),
-    details: { status },
-    upstream: true,
-  });
-}
-
 /** Converts a FAP `FapError` payload into a normalized `OvisError` with allowlisted metadata only. */
 export function fromFapError(error: FapError, fallbackKind?: OvisErrorKind): OvisError {
   const rawDetails = isPlainRecord(error.details) ? error.details : undefined;
@@ -261,10 +175,8 @@ export function fromFapError(error: FapError, fallbackKind?: OvisErrorKind): Ovi
     case "driver_changed":
     case "already_answered":
     case "closed":
-      kind = "conflict";
-      break;
     case "writes_held":
-      kind = "writes_held";
+      kind = "conflict";
       break;
     case "unsupported":
     case "approval_unavailable":
@@ -324,39 +236,5 @@ export function fromFapError(error: FapError, fallbackKind?: OvisErrorKind): Ovi
     retryable,
     details: Object.keys(safeDetails).length > 0 ? safeDetails : undefined,
     upstream: true,
-  });
-}
-
-/** Normalizes any thrown error into an `OvisError`. */
-export function toOvisError(
-  error: unknown,
-  fallbackKind: OvisErrorKind = "internal",
-  fallbackCode = "internal_error",
-): OvisError {
-  if (error instanceof OvisError) return error;
-  if (error instanceof Error) {
-    if (error.name === "AbortError" || error.name === "TimeoutError") {
-      return new OvisError({
-        kind: "timeout",
-        code: error.name === "TimeoutError" ? "timeout" : "aborted",
-        message: error.name === "TimeoutError" ? "The operation timed out." : "The operation was aborted.",
-        retryable: true,
-        cause: error,
-      });
-    }
-    return new OvisError({
-      kind: fallbackKind,
-      code: fallbackCode,
-      message: safeKindMessage(fallbackKind, fallbackCode),
-      upstream: true,
-      cause: error,
-    });
-  }
-  return new OvisError({
-    kind: fallbackKind,
-    code: fallbackCode,
-    message: safeKindMessage(fallbackKind, fallbackCode),
-    upstream: true,
-    cause: error,
   });
 }
