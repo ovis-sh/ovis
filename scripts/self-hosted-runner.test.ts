@@ -231,6 +231,8 @@ function runRunner(options: {
   selinux?: "on" | "chcon-fails";
   /** Slot 1's container an earlier launcher left running: the image it runs, GitHub's busy flag, a Runner.Worker in it. */
   heldSlot?: { image: string; busy: boolean; worker?: boolean };
+  /** The repository's runners the fake gh lists; "<host>" in a name stands for this host's short name. */
+  runners?: { id: number; name: string; busy: boolean }[];
 } = {}) {
   const { tempDir, args, env, logPath, envFile } = prepareRunner(options);
   try {
@@ -748,6 +750,10 @@ for arg; do case "$arg" in /*) [ -z "$(find "$arg" -maxdepth "$depth" -name fore
       }
     }
     if (options.peers !== undefined) writePeers(join(tempDir, "peers"), options.peers);
+    if (options.runners) {
+      const host = spawnSync("hostname", ["-s"], { encoding: "utf8" }).stdout.trim();
+      env.RUNNER_TEST_RUNNERS_JSON = JSON.stringify({ runners: options.runners.map((runner) => ({ ...runner, name: runner.name.replace("<host>", host) })) });
+    }
     if (options.heldSlot) {
       const host = spawnSync("hostname", ["-s"], { encoding: "utf8" }).stdout.trim();
       writeFileSync(join(tempDir, "slot-held"), "true\n");
@@ -996,6 +1002,26 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+
+  it("removes only its own slots' runners from GitHub at its end, never those of a launcher copy on this host", () => {
+    const { result, calls } = runRunner({
+      count: 2,
+      args: ["--no-cache"],
+      runners: [
+        { id: 7, name: "herdr-ci-<host>-1", busy: false },
+        { id: 8, name: "herdr-ci-<host>-12", busy: false },
+        { id: 9, name: "herdr-ci-<host>-main-1", busy: false },
+        { id: 10, name: "herdr-ci-<host>-pr-3", busy: false },
+        { id: 11, name: "herdr-ci-<host>-check-slots", busy: false },
+        { id: 12, name: "herdr-ci-other-1", busy: false },
+      ],
+    });
+    expect(result.status).toBe(0);
+    expect(calls.split("\n").filter((call) => call.startsWith("gh api -X DELETE "))).toEqual([
+      "gh api -X DELETE repos/owner/repo/actions/runners/7",
+      "gh api -X DELETE repos/owner/repo/actions/runners/8",
+    ]);
   });
 
   it("refuses a host env file it cannot read before starting anything", () => {

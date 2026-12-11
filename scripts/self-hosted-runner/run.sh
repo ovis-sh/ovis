@@ -1094,8 +1094,10 @@ cleanup() {
   done
   docker stop -t 5 "$SLOTS" >/dev/null 2>&1 || true
   docker stop -t 5 "${PREFIX}net" >/dev/null 2>&1 || true
+  # this launcher's slots only, <prefix><number>: a launcher copy's prefix starts with this one's (herdr-ci-<host>-main-),
+  # and removing its registrations ends its waiting runners
   ids="$(gh api "repos/$REPO/actions/runners" --paginate \
-    --jq ".runners[] | select(.name | startswith(\"$PREFIX\")) | .id" 2>/dev/null || true)"
+    --jq ".runners[] | select(.name | startswith(\"$PREFIX\") and (ltrimstr(\"$PREFIX\") | test(\"^[0-9]+\$\"))) | .id" 2>/dev/null || true)"
   for id in $ids; do
     gh api -X DELETE "repos/$REPO/actions/runners/$id" >/dev/null 2>&1 || true
   done
