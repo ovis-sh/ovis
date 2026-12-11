@@ -37,7 +37,7 @@ function readConfig(root: string, file: string): Config {
 function trackedConfigs(root: string): string[] {
   const listed = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8" });
   if (listed.status !== 0) throw new Error(`git ls-files failed: ${listed.stderr}`);
-  return listed.stdout.split("\0").filter((file) => /(?:^|\/)tsconfig[\w.-]*\.json$/.test(file)).sort();
+  return listed.stdout.split("\0").filter((file) => /(?:^|\/)tsconfig(?:\.[\w-]+)?\.json$/.test(file)).sort();
 }
 
 /** The file a reference or an `extends` names: a folder means its tsconfig.json. */
@@ -137,6 +137,8 @@ describe("the typecheck projects' compiler flags", () => {
       "a/tsconfig.json": '{ "extends": "../tsconfig.json", "compilerOptions": { "exactOptionalPropertyTypes": true }, "include": ["."] }\n',
       "b/tsconfig.b.json": '{ "extends": "../tsconfig", "include": ["."] }\n',
       "stray/tsconfig.json": "{}\n",
+      // named like a tsconfig, but not one: this guard's own record
+      [RECORD]: "{}\n",
     };
     const CLEAN: FlagRecord = {
       withoutExactOptionalPropertyTypes: ["b/tsconfig.b.json", "tsconfig.json"],
