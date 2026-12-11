@@ -34,11 +34,21 @@ it.skipIf(!posix)("names one endpoint for every spelling of one socket: through 
   expect(coreEndpoint(join(dir, "alias.sock"), "linux").path).toBe(socket);
 });
 
-it.skipIf(!posix)("refuses a socket named with a `.` or `..`, which a lookup through a folder link and a join read apart", () => {
+it.skipIf(!posix)("reads `..` as a lookup does, after a folder link the parent of where it points, in a path given or in a link's target", () => {
   const dir = folder();
-  mkdirSync(join(dir, "a", "b"), { recursive: true });
-  symlinkSync(join(dir, "a", "b"), join(dir, "up"));
-  for (const spelling of [`${join(dir, "up")}/../hc.sock`, `${dir}/./hc.sock`]) expect(() => coreEndpoint(spelling, "linux")).toThrow(CoreLockRefusal);
+  mkdirSync(join(dir, "real", "a", "b"), { recursive: true });
+  symlinkSync(join(dir, "real", "a", "b"), join(dir, "up"));
+  // a join would make both of these <dir>/hc.sock; the filesystem reaches real/a/hc.sock
+  symlinkSync("up/../hc.sock", join(dir, "linked.sock"));
+  for (const spelling of [`${dir}/up/../hc.sock`, `${dir}/./up/../hc.sock`, join(dir, "linked.sock")]) {
+    expect({ spelling, path: coreEndpoint(spelling, "linux").path }).toEqual({ spelling, path: join(dir, "real", "a", "hc.sock") });
+  }
+});
+
+it.skipIf(!posix)("refuses a `..` after a folder that is not there, which no lookup can follow", () => {
+  const dir = folder();
+  symlinkSync("gone/../hc.sock", join(dir, "linked.sock"));
+  for (const spelling of [`${dir}/gone/../hc.sock`, join(dir, "linked.sock")]) expect(() => coreEndpoint(spelling, "linux")).toThrow(CoreLockRefusal);
 });
 
 it.skipIf(!posix)("names the socket of a core not started yet through the folders that are there, and makes none", () => {
