@@ -4,7 +4,7 @@
  * at an empty, unblocked prompt before asking herdr-core to type the single line.
  */
 import { MAX_FIRST_MESSAGE_CHARS, hasNoControlCharacters } from "../../../packages/protocol/launch-rules.ts";
-import { HcError } from "../../../packages/hc/connection.ts";
+import { HcError, hcAnswered } from "../../../packages/hc/connection.ts";
 import type { Terminal } from "../../../packages/hc/hc-api.generated.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
 import { handOverHeld } from "../herdr/channel.ts";
@@ -110,7 +110,7 @@ export function typeTerminalCommand(pane: string, harness: string, text: string,
         terminal: pane,
         text,
         ...(idle && { if: "idle" as const }),
-      }));
+      }), hcAnswered);
       return null;
     } catch (error) {
       return error instanceof Error && /is blocked/.test(error.message)

@@ -1,3 +1,5 @@
+import { joinReads, type ReadMark, uncertain } from "../terminal/input-ledger.ts";
+
 /** the longest an attach's first output is held when hc never marks its first paint's end (a core before 0.1.11) */
 export const ATTACH_BATCH_MAX_MS = 150;
 // Even 6x JSON escaping is only 240 KiB: below the 256 KiB watermark and 1 MiB legacy relay limit,
@@ -16,24 +18,26 @@ export const ATTACH_STREAM_COALESCE_MS = 8;
  * ends (CoreAttachSession sees its mark and calls `end`), and passes it on as one frame. Sent frame by frame, a viewer
  * draws the history between them: the pane is seen scrolling down through it on every switch, instead of opening at
  * its newest rows. Output past the paint goes on as it comes, a burst gathered for ATTACH_STREAM_COALESCE_MS at a
- * time. Long replays and bursts are split into bounded frames. Each chunk comes with the input ledger's number at its
- * PTY read, and each frame goes on with the number of the newest chunk in it: a chunk held past a write keeps the
- * number it was read at.
+ * time. Long replays and bursts are split into bounded frames. Each chunk comes with the input ledger's read of its PTY
+ * read (null: output the bridge made itself), and each frame goes on with the reads of its chunks joined (joinReads): a
+ * frame joining reads from both sides of a write is no evidence. Every chunk of the first paint is uncertain: it draws
+ * the terminal's history.
  */
 export class AttachBatch {
   private held: string[] = [];
   private bytes = 0;
-  /** the number the newest held chunk was read at */
-  private heldRead = 0;
+  /** the reads of the held chunks, joined */
+  private heldRead: ReadMark | null = null;
   private state: "holding" | "streaming" | "closed" = "holding";
   private deadline: ReturnType<typeof setTimeout> | undefined;
   /** runs while live output is gathered: a chunk that comes while it runs waits for it, one that comes after goes at once */
   private gathering: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly forward: (data: string, read: number) => void) {}
+  constructor(private readonly forward: (data: string, read: ReadMark | null) => void) {}
 
-  push(data: string, read: number): void {
+  push(data: string, chunkRead: ReadMark | null): void {
     if (this.state === "closed") return;
+    const read = this.state === "holding" && chunkRead !== null ? uncertain(chunkRead) : chunkRead;
     const size = Buffer.byteLength(data);
     if (this.state === "streaming" && size <= ATTACH_FRAME_BYTES) {
       if (this.gathering === undefined) {
@@ -42,27 +46,23 @@ export class AttachBatch {
         return;
       }
       if (this.bytes + size > ATTACH_FRAME_BYTES) this.flush();
-      this.held.push(data);
-      this.heldRead = read;
+      this.hold(data, read);
       this.bytes += size;
       if (this.bytes === ATTACH_FRAME_BYTES) this.flush();
       return;
     }
     if (this.state === "streaming") this.flush();
     if (this.bytes + size <= ATTACH_FRAME_BYTES) {
-      this.held.push(data);
-      this.heldRead = read;
+      this.hold(data, read);
       this.bytes += size;
     } else {
       const bytes = Buffer.from(data);
       let start = 0;
-      // each frame cut from here holds bytes of this chunk
-      this.heldRead = read;
       while (bytes.length - start > ATTACH_FRAME_BYTES - this.bytes) {
         let end = start + ATTACH_FRAME_BYTES - this.bytes;
         // The next frame must start at a UTF-8 character boundary.
         while ((bytes.readUInt8(end) & 0xc0) === 0x80) end--;
-        if (end > start) this.held.push(bytes.toString("utf8", start, end));
+        if (end > start) this.hold(bytes.toString("utf8", start, end), read);
         this.flush();
         start = end;
       }
@@ -70,7 +70,7 @@ export class AttachBatch {
         if (this.state === "streaming") this.forward(bytes.toString("utf8", start), read);
         return;
       }
-      this.held.push(bytes.toString("utf8", start));
+      this.hold(bytes.toString("utf8", start), read);
       this.bytes += bytes.length - start;
     }
     if (this.bytes === ATTACH_FRAME_BYTES) this.flush();
@@ -91,7 +91,13 @@ export class AttachBatch {
     clearTimeout(this.gathering);
     this.gathering = undefined;
     this.held = [];
+    this.heldRead = null;
     this.bytes = 0;
+  }
+
+  private hold(data: string, read: ReadMark | null): void {
+    this.held.push(data);
+    this.heldRead = joinReads(this.heldRead, read);
   }
 
   /** passes on what was gathered each ATTACH_STREAM_COALESCE_MS, until a spell passes with nothing to pass on */
@@ -107,8 +113,10 @@ export class AttachBatch {
   flush(): void {
     if (this.held.length === 0) return;
     const data = this.held.join("");
+    const read = this.heldRead;
     this.held = [];
+    this.heldRead = null;
     this.bytes = 0;
-    this.forward(data, this.heldRead);
+    this.forward(data, read);
   }
 }

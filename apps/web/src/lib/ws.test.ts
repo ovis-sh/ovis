@@ -1639,6 +1639,7 @@ it("reads the input ledger only where every forwarding PC on the way vouched for
     client.connect();
     const socket = FakeSocket.last;
     socket.open();
+    client.attach("w1:p1", 80, 24);
     expect(client.paneWrites("w1:p1")).toBeUndefined();
     socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "a", writes: { through: 3, foreign: false } });
     socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "b", writes: { through: 5, foreign: true } });
@@ -3952,4 +3953,24 @@ it("notifies the active transport to probe its carrier when a liveness probe dro
     setTransport(nativeTransport);
     jest.useRealTimers();
   }
+});
+
+// finding 10: a stamp is the attached pane's; detaching drops it, and output still on its way does not bring it back
+it("drops a pane's stamp on detach, and keeps output that comes after detach from setting it again", () => {
+  const client = new HerdrSocket("ws://test/ws");
+  try {
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    client.attach("w1:p1", 80, 24);
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "a", writes: { through: 3, foreign: false } });
+    expect(client.paneWrites("w1:p1")).toEqual({ through: 3, foreign: false });
+    // output the bridge stamped nothing on says nothing: the last stamp stands
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "b" });
+    expect(client.paneWrites("w1:p1")).toEqual({ through: 3, foreign: false });
+    client.detach("w1:p1");
+    expect(client.paneWrites("w1:p1")).toBeUndefined();
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "late", writes: { through: 4, foreign: false } });
+    expect(client.paneWrites("w1:p1")).toBeUndefined();
+  } finally { client.close(); }
 });

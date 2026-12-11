@@ -77,8 +77,8 @@ it("holds the line's hand-over open while hc may still hold it, for the writer t
   reads = [{ state: "idle", pid: 7 }];
   const answer = Promise.withResolvers<void>();
   sendHeld = answer.promise;
-  const readNow = (after: number) => inputLedger.stamp("t1", after, inputLedger.mark("t1"), "viewer");
-  const start = inputLedger.mark("t1");
+  const readNow = (after: number) => inputLedger.stamp("t1", after, inputLedger.read("t1"), "viewer");
+  const start = inputLedger.read("t1").seq;
   const typing = typeTerminalCommand("t1", "claude", "/model x", atPrompt, ovisWriter("composer", "viewer"));
   await arrived.promise;
   const first = readNow(start);

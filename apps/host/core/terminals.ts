@@ -10,7 +10,7 @@ import { offersZstd, TERMINAL_ZSTD_MIN_BYTES } from "../../../packages/protocol/
 import { backlog, broadcastMessage, type Client, connectionOf, send } from "./connections.ts";
 import { ATTACH_HELD_MESSAGE, ATTACH_READ_RACE_RE, ATTACH_RETRY_MAX_MS, ATTACH_RETRY_MS, createSpawnAttachment, type MirrorAttachment, type PaneAttachment, type PtyAttachment } from "./terminal-process.ts";
 import { WindowsControl } from "../terminal/windows-control.ts";
-import { inputLedger, typingOf } from "../terminal/input-ledger.ts";
+import { inputLedger, type ReadMark, typingOf, uncertain } from "../terminal/input-ledger.ts";
 import { handOver } from "../herdr/channel.ts";
 
 const DETACHED_CONVERSATION_WATCHES = 32;
@@ -158,17 +158,16 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
   }
 
   /**
-   * `read`: the ledger's number at the PTY read the output came from (terminal-process.ts), so its stamp covers the
-   * writes handed over before that read, never one after. A replay is unknown (InputLedger.replay). A frame never
-   * stamps a number below the connection's last: output read before a replay it follows is already in that range.
+   * `read`: the ledger's read of the PTY reads the output came from (terminal-process.ts), or a replay; its stamp goes
+   * through InputLedger's one rule. null: output the bridge made itself (a question to the viewer's terminal), which
+   * carries no stamp and moves no watermark.
    */
-  function sendOutput(client: Client, paneId: string, data: string, read: number | "replay"): void {
+  function sendOutput(client: Client, paneId: string, data: string, read: ReadMark | "replay" | null): void {
     const window = client.data.output.get(paneId);
     const claim = client.data.attached.get(paneId);
-    const after = claim?.writesThrough ?? 0;
     const replay = read === "replay";
-    const writes = replay ? inputLedger.replay(paneId) : inputLedger.stamp(paneId, after, Math.max(read, after), client.data.connectionId);
-    if (claim) claim.writesThrough = Math.max(after, writes.through);
+    const writes = read === null ? undefined : inputLedger.stamp(paneId, claim?.writesThrough ?? 0, read, client.data.connectionId);
+    if (claim && writes) claim.writesThrough = writes.through;
     const bytes = Buffer.byteLength(data);
     if ((window && window.pending + bytes > OUTPUT_HARD_BYTES) || backlog(client) >= OUTPUT_HARD_BYTES) {
       end(client, "stalled");
@@ -179,7 +178,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
       type: "pty-data", pane_id: paneId, data: zstd === undefined ? data : "", ...(zstd === undefined ? {} : { zstd }),
       ...(window ? { flow: { stream_id: window.id, offset: window.write(bytes, zstd === undefined ? wireBytes(data) : zstd.length) } } : {}),
       ...(replay ? { replay: true as const } : {}),
-      writes,
+      ...(writes ? { writes } : {}),
     });
   }
 
@@ -347,7 +346,8 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
         lease.session = new WindowsControl({ command: fit.command, socket: checkedHerdrSocket(fit.socket), target: fit.terminal, takeover: takeExternal, ...initial,
           onFrame: (data, grid, full) => {
             if (!valid()) return;
-            const read = inputLedger.mark(pane);
+            // a whole screen repainted draws what any writer left: no evidence
+            const read = full ? uncertain(inputLedger.read(pane)) : inputLedger.read(pane);
             const first = !lease.granted;
             lease.granted = true;
             delete fit.slot;
@@ -605,7 +605,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
         // the connection's typing and its terminal's replies alike, told where each sink takes the bytes
         const writer = typingOf(client.data.connectionId);
         const hand = inputLedger.handOff(paneId, writer);
-        if (lease) return fit?.lease === lease && lease.owner === client && lease.session !== undefined && handOver(hand, () => lease.session!.write(data));
+        if (lease) return fit?.lease === lease && lease.owner === client && lease.session?.write(data, hand) === true;
         if (process instanceof CoreAttachSession) return process.write(data, automatic, hand);
         // a mirror relays them to herdr through the recorded sendText (terminal-process.ts)
         if (attachment?.kind === "mirror") return attachment.process.write(data, writer);

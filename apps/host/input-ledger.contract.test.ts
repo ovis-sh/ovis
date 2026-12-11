@@ -66,6 +66,15 @@ class Viewer {
 }
 
 const foreign = (frames: Output[]) => frames.map((frame) => frame.writes?.foreign);
+/**
+ * A viewer's own key, as its stamps tell it: the frame that carries the echo is evidence and clean, and no frame says
+ * anyone else wrote. Bytes a buffer held from a read before the key go as frames of their own, which may be unknown.
+ */
+const ownEcho = (frames: Output[]) => ({
+  echo: frames.at(-1)?.writes,
+  knownForeign: frames.some((frame) => frame.writes?.foreign === true && frame.writes.unknown !== true),
+});
+const CLEAN_OWN = { echo: { through: expect.any(Number), foreign: false }, knownForeign: false };
 
 let pane: string;
 
@@ -91,6 +100,8 @@ it("stamps each viewer's output with whether anyone else's write went in before 
   const c = await Viewer.attach(pane);
   await c.until(() => c.frames.map((frame) => frame.data).join("").includes("ready>"), "the echo program");
   expect(c.seen.find((message) => message.type === "features")).toMatchObject({ features: expect.arrayContaining(["input-ledger"]) });
+  // the first viewer's own first paint: the terminal's history, typed before any ledger here saw it (finding 3)
+  expect(c.frames[0]?.writes).toEqual({ through: expect.any(Number), foreign: true, unknown: true });
   const d = await Viewer.attach(pane);
   // the retained screen holds the setup line no ledger here saw being typed: unknown, never foreign: false
   const joined = d.frames.find((frame) => frame.replay === true);
@@ -99,14 +110,14 @@ it("stamps each viewer's output with whether anyone else's write went in before 
   // C's own key: never foreign to C, foreign to D
   let [cMark, dMark] = [c.frames.length, d.frames.length];
   c.type(pane, "a");
-  expect(foreign(await c.echoed(cMark, "a")).every((value) => value === false)).toBe(true);
+  expect(ownEcho(await c.echoed(cMark, "a"))).toEqual(CLEAN_OWN);
   expect(foreign(await d.echoed(dMark, "a"))).toContain(true);
 
   // D's key: foreign to C, and D's own range has moved past C's key
   [cMark, dMark] = [c.frames.length, d.frames.length];
   d.type(pane, "b");
   expect(foreign(await c.echoed(cMark, "b"))).toContain(true);
-  expect(foreign(await d.echoed(dMark, "b")).every((value) => value === false)).toBe(true);
+  expect(ownEcho(await d.echoed(dMark, "b"))).toEqual(CLEAN_OWN);
 
   // a write through the HTTP pane route is no viewer's typing
   [cMark, dMark] = [c.frames.length, d.frames.length];
@@ -119,7 +130,7 @@ it("stamps each viewer's output with whether anyone else's write went in before 
   cMark = c.frames.length;
   c.type(pane, "z");
   const own = await c.echoed(cMark, "z");
-  expect(foreign(own).every((value) => value === false)).toBe(true);
+  expect(ownEcho(own)).toEqual(CLEAN_OWN);
   expect(Math.min(...own.map((frame) => frame.writes!.through))).toBeGreaterThan(joined!.writes!.through);
 
   // a viewer joining now replays a screen others wrote into

@@ -709,7 +709,7 @@ describe("pane writes", () => {
   };
   const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart)\s*\(/;
   /** Where bytes reach a pane's owner: hc's channel, hc's own typing calls, an attach's input. */
-  const SINK = /\bchannel!?\.(?:write|writeAutomatic)\s*\(|["']terminal\.(?:send|keys)["']\s*,|\.typeLiterally\s*\(|\b(?:process|session)[!?]*\.write\s*\(/;
+  const SINK = /\bchannel!?\.(?:write|writeAutomatic)\s*\(|["']terminal\.(?:send|keys)["']\s*,|\.typeLiterally\s*\(|\b(?:process|session)[!?]*\.write\s*\(|\b(?:process|session)\s+as\s+[^)]*\)\s*\.write\s*\(/;
   /** A sink's line that tells the input ledger: it hands over through handOver/handOverHeld, or passes a hand-off or a Writer on. */
   const TOLD = /\bhand(?:Off|Over|OverHeld)?\b|\bwriter\b/;
   const UNTOLD: Record<string, number> = {
@@ -744,14 +744,33 @@ describe("pane writes", () => {
     fail(stale, `These files no longer keep that many untold writes: set their count in UNTOLD in ${host}/conventions.test.ts.`);
   });
 
-  it("fails once a production sink's hand-over is deleted, or a raw sink or a direct terminal.send is added", () => {
-    const x = `${host}/routes/x.ts`;
+  /** The line at `index` of `source` with every mark of its hand-off taken out, as if only that sink lost it. */
+  const untold = (source: string, index: number): string => {
+    const from = source.lastIndexOf("\n", index) + 1;
+    const to = source.indexOf("\n", index);
+    const line = source.slice(from, to === -1 ? undefined : to)
+      .replace(/\bhandOver(?:Held)?\(\s*\w+\s*,\s*\(\)\s*=>\s*/g, "(").replace(/\binputLedger\.handOff\b/g, "nobody").replace(/\bhand(?:Off)?\b|\bwriter\b/g, "nobody");
+    return source.slice(0, from) + line + (to === -1 ? "" : source.slice(to));
+  };
+
+  it("fails when any one production sink alone loses its hand-over, and sees every hand-over's sink", () => {
     for (const file of SINK_FILES) {
-      const stripped = read(file).replace(/\bhandOver(?:Held)?\(\s*\w+\s*,\s*\(\)\s*=>\s*/g, "(").replace(/,\s*hand\)/g, ")").replace(/\bhand(?:Off)?\b/g, "nobody");
-      expect([file, untoldSinks([file], () => stripped).offenders.length > (UNTOLD[file] ?? 0)]).toEqual([file, true]);
+      const source = read(file);
+      const baseline = untoldSinks([file], () => source).offenders.length;
+      const sinks = matchesIn(file, source, SINK).filter((use) => TOLD.test(use.code.split("\n")[lineOf(use.code, use.index) - 1]!));
+      expect([file, sinks.length > 0]).toEqual([file, true]);
+      for (const sink of sinks) {
+        expect([sink.at, untoldSinks([file], () => untold(source, sink.index)).offenders.length > baseline]).toEqual([sink.at, true]);
+      }
+      // a hand-over on a line the sink pattern does not see (a new receiver, a cast) would leave that sink unguarded
+      const sinkLines = new Set(sinks.map((sink) => lineOf(sink.code, sink.index)));
+      const unseen = matchesIn(file, source, /\bhandOver(?:Held)?\(/).filter((use) => !sinkLines.has(lineOf(use.code, use.index))).map((use) => use.at);
+      expect(unseen).toEqual([]);
     }
+    const x = `${host}/routes/x.ts`;
     expect(filesOf(untoldSinks([x], () => 'await hc.call("terminal.send", { terminal, text });').offenders)).toEqual([x]);
     expect(filesOf(untoldSinks([x], () => 'await handOverHeld(hand, () => hc.call("terminal.send", { terminal, text }));').offenders)).toEqual([]);
+    expect(filesOf(untoldSinks([x], () => '(process as PtyAttachment["process"]).write(data);').offenders)).toEqual([x]);
     expect(filesOf(rawCalls([LEDGER, x], () => "await paneSendText(paneId, text);").offenders)).toEqual([x]);
     expect(filesOf(rawCalls([x], () => "await sendText(ovisWriter(\"http\"), paneId, text);").offenders)).toEqual([]);
   });

@@ -21,7 +21,7 @@ import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 import { opencodeRootSessions, opencodeSessionsTitled } from "../agents/opencode/opencode.ts";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
 import { DRAFT_HOLD_MS, paintedScreen } from "./core-wire-parts.ts";
-import { inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
+import { inputLedger, ovisWriter, typingOf } from "../terminal/input-ledger.ts";
 
 type Handler = (params: Record<string, unknown>) => unknown;
 
@@ -3158,7 +3158,7 @@ describe("a pane's screen read", () => {
 
 describe("herdr-core adapter, the input ledger's hand-over", () => {
   /** The stamp of output hc reads now, for a viewer whose previous frame reached `after`. */
-  const readNow = (after: number) => inputLedger.stamp("t1", after, inputLedger.mark("t1"), "viewer");
+  const readNow = (after: number) => inputLedger.stamp("t1", after, inputLedger.read("t1"), "viewer");
 
   it("records a typed write where hc's channel takes it, never while the attach it waits for is still opening", async () => {
     const asked = Promise.withResolvers<void>();
@@ -3166,7 +3166,9 @@ describe("herdr-core adapter, the input ledger's hand-over", () => {
     const { socket, cores } = await setup([terminal("t1")], {
       "terminal.attach": () => { asked.resolve(); return opened.promise.then(() => ({ channel: cores.at(-1)!.channel(), terminal: terminal("t1") })); },
     });
-    const start = inputLedger.mark("t1");
+    // a write of the viewer's own first: the pane has an entry, so a read can be evidence
+    inputLedger.record("t1", typingOf("viewer"));
+    const start = inputLedger.read("t1").seq;
     const sending = paneSendText("t1", "x", socket, undefined, undefined, undefined, inputLedger.handOff("t1", ovisWriter("http")));
     await asked.promise;
     // output read while hc opens the attach came before the write
@@ -3184,7 +3186,7 @@ describe("herdr-core adapter, the input ledger's hand-over", () => {
     const { socket } = await setup([terminal("t1", { status: { app: "claude", state: "idle" } })], {
       "terminal.send": () => { arrived.resolve(); return answer.promise; },
     });
-    const start = inputLedger.mark("t1");
+    const start = inputLedger.read("t1").seq;
     const prompt = agentPrompt("t1", "hello", socket, undefined, inputLedger.handOff("t1", ovisWriter("composer", "viewer")));
     await arrived.promise;
     const first = readNow(start);
@@ -3202,7 +3204,7 @@ describe("herdr-core adapter, the input ledger's hand-over", () => {
     const arrived = Promise.withResolvers<void>();
     const answer = Promise.withResolvers<{ turn: number }>();
     const { socket } = await setup([terminal("t1")], { "terminal.keys": () => { arrived.resolve(); return answer.promise; } });
-    const start = inputLedger.mark("t1");
+    const start = inputLedger.read("t1").seq;
     const pressing = paneSendKeys("t1", ["Escape"], socket, undefined, undefined, undefined, inputLedger.handOff("t1", ovisWriter("card")));
     await arrived.promise;
     const first = readNow(start);
@@ -3217,7 +3219,7 @@ describe("herdr-core adapter, the input ledger's hand-over", () => {
     const { socket, cores } = await setup([record], {
       "terminal.get": () => ({ ...record, foreground: cores[0]!.typed.length > 0 ? { pid: 11, name: "claude" } : shell }),
     }, undefined, undefined, { platform: "linux", processTable: () => { throw new Error("no process table off Windows"); } });
-    const start = inputLedger.mark("t1");
+    const start = inputLedger.read("t1").seq;
     await agentStart({ name: "claude-1", kind: "claude", paneId: "t1" }, socket, inputLedger.handOff("t1", ovisWriter("agent")));
     expect(readNow(start).foreign).toBe(true);
   });

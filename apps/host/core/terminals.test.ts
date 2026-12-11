@@ -727,12 +727,12 @@ function corePane() {
   spyOn(Bun, "which").mockReturnValue("/fixture/hc");
   const hc = new HcConnection(() => { throw new Error("fixture must not open a real transport"); });
   const closed = Promise.withResolvers<void>();
-  const close = mock(() => closed.promise);
+  const close = mock(async () => { await closed.promise; return true; });
   const open = spyOn(hc, "open").mockResolvedValue({
     result: { channel: 1, automatic_input: false, resize_notifications: false, terminal: {
       address: "term_0", argv: [], cols: 80, created_ms: 0, cwd: pane.cwd, labels: {}, rows: 24, screen: "", state: "running",
     } },
-    channel: { id: 1, automaticInput: false, close, credit() {}, resize() {}, write() {}, writeAutomatic() {}, focus() {}, facts() {} },
+    channel: { id: 1, automaticInput: false, close, credit() {}, resize() {}, write: () => true, writeAutomatic: () => true, focus() {}, facts() {} },
   });
   let opening = Promise.withResolvers<void>();
   spyOn(coreRuntime, "coreConnection").mockImplementation(() => {
@@ -794,6 +794,66 @@ function corePane() {
 }
 
 const coreOutput = (frames: readonly ServerMessage[]) => frames.filter((frame) => frame.type === "pty-data");
+
+/** Past the first paint, with a write of this viewer's own in the ledger: its frames from here on can be evidence. */
+function streaming(pane: ReturnType<typeof corePane>) {
+  pane.data("first");
+  jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
+  pane.registry.sight(pane.client, "p").write("w", false);
+  pane.data("w");
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS * 2);
+  return () => coreOutput(pane.client.frames);
+}
+const UNKNOWN = expect.objectContaining({ foreign: true, unknown: true });
+
+// finding 3: hc's first paint holds the terminal's history, written before this server ran
+it("stamps the first paint, and a recovering attach's, unknown", async () => {
+  using pane = corePane();
+  await pane.join();
+  pane.registry.sight(pane.client, "p").write("w", false);
+  pane.data("history");
+  jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
+  const painted = coreOutput(pane.client.frames);
+  expect(painted.length).toBeGreaterThan(0);
+  expect(painted.map((frame) => frame.writes)).toEqual(painted.map(() => UNKNOWN));
+  const before = painted.length;
+  await pane.replace();
+  pane.data("history again");
+  jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
+  const recovered = coreOutput(pane.client.frames).slice(before).filter((frame) => frame.replay !== true);
+  expect(recovered.length).toBeGreaterThan(0);
+  expect(recovered.map((frame) => frame.writes)).toEqual(recovered.map(() => UNKNOWN));
+});
+
+// finding 4: two reads on opposite sides of a write, with no flush between them
+it("stamps a frame that joins reads from both sides of a hand-over unknown", async () => {
+  using pane = corePane();
+  await pane.join();
+  const frames = streaming(pane);
+  pane.data("a");
+  pane.data("x");
+  pane.registry.sight(pane.client, "p").write("k", false);
+  pane.data("cursor");
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
+  const last = frames().at(-1)!;
+  expect([last.data, last.writes]).toEqual(["xcursor", UNKNOWN]);
+});
+
+// finding 8: the bridge's own question to the viewer's terminal is no PTY read
+it("sends the bridge's own display query unstamped, so it spends no hand-over's mark", async () => {
+  using pane = corePane();
+  await pane.join();
+  const frames = streaming(pane);
+  inputLedger.handOff("p", ovisWriter("http")).now();
+  const before = frames().length;
+  pane.registry.sight(pane.client, "p").write("\x1b[I", false);
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS * 2);
+  pane.data("echo");
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS * 2);
+  const after = frames().slice(before);
+  expect(after.map((frame) => [frame.data.includes("\x1b]10;?") ? "query" : frame.data, frame.writes?.foreign, "writes" in frame]))
+    .toEqual([["query", undefined, false], ["echo", true, true]]);
+});
 
 it("stamps each chunk with the ledger's number at its PTY read, also one the batch held past a hand-over", async () => {
   using pane = corePane();

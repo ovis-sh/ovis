@@ -17,7 +17,7 @@
  * the browser's. It is a stopgap that ends when herdr reports attach.
  */
 import { HerdrError } from "../herdr/client.ts";
-import type { Writer } from "./input-ledger.ts";
+import { joinReads, type ReadMark, type Writer } from "./input-ledger.ts";
 
 export const MIRROR_ACTIVE_MS = 80;
 export const MIRROR_IDLE_MS = 400;
@@ -34,9 +34,12 @@ export interface MirrorOptions {
   retryRead?: () => boolean;
   /** types a viewer's bytes into the pane, recorded for `writer` (input-ledger.ts) */
   write: (data: string, writer: Writer) => Promise<unknown>;
-  /** the input ledger's number for the pane, taken right before each read: a frame of that screen goes on with it */
-  mark: () => number;
-  onData: (data: string, read: number) => void;
+  /**
+   * The input ledger's read of the pane, taken when a screen read is asked for and again when it came: a screen read
+   * across a change of the ledger may hold a write or not, so it is uncertain (joinReads). A frame of it goes on with it.
+   */
+  mark: () => ReadMark;
+  onData: (data: string, read: ReadMark) => void;
   onExit: (code: number | null) => void;
   cols: number;
   rows: number;
@@ -92,9 +95,9 @@ export class MirrorSession {
   private paused = false;
   private screen: string | null = null;
   private sent: string | null = null;
-  /** the ledger's number before the read of `screen`, and of `sent` */
-  private screenRead = 0;
-  private sentRead = 0;
+  /** the ledger's reads around the read of `screen`, and of `sent` */
+  private screenRead: ReadMark = { seq: 0, clean: false };
+  private sentRead: ReadMark = { seq: 0, clean: false };
   private failures = 0;
   private delay: number;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -158,11 +161,11 @@ export class MirrorSession {
       }
     }
     try {
-      const mark = this.options.mark();
+      const asked = this.options.mark();
       const read = await this.options.read();
       if (this.closed || generation !== this.generation) return;
       this.screen = read;
-      this.screenRead = mark;
+      this.screenRead = joinReads(asked, this.options.mark())!;
       this.failures = 0;
     } catch (error) {
       if (this.closed || generation !== this.generation) return;

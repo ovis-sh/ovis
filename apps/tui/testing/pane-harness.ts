@@ -237,8 +237,8 @@ export class Screen {
     return {
       id: channel.id,
       automaticInput: channel.automaticInput,
-      write: (payload) => { note("write", `DATA ${hex(payload)}`); channel.write(payload); },
-      writeAutomatic: (payload) => { note("writeAutomatic", `AUTOMATIC_INPUT ${hex(payload)}`); channel.writeAutomatic(payload); },
+      write: (payload) => { note("write", `DATA ${hex(payload)}`); return channel.write(payload); },
+      writeAutomatic: (payload) => { note("writeAutomatic", `AUTOMATIC_INPUT ${hex(payload)}`); return channel.writeAutomatic(payload); },
       resize: (cols, rows) => { note("resize", `RESIZE ${cols}x${rows}`); channel.resize(cols, rows); },
       credit: (bytes) => { record.credited += bytes; note("credit", `CREDIT ${bytes}`); channel.credit(bytes); },
       focus: (focused) => { note("focus", `FOCUS ${focused ? 1 : 0}`); channel.focus(focused); },
@@ -247,10 +247,11 @@ export class Screen {
         note("close", "CLOSE");
         record.closeAsked = true;
         const answered = this.track(channel.close());
-        const told = this.faults.holdCloses && this.link.state.kind === "Online" ? answered.then(() => new Promise<void>((resolve) => this.heldCloses.push(resolve))) : answered;
-        return told.then(() => {
+        const told = this.faults.holdCloses && this.link.state.kind === "Online" ? answered.then((ok) => new Promise<boolean>((resolve) => this.heldCloses.push(() => resolve(ok)))) : answered;
+        return told.then((ok) => {
           record.closeHeard = true;
           record.state = "closed";
+          return ok;
         });
       },
     };

@@ -728,6 +728,7 @@ export class HerdrSocket {
 
   detach(paneId: string): void {
     this.conn.outputSeen.delete(paneId);
+    this.conn.paneWrites.delete(paneId);
     this.conn.inputReady.delete(paneId);
     this.changeLease(paneId);
     this.conn.attached.delete(paneId);
