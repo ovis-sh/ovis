@@ -82,4 +82,18 @@ export const RUNTIME_MOVE_JA: Record<string, string> = {
   "{n} changed since you looked and were left running.": "確認後に {n} 個が変わったため、そのままにしました。",
   "An earlier move's terminals still run on herdr-core.": "以前の移行のターミナルがまだ herdr-core で動いています。",
   "herdr-core could not be checked for an earlier move's terminals.": "herdr-core に以前の移行のターミナルがあるか確認できませんでした。",
+
+  "Bring in…": "取り込む…",
+  "Bringing in…": "取り込み中…",
+  "Bring herdr's work into the app": "herdr の作業をアプリに取り込む",
+  "Bring everything in": "すべて取り込む",
+  "Bring everything in once all work is done": "作業がすべて終わったらまとめて取り込む",
+  "herdr's work now runs in the app. herdr keeps its own shells as they were.": "herdr の作業はアプリで動いています。herdr のシェルはそのまま残ります。",
+  "Close each agent marked above in herdr yourself; the import goes on by itself once nothing runs there.": "上に示したエージェントは herdr で手動で閉じてください。herdr で何も動いていなければ自動で取り込みます。",
+  "Rebuilding the workspaces, tabs and splits in the app": "アプリにワークスペース・タブ・分割を再作成中",
+  "Reopening the agents in the app": "アプリでエージェントを開き直し中",
+  "Ovis could not check whether these run in the app.": "アプリで動いているかを Ovis は確認できませんでした。",
+  "Agents that reopened in the app run there. To go on with an ended conversation, reopen it from herdr yourself.": "アプリで開き直したエージェントはアプリで動いています。終了した会話を続けるには、herdr からご自身で開き直してください。",
+  "An earlier import's terminals already run in the app.": "以前に取り込んだターミナルがすでにアプリで動いています。",
+  "An agent did not reopen its conversation in the app.": "エージェントがアプリで会話を開き直せませんでした。",
 };

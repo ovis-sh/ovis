@@ -68,6 +68,21 @@ To go back after a move, switch the runtime to herdr in Settings: herdr's worksp
 shells are where they were, but the agents the move ended there stay ended (their conversations
 run on herdr-core); end those on herdr-core first, then reopen them in herdr from Earlier sessions.
 
+## Bringing herdr's work into the desktop app
+
+The desktop app's server always serves its own herdr-core and never switches. When herdr's own socket is
+on the PC (`herdr.sock` in herdr's config folder or `~/.config/herdr`; never `HERDR_SOCKET`, which there
+names the app's adapter), the same move runs as an import: the plan is read from that herdr, everything
+is built on the app's core, and there is no switch at the end. Settings > Runtime offers it on the herdr
+TUI row as "Bring in…", and the app's own window suggests it once, as the move is suggested elsewhere.
+Not on Windows.
+
+The import types nothing into herdr: its agents' input boxes are not the app's to read, so every agent
+there waits for the person to close it in herdr, then reopens on its conversation in the app. The wait
+holds the lock of herdr's own session, so an Ovis serving that herdr does not move it meanwhile. The
+import's terminals on the app's core are the person's work from then on: they are never offered for
+ending, and a second import is refused while any of them runs.
+
 ## One move at a time
 
 Two Ovis servers can serve one herdr session: the PC's own and a connection server's bridge, say. Only one

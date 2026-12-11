@@ -61,12 +61,13 @@ const button = (label: string) => [...document.body.querySelectorAll<HTMLButtonE
 const dialog = () => document.body.querySelector<HTMLElement>(".runtime-move[role=dialog]");
 const text = (): string => document.body.textContent ?? "";
 
-async function open(): Promise<void> {
+/** `label`: the row's button as the import's state names it */
+async function open(label = "Bring in…"): Promise<void> {
   await page.render(<SettingsProvider>
     <RuntimeFacts version="0.1.23" runtime="herdr-core" core={CORE} facts={facts} bootId="boot-1" onOpenPane={() => {}} />
   </SettingsProvider>);
-  await until(() => button("Bring in…") !== null);
-  await act(async () => { button("Bring in…")!.click(); });
+  await until(() => button(label) !== null);
+  await act(async () => { button(label)!.click(); });
   await until(() => dialog() !== null);
 }
 
@@ -81,7 +82,7 @@ test("offers bringing herdr's work in from the herdr TUI row of the desktop app,
 
 test("while it waits, asks the person to close each agent in herdr, and opens no pane the app does not have", async () => {
   answer = { available: true, mode: "import", plan, status: { state: "waiting", revision: "r" } };
-  await open();
+  await open("Waiting…");
   expect(dialog()?.dataset["view"]).toBe("waiting");
   expect(text()).toContain("Close each agent marked above in herdr yourself");
   expect(button("Open the agent's pane")).toBeNull();

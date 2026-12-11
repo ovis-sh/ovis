@@ -30,7 +30,8 @@ export interface MoveDestination {
 }
 
 export interface MoveRunOptions {
-  switchRuntime: () => string | null;
+  /** asks the launcher to restart on herdr-core: null once asked, else why not. None for the desktop app's import, whose server serves the core it builds on */
+  switchRuntime?: () => string | null;
   exitMs?: number;
   settleMs?: number;
   pause?: (ms: number) => Promise<void>;
@@ -236,11 +237,13 @@ export async function runMove(stateDir: string, port: number, id: string, plan: 
       // a process that came up is not yet the conversation: it may have refused the id and quit
       if (pane.verdict.kind === "resume" && !(await destination.confirmResumed(target, pane.verdict.session_id))) throw new MoveAbort("resume_unconfirmed");
     }
-    journal.state = "switching";
-    save();
-    step("switching", 0, 1);
-    const refused = options.switchRuntime();
-    if (refused !== null) throw new MoveAbort(`switch_refused: ${refused}`);
+    if (options.switchRuntime !== undefined) {
+      journal.state = "switching";
+      save();
+      step("switching", 0, 1);
+      const refused = options.switchRuntime();
+      if (refused !== null) throw new MoveAbort(`switch_refused: ${refused}`);
+    }
   } catch (error) {
     journal.reason = error instanceof MoveAbort ? error.message : `failed: ${error instanceof Error ? error.message : String(error)}`;
     journal.state = "rolling_back";

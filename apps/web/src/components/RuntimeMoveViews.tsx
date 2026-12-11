@@ -3,9 +3,11 @@ import { Check } from "lucide-react";
 
 import type { MovePane, MovePlan, MoveStatus, MoveStopAllOffer, MoveStopping } from "../../../../packages/protocol/runtime-move.ts";
 import type { Translate } from "../lib/i18n.ts";
-import { agentName, blockingPanes, moveReasonText, moveStepText, moveWhyText, paneAgent, paneTitle, tabPaneIds, verdictTag } from "../lib/runtimeMove.ts";
+import { agentName, blockingPanes, moveReasonText, moveStepText, moveWhyText, paneAgent, paneTitle, tabPaneIds, verdictTag, type MoveMode } from "../lib/runtimeMove.ts";
 
 const STEPS = ["ending_agents", "building", "starting_agents", "switching"] as const;
+/** an import builds on the core the app already serves: nothing switches */
+const IMPORT_STEPS: readonly (typeof STEPS)[number][] = STEPS.filter((step) => step !== "switching");
 
 function PaneLine({ t, pane, action }: { t: Translate; pane: MovePane; action?: ReactNode }) {
   const tag = verdictTag(t, pane.verdict);
@@ -67,7 +69,7 @@ export function PlanView({ t, plan, leadId }: { t: Translate; plan: MovePlan; le
   );
 }
 
-export function WaitingView({ t, plan, leadId, confirming, ...actions }: WaitActions & { t: Translate; plan: MovePlan; leadId: string; confirming: MoveStopAllOffer["panes"] | null }) {
+export function WaitingView({ t, plan, leadId, confirming, mode, ...actions }: WaitActions & { t: Translate; plan: MovePlan; leadId: string; confirming: MoveStopAllOffer["panes"] | null; mode: MoveMode }) {
   const held = blockingPanes(plan);
   return (
     <>
@@ -76,7 +78,7 @@ export function WaitingView({ t, plan, leadId, confirming, ...actions }: WaitAct
         {held.map((pane) => <li key={pane.pane_id} className="runtime-move-pane"><PaneLine t={t} pane={pane} action={<PaneAction t={t} pane={pane} {...actions} />} /></li>)}
       </ul>
       {confirming === null
-        ? <p className="runtime-move-note">{t("End an agent marked above yourself; the move goes on by itself once nothing runs.")}</p>
+        ? <p className="runtime-move-note">{mode === "import" ? t("Close each agent marked above in herdr yourself; the import goes on by itself once nothing runs there.") : t("End an agent marked above yourself; the move goes on by itself once nothing runs.")}</p>
         : <div className="runtime-move-confirm" role="alert">
             {confirming.length === 1 ? t("Ends 1 running command. Unsaved work may be lost.") : t("Ends {n} running commands. Unsaved work may be lost.", { n: confirming.length })}
             {/* each pane the server's token covers, which may differ from the last poll's rows: its command and where */}
@@ -92,14 +94,15 @@ export function WaitingView({ t, plan, leadId, confirming, ...actions }: WaitAct
   );
 }
 
-export function MovingView({ t, status, leadId }: { t: Translate; status: Extract<MoveStatus, { state: "moving" }>; leadId: string }) {
-  const at = STEPS.indexOf(status.step);
+export function MovingView({ t, status, leadId, mode }: { t: Translate; status: Extract<MoveStatus, { state: "moving" }>; leadId: string; mode: MoveMode }) {
+  const steps: readonly (typeof STEPS)[number][] = mode === "import" ? IMPORT_STEPS : STEPS;
+  const at = steps.indexOf(status.step);
   return (
     <ol className="runtime-move-steps" id={leadId} aria-live="polite">
-      {STEPS.map((step, index) => (
+      {steps.map((step, index) => (
         <li key={step} data-state={index < at ? "done" : index === at ? "now" : "later"}>
           <span className="runtime-move-mark" aria-hidden="true">{index < at && <Check />}</span>
-          <span>{moveStepText(t, step)}</span>
+          <span>{moveStepText(t, step, mode)}</span>
           {index === at && <span className="runtime-move-count">{status.done}/{status.total}</span>}
         </li>
       ))}
@@ -107,17 +110,17 @@ export function MovingView({ t, status, leadId }: { t: Translate; status: Extrac
   );
 }
 
-export function ResultView({ t, plan, status, leadId }: { t: Translate; plan: MovePlan; status: Extract<MoveStatus, { state: "rolled_back" | "interrupted" }>; leadId: string }) {
+export function ResultView({ t, plan, status, leadId, mode }: { t: Translate; plan: MovePlan; status: Extract<MoveStatus, { state: "rolled_back" | "interrupted" }>; leadId: string; mode: MoveMode }) {
   const byId = new Map(plan.panes.map((pane) => [pane.pane_id, pane]));
   // an interrupted move: Ovis cannot tell where each agent is now, so the list says that once and claims nothing per agent
   const interrupted = status.state === "interrupted";
   return (
     <>
       {status.state === "rolled_back" && <p className="runtime-move-lead" id={leadId} role="status">{t("Could not move. Ovis put back what it could; anything it could not is listed below.")}</p>}
-      <p className="runtime-move-reason" {...(interrupted ? { id: leadId, role: "status" } : {})}>{moveReasonText(t, status.reason)}</p>
+      <p className="runtime-move-reason" {...(interrupted ? { id: leadId, role: "status" } : {})}>{moveReasonText(t, status.reason, mode)}</p>
       {status.left.length > 0 && (
         <>
-          <p className="runtime-move-note">{interrupted ? t("Ovis could not check whether these still run on herdr-core.") : t("Not reopened in herdr:")}</p>
+          <p className="runtime-move-note">{!interrupted ? t("Not reopened in herdr:") : mode === "import" ? t("Ovis could not check whether these run in the app.") : t("Ovis could not check whether these still run on herdr-core.")}</p>
           <ul className="runtime-move-list">
             {status.left.map((item) => {
               const pane = byId.get(item.pane_id);
@@ -133,7 +136,7 @@ export function ResultView({ t, plan, status, leadId }: { t: Translate; plan: Mo
           </ul>
         </>
       )}
-      {interrupted && <p className="runtime-move-note">{t("To reach the agents still running, open the Ovis that serves herdr-core. To go on with an ended conversation, reopen it from herdr yourself.")}</p>}
+      {interrupted && <p className="runtime-move-note">{mode === "import" ? t("Agents that reopened in the app run there. To go on with an ended conversation, reopen it from herdr yourself.") : t("To reach the agents still running, open the Ovis that serves herdr-core. To go on with an ended conversation, reopen it from herdr yourself.")}</p>}
     </>
   );
 }

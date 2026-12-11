@@ -82,4 +82,18 @@ export const RUNTIME_MOVE_KO: Record<string, string> = {
   "{n} changed since you looked and were left running.": "보신 뒤 {n}개가 바뀌어 그대로 두었습니다.",
   "An earlier move's terminals still run on herdr-core.": "이전 이동의 터미널이 아직 herdr-core에서 돌고 있습니다.",
   "herdr-core could not be checked for an earlier move's terminals.": "herdr-core에 이전 이동의 터미널이 있는지 확인하지 못했습니다.",
+
+  "Bring in…": "가져오기…",
+  "Bringing in…": "가져오는 중…",
+  "Bring herdr's work into the app": "herdr 작업을 앱으로 가져오기",
+  "Bring everything in": "전부 가져오기",
+  "Bring everything in once all work is done": "작업이 모두 끝나면 한꺼번에 가져오기",
+  "herdr's work now runs in the app. herdr keeps its own shells as they were.": "이제 herdr의 작업이 앱에서 돌고 있습니다. herdr의 셸은 그대로 남아 있습니다.",
+  "Close each agent marked above in herdr yourself; the import goes on by itself once nothing runs there.": "위에 표시된 에이전트는 herdr에서 직접 닫아 주세요. herdr에서 아무것도 돌지 않으면 자동으로 가져옵니다.",
+  "Rebuilding the workspaces, tabs and splits in the app": "앱에 워크스페이스·탭·분할 다시 만드는 중",
+  "Reopening the agents in the app": "앱에서 에이전트 다시 여는 중",
+  "Ovis could not check whether these run in the app.": "앱에서 도는지 Ovis가 확인하지 못했습니다.",
+  "Agents that reopened in the app run there. To go on with an ended conversation, reopen it from herdr yourself.": "앱에서 다시 열린 에이전트는 앱에서 돌고 있습니다. 끝난 대화를 이어가려면 herdr에서 직접 다시 여세요.",
+  "An earlier import's terminals already run in the app.": "이전에 가져온 터미널이 이미 앱에서 돌고 있습니다.",
+  "An agent did not reopen its conversation in the app.": "에이전트가 앱에서 대화를 다시 열지 못했습니다.",
 };

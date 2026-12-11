@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { HerdrRuntimeFacts, RuntimeName } from "../../../../packages/protocol/machines.ts";
 import type { PaneInfo, PaneProcessInfo, SessionSnapshot } from "../../../../packages/protocol/runtime-api.ts";
-import type { MoveEndPreviousOffer, MoveEndPreviousResponse, MovePlan, MovePlanResponse, MovePrevious, MoveStatus, MoveStopAllOffer } from "../../../../packages/protocol/runtime-move.ts";
+import type { MoveEndPreviousOffer, MoveEndPreviousResponse, MovePlan, MovePlanResponse, MovePrevious, MoveStatus, MoveStopAllOffer, MoveUnavailable } from "../../../../packages/protocol/runtime-move.ts";
 import { agentLaunch } from "../../panes/agent-launch.ts";
 import { beginPersonResume, storedSessionOfLaunch } from "../../panes/session-resume.ts";
 import { freeAgentName } from "../../panes/agent-name.ts";
@@ -18,8 +18,8 @@ import { hcEnv } from "../../herdr-core/runtime.ts";
 import { coreEndpoint, CoreLockRefusal, takeCoreLock } from "../../herdr-core/core-lock.ts";
 import { coreSocket } from "../../../../packages/hc/core-socket.ts";
 import { LAYOUT_DOC } from "../../../../packages/hc/snapshot.ts";
-import { moveUnavailable, planMove, storeResume, type MoveFacts } from "./runtime-move.ts";
-import { MoveLockUnsafe, takeMoveLock, type MoveLockHandle } from "./runtime-move-lock.ts";
+import { importUnavailable, moveUnavailable, planMove, storeResume, type MoveFacts } from "./runtime-move.ts";
+import { MoveLockUnsafe, moveLockPath, takeMoveLock, type MoveLockHandle } from "./runtime-move-lock.ts";
 import { journalStatus, ownMoveIds, runMove, setAsideJournal, settleJournal, switchedMove, type MoveDestination, type MoveSource } from "./runtime-move-run.ts";
 import { endableShells, endShells, hcPreviousMoveCore, lookAtCore, previousMove, type CoreLook, type PreviousMoveCore, type ShellTarget } from "./runtime-move-previous.ts";
 import type { SessionHistoryOptions } from "../../panes/session-history.ts";
@@ -47,6 +47,12 @@ export interface MoveServiceOptions {
   previousCore?: PreviousMoveCore;
   /** where a move builds: herdr-core (coreDestination) unless a test gives another */
   destination?: (stateDir: string, id: string, core: string) => Promise<MoveDestination & { close: () => void }>;
+  /**
+   * The desktop app's import: herdr's own socket (null while none is on the PC), whose session the plan reads, built on
+   * the core this server serves and holds, with no runtime switch. Its panes are not this server's: it holds no message
+   * for them, types nothing into them (their agents are the person's to close) and waits on herdr's own move lock.
+   */
+  importFrom?: () => string | null;
 }
 
 export type StopRefusal = "not_waiting" | "not_running" | "changed" | "not_tried" | "own_server" | "own_group_unknown" | "not_local";
@@ -98,18 +104,21 @@ export interface MoveService {
 
 export type InputLane = <T>(paneId: string, task: () => T | Promise<T>) => Promise<T>;
 
+/** `socket`: the herdr to read and reopen agents in, when not the one this server serves (the desktop app's import) */
 export function herdrSource(
   holdsPending: (paneId: string) => boolean,
   inputEmpty: MoveSource["inputEmpty"],
   lane: InputLane,
   prompt: typeof agentPrompt = agentPrompt,
-  read: (paneId: string) => Promise<Pick<PaneInfo, "agent" | "agent_status" | "agent_session">> = paneGet,
+  read?: (paneId: string) => Promise<Pick<PaneInfo, "agent" | "agent_status" | "agent_session">>,
+  socket?: string,
 ): MoveSource {
+  read ??= (paneId) => paneGet(paneId, socket);
   return {
     pane: async (paneId) => {
       try {
         const pane = await read(paneId);
-        const info = await paneProcessInfo(paneId).catch(() => undefined);
+        const info = await paneProcessInfo(paneId, socket).catch(() => undefined);
         const shellInFront = info?.shell_pid == null || info.foreground_process_group_id == null ? null : info.foreground_process_group_id === info.shell_pid;
         return { agent: pane.agent ?? null, status: pane.agent_status, session: pane.agent_session?.value ?? null, shellInFront };
       } catch { return null; }
@@ -129,7 +138,7 @@ export function herdrSource(
       if (now == null || now.agent !== agent || (now.agent_status !== "idle" && now.agent_status !== "done")) return "agent_busy";
       if (session !== null && now.agent_session?.value !== session) return "plan_changed";
       try {
-        await prompt(paneId, command, undefined, () => !holdsPending(paneId));
+        await prompt(paneId, command, socket, () => !holdsPending(paneId));
       } catch (error) {
         if (!(error instanceof HerdrError)) throw error;
         // nothing was typed only when this side sent nothing (the guard refused, herdr was never
@@ -142,11 +151,39 @@ export function herdrSource(
       }
       return "sent";
     }),
-    runsConversation: async (agent, session) => (await sessionSnapshot()).panes.some((pane) => pane.agent === agent && pane.agent_session?.value === session),
-    start: async (paneId, argv) => {
+    runsConversation: async (agent, session) => (await sessionSnapshot(socket)).panes.some((pane) => pane.agent === agent && pane.agent_session?.value === session),
+    start: socket !== undefined ? startAgentAt(socket) : async (paneId, argv) => {
       const started = await agentLaunch(paneId, { kind: argv[0]!, args: argv.slice(1) });
       if (!started.agent_started) throw new Error(started.error.message);
     },
+  };
+}
+
+/**
+ * Starts `argv` as an agent in a pane of the runtime at `socket`, holding its conversation for this one start. A shell
+ * started a moment ago may not be up yet (`agent_pane_busy`), as agent-launch.ts waits for it.
+ */
+function startAgentAt(socket: string): (paneId: string, argv: readonly string[]) => Promise<void> {
+  return async (paneId, argv) => {
+    const [kind, ...plain] = argv;
+    if (kind === undefined) throw new Error("The move has no agent to start.");
+    const session = storedSessionOfLaunch(kind, plain);
+    const resume = session ? await beginPersonResume(kind, session, () => sessionSnapshot(socket)) : null;
+    if (resume && "error" in resume) throw new HerdrError(resume.error.code, resume.error.message);
+    try {
+      for (const deadline = Date.now() + 10_000; ;) {
+        const names = (await sessionSnapshot(socket)).agents.map((agent) => agent.name);
+        try {
+          await agentStart({ name: freeAgentName(kind, names), kind, paneId, args: plain, timeoutMs: 60_000 }, socket);
+          return;
+        } catch (error) {
+          if (!(error instanceof HerdrError && error.code === "agent_pane_busy" && Date.now() < deadline)) {
+            throw error;
+          }
+          await Bun.sleep(250);
+        }
+      }
+    } finally { resume?.lock[Symbol.dispose](); }
   };
 }
 
@@ -178,28 +215,7 @@ export async function coreDestination(stateDir: string, id: string, core: string
     split: async (move, paneId, direction, cwd) => (await paneSplitForMove(paneId, direction, { cwd: cwd ?? homedir(), move }, socket)).pane_id,
     setRatio: (tabId, path, ratio) => layoutSetSplitRatio(tabId, path, ratio, socket),
     renamePane: (paneId, name) => paneRename(paneId, name, socket),
-    start: async (paneId, argv) => {
-      // a shell started a moment ago may not be up yet (`agent_pane_busy`), as agent-launch.ts waits for it
-      const [kind, ...plain] = argv;
-      if (kind === undefined) throw new Error("The move has no agent to start.");
-      const session = storedSessionOfLaunch(kind, plain);
-      const resume = session ? await beginPersonResume(kind, session, () => sessionSnapshot(socket)) : null;
-      if (resume && "error" in resume) throw new HerdrError(resume.error.code, resume.error.message);
-      try {
-        for (const deadline = Date.now() + 10_000; ;) {
-          const names = (await sessionSnapshot(socket)).agents.map((agent) => agent.name);
-          try {
-            await agentStart({ name: freeAgentName(kind, names), kind, paneId, args: plain, timeoutMs: 60_000 }, socket);
-            return;
-          } catch (error) {
-            if (!(error instanceof HerdrError && error.code === "agent_pane_busy" && Date.now() < deadline)) {
-              throw error;
-            }
-            await Bun.sleep(250);
-          }
-        }
-      } finally { resume?.lock[Symbol.dispose](); }
-    },
+    start: startAgentAt(socket),
     confirmResumed: async (paneId, sessionId) => {
       // the process naming the conversation in its arguments, the same one still up 3 s later: an agent that
       // refuses an id (gone, another store) quits within that once it has come up
@@ -239,12 +255,13 @@ export async function coreDestination(stateDir: string, id: string, core: string
  * start on that core while the move ends agents here and builds there, nor before the server the switch starts takes
  * it as this one ends.
  */
-function reserveCore(): { release: () => void; core: string } | { refused: string } {
+function reserveCore(own: boolean): { release: () => void; core: string } | { refused: string } {
   let endpoint: ReturnType<typeof coreEndpoint>;
   let release: (() => void) | null;
   try {
     endpoint = coreEndpoint(coreSocket({ env: hcEnv() ?? process.env }).path);
-    release = takeCoreLock(endpoint);
+    // an import builds on the core this server serves, whose lock it holds for its whole life already
+    release = own ? () => {} : takeCoreLock(endpoint);
   } catch (error) {
     if (error instanceof CoreLockRefusal) return { refused: error.message };
     throw error;
@@ -287,10 +304,11 @@ async function ownGroup(): Promise<number | null> {
   return knownOwnGroup;
 }
 
-const herdrStopDeps: PaneStopDeps = {
-  snapshot: () => sessionSnapshot(),
-  processInfo: async (paneId) => { try { return await paneProcessInfo(paneId); } catch { return undefined; } },
-  sendKeys: (paneId, keys, guard) => paneSendKeys(paneId, keys, undefined, guard),
+/** `socket`: herdr's, for the desktop app's import; undefined, the runtime this server serves */
+const herdrStopDeps = (socket: () => string | undefined): PaneStopDeps => ({
+  snapshot: () => sessionSnapshot(socket()),
+  processInfo: async (paneId) => { try { return await paneProcessInfo(paneId, socket()); } catch { return undefined; } },
+  sendKeys: (paneId, keys, guard) => paneSendKeys(paneId, keys, socket(), guard),
   signalGroup: (group) => {
     try { process.kill(-group, "SIGTERM"); } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
@@ -298,7 +316,7 @@ const herdrStopDeps: PaneStopDeps = {
   },
   ownGroup,
   terminalGroup,
-};
+});
 
 function commandName(info: PaneProcessInfo | undefined, front: { shell: number }): string {
   return info?.foreground_processes?.find((entry) => entry.pid !== front.shell)?.name ?? "?";
@@ -325,7 +343,24 @@ function commandGroup(info: PaneProcessInfo | undefined): { shell: number; group
   return { shell, group };
 }
 
-export function moveService(options: MoveServiceOptions): MoveService {
+export function moveService(given: MoveServiceOptions): MoveService {
+  const importFrom = given.importFrom;
+  const importing = importFrom !== undefined;
+  /** herdr's socket for the import, refused once it is gone from the PC */
+  const herdrAt = (): string | undefined => {
+    if (importFrom === undefined) return undefined;
+    const socket = importFrom();
+    if (socket === null) throw new HerdrError("connect_failed", "herdr is not running on this PC");
+    return socket;
+  };
+  // herdr's panes are not this server's: it holds no message for them, types nothing into them (an input box it cannot
+  // read is never empty, so every agent waits for the person), and ends a command there only by the person's End
+  const options: MoveServiceOptions = importing
+    ? { ...given, holdsPending: () => false, inputEmpty: async () => null, lane: (_pane, task) => Promise.resolve().then(task), settleAfterTyping: async () => {} }
+    : given;
+  const unavailable = (): MoveUnavailable | null => importFrom !== undefined ? importUnavailable(importFrom()) : moveUnavailable(options.serving(), options.facts());
+  /** an import waits on herdr's own move lock, the one an Ovis serving that herdr moves under */
+  const lockPath = (): string => { const socket = herdrAt(); return socket === undefined ? options.lock.path : moveLockPath(socket); };
   const settle = (): MoveStatus => options.serving() === "herdr-core" && !options.accepted() && switchedMove(options.stateDir, options.port)
     ? { state: "moving", step: "switching", done: 0, total: 1 }
     : journalStatus(settleJournal(options.stateDir, options.port, options.serving(), coreServedByAnother)) ?? { state: "idle" };
@@ -340,7 +375,7 @@ export function moveService(options: MoveServiceOptions): MoveService {
   let generation = 0;
   let confirmed: MovePlan | null = null;
   const tries = new Map<string, { shell: number; group: number; at: number }>();
-  const deps = options.stopDeps ?? herdrStopDeps;
+  const deps = options.stopDeps ?? herdrStopDeps(herdrAt);
   const facts: MoveFacts = {
     findResume: storeResume(options.stores),
     processInfo: deps.processInfo,
@@ -378,7 +413,7 @@ export function moveService(options: MoveServiceOptions): MoveService {
     try {
       // under the move's lock, before its first wait, any agent ended or anything built: the core is held from here on,
       // and refused when another Ovis took it since the move was asked for
-      const reservation = reserveCore();
+      const reservation = reserveCore(importing);
       if ("refused" in reservation) { status = { state: "rolled_back", reason: `failed: ${reservation.refused}`, left: [] }; return; }
       reserved = reservation.release;
       const core = reservation.core;
@@ -396,8 +431,8 @@ export function moveService(options: MoveServiceOptions): MoveService {
       const now = await plan();
       if (abandoned()) return;
       if (now.revision !== current.revision) { status = { state: "rolled_back", reason: "plan_changed", left: [] }; return; }
-      const journal = await runMove(options.stateDir, options.port, id, current, herdrSource(options.holdsPending, options.inputEmpty, options.lane), destination, {
-        switchRuntime: options.switchRuntime,
+      const journal = await runMove(options.stateDir, options.port, id, current, herdrSource(options.holdsPending, options.inputEmpty, options.lane, agentPrompt, undefined, herdrAt()), destination, {
+        ...importing ? {} : { switchRuntime: options.switchRuntime },
         onStep: (step) => { status = step; },
         core,
       });
@@ -418,7 +453,7 @@ export function moveService(options: MoveServiceOptions): MoveService {
     timer = null;
     if (wait !== generation || status.state !== "waiting") return;
     try {
-      if (moveUnavailable(options.serving(), options.facts()) !== null || options.switching()) { status = { state: "idle" }; release(); return; }
+      if (unavailable() !== null || options.switching()) { status = { state: "idle" }; release(); return; }
       const current = await plan();
       if (wait !== generation || status.state !== "waiting") return;
       if (current.ready) {
@@ -526,6 +561,7 @@ export function moveService(options: MoveServiceOptions): MoveService {
   };
   let installing = false;
   const installOffer = (): { version: string } | null => {
+    if (importing) return null;
     const facts = options.facts();
     if (moveUnavailable(options.serving(), facts) !== "no_herdr_core" || facts?.app_installed !== false) return null;
     return options.installer?.offer() ?? null;
@@ -533,12 +569,15 @@ export function moveService(options: MoveServiceOptions): MoveService {
   return {
     read: async () => {
       if (status.state === "moving" && status.step === "switching" && !running) status = settle();
-      const reason = moveUnavailable(options.serving(), options.facts());
+      const mode = importing ? { mode: "import" as const } : {};
+      const reason = unavailable();
       if (reason !== null) {
         const install = reason === "no_herdr_core" ? installOffer() : null;
-        return { available: false, reason, ...(install ? { install } : {}), status };
+        return { available: false, reason, ...(install ? { install } : {}), status, ...mode };
       }
       const current = await plan();
+      // an earlier import's terminals are the person's work in the app: never offered to end; a new import refuses beside them
+      if (importing) return { available: true, plan: current, status, ...mode };
       if (status.state !== "waiting" && status.state !== "moving") {
         const look = await lookAtEarlier();
         const previous: MovePrevious | null = look.state === "unknown" ? { checked: false } : look.state === "left" ? previousMove(look.terminals, ownMoves()) : null;
@@ -559,13 +598,13 @@ export function moveService(options: MoveServiceOptions): MoveService {
     prepareStopAll,
     stopAll,
     start: async (revision) => {
-      if (moveUnavailable(options.serving(), options.facts()) !== null) return "unavailable";
+      if (unavailable() !== null) return "unavailable";
       if (options.switching()) return "runtime_switching";
       if (starting || ending || running || status.state === "moving" || status.state === "waiting") return "already_moving";
       starting = true;
       try {
         // a core another Ovis serves: this server could not switch to it. Held under the lock from go() on
-        const probe = reserveCore();
+        const probe = reserveCore(importing);
         if ("refused" in probe) return "core_served";
         probe.release();
         // a second copy beside what an earlier move left running there: the person ends that first. Looked at again under the lock (go)
@@ -577,7 +616,7 @@ export function moveService(options: MoveServiceOptions): MoveService {
         if (current.revision !== revision) return "plan_changed";
         if (stopped) return "unavailable";
         try {
-          held = await takeMoveLock(options.lock.path);
+          held = await takeMoveLock(lockPath());
           if (!held) return "locked";
           if (stopped) { release(); return "unavailable"; }
         } catch (error) {
@@ -597,7 +636,7 @@ export function moveService(options: MoveServiceOptions): MoveService {
       }
     },
     prepareEndPrevious: async () => {
-      if (moveUnavailable(options.serving(), options.facts()) !== null) return "unavailable";
+      if (importing || unavailable() !== null) return "unavailable";
       if (options.switching()) return "runtime_switching";
       if (starting || ending || running || status.state === "moving" || status.state === "waiting") return "already_moving";
       const look = await lookAtEarlier();
@@ -611,7 +650,7 @@ export function moveService(options: MoveServiceOptions): MoveService {
       const offered = endOffer;
       if (offered === null || offered.token !== token) return "no_offer";
       endOffer = null;
-      if (moveUnavailable(options.serving(), options.facts()) !== null) return "unavailable";
+      if (importing || unavailable() !== null) return "unavailable";
       if (options.switching()) return "runtime_switching";
       if (starting || ending || running || status.state === "moving" || status.state === "waiting") return "already_moving";
       ending = true;

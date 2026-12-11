@@ -60,6 +60,8 @@ export type ServerOptions = {
   herdrCoreFacts?: (() => HerdrCoreFacts | undefined) | undefined;
   runtimeService?: RuntimeService | undefined;
   herdrCoreInstaller?: HcInstaller | undefined;
+  /** the desktop app's server: herdr's own socket on this PC (null while none), whose work the move brings in once (runtime-move-service.ts importFrom) */
+  herdrImport?: (() => string | null) | undefined;
   launchAccepted?: () => boolean;
   portal?: PortalService | undefined;
   relay?: RelayService | (() => RelayService);
