@@ -174,10 +174,11 @@ const matchId = (chord: HerdrChord): string => chordId(delivered(chord));
 
 /**
  * The screen's resolution of the user's `[keys]`: herdr's, with keys compared as the decoder delivers them, so of two
- * bindings that arrive as one key (shift+2 and "@") only the first keeps it. The key table reads only this.
+ * bindings that arrive as one key (shift+2 and "@") only the first keeps it. A chord no input event can send at any
+ * level (see DropCode) arrives as no key, so it holds none. The key table reads only this.
  */
 export function resolveScreenKeys(keys: unknown): AllHerdrKeys {
-  return resolveAllHerdrKeys(keys, matchId);
+  return resolveAllHerdrKeys(keys, (chord) => dropReason(chord, "prefix", NOTHING_FIXED) === null ? matchId(chord) : null);
 }
 
 /** The levels a binding is matched at. */

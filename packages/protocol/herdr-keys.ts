@@ -254,9 +254,10 @@ interface Resolution {
  * among the navigate keys alone. A hole in a prefix or navigate list is skipped (no config text makes
  * one), as the browser's resolver always did; one in an action's list throws, as it always did.
  * `arrival` is the key a chord arrives as: a binding herdr keeps whose key arrives as one an earlier binding or a
- * prefix holds is left out too, and reported in `arrivalTaken` when the config writes it.
+ * prefix holds is left out too, and reported in `arrivalTaken` when the config writes it. A chord it gives no key
+ * (null) never arrives: it holds no key and loses none.
  */
-function resolveKeys(keys: unknown, arrival: (chord: HerdrChord) => string = chordId): Resolution {
+function resolveKeys(keys: unknown, arrival: (chord: HerdrChord) => string | null = chordId): Resolution {
   let user = table(keys) ?? {};
   // zoom's legacy name
   if (!Object.hasOwn(user, "zoom") && Object.hasOwn(user, "fullscreen")) user = { ...user, zoom: user["fullscreen"] };
@@ -290,9 +291,17 @@ function resolveKeys(keys: unknown, arrival: (chord: HerdrChord) => string = cho
     prefixes.push({ text: DEFAULT_PREFIX, chord });
     prefixIds.add(chordId(chord));
   }
-  const prefixArrivals = new Set(prefixes.map(({ chord }) => arrival(chord)));
-  /** what holds the key `chord` arrives as: a prefix, or the first in `held` */
-  const arrivedHolder = (held: ReadonlyMap<string, string>, chord: HerdrChord) => prefixArrivals.has(arrival(chord)) ? "prefix" : held.get(arrival(chord));
+  const prefixArrivals = new Set(prefixes.flatMap(({ chord }) => arrival(chord) ?? []));
+  /** what holds the key `chord` arrives as: a prefix, or the first in `held` (nothing, for a chord that never arrives) */
+  const arrivedHolder = (held: ReadonlyMap<string, string>, chord: HerdrChord) => {
+    const arrived = arrival(chord);
+    return arrived === null ? undefined : prefixArrivals.has(arrived) ? "prefix" : held.get(arrived);
+  };
+  /** `chord`'s key held by `holder` in `held`, when it arrives at all */
+  const arrive = (held: Map<string, string>, chord: HerdrChord, holder: string) => {
+    const arrived = arrival(chord);
+    if (arrived !== null) held.set(arrived, holder);
+  };
   const takenAfterPrefix = new Map<string, string>();
   const takenDirect = new Map<string, string>();
   const arrivedAfterPrefix = new Map<string, string>();
@@ -328,7 +337,7 @@ function resolveKeys(keys: unknown, arrival: (chord: HerdrChord) => string = cho
         if (field === "command") commandChords.push({ prefixed: binding.prefixed, chord: item.chord });
         const first = arrivedHolder(arrived, item.chord);
         if (first !== undefined) { lost.push({ key: item.chord.key, holder: first }); continue; }
-        arrived.set(arrival(item.chord), field);
+        arrive(arrived, item.chord, field);
         chords.push(item);
       }
       if (field === "command") continue;
@@ -358,7 +367,7 @@ function resolveKeys(keys: unknown, arrival: (chord: HerdrChord) => string = cho
     }
   }
   const takenNavigate = new Map<string, HerdrNavigateKey>();
-  const arrivedNavigate = new Map<string, HerdrNavigateKey>();
+  const arrivedNavigate = new Map<string, string>();
   const navigateHeld = new Map<HerdrNavigateKey, { text: string; chord: HerdrChord }[]>(NAVIGATE_FIELDS.map(([name]) => [name, []]));
   for (const pass of ["user", "default"] as const) {
     for (const [name, defaults] of NAVIGATE_FIELDS) {
@@ -388,7 +397,7 @@ function resolveKeys(keys: unknown, arrival: (chord: HerdrChord) => string = cho
           if (written) arrivalTaken.push({ action: name, binding: raw.trim(), prefixed: false, holder: first });
           continue;
         }
-        arrivedNavigate.set(arrival(binding.chord), name);
+        arrive(arrivedNavigate, binding.chord, name);
         navigateHeld.get(name)!.push({ text: raw.trim(), chord: binding.chord });
       }
     }
@@ -421,9 +430,9 @@ export function resolveHerdrKeys(keys: unknown): HerdrKeys {
  * prefixes, the navigate-mode keys the config writes, and what it writes that
  * holds no key (resolveKeys). The
  * caller reads config.toml; `keys` is its `[keys]` table, as resolveHerdrKeys takes it. `arrival`: the key a chord
- * arrives as on the caller's input (herdr's own comparison, as written, when left out).
+ * arrives as on the caller's input, null when it never arrives (herdr's own comparison, as written, when left out).
  */
-export function resolveAllHerdrKeys(keys: unknown, arrival?: (chord: HerdrChord) => string): AllHerdrKeys {
+export function resolveAllHerdrKeys(keys: unknown, arrival?: (chord: HerdrChord) => string | null): AllHerdrKeys {
   const { configRead, prefixes, kept, navigate, refusals, arrivalTaken, commands, unused } = resolveKeys(keys, arrival);
   const actions = FIELDS.map(([action, defaults]) => ({ action, default: defaults, bindings: kept.get(action)! }));
   return { configRead, prefixes, actions, navigate, refusals, arrivalTaken, commands, unused };
