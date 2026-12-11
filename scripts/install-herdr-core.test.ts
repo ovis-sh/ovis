@@ -10,7 +10,7 @@ import { fn, installerSandbox, ROOT } from "./install-sh.test-helpers.ts";
  * install-runtime-default.test.ts's.
  */
 
-const { pc, sh, cleanup } = installerSandbox(["say", "fail", "kill_tree", "bounded", "is_core", "core_dirs", "saved_setting", "find_core", "herdr_here", "herdr_app_here", "hc_pin", "pick_runtime", "core_settings", "xml_text", "unit_text", "core_service"], "ovis-install-core-");
+const { pc, sh, cleanup } = installerSandbox(["say", "fail", "kill_tree", "bounded", "is_core", "core_dirs", "saved_setting", "find_core", "herdr_here", "system_apps", "herdr_app_here", "ovis_plugin_here", "hc_pin", "pick_runtime", "core_settings", "xml_text", "unit_text", "core_service", "export_core_settings", "install_core", "install_core_binary", "path_advice"], "ovis-install-core-", ["BIN_DIR"]);
 afterAll(cleanup);
 
 const CORE = `[ "$1" = --version ] && echo "hc 0.1.17" || { echo "ran $*" >> "$(dirname "$0")/ran"; exit 1; }`;
@@ -122,12 +122,22 @@ describe("pick_runtime", () => {
 });
 
 describe("core_settings", () => {
-  it("adds OVIS_RUNTIME=herdr-core to the env file apps/cli/plugin.ts reads, owner-only, once", () => {
+  it("adds OVIS_DEFAULT_RUNTIME=herdr-core, a default Settings can change, to the env file apps/cli/plugin.ts reads, owner-only, once", () => {
     const { home, env } = pc();
     sh("core_settings; core_settings", env);
     const file = join(home, ".config", "ovis", "env");
-    expect(readFileSync(file, "utf8")).toBe("OVIS_RUNTIME=herdr-core\n");
+    expect(readFileSync(file, "utf8")).toBe("OVIS_DEFAULT_RUNTIME=herdr-core\n");
     expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it("writes OVIS_RUNTIME=herdr-core, which Settings cannot change, only where the installer ran with it", () => {
+    const { home, env } = pc();
+    const file = join(home, ".config", "ovis", "env");
+    sh("core_settings", { ...env, OVIS_RUNTIME: "herdr-core" });
+    expect(readFileSync(file, "utf8")).toBe("OVIS_RUNTIME=herdr-core\n");
+    // an earlier install's OVIS_RUNTIME, run again without it: the installer's own pick, so a default again
+    sh("core_settings", env);
+    expect(readFileSync(file, "utf8")).toBe("OVIS_DEFAULT_RUNTIME=herdr-core\n");
   });
 
   it("keeps a file's own lines and ends its last one first", () => {
@@ -136,7 +146,7 @@ describe("core_settings", () => {
     mkdirSync(config, { recursive: true });
     writeFileSync(join(config, "env"), "OVIS_TOKEN=secret", { mode: 0o600 });
     sh("core_settings", env);
-    expect(readFileSync(join(config, "env"), "utf8")).toBe("OVIS_TOKEN=secret\nOVIS_RUNTIME=herdr-core\n");
+    expect(readFileSync(join(config, "env"), "utf8")).toBe("OVIS_TOKEN=secret\nOVIS_DEFAULT_RUNTIME=herdr-core\n");
   });
 
   it("replaces a runtime either file named, keeping the file's mode, and says so", () => {
@@ -147,7 +157,7 @@ describe("core_settings", () => {
     writeFileSync(join(config, ".env"), "OVIS_TOKEN=secret\nOVIS_RUNTIME=herdr\nHERDR_WEB_RUNTIME=herdr\n", { mode: 0o600 });
     const result = sh("core_settings", env);
     expect(result.out).toContain(".env named another runtime");
-    expect(readFileSync(join(config, "env"), "utf8")).toBe("PORT=7400\nOVIS_RUNTIME=herdr-core\n");
+    expect(readFileSync(join(config, "env"), "utf8")).toBe("PORT=7400\nOVIS_DEFAULT_RUNTIME=herdr-core\n");
     expect(readFileSync(join(config, ".env"), "utf8")).toBe("OVIS_TOKEN=secret\n");
     expect(statSync(join(config, ".env")).mode & 0o777).toBe(0o600);
     expect(sh("core_settings", env).out).not.toContain("another runtime");
@@ -159,17 +169,17 @@ describe("core_settings", () => {
     mkdirSync(config, { recursive: true });
     writeFileSync(join(config, ".env"), "OVIS_HC_BIN=/gone/hc\nPORT=7400\n", { mode: 0o600 });
     sh("core=/opt/hc/herdr-core; core_settings", env);
-    expect(readFileSync(join(config, "env"), "utf8")).toBe("OVIS_RUNTIME=herdr-core\nOVIS_HC_BIN=/opt/hc/herdr-core\n");
+    expect(readFileSync(join(config, "env"), "utf8")).toBe("OVIS_DEFAULT_RUNTIME=herdr-core\nOVIS_HC_BIN=/opt/hc/herdr-core\n");
     expect(readFileSync(join(config, ".env"), "utf8")).toBe("PORT=7400\n");
     sh("core=/elsewhere/hc; core_settings", env);
-    expect(readFileSync(join(config, "env"), "utf8")).toBe("OVIS_RUNTIME=herdr-core\nOVIS_HC_BIN=/elsewhere/hc\n");
+    expect(readFileSync(join(config, "env"), "utf8")).toBe("OVIS_DEFAULT_RUNTIME=herdr-core\nOVIS_HC_BIN=/elsewhere/hc\n");
     expect(existsSync(join(config, "env.new"))).toBe(false);
   });
 
   it("keeps the hc session the installer ran with, unless a file names one", () => {
     const { home, env } = pc();
     sh("core_settings", { ...env, HC_SESSION: "work", HC_SOCKET: "/run/hc/work.sock" });
-    expect(readFileSync(join(home, ".config", "ovis", "env"), "utf8")).toBe("OVIS_RUNTIME=herdr-core\nHC_SESSION=work\nHC_SOCKET=/run/hc/work.sock\n");
+    expect(readFileSync(join(home, ".config", "ovis", "env"), "utf8")).toBe("OVIS_DEFAULT_RUNTIME=herdr-core\nHC_SESSION=work\nHC_SOCKET=/run/hc/work.sock\n");
     sh("core_settings", { ...env, HC_SESSION: "other" });
     expect(readFileSync(join(home, ".config", "ovis", "env"), "utf8")).toContain("HC_SESSION=work\n");
     expect(readFileSync(join(home, ".config", "ovis", "env"), "utf8")).not.toContain("other");
@@ -179,7 +189,7 @@ describe("core_settings", () => {
     const { home, env } = pc();
     mkdirSync(join(home, ".config", "herdr-web-ui"), { recursive: true });
     sh("core_settings", env);
-    expect(readFileSync(join(home, ".config", "herdr-web-ui", "env"), "utf8")).toBe("OVIS_RUNTIME=herdr-core\n");
+    expect(readFileSync(join(home, ".config", "herdr-web-ui", "env"), "utf8")).toBe("OVIS_DEFAULT_RUNTIME=herdr-core\n");
     expect(existsSync(join(home, ".config", "ovis"))).toBe(false);
   });
 });
@@ -255,6 +265,38 @@ describe("core_service", () => {
       ? ["plutil", "-lint", agent]
       : ["python3", "-c", "import plistlib, sys; plistlib.load(open(sys.argv[1], 'rb'))", agent];
     if (Bun.which(lint[0]!)) expect(Bun.spawnSync(lint).exitCode).toBe(0);
+  });
+});
+
+describe("--no-service on herdr-core", () => {
+  const recorder = (name: string, extra = "") => `echo "${name} $*" >> "$HOME/calls"\n${extra}`;
+  const branches = {
+    binary: `version=9.9.9; binary_changed=1; install_binary() { :; }; ovis_cli() { echo "ovis_cli $*" >> "$HOME/calls"; }; install_core_binary`,
+    source: `mkdir -p "$APP_DIR/.git"; ref_not_moved() { :; }; running_code() { echo "$1"; }; install_native_helpers() { :; }; install_core`,
+  };
+
+  it("starts Ovis once and registers no service or LaunchAgent, on either core branch", () => {
+    for (const [branch, call] of Object.entries(branches)) {
+      for (const os of ["linux", "darwin"]) {
+        const { home, env } = pc({ bun: recorder("bun"), systemctl: recorder("systemctl"), launchctl: recorder("launchctl"), loginctl: recorder("loginctl", "echo Linger=no"), id: "echo 501" });
+        const result = sh(`os=${os}; no_service=1; core=/stand-in/hc; ${call}`, env);
+        const calls = existsSync(join(home, "calls")) ? readFileSync(join(home, "calls"), "utf8") : "";
+        expect({ branch, os, code: result.code, started: /(ovis_cli|bun) .*start\n/.test(calls), registered: /systemctl --user enable|launchctl bootstrap/.test(calls) })
+          .toEqual({ branch, os, code: 0, started: true, registered: false });
+        expect(existsSync(join(home, ".config", "systemd", "user", "ovis.service")) || existsSync(join(home, "Library", "LaunchAgents", "sh.ovis.server.plist"))).toBe(false);
+        expect(result.out).toContain("--no-service");
+      }
+    }
+  });
+});
+
+describe("path_advice", () => {
+  it("says how to put ~/.local/bin on the PATH on herdr-core, where the ovis command is", () => {
+    const { env } = pc();
+    const advice = sh(`original_path=/usr/bin:/bin; installed_here=""; herdr_kept=""; runtime=herdr-core; path_advice`, env).out;
+    expect(advice).toContain("which your shell does not put on its PATH");
+    expect(advice).toContain(`export PATH="$HOME/.local/bin:$PATH"`);
+    expect(sh(`original_path="$BIN_DIR:/usr/bin"; installed_here=""; herdr_kept=""; runtime=herdr-core; path_advice`, env).out).toBe("");
   });
 });
 

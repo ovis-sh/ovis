@@ -28,7 +28,7 @@ const core = { bin: "/stand-in/herdr-core", version: "0.1.17" };
 
 it("reads the PC's traces from files alone", () => {
   const { home, env, touch, root } = scratch();
-  expect(runtimeTraces({ env, home, platform: "darwin", systemAppDirs: [join(root, "Applications")] })).toEqual({ tuiInstalled: false, tuiRunning: false, appInstalled: false, coreRunning: false });
+  expect(runtimeTraces({ env, home, platform: "darwin", systemAppDirs: [join(root, "Applications")] })).toEqual({ tuiInstalled: false, tuiRunning: false, appInstalled: false, pluginInstalled: false });
   mkdirSync(join(root, "Applications", "Herdr.app"), { recursive: true });
   expect(runtimeTraces({ env, home, platform: "darwin", systemAppDirs: [join(root, "Applications")] }).appInstalled).toBe(true);
   rmSync(join(root, "Applications"), { recursive: true });
@@ -38,8 +38,8 @@ it("reads the PC's traces from files alone", () => {
   touch(join(home, ".config", "herdr", "config.toml"));
   touch(join(home, ".config", "herdr", "herdr.sock"));
   mkdirSync(join(home, ".local", "share", "herdr-app"), { recursive: true });
-  touch(join(root, "run", "herdr-core", "test.sock"));
-  expect(runtimeTraces({ env, home, platform: "linux" })).toEqual({ tuiInstalled: true, tuiRunning: true, appInstalled: true, coreRunning: true });
+  mkdirSync(join(home, ".local", "state", "herdr", "plugins", "devswha.ovis"), { recursive: true });
+  expect(runtimeTraces({ env, home, platform: "linux" })).toEqual({ tuiInstalled: true, tuiRunning: true, appInstalled: true, pluginInstalled: true });
 });
 
 it("reads herdr's traces where herdr keeps them on Windows", () => {
@@ -71,8 +71,6 @@ it("finds a herdr.exe on the Windows Path, whose key Windows spells Path", () =>
 
 it("keeps herdr wherever herdr's TUI left a trace, without looking for hc", async () => {
   const { home, state, env, touch, root } = scratch();
-  mkdirSync(join(home, ".local", "share", "herdr-app"), { recursive: true });
-  touch(join(root, "run", "herdr-core", "test.sock"));
   let looked = 0;
   const find = async () => { looked += 1; return core; };
   for (const trace of [join(home, ".config", "herdr", "config.toml"), join(home, ".local", "bin", "herdr"), join(home, ".config", "herdr", "herdr.sock")]) {
@@ -97,10 +95,17 @@ it("chooses herdr-core on a Linux or macOS PC with no trace of herdr's TUI where
     expect(await chooseRuntime({ stateDir: state, port: 7, env, home, platform, systemAppDirs: [], find })).toMatchObject({ runtime: "herdr-core", source: "detected" });
     expect(await chooseRuntime({ stateDir: state, port: 7, env, home, platform, systemAppDirs: [], find: async () => null })).toMatchObject({ runtime: "herdr", source: "detected" });
   }
-  mkdirSync(join(home, ".local", "share", "herdr-app"), { recursive: true });
-  expect(await chooseRuntime({ stateDir: state, port: 7, env, home, platform: "linux", find })).toMatchObject({ runtime: "herdr-core", source: "detected" });
-  expect(await chooseRuntime({ stateDir: state, port: 7, env, home, platform: "linux", find: async () => null })).toMatchObject({ runtime: "herdr" });
-  rmSync(join(home, ".local", "share", "herdr-app"), { recursive: true });
+  // the Herdr app (macOS's system folder too) or an Ovis that ran as a herdr plugin keeps herdr, whether or not hc answers
+  const apps = join(root, "Applications");
+  const markers: [string, NodeJS.Platform][] = [[join(home, ".local", "share", "herdr-app"), "linux"], [join(apps, "Herdr.app"), "darwin"],
+    [join(home, ".local", "share", "ovis", "plugin"), "linux"], [join(home, ".local", "state", "herdr", "plugins", "devswha.herdr-web-ui"), "darwin"]];
+  for (const [marker, platform] of markers) {
+    mkdirSync(marker, { recursive: true });
+    for (const answer of [core, null]) {
+      expect(await chooseRuntime({ stateDir: state, port: 7, env, home, platform, systemAppDirs: [apps], find: async () => answer })).toMatchObject({ runtime: "herdr", source: "detected" });
+    }
+    rmSync(marker, { recursive: true });
+  }
   touch(join(root, "run", "herdr-core", "test.sock"));
   expect(await chooseRuntime({ stateDir: state, port: 7, env, home, platform: "linux", find })).toMatchObject({ runtime: "herdr-core", source: "detected" });
 });
@@ -137,6 +142,21 @@ it("takes OVIS_RUNTIME first, then the choice saved in Settings, then the PC's f
   expect(await chooseRuntime({ stateDir: state, port: 7, env, home, platform: "linux", find })).toMatchObject({ runtime: "herdr", source: "detected" });
 });
 
+it("takes the default the installer recorded over the PC's traces, which Settings can change and a saved choice overrides", async () => {
+  const { home, state, env, touch } = scratch();
+  // herdr's TUI installed after the installer picked herdr-core: the recorded default stays
+  touch(join(home, ".config", "herdr", "config.toml"));
+  const start = { ...env, OVIS_DEFAULT_RUNTIME: "herdr-core" };
+  const find = async () => core;
+  expect(await chooseRuntime({ stateDir: state, port: 7, env: start, home, platform: "linux", find })).toMatchObject({ runtime: "herdr-core", source: "detected", detected: "herdr-core" });
+  expect(runtimeLock({ ...start, OVIS_MANAGED: "1", OVIS_RUNTIME_SWITCH: "1" }, "linux", undefined, true)).toBeNull();
+  saveRuntime(state, 7, { runtime: "herdr", previous: "herdr-core" });
+  const switched = await chooseRuntime({ stateDir: state, port: 7, env: start, home, platform: "linux", find });
+  expect(switched).toMatchObject({ runtime: "herdr", source: "saved" });
+  expect(await switched.detected).toBe("herdr-core");
+  await expect(chooseRuntime({ stateDir: state, port: 8, env: { ...env, OVIS_DEFAULT_RUNTIME: "tmux" }, home, platform: "linux", find })).rejects.toThrow(/OVIS_DEFAULT_RUNTIME=tmux/);
+});
+
 it("keeps each port's choice to itself, and a failed switch from the PC's facts goes back to the facts", async () => {
   const { home, state, env, touch } = scratch();
   touch(join(home, ".config", "herdr", "config.toml"));
@@ -159,11 +179,13 @@ it("tells Settings the runtime the PC's facts pick by themselves, whatever the s
   };
   // nothing of herdr or the Herdr app on the PC, and an hc that answers
   expect(await facts(env)).toMatchObject({ serving: "herdr-core", source: "detected", default_runtime: "herdr-core" });
-  // the Herdr app and no TUI: herdr-core, though Settings serves herdr
-  mkdirSync(join(home, ".local", "share", "herdr-app"), { recursive: true });
-  expect(await facts(env)).toMatchObject({ serving: "herdr-core", source: "detected", default_runtime: "herdr-core" });
+  // herdr chosen in Settings: herdr-core stays the default
   saveRuntime(state, 7, { runtime: "herdr", previous: null });
   expect(await facts(env)).toMatchObject({ serving: "herdr", source: "saved", default_runtime: "herdr-core" });
+  // the Herdr app: herdr is the default
+  mkdirSync(join(home, ".local", "share", "herdr-app"), { recursive: true });
+  expect(await facts(env)).toMatchObject({ serving: "herdr", source: "saved", default_runtime: "herdr" });
+  rmSync(join(home, ".local", "share", "herdr-app"), { recursive: true });
   // Windows keeps herdr by itself
   expect(await facts(env, "win32")).toMatchObject({ source: "saved", default_runtime: "herdr" });
   // herdr's TUI left a trace: herdr, though herdr-core is chosen in Settings
@@ -174,8 +196,7 @@ it("tells Settings the runtime the PC's facts pick by themselves, whatever the s
 
 it("starts on the saved choice without waiting for hc, and names the default only once the PC's facts are read after start", async () => {
   const { home, state, env } = scratch();
-  // the Herdr app and no TUI: the facts ask hc --version, which answers only when the test lets it
-  mkdirSync(join(home, ".local", "share", "herdr-app"), { recursive: true });
+  // nothing of herdr: the facts ask hc --version, which answers only when the test lets it
   saveRuntime(state, 7, { runtime: "herdr", previous: null });
   let answer: (found: typeof core) => void = () => {};
   const hcAnswers = new Promise<typeof core>((resolve) => { answer = resolve; });
