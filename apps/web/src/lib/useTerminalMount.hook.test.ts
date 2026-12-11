@@ -235,6 +235,25 @@ describe("useTerminalMount follow-cursor typing re-engagement (#3329)", () => {
     expect(scroller.scrollTop).toBe(scroller.scrollHeight - scroller.clientHeight);
   });
 
+  it("draws a key ahead of its echo only once it was sent, and never one held in the draft", async () => {
+    const { term, ws, host, deps, receivePty } = await mountTerminal({ deps: { predictiveEchoRef: { current: { mode: "always", underline: true } } } });
+    const typed = () => ws.sent.filter((frame) => frame.type === "input").map((frame) => frame.text);
+    const shown = () => [(host.querySelector(".ghostty-row")?.textContent ?? "").trimEnd(), [...host.querySelectorAll(".ghostty-predicted")].map((span) => span.textContent)];
+    await receivePty("$ ");
+    term.input("l");
+    flushRaf();
+    expect(shown()).toEqual(["$", []]);
+    await receivePty("l");
+    term.input("s");
+    flushRaf();
+    expect([typed(), shown()]).toEqual([["l", "s"], ["$ ls", ["s"]]]);
+
+    deps.draftHeldForRef.current = PANE;
+    term.input("t");
+    flushRaf();
+    expect([typed(), shown()]).toEqual([["l", "s"], ["$ ls", ["s"]]]);
+  });
+
   it("makes the terminal read-only while the server says observe and once the pane ended, and types nothing then", async () => {
     const { term, ws } = await mountTerminal();
     const typed = () => ws.sent.filter((frame) => frame.type === "input").map((frame) => frame.text);

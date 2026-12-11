@@ -40,6 +40,7 @@ import { createTerminalOutput } from "./terminalOutput.ts";
 import { createSessionListeners } from "./terminalSessionListeners.ts";
 import { createTouchSelection } from "./terminalTouchSelection.ts";
 import { createPresence } from "./terminalPresence.ts";
+import type { PredictiveEcho } from "./terminalInput/predict.ts";
 
 export type TerminalSelectionOffer = { pane: string; text: string; range: { start: number; end: number } | null; action?: "copy" };
 
@@ -157,6 +158,8 @@ export interface TerminalMountDeps {
   sharedGridRef: RefObject<{ cols: number; rows: number; } | null>;
   shortcutSettings: RefObject<ShortcutOverrides>;
   scrollbackBytesRef: RefObject<number>;
+  /** Settings > Terminal: typing drawn ahead of its echo, and whether it is underlined (terminalInput/predict.ts) */
+  predictiveEchoRef: RefObject<{ mode: PredictiveEcho; underline: boolean }>;
   shownRef: RefObject<boolean>;
   sizesPty: () => boolean;
   socketRef: RefObject<HerdrSocket | null>;
@@ -183,7 +186,7 @@ export interface TerminalMountDeps {
 
 
 export function useTerminalMount(deps: TerminalMountDeps): void {
-  const { setTerminalHistory, scrollbackBytesRef, typeAheadRef, activeRef, baseFontRef, chatViewRef, clipboardTimerRef, coarseRef, commitPendingText, draftHeldForRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, frameGateRef, heldRef, hostRef, keyboardHoldsRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, observeRef, openFileRef, openWebRef, reuseExternalLinkTabRef, colors, paneRef, pendingEpochRef, pendingScopeRef, presentedRef, reassertIfStaleRef, secretRef, secretNowRef, sessionRef, setConnected, setConnectedBefore, setConversationPushes, setInputError, setInputReady, setTerminal, sharedGridRef, shownRef, sizesPty, socketRef, syncNativeScrollRef, tRef, termRef, terminalFontSize, wheelStateRef } = deps;
+  const { setTerminalHistory, scrollbackBytesRef, predictiveEchoRef, typeAheadRef, activeRef, baseFontRef, chatViewRef, clipboardTimerRef, coarseRef, commitPendingText, draftHeldForRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, frameGateRef, heldRef, hostRef, keyboardHoldsRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, observeRef, openFileRef, openWebRef, reuseExternalLinkTabRef, colors, paneRef, pendingEpochRef, pendingScopeRef, presentedRef, reassertIfStaleRef, secretRef, secretNowRef, sessionRef, setConnected, setConnectedBefore, setConversationPushes, setInputError, setInputReady, setTerminal, sharedGridRef, shownRef, sizesPty, socketRef, syncNativeScrollRef, tRef, termRef, terminalFontSize, wheelStateRef } = deps;
 
     // Where this terminal is: its pane, and whether it is active, presented, shown and not the chat view.
     // Counted on every commit that changes it: an explicit copy still waiting for herdr's text is
@@ -240,6 +243,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         macOptionClickForcesSelection: true,
         // a commit at a masked prompt is not drawn while it waits for an echo that never comes
         secretUp: () => secretNowRef.current() !== null,
+        predictiveEcho: () => predictiveEchoRef.current.mode,
+        predictiveEchoUnderline: () => predictiveEchoRef.current.underline,
       };
       const term = new GhosttyTerminal(termOptions);
       fitLineHeight(term);
@@ -533,7 +538,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       // xterm still believed when it encoded the key, so output still on its way to xterm holds nothing back.
       // Captured on the Typed item too: input waiting for an attach may flush after the first paint.
       // the epoch of the current attachment's DECCKM witness, null before one
-      const invalidateArrowModes = (): void => { m.arrowModeWitness = null; m.arrowModeEpoch++; };
+      // A new attachment's output (a recovery, a reconnect, another stream) also lets go of typing drawn ahead of its echo
+      const invalidateArrowModes = (): void => { m.arrowModeWitness = null; m.arrowModeEpoch++; term.dropPredictions(); };
       // Bumped by readiness receipts: revokes only the proof that queued output is current, never
       // the parse itself (a masked prompt must still keep typing out of every draft).
       const endRecovery = (): void => {

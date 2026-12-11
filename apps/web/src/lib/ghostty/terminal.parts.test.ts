@@ -67,7 +67,7 @@ async function clockedTerminal(cols = 20, rows = 6) {
   priv.dims = dimsFor(cols, rows);
   priv.selection = { refresh() {}, drawnSelection: () => null, hasSelection: () => false, clearSelection() {}, dispose() {} };
   const drawn: number[] = [];
-  priv.renderer = { draw: () => { drawn.push(performance.now()); return true; }, shift() {}, fit() {}, restyle() {}, dispose() {} };
+  priv.renderer = { draw: () => { drawn.push(performance.now()); return true; }, setPatch() {}, shift() {}, fit() {}, restyle() {}, dispose() {} };
   priv.pending = false;
   const attributes = new Map<string, boolean>();
   term.element = { toggleAttribute: (name: string, on: boolean) => { attributes.set(name, on); return on; }, dispatchEvent: () => true, remove() {} } as unknown as HTMLElement;

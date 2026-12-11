@@ -1,9 +1,10 @@
 import { useContext, type RefObject } from "react";
-import { AppWindow, ClipboardCopy, History, Image as ImageIcon, Keyboard, LockKeyhole, Mouse, PanelBottom, TextCursorInput } from "lucide-react";
+import { AppWindow, ClipboardCopy, History, Image as ImageIcon, Keyboard, LockKeyhole, Mouse, PanelBottom, TextCursorInput, Underline, Zap } from "lucide-react";
 
 import { secretFieldOn, terminalScrollbackBytes, useSettings } from "../lib/settings.ts";
 import { TERMINAL_SCROLLBACK_MB_CHOICES, TERMINAL_WHEEL_SPEED_MAX, TERMINAL_WHEEL_SPEED_MIN } from "../lib/settings-sanitize.ts";
 import { useT } from "../lib/i18n.ts";
+import { PREDICTIVE_ECHO_CHOICES, type PredictiveEcho } from "../lib/terminalInput/predict.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { KeyBarLayoutPreview, KeyBarLayouts, KeyBarToggles, useKeyBarLayoutChooser } from "./KeyBarSettings.tsx";
 import { SettingsBare, Segmented, SettingsFold, SettingsGroup, SettingsQuery, SettingsRow, SettingsSelect, Stepper, Toggle, useTouchPhone } from "./SettingsControls.tsx";
@@ -40,6 +41,14 @@ export function TerminalPage({ keyBarButtonRef, onEditKeyBar, picturesByDefault,
         <SettingsSelect id="terminal-scrollback" value={String(terminalScrollbackBytes(settings) / 1_000_000)} onChange={(event) => update({ terminalScrollbackMb: Number(event.target.value) })}>
           {TERMINAL_SCROLLBACK_MB_CHOICES.map((mb) => <option key={mb} value={String(mb)}>{t("{n} MB", { n: mb })}</option>)}
         </SettingsSelect>
+      </SettingsRow>}
+      <SettingsRow label={t("Show typing at once")} description={t("Draws the letters you type at a shell prompt before the PC sends them back, so typing over a slow link shows at once. Auto does this only while the link is slow. The first letter of each line still waits for the PC, so a password is never shown; full-screen programs, pastes and Korean typing are left as they are.")} icon={Zap} htmlFor="terminal-predictive-echo" reset={["predictiveEcho"]}>
+        <SettingsSelect id="terminal-predictive-echo" value={settings.predictiveEcho} onChange={(event) => update({ predictiveEcho: PREDICTIVE_ECHO_CHOICES.find((choice) => choice === event.target.value) ?? "auto" })}>
+          <option value={"auto" satisfies PredictiveEcho}>{t("Auto, on a slow link")}</option><option value={"always" satisfies PredictiveEcho}>{t("Always")}</option><option value={"off" satisfies PredictiveEcho}>{t("Off")}</option>
+        </SettingsSelect>
+      </SettingsRow>
+      {settings.predictiveEcho !== "off" && <SettingsRow label={t("Underline early typing")} description={t("A faint underline under letters drawn before the PC sent them back. It goes once the PC answers.")} icon={Underline} reset={["predictiveEchoUnderline"]}>
+        <Toggle label={t("Underline early typing")} checked={settings.predictiveEchoUnderline} onChange={(predictiveEchoUnderline) => update({ predictiveEchoUnderline })} />
       </SettingsRow>}
       <SettingsRow label={t("Key bar layout")} description={t("Which keys the key bar shows on this device. Lean is one rounded row over the phone keyboard: Ctrl, Esc, Tab, the arrow pad, quick replies, Paste, the mic when dictation is on, and the keyboard control. Basic is the full row. A key changed in Edit key bar makes it Custom, which comes back when you choose it again.")} icon={PanelBottom} wide condition={keyBarLayout.note === null ? undefined : <span className="settings-condition" role="status">{keyBarLayout.note}</span>} resetAlso={{ changed: keyBarLayoutOf(settings.keyBarItems) !== DEFAULT_KEY_BAR_LAYOUT, restore: () => keyBarLayout.choose(DEFAULT_KEY_BAR_LAYOUT) }}>
         <KeyBarLayouts choose={keyBarLayout.choose} />

@@ -7,6 +7,7 @@
  * output that arrives meanwhile keeps the rows in view where they are.
  */
 import { TerminalInput, type TextAreaViewportBounds } from "../terminalInput/input.ts";
+import { NO_PREDICTION, type PredictiveEcho } from "../terminalInput/predict.ts";
 import { createLinkifier, createSelection, type ILinkProvider, type Linkifier, type LinkUnderline, type Selection } from "../terminalSelection/index.ts";
 import { holdScreenRows } from "../terminalScreen.ts";
 import { fitCompositionView } from "../terminalGlyphs.ts";
@@ -51,6 +52,9 @@ export interface GhosttyTerminalOptions {
   cursorBlink?: boolean;
   /** whether a masked prompt is up now (lib/secretScreen.ts): the input layer then draws nothing typed once it is sent */
   secretUp?: () => boolean;
+  /** Settings > Terminal: typing drawn ahead of its echo (terminalInput/predict.ts), and whether it is underlined */
+  predictiveEcho?: () => PredictiveEcho;
+  predictiveEchoUnderline?: () => boolean;
 }
 
 const DEFAULT_OPTIONS: GhosttyTerminalOptions = {
@@ -347,6 +351,9 @@ export class GhosttyTerminal {
       scrollLines: (lines) => this.scrollLines(lines),
       scrollOnUserInput: () => this.scrollToBottom(),
       secretUp: () => this.options.secretUp?.() ?? false,
+      predictionOpen: () => this.predictionOpen(),
+      predictiveEcho: () => this.options.predictiveEcho?.() ?? "off",
+      requestFrame: () => this.schedule(),
       macOptionClickForcesSelection: this.options.macOptionClickForcesSelection,
     });
     this.inputLayer = input;
@@ -617,6 +624,7 @@ export class GhosttyTerminal {
 
   resize(cols: number, rows: number): void {
     if (cols === this.cols && rows === this.rows) return;
+    this.inputLayer?.dropPredictions();
     this.cols = cols;
     this.rows = rows;
     this.measure(true);
@@ -701,6 +709,7 @@ export class GhosttyTerminal {
         if (this.inputLayer) this.inputLayer.disableStdin = this.options.disableStdin || this.broken;
         break;
       case "cursorBlink": case "cursorStyle": case "macOptionClickForcesSelection": case "secretUp":
+      case "predictiveEcho": case "predictiveEchoUnderline":
       case "wordSeparator": break;
     }
   }
@@ -715,6 +724,21 @@ export class GhosttyTerminal {
   /** the screen's first row among the kept ones */
   private screenTop(): number {
     return this.vt?.history().scrollback ?? 0;
+  }
+
+  /** the screen lets typing be drawn ahead of its echo: the normal screen, the cursor shown, no synchronized update */
+  private predictionOpen(): boolean {
+    const vt = this.vt;
+    return vt !== null && !vt.alternate() && vt.cursorShown() && !this.syncOutputMode();
+  }
+
+  /** a key that left for the pane (terminalTyping.ts); `predictable`: plain typing that may be drawn ahead of its echo */
+  predictTyped(data: string, predictable: boolean): void { this.inputLayer?.predictTyped(data, predictable); }
+
+  /** a new attach: typing drawn ahead of its echo goes, and the next key waits for its echo */
+  dropPredictions(): void {
+    this.inputLayer?.dropPredictions();
+    this.schedule();
   }
 
   private cursorInView(): { x: number; y: number } | null {
@@ -847,6 +871,8 @@ export class GhosttyTerminal {
     const { pace } = this.frames;
     if (pace.drawing(began)) setTimeout(() => { if (!this.disposed) pace.drawn(performance.now() - began); });
     try {
+      // judged against the screen this frame shows, so a wrong guess goes in the same frame that shows the echo
+      renderer.setPatch(this.inputLayer?.predictFrame() ?? NO_PREDICTION, this.options.predictiveEchoUnderline?.() ?? true);
       const hadOutput = this.written;
       const drawn = this.selection?.drawnSelection() ?? null;
       if (this.nativeScrollOn && !vt.alternate()) {

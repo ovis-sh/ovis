@@ -1,0 +1,299 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { patchCells, predictHarness, type PredictHarness } from "./predict.test-support.ts";
+import type { PredictiveEcho } from "./predict.ts";
+
+let opened: PredictHarness[] = [];
+afterEach(() => {
+  for (const harness of opened) harness.dispose();
+  opened = [];
+});
+
+async function harness(options: { cols?: number; mode?: PredictiveEcho } = {}): Promise<PredictHarness> {
+  const made = await predictHarness(options);
+  opened.push(made);
+  return made;
+}
+
+/** a bash prompt whose first key ("l") came back `echoAfter` ms after it was typed: its epoch is confirmed */
+async function confirmedPrompt(options: { cols?: number; mode?: PredictiveEcho; echoAfter?: number } = {}): Promise<PredictHarness> {
+  const h = await harness(options);
+  h.server("$ ");
+  h.frame();
+  h.type("l");
+  h.frame();
+  h.clock.advance(options.echoAfter ?? 100);
+  h.server("l");
+  h.frame();
+  return h;
+}
+
+describe("epochs", () => {
+  test("the first key of a line is not drawn until the pty echoes it", async () => {
+    const h = await harness();
+    h.server("$ ");
+    h.frame();
+    h.type("l");
+    expect(h.state.frames).toBe(1);
+    expect(h.frame().rows[0]).toBe("$");
+    h.clock.advance(100);
+    h.server("l");
+    const echoed = h.frame();
+    expect(echoed.rows[0]).toBe("$ l");
+    expect(patchCells(echoed.patch)).toEqual([]);
+  });
+
+  test("once an echo confirmed the epoch, the next key is drawn in the very next frame", async () => {
+    const h = await confirmedPrompt();
+    const asked = h.state.frames;
+    h.type("s");
+    expect(h.state.frames).toBe(asked + 1);
+    const drawn = h.frame();
+    expect(drawn.rows[0]).toBe("$ ls");
+    expect(patchCells(drawn.patch)).toEqual(["0:3:s"]);
+    expect(drawn.cursor).toEqual({ x: 4, y: 0 });
+  });
+
+  test("the echo that confirms a predicted cell changes nothing on the screen", async () => {
+    const h = await confirmedPrompt();
+    h.type("s");
+    const before = h.frame();
+    h.server("s");
+    const after = h.frame();
+    expect(after.rows).toEqual(before.rows);
+    expect(after.cursor).toEqual(before.cursor);
+    expect(patchCells(after.patch)).toEqual([]);
+  });
+
+  test("output that moves the cursor off the predicted row ends the epoch, and the next key waits for its echo", async () => {
+    const h = await confirmedPrompt();
+    h.type("s");
+    expect(h.frame().rows[0]).toBe("$ ls");
+    h.server("\r\nlater\r\n$ ");
+    expect(h.frame().rows).toEqual(["$ l", "later", "$", "", "", ""]);
+    h.type("x");
+    expect(h.frame().rows[2]).toBe("$");
+  });
+
+  test("reset and drop let go of every prediction, and the next key waits for its echo again", async () => {
+    for (const end of ["reset", "drop"] as const) {
+      const h = await confirmedPrompt();
+      h.type("s");
+      expect(h.frame().rows[0]).toBe("$ ls");
+      h.predictor[end]();
+      expect(patchCells(h.frame().patch)).toEqual([]);
+      h.type("t");
+      expect(h.frame().rows[0]).toBe("$ l");
+    }
+  });
+});
+
+describe("mismatch and expiry", () => {
+  test("a wrong echo erases the whole epoch in the frame that shows it, and nothing is predicted until the next prompt", async () => {
+    const h = await confirmedPrompt();
+    h.type("s");
+    h.type("x");
+    expect(h.frame().rows[0]).toBe("$ lsx");
+    h.server("s");
+    expect(h.frame().rows[0]).toBe("$ lsx");
+    h.server("Q");
+    const shown = h.frame();
+    expect(shown.rows[0]).toBe("$ lsQ");
+    expect(patchCells(shown.patch)).toEqual([]);
+    h.type("y");
+    expect(h.frame().rows[0]).toBe("$ lsQ");
+    h.server("y");
+    h.frame();
+    h.type("\r");
+    h.server("\r\n$ ");
+    h.frame();
+    h.type("a");
+    expect(h.frame().rows[1]).toBe("$");
+    h.server("a");
+    h.frame();
+    h.type("b");
+    expect(h.frame().rows[1]).toBe("$ ab");
+  });
+
+  test("keys the pty never echoes (a password) are never drawn and expire in silence", async () => {
+    const h = await harness();
+    h.server("Password: ");
+    h.frame();
+    for (const key of "hunter2") {
+      h.type(key);
+      expect(h.frame().rows[0]).toBe("Password:");
+    }
+    h.clock.advance(2500);
+    expect(patchCells(h.frame().patch)).toEqual([]);
+    h.type("\r");
+    h.server("\r\n$ ");
+    h.frame();
+    h.type("l");
+    h.frame();
+    h.server("l");
+    h.frame();
+    h.type("s");
+    expect(h.frame().rows[1]).toBe("$ ls");
+  });
+
+  test("a drawn prediction that outlives four round trips is erased by a frame it asks for, and prediction stops until the next prompt", async () => {
+    const h = await confirmedPrompt({ echoAfter: 100 });
+    h.type("s");
+    expect(h.frame().rows[0]).toBe("$ ls");
+    const asked = h.state.frames;
+    h.clock.advance(399);
+    expect(h.state.frames).toBe(asked);
+    h.clock.advance(1);
+    expect(h.state.frames).toBe(asked + 1);
+    expect(h.frame().rows[0]).toBe("$ l");
+    h.type("t");
+    expect(h.frame().rows[0]).toBe("$ l");
+  });
+
+  test("expiry is four round trips, at least 250 ms and at most 2500 ms", async () => {
+    for (const [roundTrip, expiry] of [[30, 250], [100, 400], [1000, 2500]] as const) {
+      const h = await confirmedPrompt({ echoAfter: roundTrip });
+      h.type("s");
+      h.frame();
+      h.clock.advance(expiry - 1);
+      expect(h.frame().rows[0]).toBe("$ ls");
+      h.clock.advance(1);
+      expect(h.frame().rows[0]).toBe("$ l");
+    }
+  });
+});
+
+describe("line editing", () => {
+  test("Backspace moves the predicted cursor left and blanks its cell, and predicts nothing at the epoch's start", async () => {
+    const h = await confirmedPrompt();
+    h.type("\x7f");
+    const erased = h.frame();
+    expect(erased.rows[0]).toBe("$");
+    expect(erased.cursor).toEqual({ x: 2, y: 0 });
+    expect(patchCells(erased.patch)).toEqual(["0:2: "]);
+    h.type("\x7f");
+    const atAnchor = h.frame();
+    expect(atAnchor.rows[0]).toBe("$");
+    expect(atAnchor.cursor).toEqual({ x: 2, y: 0 });
+    h.server("\b \b");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+    h.type("a");
+    expect(h.frame().rows[0]).toBe("$ a");
+  });
+
+  test("Home and End, and Ctrl+A and Ctrl+E, move the predicted cursor to the epoch's start and the end of the known text", async () => {
+    const h = await confirmedPrompt();
+    h.type("s");
+    h.server("s");
+    h.frame();
+    for (const [key, x] of [["\x1b[H", 2], ["\x1b[F", 4], ["\x01", 2], ["\x05", 4], ["\x1bOH", 2], ["\x1bOF", 4]] as const) {
+      h.type(key);
+      expect(h.frame().cursor).toEqual({ x, y: 0 });
+    }
+  });
+
+  test("raw Left and Right move the predicted cursor within the known text, and a key typed there shifts the rest of the line right", async () => {
+    const h = await confirmedPrompt();
+    h.type("b");
+    h.type("c");
+    h.server("bc");
+    h.frame();
+    h.type("\x1b[D");
+    h.type("\x1bOD");
+    expect(h.frame().cursor).toEqual({ x: 3, y: 0 });
+    h.server("\b\b");
+    h.frame();
+    h.type("X");
+    const inserted = h.frame();
+    expect(inserted.rows[0]).toBe("$ lXbc");
+    expect(inserted.cursor).toEqual({ x: 4, y: 0 });
+    expect(patchCells(inserted.patch)).toEqual(["0:3:X", "0:4:b", "0:5:c"]);
+    h.server("X");
+    expect(h.frame().rows[0]).toBe("$ lXbc");
+    h.server("bc\b\b");
+    const settled = h.frame();
+    expect(settled.rows[0]).toBe("$ lXbc");
+    expect(patchCells(settled.patch)).toEqual([]);
+    expect(settled.cursor).toEqual({ x: 4, y: 0 });
+    h.type("\x1b[C");
+    h.type("\x1b[C");
+    h.type("\x1b[C");
+    expect(h.frame().cursor).toEqual({ x: 6, y: 0 });
+  });
+
+  test("a key that would reach the last column ends the epoch instead of predicting a wrap", async () => {
+    const h = await confirmedPrompt({ cols: 8 });
+    for (const key of "bcd") h.type(key);
+    expect(h.frame().rows[0]).toBe("$ lbcd");
+    h.type("e");
+    expect(h.frame().rows[0]).toBe("$ l");
+  });
+
+  test("a key that is not predicted, a paste and an arrow sent as herdr's named key end the epoch", async () => {
+    for (const [data, predictable] of [["\t", true], ["\x17", true], ["pasted", true], ["\x1b[D", false], ["s", false]] as const) {
+      const h = await confirmedPrompt();
+      h.type(data, predictable);
+      h.type("t");
+      expect(patchCells(h.frame().patch)).toEqual([]);
+    }
+  });
+});
+
+describe("gates", () => {
+  test("the alternate screen, a hidden cursor and a synchronized update close prediction, and the next key waits for its echo", async () => {
+    for (const [on, off] of [["\x1b[?1049h", "\x1b[?1049l"], ["\x1b[?25l", "\x1b[?25h"], ["\x1b[?2026h", "\x1b[?2026l"]] as const) {
+      const h = await confirmedPrompt();
+      h.type("s");
+      expect(h.frame().rows[0]).toBe("$ ls");
+      h.server(on);
+      expect(patchCells(h.frame().patch)).toEqual([]);
+      h.server(off);
+      expect(patchCells(h.frame().patch)).toEqual([]);
+      h.type("t");
+      expect(patchCells(h.frame().patch)).toEqual([]);
+    }
+  });
+
+  test("the mount's gate (a masked prompt, a composition) closes prediction", async () => {
+    const h = await confirmedPrompt();
+    h.type("s");
+    expect(h.frame().rows[0]).toBe("$ ls");
+    h.state.closed = true;
+    expect(h.frame().rows[0]).toBe("$ l");
+    h.state.closed = false;
+    h.type("t");
+    expect(h.frame().rows[0]).toBe("$ l");
+  });
+
+  test("a view scrolled back hides predictions without letting go of them", async () => {
+    const h = await confirmedPrompt();
+    h.type("s");
+    expect(h.frame().rows[0]).toBe("$ ls");
+    h.state.scrolledBack = true;
+    expect(patchCells(h.frame().patch)).toEqual([]);
+    h.state.scrolledBack = false;
+    expect(h.frame().rows[0]).toBe("$ ls");
+  });
+
+  test("Off predicts nothing", async () => {
+    const h = await confirmedPrompt({ mode: "off" });
+    h.type("s");
+    expect(h.frame().rows[0]).toBe("$ l");
+  });
+
+  test("Auto draws while the echo round trip is above 60 ms and stops only once it falls below 30 ms", async () => {
+    const quick = await confirmedPrompt({ mode: "auto", echoAfter: 20 });
+    quick.type("s");
+    expect(quick.frame().rows[0]).toBe("$ l");
+
+    const h = await confirmedPrompt({ mode: "auto", echoAfter: 100 });
+    const shown: boolean[] = [];
+    for (const key of "abcdefghijklm") {
+      h.type(key);
+      shown.push(patchCells(h.frame().patch).length > 0);
+      h.clock.advance(10);
+      h.server(key);
+      h.frame();
+    }
+    expect(shown).toEqual([...Array(12).fill(true), false]);
+  });
+});

@@ -520,6 +520,48 @@ test("the cursor stays on its row while a legacy view scrolled back still shows 
   }
 });
 
+test("a predicted patch paints its cells in the row's own style with the marker, the cursor where it puts it, and tells a screen reader only the row's own text", async () => {
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: (tag: string) => makeElement(tag) } });
+  const vt = await GhosttyVt.create(20, 3);
+  try {
+    vt.resize(20, 3, 8, 16);
+    const screen = makeElement("div");
+    const renderer = createRowsRenderer(screen as unknown as HTMLElement, vt, () => ({ fontFamily: "monospace", fontSize: 13, minimumContrastRatio: 4.5 }));
+    renderer.fit(20, 3, 8, 16);
+    renderer.draw(() => null, true, true);
+    const [row] = screen.children[0]!.children[1]!.children;
+    const cursor = screen.children[0]!.children[3]!;
+    const announcer = screen.children[0]!.children[4]!;
+    const predicted = () => [...row!.innerHTML.matchAll(/<span class="ghostty-predicted" style="([^"]*)">([^<]*)<\/span>/g)].map((m) => ({ style: m[1]!, text: m[2]! }));
+    const shown = () => row!.innerHTML.replace(/<[^>]*>/g, "").trimEnd();
+
+    // a highlighted field: the predicted cell takes the background of the cell it covers
+    vt.write("$ \x1b[48;2;17;34;51ml   \x1b[m\x1b[3D");
+    renderer.setPatch({ rows: new Map([[0, [{ x: 3, text: "s" }]]]), cursor: { x: 4, y: 0 } }, true);
+    expect(renderer.draw(() => null, true, true)).toBe(true);
+    expect(shown()).toBe("$ ls");
+    expect(predicted()).toEqual([{ style: expect.stringContaining("background:#112233"), text: "s" }]);
+    expect(predicted()[0]!.style).toContain("left:calc(var(--ghostty-cw)*3)");
+    expect(cursor.style["left"]).toBe("32px");
+    expect(announcer.textContent).toBe("$ l");
+
+    // the patch alone changed: the row is drawn again although libghostty reports nothing new
+    renderer.setPatch({ rows: new Map(), cursor: null }, true);
+    expect(renderer.draw(() => null, true, true)).toBe(true);
+    expect([shown(), predicted()]).toEqual(["$ l", []]);
+    expect(cursor.style["left"]).toBe("24px");
+    expect(renderer.draw(() => null, true, true)).toBe(false);
+
+    // with the marker off, a predicted cell is drawn as the row's own text
+    renderer.setPatch({ rows: new Map([[0, [{ x: 3, text: "s" }]]]), cursor: { x: 4, y: 0 } }, false);
+    renderer.draw(() => null, true, true);
+    expect([shown(), predicted()]).toEqual(["$ ls", []]);
+    renderer.dispose();
+  } finally {
+    vt.dispose();
+  }
+});
+
 test("a picture is placed and sized in CSS pixels from the engine's placement in the pixels of the cell it was given", () => {
   Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: (tag: string) => makeElement(tag) } });
   const hadWindow = Object.getOwnPropertyDescriptor(globalThis, "window");

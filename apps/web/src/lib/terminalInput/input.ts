@@ -7,6 +7,8 @@ import { C0 } from "./controls.ts";
 import { evaluateKeyboardEvent, KeyboardResultType } from "./keyboard.ts";
 import { TerminalMouse } from "./mouse.ts";
 import { detectInputPlatform, type InputPlatform } from "./platform.ts";
+import { EchoPredictor, type PredictionPatch, type PredictiveEcho } from "./predict.ts";
+import { pageTimers } from "../secretScreen.ts";
 
 export interface TerminalInputModes {
   readonly applicationCursorKeys: boolean;
@@ -45,6 +47,11 @@ export interface TerminalInputHost {
   screenReaderMode?(): boolean;
   // Whether a masked prompt (a password's) is up now: nothing typed there is drawn after it is sent.
   secretUp?(): boolean;
+  // Whether the screen lets typing be drawn ahead of its echo (predict.ts): the normal screen, the cursor shown, no
+  // synchronized update. The setting that turns it on, and a frame for the predictor's own changes.
+  predictionOpen?(): boolean;
+  predictiveEcho?(): PredictiveEcho;
+  requestFrame?(): void;
   hasSelection?(): boolean;
   selectionText?(): string;
   selectAll?(): void;
@@ -86,6 +93,7 @@ export class TerminalInput {
   private readonly platform: InputPlatform;
   private readonly listeners = new AbortController();
   private readonly _composition: CompositionHelper;
+  private readonly predictor: EchoPredictor;
   private readonly mouse: TerminalMouse;
   private readonly dataEvent = new InputEventEmitter<string>();
   private readonly binaryEvent = new InputEventEmitter<string>();
@@ -137,6 +145,15 @@ export class TerminalInput {
     Object.assign(echo.style, viewStyle);
     this._composition = new CompositionHelper(textarea, view, echo, host, this.platform,
       (text, committed) => this.triggerData(text, true, committed), () => this.disableStdin);
+    this.predictor = new EchoPredictor({
+      cols: () => host.cols(),
+      cursor: () => host.cursor(),
+      cellText: (x, y) => host.cellText?.(x, y) ?? "",
+      cellWidth: (x, y) => host.cellWidth(x, y),
+      open: () => (host.predictionOpen?.() ?? false) && !(host.secretUp?.() ?? false) && !this._composition.isComposing,
+      mode: () => host.predictiveEcho?.() ?? "off",
+      requestFrame: () => host.requestFrame?.(),
+    }, pageTimers);
     this.container.append(textarea, view, echo);
     host.screen.append(this.container);
     this.bindEvents();
@@ -198,6 +215,13 @@ export class TerminalInput {
     this.cursorMoved();
   }
 
+  /** a key that left for the pane (terminalTyping.ts sendTyped); `predictable`: plain typing, drawn ahead of its echo */
+  public predictTyped(data: string, predictable: boolean): void { this.predictor.typed(data, predictable); }
+  /** the frame being drawn: what typing it draws ahead of the echo, judged against the screen it shows */
+  public predictFrame(): PredictionPatch { return this.predictor.frame(); }
+  /** a new attach or size: typing drawn ahead of its echo goes, and the next key waits for its echo */
+  public dropPredictions(): void { this.predictor.drop(); }
+
   public input(data: string, wasUserInput = true): void {
     this._composition.clearTextarea();
     this.triggerData(data, wasUserInput);
@@ -214,6 +238,7 @@ export class TerminalInput {
   /** the terminal was reset (another pane): a composition or key still pending is dropped, never sent to the new one */
   public reset(): void {
     this._composition.reset();
+    this.predictor.reset();
     this._textKey = undefined;
     this._keyAwaitsKeyPress = false;
     this._keyDownSeen = false;
@@ -235,6 +260,7 @@ export class TerminalInput {
   public dispose(): void {
     if (this.listeners.signal.aborted) return;
     this.listeners.abort();
+    this.predictor.drop();
     this.mouse.dispose();
     this._composition.reset();
     this._textKey = undefined;
@@ -284,6 +310,7 @@ export class TerminalInput {
     textarea.addEventListener("keypress", (ev) => this._keyPress(ev), capture);
     textarea.addEventListener("compositionstart", () => {
       if (!this.disableStdin) this.host.scrollOnUserInput?.();
+      this.predictor.drop();
       this._composition.compositionstart(true);
     }, { signal });
     textarea.addEventListener("compositionupdate", (ev) => this._composition.compositionupdate(ev), { signal });

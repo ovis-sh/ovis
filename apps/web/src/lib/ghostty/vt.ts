@@ -237,6 +237,11 @@ export class GhosttyVt {
     return this.engine.syncOutput();
   }
 
+  /** the program shows the cursor (DECTCEM) now; cursor() tells what the last frame drew */
+  cursorShown(): boolean {
+    return this.engine.cursorShown();
+  }
+
   mouseMode(): EngineModes["mouse"] {
     return this.engine.mouseMode();
   }
