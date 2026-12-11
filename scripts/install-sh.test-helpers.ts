@@ -38,8 +38,12 @@ export interface Sandbox {
   cleanup: () => void;
 }
 
+/** usual_hc_dirs with its folders outside HOME left out: an hc this PC has in /opt/homebrew/bin and the like is not the test's */
+const HOME_HC_DIRS = `usual_hc_dirs() { printf '%s\\n' "$HOME/.local/bin" "$HOME/.local/share/mise/shims" "$HOME/.nix-profile/bin" "$HOME/.cargo/bin"; }`;
+
 export function installerSandbox(functions: readonly string[], prefix: string, constants: readonly string[] = []): Sandbox {
-  const prelude = `set -eu\n${[...CONSTANTS, ...constants].map(constant).join("\n")}\n${functions.map(fn).join("\n")}\n`;
+  const hidden = functions.includes("usual_hc_dirs") ? `${HOME_HC_DIRS}\n` : "";
+  const prelude = `set -eu\n${[...CONSTANTS, ...constants].map(constant).join("\n")}\n${functions.map(fn).join("\n")}\n${hidden}`;
   const dir = mkdtempSync(join(tmpdir(), prefix));
   const system = join(dir, "system");
   mkdirSync(system);

@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { findHc, usualHcDirs } from "../apps/host/herdr-core/discovery.ts";
 import { fn, installerSandbox, ROOT } from "./install-sh.test-helpers.ts";
 
 /**
@@ -10,12 +11,35 @@ import { fn, installerSandbox, ROOT } from "./install-sh.test-helpers.ts";
  * install-runtime-default.test.ts's.
  */
 
-const { pc, sh, cleanup } = installerSandbox(["say", "fail", "kill_tree", "bounded", "is_core", "core_dirs", "saved_setting", "find_core", "on_path", "herdr_here", "system_apps", "herdr_app_here", "ovis_plugin_here", "hc_pin", "pick_runtime", "reads_default_runtime", "core_settings", "xml_text", "unit_text", "core_service", "export_core_settings", "install_core", "install_core_binary", "path_advice"], "ovis-install-core-", ["BIN_DIR"]);
+const { pc, sh, cleanup } = installerSandbox(["say", "fail", "kill_tree", "bounded", "is_core", "core_dirs", "saved_setting", "usual_hc_dirs", "find_core", "on_path", "herdr_here", "system_apps", "herdr_app_here", "ovis_plugin_here", "hc_pin", "pick_runtime", "reads_default_runtime", "core_settings", "xml_text", "unit_text", "core_service", "export_core_settings", "install_core", "install_core_binary", "path_advice"], "ovis-install-core-", ["BIN_DIR"]);
 afterAll(cleanup);
 
 const CORE = `[ "$1" = --version ] && echo "hc 0.1.17" || { echo "ran $*" >> "$(dirname "$0")/ran"; exit 1; }`;
 
 describe("find_core", () => {
+  it("takes an answering hc from the second PATH folder behind an unrelated hc, as the server's findHc does", async () => {
+    const { home, env } = pc();
+    const [first, second] = [join(home, "first"), join(home, "second")];
+    mkdirSync(first);
+    mkdirSync(second);
+    writeFileSync(join(first, "hc"), "#!/bin/sh\necho herbstclient 0.9\n", { mode: 0o755 });
+    writeFileSync(join(second, "hc"), `#!/bin/sh\n${CORE}\n`, { mode: 0o755 });
+    const path = { ...env, PATH: `${first}:${second}:${env["PATH"]}` };
+    expect(sh(`find_core && echo "CORE $core"`, path).out).toContain(`CORE ${second}/hc`);
+    expect((await findHc({ env: path, home, platform: process.platform, usualDirs: [], loginShellPath: async () => null }))?.bin).toBe(join(second, "hc"));
+  });
+
+  it("counts only a full `hc X.Y.Z`, as the server's hcVersion does", () => {
+    expect(sh(`find_core || echo NONE`, pc({ hc: `echo "hc 1.2"` }).env).out).toContain("NONE");
+    const pre = pc({ hc: `echo "hc 0.1.24-beta.1 (abc)"` });
+    expect(sh(`find_core && echo "CORE $core"`, pre.env).out).toContain(`CORE ${pre.bin}/hc`);
+  });
+
+  it("looks in the server's usual folders, NixOS's system profile among them", () => {
+    const { home, env } = pc();
+    expect(sh(`${fn("usual_hc_dirs")}\nusual_hc_dirs`, env).out.trimEnd().split("\n")).toEqual(usualHcDirs(home, "linux", env));
+  });
+
   it("takes herdr-core that answers `hc <version>`, asking it only --version", () => {
     const { bin, env } = pc({ "herdr-core": CORE });
     const result = sh(`find_core && echo "CORE $core"`, env);

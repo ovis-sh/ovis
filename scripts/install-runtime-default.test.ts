@@ -12,7 +12,7 @@ import { installerSandbox, ROOT, type Pc } from "./install-sh.test-helpers.ts";
  */
 
 const { pc, sh, cleanup } = installerSandbox(
-  ["say", "fail", "kill_tree", "bounded", "is_core", "core_dirs", "saved_setting", "find_core", "on_path", "herdr_here", "system_apps", "herdr_app_here", "ovis_plugin_here", "hc_pin", "pick_runtime"],
+  ["say", "fail", "kill_tree", "bounded", "is_core", "core_dirs", "saved_setting", "usual_hc_dirs", "find_core", "on_path", "herdr_here", "system_apps", "herdr_app_here", "ovis_plugin_here", "hc_pin", "pick_runtime"],
   "ovis-install-default-",
   ["BIN_DIR"],
 );
@@ -27,7 +27,7 @@ type Fixture = (at: Pc) => Record<string, string>;
 /** what install.sh picks (" + install" where it installs hc) and what the server picks, on one PC */
 async function choices(setup: Fixture, platform: "linux" | "darwin", hc: boolean): Promise<{ installer: string; server: string }> {
   const at = pc(hc ? { "herdr-core": CORE } : {});
-  const apps = join(at.home, "Applications");
+  const apps = join(at.home, "system-apps");
   const env = { ...at.env, ...setup(at) };
   const shell = sh(`os=${platform}; platform=${platform}-arm64; system_apps() { echo '${apps}'; }; ${STAND_IN}; pick_runtime; echo "RUNTIME $runtime"`, env).out;
   const installer = `${/RUNTIME (\S+)/.exec(shell)?.[1]}${shell.includes("INSTALL_HC") ? " + install" : ""}`;
@@ -47,7 +47,7 @@ describe("the runtime a Linux or macOS PC gets by itself", () => {
   it("is the Herdr app's herdr-core where its hc answers, and herdr where none does: the installer installs no hc for it", async () => {
     const apps: [string, Fixture, "linux" | "darwin"][] = [
       ["the Herdr app", ({ home }) => dir(join(home, ".local", "share", "herdr-app")), "linux"],
-      ["the Herdr app in the system folder", ({ home }) => dir(join(home, "Applications", "Herdr.app")), "darwin"],
+      ["the Herdr app in the system folder", ({ home }) => dir(join(home, "system-apps", "Herdr.app")), "darwin"],
     ];
     for (const [name, setup, platform] of apps) {
       expect({ name, ...(await choices(setup, platform, true)) }).toEqual({ name, installer: "herdr-core", server: "herdr-core" });
@@ -104,6 +104,7 @@ describe("herdr_here, herdr_app_here and ovis_plugin_here", () => {
       ({ home }) => ({ OVIS_HERDR_BIN: join(home, "gone") }),
       ({ home }) => dir(join(home, ".local", "share", "herdr-app")),
       ({ home }) => dir(join(home, "Applications", "Herdr.app")),
+      ({ home }) => dir(join(home, "system-apps", "Herdr.app")),
       ({ home }) => dir(join(home, ".config", "herdr-app")),
       ({ home }) => ({ ...dir(join(home, "xdg", "herdr-app")), XDG_CONFIG_HOME: join(home, "xdg") }),
       ({ home }) => dir(join(home, ".local", "share", "ovis", "plugin")),
@@ -113,7 +114,7 @@ describe("herdr_here, herdr_app_here and ovis_plugin_here", () => {
     for (const [setupIndex, setup] of setups.entries()) {
       for (const platform of ["linux", "darwin"] as const) {
         const at = pc();
-        const apps = join(at.home, "Applications");
+        const apps = join(at.home, "system-apps");
         const env = { ...at.env, ...setup(at) };
         const server = runtimeTraces({ env, home: at.home, platform, systemAppDirs: [apps] });
         const shell = sh(`os=${platform}; system_apps() { echo '${apps}'; }; herdr_here && echo TUI; herdr_app_here && echo APP; ovis_plugin_here && echo PLUGIN; echo DONE`, env).out;
