@@ -48,7 +48,7 @@ export interface DialogReader {
   id: string;
   agents: readonly string[];
   priority: number;
-  kind?: "result" | undefined;
+  kind?: "result";
   echoOf?(line: string, command: string): boolean;
   chromeStart?(lines: string[]): number;
   parse(screen: string, ctx: ReaderContext): ParsedPrompt | null;
