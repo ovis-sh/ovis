@@ -1,10 +1,6 @@
 {
   "withoutExactOptionalPropertyTypes": [
-    "apps/web/tsconfig.web.json",
-    "packages/crypto/vendor/paseo-e2ee/tsconfig.json",
-    "tsconfig.json",
-    "tsconfig.server.json",
-    "tsconfig.tools.json"
+    "packages/crypto/vendor/paseo-e2ee/tsconfig.json"
   ],
   "withoutOtherFlags": {
     "packages/crypto/vendor/paseo-e2ee/tsconfig.json": {
