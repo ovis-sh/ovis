@@ -972,17 +972,20 @@ runner_idle() {
 # (a slot reserved for main can wait for hours), and the job it then takes misses what the new image has. No look from
 # outside proves that such a runner is not taking a job at that moment; GitHub's own answer does. Once the runner is
 # seen idle, its registration is removed: GitHub refuses that (422, "is still running a job") for a runner it has given
-# a job, and a runner without a registration is given none and ends its listener. So only after GitHub removed it, and
-# with no Runner.Worker in the container looked at, is that container stopped, by its id, never a later one of the
-# slot's name; its slot then starts the next runner on the image image_ready chose. A runner GitHub keeps, or one that
-# could not be looked at, keeps its registration and its labels and goes on taking jobs: the next refresh looks again.
-# The stop of a container whose registration is gone is retried by its slot (stop_deregistered), so a failed one leaves
-# no slot without a runner, with --once too.
+# a job, and a runner without a registration is given none and ends its listener, and its container with it. The
+# launcher never stops or kills such a container, not even at its own stop (cleanup): a job GitHub had handed it just
+# before may start its Runner.Worker at any moment after any look from outside, and runs to its end (--ephemeral). The
+# container is only recorded as retiring (retiring.<id>, when); its slot starts the next runner on the image
+# image_ready chose once it has ended, and retiring_note warns once it has run RETIRE_WARN_SECONDS past the removal. A
+# runner GitHub keeps, or one that could not be looked at, keeps its registration and its labels and goes on taking
+# jobs: the next refresh looks again.
+RETIRE_WARN_SECONDS=1800
 swap_idle_runners() {
   local slot name id have
   image_ready || return 0
   for slot in $(seq 1 "$COUNT"); do
     name="${PREFIX}${slot}"
+    retiring_note "$name"
     id="" have=""
     # no container in the slot: nothing to read, and read's failure ends no refresh
     read -r id have < <(docker container inspect -f '{{.Id}} {{.Image}}' "$name" 2>/dev/null) || true
@@ -992,24 +995,33 @@ swap_idle_runners() {
       echo "[image] $name: GitHub kept its registration (a job of its, or no answer): it keeps running, and the next refresh looks again" >&2
       continue
     fi
-    : > "$STATE_DIR/deregistered.$id"
-    echo "[image] $name is idle on another image ($have): GitHub removed its registration, so that it takes no job" >&2
-    stop_deregistered "$name" || echo "[image] $name is not stopped yet: its slot stops it once no job runs in it" >&2
+    date +%s > "$STATE_DIR/retiring.$id"
+    echo "[image] $name is idle on another image ($have): GitHub removed its registration, so it takes no job; the slot waits for it to end on its own" >&2
   done
 }
 
-# Stops the slot's container $1 when it is one whose registration swap_idle_runners removed and no Runner.Worker runs in
-# it; true only when it did. The swap calls it, and the slot while it waits for that container to end.
-stop_deregistered() {
-  local id have age
+# The id of the slot's container $1 when it is one whose registration swap_idle_runners removed, in RETIRING_ID.
+retiring() {
+  local have
+  RETIRING_ID=""
   [ -n "$STATE_DIR" ] || return 1
-  read -r id have < <(docker container inspect -f '{{.Id}} {{.Image}}' "$1" 2>/dev/null) || return 1
-  [ -n "$id" ] && [ -e "$STATE_DIR/deregistered.$id" ] || return 1
-  age="$(worker_age "$id")" || return 1
-  [ -z "$age" ] || return 1
-  docker stop -t 30 "$id" >/dev/null 2>&1 || return 1
-  rm -f "$STATE_DIR/deregistered.$id"
-  echo "[image] $1 stopped: its slot starts the next runner on the image of the default branch's tree" >&2
+  # no container retiring at all: nothing to ask docker
+  compgen -G "$STATE_DIR/retiring.*" >/dev/null || return 1
+  read -r RETIRING_ID have < <(docker container inspect -f '{{.Id}} {{.Image}}' "$1" 2>/dev/null) || return 1
+  [ -n "$RETIRING_ID" ] && [ -e "$STATE_DIR/retiring.$RETIRING_ID" ]
+}
+
+# Says once that the slot's retiring container $1 still runs RETIRE_WARN_SECONDS after its registration was removed;
+# never stops it.
+retiring_note() {
+  local since
+  retiring "$1" || return 0
+  [ ! -e "$STATE_DIR/retiring.$RETIRING_ID.warned" ] || return 0
+  since="$(cat "$STATE_DIR/retiring.$RETIRING_ID" 2>/dev/null)" || return 0
+  case "$since" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$(( $(date +%s) - since ))" -ge "$RETIRE_WARN_SECONDS" ] || return 0
+  : > "$STATE_DIR/retiring.$RETIRING_ID.warned" || true
+  echo "[image] $1 still runs $(( ($(date +%s) - since) / 60 )) minutes after GitHub removed its registration: a job runs in it, or its listener did not end. It is left to end on its own." >&2
 }
 
 slot_loop() {
@@ -1022,8 +1034,7 @@ slot_loop() {
     # register the same runner name (--replace) and take that job's registration, so wait for it to end.
     # One that is not running (created, or stopped without --rm's removal) would hold the name forever.
     while running="$(docker container inspect -f '{{.State.Running}}' "$name" 2>/dev/null)"; do
-      # one whose registration the swap removed is stopped here if the swap's own stop failed
-      [ "$running" = true ] && { stop_deregistered "$name" || sleep 5; continue; }
+      [ "$running" = true ] && { retiring_note "$name"; sleep 5; continue; }
       echo "[$name] removing a container left in this slot's name that is not running" >&2
       docker rm -f "$name" >/dev/null 2>&1 || true
       break
@@ -1121,6 +1132,9 @@ cleanup() {
     [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
   done
   for slot in $(seq 1 "$COUNT"); do
+    # a retiring container (swap_idle_runners) is left to end on its own: a job may run in it, and the next launcher's
+    # slot waits for it as for any container an earlier launcher left
+    if retiring "${PREFIX}${slot}"; then continue; fi
     docker stop -t 30 "${PREFIX}${slot}" >/dev/null 2>&1 || true
   done
   wait 2>/dev/null || true
