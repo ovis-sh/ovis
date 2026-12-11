@@ -75,7 +75,7 @@ const PLANTS: Plant[] = [
  * root and the tools project, which the build does not list): each is built as typecheck builds, then checked alone.
  */
 const CHECKED_PLANTS: readonly Plant[] = [
-  { what: "a server test sets an optional property to undefined", file: "apps/host/core/socket.test.ts", code: "export const planted: { optional?: string } = { optional: undefined };",
+  { what: "a server test sets an optional property to undefined", file: "apps/host/account/account-devices.test.ts", code: "export const planted: { optional?: string } = { optional: undefined };",
     fails: "tsconfig.json", error: "TS2375" },
   { what: "a repository script sets an optional property to undefined", file: "scripts/browser-page.ts", code: "export const planted: { optional?: string } = { optional: undefined };",
     fails: "tsconfig.tools.json", error: "TS2375" },
@@ -210,7 +210,7 @@ describe("bun run typecheck's environments", () => {
       const built = buildAll(root);
       expect(built.outcome.failing, built.output).toEqual([]);
       const checked = TYPECHECK_PROJECTS.map(([project]) => ({ project, ...run(root, ["--bun", "tsc", "-p", project, "--noEmit", "--pretty", "false"]) }));
-      expect(checked.filter(({ output }) => /\berror TS\d+:/.test(output)).map(({ project }) => project)).toEqual([plant.fails]);
+      expect(checked.filter(({ output }) => /\berror TS\d+:/.test(output)).map(({ project }): string => project)).toEqual([plant.fails]);
       expect(checked.find(({ project }) => project === plant.fails)!.output).toContain(`error ${plant.error}:`);
     }), LIMIT);
   }
