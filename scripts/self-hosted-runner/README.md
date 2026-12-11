@@ -44,9 +44,9 @@ Self-hosted jobs never download a browser (`scripts/ci-chromium.sh`), so a job w
 Which runners update their image by themselves:
 
 - `run.sh` launchers with the host caches on (the PC's, hosthatch, old-desktop) build the image of the default branch's `scripts/self-hosted-runner` within about a minute of the merge, and start no new runner until it is built ([The runner image follows the default branch](#the-runner-image-follows-the-default-branch)). A launcher with `--no-cache` does not: `--build` builds from the launcher's own copy of this directory (`~/.local/share/ovis-ci-runner` on the PC), so copy main's `scripts/self-hosted-runner` there first, then restart it with `--build`.
-- Cloud VM runners (`vm-runner.sh`) never do. Only `setup` builds their image, from public main, and running it again rebuilds the image in place. On each VM: `~/vm-runner.sh setup`. A copy of `vm-runner.sh` older than this folder's must be replaced first.
+- Cloud VM runners (`vm-runner.sh supervise`) do too, from public main read without credentials (`git ls-remote`, then a depth-1 fetch of main's trees only when it moved). Before each listener starts, and once a minute while it waits for a job, the supervisor compares the tree of main's `scripts/self-hosted-runner` with the image's `org.ovis.runner-tree` label and main's `vm-runner.sh` with `~/vm-runner.sh`. When either differs and the VM is idle (no `~/.ovis-ci/busy`, no job named in the listener's output, no `dori heavy` run on its slot), it removes the idle listener, replaces `~/vm-runner.sh` with main's copy (by rename) and runs that copy, builds the image labelled with its tree, and only then starts the next listener. A failed build of a tree is tried again after 30 minutes. Each step goes to `~/.ovis-ci/runner.log`. To check now instead of within the minute, at idle: `~/vm-runner.sh refresh`; `~/vm-runner.sh refresh force` rebuilds even an image of main's tree. A VM whose `vm-runner.sh` predates this needs `~/vm-runner.sh setup` once with main's copy, and the restart of its supervisor (`~/vm-runner.sh stop && ~/vm-runner.sh ensure`, when `~/.ovis-ci/busy` is absent).
 
-Either way a runner that is already listening for a job keeps the container, and so the image, it started with, until it takes a job and ends. Replace one that holds no job: on a VM, when `~/.ovis-ci/busy` is absent, `~/vm-runner.sh stop && ~/vm-runner.sh ensure`. On a `run.sh` host, `docker rm -f <container>` for an idle slot's runner, and the slot starts a fresh one from the new image. A job handed to it in the moment between fails and needs a re-run.
+Either way a runner that is already listening for a job keeps the container, and so the image, it started with, until it takes a job and ends, except a VM's, which the refresh replaces. To replace one that holds no job on a `run.sh` host, `docker rm -f <container>` for an idle slot's runner, and the slot starts a fresh one from the new image. A job handed to it in the moment between fails and needs a re-run.
 
 The check covers, on every host that takes browser jobs (each `run.sh` host, with every launcher on it, `run-pr.sh` included, and each VM in `ovis-vm-runners.service`'s list), both what the next runner starts from and what already waits:
 
@@ -63,7 +63,7 @@ for c in $(docker ps -q); do
 done
 ```
 
-On a host with the caches on, the image's tree must also be main's: `docker image inspect -f '{{index .Config.Labels "org.ovis.runner-tree"}}' herdr-ci-runner:local` equals `git rev-parse origin/main:scripts/self-hosted-runner` after a fetch. Images built with `--build` or by `vm-runner.sh setup` carry no such label; for those the browser list is the check.
+On a host with the caches on, the image's tree must also be main's: `docker image inspect -f '{{index .Config.Labels "org.ovis.runner-tree"}}' herdr-ci-runner:local` equals `git rev-parse origin/main:scripts/self-hosted-runner` after a fetch. A VM's image (built by `vm-runner.sh setup` or its refresh) carries the label too. Images built with `--build` carry none; for those the browser list is the check.
 
 ### Runner version
 
@@ -213,6 +213,7 @@ gh api -X POST repos/ovis-sh/ovis/actions/runners/registration-token --jq .token
   | ssh vm 'vm-runner.sh register vm-NAME ovis-vm'  # once; the token goes in on stdin and is used once
 vm-runner.sh supervise                              # forever: one container per job (run.sh --once)
 vm-runner.sh ensure                                 # starts the supervisor in the background unless it runs
+vm-runner.sh refresh                                # at idle: rebuild now if main's scripts/self-hosted-runner moved
 ```
 
 The maintainer PC keeps them going and writes their heartbeat every minute:

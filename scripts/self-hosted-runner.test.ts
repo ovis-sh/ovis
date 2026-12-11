@@ -2528,6 +2528,130 @@ PATH="\${PATH#*:}" exec stat "$@"
   });
 });
 
+describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
+  const vmRunner = fileURLToPath(new URL("./self-hosted-runner/vm-runner.sh", import.meta.url));
+  const git = (cwd: string, ...args: string[]) => {
+    const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" });
+    expect(result.status).toBe(0);
+    return result.stdout.trim();
+  };
+
+  // A VM in a temp dir: ~/vm-runner.sh is this vm-runner.sh, main is a local repository holding the same copy, and
+  // sudo and docker are stand-ins; docker records its calls and keeps the image's org.ovis.runner-tree label in a file.
+  function vm(imageTree: (mainTree: string) => string) {
+    const dir = mkdtempSync(join(tmpdir(), "ovis-vm-runner-refresh-"));
+    const home = join(dir, "home"), bin = join(dir, "bin"), main = join(dir, "main");
+    mkdirSync(join(home, ".ovis-ci"), { recursive: true });
+    mkdirSync(bin);
+    mkdirSync(join(main, "scripts/self-hosted-runner"), { recursive: true });
+    copyFileSync(vmRunner, join(home, "vm-runner.sh"));
+    copyFileSync(vmRunner, join(main, "scripts/self-hosted-runner/vm-runner.sh"));
+    writeFileSync(join(main, "scripts/self-hosted-runner/Dockerfile"), "FROM scratch\n");
+    git(dir, "init", "-q", "-b", "main", main);
+    git(main, "config", "uploadpack.allowFilter", "true");
+    git(main, "add", "-A");
+    git(main, "commit", "-qm", "main");
+    const tree = () => git(main, "rev-parse", "HEAD:scripts/self-hosted-runner");
+    const label = join(dir, "image-label"), calls = join(dir, "docker-calls");
+    writeFileSync(label, `${imageTree(tree())}\n`);
+    writeFileSync(join(bin, "sudo"), '#!/bin/sh\n[ "$1" = -n ] && shift\nexec "$@"\n');
+    writeFileSync(join(bin, "docker"), `#!/bin/bash
+echo "$*" >> "${calls}"
+case "$1 \${2:-}" in
+  "image inspect") cat "${label}" ;;
+  build*) while [ $# -gt 0 ]; do [ "$1" = --label ] && echo "\${2#org.ovis.runner-tree=}" > "${label}"; shift; done ;;
+esac
+`);
+    chmodSync(join(bin, "sudo"), 0o755);
+    chmodSync(join(bin, "docker"), 0o755);
+    const refresh = (source = `file://${main}`) => {
+      const result = spawnSync("bash", [join(home, "vm-runner.sh"), "refresh"], {
+        encoding: "utf8",
+        timeout: 30_000,
+        env: { PATH: [bin, process.env.PATH].join(delimiter), HOME: home, TMPDIR: dir, OVIS_RUNNER_SOURCE: source, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+      });
+      const docker = existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter((line) => line && line !== "info" && !line.startsWith("image inspect")) : [];
+      writeFileSync(calls, "");
+      const log = existsSync(join(home, ".ovis-ci/runner.log")) ? readFileSync(join(home, ".ovis-ci/runner.log"), "utf8") : "";
+      return { status: result.status, stderr: result.stderr, docker, log, label: readFileSync(label, "utf8").trim() };
+    };
+    return { dir, home, main, tree, refresh, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  }
+
+  it("builds nothing while a job holds the VM", () => {
+    const v = vm(() => "an-older-tree");
+    try {
+      writeFileSync(join(v.home, ".ovis-ci/busy"), "");
+      const run = v.refresh();
+      expect(run.status).toBe(0);
+      expect(run.docker).toEqual([]);
+      expect(run.label).toBe("an-older-tree");
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("keeps the listener and the image of main's tree", () => {
+    const v = vm((tree) => tree);
+    try {
+      const run = v.refresh();
+      expect(run.status).toBe(0);
+      expect(run.docker).toEqual([]);
+      expect(run.log).toBe("");
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("replaces the idle listener and builds the image of main's new tree, labelled with it", () => {
+    const v = vm(() => "an-older-tree");
+    try {
+      const run = v.refresh();
+      expect(run.status).toBe(0);
+      expect(run.docker[0]).toBe("rm -f ovis-vm-job");
+      expect(run.docker[1]).toStartWith(`build -q --label org.ovis.runner-tree=${v.tree()} -t herdr-ci-runner:local `);
+      expect(run.docker).toHaveLength(2);
+      expect(run.label).toBe(v.tree());
+      expect(run.log).toContain("replacing the idle listener");
+      // the next check finds the image current
+      expect(v.refresh().docker).toEqual([]);
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("logs a failed read of main and builds nothing", () => {
+    const v = vm(() => "an-older-tree");
+    try {
+      const run = v.refresh(`file://${join(v.dir, "gone")}`);
+      expect(run.status).toBe(1);
+      expect(run.docker).toEqual([]);
+      expect(run.label).toBe("an-older-tree");
+      expect(run.log).toContain("refresh: could not read main");
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("swaps in main's vm-runner.sh and runs it to build", () => {
+    const v = vm((tree) => tree);
+    try {
+      const newer = `${readFileSync(vmRunner, "utf8")}# a newer copy\n`;
+      writeFileSync(join(v.main, "scripts/self-hosted-runner/vm-runner.sh"), newer);
+      git(v.main, "commit", "-qam", "newer");
+      const run = v.refresh();
+      expect(run.status).toBe(0);
+      expect(readFileSync(join(v.home, "vm-runner.sh"), "utf8")).toBe(newer);
+      expect(existsSync(join(v.home, "vm-runner.sh.new"))).toBe(false);
+      expect(run.log).toMatch(/replaced \S+\/vm-runner\.sh with main \w+'s vm-runner\.sh; running it/);
+      expect(run.docker.filter((call) => call.startsWith("build "))).toEqual([expect.stringContaining(`org.ovis.runner-tree=${v.tree()} `)]);
+      expect(run.label).toBe(v.tree());
+    } finally {
+      v.cleanup();
+    }
+  });
+});
+
 describe("self-hosted runner image", () => {
   // Self-hosted jobs never download a browser (scripts/ci-chromium.sh): the lockfile's playwright-core finds its
   // Chromium only if the image installed that version's.

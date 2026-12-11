@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# vm-runner.sh setup | register <name> <labels> | supervise | ensure | stop   (on a cloud VM, as a user with passwordless sudo)
+# vm-runner.sh setup | register <name> <labels> | supervise | ensure | refresh [force] | stop   (on a cloud VM, as a user
+# with passwordless sudo)
 #   setup      docker.io, dockerd (no systemd: started here), image herdr-ci-runner:local built from public main's
 #              scripts/self-hosted-runner (the same Dockerfile, pins and job-started.sh guard as this PC's runners)
 #   register   reads a registration token on stdin (never in argv or env), runs config.sh once in a throwaway container
@@ -8,13 +9,23 @@
 #              docker network, tmpfs /w and /tmp, all 4 CPUs, the per-host check caps of a 4-vCPU machine
 #   ensure     starts the supervisor in the background unless it runs (these VMs have no systemd: the maintainer PC
 #              calls it every few minutes, README "Cloud VM runners")
+#   refresh    the check the supervisor makes at idle every minute, now: when main's scripts/self-hosted-runner is not
+#              the tree the image was built from, or main's vm-runner.sh is not this one, the idle listener goes and
+#              both are updated from main (refresh_runner); `refresh force` rebuilds even an image of main's tree
 #   stop       stops the supervisor and the running job container
 # Sharing the VM with `dori heavy` (ovis-remote-run, one run at a time under the flock ~/ovis-remote/locks/slot.1): no
 # runner is offered while that run holds the slot, and while a job runs ~/.ovis-ci/busy exists, which the heavy pool
 # reads as "busy" (its probe fails and its run waits), so a job and a heavy run do not share the 4 vCPUs.
 set -euo pipefail
+# this copy and how it was started: a refresh that replaces it runs the new copy the same way
+SELF=$(readlink -f "$0") ARGS=("$@")
 IMAGE=herdr-ci-runner:local VOL=ovis-vm-cred NET=bridge LOG=$HOME/.ovis-ci/runner.log
-BUSY=$HOME/.ovis-ci/busy HEAVY_SLOT=$HOME/ovis-remote/locks/slot.1
+BUSY=$HOME/.ovis-ci/busy HEAVY_SLOT=$HOME/ovis-remote/locks/slot.1 JOB_OUT=$HOME/.ovis-ci/job.out
+# the public repository the image and this script come from, read without credentials
+SOURCE=${OVIS_RUNNER_SOURCE:-https://github.com/ovis-sh/ovis.git}
+# held while a refresh or setup builds; main-seen caches "commit tree blob" of the last main read; refresh-failed names a
+# tree whose build failed (retried after 30 minutes)
+REFRESH_LOCK=$HOME/.ovis-ci/refresh.lock MAIN_SEEN=$HOME/.ovis-ci/main-seen REFRESH_FAILED=$HOME/.ovis-ci/refresh-failed
 # held by the supervisor for its whole life: one supervisor per VM, and how `ensure` knows one runs
 SUPERVISOR_LOCK=$HOME/.ovis-ci/supervise.lock
 mkdir -p "$HOME/.ovis-ci"
@@ -69,6 +80,81 @@ hook_up() {
   for _ in $(seq 50); do [ -S "$HOOK_SOCKET_DIR/docker.sock" ] && break; sleep 0.2; done
   [ -S "$HOOK_SOCKET_DIR/docker.sock" ] && hook_proxy_pid >/dev/null && sudo -n chmod 0666 "$HOOK_SOCKET_DIR/docker.sock"
 }
+note() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$LOG" >&2; }
+# No job holds the VM: no busy mark, no job named in the listener's output, no heavy run on its slot
+vm_idle() {
+  [ ! -e "$BUSY" ] && ! grep -qs 'Running job:' "$JOB_OUT" && { [ ! -e "$HEAVY_SLOT" ] || flock -n "$HEAVY_SLOT" true; }
+}
+# Builds the image, labelled org.ovis.runner-tree with the tree it came from (as run.sh's), and on a CI-only VM the hook
+# test's image and proxy, from a fresh clone of public main. When main's vm-runner.sh is not this one it first swaps it
+# in (whole, by rename) and runs it with this run's arguments instead.
+build_from_main() {
+  local src tree t
+  src=$(mktemp -d)
+  if ! git clone -q --depth 1 "$SOURCE" "$src"; then note "could not clone $SOURCE; the image is not rebuilt"; rm -rf "$src"; return 1; fi
+  if ! cmp -s "$src/scripts/self-hosted-runner/vm-runner.sh" "$SELF"; then
+    if ! { install -m 0755 "$src/scripts/self-hosted-runner/vm-runner.sh" "$SELF.new" && mv -f "$SELF.new" "$SELF"; }; then
+      note "could not replace $SELF with main's vm-runner.sh"; rm -rf "$src" "$SELF.new"; return 1
+    fi
+    note "replaced $SELF with main $(git -C "$src" rev-parse --short HEAD)'s vm-runner.sh; running it"
+    rm -rf "$src"; exec "$SELF" "${ARGS[@]}"
+  fi
+  tree=$(git -C "$src" rev-parse HEAD:scripts/self-hosted-runner) t=$SECONDS
+  if ! sudo -n docker build -q --label "org.ovis.runner-tree=$tree" -t "$IMAGE" "$src/scripts/self-hosted-runner" >/dev/null; then
+    note "building $IMAGE from main's tree $tree failed"; rm -rf "$src"; return 1
+  fi
+  # the hook test's Docker API (CI-only VMs only start it): the hook test's image, built here from main's Dockerfile
+  # (a job builds nothing), and root's copies of the proxy and of the bun that image pins, which jobs cannot change
+  if [ -f "$CI_ONLY" ]; then
+    sudo -n docker build -q -t "$HOOK_IMAGE" -f "$src/scripts/self-hosted-runner/hook-test.Dockerfile" "$src/scripts/self-hosted-runner" >/dev/null \
+      && sudo -n mkdir -p /opt/ovis-hook-proxy \
+      && sudo -n install -m 0644 -o 0 -g 0 "$src/scripts/self-hosted-runner/hook-docker-proxy.ts" "$HOOK_PROXY" \
+      && sudo -n docker run --rm --network none --user 0:0 -v /opt/ovis-hook-proxy:/out --entrypoint sh "$HOOK_IMAGE" \
+        -c 'install -m 0755 -o 0 -g 0 "$(command -v bun)" /out/bun' \
+      || { note "the hook test's proxy or image could not be installed"; rm -rf "$src"; return 1; }
+  fi
+  note "built $IMAGE in $((SECONDS - t)) s from main $(git -C "$src" rev-parse --short HEAD) (scripts/self-hosted-runner $tree)"
+  rm -rf "$src"
+}
+# Keeps this VM's runner on public main's scripts/self-hosted-runner, at idle only (vm_idle, checked again just before
+# the listener goes). main is read without credentials: git ls-remote every time (git's HTTP protocol, not the API's
+# rate limit), and only when main moved a depth-1 fetch of its trees, no blobs, which names the folder's tree and this
+# script's blob. When the image's label or this script differs, the idle listener goes (a job handed to it in that
+# moment fails and needs a re-run) and build_from_main runs before the supervisor starts the next one. Returns 1,
+# logged, when main could not be read or the build failed; a failed build of a tree is tried again after 30 minutes.
+refresh_runner() {
+  local rc=0
+  exec 8>"$REFRESH_LOCK"; flock 8
+  refresh_locked "${1:-}" || rc=$?
+  exec 8>&-
+  return "$rc"
+}
+refresh_locked() {
+  local force=$1 head seen="" tree="" blob="" have g
+  vm_idle || return 0
+  head=$(git ls-remote "$SOURCE" refs/heads/main | cut -f1)
+  [ -n "$head" ] || { note "refresh: could not read main from $SOURCE; no rebuild"; return 1; }
+  read -r seen tree blob 2>/dev/null < "$MAIN_SEEN" || true
+  if [ "$head" != "$seen" ]; then
+    g=$(mktemp -d)
+    if ! { git init -q --bare "$g" && git -C "$g" fetch -q --depth 1 --filter=blob:none "$SOURCE" refs/heads/main \
+        && head=$(git -C "$g" rev-parse FETCH_HEAD) && tree=$(git -C "$g" rev-parse "$head:scripts/self-hosted-runner") \
+        && blob=$(git -C "$g" rev-parse "$head:scripts/self-hosted-runner/vm-runner.sh"); }; then
+      rm -rf "$g"; note "refresh: could not fetch main's scripts/self-hosted-runner from $SOURCE; no rebuild"; return 1
+    fi
+    rm -rf "$g"; printf '%s %s %s\n' "$head" "$tree" "$blob" > "$MAIN_SEEN"
+  fi
+  have=$(sudo -n docker image inspect -f '{{index .Config.Labels "org.ovis.runner-tree"}}' "$IMAGE" 2>/dev/null || true)
+  [ "$force" != force ] && [ "$have" = "$tree" ] && [ "$(git hash-object "$SELF")" = "$blob" ] && return 0
+  if [ "$force" != force ] && [ "$(cat "$REFRESH_FAILED" 2>/dev/null)" = "$tree" ] && [ -n "$(find "$REFRESH_FAILED" -mmin -30)" ]; then
+    return 1
+  fi
+  vm_idle || return 0
+  note "refresh: main's scripts/self-hosted-runner is $tree, the image's ${have:-unlabelled}; replacing the idle listener"
+  sudo -n docker rm -f ovis-vm-job >/dev/null 2>&1
+  build_from_main || { echo "$tree" > "$REFRESH_FAILED"; return 1; }
+  rm -f "$REFRESH_FAILED"
+}
 dockerd_up() {
   sudo -n docker info >/dev/null 2>&1 && return 0
   (sudo -n nohup dockerd >/tmp/dockerd.log 2>&1 &)
@@ -98,24 +184,13 @@ firewall() {
     done
   done
 }
-case "${1:?setup|register|supervise|stop}" in
+case "${1:?setup|register|supervise|ensure|refresh|stop}" in
   setup)
     command -v docker >/dev/null || sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io >/dev/null
     dockerd_up
-    src=$(mktemp -d); git clone -q --depth 1 https://github.com/ovis-sh/ovis.git "$src"
-    t=$SECONDS; sudo -n docker build -q -t "$IMAGE" "$src/scripts/self-hosted-runner" >/dev/null
-    echo "image built in $((SECONDS - t)) s from main $(git -C "$src" rev-parse --short HEAD)"
-    # the hook test's Docker API (CI-only VMs only start it): the hook test's image, built here from main's Dockerfile
-    # (a job builds nothing), and root's copies of the proxy and of the bun that image pins, which jobs cannot change
-    if [ -f "$CI_ONLY" ]; then
-      sudo -n docker build -q -t "$HOOK_IMAGE" -f "$src/scripts/self-hosted-runner/hook-test.Dockerfile" "$src/scripts/self-hosted-runner" >/dev/null \
-        && sudo -n mkdir -p /opt/ovis-hook-proxy \
-        && sudo -n install -m 0644 -o 0 -g 0 "$src/scripts/self-hosted-runner/hook-docker-proxy.ts" "$HOOK_PROXY" \
-        && sudo -n docker run --rm --network none --user 0:0 -v /opt/ovis-hook-proxy:/out --entrypoint sh "$HOOK_IMAGE" \
-          -c 'install -m 0755 -o 0 -g 0 "$(command -v bun)" /out/bun' \
-        || { echo "the hook test's proxy or image could not be installed" >&2; rm -rf "$src"; exit 1; }
-    fi
-    rm -rf "$src"
+    exec 8>"$REFRESH_LOCK"; flock 8
+    build_from_main
+    exec 8>&-
     firewall
     sudo -n docker volume create "$VOL" >/dev/null
     sudo -n docker run --rm --network none --user 0:0 -v "$VOL:/cred" --entrypoint sh "$IMAGE" -c 'chown 1001:1001 /cred && chmod 700 /cred' ;;
@@ -135,13 +210,16 @@ case "${1:?setup|register|supervise|stop}" in
     echo "$$" > "$HOME/.ovis-ci/runner.pid"
     # a job container a killed supervisor left keeps its busy mark until it ends
     sudo -n docker wait ovis-vm-job >/dev/null 2>&1
-    rm -f "$BUSY"
+    rm -f "$BUSY"; : > "$JOB_OUT"
     while :; do
       dockerd_up || { sleep 30; continue; }
-      # never a job without the firewall
-      firewall || { echo "$(date -u +%FT%TZ) firewall could not be applied; no job taken" >> "$LOG"; sleep 30; continue; }
       # a heavy run holds the VM: offer no runner until it ends
       if [ -e "$HEAVY_SLOT" ] && ! flock -n "$HEAVY_SLOT" true; then sleep 15; continue; fi
+      # every listener starts on main's image (waiting for a refresh or setup that builds it); this may run main's copy
+      # of this script instead
+      refresh_runner; checked=$SECONDS
+      # never a job without the firewall
+      firewall || { echo "$(date -u +%FT%TZ) firewall could not be applied; no job taken" >> "$LOG"; sleep 30; continue; }
       hook=()
       if [ -f "$CI_ONLY" ]; then
         # a CI-only VM takes a job only with the hook test's proxy and directory ready for it
@@ -151,7 +229,7 @@ case "${1:?setup|register|supervise|stop}" in
       fi
       sudo -n docker wait ovis-vm-job >/dev/null 2>&1
       started=$SECONDS
-      out=$HOME/.ovis-ci/job.out
+      out=$JOB_OUT
       # emptied here, not by the job's redirection: the busy check below must never read the last job's output
       : > "$out"
       echo "$(date -u +%FT%TZ) job container start" >> "$LOG"
@@ -166,6 +244,8 @@ case "${1:?setup|register|supervise|stop}" in
       # the runner prints this line when GitHub hands it a job; from then until the container ends the VM is busy
       while kill -0 "$job" 2>/dev/null; do
         [ -e "$BUSY" ] || ! grep -qs 'Running job:' "$out" || touch "$BUSY"
+        # once a minute while the listener idles: when main moved on, it goes and the image is rebuilt
+        (( SECONDS - checked < 60 )) || { refresh_runner; checked=$SECONDS; }
         sleep 2
       done
       wait "$job"; rc=$?
@@ -177,12 +257,17 @@ case "${1:?setup|register|supervise|stop}" in
       # whose listener ended on an error (a removed registration, a session conflict), waits longer each time
       if (( SECONDS - started < 30 )) && { (( rc != 0 )) || ! grep -q 'Running job:' "$out" \
            || grep -qE 'terminated error|Session Conflict|unknown error code' "$out"; }; then wait_s=$(( ${wait_s:-3} * 2 > 300 ? 300 : ${wait_s:-3} * 2 )); else wait_s=3; fi
+      # an ended job's output (kept in the log) no longer marks the VM busy for the next refresh
+      : > "$out"
       sleep "$wait_s"
     done ;;
   ensure)
     if ! flock -n "$SUPERVISOR_LOCK" true; then echo running; exit 0; fi
-    (setsid nohup "$(readlink -f "$0")" supervise </dev/null >>"$HOME/.ovis-ci/supervise.log" 2>&1 &)
+    (setsid nohup "$SELF" supervise </dev/null >>"$HOME/.ovis-ci/supervise.log" 2>&1 &)
     echo started ;;
+  refresh)
+    dockerd_up
+    refresh_runner "${2:-}" ;;
   stop)
     [ -f "$HOME/.ovis-ci/runner.pid" ] && kill "$(cat "$HOME/.ovis-ci/runner.pid")" 2>/dev/null || true
     sudo -n docker rm -f ovis-vm-job >/dev/null 2>&1 || true; rm -f "$HOME/.ovis-ci/runner.pid" "$BUSY"
