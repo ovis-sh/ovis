@@ -58,9 +58,11 @@ test("two rows whose hashes are equal but whose content is not never share a slo
   const slots = new RowSlots<string>(3, (a, b) => a === b);
   const assign = (list: string) => slots.assign([0, 1, 2], () => 7, (y) => list[y]!);
   assign("abc");
+  const [a, b, c]: number[] = [0, 1, 2].map((y) => slots.slotOf(y));
   const plan = assign("bcd");
-  // b and c moved up and keep their slots; d is new and is encoded, not drawn from a slot holding something else
-  expect(encoded(plan)).toEqual([2]);
+  // b and c moved up and keep their slots; d is new and is written into the slot a gave up
+  expect(plan).toEqual([[2, a!]]);
+  expect([0, 1, 2].map((y) => slots.slotOf(y))).toEqual([b!, c!, a!]);
   const again = assign("xyz");
   expect(encoded(again)).toEqual([0, 1, 2]);
 });
@@ -75,6 +77,25 @@ test("a row drawn from a slot that already holds its content is told what the sl
   slots.assign([0, 1, 2], (y) => next[y]!.text.charCodeAt(0), (y) => next[y]!, (y, held) => kept.set(y, held));
   expect([...kept]).toEqual([[0, first[1]!], [1, first[2]!]]);
   expect(kept.get(0)).toBe(first[1]);
+});
+
+test("rows handed over out of order are planned in row order, each with its own content", () => {
+  const slots = letters(4);
+  keyed(slots, "abcd");
+  const order = [3, 0, 2, 1], next = "wxyz";
+  const plan = slots.assign(order, (y) => next.charCodeAt(y), (y) => next[y]!);
+  expect(encoded(plan)).toEqual([0, 1, 2, 3]);
+  // each written slot now holds its row's letter: the same letters again are all kept
+  expect(keyed(slots, "wxyz")).toEqual([]);
+});
+
+test("a row handed over twice in one call is looked at once", () => {
+  const slots = letters(3);
+  keyed(slots, "abc");
+  const next = "bde";
+  slots.assign([0, 0, 1, 2], (y) => next.charCodeAt(y), (y) => next[y]!);
+  expect(new Set([0, 1, 2].map((y) => slots.slotOf(y))).size).toBe(3);
+  expect(keyed(slots, "bde")).toEqual([]);
 });
 
 test("after a reset every changed row is encoded again", () => {
