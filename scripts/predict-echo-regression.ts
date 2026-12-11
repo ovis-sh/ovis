@@ -152,36 +152,49 @@ async function flow(page: Page, label: string, desktop: boolean): Promise<void> 
   await settled(page, line + "x");
   console.log("ok", label, "keys after the line's first are drawn before their echo");
 
-  // echo off: nothing typed is drawn, in any frame, until Enter
-  for (const [command, prompt, name] of [
-    [`read -s -p 'Secret: ' s; echo "[$s]"`, "Secret: ", "read-s"],
-    [`python3 -c 'import getpass; print("[" + getpass.getpass("Pw: ") + "]")'`, "Pw: ", "getpass"],
-    [`read -n1 -p 'A: ' a; read -s -p 'B: ' s; echo "[$s]"`, "A: ", "read-n1-then-s"],
-  ] as const) {
+  // echo off: nothing typed is drawn, in any frame, until Enter. Each read has a secret and a result marker of its own, so
+  // an earlier read's result on the screen cannot end the frames looked at, and at least one frame must show the read waiting
+  const page_ = desktop ? "d" : "p";
+  for (const [i, [command, prompt, name]] of ([
+    [`read -s -p 'Secret: ' s; echo "[R0${page_}:$s]"`, "Secret: ", "read-s"],
+    [`python3 -c 'import getpass; print("[R1${page_}:" + getpass.getpass("Pw: ") + "]")'`, "Pw: ", "getpass"],
+    [`read -n1 -p 'A: ' a; read -s -p 'B: ' s; echo "[R2${page_}:$s]"`, "A: ", "read-n1-then-s"],
+  ] as const).entries()) {
+    const secret = `hunter${i}${page_}`;
+    const result = `[R${i}${page_}:${secret}]`;
     await freshLine(page, "e");
     await page.keyboard.press("Backspace");
     await page.keyboard.type(command);
+    await page.evaluate(() => window.__pe.hold());
     await page.keyboard.press("Enter");
-    // the program's own prompt, at a row's start: the command line typed above holds the same words
-    await page.waitForFunction(([selector, wanted]) => [...document.querySelectorAll(selector)].some((row) => row.textContent?.startsWith(wanted)), [ROWS, prompt] as const, WAIT);
+    const mark = await frames(page);
+    await page.evaluate(() => window.__pe.release());
+    // the program's own prompt, on the line being typed
+    const waiting = name === "read-n1-then-s" ? "A: qB:" : prompt.trimEnd();
+    await page.waitForFunction(([selector, wanted]) => {
+      const rows = [...document.querySelectorAll(selector)].map((row) => row.textContent ?? "");
+      return ([...rows].reverse().find((row) => row.trim() !== "")?.trimEnd() ?? "").startsWith(wanted);
+    }, [ROWS, prompt.trimEnd()] as const, WAIT);
     if (name === "read-n1-then-s") {
       await page.keyboard.press("q");
-      await page.waitForFunction((selector) => [...document.querySelectorAll(selector)].some((row) => row.textContent?.startsWith("A: qB: ")), ROWS, WAIT);
+      await settled(page, "A: qB:");
     }
-    const mark = await frames(page);
     const sent = await page.evaluate(() => window.__pe.inputs);
-    await page.keyboard.type("hunter2");
-    await inputsSent(page, sent + 7);
+    await page.keyboard.type(secret);
+    await inputsSent(page, sent + secret.length);
     await shot(`${name}-typed`);
     await page.keyboard.press("Enter");
-    await showing(page, "[hunter2]");
+    await showing(page, result);
     const seen = await framesSince(page, mark);
-    const before = seen.slice(0, seen.findIndex((frame) => frame.rows.some((row) => row.includes("[hunter2]"))));
+    const end = seen.findIndex((frame) => frame.rows.some((row) => row.includes(result)));
+    const before = seen.slice(0, end);
+    const active = before.filter((frame) => currentLine(frame.rows).startsWith(waiting));
+    assert.ok(end > 0 && active.length > 0, `${label} ${name}: frames drawn while the read waited (${before.length} before the result, ${active.length} waiting)`);
     noGuess(before, `${label} ${name}`);
-    const typedAfter = name === "read-n1-then-s" ? "A: qB: " : prompt;
-    assert.deepEqual(before.filter((frame) => frame.rows.some((row) => row.startsWith(typedAfter) && row.slice(typedAfter.length).trim() !== "")), [],
+    assert.deepEqual(active.filter((frame) => currentLine(frame.rows).slice(waiting.length).trim() !== ""), [],
       `${label} ${name}: no frame shows a typed character after the prompt`);
-    console.log("ok", label, name, "shows nothing typed");
+    assert.deepEqual(before.filter((frame) => frame.rows.some((row) => row.includes(secret))), [], `${label} ${name}: no frame shows the secret before its result`);
+    console.log("ok", label, name, "shows nothing typed in", active.length, "frames while it waited");
   }
 
   // the alternate screen: less and vim, each where installed (the pen-cc VMs carry vim alone)
@@ -224,12 +237,14 @@ async function flow(page: Page, label: string, desktop: boolean): Promise<void> 
   // a program that turns echo off and prints nothing: its keys are never guessed (the line editor is not reading)
   await freshLine(page, "e");
   await page.keyboard.press("Backspace");
-  await page.keyboard.type(`bash -c 'stty -echo; read x; stty echo; echo "[$x]"'`);
+  await page.keyboard.type(`bash -c 'stty -echo; read x; stty echo; echo "[R3${page_}:$x]"'`);
+  await page.evaluate(() => window.__pe.hold());
   await page.keyboard.press("Enter");
   mark = await frames(page);
-  await page.keyboard.type("hunter2");
+  await page.evaluate(() => window.__pe.release());
+  await page.keyboard.type(`silent${page_}`);
   await page.keyboard.press("Enter");
-  await showing(page, "[hunter2]");
+  await showing(page, `[R3${page_}:silent${page_}]`);
   noGuess(await framesSince(page, mark), `${label} silent echo off`);
   await shot("silent-echo-off");
   console.log("ok", label, "a program that turns echo off without a word gets no guess");
