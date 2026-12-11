@@ -23,6 +23,7 @@
       "path": "../../packages/protocol/tsconfig.web.json"
     }
   ],
+  "include": [],
   "files": [
     "worker.ts",
     "address.ts",
