@@ -56,6 +56,29 @@ try {
         Write-Output "no herdr-core server listens on session $session, so none is stopped; cores on other sessions keep running"
         exit 0
     }
+    # the hc the app's next start of its core runs (packages/hc/app-hc.ts selectedHc): the set bin\hc-current names,
+    # else the copy -Hc names, from before sets
+    $pointer = Join-Path $Data 'bin\hc-current'
+    if (Test-Path -LiteralPath $pointer -PathType Leaf) {
+        $name = [IO.File]::ReadAllText($pointer).TrimEnd("`n")
+        if ($name -cmatch '^hc-[A-Za-z0-9._-]{1,80}
+    $reply = (& $Hc server stop 2>$null | Out-String)
+    if ($LASTEXITCODE -eq 0 -and $reply.Contains('"stopped":true')) { Write-Output "the herdr-core server of session $session is stopped, with the terminals in it; cores on other sessions keep running" }
+    elseif ($LASTEXITCODE -eq 0 -and $reply.Contains('"stopped":false')) { Write-Output "the herdr-core server of session $session had already ended; nothing was stopped" }
+    else { Write-Output "could not stop the herdr-core server of session $session (exit code $LASTEXITCODE); it may still run. $hand" }
+} catch {
+    Write-Output "could not check the herdr-core server of this install: $($_.Exception.Message). $hand"
+}
+exit 0
+ -and -not $name.Contains('..')) {
+            $set = Join-Path $Data "bin\$name\herdr-core.exe"
+            if (Test-Path -LiteralPath $set -PathType Leaf) { $Hc = $set }
+        }
+    }
+    if (-not (Test-Path -LiteralPath $Hc -PathType Leaf)) {
+        Write-Output "this install has no copy of hc, so the herdr-core server of session $session is not stopped. $hand"
+        exit 0
+    }
     $env:HC_SESSION = $session
     $env:HC_SOCKET = $pipe
     $reply = (& $Hc server stop 2>$null | Out-String)

@@ -23,6 +23,21 @@ app_session() {
   [ "${#name}" -gt 64 ] || printf '%s\n' "$name"
 }
 
+# the hc the app's next start of its core runs, as packages/hc/app-hc.ts selectedHc finds it: the set bin/hc-current
+# names, else the copy in bin from before sets; nothing when neither is there
+app_hc() {
+  local bin="$1/bin" name
+  if [ -f "$bin/hc-current" ] && [ "$(wc -c < "$bin/hc-current")" -eq "$(tr -d '\000' < "$bin/hc-current" | wc -c)" ] 2>/dev/null; then
+    name="$(cat -- "$bin/hc-current" 2>/dev/null)"
+    case "$name" in
+      hc-*[!A-Za-z0-9_.-]* | *..* | hc-. | hc-) ;;
+      hc-*) [ "${#name}" -gt 83 ] || { [ -f "$bin/$name/herdr-core" ] && { printf '%s\n' "$bin/$name/herdr-core"; return 0; }; } ;;
+    esac
+  fi
+  [ -f "$bin/herdr-core" ] && printf '%s\n' "$bin/herdr-core"
+  return 0
+}
+
 # the folder's trailing slashes dropped, as path.join leaves them
 session_socket() {
   local session="$1" run="${XDG_RUNTIME_DIR:-}" dir
@@ -153,7 +168,7 @@ uid="$(printf '%s' "$entry" | cut -d: -f3)"
 home="$(printf '%s' "$entry" | cut -d: -f6)"
 [ "$uid" != 0 ] || exit 0
 data="$home/.config/Ovis"
-hc="$data/bin/herdr-core"
+hc="$(app_hc "$data")"
 [ -n "$user" ] && [ -x "$hc" ] || exit 0
 
 runtime="/run/user/$uid"

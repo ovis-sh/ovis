@@ -7,6 +7,7 @@
  * same way (app-session.test.ts holds them to it).
  */
 import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { MAX_CONFIG_BYTES } from "./config-file.ts";
 import { plainSession, sessionSocket } from "./core-socket.ts";
@@ -44,11 +45,11 @@ export const appOwnsSession = (session: string, recorded: string | null): boolea
   recorded !== null && plainSession(recorded) !== null && recorded !== "default" && session === recorded;
 
 /**
- * What a running core where hc in an environment reaches is to the app: positively its own (`app`, at `socket`, whose
- * `identity` is one spelling of it, held by the one process `pid`), none there, or not known to be its own (`unknown`,
- * and why). Only `app` lets the server ask that core for a restart, over a line that reaches that very process.
+ * What a running core where hc in an environment reaches is to the app: positively its own (`app`, at `socket`), none
+ * there, or not known to be its own (`unknown`, and why). Only of `app` does Settings say a newer hc of the app's
+ * waits for its next start (apps/host/herdr-core/newer-hc.ts).
  */
-export type AppCore = { kind: "app"; socket: string; identity: string; pid: number } | { kind: "none" } | { kind: "unknown"; reason: string };
+export type AppCore = { kind: "app"; socket: string } | { kind: "none" } | { kind: "unknown"; reason: string };
 
 type Env = Record<string, string | undefined>;
 
@@ -78,15 +79,24 @@ export function appCore(env: Env, recorded: string | null, platform: NodeJS.Plat
   if (holders.length !== 1) return unknown(holders.length === 0 ? "no process is seen to hold the listener" : "more than one process holds the listener");
   const pid = holders[0]!;
   if (!servesSession(pid, session, identity, platform)) return unknown(`process ${pid} does not serve session ${session} there by its own environment`);
-  return { kind: "app", socket, identity, pid };
+  return { kind: "app", socket };
 }
 
 /**
- * Whether hc in `env` reaches the session it names at that session's own address for certain: no HC_SOCKET, and a
- * config that names no socket (configMayNameSocket). Only then does a start there say anything about that session.
+ * Whether the core hc in `env` reaches is the one the app's removal will find for the session it names, so that a
+ * record of that session (writeAppSession) means that core: no HC_SOCKET, a config that names no socket for certain
+ * (configMayNameSocket), and that session's own socket the very one before-remove.sh and stop-ovis-core.ps1 work out.
+ * On Linux they work it out in a clean environment, under the account's home and /run/user/<uid> where that folder is
+ * there, so a launch under another runtime or state folder is not one they would find; elsewhere under the user's own
+ * home and name.
  */
-export function reachesOwnAddress(env: Env, platform: NodeJS.Platform = process.platform): boolean {
-  return !env["HC_SOCKET"] && !configMayNameSocket(configFile(env, platform));
+export function removableAddress(env: Env, platform: NodeJS.Platform = process.platform): boolean {
+  if (env["HC_SOCKET"] || configMayNameSocket(configFile(env, platform))) return false;
+  const session = env["HC_SESSION"]?.trim() || APP_SESSION;
+  const user = userInfo();
+  const run = platform === "linux" && existsSync(`/run/user/${user.uid}`) ? `/run/user/${user.uid}` : null;
+  const remover = platform === "linux" ? { HOME: user.homedir, ...(run === null ? {} : { XDG_RUNTIME_DIR: run }) } : { HOME: user.homedir, USERNAME: process.env["USERNAME"] };
+  return sameSocket(sessionSocket(session, { env, platform })) === sameSocket(sessionSocket(session, { env: remover, home: user.homedir, platform, userRuntimeDir: run }));
 }
 
 /** Windows lists pipes but cannot say which session the server behind one serves: listed (or a case-only twin), never the app's for certain */
