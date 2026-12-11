@@ -2528,10 +2528,11 @@ PATH="\${PATH#*:}" exec stat "$@"
   });
 });
 
-describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
+// Linux only: the supervisor reads the script it runs from /proc
+describe.skipIf(process.platform !== "linux")("cloud VM runner refresh", () => {
   const vmRunner = fileURLToPath(new URL("./self-hosted-runner/vm-runner.sh", import.meta.url));
   const which = (name: string) => spawnSync("bash", ["-c", `command -v ${name}`], { encoding: "utf8" }).stdout.trim();
-  const realGit = which("git"), realReadlink = which("readlink"), realSleep = which("sleep"), realTimeout = which("timeout");
+  const realGit = which("git"), realReadlink = which("readlink"), realSleep = which("sleep"), realTimeout = which("timeout"), realBun = process.execPath;
   const OLD = "a".repeat(40);
   const git = (cwd: string, ...args: string[]) => {
     const result = spawnSync(realGit, ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
@@ -2539,12 +2540,16 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     return result.stdout.trim();
   };
   const fake = (lines: string[]) => ["#!/bin/bash", ...lines, ""].join("\n");
-  // sudo runs docker and only records the rest (the root-owned hook files; iptables, where a refresh may try to replace
-  // the script through the refresh lock, as one does). docker records its calls and keeps each image in a file, its
-  // org.ovis.runner-tree label and the build that made it, so a rebuild under the same tag gets another id; its
-  // containers' users of an image are the ids listed in the file users; its job container records whether the refresh
-  // lock was held when it was created, or never answers. timeout gives a create two seconds. git is the real one, which
-  // can move main once ls-remote answered; readlink can replace the script just after bash opened it; sleep records
+  // sudo runs docker, starts the hook proxy, runs the reading commands for real and the writing ones too but only on
+  // paths in the test's own directory (the hook root, OVIS_VM_HOOK_ROOT) or /proc, root's install options left out; it
+  // only records the rest
+  // (the loop filesystem, iptables, where a refresh may try to replace the script through the refresh lock, as one
+  // does). docker records its calls and keeps each image in a file, its org.ovis.runner-tree label and the build that
+  // made it, which is its id, so a rebuild under the same tag gets another id and a tag the same one; its containers'
+  // users of an image are the ids listed in the file users; its job container records whether the refresh lock was
+  // held when it was created, or never answers, as can its rm; the bun it installs is the real one. timeout gives a
+  // create or an rm two seconds. git is the real one, which can move main once ls-remote answered; readlink can replace
+  // the script just after bash opened it; sleep waits out the script's own sub-second polls, and otherwise records
   // whether the refresh lock was held and ends the supervisor that called it, so a supervisor run ends at its first wait.
   const SUDO = fake([
     '[ "$1" = -n ] && shift',
@@ -2556,24 +2561,35 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     'fi',
     // no firewall rule is there yet: a check (-C) finds none, so each is added once
     '[ "$1 $2" = "iptables -C" ] && exit 1',
-    'exit 0',
+    '[ "$1" = setsid ] && exec "$@"',
+    'case "$1" in cat | tr | test | find | mkdir | install | rm | mv | kill | chmod) ;; *) exit 0 ;; esac',
+    'args=(); skip=0',
+    'for a in "$@"; do',
+    '  if (( skip )); then skip=0; continue; fi',
+    '  [ "$1" = install ] && { [ "$a" = -o ] || [ "$a" = -g ]; } && { skip=1; continue; }',
+    '  case "$1:$a" in cat:* | tr:* | test:* | find:* | *:"$FAKE_DIR"/* | *:/proc/*) ;; *:/*) echo "sudo refused $a" >> "$FAKE_DIR/calls"; exit 0 ;; esac',
+    '  args+=("$a")',
+    'done',
+    'exec "${args[@]}"',
   ]);
   const DOCKER = fake([
     'echo "$*" >> "$FAKE_DIR/calls"',
     'img() { echo "$FAKE_DIR/images/${1//[:\\/]/_}"; }',
     'case "$1" in',
     '  wait) [ -e "$FAKE_DIR/swap-on-wait" ] && mv -f "$FAKE_DIR/swap-on-wait" "$HOME/vm-runner.sh"; exit 0 ;;',
-    '  image) fmt=$4; shift 4; rc=0',
-    '    for tag; do f=$(img "$tag"); if [ ! -f "$f" ]; then rc=1',
-    '      elif [[ $fmt == *"{{.Id}}"* ]]; then echo "sha256:${f##*/}-$(sed -n 2p "$f")"; else sed -n 1p "$f"; fi; done',
+    '  image) [ "$3" = -f ] && { fmt=$4; shift 4; } || { fmt=; shift 2; }; rc=0',
+    '    for tag; do f=$(img "$tag"); if [ ! -f "$f" ] || grep -qsx "$tag" "$FAKE_DIR/uninspectable"; then rc=1',
+    '      elif [[ $fmt == *"{{.Id}}"* ]]; then echo "sha256:img-$(sed -n 2p "$f")"; elif [ -n "$fmt" ]; then sed -n 1p "$f"; else echo "[{}]"; fi; done',
     '    exit $rc ;;',
-    '  images) if [[ $* == *"{{.Tag}}"* ]]; then ls "$FAKE_DIR/images" | sed -n "s/^${@: -1}_//p"; else ls "$FAKE_DIR/images" | sed "s/_/:/"; fi ;;',
+    '  images) if [ "$2" = -q ]; then [ -f "$(img "$3")" ] && echo "img-$(sed -n 2p "$(img "$3")")"',
+    '    elif [[ $* == *"{{.Tag}}"* ]]; then ls "$FAKE_DIR/images" | sed -n "s/^${@: -1}_//p"; else ls "$FAKE_DIR/images" | sed "s/_/:/"; fi ;;',
     '  build) shift; label=; tag=; file=',
     '    while [ $# -gt 0 ]; do case "$1" in --label) label=${2#org.ovis.runner-tree=}; shift ;; -t) tag=$2; shift ;; -f) file=$2; shift ;; esac; shift; done',
     '    [[ $file == *hook-test* && -e $FAKE_DIR/fail-hook ]] && exit 1',
     '    n=$(( $(cat "$FAKE_DIR/builds" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE_DIR/builds"',
     '    printf "%s\\nbuild%s\\n" "$label" "$n" > "$(img "$tag")" ;;',
-    '  tag) cp "$(img "$2")" "$(img "$3")" ;;',
+    '  tag) [ -e "$FAKE_DIR/fail-tag" ] && exit 1; cp "$(img "$2")" "$(img "$3")" ;;',
+    '  rm) [ -e "$FAKE_DIR/hang-rm" ] && [ "$2" = ovis-vm-job ] && exec "$REAL_SLEEP" 25 ;;',
     '  rmi) shift; for tag; do rm -f "$(img "$tag")"; done ;;',
     '  ps) all="$*"; [[ $all == *ancestor=* ]] && grep -qx "${all##*ancestor=}" "$FAKE_DIR/users" 2>/dev/null && echo c0ffee ;;',
     '  container) echo "Error response from daemon: No such container: ovis-vm-job" >&2; exit 1 ;;',
@@ -2581,7 +2597,9 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     '    flock -n "$HOME/.ovis-ci/refresh.lock" true && echo "listener with the lock free" >> "$FAKE_DIR/calls" || echo "listener with the lock held" >> "$FAKE_DIR/calls" ;;',
     '  run) case "$*" in',
     '      *"--entrypoint awk"*) echo 192.0.2.53 ;;',
-    '      *ovis-hook-test*) [ -e "$FAKE_DIR/fail-bun" ] && exit 1 ;;',
+    '      *ovis-hook-test*) [ -e "$FAKE_DIR/fail-bun" ] && exit 1',
+    '        out=; prev=; for a; do [ "$prev" = -v ] && [[ $a == *:/out ]] && out=${a%:/out}; prev=$a; done',
+    '        [ -n "$out" ] && ln -sf "$REAL_BUN" "$out/bun" ;;',
     '    esac ;;',
     'esac',
     'exit 0',
@@ -2612,8 +2630,9 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     String.raw`fi`,
   ]);
   const READLINK = fake(['[ -e "$FAKE_DIR/swap-on-readlink" ] && mv -f "$FAKE_DIR/swap-on-readlink" "$HOME/vm-runner.sh"', 'exec "$REAL_READLINK" "$@"']);
-  const TIMEOUT = fake(['case "$*" in *" docker create "*) shift; set -- 2 "$@" ;; esac', 'exec "$REAL_TIMEOUT" "$@"']);
+  const TIMEOUT = fake(['case "$*" in *" docker create "* | *" docker rm "*) shift; set -- 2 "$@" ;; esac', 'exec "$REAL_TIMEOUT" "$@"']);
   const SLEEP = fake([
+    'case "$1" in 0.*) exec "$REAL_SLEEP" "$1" ;; esac',
     'flock -n "$HOME/.ovis-ci/refresh.lock" true && echo "slept with the refresh lock free" >> "$FAKE_DIR/calls" || echo "slept with the refresh lock held" >> "$FAKE_DIR/calls"',
     "kill -TERM $PPID",
   ]);
@@ -2623,10 +2642,14 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
   function vm(options: { gen?: "old" | "current"; ciOnly?: boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "ovis-vm-runner-refresh-"));
     const home = join(dir, "home"), bin = join(dir, "bin"), work = join(dir, "work"), folder = join(work, "scripts/self-hosted-runner");
-    for (const path of [join(home, ".ovis-ci"), bin, folder, join(dir, "images"), join(home, "ovis-remote")]) mkdirSync(path, { recursive: true });
+    // root: where the hook test's root-owned paths go (no /opt/ovis-hook-proxy yet, as on a VM that never held one)
+    const root = join(dir, "root"), opt = join(root, "opt/ovis-hook-proxy");
+    for (const path of [join(home, ".ovis-ci"), bin, folder, join(dir, "images"), join(home, "ovis-remote"), join(root, "var/lib"), join(root, "run")]) mkdirSync(path, { recursive: true });
     copyFileSync(vmRunner, join(home, "vm-runner.sh"));
     copyFileSync(vmRunner, join(folder, "vm-runner.sh"));
-    for (const file of ["Dockerfile", "hook-test.Dockerfile", "hook-docker-proxy.ts"]) writeFileSync(join(folder, file), "main\n");
+    for (const file of ["Dockerfile", "hook-test.Dockerfile"]) writeFileSync(join(folder, file), "main\n");
+    // the proxy, as far as the supervisor can tell: it listens on its socket until it is ended
+    writeFileSync(join(folder, "hook-docker-proxy.ts"), 'require("node:net").createServer().listen(process.argv[process.argv.indexOf("--listen") + 1]);\n');
     if (options.ciOnly) writeFileSync(join(home, "ovis-remote/ci-only"), "");
     git(dir, "init", "-q", "-b", "main", work);
     git(work, "add", "-A");
@@ -2648,9 +2671,14 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     // a complete generation of tree t, id <t>-1, as a refresh (or an earlier version's setup, herdr-ci-runner:local)
     // leaves it
     const publish = (t: string) => {
-      writeFileSync(imageFile(`herdr-ci-runner:gen-${t}-1`), `${t}\npublished\n`);
-      writeFileSync(imageFile("herdr-ci-runner:local"), `${t}\npublished\n`);
-      if (options.ciOnly) writeFileSync(imageFile(`ovis-hook-test:gen-${t}-1`), "\npublished\n");
+      writeFileSync(imageFile(`herdr-ci-runner:gen-${t}-1`), `${t}\npublished-runner\n`);
+      writeFileSync(imageFile("herdr-ci-runner:local"), `${t}\npublished-runner\n`);
+      if (options.ciOnly) {
+        writeFileSync(imageFile(`ovis-hook-test:gen-${t}-1`), "\npublished-hook\n");
+        mkdirSync(join(opt, `gen-${t}-1`), { recursive: true });
+        copyFileSync(join(folder, "hook-docker-proxy.ts"), join(opt, `gen-${t}-1/hook-docker-proxy.ts`));
+        symlinkSync(realBun, join(opt, `gen-${t}-1/bun`));
+      }
       writeFileSync(join(home, ".ovis-ci/generation"), `${t}-1\n`);
     };
     if (options.gen) publish(options.gen === "old" ? OLD : tree());
@@ -2669,7 +2697,7 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
         timeout: 30_000,
         env: {
           PATH: [bin, process.env.PATH].join(delimiter), HOME: home, TMPDIR: dir, FAKE_DIR: dir,
-          REAL_GIT: realGit, REAL_READLINK: realReadlink, REAL_SLEEP: realSleep, REAL_TIMEOUT: realTimeout,
+          REAL_GIT: realGit, REAL_READLINK: realReadlink, REAL_SLEEP: realSleep, REAL_TIMEOUT: realTimeout, REAL_BUN: realBun, OVIS_VM_HOOK_ROOT: root,
           GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
           GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.file://${source}.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/ovis-sh/ovis.git",
         },
@@ -2689,11 +2717,18 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     const image = (tag: string) => (existsSync(imageFile(tag)) ? readFileSync(imageFile(tag), "utf8") : undefined);
     const label = (tag: string) => image(tag)?.split("\n")[0];
     // the id the fake daemon gives an image
-    const idOf = (tag: string) => `sha256:${tag.replace(/[:/]/g, "_")}-${image(tag)?.split("\n")[1]}`;
-    // main's vm-runner.sh with a first line that, as supervise, records that it runs and ends
+    const idOf = (tag: string) => `sha256:img-${image(tag)?.split("\n")[1]}`;
+    // main's vm-runner.sh with a first line that, as supervise, records that it runs and whether it got the refresh lock
+    // with it (it must not), and ends
     const marked = () => {
       const [shebang, ...rest] = readFileSync(vmRunner, "utf8").split("\n");
-      return [shebang, '[ "${1:-}" = supervise ] && { echo "$$" > "$HOME/new-copy-supervises"; exit 0; }', ...rest].join("\n");
+      const line = '[ "${1:-}" = supervise ] && { flock -n "$HOME/.ovis-ci/refresh.lock" true && echo free > "$HOME/new-copy-supervises" || echo held > "$HOME/new-copy-supervises"; exit 0; }';
+      return [shebang, line, ...rest].join("\n");
+    };
+    // the hook proxy a supervisor started, ended if it still runs
+    const endProxy = () => {
+      const pid = Number(text(join(root, "run/ovis-hook-docker/proxy.pid")));
+      if (pid) try { process.kill(pid); } catch { /* already ended */ }
     };
     // ~/.ovis-ci/applied.tsv, one row of fields per applied generation
     const applied = () => text(join(home, ".ovis-ci/applied.tsv")).split("\n").filter(Boolean).map((row) => row.split("\t"));
@@ -2702,7 +2737,7 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     // the API's answer as written, or the fake's own again (undefined); and the verdict the VM cached
     const answer = (kind: "runs" | "checks", body?: string) => (body === undefined ? rmSync(join(dir, `${kind}.json`), { force: true }) : writeFileSync(join(dir, `${kind}.json`), body));
     const cached = () => text(join(home, ".ovis-ci/main-verdict"));
-    return { dir, home, tree, head, commit, publish, run, refresh, generation, image, label, idOf, marked, applied, pin, verdict, answer, cached, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+    return { dir, home, root, opt, tree, head, commit, publish, run, refresh, generation, image, label, idOf, marked, applied, pin, verdict, answer, cached, cleanup: () => { endProxy(); rmSync(dir, { recursive: true, force: true }); } };
   }
   const builds = (calls: string[]) => calls.filter((call) => call.startsWith("build "));
   const verdictCalls = (calls: string[]) => calls.filter((call) => call.startsWith("curl "));
@@ -3067,10 +3102,48 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       // and the listener takes both its parts from it, by id
       expect(run.all).toContain(`image inspect -f {{.Id}} herdr-ci-runner:gen-${OLD}-1`);
       expect(run.all).toContain(`image inspect -f {{.Id}} ovis-hook-test:gen-${OLD}-1`);
-      expect(run.all.filter((call) => /^image inspect -f \{\{\.Id\}\} \S+$/.test(call) && call.includes(fresh))).toEqual([]);
       const proxy = run.all.find((call) => call.startsWith("sudo setsid "));
-      expect(proxy).toContain(`/opt/ovis-hook-proxy/gen-${OLD}-1/bun`);
-      expect(proxy).toContain(`sha256:ovis-hook-test_gen-${OLD}-1-published`);
+      expect(proxy).toContain(`${v.opt}/gen-${OLD}-1/bun`);
+      expect(proxy).toContain("sha256:img-published-hook");
+      // the proxy answered, and the listener was created on the old generation's runner image, then started
+      const create = run.all.find((call) => call.startsWith("create "));
+      expect(create).toContain(" sha256:img-published-runner -c ");
+      expect(create).toContain(`HOOK_DOCKER_HOST=unix://${v.root}/run/ovis-hook-docker/docker.sock`);
+      expect(run.all).toContain("start -a ovis-vm-job");
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("rebuilds a CI-only VM's generation whose hook image is gone, rather than calling it current", () => {
+    const v = vm({ gen: "current", ciOnly: true });
+    try {
+      rmSync(join(v.dir, "images", `ovis-hook-test_gen-${v.tree()}-1`));
+      const run = v.refresh();
+      expect(run.status).toBe(0);
+      expect(builds(run.calls)).toHaveLength(2);
+      expect(run.generation).not.toBe(`${v.tree()}-1`);
+      expect(v.image(`ovis-hook-test:gen-${run.generation}`)).toBeDefined();
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("names herdr-ci-runner:local on a later refresh when the build could not", () => {
+    const v = vm({ gen: "old" });
+    try {
+      writeFileSync(join(v.dir, "fail-tag"), "");
+      const built = v.refresh();
+      expect(builds(built.calls)).toHaveLength(1);
+      expect(treeOf(built.generation)).toBe(v.tree());
+      expect(built.log).toContain("could not be named herdr-ci-runner:local");
+      expect(v.label("herdr-ci-runner:local")).toBe(OLD);
+      rmSync(join(v.dir, "fail-tag"));
+      const repaired = v.refresh();
+      expect(repaired.status).toBe(0);
+      expect(builds(repaired.calls)).toEqual([]);
+      expect(repaired.calls).toContain(`tag herdr-ci-runner:gen-${built.generation} herdr-ci-runner:local`);
+      expect(v.idOf("herdr-ci-runner:local")).toBe(v.idOf(`herdr-ci-runner:gen-${built.generation}`));
     } finally {
       v.cleanup();
     }
@@ -3089,7 +3162,7 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       const [byContainer, byProxy, unused, live] = gens;
       // a container (created, running or stopped) of the first one's runner image, and a proxy run from the second's
       writeFileSync(join(v.dir, "users"), `${v.idOf(`herdr-ci-runner:gen-${byContainer}`)}\n`);
-      proxy = Bun.spawn(["bash", "-c", `exec -a /opt/ovis-hook-proxy/gen-${byProxy}/bun ${realSleep} 60`], { stdout: "ignore", stderr: "ignore" });
+      proxy = Bun.spawn(["bash", "-c", `exec -a ${v.opt}/gen-${byProxy}/bun ${realSleep} 60`], { stdout: "ignore", stderr: "ignore" });
       const run = v.run(["supervise"]);
       expect(run.generation).toBe(live);
       const removed = run.all.filter((call) => call.startsWith("rmi ") || /^sudo (rm|find) /.test(call)).join("\n");
@@ -3104,6 +3177,40 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       v.cleanup();
     }
   });
+
+  it("keeps an older generation whose listed image cannot be inspected", () => {
+    const v = vm();
+    try {
+      const gens: string[] = [];
+      for (const text of ["a", "b", "c"]) {
+        v.commit("Dockerfile", `${text}\n`);
+        expect(v.refresh().status).toBe(0);
+        gens.push(v.generation());
+      }
+      const [uninspectable, unused, live] = gens;
+      writeFileSync(join(v.dir, "uninspectable"), `herdr-ci-runner:gen-${uninspectable}\n`);
+      const run = v.run(["supervise"]);
+      expect(run.generation).toBe(live);
+      const removed = run.all.filter((call) => call.startsWith("rmi ")).join("\n");
+      expect(removed).toContain(`herdr-ci-runner:gen-${unused}`);
+      expect(removed).not.toContain(uninspectable);
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("lets the refresh lock go when removing the last job container does not answer", () => {
+    const v = vm({ gen: "current" });
+    try {
+      writeFileSync(join(v.dir, "hang-rm"), "");
+      const run = v.run(["supervise"]);
+      expect(run.log).toContain("removing the last job container ran out of time");
+      expect(run.all).toContain("slept with the refresh lock free");
+      expect(run.all.filter((call) => call.startsWith("create "))).toEqual([]);
+    } finally {
+      v.cleanup();
+    }
+  }, 20_000);
 
   it("lets the refresh lock go when the listener's container is not created in time", () => {
     const v = vm({ gen: "current" });
@@ -3141,7 +3248,8 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       // the refresh replaces the file while this supervisor waits out a container
       writeFileSync(join(v.dir, "swap-on-wait"), v.marked(), { mode: 0o755 });
       const run = v.run(["supervise"]);
-      expect(existsSync(join(v.home, "new-copy-supervises"))).toBe(true);
+      // the new copy runs, and without the refresh lock
+      expect(readFileSync(join(v.home, "new-copy-supervises"), "utf8").trim()).toBe("free");
       expect(run.status).toBe(0);
       expect(builds(run.calls)).toEqual([]);
     } finally {
@@ -3157,7 +3265,7 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       expect(run.all).toContain("refresh waited");
       expect(run.all).not.toContain("refresh replaced the script");
       expect(run.all).toContain("listener with the lock held");
-      expect(run.all).toContainEqual(expect.stringContaining(` sha256:herdr-ci-runner_gen-${v.tree()}-1-published -c `));
+      expect(run.all).toContainEqual(expect.stringContaining(" sha256:img-published-runner -c "));
     } finally {
       v.cleanup();
     }

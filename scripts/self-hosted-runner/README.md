@@ -56,7 +56,8 @@ The check covers, on every host that takes browser jobs (each `run.sh` host, wit
 Every line must show the new `chromium-<revision>` (the `browsers.json` of the new playwright-core names it), and the old one until step 3:
 
 ```sh
-# on a run.sh host; on a VM, the same with `sudo -n docker` for `docker`
+# on a run.sh host; on a VM, the same with `sudo -n docker` for `docker` and, in the first line, the image of the
+# generation the next listener starts from, herdr-ci-runner:gen-$(cat ~/.ovis-ci/generation), for herdr-ci-runner:local
 docker run --rm --entrypoint ls herdr-ci-runner:local /opt/playwright-browsers | tr '\n' ' '; echo ' (image)'
 for c in $(docker ps -q); do
   b=$(docker exec "$c" ls /opt/playwright-browsers 2>/dev/null) && echo "$(docker inspect -f '{{.Name}}' "$c"): $(echo $b)"

@@ -65,8 +65,12 @@ mkdir -p "$HOME/.ovis-ci"
 # is what the binds the proxy allows name.
 # Each generation's proxy and bun are root's, in HOOK_OPT/gen-<tree>. The job asks the proxy for HOOK_IMAGE by that
 # name; the proxy runs the generation's hook image, by the id it was started with.
-CI_ONLY=$HOME/ovis-remote/ci-only HOOK_DIR=/var/lib/ovis-hookjob HOOK_SOCKET_DIR=/run/ovis-hook-docker HOOK_OPT=/opt/ovis-hook-proxy
-HOOK_IMAGE=ovis-hook-test:vm HOOK_IMG=/var/lib/ovis-hookjob.img HOOK_SIZE=4G HOOK_INODES=400000
+# OVIS_VM_HOOK_ROOT puts these root-owned paths under a test's own directory (unset on a VM).
+HOOK_ROOT=${OVIS_VM_HOOK_ROOT:-}
+CI_ONLY=$HOME/ovis-remote/ci-only HOOK_DIR=$HOOK_ROOT/var/lib/ovis-hookjob HOOK_SOCKET_DIR=$HOOK_ROOT/run/ovis-hook-docker HOOK_OPT=$HOOK_ROOT/opt/ovis-hook-proxy
+HOOK_IMAGE=ovis-hook-test:vm HOOK_IMG=$HOOK_ROOT/var/lib/ovis-hookjob.img HOOK_SIZE=4G HOOK_INODES=400000
+# a daemon call that answers within a minute or fails (status 124 when it ran out of time)
+dk() { timeout 60 sudo -n docker "$@"; }
 # the proxy's process, by the pid it wrote when it started: running while that pid runs the proxy (of any generation,
 # or the unversioned one of an earlier version of this script)
 hook_proxy_pid() {
@@ -85,9 +89,9 @@ hook_down() {
     # the process this proxy was, by its pid: gone, or no job is taken
     ! sudo -n test -e "/proc/$pid" || return 1
   fi
-  sudo -n docker rm -f ovis-hook-kill-tests >/dev/null 2>&1
+  dk rm -f ovis-hook-kill-tests >/dev/null 2>&1
   # gone by the daemon's own answer: a list it gave without error, with no such container in it
-  local left; left=$(sudo -n docker ps -aq --filter 'name=^/ovis-hook-kill-tests$') || return 1
+  local left; left=$(dk ps -aq --filter 'name=^/ovis-hook-kill-tests$') || return 1
   [ -z "$left" ] || return 1
   if mountpoint -q "$HOOK_DIR"; then sudo -n umount "$HOOK_DIR" || return 1; fi
   sudo -n rm -rf "$HOOK_DIR" "$HOOK_SOCKET_DIR" "$HOOK_IMG"
@@ -246,7 +250,10 @@ build_from_main() {
   if ! { printf '%s\n' "$id" > "$GENERATION.new" && mv -f "$GENERATION.new" "$GENERATION"; }; then
     note "refresh: generation $id could not be recorded; the previous one stays"; rm -rf "$g"; return 1
   fi
-  sudo -n docker tag "$RUNNER_REPO:gen-$id" "$IMAGE" || note "refresh: could not name generation $id $IMAGE (no listener uses that name)"
+  # listeners use the generation already; register and setup use this name, which a later refresh gives again
+  if ! sudo -n docker tag "$RUNNER_REPO:gen-$id" "$IMAGE"; then
+    note "refresh: generation $id is in place but could not be named $IMAGE; a later refresh names it"; rm -rf "$g"; return 1
+  fi
   note "built generation $id in $((SECONDS - t)) s from commit ${head:0:9}"
   rm -rf "$g"
 }
@@ -254,28 +261,42 @@ build_from_main() {
 # GEN, read once, and its parts pinned by image id, RUN_IMAGE and on a CI-only VM RUN_HOOK_IMAGE; then older
 # generations go (prune_generations). A generation being built waits for the lock.
 select_generation() {
-  GEN=$(cat "$GENERATION" 2>/dev/null) && [[ $GEN =~ ^[0-9a-f]{40}-[0-9]+$ ]] \
-    && RUN_IMAGE=$(sudo -n docker image inspect -f '{{.Id}}' "$RUNNER_REPO:gen-$GEN") \
-    && { [ ! -f "$CI_ONLY" ] || RUN_HOOK_IMAGE=$(sudo -n docker image inspect -f '{{.Id}}' "$HOOK_REPO:gen-$GEN"); } || return 1
+  GEN=$(cat "$GENERATION" 2>/dev/null) && [[ $GEN =~ ^[0-9a-f]{40}-[0-9]+$ ]] && generation_complete "$GEN" \
+    && RUN_IMAGE=$(dk image inspect -f '{{.Id}}' "$RUNNER_REPO:gen-$GEN") \
+    && { [ ! -f "$CI_ONLY" ] || RUN_HOOK_IMAGE=$(dk image inspect -f '{{.Id}}' "$HOOK_REPO:gen-$GEN"); } || return 1
   prune_generations
   return 0
+}
+# Whether every part of generation $1 is there: its runner image, labelled with its tree, and on a CI-only VM its hook
+# image, proxy and bun. The same answer decides whether a refresh has anything to do and whether a listener may start.
+generation_complete() {
+  [ "$(dk image inspect -f '{{index .Config.Labels "org.ovis.runner-tree"}}' "$RUNNER_REPO:gen-$1" 2>/dev/null)" = "${1%-*}" ] \
+    && { [ ! -f "$CI_ONLY" ] || { dk image inspect "$HOOK_REPO:gen-$1" >/dev/null 2>&1 \
+      && sudo -n test -s "$HOOK_OPT/gen-$1/hook-docker-proxy.ts" && sudo -n test -x "$HOOK_OPT/gen-$1/bun"; }; }
 }
 # Removes each generation other than GEN that nothing uses, as the daemon and the process table say now: no container
 # (running, created or stopped) of its runner or hook image, by image id, and no process run from its proxy directory.
 # Whatever cannot be confirmed (a list that fails) is kept.
+# A VM that never held a hook proxy has no HOOK_OPT, which lists no generation; one that exists but cannot be listed
+# stops the pruning. A tag the daemon lists but cannot inspect keeps its generation.
 prune_generations() {
-  local names old id in_use users
-  names=$({ sudo -n docker images --format '{{.Tag}}' "$RUNNER_REPO" && sudo -n docker images --format '{{.Tag}}' "$HOOK_REPO" \
-    && sudo -n find "$HOOK_OPT" -mindepth 1 -maxdepth 1 -name 'gen-*' -printf '%f\n'; } 2>/dev/null) || return 0
+  local names old tag id in_use users listed
+  names=$({ dk images --format '{{.Tag}}' "$RUNNER_REPO" && dk images --format '{{.Tag}}' "$HOOK_REPO" \
+    && { [ ! -d "$HOOK_OPT" ] || sudo -n find "$HOOK_OPT" -mindepth 1 -maxdepth 1 -name 'gen-*' -printf '%f\n'; }; } 2>/dev/null) || return 0
   for old in $(printf '%s\n' "$names" | grep -E '^gen-[0-9a-f]{40}-[0-9]+$' | grep -vx "gen-$GEN" | sort -u); do
     in_use=0
-    for id in $(sudo -n docker image inspect -f '{{.Id}}' "$RUNNER_REPO:$old" "$HOOK_REPO:$old" 2>/dev/null); do
-      users=$(sudo -n docker ps -aq --filter "ancestor=$id") || { in_use=1; break; }
-      [ -z "$users" ] || { in_use=1; break; }
+    for tag in "$RUNNER_REPO:$old" "$HOOK_REPO:$old"; do
+      if id=$(dk image inspect -f '{{.Id}}' "$tag" 2>/dev/null); then
+        users=$(dk ps -aq --filter "ancestor=$id") || { in_use=1; break; }
+        [ -z "$users" ] || { in_use=1; break; }
+      else
+        listed=$(dk images -q "$tag") || { in_use=1; break; }
+        [ -z "$listed" ] || { in_use=1; break; }
+      fi
     done
     pgrep -f "$HOOK_OPT/$old/" >/dev/null; [ $? = 1 ] || in_use=1
     (( in_use )) && continue
-    sudo -n docker rmi "$RUNNER_REPO:$old" "$HOOK_REPO:$old" >/dev/null 2>&1
+    dk rmi "$RUNNER_REPO:$old" "$HOOK_REPO:$old" >/dev/null 2>&1
     sudo -n rm -rf "${HOOK_OPT:?}/$old"
   done
 }
@@ -312,7 +333,12 @@ refresh_locked() {
   # this script is current when it is the commit's copy, or the pinned commit's copy was kept out (pin-script-kept)
   if [ "$force" != force ] && [ "${have%-*}" = "$M_TREE" ] \
       && { [ "$(git hash-object "$SELF")" = "$M_BLOB" ] || { [ -n "$pin" ] && [ "$(cat "$PIN_KEPT" 2>/dev/null)" = "$pin" ]; }; } \
-      && [ "$(sudo -n docker image inspect -f '{{index .Config.Labels "org.ovis.runner-tree"}}' "$RUNNER_REPO:gen-$have" 2>/dev/null)" = "$M_TREE" ]; then
+      && generation_complete "$have"; then
+    # the usual name follows the generation (a refresh that could not give it gives it now)
+    if [ "$(dk image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" != "$(dk image inspect -f '{{.Id}}' "$RUNNER_REPO:gen-$have" 2>/dev/null)" ]; then
+      if ! dk tag "$RUNNER_REPO:gen-$have" "$IMAGE"; then note "refresh: could not name generation $have $IMAGE"; return 1; fi
+      note "refresh: named generation $have $IMAGE"
+    fi
     rm -f "$REFRESH_HELD"; return 0
   fi
   if [ "$force" != force ] && [ "$(cat "$REFRESH_FAILED" 2>/dev/null)" = "$M_TREE" ] && [ -n "$(find "$REFRESH_FAILED" -mmin -30)" ]; then
@@ -365,7 +391,7 @@ firewall() {
   done
   # DNS to the resolvers a job container is actually given (read from one), IPv4 ones, port 53 only, above the drops
   local servers
-  servers=$(sudo -n docker run --rm --network "$NET" --entrypoint awk "${RUN_IMAGE:-$IMAGE}" '/^nameserver/ {print $2}' /etc/resolv.conf | grep -E '^[0-9]+(\.[0-9]+){3}$') || return 1
+  servers=$(dk run --rm --network "$NET" --entrypoint awk "${RUN_IMAGE:-$IMAGE}" '/^nameserver/ {print $2}' /etc/resolv.conf | grep -E '^[0-9]+(\.[0-9]+){3}$') || return 1
   [ -n "$servers" ] || return 1
   for ns in $servers; do
     for pr in udp tcp; do
@@ -415,7 +441,8 @@ case "${1:?setup|register|supervise|ensure|refresh|stop}" in
       # From here until its listener has started the supervisor holds the refresh lock, so no refresh replaces this file
       # or publishes a generation in between: the copy checked is the one that starts the listener, on the generation read
       if ! { exec 8>"$REFRESH_LOCK" && flock 8; }; then note "supervisor: could not take $REFRESH_LOCK; no job taken"; sleep 30; continue; fi
-      if [ "$(cksum < "$SELF")" != "$SELF_SUM" ]; then note "supervisor: $SELF changed; running the new copy"; exec "$SELF" supervise; fi
+      # the new copy starts without the lock: it is let go before the handoff
+      if [ "$(cksum < "$SELF")" != "$SELF_SUM" ]; then note "supervisor: $SELF changed; running the new copy"; exec 8>&-; exec "$SELF" supervise; fi
       # the last job container ended, by the daemon's own answer (stopped or gone), before anything of its generation
       # (its proxy, its images) may go; each daemon call under the lock is bounded, and the lock is let go on expiry
       timeout 60 sudo -n docker wait ovis-vm-job >/dev/null 2>&1
@@ -438,7 +465,10 @@ case "${1:?setup|register|supervise|ensure|refresh|stop}" in
       # created here, under the lock, so the listener exists on this generation before any refresh can go on; then
       # started and attached in the background (a stopped container of the last job, or one a create that ran out of
       # time left behind, goes first; a running one never)
-      sudo -n docker rm ovis-vm-job >/dev/null 2>&1
+      dk rm ovis-vm-job >/dev/null 2>&1
+      if [ $? = 124 ]; then
+        exec 8>&-; note "supervisor: removing the last job container ran out of time; no job taken"; [ ! -f "$CI_ONLY" ] || hook_down; sleep 30; continue
+      fi
       if ! timeout 120 sudo -n docker create --rm --name ovis-vm-job --network "$NET" --cpuset-cpus "0-$(( $(nproc) - 1 ))" --shm-size 2g \
         --pids-limit 8192 --ulimit core=0 --security-opt no-new-privileges --cap-drop ALL \
         --tmpfs /w:rw,exec,nosuid,size=4g,uid=1001,gid=1001,mode=0755 --tmpfs /tmp:rw,exec,nosuid,size=4g,mode=1777 \
