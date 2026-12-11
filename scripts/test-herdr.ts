@@ -15,7 +15,7 @@ import { delimiter, dirname, join } from "node:path";
 import { HerdrError, herdrRpc, ping, sessionSnapshot, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
 import { testShellEnv } from "./test-shell.ts";
 import { refuseHeavyHere } from "./no-heavy-here.ts";
-import { isolateGit, removeGitConfig } from "./test-git.ts";
+import { gitConfigIn, isolateGit, removeGitConfig } from "./test-git.ts";
 
 // Scripts that import this (the UI regression scripts) are Ovis tests too: none runs on a PC marked no-heavy-here.
 refuseHeavyHere("this Ovis test script");
@@ -75,6 +75,25 @@ async function runsPlugins(socket: string): Promise<boolean> {
     // herdr's own refusal (one with no plugin.list) says it runs none; no answer says nothing, so it may
     return !(error instanceof HerdrError && error.fromReply);
   }
+}
+
+/** Beside a session's socket: the identity of the socket a server started with the tests' git config listens on. */
+const gitMarker = (socket: string): string => join(dirname(socket), "git-isolated");
+
+function socketIdentity(socket: string): string | null {
+  try {
+    const seen = statSync(socket);
+    return `${seen.ino}:${seen.ctimeMs}`;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+/** Whether the server listening at `socket` is one this file started with the tests' git config (a new socket is a new server). */
+function startedWithTestGit(socket: string): boolean {
+  const identity = socketIdentity(socket);
+  return identity !== null && existsSync(gitMarker(socket)) && readFileSync(gitMarker(socket), "utf8") === identity;
 }
 
 async function answers(socket: string): Promise<boolean> {
@@ -277,9 +296,9 @@ async function serveTestHerdr(herdr: string, socket: string, spawned: (child: Bu
   // Windows panes cannot run the stand-ins (and keep their own PATH)
   const standIns = process.platform === "win32" ? null : join(dirname(socket), "agent-stand-ins");
   // a server left running from before any of these directories existed has panes reading those files, the
-  // user's agents on their PATH, or the user's plugins, as has one an older checkout started since: it is
-  // stopped, and started again below
-  if ((!existsSync(zdotdir) || !existsSync(config) || (standIns !== null && !existsSync(join(standIns, "muse"))) || await runsPlugins(socket)) && await answers(socket)) {
+  // user's agents on their PATH, or the user's plugins, as has one an older checkout started since, and one started
+  // without the tests' git config runs `git worktree add` with the account's: it is stopped, and started again below
+  if ((!existsSync(zdotdir) || !existsSync(config) || (standIns !== null && !existsSync(join(standIns, "muse"))) || !startedWithTestGit(socket) || await runsPlugins(socket)) && await answers(socket)) {
     Bun.spawnSync([herdr, "server", "stop"], { env: { ...clean, ...own } });
     for (const deadline = Date.now() + 15_000; await answers(socket);) {
       if (Date.now() > deadline) throw new Error(`The test herdr at ${socket} did not stop`);
@@ -305,7 +324,8 @@ async function serveTestHerdr(herdr: string, socket: string, spawned: (child: Bu
       // run from inside a herdr pane, this process carries that pane's HERDR_* variables; run by
       // an agent, it carries the agent's too (OMO_CODING_AGENT_DIR moves where a pane's omo is
       // read from), and every pane of this server would inherit them
-      env: { ...clean, ...testShellEnv(dirname(socket)), ...path, ZDOTDIR: zdotdir, ...own },
+      // its own git config beside its socket: it outlives the process that starts it, and that process's own config
+      env: { ...clean, ...testShellEnv(dirname(socket)), ...path, ZDOTDIR: zdotdir, ...own, ...gitConfigIn(dirname(socket)) },
     });
     started.unref();
     spawned(started);
@@ -314,6 +334,7 @@ async function serveTestHerdr(herdr: string, socket: string, spawned: (child: Bu
       if (Date.now() > deadline) throw new Error(`The test herdr at ${socket} did not start; see ${join(dirname(socket), "test-server.log")}`);
       await Bun.sleep(100);
     }
+    writeFileSync(gitMarker(socket), socketIdentity(socket) ?? "");
   }
   if ((await sessionSnapshot(socket)).workspaces.length === 0) {
     await workspaceCreate({ cwd: homedir(), label: "ovis-test-resident" }, socket);

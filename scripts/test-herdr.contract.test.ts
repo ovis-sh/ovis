@@ -1,6 +1,6 @@
 import { describe, expect, it, onTestFinished } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { herdrRpc, ping } from "../apps/host/herdr/client.ts";
 
 const answers = (socket: string): Promise<boolean> => ping(socket).then(() => true, () => false);
@@ -12,7 +12,7 @@ const pluginIds = async (socket: string): Promise<string[]> =>
  * with it as XDG_CONFIG_HOME. The session's herdr is stopped and the folder removed after the test; a herdr that
  * does not stop keeps its folder, and the test fails naming it.
  */
-function userWithPlugin() {
+function userWithPlugin(installed = true) {
   // a short root: the session socket lives under it (104 bytes on macOS, 108 on Linux)
   const root = mkdtempSync(join("/tmp", "herdr-test-plugins-"));
   const user = join(root, "config");
@@ -30,13 +30,15 @@ function userWithPlugin() {
     if (await answers(socket) && stop().exitCode !== 0) throw new Error(`the test herdr at ${socket} did not stop; ${root} is kept`);
     rmSync(root, { recursive: true, force: true });
   });
-  mkdirSync(plugin);
-  writeFileSync(join(plugin, "herdr-plugin.toml"), [
-    'id = "example.user-plugin"', 'name = "User plugin"', 'version = "0.0.0"', 'min_herdr_version = "0.9.0"', 'platforms = ["linux", "macos"]',
-    "[[startup]]", `command = ${JSON.stringify(["sh", "-c", `: > '${ran}'`])}`, "",
-  ].join("\n"));
-  const linked = Bun.spawnSync([herdr, "plugin", "link", plugin], { env, stdout: "pipe", stderr: "pipe" });
-  if (linked.exitCode !== 0) throw new Error(`herdr plugin link failed: ${linked.stderr}`);
+  if (installed) {
+    mkdirSync(plugin);
+    writeFileSync(join(plugin, "herdr-plugin.toml"), [
+      'id = "example.user-plugin"', 'name = "User plugin"', 'version = "0.0.0"', 'min_herdr_version = "0.9.0"', 'platforms = ["linux", "macos"]',
+      "[[startup]]", `command = ${JSON.stringify(["sh", "-c", `: > '${ran}'`])}`, "",
+    ].join("\n"));
+    const linked = Bun.spawnSync([herdr, "plugin", "link", plugin], { env, stdout: "pipe", stderr: "pipe" });
+    if (linked.exitCode !== 0) throw new Error(`herdr plugin link failed: ${linked.stderr}`);
+  }
   // what every test run does first: the preload starts the session's herdr, which outlives it
   const preload = () => {
     const started = Bun.spawnSync([process.execPath, join(import.meta.dir, "test-herdr.ts")], { env, cwd: root, stdout: "pipe", stderr: "pipe" });
@@ -79,5 +81,24 @@ describe.skipIf(process.platform === "win32" || process.env["HERDR_TEST_MODE"] =
     preload();
     expect(await pluginIds(socket)).toEqual([]);
     expect(await older.exited).toBe(0);
+  }, 30_000);
+
+  it("replaces a session herdr that an older checkout started without the tests' git config, whose git reads the account's", async () => {
+    const { herdr, env, socket, stopped, preload } = userWithPlugin(false);
+    preload();
+    await stopped();
+    // the session's own folders, as a checkout from before the tests' git config set them up, and none of that config
+    const folder = dirname(socket);
+    const account = Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("GIT_")));
+    const older = Bun.spawn([herdr, "server"], { env: { ...account, XDG_CONFIG_HOME: join(folder, "config"), XDG_STATE_HOME: join(folder, "state"), HERDR_SOCKET_PATH: socket, ZDOTDIR: join(folder, "zdotdir") }, stdout: "ignore", stderr: "ignore" });
+    onTestFinished(() => older.kill());
+    for (const deadline = Date.now() + 10_000; !(await answers(socket));) {
+      if (Date.now() > deadline) throw new Error(`the older checkout's herdr at ${socket} did not start`);
+      await Bun.sleep(50);
+    }
+
+    preload();
+    expect(await Promise.race([older.exited.then(() => "replaced"), Bun.sleep(10_000).then(() => "reused")])).toBe("replaced");
+    expect(await answers(socket)).toBe(true);
   }, 30_000);
 });
