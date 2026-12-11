@@ -50,8 +50,10 @@ when all of these hold:
 - `hc-session` is there, names a session hc takes, and that session is not `default` (the shared
   session is never the app's to stop);
 - hc's config (`config.toml`) is known to name no `socket` (one there means the address no longer
-  tells the session): it is not there, or every line before its first table is blank, a comment,
-  or a bare key other than `socket`. A quoted or dotted key, a value that goes on over lines, or a
+  tells the session): it is not there, or every line before its first table is blank, a comment, or
+  `<bare key other than socket> = <scalar>` with the scalar whole on that line (a basic or literal
+  string, a number, `true` or `false`, maybe followed by a comment). Any other line (an array, an
+  inline table, a multiline string, a quoted or dotted key, a value going on to the next line) or a
   file that cannot be read counts as naming one;
 - a server listens on exactly that session's own socket, or its pipe on Windows. A stale socket file
   is not a server, and on Windows a listed pipe whose name differs from it only in case means

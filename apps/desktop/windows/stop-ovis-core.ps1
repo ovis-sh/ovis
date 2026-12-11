@@ -10,20 +10,22 @@
 param([Parameter(Mandatory = $true)][string]$Hc, [Parameter(Mandatory = $true)][string]$Data)
 $ErrorActionPreference = 'Stop'
 $hand = 'To stop it yourself: check which core listens on that session''s pipe, then run hc server stop with HC_SOCKET set to it.'
-# hc's config names no socket for certain only when it is not there, or when every line before its first table is
-# blank, a comment, or a bare key other than socket: a quoted or dotted key, or a value that goes on over lines, could
-# spell one, so a file holding one counts as naming a socket, as does one that is not a regular file
+# hc's config names no socket for certain only when it is not there, or when it passes line by line until its first
+# table: each line blank, a comment, or `<bare key other than socket> = <scalar>`, the scalar whole on that line (a
+# basic string with no unescaped quote, a literal string, a number, true or false) and maybe a comment after it. Any
+# other line (an array, an inline table, a multiline string, a quoted or dotted key, a value going on to the next
+# line, anything else) counts as naming a socket, as does a file that is not a regular one; a table counts only once
+# every line before it passed. before-remove.sh's config_names_socket uses the same pattern.
 $blank = '^\s*(#.*)?$'
 $table = '^\s*\['
-$plain = '^\s*([A-Za-z0-9_-]+)\s*='
+$plain = '^\s*([A-Za-z0-9_-]+)\s*=\s*("(?:[^"\\]|\\.)*"|''[^'']*''|[+-]?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?|true|false)\s*(?:#.*)?$'
 function ConfigMayNameSocket([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $false }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $true }
     foreach ($line in [IO.File]::ReadAllLines($Path)) {
-        if ($line -match $table) { return $false }
-        if ($line -match $blank) { continue }
-        if ($line.Contains('"""') -or $line.Contains("'''")) { return $true }
-        if ($line -notmatch $plain -or $Matches[1] -ceq 'socket') { return $true }
+        if ($line -cmatch $blank) { continue }
+        if ($line -cmatch $table) { return $false }
+        if ($line -cnotmatch $plain -or $Matches[1] -ceq 'socket') { return $true }
     }
     return $false
 }

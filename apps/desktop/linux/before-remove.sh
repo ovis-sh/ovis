@@ -32,18 +32,21 @@ session_socket() {
   if [ -n "$run" ]; then printf '%s\n' "$dir/herdr-core/$session.sock"; else printf '%s\n' "$dir/herdr-core/$session/$session.sock"; fi
 }
 
-# whether hc's config at $1 may name a socket. It names none for certain only when it is not there, or when every line
-# before its first table is blank, a comment, or a bare key other than socket: a quoted or dotted key, or a value that
-# goes on over lines, could spell one, so a file holding one counts as naming a socket, as does one that cannot be read
+# whether hc's config at $1 may name a socket. It names none for certain only when it is not there, or when it passes
+# line by line until its first table: each line blank, a comment, or `<bare key other than socket> = <scalar>`, the
+# scalar whole on that line (a basic string with no unescaped quote, a literal string, a number, true or false) and
+# maybe a comment after it. Any other line (an array, an inline table, a multiline string, a quoted or dotted key, a
+# value going on to the next line, anything else) counts as naming a socket, as does a file that cannot be read; a
+# table counts only once every line before it passed. stop-ovis-core.ps1's $plain is the same pattern.
 config_names_socket() {
+  local plain='^[[:space:]]*([A-Za-z0-9_-]+)[[:space:]]*=[[:space:]]*("([^"\\]|\\.)*"|'"'"'[^'"'"']*'"'"'|[+-]?[0-9][0-9_]*(\.[0-9][0-9_]*)?([eE][+-]?[0-9][0-9_]*)?|true|false)[[:space:]]*(#.*)?$'
   [ -e "$1" ] || return 1
   [ -f "$1" ] && [ -r "$1" ] || return 0
-  awk '
-    /^[[:space:]]*\[/ { exit }
+  PLAIN="$plain" awk '
     /^[[:space:]]*(#.*)?$/ { next }
-    index($0, "\"\"\"") || index($0, "\047\047\047") { maybe = 1; exit }
-    match($0, /^[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*=/) {
-      key = substr($0, RSTART, RLENGTH); gsub(/[[:space:]=]/, "", key)
+    /^[[:space:]]*\[/ { exit }
+    $0 ~ ENVIRON["PLAIN"] {
+      match($0, /^[[:space:]]*[A-Za-z0-9_-]+/); key = substr($0, RSTART, RLENGTH); gsub(/[[:space:]]/, "", key)
       if (key == "socket") { maybe = 1; exit }
       next
     }
