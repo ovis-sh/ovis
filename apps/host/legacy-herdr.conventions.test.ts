@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
-import { HOME, SOURCE_EXTENSIONS, fail, folders, isTestCode, read, relativeImports, repo, resolveSource } from "../../scripts/source-scan.ts";
+import { HOME, SOURCE_EXTENSIONS, fail, folders, isTestCode, read, relativeImports, repo, resolveSource, within } from "../../scripts/source-scan.ts";
 
 /**
  * Legacy herdr, the runtime herdr-core replaces, is one module: herdr's socket client in LEGACY, reached only through
@@ -29,10 +29,10 @@ const isCode = (file: string): boolean => SOURCE_EXTENSIONS.some((extension) => 
 const isRunner = (file: string): boolean => /\.(?:ya?ml|sh|ps1|bash|zsh)$|(?:^|\/)package\.json$/.test(file);
 const mayImportLegacy = (file: string): boolean => file.startsWith(LEGACY) || file === SELECTOR;
 
-/** Each import of a file under LEGACY in `code` (static, dynamic, `require`, type-only and re-exports alike), as `file:line: text`. */
-function legacyImports(file: string, code: string, known: ReadonlySet<string>): string[] {
+/** Each import of a file under `folder` in `code` (static, dynamic, `require`, type-only and re-exports alike), as `file:line: text`. */
+function legacyImports(file: string, code: string, known: ReadonlySet<string>, folder: string = LEGACY): string[] {
   return relativeImports(file, code)
-    .filter((use) => (resolveSource(use.target, known) ?? use.target).startsWith(LEGACY))
+    .filter((use) => (resolveSource(use.target, known) ?? use.target).startsWith(folder))
     .map((use) => `${file}:${use.line}: ${code.split("\n")[use.line - 1]!.trim().slice(0, 160)}`);
 }
 
@@ -63,6 +63,23 @@ describe("legacy herdr", () => {
     const mentions = all.filter((file) => isRunner(file)).flatMap((file) => legacyMentions(file, read(file)));
     fail([...imports, ...mentions],
       `Legacy herdr is reached only through the runtime selector, ${SELECTOR}, so ${LEGACY} can go with one edit there. Call the runtime through the wrappers in ${CLIENT}, which reach herdr's socket or a runtime served in this process alike; what only herdr's socket can do belongs in ${LEGACY}, exported to the selector.`);
+  });
+
+  // The PTY host runs herdr's live terminals (legacy herdr's attach), and two things of Ovis's own: the private sign-in,
+  // and the test tooling that drives a TUI on a real PTY. herdr-core streams its terminals itself.
+  const PTY = `${host}/pty/`;
+  const PTY_USERS: Record<string, string> = {
+    [`${host}/services/usage/usage-login.ts`]: "the private sign-in runs the agent's login on a PTY, on every runtime",
+    [within(hc, "pty/host.ts")]: "the pre-move path a tool of an older checkout reaches the PTY host by (ovis-remote-vm-setup)",
+  };
+  const mayRunPty = (file: string): boolean =>
+    file.startsWith(PTY) || file.startsWith(LEGACY) || file in PTY_USERS || file.startsWith(`${folders(scripts)[0]}/`);
+
+  it(`runs the PTY host (${PTY}) only for legacy herdr, the private sign-in and test tooling`, () => {
+    expect(code.filter((file) => file.startsWith(LEGACY)).flatMap((file) => legacyImports(file, read(file), known, PTY)).length).toBeGreaterThan(0);
+    for (const file of Object.keys(PTY_USERS)) expect(known.has(file), `${file} is gone: drop its entry`).toBe(true);
+    fail(code.filter((file) => !mayRunPty(file)).flatMap((file) => legacyImports(file, read(file), known, PTY)),
+      `Only legacy herdr's terminal attach (${LEGACY}, through ${SELECTOR}), the private sign-in and test tooling (${folders(scripts)[0]}/, test code) run on the PTY host: herdr-core streams its own terminals. A helper any child process needs goes in ${host}/platform/; a new use of a PTY of Ovis's own gets an entry in PTY_USERS with its reason.`);
   });
 
   it("finds an import of the folder however it is written", () => {

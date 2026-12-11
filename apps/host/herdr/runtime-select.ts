@@ -2,6 +2,9 @@ import { herdrSocketPath, type HerdrSubscription, type SubscribeHandlers, type S
 import { servedWire, wireCall, wireSubscription } from "./wire.ts";
 import { socketAccepts, socketAddress, socketCall, socketMayListen, socketSubscribe } from "./legacy/socket.ts";
 
+/** herdr's live terminal, an attach on the PTY host, and whether one can run here (legacy/sidecar.ts). */
+export { attachableIdentity, herdrTerminalAttach, type HerdrAttach, type HerdrAttachOptions, sidecarAvailable } from "./legacy/sidecar.ts";
+
 /**
  * The runtime selector: which runtime answers a call to `socketPath`. A runtime served in this process under that
  * address (herdr-core, wire.ts) answers it there; any other address is dialled as herdr's socket (legacy/socket.ts).

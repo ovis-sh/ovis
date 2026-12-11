@@ -4,7 +4,7 @@ import { bearerMatches } from "../services/access/auth.ts";
 import { bindScope, lanExposed } from "../services/access/access.ts";
 import { machineHealth } from "../services/machines/machine-profile.ts";
 import { appBuild } from "../services/updates/app-revision.ts";
-import { attachableIdentity } from "../pty/sidecar.ts";
+import { attachableIdentity } from "../herdr/runtime-select.ts";
 import { BRIDGE_PROTOCOL } from "../../../packages/protocol/machines.ts";
 import { runtime } from "../herdr-core/runtime.ts";
 import { ping } from "../herdr/client.ts";
