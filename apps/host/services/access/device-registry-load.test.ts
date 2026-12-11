@@ -353,18 +353,19 @@ describe("the one-time migration of a PC from before the upgrade", () => {
   });
 
   it("a first link's pending binding stands when its row is on disk, and binds nothing when it is not", async () => {
-    const results: [string | null, boolean | undefined][] = [];
+    const results: [string | null, boolean | undefined, string | null][] = [];
     for (const withRow of [true, false]) {
       const dir = folder();
       const ka = await key();
       const pc = establishedPc(dir, null);
       pc.bind(ACCOUNT, ka);
-      writeRegistry(dir, withRow ? [row("a1", { relay_public_key: ka, account: ACCOUNT, origin: numbered(1) })] : [row("b1", { origin: numbered(1) })], day(1));
+      const origin = pc.admit("remote", "code", null, Date.parse(day(1)));
+      writeRegistry(dir, withRow ? [row("a1", { relay_public_key: ka, account: ACCOUNT, origin })] : [row("b1", { origin })], day(1));
       const reopened = PcAccountState.open(dir);
       new DeviceStore(dir, null, null, { pc: reopened });
-      results.push([reopened.account(), reopened.binding()?.pending]);
+      results.push([reopened.account(), reopened.binding()?.pending, reopened.strict]);
     }
-    expect(results).toEqual([[ACCOUNT, undefined], [null, undefined]]);
+    expect(results).toEqual([[ACCOUNT, undefined, null], [null, undefined, null]]);
   });
 });
 
