@@ -19,30 +19,52 @@ export const APP_SESSION = "ovis";
 /** the file in the app's data folder (`<userData>`) that names the session the app last started its core on */
 export const APP_SESSION_FILE = "hc-session";
 
-/** Records `session` as the app's in `file` (written whole, then renamed into place); a name hc would not take records none. */
-export function writeAppSession(file: string, session: string, _endpoint?: string): void {
+/** the most an hc-session file may hold, and an endpoint in it */
+const MAX_RECORD_BYTES = 8192;
+const MAX_ENDPOINT_CHARS = 4096;
+
+/** an endpoint a record may name: an absolute socket path, or a Windows pipe, on one line with no NUL */
+const plainEndpoint = (endpoint: string): boolean =>
+  endpoint.length > 0 && endpoint.length <= MAX_ENDPOINT_CHARS && !/[\n\0]/.test(endpoint) && (endpoint.startsWith("/") || endpoint.startsWith("\\\\.\\pipe\\"));
+
+/**
+ * Records `session` as the app's in `file` (written whole, then renamed into place), with `endpoint`, where its core
+ * listened, on the next line: removal stops a core there only (before-remove.sh, stop-ovis-core.ps1). A record with no
+ * endpoint stops nothing. A name hc would not take, or an endpoint no record may name, records none.
+ */
+export function writeAppSession(file: string, session: string, endpoint?: string): void {
   const name = plainSession(session);
-  if (name === null) {
+  if (name === null || (endpoint !== undefined && !plainEndpoint(endpoint))) {
     rmSync(file, { force: true });
     return;
   }
-  writeFileSync(`${file}.tmp`, `${name}\n`);
+  writeFileSync(`${file}.tmp`, `${name}\n${endpoint === undefined ? "" : `${endpoint}\n`}`);
   renameSync(`${file}.tmp`, file);
 }
 
-/** The session `file` records: its text less trailing newlines, when that is a name hc takes; null otherwise, or when it is not a regular file. */
-export function readAppSession(file: string): string | null {
+/**
+ * What `file` records: its session, the name on its first line when hc takes it, and the endpoint on the second where
+ * there is one (trailing newlines aside); null for no regular file, one past MAX_RECORD_BYTES, one with a NUL, more
+ * lines, or an endpoint no record may name.
+ */
+export function readAppRecord(file: string): { session: string; endpoint: string | null } | null {
   try {
-    if (!statSync(file).isFile()) return null;
-    return plainSession(readFileSync(file, "utf8").replace(/\n+$/, ""));
+    const stat = statSync(file);
+    if (!stat.isFile() || stat.size > MAX_RECORD_BYTES) return null;
+    const text = readFileSync(file, "utf8");
+    if (text.includes("\0")) return null;
+    const lines = text.replace(/\n+$/, "").split("\n");
+    const session = plainSession(lines[0]!);
+    if (session === null || lines.length > 2 || (lines.length === 2 && !plainEndpoint(lines[1]!))) return null;
+    return { session, endpoint: lines[1] ?? null };
   } catch {
     return null;
   }
 }
 
-export function readAppRecord(file: string): { session: string; endpoint: string | null } | null {
-  const session = readAppSession(file);
-  return session === null ? null : { session, endpoint: null };
+/** The session `file` records (readAppRecord), or null. */
+export function readAppSession(file: string): string | null {
+  return readAppRecord(file)?.session ?? null;
 }
 
 /** whether a core on hc session `session` is the app's, given the session it recorded (`readAppSession`) */
@@ -88,20 +110,21 @@ export function appCore(env: Env, recorded: string | null, platform: NodeJS.Plat
 }
 
 /**
- * Whether the core hc in `env` reaches is the one the app's removal will find for the session it names, so that a
- * record of that session (writeAppSession) means that core: no HC_SOCKET, a config that names no socket for certain
- * (configMayNameSocket), and that session's own socket the very one before-remove.sh and stop-ovis-core.ps1 work out.
- * On Linux they work it out in a clean environment, under the account's home and /run/user/<uid> where that folder is
- * there, so a launch under another runtime or state folder is not one they would find; elsewhere under the user's own
- * home and name.
+ * Where the core hc in `env` reaches listens, when that is where the app's removal will look for the session it names,
+ * for the record (writeAppSession): no HC_SOCKET, a config that names no socket for certain (configMayNameSocket), and
+ * that session's own socket the very one before-remove.sh and stop-ovis-core.ps1 work out. On Linux they work it out in
+ * a clean environment, under the account's home and /run/user/<uid> where that folder is there; elsewhere under the
+ * account's own home and name, never a name the launch was handed. Null otherwise. Removal works it out again and stops
+ * nothing where it differs from the record (a runtime folder made since, another name).
  */
-export function removableAddress(env: Env, platform: NodeJS.Platform = process.platform): boolean {
-  if (env["HC_SOCKET"] || configMayNameSocket(configFile(env, platform))) return false;
+export function removableAddress(env: Env, platform: NodeJS.Platform = process.platform): string | null {
+  if (env["HC_SOCKET"] || configMayNameSocket(configFile(env, platform))) return null;
   const session = env["HC_SESSION"]?.trim() || APP_SESSION;
   const user = userInfo();
   const run = platform === "linux" && existsSync(`/run/user/${user.uid}`) ? `/run/user/${user.uid}` : null;
-  const remover = platform === "linux" ? { HOME: user.homedir, ...(run === null ? {} : { XDG_RUNTIME_DIR: run }) } : { HOME: user.homedir, USERNAME: process.env["USERNAME"] };
-  return sameSocket(sessionSocket(session, { env, platform })) === sameSocket(sessionSocket(session, { env: remover, home: user.homedir, platform, userRuntimeDir: run }));
+  const remover = platform === "linux" ? { HOME: user.homedir, ...(run === null ? {} : { XDG_RUNTIME_DIR: run }) } : { HOME: user.homedir, USERNAME: user.username };
+  const launch = sessionSocket(session, { env, platform });
+  return sameSocket(launch) === sameSocket(sessionSocket(session, { env: remover, home: user.homedir, platform, userRuntimeDir: run })) ? launch : null;
 }
 
 /** Windows lists pipes but cannot say which session the server behind one serves: listed (or a case-only twin), never the app's for certain */

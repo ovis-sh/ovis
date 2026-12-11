@@ -201,7 +201,7 @@ export async function startAppCore(bundled: string, userData: string, env: Env, 
   const hc = await installCore(bundled, join(userData, "bin"), env, log);
   const before = removableAddress(env);
   await startCore(hc, env, log);
-  if (before && removableAddress(env)) writeAppSession(join(userData, APP_SESSION_FILE), coreSession(env));
+  if (before !== null && removableAddress(env) === before) writeAppSession(join(userData, APP_SESSION_FILE), coreSession(env), before);
   else log.write("herdr-core: removal would not find this launch's core where it listens (HC_SOCKET, a socket hc's config may name, or another runtime folder), so the session the app recorded stays as it was\n");
   return hc;
 }
