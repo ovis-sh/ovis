@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordOf } from "./flake-runs.ts";
 import { sightingsOf } from "./flake-ledger.ts";
-import { activeRuns, activity, ciJobs, decide, dispatchTick, toCancel, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MIN_IDLE, MIN_IDLE_BUSY, parseHeartbeat, preempted, QUEUE_WAIT_S, queueWaiting, type Activity } from "./soak-dispatch.ts";
+import { activeRuns, activity, ciJobs, decide, dispatchTick, toCancel, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MAX_SOAK_RUNS, MIN_IDLE, MIN_IDLE_BUSY, MIN_IDLE_PAIR, parseHeartbeat, preempted, QUEUE_WAIT_S, queueWaiting, type Activity } from "./soak-dispatch.ts";
 import { PARTS, seedRecord, settleAll, shardFrom, shardOf, stepOf, TUI_SEEDED, uiSuites, ZOOM_COPIES, zoomDir, zoomLanes, ZOOM_SCRIPT } from "./soak-part.ts";
 import { recordLines } from "./queue-flakes.ts";
 
@@ -109,8 +109,12 @@ describe("when a soak run starts", () => {
     expect(decide(beat(60, 10), NOW, { ...quiet, queueRuns: 1, ciQueued: 1, ciStartedSince: 2 })).toMatchObject({ start: false });
   });
 
-  it("waits while another soak run is queued or running", () => {
-    expect(decide(beat(60, 9), NOW, { ...quiet, soakRuns: 1 })).toMatchObject({ start: false, why: expect.stringContaining("soak") });
+  it("starts a second soak run beside one only on a quiet queue with MIN_IDLE_PAIR runners free, and never a third", () => {
+    expect(decide(beat(60, 9), NOW, { ...quiet, soakRuns: 1 })).toMatchObject({ start: false, why: expect.stringContaining(`fewer than ${MIN_IDLE_PAIR}`) });
+    expect(decide(beat(60, MIN_IDLE_PAIR - 1, 40, 60), NOW, { ...quiet, soakRuns: 1 })).toMatchObject({ start: false });
+    expect(decide(beat(60, MIN_IDLE_PAIR, 40, 60), NOW, { ...quiet, soakRuns: 1 })).toEqual({ start: true, slots: Math.floor(MIN_IDLE_PAIR / 2), why: `${MIN_IDLE_PAIR} CI-only runners free` });
+    expect(decide(beat(60, 50, 50, 60), NOW, { ...quiet, soakRuns: 1, queueRuns: 1 })).toMatchObject({ start: false, why: expect.stringContaining("another soak run") });
+    expect(decide(beat(60, 50, 50, 60), NOW, { ...quiet, soakRuns: MAX_SOAK_RUNS })).toMatchObject({ start: false, why: `${MAX_SOAK_RUNS} soak runs are queued or running` });
   });
 });
 

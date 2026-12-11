@@ -16,7 +16,8 @@
  *   of this clock by more than HEARTBEAT_AHEAD_S;
  * - at least MIN_IDLE CI-only runners are free, MIN_IDLE_BUSY while a merge queue run of CI is queued or running (the
  *   queue is busy most of the day, so a soak may share it), of which it takes half (its `slots`, the most soak jobs at once);
- * - no other soak run is queued or running;
+ * - fewer than MAX_SOAK_RUNS soak runs are queued or running, and a second only while no merge queue run of CI is active
+ *   and at least MIN_IDLE_PAIR CI-only runners are free (the idle VMs, used; it still takes half of those);
  * - no merge queue job has waited QUEUE_WAIT_S for a runner a soak may hold.
  * The queue comes first: such a waiting job has any soak run cancelled at the next tick, a precaution (the lists show
  * neither why the job waits nor which runner a soak holds), and keeps a new one from starting while it waits. A cancelled
@@ -33,6 +34,9 @@ export const HEARTBEAT_AHEAD_S = 60;
 export const MIN_IDLE = 4;
 /** Free CI-only runners a soak needs while a merge queue run of CI is queued or running. */
 export const MIN_IDLE_BUSY = 8;
+/** The most soak runs at once; a second starts only on a quiet queue with at least MIN_IDLE_PAIR CI-only runners free. */
+export const MAX_SOAK_RUNS = 2;
+export const MIN_IDLE_PAIR = 30;
 /** How long a merge queue job may wait for a runner before a soak run is cancelled for it. */
 export const QUEUE_WAIT_S = 60;
 export const CI_ONLY_LABEL = "ovis-vm-ci";
@@ -76,11 +80,13 @@ export function decide(heartbeat: Heartbeat | string, nowMs: number, activity: A
   const ageMs = nowMs - heartbeat.epoch * 1000;
   if (ageMs > HEARTBEAT_MAX_AGE_S * 1000) return { start: false, why: `the heartbeat is ${Math.floor(ageMs / 1000)}s old` };
   if (-ageMs > HEARTBEAT_AHEAD_S * 1000) return { start: false, why: `the heartbeat is ${Math.ceil(-ageMs / 1000)}s ahead of this clock` };
-  if (activity.soakRuns > 0) return { start: false, why: "another soak run is queued or running" };
+  if (activity.soakRuns >= MAX_SOAK_RUNS) return { start: false, why: `${activity.soakRuns} soak runs are queued or running` };
   if ((activity.queueWaiting ?? 0) > 0) return { start: false, why: `${activity.queueWaiting} merge queue jobs waited ${QUEUE_WAIT_S}s for a runner` };
   const free = heartbeat.idleCi - activity.ciQueued - activity.ciStartedSince;
-  const need = activity.queueRuns > 0 ? MIN_IDLE_BUSY : MIN_IDLE;
   const queue = activity.queueRuns > 0 ? `, with ${activity.queueRuns} merge queue runs of CI queued or running` : "";
+  // another soak run going: a second only while no merge queue run is active and many runners sit free
+  if (activity.soakRuns > 0 && activity.queueRuns > 0) return { start: false, why: `another soak run is queued or running${queue}` };
+  const need = activity.soakRuns > 0 ? MIN_IDLE_PAIR : activity.queueRuns > 0 ? MIN_IDLE_BUSY : MIN_IDLE;
   if (free < need) return { start: false, why: `${free} CI-only runners free (${heartbeat.idleCi} idle, ${activity.ciQueued} jobs queued for them, ${activity.ciStartedSince} started since), fewer than ${need}${queue}` };
   return { start: true, slots: Math.floor(free / 2), why: `${free} CI-only runners free${queue}` };
 }
