@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { parse, printParseErrorCode, type ParseError } from "jsonc-parser";
@@ -11,7 +11,8 @@ import { repo } from "../source-scan.ts";
  * chain. A project still without one is listed in scripts/guards/tsconfig-flags.json: exactOptionalPropertyTypes by
  * name, any other flag with the reason it stays off. The list only shrinks: a listed project that has the flag fails
  * until its entry goes, an unlisted project without it fails until the flag is on, and an exception the base commit
- * did not list fails too, so a change cannot turn a flag off and list it in one go.
+ * did not list fails too, so a change cannot turn a flag off and list it in one go. A tsconfig typecheck does not reach
+ * is under notRun, held to the base the same way, with a reason naming the workflow that checks it.
  */
 const FLAGS = ["strict", "noUncheckedIndexedAccess", "verbatimModuleSyntax", "exactOptionalPropertyTypes"] as const;
 const RECORD = "scripts/guards/tsconfig-flags.json";
@@ -113,19 +114,31 @@ function offenders(root: string, record: FlagRecord): string[] {
   for (const file of tracked) {
     if (!run.includes(file) && record.notRun[file] === undefined) out.push(`${file} is a tsconfig bun run typecheck does not reach: check it from scripts/typecheck.ts, or say under notRun in ${RECORD} what checks it.`);
   }
-  for (const file of Object.keys(record.notRun)) {
+  for (const [file, why] of Object.entries(record.notRun)) {
     if (run.includes(file) || !tracked.includes(file)) out.push(`${file} is under notRun in ${RECORD}, but bun run typecheck reaches it or it is gone: remove the entry.`);
+    else if (!checkedBy(root, file, why)) out.push(`${file} is under notRun in ${RECORD} without the workflow that checks it: name that .github/workflows file in its reason; the workflow must name ${file} or its folder.`);
   }
   return out;
+}
+
+/** Whether `why` names a workflow file that exists and names `file` or its folder. */
+function checkedBy(root: string, file: string, why: string): boolean {
+  const folder = posix.dirname(file);
+  return (why.match(/\.github\/workflows\/[\w.-]+\.ya?ml/g) ?? []).some((workflow) => {
+    if (!existsSync(join(root, workflow))) return false;
+    const text = readFileSync(join(root, workflow), "utf8");
+    return text.includes(file) || (folder !== "." && text.includes(folder));
+  });
 }
 
 const parseRecord = (text: string): FlagRecord => JSON.parse(text) as FlagRecord;
 const readRecord = (root: string): FlagRecord => parseRecord(readFileSync(join(root, RECORD), "utf8"));
 
-/** The record's exceptions, one `<project> <flag>` each. */
+/** The record's exceptions, one `<project> <flag>` each, and one `<tsconfig> notRun` per tsconfig typecheck does not reach. */
 const exceptions = (record: FlagRecord): string[] => [
   ...record.withoutExactOptionalPropertyTypes.map((project) => `${project} exactOptionalPropertyTypes`),
   ...Object.entries(record.withoutOtherFlags).flatMap(([project, { flags }]) => flags.map((flag) => `${project} ${flag}`)),
+  ...Object.keys(record.notRun).map((file) => `${file} notRun`),
 ];
 
 type Git = (...args: string[]) => { status: number | null; stdout: string; stderr: string };
@@ -143,6 +156,7 @@ const INTRODUCED = [
   "tsconfig.tools.json exactOptionalPropertyTypes",
   "packages/crypto/vendor/paseo-e2ee/tsconfig.json noUncheckedIndexedAccess",
   "packages/crypto/vendor/paseo-e2ee/tsconfig.json verbatimModuleSyntax",
+  "apps/desktop/tsconfig.json notRun",
 ];
 
 /** The exceptions of the base commit: RATCHET_BASE when set, else the merge base with origin/main. A base it cannot read fails. */
@@ -177,24 +191,26 @@ describe("the typecheck projects' compiler flags", () => {
   });
 
   it("list no exception the base commit did not, or the ones the record was introduced with", () => {
-    expect(grown(readRecord(repo), baseAccepted()), `${RECORD} lists exceptions the base did not: turn the flag on instead, the list only shrinks`).toEqual([]);
+    expect(grown(readRecord(repo), baseAccepted()), `${RECORD} lists exceptions the base did not: turn the flag on, or check the tsconfig from scripts/typecheck.ts, instead; the list only shrinks`).toEqual([]);
   });
 
   it("hold a base without the record to the introduced exceptions, and fail a base they cannot read", () => {
     const answer = (over: Record<string, { status: number; stdout?: string }>): Git => (...args) => ({ stdout: "", stderr: "failed", ...over[args[0]!] ?? { status: 0 } });
     const base = { RATCHET_BASE: "abc" };
-    const seen = { withoutExactOptionalPropertyTypes: ["a/tsconfig.json"], withoutOtherFlags: { "b/tsconfig.json": { flags: ["strict"], why: "r" } }, notRun: {} };
+    const seen = { withoutExactOptionalPropertyTypes: ["a/tsconfig.json"], withoutOtherFlags: { "b/tsconfig.json": { flags: ["strict"], why: "r" } }, notRun: { "d/tsconfig.json": "r" } };
     expect(() => baseAccepted({}, answer({ "merge-base": { status: 1 } }))).toThrow("no base commit");
     expect(() => baseAccepted(base, answer({ "cat-file": { status: 1 } }))).toThrow("RATCHET_BASE abc is not a commit");
     expect(baseAccepted(base, answer({ "ls-tree": { status: 0, stdout: "" } }))).toEqual(new Set(INTRODUCED));
     expect(() => baseAccepted(base, answer({ "ls-tree": { status: 128 } }))).toThrow("git ls-tree abc failed");
     expect(() => baseAccepted(base, answer({ "ls-tree": { status: 0, stdout: RECORD }, show: { status: 128 } }))).toThrow(`git show abc:${RECORD} failed`);
     const readable = baseAccepted(base, answer({ "ls-tree": { status: 0, stdout: RECORD }, show: { status: 0, stdout: JSON.stringify(seen) } }));
-    expect(readable).toEqual(new Set(["a/tsconfig.json exactOptionalPropertyTypes", "b/tsconfig.json strict"]));
+    expect(readable).toEqual(new Set(["a/tsconfig.json exactOptionalPropertyTypes", "b/tsconfig.json strict", "d/tsconfig.json notRun"]));
     expect(grown(seen, readable)).toEqual([]);
     // the round 1 hole: a flag turned off and listed in the same change
     expect(grown({ ...seen, withoutExactOptionalPropertyTypes: ["a/tsconfig.json", "c/tsconfig.json"] }, readable)).toEqual(["c/tsconfig.json exactOptionalPropertyTypes"]);
     expect(grown({ ...seen, withoutOtherFlags: { "b/tsconfig.json": { flags: ["strict", "verbatimModuleSyntax"], why: "r" } } }, readable)).toEqual(["b/tsconfig.json verbatimModuleSyntax"]);
+    // the round 2 hole: a project dropped from typecheck and put under notRun
+    expect(grown({ ...seen, notRun: { ...seen.notRun, "e/tsconfig.json": "" } }, readable)).toEqual(["e/tsconfig.json notRun"]);
     // the root commit has no record: the introduction holds
     const root = realGit("rev-list", "--max-parents=0", "HEAD").stdout.trim().split("\n")[0]!;
     expect(baseAccepted({ RATCHET_BASE: root })).toEqual(new Set(INTRODUCED));
@@ -211,11 +227,13 @@ describe("the typecheck projects' compiler flags", () => {
       "stray/tsconfig.json": "{}\n",
       // named like a tsconfig, but not one: this guard's own record
       [RECORD]: "{}\n",
+      ".github/workflows/stray.yml": "jobs:\n  check:\n    steps:\n      - working-directory: stray\n        run: tsc -p .\n",
+      ".github/workflows/other.yml": "jobs:\n  check:\n    steps:\n      - run: echo\n",
     };
     const CLEAN: FlagRecord = {
       withoutExactOptionalPropertyTypes: ["b/tsconfig.b.json", "tsconfig.json"],
       withoutOtherFlags: {},
-      notRun: { "stray/tsconfig.json": "checked by its own job" },
+      notRun: { "stray/tsconfig.json": "Checked by its own job in .github/workflows/stray.yml." },
     };
     const planted = (files: Record<string, string>, record: FlagRecord): string[] => {
       const root = mkdtempSync(join(tmpdir(), "ovis-tsconfig-flags-"));
@@ -260,6 +278,19 @@ describe("the typecheck projects' compiler flags", () => {
         `gone/tsconfig.json is listed in ${RECORD}, but bun run typecheck does not check it as a project: remove the entry.`,
         `a/tsconfig.json is under notRun in ${RECORD}, but bun run typecheck reaches it or it is gone: remove the entry.`,
       ]);
+    });
+
+    it("fails a notRun reason that names no workflow, a missing one, or one that does not check that tsconfig", () => {
+      const unchecked = `stray/tsconfig.json is under notRun in ${RECORD} without the workflow that checks it: name that .github/workflows file in its reason; the workflow must name stray/tsconfig.json or its folder.`;
+      for (const why of ["", "checked by its own job", "see .github/workflows/missing.yml", "see .github/workflows/other.yml"]) {
+        expect(planted(FILES, { ...CLEAN, notRun: { "stray/tsconfig.json": why } })).toEqual([unchecked]);
+      }
+    });
+
+    it("fails a project dropped from typecheck that notRun takes with an empty reason", () => {
+      const dropped = { ...FILES, "tsconfig.build.json": '{ "files": [], "references": [{ "path": "./a" }] }\n' };
+      expect(planted(dropped, { ...CLEAN, withoutExactOptionalPropertyTypes: ["tsconfig.json"], notRun: { ...CLEAN.notRun, "b/tsconfig.b.json": "" } }))
+        .toEqual([`b/tsconfig.b.json is under notRun in ${RECORD} without the workflow that checks it: name that .github/workflows file in its reason; the workflow must name b/tsconfig.b.json or its folder.`]);
     });
   });
 });
