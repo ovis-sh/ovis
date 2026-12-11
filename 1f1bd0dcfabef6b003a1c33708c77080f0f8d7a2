@@ -1,0 +1,36 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): the new registry, fallback and message tests on this commit's parent product code (3ba8b6cb8), then on this commit (typecheck, lint, 3 runs of the registry and fallback tests, the machines suites). The home-folder message test was tightened after the first run, which it passed on the parent through the English fallback; the second run shows it red on the parent.
+
+--- i3rg
+== RED strict read + fallback: new tests on parent's product code (3ba8b6cb8)
+SyntaxError: Export named 'homeUnsafe' not found in module 'apps/host/services/machines/machine-setup.ts'.
+ 0 pass
+ 1 fail
+(fail) the protected channel's fallback for bridges too old for it > reaches an older bridge registered only in the old folder, on a PC that never advertised the channel, as before [5002.44ms]
+(fail) the protected channel's fallback for bridges too old for it > never reads the old folder on a PC whose bridge advertised the channel, and sends nothing to what is there [5000.69ms]
+(fail) the protected channel's fallback for bridges too old for it > takes this app's own folder over the old folder's entry for the same socket, whose token is never sent [5003.62ms]
+ 0 pass
+ 3 fail
+(pass) machineErrorText > shows a home folder Ovis did not trust in the UI language, the path as it is [0.88ms]
+ 1 pass
+ 0 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 69 pass
+SUITE-EXIT 0
+ 2116 pass
+ 0 fail
+EXIT 0
+
+--- i3msg
+== RED home message on parent
+(fail) machineErrorText > shows a home folder Ovis did not trust in the UI language, the path as it is [0.62ms]
+ 0 pass
+ 1 fail
+== GREEN
+ 85 pass
+ 0 fail
+EXIT 0
