@@ -1,0 +1,27 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): the four new pc-install tests on this commit's parent pc-install.ts and machines.ts (1e229cee53), then on this commit (typecheck, lint, pc-install 3 runs, the machines and routes suites). A first green run failed on this change's own test regex (an unescaped slash), fixed before this commit.
+
+2026-12-11T19:29:48Z run=devswha-ThinkStation-P620-20261212042939-3848037 session=ovis-test removed=0 ids= failed=0
+== RED on parent (1e229cee5)
+- Expected  - 1
++ Received  + 3
+(fail) installing Ovis on a PC over SSH > never asks a plugin launcher to stop or restart a server found only in the old folder: it starts a new one beside it [4.92ms]
+- Expected  - 1
++ Received  + 3
+(fail) installing Ovis on a PC over SSH > never asks a systemd launcher to stop or restart a server found only in the old folder: it starts a new one beside it [0.54ms]
+- Expected  - 1
++ Received  + 3
+(fail) installing Ovis on a PC over SSH > never asks a launchd launcher to stop or restart a server found only in the old folder: it starts a new one beside it [0.40ms]
+- Expected  - 2
++ Received  + 11
+(fail) installing Ovis on a PC over SSH > leaves a server found only in the old folder running when its launcher runs it and starts no second one, and says so [0.58ms]
+ 0 pass
+ 4 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 291 pass
+ 0 fail
+ 1532 pass
