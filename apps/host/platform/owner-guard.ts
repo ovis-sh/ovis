@@ -48,6 +48,7 @@ const OPEN_EXISTING = 3, FILE_FLAG_BACKUP_SEMANTICS = 0x0200_0000, FILE_SHARE_AL
 const FILE_ATTRIBUTE_DIRECTORY = 0x10, FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
 /** FileIdInfo, the class GetFileInformationByHandleEx answers FILE_ID_INFO for */
 const FILE_ID_INFO_CLASS = 0x12;
+const ERROR_NOT_SUPPORTED = 50, ERROR_INVALID_PARAMETER = 87;
 const INVALID_HANDLE = 0xffff_ffff_ffff_ffffn;
 
 const flockSymbol = { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } as const;
@@ -163,9 +164,16 @@ function fileInformation(calls: WindowsGuardCalls, handle: bigint): { attributes
   const id = new Uint8Array(24);
   if (calls.GetFileInformationByHandleEx(handle, FILE_ID_INFO_CLASS, id, id.byteLength) !== 0) {
     const file = id.subarray(8);
-    const none = file.every((byte) => byte === 0) || file.every((byte) => byte === 0xff);
+    const [low, high] = [file.subarray(0, 8), file.subarray(8)];
+    // no id: all zeros or all ones, or NTFS's form of a 64-bit index that names no one file (all ones, zeros above)
+    const none = file.every((byte) => byte === 0) || file.every((byte) => byte === 0xff)
+      || (high.every((byte) => byte === 0) && low.every((byte) => byte === 0xff));
     return { attributes, identity: none ? null : `${new DataView(id.buffer).getBigUint64(0, true)}:${Buffer.from(file).toString("hex")}` };
   }
+  // only a file system that keeps no file id (FAT32: not supported, or an invalid parameter) falls back to the index;
+  // any other failure leaves no identity
+  const why = calls.GetLastError();
+  if (why !== ERROR_NOT_SUPPORTED && why !== ERROR_INVALID_PARAMETER) return { attributes, identity: null };
   const [high, low] = [view.getUint32(44, true), view.getUint32(48, true)];
   const none = (high === 0 && low === 0) || (high === 0xffff_ffff && low === 0xffff_ffff);
   return { attributes, identity: none ? null : `index:${view.getUint32(28, true)}:${high}:${low}` };
