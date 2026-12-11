@@ -362,10 +362,13 @@ it("keeps the plan of a wait the server's own timer dropped for a moved herdr, w
   undo.push(() => timeout.mockRestore());
   const shown = await fixture.revision();
   expect(await fixture.service.start(shown)).toBeNull();
-  const look = timers.find((timer) => timer.ms === 2000);
-  expect(look).toBeDefined();
+  // the wait's look: the last timer the start set
+  const look = timers.at(-1);
+  expect([look?.ms, fixture.service.busy()]).toEqual([2000, true]);
   sources.relink();
   look!.run();
+  // the timer dropped the wait itself, before any read
+  expect(fixture.service.busy()).toBe(false);
   const answer = await fixture.read();
   expect(answer.status).toMatchObject({ state: "rolled_back", reason: "source_changed" });
   expect(answer.available && answer.plan.revision).toBe(shown);
