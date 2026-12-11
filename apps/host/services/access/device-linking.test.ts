@@ -407,6 +407,38 @@ describe("a link from a row on disk (linkAccountKey)", () => {
     expect(w.log.at(-1)).toBe("closed R");
   });
 
+  it("ends the row's sessions when the moved key's enrollment refuses it and the binding's last write then fails", async () => {
+    const w = world();
+    const r = await relayRow(w, "R");
+    const moved = await key();
+    let linking = false;
+    w.store.attachAccountRows({ blocked: () => linking && w.log.includes("write devices.json") ? "account rows unreadable" : null, missing: () => false, rows: () => [], row: () => null, rowsByKey: () => [] } as never);
+    w.log.splice(0);
+    linking = true;
+    // the binding is written before the row and committed after it: the commit fails
+    w.failNth.set("account-pc.json", 2);
+    expect(() => w.store.linkAccountKey(r.id, r.key, moved, ACCOUNT, "s1", false)).toThrow("planted write failure");
+    expect(w.log).toContain("fail account-pc.json");
+    expect(w.log).toContain("closed R");
+    expect(w.log.filter(line => line.startsWith("relinked"))).toEqual([]);
+  });
+
+  it("ends the row's sessions when the confirmed replacement's enrollment refuses it and the binding's last write then fails", async () => {
+    const w = world();
+    const s = await screenApproved(w, "S");
+    const moved = await key();
+    w.store.linkAccountKey(s.id, s.key, moved, ACCOUNT, "s1", true, true);
+    let confirming = false;
+    w.store.attachAccountRows({ blocked: () => confirming && w.log.includes("write devices.json") ? "account rows unreadable" : null, missing: () => false, rows: () => [], row: () => null, rowsByKey: () => [] } as never);
+    w.log.splice(0);
+    confirming = true;
+    w.failNth.set("account-pc.json", 2);
+    expect(() => w.store.replaceConfirmed({ row: s.id, key: moved, source: "screen" })).toThrow("planted write failure");
+    expect(w.log).toContain("fail account-pc.json");
+    expect(w.log).toContain("closed S");
+    expect(w.log.filter(line => line.startsWith("relinked"))).toEqual([]);
+  });
+
   it("refuses a moved key the admission guard keeps out, writing nothing", async () => {
     const w = world();
     const r = await relayRow(w, "R");
