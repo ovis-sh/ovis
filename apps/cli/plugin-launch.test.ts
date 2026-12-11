@@ -26,7 +26,7 @@ const BUILT_FROM = { server: "a".repeat(40), shared: "b".repeat(40) };
 async function launch(args: string[], fetchFile?: typeof fetch, sources: { server: string; shared: string } | { error: string } = BUILT_FROM): Promise<{ code: number; sourced: string[][]; home: string }> {
   const home = join(scratch, "server");
   const sourced: string[][] = [];
-  const code = await main(args, { home, fetchFile, sources, source: async (command, rest) => { sourced.push([command, ...rest]); return 7; } });
+  const code = await main(args, { home, ...(fetchFile && { fetchFile }), sources, source: async (command, rest) => { sourced.push([command, ...rest]); return 7; } });
   return { code, sourced, home };
 }
 function offline(asked: string[]): typeof fetch {
@@ -113,7 +113,7 @@ describe("the herdr plugin's launcher", () => {
   async function build(exitCode: number, fetchFile?: typeof fetch): Promise<{ code: number; during: string; after: string }> {
     const home = join(scratch, "server");
     let during = "";
-    const code = await main(["install"], { home, fetchFile, source: async () => { during = readFileSync(join(home, "source-build"), "utf8"); return exitCode; } });
+    const code = await main(["install"], { home, ...(fetchFile && { fetchFile }), source: async () => { during = readFileSync(join(home, "source-build"), "utf8"); return exitCode; } });
     return { code, during, after: readFileSync(join(home, "source-build"), "utf8") };
   }
 

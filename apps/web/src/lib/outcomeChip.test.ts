@@ -243,7 +243,8 @@ describe("outcomeResultText", () => {
   test("shows no card without a recognized result, whatever text came along", () => {
     expect(outcomeResultText({ ...recognized, evidence: [{ kind: "transcript", at }] }, false)).toBeNull();
     expect(outcomeResultText({ ...recognized, state: "accepted", evidence: [] }, false)).toBeNull();
-    expect(outcomeResultText({ ...recognized, result_text: undefined }, false)).toBeNull();
+    const { result_text: _printed, ...untold } = recognized;
+    expect(outcomeResultText(untold, false)).toBeNull();
     expect(outcomeResultText({ ...recognized, result_text: "" }, false)).toBeNull();
   });
 });

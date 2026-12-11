@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { repo } from "./source-scan.ts";
@@ -53,16 +53,22 @@ const PLANTS: Plant[] = [
     fails: "apps/relay/tsconfig.worker.json", error: "TS2868" },
   { what: "the relay Worker uses the DOM", file: "apps/relay/worker.ts", code: "export const planted = () => document.title;",
     fails: "apps/relay/tsconfig.worker.json", error: "TS2584" },
+  { what: "the terminal screen sets an optional property to undefined", file: "apps/tui/model/focus.ts", code: "export const planted: { optional?: string } = { optional: undefined };",
+    fails: "apps/tui/tsconfig.json", error: "TS2375" },
   { what: "the command line sets an optional property to undefined", file: "apps/cli/plugin-state.ts", code: "export const planted: { optional?: string } = { optional: undefined };",
     fails: "apps/cli/tsconfig.json", error: "TS2375" },
   { what: "the self-hosted relay server uses the DOM", file: "apps/relay/bun.ts", code: "export const planted = () => document.title;",
     fails: "apps/relay/tsconfig.bun.json", error: "TS2584" },
   { what: "server code uses the DOM", file: "apps/host/index.ts", code: "export const planted = () => document.title;",
     fails: "tsconfig.server.json", error: "TS2584" },
+  { what: "server code sets an optional property to undefined", file: "apps/host/index.ts", code: "export const planted: { optional?: string } = { optional: undefined };",
+    fails: "tsconfig.server.json", error: "TS2375" },
   { what: "browser code calls Bun", file: "apps/web/src/main.tsx", code: "export const planted = () => Bun.version;",
     fails: "apps/web/tsconfig.web.json", error: "TS2868" },
   { what: "browser code imports a package file that needs Node", file: "apps/web/src/main.tsx", code: 'import "../../../packages/protocol/user-home.ts";',
     fails: "apps/web/tsconfig.web.json", error: "TS6307" },
+  { what: "browser code sets an optional property to undefined", file: "apps/web/src/main.tsx", code: "export const planted: { optional?: string } = { optional: undefined };",
+    fails: "apps/web/tsconfig.web.json", error: "TS2375" },
   { what: "a browser file the terminal screen imports uses the DOM", file: "apps/web/src/lib/status.ts", code: "export const planted = () => document.title;",
     fails: "apps/tui/tsconfig.json", error: "TS2584" },
 ];
@@ -80,18 +86,27 @@ const run = (cwd: string, args: string[]) => {
 };
 
 /**
+ * Copies the sources git tracks in the checkout at `from` into `to` and returns them. Only tracked ones: an untracked
+ * file can be another test's fixture, made and removed in the checkout while this copy runs (#6401's Fast checks), and
+ * a new file joins once it is added.
+ */
+const copySources = (from: string, to: string): string[] => {
+  const tracked = spawnSync("git", ["ls-files", "-z", "--cached"], { cwd: from, encoding: "utf8" }).stdout.split("\0").filter((file) => COPIED.test(file));
+  for (const file of tracked) {
+    mkdirSync(join(to, dirname(file)), { recursive: true });
+    copyFileSync(join(from, file), join(to, file));
+  }
+  return tracked;
+};
+
+/**
  * Runs a test on a copy of the checkout of its own, so no test sees another's plant or build state. The copy holds
  * sources only: no .tsbuild/ or vendor dist/ comes along, so its first build starts from scratch.
  */
 const onCopy = (check: (root: string) => void) => () => {
   const root = mkdtempSync(join(tmpdir(), "ovis-typecheck-plants-"));
   try {
-    const tracked = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: repo, encoding: "utf8" }).stdout.split("\0").filter((file) => COPIED.test(file));
-    expect(tracked.length).toBeGreaterThan(1000);
-    for (const file of tracked) {
-      mkdirSync(join(root, dirname(file)), { recursive: true });
-      copyFileSync(join(repo, file), join(root, file));
-    }
+    expect(copySources(repo, root).length).toBeGreaterThan(1000);
     symlinkSync(join(repo, "node_modules"), join(root, "node_modules"), "dir");
     check(root);
   } finally {
@@ -135,6 +150,23 @@ const buildAll = (root: string) => {
   };
   return { outcome, output, errors: (project: string) => projects.get(project)?.errors ?? [] };
 };
+
+it("copies only the files git tracks, so a directory another test makes and removes in the checkout meanwhile is never listed", () => {
+  const from = mkdtempSync(join(tmpdir(), "ovis-typecheck-source-"));
+  const to = mkdtempSync(join(tmpdir(), "ovis-typecheck-copy-"));
+  try {
+    writeFileSync(join(from, "kept.ts"), "export {};\n");
+    mkdirSync(join(from, ".pc-word-stray"));
+    writeFileSync(join(from, ".pc-word-stray", "Screen.tsx"), "export {};\n");
+    expect(spawnSync("git", ["init", "-q"], { cwd: from }).status).toBe(0);
+    expect(spawnSync("git", ["add", "kept.ts"], { cwd: from }).status).toBe(0);
+    expect(copySources(from, to)).toEqual(["kept.ts"]);
+    expect(readdirSync(to, { recursive: true })).toEqual(["kept.ts"]);
+  } finally {
+    rmSync(from, { recursive: true, force: true });
+    rmSync(to, { recursive: true, force: true });
+  }
+});
 
 describe("bun run typecheck's environments", () => {
   it("pass bun run typecheck on a copy with nothing planted, keeping the vendor's dist/ to declarations", onCopy((root) => {

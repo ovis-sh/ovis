@@ -237,7 +237,7 @@ it("does not restore an already-editing row after another tab's ambiguous resend
   const server = new PendingInputs<string, null>((_owner, pane, messages, removed) => {
     pendingMessages.publish(owner, messages, removed ?? [], "scope");
     for (const receipt of removed ?? []) removals.push(receipt.outcome);
-    for (const listener of listeners) listener({ type: "pending-messages", pane_id: pane, messages, removed });
+    for (const listener of listeners) listener({ type: "pending-messages", pane_id: pane, messages, ...(removed === undefined ? {} : { removed }) });
   });
   const item = server.enqueue("original", "p", 1, "ambiguous Enter", null, { agent: "claude", terminalId: "p", session: null }, true);
   let deliveries = 0;

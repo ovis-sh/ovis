@@ -78,7 +78,7 @@ export async function uiWorkspacesFlow(m: UiShared, s: UiSetup, a: UiMainA, b: U
 
     m.repo = join(root, `ovis-test-repo-${process.pid.toString(36)}`);
     mkdirSync(m.repo);
-    const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", ...args], { cwd: m.repo ?? undefined, stdout: "pipe", stderr: "pipe" });
+    const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", ...args], { cwd: (m.repo ?? undefined) as string, stdout: "pipe", stderr: "pipe" }); // Bun reads an undefined cwd as the current one
     assert.equal(git("init", "-q", "-b", "main").exitCode, 0, "git init");
     writeFileSync(join(m.repo, "README.md"), "worktree fixture\n");
     assert.equal(git("add", "README.md").exitCode, 0);
