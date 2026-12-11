@@ -364,8 +364,9 @@ export function moveService(options: MoveServiceOptions): MoveService {
   const build = options.destination ?? coreDestination;
   let unasked: string | null = null;
   /** What earlier moves left on herdr-core. One that could not be asked is not known, and holds every move back. */
-  const lookAtEarlier = async (): Promise<CoreLook> => {
-    const look = await lookAtCore(earlier);
+  /** `at`: the core a move reserved, looked at as it is; none, the one hc's settings name now */
+  const lookAtEarlier = async (at?: string): Promise<CoreLook> => {
+    const look = await lookAtCore(earlier, at);
     if (look.state === "unknown" && look.why !== unasked) console.warn(`Ovis: herdr-core could not be asked for an earlier move's terminals, so no move starts until it can be: ${look.why}`);
     unasked = look.state === "unknown" ? look.why : null;
     return look;
@@ -396,8 +397,8 @@ export function moveService(options: MoveServiceOptions): MoveService {
       if (!(await lock?.holds())) { if (!abandoned()) status = { state: "rolled_back", reason: "locked", left: [] }; return; }
       if (abandoned()) return;
       // under the lock, before any agent is ended or anything built: the start's look may be old, a wait's older,
-      // and another server may have built its copy there since
-      const refused = refusalOf(await lookAtEarlier());
+      // and another server may have built its copy there since. On the core it reserved, not the one the settings name now
+      const refused = refusalOf(await lookAtEarlier(core));
       if (abandoned()) return;
       if (refused !== null) { status = { state: "rolled_back", reason: refused, left: [] }; return; }
       status = { state: "moving", step: "ending_agents", done: 0, total: 0 };
