@@ -394,8 +394,11 @@ $ovisP=$env:USERPROFILE;$ovisDir=$null
 foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c};$s=Get-OvisState $ovisP ($c -eq 'bridges');if($s -eq 'absent' -and $c){break};if($s -ne 'ok'){Write-Output "UNSAFE $ovisP";break};if($c -eq 'bridges'){$ovisDir=$ovisP}}
 if($ovisDir){try{$fl=@(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force -ea Stop)}catch{$fl=@();Write-Output "UNSAFE $ovisDir"};foreach($f in $fl){$b=$null;$fs=$null;try{if(-not($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){$fs=[IO.File]::Open($f.FullName,'Open','Read','Read');if(Test-OvisOwnerOnly $fs.GetAccessControl() 1){$n=[Math]::Min($fs.Length,16385);$b=New-Object byte[] $n;[void]$fs.Read($b,0,$n)}}}catch{$b=$null}finally{if($fs){$fs.Dispose()}};if($null -eq $b){Write-Output "UNSAFE $($f.FullName)";break};Write-Output ('BODY '+$f.FullName+' '+[Convert]::ToBase64String($b))}};Write-Output ''`;
 
-/** the old folder's registrations with today's checks (a file), for the fallback alone */
-const WINDOWS_LEGACY = `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json | ForEach-Object { Write-Output ('BODY ' + $_.FullName + ' ' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))) } }; Write-Output ''`;
+/**
+ * The old folder's registrations with today's checks, for the fallback alone: regular files only (no reparse point), each
+ * read through one handle, 16 KiB and a byte at most, so the app tells one too big without the PC reading all of it.
+ */
+const WINDOWS_LEGACY = `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json -File -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { $fs = $null; try { $fs = [IO.File]::OpenRead($_.FullName); $n = [Math]::Min($fs.Length, 16385); $b = New-Object byte[] $n; [void]$fs.Read($b, 0, $n); Write-Output ('BODY ' + $_.FullName + ' ' + [Convert]::ToBase64String($b)) } catch {} finally { if ($fs) { $fs.Dispose() } } } }; Write-Output ''`;
 
 export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice">> = {
   kind: "windows",

@@ -1224,7 +1224,7 @@ describe("bridge verification failures", () => {
             if (script.includes("--version")) return "herdr 0.9.3";
             if (script.includes("Get-Process")) return "live";
             // the old folder, read only as the fallback: nothing there unless a test puts it there
-            if (script.includes("ReadAllBytes")) return "";
+            if (script.includes("OpenRead($_.FullName)")) return "";
             throw new Error("Unexpected remote mutation");
           },
           whenClosed: () => {},
