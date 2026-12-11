@@ -222,8 +222,9 @@ ${POSIX_BRIDGES_READY(platform)} && printf 'READY %s\\n' "$ovis_ids"`;
  * given exactly the owner-only DACL (`ownerOnly`, bridge.ts) and held to the exact rule. READY once all passed.
  */
 export const windowsBridgesChecked = (ownerOnly: string): string => `${WINDOWS_CHECKS}
+function Set-OvisAcl($o,$a){if($ovisX){$ovisX::SetAccessControl($o,$a)}else{$o.SetAccessControl($a)}}
 $ovisP=$env:USERPROFILE
-foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c;if(-not(Test-Path -LiteralPath $ovisP)){New-Item -ItemType Directory -Path $ovisP | Out-Null}};if($c -eq 'bridges'){$i=Get-Item -LiteralPath $ovisP -Force;if(($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($ovisO -notcontains (Get-Acl -LiteralPath $ovisP).GetOwner($ovisT).Value)){Write-Output "UNSAFE $ovisP";return};$env:OVIS_BRIDGES=$ovisP;if((& ([ScriptBlock]::Create(${psQuote(ownerOnly)}))) -ne 'owner-only'){Write-Output "UNSAFE $ovisP";return}};if((Get-OvisState $ovisP ($c -eq 'bridges')) -ne 'ok'){Write-Output "UNSAFE $ovisP";return}}
+foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c;if(-not(Test-Path -LiteralPath $ovisP)){New-Item -ItemType Directory -Path $ovisP | Out-Null}};if($c -eq 'bridges'){$i=Get-Item -LiteralPath $ovisP -Force;if(($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($ovisO -notcontains (Get-OvisAcl $i).GetOwner($ovisT).Value)){Write-Output "UNSAFE $ovisP";return};$env:OVIS_BRIDGES=$ovisP;if((& ([ScriptBlock]::Create(${psQuote(ownerOnly)}))) -ne 'owner-only'){Write-Output "UNSAFE $ovisP";return}};if((Get-OvisState $ovisP ($c -eq 'bridges')) -ne 'ok'){Write-Output "UNSAFE $ovisP";return}}
 Write-Output 'READY'`;
 
 /** The file a socket's registration has in the folder older releases used, as bridge.ts legacyDescriptorPath names it. */
@@ -409,15 +410,19 @@ export const WINDOWS_REGISTRY = `$(
 // or the folder's list refuses that path. Each registration is opened once, without delete sharing so it cannot be
 // swapped while open, its ACL checked and its bytes read through that handle, 16 KiB at most, sent as BODY <path> <base64>. The
 // script stays short: it goes on cmd.exe's command line (8191 characters) when that is the account's shell.
+// Every ACL is read (and the writer's set) through .NET alone (Get-OvisAcl, Set-OvisAcl: FileSystemAclExtensions where it
+// exists, PowerShell 7; the object's own method in Windows PowerShell 5.1), never Get-Acl: Windows PowerShell started with
+// PowerShell 7's modules first on PSModulePath (from a pwsh session) cannot load Get-Acl's module, and that check would refuse.
 const WINDOWS_CHECKS = `$ovisMe=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$ovisO=@($ovisMe,'S-1-5-18','S-1-5-32-544')
-$ovisT=[Security.Principal.SecurityIdentifier]
+$ovisT=[Security.Principal.SecurityIdentifier];$ovisX='IO.FileSystemAclExtensions'-as[type]
+function Get-OvisAcl($o){if($ovisX){$ovisX::GetAccessControl($o)}else{$o.GetAccessControl()}}
 function Test-OvisOwnerOnly($a,$x){if($ovisO -notcontains $a.GetOwner($ovisT).Value){return $false};foreach($r in $a.GetAccessRules($true,$true,$ovisT)){if($r.AccessControlType -eq 'Allow' -and $ovisO -notcontains $r.IdentityReference.Value -and ($x -or ([int64]$r.FileSystemRights -band 0x500D0156))){return $false}};$true}
-function Get-OvisState($p,$x){try{$i=Get-Item -LiteralPath $p -Force -ea Stop}catch [Management.Automation.ItemNotFoundException]{return 'absent'}catch{return 'unsafe'};try{if($i.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'unsafe'};if(Test-OvisOwnerOnly (Get-Acl -LiteralPath $p -ea Stop) $x){'ok'}else{'unsafe'}}catch{'unsafe'}}`;
+function Get-OvisState($p,$x){try{$i=Get-Item -LiteralPath $p -Force -ea Stop}catch [Management.Automation.ItemNotFoundException]{return 'absent'}catch{return 'unsafe'};try{if($i.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'unsafe'};if(Test-OvisOwnerOnly (Get-OvisAcl $i) $x){'ok'}else{'unsafe'}}catch{'unsafe'}}`;
 
 const WINDOWS_DESCRIPTORS = `${WINDOWS_CHECKS}
 $ovisP=$env:USERPROFILE;$ovisDir=$null
-foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c};$s=Get-OvisState $ovisP ($c -eq 'bridges');if($s -eq 'absent' -and $c){break};if($s -ne 'ok'){Write-Output "UNSAFE $ovisP";break};if($c -eq 'bridges'){$ovisDir=$ovisP}}
-if($ovisDir){try{$fl=@(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force -ea Stop)}catch{$fl=@();Write-Output "UNSAFE $ovisDir"};foreach($f in $fl){$b=$null;$fs=$null;try{if(-not($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){$fs=[IO.File]::Open($f.FullName,'Open','Read','Read');if(Test-OvisOwnerOnly $fs.GetAccessControl() 1){$n=[Math]::Min($fs.Length,16385);$b=New-Object byte[] $n;[void]$fs.Read($b,0,$n)}}}catch{$b=$null}finally{if($fs){$fs.Dispose()}};if($null -eq $b){Write-Output "UNSAFE $($f.FullName)";break};Write-Output ('BODY '+$f.FullName+' '+[Convert]::ToBase64String($b))}};Write-Output ''`;
+foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c};$s=Get-OvisState $ovisP ($c -eq 'bridges');if($s -eq 'absent' -and $c){break};if($s -ne 'ok'){"UNSAFE $ovisP";break};if($c -eq 'bridges'){$ovisDir=$ovisP}}
+if($ovisDir){try{$fl=@(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force -ea Stop)}catch{$fl=@();"UNSAFE $ovisDir"};foreach($f in $fl){$b=$null;$fs=$null;try{if(-not($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){$fs=[IO.File]::Open($f.FullName,'Open','Read','Read');if(Test-OvisOwnerOnly (Get-OvisAcl $fs) 1){$n=[Math]::Min($fs.Length,16385);$b=New-Object byte[] $n;[void]$fs.Read($b,0,$n)}}}catch{$b=$null}finally{if($fs){$fs.Dispose()}};if($null -eq $b){"UNSAFE $($f.FullName)";break};'BODY '+$f.FullName+' '+[Convert]::ToBase64String($b)}};''`;
 
 /**
  * The old folder's registrations of these sockets alone (legacyName), with today's checks, for the fallback alone: regular

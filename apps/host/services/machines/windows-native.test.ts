@@ -434,6 +434,28 @@ it.skipIf(!onWindows)("replaces every entry of a bridges folder that was there b
   }
 }, 30_000);
 
+it.skipIf(!onWindows)("reads a registry whose Windows PowerShell cannot load the Security module (a PowerShell 7 module path first)", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-nosecurity-")));
+  // a Microsoft.PowerShell.Security that only PowerShell 7 can load, first on the module path: Windows PowerShell finds
+  // Get-Acl there and cannot load it, as it does with PowerShell 7's own modules first (a pwsh session's children)
+  const modules = join(home, "pwsh-modules"), security = join(modules, "Microsoft.PowerShell.Security");
+  mkdirSync(security, { recursive: true });
+  writeFileSync(join(security, "Microsoft.PowerShell.Security.psd1"), "@{ ModuleVersion = '7.0.0.0'; CompatiblePSEditions = @('Core'); PowerShellVersion = '7.0'; RootModule = 'Microsoft.PowerShell.Security.dll'; CmdletsToExport = @('Get-Acl', 'Set-Acl') }");
+  const machine = (await Bun.$`powershell -NoProfile -Command ${"[Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')"}`.env(asSshSession(home)).text()).trim();
+  const run = (script: string) => Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env({ ...asSshSession(home), PSModulePath: `${modules};${machine}` }).nothrow().text();
+  try {
+    // the module stand-in does what the hosted runner's did: Get-Acl cannot load
+    expect(await run("try { $null = Get-Acl -LiteralPath $env:USERPROFILE; 'loaded' } catch { 'not loaded' }")).toContain("not loaded");
+    const bridges = join(home, ".ovis", "bridges");
+    ensureBridgeRegistry(bridges);
+    writeFileSync(join(bridges, "a1.json"), JSON.stringify({ port: 1, token: "a".repeat(64), socket_path: "a" }));
+    const found = await windowsHost.descriptors({ runPowerShell: run } as unknown as SshConnection).then((list) => list.length, (error: Error) => error.message);
+    expect(found).toBe(1);
+  } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+}, 30_000);
+
 it.skipIf(!onWindows)("refuses a bridges folder or a registration another account may read", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-readable-")));
   const run = (script: string) => Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env(asSshSession(home)).nothrow().text();
@@ -461,8 +483,9 @@ it.skipIf(!onWindows)("creates the bridges' folder with a DACL of this account, 
   try {
     const dir = join(home, ".ovis", "bridges");
     ensureBridgeRegistry(dir);
+    // read through .NET, as the app reads it: no module, whatever the parent's module path (a hosted runner's steps run under pwsh)
     const me = (await Bun.$`powershell -NoProfile -Command ${"[Security.Principal.WindowsIdentity]::GetCurrent().User.Value"}`.text()).trim();
-    const read = `$a = Get-Acl -LiteralPath '${dir}'; Write-Output ('protected=' + $a.AreAccessRulesProtected); $a.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { Write-Output ($_.IdentityReference.Value + ' ' + $_.AccessControlType + ' ' + $_.IsInherited) }`;
+    const read = `$a = (New-Object IO.DirectoryInfo '${dir}').GetAccessControl(); Write-Output ('protected=' + $a.AreAccessRulesProtected); $a.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { Write-Output ($_.IdentityReference.Value + ' ' + $_.AccessControlType + ' ' + $_.IsInherited) }`;
     const lines = (await Bun.$`powershell -NoProfile -Command ${read}`.text()).trim().split(/\r?\n/).map((line) => line.trim());
     expect(lines[0]).toBe("protected=True");
     expect(lines.slice(1).sort()).toEqual([`${me} Allow False`, "S-1-5-18 Allow False", "S-1-5-32-544 Allow False"].sort());

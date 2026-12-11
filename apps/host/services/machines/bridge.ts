@@ -75,7 +75,7 @@ export function ensureBridgeRegistry(dir = bridgeRegistry()): CheckedRegistry {
   const home = dirname(dirname(dir));
   const folders = [home, dirname(dir), dir];
   const windows = process.platform === "win32";
-  // a PowerShell 7 parent's module path would keep Windows PowerShell from loading Get-Acl's module
+  // the check reads and sets ACLs through .NET alone; a PowerShell 7 parent's module path is left out all the same
   const { PSModulePath: _, ...env } = process.env;
   // run as a process of its own, its answer read whatever its exit (a refusal exits non-zero); on Windows encoded, as the
   // app sends its own reads: quotes in a plain -Command argument do not survive Windows' command line. On POSIX the
@@ -127,7 +127,8 @@ export function stillChecked(checked: CheckedRegistry): void {
 /**
  * Sets the protected DACL of this account, SYSTEM and Administrators (full control, inherited by what is put in the folder)
  * on $env:OVIS_BRIDGES, replacing every entry it had and the inheritance from above, then prints owner-only only when it
- * reads back exactly that. One line: the writer's check carries it as a quoted literal (psQuote takes no line break).
+ * reads back exactly that. One line: the writer's check carries it as a quoted literal (psQuote takes no line break), and
+ * runs it with that check's ACL helpers (remote-host.ts Get-OvisAcl, Set-OvisAcl), .NET alone, no module.
  */
 const WINDOWS_OWNER_ONLY = [
   "$ErrorActionPreference = 'Stop'",
@@ -135,8 +136,8 @@ const WINDOWS_OWNER_ONLY = [
   "$sids = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')",
   "$acl = New-Object Security.AccessControl.DirectorySecurity; $acl.SetAccessRuleProtection($true, $false)",
   "foreach ($s in $sids) { $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $s), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))) }",
-  "[IO.Directory]::SetAccessControl($p, $acl)",
-  "$now = [IO.Directory]::GetAccessControl($p); $rules = @($now.GetAccessRules($true, $true, $t))",
+  "$d = New-Object IO.DirectoryInfo $p; Set-OvisAcl $d $acl",
+  "$now = Get-OvisAcl $d; $rules = @($now.GetAccessRules($true, $true, $t))",
   "$extra = @($rules | Where-Object { $_.AccessControlType -ne 'Allow' -or $sids -notcontains $_.IdentityReference.Value -or $_.IsInherited })",
   "if ($now.AreAccessRulesProtected -and $rules.Count -eq 3 -and $extra.Count -eq 0) { 'owner-only' } else { 'other entries: ' + (($rules | ForEach-Object { $_.IdentityReference.Value }) -join ',') }",
 ].join("; ");
