@@ -4,11 +4,12 @@ import { appendFileSync, chmodSync, readFileSync, mkdirSync, mkdtempSync, readdi
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { Database } from "bun:sqlite";
-import { codexLastTurnEnd, codexTurnEnd, codexHistoryTail, CodexStoreChanged, openCodexStore, codexHomeInPsLine, codexRolloutPath, interactiveCodexRollout, processCodexHome, forgetHistoryChains, matchCodexFirstExchange, matchCodexTranscript, matchShortCodexAnswers, codexPeersIn, resumedThread, rolloutInsideStore, storedCwdCondition, unansweredCodexQuestions, footedShortTranscript, footedTailTranscript } from "./codex.ts";
+import { codexHistoryTail, CodexStoreChanged, openCodexStore, codexHomeInPsLine, codexRolloutPath, interactiveCodexRollout, processCodexHome, forgetHistoryChains, matchCodexFirstExchange, matchCodexTranscript, matchShortCodexAnswers, codexPeersIn, resumedThread, rolloutInsideStore, storedCwdCondition, unansweredCodexQuestions, footedShortTranscript, footedTailTranscript } from "./codex.ts";
 import { sameDirectory, storedCwds, withoutVerbatimPrefix } from "../../platform/directory-key.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { splitTurn } from "../../../web/src/lib/workBlocks.ts";
 import rolloutHeaders from "../../fixtures/codex-rollout-headers.json";
+import { codexLastTurnEnd, codexTurnEnd } from "./codex-turn-end.ts";
 import { codexCallFailed, parseCodexTranscript } from "./codex-transcript-parser.ts";
 
 const ts = "2026-09-22T01:00:00.000Z";
