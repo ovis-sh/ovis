@@ -50,7 +50,8 @@ describe("the app's own hc session", () => {
   it("gives a Linux launch the address its hc reaches under a runtime folder of its own, and none HC_SOCKET or a config may move", () => {
     const config = tempDir();
     const named = tempDir();
-    writeFileSync(join(named, "config.toml"), 'socket = "/elsewhere.sock"\n');
+    mkdirSync(join(named, "herdr-core"));
+    writeFileSync(join(named, "herdr-core", "config.toml"), 'socket = "/elsewhere.sock"\n');
     expect({
       runtime: removableAddress({ HOME: "/home/u", HC_SESSION: "ovis", XDG_RUNTIME_DIR: "/custom/run", XDG_CONFIG_HOME: config }, "linux"),
       socket: removableAddress({ HOME: "/home/u", HC_SESSION: "ovis", HC_SOCKET: "/custom/ovis.sock", XDG_CONFIG_HOME: config }, "linux"),
