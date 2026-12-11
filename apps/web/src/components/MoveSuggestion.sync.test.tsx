@@ -39,7 +39,7 @@ beforeEach(() => {
     const held = servers[current];
     if (url.pathname === "/api/preferences" && method === "GET") return Response.json(held);
     if (url.pathname === "/api/preferences" && method === "PUT") {
-      const body = JSON.parse(String(init?.body)) as { settings: SharedPreferences["settings"] };
+      const body = (typeof init?.body === "string" ? JSON.parse(init.body) : { settings: {} }) as { settings: SharedPreferences["settings"] };
       const change = keepMoveAnswer({ settings: body.settings }, held.settings.moveSuggestionDismissed === true);
       servers[current] = { ...held, revision: held.revision + 1, settings: { ...held.settings, ...change.settings } };
       return Response.json(servers[current]);

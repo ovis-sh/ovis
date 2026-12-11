@@ -216,6 +216,8 @@ test("an answer another device gave closes the confirm open here, which then sta
 
 test("Escape closes the confirm from its first focus, starts nothing, records the answer and leaves the focus on the next control", async () => {
   await openConfirm();
+  const next = button(page.container, "Next control");
+  Object.defineProperty(next, "getClientRects", { configurable: true, value: () => [new page.window.DOMRect(0, 0, 80, 24)] });
   expect(doc().activeElement?.textContent).toBe("Cancel");
   await escape();
   expect(confirm()).toBeNull();

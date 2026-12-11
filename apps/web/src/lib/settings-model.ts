@@ -101,7 +101,7 @@ export interface Settings {
   restoreReplacedServer: boolean;
   /** hc 0.1.23's restore_screen: a terminal hc brings back after a loss shows the screen it lost (apps/host/herdr-core/restore-screen.ts) */
   restoreLostScreen: boolean;
-  /** the one suggestion to move this PC from herdr to herdr-core was answered (components/MoveSuggestion.tsx): shared, so every device of the PC stops asking */
+  /** the one suggestion to move this PC from herdr to herdr-core was answered (components/MoveSuggestion.tsx): kept by the PC's server alone, for every device of it, never in this origin's storage */
   moveSuggestionDismissed: boolean;
   lockedAgents: string[];
   agentNamedGroups: boolean;

@@ -161,3 +161,11 @@ export interface MoveStopAllRequest {
 export interface MoveStartRequest {
   revision: string;
 }
+
+/** GET: what the one-time move suggestion needs beyond the plan (apps/web/src/components/MoveSuggestion.tsx) */
+export const MOVE_SUGGESTION_PATH = "/api/runtime/move-suggestion";
+
+/** `tried`: this PC's server kept a journal of a move, set aside or not: a person who tried the move is not asked again */
+export interface MoveSuggestionFacts {
+  tried: boolean;
+}

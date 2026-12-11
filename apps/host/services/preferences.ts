@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { MAX_PREFERENCES_BYTES, nextTabLabels, normalizeThemeChange, preferencesConflict, preferencesPutBody, sharedPreferencesBody, type PreferencesChange, type SharedPreferences } from "../../../packages/protocol/preferences.ts";
+import { keepMoveAnswer, MAX_PREFERENCES_BYTES, nextTabLabels, normalizeThemeChange, preferencesConflict, preferencesPutBody, sharedPreferencesBody, type PreferencesChange, type SharedPreferences } from "../../../packages/protocol/preferences.ts";
 import { badRequest, isJsonObject, jsonResponse } from "../platform/http.ts";
 import { damagedCopy, readStateDocument, writeStateDocument } from "../platform/state-document.ts";
 
@@ -118,6 +118,11 @@ export class PreferenceStore {
     return { revision: Math.max(0, revision), ...(typeof this.stateId === "string" ? { state_id: this.stateId } : {}), settings: body.settings, ...(body.pins === undefined ? {} : { pins: body.pins }), muted_panes: this.current.muted_panes, ...(labels === undefined ? {} : { tab_labels: labels }) };
   }
 
+  /** the document on disk holds the move suggestion's answer: another server on this folder may have saved it since this one read */
+  private answeredOnDisk(): boolean {
+    try { return this.readDisk()?.settings.moveSuggestionDismissed === true; } catch { return false; }
+  }
+
   get(): SharedPreferences { return this.current; }
 
   set(change: PreferencesChange, expectedRevision?: number): SharedPreferences {
@@ -168,7 +173,7 @@ export class PreferenceStore {
       }
     }
     const stateId = this.stateId ?? undefined;
-    change = normalizeThemeChange(base.settings, change);
+    change = keepMoveAnswer(normalizeThemeChange(base.settings, change), base.settings.moveSuggestionDismissed === true || this.answeredOnDisk());
     const pins = change.pins ?? base.pins;
     const muted = change.muted_panes ?? base.muted_panes ?? [];
     const settings = { ...base.settings, ...change.settings };

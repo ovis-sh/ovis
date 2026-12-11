@@ -542,6 +542,9 @@ function writeSettings(settings: Settings): { saved: boolean; keyBarRevision: nu
       delete main[field];
     }
     delete main["fileFontBase"];
+    // one PC's answer, which only its server keeps: under the hosted shell one origin's storage serves every PC, and a
+    // copy here would hide the suggestion on a PC that never answered (components/MoveSuggestion.tsx)
+    delete main["moveSuggestionDismissed"];
     // only beside the size it was recorded for: a Reset over another tab's base must not leave that base behind
     window.localStorage.setItem(FILE_FONT_BASE_STORAGE_KEY, JSON.stringify(mirrored.fileFontBase?.size === mirrored.fileFontSize ? mirrored.fileFontBase : null));
     // the earlier key's true would come back under a reset to null

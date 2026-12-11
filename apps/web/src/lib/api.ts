@@ -9,7 +9,7 @@ import type { ConversationSearchResponse } from "../../../../packages/protocol/c
 import { resumeConnectionTraces } from "./connectionTrace.ts";
 import type { SystemReport } from "../../../../packages/protocol/system.ts";
 import type { PaneModelChange, PaneModelChanged, PaneModelState } from "../../../../packages/protocol/pane-model.ts";
-import type { MoveEndPreviousOffer, MoveEndPreviousRequest, MoveEndPreviousResponse, MovePlanResponse, MoveStartRequest, MoveStopAllOffer, MoveStopAllRequest, MoveStopRequest } from "../../../../packages/protocol/runtime-move.ts";
+import { MOVE_SUGGESTION_PATH, type MoveEndPreviousOffer, type MoveEndPreviousRequest, type MoveEndPreviousResponse, type MovePlanResponse, type MoveStartRequest, type MoveStopAllOffer, type MoveStopAllRequest, type MoveStopRequest, type MoveSuggestionFacts } from "../../../../packages/protocol/runtime-move.ts";
 import type { PaneDocuments } from "../../../../packages/protocol/files.ts";
 import { parseSystemReport } from "./systemReport.ts";
 import { TAILNET_NODE_ROUTES, type TailnetNodesAnswer } from "../../../../packages/protocol/tailnet-nodes.ts";
@@ -155,6 +155,11 @@ export async function fetchMovePlan(signal?: AbortSignal): Promise<MovePlanRespo
     if (error instanceof DOMException && error.name === "TimeoutError") throw new DOMException(t("The move's details did not come in time. Try again."), "TimeoutError");
     throw error;
   }
+}
+
+/** whether a move was ever tried on this PC, which the one-time suggestion leaves alone */
+export async function fetchMoveSuggestion(signal?: AbortSignal): Promise<MoveSuggestionFacts> {
+  return getJson<MoveSuggestionFacts>(MOVE_SUGGESTION_PATH, { cache: "no-store", ...(signal ? { signal } : {}) });
 }
 
 export async function startMove(revision: string): Promise<void> {

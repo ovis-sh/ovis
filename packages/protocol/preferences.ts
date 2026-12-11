@@ -135,6 +135,16 @@ export function normalizeThemeChange(stored: SharedPreferences["settings"], chan
   return { ...change, settings };
 }
 
+/**
+ * The move suggestion's answer (apps/web/src/components/MoveSuggestion.tsx) only ever goes from unset to true: a change
+ * holding anything else for it is dropped, and once `answered` (true where the document is kept) every change keeps it,
+ * so no late browser or second server on the folder can bring the suggestion back.
+ */
+export function keepMoveAnswer(change: PreferencesChange, answered: boolean): PreferencesChange {
+  const { moveSuggestionDismissed: given, ...settings } = change.settings;
+  return { ...change, settings: answered || given === true ? { ...settings, moveSuggestionDismissed: true } : settings };
+}
+
 export function sharedPreferencesBody(raw: unknown): PreferencesChange | null {
   if (!isObject(raw) || !isObject(raw["settings"])) return null;
   const pins = keyList(raw["pins"], MAX_PINS, MAX_PIN_LENGTH);
