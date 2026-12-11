@@ -1,16 +1,19 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { appendFileSync, chmodSync, readFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { Database } from "bun:sqlite";
-import { codexHistoryTail, CodexStoreChanged, openCodexStore, codexHomeInPsLine, codexRolloutPath, interactiveCodexRollout, processCodexHome, forgetHistoryChains, matchCodexFirstExchange, matchCodexTranscript, matchShortCodexAnswers, codexPeersIn, resumedThread, rolloutInsideStore, storedCwdCondition, unansweredCodexQuestions, footedShortTranscript, footedTailTranscript } from "./codex.ts";
+import { codexHistoryTail, forgetHistoryChains, matchCodexFirstExchange, matchCodexTranscript, matchShortCodexAnswers, resumedThread, unansweredCodexQuestions, rolloutThread, readRange, defaultCodexHome } from "./codex.ts";
 import { sameDirectory, storedCwds, withoutVerbatimPrefix } from "../../platform/directory-key.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { splitTurn } from "../../../web/src/lib/workBlocks.ts";
 import rolloutHeaders from "../../fixtures/codex-rollout-headers.json";
 import { codexCallFailed, parseCodexTranscript } from "./codex-transcript-parser.ts";
 import { codexLastTurnEnd, codexTurnEnd } from "./codex-turn-end.ts";
+import { CodexStoreChanged, openCodexStore, codexHomeInPsLine, processCodexHome, storeUnchanged } from "./codex-home.ts";
+import { codexRolloutPath, interactiveCodexRollout, codexPeersIn, rolloutInsideStore, storedCwdCondition } from "./codex-rollout-paths.ts";
+import { footedShortTranscript, footedTailTranscript } from "./codex-footed.ts";
 
 const ts = "2026-09-22T01:00:00.000Z";
 const item = (payload: unknown, timestamp = ts) => ({ type: "response_item", timestamp, payload });
@@ -451,6 +454,32 @@ describe("Codex rollout resolution", () => {
 
   const roots: string[] = [];
   afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+
+  it("reads the thread a rollout's name carries in lower case, and none from another name", () => {
+    expect(rolloutThread("/store/sessions/rollout-2026-09-22T01-00-00-01A0A337-19E8-7712-92F5-AA0883392AFD.jsonl")).toBe("01a0a337-19e8-7712-92f5-aa0883392afd");
+    expect(rolloutThread("/store/sessions/notes.jsonl")).toBeNull();
+  });
+
+  it("reads a range of a rollout from the line after its start, or whole from the file's start", () => {
+    const root = mkdtempSync(join(tmpdir(), "herdr-codex-range-")); roots.push(root);
+    const path = join(root, "rollout.jsonl");
+    writeFileSync(path, "one\ntwo\nthree\n");
+    expect(readRange(path, 0, 8)).toBe("one\ntwo\n");
+    expect(readRange(path, 2, 14)).toBe("two\nthree\n");
+  });
+
+  it("takes the default store from CODEX_HOME, else .codex in the home folder", () => {
+    const before = process.env["CODEX_HOME"];
+    try {
+      process.env["CODEX_HOME"] = "/opt/codex-home";
+      expect(defaultCodexHome()).toBe("/opt/codex-home");
+      delete process.env["CODEX_HOME"];
+      expect(defaultCodexHome()).toBe(join(homedir(), ".codex"));
+    } finally {
+      if (before === undefined) delete process.env["CODEX_HOME"];
+      else process.env["CODEX_HOME"] = before;
+    }
+  });
 
   it("accepts files inside the store and rejects traversal, external symlinks, missing files and directories", () => {
     // macOS's tmpdir is a symlink into /private
@@ -1352,6 +1381,24 @@ describe("Codex's store, read whether or not a Codex holds it (#2444)", () => {
     } finally { rmSync(home, { recursive: true, force: true }); }
   });
 
+  it("tells a read the store still holds from one a write has spoiled since", () => {
+    const home = mkdtempSync(join(tmpdir(), "ovis-codex-store-"));
+    try {
+      made(home).close();
+      expect(storeUnchanged(undefined)).toBe(true);
+      const opened = openCodexStore(home);
+      try {
+        expect(opened.immutable).toBe(true);
+        expect(storeUnchanged(opened)).toBe(true);
+        const writer = new Database(join(home, "state_5.sqlite"));
+        try {
+          writer.exec("INSERT INTO threads (id) VALUES ('t2')");
+          expect(storeUnchanged(opened)).toBe(false);
+        } finally { writer.close(); }
+      } finally { opened.db.close(); }
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+
   it("refuses what it read once a Codex wrote the store and closed it again meanwhile", () => {
     const home = mkdtempSync(join(tmpdir(), "ovis-codex-store-"));
     try {
@@ -1565,6 +1612,12 @@ describe("a Codex pane whose last answer is shorter than 64 letters and digits (
   it("takes no conversation whose last turn was asked another prompt", () => {
     const asked = [{ path, text: shortTurn("t1", "Say ok.", "ok") }];
     expect(footedShortTranscript(shortAnswerScreen(prompt, "ok"), asked, owners)).toBeNull();
+  });
+
+  it("takes none while another conversation's answer ends on a turn footer, as a screen pasted into it would", () => {
+    const pasted = { path: other, text: shortTurn("t9", "Paste the last screen.", "Here it is:\n\n  Worked for 2s") };
+    expect(footedShortTranscript(shortAnswerScreen(prompt, "ok"), [...candidates, { path: other, text: shortTurn("t9", "Paste the last screen.", "Here it is.") }], both)).toBe(path);
+    expect(footedShortTranscript(shortAnswerScreen(prompt, "ok"), [...candidates, pasted], both)).toBeNull();
   });
 
   it("reads nothing from a screen whose turn has not finished, nor from an earlier Codex above the header", () => {

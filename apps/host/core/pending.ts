@@ -25,14 +25,16 @@ import type { AgentStatus, ClientMessage, HerdrPane, PendingMessage, PendingRemo
 import { typingGuards } from "../terminal/input-guard.ts";
 import { claudeForegroundSession, isClaudeProcess } from "../agents/claude/claude-sessions.ts";
 import { HerdrError, type HerdrFailureView, paneGet, paneProcessInfo, paneRead, type ProcessInfo } from "../herdr/client.ts";
-import { claudeHeldIsGrey, codexQuestionsCollapsed, isClaudeHeld, heldCandidate, parseInteractivePrompt, waitingKindOf } from "../panes/prompt.ts";
+import { claudeHeldIsGrey, isClaudeHeld } from "../agents/claude/claude-input.ts";
+import { codexQuestionsCollapsed, parseInteractivePrompt, waitingKindOf } from "../panes/prompt-read.ts";
+import { heldCandidate } from "../panes/command-sends.ts";
 import { agentPickerWaits, registry } from "../dialogs/registry.ts";
 import { codexOwnScreenOpen } from "../dialogs/codex.ts";
 import { secretPrompt } from "../../../packages/protocol/secret-prompt.ts";
 import { PendingInputs, samePendingIdentity, type FirstMessageAsk, type PendingIdentity, type PendingRecord } from "../panes/pending-input.ts";
 import { processStartedAtAsync } from "../platform/process-start.ts";
 import { agentProcessInFront } from "../panes/agent-process.ts";
-import { agentProcesses } from "../panes/conversation.ts";
+import { agentProcesses } from "../panes/transcript-paths.ts";
 import { isShellAgentKind, SHELL_AGENTS } from "../agents/shell-agents.ts";
 import { capturePiDeliveryAnchorRetrying, matchPiDeliveries, PiReceiptCapacity, piRecordText, type PiDeliveryAnchor, type PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
 import { isPiProcess, piTranscriptPath, piUnwrittenHeaderId } from "../agents/pi/pi.ts";

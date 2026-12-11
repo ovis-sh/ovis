@@ -483,6 +483,7 @@ jobs:
             ./apps/tui/fidelity.live.test.ts
             ./apps/tui/coexist.live.test.ts
             ./apps/tui/view/mouse.live.test.ts
+            ./apps/desktop/linux/before-remove.live.test.ts
           )
           # these read herdr's session as well: the test herdr's own isolated session (the test-herdr preload), never the browser scripts'
           herdr_files=(
@@ -565,8 +566,9 @@ jobs:
         name: Fetch the pinned upgrade fixtures
         run: |
           git fetch --no-tags --depth=1 origin refs/tags/v0.5.6:refs/tags/v0.5.6 refs/tags/v0.5.7:refs/tags/v0.5.7 refs/tags/v0.5.4:refs/tags/v0.5.4 refs/tags/v0.5.9:refs/tags/v0.5.9
-          # scripts/tag-tree.ts RELAY_COMPAT_TAGS: packages/mux/relay-channel.compat-tags.test.ts runs here
-          git fetch --no-tags --depth=1 origin refs/tags/v0.5.16:refs/tags/v0.5.16 refs/tags/v0.5.0:refs/tags/v0.5.0
+          # scripts/tag-tree.ts RELAY_COMPAT_TAGS: packages/mux/relay-channel.compat-tags.test.ts runs here; v0.5.10 and
+          # v0.5.16 hold the two generations of the repair checker scripts/pty-sidecar.test.ts runs
+          git fetch --no-tags --depth=1 origin refs/tags/v0.5.16:refs/tags/v0.5.16 refs/tags/v0.5.0:refs/tags/v0.5.0 refs/tags/v0.5.10:refs/tags/v0.5.10
           git cat-file -e 'c482ad601132ebb80c0013f9d9063d474eac96c1^{commit}'
           git cat-file -e 'acab7685663bebc0ce2e93c75b4e3c4048d9f0bb^{commit}'
       - name: Pinned actionlint
@@ -645,7 +647,7 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin refs/tags/v0.5.6:refs/tags/v0.5.6 refs/tags/v0.5.7:refs/tags/v0.5.7
           # scripts/tag-tree.ts RELAY_COMPAT_TAGS: apps/host/relay/compat-tags.contract.test.ts runs here
-          git fetch --no-tags --depth=1 origin refs/tags/v0.5.16:refs/tags/v0.5.16 refs/tags/v0.5.0:refs/tags/v0.5.0
+          git fetch --no-tags --depth=1 origin refs/tags/v0.5.16:refs/tags/v0.5.16 refs/tags/v0.5.0:refs/tags/v0.5.0 refs/tags/v0.5.10:refs/tags/v0.5.10
           git cat-file -e 'c482ad601132ebb80c0013f9d9063d474eac96c1^{commit}'
           git cat-file -e 'acab7685663bebc0ce2e93c75b4e3c4048d9f0bb^{commit}'
       - name: Install tmux for hosted integration tests
@@ -712,7 +714,7 @@ jobs:
       - name: Browser regression (UI suites)
         if: needs.changes.outputs.draft != 'true'
         env:
-          BROWSER_SCRIPTS: scripts/ui-regression.ts,scripts/ui-terminal-regression.ts,scripts/ui-ime-regression.ts,scripts/ui-access-regression.ts,scripts/ui-contexts-regression.ts,scripts/ui-contexts-layout-regression.ts
+          BROWSER_SCRIPTS: scripts/ui-regression.ts,scripts/ui-terminal-regression.ts,scripts/ui-ime-regression.ts,scripts/ui-access-regression.ts,scripts/ui-contexts-settings-regression.ts,scripts/ui-contexts-terminal-regression.ts,scripts/ui-contexts-layout-regression.ts
           BROWSER_WORKERS: 2
         run: bun run check run --build -- bun scripts/ci-browser-parallel.ts
       - name: Preserve browser logs and evidence
@@ -739,12 +741,12 @@ jobs:
     # (scripts/ci-browser-parallel.ts's BROWSER_SHARD). On the self-hosted PC one job of six workers
     # took about 20 minutes, the whole run's length; three parts of six workers each end near the
     # longest single script (sidebar-filter-demo, about 7 minutes). The cloud VM runners (label
-    # ovis-vm, 4 vCPUs each, scripts/self-hosted-runner/vm-runner.sh) are hosted-sized: five jobs
+    # ovis-vm, 4 vCPUs each, scripts/self-hosted-runner/vm-runner.sh) are hosted-sized: six jobs
     # there, so no shard waits past the longest script for long.
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(contains(needs.changes.outputs.linux, 'ovis-vm') && '[1,2,3,4,5]' || contains(needs.changes.outputs.linux, 'ovis-linux') && '[1,2,3,4,5]' || contains(needs.changes.outputs.linux, 'self-hosted') && '[1,2,3]' || '[1,2,3,4]') }}
+        shard: ${{ fromJSON(contains(needs.changes.outputs.linux, 'ovis-vm') && '[1,2,3,4,5,6]' || contains(needs.changes.outputs.linux, 'ovis-linux') && '[1,2,3,4,5,6]' || contains(needs.changes.outputs.linux, 'self-hosted') && '[1,2,3]' || '[1,2,3,4]') }}
     # a wait for a slot counts against it
     timeout-minutes: 50
     env:
@@ -795,7 +797,7 @@ jobs:
         if: needs.changes.outputs.draft != 'true'
         env:
           BROWSER_BUILD_SHELL: '1'
-          BROWSER_EXCLUDE: scripts/ui-regression.ts,scripts/ui-terminal-regression.ts,scripts/ui-ime-regression.ts,scripts/ui-access-regression.ts,scripts/ui-contexts-regression.ts,scripts/ui-contexts-layout-regression.ts
+          BROWSER_EXCLUDE: scripts/ui-regression.ts,scripts/ui-terminal-regression.ts,scripts/ui-ime-regression.ts,scripts/ui-access-regression.ts,scripts/ui-contexts-settings-regression.ts,scripts/ui-contexts-terminal-regression.ts,scripts/ui-contexts-layout-regression.ts
           BROWSER_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           # a hosted runner (4 CPUs) starved at three: all workers went silent together for 14 to 29 s and every failure
           # fell inside those windows (run 48573212176); self-hosted runners keep their own count (CHECK_HOST_BROWSER_WORKERS)

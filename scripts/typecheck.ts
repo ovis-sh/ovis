@@ -1,4 +1,4 @@
-import { DECLARATION_BUILD, TSC, tscEnv } from "./declarations.ts";
+import { DECLARATION_BUILD, TSC, TYPECHECK_PROJECTS, tscEnv } from "./declarations.ts";
 import { pcRowOffenders } from "./pc-row-convention.ts";
 
 export {};
@@ -14,11 +14,13 @@ const run = async (args: string[]): Promise<void> => {
 // browser code (apps/web/tsconfig.web.json) has no Bun or Node types: what runs in a browser must not call them; its
 // ES2024.Promise is Promise.withResolvers, which apps/web/src/lib/builtins.ts fills in where Safari lacks it. The
 // server (tsconfig.server.json) and the terminal screen (apps/tui/tsconfig.json) have no DOM library: what runs on Bun
-// must not use document or window. A package file is checked once per environment that imports it: the browser's
-// packages/tsconfig.web.json and Bun's packages/tsconfig.bun.json hold the same files, less those that cannot run there,
-// and an app reaches a package only through its environment's project (a browser import of a Bun-only file fails).
-// A package moved to projects of its own has one per environment, <package>/tsconfig.web.json and tsconfig.bun.json
-// (packages/ghostty-wasm, packages/fap-link), which the shared two leave out and the apps of each environment reference.
+// must not use document or window. A package file is checked once per environment that imports it: each package has a
+// project per environment it runs in, <package>/tsconfig.web.json and tsconfig.bun.json (packages/hc runs on Bun alone,
+// packages/account in the browser alone), and an app reaches a package only through its environment's project. A file
+// that cannot run in the browser stays out of its package's web project (protocol's four Node-only files), so a browser
+// import of it is refused (TS6307). A Cloudflare Worker (apps/telemetry, apps/push-relay) runs in neither: its project has the WebWorker
+// library and no Bun or Node types, so it can use neither Bun nor document, and reaches packages through their web
+// projects.
 // The build starts with the vendor boundary, so importing it does not recheck upstream sources with the application's
 // noUncheckedIndexedAccess policy. Declarations only: the vendor's own config emits JavaScript, and the build cache
 // (scripts/build-cache.ts) accepts nothing but declarations in its dist/.
@@ -29,8 +31,8 @@ await run(DECLARATION_BUILD);
 // apps/cli/main.ts, whose plugin and TUI entries reach browser code. tsconfig.tools.json checks the scripts. Each keeps
 // what it learned in .tsbuild/, so a run after a small change rechecks only what the change can reach. One at a time:
 // in a check run typecheck shares the machine with the build and the unit tests.
-for (const [project, name] of [["tsconfig.json", "base"], ["tsconfig.tools.json", "tools"]]) {
-  await run(["-p", project!, "--noEmit", "--incremental", "--tsBuildInfoFile", `.tsbuild/${name}.tsbuildinfo`]);
+for (const [project, name] of TYPECHECK_PROJECTS) {
+  await run(["-p", project, "--noEmit", "--incremental", "--tsBuildInfoFile", `.tsbuild/${name}.tsbuildinfo`]);
 }
 
 // The PC row rule asks the type checker about every PC surface (scripts/pc-row-convention.ts): it runs here, once the

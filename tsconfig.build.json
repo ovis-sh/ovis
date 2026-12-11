@@ -5,10 +5,28 @@
       "path": "./packages/crypto/vendor/paseo-e2ee"
     },
     {
-      "path": "./packages/tsconfig.web.json"
+      "path": "./packages/crypto/tsconfig.web.json"
     },
     {
-      "path": "./packages/tsconfig.bun.json"
+      "path": "./packages/crypto/tsconfig.bun.json"
+    },
+    {
+      "path": "./packages/protocol/tsconfig.web.json"
+    },
+    {
+      "path": "./packages/protocol/tsconfig.bun.json"
+    },
+    {
+      "path": "./packages/mux/tsconfig.web.json"
+    },
+    {
+      "path": "./packages/mux/tsconfig.bun.json"
+    },
+    {
+      "path": "./packages/account/tsconfig.web.json"
+    },
+    {
+      "path": "./packages/hc/tsconfig.bun.json"
     },
     {
       "path": "./packages/fap-link/tsconfig.web.json"
@@ -21,6 +39,12 @@
     },
     {
       "path": "./packages/ghostty-wasm/tsconfig.bun.json"
+    },
+    {
+      "path": "./apps/telemetry"
+    },
+    {
+      "path": "./apps/push-relay"
     },
     {
       "path": "./apps/web/tsconfig.web.json"

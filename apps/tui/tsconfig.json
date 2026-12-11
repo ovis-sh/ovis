@@ -5,10 +5,13 @@
       "path": "../../packages/crypto/vendor/paseo-e2ee"
     },
     {
-      "path": "../../packages/tsconfig.bun.json"
+      "path": "../../packages/hc/tsconfig.bun.json"
     },
     {
       "path": "../../packages/ghostty-wasm/tsconfig.bun.json"
+    },
+    {
+      "path": "../../packages/protocol/tsconfig.bun.json"
     },
     {
       "path": "../../tsconfig.server.json"

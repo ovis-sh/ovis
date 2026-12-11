@@ -8,14 +8,14 @@
  */
 import type { HerdrPane, SlashCommand } from "../../../packages/protocol/protocol.ts";
 import { resolveAgent, typingRoots } from "../agents/common/pane-context.ts";
-import { paneProcessRoots } from "./conversation.ts";
+import { paneProcessRoots } from "./transcript-paths.ts";
 import { CATALOG_SOURCE_BUDGET_MS, registerCatalogSource } from "../agents/common/catalog-sources.ts";
 import { builtinCommands, cachedPaneCommands } from "./commands.ts";
 import { opencodeSessionId } from "../agents/opencode/opencode.ts";
 import { listOpenCodeCatalog, openCodeHasSession, openCodeService, subscribeOpenCodeEvents, type OpenCodeEvent, type OpenCodeService } from "../agents/opencode/opencode-service.ts";
 import { skillTokens, type PromptPiece } from "../agents/opencode/opencode-skill-attach.ts";
 import { AGENT_SOURCES } from "../skills/index.ts";
-import { commandSendFrom, noteCommandEvidence } from "./prompt.ts";
+import { commandSendFrom, noteCommandEvidence } from "./command-sends.ts";
 import type { CommandSend } from "./outcome.ts";
 import { publishConversationDelta, type ConversationDeltaEvent } from "../agents/common/conversation-delta.ts";
 

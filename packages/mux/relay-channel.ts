@@ -173,7 +173,7 @@ export interface RelaySocket {
    */
   onerror: { handle(event: Event): void }["handle"] | null;
   /** A direct socket the app named (its plugin answered `open`): set by a socket that can tell, apart from readyState. */
-  readonly named?: boolean;
+  readonly named?: boolean | undefined;
 }
 export interface RelayChannelOptions {
   readonly store: RelayDeviceStore;
@@ -181,10 +181,10 @@ export interface RelayChannelOptions {
   readonly label?: string;
   readonly kind?: DeviceKind;
   readonly signal?: AbortSignal;
-  readonly onClose?: (error: Error) => void;
+  readonly onClose?: ((error: Error) => void) | undefined;
   readonly pcAnswerMs?: number;
   /** The relay took the socket the channel will keep. Older relays do not report whether the PC is there. */
-  readonly onAssigned?: (pcOnline?: boolean) => void;
+  readonly onAssigned?: ((pcOnline?: boolean) => void) | undefined;
   /**
    * Asked when the relay's `assigned` says no PC is connected to it (`pc_online: false`): true fails the open at once as
    * the PC away (RelayPcOfflineError), before any Noise message, instead of waiting `pcAnswerMs` for it. Only an attempt
@@ -324,7 +324,7 @@ export interface RelayChannel {
   /** The PC selected E2EE_RESUME and admitted this channel by AUTH: it is kept through a lost carrier until its session ends. */
   readonly resumable?: boolean;
   /** The resumable session, for its attempts (ClientResume.attempt) and the facts the attempt rule reads. */
-  readonly resume?: ClientResume;
+  readonly resume?: ClientResume | undefined;
   /** Lets go of the carrier as if it were lost: a resumable channel is kept, any other ends. */
   suspend?(): void;
   /** Ends the channel: a resumable one says GOAWAY first, so the PC does not hold its session for the window. */
