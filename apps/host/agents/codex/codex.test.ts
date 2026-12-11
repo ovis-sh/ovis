@@ -306,6 +306,22 @@ describe("Codex conversation records", () => {
     ))).toHaveLength(2);
   });
 
+  it("pairs a display record with its model record up to a second apart, not later", () => {
+    const apart = (timestamp: string) => parseCodexTranscript(jsonl(
+      message("user", "continue"),
+      event({ type: "user_message", message: "continue" }, timestamp),
+    )).length;
+    expect(apart("2026-09-22T01:00:01.000Z")).toBe(1);
+    expect(apart("2026-09-22T01:00:01.001Z")).toBe(2);
+  });
+
+  it("hides metadata after a fence indented four spaces, which is no fence", () => {
+    const text = "Code:\n    ~~~xml\n<oai-mem-citation>hidden</oai-mem-citation>\n    ~~~\nAfter";
+    expect(parseCodexTranscript(jsonl(message("assistant", text)))[0]?.parts).toEqual([
+      { kind: "text", text: "Code:\n    ~~~xml\n\n    ~~~\nAfter" },
+    ]);
+  });
+
   it("folds matched function/freeform tool output and commentary, keeping only the final answer outside", () => {
     const turns = parseCodexTranscript(jsonl(
       message("user", "Check"),
