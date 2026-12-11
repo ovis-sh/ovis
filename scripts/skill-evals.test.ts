@@ -1,0 +1,80 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { evaluate, namedCommands, type Evals } from "./skill-evals.ts";
+
+const scratch: string[] = [];
+afterAll(() => {
+  for (const dir of scratch) rmSync(dir, { recursive: true, force: true });
+});
+
+const SKILL = [
+  "# demo", "", "Read [the guide](../../GUIDE.md#start). Run `ovis status --json`; on Windows",
+  "`& \"$env:LOCALAPPDATA\\ovis\\cmd\\ovis.cmd\" status --json`. Never pass `--takeover`.", "",
+  "```bash", "curl -fsSL https://ovis.sh/install.sh | sh -s -- --add; echo \"done --not-a-flag\"", "```", "",
+].join("\n");
+
+const help = (text: string) => ["sh", "-c", `printf '%s\\n' '${text}'`];
+
+function repo(evals: Omit<Evals, "skill">): string {
+  const root = mkdtempSync(join(tmpdir(), "skill-evals-test-"));
+  scratch.push(root);
+  mkdirSync(join(root, "skills/demo/evals"), { recursive: true });
+  writeFileSync(join(root, "skills/demo/SKILL.md"), SKILL);
+  writeFileSync(join(root, "GUIDE.md"), "# Guide\n");
+  writeFileSync(join(root, "skills/demo/evals/evals.json"), JSON.stringify({ skill: "skills/demo/SKILL.md", ...evals }));
+  return root;
+}
+
+const GOOD: Omit<Evals, "skill"> = {
+  commands: [
+    { name: "ovis status", help: help("Usage: ovis status [--json]"), expect: ["Usage: ovis status"] },
+    { name: "install.sh", help: help("usage: install.sh [--add]") },
+  ],
+  system: ["sh"],
+  files: ["GUIDE.md"],
+  facts: [{ file: "GUIDE.md", contains: "# Guide" }],
+};
+
+const problems = async (evals: Omit<Evals, "skill">) =>
+  (await evaluate("skills/demo/evals/evals.json", repo(evals))).filter((result) => result.problem !== null);
+
+describe("skill evals", () => {
+  test("reads the commands and flags from code spans and fenced blocks, one shell command at a time", () => {
+    expect(namedCommands(SKILL)).toEqual(new Map([["install.sh", new Set(["--add"])], ["ovis status", new Set(["--json"])]]));
+  });
+
+  test("pass when every named command answers its help and every file and fact holds", async () => {
+    expect(await problems(GOOD)).toEqual([]);
+  });
+
+  test("fail a command that is not there", async () => {
+    const planted = { ...GOOD, commands: [{ name: "ovis status", help: ["ovis-skill-evals-no-such-command", "--help"] }, GOOD.commands[1]!] };
+    const found = await problems(planted);
+    expect(found.map((result) => result.name)).toEqual(["ovis status --help"]);
+    expect(found[0]!.problem).toContain("`ovis-skill-evals-no-such-command --help` exited");
+  });
+
+  test("fail a help that does not name a flag the skill passes", async () => {
+    const planted = { ...GOOD, commands: [{ name: "ovis status", help: help("Usage: ovis status") }, GOOD.commands[1]!] };
+    expect(await problems(planted)).toEqual([{ name: "ovis status --help", problem: `\`${help("Usage: ovis status").join(" ")}\` does not say --json` }]);
+  });
+
+  test("fail a file that is not there, and a link or a command with no eval", async () => {
+    expect(await problems({ ...GOOD, files: ["GUIDE.md", "MISSING.md"] })).toEqual([{ name: "MISSING.md exists", problem: "MISSING.md does not exist" }]);
+    expect(await problems({ ...GOOD, files: [] })).toEqual([
+      { name: "covers GUIDE.md", problem: "skills/demo/SKILL.md links ../../GUIDE.md, which skills/demo/evals/evals.json has no file eval for" },
+    ]);
+    expect(await problems({ ...GOOD, commands: [GOOD.commands[1]!] })).toEqual([
+      { name: "covers ovis status", problem: "skills/demo/SKILL.md names ovis status, which skills/demo/evals/evals.json has no command eval for" },
+    ]);
+  });
+
+  test("fail a fact that no longer holds and a system tool that is missing", async () => {
+    expect(await problems({ ...GOOD, system: ["sh", "ovis-skill-evals-no-such-tool"], facts: [{ file: "GUIDE.md", contains: "# Gone" }] })).toEqual([
+      { name: "ovis-skill-evals-no-such-tool on PATH", problem: "ovis-skill-evals-no-such-tool is not on PATH" },
+      { name: "GUIDE.md says \"# Gone\"", problem: "GUIDE.md no longer says \"# Gone\"" },
+    ]);
+  });
+});
