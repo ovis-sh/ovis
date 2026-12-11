@@ -543,11 +543,13 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     // A held selection can be trimmed by a pixel even when the rounded transcript height is unchanged.
     const selectionTrimmed = selecting.current && -movedBy <= READER_ALLOWANCE_PX;
     const pendingBubbleLeft = performance.now() - pendingBubbleRemovedAt.current < PENDING_BUBBLE_SHRINK_MS;
-    const layoutMoved = !byReader && (listCorrected || stoppedShort || (scrollingUp && (shrank || selectionTrimmed || pendingBubbleLeft)));
-    // An input-less move up goes as far from the end as it took the view below the end the chat last heard: what
-    // the transcript grew below since (a box the list never measured) is room to follow, not the reader's way up.
+    // An input-less move up goes as far as it took the view below the end the chat last heard. One that stays
+    // within the allowance of it while the transcript grew below (a box the list never measured) is the layout's
+    // too: the room that grew is followed, it is not the reader's way up.
     const wentUp = geometry?.node === node ? geometry.height - geometry.viewport - node.scrollTop : distanceFromBottom;
-    const readingUp = scrollingUp && (byReader || (!layoutMoved && wentUp > LAYOUT_ALLOWANCE_PX));
+    const grewBelow = wentUp <= LAYOUT_ALLOWANCE_PX && distanceFromBottom - wentUp > READER_ALLOWANCE_PX;
+    const layoutMoved = !byReader && (listCorrected || stoppedShort || (scrollingUp && (shrank || grewBelow || selectionTrimmed || pendingBubbleLeft)));
+    const readingUp = scrollingUp && (byReader || (!layoutMoved && distanceFromBottom > LAYOUT_ALLOWANCE_PX));
     if (readingUp) navigated();
     if ((!pagingAway.current || scrollingDown) && distanceFromBottom <= 1) pagingAway.current = false;
     if (readingUp && distanceFromBottom > allowance && stickToBottom.current && !pagingAway.current) {

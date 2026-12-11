@@ -411,7 +411,7 @@ test("a pixel the view gave back without input, heard after the transcript grew 
 
   // The view grew a pixel at the end (the browser keeps it inside the range, one pixel up), and before
   // the scroll event came a box the list never measures grew the transcript 52 px below it: the reader
-  // moved nothing, so the 53 px to the end are not theirs.
+  // moved nothing, so the 53 px to the end are not theirs: the chat follows the end that grew.
   await act(async () => {
     scroller.scrollTop -= 1;
     scroller.scrollHeight += 52;
@@ -419,6 +419,7 @@ test("a pixel the view gave back without input, heard after the transcript grew 
   });
   await runFrames();
   expect(jumps()).toHaveLength(0);
+  expect(scroller.scrollTop).toBe(1242 + 52);
 });
 
 test.each(["wheel", "input-less"] as const)(
