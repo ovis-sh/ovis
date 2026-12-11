@@ -23,7 +23,10 @@ const run = async (args: string[]): Promise<void> => {
 // and reaches packages through their web projects. The relay's self-hosted server (apps/relay/tsconfig.bun.json) runs
 // on Bun over the same room files as its Worker (apps/relay/tsconfig.worker.json). Neither is named tsconfig.json: the
 // deploy wrapper (scripts/with-relay-build-layout.ts) copies apps/relay one directory down, where a tsconfig.json's
-// relative paths would point outside the checkout, and scripts/relay-deploy-fingerprint.ts hashes that file.
+// relative paths would point outside the checkout, and scripts/relay-deploy-fingerprint.ts hashes that file. The command
+// line (apps/cli/tsconfig.json) runs on Bun but reaches the browser's packages/account through its plugin: it has both
+// the DOM and Bun's types, as tsconfig.json does, and reads the server, the terminal screen and account through their
+// projects (the terminal screen's own project keeps the four plugin files it starts).
 // The build starts with the vendor boundary, so importing it does not recheck upstream sources with the application's
 // noUncheckedIndexedAccess policy. Declarations only: the vendor's own config emits JavaScript, and the build cache
 // (scripts/build-cache.ts) accepts nothing but declarations in its dist/.
