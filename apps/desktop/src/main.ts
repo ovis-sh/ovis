@@ -7,7 +7,7 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readSaved } from "../../../packages/protocol/desktop-command-listener.ts";
 import { isFile, processStartSync } from "../../../packages/protocol/desktop-process.ts";
-import { choosePort, coreEnv, endLeftover, layout, openLog, processCommand, serverEnv, startAppCore, startServer, stopServer, writeSaved, type RunningServer } from "./children.ts";
+import { choosePort, coreEnv, endLeftover, layout, openLog, processCommand, serverEnv, settleLaunch, startAppCore, startServer, stopServer, writeSaved, type RunningServer } from "./children.ts";
 import { accountServiceOf, startLoopbackSignIn, type LoopbackSignIn } from "./accountSignIn.ts";
 import { awakeLabel, DESKTOP_ACTIVITY_FILE, holdAwake, readAwakeSettings, readWorking, writeAwakeSettings, type AwakeSettings } from "./awake.ts";
 import { readUpdateChannel, type UpdateChannel } from "../../../packages/protocol/update.ts";
@@ -236,7 +236,7 @@ function lifecycle(task: () => Promise<void>): Promise<void> {
   return busy;
 }
 
-const start = () => lifecycle(launch);
+const start = () => lifecycle(() => launch());
 
 const restart = () => lifecycle(async () => {
   const running = server;
@@ -295,8 +295,15 @@ async function switchSessions(): Promise<SwitchResult> {
   return result;
 }
 
-/** Starts the app's core and server, on `session` where the switch names one, else on the session the install chose. */
-async function launch(session?: Choice): Promise<void> {
+/**
+ * Starts the app's core and server, on `session` where the switch names one, else on the session the install chose.
+ * Every start goes through here, Try again's included: one that rejects says so on the connection screen.
+ */
+function launch(session?: Choice): Promise<void> {
+  return settleLaunch(() => launchOnce(session), (reason) => setStatus({ ...(status.core === "pending" ? { core: "failed" } : {}), server: "failed", detail: reason }));
+}
+
+async function launchOnce(session?: Choice): Promise<void> {
   setStatus({ core: "pending", server: "pending", detail: "" });
   showConnect();
   let log: WriteStream | null = null;
@@ -975,7 +982,7 @@ if (!app.requestSingleInstanceLock()) {
     if (serverPage(event.senderFrame) && typeof url === "string") void openWebLink(url);
   });
   // Settings → Runtime: the session the app's core runs on, and the switch to the shared one (coreSession.ts); only the server's own page
-  ipcMain.handle("ovis:session", (event) => serverPage(event.senderFrame) ? { offer: sessionState(process.env, app.getPath("userData")).offer, refusal: sessionRefusal } : null);
+  ipcMain.handle("ovis:session", (event) => serverPage(event.senderFrame) ? (({ offer, note }) => ({ offer, note, refusal: sessionRefusal }))(sessionState(process.env, app.getPath("userData"))) : null);
   ipcMain.handle("ovis:session-switch", (event) => {
     if (!serverPage(event.senderFrame)) throw new Error("Switching sessions is not offered here");
     return switchSessions();

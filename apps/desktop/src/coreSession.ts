@@ -4,7 +4,8 @@
  * keeps the app's own session (APP_SESSION) until Settings → Runtime switches it (switchSession). The choice is kept in
  * `<userData>/core-session`, apart from the record of the session a launch did start its core on (hc-session,
  * packages/hc/app-session.ts), which the uninstallers read. A switch never stops a core: the session it leaves keeps
- * its terminals running, and Settings offers the way back while a core positively the app's is there.
+ * its terminals running, and Settings offers the way back to an install that switched from its own session (the
+ * session switched from is kept beside the choice).
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,18 +18,27 @@ export type Choice = typeof APP_SESSION | typeof SHARED_SESSION;
 /** the file in the app's data folder that names the session this install chose */
 export const CHOICE_FILE = "core-session";
 
-function readChoice(file: string): Choice | null {
+const asChoice = (text: string | undefined): Choice | null => {
+  const trimmed = text?.trim();
+  return trimmed === APP_SESSION || trimmed === SHARED_SESSION ? trimmed : null;
+};
+
+/** The choice file's lines: the session chosen, then the one a switch left (none before any switch). */
+function readChoiceFile(file: string): { choice: Choice | null; previous: Choice | null } {
   try {
-    const text = readFileSync(file, "utf8").trim();
-    return text === APP_SESSION || text === SHARED_SESSION ? text : null;
-  } catch { return null; }
+    const [choice, previous] = readFileSync(file, "utf8").split("\n");
+    return { choice: asChoice(choice), previous: asChoice(previous) };
+  } catch { return { choice: null, previous: null }; }
 }
 
-/** Keeps `choice` as this install's, written aside and renamed into place: a failed write throws and leaves the old one. */
-export function saveChoice(userData: string, choice: Choice): void {
+/**
+ * Keeps `choice` as this install's, with `previous`, the session a switch left, beside it; written aside and renamed
+ * into place: a failed write throws and leaves the old one.
+ */
+export function saveChoice(userData: string, choice: Choice, previous?: Choice): void {
   mkdirSync(userData, { recursive: true });
   const file = join(userData, CHOICE_FILE);
-  writeFileSync(`${file}.tmp`, `${choice}\n`);
+  writeFileSync(`${file}.tmp`, `${choice}\n${previous === undefined ? "" : `${previous}\n`}`);
   renameSync(`${file}.tmp`, file);
 }
 
@@ -38,7 +48,7 @@ export function saveChoice(userData: string, choice: Choice): void {
  * records) stays on the app's own session; a new one takes the shared session.
  */
 export function chosenSession(userData: string): Choice {
-  const kept = readChoice(join(userData, CHOICE_FILE));
+  const kept = readChoiceFile(join(userData, CHOICE_FILE)).choice;
   if (kept !== null) return kept;
   const before = readAppSession(join(userData, APP_SESSION_FILE)) !== null || existsSync(join(userData, "bin"));
   const choice = before ? APP_SESSION : SHARED_SESSION;
@@ -63,16 +73,25 @@ export function observeOwnCore(env: Env, platform: NodeJS.Platform = process.pla
 }
 
 /**
- * The session the app's core runs on in `env` (HC_SESSION when it names one), and what Settings offers: the shared
- * session to an install on the app's own, the way back only while a core positively the app's is on its own session
- * (`observe`), nothing where HC_SESSION decides.
+ * What Settings says beside the way back: that the terminals from before keep running (`running`: the core there is
+ * positively the app's), that switching back shows what still runs there (`back`: macOS and Windows cannot tell it for
+ * the app's), or nothing (no core there).
  */
-export function sessionState(env: Env, userData: string, observe: (env: Env) => OwnCore = observeOwnCore): { session: string; offer: "shared" | "own" | null } {
+export type OwnNote = "running" | "back" | null;
+
+/**
+ * The session the app's core runs on in `env` (HC_SESSION when it names one), and what Settings offers: the shared
+ * session to an install on the app's own, the way back to an install that switched from its own session, on every
+ * platform, and nothing where HC_SESSION decides. `observe` only chooses the note beside the way back.
+ */
+export function sessionState(env: Env, userData: string, observe: (env: Env) => OwnCore = observeOwnCore): { session: string; offer: "shared" | "own" | null; note: OwnNote } {
   const chosen = chosenSession(userData);
   const named = env["HC_SESSION"]?.trim();
-  if (named) return { session: named, offer: null };
-  if (chosen === APP_SESSION) return { session: chosen, offer: "shared" };
-  return { session: chosen, offer: observe(env) === "present" ? "own" : null };
+  if (named) return { session: named, offer: null, note: null };
+  if (chosen === APP_SESSION) return { session: chosen, offer: "shared", note: null };
+  if (readChoiceFile(join(userData, CHOICE_FILE)).previous !== APP_SESSION) return { session: chosen, offer: null, note: null };
+  const seen = observe(env);
+  return { session: chosen, offer: "own", note: seen === "present" ? "running" : seen === "unknown" ? "back" : null };
 }
 
 /** Whether this app's server may serve a session's core: S3's lock on it free (core-lock.ts), or why not. */
@@ -132,7 +151,7 @@ export async function switchSession(userData: string, from: Choice, to: Choice, 
   const refused = await served(() => steps.launch(to));
   if (refused !== null) return back(refused);
   try {
-    saveChoice(userData, to);
+    saveChoice(userData, to, from);
     return { switched: true };
   } catch (error) {
     await steps.stopServer();

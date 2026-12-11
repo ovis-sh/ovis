@@ -288,6 +288,14 @@ async function freePort(): Promise<number> {
 }
 
 /**
+ * A launch that settles however it ends: one that rejects (a port that cannot be chosen, a log that cannot be opened)
+ * is handed to `failed` with its reason, so the connection screen shows it with Try again instead of Starting.
+ */
+export async function settleLaunch(run: () => Promise<void>, failed: (reason: string) => void): Promise<void> {
+  try { await run(); } catch (error) { failed(error instanceof Error ? error.message : String(error)); }
+}
+
+/**
  * The port the server takes: the one it had last time while it is free, so the page keeps its
  * address (and the browser storage that goes with it), else a free one the system gives.
  */

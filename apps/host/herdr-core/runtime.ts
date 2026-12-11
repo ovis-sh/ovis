@@ -7,7 +7,7 @@ import { HcConnection, HcError, HcReplyError } from "../../../packages/hc/connec
 import { spawnHcConnect } from "./hc-connect.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
 import { SeenMarker } from "../../../packages/hc/seen-label.ts";
-import { appOwnsSession, readAppRecord } from "../../../packages/hc/app-session.ts";
+import { SHARED_SESSION, appOwnsSession, readAppRecord } from "../../../packages/hc/app-session.ts";
 import { sameSocket } from "../../../packages/hc/test-session.ts";
 import { editHcConfig, hcConfigPath, withHistoryMb } from "./hc-config.ts";
 import { restoreScreenSupported, writeRestoreScreen } from "./restore-screen.ts";
@@ -222,15 +222,17 @@ export function coreHistoryBudget(): void {
  * What a start writes into hc's settings file by itself: `history_mb` where it names none (coreHistoryBudget), and the
  * person's saved `restore_screen` again (coreRestoreScreen). The desktop app's server writes neither unless the core it
  * serves is positively the app's: its session one the app owns (app-session.ts appOwnsSession: the shared session never
- * is) and the endpoint the app recorded for it the very one served, not one hc's config or environment sends elsewhere.
+ * is) and the endpoint the app recorded for it the very one this server locked and serves (heldCoreEndpoint), never
+ * hc's settings read again, which may name another socket by then. No held endpoint or no record: no write.
  * Otherwise that file is the person's own hc's, changed only when they change the setting here. A write that fails is logged.
  */
 export async function startCoreConfig(restoreLostScreen: unknown, env: Record<string, string | undefined> = process.env): Promise<void> {
   const file = env["OVIS_DESKTOP_APP"] === "1" ? env["OVIS_APP_SESSION_FILE"] : undefined;
   if (file !== undefined) {
-    const served = coreSocket({ env: hcEnv() ?? env });
+    const held = heldCoreEndpoint();
+    const session = (hcEnv() ?? env)["HC_SESSION"]?.trim() || SHARED_SESSION;
     const record = readAppRecord(file);
-    if (record === null || !appOwnsSession(served.session, record.session) || record.endpoint === null || sameSocket(record.endpoint) !== sameSocket(served.path)) return;
+    if (held === null || record === null || !appOwnsSession(session, record.session) || record.endpoint === null || sameSocket(record.endpoint) !== sameSocket(held)) return;
   }
   try { coreHistoryBudget(); }
   catch (error) { console.warn(`herdr-core: history_mb could not be written: ${error instanceof Error ? error.message : String(error)}`); }

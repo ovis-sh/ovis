@@ -13,7 +13,7 @@ so their terminals show in the app too. An install from before keeps the app's o
 until Settings → Runtime → Shared terminals switches it, after a confirm. A switch stops no core:
 the app first asks S3's lock whether another Ovis already serves `default` (`ovis-server core-free`)
 and changes nothing if one does; the terminals in `ovis` keep running, and Settings says so and
-offers the way back while a core positively the app's is there. The choice is saved only once the app serves `default`,
+offers the way back to an install that switched (the session it left is kept beside the choice). The choice is saved only once the app serves `default`,
 in `<user data>/core-session` (`src/coreSession.ts`); `HC_SESSION` overrides it. On `default` the
 app never updates, restarts or stops the core (it may be the user's own), writes nothing into hc's
 settings file by itself, and a second Ovis on that core is refused, as on any core.
