@@ -314,7 +314,8 @@ describe("assetsFor", () => {
     const custom = join(temp("ovis-built-client-custom-"), "custom-client");
     mkdirSync(custom);
     writeFileSync(join(custom, "index.html"), "this client");
-    const root = assetsFor(custom);
+    // a folder the test removes: one in the system's temp folder would outlive this test process
+    const root = assetsFor(custom, temp("ovis-built-client-root-"));
     expect(realpathSync(join(root, "dist"))).toBe(realpathSync(custom));
     expect(readFileSync(join(root, "dist", "index.html"), "utf8")).toBe("this client");
     const named = join(temp("ovis-built-client-named-"), "dist");
