@@ -415,8 +415,8 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       const endpoint = await tunnel(ssh, descriptor);
       expect(endpoint.token).not.toBe(token);
       // the bridge's own answer, to its own token, through ssh's forward and the channel
-      expect((await fetch(`${endpoint.url}/api/agents`, { headers: { authorization: `Bearer ${endpoint.token}` } })).status).toBe(200);
-      expect((await fetch(`${endpoint.url}/api/agents`)).status).toBe(401);
+      expect((await fetch(`${endpoint.url}/api/system`, { headers: { authorization: `Bearer ${endpoint.token}` } })).status).toBe(200);
+      expect((await fetch(`${endpoint.url}/api/system`)).status).toBe(401);
       expect(calls().some((call) => call.includes(" -v "))).toBe(false);
     });
 

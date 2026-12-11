@@ -48,42 +48,42 @@ async function throughChannel(descriptor: BridgeDescriptor, head: string): Promi
 describe("who the bridge's protected channel lets in", () => {
   it("lets in no one without the bridge's token, even on a server that trusts a plain local connection", async () => {
     const { descriptor } = standalone();
-    expect(await throughChannel(descriptor, "GET /api/agents HTTP/1.1\r\nhost: 127.0.0.1\r\nconnection: close\r\n\r\n")).toBe("HTTP/1.1 401 Unauthorized");
-    expect(await throughChannel(descriptor, `GET /api/agents HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer ${BRIDGE_TOKEN}\r\nconnection: close\r\n\r\n`)).toBe("HTTP/1.1 200 OK");
+    expect(await throughChannel(descriptor, "GET /api/system HTTP/1.1\r\nhost: 127.0.0.1\r\nconnection: close\r\n\r\n")).toBe("HTTP/1.1 401 Unauthorized");
+    expect(await throughChannel(descriptor, `GET /api/system HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer ${BRIDGE_TOKEN}\r\nconnection: close\r\n\r\n`)).toBe("HTTP/1.1 200 OK");
   });
 
   it("hands the app the adapter's own secret, never the bridge's token, and the adapter refuses anyone without that secret", async () => {
     const { descriptor } = standalone();
     const endpoint = await provenTunnel(ssh, descriptor);
     expect(endpoint.token).not.toBe(BRIDGE_TOKEN);
-    expect((await fetch(`${endpoint.url}/api/agents`)).status).toBe(401);
-    expect((await fetch(`${endpoint.url}/api/agents`, { headers: { authorization: `Bearer ${BRIDGE_TOKEN}` } })).status).toBe(401);
-    expect((await fetch(`${endpoint.url}/api/agents`, { headers: { authorization: `Bearer ${endpoint.token}` } })).status).toBe(200);
+    expect((await fetch(`${endpoint.url}/api/system`)).status).toBe(401);
+    expect((await fetch(`${endpoint.url}/api/system`, { headers: { authorization: `Bearer ${BRIDGE_TOKEN}` } })).status).toBe(401);
+    expect((await fetch(`${endpoint.url}/api/system`, { headers: { authorization: `Bearer ${endpoint.token}` } })).status).toBe(200);
   });
 
   it("refuses a program that reaches the channel's listener directly, with the bridge's token and a channel header of its own", async () => {
     const { server } = standalone();
-    const direct = (headers: Record<string, string>) => fetch(`http://127.0.0.1:${server.bridgeChannelTarget}/api/agents`, { headers }).then((answer) => answer.status);
+    const direct = (headers: Record<string, string>) => fetch(`http://127.0.0.1:${server.bridgeChannelTarget}/api/system`, { headers }).then((answer) => answer.status);
     expect(await direct({ authorization: `Bearer ${BRIDGE_TOKEN}` })).toBe(401);
     expect(await direct({ authorization: `Bearer ${BRIDGE_TOKEN}`, "x-ovis-bridge-channel": "f".repeat(64) })).toBe(401);
   });
 
   it("lets in the bridge's token alone through the channel, never the server's own", async () => {
     const { descriptor } = standalone("127.0.0.1", "owner-token");
-    expect(await throughChannel(descriptor, "GET /api/agents HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer owner-token\r\nconnection: close\r\n\r\n")).toBe("HTTP/1.1 401 Unauthorized");
-    expect(await throughChannel(descriptor, `GET /api/agents HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer ${BRIDGE_TOKEN}\r\nconnection: close\r\n\r\n`)).toBe("HTTP/1.1 200 OK");
+    expect(await throughChannel(descriptor, "GET /api/system HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer owner-token\r\nconnection: close\r\n\r\n")).toBe("HTTP/1.1 401 Unauthorized");
+    expect(await throughChannel(descriptor, `GET /api/system HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer ${BRIDGE_TOKEN}\r\nconnection: close\r\n\r\n`)).toBe("HTTP/1.1 200 OK");
   });
 
   it("puts the channel's own mark on a request that brought a forged one", async () => {
     const { descriptor } = standalone();
-    expect(await throughChannel(descriptor, `GET /api/agents HTTP/1.1\r\nhost: 127.0.0.1\r\nx-ovis-bridge-channel: forged\r\nauthorization: Bearer ${BRIDGE_TOKEN}\r\nconnection: close\r\n\r\n`)).toBe("HTTP/1.1 200 OK");
+    expect(await throughChannel(descriptor, `GET /api/system HTTP/1.1\r\nhost: 127.0.0.1\r\nx-ovis-bridge-channel: forged\r\nauthorization: Bearer ${BRIDGE_TOKEN}\r\nconnection: close\r\n\r\n`)).toBe("HTTP/1.1 200 OK");
   });
 
   // a server with an access token of its own, so that its plain port lets in no local connection by itself
   it("no longer takes the bridge's token on the server's plain port once it serves a channel", async () => {
     const { server } = standalone("127.0.0.1", "owner-token");
     // refused as any wrong token is: 401, or 429 once this address has used up its guesses (auth.ts), which repeated runs do
-    const answer = await fetch(`http://127.0.0.1:${server.port}/api/agents`, { headers: { authorization: `Bearer ${BRIDGE_TOKEN}` } });
+    const answer = await fetch(`http://127.0.0.1:${server.port}/api/system`, { headers: { authorization: `Bearer ${BRIDGE_TOKEN}` } });
     expect([401, 429]).toContain(answer.status);
   });
 
@@ -94,7 +94,7 @@ describe("who the bridge's protected channel lets in", () => {
     const decoy = Bun.serve({ hostname: "127.0.0.1", port: server.server.port, fetch: () => new Response("decoy") });
     stops.push(() => decoy.stop(true));
     const endpoint = await provenTunnel(ssh, server.descriptor);
-    const answer = await fetch(`${endpoint.url}/api/agents`, { headers: { authorization: `Bearer ${endpoint.token}` } });
+    const answer = await fetch(`${endpoint.url}/api/system`, { headers: { authorization: `Bearer ${endpoint.token}` } });
     expect(await answer.text()).not.toBe("decoy");
     expect(answer.status).toBe(200);
   });
