@@ -72,14 +72,16 @@ A PC joins the account with one press of **Add this PC to my account** on its ow
 page is signed in to the account. The PC proves its relay key to the account service, the service
 lists it, and the account's devices open it from then on. From a terminal, `ovis add` does the same.
 
-**Add to this PC** next to another PC of the account in the sidebar lets this PC open that one. This
-PC makes a key for it, its page posts an admission for that key under the account's sign-in, and this
-PC proves its own relay identity to the other PC (`pair-intent-pc-vouched` with `pair-pc-proof`). The
-other PC lets it in with nothing to approve, as it lets in a device of the account, once it has a device
-of the account, the admission is fresh, and the account still lists that PC. The admission and the
-proof stand in for an approval: no device is asked. It joins as a device that only watches
-([remote-pcs.md](remote-pcs.md)), and Revoke, Revoke all and a removed key there keep it out as
-they keep out any device.
+**Add to this PC** next to another PC of the account in the sidebar lets this PC open that one, and
+the sidebar's automatic add takes the same path. This PC makes a key for it, its page posts an
+admission for that key under the account's sign-in, and this PC proves its own relay identity to the
+other PC (`pair-intent-pc-vouched` with `pair-pc-proof`). The other PC lets it in with nothing to
+approve, as it lets in a device of the account, once it has an eligible driving member of the account,
+the admission is fresh, and the account still lists the other PC itself. The admission and the proof
+stand in for an approval: no device is asked. The source PC's name on that row is the one it gives
+itself. It joins as a device that only watches ([remote-pcs.md](remote-pcs.md)) and stays the
+account's: it goes when that PC leaves the account, and Revoke, Revoke all and a removed key there
+keep it out as they keep out any device.
 
 ### Adding a PC over SSH
 

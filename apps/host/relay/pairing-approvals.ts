@@ -330,7 +330,7 @@ export class RelayPairingApprovals {
 
   /** Null when MAX_PENDING_APPROVALS are already waiting. `withdraw` ends it unapproved (the phone left, or time ran out). */
   ask(label: string, digits: string, expiresAt: number, device: { intent: PairingIntent; key: string; deviceId: string; membersOnly?: boolean; localOnly?: boolean; firstJoin?: boolean } = { intent: "pc", key: "", deviceId: "" }): { decision: Promise<PairingDecision>; withdraw: () => void } | null {
-    if (this.waiting.size >= MAX_PENDING_APPROVALS) return null;
+    if (this.waiting.size + this.held >= MAX_PENDING_APPROVALS) return null;
     const id = randomBytes(8).toString("hex");
     const decided = Promise.withResolvers<PairingDecision>();
     const finish = (decision: PairingDecision) => {
@@ -348,6 +348,20 @@ export class RelayPairingApprovals {
       askedAt: this.now(), expiresAt, key: device.key, deviceId: device.deviceId, membersOnly: device.membersOnly ?? false, localOnly, firstJoin, choices: decoys(digits), finish });
     this.changed();
     return { decision: decided.promise, withdraw: () => finish({ approved: false }) };
+  }
+
+  private held = 0;
+
+  /**
+   * One of the MAX_PENDING_APPROVALS places for a comparison nobody is asked about (another PC of the account, session.ts):
+   * it takes a place as a waiting approval does, and is shown nowhere. The function given back frees the place; null when
+   * every place is taken.
+   */
+  hold(): (() => void) | null {
+    if (this.waiting.size + this.held >= MAX_PENDING_APPROVALS) return null;
+    this.held += 1;
+    let holding = true;
+    return () => { if (holding) { holding = false; this.held -= 1; } };
   }
 
   /** On this PC. False for an id that is not waiting: never asked, already decided, withdrawn or expired. */

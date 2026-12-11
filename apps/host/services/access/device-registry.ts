@@ -181,11 +181,12 @@ export function parseTombstones(value: unknown): AccountTombstone[] | null {
 
 /**
  * Whether the row is a pairing of its current key made on this PC (a code, or a comparison approved here): not a
- * row an account record or a remote approval made (`added_by`), and not one a `link` moved onto the key from the
+ * row an account record or a remote approval made (`added_by`), not another PC of the account let in on its
+ * admission (`member_approved_in` with no member named, session.ts), and not one a `link` moved onto the key from the
  * key it was paired with, which never paired this key here. A link that kept the paired key changes nothing.
  */
 export function pairedHere(device: StoredDevice): boolean {
-  return device.added_by === undefined && device.link_moved_key !== true;
+  return device.added_by === undefined && device.member_approved_in === undefined && device.link_moved_key !== true;
 }
 
 /**
