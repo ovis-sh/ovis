@@ -51,7 +51,7 @@ export class RelaySession implements ResumeHost {
   private welcomed = false;
   private sas: {
     label: string; kind?: DeviceKind; publicKey: string; commitment: Uint8Array; pcNonce: Uint8Array; expiresAt: number;
-    phoneConfirmed: boolean; approved: boolean; approvedBy?: RemoteApprover;
+    phoneConfirmed: boolean; approved: boolean; approvedBy?: RemoteApprover | undefined;
     /** a PC vouched for: the account whose admission let it in, and the binding that put this PC in it, as they were at its request */
     vouchedIn?: { readonly account: string; readonly binding: string };
     ended: boolean; membersOnly: boolean; localOnly: boolean; firstJoin: boolean; closes: number; withdraw?: () => void; cancelDeadline?: () => void; stopRevokeAll?: () => void; stopKey?: () => void; stopApprover?: () => void;
@@ -396,7 +396,7 @@ export class RelaySession implements ResumeHost {
         this.keyProof = frame.payload.features.includes(KEY_PROOF_FEATURE);
         this.pcCodeAdd = frame.payload.features.includes(PC_CODE_ACCOUNT_ONLY);
         this.listingErrors = frame.payload.features.includes(ACCOUNT_LISTING_ERRORS);
-        // an intent is selected only with pair-sas, and only the one offered (docs/account.md, "Negotiation")
+        // an intent is selected only with pair-sas, and only the one offered (docs/relay.md, "Who gets in")
         const intents = frame.payload.features.filter((f) => f === PAIR_INTENT_PC || f === PAIR_INTENT_ACCOUNT || f === PAIR_INTENT_VOUCHED);
         if (intents.length > 1) { this.close("protocol_error"); return; }
         // the vouched intent is selected only with pair-pc-proof offered: an older PC that offers it alone reads the
@@ -563,7 +563,7 @@ export class RelaySession implements ResumeHost {
         if (proof && (!this.vouchedEligible(sas.publicKey) || !this.options.services.relay.approvals.takeAccountJoin())) { this.close("auth_failed"); return; }
         if (proof) {
           // another PC of the account, its server proven and its key admitted by the account: let in on the account's word
-          // alone, as an account device is, with nobody asked (docs/account.md, "Adding a PC of your account"). It joins
+          // alone, as an account device is, with nobody asked (docs/account.md, "Adding a PC"). It joins
           // this PC alone, once it confirms and the account still lists this PC (finishPairing). It still takes one of the
           // places a waiting approval takes, shown nowhere, and from here on its end without a device counts as a failed
           // vouched pairing, as one a member was asked about did (endPairing)
@@ -964,7 +964,7 @@ export class RelaySession implements ResumeHost {
     try {
       const request = new Request(RELAY_ORIGIN + stream.request.target, {
         method: stream.request.method, headers: relayHeaders(stream.request.headers),
-        body: stream.request.body === "stream" ? stream.body : undefined, signal: abort.signal,
+        body: stream.request.body === "stream" ? stream.body : null, signal: abort.signal,
       });
       const context = this.context(device, timeout, () => false, budget);
       if (stream.request.body === "stream") stream.accept();

@@ -6,7 +6,7 @@ export interface ConversationTurn {
   role: "user" | "assistant";
   ts: string | null;
   /** Last recorded assistant activity, never the next user's timestamp. */
-  end_ts?: string;
+  end_ts?: string | undefined;
   /**
    * The store row each text part was read from, in the parts' order (Hermes's message ids): a search
    * match is found by the row its words are in, wherever a page boundary split the turn.
@@ -108,7 +108,7 @@ export interface ConversationMetadata {
    * How much of the model's context the last request filled, in tokens; absent until a
    * response reports its usage. `window` is null when the transcript does not say it.
    */
-  context?: PaneContext;
+  context?: PaneContext | undefined;
   /**
    * The provider the conversation runs at, as omp, omo, gjc and pi name it (`anthropic`,
    * `openai-codex`): set by a model change and by each answer, absent when none is named.

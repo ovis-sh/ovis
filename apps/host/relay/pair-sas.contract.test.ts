@@ -582,7 +582,7 @@ test("a relay in the middle that runs its own comparison with the PC shows the o
   expect(Buffer.from(relay.binding).equals(Buffer.from(p.binding()))).toBe(false);
 });
 
-// One admission rule (docs/account.md, "Who may admit a device"): this PC itself, or a drive account
+// One admission rule (docs/relay.md, "Who gets in"): this PC itself, or a drive account
 // member connected through the relay who picks the new device's digits out of three.
 
 const guard = [["content-type", "application/json"], ["x-herdr-machine", "1"]] as const;
@@ -789,7 +789,7 @@ test("refused requests do not spend the PC's account joins", async () => {
   expect((await askToJoin(f, admitted)).refused).toBeUndefined();
 });
 
-// Another PC of the account vouched for (docs/account.md, "Adding a PC of your account"): the account join's gates,
+// Another PC of the account vouched for (`pair-intent-pc-vouched`, docs/relay.md, "Who gets in"): the account join's gates,
 // window or not, then a watch row with nothing to approve, once the account still lists this PC.
 
 const vouched = (f: Fixture, admitKey?: (key: string) => Promise<unknown>) => askToJoin(f, admitKey, PAIR_INTENT_VOUCHED, { keys: generateKeyPair() });
