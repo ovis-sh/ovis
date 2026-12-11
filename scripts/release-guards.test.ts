@@ -202,7 +202,7 @@ describe("release gates", () => {
 describe("gatesAt", () => {
   const until = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
   const gates = JSON.stringify({ gates: [{ id: "G-1", what: "Host with web.", when: { path: "host.ts", contains: "SENDS" }, requires: [{ path: "web.ts", contains: "handles" }], pending: { issue: 1, until } }] });
-  const MISSING = 'Release gate G-1: Host with web. host.ts holds "SENDS", but web.ts lacks "handles".';
+  const MISSING = `Release gate G-1: Host with web. host.ts holds "SENDS", but web.ts lacks "handles". Land the missing half first (${GATES_FILE}).`;
   /** A repository whose commits are: the first half alone, both halves, and both halves without the gate file. */
   function history(): { dir: string; firstHalf: string; both: string; noGates: string } {
     const dir = mkdtempSync(join(tmpdir(), "hwc-gates-at-"));
