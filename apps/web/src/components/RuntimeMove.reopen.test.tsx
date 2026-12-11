@@ -90,6 +90,8 @@ test("lists a reopen whose start was never confirmed apart, telling the person t
   await openResult("Move…");
   expect(group("unconfirmed")).toEqual(["Hermes"]);
   expect(group("other")).toEqual([]);
+  const heading = document.body.querySelector('.runtime-move-group[data-group="unconfirmed"] > .runtime-move-note')?.textContent;
+  expect(heading).toBe("Ovis began reopening these in herdr and could not confirm it. Check each one's herdr pane before you start it yourself:");
 });
 
 test("sends the move and the agents it shows with the click", async () => {
