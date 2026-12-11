@@ -68,13 +68,14 @@ export function runtimeTraces(options: TraceOptions = {}): RuntimeTraces {
 
 /**
  * `detected`: what this server picks by itself, which Settings calls the default: the runtime OVIS_RUNTIME names (the
- * server never serves another), else what the PC's facts pick, the saved choice left out
+ * server never serves another), else what the PC's facts pick. Absent on a saved choice, which starts without asking
+ * hc: the server reads the facts with detectRuntime once it is up.
  */
 export interface RuntimeChoice {
   runtime: Runtime;
   source: RuntimeSource;
   reason: string;
-  detected: Runtime;
+  detected?: Runtime;
 }
 
 export function environmentRuntime(env: Env = process.env): Runtime | undefined {
@@ -93,14 +94,15 @@ export interface ChooseOptions extends TraceOptions {
 export async function chooseRuntime(options: ChooseOptions): Promise<RuntimeChoice> {
   const named = environmentRuntime(options.env ?? process.env);
   if (named !== undefined) return { runtime: named, source: "env", reason: `OVIS_RUNTIME=${named}`, detected: named };
-  const detected = await detectRuntime(options);
   // an OS that does not serve herdr-core gets herdr whatever Settings saved
   const saved = servesCore(options.platform ?? process.platform) ? readSavedRuntime(options.stateDir, options.port) : null;
-  if (saved !== null) return { runtime: saved.runtime, source: "saved", reason: `chosen in Settings (${runtimeFile(options.port)})`, detected: detected.runtime };
+  if (saved !== null) return { runtime: saved.runtime, source: "saved", reason: `chosen in Settings (${runtimeFile(options.port)})` };
+  const detected = await detectRuntime(options);
   return { ...detected, source: "detected", detected: detected.runtime };
 }
 
-async function detectRuntime(options: Omit<ChooseOptions, "stateDir" | "port">): Promise<{ runtime: Runtime; reason: string }> {
+/** the runtime the PC's facts pick, OVIS_RUNTIME and the saved choice left out */
+export async function detectRuntime(options: Omit<ChooseOptions, "stateDir" | "port">): Promise<{ runtime: Runtime; reason: string }> {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   if (!servesCore(platform)) return { runtime: "herdr", reason: `herdr-core is not served on ${platform}` };
@@ -145,8 +147,8 @@ export interface RuntimeServiceOptions {
   port: number;
   serving: Runtime;
   source: RuntimeSource;
-  /** RuntimeChoice's `detected` */
-  detected: Runtime;
+  /** RuntimeChoice's `detected`, or detectRuntime still reading the PC's facts after start: the facts leave it out until then */
+  detected: Runtime | Promise<Runtime>;
   fallback?: "no_herdr_core";
   env: Env;
   core: () => HerdrCoreFacts | undefined;
@@ -159,6 +161,12 @@ export interface RuntimeServiceOptions {
 
 export function runtimeService(options: RuntimeServiceOptions): RuntimeService {
   const platform = options.platform ?? process.platform;
+  let defaultRuntime = typeof options.detected === "string" ? options.detected : undefined;
+  if (typeof options.detected !== "string") {
+    options.detected.then((found) => { defaultRuntime = found; }, (error: unknown) => {
+      console.error(`Ovis could not read which runtime this PC picks by itself, so Settings names no default: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
   const facts = (): HerdrRuntimeFacts => {
     const traces = runtimeTraces({ env: options.env, platform, ...(options.systemAppDirs ? { systemAppDirs: options.systemAppDirs } : {}) });
     const locked = runtimeLock(options.env, platform, options.managed);
@@ -169,7 +177,7 @@ export function runtimeService(options: RuntimeServiceOptions): RuntimeService {
       tui: { installed: traces.tuiInstalled, running: traces.tuiRunning }, app_installed: traces.appInstalled,
       switch_to: locked === null && available ? other : null, locked,
       ...(options.fallback ? { fallback: options.fallback } : {}),
-      default_runtime: options.detected,
+      ...(defaultRuntime !== undefined ? { default_runtime: defaultRuntime } : {}),
     };
   };
   let requested = false;

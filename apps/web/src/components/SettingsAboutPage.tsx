@@ -105,8 +105,10 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
   return (
     <SettingsGroup title={title ?? t("Terminal runtime")} section="runtime">
       {(["herdr-core", "herdr"] as const).map((runtime) => {
-        const said = [runtime === defaultRuntime ? t("Default") : null, runtime === served ? t("In use") : null, installed(runtime) ? versionOf(runtime) : null].filter(Boolean).join(" · ");
-        const fact = <span className="settings-fact" data-default-runtime={runtime === defaultRuntime ? runtime : undefined}>{said}</span>;
+        const isDefault = runtime === defaultRuntime;
+        const rest = [runtime === served ? t("In use") : null, installed(runtime) ? versionOf(runtime) : null].filter(Boolean).join(" · ");
+        const said = isDefault || rest !== "";
+        const fact = <span className="settings-fact">{isDefault && <span data-default-runtime={runtime}>{t("Default")}</span>}{isDefault && rest !== "" && " · "}{rest}</span>;
         return (
           <SettingsRow key={runtime} label={name(runtime)} icon={runtime === "herdr-core" ? Box : SquareTerminal}
             description={runtime === "herdr-core" ? t("The Herdr app's core: terminals run with no herdr window open.") : t("herdr's own terminal app: Ovis shows the terminals it runs.")}
