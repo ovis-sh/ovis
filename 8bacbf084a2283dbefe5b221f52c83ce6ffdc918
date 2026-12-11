@@ -1,0 +1,26 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): registry-permissions.test.ts and the manager-level refusal in bridge-fallback.test.ts on this commit's parent 537ce6f98 (the probe spells out registryUnsafe's sentence, which the parent lacks), then on this commit. The parent read a group-writable, a world-writable, a linked and another account's registration, and connected a PC whose registry was refused. The green run's three failures are the herdr-profile test of 537ce6f98, which waited for a connect herdr's PC never starts by itself; the next commit fixes that test.
+
+HEAD 8bacbf084 fix(machines): read a PC's bridge registrations on
+== RED C1: this commit's tests on the parent's product code (537ce6f98); probe imports: apps/host/services/machines/registry-permissions.test.ts:1 apps/host/services/machines/bridge-fallback.test.ts:1
+(pass) reading a PC's bridge registrations only from paths no other account can change > reads a registration whose paths are the account's own and writable by it alone [3.01ms]
+(fail) reading a PC's bridge registrations only from paths no other account can change > refuses a registration another account could write: group-writable, world-writable [1.95ms]
+(fail) reading a PC's bridge registrations only from paths no other account can change > refuses a registration that is a link, or in a bridges folder that is one [1.79ms]
+(fail) reading a PC's bridge registrations only from paths no other account can change > refuses a registration owned by another account [1.64ms]
+(pass) reading a PC's bridge registrations only from paths no other account can change > follows a ~/.config that is a link to a folder of the account's own [1.67ms]
+ 2 pass
+ 3 fail
+(fail) the protected channel's fallback for bridges too old for it > refuses a PC whose registrations another account could change, with the path, taking no fallback and sending no token [5003.13ms]
+ 0 pass
+ 1 fail
+== GREEN C1
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 3 fail
+ 42 pass
+(fail) the protected channel's fallback for bridges too old for it > refuses the same PC listed by herdr once its bridge advertised the channel [5000.49ms]
+(fail) the protected channel's fallback for bridges too old for it > refuses the same PC listed by herdr once its bridge advertised the channel [5000.80ms]
+(fail) the protected channel's fallback for bridges too old for it > refuses the same PC listed by herdr once its bridge advertised the channel [5001.15ms]
+ 0 fail
+ 108 pass
