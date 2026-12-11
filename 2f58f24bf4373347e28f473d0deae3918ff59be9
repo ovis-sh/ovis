@@ -1,0 +1,34 @@
+Red run before the fix (dori heavy mmflake-red2, pen-cc-04, this commit's tree):
+
+dori heavy: load 10 >= 0, running mmflake-red2 on pen-cc-04
+[ovis-remote] pen-cc-04: c787f7f88 + 2 changed files, synced in 8s
+[ovis-remote] slot 1 on cursor, load 0.10
+2026-12-11T22:24:00Z run=devswha-ThinkStation-P620-20261212072352-2325746 session=ovis-test removed=1 ids=wCK failed=0
+PTY host: Rust (bin/ovis-pty-sidecar)
+Expected: 642
+Received: 822
+      at <anonymous> (apps/web/src/components/ChatView.scrollInput.test.tsx:756:30)
+(fail) a minimap row jump still waiting for the list to settle lands on its row after a tap that came before it [138.54ms]
+Expected: 642
+Received: 822
+      at <anonymous> (apps/web/src/components/ChatView.scrollInput.test.tsx:756:30)
+(fail) a minimap row jump still waiting for the list to settle lands on its row after a tap that came before it [138.72ms]
+Expected: 642
+Received: 822
+      at <anonymous> (apps/web/src/components/ChatView.scrollInput.test.tsx:756:30)
+(fail) a minimap row jump still waiting for the list to settle lands on its row after a tap that came before it [137.57ms]
+Expected: 642
+Received: 822
+      at <anonymous> (apps/web/src/components/ChatView.scrollInput.test.tsx:756:30)
+(fail) a minimap row jump still waiting for the list to settle lands on its row after a tap that came before it [136.74ms]
+Expected: 642
+Received: 822
+      at <anonymous> (apps/web/src/components/ChatView.scrollInput.test.tsx:756:30)
+(fail) a minimap row jump still waiting for the list to settle lands on its row after a tap that came before it [137.49ms]
+== whole file
+Received: 822
+(fail) a minimap row jump still waiting for the list to settle lands on its row after a tap that came before it [43.84ms]
+(fail) a minimap row jump still waiting for the list to settle lands on its row after a tap that came before it [43.84ms]
+ 51 pass
+ 1 fail
+[ovis-remote] exit 0 after 14s
