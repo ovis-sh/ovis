@@ -1,11 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import { type HerdrChord, parseHerdrBinding, resolveAllHerdrKeys } from "../../../packages/protocol/herdr-keys.ts";
+import type { KeymapNote } from "./keymap.ts";
 import { decodeControl, decodeCsi, decodeSs3, type InputEvent, type Mods, typedKey } from "../input/decode.ts";
 import { Framer } from "../input/framer.ts";
 import type { Effect } from "./effects.ts";
 import type { World } from "./focus.ts";
 import { cleanConfigText, helpRows, modeBar } from "./hints.ts";
-import { buildKeymap, charChords, chordId, type KeyAction, type Keymap, keyChords, type Mode } from "./keymap.ts";
+import { buildKeymap, charChords, chordId, type KeyAction, type Keymap, keyChords, type Mode, resolveScreenKeys } from "./keymap.ts";
 import { initialState, type ModelState, reduce } from "./reduce.ts";
 
 // The key table over random configs: what the help and the mode bar show fires, what fires is shown, and every binding
@@ -110,7 +111,42 @@ const SPECIAL = ["ctrl+alt+g", "esc", "ctrl+[", "left", "right", "shift+tab", "p
 const ACTIONS = resolveAllHerdrKeys(undefined).actions.map((action) => action.action);
 const NAVIGATE = ["navigate_workspace_up", "navigate_workspace_down", "navigate_pane_left", "navigate_pane_down", "navigate_pane_up", "navigate_pane_right"];
 
-function config(rnd: () => number): Record<string, unknown> {
+/** The fallback outcomes: every 16th config, from its own index, is made to reach one (`force`), so every seed reaches each. */
+const FALLBACKS = ["prefix_fallback", "prefix_unreachable", "detach_fallback", "detach_unreachable"] as const satisfies readonly KeymapNote["code"][];
+const UNTYPABLE_PREFIXES = ["hyper+b", "f30", "ctrl+!"];
+const UNINDEXED = ACTIONS.filter((action) => !INDEXED.has(action) && action !== "detach");
+
+/** `keys` without the bindings on the chords of `texts`, at any level, so a fallback list finds those keys free. */
+function freeing(keys: Record<string, unknown>, texts: readonly string[]): Record<string, unknown> {
+  const ids = new Set(texts.map((text) => chordId(parseHerdrBinding(text)!.chord)));
+  const free = (text: unknown) => {
+    const binding = typeof text === "string" ? parseHerdrBinding(text) : null;
+    return binding === null || !ids.has(chordId(binding.chord));
+  };
+  return Object.fromEntries(Object.entries(keys).map(([name, value]) => [name, name === "prefix" ? value : [value].flat().filter(free)]));
+}
+
+/**
+ * `keys` made to reach `outcome` whatever else it binds, by herdr's rules alone: no extra prefix and no command; for a
+ * fallback, the configured prefix untypable or detach unbound and the first fallback key bound nowhere; for no key, every
+ * fallback key bound by an action that takes no index (so no binding of it is refused for its index).
+ */
+function force(keys: Record<string, unknown>, outcome: (typeof FALLBACKS)[number], rnd: () => number): Record<string, unknown> {
+  const { extra_prefixes: _extra, command: _command, ...rest } = keys;
+  const holders = (texts: readonly string[]) => {
+    const actions = [...UNINDEXED].sort(() => rnd() - 0.5);
+    return Object.fromEntries(texts.map((text, i) => [actions[i]!, text]));
+  };
+  const untypable = UNTYPABLE_PREFIXES[Math.floor(rnd() * UNTYPABLE_PREFIXES.length)]!;
+  switch (outcome) {
+    case "prefix_fallback": return { ...freeing(rest, ["ctrl+b"]), prefix: untypable };
+    case "prefix_unreachable": return { ...rest, ...holders(["ctrl+b", "ctrl+a", "ctrl+]", "ctrl+\\"]), prefix: untypable };
+    case "detach_fallback": return { ...freeing(rest, ["q"]), prefix: "ctrl+b", detach: "" };
+    case "detach_unreachable": return { ...rest, ...holders(["prefix+q", "prefix+ctrl+q", "prefix+alt+q"]), prefix: "ctrl+b", detach: "" };
+  }
+}
+
+function config(rnd: () => number, n: number): Record<string, unknown> {
   const pick = <T>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)]!;
   const binding = (prefixed: number): string => {
     if (rnd() < 0.12) return pick(SPECIAL);
@@ -139,7 +175,8 @@ function config(rnd: () => number): Record<string, unknown> {
     keys["prefix"] = "q";
     keys["extra_prefixes"] = ["ctrl+q", "alt+q"];
   }
-  return keys;
+  const outcome = FALLBACKS[n % 16];
+  return outcome === undefined ? keys : force(keys, outcome, rnd);
 }
 
 const pane = (id: string) => ({ id, name: "" });
@@ -167,7 +204,7 @@ function states(keymap: Keymap, keys: unknown): Record<"idle" | "armed" | Exclud
 
 function checkConfig(keys: Record<string, unknown>): void {
   const keymap = buildKeymap(keys);
-  const resolved = resolveAllHerdrKeys(keys);
+  const resolved = resolveScreenKeys(keys);
   const at = states(keymap, keys);
   const notes = keymap.notes as readonly { code: string; action?: string; binding?: string; holder?: string }[];
   const notesFor = (action: string, binding: string) => notes.filter((note) => note.action === action && note.binding === binding);
@@ -200,7 +237,9 @@ function checkConfig(keys: Record<string, unknown>): void {
   const prefixId = Object.keys(keymap.prefixIds)[0];
   const route = direct !== undefined ? [direct] : after !== undefined && prefixId !== undefined ? [prefixId, after] : null;
   const unreachable = notes.filter((note) => note.code === "prefix_unreachable" || note.code === "detach_unreachable");
-  const takenByFallback = notes.filter((note) => note.code === "taken" && (note.holder === "detach" || note.holder === "prefix"));
+  // a fallback holds a key only as the prefix that stands in or as detach's key after it
+  const standIn = { prefix: notes.some((note) => note.code === "prefix_fallback"), detach: notes.some((note) => note.code === "detach_fallback") };
+  const takenByFallback = notes.filter((note) => note.code === "taken" && (note.holder === "detach" || note.holder === "prefix") && standIn[note.holder]);
   check(unreachable.length <= 1, "more than one note that a fallback is used up");
   if (route === null) {
     check(unreachable.length === 1, "no key sequence quits, and no note says so");
@@ -295,17 +334,8 @@ function checkConfig(keys: Record<string, unknown>): void {
   const detachFallback = notes.find((note) => note.code === "detach_fallback") as unknown as { fallback: string } | undefined;
   for (const { action, bindings } of resolved.actions) {
     const row = keymap.rows.find((r) => r.action === action && r.mode === "terminal")!;
-    // a binding noted whole is gone, and with no prefix every one after the prefix (its note is the prefix's); a range
-    // keeps the digits not noted one by one; a default loses, silently, a key another action holds
-    const heldByOther = (prefixed: boolean, chord: HerdrChord) => {
-      const lookup = prefixed ? keymap.afterPrefix : keymap.direct;
-      return matchIds(chord).some((id) => Object.hasOwn(lookup, id) && lookup[id]!.action !== action);
-    };
-    const expected = bindings.flatMap((binding) => {
-      if (notesFor(action, binding.text).length > 0 || (binding.prefixed && prefixUnreachable.length > 0)) return [];
-      const chords = binding.chords.filter(({ chord }) => (!binding.range || notesFor(action, binding.text.replace("1..9", chord.key)).length === 0) && (written(action) || !heldByOther(binding.prefixed, chord)));
-      return chords.length === 0 ? [] : [{ ...binding, chords }];
-    });
+    // a binding noted is gone, and with no prefix every one after the prefix (its note is the prefix's)
+    const expected = bindings.filter((binding) => notesFor(action, binding.text).length === 0 && !(binding.prefixed && prefixUnreachable.length > 0));
     if (action === "detach" && detachFallback !== undefined) expected.push({ text: detachFallback.fallback, prefixed: true, range: false, chords: [{ chord: parseHerdrBinding(detachFallback.fallback)!.chord, index: null }] });
     check(Bun.deepEquals(row.bindings, expected), `${action}: the table is the resolver's minus the noted bindings`);
     for (const binding of bindings) check(notesFor(action, binding.text).length <= 1, `${action} "${binding.text}" has more than one note`);
@@ -339,9 +369,9 @@ describe("the key table over random configs", () => {
   it(`shows only what fires, notes every drop and follows the resolver over ${CONFIGS} configs (seed ${SEED})`, () => {
     let bindings = 0;
     let notes = 0;
-    const fallbackCodes = new Map<string, number>([["prefix_fallback", 0], ["prefix_unreachable", 0], ["detach_fallback", 0], ["detach_unreachable", 0]]);
+    const fallbackCodes = new Map<string, number>(FALLBACKS.map((code) => [code, 0]));
     for (let n = 0; n < CONFIGS; n++) {
-      const keys = config(random(SEED * 1_000_003 + n));
+      const keys = config(random(SEED * 1_000_003 + n), n);
       try {
         checkConfig(keys);
       } catch (error) {
