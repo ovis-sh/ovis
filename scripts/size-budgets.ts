@@ -2,7 +2,7 @@
 //   bun scripts/size-budgets.ts web [dist]          after `bun --bun vite build apps/web --manifest`
 //   bun scripts/size-budgets.ts asar <app.asar>     after the desktop build (apps/desktop: bun run dist)
 // Prints each measure against its limit, and exits 1 over a limit or when the build output is missing.
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
@@ -18,8 +18,13 @@ export type Result = { rows: Row[]; over: string[]; lines: string[] };
 
 export const loadBudgets = (path: string = BUDGETS): Budgets => JSON.parse(readFileSync(path, "utf8")) as Budgets;
 
-/** The files the page loads before its first paint: each entry chunk and every chunk it imports statically, transitively. */
+/**
+ * Each entry chunk and every chunk it imports statically, transitively: the module JavaScript the page loads before it
+ * runs. A manifest with no JavaScript entry is refused, so a build whose entry went missing never measures as 0 bytes.
+ */
 export function initialChunks(manifest: Manifest): string[] {
+  const entries = Object.entries(manifest).filter(([, chunk]) => chunk.isEntry && chunk.file.endsWith(".js"));
+  if (entries.length === 0) throw new Error("the manifest has no JavaScript entry: the build did not write the page's entry chunk");
   const seen = new Set<string>();
   const visit = (key: string): void => {
     if (seen.has(key)) return;
@@ -28,7 +33,7 @@ export function initialChunks(manifest: Manifest): string[] {
     seen.add(key);
     for (const next of chunk.imports ?? []) visit(next);
   };
-  for (const [key, chunk] of Object.entries(manifest)) if (chunk.isEntry) visit(key);
+  for (const [key] of entries) visit(key);
   return [...seen].map((key) => manifest[key]!.file).sort();
 }
 
@@ -68,7 +73,9 @@ export function checkInitialJs(dist: string, budgets: Budgets): Result {
 
 export function checkAsar(asar: string, budgets: Budgets): Result {
   if (!existsSync(asar)) throw new Error(`${asar} is missing: build the desktop app (apps/desktop: bun run dist) first`);
-  return verdict([{ name: "app.asar", measured: statSync(asar).size, limit: budgets.appAsar.bytes }], { "app.asar": "appAsar.bytes" });
+  const stat = lstatSync(asar);
+  if (!stat.isFile()) throw new Error(`${asar} is not a regular file: the desktop build packs app.asar as one`);
+  return verdict([{ name: "app.asar", measured: stat.size, limit: budgets.appAsar.bytes }], { "app.asar": "appAsar.bytes" });
 }
 
 if (import.meta.main) {
@@ -76,7 +83,7 @@ if (import.meta.main) {
   const at = args.indexOf("--budgets");
   const budgetsPath = at === -1 ? BUDGETS : args.splice(at, 2)[1];
   const [kind, path] = args;
-  if ((kind !== "web" && kind !== "asar") || (kind === "asar" && !path) || !budgetsPath) {
+  if ((kind !== "web" && kind !== "asar") || (kind === "asar" && !path) || args.length > 2 || !budgetsPath) {
     console.error("Usage: bun scripts/size-budgets.ts web [dist] | asar <app.asar> [--budgets <file>]");
     process.exit(2);
   }

@@ -1,7 +1,8 @@
 name: Size budgets
-# A pull request that can change what the web app loads before its first paint builds apps/web and holds that
-# initial JS (the entry chunk and its static imports, from Vite's manifest) to scripts/size-budgets.json. Not a
-# required check. app.asar's budget runs in desktop-check.yml, which builds the desktop app.
+# A pull request that can change the web app's bundle builds apps/web and holds its initial module JS (the entry chunk
+# and every chunk it imports statically, from Vite's manifest; lazy chunks and the small classic theme boot script are
+# not counted) to scripts/size-budgets.json. Not a required check. app.asar's budget runs in desktop-check.yml, which
+# builds the desktop app. Every file the page's modules import must match a path below (scripts/size-budgets.test.ts).
 on:
   pull_request:
     paths:
@@ -12,6 +13,9 @@ on:
       - 'package.json'
       - 'bun.lock'
       - 'bunfig.toml'
+      # patched dependencies the bundle carries
+      - 'patches/**'
+      - 'apps/mobile/patches/**'
       - '.github/workflows/size-budgets.yml'
 permissions:
   contents: read
