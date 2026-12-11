@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { RECORD, advisories, auditProblems, readRecord, verdict, type AuditRecord } from "./deps-audit.ts";
+import { RECORD, advisories, readRecord, verdict, type AuditRecord } from "./deps-audit.ts";
 
 const repo = join(import.meta.dir, "..");
 const record = readRecord(readFileSync(join(repo, RECORD), "utf8"));
