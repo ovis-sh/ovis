@@ -69,6 +69,7 @@ import { PcAccountState } from "./account/pc-binding.ts";
 import { savedServerId } from "./relay/identity.ts";
 import { snapshotPorts } from "./account/snapshot-ports.ts";
 import { mergeLocalRevokes, migrateAccountState, realStateDirectory } from "./account/legacy-state.ts";
+import { claimStateFolder } from "./platform/state-folder.ts";
 import { deviceStoreRows } from "./account/device-store-rows.ts";
 import { mergeAccountState } from "./account/account-merge.ts";
 import { AccountMove } from "./account/account-move.ts";
@@ -889,6 +890,16 @@ export async function serve(): Promise<void> {
     console.error(markedSince);
     void herdrCore?.stop();
     process.exit(1);
+  }
+  // the folder this server writes to from here on (telemetry.json first), checked as it is now, whichever runtime it
+  // serves and after any fallback: a machine profile's own folder was claimed above (claimServerState)
+  if (!profile) {
+    try { claimStateFolder(stateDir, { heldHere: herdrCore !== null }); }
+    catch (err) {
+      console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
+      void herdrCore?.stop();
+      process.exit(1);
+    }
   }
   // named after any fallback above, so the line says what this server serves
   if (!profile) console.log(`Runtime: ${choice.runtime} (${choice.reason})`);
