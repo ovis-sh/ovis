@@ -1621,8 +1621,13 @@ const packageProjects = (projects: readonly string[]) => {
   }
   return { byFlavor, unnamed };
 };
-// read as tsc reads a config (JSONC: the vendor's has comments)
-const BUILT_PACKAGES = packageProjects(reachedProjects("tsconfig.build.json", (project) => ts.readConfigFile(join(repo, project), (path) => ts.sys.readFile(path)).config as { references?: unknown }));
+/** The config at `project` (from `root`) as tsc reads it: JSONC, so a comment or a trailing comma is read; one it cannot read fails, naming it. */
+const readProject = (project: string, root: string = repo): Record<string, unknown> => {
+  const { config, error } = ts.readConfigFile(join(root, project), (path) => ts.sys.readFile(path));
+  if (error) throw new Error(`${project}: ${ts.flattenDiagnosticMessageText(error.messageText, "\n")}`);
+  return config as Record<string, unknown>;
+};
+const BUILT_PACKAGES = packageProjects(reachedProjects("tsconfig.build.json", (project) => readProject(project)));
 const PACKAGE_PROJECTS = BUILT_PACKAGES.byFlavor;
 /** The options a project of the build adds to what it checks: it writes its declarations under .tsbuild/, never beside the sources. */
 const BUILD_OPTIONS = ["composite", "declaration", "emitDeclarationOnly", "noEmit", "outDir", "rootDir", "tsBuildInfoFile"];
@@ -1642,7 +1647,7 @@ describe("the build", () => {
 
 describe("the packages' projects", () => {
   type Flavor = { compilerOptions?: { lib?: string[]; types?: string[] } & Record<string, unknown>; references?: unknown };
-  const flavor = (project: string): Flavor => JSON.parse(read(project)) as Flavor;
+  const flavor = (project: string, root: string = repo): Flavor => readProject(project, root) as Flavor;
   /** The files the project at `project` checks, as paths from `root`: tsc's own reading of its include, exclude and extends. */
   const checked = (project: string, root: string = repo): string[] => {
     const file = join(root, project);
@@ -1693,6 +1698,21 @@ describe("the packages' projects", () => {
     const reached = reachedProjects("tsconfig.build.json", (project) => configs[project] ?? {});
     expect(reached).toContain(`${packages}/ghostty-wasm/tsconfig.node.json`);
     expect(packageProjects(reached)).toEqual({ byFlavor: { web: [FLAVOR.web], bun: [`${packages}/ghostty-wasm/tsconfig.bun.json`] }, unnamed: [`${packages}/ghostty-wasm/tsconfig.node.json`] });
+  });
+
+  it("reads a package project as tsc does, a comment included", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-package-projects-"));
+    try {
+      const project = `${packages}/p/tsconfig.bun.json`;
+      mkdirSync(join(root, packages, "p"), { recursive: true });
+      writeFileSync(join(root, "tsconfig.build.json"), `{ "files": [], "references": [{ "path": "./${project}" }] }\n`);
+      writeFileSync(join(root, project), '// the package\'s Bun project\n{ "compilerOptions": { "lib": ["ES2022"], "types": ["bun"], }, "references": [] }\n');
+      const reached = reachedProjects("tsconfig.build.json", (file) => flavor(file, root));
+      expect(packageProjects(reached)).toEqual({ byFlavor: { web: [], bun: [project] }, unnamed: [] });
+      expect([flavor(project, root).compilerOptions?.lib, flavor(project, root).compilerOptions?.types]).toEqual([["ES2022"], ["bun"]]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("finds a package file that both leave out", () => {
