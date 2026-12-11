@@ -34,6 +34,7 @@ fs.appendFileSync("node_modules/runs", "x");
 fs.writeFileSync("node_modules/argv", process.argv.slice(2).join(" "));
 if (process.env.FIXTURE_BUILD_FAILS) { console.error("vite: Transform failed in main.tsx"); process.exit(1); }
 if (process.env.FIXTURE_BUILD_HANGS) {
+  if (process.env.FIXTURE_BUILD_IGNORES_TERM) process.on("SIGTERM", () => {});
   const out = process.argv[process.argv.indexOf("--outDir") + 1];
   fs.mkdirSync(out, { recursive: true });
   fs.writeFileSync(out + "/partial", "");
@@ -187,9 +188,12 @@ describe("ensureBuiltClient", () => {
     }, 60_000);
   }
 
-  /** Starts `code` in a child of its own and reads its output until `line` shows; the child is the caller's to end. */
+  /**
+   * Starts `code` in a child of its own and reads its output until `line` shows, then on to the end into `output()`;
+   * the child is the caller's to end. One that outlives its bound is killed outright, which no handler can delay.
+   */
   async function startedUntil(code: string, root: string, env: Record<string, string | undefined>, line: RegExp) {
-    const child = Bun.spawn([process.execPath, "-e", code], { cwd: root, env, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
+    const child = Bun.spawn([process.execPath, "-e", code], { cwd: root, env, stdout: "pipe", stderr: "pipe", timeout: 20_000, killSignal: "SIGKILL" });
     const reader = child.stdout.getReader();
     const decoder = new TextDecoder();
     let out = "";
@@ -198,8 +202,14 @@ describe("ensureBuiltClient", () => {
       if (done) break;
       out += decoder.decode(value, { stream: true });
     }
-    void (async () => { while (!(await reader.read()).done); })();
-    return { child, out };
+    const drained = (async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        out += decoder.decode(value, { stream: true });
+      }
+    })();
+    return { child, out, output: async (): Promise<string> => { await drained; return out; } };
   }
   const helper = JSON.stringify(join(import.meta.dir, "built-client.ts"));
 
@@ -224,6 +234,38 @@ describe("ensureBuiltClient", () => {
       expect(readdirSync(tmp)).toEqual([]);
     }, 60_000);
   }
+
+  it("ends a run whose build ignores SIGTERM: the build is killed outright, and no folder is left", async () => {
+    const { root } = checkout();
+    const tmp = temp("ovis-built-client-tmp-");
+    const pidFile = join(temp("ovis-built-client-pid-"), "vite.pid");
+    const code = `import { ensureBuiltClient } from ${helper}; await ensureBuiltClient("stubborn", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} });`;
+    const { child } = await startedUntil(code, root, fixtureEnv({ FIXTURE_BUILD_HANGS: pidFile, FIXTURE_BUILD_IGNORES_TERM: "1" }), /building the web client/);
+    const pidDir = join(pidFile, "..");
+    await new Promise<void>((resolve) => {
+      const watcher = watch(pidDir, () => { if (existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "") { watcher.close(); resolve(); } });
+      if (existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "") { watcher.close(); resolve(); }
+    });
+    const vite = Number(readFileSync(pidFile, "utf8"));
+    child.kill("SIGTERM");
+    await child.exited;
+    // ended by our SIGTERM, not by the bound's SIGKILL a run waiting on its build forever would meet
+    expect(child.signalCode).toBe("SIGTERM");
+    expect(() => process.kill(vite, 0)).toThrow();
+    expect(readdirSync(tmp)).toEqual([]);
+  }, 60_000);
+
+  it("leaves the client in place while a script's own handler shuts down, and removes it once the process has ended", async () => {
+    const { root } = checkout();
+    const tmp = temp("ovis-built-client-tmp-");
+    const code = `import { existsSync } from "node:fs"; let client = ""; process.once("SIGTERM", () => { setTimeout(() => { console.log("DURING " + existsSync(client + "/index.html")); process.exit(7); }, 300); }); const { ensureBuiltClient } = await import(${helper}); client = await ensureBuiltClient("shutting down", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} }); console.log("READY " + client); setInterval(() => {}, 60_000);`;
+    const { child, output } = await startedUntil(code, root, fixtureEnv(), /^READY /m);
+    child.kill("SIGTERM");
+    await child.exited;
+    expect(child.exitCode).toBe(7);
+    expect(await output()).toContain("DURING true");
+    expect(readdirSync(tmp)).toEqual([]);
+  }, 60_000);
 
   it("leaves the ending to a script that handles the signal itself, though its handler ran first, and still removes the folder", async () => {
     const { root } = checkout();
