@@ -65,15 +65,13 @@ class Viewer {
   close(): void { this.ws.close(); }
 }
 
-const foreign = (frames: Output[]) => frames.map((frame) => frame.writes?.foreign);
+/** Whether a frame in `frames` says, as known, that someone else wrote: `foreign: true` with no `unknown`. */
+const knownForeign = (frames: Output[]) => frames.some((frame) => frame.writes?.foreign === true && frame.writes.unknown !== true);
 /**
  * A viewer's own key, as its stamps tell it: no frame says anyone else wrote, and the echo is unknown (no stamp says
  * only this viewer wrote).
  */
-const ownEcho = (frames: Output[]) => ({
-  echo: frames.at(-1)?.writes,
-  knownForeign: frames.some((frame) => frame.writes?.foreign === true && frame.writes.unknown !== true),
-});
+const ownEcho = (frames: Output[]) => ({ echo: frames.at(-1)?.writes, knownForeign: knownForeign(frames) });
 const OWN = { echo: { through: expect.any(Number), foreign: true as const, unknown: true as const }, knownForeign: false };
 
 let pane: string;
@@ -107,24 +105,24 @@ it("stamps each viewer's output with whether anyone else's write went in before 
   const joined = d.frames.find((frame) => frame.replay === true);
   expect(joined?.writes).toEqual({ through: expect.any(Number), foreign: true, unknown: true });
 
-  // C's own key: never foreign to C, foreign to D
+  // C's own key: never known foreign to C, known foreign to D
   let [cMark, dMark] = [c.frames.length, d.frames.length];
   c.type(pane, "a");
   expect(ownEcho(await c.echoed(cMark, "a"))).toEqual(OWN);
-  expect(foreign(await d.echoed(dMark, "a"))).toContain(true);
+  expect(knownForeign(await d.echoed(dMark, "a"))).toBe(true);
 
-  // D's key: foreign to C, and D's own range has moved past C's key
+  // D's key: known foreign to C, and D's own range has moved past C's key
   [cMark, dMark] = [c.frames.length, d.frames.length];
   d.type(pane, "b");
-  expect(foreign(await c.echoed(cMark, "b"))).toContain(true);
+  expect(knownForeign(await c.echoed(cMark, "b"))).toBe(true);
   expect(ownEcho(await d.echoed(dMark, "b"))).toEqual(OWN);
 
-  // a write through the HTTP pane route is no viewer's typing
+  // a write through the HTTP pane route is no viewer's typing: known foreign to both, so the route recorded it
   [cMark, dMark] = [c.frames.length, d.frames.length];
   const posted = await fetch(`${base}/api/pane/input`, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ pane_id: pane, text: "h" }) });
   expect(posted.status).toBe(200);
-  expect(foreign(await c.echoed(cMark, "h"))).toContain(true);
-  expect(foreign(await d.echoed(dMark, "h"))).toContain(true);
+  expect(knownForeign(await c.echoed(cMark, "h"))).toBe(true);
+  expect(knownForeign(await d.echoed(dMark, "h"))).toBe(true);
 
   // once C has seen past those writes, its own key reads as its own again
   cMark = c.frames.length;
