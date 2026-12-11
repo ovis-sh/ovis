@@ -1,7 +1,7 @@
 import { afterEach, expect, jest, test } from "bun:test";
 import { GhosttyTerminal } from "./terminal.ts";
 import { GhosttyVt } from "./vt.ts";
-import { NO_PREDICTION, type PredictionPatch } from "../terminalInput/predict.ts";
+import { NO_PREDICTION, type PredictionPatch, type PredictStatus } from "../terminalInput/predict.ts";
 import { dispatch, fixture } from "../terminalInput/testDom.test.ts";
 
 interface MinimalEl {
@@ -400,14 +400,14 @@ test("a frame drawn for the native scroller tells the input layer it was drawn, 
   const priv = term as unknown as {
     vt: GhosttyVt;
     renderer: { drawNative(): boolean; setPatch(): void; shift(): void; dispose(): void };
-    inputLayer: { drawn(): void; predictFrame(): PredictionPatch; dispose(): void };
+    inputLayer: { drawn(): void; predictFrame(): PredictionPatch; predictionStatus(): PredictStatus; dispose(): void };
     nativeScrollOn: boolean;
     written: boolean;
     draw(): void;
   };
   priv.vt = vt;
   priv.renderer = { drawNative: () => true, setPatch() {}, shift() {}, dispose() {} };
-  priv.inputLayer = { drawn, predictFrame: () => NO_PREDICTION, dispose() {} };
+  priv.inputLayer = { drawn, predictFrame: () => NO_PREDICTION, predictionStatus: () => "off", dispose() {} };
   priv.nativeScrollOn = true;
   vt.write("\uc548");
   priv.written = true;

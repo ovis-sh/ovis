@@ -40,7 +40,8 @@ import { createTerminalOutput } from "./terminalOutput.ts";
 import { createSessionListeners } from "./terminalSessionListeners.ts";
 import { createTouchSelection } from "./terminalTouchSelection.ts";
 import { createPresence } from "./terminalPresence.ts";
-import type { PredictiveEcho } from "./terminalInput/predict.ts";
+import type { PredictiveEcho, PredictStatus } from "./terminalInput/predict.ts";
+import { predictionStatus } from "./predictionStatus.ts";
 
 export type TerminalSelectionOffer = { pane: string; text: string; range: { start: number; end: number } | null; action?: "copy" };
 
@@ -248,6 +249,12 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         // read at every draw: a pane watched, mirrored, followed, recovering, an agent's or holding a draft draws no guess
         predictionAllowed: () => !observeRef.current && !followRef.current && mirroredRef.current !== true && deps.agentRef.current === null
           && m.recoveringPane === null && draftHeldForRef.current !== paneRef.current,
+        // another device views the pane: watching it, or sizing it in this tab's place
+        predictionShared: () => observeRef.current || keepsCoreGrid()
+          || (sharedGridRef.current !== null && (sharedGridRef.current.cols !== term.cols || sharedGridRef.current.rows !== term.rows)),
+        // input this page did not type (a line, the composer, a secret) or another client sizing the pane
+        predictionLifetime: () => m.foreignGrids + (paneRef.current === null ? 0 : socket.inputCount(paneRef.current) - m.ownInputs),
+        onPredictionStatus: (status: PredictStatus) => { if (activeRef.current) predictionStatus.set(status); },
       };
       const term = new GhosttyTerminal(termOptions);
       fitLineHeight(term);
@@ -316,6 +323,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         viewBuffer: null, viewBytes: 0, viewDropped: false, inputWasReady: false, promptUnknownFor: null,
         lastActivity: 0, idleTimer: null, idleReleased: false, unreadWatched: null,
         typedChord: null, composedChord: null, hangulUnderModifier: false, beganMark: null, pinch: null, pinchWatchPending: false,
+        outputFramesReceived: 0, ownInputs: 0, foreignGrids: 0,
         syncInputViewport: () => syncInputViewport(),
         keepsCoreGrid: () => keepsCoreGrid(),
         adopted: () => adopted(),

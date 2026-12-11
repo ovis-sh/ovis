@@ -83,6 +83,11 @@ export interface TerminalMount {
   beganMark: number | null;
   pinch: Pinch | null;
   pinchWatchPending: boolean;
+  /** typing drawn ahead of its echo (terminalInput/predict.ts): output frames received for the pane, keys the typing
+   *  sent, and the times another client sized the pane */
+  outputFramesReceived: number;
+  ownInputs: number;
+  foreignGrids: number;
 
   // the effect's own functions
   readonly syncInputViewport: () => void;

@@ -419,6 +419,16 @@ test("the native scroller drops a guess from its rows once the view leaves the b
     renderer.syncNativeScroll(false, 0, true);
     expect(mounted()).not.toContain("ghostty-predicted");
     expect(mounted().replace(/<[^>]*>/g, "")).not.toContain("lQ");
+
+    // output that grew the history came before the scroll, with no draw between: the line painted is cleaned, not its new index
+    vt.scrollFromBottom(0);
+    renderer.setPatch({ rows: new Map([[3, [{ x: 3, text: "Q" }]]]), cursor: { x: 4, y: 3 } }, true);
+    renderer.drawNative(() => null, true, false, { baseY: vt.history().scrollback, fromBottom: 0, subRow: 0, hadOutput: true, syncScrollTop: true });
+    expect(mounted()).toContain("ghostty-predicted");
+    vt.write("\r\nmore");
+    vt.scrollFromBottom(1);
+    renderer.syncNativeScroll(false, 0, true);
+    expect(mounted()).not.toContain("ghostty-predicted");
     renderer.dispose();
   } finally {
     vt.dispose();

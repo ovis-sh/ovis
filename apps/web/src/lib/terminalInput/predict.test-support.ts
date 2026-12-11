@@ -1,7 +1,8 @@
 /**
  * A real libghostty screen standing in for the pane's server side, a manual clock (the `ReadTimers` shape secretScreen.ts
  * reads) and a frame pump, for the echo predictor's tests. Bytes reach the screen only when a test writes them, so an
- * echo arrives exactly as late as the test says; `server` writes live output, `replay` an attach's replay of old output.
+ * echo arrives exactly as late as the test says. `server` receives live output and parses it at once; `arrive` receives it
+ * and `parse` parses what arrived later, as the write queue does; `replay` is an attach's replay of old output.
  */
 import { GhosttyVt } from "../ghostty/vt.ts";
 import type { ReadTimers } from "../secretScreen.ts";
@@ -50,9 +51,11 @@ export interface PredictHarness {
   readonly predictor: EchoPredictor;
   readonly clock: ReturnType<typeof manualClock>;
   /** what the screen and the mount say now: the setting, a view scrolled back, a gate the mount closes, frames asked
-   *  for, and the rows read (one a decision) */
-  readonly state: { mode: PredictiveEcho; scrolledBack: boolean; closed: boolean; frames: number; rowReads: number };
+   *  for, the rows read (one a decision), and the pane's lifetime (a reset, input this page did not type) */
+  readonly state: { mode: PredictiveEcho; scrolledBack: boolean; closed: boolean; shared: boolean; frames: number; rowReads: number; lifetime: number };
   server(bytes: string): void;
+  arrive(bytes: string): void;
+  parse(): void;
   replay(bytes: string): void;
   type(data: string, predictable?: boolean): void;
   frame(): Drawn;
@@ -64,9 +67,16 @@ export interface PredictHarness {
 export async function predictHarness({ cols = 40, rows = 6, mode = "always" as PredictiveEcho } = {}): Promise<PredictHarness> {
   const vt = await GhosttyVt.create(cols, rows);
   const clock = manualClock();
-  const state = { mode, scrolledBack: false, closed: false, frames: 0, rowReads: 0 };
-  let live = 0;
+  const state = { mode, scrolledBack: false, closed: false, shared: false, frames: 0, rowReads: 0, lifetime: 0 };
+  let received = 0;
+  let parsed = 0;
   let editorEnds = 0;
+  const queued: { seq: number; bytes: string }[] = [];
+  const write = (bytes: string, seq: number): void => {
+    vt.write(bytes);
+    editorEnds += bytes.split("\x1b[?2004l").length - 1;
+    parsed = Math.max(parsed, seq);
+  };
   const cells = (y: number) => vt.rowCells(vt.history().scrollback + y);
   const screen: PredictScreen = {
     cursor: () => state.scrolledBack ? null : vt.screenCursor(),
@@ -74,7 +84,10 @@ export async function predictHarness({ cols = 40, rows = 6, mode = "always" as P
     open: () => !state.closed && !vt.alternate() && vt.cursorShown() && !vt.syncOutput(),
     lineEditor: () => vt.modes().bracketedPaste,
     lineEditorEnds: () => editorEnds,
-    output: () => live,
+    received: () => received,
+    parsed: () => parsed,
+    lifetime: () => state.lifetime,
+    shared: () => state.shared,
     mode: () => state.mode,
     requestFrame: () => { state.frames++; },
   };
@@ -84,8 +97,10 @@ export async function predictHarness({ cols = 40, rows = 6, mode = "always" as P
   const text = (grid: string[][]): string[] => grid.map((row) => row.join("").trimEnd());
   return {
     vt, predictor, clock, state,
-    server: (bytes) => { vt.write(bytes); live++; editorEnds += bytes.split("\x1b[?2004l").length - 1; },
-    replay: (bytes) => { vt.write(bytes); predictor.drop(); },
+    server: (bytes) => write(bytes, ++received),
+    arrive: (bytes) => { queued.push({ seq: ++received, bytes }); },
+    parse: () => { for (const { seq, bytes } of queued.splice(0)) write(bytes, seq); },
+    replay: (bytes) => { const seq = ++received; predictor.drop(); write(bytes, seq); },
     type: (data, predictable = true) => predictor.typed(data, predictable),
     frame(): Drawn {
       const patch = predictor.frame();

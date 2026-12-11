@@ -10,8 +10,10 @@
  * that same draw, even when it comes back on within the same write.
  *
  * Guesses come in epochs (the idea Mosh published). A new epoch's guesses are kept but not drawn until its first guess
- * is seen echoed: live output parsed after that key went out shows its character in its cell and moves the cursor past
- * it. A guess the screen contradicts (a cell the cursor passed that shows anything else, a blank included) or one
+ * is seen echoed: output received after that key went out, from the pane's current stream and not a replay, shows its
+ * character in its cell and moves the cursor past it. Nothing is drawn while output that arrived is not parsed yet, while
+ * another viewer may be typing (another device on the pane, input this page did not type), and a terminal reset or such
+ * input ends the epoch. A guess the screen contradicts (a cell the cursor passed that shows anything else, a blank included) or one
  * older than four echo round trips ends the epoch in the frame that shows it; a drawn epoch that ends so stops all
  * guessing until the next prompt, the line editor having stopped and started again. Only printable ASCII, Backspace,
  * raw Left and Right, and Home and End are guessed; any other key, a paste, or output that leaves the row ends the epoch.
@@ -36,11 +38,21 @@ export interface PredictScreen {
   lineEditor(): boolean;
   /** how many times the program turned bracketed paste off: a count that moved means the line editor stopped */
   lineEditorEnds(): number;
-  /** how many writes of the pane's live output were parsed: replays and other panes' output do not count */
-  output(): number;
+  /** the receive number of the last output frame that arrived for the pane (replays and other streams end guesses as they arrive) */
+  received(): number;
+  /** the highest receive number whose frame is parsed: behind received(), the screen is older than what arrived */
+  parsed(): number;
+  /** a count that moves when the pane's screen or its typists change: a terminal reset, input this page did not type,
+   *  another client sizing it */
+  lifetime(): number;
+  /** another device views the pane (it may type into it): nothing is drawn */
+  shared(): boolean;
   mode(): PredictiveEcho;
   requestFrame(): void;
 }
+
+/** why guesses are drawn or not, for Settings: `active` draws them once a line is confirmed */
+export type PredictStatus = "active" | "off" | "viewer" | "editor" | "fast";
 
 export interface PredictedCell { readonly x: number; readonly text: string }
 /** what a frame draws over the screen: guessed cells by row, and the cursor where the guesses leave it, if elsewhere */
@@ -75,12 +87,14 @@ const textAt = (row: readonly PredictCell[], x: number): string => row[x]?.text 
 
 interface Guess {
   readonly text: string;
-  /** what the cell may show while the pane has not caught up: what it showed, and earlier guesses for it */
-  readonly was: ReadonlySet<string>;
+  /** what the cell showed before any guess of the epoch */
+  readonly original: string;
+  /** the epoch's earlier guesses for the cell, in order: an echo still on its way may show one of them first */
+  readonly earlier: readonly string[];
   /** the epoch's first guess, its cell changing to it: seen echoed, it proves the pane echoes */
   readonly witness: boolean;
   readonly sentAt: number;
-  /** the pane's live output count when the key went out: only output parsed after it can echo it */
+  /** the receive number when the key went out: only output received after it can echo it */
   readonly after: number;
   expires: number | null;
 }
@@ -91,8 +105,9 @@ interface Epoch {
   readonly anchor: number;
   /** the row's text left of the anchor, the prompt: output that changes it is no echo */
   readonly prompt: string;
-  /** the line editor's stops when the epoch began: one more means it ran a line */
+  /** the line editor's stops and the pane's lifetime when the epoch began: either moving ends it */
   readonly editorEnds: number;
+  readonly lifetime: number;
   confirmed: boolean;
   edits: number;
   /** the guessed text from the anchor to the last column, and the guessed cursor in it */
@@ -121,45 +136,58 @@ export class EchoPredictor {
   private srtt: number | null = null;
   private autoOn = false;
   private timer: unknown = null;
+  private shownStatus: PredictStatus = "off";
 
   constructor(private readonly screen: PredictScreen, private readonly timers: ReadTimers) {}
 
   /** a key that left for the pane (`predictable`: plain typing entered as such, not a chord, a paste or a named key) */
   typed(data: string, predictable: boolean): void {
-    if (this.screen.mode() === "off" || !this.screen.lineEditor()) { this.drop(); return; }
+    if (this.screen.mode() === "off" || !this.screen.lineEditor() || this.screen.shared()) { this.drop(); return; }
     this.resume();
     switch (this.state.kind) {
       case "suspended": return;
       case "idle": case "epoch": break;
     }
     const edit = predictable ? editOf(data) : null;
-    const current = this.state.kind === "epoch" && this.state.epoch.editorEnds === this.screen.lineEditorEnds() ? this.state.epoch : null;
-    const epoch = edit === null ? null : current ?? this.begin();
+    const current = this.state.kind === "epoch" && this.state.epoch.editorEnds === this.screen.lineEditorEnds()
+      && this.state.epoch.lifetime === this.screen.lifetime() ? this.state.epoch : null;
+    // a screen behind what arrived is no place to start a line from
+    const behind = this.screen.parsed() < this.screen.received();
+    const epoch = edit === null ? null : current ?? (behind ? null : this.begin());
     if (edit === null || epoch === null || !this.apply(epoch, edit)) { this.drop(); return; }
     this.screen.requestFrame();
   }
 
   /** Run as a frame is drawn, before its rows are painted: judges the guesses against the screen and returns the patch. */
   frame(): PredictionPatch {
-    if (this.screen.mode() === "off") { this.end(); return NO_PREDICTION; }
+    const mode = this.screen.mode();
+    this.shownStatus = mode === "off" ? "off" : this.screen.shared() ? "viewer" : !this.screen.lineEditor() ? "editor"
+      : mode === "auto" && !this.autoOn ? "fast" : "active";
+    if (mode === "off") { this.end(); return NO_PREDICTION; }
     this.resume();
     const at = this.screen.cursor();
     switch (this.state.kind) {
       case "idle": case "suspended": return NO_PREDICTION;
-      case "epoch": return at === null ? NO_PREDICTION : this.judge(this.state.epoch, at);
+      // scrolled back, or a screen behind what arrived: hidden, judged once it caught up
+      case "epoch": return at === null || this.screen.parsed() < this.screen.received() ? NO_PREDICTION : this.judge(this.state.epoch, at);
     }
   }
 
-  /** a new attach, a replay, a resize, a composition: every guess goes in a frame asked for now, and the next key waits */
+  /** why guesses are drawn or not, as the last frame found */
+  status(): PredictStatus { return this.shownStatus; }
+
+  /** a new attach, a replay, a resize, a composition: every guess goes in a frame asked for now, and the next key waits;
+   *  a stop after a wrong guess stays (only the line editor stopping and starting lifts it) */
   drop(): void {
-    const drawn = this.state.kind === "epoch";
+    if (this.state.kind !== "epoch") return;
     this.end();
-    if (drawn) this.screen.requestFrame();
+    this.screen.requestFrame();
   }
 
   /** another pane: the round trip measured is that pane's too */
   reset(): void {
     this.drop();
+    this.end();
     this.srtt = null;
     this.autoOn = false;
   }
@@ -179,7 +207,7 @@ export class EchoPredictor {
       line.push(textAt(row, x));
     }
     const epoch: Epoch = {
-      y: at.y, anchor: at.x, prompt: row.slice(0, at.x).map((cell) => cell.text || " ").join(""), editorEnds: this.screen.lineEditorEnds(),
+      y: at.y, anchor: at.x, prompt: row.slice(0, at.x).map((cell) => cell.text || " ").join(""), editorEnds: this.screen.lineEditorEnds(), lifetime: this.screen.lifetime(),
       confirmed: false, edits: 0, line, cur: 0, guesses: new Map(), cursorExpires: null, cursorPending: false,
     };
     this.state = { kind: "epoch", epoch };
@@ -209,16 +237,18 @@ export class EchoPredictor {
       case "end": cur = end; break;
     }
     const now = this.timers.now();
-    const after = this.screen.output();
+    const after = this.screen.received();
     const row = this.screen.row(epoch.y);
     const first = epoch.edits++ === 0 && edit.kind === "insert";
     for (let i = 0; i < next.length; i++) {
       if (next[i] === epoch.line[i]) continue;
       const x = epoch.anchor + i;
-      const was = new Set(epoch.guesses.get(x)?.was);
-      was.add(epoch.line[i]!).add(textAt(row, x));
+      const old = epoch.guesses.get(x);
+      const original = old?.original ?? textAt(row, x);
+      const earlier = old ? [...old.earlier, old.text] : epoch.line[i] !== original ? [epoch.line[i]!] : [];
       const text = next[i]!;
-      epoch.guesses.set(x, { text, was, witness: first && i === from && !was.has(text) && !MASKS.has(text), sentAt: now, after, expires: null });
+      const witness = first && i === from && text !== original && !earlier.includes(text) && !MASKS.has(text);
+      epoch.guesses.set(x, { text, original, earlier, witness, sentAt: now, after, expires: null });
     }
     epoch.line = next;
     epoch.cur = cur;
@@ -229,26 +259,29 @@ export class EchoPredictor {
 
   private judge(epoch: Epoch, at: { readonly x: number; readonly y: number }): PredictionPatch {
     const row = this.screen.row(epoch.y);
-    if (!this.screen.open() || !this.screen.lineEditor() || this.screen.lineEditorEnds() !== epoch.editorEnds || at.y !== epoch.y
+    if (!this.screen.open() || !this.screen.lineEditor() || this.screen.shared() || this.screen.lineEditorEnds() !== epoch.editorEnds
+      || this.screen.lifetime() !== epoch.lifetime || at.y !== epoch.y
       || row.slice(0, epoch.anchor).map((cell) => cell.text || " ").join("") !== epoch.prompt) {
       this.end();
       return NO_PREDICTION;
     }
     const now = this.timers.now();
-    const output = this.screen.output();
+    const parsed = this.screen.parsed();
     const expiry = this.srtt === null ? EXPIRY_MAX_MS : Math.min(EXPIRY_MAX_MS, Math.max(EXPIRY_MIN_MS, 4 * this.srtt));
     let wrong = false;
     for (const [x, guess] of epoch.guesses) {
       guess.expires ??= now + expiry;
       const shown = textAt(row, x);
-      const live = output > guess.after;
+      const live = parsed > guess.after;
       // the pane wrote this cell after the key went out: the cursor went past it
       const passed = live && at.x > x;
+      // an echo on its way may show an earlier guess first; past the cursor, never what the cell showed before them
+      const catching = guess.earlier.includes(shown) || (!passed && shown === guess.original);
       if (shown === guess.text) {
         epoch.guesses.delete(x);
         if (live) this.sample(now - guess.sentAt);
         if (guess.witness && passed) epoch.confirmed = true;
-      } else if (passed || !guess.was.has(shown) || now >= guess.expires) wrong = true;
+      } else if (!catching || now >= guess.expires) wrong = true;
     }
     const cursorX = epoch.anchor + epoch.cur;
     if (epoch.cursorPending) {

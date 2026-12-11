@@ -20,8 +20,9 @@ export function createSessionListeners(m: TerminalMount) {
   const { host, term, fit, fold, session, socket, secretScreen, promptReads, waitList, syncInputViewport, adopted, followCursor, keyboardHolds, fitted, cancelCopy, writeOutput, watchedPrompt, showSecret, syncHistory, invalidateArrowModes, endRecovery, failResume, noteInputReady, refit, resume } = m;
   const { baseFontRef, cancelTouchRef, chatMountedRef, chatOutputRef, chatDeltaRef, chatViewRef, clearModifiers, commitPendingText, draftHeldForRef, draftPaneRef, fixedGridRef, frameGateRef, heldRef, modifyOtherKeysRef, observeRef, onChatSuggestion, onInputRowFrameRef, onRoleAckRef, onServerMessageRef, outputTargetRef, paneRef, pendingEpochRef, pendingScopeRef, presentedRef, reattachRef, redrawGreeting, releasedRef, retireOutputRef, secretRef, setChatInvalidation, setChatRefresh, setChatSent, setConnected, setConversationPushes, setDraft, setEnded, setHeld, setInputError, setInputReady, setObserving, setOutputError, setOutputReady, setParsedTarget, setUnsupported, setWatching, sharedGridRef, sizesPty, stalledRef, t, tRef, watchingRef } = m.deps;
   let rereadHerdrUi = false;
-  /** the stream the pane's output came in last (`flow.stream_id`) */
+  /** the stream the pane's output comes in now (`flow.stream_id`), and every stream seen: a frame of an older one is no live output */
   let outputStream: string | undefined;
+  const streams = new Set<string>();
   let off: (() => void) | null = null;
   let offCarrier: (() => void) | null = null;
   let offDisconnect: (() => void) | null = null;
@@ -88,10 +89,13 @@ export function createSessionListeners(m: TerminalMount) {
         // raw pty bytes: append, never repaint, so xterm keeps the screen and selection
         const acknowledge = socket.outputAcknowledgement(message);
         const owner = message.pane_id;
-        // another stream of the pane's output: what was typed before it is echoed by none of it
+        // numbered as it arrives: only frames received after a key, of the pane's current stream and no replay, can echo it
+        // (terminalInput/predict.ts); another stream, an older one or a replay ends the guesses at once
         const stream = message.flow?.stream_id;
-        if (stream !== undefined && outputStream !== undefined && stream !== outputStream) term.dropPredictions();
-        if (stream !== undefined) outputStream = stream;
+        const newStream = stream !== undefined && !streams.has(stream);
+        if (newStream) { streams.add(stream); outputStream = stream; }
+        const seq = ++m.outputFramesReceived;
+        term.noteOutputReceived(seq, message.replay !== true && (stream === undefined || stream === outputStream) && !(newStream && streams.size > 1));
         if (message.replay === true && m.recoveringPane === owner) {
           if (m.joinReplay) m.joinReplay = false;
           else if (m.rejoin) {
@@ -110,6 +114,7 @@ export function createSessionListeners(m: TerminalMount) {
         const stamp = frameGateRef.current.enqueue(message.data, gridMatches());
         writeOutput(message.data, message.replay === true, () => {
           if (m.disposed) return;
+          term.noteOutputParsed(seq);
           if (paneRef.current !== owner || generation !== m.outputGeneration) {
             modifyOtherKeysRef.current = 0;
             return;
@@ -228,6 +233,8 @@ export function createSessionListeners(m: TerminalMount) {
         fold.sync();
         followCursor();
       } else if (message.type === "pane-geometry") {
+        // another client sized the pane: whoever drives it may type into it
+        if (message.pane_id === paneRef.current && (message.cols !== term.cols || message.rows !== term.rows)) m.foreignGrids++;
         // observe clients adopt the pty's grid; interact clients drive it and ignore this,
         // unless the grid is fixed (nobody here drives it) or a herdr-core pty is kept at another size
         if (message.pane_id !== paneRef.current) return;

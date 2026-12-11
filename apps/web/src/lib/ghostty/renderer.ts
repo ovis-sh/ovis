@@ -198,6 +198,8 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   /** rows whose guesses changed since the last draw, and whether the guessed cursor moved */
   const patchDirty = new Set<number>();
   let patchMoved = false;
+  /** native scroller: the kept lines a guess was painted on, by patch row: cleaned there, whatever the history did since */
+  const guessedLines = new Map<number, number>();
   const guessed = (y: number, runs: GhosttyRun[]): GhosttyRun[] => {
     const guesses = patch.rows.get(y);
     return guesses === undefined ? runs : withGuesses(runs, guesses, markGuesses);
@@ -798,13 +800,19 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       // the patch is the live screen's: at the bottom its rows are the view's; scrolled back, the rows it covered are
       // kept lines painted again from the engine
       const live = state.fromBottom === 0;
+      const covered: number[] = [];
+      for (const y of patchDirty) {
+        const line = guessedLines.get(y);
+        if (line !== undefined && (!live || line !== state.baseY + y)) covered.push(line);
+        guessedLines.delete(y);
+      }
       if (live) {
         for (const y of new Set([...patchDirty, ...patch.rows.keys()])) {
           const runs = frameRows.get(y) ?? (typeof vt.rowRuns === "function" ? vt.rowRuns(state.baseY + y) : null);
           if (runs && y >= 0 && y < rowCount) frameRows.set(y, guessed(y, runs));
+          if (patch.rows.has(y)) guessedLines.set(y, state.baseY + y);
         }
       }
-      const covered = live ? [] : [...patchDirty].map((y) => state.baseY + y);
       patchDirty.clear();
       patchMoved = false;
       nativeScroller.sync({ ...state, rows: rowCount, cellH, selection, frameRows });
@@ -817,9 +825,9 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     },
     syncNativeScroll(atBottom, subRow, rowChanged) {
       // a view that leaves the bottom with no output to draw keeps no guess in the rows it scrolled
-      if (!atBottom && patch.rows.size > 0) {
-        const base = vt.history().scrollback;
-        const covered = [...patch.rows.keys()].map((y) => base + y);
+      if (!atBottom && guessedLines.size > 0) {
+        const covered = [...guessedLines.values()];
+        guessedLines.clear();
         patch = NO_PREDICTION;
         patchDirty.clear();
         nativeScroller.redrawLines(covered);

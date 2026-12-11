@@ -7,7 +7,7 @@ import { C0 } from "./controls.ts";
 import { evaluateKeyboardEvent, KeyboardResultType } from "./keyboard.ts";
 import { TerminalMouse } from "./mouse.ts";
 import { detectInputPlatform, type InputPlatform } from "./platform.ts";
-import { EchoPredictor, type PredictionPatch, type PredictiveEcho } from "./predict.ts";
+import { EchoPredictor, type PredictionPatch, type PredictiveEcho, type PredictStatus } from "./predict.ts";
 import { pageTimers } from "../secretScreen.ts";
 
 export interface TerminalInputModes {
@@ -52,12 +52,16 @@ export interface TerminalInputHost {
   predictionOpen?(): boolean;
   predictiveEcho?(): PredictiveEcho;
   requestFrame?(): void;
-  // A row of the live screen, every column; bracketed paste (a shell's line editor reading) and how often it went off;
-  // how many writes of the pane's live output were parsed.
+  // A row of the live screen, every column; bracketed paste (a shell's line editor reading) and how often it went off.
   rowCells?(y: number): readonly { readonly text: string; readonly width: number }[];
   lineEditor?(): boolean;
   lineEditorEnds?(): number;
-  liveOutput?(): number;
+  // Output frames of the pane: the last one's receive number, and the highest one parsed; a count that moves when the
+  // screen or its typists change; another device viewing the pane.
+  outputReceived?(): number;
+  outputParsed?(): number;
+  predictionLifetime?(): number;
+  predictionShared?(): boolean;
   hasSelection?(): boolean;
   selectionText?(): string;
   selectAll?(): void;
@@ -156,7 +160,10 @@ export class TerminalInput {
       row: (y) => host.rowCells?.(y) ?? [],
       lineEditor: () => host.lineEditor?.() ?? false,
       lineEditorEnds: () => host.lineEditorEnds?.() ?? 0,
-      output: () => host.liveOutput?.() ?? 0,
+      received: () => host.outputReceived?.() ?? 0,
+      parsed: () => host.outputParsed?.() ?? 0,
+      lifetime: () => host.predictionLifetime?.() ?? 0,
+      shared: () => host.predictionShared?.() ?? false,
       open: () => (host.predictionOpen?.() ?? false) && !(host.secretUp?.() ?? false) && !this._composition.isComposing,
       mode: () => host.predictiveEcho?.() ?? "off",
       requestFrame: () => host.requestFrame?.(),
@@ -228,6 +235,8 @@ export class TerminalInput {
   public predictFrame(): PredictionPatch { return this.predictor.frame(); }
   /** a new attach or size: typing drawn ahead of its echo goes, and the next key waits for its echo */
   public dropPredictions(): void { this.predictor.drop(); }
+  /** why typing is drawn ahead of its echo or not, as the last frame found */
+  public predictionStatus(): PredictStatus { return this.predictor.status(); }
 
   public input(data: string, wasUserInput = true): void {
     this._composition.clearTextarea();

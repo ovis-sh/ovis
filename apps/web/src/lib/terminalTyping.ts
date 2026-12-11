@@ -268,6 +268,8 @@ export function createTyping(m: TerminalMount) {
   // (a watched, mirrored, followed, recovering or agent's pane, a held draft) is read again at every draw. The terminal's
   // own replies are no typing at all.
   const predictSent = (typed: Typed, raw: boolean): void => {
+    // every send of the typing is counted, the terminal's replies too: an input it did not count was another path's
+    m.ownInputs++;
     if (typed.automatic === true) return;
     term.predictTyped(typed.input, raw && typed.plain === true && !typed.secret);
   };

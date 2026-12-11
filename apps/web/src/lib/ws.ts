@@ -914,7 +914,7 @@ export class HerdrSocket {
   /** `stop`: the composer's Stop, a lone ESC the bridge keeps ahead of the next message. `automatic`: xterm's own reply, nobody typed it.
    * `secret`: typed at a masked prompt. Neither is kept to be held when its connection ends unconfirmed.
    * `typedAt`: when it was captured (markTyped), for typing that waited; see takesKey */
-  sendInput(paneId: string, text: string, stop = false, automatic = false, secret = false, typedAt?: number): boolean { return wsInput.sendInput(this.conn, this.ports, paneId, text, stop, automatic, secret, typedAt); }
+  sendInput(paneId: string, text: string, stop = false, automatic = false, secret = false, typedAt?: number): boolean { return this.counted(paneId, wsInput.sendInput(this.conn, this.ports, paneId, text, stop, automatic, secret, typedAt)); }
 
   /** How many keys sent to this pane as a password the last connections ended with before the server confirmed them; given once. */
   takeUnconfirmedSecrets(paneId: string): number { return wsInput.takeUnconfirmedSecrets(this.conn, paneId); }
@@ -930,10 +930,10 @@ export class HerdrSocket {
    * `clearDraft`: an immediate send over the draft an input_draft refusal named (ClientMessage `clear_draft`)
    * `sendAnyway`: an immediate send after a refusal that showed the box (ClientMessage `send_anyway`)
    * `holdOnly`: a hold that must never go on its own (the composer's Alt+Enter): refused, not queued, where the bridge cannot hold */
-  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void): Promise<SubmitResult> | null { return wsSubmit.submit(this.conn, this.ports, paneId, text, payload, typed, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, commandKey, onSent); }
+  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void): Promise<SubmitResult> | null { return this.counted(paneId, wsSubmit.submit(this.conn, this.ports, paneId, text, payload, typed, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, commandKey, onSent)); }
 
   /** Explicitly steer or discard one server-owned pending item. Never queued or replayed. */
-  pendingAction(paneId: string, pendingId: string, action: "steer" | "discard", generation?: number, withdrawalOnly = false, onSent?: () => void): Promise<SubmitResult> | null { return wsSubmit.pendingAction(this.conn, this.ports, paneId, pendingId, action, generation, withdrawalOnly, onSent); }
+  pendingAction(paneId: string, pendingId: string, action: "steer" | "discard", generation?: number, withdrawalOnly = false, onSent?: () => void): Promise<SubmitResult> | null { return this.counted(paneId, wsSubmit.pendingAction(this.conn, this.ports, paneId, pendingId, action, generation, withdrawalOnly, onSent)); }
 
   /**
    * Types the terminal's input line into the pane without Enter, straight to the socket, and
@@ -942,7 +942,7 @@ export class HerdrSocket {
    * "terminal-insert" gets nothing at all: no input or submit stands in for it. null when offline
    * or observing; a connection that drops settles it as not confirmed, and nothing is tried again.
    */
-  insert(paneId: string, text: string): Promise<SubmitResult> | null { return wsSubmit.insert(this.conn, this.ports, paneId, text); }
+  insert(paneId: string, text: string): Promise<SubmitResult> | null { return this.counted(paneId, wsSubmit.insert(this.conn, this.ports, paneId, text)); }
 
   /**
    * Whether a secret for `prompt` is typed to this bridge instead of sent as a `secret` (sendSecret): the bridge has
@@ -960,10 +960,20 @@ export class HerdrSocket {
    * asked last. What stays open against such a bridge is what the page cannot see: a prompt that left on the PC while
    * its output or these frames were on their way, and another connection's send queued for the pane.
    */
-  sendSecret(paneId: string, prompt: string, secret: string, shown: () => boolean): Promise<SubmitResult> | null { return wsSubmit.sendSecret(this.conn, this.ports, paneId, prompt, secret, shown); }
+  sendSecret(paneId: string, prompt: string, secret: string, shown: () => boolean): Promise<SubmitResult> | null { return this.counted(paneId, wsSubmit.sendSecret(this.conn, this.ports, paneId, prompt, secret, shown)); }
 
   /** `typedAt`: when the keys were captured (markTyped), for keys that waited; see takesKey */
-  sendKeys(paneId: string, keys: string[], typedAt?: number): boolean { return wsInput.sendKeys(this.conn, this.ports, paneId, keys, typedAt); }
+  sendKeys(paneId: string, keys: string[], typedAt?: number): boolean { return this.counted(paneId, wsInput.sendKeys(this.conn, this.ports, paneId, keys, typedAt)); }
+
+  /** inputs this page sent to a pane over any path (keys, lines, composer sends, secrets): typing drawn ahead of its echo
+   *  (terminalInput/predict.ts) stops once one it did not type left */
+  inputCount(paneId: string): number { return this.inputsSent.get(paneId) ?? 0; }
+
+  private readonly inputsSent = new Map<string, number>();
+  private counted<T>(paneId: string, sent: T): T {
+    if (sent) this.inputsSent.set(paneId, this.inputCount(paneId) + 1);
+    return sent;
+  }
 
   close(): void {
     this.trace.close();

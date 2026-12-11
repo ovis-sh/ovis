@@ -439,6 +439,117 @@ describe("line editing", () => {
   });
 });
 
+describe("output as it arrives", () => {
+  test("a frame that arrived before the key, parsed after it, confirms nothing", async () => {
+    const h = await harness();
+    h.server(PROMPT);
+    h.frame();
+    h.arrive("a");
+    h.type("a");
+    h.parse();
+    h.frame();
+    h.type("b");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+  });
+
+  test("guesses are hidden while output that arrived is not parsed yet, and judged once it is", async () => {
+    const h = await confirmedPrompt();
+    h.type("s");
+    expect(h.frame().rows[0]).toBe("$ ls");
+    h.arrive(`${RUN}Password: `);
+    h.type(SENTINEL[0]!);
+    const behind = h.frame();
+    expect(patchCells(behind.patch)).toEqual([]);
+    h.parse();
+    expect(patchCells(h.frame().patch)).toEqual([]);
+  });
+
+  test("a key typed while output is behind starts no epoch", async () => {
+    const h = await harness();
+    h.server(PROMPT);
+    h.arrive("");
+    h.type("a");
+    h.parse();
+    h.server("a");
+    h.frame();
+    h.type("b");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+  });
+
+  test("the pane's lifetime moving (a reset, input this page did not type, another viewer's grid) ends the epoch", async () => {
+    const h = await confirmedPrompt();
+    h.type("s");
+    expect(h.frame().rows[0]).toBe("$ ls");
+    h.state.lifetime++;
+    expect(patchCells(h.frame().patch)).toEqual([]);
+    h.type("t");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+  });
+
+  test("another viewer of the pane closes prediction at the next draw", async () => {
+    const h = await confirmedPrompt();
+    h.type("s");
+    expect(h.frame().rows[0]).toBe("$ ls");
+    h.state.shared = true;
+    expect(patchCells(h.frame().patch)).toEqual([]);
+  });
+
+  test("a composition starting during a stop keeps the stop: only the line editor stopping and starting lifts it", async () => {
+    const h = await confirmedPrompt();
+    h.type("x");
+    h.frame();
+    h.server("Q");
+    h.frame();
+    h.predictor.drop();
+    h.type("a");
+    h.server("a");
+    h.frame();
+    h.type("b");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+    h.type("\r");
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    h.type("c");
+    h.frame();
+    h.server("c");
+    h.frame();
+    h.type("d");
+    expect(patchCells(h.frame().patch)).toEqual(["1:3:d"]);
+  });
+
+  test("a key typed and erased before its echo: the insertion's echo, drawn first, is no mismatch", async () => {
+    const h = await confirmedPrompt();
+    h.type("x");
+    h.type("\x7f");
+    h.server("x");
+    expect(h.frame().rows[0]).toBe("$ l");
+    h.server("\b \b");
+    h.frame();
+    h.type("y");
+    expect(patchCells(h.frame().patch)).toEqual(["0:3:y"]);
+  });
+
+  test("the status names why nothing is drawn", async () => {
+    const h = await harness({ mode: "auto" });
+    h.server("$ ");
+    h.frame();
+    expect(h.predictor.status()).toBe("editor");
+    h.server("\x1b[?2004h");
+    h.frame();
+    expect(h.predictor.status()).toBe("fast");
+    h.state.shared = true;
+    h.frame();
+    expect(h.predictor.status()).toBe("viewer");
+    h.state.shared = false;
+    h.state.mode = "always";
+    h.frame();
+    expect(h.predictor.status()).toBe("active");
+    h.state.mode = "off";
+    h.frame();
+    expect(h.predictor.status()).toBe("off");
+  });
+});
+
 describe("gates", () => {
   test("the alternate screen, a hidden cursor and a synchronized update close prediction, and the next key waits for its echo", async () => {
     for (const [on, off] of [["\x1b[?1049h", "\x1b[?1049l"], ["\x1b[?25l", "\x1b[?25h"], ["\x1b[?2026h", "\x1b[?2026l"]] as const) {
