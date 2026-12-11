@@ -10,7 +10,7 @@ import { appContext } from "./app-context.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
 import { installGhosttyFixture } from "./ghostty-demo-fixture.ts";
 
-declare global { interface Window { ovisRendererTest?: { lose(): Promise<void>; restore(): Promise<void> } } }
+declare global { interface Window { ovisRendererTest?: { lose(): Promise<void>; restore(): Promise<void>; stats(): { encoded: number; mirrorWrites: number } } } }
 
 const PANE = ".pane-frame.is-current .pane-terminal[data-renderer='ghostty']";
 
@@ -135,6 +135,38 @@ await withDemoBrowser({
     await print(page, "AFTER-DROP\r\n", "DROP-DONE");
     assert.equal(await kind(page), "dom", "lost for good: it stays DOM");
     console.log(`PASS WebGL2 context lost for good: the pane drops to DOM with ${rows.rows} rows and draws on`);
+    await page.context().close();
+  }
+  {
+    // a scroll keeps the rows already drawn: one new line costs a row or two encoded and mirror rows written, not the
+    // screen, and every row still shows, on the canvas and in the mirror, where the engine has it
+    const page = await open(browser, port, prefix, "webgl2");
+    assert.equal(await kind(page), "webgl2", "scroll: forced WebGL2");
+    const rows = await page.evaluate((pane) => {
+      const style = getComputedStyle(document.querySelector(`${pane} .ghostty-layer`)!);
+      return Math.round(parseFloat(style.height) / parseFloat(style.getPropertyValue("--ghostty-ch")));
+    }, PANE);
+    let fill = "\x1b[2J\x1b[H";
+    for (let i = 0; i < rows + 4; i++) fill += `line ${i} ${"x".repeat(20)}\r\n`;
+    await print(page, fill, "FILLED");
+    const before = await page.evaluate(() => window.ovisRendererTest!.stats());
+    await print(page, "", "ONE-LINE");
+    const after = await page.evaluate(() => window.ovisRendererTest!.stats());
+    const encoded = after.encoded - before.encoded, mirrored = after.mirrorWrites - before.mirrorWrites;
+    assert.ok(encoded <= 3, `scroll by one line: ${encoded} rows encoded of ${rows}`);
+    assert.ok(mirrored <= 3, `scroll by one line: ${mirrored} mirror rows written of ${rows}`);
+    const markerRow = () => page.evaluate((pane) => [...document.querySelectorAll(`${pane} .ghostty-text > .ghostty-row`)].findIndex((row) => row.textContent?.includes("red-marker")), PANE);
+    await print(page, "\x1b[48;2;255;0;0m \x1b[0m red-marker\r\n", "MARKED");
+    const was = await markerRow();
+    assert.ok(was > 3, `scroll: the marked row is on screen (${was})`);
+    assert.ok(centre(await cellPixels(page, 0, was)).every((value, i) => Math.abs(value - [255, 0, 0][i]!) <= 2), "scroll: the marked cell is red");
+    await print(page, "a\r\nb\r\n", "SCROLLED");
+    const now = await markerRow();
+    assert.equal(now, was - 3, "scroll: the mirror moved the marked row up three");
+    const moved = centre(await cellPixels(page, 0, now)), left = centre(await cellPixels(page, 0, was));
+    assert.ok(moved.every((value, i) => Math.abs(value - [255, 0, 0][i]!) <= 2), `scroll: the red cell is drawn three rows up (${moved.join(",")})`);
+    assert.ok(differs(left, [255, 0, 0]), `scroll: the row it left is not red (${left.join(",")})`);
+    console.log(`PASS WebGL2 scroll: one line encoded ${encoded} and mirrored ${mirrored} of ${rows} rows; a red cell moved up three rows on the canvas and in the mirror`);
     await page.context().close();
   }
   {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { orderMoves, RowSlots } from "./slots.ts";
 
-const keys = (list: string): Map<number, string> => new Map([...list].map((key, y) => [y, key]));
+const keys = (list: string): Map<number, string> => new Map(list.split("").map((key, y) => [y, key]));
 const encoded = (plan: readonly (readonly [number, number])[]) => plan.map(([y]) => y);
 
 test("a first frame encodes every row, each into its own slot", () => {
@@ -65,10 +65,10 @@ test("the moves that put row elements in a new order: a rotation by k moves k el
     }
     return { order, moved: moves.length };
   };
-  const rows = [..."abcdefghij"];
+  const rows = "abcdefghij".split("");
   const rotated = [...rows.slice(3), ...rows.slice(0, 3)];
   expect(apply(rows, rotated)).toEqual({ order: rotated, moved: 3 });
   expect(apply(rows, rows)).toEqual({ order: rows, moved: 0 });
-  const shuffled = [..."jbhadgcfie"];
+  const shuffled = "jbhadgcfie".split("");
   expect(apply(rows, shuffled).order).toEqual(shuffled);
 });
