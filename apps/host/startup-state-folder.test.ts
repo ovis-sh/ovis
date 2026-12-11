@@ -289,7 +289,9 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("the launch 
   const [code, stderr] = await Promise.all([plan.exited, new Response(plan.stderr).text()]);
   chmodSync(state, 0o700);
   expect({ code, entries: readdirSync(state) }).toEqual({ code: 1, entries: [] });
-  expect(stderr).toContain("Another Ovis owns this state directory");
+  // Linux repairs the folder through its handle and then finds the hold; elsewhere it is not repaired, and the lease
+  // it could not try stops the start all the same
+  expect(stderr).toContain(process.platform === "linux" ? "Another Ovis owns this state directory" : "could not be checked");
 }, 90_000);
 
 it.skipIf(process.platform === "win32")("lets two servers that serve herdr share one state folder", async () => {
