@@ -2493,6 +2493,20 @@ describe("ClaudeSubagentStatus deps and sequence", () => {
     const reads = [one.sessionOf("p1")?.read, two.sessionOf("p1")?.read, one.sessionOf("p2")?.read] as number[];
     expect([reads[1]! - reads[0]!, reads[2]! - reads[1]!]).toEqual([1, 1]);
   });
+
+  it("takes a chat signal with no send time for the turn already written, and holds nothing for it", async () => {
+    const s = session();
+    s.prompt(1);
+    let now = NOW;
+    const status = new ClaudeSubagentStatus({ resolve: async () => ({ path: s.path, startedAt: null }), onChange: () => undefined, now: () => now });
+    await status.refresh([pane("p1")]);
+    try {
+      status.busy("p1", "chat");
+      now += 6000;
+      status.poll();
+      expect(status.holdsQueue("p1")).toBe(false);
+    } finally { status.stop(); }
+  });
 });
 
 describe("readLines", () => {
