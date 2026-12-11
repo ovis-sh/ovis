@@ -111,7 +111,7 @@ test("moving a bound PC preserves local rows and leaves its W listing only after
   expect(await f.move()).toMatchObject({ status: 200, body: { state: "moved", account: INTO } });
   expect(f.pc.devices.account()).toBe(INTO);
   expect(f.keptRows()).toEqual(f.original);
-  expect(f.pc.devices.accountSession(f.member.row.id, f.member.key.spki)).toBe(false);
+  expect(f.pc.devices.isAccountApproverSession(f.member.row.id, f.member.key.spki)).toBe(false);
   expect(await f.rows(FROM)).toEqual([]);
   expect(await f.rows(INTO)).toMatchObject([{ completed_at: expect.any(String) }]);
   expect(f.leaves).toEqual([FROM]);
@@ -221,7 +221,7 @@ test("a paired account key still authenticates after a restart during the local 
   const link = await relayConnection({ ...f.pc, app }, { serverId: f.identity.server_id });
   await link.auth({ id, keys: listed.keys, publicKey: listed.spki });
   expect((await ask(link, "/api/devices")).status).toBe(200);
-  expect(app.context.services.devices.accountSession(id, listed.spki)).toBe(false);
+  expect(app.context.services.devices.isAccountApproverSession(id, listed.spki)).toBe(false);
   expect(await f.rows(FROM)).toEqual([]);
 });
 
