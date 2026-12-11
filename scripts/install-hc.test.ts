@@ -12,12 +12,16 @@ import { installerSandbox, type Pc } from "./install-sh.test-helpers.ts";
 const { pc, sh, cleanup } = installerSandbox(["say", "fail", "sha256", "kill_tree", "bounded", "hc_is", "hc_pin", "install_hc"], "ovis-install-hc-", ["BIN_DIR", "HC_VERSION"]);
 afterAll(cleanup);
 
-/** a release archive whose herdr-core answers `hc <version>` with `status`, counting each time it is asked */
-function archive(version: string, status = 0): { file: string; sha: string } {
+/**
+ * a release archive whose herdr-core answers `hc <version>` with `status`, counting each time it is asked; `onlyInBin`:
+ * it runs only from ~/.local/bin, as on a PC whose temporary folder is mounted noexec
+ */
+function archive(version: string, status = 0, onlyInBin = false): { file: string; sha: string } {
   const at = pc();
   const work = join(at.home, "release");
   mkdirSync(work);
-  writeFileSync(join(work, "herdr-core"), `#!/bin/sh\necho asked >>"$HOME/asked"\n[ "$1" = --version ] && echo "hc ${version}" && exit ${status}\nexit 1\n`, { mode: 0o755 });
+  const noexec = onlyInBin ? `case "$0" in "$HOME/.local/bin/"*) ;; *) exit 126 ;; esac\n` : "";
+  writeFileSync(join(work, "herdr-core"), `#!/bin/sh\n${noexec}echo asked >>"$HOME/asked"\n[ "$1" = --version ] && echo "hc ${version}" && exit ${status}\nexit 1\n`, { mode: 0o755 });
   writeFileSync(join(work, "LICENSE"), "MIT\n");
   const file = join(at.home, "herdr-core.tar.gz");
   expect(Bun.spawnSync(["tar", "-czf", file, "-C", work, "herdr-core", "LICENSE"]).exitCode).toBe(0);
@@ -29,7 +33,7 @@ const install = (at: Pc, sha: string) => sh(`platform=linux-x64; hc_pin() { echo
 const bin = (at: Pc) => join(at.home, ".local", "bin");
 
 describe("install_hc", () => {
-  it("puts the pinned release's herdr-core into ~/.local/bin with hc linked to it, asking it once where it is unpacked and once in place", () => {
+  it("puts the pinned release's herdr-core into ~/.local/bin with hc linked to it, asking it once, in place", () => {
     const { file, sha } = archive(HC_RELEASE.version);
     const at = pc({ curl: curl(file) });
     const result = install(at, sha);
@@ -39,7 +43,15 @@ describe("install_hc", () => {
     expect(statSync(join(bin(at), "herdr-core")).mode & 0o111).not.toBe(0);
     expect(readlinkSync(join(bin(at), "hc"))).toBe("herdr-core");
     expect(readdirSync(bin(at)).sort()).toEqual(["hc", "herdr-core"]);
-    expect(readFileSync(join(at.home, "asked"), "utf8")).toBe("asked\nasked\n");
+    expect(readFileSync(join(at.home, "asked"), "utf8")).toBe("asked\n");
+  });
+
+  it("installs a herdr-core that runs from ~/.local/bin though the temporary folder it was unpacked in is mounted noexec", () => {
+    const { file, sha } = archive(HC_RELEASE.version, 0, true);
+    const at = pc({ curl: curl(file) });
+    const result = install(at, sha);
+    expect(result.code, result.out).toBe(0);
+    expect(result.out).toContain(`CORE ${bin(at)}/herdr-core\n`);
   });
 
   it("refuses a download that does not match its pinned checksum, answers another version or fails its answer, leaving ~/.local/bin untouched", () => {
