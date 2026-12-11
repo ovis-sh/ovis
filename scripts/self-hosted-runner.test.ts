@@ -3085,8 +3085,9 @@ describe.skipIf(process.platform !== "linux")("cloud VM runner refresh", () => {
     'exec "${args[@]}"',
   ]);
   const DOCKER = fake([
-    // a listener's start that answers only once the supervisor that ran it has ended (its lock let go), as on a loaded host
-    '[ "$1" = start ] && [ -e "$FAKE_DIR/late-start" ] && flock -w 10 "$HOME/.ovis-ci/supervise.lock" true',
+    // a listener's start that answers only once the supervisor that ran it has ended (its lock let go), as on a loaded host;
+    // a lock never let go fails the start, unrecorded
+    'if [ "$1" = start ] && [ -e "$FAKE_DIR/late-start" ]; then flock -w 10 "$HOME/.ovis-ci/supervise.lock" true || exit 1; fi',
     'echo "$*" >> "$FAKE_DIR/calls"',
     'img() { echo "$FAKE_DIR/images/${1//[:\\/]/_}"; }',
     'case "$1" in',
