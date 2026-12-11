@@ -91,7 +91,8 @@ describe("the demo transport's entry", () => {
     assert.equal(storage.get(`ovis:view:${panes.shell}`), undefined);
     // the page's register of /sw.js gets an answer that never comes, and the browser's own is never called
     const registration: Promise<unknown> = Reflect.get(navigator, "serviceWorker").register("/sw.js");
-    assert.equal(await Promise.race([registration.then(() => "settled"), Promise.resolve("pending")]), "pending");
+    // an answer already given settles its then() first, in the same turn as the then() registered after it
+    assert.equal(await Promise.race([registration.then(() => "settled"), Promise.resolve().then(() => "pending")]), "pending");
     assert.deepEqual(registered, []);
     const push = Object.getOwnPropertyDescriptor(globalThis, "PushManager");
     assert.ok(push !== undefined && push.value === undefined);
