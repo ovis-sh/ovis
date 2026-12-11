@@ -1,10 +1,11 @@
 /**
+ * The move to herdr-core, offered from Settings → Runtime's herdr-core row (or the install before it).
  * Its dialog previews what every pane becomes and starts the move, then follows it, reading the
  * server every two seconds only while it is open: the wait for busy panes (Cancel ends it; a shell's
  * command can be ended there, all at once after a confirm, and an agent's pane opened), the steps,
  * and the end.
  */
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
@@ -21,22 +22,31 @@ import { useSheetSwipe } from "../lib/sheets.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { nativeModalOver, useFocusTrap } from "../lib/useFocusTrap.ts";
 import { MovingView, PlanView, ResultView, WaitingView } from "./RuntimeMoveViews.tsx";
-import { SettingsRow } from "./SettingsControls.tsx";
 
 const POLL_MS = 2000;
 
 const said = (reason: unknown): string => reason instanceof ApiError ? reason.detail : reason instanceof Error ? reason.message : String(reason);
 
-interface Props {
+interface Options {
   bootId: string | null;
-  hidden: boolean;
-  /** told whether a move (or the install before one) is offered, so the page drops its how-to line for it */
-  onOffered?: (offered: boolean) => void;
   onServerRestarted?: () => void;
   onOpenPane?: (machineId: string, paneId: string) => void;
+  /** the plain runtime switch, asked from the move's plan by someone who wants to switch without moving */
+  onSwitchOnly: () => void;
 }
 
-export function RuntimeMove({ bootId, hidden, onOffered, onServerRestarted, onOpenPane }: Props) {
+/**
+ * `offered`: a move, or the install before one, is offered. `action` and `condition` go on the herdr-core row
+ * while it is; `dialog` is drawn wherever the page is, a restart's notice included.
+ */
+export interface RuntimeMoveOffer {
+  offered: boolean;
+  action: ReactNode;
+  condition: ReactNode;
+  dialog: ReactNode;
+}
+
+export function useRuntimeMove({ bootId, onServerRestarted, onOpenPane, onSwitchOnly }: Options): RuntimeMoveOffer {
   const t = useT();
   const [answer, setAnswer] = useState<MovePlanResponse | null>(null);
   const [open, setOpen] = useState(false);
@@ -51,14 +61,25 @@ export function RuntimeMove({ bootId, hidden, onOffered, onServerRestarted, onOp
     return () => { live = false; };
   }, [bootId]);
 
-  const offered = answer !== null && (answer.available || answer.install !== undefined);
-  useEffect(() => { onOffered?.(offered); }, [offered, onOffered]);
-  if (answer === null) return null;
+  if (answer === null) return { offered: false, action: null, condition: null, dialog: null };
+  const offered = answer.available || answer.install !== undefined;
   const { state } = answer.status;
   const openDialog = (): void => {
     void fetchBridgeHealth().then((health) => { from.current = health.web_ui?.boot_id ?? bootId; }, () => { from.current = bootId; });
     setOpen(true);
   };
+  const dialog = open && (
+    <RuntimeMoveDialog answer={answer} onAnswer={setAnswer} onClose={() => setOpen(false)} onSwitchOnly={() => { setOpen(false); onSwitchOnly(); }} onOpenPane={onOpenPane ? (paneId) => onOpenPane(LOCAL_MACHINE, paneId) : null} follow={() => {
+      if (followed.current) return;
+      followed.current = true;
+      paneLifetimes.runtimeSwitched(LOCAL_MACHINE);
+      awaitRestart("herdr-core", {
+        from: from.current,
+        boot: () => fetchBridgeHealth().then((health) => ({ id: health.web_ui?.boot_id ?? null, accepted: health.accepted === true })),
+        onBack: () => { paneLifetimes.runtimeSwitched(LOCAL_MACHINE); onServerRestarted?.(); },
+      });
+    }} onStarted={() => { followed.current = false; }} />
+  );
   if (!answer.available && answer.install && !open) {
     const install = async (): Promise<void> => {
       setInstalling(true);
@@ -75,42 +96,24 @@ export function RuntimeMove({ bootId, hidden, onOffered, onServerRestarted, onOp
         setInstalling(false);
       }
     };
-    if (hidden) return null;
-    return (
-      <SettingsRow label={t("Install herdr-core and move everything")}
-        description={t("Installs herdr-core {version} into ~/.local/bin, then shows what moves before anything does.", { version: answer.install.version })}
-        condition={installError === null ? undefined : <span className="settings-condition" role="alert">{t("Could not install: {detail}", { detail: installError })}</span>}>
-        <button type="button" className="btn" disabled={installing} onClick={() => void install()}>{installing ? t("Installing…") : t("Install and move…")}</button>
-      </SettingsRow>
-    );
+    return {
+      offered,
+      action: <button type="button" className="btn" disabled={installing} onClick={() => void install()}>{installing ? t("Installing…") : t("Install and move…")}</button>,
+      condition: installError === null
+        ? <span className="settings-hint">{t("Installs herdr-core {version} into ~/.local/bin, then shows what moves before anything does.", { version: answer.install.version })}</span>
+        : <span className="settings-condition" role="alert">{t("Could not install: {detail}", { detail: installError })}</span>,
+      dialog,
+    };
   }
-  if (!answer.available && !open) return null;
-  return (
-    <>
-      {!hidden && answer.available && (
-        <SettingsRow label={t("Move everything to herdr-core")} description={t("Every workspace, tab and agent reopens on herdr-core, all at once, after a list shows what moves. Scrollback and programs running in shells do not come along.")}>
-          <button type="button" className="btn" onClick={openDialog}>{state === "waiting" ? t("Waiting…") : state === "moving" ? t("Moving…") : t("Move…")}</button>
-        </SettingsRow>
-      )}
-      {open && (
-        <RuntimeMoveDialog answer={answer} onAnswer={setAnswer} onClose={() => setOpen(false)} onOpenPane={onOpenPane ? (paneId) => onOpenPane(LOCAL_MACHINE, paneId) : null} follow={() => {
-          if (followed.current) return;
-          followed.current = true;
-          paneLifetimes.runtimeSwitched(LOCAL_MACHINE);
-          awaitRestart("herdr-core", {
-            from: from.current,
-            boot: () => fetchBridgeHealth().then((health) => ({ id: health.web_ui?.boot_id ?? null, accepted: health.accepted === true })),
-            onBack: () => { paneLifetimes.runtimeSwitched(LOCAL_MACHINE); onServerRestarted?.(); },
-          });
-        }} onStarted={() => { followed.current = false; }} />
-      )}
-    </>
-  );
+  const action = answer.available
+    ? <button type="button" className="btn" onClick={openDialog}>{state === "waiting" ? t("Waiting…") : state === "moving" ? t("Moving…") : t("Move…")}</button>
+    : null;
+  return { offered, action, condition: null, dialog };
 }
 
 type View = "plan" | "waiting" | "moving" | "done" | "result";
 
-function RuntimeMoveDialog({ answer, onAnswer, onClose, onOpenPane, follow, onStarted }: { answer: MovePlanResponse; onAnswer: (answer: MovePlanResponse) => void; onClose: () => void; onOpenPane: ((paneId: string) => void) | null; follow: () => void; onStarted: () => void }) {
+function RuntimeMoveDialog({ answer, onAnswer, onClose, onSwitchOnly, onOpenPane, follow, onStarted }: { answer: MovePlanResponse; onAnswer: (answer: MovePlanResponse) => void; onClose: () => void; onSwitchOnly: () => void; onOpenPane: ((paneId: string) => void) | null; follow: () => void; onStarted: () => void }) {
   const t = useT();
   const id = useId();
   const first = useRef<HTMLButtonElement>(null);
@@ -199,6 +202,7 @@ function RuntimeMoveDialog({ answer, onAnswer, onClose, onOpenPane, follow, onSt
         </div>
         <footer className="modal-footer">
           {view === "plan" && <>
+            <button type="button" className="btn btn-ghost runtime-move-switch-only" disabled={pending} onClick={onSwitchOnly}>{t("Switch the view only, without moving")}</button>
             <button ref={first} type="button" className="btn" disabled={pending} onClick={onClose}>{t("Cancel")}</button>
             <button type="button" className="btn btn-primary" disabled={pending} onClick={() => void start(plan.revision)}>{plan.ready ? t("Move everything") : t("Move everything once all work is done")}</button>
           </>}

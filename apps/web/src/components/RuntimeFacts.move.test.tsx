@@ -57,7 +57,7 @@ async function mount(facts: HerdrRuntimeFacts, core: HerdrCoreFacts, move: MoveP
   let read!: () => void;
   moveRead = new Promise((resolve) => { read = resolve; });
   fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(String(input), "http://localhost");
+    const url = new URL(input instanceof Request ? input.url : input, "http://localhost");
     requests.push(`${init?.method ?? "GET"} ${url.pathname}`);
     switch (url.pathname) {
       case "/api/health": return Response.json({ herdr_runtime: facts, web_ui: { boot_id: "boot-1" } });
@@ -67,7 +67,7 @@ async function mount(facts: HerdrRuntimeFacts, core: HerdrCoreFacts, move: MoveP
         return Object.assign(response, { json: async () => { const body: unknown = await json(); read(); return body; } });
       }
       case "/api/runtime/move/install": return new Response(null, { status: 204 });
-      default: throw new Error(`Unexpected request: ${String(input)}`);
+      default: throw new Error(`Unexpected request: ${url.href}`);
     }
   }, { preconnect: globalThis.fetch.preconnect }));
   await page.render(<SettingsProvider>
@@ -97,7 +97,7 @@ describe("Settings → Runtime on a PC serving herdr TUI", () => {
   it("still offers the plain switch from inside the move's plan", async () => {
     await mount(servingHerdr("herdr-core"), CORE, MOVE_OFFERED);
     await act(async () => { coreRowButton().click(); });
-    await act(async () => { page.window.document.querySelector<HTMLButtonElement>(".runtime-move-switch-only")!.click(); });
+    await act(async () => { document.querySelector<HTMLButtonElement>(".runtime-move-switch-only")!.click(); });
     expect(moveDialog()).toBeNull();
     expect(switchConfirm()).not.toBeNull();
   });
