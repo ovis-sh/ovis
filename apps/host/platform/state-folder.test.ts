@@ -6,10 +6,14 @@ import { type RuntimeAgents, setRuntime, startRuntime } from "../herdr-core/runt
 import { claimStateFolder, holdStateFolder, StateFolderRefusal } from "./state-folder.ts";
 
 let cleanup = () => {};
+/** herdr-core's start points HERDR_SOCKET at its adapter: put back for the files that run after these */
+const previousSocket = process.env["HERDR_SOCKET"];
 afterEach(() => {
   cleanup();
   cleanup = () => {};
   setRuntime(null);
+  if (previousSocket === undefined) delete process.env["HERDR_SOCKET"];
+  else process.env["HERDR_SOCKET"] = previousSocket;
 });
 
 function scratch() {
