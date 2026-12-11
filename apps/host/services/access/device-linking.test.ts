@@ -392,6 +392,21 @@ describe("a link from a row on disk (linkAccountKey)", () => {
     expect(w.log.at(-1)).toBe("relinked R \"s1\"");
   });
 
+  it("tells no link, relinks nothing and ends the row's sessions when the moved key's enrollment refuses it after its write", async () => {
+    const w = world();
+    const r = await relayRow(w, "R");
+    const moved = await key();
+    // the account rows turn unreadable as the link writes the row: enroll lets it in no further and answers false
+    let linking = false;
+    w.store.attachAccountRows({ blocked: () => linking && w.log.includes("write devices.json") ? "account rows unreadable" : null, missing: () => false, rows: () => [], row: () => null, rowsByKey: () => [] } as never);
+    w.log.splice(0);
+    linking = true;
+    expect(w.store.linkAccountKey(r.id, r.key, moved, ACCOUNT, "s1", false)).toBeNull();
+    expect(rowOnDisk(w.dir, r.id)?.relay_public_key).toBe(moved);
+    expect(w.log.filter(line => line.startsWith("relinked"))).toEqual([]);
+    expect(w.log.at(-1)).toBe("closed R");
+  });
+
   it("refuses a moved key the admission guard keeps out, writing nothing", async () => {
     const w = world();
     const r = await relayRow(w, "R");
