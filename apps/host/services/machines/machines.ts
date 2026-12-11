@@ -165,7 +165,7 @@ export class MachineManager {
     this.profileState = new HerdrProfileState(stateDir);
     this.agentChanges = new AgentChanges(stateDir);
     this.statePath = join(stateDir, "machines.json");
-    this.pins = new BridgePins(join(stateDir, "bridge-pins.json"));
+    this.pins = new BridgePins(join(stateDir, "bridge-pins"));
     this.relayStatePath = join(stateDir, "relay-pcs.json");
     this.addressStatePath = join(stateDir, "address-pcs.json");
     this.sshDir = join(stateDir, "ssh");

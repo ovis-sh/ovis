@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRIDGE_PROTOCOL, type Machine, REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
@@ -32,8 +32,8 @@ function pcs() {
   const junk = new Set<string>();
   /** destinations whose registry path the PC says is not safe to read (remote-host.ts POSIX_REGISTRATIONS) */
   const unsafe = new Map<string, string>();
-  /** what bridge-pins.json held when each PC's bridge was first asked something */
-  const pinsAtFirstAsk = new Map<string, string>();
+  /** how many pins the store held when each PC's bridge was first asked something */
+  const pinsAtFirstAsk = new Map<string, number>();
   let pinsFile = "";
   const mocks: { mockRestore(): void }[] = [
     spyOn(posixHost, "installBundle").mockImplementation(async () => { throw new Error("nothing is installed here"); }),
@@ -62,7 +62,7 @@ function pcs() {
       return { listening: () => true, close: async () => { squatter.stop(true); } };
     }
     const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request, server) {
-      if (pinsFile && !pinsAtFirstAsk.has(at)) pinsAtFirstAsk.set(at, existsSync(pinsFile) ? readFileSync(pinsFile, "utf8") : "");
+      if (pinsFile && !pinsAtFirstAsk.has(at)) pinsAtFirstAsk.set(at, existsSync(pinsFile) ? readdirSync(pinsFile).length : 0);
       const authorization = request.headers.get("authorization") ?? "";
       (heard.get(at) ?? heard.set(at, []).get(at)!).push(authorization);
       if (authorization !== `Bearer ${descriptor.token}`) return new Response("unauthorized", { status: 401 });
@@ -76,7 +76,7 @@ function pcs() {
     cleanups.push(() => http.stop(true), () => front.stop());
     return { listening: () => true, close: async () => { front.stop(); } };
   }));
-  return { bridges, heard, forwards, hostKeys, junk, unsafe, pinsAtFirstAsk, watchPins: (dir: string) => { pinsFile = join(dir, "bridge-pins.json"); } };
+  return { bridges, heard, forwards, hostKeys, junk, unsafe, pinsAtFirstAsk, watchPins: (dir: string) => { pinsFile = join(dir, "bridge-pins"); } };
 }
 
 /** a bridge this app started, of this app's version, with or without a protected channel */
@@ -137,7 +137,7 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     expect(first.fallbackPcs()).toEqual([]);
     await first.stop();
     // saved apart from the PC: what a restart reads
-    expect((JSON.parse(readFileSync(join(dir, "bridge-pins.json"), "utf8")) as { pins: string[] }).pins).toHaveLength(1);
+    expect(readdirSync(join(dir, "bridge-pins"))).toHaveLength(1);
     // the PC now registers a bridge without the channel: a rolled-back bridge, or a registration someone else wrote
     bridges.set("pinned-pc", bridge(31002, token, false));
     heard.clear();
@@ -183,14 +183,14 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     const fixture = pcs();
     fixture.watchPins(dir);
     await pinnedOnce(dir, fixture, "first-pc", "e".repeat(64));
-    expect((JSON.parse(fixture.pinsAtFirstAsk.get("first-pc") || "{}") as { pins?: string[] }).pins).toHaveLength(1);
+    expect(fixture.pinsAtFirstAsk.get("first-pc")).toBe(1);
   });
 
   it("sends nothing when the pin cannot be saved", async () => {
     const dir = temporary("pin-unsaved");
     const fixture = pcs();
-    // a directory where the pins file goes: it cannot be read or written
-    mkdirSync(join(dir, "bridge-pins.json"));
+    // a file where the pins folder goes: nothing can be added to it
+    writeFileSync(join(dir, "bridge-pins"), "");
     fixture.bridges.set("unsaved-pc", bridge(31011, "f".repeat(64), true));
     const made = manager(dir);
     const job = made.setup({ destination: "unsaved-pc" });

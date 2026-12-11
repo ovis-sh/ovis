@@ -9,29 +9,42 @@ afterEach(() => { for (const dir of dirs.splice(0)) { try { chmodSync(dir, 0o700
 const temp = () => { const dir = mkdtempSync(join(tmpdir(), "ovis-bridge-pins-")); dirs.push(dir); return dir; };
 
 describe("the pins of bridges that advertised the protected channel", () => {
-  it("keeps every manager's pins: a write merges with what another wrote meanwhile", () => {
-    const path = join(temp(), "bridge-pins.json");
-    const first = new BridgePins(path), second = new BridgePins(path);
-    first.add("a".repeat(64));
-    second.add("b".repeat(64));
-    first.add("a".repeat(64));
-    const later = new BridgePins(path);
-    expect([later.has("a".repeat(64)), later.has("b".repeat(64)), later.has("c".repeat(64))]).toEqual([true, true, false]);
+  it("keeps every pin a writer said it saved while another process adds pins at the same time", async () => {
+    const store = join(temp(), "bridge-pins");
+    const module = join(import.meta.dir, "bridge-pins.ts");
+    // one writer: starts when it reads a line on stdin, so all start together; adds its pins one by one, printing
+    // "saved <pin>" once add() returned and "failed <pin>" when it threw
+    const writer = (tag: string) => Bun.spawn([process.execPath, "-e", `
+      const { BridgePins } = await import(${JSON.stringify(module)});
+      const { createHash } = await import("node:crypto");
+      const pins = new BridgePins(${JSON.stringify(store)});
+      for await (const _ of console) break;
+      for (let i = 0; i < 100; i++) {
+        const pin = createHash("sha256").update("${tag}-" + i).digest("hex");
+        try { pins.add(pin); console.log("saved " + pin); } catch { console.log("failed " + pin); }
+      }
+    `], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    const writers = [writer("a"), writer("b"), writer("c")];
+    for (const child of writers) { void child.stdin.write("go\n"); await child.stdin.end(); }
+    const said = (await Promise.all(writers.map(async (child) => { const out = await new Response(child.stdout).text(); expect(await child.exited).toBe(0); return out.trim().split("\n"); }))).flat();
+    const pins = new BridgePins(store);
+    const saved = said.filter((line) => line.startsWith("saved ")).map((line) => line.slice(6));
+    expect({ saved: saved.length, failed: said.filter((line) => line.startsWith("failed ")).length, lost: saved.filter((pin) => !pins.has(pin)).length }).toEqual({ saved: 300, failed: 0, lost: 0 });
   });
 
-  it("never takes a file it cannot read as pins for none, and leaves it as it was", () => {
-    const path = join(temp(), "bridge-pins.json");
-    writeFileSync(path, "{\"pins\": ");
+  it("never takes a store it cannot read for none", () => {
+    const path = join(temp(), "bridge-pins");
+    writeFileSync(path, "not a folder");
     const pins = new BridgePins(path);
     expect(() => pins.has("a".repeat(64))).toThrow();
     expect(() => pins.add("a".repeat(64))).toThrow();
-    expect(readFileSync(path, "utf8")).toBe("{\"pins\": ");
+    expect(readFileSync(path, "utf8")).toBe("not a folder");
   });
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("tells a pin it could not save", () => {
     const dir = join(temp(), "read-only");
     mkdirSync(dir, { mode: 0o500 });
-    expect(() => new BridgePins(join(dir, "bridge-pins.json")).add("a".repeat(64))).toThrow();
+    expect(() => new BridgePins(join(dir, "bridge-pins")).add("a".repeat(64))).toThrow();
   });
 
   it("names a PC by its host keys and login, the same in any order, and a slot of it by its herdr socket", () => {
