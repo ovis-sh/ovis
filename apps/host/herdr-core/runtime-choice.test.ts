@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrCoreFacts } from "../../../packages/protocol/machines.ts";
@@ -155,6 +155,34 @@ it("keeps a PC an install set up on herdr-core there after herdr's TUI appears, 
   expect(runtimeLock({ ...env, OVIS_MANAGED: "1", OVIS_RUNTIME_SWITCH: "1" }, "linux", undefined, true)).toBeNull();
   saveRuntime(state, 7, { runtime: "herdr", previous: "herdr-core" });
   expect(await chooseRuntime({ stateDir: state, port: 7, env, home, platform: "linux", find })).toMatchObject({ runtime: "herdr", source: "saved" });
+});
+
+it("saves OVIS_FIRST_RUNTIME as Settings' choice where none is saved, once, and serves it over the PC's traces", async () => {
+  const { home, state, env, touch } = scratch();
+  touch(join(home, ".config", "herdr", "config.toml"));
+  const first = { ...env, OVIS_FIRST_RUNTIME: "herdr-core" };
+  const find = async () => core;
+  expect(await chooseRuntime({ stateDir: state, port: 7, env: first, home, platform: "linux", find })).toMatchObject({ runtime: "herdr-core", source: "saved" });
+  expect(readSavedRuntime(state, 7)).toEqual({ runtime: "herdr-core", previous: null });
+  // a later start with the variable still set changes nothing
+  const file = join(state, "runtime-7.json");
+  const before = statSync(file);
+  expect(await chooseRuntime({ stateDir: state, port: 7, env: first, home, platform: "linux", find })).toMatchObject({ runtime: "herdr-core", source: "saved" });
+  expect(statSync(file).mtimeMs).toBe(before.mtimeMs);
+  expect(statSync(file).ino).toBe(before.ino);
+});
+
+it("leaves a saved choice, OVIS_RUNTIME and an OS that does not serve herdr-core as they are, whatever OVIS_FIRST_RUNTIME says", async () => {
+  const { home, state, env } = scratch();
+  const first = { ...env, OVIS_FIRST_RUNTIME: "herdr-core" };
+  const find = async () => core;
+  saveRuntime(state, 7, { runtime: "herdr", previous: "herdr-core" });
+  expect(await chooseRuntime({ stateDir: state, port: 7, env: first, home, platform: "linux", find })).toMatchObject({ runtime: "herdr", source: "saved" });
+  expect(readSavedRuntime(state, 7)).toEqual({ runtime: "herdr", previous: "herdr-core" });
+  expect(await chooseRuntime({ stateDir: state, port: 8, env: { ...first, OVIS_RUNTIME: "herdr" }, home, platform: "linux", find })).toMatchObject({ runtime: "herdr", source: "env" });
+  expect(readSavedRuntime(state, 8)).toBeNull();
+  expect(await chooseRuntime({ stateDir: state, port: 9, env: first, home, platform: "freebsd", find })).toMatchObject({ runtime: "herdr" });
+  expect(readSavedRuntime(state, 9)).toBeNull();
 });
 
 it("takes no runtime from a setting the installer could write, on Windows or elsewhere", async () => {
