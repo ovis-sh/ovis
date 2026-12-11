@@ -414,7 +414,9 @@ describe("the typecheck projects' compiler flags", () => {
           ["b/tsconfig.b.json", REASON, "docs/decisions/sub\\0001-b-exception.md", undecided("docs/decisions/sub\\0001-b-exception.md")],
           ["b/tsconfig.b.json", REASON, "docs/decisions/B-exception.md", undecided("docs/decisions/B-exception.md")],
         ] as const) {
-          inCheckout(DECIDED, CLEAN, (root) => {
+          // the odd names exist as files here (a backslash is a name character on Linux), so only the path check can refuse them
+          const odd = { ...DECIDED, "docs/decisions/sub\\0001-b-exception.md": DECIDED[DECISION]!, "docs/decisions/B-exception.md": DECIDED[DECISION]! };
+          inCheckout(odd, CLEAN, (root) => {
             expect(() => exceptProject(root, project, reason, decision)).toThrow(thrown);
             expect(readFileSync(join(root, RECORD), "utf8")).toBe(recordText(CLEAN));
           });
