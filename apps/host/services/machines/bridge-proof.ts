@@ -14,8 +14,8 @@ import { bridgeAdapter, BridgeChannelRefused, openBridgeChannel } from "./bridge
 import { BRIDGE_ANSWER_MS, BRIDGE_TOO_OLD, BridgePortTaken, bridgeUnreachable, independentBridge, MachineActionRequired, newerBundle, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { freePort } from "./port-forward.ts";
 import { parseBirth, type ProcessBirth } from "../../platform/process-owner.ts";
-import { bornAs, registeredAs, registeredIn, runs } from "./pc-install.ts";
-import { type RemoteHost, WINDOWS_REGISTRY } from "./remote-host.ts";
+import { registeredAs, registeredIn, runs } from "./pc-install.ts";
+import { BUNDLE_DIR, type RemoteHost, WINDOWS_REGISTRY } from "./remote-host.ts";
 import type { SshConnection } from "./ssh.ts";
 
 /** Whether a registration names a protected channel the app can open: its port, and a key of the right shape. */
@@ -97,24 +97,53 @@ export async function registeredBridge(ssh: SshConnection, kind: RemoteHost["kin
 }
 
 /**
- * Stops the bridge a registration names, on that PC, in one step that checks the process is still of its recorded birth
- * and signals it only then: a process that took the pid meanwhile is left running. True once that bridge is gone (stopped
- * now, or already ended); false for a registration whose birth cannot be pinned (pinnedBirth), or another process at its
- * pid. On Windows, where the bridge cannot withdraw its own registration, the files naming that pid go too.
+ * Whether an older bridge this registration names can be stopped from here, with no other process put at risk: its birth is
+ * pinned (pinnedBirth), and the PC has a handle bound to a process to stop it through (stopRegisteredBridge): Linux and
+ * Windows. A Mac has none, and its bridge is left for the person to stop.
  */
-export async function stopRegisteredBridge(ssh: SshConnection, kind: RemoteHost["kind"], descriptor: BridgeDescriptor): Promise<boolean> {
+export function stoppable(descriptor: Pick<BridgeDescriptor, "birth">, kind: RemoteHost["kind"], platform: string): boolean {
+  return pinnedBirth(descriptor, kind) !== null && (kind === "windows" || platform.startsWith("linux-"));
+}
+
+/**
+ * Stops the bridge a registration names, on that PC, through a handle bound to the process whose recorded birth it checked
+ * on that handle: on Linux a pidfd, by the server of the bundle just installed (`remote --stop-pinned`,
+ * platform/pinned-stop.ts); on Windows a process handle. A process that took the pid is never signalled. True once that
+ * bridge is gone (stopped now, or already ended); false for a registration that is not `stoppable`, or another process at
+ * its pid. On Windows, where the bridge cannot withdraw its own registration, the files naming that pid go too.
+ */
+export async function stopRegisteredBridge(ssh: SshConnection, kind: RemoteHost["kind"], descriptor: BridgeDescriptor, platform: string): Promise<boolean> {
   const { pid } = descriptor;
   const birth = pinnedBirth(descriptor, kind);
-  if (!Number.isSafeInteger(pid) || pid <= 0 || !birth) return false;
+  if (!Number.isSafeInteger(pid) || pid <= 0 || !birth || !stoppable(descriptor, kind, platform)) return false;
   if (kind === "posix") {
-    const said = await ssh.run(`if ! ${runs(pid)}; then printf gone; elif ${bornAs(pid, birth)}; then kill -TERM ${pid} && printf stopped; fi; true`);
-    return said === "gone" || said === "stopped";
+    const said = await ssh.run(`"$HOME/${BUNDLE_DIR}/ovis-server" remote --stop-pinned ${pid} ${shellQuote(birth.value)}`);
+    return said.trim() === "gone" || said.trim() === "stopped";
   }
   const said = await ssh.runPowerShell([
-    `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction SilentlyContinue`,
-    "if (-not $p) { $said = 'gone' }",
-    `elseif ($p.CreationDate -and ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() -eq ${birth.value}) { Stop-Process -Id ${pid} -Force -ErrorAction Stop; $said = 'stopped' }`,
-    "else { $said = 'another' }",
+    "Add-Type -TypeDefinition @'",
+    "using System; using System.Runtime.InteropServices;",
+    "public static class OvisPinnedStop {",
+    "  [DllImport(\"kernel32.dll\", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);",
+    "  [DllImport(\"kernel32.dll\", SetLastError = true)] static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);",
+    "  [DllImport(\"kernel32.dll\", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr process, out uint code);",
+    "  [DllImport(\"kernel32.dll\", SetLastError = true)] static extern bool TerminateProcess(IntPtr process, uint code);",
+    "  [DllImport(\"kernel32.dll\")] static extern bool CloseHandle(IntPtr handle);",
+    "  public static string Stop(uint pid, long birth) {",
+    // PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION: the handle the check and the stop both go through
+    "    IntPtr process = OpenProcess(0x0001 | 0x1000, false, pid);",
+    "    if (process == IntPtr.Zero) return Marshal.GetLastWin32Error() == 87 ? \"gone\" : \"another\";",
+    "    try {",
+    "      uint code; if (GetExitCodeProcess(process, out code) && code != 259) return \"gone\";",
+    "      long creation, exit, kernel, user;",
+    "      if (!GetProcessTimes(process, out creation, out exit, out kernel, out user)) return \"another\";",
+    "      if (DateTimeOffset.FromFileTime(creation).ToUnixTimeMilliseconds() != birth) return \"another\";",
+    "      return TerminateProcess(process, 1) ? \"stopped\" : \"another\";",
+    "    } finally { CloseHandle(process); }",
+    "  }",
+    "}",
+    "'@",
+    `$said = [OvisPinnedStop]::Stop(${pid}, ${birth.value})`,
     `if ($said -ne 'another' -and (Test-Path -LiteralPath "${WINDOWS_REGISTRY}")) { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json | ForEach-Object { try { if ((Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).pid -eq ${pid}) { Remove-Item -LiteralPath $_.FullName -Force } } catch {} } }`,
     "Write-Output $said",
   ].join("\n"));

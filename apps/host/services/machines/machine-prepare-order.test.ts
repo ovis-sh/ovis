@@ -115,7 +115,7 @@ afterEach(() => { mock.restore(); rmSync(dir, { recursive: true, force: true });
 afterAll(() => mock.restore());
 
 /** one SSH command by what it asks, never its text: a command reworded keeps its row */
-const asked = (command: string) => command.includes("kill -TERM") ? "pinned stop" : command.includes("herdr-web-ui/bridges") ? "registration" : command.includes("confined()") ? "confined socket" : command.includes("test -S") ? "served socket" : "other";
+const asked = (command: string) => command.includes(" remote --stop-pinned ") ? "pinned stop" : command.includes("herdr-web-ui/bridges") ? "registration" : command.includes("confined()") ? "confined socket" : command.includes("test -S") ? "served socket" : "other";
 /**
  * A remote step that is still under way when its call returns, as an SSH command is: it ends once the caller's own code
  * has run on, so a caller that does not wait for it shows its next step before the step's "done".
@@ -187,7 +187,7 @@ async function connect(name: string): Promise<string[]> {
     close() {},
     run: async (command: string) => {
       const what = asked(command);
-      const descriptor = registered.find((d) => command.includes(`-p ${d.pid} `));
+      const descriptor = registered.find((d) => command.includes(`-p ${d.pid} `) || command.includes(`--stop-pinned ${d.pid} `));
       steps.push(`ssh.run ${what}${descriptor ? ` of bridge ${descriptor.pid}` : ""}`);
       if (what === "registration") return JSON.stringify(descriptor ?? {});
       if (what === "confined socket") return `${SOCKET_ID}\n`;

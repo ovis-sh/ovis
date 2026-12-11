@@ -385,7 +385,7 @@ for (const migrated of [false, true]) {
       expect(await windowsHost.descriptors(ssh)).toEqual([descriptor]);
       expect((await windowsHost.inspect(ssh, session)).descriptors).toEqual([descriptor]);
       // no process holds that pid: the bridge is gone, and the registration it could not withdraw goes too
-      expect(await stopRegisteredBridge(ssh, "windows", descriptor)).toBe(true);
+      expect(await stopRegisteredBridge(ssh, "windows", descriptor, "win32-x64")).toBe(true);
       expect(existsSync(join(registry, "fixture[1].json"))).toBe(false);
       mkdirSync(inspection.runtimeDir, { recursive: true });
       const standIn = join(home, "stand-in.ts");

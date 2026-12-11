@@ -12,7 +12,7 @@ import { detectHost, HERDR_INSTALL_CMD, type HostInspection, installLockOwner, t
 import { BRIDGE_UNPINNED, BridgePortTaken, independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { sameSshSession } from "./herdr-profiles.ts";
 import { shellQuote } from "../access/machine-security.ts";
-import { channelReady, coreSocketConfined, ownedRegistration, pinnedBirth, registeredBridge, stopRegisteredBridge } from "./bridge-proof.ts";
+import { channelReady, coreSocketConfined, ownedRegistration, registeredBridge, stoppable, stopRegisteredBridge } from "./bridge-proof.ts";
 import { carriesOwnBundle } from "./remote-bundle.ts";
 import { parseFoundHerdrSessions, throwawayPath, validHerdrSocket } from "../../herdr-host/herdr-discovery.ts";
 import { isCoreAdapterSocket } from "../../herdr-core/pipe.ts";
@@ -376,9 +376,10 @@ async function decideUpdate(c: PrepareContext): Promise<void> {
       if (newerBundle(owner.bundle_version)) throw new MachineActionRequired(newerBridge(owner.bundle_version), "bridge_conflict", true);
     }
     if (c.descriptor && c.descriptor.managed_remote && newerBundle(c.descriptor.bundle_version)) throw new MachineActionRequired(newerBridge(c.descriptor.bundle_version), "bridge_conflict");
-    // a bridge of this app's that this update would stop, but nothing tells from a process that took its pid: never stopped
-    // from here, and nothing is installed for it first. A person stops it there (no update repeats on its own for this)
-    if (c.update && c.descriptor?.managed_remote && !pinnedBirth(c.descriptor, c.host.kind)) {
+    // a bridge of this app's that this update would stop, but that cannot be told from a process that took its pid, or
+    // stopped through a handle bound to it (a Mac): never stopped from here, and nothing is installed for it first. A person
+    // stops it there (no update repeats on its own for this)
+    if (c.update && c.descriptor?.managed_remote && !stoppable(c.descriptor, c.host.kind, c.platform)) {
       throw new MachineActionRequired(BRIDGE_UNPINNED, "setup");
     }
     if (c.descriptor && (c.update || !current(c, c.descriptor))) {
@@ -475,7 +476,7 @@ async function runUpdates(c: PrepareContext): Promise<void> {
       if (c.job.abort.signal.aborted || c.runtime.generation !== c.generation || c.manager.stopped) throw new Error("Setup cancelled");
       c.manager.stage(c.job, "starting", { code: "restart_bridge" });
       c.manager.progress(c.job, "restart", 0, null);
-      if (!await stopRegisteredBridge(c.ssh, c.host.kind, c.descriptor)) throw new Error("Bridge process verification failed; no process was stopped");
+      if (!await stopRegisteredBridge(c.ssh, c.host.kind, c.descriptor, c.platform)) throw new Error("Bridge process verification failed; no process was stopped");
       const deadline = Date.now() + 10_000;
       while (await c.host.alive(c.ssh, c.descriptor.pid)) {
         if (c.job.abort.signal.aborted || c.manager.stopped) throw new Error("Setup cancelled");

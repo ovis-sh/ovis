@@ -14,7 +14,7 @@ import { channelInFront, fixtureChannel } from "../services/machines/machine-tun
 import { BRIDGE_TOO_OLD, BRIDGE_UNPINNED } from "../services/machines/machine-setup.ts";
 
 describe("approved bridge replacement", () => {
-  async function scenario(options: { identity?: Record<string, unknown>; unauthorized?: boolean; replacementProtocol?: number; initialBundle?: string; replacementBundle?: string; reconnect?: boolean; updateAgain?: boolean; repeatBundle?: string; repeatIdentity?: Record<string, unknown>; initialProtocol?: number; onlyFirst?: boolean; oversizedIdentity?: boolean; preProof?: boolean; registered?: boolean; birthless?: boolean; otherAtPid?: boolean; bundle?: string; ownBundle?: boolean } = {}) {
+  async function scenario(options: { identity?: Record<string, unknown>; unauthorized?: boolean; replacementProtocol?: number; initialBundle?: string; replacementBundle?: string; reconnect?: boolean; updateAgain?: boolean; repeatBundle?: string; repeatIdentity?: Record<string, unknown>; initialProtocol?: number; onlyFirst?: boolean; oversizedIdentity?: boolean; preProof?: boolean; registered?: boolean; birthless?: boolean; otherAtPid?: boolean; bundle?: string; ownBundle?: boolean; mac?: boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "herdr-bridge-replacement-"));
     const socket = "/home/fixture/.config/herdr/herdr.sock";
     const token = "a".repeat(64);
@@ -53,12 +53,12 @@ describe("approved bridge replacement", () => {
       SshConnection.prototype.close = () => {};
       SshConnection.prototype.run = async (script: string) => {
         // the stop that checks the process's birth and signals it in the same command (bridge-proof.ts stopRegisteredBridge)
-        if (script.includes("kill -TERM 4242")) {
+        if (script.includes(" remote --stop-pinned 4242 ")) {
           if (options.otherAtPid) { operations.push("left running:4242"); return ""; }
           operations.push("stop:4242"); stopped = true; return "stopped";
         }
         if (script.includes("printf registered")) { operations.push(`registered:${descriptor.pid}`); return options.registered === false ? "" : "registered"; }
-        if (script.includes("uname")) return `Linux\nx86_64\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\nbundle-older\n${JSON.stringify(descriptor)}\n`;
+        if (script.includes("uname")) return `${options.mac ? "Darwin\narm64" : "Linux\nx86_64"}\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\nbundle-older\n${JSON.stringify(descriptor)}\n`;
         if (script.includes("socket=")) return socket;
         if (script.includes("--version")) return "herdr 0.9.3";
         if (script.includes("kill -0")) return stopped && script.includes("4242") ? "" : "live";
@@ -105,7 +105,7 @@ describe("approved bridge replacement", () => {
       expect(operations).toEqual([]);
       const update = await request("", { destination: "fixture-only", update_remote: true });
       const approval = await until(update.id, ["approval", "failed"]);
-      if (options.initialBundle || options.birthless) {
+      if (options.initialBundle || options.birthless || options.mac) {
         expect(approval.phase).toBe("failed");
         return { result: approval, operations: [...operations], registered: 0, forwarded };
       }
@@ -156,6 +156,11 @@ describe("approved bridge replacement", () => {
     const { result, operations, forwarded } = await scenario({ preProof: true, bundle: REMOTE_BUNDLE_VERSION, initialProtocol: BRIDGE_PROTOCOL });
     expect(result).toMatchObject({ phase: "failed", error: BRIDGE_TOO_OLD });
     expect([operations, forwarded]).toEqual([[], []]);
+  });
+  it("never stops, and installs nothing for, a Mac's older bridge, which no handle bound to it could stop", async () => {
+    const { result, operations, registered, forwarded } = await scenario({ preProof: true, mac: true });
+    expect(result).toMatchObject({ phase: "failed", action_required: "setup", error: BRIDGE_UNPINNED });
+    expect([operations, registered, forwarded]).toEqual([[], 0, []]);
   });
   it("never stops, and installs nothing for, a bridge whose registration recorded no start time", async () => {
     const { result, operations, registered, forwarded } = await scenario({ preProof: true, birthless: true });

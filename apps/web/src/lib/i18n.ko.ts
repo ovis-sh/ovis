@@ -216,7 +216,7 @@ const BASE: Record<string, string> = {
   "Choosing this PC's Ovis server over SSH requires Linux or macOS": "SSH로 이 PC의 Ovis 서버를 선택하려면 Linux 또는 macOS가 필요합니다",
   "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.": "이 컴퓨터의 다른 프로그램이 Ovis가 이 PC와의 SSH 연결용으로 연 포트에서 응답해서, Ovis는 그 프로그램에 이 PC의 접속 키를 보내지 않았습니다. 다시 연결해 다른 포트로 시도하세요. 계속 이러면 그 프로그램을 닫으세요.",
   "The bridge on this PC is too old to open a protected connection, and this app has no newer bridge to update it to. Its key was not sent.": "이 PC의 브리지는 너무 오래돼 보호된 연결을 열지 못하고, 이 앱에는 업데이트할 더 새로운 브리지가 없습니다. 키는 보내지 않았습니다.",
-  "This PC runs an older bridge that recorded no start time, so Ovis cannot be sure which program it is and does not stop it from here. Stop that bridge on the PC, then reconnect; herdr sessions keep running.": "이 PC의 브리지는 시작 시각을 기록하지 않은 이전 버전이라, Ovis가 어떤 프로그램인지 확신할 수 없어 여기서 멈추지 않습니다. 그 PC에서 브리지를 멈춘 뒤 다시 연결하세요. herdr 세션은 계속 돕니다.",
+  "Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.": "Ovis는 이 PC의 이전 브리지를 여기서 안전하게 멈출 수 없습니다. 멈추려는 프로그램이 그 브리지인지 확신할 수 없기 때문입니다. 그 PC에서 브리지를 멈춘 뒤 다시 연결하세요. herdr 세션은 계속 돕니다.",
   "Browse files": "파일 찾아보기",
   "Copy link": "링크 복사",
   "Find…": "찾기…",

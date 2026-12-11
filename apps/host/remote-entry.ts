@@ -14,11 +14,12 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { chosenHerdrSocketStatus, discoverHerdrSessions, validHerdrSocket } from "./herdr-host/herdr-discovery.ts";
+import { stopPinned } from "./platform/pinned-stop.ts";
 
 // What setup asks the installed runtime before a bridge runs (apps/host/services/machines/remote-host.ts): the bundle carries no sources a
 // `bun -e` could import, so the answers come from this entry, and nothing below runs for them
 const [request, socketArgument, ...extra] = process.argv.slice(2);
-const REMOTE_USAGE = "usage: ovis-server remote [--discover | --socket-status <herdr socket>]\n  with no argument: the bridge for the herdr session HERDR_REMOTE_SESSION names, started over SSH";
+const REMOTE_USAGE = "usage: ovis-server remote [--discover | --socket-status <herdr socket> | --stop-pinned <pid> <birth>]\n  with no argument: the bridge for the herdr session HERDR_REMOTE_SESSION names, started over SSH";
 const DRAIN_MS = 10_000;
 if (request === "--help" || request === "-h") {
   console.log(REMOTE_USAGE);
@@ -30,6 +31,11 @@ if (request === "--discover" && socketArgument === undefined) {
 }
 if (request === "--socket-status" && socketArgument !== undefined && extra.length === 0) {
   console.log(await chosenHerdrSocketStatus(socketArgument));
+  process.exit(0);
+}
+// the stop of an older bridge an update replaces, through a handle bound to the process checked (platform/pinned-stop.ts)
+if (request === "--stop-pinned" && socketArgument !== undefined && extra.length === 1) {
+  console.log(stopPinned(Number(socketArgument), { platform: process.platform, value: extra[0]! }));
   process.exit(0);
 }
 if (request !== undefined) {
