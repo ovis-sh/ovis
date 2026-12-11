@@ -42,6 +42,7 @@ final class RegistryCheckTests: XCTestCase {
         XCTAssertNil(refusal("Linux\nx86_64\nUNSAFE \nlauncher=none\n"))
     }
 
+    #if os(macOS)
     /// The phone's registry read, run by this machine's sh after `setup`, with a fresh HOME; `$$` is a live PID there.
     private func read(_ setup: String) throws -> String {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("ovis-registry-\(UUID().uuidString)")
@@ -82,4 +83,5 @@ final class RegistryCheckTests: XCTestCase {
         XCTAssertEqual(refusal(answer)?.message, "~/.config/herdr-web-ui/bridges/a1.json")
         XCTAssertEqual(SshCommands.parseDiscovery("Darwin\narm64\n" + answer).port, 0, answer)
     }
+    #endif
 }
