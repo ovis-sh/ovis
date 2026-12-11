@@ -62,7 +62,7 @@ export async function runsProgram(pid: number, program: string, platform: NodeJS
   return platform === "win32" ? found.toLowerCase() === wanted.toLowerCase() : found === wanted;
 }
 
-async function processProgram(pid: number, platform: NodeJS.Platform): Promise<string | null> {
+export async function processProgram(pid: number, platform: NodeJS.Platform = process.platform): Promise<string | null> {
   if (platform === "linux") {
     try { return readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, ""); } catch { return null; }
   }

@@ -182,10 +182,24 @@ function sameBytes(a: string, b: string): boolean {
  * made without a folder opens in the core's, and the app's own (where the installer and the Start
  * menu start it on Windows) is replaced by an update and removed with the app. A home folder that
  * is not there leaves it in the app's: a missing folder would keep the core from starting at all.
+ * Gives the pid of the core this start made, to be recorded as the app's (core-owner.ts), or null
+ * where a core already answered (another client's, or the app's from before) or hc named none.
  */
-export async function startCore(hc: string, env: Env, log: WriteStream, timeoutMs = 30_000, home = homedir()): Promise<void> {
+export async function startCore(hc: string, env: Env, log: WriteStream, timeoutMs = 30_000, home = homedir()): Promise<number | null> {
+  const ran = await coreAnswers(coreSocket({ env }).path);
   const { code, output } = await runProcess(hc, ["server", "start"], env, log, timeoutMs, isDirectory(home) ? home : undefined);
   if (code !== 0) throw new Error(`herdr-core did not start (${code === null ? "timed out" : `exit code ${code}`})\n${tail(output)}`);
+  const pid = ran ? undefined : answer(output)?.["pid"];
+  return typeof pid === "number" ? pid : null;
+}
+
+/** the JSON object hc printed last (it prints JSON where its output is no terminal), or null */
+function answer(output: string): Record<string, unknown> | null {
+  const line = output.trim().split("\n").reverse().find((text) => text.startsWith("{"));
+  try {
+    const value: unknown = line === undefined ? null : JSON.parse(line);
+    return typeof value === "object" && value !== null ? value as Record<string, unknown> : null;
+  } catch { return null; }
 }
 
 export interface RunningServer {
