@@ -131,7 +131,7 @@ function readFrame(raw: string | Buffer): Frame | undefined {
 interface Stream {
   readonly stop: AbortController;
   credit: number;
-  wake: (() => void) | undefined;
+  wake?: (() => void) | undefined;
   /** cancelled by the browser: nothing more is sent for it, but its slot is held until the link has let it go */
   cancelled?: true;
 }
