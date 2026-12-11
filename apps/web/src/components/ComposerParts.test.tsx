@@ -203,7 +203,7 @@ it("draws the status row: the offline sentence, plan mode, the tasks count, and 
   expect(page.one(".composer-status-hint").textContent).toBe("· Connecting…");
   expect(status().dataset.hint).toBe("offline");
   await page.type(box(), "");
-  await page.render(<Composer {...props({ agentStatus: "working", backgroundTasks: 2, metadata: { permission_mode: "plan" } as ComposerProps["metadata"] })} />);
+  await page.render(<Composer {...props({ agentStatus: "working", backgroundTasks: 2, metadata: { permission_mode: "plan" } as NonNullable<ComposerProps["metadata"]> })} />);
   expect(status().dataset.offline).toBeUndefined();
   expect(status().dataset.status).toBe("working");
   expect(page.one(".composer-mode.is-text").textContent).toBe("·Plan mode");

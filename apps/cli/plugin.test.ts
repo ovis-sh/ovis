@@ -73,7 +73,7 @@ function portFor(env: Record<string, string | undefined>): string | null {
  * (37317 and 47317), and launchEnv refuses to hand those to a command. A server that lands on one is held while the
  * next is taken, so the next cannot land there again; then it is let go.
  */
-function offRealPorts<T extends { port?: number; stop(closeActiveConnections?: boolean): unknown }>(start: () => T): T {
+function offRealPorts<T extends { port?: number | undefined; stop(closeActiveConnections?: boolean): unknown }>(start: () => T): T {
   const held: T[] = [];
   let server = start();
   while (REAL_PORTS.includes(Number(server.port))) {

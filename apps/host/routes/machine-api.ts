@@ -32,6 +32,7 @@ const fail = (code: string, message: string, status: number) => jsonResponse({ e
 const OWNER_ONLY = "Only the owner's own signed-in or paired devices can change this PC's PCs, from this app's own page.";
 const MOVE_OWNER_ONLY = "Only the owner, from a device signed in or paired to drive this PC, can move another PC";
 const MOVE_FROM_PAGE = "A move must come from this app's own page";
+const WATCH_ROSTER_UPDATE = "Update Ovis on that PC to watch its panes from this device.";
 /** Who may have a PC pair itself with another PC of the account: this PC's own routes (dispatch.ts) and another PC's through it. */
 export const ACCOUNT_PC_OWNER_ONLY = "Add PCs of your account on this PC itself, or from a device paired with it.";
 /**
@@ -264,6 +265,9 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         return jsonResponse({ machines: shown().map((machine) => wireMachine(machine, wire)) } satisfies { machines: WireMachine[] });
       }
       if (asked.length > 1 || asked[0] === "") return fail("invalid_query", "verify_source_boot names one PC", 400);
+      // a proof can start an active read of that PC's session (MachineManager.proved), which a watcher never causes;
+      // its client takes a refusal as a server that proves nothing (apps/web/src/lib/api.ts verifySourceBoot)
+      if (readOnly) return fail("read_only", "this device can only watch", 403);
       const machineId = asked[0]!;
       const proof = await manager.verifySourceBoot(machineId, request.signal);
       if ("refused" in proof) {
@@ -626,9 +630,13 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // a connection that may only watch is refused here as well as at the access check, by the same rule
       // (index.ts `mutating`): it writes nothing on another PC
       if (readOnly && !["GET", "HEAD", "OPTIONS"].includes(request.method)) return fail("read_only", "this device can only watch", 403);
+      // A watching device's roster is asked of the PC's passive route, which reads it without delivering queued input
+      // there. A PC without that route (0.5.16) answers it 404 and gives a watcher no roster, never an active read; nor
+      // does any read of a watcher hurry a disconnected PC's reconnect, which reads its session actively.
+      const watchedRoster = readOnly && path === "session";
       const endpoint = manager.endpoint(id);
       if (!endpoint) {
-        if (!windowLinks) manager.retryNow(id);
+        if (!windowLinks && !readOnly) manager.retryNow(id);
         return fail("machine_offline", "This PC is disconnected", 503);
       }
       // Explicit header allowlist: cookies, browser Authorization, forwarded headers
@@ -685,7 +693,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // A watching device gets a plan card as the PC's screen shows it, never Claude's plan file:
       // the PC is asked for that (`plan=0`), and a PC that ignores the ask loses the file here.
       const watchedPrompt = readOnly && path === "pane/prompt";
-      const target = new URL(`${endpoint.url}/api/${path}${url.search}`);
+      const target = new URL(`${endpoint.url}/api/${watchedRoster ? "session/passive" : path}${url.search}`);
       if (watchedPrompt) target.searchParams.set("plan", "0");
       // nor has it the PC run its shell profile again: the PC sees this server's full token, not the watch
       if (readOnly && (path === "agent-catalog" || path === "agents")) {
@@ -709,6 +717,10 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       const moved = path === "workspace/move" && request.method === "POST" ? manager.refreshAfterMove(id) : null;
       try {
         const response = await fetch(target, { method: request.method, headers, body: sent, redirect: "error", signal: AbortSignal.any([request.signal, abort.signal, AbortSignal.timeout(path === "runtime/move/install" ? 200_000 : slowMachinePath(path) ? 165_000 : 75_000)]) });
+        if (watchedRoster && response.status >= 400 && response.status < 500) {
+          await response.body?.cancel();
+          return fail("watch_roster_unsupported", WATCH_ROSTER_UPDATE, 409);
+        }
         if (moved && response.ok) moved();
         if (movePath && request.method !== "GET" && response.ok) manager.moveOfferSoon(id);
         const etag = response.headers.get("etag");
