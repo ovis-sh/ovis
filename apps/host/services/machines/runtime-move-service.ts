@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { HerdrRuntimeFacts, RuntimeName } from "../../../../packages/protocol/machines.ts";
 import type { PaneInfo, PaneProcessInfo, SessionSnapshot } from "../../../../packages/protocol/runtime-api.ts";
 import type { MoveEndPreviousOffer, MoveEndPreviousResponse, MovePlan, MovePlanResponse, MovePrevious, MoveStatus, MoveStopAllOffer } from "../../../../packages/protocol/runtime-move.ts";
@@ -21,7 +21,7 @@ import { coreSocket } from "../../../../packages/hc/core-socket.ts";
 import { LAYOUT_DOC } from "../../../../packages/hc/snapshot.ts";
 import { moveUnavailable, planMove, storeResume, type MoveFacts } from "./runtime-move.ts";
 import { MoveLockUnsafe, takeMoveLock, type MoveLockHandle } from "./runtime-move-lock.ts";
-import { journalStatus, ownMoveIds, reopenMove, runMove, setAsideJournal, settleJournal, switchedMove, type MoveDestination, type MoveSource } from "./runtime-move-run.ts";
+import { interruptedStatus, journalStatus, ownMoveIds, reopenMove, runMove, type RunsOnCore, setAsideJournal, settleJournal, switchedMove, type MoveDestination, type MoveSource } from "./runtime-move-run.ts";
 import { endableShells, endShells, hcPreviousMoveCore, lookAtCore, previousMove, type CoreLook, type PreviousMoveCore, type ShellTarget } from "./runtime-move-previous.ts";
 import type { SessionHistoryOptions } from "../../panes/session-history.ts";
 import { MOVE_LABEL } from "../../herdr-core/core-wire-parts.ts";
@@ -267,11 +267,12 @@ function coreServedByAnother(core: string): boolean {
 }
 
 /**
- * Whether the conversation `session` still runs on the herdr-core at `core`: a live terminal there names it in its
- * program or the one in front. Read straight over the socket (socket-transport.ts), which starts no core; no core there
- * runs none, and a core that cannot be read is taken to run it, so nothing is reopened twice.
+ * Whether an agent a move ended here still runs on the herdr-core at `core` it went to: a live terminal there names its
+ * conversation in its program or the one in front, or, for an agent started fresh, a terminal of that move (`id`) runs
+ * that agent. Read straight over the socket (socket-transport.ts), which starts no core; no core there runs none, and a
+ * core that cannot be read is taken to run it, so nothing is reopened twice.
  */
-async function runsOnCore(core: string, session: string): Promise<boolean> {
+const runsOnCore: RunsOnCore = async (core, id, entry) => {
   let transport: Awaited<ReturnType<typeof connectCoreSocket>>;
   try { transport = await connectCoreSocket(core); } catch (error) {
     return !(error instanceof HcError && (error.kind === "no_core" || error.kind === "live_core_refused"));
@@ -279,9 +280,13 @@ async function runsOnCore(core: string, session: string): Promise<boolean> {
   const hc = new HcConnection(() => transport);
   try {
     const { terminals } = await hc.call("terminal.list", { all: true });
-    return terminals.some((terminal) => terminal.state === "live" && [terminal.argv, terminal.foreground?.argv].some((argv) => argv?.includes(session) === true));
+    const names = (argv: readonly string[] | null | undefined): boolean => entry.session !== null
+      ? argv?.includes(entry.session) === true
+      : argv?.[0] !== undefined && basename(argv[0]) === entry.agent;
+    return terminals.some((terminal) => terminal.state === "live" && (entry.session !== null || terminal.labels[MOVE_LABEL] === id)
+      && [terminal.argv, terminal.foreground?.argv].some(names));
   } catch { return true; } finally { hc.close(); }
-}
+};
 
 function procGroup(): number | null {
   try {
@@ -553,6 +558,8 @@ export function moveService(options: MoveServiceOptions): MoveService {
   return {
     read: async () => {
       if (status.state === "moving" && status.step === "switching" && !running) status = settle();
+      // an interrupted move's agents, each as it is now, while the person may still ask to reopen them
+      if (status.state === "interrupted" && !running) status = await interruptedStatus(options.stateDir, options.port, source, runsOnCore) ?? status;
       const reason = moveUnavailable(options.serving(), options.facts());
       if (reason !== null) {
         const install = reason === "no_herdr_core" ? installOffer() : null;
@@ -651,7 +658,7 @@ export function moveService(options: MoveServiceOptions): MoveService {
     },
     reopen: async () => {
       if (starting || ending || running || status.state === "moving" || status.state === "waiting") return "already_moving";
-      if (status.state !== "interrupted" || status.reopen !== true) return "no_offer";
+      if (status.state !== "interrupted") return "no_offer";
       ending = true;
       let lock: MoveLockHandle | null = null;
       try {

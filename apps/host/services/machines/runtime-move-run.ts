@@ -101,13 +101,13 @@ const firstPane = (node: MoveNode): string => "pane" in node ? node.pane : first
 export function journalStatus(journal: MoveJournal | null): MoveStatus | null {
   if (!journal) return null;
   if (journal.state === "done" || journal.state === "committed") return { state: "done" };
-  if (journal.state === "rolled_back" || journal.state === "interrupted") return { state: journal.state, reason: journal.reason ?? "", left: journal.left, ...(reopenable(journal) ? { reopen: true } : {}) };
+  if (journal.state === "rolled_back" || journal.state === "interrupted") return { state: journal.state, reason: journal.reason ?? "", left: journal.left };
   return null;
 }
 
 /**
- * Whether the person may ask once to reopen the listed agents in herdr (reopenMove): a move stopped after it ended them
- * here, that recorded the core it went to (so their conversations can be looked for there first), not asked yet.
+ * Whether the person may still ask once to reopen listed agents in herdr (reopenMove): a move stopped after it ended them
+ * here, that recorded the core it went to (so their copies can be looked for there first), not asked yet.
  */
 function reopenable(journal: MoveJournal): boolean {
   return journal.state === "interrupted" && journal.core !== undefined && journal.reopened !== true && journal.left.some((entry) => entry.why === "running_on_herdr_core");
@@ -277,22 +277,55 @@ async function reopenInHerdr(entry: MoveJournal["ended"][number], source: MoveSo
   }
 }
 
+/** Whether an ended agent's copy still runs on the core a move went to (`core`, the move `id`): true also when that cannot be told. */
+export type RunsOnCore = (core: string, id: string, entry: MoveJournal["ended"][number]) => Promise<boolean>;
+
 /**
- * The person's one ask to reopen in herdr the agents an interrupted move ended (reopenable): the ask is written down
- * before anything starts, so it is never carried out twice, and nothing starts when it cannot be. Each listed agent is
- * reopened in its herdr pane unless its conversation still runs on the core the move went to (`runsOnCore`, true also
- * when that cannot be told) or anywhere in herdr; those stay listed. Null when there is nothing to reopen.
+ * The agents an interrupted move lists, each as it is now (while the person may still ask to reopen them): its copy
+ * still running on the core the move went to (`running_on_herdr_core`), its conversation open in another herdr pane
+ * (`conversation_open_elsewhere`), or neither, so it can be reopened here (`reopenable`). Anything else listed stays.
  */
-export async function reopenMove(stateDir: string, port: number, source: MoveSource, runsOnCore: (core: string, session: string) => Promise<boolean>): Promise<MoveJournal | null> {
+async function sortedLeft(journal: MoveJournal, source: MoveSource, runsOnCore: RunsOnCore): Promise<MoveJournal["left"]> {
+  const left: MoveJournal["left"] = [];
+  for (const listed of journal.left) {
+    const entry = journal.ended.find((ended) => ended.pane_id === listed.pane_id);
+    if (entry === undefined || (listed.why !== "running_on_herdr_core" && listed.why !== "reopenable")) { left.push(listed); continue; }
+    const why = await runsOnCore(journal.core!, journal.id, entry) ? "running_on_herdr_core"
+      : entry.session !== null && await source.runsConversation(entry.agent, entry.session).catch(() => true) ? "conversation_open_elsewhere"
+      : "reopenable";
+    left.push({ ...listed, why });
+  }
+  return left;
+}
+
+/**
+ * The interrupted move's status as the person sees it: its agents sorted as they are now (sortedLeft) while it may still
+ * be asked to reopen them, with `reopen` only when one of them can be. Null when there is no such move.
+ */
+export async function interruptedStatus(stateDir: string, port: number, source: MoveSource, runsOnCore: RunsOnCore): Promise<MoveStatus | null> {
   const journal = readJournal(stateDir, port);
   if (journal === null || !reopenable(journal)) return null;
+  const left = await sortedLeft(journal, source, runsOnCore);
+  return { state: "interrupted", reason: journal.reason ?? "", left, ...(left.some((entry) => entry.why === "reopenable") ? { reopen: true as const } : {}) };
+}
+
+/**
+ * The person's one ask to reopen in herdr the agents of an interrupted move that can be (sortedLeft, looked at again
+ * now): the ask is written down before anything starts, so it is never carried out twice, and nothing starts when it
+ * cannot be. The others stay listed as they are. Null when none can be reopened, and then nothing is written down.
+ */
+export async function reopenMove(stateDir: string, port: number, source: MoveSource, runsOnCore: RunsOnCore): Promise<MoveJournal | null> {
+  const journal = readJournal(stateDir, port);
+  if (journal === null || !reopenable(journal)) return null;
+  const sorted = await sortedLeft(journal, source, runsOnCore);
+  if (!sorted.some((entry) => entry.why === "reopenable")) return null;
   const save = () => writePrivateState(journalPath(stateDir, port), journal);
   journal.reopened = true;
   save();
   const left: MoveJournal["left"] = [];
-  for (const listed of journal.left) {
+  for (const listed of sorted) {
     const entry = journal.ended.find((ended) => ended.pane_id === listed.pane_id);
-    if (listed.why !== "running_on_herdr_core" || entry === undefined || (entry.session !== null && await runsOnCore(journal.core!, entry.session))) { left.push(listed); continue; }
+    if (listed.why !== "reopenable" || entry === undefined) { left.push(listed); continue; }
     // asked now, of the pane as it is: no wait for an agent to leave it
     const why = await reopenInHerdr(entry, source, async () => {}, Date.now, 0);
     if (why !== null) left.push({ ...listed, why });
@@ -302,4 +335,3 @@ export async function reopenMove(stateDir: string, port: number, source: MoveSou
   try { save(); } catch {}
   return journal;
 }
-
