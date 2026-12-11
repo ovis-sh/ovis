@@ -99,7 +99,8 @@ export async function reachBridge(ssh: SshConnection, descriptor: BridgeDescript
     delete machine.bridge_fallback;
     changed();
   } else if (transport === "plain") {
-    console.warn(`PC ${machine.id} is reached without the protected channel: its bridge (bundle ${descriptor.bundle_version || "unknown"}, ${descriptor.managed_remote === false ? "its own Ovis" : "started by this app"}) has none`);
+    // a fixed reason and this app's own id for the PC: nothing the PC's registration says is repeated here
+    console.warn(`ssh_bridge_fallback reason=no_channel machine=${machine.id}`);
     if (!machine.bridge_fallback) { machine.bridge_fallback = true; changed(); }
   }
   return endpoint;

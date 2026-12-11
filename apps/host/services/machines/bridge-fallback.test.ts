@@ -94,8 +94,13 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     const token = "a".repeat(64);
     bridges.set("old-pc", bridge(31001, token, false));
     const made = manager(dir);
+    const warned: string[] = [];
+    const warn = spyOn(console, "warn").mockImplementation((...words: unknown[]) => { warned.push(words.map(String).join(" ")); });
+    cleanups.push(() => warn.mockRestore());
     const { machine_id: id } = made.setup({ destination: "old-pc" });
     const list = await until(made, (all) => pc(all, id)?.state === "connected");
+    // the log names a fixed reason and this app's id for the PC, nothing the PC's registration says
+    expect(warned.filter((line) => line.includes("fallback"))).toEqual([`ssh_bridge_fallback reason=no_channel machine=${id}`]);
     expect(pc(list, id)).toMatchObject({ bridge_fallback: true });
     expect(pc(list, id)?.bridge_channel).toBeUndefined();
     expect(made.fallbackPcs()).toEqual([id]);
