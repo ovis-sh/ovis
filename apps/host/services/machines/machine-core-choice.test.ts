@@ -13,6 +13,7 @@ import { SshConnection } from "./ssh.ts";
 import { readProcessBirth } from "../../platform/process-owner.ts";
 import { proofAnswer, tunnelRelays } from "./machine-tunnel.fixture.ts";
 import { BRIDGE_PROOF } from "./bridge.ts";
+import { BRIDGE_PORT_TAKEN, independentBridge, OWN_OVIS_UNANSWERED } from "./machine-setup.ts";
 
 const retired = new Set<string>();
 
@@ -398,6 +399,60 @@ it.each(["registration removed", "process stopped"])("retries a saved PC whose c
     expect(manager.list().find((pc) => pc.id === id)).toMatchObject({ error: "Start Ovis on that PC, or start a new herdr here", action_required: null, target: { own_ovis: socket } });
   } finally {
     clearTimeout(timeout); off(); await manager.stop(); retries.mockRestore(); mocks.forEach((mock) => mock.mockRestore()); rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// a chosen Ovis whose tunnel got no proof is told as it is: another program answered its forward here, or it is too old to
+// prove itself; neither is "running but not answering", which would send the person to wait for it
+it.each(["port taken", "older than the proof"] as const)("keeps why a chosen Ovis gave no proof instead of calling it unanswered: %s", async (refusal) => {
+  const dir = mkdtempSync(join(tmpdir(), "machine-core-refusal-"));
+  const id = "12345678-1234-1234-1234-123456789abf";
+  const socket = "/home/fixture/.local/state/ovis/herdr-core.sock";
+  writeFileSync(join(dir, "machines.json"), JSON.stringify([{ id, name: "fixture", enabled: false, target: { destination: "fixture-only", own_ovis: socket } }]));
+  const descriptor = { socket_path: socket, pid: 4242, port: 12345, token: "a".repeat(64), bridge_protocol: BRIDGE_PROTOCOL, managed_remote: false,
+    ...(refusal === "port taken" ? { bundle_version: REMOTE_BUNDLE_VERSION, bridge_proof: BRIDGE_PROOF } : { bundle_version: String(Number(REMOTE_BUNDLE_VERSION) - 1) }) };
+  const squatters: ReturnType<typeof Bun.serve>[] = [];
+  let starts = 0;
+  const mocks = [
+    spyOn(SshConnection.prototype, "start").mockResolvedValue(undefined),
+    spyOn(SshConnection.prototype, "close").mockImplementation(() => {}),
+    // the registration as that PC's own check reads it back (bridge-proof.ts ownedRegistration)
+    spyOn(SshConnection.prototype, "run").mockImplementation(async (command) => command.includes("head -c 16384") ? JSON.stringify(descriptor) : ""),
+    spyOn(SshConnection.prototype, "forward").mockImplementation(async (port) => {
+      const squatter = Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response("{}", { headers: { "content-type": "application/json" } }) });
+      squatters.push(squatter);
+      return { listening: () => true, close: async () => { await squatter.stop(true); } };
+    }),
+    spyOn(posixHost, "inspect").mockResolvedValue({ platform: "linux-x64", home: "/home/fixture", herdrPath: "", expectedSocket: "/home/fixture/.config/herdr/herdr.sock", bundleReady: true, bundleOlder: false, descriptors: [descriptor], runtimeDir: "/runtime", registryDir: "/registry" }),
+    spyOn(posixHost, "descriptors").mockResolvedValue([descriptor]),
+    spyOn(posixHost, "alive").mockResolvedValue(true),
+    spyOn(posixHost, "installBundle").mockImplementation(async () => { starts++; }),
+    spyOn(posixHost, "start").mockImplementation(async () => { starts++; }),
+  ];
+  const manager = new MachineManager(dir, { seed() {} } as unknown as PushService, new CompletionTracker(null), async () => { throw new Error("isolated"); });
+  const settled = Promise.withResolvers<"retry" | "decision">();
+  const retries = spyOn(MachineManager.prototype as unknown as { retryLater(runtime: unknown): void }, "retryLater").mockImplementation(() => settled.resolve("retry"));
+  const off = manager.subscribe(() => { if (manager.list().find((pc) => pc.id === id)?.state === "error") settled.resolve("decision"); });
+  const timeout = setTimeout(() => settled.reject(new Error("the reconnect did not settle")), 5000);
+  try {
+    manager.patch(id, { enabled: true });
+    const pc = () => manager.list().find((machine) => machine.id === id);
+    if (refusal === "port taken") {
+      // another program may let go of the port: the PC is tried again, with why it was not reached
+      expect(await settled.promise).toBe("retry");
+      expect(pc()?.error).toBe(BRIDGE_PORT_TAKEN);
+      expect(squatters.length).toBe(1);
+    } else {
+      expect(await settled.promise).toBe("decision");
+      expect(pc()).toMatchObject({ state: "error", action_required: "setup", error: independentBridge(descriptor.bundle_version) });
+      expect(squatters.length).toBe(0);
+    }
+    expect(pc()?.error).not.toBe(OWN_OVIS_UNANSWERED);
+    expect(starts).toBe(0);
+  } finally {
+    clearTimeout(timeout); off(); await manager.stop(); retries.mockRestore(); mocks.forEach((mock) => mock.mockRestore());
+    for (const squatter of squatters) await squatter.stop(true);
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

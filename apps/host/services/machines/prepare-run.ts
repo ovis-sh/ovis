@@ -209,6 +209,9 @@ async function chooseOwnOvis(c: PrepareContext): Promise<void> {
       const found: FoundOvis[] = [];
       const sessions = new Map<string, FoundHerdrSession>();
       let answered = false, unlisted = false, named = false;
+      // why a candidate of this account's gave no proof it holds its token (bridge-proof.ts provenTunnel): another program on
+      // this PC answered its forward, or it is too old to prove itself. Either is told as it is, never as "not answering"
+      let refusal: BridgePortTaken | MachineActionRequired | undefined;
       if (c.target.own_ovis) {
         const chosen = c.inspection.descriptors.find((d) => d?.managed_remote === false && d.socket_path === c.target.own_ovis);
         if (!chosen || !Number.isSafeInteger(chosen.pid) || chosen.pid <= 0 || !await c.host.alive(c.ssh, chosen.pid)) throw await ownOvisGone(c);
@@ -231,6 +234,7 @@ async function chooseOwnOvis(c: PrepareContext): Promise<void> {
           else { if (listed.length) for (const row of parseFoundHerdrSessions(listed, c.inspection.home)) sessions.set(row.socket_path, row); named = true; }
         } catch (error) {
           if (c.runtime.generation !== c.generation || c.manager.stopped || c.job?.abort.signal.aborted) throw error;
+          if (owned && (error instanceof BridgePortTaken || error instanceof MachineActionRequired)) refusal ??= error;
           // A stale or inaccessible registration grants no connection and no permission to start anything. A live one of
           // this account's whose identity could not be established right now (no answer, an HTTP error) stays a choice: it
           // is neither dropped nor replaced by a new herdr. Only one proven not owned or not live is dropped (above).
@@ -246,7 +250,7 @@ async function chooseOwnOvis(c: PrepareContext): Promise<void> {
       };
       if (c.target.own_ovis) {
         if (!found.length) throw await coreUnavailable(c);
-        if (!answered) throw !c.job || c.job.auto ? new Error(OWN_OVIS_UNANSWERED) : await offer(OWN_OVIS_UNANSWERED);
+        if (!answered) throw refusal ?? (!c.job || c.job.auto ? new Error(OWN_OVIS_UNANSWERED) : await offer(OWN_OVIS_UNANSWERED));
         c.expectedSocket = c.target.own_ovis;
       } else if (c.adding && answered && found.length === 1 && !c.session) {
         // A PC added beside its one answering Ovis connects to it, whatever else runs there, with nothing to choose: a herdr
@@ -254,7 +258,7 @@ async function chooseOwnOvis(c: PrepareContext): Promise<void> {
         c.target.own_ovis = found[0]!.socket_path;
         c.expectedSocket = c.target.own_ovis;
       } else if (found.length) {
-        const choice = answered ? "Choose this PC's Ovis server or a running herdr session." : OWN_OVIS_UNANSWERED;
+        const choice = answered ? "Choose this PC's Ovis server or a running herdr session." : refusal?.message ?? OWN_OVIS_UNANSWERED;
         const served = c.adding && await servedAlready(c);
         if (!served) throw await offer(choice);
         if (unlisted) { for (const row of await localSessions(c)) sessions.set(row.socket_path, row); unlisted = false; }
