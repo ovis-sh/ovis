@@ -197,6 +197,20 @@ describe("Settings → Runtime on a PC serving herdr TUI", () => {
     expect(moveDialog()).not.toBeNull();
   });
 
+  it("keeps an open move dialog when a new boot's lookup times out, while the row falls back to the plain switch", async () => {
+    jest.useFakeTimers();
+    serve(servingHerdr("herdr-core"), (call) => call === 0 ? MOVE_OFFERED : never());
+    await render(servingHerdr("herdr-core"), CORE, "boot-1");
+    await act(async () => { await movesRead(1); });
+    await act(async () => { coreRowButton().click(); });
+    expect(moveDialog()).not.toBeNull();
+    await render(servingHerdr("herdr-core"), CORE, "boot-2");
+    await act(async () => { jest.advanceTimersByTime(15_000); await movesRead(2); });
+    expect(moveDialog()).not.toBeNull();
+    await act(async () => { coreRowButton().click(); });
+    expect(switchConfirm()).not.toBeNull();
+  });
+
   it("asks to switch from the herdr-core row when no move is offered", async () => {
     await mount(servingHerdr("herdr-core"), CORE, NO_MOVE);
     await act(async () => { coreRowButton().click(); });
