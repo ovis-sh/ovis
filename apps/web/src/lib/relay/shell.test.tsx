@@ -3207,6 +3207,35 @@ describe("the hosted shell's front page", () => {
     expect(selfCalls).toEqual([undefined]);
   });
 
+  // the relay finds this PC's own page's PC absent while the open still waits for it: a directory relay hint found
+  // meanwhile opens the PC again over that relay, before the page says it is off
+  it("reopens a scoped saved PC over its directory relay hint when the relay finds the PC absent while the open waits", async () => {
+    const row = accountRow({ label: "Seoul Box", relay: AP, last_seen_at: new Date().toISOString() });
+    const server_public_key = exportPublicKey(Uint8Array.from(row.public_key.match(/../g)!, (p) => parseInt(p, 16)));
+    const ec = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+    const saved: RelayDevice = { server_id: row.server_id, server_public_key, name: row.label, relay: "wss://relay.ovis.sh", device_id: "paired", private_key: ec.privateKey, public_spki: "fixture", label: "Phone" };
+    const { accountStore } = await registeredSignIn();
+    const calls: (readonly string[] | undefined)[] = [];
+    const reopened = Promise.withResolvers<void>();
+    void mountRelayShell(mountFor({
+      entryUrl: `https://app.ovis.sh/s/${row.server_id}/`,
+      store: deviceStore([saved]),
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      accountFetch: directoryOf([row]),
+      open: (_offer, options) => {
+        calls.push(options?.extraRelays);
+        if (calls.length > 1) { reopened.resolve(); return Promise.reject(new RelayPcOfflineError()); }
+        // the relay took the page and found nobody for the PC: the open keeps waiting until this page ends it
+        options?.onAssigned?.(false);
+        return new Promise<never>((_resolve, reject) => { options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true }); });
+      },
+    }));
+    await reopened.promise;
+    expect(calls).toEqual([undefined, [AP]]);
+  });
+
   it("does not let an overlapping directory refresh restore paired: true after forgetSaved completes", async () => {
     const row = accountRow({ label: "Overlap Box", last_seen_at: new Date().toISOString() });
     const server_public_key = exportPublicKey(Uint8Array.from(row.public_key.match(/../g)!, (p) => parseInt(p, 16)));

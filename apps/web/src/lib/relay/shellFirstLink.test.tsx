@@ -73,6 +73,8 @@ describe("the admission before a first link", () => {
     readonly forgetAtRestore?: boolean;
     /** another tab saves a newer pairing of this PC just as the older record is about to be written back */
     readonly replaceAtRestore?: boolean;
+    /** the store cannot write the older record back (its write fails), where nothing else changed the record meanwhile */
+    readonly failAtRestore?: boolean;
     /** another tab saves a newer pairing of this PC just as this tab begins to forget it */
     readonly replaceAtForget?: boolean;
     /** the second admission (the changed key's) waits until the test releases it */
@@ -152,6 +154,11 @@ describe("the admission before a first link", () => {
           let next: RelayDevice | undefined;
           try { next = change(devices.get(id)); } catch { next = undefined; }
           if (next?.device_id === OLDER_ID) { if (options.forgetAtRestore) devices.delete(id); else devices.set(id, newer); }
+        }
+        if (options.failAtRestore && devices.get(id)?.device_id === NEWER_ID) {
+          let next: RelayDevice | undefined;
+          try { next = change(devices.get(id)); } catch { next = undefined; }
+          if (next?.device_id === OLDER_ID) throw new DOMException("The device store could not write", "UnknownError");
         }
         const device = change(devices.get(id)); devices.set(id, device); changed(); return device;
       },
@@ -675,6 +682,15 @@ describe("the admission before a first link", () => {
     await until(() => run.current().state.kind === "failed");
     // the older record was not written back over the Forget
     expect(await run.store.get(run.offer.server_id)).toBeUndefined();
+  });
+
+  // a store that cannot write the older record back says so: the refused row is forgotten, and the PC is not opened
+  // again with an older record that was never written (the pairing's own two opens are all there are)
+  it("says why when the older record of a marked re-pair whose new link was refused cannot be written back, and opens nothing more", async () => {
+    const run = await pairing({ mark: true, saved: true, listed: true, failAtRestore: true, links: [() => Response.json({ error: { code: "unverified_device" } }, { status: 403 })] });
+    run.admissionGate.resolve();
+    await until(() => run.current().state.kind === "failed");
+    expect({ apps: run.apps(), opens: run.opens(), record: (await run.store.get(run.offer.server_id))?.device_id }).toEqual({ apps: 0, opens: 2, record: undefined });
   });
 
   // the PC ends the refused row's sessions as it answers: that end may arrive before the refusal itself
