@@ -88,8 +88,9 @@ describe.skipIf(!bin || process.platform !== "linux")("the app's start beside a 
     { kind: "own", session: "ost" },
   ] as const)("leaves a running core as it runs, the app's own included, asks hc nothing, and stages the bundled hc (%o)", async (at) => {
     const { before, after, askedByApp, copy, copyBefore, staged, bundled } = await running(at);
-    expect({ pid: after.pid, program: after.program, askedByApp, copy: readFileSync(copy, "utf8"), staged: staged === null ? null : readFileSync(staged) })
-      .toEqual({ pid: before.pid, program: before.program, askedByApp: "", copy: copyBefore, staged: readFileSync(bundled) });
+    const sha = (path: string | null) => (path === null ? null : new Bun.CryptoHasher("sha256").update(readFileSync(path)).digest("hex"));
+    expect({ pid: after.pid, program: after.program, askedByApp, copy: readFileSync(copy, "utf8"), staged: sha(staged) })
+      .toEqual({ pid: before.pid, program: before.program, askedByApp: "", copy: copyBefore, staged: sha(bundled) });
     expect(after.uptime_ms).toBeGreaterThanOrEqual(before.uptime_ms);
   }, TEST_MS);
 });
