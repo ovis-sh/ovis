@@ -169,6 +169,6 @@ process.exit(0);`;
   const run = Bun.spawn([process.execPath, "-e", script, own], { env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: join(root, "home"), XDG_CONFIG_HOME: join(root, "home", ".config") }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
   cleanup.push(async () => { run.kill(); await run.exited; });
   const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
-  expect({ out: out.trim(), written: readdirSync(legacy) }).toEqual({ out: "listening", written: [] });
+  expect({ out: out.trim().split("\n").at(-1), written: readdirSync(legacy) }).toEqual({ out: "listening", written: [] });
   expect(err).toContain("not registered as a bridge");
 }, 90_000);

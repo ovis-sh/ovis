@@ -91,7 +91,7 @@ import { UsageAccountList } from "./services/usage/usage-account-list.ts";
 import { PeerUsageSync } from "./services/usage/usage-peer.ts";
 import { VoiceService } from "./services/voice.ts";
 import { hostname as hostName } from "node:os";
-import { loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
+import { bridgeRegistry, loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
 import { PiSessionReader } from "./agents/pi/pi-session-metadata.ts";
 import { herdrConfigPath } from "../../packages/hc/config-file.ts";
 import { HerdrSidebarConfig, snapshotWithoutHiddenTokens } from "./herdr-host/herdr-sidebar.ts";
@@ -181,23 +181,37 @@ export interface ServerInstance {
 
 /**
  * What this server may do with the install's other state folder `dir`, a real folder: merge from it and write to it
- * (`use`) when it passes a server's own check (claimStateFolder, its lease let go of at once); leave it alone when it is
- * another account's, as no folder of this install is. One of this account's that another Ovis serving herdr-core holds,
- * or whose lease cannot even be tried, is left alone too, but a removal of a device recorded there alone cannot be read,
- * so it keeps paired devices and tailnet sign-ins out (`blocked`, which says why and what to do) where it is this
- * install's own.
+ * (`use`) when it passes a server's own check (checkStateFolder, which repairs one of the owner's it may not read as the
+ * server's own folder is repaired); leave it alone when it is another account's, as no folder of this install is. One of
+ * this account's that another Ovis serving herdr-core holds, or whose hold cannot be checked, is left alone too, but a
+ * removal of a device recorded there alone cannot be read: `refused` says why and what to do, and the caller keeps
+ * paired devices and tailnet sign-ins out where the folder is this install's own.
  */
-function siblingStatus(dir: string): { use: boolean; blocked: string | null } {
-  if (process.platform !== "win32" && lstatSync(dir).uid !== process.geteuid?.()) {
-    console.warn(`[state] nothing is taken from the other state folder ${dir}: it is not owned by this user`);
-    return { use: false, blocked: null };
+function siblingStatus(dir: string): { use: boolean; refused: string | null } {
+  if (process.platform !== "win32" && lstatSync(dir).uid !== process.geteuid?.()) return { use: false, refused: null };
+  try { checkStateFolder(dir); return { use: true, refused: null }; }
+  catch (error) {
+    if (!(error instanceof StateFolderRefusal)) throw error;
+    return { use: false, refused: error.message };
   }
-  try { claimStateFolder(dir, { heldHere: false })(); return { use: true, blocked: null }; }
+}
+
+/**
+ * Whether this server may write its bridge registration (bridge.ts registerBridge) where the bridges' registry lives:
+ * the install's legacy state folder (bridgeRegistry). Not while another Ovis serving herdr-core holds that folder, or its
+ * hold cannot be checked; a folder that is not there yet, or this server's own state folder, is this server's to write.
+ */
+function bridgeRegistryWritable(stateDir: string): boolean {
+  const folder = dirname(bridgeRegistry());
+  const seen = lstatSync(folder, { throwIfNoEntry: false });
+  if (seen === undefined || process.platform === "win32") return true;
+  const own = lstatSync(stateDir, { throwIfNoEntry: false });
+  if (own !== undefined && own.dev === seen.dev && own.ino === seen.ino) return true;
+  try { claimStateFolder(folder, { heldHere: false })(); return true; }
   catch (error) {
     if (!(error instanceof StateFolderRefusal) && !(error instanceof OwnerGuardUnavailable)) throw error;
-    const blocked = `Paired devices and Tailscale sign-ins are kept out while the install's other state folder ${dir} cannot be read (${error.message}). Quit the other Ovis that uses it, then start this one again`;
-    console.warn(`[state] ${blocked}`);
-    return { use: false, blocked };
+    console.warn(`[bridges] this server is not registered as a bridge in ${folder}: ${error.message}`);
+    return false;
   }
 }
 
@@ -247,7 +261,10 @@ export function createServer(
   // one of this install's it may not write keeps paired devices and tailnet sign-ins out instead (siblingStatus)
   const siblingSeen = candidate && realStateDirectory(candidate) ? siblingStatus(candidate) : null;
   const sibling = candidate && siblingSeen?.use === true && sameIdentity(candidate) ? candidate : null;
-  const siblingBlocked = candidate && siblingSeen?.blocked && sameIdentity(candidate) ? siblingSeen.blocked : null;
+  const siblingBlocked = candidate && siblingSeen?.refused && sameIdentity(candidate)
+    ? `Paired devices and Tailscale sign-ins are kept out while the install's other state folder ${candidate} cannot be read, as a device's removal may be recorded there alone: ${siblingSeen.refused}; then start Ovis again`
+    : null;
+  if (siblingBlocked !== null) console.warn(`[state] ${siblingBlocked}`);
   const opensAll = true;
   /** paired devices (apps/host/services/access/devices.ts) and the PC's Tailscale login: the two ways in besides the token and this PC itself */
   const ovisRelay = (typeof options.relay === "function" ? options.relay() : options.relay)
@@ -755,7 +772,7 @@ export function createServer(
   // the app's SSH tunnel reaches a bridge on the PC's 127.0.0.1 only (#1960)
   const target = options.registerBridge ? relayTarget(hostname) : null;
   const relay = target ? loopbackRelay(target, server.port ?? 0) : null;
-  const registration = options.registerBridge ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, recoverySocket ? { recoverSocket: recoverySocket.path } : {}) : null;
+  const registration = options.registerBridge && bridgeRegistryWritable(stateDir) ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, recoverySocket ? { recoverSocket: recoverySocket.path } : {}) : null;
 
   const releaseOpenCodeNative = holdOpenCodeNative();
   const releaseFilePool = holdFilePool();
