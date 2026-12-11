@@ -23,6 +23,7 @@ import { rollupStatus } from "../../src/lib/status.ts";
 import { movedTabOrder } from "../../src/lib/tabOrder.ts";
 import { agentSkillRows, CHATS, DEMO_AGENT_CATALOG, DEMO_AGENT_CATALOG_EMPTY, DEMO_AGENT_CATALOG_NONE, DEMO_IMPORTED_THEME, DEMO_PUSH, PROMPT, resumedSession, SESSION_HISTORY_AGENTS, sessionHistoryRows, SIDE_QUESTION_ANSWER, SPECS, type DemoSpec } from "./fixtures.ts";
 import { DemoHistory } from "./history.ts";
+import { scheduleChatTurnEnd } from "./chatTurnHold.ts";
 import { screenAgent, screenCommand, screenFrame } from "./agentScreens.ts";
 import machinesFixture from "./fixtures/machines.json";
 import agentsFixture from "./fixtures/agents.json";
@@ -832,7 +833,6 @@ function finishDemoTurn(paneId: string, status: "idle" | "done" = "done"): void 
   }
 }
 
-/** A chat turn's end, after `ms`; with __ovisDemoHoldChatTurn set, the next one waits for __ovisDemoFinishChatTurn instead (a check that must see it at work). */ const scheduleChatTurnEnd = (end: () => void, ms: number): void => { if (Reflect.get(window, "__ovisDemoHoldChatTurn") !== true) { setTimeout(end, ms); return; } Reflect.set(window, "__ovisDemoHoldChatTurn", false); Reflect.set(window, "__ovisDemoFinishChatTurn", () => { Reflect.deleteProperty(window, "__ovisDemoFinishChatTurn"); end(); }); };
 function submitToChat(paneId: string, text: string): void {
   const key = keyOfPane.get(paneId);
   const chat = key ? chats.get(key) : undefined;
