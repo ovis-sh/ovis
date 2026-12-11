@@ -125,27 +125,27 @@ export async function activeRuns(repo: string, api: Gh = gh): Promise<Run[]> {
   return [...runs.values()];
 }
 
-/** The pen VMs' runner names; among them only the CI-only ones carry the common label, the lane-shared ones ovis-vm alone. */
-export const VM_RUNNER_PREFIX = "vm-pen-cc-";
-/** The shared VMs' own label: some CI-only VMs still carry it too. */
-export const SHARED_VM_LABEL = "ovis-vm";
+/** The P620 pool's runner names (and the other non-VM pool hosts'): a job one of them took holds no CI-only VM. */
+export const POOL_RUNNER_PREFIX = "herdr-ci-";
 
 /**
  * The jobs the heartbeat did not count that hold, or may take, a CI-only VM: those queued for its own label or the common
  * one (any may take one), and those that started at or after its stamp less HEARTBEAT_AHEAD_S (its clock may run that
- * far ahead of GitHub's) on a pen VM. A started job on another runner (the pool's herdr-ci-*) took no CI-only VM. A VM
- * that took a job for its own label or the common one is CI-only (the lane-shared VMs carry neither); one for ovis-vm
- * alone may be a CI-only VM that still carries it too, and counts, the queue's safe side.
+ * far ahead of GitHub's). A started job for the CI-only label holds one whatever its runner is called. One for the
+ * common label holds one unless its runner is known to be a pool runner (herdr-ci-*): a runner GitHub does not name
+ * yet, or one named otherwise, counts, the queue's safe side. A job for ovis-vm holds none: the CI-only VMs carry only
+ * ovis-vm-ci and ovis-linux, so it can land only on the lane-shared VMs.
  */
 export function ciJobs(jobs: readonly JobInfo[], heartbeat: Heartbeat | string): { ciQueued: number; ciStartedSince: number } {
   const since = typeof heartbeat === "string" ? Number.NEGATIVE_INFINITY : (heartbeat.epoch - HEARTBEAT_AHEAD_S) * 1000;
   const asks = (job: JobInfo, wanted: readonly string[]) => job.labels.some((label) => wanted.includes(label.toLowerCase()));
   let ciQueued = 0;
   let ciStartedSince = 0;
+  const onPool = (job: JobInfo) => (job.runner_name ?? "").startsWith(POOL_RUNNER_PREFIX);
   for (const job of jobs) {
     if (job.status === "queued" && asks(job, [CI_ONLY_LABEL, COMMON_LABEL])) ciQueued++;
     else if (job.status === "in_progress" && job.started_at !== null && Date.parse(job.started_at) >= since
-      && (job.runner_name ?? "").startsWith(VM_RUNNER_PREFIX) && asks(job, [CI_ONLY_LABEL, COMMON_LABEL, SHARED_VM_LABEL])) ciStartedSince++;
+      && (asks(job, [CI_ONLY_LABEL]) || (asks(job, [COMMON_LABEL]) && !onPool(job)))) ciStartedSince++;
   }
   return { ciQueued, ciStartedSince };
 }

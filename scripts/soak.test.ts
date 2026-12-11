@@ -51,22 +51,38 @@ describe("when a soak run starts", () => {
       .toEqual({ ciQueued: 1, ciStartedSince: 1 });
   });
 
-  it("counts a started job against the CI-only VMs only when a pen VM took it: one the pool's runners took holds none", () => {
+  describe("a started job against the CI-only VMs", () => {
     const heartbeat = parseHeartbeat(`${NOW / 1000} 30 12 9`);
-    const started = (labels: string[], runner: string | null) => ({ status: "in_progress", labels, started_at: new Date(NOW - 5_000).toISOString(), runner_name: runner });
-    expect(ciJobs([
-      // the common label, on the P620's pool: no CI-only VM
-      started(["self-hosted", "ovis-linux"], "herdr-ci-devswha-ThinkStation-P620-pr-2"),
-      started(["self-hosted", "ovis-linux"], "herdr-ci-ovis-parts-4"),
-      // the common label or the CI-only one on a pen VM: a CI-only VM
-      started(["self-hosted", "ovis-linux"], "vm-pen-cc-20"),
-      started(["self-hosted", "ovis-vm-ci"], "vm-pen-cc-03"),
-      // ovis-vm alone on a pen VM: maybe a CI-only VM that still carries it, counted
-      started(["self-hosted", "ovis-vm"], "vm-pen-cc-09"),
-      // hosted, or not yet given a runner
-      started(["ubuntu-24.04"], "GitHub Actions 1000123"),
-      started(["self-hosted", "ovis-linux"], null),
-    ], heartbeat)).toEqual({ ciQueued: 0, ciStartedSince: 3 });
+    const started = (labels: string[], runner: string | null | undefined) => ({ status: "in_progress", labels, started_at: new Date(NOW - 5_000).toISOString(), runner_name: runner });
+    const counted = (job: ReturnType<typeof started>) => ciJobs([job], heartbeat).ciStartedSince;
+
+    it("holds none when a pool runner took it for the common label", () => {
+      expect(counted(started(["self-hosted", "ovis-linux"], "herdr-ci-devswha-ThinkStation-P620-pr-2"))).toBe(0);
+      expect(counted(started(["self-hosted", "ovis-linux"], "herdr-ci-ovis-parts-4"))).toBe(0);
+    });
+
+    it("holds one on a pen VM for the CI-only label or the common one, and none for ovis-vm, which no CI-only VM carries", () => {
+      expect(counted(started(["self-hosted", "ovis-linux"], "vm-pen-cc-20"))).toBe(1);
+      expect(counted(started(["self-hosted", "ovis-vm-ci"], "vm-pen-cc-03"))).toBe(1);
+      expect(counted(started(["self-hosted", "ovis-vm"], "vm-pen-cc-41"))).toBe(0);
+    });
+
+    it("holds one when its runner is not known to be a pool runner: no name yet, or another name", () => {
+      for (const runner of [null, undefined, "", "ci-only-vm-7"]) {
+        expect(counted(started(["self-hosted", "ovis-vm-ci"], runner))).toBe(1);
+        expect(counted(started(["self-hosted", "ovis-linux"], runner))).toBe(1);
+      }
+      // the CI-only label holds one whatever the name, a pool-like one too
+      expect(counted(started(["self-hosted", "ovis-vm-ci"], "herdr-ci-odd"))).toBe(1);
+      // a hosted job holds none
+      expect(counted(started(["ubuntu-24.04"], "GitHub Actions 1000123"))).toBe(0);
+    });
+
+    it("keeps the soak out at the busy queue's edge when a nameless CI-only job just started", () => {
+      // 8 idle CI-only runners at the heartbeat, one CI-only job started since with no runner name yet: 7 free, under 8
+      const seen = ciJobs([started(["self-hosted", "ovis-vm-ci"], null)], parseHeartbeat(`${NOW / 1000} 30 12 8`));
+      expect(decide(parseHeartbeat(`${NOW / 1000} 30 12 8`), NOW, { ...quiet, ...seen, queueRuns: 1 })).toMatchObject({ start: false });
+    });
   });
 
   it("finds the active runs on every page of the status lists and on the newest page unfiltered, however old their update", async () => {
