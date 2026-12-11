@@ -532,7 +532,7 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
       }]);
     }
 
-    // ---- a submit that waits: pending.ts pendingFrames.submit, the `waits` branch ----
+    // ---- a submit that waits: pending-frames.ts pendingFrames.submit, the `waits` branch ----
     if (live && !starting && told && free(w0.pane) && w0.used < config.messages) for (const owner of config.owners) for (const hold of [false, true]) {
       out.push([`${owner} sends ${NAMES[w0.used]} to ${hold ? "hold" : "queue"}: the pane is read`, (w, inst) => {
         const task = fresh("submit", NAMES[w.used++]!, owner, "read", w.pane);
@@ -547,7 +547,7 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
         w.tasks.push(fresh("auto", next.message.id, next.owner, "picked", w.pane));
       }]);
     }
-    // ---- Send now and Discard: pending.ts pendingFrames["pending-action"] ----
+    // ---- Send now and Discard: pending-frames.ts pendingFrames["pending-action"] ----
     if (live && !starting && told && free(w0.pane)) for (const r of inst0.records.values()) {
       if (r.paneId !== w0.pane || r.inFlight) continue;
       if ((r.message.state === "queued" || r.message.state === "held") && (config.sendNowDuringRestart || !w0.waits.some((wait) => wait.restart && wait.need.includes("W")))) {
@@ -604,13 +604,13 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
             if (config.atOnce && checks("NoAutomaticEnterIntoQueuedTurn") && w.waits.length > 0 && (w.turn === "queue" || w.aq.length > 0)) {
               throw new Violation("NoAutomaticEnterIntoQueuedTurn", `${task.id}, sent to the queue, was typed at once while the agent ${w.turn === "queue" ? "is on" : "has yet to begin"} the turn of ${w.waits[0]!.by}, whose wait is still open`);
             }
-            // pending.ts: its committing, as a queued message's: PendingInputs.typedAtOnce
+            // pending-frames.ts: its committing, as a queued message's: PendingInputs.typedAtOnce
             atOnceBehindToldTurn(w, task);
             inst.typedAtOnce(task.lane, false);
             enterLands(w, null, false);
             end(w, task);
           });
-          // pending.ts: a drawn waiting card or active card wait at rest holds back typing at once and accepts the row held (never auto-drained into a post-card turn)
+          // pending-frames.ts: a drawn waiting card or active card wait at rest holds back typing at once and accepts the row held (never auto-drained into a post-card turn)
           add("waiting card holds back typing at once: accepted held (observe, enqueue held)", (w, inst, task) => {
             observe(w, inst, task, task.ctx!);
             nextId = task.id;
@@ -850,7 +850,7 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
         });
       }
     };
-    // ---- a held copy sent again: pending.ts pendingFrames.submit with a resend_id, typed with no claim and no commit ----
+    // ---- a held copy sent again: pending-frames.ts pendingFrames.submit with a resend_id, typed with no claim and no commit ----
     if (live && !starting && told && free(w0.pane)) for (const r of inst0.records.values()) {
       if (r.paneId !== w0.pane || r.inFlight || (r.message.state !== "queued" && r.message.state !== "held")) continue;
       const id = r.message.id;

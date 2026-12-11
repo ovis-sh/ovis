@@ -95,13 +95,19 @@ describe("verify-pending-lease enforcement", () => {
 
     const pendingCaller = CALLER_PATTERNS.find((entry) => entry.file === "apps/host/core/pending.ts")!;
     const pendingCode = read("apps/host/core/pending.ts");
-    // Unrelated statement inside pendingFrames.submit must NOT trip the lease pin.
-    expect(extractLeaseCallerSlice(
-      "apps/host/core/pending.ts",
-      pendingCode.replace("confirmations.set(message.pane_id, refusal);", "confirmations.set(message.pane_id, { ...refusal });"),
-      pendingCaller.pattern,
-      pendingCaller.wholeDecls,
-    )).toBe(extractLeaseCallerSlice("apps/host/core/pending.ts", pendingCode, pendingCaller.pattern, pendingCaller.wholeDecls));
+    // the queue typing a first message through a page that no longer has the pane attached MUST trip the lease pin
+    const anyTypist = pendingCode.replace("typists(paneId).includes(requester)", "true");
+    expect(anyTypist).not.toBe(pendingCode);
+    expect(extractLeaseCallerSlice("apps/host/core/pending.ts", anyTypist, pendingCaller.pattern, pendingCaller.wholeDecls))
+      .not.toBe(extractLeaseCallerSlice("apps/host/core/pending.ts", pendingCode, pendingCaller.pattern, pendingCaller.wholeDecls));
+    // Unrelated statement inside pendingFrames.submit (pending-frames.ts) must NOT trip the lease pin.
+    const FRAMES = "apps/host/core/pending-frames.ts";
+    const framesCaller = CALLER_PATTERNS.find((entry) => entry.file === FRAMES)!;
+    const framesCode = read(FRAMES);
+    const unrelated = framesCode.replace("confirmations.set(message.pane_id, refusal);", "confirmations.set(message.pane_id, { ...refusal });");
+    expect(unrelated).not.toBe(framesCode);
+    expect(extractLeaseCallerSlice(FRAMES, unrelated, framesCaller.pattern, framesCaller.wholeDecls))
+      .toBe(extractLeaseCallerSlice(FRAMES, framesCode, framesCaller.pattern, framesCaller.wholeDecls));
     // dispatchPendingText, which types a pending message, lives in pending-dispatch.ts: its guards are pinned there
     const DISPATCH = "apps/host/core/pending-dispatch.ts";
     const dispatchCaller = CALLER_PATTERNS.find((entry) => entry.file === DISPATCH)!;

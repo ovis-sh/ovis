@@ -1,9 +1,9 @@
 /**
  * Targeted AST pin for `.claude/skills/verify-pending-lease`: hashes only the covered lease,
- * attachment, connection, transport-guard and first-message declarations/call sites across the 15
+ * attachment, connection, transport-guard and first-message declarations/call sites across the 16
  * covered files (`computePendingLeasePins`), with comments stripped and control-flow guards recorded. Unrelated edits in shared
  * files (`server-core.ts`, `workspace-routes.ts`, `herdr/client.ts`, `composer.ts`, `socket.ts`,
- * `pending.ts`, `pending-dispatch.ts`) leave the pin unchanged, while an unverified pending-lease change fails
+ * `pending.ts`, `pending-dispatch.ts`, `pending-frames.ts`) leave the pin unchanged, while an unverified pending-lease change fails
  * `scripts/verify-pending-lease.test.ts` in `check fast`.
  */
 import { readFileSync, writeFileSync } from "node:fs";
@@ -38,8 +38,9 @@ const HERDR_WRITE_DECLS = new Set(["writeRequest", "herdrRpc", "wireCall", "pane
 const CODEX_WRITE_METHODS = new Set(["steer", "startTurn"]);
 
 /**
- * What pending.ts pins of its lease calls, and pending-dispatch.ts the same: dispatchPendingText, which types a pending
- * message, was split out of createPendingDelivery into it, and its guards are held by the same names in either file.
+ * What pending.ts pins of its lease calls, and pending-dispatch.ts and pending-frames.ts the same: dispatchPendingText,
+ * which types a pending message, and pendingFrames, which takes a page's frames about them, were split out of
+ * createPendingDelivery into them, and their guards are held by the same names in each file.
  */
 const PENDING_DELIVERY_CALLS: { pattern: RegExp; wholeDecls: ReadonlySet<string> } = {
   wholeDecls: new Set([
@@ -56,6 +57,7 @@ const PENDING_DELIVERY_CALLS: { pattern: RegExp; wholeDecls: ReadonlySet<string>
 export const CALLER_PATTERNS: ReadonlyArray<{ file: string; pattern: RegExp; wholeDecls?: ReadonlySet<string> }> = [
   { file: "apps/host/core/pending.ts", ...PENDING_DELIVERY_CALLS },
   { file: "apps/host/core/pending-dispatch.ts", ...PENDING_DELIVERY_CALLS },
+  { file: "apps/host/core/pending-frames.ts", ...PENDING_DELIVERY_CALLS },
   {
     file: "apps/host/core/terminals.ts",
     pattern: /\b(?:sightingFacts|holdPending|holdPendingPane|closeAttachment|closeAttachments|detachClaimed|dropClaims|drainingAttachments|attachment\.clients\.(?:add|delete)|client\.data\.attached\.(?:set|delete|has|get))\b/,
