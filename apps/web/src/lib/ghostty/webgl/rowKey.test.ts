@@ -12,6 +12,13 @@ test("rows that draw differently never share a key, whatever their cells' text h
   expect(rowKey(run([{ text: "한", wide: true }]))).not.toBe(rowKey(run([{ text: "한", wide: false }])));
 });
 
+test("a run's cell count never runs into the length of its colour", () => {
+  const narrow = (text: string) => ({ text, wide: false });
+  const a = [{ x: 0, fg: "0:10:zzzzz", bg: null, flags: 0, cells: [narrow(`N${"0:N".repeat(9)}0:`)] }];
+  const b = [{ x: 0, fg: null, bg: null, flags: 0, cells: [narrow("zzzzz0:30:"), ...Array.from({ length: 10 }, () => narrow(""))] }];
+  expect(rowKey(a)).not.toBe(rowKey(b));
+});
+
 test("rows that draw alike share a key, so a scrolled row keeps its slot", () => {
   expect(rowKey(run([{ text: "a", wide: false }]))).toBe(rowKey(run([{ text: "a", wide: false }])));
 });
