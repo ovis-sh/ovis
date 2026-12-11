@@ -12,6 +12,7 @@ import { UsageService } from "../apps/host/services/usage/usage.ts";
 import { chromePath } from "./chrome-path.ts";
 import { shownRows } from "./shown-rows.ts";
 import { openSettingsPage } from "./settings-page.ts";
+import { ensureBuiltClient, runClientDir } from "./built-client.ts";
 
 async function until(check: () => boolean | Promise<boolean>, label: string): Promise<void> {
   const deadline = Date.now() + 10_000;
@@ -292,10 +293,11 @@ export async function checkTerminalPinch(browser: Browser, origin: string, paneI
 }
 
 if (import.meta.main) {
+  await ensureBuiltClient("terminal-pinch-regression");
   // Importing the reusable check must not start herdr; bootstrap only the standalone fixture.
   await import("./test-herdr.ts");
   const root = mkdtempSync(join(tmpdir(), "herdr-terminal-pinch-qa-"));
-  const server = createServer({ port: 0, hostname: "127.0.0.1", stateDir: root, token: "", usage: new UsageService(undefined, []) });
+  const server = createServer({ distDir: runClientDir(), port: 0, hostname: "127.0.0.1", stateDir: root, token: "", usage: new UsageService(undefined, []) });
   let browser: Browser | undefined;
   let workspace: string | undefined;
   try {

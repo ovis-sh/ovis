@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { repoDiffResponse } from "../apps/host/services/files/repo-diff.ts";
-import { serveStatic } from "../apps/host/routes/static.ts";
+import { contentSecurityPolicy } from "../apps/host/routes/static.ts";
 import { appContext, installClock } from "./app-context.ts";
 import { buildDemoApp } from "./demo-build.ts";
 import { startRendererTiming } from "./repo-diff-task-timing.ts";
@@ -702,8 +702,8 @@ try {
   symlinkSync(join(repo, "scripts/repo-diff-fixture.tsx"), join(root, "fixture.tsx"));
   writeFileSync(join(root, "index.html"), '<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/fixture.tsx"></script></body></html>');
   await viteBuild({ configFile: join(repo, "apps", "web", "vite.config.ts"), root, publicDir: false, logLevel: "warn", build: { outDir: output, emptyOutDir: true } });
-  const policy = (await serveStatic("/")).headers.get("content-security-policy");
-  assert.ok(policy, "build the app before its enforcing CSP regression");
+  // the shell's own policy, as the server sends it with index.html, with no build to serve
+  const policy = contentSecurityPolicy();
   server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
     const url = new URL(request.url);
     const answer = await api(request, url);

@@ -1,4 +1,3 @@
-import { TEST_SESSION } from "./test-herdr.ts"; // a herdr session of its own: nothing shows in the user's
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, realpathSync, rmdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -28,6 +27,7 @@ import { appContext } from "./app-context.ts";
 import { uiComposerFlow } from "./ui-composer-regression.ts";
 import { uiOtherPart } from "./ui-parts-regression.ts";
 import { uiWorkspacesFlow } from "./ui-workspaces-regression.ts";
+import { ensureBuiltClient, runClientDir } from "./built-client.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ovis-ui-")));
 const workspaces: string[] = [];
@@ -53,6 +53,8 @@ const evidenceTrace = process.env.CHECK_BROWSER_EVIDENCE_TRACE === "1";
  */
 const part = import.meta.main ? "main" : process.env["UI_REGRESSION_PART"] ?? "";
 if (!["main", "terminal", "ime", "access"].includes(part)) throw new Error(`UI_REGRESSION_PART is terminal, ime or access when a part's entry file imports this script, not "${part}"`);
+await ensureBuiltClient("ui-regression");
+const { TEST_SESSION } = await import("./test-herdr.ts"); // a herdr session of its own: nothing shows in the user's
 console.log(`ui-regression part ${part}: herdr session ${TEST_SESSION}, socket ${process.env["HERDR_SOCKET"]}`);
 async function watchBrowserEvidence(context: BrowserContext, page: Page, scenario: string): Promise<BrowserEvidenceSession | undefined> {
   if (!evidenceDirectory) return undefined;
@@ -99,7 +101,7 @@ async function uiSetup() {
   }
   const [paneA, paneB] = panes as [string, string];
   // no provider is asked with the test machine's own sign-ins
-  server = createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: join(root, "push"), usage: new UsageService({ ...systemUsageContext(), home: root, env: {} }, []), tailnetPcs: { readStatus: async () => null }, sshCandidates: { sshDir: join(root, "no-ssh"), readStatus: async () => null } });
+  server = createServer({ distDir: runClientDir(), port: 0, hostname: "127.0.0.1", token: "", stateDir: join(root, "push"), usage: new UsageService({ ...systemUsageContext(), home: root, env: {} }, []), tailnetPcs: { readStatus: async () => null }, sshCandidates: { sshDir: join(root, "no-ssh"), readStatus: async () => null } });
   const origin = `http://127.0.0.1:${server.port}`;
   browser = await chromium.launch({
     executablePath: chromePath(),
