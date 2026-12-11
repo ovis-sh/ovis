@@ -11,7 +11,10 @@ import { resetPtyHostForTests, rustSidecar } from "../pty/host.ts";
 import { attachableIdentity, sidecarAvailable } from "../pty/sidecar.ts";
 import { CoreAttachSession } from "./attach-session.ts";
 import { hcVersion } from "./discovery.ts";
-import { startRuntime } from "./runtime.ts";
+import { coreConnection, type RuntimeAgents, startRuntime } from "./runtime.ts";
+
+/** this PC's agents are not read here: herdr-core starts without them */
+const noAgents: RuntimeAgents = { adapter: { opencodeTitled: () => [], opencodeRoots: () => [] }, resumeReports: () => null };
 
 /**
  * On herdr-core a pane's live terminal is a stream on the server's own hc connection, so it needs no PTY host:
@@ -41,7 +44,7 @@ describe.skipIf(!bin || process.platform === "win32")("a herdr-core attach where
     // the host's lookup runs its check on this path, which holds nothing: no PTY host
     process.env["OVIS_PTY_SIDECAR_BIN"] = join(root, "no-pty-host");
     resetPtyHostForTests();
-    runtime = await startRuntime(join(root, "ovis-state"), async () => ({ bin: bin!, version }));
+    runtime = await startRuntime(join(root, "ovis-state"), noAgents, async () => ({ bin: bin!, version }));
     if (!runtime) throw new Error("the herdr-core runtime did not start");
     pids = await corePids(bin!, env);
   }, TEST_MS);
@@ -114,5 +117,42 @@ describe.skipIf(!bin || process.platform === "win32")("a herdr-core attach where
       registry.closeAttachment(paneId);
       registry.conversations.stop();
     }
+  }, TEST_MS);
+
+  it("opens a terminal with all the history hc keeps, past the 2,000 lines an attach once replayed", async () => {
+    // at 80 columns hc's default 5 MiB keeps about 7,000 rows: all 5,000 lines are still there
+    const { address } = await coreConnection().call("terminal.run", { argv: ["sh", "-c", "read go; seq -f 'L%05g' 1 5000; echo printed-5000; exec sleep 900"] });
+    /** a viewer's attach at 80x24; `ready` sees what it has heard, `paintEnded` whether hc's first paint is over */
+    const view = async (ready: (heard: string, paintEnded: boolean, session: CoreAttachSession) => boolean): Promise<string> => {
+      let heard = "";
+      let paintEnded = false;
+      const done = Promise.withResolvers<string>();
+      const check = () => { if (ready(heard, paintEnded, session)) done.resolve(heard); };
+      const session: CoreAttachSession = new CoreAttachSession({
+        hc: coreConnection(), terminal: address, cols: 80, rows: 24,
+        onData: (data) => { heard += data; check(); },
+        onPaintEnd: () => { paintEnded = true; check(); },
+        onExit: () => done.reject(new Error(`the attach ended; heard ${JSON.stringify(heard.slice(-400))}`)),
+      });
+      const deadline = setTimeout(() => done.reject(new Error(`not ready within ${WAIT_MS}ms; heard ${JSON.stringify(heard.slice(-400))}`)), WAIT_MS);
+      try {
+        return await done.promise;
+      } finally {
+        clearTimeout(deadline);
+        session.kill();
+        await session.exited;
+      }
+    };
+    // the first viewer sizes the terminal to 80x24, then lets the program print and hears it end
+    let started = false;
+    await view((heard, paintEnded, session) => {
+      if (paintEnded && !started) {
+        started = true;
+        session.write("\r");
+      }
+      return heard.includes("printed-5000");
+    });
+    const painted = await view((_heard, paintEnded) => paintEnded);
+    expect([painted.includes("L00001"), painted.includes("L02999"), painted.includes("L05000")]).toEqual([true, true, true]);
   }, TEST_MS);
 });

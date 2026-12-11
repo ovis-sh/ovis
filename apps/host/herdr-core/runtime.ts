@@ -1,13 +1,14 @@
 import { join } from "node:path";
 import { chmodSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
-import { coreWire } from "./core-wire.ts";
+import { type AdapterOptions, coreWire } from "./core-wire.ts";
 import { serveWire } from "../herdr/wire.ts";
 import { holdPresence, type Presence } from "../platform/presence.ts";
 import { HcConnection, HcReplyError } from "../../../packages/hc/connection.ts";
 import { spawnHcConnect } from "./hc-connect.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
 import { SeenMarker } from "../../../packages/hc/seen-label.ts";
-import { hcConfigPath, restoreScreenSupported, writeRestoreScreen } from "./restore-screen.ts";
+import { editHcConfig, hcConfigPath, withHistoryMb } from "./hc-config.ts";
+import { restoreScreenSupported, writeRestoreScreen } from "./restore-screen.ts";
 import { answeredTerminalEnv, coreEnvironment, coreStartEnv, fixCoreEnvironment, terminalEnvFor, userTerminalEnv } from "./terminal-env.ts";
 import { existsSync } from "node:fs";
 import { createConnection } from "node:net";
@@ -15,9 +16,6 @@ import { coreSocket } from "../../../packages/hc/core-socket.ts";
 import { herdrSocketPath } from "../herdr/client.ts";
 import { BUNDLED_PROBE_TIMEOUT_MS, findHc, type FoundHc } from "./discovery.ts";
 import { adapterAddress } from "./pipe.ts";
-import { platformProcesses, ResumeReports } from "../agents/common/resume-report.ts";
-import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "../agents/opencode/opencode.ts";
-import { processEnvironment } from "../agents/letta/letta-store.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
 import { holdFolderForLife, holdForLife, OwnerGuardBusy } from "../platform/owner-guard.ts";
 import type { RuntimeName } from "../../../packages/protocol/machines.ts";
@@ -177,13 +175,32 @@ export async function coreRestoreScreen(on: boolean): Promise<void> {
   writeRestoreScreen(hcConfigPath(hcEnv() ?? process.env), on);
 }
 
+/**
+ * Writes hc's `history_mb` (hc-config.ts withHistoryMb) where this PC's own core's settings file names none, as
+ * coreRestoreScreen writes its key. hc starts the terminals that come after with it; a running hc is not restarted.
+ */
+export function coreHistoryBudget(): void {
+  if (runtime() !== "herdr-core" || connection === null || hcMachine() !== null || (process.platform !== "linux" && process.platform !== "darwin")) return;
+  editHcConfig(hcConfigPath(hcEnv() ?? process.env), withHistoryMb);
+}
+
 /** A herdr-core this server serves: the address its calls name (HERDR_SOCKET), and its stop, which may first let the labels it is writing finish. */
 export interface ServedRuntime {
   socketPath: string;
   stop: (options?: { drain?: boolean }) => void | Promise<void>;
 }
 
-export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bin: string, reason: string) => void) => Promise<FoundHc | null> = (onRefused) => findHc(onRefused ? { onRefused } : {}),
+/**
+ * What herdr-core reads off this PC's agents, handed in by the entry: the two OpenCode readers the adapter is given
+ * (AdapterOptions) and the maker of the resume reports (null where this PC's processes cannot be read). Neither is
+ * called for another machine's terminals.
+ */
+export interface RuntimeAgents {
+  adapter: Required<Omit<AdapterOptions, "otherMachine" | "platform" | "processTable" | "terminalEnv">>;
+  resumeReports: (hc: HcConnection, platform: NodeJS.Platform) => { start(): void; stop(): void } | null;
+}
+
+export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents, find: (onRefused?: (bin: string, reason: string) => void) => Promise<FoundHc | null> = (onRefused) => findHc(onRefused ? { onRefused } : {}),
   terminalEnv: () => Promise<Record<string, string>> = () => userTerminalEnv(hcEnv() ?? process.env)): Promise<ServedRuntime | null> {
   if (runtime() !== "herdr-core") return null;
   const platform = process.platform;
@@ -244,7 +261,7 @@ export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bi
   let core: ReturnType<typeof coreWire> | null = null;
   let unserve: (() => void) | null = null;
   let presence: Presence | null = null;
-  let resumes: ResumeReports | null = null;
+  let resumes: ReturnType<RuntimeAgents["resumeReports"]> = null;
   let hc: HcConnection | null = null;
   let address: string;
   let coreRuns = false;
@@ -269,12 +286,11 @@ export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bi
     // version, which takes no folder lock, out: its probe (POSIX) or its bind (a Windows pipe) finds it held
     core = coreWire(hc, (terminal, turn, labels) => coreSeenMarker().observe(terminal, turn, labels),
       // another machine's OpenCode keeps its sessions there: none of its panes is bound to one here
-      hcMachine() !== null ? { otherMachine: true } : { opencodeTitled: (title) => opencodeSessionsTitled(opencodeDatabasePath(), title), opencodeRoots: (ids, pid) => opencodeTabsOn((pid === null ? null : processEnvironment(pid)) ?? process.env) ? [] : opencodeRootSessions(opencodeDatabasePath(), ids), terminalEnv: terminalEnvFor(hc, reading, hcEnv() ?? process.env, coreEnvironment, unix ? join(stateDir, "shell") : undefined) });
+      hcMachine() !== null ? { otherMachine: true } : { ...agents.adapter, terminalEnv: terminalEnvFor(hc, reading, hcEnv() ?? process.env, coreEnvironment, unix ? join(stateDir, "shell") : undefined) });
     presence = await holdPresence(address, platform);
     unserve = serveWire(address, core.wire);
     // how its Claude or Codex comes back after hc lost a kept terminal, read off this PC's processes: another machine's are not here
-    const processes = hcMachine() === null ? platformProcesses(platform) : null;
-    resumes = processes === null ? null : new ResumeReports({ hc, processes });
+    resumes = hcMachine() === null ? agents.resumeReports(hc, platform) : null;
     if (herdrSocketBefore === null || process.env["HERDR_SOCKET"] !== adapterSocket) herdrSocketBefore = { HERDR_SOCKET: process.env["HERDR_SOCKET"] };
     adapterSocket = address;
     process.env["HERDR_SOCKET"] = address;

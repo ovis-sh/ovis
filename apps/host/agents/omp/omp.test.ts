@@ -7,15 +7,15 @@ import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/p
 
 import { forgetTranscriptState, paneConversation } from "../../panes/conversation.ts";
 import * as herdr from "../../herdr/client.ts";
-import { darwinProcess } from "../claude/claude-store.ts";
+import { darwinProcess } from "../../platform/darwin-process.ts";
 import * as darwinKernel from "../../platform/darwin-process.ts";
 import * as served from "../../runtime/capabilities.ts";
 import { HERDR, HERDR_CORE } from "../../runtime/capabilities.ts";
-import { terminalBreadcrumb } from "../gjc/gjc-runtime.ts";
+import { terminalBreadcrumb } from "../common/held-transcript.ts";
 import { isOmpHelper, isOmpProcess, ompConfigDir, ompHeldOpen, ompLaunch, ompLaunchDir, ompLoadsIntegration, ompPaneRoute, ompRouteTranscript, ompStoreLayout, readOmpHeldFilesSetting } from "./omp.ts";
 import layouts from "../../fixtures/omp-18.8.7-store-layouts.json";
-import * as ompProbe from "./omp-process.ts";
-import * as omo from "../omo/omo.ts";
+import * as ompProbe from "../common/process-memory.ts";
+import * as processEnv from "../../platform/process-env.ts";
 
 /** The transcript a pane's omp holds open: its route, the files the route's processes hold, then the transcript among them. */
 async function ompHeldTranscript(paneId: string, cwd: string, core = false): Promise<string | null> {
@@ -288,13 +288,21 @@ describe("an omp pane's chat", () => {
     writeFileSync(path, transcript(cwd));
     return path;
   };
+  // omp's stand-in is a shell under a `node` name, so omp.ts takes `node <bin>/omp.js` for omp: one thread that waits
+  // in a read once it says ready. A bun stand-in spends its first milliseconds, longer on a loaded PC, in state D,
+  // where the omp probe answers null by design (omp-process.test.ts), and the pane then shows no chat.
   const standIn = async (options: string[], held: string[], { cwd, moveTo, env }: { cwd?: string; moveTo?: string; env?: Record<string, string> } = {}) => {
-    const script = join(home, "bin", "omp.js");
-    mkdirSync(join(home, "bin"), { recursive: true });
-    const move = moveTo === undefined ? "" : `process.chdir(${JSON.stringify(moveTo)}); `;
-    writeFileSync(script, `${move}for (const file of ${JSON.stringify(held)}) require("node:fs").openSync(file, "a"); console.log("ready"); setInterval(() => {}, 1000);`);
-    const argv = [process.execPath, script, ...options];
-    const child = Bun.spawn(argv, { cwd, env: { ...process.env, ...env }, stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+    const bin = join(home, "bin"), node = join(bin, "node"), script = join(bin, "omp.js");
+    mkdirSync(bin, { recursive: true });
+    if (!fs.existsSync(node)) symlinkSync("/bin/sh", node);
+    // a shell redirects descriptors 3 to 9 only
+    expect(held.length).toBeLessThanOrEqual(7);
+    const quote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
+    const move = moveTo === undefined ? "" : `cd ${quote(moveTo)} || exit 1\n`;
+    const open = held.length === 0 ? "" : `exec ${held.map((file, at) => `${at + 3}>>${quote(file)}`).join(" ")}\n`;
+    writeFileSync(script, `${move}${open}echo ready\nread _\n`);
+    const argv = [node, script, ...options];
+    const child = Bun.spawn(argv, { cwd, env: { ...process.env, ...env }, stdout: "pipe", stderr: "ignore", stdin: "pipe" });
     reaped.push(async () => { child.kill(); await child.exited; });
     const first = await Promise.race([
       child.stdout.getReader().read(),
@@ -508,29 +516,12 @@ describe("an omp pane's chat", () => {
     mkdirSync(store, { recursive: true });
     const path = join(store, "2026-10-01_s1.jsonl");
     writeFileSync(path, transcript(pane.cwd!));
-    const bin = join(home, "bin");
-    mkdirSync(bin);
-    const script = join(bin, "omp.js");
-    writeFileSync(script, `require("node:fs").openSync(${JSON.stringify(path)}, "a"); console.log("ready"); setInterval(() => {}, 1000);`);
-    const child = Bun.spawn([process.execPath, script], { env: { ...process.env }, stdout: "pipe", stderr: "ignore", stdin: "ignore" });
-    try {
-      const reader = child.stdout.getReader();
-      const first = await Promise.race([
-        reader.read(),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("omp stand-in did not start")), 5000)),
-      ]);
-      expect(new TextDecoder().decode(first.value)).toContain("ready");
-      processes = [{ pid: child.pid, argv: [process.execPath, script] }];
-      for (const session of [undefined, { agent: "claude", kind: "id", value: "a-claude-session" }]) {
-        agentSession = session;
-        forgetTranscriptState();
-        const answer = await paneConversation(pane.pane_id);
-        expect(answer.source).toBe("omp-transcript");
-        expect(answer.turns.map((turn) => turn.parts[0])).toEqual([
-          { kind: "text", text: "synthetic question" }, { kind: "text", text: "synthetic answer" },
-        ]);
-      }
-    } finally { child.kill(); await child.exited; }
+    const omp = await standIn([], [path]);
+    processes = [{ pid: omp.pid, argv: omp.argv }];
+    for (const session of [undefined, { agent: "claude", kind: "id", value: "a-claude-session" }]) {
+      agentSession = session;
+      expect(await chat()).toEqual(synthetic);
+    }
   });
 
   // #3365: omp leaves a breadcrumb whose content is unchanged alone, so `omp -c` keeps the earlier run's.
@@ -932,30 +923,12 @@ describe("an omp pane's chat", () => {
     mkdirSync(store, { recursive: true });
     const path = join(store, "2026-10-01_s1.jsonl");
     writeFileSync(path, transcript(pane.cwd!));
-    const bin = join(home, "bin");
-    mkdirSync(bin);
-    const script = join(bin, "omp.js");
-    writeFileSync(script, `require("node:fs").openSync(${JSON.stringify(path)}, "a"); console.log("ready"); setInterval(() => {}, 1000);`);
-    const argv = [process.execPath, script, ...(profile === null ? [] : ["--profile", profile])];
-    const child = Bun.spawn(argv, { env: { ...process.env }, stdout: "pipe", stderr: "ignore", stdin: "ignore" });
-    try {
-      const reader = child.stdout.getReader();
-      const first = await Promise.race([
-        reader.read(),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("omp stand-in did not start")), 5000)),
-      ]);
-      expect(new TextDecoder().decode(first.value)).toContain("ready");
-      processes = [{ pid: child.pid, name: "omp", ...(includeArgv ? { argv } : {}) }];
-      for (const session of [undefined, { agent: "claude", kind: "id", value: "a-claude-session" }]) {
-        agentSession = session;
-        forgetTranscriptState();
-        const answer = await paneConversation(pane.pane_id);
-        expect(answer.source).toBe("omp-transcript");
-        expect(answer.turns.map((turn) => turn.parts[0])).toEqual([
-          { kind: "text", text: "synthetic question" }, { kind: "text", text: "synthetic answer" },
-        ]);
-      }
-    } finally { child.kill(); await child.exited; }
+    const omp = await standIn(profile === null ? [] : ["--profile", profile], [path]);
+    processes = [{ pid: omp.pid, name: "omp", ...(includeArgv ? { argv: omp.argv } : {}) }];
+    for (const session of [undefined, { agent: "claude", kind: "id", value: "a-claude-session" }]) {
+      agentSession = session;
+      expect(await chat()).toEqual(synthetic);
+    }
   });
 
   it.skipIf(process.platform !== "linux")("does not trust the omp name when its argv is inaccessible or belongs to another executable", async () => {
@@ -971,7 +944,7 @@ describe("an omp pane's chat", () => {
     processes = [{ pid: process.pid, argv: ["omp"] }];
     agentSession = { agent: "omp", kind: "path", value: storeTranscript(pane.cwd!) };
     await unavailable();
-    const environ = spyOn(omo, "processEnviron").mockImplementation(() => { throw new Error("unsafe synchronous read"); });
+    const environ = spyOn(processEnv, "processEnviron").mockImplementation(() => { throw new Error("unsafe synchronous read"); });
     restores.push(() => environ.mockRestore());
     probe.mockClear();
     expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
@@ -983,7 +956,7 @@ describe("an omp pane's chat", () => {
     const path = storeTranscript(pane.cwd!);
     const omp = await standIn([], [path]);
     const probe = spyOn(ompProbe, "ompProcessMemory");
-    const environ = spyOn(omo, "processEnviron").mockImplementation(() => { throw new Error("unsafe synchronous read"); });
+    const environ = spyOn(processEnv, "processEnviron").mockImplementation(() => { throw new Error("unsafe synchronous read"); });
     const read = fs.readFileSync;
     const files = spyOn(fs, "readFileSync").mockImplementation(((file: fs.PathOrFileDescriptor, options?: unknown) => {
       if (String(file).endsWith("/environ")) throw new Error(`unsafe synchronous read of ${String(file)}`);
@@ -1006,7 +979,7 @@ describe("an omp pane's chat", () => {
     mkdirSync(join(agentDir, "terminal-sessions"));
     writeFileSync(join(agentDir, "terminal-sessions", "tmux-%4242"), `${pane.cwd}\n${path}\n`);
     const probe = spyOn(ompProbe, "ompProcessMemory").mockResolvedValue({ argv: ["omp"], environ: [`HOME=${home}`, "TMUX=/tmp/tmux-1/default,1,0", "TMUX_PANE=%4242"] });
-    const environ = spyOn(omo, "processEnviron").mockImplementation(() => { throw new Error("unsafe synchronous read"); });
+    const environ = spyOn(processEnv, "processEnviron").mockImplementation(() => { throw new Error("unsafe synchronous read"); });
     const read = fs.readFileSync;
     const files = spyOn(fs, "readFileSync").mockImplementation(((file: fs.PathOrFileDescriptor, options?: unknown) => {
       if (String(file).endsWith("/environ")) throw new Error(`unsafe synchronous read of ${String(file)}`);

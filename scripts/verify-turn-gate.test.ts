@@ -17,12 +17,12 @@ afterAll(() => cleanup());
 /**
  * What to do when the pin fails, whole: the one place the procedure is written, so it reaches whoever changed the code
  * at the moment it matters. The runs' times were measured on a loaded P620 since #4118; all the runs started at once were
- * killed at a 48 GB memory cap.
+ * killed at a 48 GB memory cap. turns-claude's states and memory were measured alone on a pen-cc VM (4 cores, 16 GB, #6185).
  */
 const PROCEDURE = [
   "The turn-gate code that .claude/skills/verify-turn-gate/pins.json pins changed, in the slices listed below: #TurnGate is the gate methods of PendingInputs, #SEND_NOW Codex's Send now, #readSnapshot CompletionTracker's reads, #serialize the pane's lane, #gate-calls the calls into the gate in that file. The check explores the real PendingInputs class, but its steps describe the callers.",
   "1. If your change moved, added or removed a step (a call on `pending`, an `await` between two such calls, a new source of `pending.status`), first change the steps of .claude/skills/verify-turn-gate/explore.ts that stand for that code: each step's comment names its code.",
-  "2. Run the check from the repository root, each run as its own process, side by side. A main run takes from ten minutes (gate-two-pages) to over half an hour (turns-claude, near eighteen million states) and holds its states in memory: start four at a time, never all of them at once, which needs more than 48 GB. This starts them four at a time, one log a run, and prints each run's exit code as it ends:",
+  "2. Run the check from the repository root, each run as its own process, side by side. A main run takes from ten minutes (gate-two-pages) to over half an hour (turns-claude, about 34 million states and 9.4 GB at its peak) and holds its states in memory: start four at a time, never all of them at once, which needs more than 48 GB; on a 16 GB machine run turns-claude alone. This starts them four at a time, one log a run, and prints each run's exit code as it ends:",
   "     mkdir -p ~/.cache/ovis-tmp/turn-gate && bun .claude/skills/verify-turn-gate/check.ts --list | TMPDIR=$HOME/.cache/ovis-tmp/turn-gate xargs -P 4 -I{} sh -c 'bun .claude/skills/verify-turn-gate/check.ts {} > $HOME/.cache/ovis-tmp/turn-gate/{}.log 2>&1; echo \"{}: exit $?\"'",
   "   One run alone: bun .claude/skills/verify-turn-gate/check.ts <run>. With no run, check.ts does every run one after another in one process.",
   "3. It holds when every run exits 0 and no log has a WRONG line: a gate-* or turns-* run says \"every rule holds\", and a broken-*, finding-* or limit-* run says its rule \"breaks\" and shows the path. A WRONG run, or a broken-* run that says its text is not in apps/host/panes/pending-input.ts, is your change or a wrong check: .claude/skills/verify-turn-gate/README.md says how to tell them apart, what the check assumes and what it leaves out.",
@@ -92,35 +92,40 @@ describe("verify-turn-gate enforcement", () => {
       .not.toBe(extractCallerGateSlice("apps/host/core/server-core.ts", serverCore));
   });
 
-  it("matches every broken variant against apps/host/panes/pending-input.ts and checks live gate smoke", async () => {
+  it("matches every broken variant against apps/host/panes/pending-input.ts", async () => {
     for (const name of Object.keys(VARIANTS)) {
       await expect(loadClass(name)).resolves.toBeDefined();
     }
-    const base: Config = {
-      name: "gate-smoke",
-      agent: "codex",
-      messages: 1,
-      owners: ["a"],
-      free: true,
-      rest: "idle",
-      overtake: false,
-      ownQueue: false,
-      lateEvents: false,
-      steerPastEnd: true,
-      sendNowDuringRestart: true,
-      baseline: true,
-      atOnce: true,
-      slowEnter: false,
-      served: false,
-      others: 0,
-      blocks: 0,
-      gone: true,
-      moves: true,
-      holds: true,
-      rules: ["QueueWaitsForTurnEvidence"],
-      expect: "holds",
-    };
-    for (const variant of ["sent-ends-wait", "uncertain-ends-wait"] as const) {
+  }, 30_000);
+
+  // Each exploration is its own test with its own limit: run back to back in one test they overran it on a loaded runner.
+  const base: Config = {
+    name: "gate-smoke",
+    agent: "codex",
+    messages: 1,
+    owners: ["a"],
+    free: true,
+    rest: "idle",
+    overtake: false,
+    ownQueue: false,
+    lateEvents: false,
+    steerPastEnd: true,
+    sendNowDuringRestart: true,
+    baseline: true,
+    atOnce: true,
+    slowEnter: false,
+    served: false,
+    others: 0,
+    blocks: 0,
+    gone: true,
+    moves: true,
+    holds: true,
+    rules: ["QueueWaitsForTurnEvidence"],
+    expect: "holds",
+  };
+
+  for (const variant of ["sent-ends-wait", "uncertain-ends-wait"] as const) {
+    it(`breaks QueueWaitsForTurnEvidence with the ${variant} variant`, async () => {
       const brokenResult = await explore({
         ...base,
         name: `broken-${variant}`,
@@ -132,8 +137,10 @@ describe("verify-turn-gate enforcement", () => {
         expect: "QueueWaitsForTurnEvidence",
       });
       expect(brokenResult.broken?.rule).toBe("QueueWaitsForTurnEvidence");
-    }
+    }, 30_000);
+  }
 
+  it("holds QueueWaitsForTurnEvidence in the live gate smoke over more than 100 states", async () => {
     const smoke = await explore(base);
     expect(smoke.broken).toBeNull();
     expect(smoke.states).toBeGreaterThan(100);

@@ -5,13 +5,21 @@
 import type { DeviceKind } from "../protocol/access.ts";
 import { PENDING_MS, pairFingerprint, signPairProof } from "../protocol/pair-fingerprint.ts";
 import { ACCOUNT_APPROVAL } from "./relay-mux.ts";
-import { channelBinding, openClientSecureChannel, PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE } from "./relay-e2ee.ts";
+import { channelBinding, helloDigest, openClientSecureChannel, openKeyedChannel, PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE, PROTECTED_RECORD_FAILED_CLOSE_CODE } from "./relay-e2ee.ts";
+import { parseResumeRefusal, ResumeClient } from "../crypto/resume-keys.ts";
+import type { ResumeAnswer, ResumeRefusalCode } from "../crypto/resume-keys.ts";
+import { ClientResume, isReceipt, ResumeAdapter } from "./relay-resume.ts";
+import type { ClientResumeAttempt } from "./relay-resume.ts";
+import { elapsedClock } from "./relay-wake.ts";
+import type { SuiteNotice } from "../crypto/suite-record.ts";
+import { admissionStamp, enqueue, keyHistory, logRecordChange, SUITE_PENDING_MAX, suiteHistory, writeObservations } from "./relay-channel/suite-history.ts";
+import type { SuiteHistory } from "./relay-channel/suite-history.ts";
 import { fromBase64Url, PAIR_APPROVAL_MS, pairCommitment, pairDigits, randomPairNonce, toBase64Url } from "../crypto/relay-pair-sas.ts";
 import type { SecureChannel, Transport } from "./relay-e2ee.ts";
-import { ACCOUNT_FEATURE, ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE, decodeFrame, DIRECT_CARRIER, E2EE_REKEY, DIRECT_TAILNET, FrameType, isDirectCarrier, isTailnetCarrier, KEY_PROOF_FEATURE, LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, PAIR_INTENT_ACCOUNT, PAIR_INTENT_PC, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, PAIR_SAS_FEATURE, PC_CODE_ACCOUNT_ONLY, RELAY_HINTS, RELAY_PROTOCOL, SERVER_TIME_HEADER } from "./relay-mux.ts";
+import { ACCOUNT_FEATURE, ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE, decodeFrame, DIRECT_CARRIER, E2EE_REKEY, E2EE_RESUME, E2EE_SUITE, DIRECT_TAILNET, FrameType, isDirectCarrier, isTailnetCarrier, KEY_PROOF_FEATURE, LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, PAIR_INTENT_ACCOUNT, PAIR_INTENT_PC, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, PAIR_SAS_FEATURE, PC_CODE_ACCOUNT_ONLY, RELAY_HINTS, RELAY_PROTOCOL, SERVER_TIME_HEADER } from "./relay-mux.ts";
 import { hintedRelay, hintedRelays, relayCandidates } from "../protocol/relay-regions.ts";
 import { MuxEngine, MUX_SETUP_MS } from "./relay-mux-engine.ts";
-import type { MuxOptions, SessionFrame } from "./relay-mux-engine.ts";
+import type { MuxClock, MuxOptions, SessionFrame } from "./relay-mux-engine.ts";
 import type { PairApprover } from "./relay-mux.ts";
 import { isWssOrigin, SERVER_ID_PATTERN } from "./relay-offer.ts";
 import type { RelayOffer } from "./relay-offer.ts";
@@ -19,7 +27,7 @@ import { relayFallback } from "../protocol/relay-regions.ts";
 import { getDevice, sign } from "./relay-device.ts";
 import { accountDeviceId } from "../crypto/account-records.ts";
 import { RELAY_CLIENTS_FULL, RELAY_NEW_SESSIONS_CLOSE, RELAY_OVER_CAP_CLOSE, RELAY_PENDING_FULL } from "../protocol/relay-pass.ts";
-import type { RelayDevice, RelayDeviceStore } from "./relay-device.ts";
+import type { RelayDevice, RelayDeviceStore, SuiteObservation } from "./relay-device.ts";
 
 export class AccountOpenUnsupportedError extends Error {
   constructor() {
@@ -98,6 +106,39 @@ export class RelayAdmissionTimeoutError extends Error {
   }
 }
 
+/** The close a client sends when the PC's `hello_sha256` is not the digest of the hello it sent: the offer was changed on the way. */
+export const OFFER_CHANGED_CLOSE = 4012;
+
+/**
+ * The PC answered another hello than the one this client sent: something on the way changed the security offer. Final,
+ * never retried: its code is one the transport already ends an attempt on.
+ */
+export class SecurityOfferChangedError extends MuxProtocolError {
+  /** `path`: the carrier it came on, a relay's or one of the PC's direct carriers on the network */
+  constructor(readonly path: "relay" | "network") {
+    super("unsupported_transport", "The connection changed the security offer on its way to the PC");
+    this.name = "SecurityOfferChangedError";
+  }
+}
+
+/** The PC refused a resume on this lane (`e2ee_resume_refused`): 4010 for an authenticated old request, 4011 for anything else. */
+export class RelayResumeRefusedError extends Error {
+  readonly code = "resume_refused";
+  constructor(readonly refusal: ResumeRefusalCode) {
+    super(`The PC refused the resume (${refusal})`);
+    this.name = "RelayResumeRefusedError";
+  }
+}
+
+/** A resume lane ended without the PC's proof: closed, out of time, an answer that did not hold, or another lane won. */
+export class RelayResumeMissedError extends Error {
+  readonly code = "resume_missed";
+  constructor() {
+    super("The resume did not complete on this lane");
+    this.name = "RelayResumeMissedError";
+  }
+}
+
 export class RelayPcOfflineError extends MuxProtocolError {
   constructor() {
     super("timeout", "The PC did not answer through the relay");
@@ -127,6 +168,8 @@ export interface RelaySocket {
   onmessage: ((event: MessageEvent) => void) | null;
   onclose: ((event: CloseEvent) => void) | null;
   onerror: ((event: Event) => void) | null;
+  /** A direct socket the app named (its plugin answered `open`): set by a socket that can tell, apart from readyState. */
+  readonly named?: boolean;
 }
 export interface RelayChannelOptions {
   readonly store: RelayDeviceStore;
@@ -215,6 +258,38 @@ export interface RelayChannelOptions {
    * found none of them answering.
    */
   readonly onRelay?: (relay: string | null, candidates: readonly string[]) => void;
+  /**
+   * Offer E2EE_RESUME on a sign-in (docs/relay.md "Resume"): a channel the PC makes resumable outlives its carrier
+   * (`onCarrierLost`) for the PC's window. Only a client with a suspend and resume loop offers it.
+   */
+  readonly resumable?: boolean;
+  /** A resumable channel lost its carrier and was kept: its `resume` session makes the attempts. */
+  readonly onCarrierLost?: () => void;
+  /**
+   * Open this as a lane of a resume attempt of an existing channel (ClientResume.attempt) instead of a new channel: the
+   * same socket selection, an `e2ee_resume` in place of the hello, and the channel the attempt belongs to once the PC's
+   * proof arrived. Rejects with RelayResumeRefusedError or RelayResumeMissedError.
+   */
+  readonly resume?: ClientResumeAttempt;
+  /** The clock of the channel's engine and of its resume attempts; the page's monotonic clock by default. */
+  readonly clock?: MuxClock;
+  /**
+   * The wall clock: Date.now by default, none with a `clock` of the caller's. A resumable session's clock counts time
+   * it moved and `clock` did not (relay-wake.ts elapsedClock), so its deadlines and window hold across a sleep.
+   */
+  readonly now?: () => number;
+  /**
+   * Leave suite 2 (hybrid X25519 + ML-KEM-768) out of the hello: only the classical suite 1 is offered. A PC that would
+   * run suite 2 then connects on suite 1 with no refusal, and nothing is shown for a weaker suite this client chose.
+   */
+  readonly noHybrid?: boolean;
+  /**
+   * Shows a weaker-suite notice for this PC (packages/crypto/suite-record.ts suiteNotice). It comes after admission, once
+   * this connection's observation is in the suite history, never before the channel opens and never as a reason to refuse.
+   * `pc_older` comes on every connection to an older PC; `pc_suite_off` comes once, and stays owed until a caller with
+   * this option was told.
+   */
+  readonly onSecurityNotice?: (notice: SuiteNotice) => void;
 }
 export interface RelayChannel {
   readonly mux: MuxEngine;
@@ -235,6 +310,20 @@ export interface RelayChannel {
    * channel openRelayChannel makes has it; a stand-in a caller makes may not.
    */
   readonly epochs?: () => { send: number; receive: number };
+  /**
+   * The suite this channel runs, and the last notice delivered for it (onSecurityNotice): none until the history was
+   * written. Every channel openRelayChannel makes has it; a stand-in may not.
+   */
+  readonly security?: { readonly suite: number; readonly notice?: SuiteNotice };
+  /** Settles once this connection's observation of the PC's suites is in the history; onSecurityNotice comes right after. */
+  readonly historySaved?: Promise<void>;
+  /** The PC selected E2EE_RESUME and admitted this channel by AUTH: it is kept through a lost carrier until its session ends. */
+  readonly resumable?: boolean;
+  /** The resumable session, for its attempts (ClientResume.attempt) and the facts the attempt rule reads. */
+  readonly resume?: ClientResume;
+  /** Lets go of the carrier as if it were lost: a resumable channel is kept, any other ends. */
+  suspend?(): void;
+  /** Ends the channel: a resumable one says GOAWAY first, so the PC does not hold its session for the window. */
   close(): void;
 }
 
@@ -269,6 +358,8 @@ function beforeSocket<T>(read: Promise<T>, signal: AbortSignal | undefined): Pro
 
 /** Resolves only after protected Noise, WELCOME and device admission all succeeded. Never retries. */
 export async function openRelayChannel(offer: RelayOffer, options: RelayChannelOptions): Promise<RelayChannel> {
+  // a lane takes its place in the attempt now, before anything is awaited: no other lane's end can close the attempt first
+  if (options.resume) return openResumeLane(offer, options, options.resume);
   if (typeof offer.relay !== "string" || !isWssOrigin(offer.relay)) throw new UnsafeRelayDestinationError("relay");
   if (options.carrier !== undefined && !isWssOrigin(options.carrier)) throw new UnsafeRelayDestinationError("relay");
   if (typeof offer.server_id !== "string" || !SERVER_ID_PATTERN.test(offer.server_id)) throw new UnsafeRelayDestinationError("server_id");
@@ -298,20 +389,25 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
   // an abort between the race and the channel below would find no one listening: the socket that won closes with it
   if (options.signal?.aborted) { raced?.socket.close(4000, "relay race done"); options.signal.throwIfAborted(); }
   // the PC behind a direct carrier is the one it is: nothing to route, and nothing for the network to read
-  const socket = raced?.socket ?? socketFor(direct === undefined ? clientUrl(relay, offer.server_id, options.channel) : new URL("/v1/ws?v=1", direct).href);
+  // the live carrier's socket: the first one, then the one each proven resume adopted
+  let socket: RelaySocket = raced?.socket ?? socketFor(direct === undefined ? clientUrl(relay, offer.server_id, options.channel) : new URL("/v1/ws?v=1", direct).href);
+  const firstSocket = socket;
   socket.binaryType = "arraybuffer";
   return new Promise<RelayChannel>((resolve, reject) => {
     let phase: "assigned" | "handshake" | "welcome" | "pair" | "auth" | "ready" | "closed" = "assigned";
     const comparing = offer.code === undefined && device.device_id === null && (options.compare !== undefined || options.intent === "vouched");
+    // only a sign-in offers resume: a pairing signs in with AUTH on its next connection
+    const offerResume = options.resumable === true && offer.code === undefined && !comparing;
     // a comparison is a pairing, not a sign-in with a registered key: it neither offers nor requires account-opens-all
     const opensAll = options.accountOpensAll === true && !comparing;
     // an older PC selects none of these; a comparison names what it asks for, so the PC's prompt can say it
     // rekey is offered by every attempt: a PC that selects it names its interval in the final WELCOME
-    const offered: readonly string[] = [E2EE_REKEY, ...comparing
+    // and the strip check: a PC that selects it states which hello it answered, in its final WELCOME
+    const offered: readonly string[] = [E2EE_REKEY, E2EE_SUITE, ...comparing
       ? [ACCOUNT_FEATURE, PAIR_SAS_FEATURE, options.intent === "account" ? PAIR_INTENT_ACCOUNT : options.intent === "vouched" ? PAIR_INTENT_VOUCHED : PAIR_INTENT_PC, ...(options.intent === "vouched" ? [PAIR_PC_PROOF] : []),
         // and reads why a PC refused it when the account service did not answer that PC (account_unreachable)
         ...(options.intent === "account" ? [ACCOUNT_LISTING_ERRORS] : [])]
-      : [ACCOUNT_FEATURE,
+      : [ACCOUNT_FEATURE, ...offerResume ? [E2EE_RESUME] : [],
         ...opensAll ? [ACCOUNT_OPENS_ALL_FEATURE, ACCOUNT_APPROVAL] : [],
         ...options.keyProof !== undefined && offer.code !== undefined ? [KEY_PROOF_FEATURE] : [],
         ...options.pcCodeAdd && offer.code !== undefined ? [PC_CODE_ACCOUNT_ONLY] : [], ...offer.code === undefined ? [ACCOUNT_LISTING_ERRORS] : []]];
@@ -333,14 +429,67 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
     let answered: Uint8Array | undefined;
     let server: RelayServerInfo = { version: "", relayProtocol: RELAY_PROTOCOL };
     let receipt: Uint8Array | undefined;
+    /** set once a final WELCOME stated the digest of this client's hello and it matched, with the record it carried */
+    let stated: { readonly record: unknown } | undefined;
     let incoming = Promise.resolve();
+    const baseClock: MuxClock = options.clock ?? pageClock;
+    const adapter = new ResumeAdapter({
+      now: () => baseClock.now(),
+      setTimeout: (callback, ms) => baseClock.setTimeout(() => {
+        if (phase === "ready") callback();
+        else stop(new RelayAdmissionTimeoutError(phase === "auth" ? "auth" : "welcome"));
+      }, ms),
+    // a write the live carrier failed is that carrier's loss: held or ended by its owner, its keys cleared, before its socket closes
+    }, offerResume, () => stop(new MuxProtocolError("internal_error", "Relay carrier send failed"), 4000, socket), () => wipeResume());
+    /** The session can no longer be resumed: its secrets go now, and a live carrier carries on until it is lost. */
+    const wipeResume = (): void => {
+      if (core) core.retire();
+      else { resumeKeys?.end(); resumeKeys = undefined; }
+    };
+    /**
+     * A final WELCOME decides resume: one that did not select it, or named no window, rules it out, and the credentials go
+     * then, before anything outside this channel runs (the signer, the device store). A provisional WELCOME decides
+     * nothing; for a PC that never sends a final one, AUTH_OK is the last word.
+     */
+    const settleResume = (): void => {
+      if (!server.features?.includes(E2EE_RESUME) || resumeWindow === undefined) wipeResume();
+    };
+    let ask: Uint8Array | undefined;
+    let resumeKeys: ResumeClient | undefined;
+    let resumeWindow: number | undefined;
+    /** the adapter's count when the AUTH_OK record decrypted: the engine must have seen as many once the setup frames are in */
+    let countAtAuthOk: bigint | undefined;
+    let core: ClientResume | undefined;
+    /** close() started: the channel is no longer resumable, whatever happens to its carrier. */
+    let closing = false;
+    /** `from` is the carrier the channel speaks on now: its current socket, not held for a resume. */
+    const attached = (from: RelaySocket): boolean => from === socket && core?.state !== "suspended";
     const isClosed = (): boolean => phase === "closed";
-    const stop = (error: Error, code = 4000): void => {
+    /**
+     * Ends the channel, or, for an event of a carrier (`from` its socket), only that carrier: a resumable session keeps
+     * its engine for a resume, and an event of a socket that is not the live one changes nothing.
+     */
+    const stop = (error: Error, code = 4000, from?: RelaySocket): void => {
       if (phase === "closed") return;
+      // ownership first: an event of a socket that is not the attached carrier changes nothing, whatever the credentials
+      if (from !== undefined && phase === "ready" && !attached(from)) return;
+      // only then the choice: a live resumable session is held for a resume, anything else ends here
+      if (from !== undefined && phase === "ready" && core?.state === "live" && !closing) {
+        if (core.lose()) {
+          secure?.close(code, "relay carrier lost");
+          from.close(code, "relay carrier lost");
+          options.onCarrierLost?.();
+          return;
+        }
+      }
       const admitted = phase === "ready";
       phase = "closed";
       clearTimeout(deadline);
       options.signal?.removeEventListener("abort", aborted);
+      ask?.fill(0);
+      if (core) core.end();
+      else resumeKeys?.end();
+      adapter.end();
       mux?.carrierLost();
       secure?.close(code, "relay channel closed");
       // a handshake that never finished keeps retrying until its carrier says it closed
@@ -372,11 +521,27 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       mux.sendSession(frame);
       return mux.flush();
     };
+    /**
+     * The first thing done with a final WELCOME, as it is decrypted (onFinalWelcome), before its version or features are
+     * read or anything is sent on it. The
+     * decoder already refused a `hello_sha256` that is not the canonical spelling of 32 bytes; a WELCOME that selects the
+     * check without one is an inconsistent answer from the authenticated PC: both are protocol errors, never a changed
+     * offer. Only a well-formed digest is compared, and another one than this client's means its hello was changed on the
+     * way. No digest and no selection: a PC from before the check, never a strip.
+     */
+    const checkOffer = (payload: { readonly features: readonly string[]; readonly hello_sha256?: string; readonly suite_record?: unknown }): void => {
+      if (payload.hello_sha256 === undefined) {
+        if (payload.features.includes(E2EE_SUITE)) throw new MuxProtocolError("protocol_error", "The PC selected the strip check without hello_sha256");
+        return;
+      }
+      if (!secure || payload.hello_sha256 !== helloDigest(secure)) throw new SecurityOfferChangedError(direct === undefined ? "relay" : "network");
+      stated = { record: payload.suite_record };
+    };
     const receive = async (data: string | ArrayBuffer): Promise<void> => {
       if (phase === "closed") return;
       if (typeof data === "string") throw new MuxProtocolError("protocol_error", "Expected binary mux frame");
       const bytes = new Uint8Array(data);
-      if (phase === "ready") { mux?.receive(bytes); return; }
+      if (phase === "ready") { adapter.creditReceipt(bytes); mux?.receive(bytes); return; }
       const frame = decodeFrame(bytes);
       if (opensAll && phase === "welcome" && frame.type === FrameType.SESSION_ERROR && frame.payload.code === "unsupported_extension") throw new AccountOpenUnsupportedError();
       if (frame.type === FrameType.SESSION_ERROR) throw new MuxProtocolError(frame.payload.code, frame.payload.message, frame.payload.receipts, frame.payload.hold);
@@ -387,10 +552,12 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       }
       if (phase === "welcome" && frame.type === FrameType.WELCOME) {
         if (comparing && frame.payload.provisional && !passed) { passed = bytes; return; }
+        if (!frame.payload.provisional) resumeWindow = frame.payload.resume_window_ms;
         // before any credential: a PC of another relay generation is an update, not a pairing
         if (frame.payload.relay_protocol !== RELAY_PROTOCOL) throw new MuxProtocolError("unsupported_version", `The PC speaks relay protocol ${frame.payload.relay_protocol}`);
         server = { version: frame.payload.server_version, relayProtocol: frame.payload.relay_protocol, features: frame.payload.features, minSupportedClient: frame.payload.min_supported_client };
         if (frame.payload.features.some((feature) => !offered.includes(feature))) throw new MuxProtocolError("unsupported_extension", "Server selected unoffered features");
+        if (!frame.payload.provisional) settleResume();
         if (opensAll) {
           // Account AUTH is sent only after the PC's final, authenticated feature selection.
           if (frame.payload.provisional) { passed = bytes; provisionalNonce = frame.payload.nonce; return; }
@@ -474,6 +641,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         if (frame.payload.nonce !== provisionalNonce || frame.payload.relay_protocol !== RELAY_PROTOCOL) throw new MuxProtocolError("protocol_error", "The PC's answer to HELLO changed its WELCOME");
         if (frame.payload.features.some((feature) => !offered.includes(feature))) throw new MuxProtocolError("unsupported_extension", "Server selected unoffered features");
         server = { version: frame.payload.server_version, relayProtocol: frame.payload.relay_protocol, features: frame.payload.features, minSupportedClient: frame.payload.min_supported_client };
+        resumeWindow = frame.payload.resume_window_ms;
+        settleResume();
         answered = bytes;
         return;
       }
@@ -485,6 +654,14 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (offer.code === undefined && !comparing && frame.payload.device_id !== device.device_id) {
         throw new MuxProtocolError("auth_failed", "AUTH_OK named a different device");
       }
+      // a PC that sent only a provisional WELCOME decides here, before the device store
+      settleResume();
+      // the suite this connection negotiated: what it reports, and what its observation tells the history
+      const suite = secure?.suite() ?? 1;
+      security = { suite };
+      // what this connection saw of the PC's suites, kept on its row with admission until the history has it
+      const stamps = keyHistory(suiteHistory(store), `${offer.server_id} ${device.server_public_key}`);
+      const made: { observation?: SuiteObservation } = {};
       const admitted = await store.update(offer.server_id, (current) => {
         // a first pairing's key is saved only now that the PC has admitted it (device.ts getDevice)
         const kept = current ?? (device.device_id === null ? device : undefined);
@@ -496,49 +673,159 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         // in place of the PC's own preference: the next start opens there first
         const { relays: _named, ...rest } = kept;
         const relays = hintedRelays(kept.relay, frame.payload.relays);
+        // admission writes no history: the row's own suite only seeds a history by key that holds nothing yet.
+        // A client that left suite 2 out chose the weaker suite itself: its observation says so (applyObservation)
+        const observation: SuiteObservation = { id: crypto.randomUUID(), at: admissionStamp(stamps, kept), checked: stated !== undefined,
+          suite, ...(options.noHybrid ? { classical_only: true } : {}), ...(stated?.record === undefined ? {} : { record: stated.record }) };
+        made.observation = observation;
+        const pending = [...kept.suite_pending ?? [], observation];
+        if (pending.length > SUITE_PENDING_MAX) console.warn(`Ovis: PC ${offer.server_id} has more suite observations waiting than are kept; the oldest go`);
         return { ...rest, device_id: frame.payload.device_id, relay: hintedRelay(kept.relay, raced ? [raced.relay] : frame.payload.relays),
-          ...(relays ? { relays } : {}), ...(options.offerDirect ? { direct: frame.payload.direct ?? [] } : {}) };
+          ...(relays ? { relays } : {}), ...(options.offerDirect ? { direct: frame.payload.direct ?? [] } : {}),
+          suite_pending: pending.slice(-SUITE_PENDING_MAX), suite_stamp: observation.at };
       });
+      if (made.observation) observe(made.observation);
       if (options.signal?.aborted || !secure?.isOpen() || !mux || !welcome) return;
       if (passed) mux.receive(passed);
       mux.receive(welcome);
       if (answered) mux.receive(answered);
       if (challenge) mux.receive(challenge);
       mux.receive(bytes);
-      if (receipt) mux.receive(receipt);
+      if (receipt) { adapter.creditReceipt(receipt); mux.receive(receipt); }
       mux.authenticate(admitted.device_id ?? frame.payload.device_id);
       phase = "ready";
       clearTimeout(deadline);
-      resolve({ mux, device: admitted, connectionId, sessionId: frame.payload.session_id, role: frame.payload.role, server,
+      // resumable: selected with its window, signed in by AUTH, and the engine saw every frame that decrypted; else RS and RID go now
+      if (resumeKeys && adapter.resumable && resumeWindow !== undefined && server.features?.includes(E2EE_RESUME) && countAtAuthOk === mux.stats.receivedFrames) {
+        const wallNow = options.now ?? (options.clock === undefined ? Date.now : undefined);
+        core = new ClientResume(resumeKeys, adapter, wallNow ? elapsedClock(baseClock, wallNow) : baseClock, resumeWindow);
+      } else {
+        if (offerResume && server.features?.includes(E2EE_RESUME)) console.warn("Ovis: this relay channel is not resumable: the engine did not see every frame of its setup");
+        resumeKeys?.end();
+        resumeKeys = undefined;
+        adapter.stopKeeping();
+      }
+      const engine = mux;
+      const channel: RelayChannel = { mux: engine, device: admitted, connectionId, sessionId: frame.payload.session_id, role: frame.payload.role, server,
         directCarriers: options.offerDirect ? frame.payload.direct ?? [] : [],
         ...(direct === undefined ? {} : { direct }),
-        get carrierOpen() { return phase === "ready" && socket.readyState === OPEN; },
+        // a retired session (no longer resumable) carries on over its live carrier: only a held one reads down
+        get carrierOpen() { return phase === "ready" && core?.state !== "suspended" && socket.readyState === OPEN; },
         epochs: () => secure?.epochs() ?? { send: 0, receive: 0 },
-        close: () => stop(new MuxProtocolError("internal_error", "Relay channel closed")) });
+        get security() { return security; },
+        historySaved: historySaved.promise,
+        get resumable() { return core !== undefined && core.state !== "ended"; },
+        get resume() { return core?.state === "ended" ? undefined : core; },
+        suspend: () => { stop(new MuxProtocolError("internal_error", "Relay carrier suspended"), 4000, socket); },
+        close: () => {
+          const closed = new MuxProtocolError("internal_error", "Relay channel closed");
+          // from here the channel ends: a carrier lost while the GOAWAY drains ends it too, and is never resumed
+          closing = true;
+          // an attached carrier says GOAWAY first, retired or not, so a PC still holding the session does not park it;
+          // a carrier that is already detached (held for a resume) has no one to tell
+          if (core === undefined || !attached(socket) || !engine.active) { stop(closed); return; }
+          // the session can no longer be resumed: its secret, RID and MAC keys go now, before anything is queued or sent;
+          // only the live carrier's traffic cipher stays, for the drain
+          wipeResume();
+          // said before the socket closes: the PC ends the session instead of holding it for the window
+          engine.enqueueControl({ type: FrameType.GOAWAY, flags: 0, stream_id: 0, payload: { code: "shutdown", last_open_id: engine.stats.lastOpenId, drain_ms: 0 } });
+          void engine.flush().then(() => stop(closed));
+        } };
+      if (core) laneHosts.set(core, {
+        channel, adapter, rekeyEvery: rekeyInterval,
+        record: (data) => carried(data),
+        adopt: (next, carrier, peer, proof) => {
+          // the proof and the PC's replay, which its counts name, before either reaches the engine
+          adapter.grantReplay(peer.submitted);
+          adapter.acknowledge(peer.received);
+          carried(proof);
+          socket = next;
+          secure = carrier;
+          adapter.resume({ send: (data) => carrier.send(data) }, peer.received);
+        },
+        lost: (from) => stop(new MuxProtocolError("internal_error", "Relay socket closed"), 4000, from),
+      });
+      resolve(channel);
+    };
+    /** A record of the live carrier: counted as it decrypted, then handed on in order. */
+    const carried = (data: string | ArrayBuffer): void => {
+      adapter.inbound(data);
+      if (core) core.lastRecordAt = core.clock.now();
+      incoming = incoming.then(() => receive(data)).catch(failed);
+    };
+    // the negotiated suite is set at AUTH_OK; nothing reads this before the channel is handed over
+    let security: { readonly suite: number; readonly notice?: SuiteNotice } = { suite: 1 };
+    const historySaved = Promise.withResolvers<void>();
+    /** Shows `notice` (options.onSecurityNotice) and logs it; one that is shown once leaves the history only once it was shown. */
+    const deliver = (notice: SuiteNotice, history: SuiteHistory): void => {
+      security = { suite: security.suite, notice };
+      console.warn(`Ovis: the connection to PC ${offer.server_id} uses a weaker security suite (${notice})`);
+      if (!options.onSecurityNotice) return;
+      // a caller whose listener throws was not told: a notice owed stays owed
+      try { options.onSecurityNotice(notice); } catch (error) {
+        console.warn(`Ovis: the security notice for PC ${offer.server_id} could not be shown`, error instanceof Error ? error.name : error);
+        return;
+      }
+      if (notice !== "pc_suite_off") return;
+      enqueue(keyHistory(history, `${offer.server_id} ${device.server_public_key}`), offer.server_id, () => history.update(offer.server_id, device.server_public_key, (current) => {
+        if (current?.unshown !== notice) return undefined;
+        const { unshown: _shown, ...rest } = current;
+        return rest;
+      }));
+    };
+    /**
+     * Writes this connection's observation (kept on its row with admission) to the history after admission, never waited
+     * for: the notice, the move of `best` and the record's change are all decided on the history as it is when the store
+     * writes it (suite-history.ts applyObservation), so the record change logged and the notice shown are the ones stored.
+     */
+    const observe = (observation: SuiteObservation): void => {
+      const history = suiteHistory(options.store);
+      keyHistory(history, `${offer.server_id} ${device.server_public_key}`).waiting.set(observation.id, (outcome) => {
+        historySaved.resolve();
+        logRecordChange(offer.server_id, outcome.change);
+        for (const notice of outcome.notices) deliver(notice, history);
+      });
+      keyHistory(history, `${offer.server_id} ${device.server_public_key}`).pending.set(observation.id, observation);
+      writeObservations(options.store, history, offer.server_id, device.server_public_key);
     };
     const failed = (error: unknown): void => stop(error instanceof Error ? error : new Error(String(error)));
-    let rekeying = false;
+    let finalWelcome = false;
+    /** The interval the PC selected: every resumed carrier of this session rekeys at it too. */
+    let rekeyInterval: number | undefined;
     /**
-     * Turns rekey on as the final WELCOME that selects it is decrypted, not in the queue `receive` reads it from: the
-     * records behind it are decrypted before that queue gets to it, and the PC switched before it sent this WELCOME.
-     * Before HELLO went out `secure` is set, and only an answer to HELLO selects anything. A WELCOME that cannot be read
-     * or an interval that cannot be taken ends the attempt with the protected setup's close.
+     * Handles the final WELCOME as it is decrypted, not in the queue `receive` reads it from, for two things that cannot
+     * wait there. The strip check: a sign-in may still await its signature in that queue, and a close handled meanwhile
+     * would end the attempt as a lost socket that the transport tries again, where a changed offer is final. And rekey:
+     * the records behind this WELCOME are decrypted before that queue gets to it, and the PC switched before it sent it.
+     * Before HELLO went out `secure` is set, and only an answer to HELLO is final. A changed offer closes with 4012; a
+     * WELCOME that cannot be read, that selects the check without a digest, or names no interval for rekey closes with the
+     * protected setup's code.
      */
-    const rekeyOnWelcome = (data: string | ArrayBuffer): void => {
-      if (rekeying || phase === "ready" || phase === "closed" || typeof data === "string" || !secure) return;
+    const onFinalWelcome = (data: string | ArrayBuffer): void => {
+      if (finalWelcome || phase === "ready" || phase === "closed" || typeof data === "string" || !secure) return;
       const bytes = new Uint8Array(data);
       if (bytes[1] !== FrameType.WELCOME) return;
       try {
         const frame = decodeFrame(bytes);
-        if (frame.type !== FrameType.WELCOME || frame.payload.provisional || !frame.payload.features.includes(E2EE_REKEY)) return;
+        if (frame.type !== FrameType.WELCOME || frame.payload.provisional) return;
+        finalWelcome = true;
+        checkOffer(frame.payload);
+        if (!frame.payload.features.includes(E2EE_REKEY)) return;
         if (frame.payload.rekey_every === undefined) throw new MuxProtocolError("protocol_error", "The PC selected rekey without an interval");
-        rekeying = true;
+        rekeyInterval = frame.payload.rekey_every;
         secure.enableRekey(frame.payload.rekey_every);
       } catch (error) {
-        stop(error instanceof Error ? error : new Error(String(error)), PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE);
+        stop(error instanceof Error ? error : new Error(String(error)),
+          error instanceof SecurityOfferChangedError ? OFFER_CHANGED_CLOSE : PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE);
       }
     };
+    /**
+     * An event of the first socket that no longer speaks for the channel: the carrier was lost and the session is held
+     * for a resume, or a resumed carrier replaced it. Its close codes, errors and frames change nothing then.
+     */
+    const firstStale = (): boolean => phase === "ready" && !attached(firstSocket);
     socket.onclose = (event) => {
+      if (firstStale()) return;
       // said first: the secure channel's own close below would report a plain lost socket. Only the relay says it,
       // and only to a device that is pairing: the same code from a direct carrier's address (another host there, where
       // 4403 often means "forbidden") or to a sign-in is a lost socket like any other, so the race goes on to the relay
@@ -554,15 +841,16 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (event.code === 1013 && relayReportedAbsent && !heardPc) stop(new RelayPcOfflineError());
       transport.onclose?.(event.code, event.reason);
       stop(phase !== "assigned" ? new MuxProtocolError("internal_error", "Relay socket closed")
-        : direct === undefined && RELAY_REFUSALS.has(event.code) ? new RelayRefusedError(event.code) : new RelayUnreachableError(event.code));
+        : direct === undefined && RELAY_REFUSALS.has(event.code) ? new RelayRefusedError(event.code) : new RelayUnreachableError(event.code), 4000, firstSocket);
     };
     socket.onerror = () => {
+      if (firstStale()) return;
       const error = phase === "assigned" ? new RelayUnreachableError(null) : new MuxProtocolError("internal_error", "Relay socket failed");
       transport.onerror?.(error);
-      stop(error);
+      stop(error, 4000, firstSocket);
     };
     socket.onmessage = (event) => {
-      if (phase === "closed") return;
+      if (phase === "closed" || firstStale()) return;
       if (phase !== "assigned") {
         if (typeof event.data !== "string" && !(event.data instanceof ArrayBuffer)) {
           stop(new MuxProtocolError("protocol_error", "Invalid relay carrier frame"));
@@ -599,12 +887,18 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         // stop() can close the carrier before `await opened.promise` is reached, rejecting `opened` synchronously
         opened.promise.catch(() => {});
         const channel = await openClientSecureChannel(transport, {
-          daemonPublicKeyB64: offer.server_public_key,
+          daemonPublicKeyB64: offer.server_public_key, hybrid: options.noHybrid !== true,
+          ...offerResume ? { onResumeKey: (key: Uint8Array) => { ask = key; } } : {},
           events: {
             onopen: () => opened.resolve(),
-            onmessage: (data) => { rekeyOnWelcome(data); incoming = incoming.then(() => receive(data)).catch(failed); },
-            onerror: (error) => { opened.reject(error); stop(error); },
-            onclose: () => { const error = new MuxProtocolError("internal_error", "Secure relay channel closed"); opened.reject(error); stop(error); },
+            onmessage: (data) => {
+              onFinalWelcome(data);
+              if (phase !== "ready" && typeof data !== "string" && new Uint8Array(data)[1] === FrameType.AUTH_OK) countAtAuthOk = adapter.received + 1n;
+              carried(data);
+            },
+            // a failed protected handshake ends with its own close, 4002, which the vendor sends only after reporting it
+            onerror: (error) => { opened.reject(error); stop(error, secure?.isOpen() ? 4000 : PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE, firstSocket); },
+            onclose: () => { const error = new MuxProtocolError("internal_error", "Secure relay channel closed"); opened.reject(error); stop(error, 4000, firstSocket); },
           },
         });
         secure = channel;
@@ -616,21 +910,37 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         await opened.promise;
         if (!secure.isOpen()) return;
         const carrier = secure;
+        if (ask) {
+          const binding = channelBinding(carrier);
+          if (binding) resumeKeys = ResumeClient.fromHandshake(ask, binding);
+          else ask.fill(0);
+          ask = undefined;
+        }
         mux = new MuxEngine({
-          role: "client", send: (bytes) => carrier.send(bytes.slice().buffer),
+          role: "client", send: adapter.send,
           // Mux shutdown calls close before onClose(error). The latter closes the carrier with the actual reason.
           close: () => {},
-          clock: { now: () => performance.now(), setTimeout: (callback, ms) => {
-            const timer = setTimeout(() => {
-              if (phase === "ready") callback();
-              else stop(new RelayAdmissionTimeoutError(phase === "auth" ? "auth" : "welcome"));
-            }, ms);
-            return () => clearTimeout(timer);
-          } },
+          clock: adapter.clock,
           outboundWireByteLength: (bytes) => carrier.outboundWireByteLength(bytes.slice().buffer),
           routingOverhead: 0, maxWireMessageBytes: 65536, limits, requestTimeoutMs: options.requestTimeoutMs,
+          // an engine that fails or shuts down on its own: the resume secrets go before any stream's cleanup, and an
+          // engine held with no carrier cannot send its SESSION_ERROR or run its timer on a stopped clock: its parked
+          // send is released, so it finishes here
+          onEnding: () => {
+            wipeResume();
+            if (!adapter.live) adapter.end();
+          },
+          // a missed PONG on a live resumable session is its carrier's loss, as a close is: held for a resume, whatever
+          // order a wake's check and this deadline ran in, and its probe waits on (DESIGN 2.5, the clock answer)
+          onProbeExpired: () => {
+            const held = core;
+            if (closing || phase !== "ready" || held?.state !== "live" || !held.adapter.resumable) return false;
+            stop(new MuxProtocolError("timeout", "PONG timed out"), 4000, socket);
+            return core?.state === "suspended";
+          },
           onClose: (error) => stop(error),
         });
+        adapter.bind(mux, { send: (data) => carrier.send(data) });
         mux.receiveLargeMessages();
         await send({ type: FrameType.HELLO, flags: 0, stream_id: 0,
           payload: { protocol: "ovis-mux", versions: [1], features: [...hinted, LARGE_WS_MESSAGES, SERVER_TIME_HEADER, ...offered], required_features: opensAll ? [ACCOUNT_OPENS_ALL_FEATURE] : [] } });
@@ -638,6 +948,182 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
     };
     // the race read the relay's assignment on this socket already: the channel reads it as its first frame
     if (raced) socket.onmessage(new MessageEvent("message", { data: raced.assigned }));
+  });
+}
+
+/** The page's monotonic clock. */
+const pageClock: MuxClock = {
+  now: () => performance.now(),
+  setTimeout: (callback, ms) => {
+    const timer = setTimeout(callback, ms);
+    return () => clearTimeout(timer);
+  },
+};
+
+/** What a resume lane needs of the channel its attempt belongs to. */
+interface LaneHost {
+  readonly channel: RelayChannel;
+  readonly adapter: ResumeAdapter;
+  /** The session's rekey interval, for each resumed carrier from its first record. */
+  readonly rekeyEvery: number | undefined;
+  /** A record of the live carrier, once a lane's carrier is adopted. */
+  record(data: string | ArrayBuffer): void;
+  /** The proof arrived in time on `socket`: its carrier becomes the channel's live one (client step 7). */
+  adopt(socket: RelaySocket, carrier: SecureChannel, peer: ResumeAnswer, proof: string | ArrayBuffer): void;
+  /** The live carrier on `from` went. */
+  lost(from: RelaySocket): void;
+}
+const laneHosts = new WeakMap<ClientResume, LaneHost>();
+
+/** A relay's or a direct carrier's `assigned`, and what it said of the PC; null for anything else. */
+function assignment(data: unknown): { readonly pcOnline?: boolean } | null {
+  let value: unknown;
+  try { value = typeof data === "string" ? JSON.parse(data) : null; } catch { return null; }
+  if (typeof value !== "object" || value === null || !("type" in value) || value.type !== "assigned"
+    || !("connection_id" in value) || typeof value.connection_id !== "string" || !/^[0-9a-f]{32}$/.test(value.connection_id)) return null;
+  return "pc_online" in value && typeof value.pc_online === "boolean" ? { pcOnline: value.pc_online } : {};
+}
+
+/**
+ * One lane of a resume attempt (2.5 "What each end does", the client's steps): the socket the options name, its
+ * `assigned` read first, the attempt's request sent only then, and on the lane's answer the keys installed and the
+ * receipt sent. The attempt (relay-resume.ts) decides every step; this only moves bytes. Resolves with the attempt's
+ * channel once the PC's first record proved the resume on this lane.
+ */
+function openResumeLane(offer: RelayOffer, options: RelayChannelOptions, attempt: ClientResumeAttempt): Promise<RelayChannel> {
+  const host = laneHosts.get(attempt.session);
+  const direct = options.direct;
+  const lane = host ? attempt.lane(direct === undefined ? "relay" : "direct") : null;
+  if (!host || !lane) return Promise.reject(new RelayResumeMissedError());
+  const refuse = (error: Error): Promise<RelayChannel> => { lane.closed(); return Promise.reject(error); };
+  // a caller that already gave up gets no socket, no request and no answer
+  if (options.signal?.aborted) return refuse(new DOMException("Relay connection aborted", "AbortError"));
+  if (direct !== undefined && !isDirectCarrier(direct)) return refuse(new DirectCarrierUnusableError());
+  if (typeof offer.relay !== "string" || !isWssOrigin(offer.relay) || options.carrier !== undefined && !isWssOrigin(options.carrier)) return refuse(new UnsafeRelayDestinationError("relay"));
+  const socketFor = options.socket ?? ((address: string) => new WebSocket(address));
+  const first = options.carrier ?? offer.relay;
+  const candidates = direct === undefined && options.race === true
+    ? relayCandidates([first, offer.relay, ...options.extraRelays ?? []], host.channel.device.relays) : [first];
+  return new Promise<RelayChannel>((resolve, reject) => {
+    let settled = false;
+    let proven = false;
+    // the caller's signal owns the whole pending lane, through its race, its assignment, its answer and its proof: an
+    // abort ends the lane first, so nothing of it signs, sends or installs afterwards, and then closes its socket
+    const cancelled = (): void => {
+      lane.closed();
+      done(new DOMException("Relay connection aborted", "AbortError"));
+    };
+    options.signal?.addEventListener("abort", cancelled, { once: true });
+    const done = (outcome: RelayChannel | Error): void => {
+      if (settled) return;
+      settled = true;
+      options.signal?.removeEventListener("abort", cancelled);
+      if (outcome instanceof Error) reject(outcome);
+      else resolve(outcome);
+    };
+    // the lane whose record proved the attempt settles itself
+    attempt.onOver(() => {
+      if (proven || attempt.proven && attempt.taken?.lane === lane) return;
+      const code = lane.refusedWith;
+      done(code === undefined ? new RelayResumeMissedError() : new RelayResumeRefusedError(code));
+    });
+    const serve = (socket: RelaySocket, assignedFrame?: string): void => {
+      socket.binaryType = "arraybuffer";
+      let keyed: SecureChannel | undefined;
+      let answer: string | undefined;
+      let firstFrame = true;
+      lane.bind({
+        get readyState() { return socket.readyState; },
+        get named() { return socket.named; },
+        close: () => { keyed?.close(4000, "resume lane done"); socket.close(4000, "resume lane done"); },
+      });
+      const transport: Transport = {
+        send: (data) => {
+          if (socket.readyState !== OPEN) throw new MuxProtocolError("internal_error", "Relay socket is not open");
+          socket.send(data);
+        },
+        close: (code = 4000, reason = "") => socket.close(code, reason),
+        onmessage: null, onclose: null, onerror: null,
+      };
+      const ended = (): void => {
+        if (proven) { host.lost(socket); return; }
+        lane.closed();
+        done(new RelayResumeMissedError());
+      };
+      socket.onclose = (event) => { transport.onclose?.(event.code, event.reason); if (!keyed) ended(); };
+      socket.onerror = () => { transport.onerror?.(new Error("Relay socket failed")); if (!keyed) ended(); };
+      socket.onmessage = (event) => {
+        if (keyed) { transport.onmessage?.({ data: event.data, isBinary: typeof event.data !== "string" }); return; }
+        if (firstFrame) {
+          firstFrame = false;
+          const assigned = assignment(event.data);
+          // an observer reads this one frame and goes, whatever it is
+          if (lane.role === "observer") { lane.observed(assigned !== null); done(new RelayResumeMissedError()); return; }
+          if (assigned === null) { lane.invalid(); socket.close(4000, "resume lane done"); done(new MuxProtocolError("protocol_error", "Invalid relay assignment")); return; }
+          const request = lane.assigned(direct === undefined ? assigned.pcOnline : undefined);
+          if (request === null) { socket.close(4000, "resume lane done"); done(new RelayResumeMissedError()); return; }
+          try { socket.send(request); } catch { ended(); }
+          return;
+        }
+        if (lane.role === "observer") { lane.observed(false); done(new RelayResumeMissedError()); return; }
+        if (typeof event.data !== "string") { ended(); socket.close(4000, "resume lane done"); return; }
+        const refusal = parseResumeRefusal(event.data);
+        if (refusal !== null) {
+          if (lane.refused(refusal)) done(new RelayResumeRefusedError(refusal));
+          else { socket.close(4000, "resume lane done"); done(new RelayResumeMissedError()); }
+          return;
+        }
+        const taken = lane.answer(event.data);
+        if (taken.kind === "end") { done(new RelayResumeMissedError()); return; }
+        if (taken.kind === "ignored") return;
+        answer = event.data;
+        const carrier = openKeyedChannel(transport, {
+          role: "client", keys: taken.keys,
+          events: {
+            onmessage: (data) => {
+              if (proven) { host.record(data); return; }
+              // the gate of client step 7: whose record it is, then the deadline, before it is counted or handed on;
+              // only the PC's RECEIVED frame is its proof, and anything else ends the lane
+              if (!isReceipt(data)) { lane.closed(); return; }
+              if (!lane.firstRecord()) return;
+              proven = true;
+              host.adopt(socket, carrier, taken.peer, data);
+              done(host.channel);
+            },
+            onclose: () => ended(),
+            onerror: () => ended(),
+          },
+          // the same answer again is a repeat on a carrier whose keys are installed; other text closes that carrier
+          onText: (text) => { if (text !== answer) carrier.close(PROTECTED_RECORD_FAILED_CLOSE_CODE, "Unexpected text message"); },
+        });
+        if (host.rekeyEvery !== undefined) carrier.enableRekey(host.rekeyEvery);
+        keyed = carrier;
+        // the receipt: the first record under these keys, and all this lane sends before the PC's proof
+        void carrier.send(host.adapter.ownReceipt().slice().buffer).catch(() => {});
+      };
+      if (assignedFrame !== undefined) socket.onmessage(new MessageEvent("message", { data: assignedFrame }));
+    };
+    if (candidates.length > 1) {
+      // the race belongs to its lane until it picks a socket: it ends when the lane (a caller's abort among the ways)
+      // or the attempt ends, and never outlives the attempt's deadline
+      const race = new AbortController();
+      attempt.onOver(() => race.abort());
+      lane.bind({ readyState: 0, close: () => race.abort() });
+      const left = Math.max(0, Math.min(ASSIGNMENT_MS, attempt.deadline - attempt.session.clock.now()));
+      void raceRelays(offer.server_id, candidates, socketFor, left, race.signal, options.raceHeadStartMs, options.channel)
+        .then((raced) => {
+          if (lane.role === "ended") { raced.socket.close(4000, "relay race done"); done(new RelayResumeMissedError()); return; }
+          serve(raced.socket, raced.assigned);
+        }, (error: unknown) => {
+          lane.closed();
+          done(error instanceof Error ? error : new RelayUnreachableError(null));
+        });
+      return;
+    }
+    let socket: RelaySocket;
+    try { socket = socketFor(direct === undefined ? clientUrl(first, offer.server_id, options.channel) : new URL("/v1/ws?v=1", direct).href); }
+    catch { lane.closed(); done(new RelayUnreachableError(null)); return; }
+    serve(socket);
   });
 }
 

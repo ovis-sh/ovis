@@ -1,3 +1,4 @@
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/noise/symmetric-state.ts (Apache-2.0), modified by Ovis: split() also returns the third HKDF output, the resume key, clear() zeroes what a split leaves nothing of (also for a handshake that will not finish), mixKey() wipes the chaining key it replaces, and both HKDFs wipe their scratch and, on a throw, their outputs.
 import { sha256 } from "@noble/hashes/sha2.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { CipherState } from "./cipher-state.js";
@@ -26,6 +27,7 @@ export class SymmetricState {
 
   mixKey(inputKeyMaterial: Uint8Array): void {
     const [ck, tempK] = hkdf2(this.ck, inputKeyMaterial);
+    this.ck.fill(0);
     this.ck = ck;
     this.cipher.initializeKey(tempK);
   }
@@ -50,25 +52,71 @@ export class SymmetricState {
     return plaintext;
   }
 
-  split(): [CipherState, CipherState] {
-    const [k1, k2] = hkdf2(this.ck, EMPTY);
+  /**
+   * Split() with a third HKDF output (spec 4.3, num_outputs 3) beside the two transport keys. Outputs 1 and 2 are
+   * exactly upstream's; output 3 is the resume key, which the caller owns and zeroes.
+   */
+  split(): [CipherState, CipherState, Uint8Array] {
+    const [k1, k2, resume] = hkdf3(this.ck, EMPTY);
     const c1 = new CipherState();
     const c2 = new CipherState();
     c1.initializeKey(k1);
     c2.initializeKey(k2);
+    this.clear();
+    return [c1, c2, resume];
+  }
+
+  /** Zeroes the chaining key and clears the handshake cipher: done at a split, or when a handshake is abandoned. */
+  clear(): void {
     this.ck.fill(0);
     this.cipher.clear();
-    return [c1, c2];
+  }
+}
+
+/**
+ * Noise spec 4.3 HKDF with three outputs. The temporary key and the copies of earlier outputs are zeroed however it
+ * ends, and so are the outputs made so far when it throws.
+ */
+function hkdf3(chainingKey: Uint8Array, inputKeyMaterial: Uint8Array): [Uint8Array, Uint8Array, Uint8Array] {
+  const scratch: Uint8Array[] = [];
+  const outputs: Uint8Array[] = [];
+  const keep = (list: Uint8Array[], bytes: Uint8Array): Uint8Array => {
+    list.push(bytes);
+    return bytes;
+  };
+  try {
+    const tempKey = keep(scratch, hmac(sha256, chainingKey, inputKeyMaterial));
+    const output1 = keep(outputs, hmac(sha256, tempKey, new Uint8Array([0x01])));
+    const output2 = keep(outputs, hmac(sha256, tempKey, keep(scratch, concat(output1, new Uint8Array([0x02])))));
+    const output3 = keep(outputs, hmac(sha256, tempKey, keep(scratch, concat(output2, new Uint8Array([0x03])))));
+    return [output1, output2, output3];
+  } catch (error) {
+    for (const bytes of outputs) bytes.fill(0);
+    throw error;
+  } finally {
+    for (const bytes of scratch) bytes.fill(0);
   }
 }
 
 /** Noise spec §4.3 HKDF with two outputs: HMAC chain with 0x01 and 0x02 info bytes. */
 function hkdf2(chainingKey: Uint8Array, inputKeyMaterial: Uint8Array): [Uint8Array, Uint8Array] {
   const tempKey = hmac(sha256, chainingKey, inputKeyMaterial);
-  const output1 = hmac(sha256, tempKey, new Uint8Array([0x01]));
-  const output2 = hmac(sha256, tempKey, concat(output1, new Uint8Array([0x02])));
-  tempKey.fill(0);
-  return [output1, output2];
+  let output1: Uint8Array | undefined;
+  let input2: Uint8Array | undefined;
+  try {
+    const first = hmac(sha256, tempKey, new Uint8Array([0x01]));
+    output1 = first;
+    const second = concat(first, new Uint8Array([0x02]));
+    input2 = second;
+    return [first, hmac(sha256, tempKey, second)];
+  } catch (error) {
+    // Ovis: an output not handed to the caller is wiped with the scratch below
+    output1?.fill(0);
+    throw error;
+  } finally {
+    tempKey.fill(0);
+    input2?.fill(0);
+  }
 }
 
 export function concat(...parts: Uint8Array[]): Uint8Array {

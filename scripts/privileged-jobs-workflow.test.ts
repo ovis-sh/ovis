@@ -20,6 +20,8 @@ const REVIEWED_ACTIONS: Record<string, { fetchesArtifact: boolean }> = {
   "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8": { fetchesArtifact: false },
   "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6": { fetchesArtifact: false },
   "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1": { fetchesArtifact: false },
+  "github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934": { fetchesArtifact: false },
+  "github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934": { fetchesArtifact: false },
 };
 const reviewed = (uses: string): boolean => Object.hasOwn(REVIEWED_ACTIONS, uses);
 /** The actions setup-ci's own steps may use, each at the exact reference reviewed. */
@@ -33,6 +35,8 @@ const SETUP_CI_ACTIONS = [
 const LABEL_FORM = /^\$\{\{ inputs\.hosted_only && '([^']+)' \|\| (?:(?!\$\{\{|\}\}).)+ \}\}$/s;
 const NO_CACHE_FORM = /^\$\{\{ inputs\.hosted_only && 'none' \|\| (?:(?!\$\{\{|\}\}).)+ \}\}$/s;
 const MAC_PULL_REQUEST = "${{ fromJSON(matrix.os == 'macos-15' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_MAC_LABELS || toJSON(matrix.os)) }}";
+// remote-bundles.yml's bundle-linux: CI_LIGHT_LABELS for this repository's pull requests alone, else ubuntu-24.04
+const LINUX_PULL_REQUEST = "${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_LIGHT_LABELS || '\"ubuntu-24.04\"') }}";
 const NOT_FOR_PULL_REQUESTS = [/^github\.event_name != 'pull_request'$/, /^startsWith\(github\.ref, 'refs\/tags\/[^']*'\)$/];
 
 type Permissions = Record<string, string> | "read-all" | "write-all";
@@ -328,6 +332,8 @@ function runProblems(workflows: Workflows, root: string): string[] {
     const prefixed = typeof runsOn === "string" ? LABEL_FORM.exec(runsOn) : null;
     if (runsOn === MAC_PULL_REQUEST && hostedAxis(job, "os")) {
       for (const privileged of pullRequestProblems(workflows, root)) problems.add(`${where}: runs-on the pull-request Mac form in a run where a pull request can run the privileged job ${privileged}`);
+    } else if (runsOn === LINUX_PULL_REQUEST) {
+      for (const privileged of pullRequestProblems(workflows, root)) problems.add(`${where}: runs-on the pull-request Linux form in a run where a pull request can run the privileged job ${privileged}`);
     } else if (!hostedLiteral(job) && !(hostedOnly && prefixed !== null && GITHUB_HOSTED_LABELS.includes(prefixed[1]!))) {
       problems.add(`${where}: runs-on ${JSON.stringify(runsOn)} is neither a listed hosted label nor the hosted_only form under a call that passes hosted_only: true`);
     }
@@ -841,6 +847,25 @@ describe("a whole-run run (a Pages run, or one whose privileged job takes an art
     ].map((runsOn): [string, Workflows, string[]] => [`refuses another form: ${runsOn}`, macRun({ workflow_dispatch: {} }, PUBLISH, macBuild(runsOn)), [`rel.yml: rel.yml build: runs-on ${JSON.stringify(runsOn)} ${RUNS_ON}`]]),
   ];
   for (const [name, workflows, problems] of macCases) {
+    test(name, () => {
+      expect(wholeRunProblems(workflows)).toEqual(problems);
+    });
+  }
+
+  const linuxRun = (on: unknown, publish: AnyJob, runsOn: string = LINUX_PULL_REQUEST): Workflows => macRun(on, publish, { "runs-on": runsOn, steps: [{ uses: CHECKOUT }] });
+  const LINUX_IN_PR_RUN = (privileged: string): string => `rel.yml: rel.yml build: runs-on the pull-request Linux form in a run where a pull request can run the privileged job ${privileged}`;
+  const linuxCases: [string, Workflows, string[]][] = [
+    ["allows the pull-request Linux form where the publishing job runs for a tag only", linuxRun(PULL_REQUEST, { ...PUBLISH, if: "startsWith(github.ref, 'refs/tags/remote-v')" }), []],
+    ["refuses it where the publishing job has no condition", linuxRun(PULL_REQUEST, PUBLISH), [LINUX_IN_PR_RUN("rel.yml publish")]],
+    ["refuses it where the pull request term is inside an ||", linuxRun(PULL_REQUEST, { ...PUBLISH, if: "github.event_name != 'pull_request' || always()" }), [LINUX_IN_PR_RUN("rel.yml publish")]],
+    ...[
+      LINUX_PULL_REQUEST.replace(" && github.event.pull_request.head.repo.full_name == github.repository", ""),
+      LINUX_PULL_REQUEST.replace("github.event_name == 'pull_request'", "github.event_name != 'workflow_call'"),
+      LINUX_PULL_REQUEST.replace("vars.CI_LIGHT_LABELS", "vars.CI_SELF_HOSTED_LABELS"),
+      `${LINUX_PULL_REQUEST}-x`,
+    ].map((runsOn): [string, Workflows, string[]] => [`refuses another Linux form: ${runsOn}`, linuxRun({ workflow_dispatch: {} }, PUBLISH, runsOn), [`rel.yml: rel.yml build: runs-on ${JSON.stringify(runsOn)} ${RUNS_ON}`]]),
+  ];
+  for (const [name, workflows, problems] of linuxCases) {
     test(name, () => {
       expect(wholeRunProblems(workflows)).toEqual(problems);
     });

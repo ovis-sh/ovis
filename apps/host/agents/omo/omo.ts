@@ -1,10 +1,11 @@
 import { constants, fstatSync, closeSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync } from "node:fs";
+import { processEnviron } from "../../platform/process-env.ts";
 import { directoryEntries } from "../../platform/directory-entries.ts";
 import { uptime } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { paneProcessInfo } from "../../herdr/client.ts";
-import { recentProcessTable } from "../gjc/gjc-runtime.ts";
+import { recentProcessTable } from "../common/agent-processes.ts";
 import { processAlive, processStartedAt, processStartedAtAsync } from "../../platform/process-start.ts";
 import { descendantProcesses, type ProcessRow } from "../../platform/windows-processes.ts";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
@@ -159,11 +160,6 @@ export function omoAgentDir(environ: readonly string[] | null, home: string, cwd
     return resolve(cwd, expanded);
   }
   return defaultOmoAgentDir(home);
-}
-
-/** A process's environment as it started, where the system tells it (Linux). */
-export function processEnviron(pid: number): string[] | null {
-  try { return readFileSync(`/proc/${pid}/environ`, "utf8").split("\0"); } catch { return null; }
 }
 
 /**

@@ -10,46 +10,36 @@
  * (type, answer, manage) or only to watch. A durable enrollment is announced (`onPaired`) once
  * its write succeeded, so every other session can hear of a device it did not pair.
  */
-import { createHash, createPublicKey, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { compareAdmission, isRowOrigin, legacyOrigin, type RowOrigin } from "../../account/admission-order.ts";
+import { compareAdmission, legacyOrigin, type RowOrigin } from "../../account/admission-order.ts";
 import { type AccountBinding, type AccountClear, PcAccountState } from "../../account/pc-binding.ts";
-import { isAccountId } from "../../../../packages/crypto/account-records.ts";
 import { blockMade, saveLocalRevokes } from "../../account/legacy-state.ts";
 import { RevokeAllIntent } from "../../account/revoke-all-intent.ts";
 import type { AccessAnswer, AccountRow, AccountRowSource, ListCommit } from "../../account/account-devices.ts";
-import { accountOpensAll, OVIS_ACCOUNT_OPENS_ALL } from "../../../../packages/protocol/account-devices-api.ts";
 import { accountDeviceId, AccountRecordError, isIsoTime, parseAccountRecord, type AddRecord, type RemoveRecord } from "../../../../packages/crypto/account-records.ts";
 import { verifyRelayProof } from "../../relay/auth-proof.ts";
 import { logAccess, type ClearReason } from "../../platform/connection-diagnostics.ts";
-import { deviceKindFromUserAgent, inferDeviceKind, isDeviceKind, type DeviceKind } from "../../../../packages/protocol/access.ts";
-import { type AccountPairing, type AccountPairingEnd, type AccountPairingState, type AccountPairingTurnedAway, type DevicePairedEvent, type DeviceRemovedEvent, type DevicePairToken, type DeviceRole, type DevicesRevokedAll, type PairedDevice, type DeviceConnection, STREAM_COOKIE_PREFIX } from "../../../../packages/protocol/protocol.ts";
+import { inferDeviceKind, type DeviceKind } from "../../../../packages/protocol/access.ts";
+import { type AccountPairing, type AccountPairingEnd, type AccountPairingState, type AccountPairingTurnedAway, type DevicePairedEvent, type DeviceRemovedEvent, type DeviceRole, type PairedDevice, STREAM_COOKIE_PREFIX } from "../../../../packages/protocol/protocol.ts";
 import type { MuxClock } from "../../../../packages/mux/relay-mux-engine.ts";
 import { ownerAccess, type Access } from "./access.ts";
-import { listedDevices, managesDevices } from "./listed-devices.ts";
-import { COOKIE_MAX_AGE_SECONDS, DEVICE_COOKIE_CLEARED, deviceCookie, isSecureRequest, noContent, parseCookies } from "./auth.ts";
-import { badRequest, isJsonObject, jsonResponse, setRequestRoute } from "../../platform/http.ts";
-import { sameOrigin } from "./machine-security.ts";
-import { privateStateRefusal, writePrivateState } from "../../platform/private-state.ts";
-import { STABLE_NODE_ID } from "./tailscale.ts";
+import { COOKIE_MAX_AGE_SECONDS, parseCookies } from "./auth.ts";
+import { isJsonObject } from "../../platform/http.ts";
+import { writePrivateState } from "../../platform/private-state.ts";
 import type { TailnetNodes } from "./tailnet-nodes.ts";
+import { DeviceRevocations, type RevocationPorts } from "./device-revocations.ts";
+import { CODE_TTL_MS, DevicePairing, PAIRING_LINK_MS, same, type PairingPorts } from "./device-pairing.ts";
+import { readDeviceRegistry, type AccountTombstone, parseTombstones, type StoredDevice, type BeforeMove, type JoinedBy, isRelayPublicKey, pairedAfterRemoval, keepsPairingOnUnlist, pairedHere } from "./device-registry.ts";
 
-/** How long a pairing code pairs new devices. */
-export const CODE_TTL_MS = 10 * 60_000;
-const CODE_ATTEMPTS = 5;
+export { CODE_TTL_MS, DeviceGoneError, DeviceReadOnlyError, PAIRING_LINK_MS, PAIRING_USES, PairingFinishingError, PairingGoneError, PairingRateLimitedError, PcInAccountError } from "./device-pairing.ts";
+
 const LAST_SEEN_WRITE_MS = 60_000;
 const UNCONFIRMED_FIRST_PAIR_LIMIT = 8;
 const LABEL_MAX = 48;
-const PAIRING_WINDOW_MS = 10 * 60_000;
-/** A device that paired with a code made for a PC in no account has this long to link itself into an account. */
-export const PAIRING_LINK_MS = 30_000;
-/** The pairings one such code takes: each makes a row that waits to link, and nothing gives one back. */
-export const PAIRING_USES = 5;
 /** The links one waiting row may send; the next turns it away. */
 const WAITING_LINKS = 5;
-/** Codes made for an account that ended, kept for a read of how they ended (accountPairingState): the latest ones. */
-const ENDED_ACCOUNT_CODES = 8;
 
 /** A clock that only moves forward, never the PC's wall clock: what a waiting row's time is counted on (DeviceStore.useClock). */
 const MONOTONIC: MuxClock = {
@@ -62,45 +52,11 @@ const MONOTONIC: MuxClock = {
   },
 };
 
-export class PairingRateLimitedError extends Error {
-  readonly code = "pairing_rate_limited";
-  constructor(readonly retryAfter: number) {
-    super("Too many pairing attempts; try again later");
-  }
-}
-
-/**
- * The paired device a request came from is paired no more: it was revoked while the request was on its way (a relay
- * round trip, a look-up of who asks). It gets no pairing code: a code held by a device that is already gone is one
- * no revoke ends.
- */
 /** A link would replace a key approved on this PC's screen, from an app that did not ask to (T7): nothing changed. */
 export class ReplacementNeedsAppError extends Error {
   constructor() { super("Replacing a key approved on this PC's screen needs an app that shows the replacement's fingerprint"); }
 }
 
-export class DeviceGoneError extends Error {
-  readonly code = "unauthorized";
-  constructor() {
-    super("this device is no longer paired");
-  }
-}
-
-/**
- * The paired device a request came from may only watch by now: it was made one while the request was on its way (a
- * relay round trip). It gets no pairing code either: holding one is a driver's right.
- */
-export class DeviceReadOnlyError extends Error {
-  readonly code = "read_only";
-  constructor() {
-    super("this device can only watch");
-  }
-}
-
-/**
- * This PC is in an account, so no code is made that would put it in one (DeviceStore.pairingForNoAccount): a device
- * joins a PC that has members by signing in to their account, with a member's approval (docs/account.md).
- */
 /** The final admission guard refused (G3): the PC is locked or closed to the key. Nothing was written. */
 /** What a key confirm proves to the admission guard: that code's reserved key, confirmed on this PC's screen or by ovis recover. */
 export interface ConfirmProof { readonly codeId: string; readonly key: string; readonly source: "screen" | "recover"; readonly recoveredOver?: readonly string[] }
@@ -117,116 +73,6 @@ export type KeyRemovedCause = "revoke" | "remove" | "block" | "revoke_all";
 
 export class AdmissionRefusedError extends Error {
   constructor() { super("This PC admits no new device while a lock, a block or a freeze stands"); }
-}
-
-export class PcInAccountError extends Error {
-  readonly code = "in_account";
-  constructor() {
-    super("This PC is already in an Ovis account. Sign in to that account on the device to add it.");
-  }
-}
-
-/**
- * An offer named the code it is to carry by its id (`x-ovis-pairing`), and that code is no longer the one pending, or
- * not one the offer can carry: no code is started, and the one pending stays as it was (pairingForAccount).
- */
-export class PairingGoneError extends Error {
-  readonly code = "pairing_gone";
-  constructor() {
-    super("The code this offer names is no longer the one pending on this PC; no new code was made.");
-  }
-}
-
-/**
- * The relay tab's code is past its ten minutes while a device that paired with it in time may still link: no new code
- * is made, since one would end that device's pairing. `retryAfter`: the seconds until the last such device's time to
- * link is over.
- */
-export class PairingFinishingError extends Error {
-  readonly code = "pairing_finishing";
-  constructor(readonly retryAfter: number) {
-    super("A device that paired with this PC's code is still linking; a new code follows once it is done.");
-  }
-}
-
-/** Canonical base64url SPKI containing a public P-256 key, never private key material. */
-function isRelayPublicKey(value: unknown): value is string {
-  if (typeof value !== "string" || value.length > 256 || !/^[A-Za-z0-9_-]+$/.test(value)) return false;
-  const bytes = Buffer.from(value, "base64url");
-  if (bytes.toString("base64url") !== value) return false;
-  try {
-    const key = createPublicKey({ key: bytes, format: "der", type: "spki" });
-    return key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === "prime256v1"
-      && key.export({ format: "der", type: "spki" }).equals(bytes);
-  } catch (error) {
-    if (error instanceof Error) return false;
-    throw error;
-  }
-}
-
-export interface BeforeMove {
-  readonly account: string;
-  readonly at: string;
-  readonly listed?: true;
-  readonly origin_day?: string;
-  readonly last_signin_day?: string | null;
-}
-
-export interface StoredDevice {
-  id: string;
-  label: string;
-  role: DeviceRole;
-  kind?: DeviceKind;
-  token_hash: string;
-  relay_public_key?: string;
-  created_at: string;
-  last_seen_at: string | null;
-  account?: string;
-  before_move?: BeforeMove;
-  /** the account member on this PC that approved it from another device; absent when this PC or a code admitted it */
-  added_by?: string;
-  linked_at?: string;
-  /**
-   * whether a `link` gave the row a key other than the one it was paired with here; false when every link kept
-   * the paired key (the usual link, which only joins the account). Absent on a row never linked, and on one linked
-   * before this was recorded: that one counts as kept, as it did then.
-   */
-  link_moved_key?: boolean;
-  /** the signed `add` that let this row in, as received: /api/account/status lists it for a client to hand on */
-  account_add?: unknown;
-  /**
-   * the account whose member approved the pairing that made the row, as it stood then: a remote approval, or a code a
-   * member started (and still was a member of that account when the code was used); `added_by` names that member.
-   * Absent when `added_by` names a starter that was no member then, and on every other row. Only a link into this same
-   * account counts as the member's (linkAccountKey): any other is on the device's own word.
-   */
-  member_approved_in?: string;
-  /**
-   * how a `link` made the row a member (docs/account.md, "How a device joined"): set once, by the link that took it from
-   * no account into one, and kept by every later link. Absent on a row that became a member before this was recorded,
-   * and on one an account member's signature (`add`) or approval (`member_approved_in`, for that account) stands behind. A value this PC does
-   * not know is kept as it is and counts as `word`.
-   */
-  joined_by?: JoinedBy;
-  /** where this PC admitted the row from, and its place in this PC's own order (server/account/admission-order.ts) */
-  origin?: RowOrigin;
-  /** A clock-ahead legacy stamp has no authority, even after the clock catches up. */
-  untrusted_created_at?: string;
-  /** Cookie paired locally during this binding's service opt-out. It has a normal admission number. */
-  off_pair_binding?: string;
-  /** Service lines in force when the owner recovered this key here; never covers a later freeze. */
-  recovered_over?: readonly string[];
-  invalid_origin?: true;
-  /** a copy a sibling merge brought into this dir with the release flag on: no row of this dir's own, never legacy (T50) */
-  imported?: true;
-  /** A promoted list admission keeps the original notice ID until its hold ends. */
-  held?: string;
-  /** A promoted admission's open notice when the member no longer carries a hold. */
-  carried_notice?: string;
-  /** the account removals of its key that its pairing on this PC knew, and stands over (P13) */
-  paired_over?: string[];
-  /** the Tailscale StableNodeIDs its own credential arrived from, oldest first: removing the row keeps them out (tailnet-nodes.ts) */
-  tailnet_nodes?: string[];
 }
 
 /** The row as a plain pairing of this PC: every field that made it a member of an account goes. */
@@ -272,21 +118,6 @@ export function markBeforeMove(row: StoredDevice, mark: BeforeMove): StoredDevic
   return { ...withoutMembership(row), before_move: mark };
 }
 
-function isBeforeMove(value: unknown): value is BeforeMove {
-  const day = (value: unknown): boolean => typeof value === "string" && isIsoTime(`${value}T00:00:00.000Z`);
-  return isJsonObject(value) && typeof value.account === "string" && isAccountId(value.account)
-    && isIsoTime(value.at) && (value.listed === undefined || value.listed === true)
-    && (value.origin_day === undefined || day(value.origin_day))
-    && (value.last_signin_day == null || day(value.last_signin_day));
-}
-
-/**
- * `code`: the row paired with a code made for a PC in no account and linked into the account that code held it to, on
- * a PC from before such a link needed the account's word; `service`: such a code was alive and the account service
- * vouched for the key the row took (records.ts applyLink);
- * `word`: any other link, on the device's own word.
- */
-export type JoinedBy = "code" | "service" | "word";
 /** The marks of a member something other than the device itself vouched for: every other mark is its own word. */
 export const VOUCHED: ReadonlySet<unknown> = new Set<JoinedBy>(["code", "service"]);
 
@@ -304,6 +135,50 @@ interface UnconfirmedFirstPair {
   expires: number;
   origin: readonly string[];
 }
+
+/** The DeviceStore's mutable state, one object the store owns and hands to its collaborators (device-revocations.ts). */
+export interface DeviceStoreState {
+  devices: StoredDevice[];
+  /** when the first device was paired: from then on, only this PC, the owner's login, a device or the token get in */
+  gateClosedAt: string | null;
+  /** First-pair cookies are not devices, and do not close the gate, until one returns. */
+  unconfirmedFirstPairs: UnconfirmedFirstPair[];
+  readonly revocations: Map<string, Set<(waiting?: true) => void>>;
+  readonly revokeAllListeners: Set<() => void>;
+  /** Keys whose deny could not be written this run: their rows stay on disk, out of every session here (P8). */
+  readonly failedDenies: Set<string>;
+  /** Rows, keyed or not (cookie rows), whose removal was not written this run: out until their own removal lands (P8). */
+  readonly failedRows: Set<string>;
+  /** A deny that could not reach the disk (P8 step 1): only this PC itself gets in until one is written. */
+  denyProblem: string | null;
+  /** A restored file is not part of this process's view until the next open. */
+  waitingForListedRestore: boolean;
+  revokeAllIntent: RevokeAllIntent | null;
+  /** The code pending (PendingCode), or null. */
+  pending: PendingCode | null;
+  readonly pairingEndedListeners: Set<(codeId: string) => void>;
+  /** How the latest codes made for an account ended, newest last: ENDED_ACCOUNT_CODES at most, in memory only. */
+  endedAccountCodes: Extract<AccountPairingState, { state: "ended" }>[];
+  /** What a row that waits to link, and the redemption of a code, is bounded on (useClock). */
+  clock: MuxClock;
+  codeIssues: number[];
+  readonly relayFailures: Record<PairingFailurePath, { at: number[]; blockedUntil: number }>;
+  readonly codeStarts: Set<() => void>;
+}
+
+/**
+ * `remote`: started through the relay, so it never lets a removed key back in; `startedBy`: the account
+ * member that started it there, whose addition the new device then is; `holders`: the paired devices that
+ * started it or were handed it, on any transport. It ends when one of them is revoked (`revoke`).
+ * `open`: started by a request the open LAN alone let in (access.ts `via: "open"`), so it ends when the gate closes;
+ * `noAccountOnly`: made to put this PC in an account (pairingForNoAccount), so it ends when the PC is in one;
+ * `waiting`: what such a code holds, the devices that paired with it through the relay and have not linked;
+ * `id`: names the code to a caller that ends or reads it (endPairing, accountPairingState);
+ * `named`: such a code made for one account (startAccountPairing), whose waiting devices are taken into it alone;
+ * `expires`: the wall-clock end of its ten minutes, which its `expires_at` shows; `deadline`: the same end on the
+ * store's clock, which only moves forward; `over`: set the first time either says its ten minutes are over (codeOver)
+ */
+export interface PendingCode { code: string; id: string; expires: number; deadline: number; over?: true; attempts: number; lanAttempts?: number; remote: boolean; startedBy: string | null; approvedIn?: string; memberRequired: boolean; ownPc?: boolean; open?: boolean; noAccountOnly?: boolean; atPc?: true; holders: Set<string>; waiting?: WaitingRows; named?: { readonly account: string }; issuedUnder?: string; reserved?: Map<string, { readonly key: string; readonly how: "code" | "qr" }>; cancelExpiry?: () => void }
 
 /**
  * A browser's stream keys (shared/protocol.ts, "Browser stream keys"): HttpOnly cookies named
@@ -325,11 +200,6 @@ export function streamKeys(request: Request): string[] {
     if (keys.length === STREAM_KEYS_MAX) break;
   }
   return keys;
-}
-
-/** The request names `application/json` among the types it accepts: a browser's fetch sends `*\/*` and never asks. */
-function acceptsJson(request: Request): boolean {
-  return (request.headers.get("accept") ?? "").split(",").some((type) => type.split(";")[0]!.trim().toLowerCase() === "application/json");
 }
 
 export function newStreamKey(): string {
@@ -372,81 +242,11 @@ export interface LinkArrival {
 }
 
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
-const same = (left: string, right: string) => {
-  const a = Buffer.from(left);
-  const b = Buffer.from(right);
-  return a.length === b.length && timingSafeEqual(a, b);
-};
 
 export function normalizeLabel(value: unknown, fallback: string): string {
   const label = typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, LABEL_MAX) : "";
   return label || fallback;
 }
-
-export function isDeviceRole(value: unknown): value is DeviceRole {
-  return value === "drive" || value === "watch";
-}
-
-/**
- * `placeholder`: written only to close the gate where there was no registry (state-merge.ts); it says
- * nothing about which devices were revoked. The store's next save drops the mark.
- */
-export type DeviceRegistry = { kind: "missing" } | { kind: "ok"; gateClosedAt: string | null; devices: StoredDevice[]; placeholder: boolean } | { kind: "bad" };
-
-export function readDeviceRegistry(path: string, opensAll = accountOpensAll(process.env[OVIS_ACCOUNT_OPENS_ALL])): DeviceRegistry {
-  // one another account could write is as unreadable as a damaged one: the gate stays closed
-  const refused = privateStateRefusal(path);
-  if (refused !== null) {
-    console.error(`devices.json is not trusted: ${refused}`);
-    return { kind: "bad" };
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "missing" } : { kind: "bad" };
-  }
-  return parseDeviceRegistry(parsed, opensAll);
-}
-
-export function parseDeviceRegistry(parsed: unknown, opensAll: boolean): Exclude<DeviceRegistry, { kind: "missing" }> {
-  if (!isJsonObject(parsed) || !Array.isArray(parsed.devices)
-    || !(parsed.gate_closed_at === null || typeof parsed.gate_closed_at === "string")
-    || !parsed.devices.every((d) => isJsonObject(d) && typeof d.id === "string"
-      && typeof d.token_hash === "string" && isDeviceRole(d.role)
-      && (d.relay_public_key === undefined || isRelayPublicKey(d.relay_public_key))
-      && typeof d.label === "string" && typeof d.created_at === "string"
-      && (d.last_seen_at === null || typeof d.last_seen_at === "string")
-      && (d.account === undefined || typeof d.account === "string")
-      && (d.before_move === undefined || (d.account === undefined && isBeforeMove(d.before_move)))
-      && (d.added_by === undefined || typeof d.added_by === "string")
-      && (d.linked_at === undefined || typeof d.linked_at === "string")
-      && (d.link_moved_key === undefined || typeof d.link_moved_key === "boolean")
-      && (d.imported === undefined || d.imported === true)
-      && (d.invalid_origin === undefined || d.invalid_origin === true)
-      && (d.off_pair_binding === undefined || (typeof d.off_pair_binding === "string" && /^[0-9a-f]{32}$/.test(d.off_pair_binding)))
-      && (d.recovered_over === undefined || Array.isArray(d.recovered_over) && d.recovered_over.every(id => typeof id === "string" && /^(?:f:)?[0-9a-f]{64}$/.test(id)))
-      && (d.untrusted_created_at === undefined || typeof d.untrusted_created_at === "string")
-      && (d.account_add === undefined || isJsonObject(d.account_add))
-      && (!opensAll || (d.held === undefined || (typeof d.held === "string" && /^[0-9a-f]{32}$/.test(d.held)))
-        && (d.carried_notice === undefined || (typeof d.carried_notice === "string" && /^[0-9a-f]{32}$/.test(d.carried_notice))))
-      && (d.paired_over === undefined || (Array.isArray(d.paired_over) && d.paired_over.every((id) => typeof id === "string")))
-      && (d.tailnet_nodes === undefined || (Array.isArray(d.tailnet_nodes) && d.tailnet_nodes.every((id) => typeof id === "string" && STABLE_NODE_ID.test(id))))
-      )) return { kind: "bad" };
-  // an origin that cannot be read is no age (P22): the row stays, without it
-  const devices = (parsed.devices as StoredDevice[]).map((d) => d.origin === undefined || isRowOrigin(d.origin) ? d
-    : (({ origin: _unreadable, ...rest }) => ({ ...rest, invalid_origin: true as const }))(d))
-    // a kind only labels the row (a later version may add one): an unknown one is dropped, never a reason to close the gate
-    .map((d) => d.kind === undefined || isDeviceKind(d.kind) ? d : (({ kind: _unknown, ...rest }) => rest)(d));
-  return { kind: "ok", gateClosedAt: parsed.gate_closed_at, devices, placeholder: parsed.placeholder === true && parsed.devices.length === 0 };
-}
-
-/**
- * A key removed through the account, kept in `account-tombstones.json` beside devices.json; `records`
- * are the signed `remove`s that removed it, as received, one per signer (at most
- * TOMBSTONE_RECORDS_MAX), which a client relays to a PC it enrolls (#2956).
- */
-export interface AccountTombstone { key: string; account: string; record_id: string; removed_at: string; records?: unknown[] }
 
 function tombstoneApplies(tombstone: AccountTombstone, before?: BeforeMove): boolean {
   return before === undefined || tombstone.record_id === "local" || tombstone.account === before.account;
@@ -465,14 +265,6 @@ function withRecords(records: readonly unknown[] | undefined, more: readonly unk
   return kept.length ? kept : undefined;
 }
 
-/** The same file shape for startup recovery, without opening a DeviceStore. */
-export function parseTombstones(value: unknown): AccountTombstone[] | null {
-  if (!isJsonObject(value) || (value.v !== 1 && value.v !== 2) || !Array.isArray(value.tombstones)
-    || !value.tombstones.every((t) => isJsonObject(t) && typeof t.key === "string" && typeof t.account === "string"
-      && typeof t.record_id === "string" && typeof t.removed_at === "string" && (t.records === undefined || Array.isArray(t.records)))) return null;
-  return value.tombstones as AccountTombstone[];
-}
-
 /** Null for a file that exists and will not parse; an absent file holds no tombstones. */
 function readTombstones(path: string): AccountTombstone[] | null {
   let parsed: unknown;
@@ -487,7 +279,7 @@ function readTombstones(path: string): AccountTombstone[] | null {
  * A device that paired with a code made for a PC in no account and has not linked: in memory only, never in
  * devices.json, and shown to its own relay session alone (DeviceStore.sessionRow).
  */
-interface ProvisionalRow {
+export interface ProvisionalRow {
   /** a screen or recover confirm of its key (T72): its link admits it with that origin */
   readonly confirmed?: { readonly proof: ConfirmProof; readonly how: "code" | "qr" };
   readonly id: string;
@@ -506,7 +298,7 @@ interface ProvisionalRow {
 }
 
 /** What a code made for a PC in no account holds besides its six digits: the pairings it still takes, and the rows that wait to link. */
-interface WaitingRows {
+export interface WaitingRows {
   usesLeft: number;
   readonly rows: Map<string, ProvisionalRow>;
   /** Once confirmed, only this row can use the code to join; its link window stays open. */
@@ -527,36 +319,6 @@ export function futureLegacyPairing(row: StoredDevice, now: number): boolean {
   return !row.imported && (row.origin?.from === "legacy" || unnumberedPairing(row)) && isIsoTime(row.created_at) && Date.parse(row.created_at) > now + DAY_MS;
 }
 
-/**
- * Whether the row is a pairing of its current key made on this PC (a code, or a comparison approved here): not a
- * row an account record or a remote approval made (`added_by`), and not one a `link` moved onto the key from the
- * key it was paired with, which never paired this key here. A link that kept the paired key changes nothing.
- */
-function pairedHere(device: StoredDevice): boolean {
-  return device.added_by === undefined && device.link_moved_key !== true;
-}
-
-/**
- * A row a first-link code of this PC paired, whose link kept the key that code admitted: it was numbered as it linked
- * (`link`), by no member, and its key never moved. The credential is this PC's own; its membership is the account's.
- */
-function keptFirstLinkKey(row: StoredDevice): boolean {
-  const origin = row.origin;
-  return origin?.from === "remote" && origin.how === "link" && origin.by === null && row.link_moved_key === false;
-}
-
-function keepsPairingOnUnlist(row: StoredDevice): boolean {
-  const origin = row.origin;
-  return !row.imported && !row.invalid_origin && (origin?.from === "pc" || (pairedHere(row) && row.account_add === undefined &&
-    (origin?.from === "legacy" || (origin?.from === "remote" && (origin.how === "code" || origin.how === "digits") && origin.by === null) || keptFirstLinkKey(row))));
-}
-
-/** An account removal signed before this independent local pairing cannot revoke the replacement credential. */
-export function pairedAfterRemoval(row: StoredDevice, issuedAt: string): boolean {
-  return row.before_move === undefined && keepsPairingOnUnlist(row) && row.untrusted_created_at !== row.created_at
-    && Date.parse(row.created_at) > Date.parse(issuedAt);
-}
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** What a thrown value says, for a log line; a value that cannot be told says so. */
@@ -568,44 +330,22 @@ export const PENDING_PER_CODE = 5;
 const tailnetNodesOf = (rows: readonly StoredDevice[]): string[] => [...new Set(rows.flatMap((d) => d.tailnet_nodes ?? []))];
 
 export class DeviceStore {
-  private devices: StoredDevice[] = [];
-  /** when the first device was paired: from then on, only this PC, the owner's login, a device or the token get in */
-  private gateClosedAt: string | null = null;
-  /**
-   * `remote`: started through the relay, so it never lets a removed key back in; `startedBy`: the account
-   * member that started it there, whose addition the new device then is; `holders`: the paired devices that
-   * started it or were handed it, on any transport. It ends when one of them is revoked (`revoke`)
-   */
-  /**
-   * `open`: started by a request the open LAN alone let in (access.ts `via: "open"`), so it ends when the gate closes;
-   * `noAccountOnly`: made to put this PC in an account (pairingForNoAccount), so it ends when the PC is in one;
-   * `waiting`: what such a code holds, the devices that paired with it through the relay and have not linked;
-   * `id`: names the code to a caller that ends or reads it (endPairing, accountPairingState);
-   * `named`: such a code made for one account (startAccountPairing), whose waiting devices are taken into it alone;
-   * `expires`: the wall-clock end of its ten minutes, which its `expires_at` shows; `deadline`: the same end on the
-   * store's clock, which only moves forward; `over`: set the first time either says its ten minutes are over (codeOver)
-   */
-  private pending: { code: string; id: string; expires: number; deadline: number; over?: true; attempts: number; lanAttempts?: number; remote: boolean; startedBy: string | null; approvedIn?: string; memberRequired: boolean; ownPc?: boolean; open?: boolean; noAccountOnly?: boolean; atPc?: true; holders: Set<string>; waiting?: WaitingRows; named?: { readonly account: string }; issuedUnder?: string; reserved?: Map<string, { readonly key: string; readonly how: "code" | "qr" }>; cancelExpiry?: () => void } | null = null;
-  private readonly pairingEndedListeners = new Set<(codeId: string) => void>();
-  /** How the latest codes made for an account ended, newest last: ENDED_ACCOUNT_CODES at most, in memory only. */
-  private endedAccountCodes: Extract<AccountPairingState, { state: "ended" }>[] = [];
-  /** What a row that waits to link, and the redemption of a code, is bounded on (useClock). */
-  private clock: MuxClock = MONOTONIC;
-  private codeIssues: number[] = [];
-  private readonly relayFailures: Record<PairingFailurePath, { at: number[]; blockedUntil: number }> = {
-    code: { at: [], blockedUntil: 0 }, account: { at: [], blockedUntil: 0 }, vouched: { at: [], blockedUntil: 0 }, lan: { at: [], blockedUntil: 0 },
+  private readonly state: DeviceStoreState = {
+    devices: [], gateClosedAt: null, unconfirmedFirstPairs: [], revocations: new Map(), revokeAllListeners: new Set(),
+    failedDenies: new Set(), failedRows: new Set(), denyProblem: null, waitingForListedRestore: false, revokeAllIntent: null,
+    pending: null, pairingEndedListeners: new Set(), endedAccountCodes: [], clock: MONOTONIC, codeIssues: [],
+    relayFailures: { code: { at: [], blockedUntil: 0 }, account: { at: [], blockedUntil: 0 }, vouched: { at: [], blockedUntil: 0 }, lan: { at: [], blockedUntil: 0 } },
+    codeStarts: new Set(),
   };
-  /** First-pair cookies are not devices, and do not close the gate, until one returns. */
-  private unconfirmedFirstPairs: UnconfirmedFirstPair[] = [];
+  /** The pairing-code group (device-pairing.ts), made with the state: usable before the constructor hands this store to anything. */
+  private readonly pairing = new DevicePairing(this.state, this.pairingPorts());
+  private readonly revoking = new DeviceRevocations(this.state, this.revocationPorts());
   private readonly path: string;
-  private readonly revocations = new Map<string, Set<(waiting?: true) => void>>();
   private readonly relinks = new Map<string, Set<(sessionId: string) => void>>();
   /** keys waiting to replace a screen-approved key, by row (T72): in memory only, so a restart drops them (P22) */
   private readonly replacements = new Map<string, { key: string; account: string; at: number; challenge: string; sessionId: string; vouched: boolean; ownWord: boolean; waitingRow?: true }>();
-  private readonly revokeAllListeners = new Set<() => void>();
   private readonly gateListeners = new Set<() => void>();
   private readonly pairings = new Set<(event: DevicePairedEvent, origin: readonly string[]) => void>();
-  private readonly codeStarts = new Set<() => void>();
   private readonly removals = new Set<(event: DeviceRemovedEvent, key: string | undefined) => void>();
   private readonly tombstonePath: string;
   private readonly pendingTombstonePath: string;
@@ -633,13 +373,8 @@ export class DeviceStore {
   private readonly siblingLegacyCredential?: (row: StoredDevice) => boolean;
   private readonly listedChanges = new Set<() => void>();
   private readonly keyRemovedListeners = new Set<(key: string, cause: KeyRemovedCause) => void>();
-  /** A deny that could not reach the disk (P8 step 1): only this PC itself gets in until one is written. */
-  private denyProblem: string | null = null;
   private readonly revokeAllPath: string;
   private readonly stateDirPath: string;
-  private readonly revokeAllIntent: RevokeAllIntent | null;
-  /** A restored file is not part of this process's view until the next open. */
-  private waitingForListedRestore = false;
   constructor(stateDir: string, blocked: string | null = null, accountBlocked: string | null = null, account: { pc?: PcAccountState | null; joinedRows?: AccountRowSource | ((devices: DeviceStore) => AccountRowSource | null) | null; foreignSibling?: boolean; siblingLegacyCredential?: (row: StoredDevice) => boolean } = {}) {
     this.joinedRows = typeof account.joinedRows === "function" ? account.joinedRows(this) : account.joinedRows ?? null;
     this.pc = account.pc ?? null;
@@ -662,8 +397,8 @@ export class DeviceStore {
     } else this.tombstones = [...tombstones, ...pending.filter((t) => !tombstones.some((own) => own.key === t.key))];
     const read = readDeviceRegistry(this.path, this.opensAll());
     if (read.kind === "ok") {
-      this.gateClosedAt = read.gateClosedAt;
-      this.devices = read.devices;
+      this.state.gateClosedAt = read.gateClosedAt;
+      this.state.devices = read.devices;
     } else if (read.kind === "bad") {
       // A damaged registry is not a first installation. Keep it intact for recovery and
       // let the existing local/token/Tailscale routes provide access to the owner.
@@ -675,23 +410,23 @@ export class DeviceStore {
       console.error(this.error);
     }
     // a Revoke all that stopped half way is finished before anything is served, whatever else could not be read (P8, T41)
-    this.revokeAllIntent = this.pc && this.joinedRows ? new RevokeAllIntent(stateDir, this.revokeAllRows()) : null;
+    this.state.revokeAllIntent = this.pc && this.joinedRows ? new RevokeAllIntent(stateDir, this.revoking.revokeAllRows()) : null;
     // an account registry that will not read is not empty: every intent stays and nothing is written until it reads
     if (this.joinedRows?.blocked()) return;
     if (this.error === null) {
       try {
-        this.resumeRevokeAll();
+        this.revoking.resumeRevokeAll();
       } catch {
         // what could not be finished on disk is finished in memory, and the PC fails closed until a start finishes it
-        this.devices = [];
-        this.gateClosedAt ??= new Date().toISOString();
+        this.state.devices = [];
+        this.state.gateClosedAt ??= new Date().toISOString();
       }
     }
     const now = Date.now();
     // A future legacy creation time cannot make an old credential an approver or put its Revoke ahead of another.
     // Mark that credential only: its local sign-in and unrelated snapshot admissions remain available.
     if (this.error === null && this.accountProblem === null && this.pc && this.pc.strict === null) this.quarantineLegacyClock(now);
-    if (this.error === null && this.accountProblem === null && this.pc?.strict == null && !this.revokeAllIntent?.strict) {
+    if (this.error === null && this.accountProblem === null && this.pc?.strict == null && !this.state.revokeAllIntent?.strict) {
       if (pending.length) {
         this.writeTombstones(this.tombstones);
         rmSync(this.pendingTombstonePath, { force: true });
@@ -713,18 +448,18 @@ export class DeviceStore {
 
   /** The times this PC wrote itself: rows' making, its own tombstones and Revokes; never a time a record carries (P13). */
   private ownTimes(): string[] {
-    return [...this.devices.filter(row => !row.imported && row.untrusted_created_at !== row.created_at).map(row => row.created_at), ...(this.joinedRows?.rows() ?? []).map(row => row.confirmed_at)];
+    return [...this.state.devices.filter(row => !row.imported && row.untrusted_created_at !== row.created_at).map(row => row.created_at), ...(this.joinedRows?.rows() ?? []).map(row => row.confirmed_at)];
   }
 
   private quarantineLegacyClock(now: number): void {
-    const marked = this.devices.map(row => {
+    const marked = this.state.devices.map(row => {
       return futureLegacyPairing(row, now) && row.untrusted_created_at !== row.created_at
         ? { ...row, untrusted_created_at: row.created_at } : row;
     });
     const bad = marked.find(row => row.untrusted_created_at === row.created_at);
     if (!bad) return;
-    if (marked.every((row, index) => row === this.devices[index])) return;
-    this.devices = marked;
+    if (marked.every((row, index) => row === this.state.devices[index])) return;
+    this.state.devices = marked;
     try { this.save(marked); }
     catch (error) {
       if (!(error instanceof Error)) throw error;
@@ -745,7 +480,7 @@ export class DeviceStore {
    * the row goes (`stale`, which nothing admits meanwhile).
    */
   private finishInterruptedWrites(): void {
-    const tombstones = this.tombstones.filter((t) => !this.devices.some((d) => d.relay_public_key === t.key
+    const tombstones = this.tombstones.filter((t) => !this.state.devices.some((d) => d.relay_public_key === t.key
       && tombstoneApplies(t, d.before_move) && !this.stale(d)));
     if (tombstones.length !== this.tombstones.length) {
       writePrivateState(this.tombstonePath, { v: 1, tombstones });
@@ -753,12 +488,12 @@ export class DeviceStore {
     }
     const revoked = this.joinedRows?.rows().filter(row => this.isTombstoned(row.key)) ?? [];
     if (revoked.length) this.joinedRows?.removeRows(revoked.map(row => row.id), "revoke", undefined, true);
-    const devices = this.devices.filter((d) => !this.stale(d));
-    if (devices.length !== this.devices.length) {
-      const gate = this.gateClosedAt ?? this.devices[0]?.created_at ?? null;
+    const devices = this.state.devices.filter((d) => !this.stale(d));
+    if (devices.length !== this.state.devices.length) {
+      const gate = this.state.gateClosedAt ?? this.state.devices[0]?.created_at ?? null;
       this.save(devices, gate);
-      this.devices = devices;
-      this.gateClosedAt = gate;
+      this.state.devices = devices;
+      this.state.gateClosedAt = gate;
     }
   }
 
@@ -768,7 +503,7 @@ export class DeviceStore {
     // A copy of a different PC's browser credential is not a pairing here. Keep twins witnessed before an identity reset.
     if (this.foreignSibling && device.imported && device.relay_public_key === undefined && !this.siblingLegacyCredential?.(device)) return true;
     if (this.pc !== null && this.tombstones.some(t => t.record_id === "local" && t.key === device.relay_public_key)) return true;
-    if (this.failedRows.has(device.id) || (device.relay_public_key !== undefined && this.failedDenies.has(device.relay_public_key))) return true;
+    if (this.state.failedRows.has(device.id) || (device.relay_public_key !== undefined && this.state.failedDenies.has(device.relay_public_key))) return true;
     // a tombstone of this PC keeps its key out (P13, rule 1)
     const tombstoned = device.relay_public_key !== undefined
       && this.tombstones.some((t) => t.key === device.relay_public_key
@@ -783,12 +518,12 @@ export class DeviceStore {
 
   /** The sessions of every row of this PC's own devices that holds `key` end, as for a row that changed under them. */
   closeKeySessions(key: string): void {
-    for (const row of [...this.devices]) if (row.relay_public_key === key) this.closeAccountSessions(row.id);
+    for (const row of [...this.state.devices]) if (row.relay_public_key === key) this.closeAccountSessions(row.id);
   }
 
   /** A local denial does not need the listed registry; it still needs the rest of the PC's safety state. */
   get revokeAllError(): string | null {
-    return this.revokeIntegrityError ?? this.denyProblem;
+    return this.revokeIntegrityError ?? this.state.denyProblem;
   }
 
   private get revokeIntegrityError(): string | null {
@@ -796,7 +531,7 @@ export class DeviceStore {
   }
 
   private get accountIntegrityError(): string | null {
-    return this.revokeIntegrityError ?? this.denyProblem ?? this.revokeAllIntent?.strict ?? this.joinedRows?.blocked() ?? null;
+    return this.revokeIntegrityError ?? this.state.denyProblem ?? this.state.revokeAllIntent?.strict ?? this.joinedRows?.blocked() ?? null;
   }
 
   /** No device gets in by a row or a code when the PC cannot trust its account state. */
@@ -805,7 +540,6 @@ export class DeviceStore {
     return this.pc !== null && this.accountIntegrityError !== null;
   }
 
-
   /**
    * The one-time migration of a PC from before the upgrade (T50): the rows' one account becomes the binding, and every
    * row gets `legacy`. The rows go to disk before the account file that ends the migration, so a stop between the two
@@ -813,8 +547,8 @@ export class DeviceStore {
    */
   private migrate(): void {
     if (this.pc === null || this.error !== null) return;
-    const rows = this.devices;
-    const numbered = this.devices.flatMap((d) => d.origin === undefined || d.origin.from === "legacy" ? [] : [d.origin.admit_no]);
+    const rows = this.state.devices;
+    const numbered = this.state.devices.flatMap((d) => d.origin === undefined || d.origin.from === "legacy" ? [] : [d.origin.admit_no]);
     try { this.pc.settlePending(rows); }
     catch (error) { this.pc.unwritten(error); return; }
     if (!this.pc.migrating) {
@@ -825,12 +559,12 @@ export class DeviceStore {
           if (moved && moved.from !== this.pc.account()) this.settleMovedRows(moved);
         }
       } catch (error) { this.pc.unwritten(error, "Could not settle rows from a previous account"); return; }
-      const members = [...new Set(this.devices.flatMap(d => d.account === undefined ? [] : [d.account]))];
+      const members = [...new Set(this.state.devices.flatMap(d => d.account === undefined ? [] : [d.account]))];
       this.pc.checkMembers(members);
       return;
     }
     // a PC that ever had a device, its rows revoked since, is no first-device PC (T67): its gate stayed closed
-    const hadDevices = this.devices.length > 0 || this.gateClosedAt !== null;
+    const hadDevices = this.state.devices.length > 0 || this.state.gateClosedAt !== null;
     // S2-03's counter file: the rows are numbered already, and only the binding is migrated (T50)
     if (this.pc.upgrading) {
       this.pc.checkAbove(numbered);
@@ -848,10 +582,10 @@ export class DeviceStore {
   }
 
   private stampLegacyRows(): boolean {
-    const next = this.devices.map(row => unnumberedPairing(row) ? { ...row, origin: legacyOrigin(row.created_at) } : row);
-    if (next.every((row, i) => row === this.devices[i])) return true;
+    const next = this.state.devices.map(row => unnumberedPairing(row) ? { ...row, origin: legacyOrigin(row.created_at) } : row);
+    if (next.every((row, i) => row === this.state.devices[i])) return true;
     try { this.save(next); } catch (error) { this.pc?.unwritten(error); return false; }
-    this.devices = next;
+    this.state.devices = next;
     return true;
   }
 
@@ -861,7 +595,7 @@ export class DeviceStore {
    */
   admits(key: string | undefined, confirm?: ConfirmProof, options?: { pairingHere?: boolean; retainId?: string }): boolean {
     if (options?.retainId !== undefined) {
-      const row = this.devices.find(device => device.id === options.retainId);
+      const row = this.state.devices.find(device => device.id === options.retainId);
       return row !== undefined && row.relay_public_key === key && this.admissionVerdict(key, confirm) === null;
     }
     return this.admissionVerdict(key, confirm, options) === null;
@@ -880,15 +614,12 @@ export class DeviceStore {
     if (this.failsClosed || (this.opensAll() && proof !== "legacy_credential" && this.accountError !== null)) return "closed";
     if (!this.pc || key === undefined || options?.pairingHere) return null;
     if (this.isTombstoned(key)) return "revoked";
-    return proof === undefined && this.devices.some(row => row.relay_public_key === key && row.untrusted_created_at === row.created_at)
+    return proof === undefined && this.state.devices.some(row => row.relay_public_key === key && row.untrusted_created_at === row.created_at)
       ? "untrusted" : null;
   }
 
-  /** Hears every end of a code (cancel, expiry, an admission, Revoke all, a relay identity reset), by its id (T71). */
-  onPairingEnded(listener: (codeId: string) => void): () => void {
-    this.pairingEndedListeners.add(listener);
-    return () => { this.pairingEndedListeners.delete(listener); };
-  }
+  /** The pairing-code group's members (device-pairing.ts). */
+  onPairingEnded(listener: (codeId: string) => void): () => void { return this.pairing.onPairingEnded(listener); }
 
   /** P14: this PC's denial counter, 0 while the release flag is off; the admission guard compares it (records.ts). */
   gen(): number { return this.pc?.gen() ?? 0; }
@@ -913,9 +644,9 @@ export class DeviceStore {
     if (!this.opensAll()) return { ok: false, reason: "flag_off" };
     if (!isRelayPublicKey(key)) return { ok: false, reason: "invalid_key" };
     this.assertRelayPairing("code", now);
-    if (this.pending?.waiting?.confirmedId !== undefined) return { ok: false, reason: "in_use" };
-    if (!this.checkPairingCode(code, now)) { this.noteRelayFailure("code", now); return { ok: false, reason: "invalid_code" }; }
-    const pending = this.pending!;
+    if (this.state.pending?.waiting?.confirmedId !== undefined) return { ok: false, reason: "in_use" };
+    if (!this.pairing.checkPairingCode(code, now)) { this.noteRelayFailure("code", now); return { ok: false, reason: "invalid_code" }; }
+    const pending = this.state.pending!;
     pending.reserved ??= new Map();
     if (!pending.reserved.has(key) && pending.reserved.size >= PENDING_PER_CODE) return { ok: false, reason: "in_use" };
     pending.reserved.set(key, { key, how });
@@ -924,7 +655,7 @@ export class DeviceStore {
 
   /** The pending redemption of `key` under `codeId` ended (declined, expired, dropped): its use is free again. */
   releaseRedemption(codeId: string, key: string): void {
-    if (this.pending?.id === codeId) this.pending.reserved?.delete(key);
+    if (this.state.pending?.id === codeId) this.state.pending.reserved?.delete(key);
   }
 
   /**
@@ -933,9 +664,9 @@ export class DeviceStore {
    * already holds gives that row the new origin and makes no second row (T5 in 2d).
    */
   admitConfirmed(confirm: { codeId: string; key: string; label: string; kind?: DeviceKind; source: "screen" | "recover" }, now = Date.now()): DeviceMatch | null {
-    const pending = this.pending;
+    const pending = this.state.pending;
     const reserved = pending?.reserved?.get(confirm.key);
-    if (this.pc === null || pending === null || pending.id !== confirm.codeId || reserved === undefined || this.codeOver(pending, now)) return null;
+    if (this.pc === null || pending === null || pending.id !== confirm.codeId || reserved === undefined || this.pairing.codeOver(pending, now)) return null;
     if (confirm.source === "recover" && this.isTombstoned(confirm.key)) return null;
     // a recover is made over no block or freeze: this PC keeps none (#5306)
     const recovery: readonly string[] | undefined = confirm.source === "recover" ? Object.freeze([]) : undefined;
@@ -953,17 +684,17 @@ export class DeviceStore {
     }
     const origin = this.pc.admit(confirm.source === "screen" ? "pc" : "recover", reserved.how, null, now);
     const over = recovery ? { recovered_over: recovery } : {};
-    const existing = this.devices.find((d) => d.relay_public_key === confirm.key);
+    const existing = this.state.devices.find((d) => d.relay_public_key === confirm.key);
     if (existing !== undefined) {
       const updated = { ...existing, ...(existing.kind === undefined && confirm.kind !== undefined ? { kind: confirm.kind } : {}), origin, ...over };
       if (proof.source === "screen") {
         delete updated.imported;
         delete updated.invalid_origin;
       }
-      const next = this.devices.map((d) => d === existing ? updated : d);
+      const next = this.state.devices.map((d) => d === existing ? updated : d);
       this.save(next);
-      this.devices = next;
-      this.voidPending();
+      this.state.devices = next;
+      this.pairing.voidPending();
       if (pairingHere && this.isTombstoned(confirm.key)) this.clearTombstone(confirm.key);
       return { id: existing.id, label: existing.label, role: existing.role };
     }
@@ -978,11 +709,10 @@ export class DeviceStore {
     return this.rowsOfKey(key).filter((d) => d.role === "drive" && d.account === account && d.origin !== undefined);
   }
 
-
   /** A join hold permits only the row's own leave; a catch-up wait permits no signature. */
   private canSpeak(id: string, ownLeave = false): boolean {
     if (this.accountError !== null) return false;
-    const member = this.devices.find(row => row.id === id);
+    const member = this.state.devices.find(row => row.id === id);
     if (member?.account && !ownLeave && this.joinedRows && this.pc) {
       if (this.joinedRows.account?.() !== member.account) return false;
       if (this.serviceBinding() !== null && this.serviceListing() === undefined) return false;
@@ -1034,7 +764,7 @@ export class DeviceStore {
   removeRefusal(signer: string, key: string, account: string): "record_invalid" | "older_device" | null {
     if (signer === key) return null;
     // an account-joined key signs only its own remove (P5, ruling 1): only devices.json member rows count here
-    if (!this.memberRows(signer, account).some((row) => this.devices.includes(row))) return "record_invalid";
+    if (!this.memberRows(signer, account).some((row) => this.state.devices.includes(row))) return "record_invalid";
     const targets = this.rowsOfKey(key);
     if (targets.length === 0) return "record_invalid";
     if (targets.every(target => target.account === account)) return null;
@@ -1047,7 +777,7 @@ export class DeviceStore {
 
   /** The origin of the row `id` in devices.json (P22), or null for a row this PC holds no origin of. */
   originOf(id: string): RowOrigin | null {
-    return this.devices.find((d) => d.id === id)?.origin ?? null;
+    return this.state.devices.find((d) => d.id === id)?.origin ?? null;
   }
 
   /** Whether the account-opens-all release flag is on for this store. */
@@ -1100,12 +830,12 @@ export class DeviceStore {
   /** Whether the row `id` was let in by digits approved on this PC's own screen, by no member, after its account stopped listing it. */
   approvedAtPcSinceClear(id: string): boolean {
     const since = this.pc?.addAtPcSince();
-    const origin = this.devices.find(row => row.id === id)?.origin;
+    const origin = this.state.devices.find(row => row.id === id)?.origin;
     return since != null && origin !== undefined && origin.admit_no >= since && origin.by === null && (origin.from === "pc" || (origin.from === "remote" && origin.how === "digits"));
   }
 
   /** Whether the code `pinned` (pinnedCode) was started at this PC itself, by its own window or command, and is still the code pending. */
-  issuedAtPc(pinned: object): boolean { return this.pending === pinned && this.pending.atPc === true; }
+  issuedAtPc(pinned: object): boolean { return this.state.pending === pinned && this.state.pending.atPc === true; }
 
   /** Whether a device of the account this PC left is told to add it again (relay/session.ts): while the add at the PC is owed. */
   readdRequired(): boolean { return this.addAtPcRequired(); }
@@ -1128,8 +858,6 @@ export class DeviceStore {
     return key !== undefined && !this.isTombstoned(key) ? key : undefined;
   }
 
-
-
   /** Legacy member-approved rows have no independent local pairing. A cached snapshot must still name their key. */
   private snapshotOnlyMember(row: StoredDevice): boolean {
     // A vouched PC is a proved server identity, not a device credential in the snapshot.
@@ -1142,7 +870,7 @@ export class DeviceStore {
   }
 
   holdsLocalKey(key: string): boolean {
-    return this.devices.some(row => row.relay_public_key === key && !this.snapshotOnlyMember(row) && !this.stale(row));
+    return this.state.devices.some(row => row.relay_public_key === key && !this.snapshotOnlyMember(row) && !this.stale(row));
   }
 
   private listedKey(key: string | undefined): boolean {
@@ -1154,11 +882,11 @@ export class DeviceStore {
     if (list.account !== this.account()) return;
     this.dropListedRemoved(list);
     const eligible = new Set(list.devices.filter(row => row.eligible).map(row => row.key));
-    const gone = this.devices.filter(row => row.relay_public_key !== undefined && this.snapshotOnlyMember(row)
+    const gone = this.state.devices.filter(row => row.relay_public_key !== undefined && this.snapshotOnlyMember(row)
       && (row.account === list.account || row.member_approved_in === list.account) && !eligible.has(row.relay_public_key));
     if (!gone.length) return;
     const joined = gone.flatMap(row => row.relay_public_key ? this.joinedRows?.rowsByKey(row.relay_public_key).map(item => item.id) ?? [] : []);
-    this.dropBeforeWrite(gone, "pc", { ids: joined, reason: "list" });
+    this.revoking.dropBeforeWrite(gone, "pc", { ids: joined, reason: "list" });
   }
 
   /** The account's listed rows whose keys a whole snapshot names as removed go, their sessions closed: what a read that widens nothing still does. */
@@ -1166,19 +894,18 @@ export class DeviceStore {
     if (list.account !== this.account() || !list.removed.length) return;
     const removed = new Map(list.removed.map(row => [row.key, row.no]));
     const prefix = `${list.account}:`;
-    const gone = this.devices.filter(row => {
+    const gone = this.state.devices.filter(row => {
       const marker = row.relay_public_key && removed.get(row.relay_public_key);
       return marker && !(keepsPairingOnUnlist(row) && row.paired_over?.some(id => id.startsWith(prefix) && Number(id.slice(prefix.length)) >= marker));
     });
     const ids = (this.joinedRows?.rows() ?? []).filter(row => removed.has(row.key)).map(row => row.id);
     this.keepOutNodesOfRecordDrop(gone);
-    this.dropBeforeWrite(gone, "pc", { ids, reason: "remove" });
+    this.revoking.dropBeforeWrite(gone, "pc", { ids, reason: "remove" });
     this.joinedRows?.rememberRemoved?.(list);
   }
 
-
   accountOnly(id: string): boolean {
-    const member = this.devices.find(row => row.id === id);
+    const member = this.state.devices.find(row => row.id === id);
     return member ? (member.account !== undefined || member.member_approved_in !== undefined) && !keepsPairingOnUnlist(member) : this.isAccountRow(id);
   }
 
@@ -1197,7 +924,7 @@ export class DeviceStore {
     // what another Ovis server on this folder wrote after this one read the file is asked of it, before a row is ended
     // for a clear that will not be written
     pc?.refresh();
-    if (reason !== "revoke_all") this.resumeRevokeAll();
+    if (reason !== "revoke_all") this.revoking.resumeRevokeAll();
     const binding = pc?.binding();
     if (!pc || !binding || pc.strict !== null) return false;
     try {
@@ -1206,7 +933,7 @@ export class DeviceStore {
       this.unbindingSessions = 0;
       const former = reason === "unlisted" ? [
         ...(this.joinedRows?.rows() ?? []).map(({ id, key }) => ({ id, key })),
-        ...this.devices.flatMap(row => row.relay_public_key && (row.account === binding.account || row.member_approved_in === binding.account)
+        ...this.state.devices.flatMap(row => row.relay_public_key && (row.account === binding.account || row.member_approved_in === binding.account)
           ? [{ id: row.id, key: row.relay_public_key }] : []),
       ] : undefined;
       this.endAccountRows(reason);
@@ -1222,7 +949,7 @@ export class DeviceStore {
   }
 
   private settleMemberRows(account: string): void {
-    const members = this.devices.filter(row => row.account === account || row.member_approved_in === account);
+    const members = this.state.devices.filter(row => row.account === account || row.member_approved_in === account);
     if (!members.length) return;
     const gone = members.filter(row => !keepsPairingOnUnlist(row));
     if (gone.length) this.drop(gone, "pc");
@@ -1234,16 +961,16 @@ export class DeviceStore {
     const owed = readOwedStrips(this.stateDirPath);
     writePrivateState(join(this.stateDirPath, OWED_STRIPS_FILE), { v: 1, strips: [...owed, ...kept.filter(row => !owesStrip(row, owed)).map(row =>
       ({ account, id: row.id, ...(row.relay_public_key === undefined ? {} : { relay_public_key: row.relay_public_key }), token_hash: row.token_hash }))] });
-    const next = this.devices.map(row => row.account !== account && row.member_approved_in !== account ? row : withoutMembership(row));
+    const next = this.state.devices.map(row => row.account !== account && row.member_approved_in !== account ? row : withoutMembership(row));
     this.save(next);
-    this.devices = next;
+    this.state.devices = next;
   }
 
   /** Save the ordinary pairings before retiring their listed rows; do not close their open sessions. */
   settleMovedRows({ from, at }: { readonly from: string; readonly at: string }): void {
     this.assertWritable();
     const mark = { account: from, at };
-    const next = this.devices.map(row => markBeforeMove(row, mark));
+    const next = this.state.devices.map(row => markBeforeMove(row, mark));
     const ids: string[] = [];
     // The listed file, not the new binding, says which account admitted these rows.
     // Every row the source account let in is carried, whatever its state here: one on its join hold keeps that hold
@@ -1261,9 +988,9 @@ export class DeviceStore {
         before_move: { ...mark, listed: true, origin_day: row.origin.at.slice(0, 10), last_signin_day: row.last_signin_day } });
       ids.push(row.id);
     }
-    if (next.length !== this.devices.length || next.some((row, index) => row !== this.devices[index])) {
+    if (next.length !== this.state.devices.length || next.some((row, index) => row !== this.state.devices[index])) {
       this.save(next);
-      this.devices = next;
+      this.state.devices = next;
     }
     if (ids.length) this.joinedRows?.removeRows(ids, "promoted");
     this.movingRows = false;
@@ -1290,7 +1017,7 @@ export class DeviceStore {
       return result;
     }
     const { commit, takeBack } = this.pc.bind(account, key);
-    const onDisk = () => this.devices.some((d) => d.relay_public_key === key && d.account === account);
+    const onDisk = () => this.state.devices.some((d) => d.relay_public_key === key && d.account === account);
     let result: T;
     try { result = write(); } catch (error) {
       // a failure after the row reached the disk takes nothing back: the admission is durable (T13)
@@ -1319,7 +1046,7 @@ export class DeviceStore {
     // row, or the one that started the code this pairing redeemed; a link approves nothing
     // a link that moves the key admits a key nobody approved (P22)
     const approverId = device.linked_at !== undefined ? undefined : device.added_by ?? path.startedBy ?? undefined;
-    const approver = approverId !== undefined && this.isAccountApprover(approverId) ? this.devices.find((d) => d.id === approverId) : undefined;
+    const approver = approverId !== undefined && this.isAccountApprover(approverId) ? this.state.devices.find((d) => d.id === approverId) : undefined;
     const how = device.linked_at !== undefined ? "link" : device.account_add !== undefined ? "add" : approver !== undefined ? "member" : path.digits === true ? "digits" : "code";
     const by = approver?.relay_public_key ?? null;
     // a key this folder numbers is its own here, whatever copy the row came in as (P21)
@@ -1338,7 +1065,7 @@ export class DeviceStore {
 
   /** The gate as the registry holds it, for what is persisted and announced (closeGate, save); access reads gated. */
   private get rawGated(): boolean {
-    return this.error !== null || this.gateClosedAt !== null || this.devices.length > 0;
+    return this.error !== null || this.state.gateClosedAt !== null || this.state.devices.length > 0;
   }
 
   /**
@@ -1365,10 +1092,10 @@ export class DeviceStore {
     if (this.rawGated) return;
     this.assertWritable();
     const gate = new Date().toISOString();
-    this.save(this.devices, gate);
-    this.gateClosedAt = gate;
-    this.voidPending();
-    this.unconfirmedFirstPairs = [];
+    this.save(this.state.devices, gate);
+    this.state.gateClosedAt = gate;
+    this.pairing.voidPending();
+    this.state.unconfirmedFirstPairs = [];
   }
 
   onLinked(id: string, listener: (sessionId: string) => void): () => void {
@@ -1387,13 +1114,13 @@ export class DeviceStore {
    */
   onRevoke(id: string, close: (waiting?: true) => void): () => void {
     // a row that waits to link has sessions too: they end when it goes, as a device's do when it is revoked
-    if (!this.devices.some((device) => device.id === id) && this.pending?.waiting?.rows.has(id) !== true && (this.joinedRows?.row(id) ?? null) === null) { close(); return () => {}; }
-    const listeners = this.revocations.get(id) ?? new Set<(waiting?: true) => void>();
+    if (!this.state.devices.some((device) => device.id === id) && this.state.pending?.waiting?.rows.has(id) !== true && (this.joinedRows?.row(id) ?? null) === null) { close(); return () => {}; }
+    const listeners = this.state.revocations.get(id) ?? new Set<(waiting?: true) => void>();
     listeners.add(close);
-    this.revocations.set(id, listeners);
+    this.state.revocations.set(id, listeners);
     return () => {
       listeners.delete(close);
-      if (listeners.size === 0) this.revocations.delete(id);
+      if (listeners.size === 0) this.state.revocations.delete(id);
     };
   }
 
@@ -1411,7 +1138,7 @@ export class DeviceStore {
    * moment, not the credential's issue: a first-pair cookie confirmed later is enrolled when it returns.
    */
   private announce(device: StoredDevice, enrolledAt: number, origin: readonly string[]): void {
-    const approver = device.added_by === undefined ? undefined : this.devices.find((d) => d.id === device.added_by);
+    const approver = device.added_by === undefined ? undefined : this.state.devices.find((d) => d.id === device.added_by);
     const event: DevicePairedEvent = {
       type: "device-paired", event_id: randomBytes(8).toString("hex"), device_id: device.id, label: device.label, enrolled_at: new Date(enrolledAt).toISOString(),
       ...(approver ? { approved_by: { device_id: approver.id, label: approver.label } } : {}),
@@ -1426,7 +1153,7 @@ export class DeviceStore {
 
   /** `withAccounts`: add the account fields of member rows, for a caller that may drive (GET /api/devices). */
   list(currentId: string | null, withAccounts = false): PairedDevice[] {
-    return this.devices.map((d) => ({
+    return this.state.devices.map((d) => ({
       id: d.id, label: d.label, role: d.role, ...(d.kind === undefined ? {} : { kind: d.kind }), created_at: d.created_at, last_seen_at: d.last_seen_at, current: d.id === currentId,
       ...(d.relay_public_key === undefined ? {} : { via_relay: true as const }),
       ...(withAccounts && d.account !== undefined && d.relay_public_key !== undefined
@@ -1455,7 +1182,7 @@ export class DeviceStore {
 
   private listsJoined(row: AccountRow): boolean {
     return this.joinedRows?.standing(row.id) === true && !this.accountRowStale(row)
-      && !this.devices.some((d) => d.id === row.id || d.relay_public_key === row.key);
+      && !this.state.devices.some((d) => d.id === row.id || d.relay_public_key === row.key);
   }
 
   /**
@@ -1475,7 +1202,6 @@ export class DeviceStore {
    * own window is told (server/join-notices.ts).
    */
 
-
   /** Hears that an account row may have stopped being listed: after a write of either file, a refusal, a safety change. */
   onListedChange(listener: () => void): () => void {
     this.listedChanges.add(listener);
@@ -1488,153 +1214,29 @@ export class DeviceStore {
     }
   }
 
-  /**
-   * Hears of every new six-digit code, which replaces the one pending, and of a code ended (endPairing):
-   * either way a typed relay code bound to the old one goes (server/relay/pair-code.ts).
-   */
-  onPairingStarted(listener: () => void): () => void {
-    this.codeStarts.add(listener);
-    return () => { this.codeStarts.delete(listener); };
-  }
+  onPairingStarted(listener: () => void): () => void { return this.pairing.onPairingStarted(listener); }
 
-  /** Whether the code `codeId` is the one pending and not over, even before its expiry timer has run (S13-1). */
-  codeLive(codeId: string, now = Date.now()): boolean {
-    const pending = this.pending;
-    return pending !== null && pending.id === codeId && !this.codeOver(pending, now);
-  }
+  codeLive(codeId: string, now = Date.now()): boolean { return this.pairing.codeLive(codeId, now); }
 
-  activePairing(now = Date.now()): PairingCode | null {
-    const pending = this.pending;
-    if (pending === null || this.codeOver(pending, now) || pending.attempts >= CODE_ATTEMPTS) return null;
-    return { code: pending.code, expires_at: new Date(pending.expires).toISOString() };
-  }
+  activePairing(now = Date.now()): PairingCode | null { return this.pairing.activePairing(now); }
 
-  /**
-   * A fresh six-digit code, replacing any code still pending. `by`: the paired device whose request started it
-   * (null for this PC itself), which holds it from then on. One that is paired no more by now, or may only watch by
-   * now, starts nothing (assertHolder), and the code pending stays as it was.
-   */
-  startPairing(now = Date.now(), from: { remote: boolean; startedBy: string | null; memberRequired: boolean; ownPc?: boolean; open?: boolean; noAccountOnly?: boolean; by?: string | null; account?: string; issuedUnder?: string } = { remote: false, startedBy: null, memberRequired: false, ownPc: true }): PairingCode {
-    this.assertWritable();
-    const { by = null, account, issuedUnder, ...how } = from;
-    if (by !== null) this.assertHolder(by);
-    if (how.startedBy !== null && !this.has(how.startedBy)) throw new DeviceGoneError();
-    this.pruneUnconfirmedFirstPairs(now);
-    this.codeIssues = this.codeIssues.filter((at) => now - at < PAIRING_WINDOW_MS);
-    if (this.codeIssues.length >= 10) throw new PairingRateLimitedError(Math.ceil(((this.codeIssues[0] ?? now) + PAIRING_WINDOW_MS - now) / 1000));
-    this.codeIssues.push(now);
-    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
-    // the code this one replaces takes the rows that waited under it along
-    this.voidPending("replaced");
-    this.pending = {
-      code, id: randomBytes(16).toString("hex"), expires: now + CODE_TTL_MS, deadline: this.clock.now() + CODE_TTL_MS, attempts: 0, ...how,
-      // the account its starter approves the pairing for, judged as the code is made: a starter that joins later approved nothing
-      ...(how.startedBy !== null && this.approverAccount(how.startedBy) !== null ? { approvedIn: this.approverAccount(how.startedBy)! } : {}),
-      holders: new Set([by, how.startedBy].filter((id): id is string => id !== null)),
-      ...(how.noAccountOnly === true ? { waiting: { usesLeft: PAIRING_USES, rows: new Map<string, ProvisionalRow>(), turnedAway: [] } } : {}),
-      // no paired device asked for it: a person at this PC did (addAtPcRequired)
-      ...(how.noAccountOnly === true && by === null ? { atPc: true as const } : {}),
-      ...(how.noAccountOnly === true && account !== undefined ? { named: { account } } : {}),
-      ...(how.noAccountOnly === true && issuedUnder !== undefined ? { issuedUnder } : {}),
-    };
-    if (this.opensAll()) {
-      // the code ends on the store's own clock when its ten minutes are over, not at the next look (T71)
-      const pending = this.pending;
-      pending.cancelExpiry = this.clock.setTimeout(() => {
-        if (this.pending !== pending) return;
-        pending.over = true;
-        this.expirePending();
-      }, CODE_TTL_MS + 1);
-    }
-    const started = { code, expires_at: new Date(this.pending.expires).toISOString() };
-    for (const listener of this.codeStarts) listener();
-    return started;
-  }
+  startPairing(now = Date.now(), from?: Parameters<DevicePairing["startPairing"]>[1]): PairingCode { return this.pairing.startPairing(now, from); }
 
-  /**
-   * The code of the QR code that puts this PC in an account: a signed-in device that scans it links itself as the
-   * PC's first member, with no approval here (the relay tab's QR code, POST /api/relay/offer with
-   * `x-ovis-no-account-only`). So it is made only while the PC is in no account (PcInAccountError otherwise, and the
-   * code pending stays as it was), and it ends when the PC joins one (endNoAccountCode). The code pending when that
-   * was made the same way, else a fresh one: never a code another place started, which may be on a screen as digits.
-   * A device that pairs with it through the relay is no device yet: it waits to link (pairProvisional), and the
-   * code takes PAIRING_USES such pairings. No other offer carries it (pairingForOffer), and it is redeemed through
-   * the relay only (pair). `by` as in startPairing. `issuedUnder`: the account named for this PC as the code is made
-   * (RelayService.offer); a device that waits under the code is taken into that account only (issuedUnder), and a code
-   * pending that was made under another is not carried on: a fresh one replaces it.
-   */
-  pairingForNoAccount(by: string | null = null, now = Date.now(), issuedUnder?: string): PairingCode {
-    if (by !== null) this.assertHolder(by);
-    if (this.account() !== null) throw new PcInAccountError();
-    const active = this.activePairing(now);
-    const pending = this.pending;
-    // never a code made for one account: the device that pairs with this one is taken into the account named for the PC
-    const carried = pending?.noAccountOnly === true && pending.named === undefined && pending.issuedUnder === issuedUnder;
-    if (active !== null && carried) {
-      if (by !== null) pending.holders.add(by);
-      else pending.atPc = true;
-      return active;
-    }
-    // past its ten minutes, the code stays while a device that paired with it in time may still link (expirePending)
-    if (carried && this.codeOver(pending, now)) {
-      this.expirePending();
-      const rows = [...this.pending === pending ? pending.waiting?.rows.values() ?? [] : []];
-      if (rows.length > 0) throw new PairingFinishingError(Math.max(1, Math.ceil(Math.max(...rows.map((row) => row.pairedAt + PAIRING_LINK_MS - this.clock.now())) / 1000)));
-    }
-    return this.startPairing(now, { remote: false, startedBy: null, memberRequired: false, noAccountOnly: true, by, ...(issuedUnder === undefined ? {} : { issuedUnder }) });
-  }
+  pairingForNoAccount(by: string | null = null, now = Date.now(), issuedUnder?: string): PairingCode { return this.pairing.pairingForNoAccount(by, now, issuedUnder); }
 
   /**
    * The account named for this PC when the relay tab's code that the row `id` waits under was made (pairingForNoAccount),
    * whatever is named now: its link is taken into that account only. Null for a row that does not wait under such a code.
    */
   issuedUnder(id: string): string | null {
-    return this.pending?.waiting?.rows.has(id) === true && this.pending.named === undefined ? this.pending.issuedUnder ?? null : null;
+    return this.state.pending?.waiting?.rows.has(id) === true && this.state.pending.named === undefined ? this.state.pending.issuedUnder ?? null : null;
   }
 
-  /**
-   * The code of an offer asked for with `x-ovis-expect-account: <account>` (docs/account.md, "A code made for an
-   * account"): the code pending when that was made for the same account, else a fresh one (startAccountPairing).
-   * `want`: the id of the code pending to carry; `new` asks for a fresh one. An id that names no code this offer can
-   * carry starts none (PairingGoneError): a fresh code would replace the one pending, which another run may have made
-   * since, with the devices that wait under it. `by` as in startPairing.
-   */
-  pairingForAccount(account: string, by: string | null = null, now = Date.now(), want?: string): PairingCode & AccountPairing {
-    if (by !== null) this.assertHolder(by);
-    // a code made for an account ends when the PC joins one (endNoAccountCode): one still pending is for a PC in none
-    const active = this.activePairing(now);
-    const pending = this.pending;
-    if (active !== null && pending?.named?.account === account && (want === undefined || want === pending.id)) {
-      if (by !== null) pending.holders.add(by);
-      else pending.atPc = true;
-      return { ...active, expect_account: account, pairing: { id: pending.id } };
-    }
-    // a PC in an account says so first (startAccountPairing)
-    if (want !== undefined && want !== "new" && this.account() === null) throw new PairingGoneError();
-    return this.startAccountPairing(account, by, now);
-  }
+  pairingForAccount(account: string, by: string | null = null, now = Date.now(), want?: string): PairingCode & AccountPairing { return this.pairing.pairingForAccount(account, by, now, want); }
 
-  /**
-   * A fresh code made for `account`, replacing any code pending. It is the code of the QR code that puts this PC in
-   * an account (pairingForNoAccount), with one difference: a device that pairs with it and waits to link is taken
-   * into `account` alone, whatever account was named for this PC (server/account/records.ts applyLink). So it is made
-   * only while the PC is in no account (PcInAccountError otherwise, and the code pending stays as it was). Its id
-   * names it for a read of its state (accountPairingState). `by` as in startPairing.
-   */
-  startAccountPairing(account: string, by: string | null = null, now = Date.now()): PairingCode & AccountPairing {
-    if (this.account() !== null) throw new PcInAccountError();
-    const started = this.startPairing(now, { remote: false, startedBy: null, memberRequired: false, noAccountOnly: true, by, account });
-    return { ...started, expect_account: account, pairing: { id: this.pending!.id } };
-  }
+  startAccountPairing(account: string, by: string | null = null, now = Date.now()): PairingCode & AccountPairing { return this.pairing.startAccountPairing(account, by, now); }
 
-  /**
-   * Ends the relay tab's code (pairingForNoAccount) and the rows that wait to link under it, as endPairing does; a code
-   * made for an account, or another code, stays. False when that code is not the one pending.
-   */
-  endNoAccountPairing(): boolean {
-    if (this.pending?.noAccountOnly !== true || this.pending.named !== undefined) return false;
-    return this.endPairing();
-  }
+  endNoAccountPairing(): boolean { return this.pairing.endNoAccountPairing(); }
 
   /**
    * The account that the code a waiting row paired with was made for (startAccountPairing), also once that code's ten
@@ -1642,7 +1244,7 @@ export class DeviceStore {
    * does not wait to link.
    */
   waitingFor(id: string): string | null {
-    return this.pending?.waiting?.rows.has(id) === true ? this.pending.named?.account ?? null : null;
+    return this.state.pending?.waiting?.rows.has(id) === true ? this.state.pending.named?.account ?? null : null;
   }
 
   /**
@@ -1652,120 +1254,44 @@ export class DeviceStore {
    * and no later one, so a link holds it from its arrival to its write (LinkArrival).
    */
   pinnedCode(now = Date.now()): object | null {
-    if (this.pending?.noAccountOnly === true && this.codeOver(this.pending, now)) this.expirePending();
-    const pending = this.pending;
-    return pending?.noAccountOnly === true && this.account() === null && (!this.codeOver(pending, now) || (pending.waiting?.rows.size ?? 0) > 0) ? pending : null;
+    if (this.state.pending?.noAccountOnly === true && this.pairing.codeOver(this.state.pending, now)) this.pairing.expirePending();
+    const pending = this.state.pending;
+    return pending?.noAccountOnly === true && this.account() === null && (!this.pairing.codeOver(pending, now) || (pending.waiting?.rows.size ?? 0) > 0) ? pending : null;
   }
 
   /** The account a code from pinnedCode was made for (startAccountPairing); null for the relay tab's code, or a code no longer pending. */
   pinnedFor(pinned: object): string | null {
-    return this.pending === pinned ? this.pending.named?.account ?? null : null;
+    return this.state.pending === pinned ? this.state.pending.named?.account ?? null : null;
   }
 
   /** Whether `code` is the six digits of a code that pinnedCode names now: its offer carries the mark (shared/relay-offer.ts `admission`). */
   isPinnedCode(code: string): boolean {
-    return this.pinnedCode() !== null && this.pending !== null && same(code, this.pending.code);
+    return this.pinnedCode() !== null && this.state.pending !== null && same(code, this.state.pending.code);
   }
 
   /** What the last link of the row `id` that waits to link waits for or got (records.ts applyLink); the keep shows it. */
   noteLink(id: string, link: "asked" | "service_unreachable"): void {
-    const row = this.pending?.waiting?.rows.get(id);
+    const row = this.state.pending?.waiting?.rows.get(id);
     if (row) row.link = link;
   }
 
   /** The clock a row that waits to link is bounded on (useClock): the wait of its link for the account service is too. */
   waitClock(): MuxClock {
-    return this.clock;
+    return this.state.clock;
   }
 
-  /**
-   * Whether the code made for an account that `id` names is still the pending one, and how it ended. A code whose ten
-   * minutes are over pairs no new device, and stays the pending one only while a device that paired with it in time
-   * may still link (expirePending): with none, it has ended at this read, whether or not anything used it since. While
-   * it lives, the rows that wait under it, and every row of it that went without becoming a member.
-   */
-  accountPairingState(id: string, now = Date.now()): AccountPairingState {
-    const pending = this.pending;
-    if (pending?.named !== undefined && pending.id === id) {
-      if (this.codeOver(pending, now)) this.expirePending();
-      if (this.pending === pending) {
-        const waiting = [...pending.waiting?.rows.values() ?? []].map((row) => ({ id: row.id, label: row.label, link: row.link ?? "not_sent" as const }));
-        return { state: "live", id, expect_account: pending.named.account, expires_at: new Date(pending.expires).toISOString(), waiting, turned_away: [...pending.waiting?.turnedAway ?? []] };
-      }
-    }
-    return this.endedAccountCodes.find((ended) => ended.id === id) ?? { state: "unknown" };
-  }
+  accountPairingState(id: string, now = Date.now()): AccountPairingState { return this.pairing.accountPairingState(id, now); }
 
-  /**
-   * The code of every other relay offer (POST /api/relay/offer without `x-ovis-no-account-only`): the code pending,
-   * else a fresh one. Never the code made for a PC in no account (pairingForNoAccount): the device that pairs with
-   * that one waits to link, and this offer is for a device that is paired at once. With that code pending a fresh
-   * one is started, which replaces it as every new code does. `want` as in pairingForAccount, `by` as in startPairing.
-   */
-  pairingForOffer(by: string | null = null, now = Date.now(), want?: string): PairingCode {
-    const active = this.activePairing(now);
-    if (active !== null && this.pending?.noAccountOnly !== true && (want === undefined || want === this.pending?.id)) return active;
-    if (want !== undefined && want !== "new") throw new PairingGoneError();
-    return this.startPairing(now, { remote: false, startedBy: null, memberRequired: false, by });
-  }
+  pairingForOffer(by: string | null = null, now = Date.now(), want?: string): PairingCode { return this.pairing.pairingForOffer(by, now, want); }
 
-  /**
-   * A row just became an account member. A code made only for a PC in no account goes: left pending, whoever scans it
-   * next would be paired with a PC that has members, with nobody approving and nobody asked.
-   */
-  private endNoAccountCode(): void {
-    if (this.pending?.noAccountOnly === true && this.account() !== null) this.endPairing(undefined, "joined");
-  }
 
-  /**
-   * The paired device `id` is handed the code pending (a relay offer it asked for carries it): it holds it too.
-   * Called before the code leaves this PC: a device that is paired no more, or may only watch, by now is handed
-   * nothing (assertHolder).
-   */
-  holdPairing(id: string): void {
-    this.assertHolder(id);
-    this.pending?.holders.add(id);
-  }
+  holdPairing(id: string): void { this.pairing.holdPairing(id); }
 
-  /**
-   * The paired device `id` may still hold a pairing code: checked right before one is started or handed to it, since
-   * its request may have waited (on the relay, say) while it was removed (DeviceGoneError) or made one that only
-   * watches (DeviceReadOnlyError).
-   */
-  private assertHolder(id: string): void {
-    if (!this.has(id)) throw new DeviceGoneError();
-    if (!this.canHoldCode(id)) throw new DeviceReadOnlyError();
-  }
 
-  /**
-   * Whether the code pending is past its ten minutes: from the first time the wall clock `now`, or the store's clock,
-   * which only moves forward, said so. A clock set back or forward and back again gives no time back, so a code kept
-   * past its ten minutes for the devices that paired with it in time (expirePending) never pairs a new one. Those
-   * devices keep their own time to link, on the store's clock.
-   */
-  private codeOver(pending: { expires: number; deadline: number; over?: true }, now: number): boolean {
-    if (now > pending.expires || this.clock.now() > pending.deadline) pending.over = true;
-    return pending.over === true;
-  }
 
-  /** The id of the code pending (endPairing, accountPairingState); null when none is. */
-  pairingId(): string | null {
-    return this.pending?.id ?? null;
-  }
+  pairingId(): string | null { return this.pairing.pairingId(); }
 
-  /**
-   * Takes the pending six-digit code back, and the typed relay code bound to it: nothing it was shown as pairs any more.
-   * With `match`, only when its `code` and its `id`, each that is given, are the pending code's, so a caller never ends
-   * a pairing started after its own; false when it did not. `why`: what a code made for an account is remembered to
-   * have ended by.
-   */
-  endPairing(match?: { readonly code?: string; readonly id?: string }, why: AccountPairingEnd = "cancelled"): boolean {
-    const pending = this.pending;
-    if (match !== undefined && (pending === null || (match.code !== undefined && !same(match.code, pending.code)) || (match.id !== undefined && match.id !== pending.id))) return false;
-    this.voidPending(why);
-    for (const listener of this.codeStarts) listener();
-    return true;
-  }
+  endPairing(match?: { readonly code?: string; readonly id?: string }, why: AccountPairingEnd = "cancelled"): boolean { return this.pairing.endPairing(match, why); }
 
   /**
    * The clock a row that waits to link is bounded on, and a code's redemption with it (codeOver). It only moves
@@ -1773,49 +1299,17 @@ export class DeviceStore {
    * one it moves by hand.
    */
   useClock(clock: MuxClock): void {
-    this.clock = clock;
+    this.state.clock = clock;
   }
 
   /** Cancels in-memory expiry timers without changing saved state or notifying listeners: for server shutdown. */
   stop(): void {
-    this.pending?.cancelExpiry?.();
-    if (this.pending) this.pending.cancelExpiry = undefined;
-    for (const row of this.pending?.waiting?.rows.values() ?? []) row.cancel();
+    this.state.pending?.cancelExpiry?.();
+    if (this.state.pending) this.state.pending.cancelExpiry = undefined;
+    for (const row of this.state.pending?.waiting?.rows.values() ?? []) row.cancel();
   }
 
-  /**
-   * Drops the code pending, with nobody told; the rows that waited to link under it go with it. A code made for an
-   * account is remembered as ended by `why` (accountPairingState).
-   */
-  private voidPending(why: AccountPairingEnd = "cancelled"): void {
-    const waiting = this.pending?.waiting;
-    const id = this.pending?.id;
-    const named = this.pending?.named;
-    this.pending?.cancelExpiry?.();
-    this.pending = null;
-    // every end of a code is heard: its reservations go with it (T71, S2-13 PendingRedemptions.dropCode)
-    if (id !== undefined) for (const listener of [...this.pairingEndedListeners]) {
-      try { listener(id); } catch (error) { console.warn(`[devices] a pairing-end listener failed: ${error instanceof Error ? error.message : String(error)}`); }
-    }
-    if (waiting) for (const row of [...waiting.rows.values()]) this.dropProvisional(waiting, row, "code_ended");
-    if (named && id !== undefined) {
-      const joined = why === "joined" ? waiting?.joined : undefined;
-      this.endedAccountCodes = [...this.endedAccountCodes, { state: "ended" as const, id, expect_account: named.account, ended: { why, at: new Date().toISOString() }, ...(joined ? { joined } : {}), turned_away: [...waiting?.turnedAway ?? []] }]
-        .slice(-ENDED_ACCOUNT_CODES);
-    }
-  }
 
-  /**
-   * The code pending is past its ten minutes: it pairs no new device. It goes now, unless devices that paired with it
-   * in time still wait to link: each keeps its own PAIRING_LINK_MS, and the code goes with the last of them
-   * (dropProvisional), or when one links.
-   */
-  private expirePending(): void {
-    const waiting = this.pending?.waiting;
-    // a row whose time is over goes at this look (provisional)
-    if (waiting) for (const id of [...waiting.rows.keys()]) this.provisional(id);
-    if (this.pending !== null && (this.pending.waiting?.rows.size ?? 0) === 0) this.voidPending("expired");
-  }
 
   /**
    * A row that waits to link goes: its sessions end `auth_revoked`, and a later sign-in with its id fails. Nothing
@@ -1827,12 +1321,12 @@ export class DeviceStore {
     if (!waiting.rows.delete(row.id)) return;
     row.cancel();
     waiting.turnedAway.push({ n: waiting.turnedAway.length + 1, id: row.id, label: row.label, why, link: row.link ?? (row.links > 0 ? "sent" : "not_sent"), ...(account === undefined ? {} : { account }) });
-    const listeners = this.revocations.get(row.id);
-    this.revocations.delete(row.id);
+    const listeners = this.state.revocations.get(row.id);
+    this.state.revocations.delete(row.id);
     for (const close of listeners ?? []) close(true);
-    if (this.pending?.waiting !== waiting || waiting.rows.size > 0) return;
+    if (this.state.pending?.waiting !== waiting || waiting.rows.size > 0) return;
     if (waiting.usesLeft === 0) this.endPairing(undefined, "overused");
-    else if (this.codeOver(this.pending, Date.now())) this.endPairing(undefined, "expired");
+    else if (this.pairing.codeOver(this.state.pending, Date.now())) this.endPairing(undefined, "expired");
   }
 
   /**
@@ -1844,12 +1338,12 @@ export class DeviceStore {
   private dropWaiting(keys: readonly string[], cause: KeyRemovedCause = "remove"): boolean {
     // every key a deny takes ends its reservation and is told, each listener on its own (S2-13)
     for (const key of keys) {
-      this.pending?.reserved?.delete(key);
+      this.state.pending?.reserved?.delete(key);
       for (const listener of [...this.keyRemovedListeners]) {
         try { listener(key, cause); } catch (error) { console.warn(`[devices] a key removal listener failed: ${error instanceof Error ? error.message : String(error)}`); }
       }
     }
-    const waiting = this.pending?.waiting;
+    const waiting = this.state.pending?.waiting;
     if (!waiting) return false;
     const removed = [...waiting.rows.values()].filter(row => keys.includes(row.key));
     for (const row of removed) this.dropProvisional(waiting, row, "removed");
@@ -1861,10 +1355,10 @@ export class DeviceStore {
    * look, whether or not its timer has run.
    */
   private provisional(id: string): ProvisionalRow | undefined {
-    const waiting = this.pending?.waiting;
+    const waiting = this.state.pending?.waiting;
     const row = waiting?.rows.get(id);
     if (!waiting || !row) return undefined;
-    if (this.clock.now() - row.pairedAt < PAIRING_LINK_MS) return row;
+    if (this.state.clock.now() - row.pairedAt < PAIRING_LINK_MS) return row;
     this.dropProvisional(waiting, row, "link_timeout");
     return undefined;
   }
@@ -1877,7 +1371,7 @@ export class DeviceStore {
    */
   sessionRow(id: string): { role: DeviceRole; key: string | undefined; provisional: boolean } | null {
     if (this.failsClosed) return null;
-    const device = this.devices.find((d) => d.id === id);
+    const device = this.state.devices.find((d) => d.id === id);
     // a stale row serves no request, whatever session it holds (S14); while the PC fails closed no
     // session opens another stream either: only this PC itself gets in (S19, P8)
     if (device !== undefined && this.stale(device)) return null;
@@ -1887,7 +1381,7 @@ export class DeviceStore {
       if (device.before_move?.listed) this.noteSeen(device, now);
       return { role: device.role, key: device.relay_public_key, provisional: false };
     }
-    const waiting = this.pending?.waiting?.rows.get(id);
+    const waiting = this.state.pending?.waiting?.rows.get(id);
     if (waiting) return { role: "watch", key: waiting.key, provisional: true };
     // an account-joined row serves while it is usable here: out of its hold and its waits, and not covered or frozen
     const row = this.joinedRows?.row(id) ?? null;
@@ -1912,7 +1406,7 @@ export class DeviceStore {
 
   private accountRowStale(row: AccountRow, account = this.account()): boolean {
     if (account === null || (this.joinedRows?.account && this.joinedRows.account() !== account)) return true;
-    return this.accountError !== null || this.failedRows.has(row.id) || this.failedDenies.has(row.key)
+    return this.accountError !== null || this.state.failedRows.has(row.id) || this.state.failedDenies.has(row.key)
       || this.isTombstoned(row.key);
   }
 
@@ -1932,12 +1426,12 @@ export class DeviceStore {
   /** A row of either store by id, an account row as the order checks see it. */
   private anyRow(id: string): StoredDevice | undefined {
     const row = this.joinedRows?.row(id) ?? null;
-    return this.devices.find((d) => d.id === id) ?? (row === null ? undefined : this.joinedAsStored(row));
+    return this.state.devices.find((d) => d.id === id) ?? (row === null ? undefined : this.joinedAsStored(row));
   }
 
   /** Every row of `key` in either store, the account rows as the order checks see them. */
   private rowsOfKey(key: string): StoredDevice[] {
-    return [...this.devices.filter((d) => d.relay_public_key === key), ...(this.joinedRows?.rowsByKey(key) ?? []).map((row) => this.joinedAsStored(row))];
+    return [...this.state.devices.filter((d) => d.relay_public_key === key), ...(this.joinedRows?.rowsByKey(key) ?? []).map((row) => this.joinedAsStored(row))];
   }
 
   /**
@@ -1947,12 +1441,12 @@ export class DeviceStore {
   async matchAccountRelay(deviceId: string, nonce: Uint8Array, signature: string, serverId: string): Promise<{ match: DeviceMatch } | { refused: Exclude<AccessAnswer, { ok: true }>; holdUntil: string | null } | null> {
     this.pc?.refresh();
     if (this.joinedRows === null || this.accountError !== null || nonce.byteLength !== 32 || !/^[A-Za-z0-9_-]{86}$/.test(signature)) return null;
-    const member = this.devices.find((d) => d.id === deviceId);
+    const member = this.state.devices.find((d) => d.id === deviceId);
     const row = this.joinedRows.row(deviceId);
     if (member ? !member.held || this.stale(member) : !row || this.accountRowStale(row)) return null;
     const key = member?.relay_public_key ?? row?.key;
     if (!key || !await verifyRelayProof(key, { nonce, signature, serverId }) || this.accountError !== null) return null;
-    const currentMember = this.devices.find((d) => d.id === deviceId);
+    const currentMember = this.state.devices.find((d) => d.id === deviceId);
     if (member) {
       if (!currentMember || currentMember.relay_public_key !== key || this.stale(currentMember)) return null;
       return this.memberAdmitted(currentMember, Date.now()) ? { match: { id: deviceId, label: currentMember.label, role: currentMember.role } } : null;
@@ -1968,21 +1462,14 @@ export class DeviceStore {
     return { refused: answer, holdUntil: this.joinedRows.row(deviceId)?.hold_until ?? null };
   }
 
-
   private replaceDevice(row: StoredDevice, updated: StoredDevice): void {
-    const next = this.devices.map((d) => d === row ? updated : d);
+    const next = this.state.devices.map((d) => d === row ? updated : d);
     this.save(next);
-    this.devices = next;
+    this.state.devices = next;
   }
 
-
-
-
-
-
-
   /** Whether `id` is an account-joined row (S2-26): it has a paired device's rights while it is listed (dispatch.ts). */
-  isAccountRow(id: string): boolean { return !this.devices.some((d) => d.id === id) && (this.joinedRows?.row(id) ?? null) !== null; }
+  isAccountRow(id: string): boolean { return !this.state.devices.some((d) => d.id === id) && (this.joinedRows?.row(id) ?? null) !== null; }
 
   /**
    * Whether `id` is a vouched peer PC AND the current relay session proved that row's registered key
@@ -1991,7 +1478,7 @@ export class DeviceStore {
    */
   isVouchedPeerPcSession(id: string, sessionKey: string): boolean {
     if (sessionKey === "") return false;
-    const row = this.devices.find((d) => d.id === id);
+    const row = this.state.devices.find((d) => d.id === id);
     return row !== undefined
       && row.role === "watch"
       && row.relay_public_key === sessionKey
@@ -2003,8 +1490,8 @@ export class DeviceStore {
 
   /** The account rows' store ends the sessions of a row it dropped (P8 step 3 for a list drop, T35). */
   closeAccountSessions(id: string): void {
-    const listeners = this.revocations.get(id);
-    this.revocations.delete(id);
+    const listeners = this.state.revocations.get(id);
+    this.state.revocations.delete(id);
     for (const close of listeners ?? []) close();
   }
 
@@ -2020,7 +1507,7 @@ export class DeviceStore {
    */
   turnAway(id: string, why: "account_mismatch" | "unverified", account?: string): void {
     const row = this.provisional(id);
-    const waiting = this.pending?.waiting;
+    const waiting = this.state.pending?.waiting;
     if (row && waiting) this.dropProvisional(waiting, row, why, account);
   }
 
@@ -2032,7 +1519,7 @@ export class DeviceStore {
    */
   linkArrived(id: string, wasProvisional = false, counted = true): LinkArrival | null {
     const row = this.provisional(id);
-    const waiting = this.pending?.waiting;
+    const waiting = this.state.pending?.waiting;
     // `counted` false: the row asks again where it stands after it named its account's list (listNamedBy), which is no
     // new try of anything: only its first naming is one of its few
     if (row && waiting && counted) {
@@ -2055,7 +1542,7 @@ export class DeviceStore {
    */
   private promote(id: string, link: { oldKey: string; key: string; account: string }, sessionId: string, vouched: boolean, replacement = false, screen?: ConfirmProof): PairedDevice | null {
     const row = this.provisional(id);
-    const waiting = this.pending?.waiting;
+    const waiting = this.state.pending?.waiting;
     if (!row || !waiting || row.key !== link.oldKey || this.account() !== null || this.removedByAccount(link.key)) return null;
     if (waiting.confirmedId !== undefined && waiting.confirmedId !== row.id) return null;
     const renewed = link.key === link.oldKey ? this.pairingsRenewedBy(link.key) : [];
@@ -2064,7 +1551,7 @@ export class DeviceStore {
     // confirm proof (T72, P22)
     const kept = link.key === row.key ? row.confirmed : undefined;
     const confirm = screen !== undefined ? { proof: screen, how: "link" as const } : kept;
-    const path = confirm === undefined ? { pairingHere: this.pending?.atPc === true && vouched && link.key === link.oldKey } : {
+    const path = confirm === undefined ? { pairingHere: this.state.pending?.atPc === true && vouched && link.key === link.oldKey } : {
       confirm: confirm.proof, pairingHere: confirm.proof.source === "screen",
     };
     if (!this.admits(link.key, confirm?.proof, path)) return null;
@@ -2075,7 +1562,7 @@ export class DeviceStore {
       if (!replacement) throw new ReplacementNeedsAppError();
       this.replacements.set(id, { key: link.key, account: link.account, at: now, challenge: randomBytes(32).toString("base64url"), sessionId, vouched, ownWord: true, waitingRow: true });
       row.cancel();
-      row.cancel = this.clock.setTimeout(() => this.dropProvisional(waiting, row, "link_timeout"), REPLACEMENT_TTL_MS);
+      row.cancel = this.state.clock.setTimeout(() => this.dropProvisional(waiting, row, "link_timeout"), REPLACEMENT_TTL_MS);
       return { id: row.id, label: row.label, role: "watch", created_at: new Date(now).toISOString(), last_seen_at: null, current: false, via_relay: true };
     }
     const at = new Date(now).toISOString();
@@ -2122,7 +1609,7 @@ export class DeviceStore {
    * Null when one of them is no pairing a new one may stand in for: it only watches, is in an account, or is kept out.
    */
   pairingsRenewedBy(key: string): readonly StoredDevice[] | null {
-    const rows = this.devices.filter(row => row.relay_public_key === key);
+    const rows = this.state.devices.filter(row => row.relay_public_key === key);
     return rows.every(row => row.role === "drive" && row.account === undefined && !this.stale(row) && !this.replacements.has(row.id)) ? rows : null;
   }
 
@@ -2141,59 +1628,35 @@ export class DeviceStore {
   pair(code: string, label: string, role: DeviceRole, now = Date.now(), origin: readonly string[] = [], localCodeOnly = false, kind?: DeviceKind): { token: string; device: DeviceMatch } | null {
     if (!this.admits(undefined)) return null;
     this.assertWritable();
-    this.pruneUnconfirmedFirstPairs(now);
+    this.pairing.pruneUnconfirmedFirstPairs(now);
     // a code started through the relay is never redeemed on the LAN listener, nor are its guesses spent there:
     // it would make a credential no relay key or account removal reaches
-    if (localCodeOnly && this.pending?.remote === true) return null;
+    if (localCodeOnly && this.state.pending?.remote === true) return null;
     // a code made for a PC in no account is redeemed through the relay only, and no try is spent on it here: the
     // device it is for links itself into an account with the key it paired with (pairProvisional), and a device
     // paired here holds a cookie and no key
-    if (this.pending?.waiting) return null;
-    if (!this.checkPairingCode(code, now, localCodeOnly)) return null;
+    if (this.state.pending?.waiting) return null;
+    if (!this.pairing.checkPairingCode(code, now, localCodeOnly)) return null;
     // a member's code goes with the member here too (pairRelay)
-    const startedBy = this.pending?.startedBy ?? null;
-    if (this.pending?.memberRequired && (startedBy === null || !this.isAccountApprover(startedBy))) return null;
+    const startedBy = this.state.pending?.startedBy ?? null;
+    if (this.state.pending?.memberRequired && (startedBy === null || !this.isAccountApprover(startedBy))) return null;
     const token = randomBytes(32).toString("hex");
     const created_at = new Date(now).toISOString();
     // An owner-issued local code during service opt-out pairs a cookie, never a Step-2 key.
-    const offBinding = this.pending?.ownPc === true && !this.pending.remote && this.pc?.serviceStep2Off()
+    const offBinding = this.state.pending?.ownPc === true && !this.state.pending.remote && this.pc?.serviceStep2Off()
       ? this.pc.binding()?.bind_id : undefined;
     const device: StoredDevice = { id: randomBytes(8).toString("hex"), label, role, ...(kind === undefined ? {} : { kind }), token_hash: hash(token), created_at,
       last_seen_at: null, ...(offBinding === undefined ? {} : { off_pair_binding: offBinding }) };
     if (!this.gated) {
-      this.voidPending();
-      this.unconfirmedFirstPairs.push({ device, expires: now + CODE_TTL_MS, origin });
-      if (this.unconfirmedFirstPairs.length > UNCONFIRMED_FIRST_PAIR_LIMIT) this.unconfirmedFirstPairs.shift();
+      this.pairing.voidPending();
+      this.state.unconfirmedFirstPairs.push({ device, expires: now + CODE_TTL_MS, origin });
+      if (this.state.unconfirmedFirstPairs.length > UNCONFIRMED_FIRST_PAIR_LIMIT) this.state.unconfirmedFirstPairs.shift();
       return { token, device: { id: device.id, label: device.label, role: device.role } };
     }
     if (!this.enroll(device, now, origin, true, { startedBy })) return null;
     return { token, device: { id: device.id, label: device.label, role: device.role } };
   }
 
-  /**
-   * Both transports spend the same pending code's five guesses. The LAN HTTPS listener has five of its
-   * own instead (`lan`), so a stranger there cannot spend a code a phone is about to type in elsewhere.
-   */
-  private checkPairingCode(code: string, now: number, lan = false): boolean {
-    const pending = this.pending;
-    if (pending === null) return false;
-    // the devices that paired with it in time still have their own time to link (expirePending)
-    if (this.codeOver(pending, now)) { this.expirePending(); return false; }
-    // made for a PC in no account, and the PC is in one: it ended as the PC joined (endNoAccountCode), and pairs nobody
-    if (pending.noAccountOnly === true && this.account() !== null) { this.endPairing(undefined, "joined"); return false; }
-    if (lan) {
-      if ((pending.lanAttempts ?? 0) >= CODE_ATTEMPTS) return false;
-      if (same(code.replace(/\D/g, ""), pending.code)) return true;
-      pending.lanAttempts = (pending.lanAttempts ?? 0) + 1;
-      return false;
-    }
-    if (!same(code.replace(/\D/g, ""), pending.code)) {
-      pending.attempts += 1;
-      if (pending.attempts >= CODE_ATTEMPTS) this.voidPending("guessed");
-      return false;
-    }
-    return true;
-  }
 
   /** One authorization write precedes every state change and enrollment announcement. */
   private enroll(admitting: StoredDevice, now: number, origin: readonly string[], codeSpent = true, path: { startedBy?: string | null; digits?: boolean; confirm?: ConfirmProof; pairingHere?: boolean; replaces?: StoredDevice; renews?: readonly StoredDevice[] } = {}): boolean {
@@ -2209,14 +1672,14 @@ export class DeviceStore {
     const device = admitted;
     // A waiting first link enrolls its own binding row. Every other member enrollment consumes T67.
     if (device.account !== undefined && device.linked_at === undefined) this.pc?.setOthersEver();
-    const next = path.replaces ? this.devices.map(row => row === path.replaces ? device : row) : [...this.devices.filter(row => !path.renews?.includes(row)), device];
-    const gate = path.replaces && !this.opensAll() ? this.gateClosedAt : this.gateClosedAt ?? device.created_at;
+    const next = path.replaces ? this.state.devices.map(row => row === path.replaces ? device : row) : [...this.state.devices.filter(row => !path.renews?.includes(row)), device];
+    const gate = path.replaces && !this.opensAll() ? this.state.gateClosedAt : this.state.gateClosedAt ?? device.created_at;
     this.save(next, gate);
-    this.devices = next;
-    this.gateClosedAt = gate;
+    this.state.devices = next;
+    this.state.gateClosedAt = gate;
     // a PC that fails closed after the write lets the row in no further
     if (this.failsClosed || !this.has(device.id)) {
-      if (codeSpent && !this.has(device.id)) this.voidPending();
+      if (codeSpent && !this.has(device.id)) this.pairing.voidPending();
       return false;
     }
     // Save the replacement before retiring the list row (restart finishes an interrupted transfer).
@@ -2226,10 +1689,10 @@ export class DeviceStore {
     if (rows.length && !this.snapshotOnlyMember(device)) this.joinedRows?.removeRows(rows.map(row => row.id), "promoted", id => this.closeAccountSessions(id));
     // A link changes an existing pairing. It neither spends a code nor announces another pairing.
     if (path.replaces) return true;
-    if (codeSpent) this.voidPending();
-    if (device.account !== undefined) this.endNoAccountCode();
+    if (codeSpent) this.pairing.voidPending();
+    if (device.account !== undefined) this.pairing.endNoAccountCode();
     // A relay enrollment closes the gate immediately, invalidating every first-cookie candidate.
-    if (device.relay_public_key !== undefined) this.unconfirmedFirstPairs = [];
+    if (device.relay_public_key !== undefined) this.state.unconfirmedFirstPairs = [];
     this.announce(device, now, origin);
     return true;
   }
@@ -2243,27 +1706,27 @@ export class DeviceStore {
   pairRelay(code: string, label: string, publicKey: string, now = Date.now(), admit?: () => boolean, kind?: DeviceKind): { device: DeviceMatch } | null {
     // On an ordinary accountless PC a driving phone may start a new pairing over this PC's local Revoke.
     // This is not a screen confirmation: it never overrides a lock, an account removal, or a freeze.
-    const starter = this.pending?.startedBy;
-    const pairingHere = this.pending?.remote === false || (this.pending?.remote === true && this.pending.waiting === undefined &&
+    const starter = this.state.pending?.startedBy;
+    const pairingHere = this.state.pending?.remote === false || (this.state.pending?.remote === true && this.state.pending.waiting === undefined &&
       starter != null && !this.accountPolicyActive() && this.canHoldCode(starter) && this.isTombstoned(publicKey));
     if (!this.admits(publicKey, undefined, { pairingHere })) return null;
     this.assertRelayPairing("code", now);
     // a code made for a PC in no account makes no device: the one that pairs with it waits to link
-    const waiting = this.pending?.waiting;
+    const waiting = this.state.pending?.waiting;
     if (waiting) return this.pairProvisional(waiting, code, label, publicKey, now, admit, kind);
-    if (!this.checkPairingCode(code, now) || !isRelayPublicKey(publicKey)) {
+    if (!this.pairing.checkPairingCode(code, now) || !isRelayPublicKey(publicKey)) {
       this.noteRelayFailure("code", now);
       return null;
     }
     // a code started through the relay is not a pairing made on this PC (docs/account.md, rule 5)
-    const remote = this.pending?.remote ?? false;
-    const startedBy = this.pending?.startedBy ?? null;
+    const remote = this.state.pending?.remote ?? false;
+    const startedBy = this.state.pending?.startedBy ?? null;
     // a code started through the relay is not a pairing made on this PC; a member's code goes with the member.
     // On a PC in no account such a code may bring back a key this PC revoked itself, as before account linking;
     // never one the account removed
     const accountless = this.account() === null;
     const refusedKey = accountless ? this.removedByAccount(publicKey) : this.isTombstoned(publicKey);
-    if ((remote && (this.accountError !== null || refusedKey)) || (this.pending?.memberRequired && (startedBy === null || !this.isAccountApprover(startedBy)))) {
+    if ((remote && (this.accountError !== null || refusedKey)) || (this.state.pending?.memberRequired && (startedBy === null || !this.isAccountApprover(startedBy)))) {
       this.noteRelayFailure("code", now);
       return null;
     }
@@ -2273,7 +1736,7 @@ export class DeviceStore {
     const undoesRevoke = remote && accountless && this.isTombstoned(publicKey);
     if (admit && this.isNewKey(publicKey) && !admit()) return null;
     // the starter's approval stands only while it is still a member of the account it approved for
-    const approvedIn = startedBy !== null && this.pending?.approvedIn !== undefined && this.approverAccount(startedBy) === this.pending.approvedIn ? this.pending.approvedIn : undefined;
+    const approvedIn = startedBy !== null && this.state.pending?.approvedIn !== undefined && this.approverAccount(startedBy) === this.state.pending.approvedIn ? this.state.pending.approvedIn : undefined;
     const paired = this.enrollRelay(label, publicKey, now, true, undoesRevoke ? { pairingHere, kind } : { addedBy: startedBy ?? undefined, approvedIn, pairingHere, kind });
     if (paired === null) return null;
     if (!remote || accountless) this.clearTombstone(publicKey);
@@ -2289,7 +1752,7 @@ export class DeviceStore {
    */
   private pairProvisional(waiting: WaitingRows, code: string, label: string, publicKey: string, now: number, admit?: () => boolean, kind?: DeviceKind): { device: DeviceMatch } | null {
     if (waiting.confirmedId !== undefined) return null;
-    if (!this.checkPairingCode(code, now) || !isRelayPublicKey(publicKey)) {
+    if (!this.pairing.checkPairingCode(code, now) || !isRelayPublicKey(publicKey)) {
       this.noteRelayFailure("code", now);
       return null;
     }
@@ -2304,8 +1767,8 @@ export class DeviceStore {
     let id = randomBytes(8).toString("hex");
     while (this.has(id) || waiting.rows.has(id)) id = randomBytes(8).toString("hex");
     const row: ProvisionalRow = {
-      id, label: normalizeLabel(label, "Device"), ...(kind === undefined ? {} : { kind }), key: publicKey, pairedAt: this.clock.now(), links: 0,
-      cancel: this.clock.setTimeout(() => this.dropProvisional(waiting, row, "link_timeout"), PAIRING_LINK_MS),
+      id, label: normalizeLabel(label, "Device"), ...(kind === undefined ? {} : { kind }), key: publicKey, pairedAt: this.state.clock.now(), links: 0,
+      cancel: this.state.clock.setTimeout(() => this.dropProvisional(waiting, row, "link_timeout"), PAIRING_LINK_MS),
       ...(confirmed ? { confirmed } : {}),
     };
     waiting.usesLeft -= 1;
@@ -2313,18 +1776,9 @@ export class DeviceStore {
     return { id, label: row.label, role: "watch" };
   }
 
-  assertRelayPairing(path: PairingFailurePath = "code", now = Date.now()): void {
-    this.assertWritable();
-    const { blockedUntil } = this.relayFailures[path];
-    if (now < blockedUntil) throw new PairingRateLimitedError(Math.ceil((blockedUntil - now) / 1000));
-  }
+  assertRelayPairing(path: PairingFailurePath = "code", now = Date.now()): void { this.pairing.assertRelayPairing(path, now); }
 
-  noteRelayFailure(path: PairingFailurePath = "code", now = Date.now()): void {
-    const count = this.relayFailures[path];
-    count.at = count.at.filter((at) => now - at < PAIRING_WINDOW_MS);
-    count.at.push(now);
-    if (count.at.length >= 20) count.blockedUntil = now + PAIRING_WINDOW_MS;
-  }
+  noteRelayFailure(path: PairingFailurePath = "code", now = Date.now()): void { this.pairing.noteRelayFailure(path, now); }
 
   /**
    * A pairing by comparing digits that was approved (server/relay/session.ts): on this PC, or by the
@@ -2346,7 +1800,7 @@ export class DeviceStore {
     const id = approval.id ?? listed?.id;
     // approved on this PC for a key whose row here already stands (its phone never heard the first answer): that row
     // is let in, as its own sign-in would be, and nothing is written
-    const standing = pairingHere && id !== undefined ? this.devices.find(d => d.id === id && d.relay_public_key === publicKey) : undefined;
+    const standing = pairingHere && id !== undefined ? this.state.devices.find(d => d.id === id && d.relay_public_key === publicKey) : undefined;
     if (standing !== undefined && !this.stale(standing)) return { device: { id: standing.id, label: standing.label, role: standing.role } };
     const collision = listed
       ? id !== listed.id || !this.canAddAt(listed.id, publicKey) || this.keyHeldByOther(publicKey, listed.id)
@@ -2379,13 +1833,13 @@ export class DeviceStore {
 
   account(): string | null {
     if (this.pc !== null) return this.pc.account();
-    return this.devices.find((d) => d.account !== undefined)?.account ?? null;
+    return this.state.devices.find((d) => d.account !== undefined)?.account ?? null;
   }
 
   /** Whether the row `id`, or another row of its key that a revoke of it would take too (revoke), is a member of `account`. */
   isMemberOf(id: string, account: string): boolean {
     const key = this.relayKeyOf(id);
-    return this.devices.some((d) => (d.id === id || (key !== undefined && d.relay_public_key === key)) && d.account === account && d.relay_public_key !== undefined);
+    return this.state.devices.some((d) => (d.id === id || (key !== undefined && d.relay_public_key === key)) && d.account === account && d.relay_public_key !== undefined);
   }
 
   /** A drive account member whose session signed in with the row's current key: a session left from an older key acts as no member. */
@@ -2395,7 +1849,7 @@ export class DeviceStore {
 
   /** On a PC without an account, reuse the paired device's right to hold a pairing code, for this PC only. */
   private isPcPairingApprover(id: string): boolean {
-    const device = this.devices.find((row) => row.id === id);
+    const device = this.state.devices.find((row) => row.id === id);
     return this.account() === null && device?.relay_public_key !== undefined && !this.stale(device)
       && this.canHoldCode(id) && this.canSpeak(id);
   }
@@ -2407,17 +1861,17 @@ export class DeviceStore {
     return this.isPcPairingApprover(id) ? "pc" : null;
   }
 
-  hasAccountApprover(): boolean { return this.devices.some((d) => this.isAccountApprover(d.id)); }
+  hasAccountApprover(): boolean { return this.state.devices.some((d) => this.isAccountApprover(d.id)); }
 
   /** A drive account member: the only device that may approve a pairing or start a code through the relay on an account PC. */
   isAccountApprover(id: string): boolean {
-    const device = this.devices.find((d) => d.id === id);
+    const device = this.state.devices.find((d) => d.id === id);
     return device !== undefined && device.role === "drive" && device.account !== undefined && device.account === this.account() && device.relay_public_key !== undefined && !this.stale(device) && this.canSpeak(id);
   }
 
   /** The account `id` may approve a pairing for (isAccountApprover), or null. */
   private approverAccount(id: string): string | null {
-    return this.isAccountApprover(id) ? this.devices.find((d) => d.id === id)?.account ?? null : null;
+    return this.isAccountApprover(id) ? this.state.devices.find((d) => d.id === id)?.account ?? null : null;
   }
 
   private enrollRelay(label: string, publicKey: string, now: number, codeSpent: boolean, { addedBy, approvedIn, digits, pairingHere, role = "drive", kind }: { addedBy?: string | undefined; approvedIn?: string | undefined; digits?: boolean; pairingHere: boolean; role?: DeviceRole; kind?: DeviceKind | undefined }, id = randomBytes(8).toString("hex")): { device: DeviceMatch } | null {
@@ -2442,13 +1896,12 @@ export class DeviceStore {
     return { device: { id: device.id, label: device.label, role: device.role } };
   }
 
-
   /** The transport owns a fresh 32-byte nonce per session and consumes AUTH only once. */
   async matchRelay(deviceId: string, nonce: Uint8Array, signature: string, serverId: string, now = Date.now()): Promise<DeviceMatch | null> {
     // what another Ovis on this folder wrote to the account file since it was last read (a v 2 file fails closed)
     this.pc?.refresh();
     if (this.failsClosed) return null;
-    const device = this.devices.find((d) => d.id === deviceId && d.relay_public_key !== undefined);
+    const device = this.state.devices.find((d) => d.id === deviceId && d.relay_public_key !== undefined);
     // a row that waits to link signs in as any row does, by the key its PAIR named, while it stands; only that
     // sign-in proves the key
     const waiting = device === undefined ? this.provisional(deviceId) : undefined;
@@ -2460,7 +1913,7 @@ export class DeviceStore {
     // the row went, or linked, while its signature was checked: the proof was for a row that is no more
     if (waiting !== undefined) return verified && this.provisional(deviceId) === waiting ? { id: waiting.id, label: waiting.label, role: "watch" } : null;
     // Authorization changes during WebCrypto invalidate the proof; a rename does not.
-    const current = this.devices.find((d) => d.id === deviceId);
+    const current = this.state.devices.find((d) => d.id === deviceId);
     // a block, a freeze or a removal that came while the proof was checked ends it here, before any stream (T66)
     if (!verified || !current || device === undefined || current.role !== device.role || current.relay_public_key !== device.relay_public_key || this.stale(current) || !this.memberAdmitted(current, now)) return null;
     this.noteSeen(current, now);
@@ -2468,33 +1921,33 @@ export class DeviceStore {
   }
 
   match(token: string | undefined, now = Date.now()): DeviceMatch | null {
-    this.pruneUnconfirmedFirstPairs(now);
+    this.pairing.pruneUnconfirmedFirstPairs(now);
     if (!token) return null;
     const digest = hash(token);
-    const candidateIndex = this.unconfirmedFirstPairs.findIndex(({ device }) => same(digest, device.token_hash));
+    const candidateIndex = this.state.unconfirmedFirstPairs.findIndex(({ device }) => same(digest, device.token_hash));
     if (candidateIndex !== -1) {
-      const { device: candidate, origin } = this.unconfirmedFirstPairs[candidateIndex]!;
+      const { device: candidate, origin } = this.state.unconfirmedFirstPairs[candidateIndex]!;
       if (!this.admits(undefined)) return null;
       const admitted = this.admitted({ ...candidate, last_seen_at: new Date(now).toISOString() }, now);
       const confirmed = admitted;
-      const next = [...this.devices, confirmed];
-      const gate = this.gateClosedAt ?? confirmed.created_at;
+      const next = [...this.state.devices, confirmed];
+      const gate = this.state.gateClosedAt ?? confirmed.created_at;
       // This is an authorization write, not last-seen telemetry: do not match the cookie
       // unless the device and closed gate reached disk together.
       this.save(next, gate);
-      this.devices = next;
-      this.gateClosedAt = gate;
+      this.state.devices = next;
+      this.state.gateClosedAt = gate;
       // Once one first-pair cookie closes the gate, every sibling candidate is stale:
       // subsequent devices must be issued through the gated pairing flow.
-      this.unconfirmedFirstPairs = [];
+      this.state.unconfirmedFirstPairs = [];
       // So is a code the open LAN started: it admits whoever holds it, and until now anyone on the LAN could start
       // one. It ends with the gate, and whoever shows it is told (endPairing). A code this PC, its token or its owner's
       // login started stays: the request that brings the first cookie back may be the one that redeems it.
-      if (this.pending?.open) this.endPairing();
+      if (this.state.pending?.open) this.endPairing();
       this.announce(confirmed, now, origin);
       return { id: confirmed.id, label: confirmed.label, role: confirmed.role };
     }
-    for (const device of this.devices) {
+    for (const device of this.state.devices) {
       if (!same(digest, device.token_hash)) continue;
       this.pc?.refresh();
       if (this.failsClosed) return null;
@@ -2514,28 +1967,28 @@ export class DeviceStore {
     const day = at.slice(0, 10);
     if (before?.listed && (device.last_seen_at?.slice(0, 10) ?? before.last_signin_day ?? "") >= day) return;
     try {
-      const next = this.devices.map((d) => d === device ? { ...d, last_seen_at: at } : d);
+      const next = this.state.devices.map((d) => d === device ? { ...d, last_seen_at: at } : d);
       // devices.json is also the authorization registry: a torn write here would lock every device out
       this.save(next);
-      this.devices = next;
+      this.state.devices = next;
     } catch { /* last-seen telemetry must not deny an otherwise valid credential */ }
   }
 
   update(id: string, patch: { label?: string; role?: DeviceRole }): PairedDevice | null {
     this.assertWritable();
-    const device = this.devices.find((d) => d.id === id);
+    const device = this.state.devices.find((d) => d.id === id);
     if (!device) {
       if (patch.label === undefined || patch.role !== undefined) return null;
       const row = this.joinedRows?.rename(id, patch.label);
       return row ? this.joinedAsPaired(row, null) : null;
     }
     const updated = { ...device, ...(patch.label === undefined ? {} : { label: patch.label }), ...(patch.role === undefined ? {} : { role: patch.role }) };
-    const next = this.devices.map((d) => d === device ? updated : d);
+    const next = this.state.devices.map((d) => d === device ? updated : d);
     this.save(next);
-    this.devices = next;
+    this.state.devices = next;
     if (updated.role !== device.role) {
-      const listeners = this.revocations.get(id);
-      this.revocations.delete(id);
+      const listeners = this.state.revocations.get(id);
+      this.state.revocations.delete(id);
       for (const close of listeners ?? []) close();
     }
     return { id: updated.id, label: updated.label, role: updated.role, ...(updated.kind === undefined ? {} : { kind: updated.kind }), created_at: updated.created_at, last_seen_at: updated.last_seen_at, current: false, ...(updated.relay_public_key === undefined ? {} : { via_relay: true as const }) };
@@ -2560,19 +2013,19 @@ export class DeviceStore {
 
   /** A row's credential arrived from the tailnet node `nodeId`: kept on the row, at its first use and each change. */
   noteTailnetNode(rowId: string, nodeId: string): void {
-    const device = this.devices.find((d) => d.id === rowId);
+    const device = this.state.devices.find((d) => d.id === rowId);
     if (this.error !== null || device === undefined || device.tailnet_nodes?.includes(nodeId)) return;
     // every node is kept, none trimmed: each is one its removal must keep out (a phone's node changes only when set up again)
     const updated = { ...device, tailnet_nodes: [...device.tailnet_nodes ?? [], nodeId] };
-    const next = this.devices.map((d) => d === device ? updated : d);
+    const next = this.state.devices.map((d) => d === device ? updated : d);
     try {
       this.save(next);
-      this.devices = next;
+      this.state.devices = next;
     } catch (error) { console.warn(`[devices] the tailnet node of ${rowId} was not saved: ${describe(error)}`); }
   }
 
   tailnetRowsOf(nodeId: string): string[] {
-    return this.devices.filter((d) => d.tailnet_nodes?.includes(nodeId)).map((d) => d.id);
+    return this.state.devices.filter((d) => d.tailnet_nodes?.includes(nodeId)).map((d) => d.id);
   }
 
   /**
@@ -2613,48 +2066,23 @@ export class DeviceStore {
     catch (error) { console.error(`[devices] the Tailscale devices of a dropped row could not be kept out: ${describe(error)}`); }
   }
 
-  revoke(id: string, by: DeviceRemovedEvent["by"] = "pc"): boolean {
-    this.assertWritable();
-    this.resumeRevokeAll();
-    const target = this.anyRow(id);
-    if (!target) return false;
-    // the nodes its credential came from are kept out before the row goes: a block not written removes nothing
-    this.keepOutNodesOf(this.devices.filter((d) => d.id === id || (target.relay_public_key !== undefined && d.relay_public_key === target.relay_public_key)));
-    if (!this.pc) {
-      this.tombstone([target], Date.now());
-      const key = target.relay_public_key;
-      this.drop(this.devices.filter(d => d === target || (key !== undefined && d.relay_public_key === key && this.stale(d))), by);
-      return true;
-    }
-    const key = target.relay_public_key;
-    const rows = this.devices.filter((d) => d === target || (key !== undefined && d.relay_public_key === key));
-    const denied = this.deny(key === undefined ? [] : [key], () => this.tombstone([target], Date.now()));
-    if (key !== undefined) this.dropWaiting([key]);
-    const joined = key === undefined ? [] : this.joinedRows?.rowsByKey(key) ?? [];
-    if (denied !== null) {
-      this.keepOut(rows);
-      for (const row of joined) this.closeAccountSessions(row.id);
-      throw denied;
-    }
-    this.dropBeforeWrite(rows, by, { ids: joined.map(row => row.id), reason: "revoke", durableDeny: true });
-    return true;
-  }
+  revoke(id: string, by: DeviceRemovedEvent["by"] = "pc"): boolean { return this.revoking.revoke(id, by); }
 
   /** The rows `gone` lose their access in one write; their sessions close and each removal is announced. */
   private drop(gone: readonly StoredDevice[], by: DeviceRemovedEvent["by"]): void {
-    const next = this.devices.filter((d) => !gone.includes(d));
+    const next = this.state.devices.filter((d) => !gone.includes(d));
     // A valid older/manual registry can have devices without a gate timestamp. Removing its
     // last device must still leave durable evidence that this store was once gated.
-    const gate = this.gateClosedAt ?? this.devices[0]?.created_at ?? null;
+    const gate = this.state.gateClosedAt ?? this.state.devices[0]?.created_at ?? null;
     this.save(next, gate);
-    this.devices = next;
-    this.gateClosedAt = gate;
+    this.state.devices = next;
+    this.state.gateClosedAt = gate;
     // A code the device started or was handed goes with it. Whoever it passed the code to would otherwise pair after
     // it was removed, on a PC in no account with nobody approving (a member's code already needs its member)
-    if (gone.some((d) => this.pending?.holders.has(d.id))) this.endPairing(undefined, "revoked");
+    if (gone.some((d) => this.state.pending?.holders.has(d.id))) this.endPairing(undefined, "revoked");
     for (const device of gone) {
-      const listeners = this.revocations.get(device.id);
-      this.revocations.delete(device.id);
+      const listeners = this.state.revocations.get(device.id);
+      this.state.revocations.delete(device.id);
       for (const close of listeners ?? []) close();
     }
     for (const device of gone) this.announceRemoval(device, by);
@@ -2665,10 +2093,7 @@ export class DeviceStore {
    * that is still under way (server/relay/session.ts) ends there, approved or not, so no device is
    * made from a comparison the owner's "revoke all" came after.
    */
-  onRevokeAll(listener: () => void): () => void {
-    this.revokeAllListeners.add(listener);
-    return () => { this.revokeAllListeners.delete(listener); };
-  }
+  onRevokeAll(listener: () => void): () => void { return this.revoking.onRevokeAll(listener); }
 
   /**
    * Every paired device loses its access in one durable write, the caller's own included; the
@@ -2679,248 +2104,52 @@ export class DeviceStore {
    * The gate stays closed, with a timestamp even when nothing was ever confirmed (only first-pair
    * candidates existed): revoking must never reopen the LAN, not even after a restart.
    */
-  revokeAll(): string[] {
-    this.assertWritable();
-    // every tailnet node seen so far, and every one a row's credential came from, stays out with them
-    const nodes = new Set([...this.tailnet?.seenIds() ?? [], ...this.devices.flatMap((d) => d.tailnet_nodes ?? [])]);
-    this.keepOutTailnetNodes([...nodes].map((id) => ({ id })));
-    // Before the first credential or binding, there are no admitted rows to recover across files.
-    // The registry write itself commits the gate closure; if it fails, pending first-pair cookies and codes survive.
-    if (this.revokeAllIntent !== null && (this.rawGated || this.pc?.binding() || this.joinedRows?.rows().length || existsSync(this.revokeAllPath))) {
-      return this.revokeAllInOrder(this.revokeAllIntent);
-    }
-    this.endAccountRows("revoke_all");
-    this.tombstone(this.devices, Date.now());
-    const gate = this.gateClosedAt ?? this.devices[0]?.created_at ?? new Date().toISOString();
-    this.save([], gate);
-    const gone = this.devices;
-    const revoked = this.devices.map((device) => device.id);
-    this.devices = [];
-    this.gateClosedAt = gate;
-    this.voidPending("revoked");
-    this.unconfirmedFirstPairs = [];
-    // the PC leaves its account with every row (P8, P12); one that could not be written keeps the PC bound, never less
-    let unbound: unknown = null;
-    try { this.clearAccountBinding("revoke_all", "pc"); }
-    catch (error) {
-      // the PC fails closed until its account state is written: Revoke all is not reported done (S19)
-      unbound = error;
-      this.pc?.unwritten(error);
-      console.error(`[devices] Revoke all could not clear this PC's account: ${error instanceof Error ? error.message : String(error)}`);
-    }
-    const listeners = [...this.revocations.values()];
-    this.revocations.clear();
-    for (const closes of listeners) for (const close of closes) close();
-    for (const listener of [...this.revokeAllListeners]) listener();
-    for (const device of gone) this.announceRemoval(device, "pc");
-    if (unbound !== null) throw unbound;
-    return revoked;
+  revokeAll(): string[] { return this.revoking.revokeAll(); }
+
+  private revocationPorts(): RevocationPorts {
+    return {
+      pc: () => this.pc, revokeAllPath: () => this.revokeAllPath, joinedRows: () => this.joinedRows, seenNodeIds: () => this.tailnet?.seenIds(), rawGated: () => this.rawGated, failsClosed: () => this.failsClosed,
+      holdsCode: id => this.state.pending?.holders.has(id) === true, assertWritable: () => this.assertWritable(), anyRow: id => this.anyRow(id),
+      stale: device => this.stale(device), nextStamp: now => this.nextStamp(now), keepOutNodesOf: rows => this.keepOutNodesOf(rows),
+      keepOutTailnetNodes: nodes => this.keepOutTailnetNodes(nodes), tombstone: (rows, now) => this.tombstone(rows, now), drop: (gone, by) => this.drop(gone, by),
+      dropWaiting: keys => this.dropWaiting(keys), closeAccountSessions: id => this.closeAccountSessions(id),
+      endPairing: (match, why) => this.endPairing(match, why), voidPending: why => this.pairing.voidPending(why),
+      save: (devices, gateClosedAt) => this.save(devices, gateClosedAt), announceRemoval: (device, by) => this.announceRemoval(device, by),
+      clearAccountBinding: (reason, by) => this.clearAccountBinding(reason, by), endAccountRows: reason => this.endAccountRows(reason),
+      tellGateClosed: () => this.tellGateClosed(), recheckListedSessions: () => this.recheckListedSessions(), joinedAsStored: row => this.joinedAsStored(row),
+    };
   }
 
-  has(id: string): boolean { return this.devices.some((device) => device.id === id) || (this.joinedRows?.row(id) ?? null) !== null; }
+  private pairingPorts(): PairingPorts {
+    return {
+      assertWritable: () => this.assertWritable(), has: id => this.has(id), canHoldCode: id => this.canHoldCode(id), approverAccount: id => this.approverAccount(id),
+      account: () => this.account(), opensAll: () => this.opensAll(), dropIfLinkTimeOver: id => { this.provisional(id); },
+      dropProvisional: (waiting, row, why) => this.dropProvisional(waiting, row, why),
+    };
+  }
+
+  has(id: string): boolean { return this.state.devices.some((device) => device.id === id) || (this.joinedRows?.row(id) ?? null) !== null; }
 
   /** When the row `id` was added here (an account row: when it was confirmed), or undefined for none. */
   addedAt(id: string): string | undefined { return this.anyRow(id)?.created_at; }
 
   /** When the row `id` was paired here, undefined for an imported row or one whose time this store does not trust. */
   pairedAt(id: string): string | undefined {
-    const row = this.devices.find((device) => device.id === id);
+    const row = this.state.devices.find((device) => device.id === id);
     return row === undefined || row.imported || row.untrusted_created_at === row.created_at ? undefined : row.created_at;
   }
 
   /** Whether the device may answer a pane's prompt: paired to drive, not to watch. */
   canDrive(id: string): boolean {
-    if (!this.opensAll()) return this.devices.some(row => row.id === id && row.role === "drive" && !Object.hasOwn(row, "held"));
+    if (!this.opensAll()) return this.state.devices.some(row => row.id === id && row.role === "drive" && !Object.hasOwn(row, "held"));
     return this.sessionRow(id)?.role === "drive";
   }
 
   /** Holding a pairing code requires an ordinary paired member, not just a drive session. */
-  canHoldCode(id: string): boolean { return (!this.opensAll() || this.accountError === null) && this.devices.some(device => device.id === id) && this.canDrive(id); }
+  canHoldCode(id: string): boolean { return (!this.opensAll() || this.accountError === null) && this.state.devices.some(device => device.id === id) && this.canDrive(id); }
 
-  private pruneUnconfirmedFirstPairs(now: number): void {
-    this.unconfirmedFirstPairs = this.unconfirmedFirstPairs.filter(({ expires }) => now <= expires);
-  }
 
-  /**
-   * P8 step 1, the deny on disk with `gen` raised. One that cannot be written still lets the caller close what it
-   * removes, and makes this PC fail closed until a later deny is written; returned, never acknowledged.
-   */
-  private deny(keys: readonly string[], write: () => void, { genFirst = false } = {}): Error | null {
-    try {
-      if (genFirst) this.pc?.raiseGen();
-      write();
-      if (!genFirst) this.pc?.raiseGen();
-      // only the deny of the very key that failed ends its closing, and never while a Revoke all is unfinished on disk
-      for (const key of keys) this.failedDenies.delete(key);
-      this.settleDenies();
-      return null;
-    } catch (error) {
-      const failed = error instanceof Error ? error : new Error(String(error));
-      for (const key of keys) this.failedDenies.add(key);
-      this.denyProblem = `A removal could not be written (${failed.message}): only this PC itself gets in until one is.`;
-      return failed;
-    }
-  }
-
-  /** Keys whose deny could not be written this run: their rows stay on disk, out of every session here (P8). */
-  private readonly failedDenies = new Set<string>();
-
-  /** Rows, keyed or not (cookie rows), whose removal was not written this run: out until their own removal lands (P8). */
-  private readonly failedRows = new Set<string>();
-
-  /** The PC opens again only when no failed key, no failed row and no unfinished Revoke all is left (P8, S19). */
-  private settleDenies(): void {
-    if (this.failedDenies.size === 0 && this.failedRows.size === 0 && !existsSync(this.revokeAllPath)) this.denyProblem = null;
-  }
-
-  /** A deny that did not land: its rows' sessions end and the rows are out for this run; nothing is written (P8). */
-  private keepOut(rows: readonly StoredDevice[]): void {
-    if (this.failsClosed) this.recheckListedSessions();
-    for (const device of rows) {
-      this.failedRows.add(device.id);
-      const listeners = this.revocations.get(device.id);
-      this.revocations.delete(device.id);
-      for (const close of listeners ?? []) close();
-    }
-  }
-
-  /**
-   * P8 steps 2 to 5 for rows the deny already covers: the gate in memory, the rows out of memory, their sessions and
-   * codes ended, each removal told; then the registry write, whose failure is thrown only after all of that.
-   */
-  private dropBeforeWrite(gone: readonly StoredDevice[], by: DeviceRemovedEvent["by"], joined?: { ids: string[]; reason: "remove" | "revoke" | "list"; durableDeny?: true }): void {
-    if (gone.length === 0 && !joined?.ids.length) return;
-    const next = this.devices.filter((d) => !gone.includes(d));
-    const gate = this.gateClosedAt ?? this.devices[0]?.created_at ?? new Date().toISOString();
-    this.devices = next;
-    this.gateClosedAt = gate;
-    if (gone.some((d) => this.pending?.holders.has(d.id))) this.endPairing(undefined, "revoked");
-    if (joined?.ids.length) this.joinedRows?.removeRows(joined.ids, joined.reason, id => this.closeAccountSessions(id), joined.durableDeny);
-    for (const device of gone) this.closeAccountSessions(device.id);
-    // the registry write is these rows' own deny when they hold no key (cookie rows): one that fails keeps them out for
-    // this run and the PC closed until a write lands (P8, S19); a removal is told once the write is tried (P8 step 5)
-    try { this.save(next, gate); } catch (error) {
-      for (const device of gone) this.failedRows.add(device.id);
-      this.denyProblem = `A removal could not be written (${error instanceof Error ? error.message : String(error)}): only this PC itself gets in until one is.`;
-      throw error;
-    }
-    // the removal is on disk: those rows' own failures end, and only now is it told (P8 step 5)
-    for (const device of gone) this.failedRows.delete(device.id);
-    this.settleDenies();
-    for (const device of gone) this.announceRemoval(device, by);
-  }
-
-  /**
-   * Revoke all in P8's order: `revoke-all.json` first, then the gate, the codes, the candidates and every row out of
-   * memory with its sessions, then the tombstones, the empty registry and the PC's account. A write that fails is thrown
-   * after the closing; the file stays, and the next start finishes the work before serving (T20).
-   */
-  private revokeAllInOrder(intent: RevokeAllIntent): string[] {
-    const unavailable = this.waitingForListedRestore || this.joinedRows?.blocked() || this.joinedRows?.missing();
-    if (intent.remainingListedOnly && unavailable && !this.devices.length) return [];
-    if (!unavailable) this.resumeRevokeAll();
-    const now = this.nextStamp(Date.now());
-    // the file names every row it covers, a pending one's too, so it is finished from itself and never from less (T20)
-    const gone = this.revokeAllRows();
-    const gateWasOpen = !this.rawGated;
-    // a registry that will not read, or is missing on a PC in an account, may hold listed rows: count it as some, so
-    // the intent outlives it. A PC never bound has none
-    const unknown = this.waitingForListedRestore || this.joinedRows?.blocked() || (this.joinedRows?.missing() && (this.pc?.binding() || intent.listed > 0));
-    const listed = unknown ? 1 : this.joinedRows?.rows().length ?? 0;
-    const denied = this.deny(gone.flatMap((row) => row.relay_public_key ?? []), () => intent.begin(gone, now, listed, unknown ? this.pc?.nextAdmission() ?? null : null));
-    const gate = this.gateClosedAt ?? this.devices[0]?.created_at ?? now;
-    // a file that could not be written holds nothing: the rows stay where the next Revoke all finds them, out of every
-    // session meanwhile, and the PC closed (P8, T20)
-    if (denied !== null) {
-      this.keepOut(gone);
-      this.gateClosedAt = gate;
-      this.voidPending("revoked");
-      this.unconfirmedFirstPairs = [];
-      if (gateWasOpen) this.tellGateClosed();
-      throw denied;
-    }
-    this.devices = [];
-    this.gateClosedAt = gate;
-    this.voidPending("revoked");
-    this.unconfirmedFirstPairs = [];
-    const listeners = [...this.revocations.values()];
-    this.revocations.clear();
-    for (const closes of listeners) for (const close of closes) close();
-    for (const listener of [...this.revokeAllListeners]) listener();
-    // a gate that was open closes here, whatever the writes below do: what the open LAN let in ends (T3)
-    if (gateWasOpen) this.tellGateClosed();
-    // its intent is on disk: the removals told, then the writes; any that fails leaves the PC closed until a start
-    // finishes it (P8, T20)
-    try {
-      for (const device of gone) this.announceRemoval(device, "pc");
-      if (unknown) {
-        this.waitingForListedRestore = true;
-        this.tombstone(gone, Date.parse(now));
-        this.save([], gate);
-        this.pc?.clear("revoke_all", "pc");
-        intent.awaitListed();
-        return gone.map(row => row.id);
-      }
-      intent.finish(rows => this.completeRevokeAll(intent, rows, gate));
-      this.settleDenies();
-    } catch (error) {
-      this.denyProblem = `Revoke all could not be finished (${error instanceof Error ? error.message : String(error)}): only this PC itself gets in until it is.`;
-      throw error;
-    }
-    return gone.map((device) => device.id);
-  }
-
-  private resumeRevokeAll(): void {
-    const intent = this.revokeAllIntent;
-    if (intent?.finish(rows => {
-      this.pc?.raiseGen();
-      this.completeRevokeAll(intent, rows, this.gateClosedAt ?? new Date().toISOString());
-    })) this.settleDenies();
-  }
-
-  /**
-   * The one finisher of a Revoke all, new or resumed: only while the listed registry can show every row the intent
-   * covers. One that will not read, or is gone while the intent covered listed rows, keeps the intent (S19, T41).
-   */
-  private completeRevokeAll(intent: RevokeAllIntent, rows: readonly StoredDevice[], gate: string): void {
-    this.assertWritable();
-    const blocked = this.joinedRows?.blocked();
-    if (blocked) throw new Error(blocked);
-    if (this.waitingForListedRestore || (intent.listed > 0 && this.joinedRows?.missing())) {
-      this.waitingForListedRestore = true;
-      throw new Error("account-devices.json is missing while Revoke all covers listed rows: only this PC itself gets in until it is restored.");
-    }
-    const joined = this.joinedRows?.rows().filter(row => intent.covers(row.origin.admit_no)) ?? [];
-    this.tombstone([...rows, ...joined.map((row) => this.joinedAsStored(row))], Date.now());
-    if (joined.length) this.joinedRows?.removeRows(joined.map(row => row.id), "revoke_all", id => this.closeAccountSessions(id), true);
-    if (intent.remainingListedOnly) return;
-    this.save([], gate);
-    this.devices = [];
-    this.gateClosedAt = gate;
-    // the file goes only once the PC has left its account: a binding that cannot be read keeps it (P12)
-    if (this.pc?.strict != null) throw new Error(this.pc.strict);
-    try { this.clearAccountBinding("revoke_all", "pc"); } catch (error) {
-      this.pc?.unwritten(error, "Revoke all could not clear this PC's account");
-      throw error;
-    }
-    // every row and key it covered is revoked on disk now: their earlier failures end
-    for (const row of rows) {
-      this.failedRows.delete(row.id);
-      if (row.relay_public_key !== undefined) this.failedDenies.delete(row.relay_public_key);
-    }
-  }
-
-  /** The rows a Revoke all covers: those its pending file names, and every row this store holds now (T20). */
-  private revokeAllRows(): StoredDevice[] {
-    let named: StoredDevice[] = [];
-    try {
-      const doc = JSON.parse(readFileSync(this.revokeAllPath, "utf8")) as { rows?: unknown };
-      if (Array.isArray(doc.rows)) named = doc.rows.filter((row): row is StoredDevice => typeof row === "object" && row !== null && typeof (row as { id?: unknown }).id === "string");
-    } catch { /* no pending file, or one that names no rows: the rows held now */ }
-    return [...named.filter((row) => !this.devices.some((d) => d.id === row.id)), ...this.devices];
-  }
-
-  private save(devices = this.devices, gateClosedAt = this.gateClosedAt): void {
+  private save(devices = this.state.devices, gateClosedAt = this.state.gateClosedAt): void {
     const closes = !this.rawGated && (gateClosedAt !== null || devices.length > 0);
     writePrivateState(this.path, { gate_closed_at: gateClosedAt, devices });
     // while the account rows are on disk, every write may change who is listed: its listeners hear it (onListedChange)
@@ -2942,7 +2171,7 @@ export class DeviceStore {
   /** The drive member of `account` whose key is `key`, the only signer whose `add` or `remove` applies. */
   /** The member of `account` holding `key`: a drive one, unless `anyRole` (a device signing its own leave). */
   accountSigner(key: string, account: string, anyRole = false): DeviceMatch | null {
-    const device = this.devices.find((d) => d.relay_public_key === key && d.account === account && (anyRole || d.role === "drive") && !this.stale(d) && this.canSpeak(d.id, anyRole));
+    const device = this.state.devices.find((d) => d.relay_public_key === key && d.account === account && (anyRole || d.role === "drive") && !this.stale(d) && this.canSpeak(d.id, anyRole));
     if (device) return { id: device.id, label: device.label, role: device.role };
     // an account-joined key signs its own leave, held or not (P5, S25); it signs nothing else here
     const joined = anyRole && account === this.account() ? this.joinedRows?.rowsByKey(key)[0] : undefined;
@@ -2952,7 +2181,7 @@ export class DeviceStore {
   accountRows(): { members: number; unlinked: string[]; own_word: string[] } {
     const groups = this.accountGroups();
     return {
-      members: this.devices.filter((d) => d.account !== undefined).length,
+      members: this.state.devices.filter((d) => d.account !== undefined).length,
       unlinked: groups.unlinked.map((d) => d.id), own_word: groups.own_word.map((d) => d.id),
     };
   }
@@ -2964,13 +2193,13 @@ export class DeviceStore {
   accountGroups(): { unlinked: { id: string; label: string }[]; own_word: { id: string; label: string }[] } {
     const shown = (d: StoredDevice) => ({ id: d.id, label: d.label });
     return {
-      unlinked: this.devices.filter((d) => d.account === undefined && d.relay_public_key !== undefined).map(shown),
-      own_word: this.devices.filter((d) => d.account !== undefined && d.joined_by !== undefined && !VOUCHED.has(d.joined_by)).map(shown),
+      unlinked: this.state.devices.filter((d) => d.account === undefined && d.relay_public_key !== undefined).map(shown),
+      own_word: this.state.devices.filter((d) => d.account !== undefined && d.joined_by !== undefined && !VOUCHED.has(d.joined_by)).map(shown),
     };
   }
 
   beforeMoveSigner(key: string, account: string): DeviceMatch | null {
-    const row = this.devices.find(device => device.relay_public_key === key && device.before_move?.account === account);
+    const row = this.state.devices.find(device => device.relay_public_key === key && device.before_move?.account === account);
     return row === undefined ? null : { id: row.id, label: row.label, role: row.role };
   }
 
@@ -2991,14 +2220,14 @@ export class DeviceStore {
     if (account === null || sessionKey === "") return false;
     const joined = this.joinedRows?.row(id) ?? null;
     if (joined !== null) return joined.key === sessionKey && joined.state !== "expired";
-    const device = this.devices.find((candidate) => candidate.id === id);
+    const device = this.state.devices.find((candidate) => candidate.id === id);
     return device !== undefined && device.account === account && device.relay_public_key === sessionKey && !this.stale(device);
   }
 
   /** The signed `add`s behind this PC's account rows, as received: what /api/account/status lists. One that no longer parses or names another key is left out. */
   accountAdds(): AddRecord[] {
     const account = this.account();
-    return this.devices.flatMap((d) => {
+    return this.state.devices.flatMap((d) => {
       if (account === null || d.account_add === undefined || this.stale(d)) return [];
       try {
         const record = parseAccountRecord(d.account_add);
@@ -3016,11 +2245,11 @@ export class DeviceStore {
    * list it for a client to pass on.
    */
   keepAccountAdd(record: AddRecord, signerId: string): void {
-    const device = this.devices.find((d) => d.relay_public_key === record.key && d.added_by === signerId && (d.account_add === undefined || (d.account_add as { key?: unknown }).key !== d.relay_public_key) && !this.stale(d));
+    const device = this.state.devices.find((d) => d.relay_public_key === record.key && d.added_by === signerId && (d.account_add === undefined || (d.account_add as { key?: unknown }).key !== d.relay_public_key) && !this.stale(d));
     if (!device) return;
-    const next = this.devices.map((d) => d === device ? { ...d, account_add: record } : d);
+    const next = this.state.devices.map((d) => d === device ? { ...d, account_add: record } : d);
     this.save(next);
-    this.devices = next;
+    this.state.devices = next;
   }
 
   /** The signed `remove`s behind this PC's tombstones for its account, as received: what /api/account/status lists. One that no longer parses is left out. */
@@ -3037,20 +2266,20 @@ export class DeviceStore {
     }));
   }
 
-  hasKey(key: string): boolean { return this.devices.some((d) => d.relay_public_key === key && !this.stale(d)); }
+  hasKey(key: string): boolean { return this.state.devices.some((d) => d.relay_public_key === key && !this.stale(d)); }
 
   acceptsRelayKey(key: string): boolean { return isRelayPublicKey(key); }
 
-  wasAddedByMember(key: string): boolean { return this.devices.some((d) => d.relay_public_key === key && d.added_by !== undefined && !this.stale(d)); }
+  wasAddedByMember(key: string): boolean { return this.state.devices.some((d) => d.relay_public_key === key && d.added_by !== undefined && !this.stale(d)); }
 
-  keyHeldByOther(key: string, id: string): boolean { return this.devices.some((d) => d.relay_public_key === key && d.id !== id); }
+  keyHeldByOther(key: string, id: string): boolean { return this.state.devices.some((d) => d.relay_public_key === key && d.id !== id); }
 
-  relayKeyOf(id: string): string | undefined { return this.devices.find((d) => d.id === id)?.relay_public_key; }
+  relayKeyOf(id: string): string | undefined { return this.state.devices.find((d) => d.id === id)?.relay_public_key; }
 
   /** Only the list row for this very key may transfer its ID to a member. */
   canAddAt(id: string, key: string): boolean {
     const joined = this.joinedRows?.row(id);
-    return !this.devices.some((row) => row.id === id) && (!joined || joined.key === key);
+    return !this.state.devices.some((row) => row.id === id) && (!joined || joined.key === key);
   }
 
   /** An `add` that verified: a new member row, announced like any other enrollment. Never for a tombstoned key. */
@@ -3087,9 +2316,9 @@ export class DeviceStore {
    */
   removeAccountKey(key: string, account: string, record: { id: string; issuedAt: string; by?: { device_id: string; label: string }; signed?: RemoveRecord }, now = Date.now()): boolean {
     if (this.pc !== null) {
-      this.resumeRevokeAll();
+      this.revoking.resumeRevokeAll();
       this.assertAccountWritable();
-      const matches = this.devices.filter(row => row.relay_public_key === key && (row.before_move?.account ?? row.account ?? this.account()) === account);
+      const matches = this.state.devices.filter(row => row.relay_public_key === key && (row.before_move?.account ?? row.account ?? this.account()) === account);
       const gone = matches.filter(row => !pairedAfterRemoval(row, record.issuedAt));
       // A listed copy can share the exact credential ID of a newer local pairing. Its snapshot
       // confirmation time alone is not pairing evidence; an unrelated listed credential still goes.
@@ -3099,16 +2328,16 @@ export class DeviceStore {
       const pending = readTombstones(this.pendingTombstonePath);
       if (pending === null) throw new Error("Cannot read pending device removals");
       const marker = { key, account, record_id: record.id, removed_at: new Date(now).toISOString(), ...(record.signed ? { records: [record.signed] } : {}) };
-      const denied = this.deny([key], () => writePrivateState(this.pendingTombstonePath, { v: 1, tombstones: [...pending, marker] }));
+      const denied = this.revoking.deny([key], () => writePrivateState(this.pendingTombstonePath, { v: 1, tombstones: [...pending, marker] }));
       const waiting = this.dropWaiting([key]);
-      if (denied !== null) { this.keepOut(gone); for (const row of listed) this.closeAccountSessions(row.id); throw denied; }
+      if (denied !== null) { this.revoking.keepOut(gone); for (const row of listed) this.closeAccountSessions(row.id); throw denied; }
       this.keepOutNodesOfRecordDrop(gone);
-      this.dropBeforeWrite(gone, record.by, { ids: listed.map(row => row.id), reason: "remove", durableDeny: true });
+      this.revoking.dropBeforeWrite(gone, record.by, { ids: listed.map(row => row.id), reason: "remove", durableDeny: true });
       if (pending.length) writePrivateState(this.pendingTombstonePath, { v: 1, tombstones: pending });
       else rmSync(this.pendingTombstonePath, { force: true });
       return gone.length > 0 || listed.length > 0 || waiting;
     }
-    const targets = this.devices.filter(d => d.relay_public_key === key && (d.before_move === undefined || d.before_move.account === account));
+    const targets = this.state.devices.filter(d => d.relay_public_key === key && (d.before_move === undefined || d.before_move.account === account));
     this.assertAccountWritable();
     // a pairing of this key made on this PC after the removal was signed wins: a replayed or late remove
     // leaves it and its key be, and takes only the key's other rows. Any other row goes, however late the remove
@@ -3147,7 +2376,7 @@ export class DeviceStore {
    */
   linkAccountKey(deviceId: string, oldKey: string, key: string, account: string, sessionId = "", vouched = false, replacement = false): PairedDevice | null {
     this.assertAccountWritable();
-    const device = this.devices.find((d) => d.id === deviceId && d.relay_public_key === oldKey);
+    const device = this.state.devices.find((d) => d.id === deviceId && d.relay_public_key === oldKey);
     if (!device) return this.promote(deviceId, { oldKey, key, account }, sessionId, vouched, replacement);
     if (device.before_move?.listed) return null;
     if (this.pc !== null && device.untrusted_created_at === device.created_at) return null;
@@ -3180,7 +2409,7 @@ export class DeviceStore {
         return true;
       }
     })) return null;
-    this.endNoAccountCode();
+    this.pairing.endNoAccountCode();
     for (const listener of [...this.relinks.get(deviceId) ?? []]) listener(sessionId);
     return this.list(null).find((d) => d.id === deviceId) ?? null;
   }
@@ -3214,7 +2443,7 @@ export class DeviceStore {
       const joined = this.promote(confirm.row, { oldKey: row.key, key: confirm.key, account: waiting.account }, sessionId, vouched, false, proof);
       return joined === null ? null : { id: joined.id, label: joined.label, role: joined.role };
     }
-    const device = this.devices.find((d) => d.id === confirm.row);
+    const device = this.state.devices.find((d) => d.id === confirm.row);
     if (device === undefined) return null;
     if (!this.admits(confirm.key, proof)) return null;
     const { before_move: _beforeMove, ...pairing } = device;
@@ -3222,7 +2451,7 @@ export class DeviceStore {
     delete updated.imported;
     delete updated.invalid_origin;
     this.bindingWith(waiting.account, confirm.key, () => this.enroll(updated, now, [], false, { replaces: device, confirm: proof }));
-    this.endNoAccountCode();
+    this.pairing.endNoAccountCode();
     for (const listener of [...this.relinks.get(confirm.row) ?? []]) listener(sessionId);
     return { id: updated.id, label: updated.label, role: updated.role };
   }
@@ -3276,167 +2505,4 @@ export class DeviceStore {
     this.assertWritable();
     if (this.accountError !== null) throw new Error(this.accountError);
   }
-}
-
-export interface DeviceConnections {
-  list(): Map<string, DeviceConnection>;
-  check(timeoutMs: number): Promise<void>;
-}
-
-const CHECK_MS = 3_000;
-
-/**
- * /api/devices*. Pairing itself is public, like /api/auth: it is how a device gets in. The
- * rest reaches here only through the gate in index.ts, and anything that changes the list
- * needs the app's own mutation guard (same origin + X-Herdr-Machine), like the other mutations.
- * `onRevoked` is told the id of every device a request revoked, once the registry says so: the
- * cleanup that follows (push subscriptions, page media) works from those ids, never from the path.
- */
-export async function handleDeviceRequest(request: Request, pathname: string, store: DeviceStore, access: Access, relayKey: string | null, onRevoked?: (ids: string[]) => void, lanHttps = false, connections?: DeviceConnections, ownWindow = false): Promise<Response> {
-  if (store.error !== null) return jsonResponse({ error: { code: "device_store_unavailable", message: access.level === "full" ? store.error : "Device pairing is unavailable; ask the owner to check Settings → Devices on the host." } }, 503);
-  const json = async (): Promise<Record<string, unknown> | Response> => {
-    try {
-      const body = (await request.json()) as unknown;
-      return isJsonObject(body) ? body : badRequest("invalid_body", "request body must be a JSON object");
-    } catch { return badRequest("invalid_json", "request body must be JSON"); }
-  };
-  if (pathname === "/api/devices/pair") {
-    setRequestRoute(pathname);
-    if (access.level === "full" && access.via === "relay") return jsonResponse({ error: { code: "device_key_required", message: "Pair relay devices through the encrypted channel" } }, 403);
-    if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");
-    const body = await json();
-    if (body instanceof Response) return body;
-    if (typeof body["code"] !== "string") return badRequest("missing_code", "code is required");
-    // the LAN HTTPS listener counts its wrong codes like the relay does, apart from it
-    if (lanHttps) {
-      try { store.assertRelayPairing("lan"); } catch (error) {
-        if (error instanceof PairingRateLimitedError) return jsonResponse({ error: { code: error.code, message: error.message } }, 429, { "retry-after": String(error.retryAfter), "cache-control": "no-store" });
-        throw error;
-      }
-    }
-    const firstPair = !store.gated;
-    const label = normalizeLabel(body["label"], "Device");
-    const ua = request.headers.get("user-agent");
-    const uaKind = deviceKindFromUserAgent(ua);
-    const kind = isDeviceKind(body["kind"])
-      ? body["kind"]
-      : uaKind === "computer" && ua !== null && /Macintosh/.test(ua) && /\biPad\b/.test(label)
-        ? "phone"
-        : uaKind ?? inferDeviceKind(label);
-    const paired = store.pair(body["code"], label, "drive", Date.now(), streamKeys(request), lanHttps, kind);
-    if (paired === null) {
-      if (lanHttps) store.noteRelayFailure("lan");
-      return jsonResponse({ error: { code: "invalid_code", message: "the code is wrong, spent or expired; start a new pairing on the PC" } }, 401);
-    }
-    const cookies = [deviceCookie(paired.token, isSecureRequest(request))];
-    if (!acceptsJson(request)) return noContent(...cookies);
-    // a script asked for the token itself, to send as `Authorization: Device <token>` (#2744); a
-    // browser never asks, so its page never reads the credential its HttpOnly cookie keeps. A first
-    // pairing waits in memory for its cookie to come back; a script may store the token and use it
-    // after a restart, so its pairing is confirmed (written, gate closed) before the answer
-    if (firstPair) store.match(paired.token);
-    const answer = jsonResponse({ token: paired.token } satisfies DevicePairToken, 200, { "cache-control": "no-store" });
-    for (const cookie of cookies) answer.headers.append("set-cookie", cookie);
-    return answer;
-  }
-  // A bearer takes precedence over loopback authentication. The verified, non-forwarded owner request may
-  // retry a failed disk write even when remote management is closed pending repair.
-  const restrictedRevoke = store.accountPolicyActive() && access.level === "full" && !(ownWindow && access.via === "token") && !store.canRevokeAsPc(access);
-  if (pathname === "/api/devices") {
-    setRequestRoute(pathname);
-    if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
-    const drive = access.level === "full" && access.role === "drive";
-    // how the other devices are connected, and pinging them all, is for a caller that may manage them:
-    // not a watching device, nor a Portal visitor, who see the list as before
-    if (managesDevices(access) && connections && new URL(request.url).searchParams.get("check") === "1") await connections.check(CHECK_MS);
-    // Callers without PC-level Revoke authority get their verdict for each row (T19, T20).
-    const callerId = access.level === "full" ? access.device?.id ?? null : null;
-    const devices = listedDevices(store, access, () => connections?.list() ?? new Map())
-      .map((device) => restrictedRevoke ? { ...device, remote_revoke: drive ? store.remoteRevoke(callerId, device.id) : "read_only" as const } : device);
-    return jsonResponse({ devices, ...(restrictedRevoke ? { revoke_all: "local_only" as const } : {}) }, 200, { "cache-control": "no-store" });
-  }
-  if (!sameOrigin(request) || request.headers.get("x-herdr-machine") !== "1") return jsonResponse({ error: { code: "invalid_origin", message: "Manage devices from this app" } }, 403);
-  if (access.level === "full" && access.role === "watch") return jsonResponse({ error: { code: "read_only", message: "this device can only watch" } }, 403);
-  if (pathname === "/api/devices/pair/start") {
-    setRequestRoute(pathname);
-    if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");
-    // a code admits whoever holds it, so through the relay to a PC in an account only those who may approve a pairing
-    // may start one; a PC in no account keeps letting any driving relay device start one, as before
-    if (access.level === "full" && access.via === "relay" && store.account() !== null && !(access.device && store.isAccountApproverSession(access.device.id, relayKey ?? ""))) {
-      return jsonResponse({ error: { code: "account_required", message: "Start a pairing on this PC, or from a device linked to your account" } }, 403);
-    }
-    try {
-      const remote = access.level === "full" && access.via === "relay";
-      // its starter is recorded as the new device's adder; on a PC in an account that starter must stay a member
-      const startedBy = remote ? access.device?.id ?? null : null;
-      // the paired device that asks, through the relay or at this PC's own address: the code goes when it is revoked
-      const by = access.level === "full" ? access.device?.id ?? null : null;
-      const open = access.level === "full" && access.via === "open";
-      return jsonResponse(store.startPairing(Date.now(), { remote, startedBy, memberRequired: remote && store.account() !== null, ownPc: ownWindow, by, ...(open ? { open } : {}) }), 200, { "cache-control": "no-store" });
-    } catch (error) {
-      if (error instanceof PairingRateLimitedError) return jsonResponse({ error: { code: error.code, message: error.message } }, 429, { "retry-after": String(error.retryAfter), "cache-control": "no-store" });
-      if (error instanceof DeviceGoneError) return jsonResponse({ error: { code: error.code, message: error.message } }, 401, { "cache-control": "no-store" });
-      throw error;
-    }
-  }
-  if (pathname === "/api/devices/pair/cancel") {
-    setRequestRoute(pathname);
-    if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");
-    // whoever may start a code may take it back (the same rule as /pair/start)
-    if (access.level === "full" && access.via === "relay" && store.account() !== null && !(access.device && store.isAccountApproverSession(access.device.id, relayKey ?? ""))) {
-      return jsonResponse({ error: { code: "account_required", message: "End a pairing on this PC, or from a device linked to your account" } }, 403);
-    }
-    const text = await request.text();
-    let body: unknown = {};
-    try { if (text.trim() !== "") body = JSON.parse(text); } catch { return badRequest("invalid_json", "request body must be JSON"); }
-    if (!isJsonObject(body)) return badRequest("invalid_body", "code must be the six-digit pairing code");
-    const { code, id } = body;
-    if (code !== undefined && (typeof code !== "string" || !/^\d{6}$/.test(code))) return badRequest("invalid_body", "code must be the six-digit pairing code");
-    if (id !== undefined && (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id))) return badRequest("invalid_body", "id must be the pairing's id");
-    const match = code === undefined && id === undefined ? undefined : { ...code !== undefined ? { code } : {}, ...id !== undefined ? { id } : {} };
-    return jsonResponse({ ok: true, cancelled: store.endPairing(match) }, 200, { "cache-control": "no-store" });
-  }
-  if (pathname === "/api/devices/revoke-all") {
-    setRequestRoute("/api/devices/revoke-all");
-    if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");
-    if (restrictedRevoke) return jsonResponse({ error: { code: "local_required", message: "Revoke all is done at that PC" } }, 403);
-    const revoked = store.revokeAll();
-    onRevoked?.(revoked);
-    // the caller's own device cookie, if it holds one, names a device that is gone, under either name
-    const answer = jsonResponse({ revoked: revoked.length } satisfies DevicesRevokedAll, 200, { "cache-control": "no-store" });
-    answer.headers.append("set-cookie", DEVICE_COOKIE_CLEARED);
-    return answer;
-  }
-  const id = pathname.slice("/api/devices/".length);
-  setRequestRoute("/api/devices/:device_id");
-  if (!/^[0-9a-f]{16}$/.test(id)) return badRequest("invalid_device", "no such device");
-  if (request.method === "DELETE") {
-    // `x-ovis-unless-account`: the caller removes the device because it is no member of that account (`ovis add`,
-    // of a device its code let in). One that became a member of it since the caller read the list stays. The check
-    // and the revoke are one step here, so no link comes between them. Membership is what the row says: a first
-    // member linked itself and named its account, which nothing here proves (docs/account.md, rule 4)
-    const unless = request.headers.get("x-ovis-unless-account");
-    if (restrictedRevoke && store.has(id)) {
-      const verdict = store.remoteRevoke(access.device?.id ?? null, id);
-      if (verdict === "older") return jsonResponse({ error: { code: "older_device", message: "removing an older device is done from that PC or from an older device" } }, 403);
-      if (verdict === "unorderable") return jsonResponse({ error: { code: "local_required", message: "Remove this device at that PC" } }, 403);
-    }
-    if (unless !== null && store.isMemberOf(id, unless)) return jsonResponse({ error: { code: "account_member", message: "that device is a member of the account by now" } }, 409);
-    // a revoke takes the key's other rows too (DeviceStore.revoke): each one's cleanup runs, not the named row's alone
-    const removed: string[] = [];
-    const unlisten = store.onRemoved((event) => removed.push(event.device_id));
-    let revoked: boolean;
-    try { revoked = store.revoke(id, access.level === "full" && access.device ? { device_id: access.device.id, label: access.device.label } : "pc"); }
-    finally { unlisten(); }
-    if (!revoked) return jsonResponse({ error: { code: "not_found", message: "no such device" } }, 404);
-    onRevoked?.(removed);
-    return noContent();
-  }
-  if (request.method === "PATCH") {
-    const body = await json();
-    if (body instanceof Response) return body;
-    const updated = store.update(id, { label: normalizeLabel(body["label"], "Device") });
-    return updated ? jsonResponse(updated) : jsonResponse({ error: { code: "not_found", message: "no such device" } }, 404);
-  }
-  return badRequest("method_not_allowed", "use PATCH or DELETE");
 }
