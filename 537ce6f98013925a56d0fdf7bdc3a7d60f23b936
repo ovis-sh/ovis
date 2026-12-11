@@ -1,0 +1,44 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): bridge-fallback.test.ts's pin tests on this commit's parent product code 2d41844b1 (no pin store), then on this commit. The green run's herdr-profile failures are that test waiting for a connect herdr's PC never starts by itself; a72ec35984 fixes the test (30/30 after). The own-update failures in the green suite were the registry fixtures of 8bacbf084, fixed in e2e2c16e20.
+
+HEAD 537ce6f98 fix(machines): pin bridges to the channel in a sto
+== RED C3: this commit's manager-level tests on the parent's product code (2d41844b1)
+(pass) the protected channel's fallback for bridges too old for it > reaches an older bridge this build cannot update as before, records the PC as a fallback PC and names it on its row [31.95ms]
+(fail) the protected channel's fallback for bridges too old for it > refuses a registration without the channel once the PC's bridge has opened it, after a restart too, and sends it nothing [44.33ms]
+(pass) the protected channel's fallback for bridges too old for it > lists exactly the PCs reached through the fallback [41.77ms]
+error: Received value does not have a length property: undefined
+(fail) the protected channel's fallback for bridges too old for it > saves the pin before the first request that carries a credential [23.64ms]
+error: expect(received).toBe(expected)
+Expected: "failed"
+Received: "connected"
+(fail) the protected channel's fallback for bridges too old for it > sends nothing when the pin cannot be saved [33.72ms]
+error: expect(received).toMatchObject(expected)
+- Expected  - 2
++ Received  + 16
+(fail) the protected channel's fallback for bridges too old for it > keeps the pin of a bridge that advertised the channel even when its handshake failed [18.75ms]
+error: expect(received).toMatchObject(expected)
+- Expected  - 2
++ Received  + 16
+(fail) the protected channel's fallback for bridges too old for it > refuses a PC removed and added again under a new id, or reached at another address, once its bridge advertised the channel [50.61ms]
+(fail) the protected channel's fallback for bridges too old for it > refuses the same PC listed by herdr once its bridge advertised the channel [5000.90ms]
+error: waited in vain; PCs: [{"id":"local","state":"connected","error":null},{"id":"03436e2d-c2ee-a390-a3e5-cd4980c5806f","state":"disconnected","error":null}]
+error: expect(received).toMatchObject(expected)
+- Expected  - 2
++ Received  + 16
+(fail) the protected channel's fallback for bridges too old for it > keeps the pin when an older release rewrites the list of PCs, or another manager writes a stale one [35.91ms]
+ 2 pass
+ 7 fail
+== GREEN C3
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 3 fail
+ 36 pass
+(fail) the protected channel's fallback for bridges too old for it > refuses the same PC listed by herdr once its bridge advertised the channel [5000.70ms]
+(fail) the protected channel's fallback for bridges too old for it > refuses the same PC listed by herdr once its bridge advertised the channel [5000.87ms]
+(fail) the protected channel's fallback for bridges too old for it > refuses the same PC listed by herdr once its bridge advertised the channel [5001.09ms]
+ 1052 pass
+ 3 fail
+(fail) a PC whose own Ovis is older than this app > fails with that PC's words when it reports an error in other words than the earlier one, before it was seen running [4003.42ms]
+(fail) a PC whose own Ovis is older than this app > never asks that PC to stop its update when this server stops (its own restart, say): only a cancel asked for here does [4003.38ms]
+(fail) the protected channel's fallback for bridges too old for it > refuses the same PC listed by herdr once its bridge advertised the channel [5001.09ms]
