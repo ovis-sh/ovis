@@ -8,7 +8,14 @@ import { detectHost, MACOS_ACL, posixHost } from "./remote-host.ts";
 import type { SshConnection } from "./ssh.ts";
 
 const homes: string[] = [];
-afterEach(() => { for (const home of homes.splice(0)) { try { chmodSync(join(home, ".ovis"), 0o700); } catch {} rmSync(home, { recursive: true, force: true }); } });
+afterEach(async () => {
+  for (const home of homes.splice(0)) {
+    try { chmodSync(join(home, ".ovis"), 0o700); } catch {}
+    // a macOS case puts deny entries on its home, as macOS does on real ones: they go before the folder can
+    if (process.platform === "darwin") await Bun.$`chmod -R -N ${home}`.nothrow().quiet();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 const registration: BridgeDescriptor = { managed_remote: true, port: 31020, token: "a".repeat(64), pid: 4242, socket_path: "/home/u/.config/herdr/herdr.sock", bridge_protocol: 1, bundle_version: "61" };
 
