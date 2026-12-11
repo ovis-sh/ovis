@@ -92,7 +92,7 @@ export interface HostInspection {
   hostKeys?: string[];
   login?: string;
 }
-export interface StartOptions { session?: string; herdrPath: string; inspection: HostInspection; headless?: boolean; herdr_socket?: string; start_new_herdr?: boolean }
+export interface StartOptions { session?: string | undefined; herdrPath: string; inspection: HostInspection; headless?: boolean; herdr_socket?: string; start_new_herdr?: boolean }
 export function installLockOwner(stateDir: string, target: Pick<SshTarget, "destination" | "port"> = { destination: "" }): string {
   return createHash("sha256").update(`${hostname()}\0${stateDir}\0${target.destination}\0${target.port ?? ""}`).digest("hex");
 }
@@ -348,7 +348,7 @@ if($ovisDir){try{$fl=@(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force
 /** the old folder's registrations with today's checks (a file), for the fallback alone */
 const WINDOWS_LEGACY = `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json | ForEach-Object { Write-Output ('BODY ' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))) } }; Write-Output ''`;
 
-export const windowsHost: RemoteHost = {
+export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice">> = {
   kind: "windows",
   bundleDescription: "Private web bridge bundle (the Ovis server only: herdr owns every terminal on Windows)",
   logHint: "%USERPROFILE%\\.ovis\\bridges\\bridge.log (bridge-<session>.log for a named session)",

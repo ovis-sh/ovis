@@ -177,32 +177,30 @@ describe("release gates", () => {
 
   it("holds the host, the bridge and the desktop app to SSH-1 while the channel lacks its hardening, and nothing else", () => {
     const gates = readGates(readFileSync(join(import.meta.dir, "..", GATES_FILE), "utf8"));
-    // the channel alone: none of the calls its hardening adds
+    // the channel alone: none of the markers its hardening adds, each named as missing, whatever the gate file lists
+    const ssh1 = gates.find((gate) => gate.id === "SSH-1")!;
     const channelOnly = (path: string) => (path === "apps/host/services/machines/bridge-channel.ts" ? 'export const CHANNEL = "ovis-bridge-channel/1";' : null);
-    const hardening = [
-      "apps/host/services/machines/bridge.ts lacks \"\".ovis\", \"bridges\"\"",
-      "apps/host/services/machines/bridge.ts lacks \"writeLegacyRegistration(\"",
-      "apps/host/services/machines/bridge.ts lacks \"migrateLegacyRegistrations(\"",
-      "apps/host/services/machines/bridge.ts lacks \"/inheritance:r\"",
-      "apps/host/services/machines/bridge-proof.ts lacks \"legacyRegistrations(\"",
-      "apps/host/services/machines/remote-host.ts lacks \"ovis_fdstat\"",
-      "apps/host/services/machines/remote-host.ts lacks \"ovis_absent\"",
-      "apps/host/services/machines/remote-host.ts lacks \"new HomeUnsafe(\"",
-      "apps/host/services/machines/remote-host.ts lacks \"RegistryUnsafe\"",
-      "apps/host/services/machines/remote-host.ts lacks \"ls -led\"",
-      "apps/host/services/machines/remote-host.ts lacks \"nfs4\"",
-      "apps/host/services/machines/remote-host.ts lacks \"Test-OvisOwnerOnly\"",
-      "apps/host/services/machines/remote-host.ts lacks \"ItemNotFoundException\"",
-      "apps/host/services/machines/bridge-pins.ts lacks \"openSync(file, \"wx\"\"",
-      "apps/host/services/machines/bridge-pins.ts lacks \"flushFolders(\"",
-      "apps/host/services/machines/bridge-channel.ts lacks \"private dropPartial()\"",
-    ];
+    const hardening = ssh1.requires.map((half) => `${half.path} lacks "${half.contains}"`);
+    expect(hardening.length).toBeGreaterThan(0);
     for (const kind of ARTIFACT_KINDS) {
       const problems = gateProblems(channelOnly, gatesFor(gates, [kind]));
       const held = ["host", "bridge", "desktop"].includes(kind);
       expect([kind, problems.map((problem) => problem.slice(0, problem.indexOf(":")))]).toEqual([kind, held ? ["Release gate SSH-1"] : []]);
       if (held) for (const marker of hardening) expect([kind, problems[0]]).toEqual([kind, expect.stringContaining(marker)]);
     }
+  });
+
+  // written out, not read from the gate file: a marker lost from SSH-1 there fails here
+  it("holds SSH-1 to every marker of the bridge channel's hardening", () => {
+    const ssh1 = readGates(readFileSync(join(import.meta.dir, "..", GATES_FILE), "utf8")).find((gate) => gate.id === "SSH-1")!;
+    const machines = (file: string) => `apps/host/services/machines/${file}`;
+    expect(ssh1.requires).toEqual([
+      ...["\".ovis\", \"bridges\"", "writeLegacyRegistration(", "migrateLegacyRegistrations(", "/inheritance:r"].map((contains) => ({ path: machines("bridge.ts"), contains })),
+      { path: machines("bridge-proof.ts"), contains: "legacyRegistrations(" },
+      ...["ovis_fdstat", "ovis_absent", "new HomeUnsafe(", "RegistryUnsafe", "ls -led", "nfs4", "Test-OvisOwnerOnly", "ItemNotFoundException"].map((contains) => ({ path: machines("remote-host.ts"), contains })),
+      ...["openSync(file, \"wx\"", "flushFolders("].map((contains) => ({ path: machines("bridge-pins.ts"), contains })),
+      { path: machines("bridge-channel.ts"), contains: "private dropPartial()" },
+    ]);
   });
 
   it("takes applies only as a non-empty list of known kinds, each once", () => {
