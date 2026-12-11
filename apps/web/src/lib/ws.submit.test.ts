@@ -141,8 +141,8 @@ it("answers null, sending nothing, while not connected or observing", () => {
     const socket = FakeSocket.last;
     socket.open();
     socket.receive(snapshot(["submit", "pending-input", "terminal-insert", "secret-input"]));
-    client.setMode("observe");
     const before = socket.sent.length;
+    client.setMode("observe");
     expect(calls()).toEqual([null, null, null, null]);
     expect(socket.sent.slice(before)).toEqual([{ type: "role", mode: "observe" }]);
   } finally { client.close(); }
@@ -163,16 +163,16 @@ it("gives a secret 15 seconds for its result, then settles it as timed out and i
   try {
     const sent = socket.next("secret");
     const result = client.sendSecret("w1:p1", "Password:", "hunter2", () => true)!;
-    let settled: SubmitResult | null = null;
-    void result.then((outcome) => { settled = outcome; });
+    const seen: { settled: SubmitResult | null } = { settled: null };
+    void result.then((outcome) => { seen.settled = outcome; });
     const frame = await sent;
     jest.advanceTimersByTime(14_999);
     await Promise.resolve();
-    expect(settled).toBeNull();
+    expect(seen.settled).toBeNull();
     jest.advanceTimersByTime(1);
     expect(await result).toEqual({ ok: false, code: "timeout", message: "Check the terminal before trying again." });
     socket.receive({ type: "secret-result", id: frame.id, pane_id: "w1:p1", ok: true });
-    expect(settled).toEqual({ ok: false, code: "timeout", message: "Check the terminal before trying again." });
+    expect(seen.settled).toEqual({ ok: false, code: "timeout", message: "Check the terminal before trying again." });
   } finally { client.close(); }
 });
 
