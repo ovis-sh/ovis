@@ -9,7 +9,7 @@
 #
 # The Bun tree gets one grouped PR a week for minor and patch versions, so a lane reviews a few PRs a week at most.
 # Major versions stay a normal PR by hand. Dependabot does not open security updates for Bun (GitHub's supported
-# ecosystems table): known advisories in bun.lock are caught by scripts/deps-audit.ts instead.
+# ecosystems table), so a fix for an advisory in bun.lock is a normal PR that names it.
 version: 2
 updates:
   - package-ecosystem: github-actions
