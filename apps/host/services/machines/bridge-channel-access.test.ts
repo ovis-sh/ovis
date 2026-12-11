@@ -64,7 +64,9 @@ describe("who the bridge's protected channel lets in", () => {
   // a server with an access token of its own, so that its plain port lets in no local connection by itself
   it("no longer takes the bridge's token on the server's plain port once it serves a channel", async () => {
     const { server } = standalone("127.0.0.1", "owner-token");
-    expect((await fetch(`http://127.0.0.1:${server.port}/api/agents`, { headers: { authorization: `Bearer ${BRIDGE_TOKEN}` } })).status).toBe(401);
+    // refused as any wrong token is: 401, or 429 once this address has used up its guesses (auth.ts), which repeated runs do
+    const answer = await fetch(`http://127.0.0.1:${server.port}/api/agents`, { headers: { authorization: `Bearer ${BRIDGE_TOKEN}` } });
+    expect([401, 429]).toContain(answer.status);
   });
 
   it("carries the channel to a listener of the server's own, never to another program on the server's port number", async () => {

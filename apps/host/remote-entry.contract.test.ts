@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeF
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { CompletionTracker } from "./panes/completion.ts";
-import type { PushService } from "./services/notify/push.ts";
+import type { PushService } from "./services/notify/push-payload.ts";
 import type { BridgeDescriptor } from "./services/machines/bridge.ts";
 import { MachineManager } from "./services/machines/machines.ts";
 import type { SshConnection } from "./services/machines/ssh.ts";

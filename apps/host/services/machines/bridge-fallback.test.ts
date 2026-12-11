@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRIDGE_PROTOCOL, type Machine, REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
 import { CompletionTracker } from "../../panes/completion.ts";
-import type { PushService } from "../notify/push.ts";
+import type { PushService } from "../notify/push-payload.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { channelReady } from "./bridge-proof.ts";
 import { BRIDGE_CHANNEL_GONE } from "./machine-setup.ts";
@@ -26,12 +26,13 @@ function pcs() {
   const bridges = new Map<string, BridgeDescriptor>();
   const heard = new Map<string, string[]>();
   const forwards: string[] = [];
-  const real = { start: SshConnection.prototype.start, run: SshConnection.prototype.run, close: SshConnection.prototype.close, forward: SshConnection.prototype.forward };
-  const install = spyOn(posixHost, "installBundle").mockImplementation(async () => { throw new Error("nothing is installed here"); });
-  cleanups.push(() => { Object.assign(SshConnection.prototype, real); install.mockRestore(); });
-  SshConnection.prototype.start = async () => {};
-  SshConnection.prototype.close = () => {};
-  SshConnection.prototype.run = async function (this: SshConnection, script: string) {
+  const mocks: { mockRestore(): void }[] = [
+    spyOn(posixHost, "installBundle").mockImplementation(async () => { throw new Error("nothing is installed here"); }),
+    spyOn(SshConnection.prototype, "start").mockResolvedValue(undefined),
+    spyOn(SshConnection.prototype, "close").mockImplementation(() => {}),
+  ];
+  cleanups.push(() => { for (const mock of mocks) mock.mockRestore(); });
+  mocks.push(spyOn(SshConnection.prototype, "run").mockImplementation(async function (this: SshConnection, script: string) {
     const descriptor = bridges.get(this.target.destination)!;
     if (script.includes("uname")) return `Linux\nx86_64\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\nbundle-ready\n${JSON.stringify(descriptor)}\n`;
     if (script.includes("socket=")) return SOCKET;
@@ -39,8 +40,8 @@ function pcs() {
     if (script.includes("kill -0")) return "live";
     if (script.includes('for f in "$HOME/.config/herdr-web-ui/bridges/"')) return JSON.stringify(descriptor);
     throw new Error(`Unexpected remote command: ${script}`);
-  };
-  SshConnection.prototype.forward = async function (this: SshConnection, local: number) {
+  }));
+  mocks.push(spyOn(SshConnection.prototype, "forward").mockImplementation(async function (this: SshConnection, local: number) {
     const at = this.target.destination;
     const descriptor = bridges.get(at)!;
     forwards.push(`${at} ${channelReady(descriptor) ? "channel" : "plain"}`);
@@ -57,7 +58,7 @@ function pcs() {
     const front = channelReady(descriptor) ? channelInFront(http.port!, local) : tcpForward(local, http.port!);
     cleanups.push(() => http.stop(true), () => front.stop());
     return { listening: () => true, close: async () => { front.stop(); } };
-  };
+  }));
   return { bridges, heard, forwards };
 }
 
