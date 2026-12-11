@@ -231,7 +231,7 @@ async function withOmpMarkdown(paneId: string, cwd: string, prompt: InteractiveP
 
 export async function readKnownPrompt(
   paneId: string,
-  pane: { cwd?: string | null; agent_status?: string; agent_session?: HerdrPane["agent_session"] },
+  pane: { cwd?: string | null; agent_status?: string } & Pick<HerdrPane, "agent_session">,
   agent: string,
   codexHome?: string,
   panes: HerdrPane[] = [],

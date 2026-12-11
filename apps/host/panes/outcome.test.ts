@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HerdrPane, PanePromptResponse, SlashCommand } from "../../../packages/protocol/protocol.ts";
+import type { AgentSessionInfo, HerdrPane, PanePromptResponse, SlashCommand } from "../../../packages/protocol/protocol.ts";
 import { commandInvocations, commandOutcome, CommandReservations, ownsCommandDialog, WINDOW_MS, type CommandSend } from "./outcome.ts";
 import { parsePrompt } from "../dialogs/live.ts";
 import { finishPrompt, type DialogReader } from "../dialogs/shared.ts";
@@ -451,7 +451,7 @@ describe("session-scoped command outcomes", () => {
   for (const agent of ["claude", "codex"]) {
     for (const replacement of ["session", "terminal", "process"]) {
       it(`keeps ${agent}'s first-turn receipt through session discovery, then drops it on a new ${replacement}`, async () => {
-        const pane = { ...target(), agent, agent_session: null as HerdrPane["agent_session"], pid: 2147483645 };
+        const pane = { ...target(), agent, agent_session: null as AgentSessionInfo | null, pid: 2147483645 };
         await withFakeHerdr(pane, async (paneId) => {
           const text = agent === "codex" ? "$imagegen" : "/context";
           const catalog: SlashCommand[] = agent === "codex"
@@ -476,7 +476,7 @@ describe("session-scoped command outcomes", () => {
   // native Windows lists only the shell; a renamed agent executable matches no known program
   for (const foreground of ["no process", "another program"] as const) {
     it(`keeps codex's first-turn receipt through session discovery when its process cannot be told: ${foreground}`, async () => {
-      const pane = { ...target(), agent: "codex", agent_session: null as HerdrPane["agent_session"],
+      const pane = { ...target(), agent: "codex", agent_session: null as AgentSessionInfo | null,
         ...foreground === "another program" ? { pid: 2147483645, argv: ["/opt/fixture/agent-launcher", "--fixture"] } : {} };
       await withFakeHerdr(pane, async (paneId) => {
         const command = commandSendFrom(pane, "codex", [{ ...row("imagegen"), source: "skill", trigger: "$" }], "$imagegen");
@@ -494,7 +494,7 @@ describe("session-scoped command outcomes", () => {
   }
 
   it("keeps all first-turn sends when the session is discovered before the first poll", async () => {
-    const pane = { ...target(), agent_session: null as HerdrPane["agent_session"], pid: 2147483645 };
+    const pane = { ...target(), agent_session: null as AgentSessionInfo | null, pid: 2147483645 };
     await withFakeHerdr(pane, async (paneId) => {
       const first = await submit(paneId, pane, "/context");
       const second = await submit(paneId, pane, "/context");
@@ -507,7 +507,7 @@ describe("session-scoped command outcomes", () => {
 
   for (const text of ["/clear", "/new", "/resume next"]) {
     it(`does not carry a first-turn ${text} into yet another session`, async () => {
-      const pane = { ...target(), agent_session: null as HerdrPane["agent_session"], pid: 2147483645 };
+      const pane = { ...target(), agent_session: null as AgentSessionInfo | null, pid: 2147483645 };
       await withFakeHerdr(pane, async (paneId) => {
         const current = await submit(paneId, pane, text);
         expect((await served(paneId)).outcomes).toHaveLength(1);
@@ -521,7 +521,7 @@ describe("session-scoped command outcomes", () => {
 
   for (const text of ["/clear", "/new", "/resume next"]) {
     it(`does not carry a sessionless ${text} into a different agent process`, async () => {
-      const pane = { ...target(), agent_session: null as HerdrPane["agent_session"], pid: 2147483645 };
+      const pane = { ...target(), agent_session: null as AgentSessionInfo | null, pid: 2147483645 };
       await withFakeHerdr(pane, async (paneId) => {
         await submit(paneId, pane, text);
         expect((await served(paneId)).outcomes).toHaveLength(1);
@@ -533,7 +533,7 @@ describe("session-scoped command outcomes", () => {
     });
 
     it(`keeps ${text}'s own row after first-turn discovery and its subsequent session change`, async () => {
-      const pane = { ...target(), agent_session: null as HerdrPane["agent_session"], pid: 2147483645 };
+      const pane = { ...target(), agent_session: null as AgentSessionInfo | null, pid: 2147483645 };
       await withFakeHerdr(pane, async (paneId) => {
         const earlier = await submit(paneId, pane, "/context");
         expect((await served(paneId)).outcomes?.map(({ id }) => id)).toEqual([earlier.id]);
@@ -603,7 +603,7 @@ describe("session-scoped command outcomes", () => {
 
   for (const [label, foreground] of [["no process", []], ["only the shell", [{ pid: 2147483640, argv: ["bash"] }]]] as const) {
     it(`asks for an omp pane's processes again when the poll's read names ${label}`, async () => {
-      const pane = { ...target(), agent: "omp", pid: 2147483645, argv: ["omp"], cwd: "/tmp", agent_session: null as HerdrPane["agent_session"] };
+      const pane = { ...target(), agent: "omp", pid: 2147483645, argv: ["omp"], cwd: "/tmp", agent_session: null as AgentSessionInfo | null };
       await withFakeHerdr(pane, async (paneId, _keys, processReads) => {
         await readCommandTranscript(paneId, undefined, { processes: { foreground_processes: [...foreground] } as never }).catch(() => null);
         expect(processReads()).toBe(1);
@@ -704,7 +704,7 @@ describe("session-scoped command outcomes", () => {
   // herdr names an OmO pane `pi` (its process cannot be told on native Windows): the session herdr reports under
   // that label is the one the OmO send started, and a later one is not
   it("adopts an unmatched OmO send into the session herdr reports under the pane's label at the send", async () => {
-    const pane = { ...target(), agent: "pi", agent_session: null as HerdrPane["agent_session"] };
+    const pane = { ...target(), agent: "pi", agent_session: null as AgentSessionInfo | null };
     await withFakeHerdr(pane, async (paneId) => {
       const command = commandSendFrom(pane, "omo", [row("context")], "/context");
       if (!command) throw new Error("fixture command was not recorded");
@@ -721,7 +721,7 @@ describe("session-scoped command outcomes", () => {
   });
 
   it("does not adopt a send no process was bound to into another agent's session in the same terminal", async () => {
-    const pane = { ...target(), agent: "codex", agent_session: null as HerdrPane["agent_session"] };
+    const pane = { ...target(), agent: "codex", agent_session: null as AgentSessionInfo | null };
     await withFakeHerdr(pane, async (paneId) => {
       const command = commandSendFrom(pane, "codex", [{ ...row("imagegen"), source: "skill", trigger: "$" }], "$imagegen");
       if (!command) throw new Error("fixture command was not recorded");
@@ -735,7 +735,7 @@ describe("session-scoped command outcomes", () => {
   });
 
   it("leaves a send unidentified when its process answers as started after the send, and never adopts it", async () => {
-    const pane = { ...target(), agent_session: null as HerdrPane["agent_session"], pid: 2147483645 };
+    const pane = { ...target(), agent_session: null as AgentSessionInfo | null, pid: 2147483645 };
     const late = spyOn(processStart, "processStartUpperBoundAsync").mockImplementation(async () => Date.now() + 1000);
     try {
       await withFakeHerdr(pane, async (paneId) => {
