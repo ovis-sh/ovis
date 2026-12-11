@@ -187,8 +187,6 @@ export interface AllHerdrKeys {
   readonly prefixes: readonly { readonly text: string; readonly chord: HerdrChord }[];
   /** each of herdr's actions, in its order, with its default ("" unbound) and the bindings it keeps, after the prefix or direct */
   readonly actions: readonly { readonly action: HerdrAction; readonly default: string; readonly bindings: readonly HerdrKeptBinding[] }[];
-  /** the direct (prefix-free) chords of `actions`, one per chord, in action order */
-  readonly direct: readonly { readonly action: HerdrAction; readonly text: string; readonly chord: HerdrChord; readonly index: number | null }[];
   /**
    * herdr's six navigate-mode keys in its order, each with its default and the key it holds: the user's when
    * written (plain keys allowed), else the default. A list holds one entry per key it keeps; a key the user
@@ -420,7 +418,7 @@ export function resolveHerdrKeys(keys: unknown): HerdrKeys {
 
 /**
  * Every herdr action outside navigate mode with its default and the bindings herdr keeps for it, the
- * prefixes, the direct bindings, the navigate-mode keys the config writes, and what it writes that
+ * prefixes, the navigate-mode keys the config writes, and what it writes that
  * holds no key (resolveKeys). The
  * caller reads config.toml; `keys` is its `[keys]` table, as resolveHerdrKeys takes it. `arrival`: the key a chord
  * arrives as on the caller's input (herdr's own comparison, as written, when left out).
@@ -428,7 +426,5 @@ export function resolveHerdrKeys(keys: unknown): HerdrKeys {
 export function resolveAllHerdrKeys(keys: unknown, arrival?: (chord: HerdrChord) => string): AllHerdrKeys {
   const { configRead, prefixes, kept, navigate, refusals, arrivalTaken, commands, unused } = resolveKeys(keys, arrival);
   const actions = FIELDS.map(([action, defaults]) => ({ action, default: defaults, bindings: kept.get(action)! }));
-  const direct = actions.flatMap(({ action, bindings }) => bindings.filter((binding) => !binding.prefixed)
-    .flatMap((binding) => binding.chords.map(({ chord, index }) => ({ action, text: binding.text, chord, index }))));
-  return { configRead, prefixes, actions, direct, navigate, refusals, arrivalTaken, commands, unused };
+  return { configRead, prefixes, actions, navigate, refusals, arrivalTaken, commands, unused };
 }
