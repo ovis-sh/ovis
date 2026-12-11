@@ -45,7 +45,7 @@ describe("settings across tabs", () => {
   }
 
   async function storage(key: string | null): Promise<void> {
-    const event = new page.window.StorageEvent("storage", { key: key ?? undefined, storageArea: page.window.localStorage });
+    const event = new page.window.StorageEvent("storage", { ...(key === null ? {} : { key }), storageArea: page.window.localStorage });
     await act(async () => { page.window.dispatchEvent(event); });
   }
 
