@@ -1,0 +1,21 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): the two new pc-install tests on this commit's parent pc-install.ts and machines.ts (3631da4ed), then on this commit (typecheck, lint, pc-install 3 runs, the machines and routes suites). A first version of the restart test passed on the parent (its old-folder server was never read there) and was replaced before this commit.
+
+2026-12-11T18:05:19Z run=devswha-ThinkStation-P620-20261212030510-520487 session=ovis-test removed=1 ids=w5XY failed=0
+== RED on parent (3631da4ed)
+- Expected  - 1
++ Received  + 3
+(fail) installing Ovis on a PC over SSH > never stops a server found only in the old folder for a replace: installs beside it, and names it for the PC's row [4.78ms]
+- Expected  - 1
++ Received  + 3
+(fail) installing Ovis on a PC over SSH > never stops a server found only in the old folder for a restart, nor one its launcher started there beside it [101.96ms]
+ 0 pass
+ 2 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 279 pass
+ 0 fail
+ 1515 pass
