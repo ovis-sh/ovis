@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { coreFolder, IsolatedCore, isolatedHcEnv, pidAlive, stoppedCleanly } from "../../../scripts/test-hc.ts";
 
@@ -149,6 +149,24 @@ describe.skipIf(!bin || process.platform !== "linux")("removing the .deb, agains
 
     expect(removed.exit).toBe(0);
     await terminal.ended;
+  }, TEST_MS);
+
+  it("stops nothing where the recorded address goes through a link, which could name another place by the removal", async () => {
+    const place = account("ovis", "real", null);
+    roots.push(place.root);
+    const real = join(place.root, "own");
+    mkdirSync(real, { recursive: true, mode: 0o700 });
+    const linked = join(place.root, "via");
+    symlinkSync(real, linked);
+    // the core listens at own/ovis.sock; the record names it through the link
+    const core = await started(place.core("ovis", join(real, "ovis.sock")), place.copy);
+    writeFileSync(join(place.data, "hc-session"), `ovis\n${join(linked, "ovis.sock")}\n`);
+    const pid = core.pids[0];
+
+    const removed = await removePackage(place);
+
+    expect({ exit: removed.exit, alive: pidAlive(pid!), answering: await answering(core) }).toEqual({ exit: 0, alive: true, answering: pid });
+    expect(removed.out).toContain("link");
   }, TEST_MS);
 
   it("stops nothing while hc's config names a socket of its own, the app's core and that socket's core alike", async () => {
