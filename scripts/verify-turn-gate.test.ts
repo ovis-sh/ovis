@@ -86,6 +86,12 @@ describe("verify-turn-gate enforcement", () => {
     const statusCode = read("apps/host/core/status.ts");
     expect(extractCallerGateSlice("apps/host/core/status.ts", statusCode.replace("pending.status(paneId,", "if (false) pending.status(paneId,")))
       .not.toBe(extractCallerGateSlice("apps/host/core/status.ts", statusCode));
+    // the collector's handlers ask the hub's gate from status-collector.ts: a baseline no longer drained MUST trip the pin
+    const COLLECTOR = "apps/host/core/status-collector.ts";
+    const collectorCode = read(COLLECTOR);
+    const undrained = collectorCode.replace("gate.baseline(pane.pane_id, status, askedAt);\n        gate.drain(pane.pane_id);", "gate.baseline(pane.pane_id, status, askedAt);");
+    expect(undrained).not.toBe(collectorCode);
+    expect(extractCallerGateSlice(COLLECTOR, undrained)).not.toBe(extractCallerGateSlice(COLLECTOR, collectorCode));
 
     const serverCore = read("apps/host/core/server-core.ts");
     expect(extractCallerGateSlice("apps/host/core/server-core.ts", serverCore.replace("for (const paneId of pending.expire())", "for (const paneId of ([] as string[]))")))

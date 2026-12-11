@@ -72,7 +72,7 @@ export interface Config {
   steerPastEnd: boolean;
   /** a Send now may be pressed on another message while an earlier Send now's Codex restart has not been seen to start its turn */
   sendNowDuringRestart: boolean;
-  /** a reconcile's snapshot may be told to the queue as its baseline after newer status events (collector.ts reconcile, status.ts onBaseline) */
+  /** a reconcile's snapshot may be told to the queue as its baseline after newer status events (collector.ts reconcile, status-collector.ts onBaseline) */
   baseline: boolean;
   /** a message sent to the queue and typed at once (nothing waits, the agent reads at rest) counts as the queue's Enter while an earlier Enter's wait is open */
   atOnce: boolean;
@@ -449,7 +449,7 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
         if (w0.turn !== null && !w0.blocked && w0.blocks < config.blocks) out.push(["the agent stops to ask", (w) => { w.blocked = true; w.blocks++; }]);
         if (w0.blocked) out.push(["the agent is answered and works on", (w) => { w.blocked = false; }]);
         if (statusOf(w0) !== w0.h && w0.q.length < 4) out.push([`herdr reads the agent ${statusOf(w0)}`, (w) => { w.h = statusOf(w); w.q.push({ s: w.h, at: ++w.seq, p: w.pane }); }]);
-        // collector.ts reconcile: a snapshot is read, and whatever came meanwhile, status.ts onBaseline tells the queue a
+        // collector.ts reconcile: a snapshot is read, and whatever came meanwhile, status-collector.ts onBaseline tells the queue a
         // ready reading of it. (One that reads the agent at work re-tells what the tracker last recorded: not described.)
         if (config.baseline && w0.base === null && w0.baselines < 1) out.push([`a reconcile reads the pane ${w0.h}`, (w) => { w.base = { s: w.h, at: ++w.seq, p: w.pane }; w.baselines++; }]);
       }
@@ -458,7 +458,7 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
       if (w0.base !== null) out.push([`the reconcile's reading is told to the queue as its baseline: ${w0.base.s}`, (w, inst) => {
         const base = w.base!;
         w.base = null;
-        // status.ts onBaseline: PendingInputs.baseline, for a pane with no event since the snapshot was asked for
+        // status-collector.ts onBaseline (through status.ts gate.baseline): PendingInputs.baseline, for a pane with no event since the snapshot was asked for
         // asked for before any commit of the class's clock (gates are saved as committed at 0) and after no reading the class
         // keeps (readAt is not saved): the class takes it as the pane's status under an open wait, and as a snapshot read
         // with none. Its other cases (asked after the Enter, or before a later reading) are the unit tests' of
