@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { dlopen, FFIType, ptr } from "bun:ffi";
 import { join } from "node:path";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { registryUnsafe } from "./machine-setup.ts";
@@ -30,12 +31,37 @@ const ssh = (home: string, shims?: string) => ({
 
 const read = (home: string, shims?: string) => posixHost.descriptors(ssh(home, shims)).then((found) => found, (error: Error) => error.message);
 
-/** `getent group <gid>` as a PC answers it, for its group named `name` with `members`; `id` stays the real one */
-function groupShim(home: string, name: string, members: string): string {
-  const shims = join(home, "shims");
+/** the account files a PC sends to prove its group private, as `head` reads them there; everything else `head` does is the real one's */
+function accounts(home: string, files: { group: string; passwd: string; nsswitch: string }): string {
+  const shims = join(home, "shims"), fixture = join(home, "etc");
   mkdirSync(shims, { recursive: true });
-  writeFileSync(join(shims, "getent"), `#!/bin/sh\nif [ "$1" = group ]; then echo "${name}:x:$2:${members}"; fi\n`, { mode: 0o755 });
+  mkdirSync(fixture, { recursive: true });
+  writeFileSync(join(fixture, "group"), files.group);
+  writeFileSync(join(fixture, "passwd"), files.passwd);
+  writeFileSync(join(fixture, "nsswitch.conf"), files.nsswitch);
+  writeFileSync(join(shims, "head"), `#!/bin/sh\ncase "$3" in /etc/group|/etc/passwd|/etc/nsswitch.conf) cat "${fixture}/${"$"}{3#/etc/}";; *) exec /usr/bin/head "$@";; esac\n`, { mode: 0o755 });
   return shims;
+}
+
+/** this account as the PC knows it: login, uid and primary group */
+const me = async () => ({ login: (await Bun.$`id -un`.text()).trim(), uid: Number((await Bun.$`id -u`.text()).trim()), gid: Number((await Bun.$`id -g`.text()).trim()) });
+/** account files in which the account's primary group is its own alone, accounts from local files */
+const ownGroup = ({ login, uid, gid }: { login: string; uid: number; gid: number }) => ({
+  group: `${login}:x:${gid}:\n`, passwd: `root:x:0:0::/root:/bin/sh\n${login}:x:${uid}:${gid}::/home/${login}:/bin/sh\n`, nsswitch: "passwd: files\ngroup: files\n",
+});
+
+/** gives another account (`uid`) read and write on `path` through a real POSIX ACL, written as the kernel stores it */
+function grantThroughAcl(path: string, uid: number): void {
+  const libc = dlopen("libc.so.6", { setxattr: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64, FFIType.i32], returns: FFIType.i32 } });
+  // version 2, then each entry's tag, permissions and id: the owner rw, the other account rw, the group r, the mask rw, others none
+  const entries: [number, number, number][] = [[0x01, 6, 0xffffffff], [0x02, 6, uid], [0x04, 4, 0xffffffff], [0x10, 6, 0xffffffff], [0x20, 0, 0xffffffff]];
+  const acl = Buffer.alloc(4 + entries.length * 8);
+  acl.writeUInt32LE(2, 0);
+  entries.forEach(([tag, permissions, id], i) => { acl.writeUInt16LE(tag, 4 + i * 8); acl.writeUInt16LE(permissions, 6 + i * 8); acl.writeUInt32LE(id, 8 + i * 8); });
+  const name = Buffer.from(`${path}\0`), attribute = Buffer.from("system.posix_acl_access\0");
+  const written = libc.symbols.setxattr(ptr(name), ptr(attribute), ptr(acl), acl.byteLength, 0);
+  libc.close();
+  if (written !== 0) throw new Error(`no POSIX ACL could be written on ${path}`);
 }
 
 describe.skipIf(process.platform === "win32")("reading a PC's bridge registrations only from paths no other account can change", () => {
@@ -45,23 +71,58 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
   });
 
   it("refuses a registration another account could write: writable by a shared group, or by anyone", async () => {
-    const group = pc();
-    chmodSync(group.file, 0o620);
-    expect(await read(group.home, groupShim(group.home, "staff", ""))).toBe(registryUnsafe(group.file));
+    const { gid } = await me();
+    const shared = (await Bun.$`id -G`.text()).trim().split(/\s+/).map(Number).find((group) => group !== gid);
+    if (shared !== undefined) {
+      const group = pc();
+      chmodSync(group.file, 0o620);
+      await Bun.$`chgrp ${shared} ${group.file}`;
+      expect(await read(group.home)).toBe(registryUnsafe(group.file));
+    }
     const world = pc();
     chmodSync(world.bridges, 0o707);
     expect(await read(world.home)).toBe(registryUnsafe(world.bridges));
   });
 
-  it("allows group write only where the group is the account's own, with no other member (a umask 002's user private group)", async () => {
-    const login = (await Bun.$`id -un`.text()).trim();
+  it("allows group write only where the account files prove the group the account's own (a umask 002's user private group)", async () => {
+    const account = await me();
     const own = pc();
     chmodSync(own.bridges, 0o770);
     chmodSync(own.file, 0o660);
-    expect(await read(own.home, groupShim(own.home, login, ""))).toEqual([registration]);
-    const shared = pc();
-    chmodSync(shared.bridges, 0o770);
-    expect(await read(shared.home, groupShim(shared.home, login, `${login},alice`))).toBe(registryUnsafe(shared.bridges));
+    expect(await read(own.home, accounts(own.home, ownGroup(account)))).toEqual([registration]);
+  });
+
+  it("refuses group write where the group is not proven the account's own: another member, another account's primary group, or accounts from a directory service", async () => {
+    const account = await me();
+    const files = ownGroup(account);
+    const cases = {
+      "another member": { ...files, group: `${account.login}:x:${account.gid}:${account.login},alice\n` },
+      "another account's primary group": { ...files, passwd: `${files.passwd}alice:x:${account.uid + 1}:${account.gid}::/home/alice:/bin/sh\n` },
+      "accounts from a directory service": { ...files, nsswitch: "passwd: files sss\ngroup: files sss\n" },
+    };
+    for (const [name, sent] of Object.entries(cases)) {
+      const shared = pc();
+      chmodSync(shared.bridges, 0o770);
+      expect({ case: name, got: await read(shared.home, accounts(shared.home, sent)) }).toEqual({ case: name, got: registryUnsafe(shared.bridges) });
+    }
+  });
+
+  it.skipIf(process.platform !== "linux")("refuses a registration another account may write through a POSIX ACL, its group bits being the ACL's mask", async () => {
+    const account = await me();
+    const acl = pc();
+    grantThroughAcl(acl.file, account.uid + 1);
+    expect(await read(acl.home, accounts(acl.home, ownGroup(account)))).toBe(registryUnsafe(acl.file));
+  });
+
+  it("refuses group write where no tool can prove the path has no POSIX ACL", async () => {
+    const account = await me();
+    const unproven = pc();
+    chmodSync(unproven.file, 0o660);
+    const shims = accounts(unproven.home, ownGroup(account));
+    // the PC's only ACL reader answers with nothing it can read as "none"
+    writeFileSync(join(shims, "python3"), "#!/bin/sh\necho maybe\n", { mode: 0o755 });
+    writeFileSync(join(shims, "getfacl"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    expect(await read(unproven.home, shims)).toBe(registryUnsafe(unproven.file));
   });
 
   it("refuses a registration that is a link, or in a bridges folder that is one", async () => {

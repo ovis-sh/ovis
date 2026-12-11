@@ -23,6 +23,7 @@ import type { SshConnection } from "./ssh.ts";
 import { psQuote } from "../../platform/powershell.ts";
 import { WAITING_FOR_WINDOWS_LOGIN } from "../../herdr-host/windows-herdr-start.ts";
 import { registryUnsafe } from "./machine-setup.ts";
+import { privateGroup } from "../../platform/harmless-groups.ts";
 
 export const REMOTE_PATH = 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; ';
 export const BUNDLE_DIR = `.local/share/herdr-web-ui/remote-v${REMOTE_BUNDLE_VERSION}`;
@@ -137,12 +138,15 @@ export interface RemoteHost {
 /**
  * The PC's bridge registrations, each read only once the paths to it are the SSH account's own (or root's) and writable by
  * no other account, in the same command that reads them: ~/.config and ~/.config/herdr-web-ui (links to such a folder
- * allowed), the bridges folder and each registration (no link). Write for others is never allowed; write for the group
- * only where the group is the account's own (its primary group, named after it, with no other member: the user private
- * groups of a umask 002, as OpenSSH's own path checks allow them on Debian and Ubuntu). The first path that is not is
- * printed as \`UNSAFE <path>\`, and nothing after it is read (parseDescriptors refuses it).
+ * allowed), the bridges folder and each registration (no link). Write for others is never allowed, nor an extended ACL
+ * \`ls\` marks (\`+\`, as macOS and GNU ls do: a macOS ACL grants rights whatever the mode). Write for the group is printed as
+ * \`GROUPWRITE <path>\` when the group is the account's primary group and the path is proven to have no POSIX ACL (getfacl,
+ * else python3's listxattr; no tool, or an answer that is not a clear none, is taken as one: on Linux an ACL grants others
+ * write only through its mask, which is this group bit), and allowed only once the account files sent with it prove that
+ * group the account's own (parseDescriptors, harmless-groups.ts privateGroup): the user private groups of a umask 002, as
+ * OpenSSH's own path checks allow them on Debian and Ubuntu. The first path that is not allowed is printed as \`UNSAFE <path>\`, and nothing after it is read.
  */
-const POSIX_REGISTRATIONS = `ovis_uid=$(id -u); ovis_gid=$(id -g); ovis_login=$(id -un); ovis_private() { test "$1" = "$ovis_gid" || return 1; g=$(getent group "$1" 2>/dev/null) || return 1; test "\${g%%:*}" = "$ovis_login" || return 1; m=\${g##*:}; test -z "$m" || test "$m" = "$ovis_login"; }; ovis_unsafe() { m=$1; shift; for p in "$@"; do if test "$m" = strict && test -L "$p"; then printf '%s' "$p"; return; fi; test -e "$p" || continue; if test -n "$(find -L "$p" -maxdepth 0 -perm -002 -print 2>/dev/null)" || test -z "$(find -L "$p" -maxdepth 0 \\( -user "$ovis_uid" -o -user 0 \\) -print 2>/dev/null)"; then printf '%s' "$p"; return; fi; if test -n "$(find -L "$p" -maxdepth 0 -perm -020 -print 2>/dev/null)" && ! ovis_private "$(stat -L -c %g "$p" 2>/dev/null || stat -L -f %g "$p")"; then printf '%s' "$p"; return; fi; done; }; r="$HOME/.config/herdr-web-ui/bridges"; bad=$(ovis_unsafe follow "$HOME/.config" "$HOME/.config/herdr-web-ui"); test -n "$bad" || bad=$(ovis_unsafe strict "$r"); if test -n "$bad"; then printf 'UNSAFE %s\\n' "$bad"; else for f in "$r/"*.json; do test -e "$f" || test -L "$f" || continue; bad=$(ovis_unsafe strict "$f"); if test -n "$bad"; then printf 'UNSAFE %s\\n' "$bad"; break; fi; test -f "$f" && cat "$f"; printf '\\n'; done; fi`;
+const POSIX_REGISTRATIONS = `ovis_uid=$(id -u); ovis_gid=$(id -g); ovis_stop=; ovis_grp=; ovis_acl() { if command -v getfacl >/dev/null 2>&1; then o=$(getfacl -p -- "$1" 2>/dev/null) || return 0; printf '%s\\n' "$o" | grep -Eq '^(user|group):[^:]+:|^mask::'; return $?; fi; if command -v python3 >/dev/null 2>&1; then o=$(python3 -c 'import os,sys; a=os.listxattr(sys.argv[1]) if hasattr(os,"listxattr") else None; print("unknown" if a is None else ("acl" if any(x.startswith("system.posix_acl") for x in a) else "none"))' "$1" 2>/dev/null); test "$o" != none; return $?; fi; return 0; }; ovis_check() { if test -z "$(find -L "$1" -maxdepth 0 \\( -user "$ovis_uid" -o -user 0 \\) -print 2>/dev/null)" || test -n "$(find -L "$1" -maxdepth 0 -perm -002 -print 2>/dev/null)" || ls -ldL "$1" 2>/dev/null | cut -c11 | grep -q '+'; then printf 'UNSAFE %s\\n' "$2"; ovis_stop=1; return 1; fi; if test -n "$(find -L "$1" -maxdepth 0 -perm -020 -print 2>/dev/null)"; then if test "$(stat -L -c %g "$1" 2>/dev/null || stat -L -f %g "$1")" = "$ovis_gid" && ! ovis_acl "$1"; then printf 'GROUPWRITE %s\\n' "$2"; ovis_grp=1; else printf 'UNSAFE %s\\n' "$2"; ovis_stop=1; return 1; fi; fi; }; r="$HOME/.config/herdr-web-ui/bridges"; if test -d "$r"; then for p in "$HOME/.config" "$HOME/.config/herdr-web-ui"; do ovis_check "$p" "$p" || break; done; if test -z "$ovis_stop"; then if test -L "$r"; then printf 'UNSAFE %s\\n' "$r"; ovis_stop=1; else ovis_check "$r" "$r"; fi; fi; if test -z "$ovis_stop"; then for f in "$r/"*.json; do test -e "$f" || test -L "$f" || continue; if test -L "$f"; then printf 'UNSAFE %s\\n' "$f"; ovis_stop=1; break; fi; ovis_check "$f" "$f" || break; test -f "$f" && cat "$f"; printf '\\n'; done; fi; if test -n "$ovis_grp" && test -z "$ovis_stop"; then printf 'GROUPOWNER %s %s\\n' "$(id -un)" "$ovis_gid"; for e in group passwd nsswitch.conf; do printf 'ACCOUNTS %s %s\\n' "$e" "$(head -c 1048577 "/etc/$e" 2>/dev/null | base64 | tr -d '\\n')"; done; fi; fi`;
 
 const DISCOVERY_OUTPUT_BYTES = 256 * 1024;
 
@@ -152,11 +156,37 @@ function identityLines(lines: string[]): Pick<HostInspection, "hostKeys" | "logi
   return { hostKeys: lines.filter((line) => line.startsWith("hostkey ")).map((line) => line.slice(8).trim()), ...(login ? { login } : {}) };
 }
 
+/** the most of an account file (/etc/group, /etc/passwd, /etc/nsswitch.conf) read to prove a group private: past it, not proven */
+const ACCOUNT_FILE_BYTES = 1024 * 1024;
+
 function parseDescriptors(lines: string[]): BridgeDescriptor[] {
   // a path the registrations may not be trusted from: none of them is read, and the PC is refused
   const unsafe = lines.find((line) => line.startsWith("UNSAFE "))?.slice(7).trim();
   if (unsafe) throw new Error(registryUnsafe(unsafe));
+  // a path the account's primary group may write: allowed only where the account files prove that group its own alone
+  const groupWrite = lines.find((line) => line.startsWith("GROUPWRITE "))?.slice(11).trim();
+  if (groupWrite && !privateGroupProven(lines)) throw new Error(registryUnsafe(groupWrite));
   return lines.flatMap((line) => { try { return [JSON.parse(line) as BridgeDescriptor]; } catch { return []; } });
+}
+
+/**
+ * Whether the account files the PC sent (`ACCOUNTS <file> <base64>`) prove its primary group (`GROUPOWNER <login> <gid>`)
+ * the account's own, by the rule this app holds its own files to (harmless-groups.ts privateGroup): named after it, no
+ * other member, no other account's primary group, and accounts from local files alone. A file missing or past
+ * ACCOUNT_FILE_BYTES proves nothing.
+ */
+function privateGroupProven(lines: string[]): boolean {
+  const [login, gid] = lines.find((line) => line.startsWith("GROUPOWNER "))?.slice(11).trim().split(" ") ?? [];
+  if (!login || !gid || !/^\d+$/.test(gid)) return false;
+  const file = (name: string): string | null => {
+    const text = lines.find((line) => line.startsWith(`ACCOUNTS ${name} `))?.slice(10 + name.length).trim();
+    if (text === undefined) return null;
+    const bytes = Buffer.from(text, "base64");
+    return bytes.byteLength > ACCOUNT_FILE_BYTES ? null : bytes.toString("utf8");
+  };
+  const [groups, passwd, nsswitch] = [file("group"), file("passwd"), file("nsswitch.conf")];
+  if (groups === null || passwd === null || nsswitch === null) return false;
+  return privateGroup(login, Number(gid), groups, passwd, nsswitch) === Number(gid);
 }
 
 /** sha256 asset upload, both-sides verification, extraction, atomic activation: shared by both hosts. */

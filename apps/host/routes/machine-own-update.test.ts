@@ -85,7 +85,7 @@ function pc(remote: Remote, options: { registered?: boolean; autoUpdate?: boolea
     if (script.includes("socket=")) return SOCKET;
     if (script.includes("--version")) return "herdr 0.9.3";
     if (script.includes("kill -0")) { probes.push(script); return elsewhere || away === "stale" ? "" : "live"; }
-    if (script.includes("ovis_unsafe()")) {
+    if (script.includes("ovis_check()")) {
       if (restarted && ++listingsSinceRestart === 2) listedAfterRestart.resolve();
       return listed;
     }

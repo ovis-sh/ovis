@@ -49,7 +49,7 @@ function pcs() {
     if (script.includes("socket=")) return SOCKET;
     if (script.includes("--version")) return "herdr 0.9.3";
     if (script.includes("kill -0")) return "live";
-    if (script.includes("ovis_unsafe()")) return JSON.stringify(descriptor);
+    if (script.includes("ovis_check()")) return JSON.stringify(descriptor);
     throw new Error(`Unexpected remote command: ${script}`);
   }));
   mocks.push(spyOn(SshConnection.prototype, "forward").mockImplementation(async function (this: SshConnection, local: number) {
