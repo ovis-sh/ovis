@@ -220,15 +220,20 @@ describe("a violation moved to another file", () => {
   const kept = "export const kept = /\\x01/;";
   const moved = ["export function moved(): RegExp {", "  return /\\x02/;", "}"];
   const fresh = "export const fresh = /\\x03/;";
+  /** Lines enough for git to tell a rename or a copy of a file that keeps them. */
+  const filler = Array.from({ length: 12 }, (_, at) => `export const fill${at} = "line ${at} that git's rename detection matches";`);
   /** A failure line less the advice after its first sentence. */
   const raise = (line: string): string => line.split(". An entry")[0]!;
   /**
-   * Lints a git checkout whose base commit holds src/a.ts as `start` (`kept` and `moved`), two violations held at 2, after
+   * Lints a git checkout whose base commit holds src/a.ts as `start` (`kept` and `moved`) and the files of `also`, with
+   * `held` as the record (src/a.ts's two violations at 2), after
    * `change` (each file's lines; null takes it out) and `record`, written over the record and added to git's index as
    * `git mv` leaves a move, with `bun scripts/ratchets/lint.ts --moves` run first when `carry`. Gives what fails and the
    * record linted against.
    */
-  const judgeMove = (change: Record<string, string[] | null>, { carry = true, record, start = [kept, ...moved] }: { carry?: boolean; record?: Record<string, number>; start?: string[] } = {}) => {
+  const judgeMove = (change: Record<string, string[] | null>, { carry = true, record, start = [kept, ...moved], also = {}, held = { "src/a.ts": 2 } }: {
+    carry?: boolean; record?: Record<string, number>; start?: string[]; also?: Record<string, string[]>; held?: Record<string, number>;
+  } = {}) => {
     const root = mkdtempSync(join(tmpdir(), "ovis-lint-moves-"));
     try {
       const git = gitAt(root);
@@ -247,14 +252,15 @@ describe("a violation moved to another file", () => {
       git("init", "-q");
       put({
         "package.json": JSON.stringify({ scripts: { lint: "bun scripts/ratchets/lint.ts src" } }), ".oxlintrc.json": JSON.stringify({ categories: { correctness: "error" } }),
-        [LINT_CORRECTNESS]: JSON.stringify({ "src/a.ts": 2 }), "src/a.ts": [...start, ""].join("\n"),
+        [LINT_CORRECTNESS]: JSON.stringify(held), "src/a.ts": [...start, ""].join("\n"),
+        ...Object.fromEntries(Object.entries(also).map(([file, lines]) => [file, [...lines, ""].join("\n")])),
       });
       commit();
       const base = git("rev-parse", "HEAD").stdout.trim();
       put(Object.fromEntries(Object.entries(change).map(([file, lines]) => [file, lines === null ? null : [...lines, ""].join("\n")])));
       if (record) put({ [LINT_CORRECTNESS]: JSON.stringify(record) });
       git("add", "-A");
-      if (carry) carryMoves(root, base, lintDiagnostics(["src"], root));
+      if (carry) carryMoves(root, base, lintDiagnostics(["src"], root), ["src"]);
       commit();
       return { failures: lint(["src"], root, undefined, base), record: JSON.parse(readFileSync(join(root, LINT_CORRECTNESS), "utf8")) as Record<string, number> };
     } finally {
@@ -300,6 +306,29 @@ describe("a violation moved to another file", () => {
     const copied = judgeMove({ "src/b.ts": moved });
     expect(copied.record).toEqual({ "src/a.ts": 2 });
     expect(copied.failures[0]).toStartWith("src/b.ts: 1 diagnostics its ceiling");
+  });
+
+  it("fails a fresh violation whose lines a donor dropped from a comment, where they were never a violation", () => {
+    const start = ["export const old = /\\x01/;", "/*", fresh, "*/", ...filler];
+    const { failures, record } = judgeMove({ "src/a.ts": filler, "src/b.ts": [fresh] }, { start, held: { "src/a.ts": 1 } });
+    expect(record).toEqual({});
+    expect(failures[0]).toStartWith("src/b.ts: 1 diagnostics its ceiling");
+  });
+
+  it("gives a renamed file only the violations that moved with it: one swapped for a fresh one, or one more, fails by the one", () => {
+    const start = [kept, ...moved, ...filler];
+    const swapped = judgeMove({ "src/a.ts": null, "src/b.ts": [kept, fresh, ...filler] }, { start });
+    expect(swapped.record).toEqual({ "src/b.ts": 1 });
+    expect(swapped.failures[0]).toStartWith(`src/b.ts: 2 diagnostics its ceiling in ${LINT_CORRECTNESS} holds, ceiling 1.`);
+    const added = judgeMove({ "src/a.ts": null, "src/b.ts": [kept, ...moved, fresh, ...filler] }, { start });
+    expect(added.record).toEqual({ "src/b.ts": 2 });
+    expect(added.failures[0]).toStartWith(`src/b.ts: 3 diagnostics its ceiling in ${LINT_CORRECTNESS} holds, ceiling 2.`);
+  });
+
+  it("fails a copy that the old file loads and keeps, its entry written by hand while another file fixes one", () => {
+    const copied = { "src/a.ts": ['import "./b.ts";', kept, ...filler], "src/b.ts": [kept, ...filler], "src/c.ts": ["export const c = 4;"] };
+    const { failures } = judgeMove(copied, { start: [kept, ...filler], also: { "src/c.ts": ["export const c = /\\x04/;"] }, held: { "src/a.ts": 1, "src/c.ts": 1 }, carry: false, record: { "src/a.ts": 1, "src/b.ts": 1 } });
+    expect(failures.map(raise)).toEqual([`${LINT_CORRECTNESS} may only fall: src/b.ts: 1, the base has 0`]);
   });
 
   it("passes a renamed file, which takes its entry along", () => {

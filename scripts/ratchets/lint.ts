@@ -7,10 +7,10 @@
 //   bun scripts/ratchets/lint.ts <oxlint flags> <folders>   what package.json's lint script runs
 //   bun scripts/ratchets/lint.ts --measure <category>       prints each file's count in that category, as a record is written
 //   bun scripts/ratchets/lint.ts --moves                    writes into each record the violations moved since the ratchets' base
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { repo } from "../source-scan.ts";
-import { type CountChanges, atBase, changedSince, movesInto, raisedAbove, renamesSince } from "./count-moves.ts";
+import { type CountChanges, atBase, changedSince, movesInto, raisedAbove } from "./count-moves.ts";
 import { LINT_CORRECTNESS, codeIn, lintArguments, lintFolderList } from "./measure.ts";
 
 export type Diagnostic = { code: string; filename: string; message: string; severity: string; labels?: { span: { line: number; column: number; offset?: number; length?: number } }[] };
@@ -50,13 +50,13 @@ export type Over = { file: string; count: number; ceiling: number; record: strin
  */
 export type Seed = { file: string; count: number; ceiling: number; record: string };
 /**
- * A held category: its record's counts now and, once the base has the record, the base's (`before`), with the files
- * renamed since the base (`renames`) and what moved into the files given (`moved`) with the record at `record`, which is
- * all a raise above `before` may be.
+ * A held category: its record's counts now and, once the base has the record, the base's (`before`), with what moved
+ * into the files given (`moved`) with the record at `record`, which is all a raise above `before` may be. A file git
+ * calls renamed or copied takes nothing by that: what it holds moved only as its violations did.
  */
 export type Held = {
   record: string; codes: ReadonlySet<string>; counts: Readonly<Record<string, number>>; introduced?: boolean; exists?: (file: string) => boolean;
-  before?: Readonly<Record<string, number>>; renames?: ReadonlyMap<string, string>;
+  before?: Readonly<Record<string, number>>;
   moved?: (files: readonly string[], record: Readonly<Record<string, number>>) => ReadonlyMap<string, number>;
 };
 export type Raised = { record: string; line: string };
@@ -80,8 +80,8 @@ export function judge(diagnostics: readonly Diagnostic[], ceilings: readonly Hel
     return Object.entries(counts).filter(([file, ceiling]) => (exists?.(file) ?? true) && (ceiling > (found[file] ?? 0) || !found[file]))
       .map(([file, ceiling]) => ({ file, count: found[file] ?? 0, ceiling, record }));
   });
-  const raised = ceilings.flatMap(({ record, counts, before, renames, moved }) =>
-    before === undefined ? [] : raisedAbove(counts, before, renames ?? new Map(), moved && ((files) => moved(files, counts))).map((line) => ({ record, line })));
+  const raised = ceilings.flatMap(({ record, counts, before, moved }) =>
+    before === undefined ? [] : raisedAbove(counts, before, new Map(), moved && ((files) => moved(files, counts))).map((line) => ({ record, line })));
   return { others, over, seed, raised };
 }
 
@@ -113,59 +113,56 @@ export function lintKeys(found: readonly Diagnostic[], text: string, lines: Map<
   });
 }
 
-/** How many times the whole lines `block` stand in `text`, each a run of its lines; both bare. */
-function occurrences(block: string, text: string): number {
-  const [lines, wanted] = [`\n${text}\n`, `\n${block}\n`];
-  let count = 0;
-  for (let at = lines.indexOf(wanted); at >= 0; at = lines.indexOf(wanted, at + 1)) count += 1;
-  return count;
+/**
+ * The diagnostics oxlint gives, with `flags`, for the text each of `files` had at `base` in the checkout at `root`, by
+ * the file's path. Each base text is linted from a file of its own beside the path (its folder made for the run when
+ * gone), so its imports and its project's settings are the ones it is read with now; the files and folders made are
+ * taken out again.
+ */
+export function lintAtBase(base: string, root: string, flags: readonly string[], files: readonly string[]): Diagnostic[] {
+  const shadows = new Map<string, string>();
+  const made: string[] = [];
+  try {
+    files.forEach((file, at) => {
+      const text = atBase(base, file, root);
+      if (text === null) return;
+      for (let folder = posix.dirname(file); folder !== "." && !existsSync(join(root, folder)); folder = posix.dirname(folder)) made.push(folder);
+      mkdirSync(join(root, posix.dirname(file)), { recursive: true });
+      const shadow = posix.join(posix.dirname(file), `lint-base-${process.pid}-${at}-${posix.basename(file)}`);
+      writeFileSync(join(root, shadow), text);
+      shadows.set(shadow, file);
+    });
+    if (shadows.size === 0) return [];
+    return lintDiagnostics([...flags, ...shadows.keys()], root).filter(({ filename }) => shadows.has(filename)).map((found) => ({ ...found, filename: shadows.get(found.filename)! }));
+  } finally {
+    for (const shadow of shadows.keys()) rmSync(join(root, shadow), { force: true });
+    for (const folder of made) rmSync(join(root, folder), { recursive: true, force: true });
+  }
 }
 
 /**
  * The lint violations of `codes` in each file that changed since `base` in the checkout at `root`, by their move keys
- * (lintKeys), as movesInto reads them. A file's violations now are `diagnostics`; the base's are not linted again but
- * read from its text: a base path had each violation a file that comes from it still makes, as often as the base's text
- * holds that violation's lines, and one more for each time the lines of a violation found now in any changed file stood
- * in the base path's text and stand in none of the files that come from it now. A file comes from its base path, or
- * the one it was renamed or copied from (`renames`); `readsNow` and `readsAtBase` tell the files the lint run reads now
- * and read at the base, and only a base path read there may give a violation.
+ * (lintKeys), as movesInto reads them: now `diagnostics`, and at the base what `atBaseLint` finds in the base's text of
+ * the files `worth` names (those a move could take from or into), each its own base path. A file git calls renamed or
+ * copied is a file taken out or kept and a new one: what moves is only the violations its diagnostics match.
+ * `readsNow` and `readsAtBase` tell the files the lint run reads now and read at the base, and only a base path read
+ * there may give a violation.
  */
-export function lintChanges(base: string, root: string, diagnostics: readonly Diagnostic[], codes: ReadonlySet<string>, renames: ReadonlyMap<string, string>,
-  readsNow: (file: string) => boolean, readsAtBase: (file: string) => boolean): CountChanges {
+export function lintChanges(base: string, root: string, diagnostics: readonly Diagnostic[], codes: ReadonlySet<string>,
+  readsNow: (file: string) => boolean, readsAtBase: (file: string) => boolean, worth: (file: string) => boolean, atBaseLint: (files: readonly string[]) => Diagnostic[]): CountChanges {
   const lines = new Map<string, string>();
-  const read = new Map<string, string>();
+  const keysIn = (found: readonly Diagnostic[], file: string, text: string): string[] => lintKeys(found.filter((one) => one.filename === file && codes.has(one.code)), text, lines);
   const textNow = (file: string): string => existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "";
-  const bareNow = (file: string): string => read.get(`now ${file}`) ?? read.set(`now ${file}`, bare(textNow(file))).get(`now ${file}`)!;
-  const bareAtBase = (file: string): string => read.get(`base ${file}`) ?? read.set(`base ${file}`, bare(atBase(base, file, root) ?? "")).get(`base ${file}`)!;
-  const changed = [...changedSince(base, root, renames)].sort();
-  const sourceOf = (file: string): string => renames.get(file) ?? file;
-  const after = new Map(changed.map((file) => [file, lintKeys(diagnostics.filter((found) => found.filename === file && codes.has(found.code)), textNow(file), lines)]));
-  const found = new Set([...after.values()].flat());
-  const befores = new Map<string, string[]>();
-  const beforeOf = (source: string): string[] => {
-    const known = befores.get(source);
-    if (known !== undefined) return known;
-    const was = bareAtBase(source);
-    const paths = changed.filter((file) => sourceOf(file) === source);
-    const kept = new Map<string, number>();
-    for (const key of paths.flatMap((file) => after.get(file)!)) kept.set(key, (kept.get(key) ?? 0) + 1);
-    const before = [...kept].flatMap(([key, count]) => Array<string>(Math.min(count, lines.has(key) ? occurrences(lines.get(key)!, was) : 0)).fill(key));
-    for (const key of found) {
-      const gone = occurrences(lines.get(key)!, was) - paths.reduce((sum, file) => sum + occurrences(lines.get(key)!, bareNow(file)), 0);
-      if (gone > 0) before.push(...Array<string>(gone).fill(key));
-    }
-    befores.set(source, before);
-    return before;
-  };
-  const renamedFrom = new Set(renames.values());
+  const changed = [...changedSince(base, root, new Map())].sort().filter((file) => readsAtBase(file) || readsNow(file));
+  const linted = changed.filter((file) => readsAtBase(file) && worth(file));
+  const foundAtBase = linted.length > 0 ? atBaseLint(linted) : [];
+  const before = (file: string): string[] => linted.includes(file) ? keysIn(foundAtBase, file, atBase(base, file, root) ?? "") : [];
   const files = new Map<string, { before: string[]; after: string[]; source: string }>();
   const sources = new Map<string, string[]>();
   for (const file of changed) {
-    const source = sourceOf(file);
-    const sourceRead = readsAtBase(source);
-    if (!sourceRead && !readsNow(file)) continue;
-    files.set(file, { before: renamedFrom.has(file) && !renames.has(file) ? [] : beforeOf(source), after: after.get(file)!, source });
-    if (sourceRead) sources.set(source, beforeOf(source));
+    const was = before(file);
+    files.set(file, { before: was, after: keysIn(diagnostics, file, textNow(file)), source: file });
+    if (readsAtBase(file)) sources.set(file, was);
   }
   return { files, sources };
 }
@@ -334,39 +331,39 @@ export function ceilingsAt(root: string, rules: readonly Rule[] = oxlintRules(),
 }
 
 /**
- * `ceilings`, each with the base's record, given the files renamed since the ratchets' base `since` in the checkout at
- * `root` and what moved into a file of those it is asked about, as movesInto tells it from `diagnostics`.
+ * `ceilings`, each with the base's record, given what moved into a file of those it is asked about since the ratchets'
+ * base `since` in the checkout at `root`, as movesInto tells it from `diagnostics` and, at the base, from oxlint run
+ * with `flags` on the base's text (lintAtBase) of the changed files a move could take from (an entry at the base) or
+ * into (a violation now).
  */
-export function withMoves(ceilings: readonly Held[], since: string, root: string, diagnostics: readonly Diagnostic[]): Held[] {
-  const renames = renamesSince(since, root);
+export function withMoves(ceilings: readonly Held[], since: string, root: string, diagnostics: readonly Diagnostic[], flags: readonly string[]): Held[] {
   const readsNow = lintReads(text(root, "package.json"), text(root, ".oxlintrc.json"));
   const [manifest, oxlintrc] = [atBase(since, "package.json", root), atBase(since, ".oxlintrc.json", root)];
   const readsAtBase = manifest === null || oxlintrc === null ? () => false : lintReads(manifest, oxlintrc);
   return ceilings.map((held) => {
     const before = held.before;
     if (before === undefined) return held;
+    const now = countCodes(diagnostics, held.codes);
+    const worth = (file: string): boolean => (before[file] ?? 0) > 0 || (now[file] ?? 0) > 0;
     let changes: CountChanges | undefined;
-    return { ...held, renames, moved: (files, record) => movesInto(files, changes ??= lintChanges(since, root, diagnostics, held.codes, renames, readsNow, readsAtBase), record, before, { partial: true }) };
+    const changesNow = (): CountChanges => changes ??= lintChanges(since, root, diagnostics, held.codes, readsNow, readsAtBase, worth, (files) => lintAtBase(since, root, flags, files));
+    return { ...held, moved: (files, record) => movesInto(files, changesNow(), record, before, { partial: true }) };
   });
 }
 
 /**
  * Each record of `ceilings` (withMoves gave them the base's) with the moves since `since` written into it: an entry of a
- * changed file above its count comes down to it, a renamed file takes the entry of the path it left, and a file above
- * its entry rises by what moved into it, never above its count. A record this change introduces, or one with no
+ * changed file above its count comes down to it, and a file above its entry rises by what moved into it, never above
+ * its count: a renamed file's entry moves only with its violations. A record this change introduces, or one with no
  * base, stays as it is.
  */
 export function movedRecords(ceilings: readonly Held[], since: string, root: string, diagnostics: readonly Diagnostic[]): Map<string, Record<string, number>> {
   const records = new Map<string, Record<string, number>>();
-  for (const { record, codes, counts, before, renames = new Map(), moved } of ceilings) {
+  for (const { record, codes, counts, before, moved } of ceilings) {
     if (before === undefined) continue;
     const now = countCodes(diagnostics, codes);
     const next: Record<string, number> = { ...counts };
-    for (const [to, from] of renames) if (!(to in next) && from in next && !existsSync(join(root, from))) {
-      next[to] = next[from]!;
-      delete next[from];
-    }
-    for (const file of changedSince(since, root, renames)) if (file in next) next[file] = Math.min(next[file]!, now[file] ?? 0);
+    for (const file of changedSince(since, root, new Map())) if (file in next) next[file] = Math.min(next[file]!, now[file] ?? 0);
     const over = Object.keys(now).filter((file) => now[file]! > (next[file] ?? 0));
     const credit = over.length > 0 && moved ? moved(over, next) : new Map<string, number>();
     for (const file of over) next[file] = Math.min(now[file]!, (next[file] ?? 0) + (credit.get(file) ?? 0));
@@ -400,15 +397,18 @@ export function lint(args: readonly string[], root: string = repo, base?: (recor
   since: string | null = base === undefined ? ratchetBase(process.env, gitAt(root)) : null): string[] {
   const diagnostics = lintDiagnostics(args, root);
   const held = ceilingsAt(root, oxlintRules(), base ?? ((record) => since === null ? null : recordAt(since, record, gitAt(root))));
-  return report(judge(diagnostics, since === null ? held : withMoves(held, since, root, diagnostics)));
+  return report(judge(diagnostics, since === null ? held : withMoves(held, since, root, diagnostics, flagsOf(args))));
 }
+
+/** The oxlint flags of `args`, less the folders it lints. */
+const flagsOf = (args: readonly string[]): string[] => args.filter((arg) => arg.startsWith("-"));
 
 /**
  * Writes into each record of the checkout at `root` the moves since the ratchets' base `since`, as movedRecords tells
- * them from `diagnostics`, and gives the records it wrote.
+ * them from `diagnostics` of a run with `args`, and gives the records it wrote.
  */
-export function carryMoves(root: string, since: string, diagnostics: readonly Diagnostic[]): string[] {
-  const held = withMoves(ceilingsAt(root, oxlintRules(), (record) => recordAt(since, record, gitAt(root))), since, root, diagnostics);
+export function carryMoves(root: string, since: string, diagnostics: readonly Diagnostic[], args: readonly string[]): string[] {
+  const held = withMoves(ceilingsAt(root, oxlintRules(), (record) => recordAt(since, record, gitAt(root))), since, root, diagnostics, flagsOf(args));
   const written: string[] = [];
   for (const [record, counts] of movedRecords(held, since, root, diagnostics)) {
     const next = `${JSON.stringify(counts, null, 2)}\n`;
@@ -426,8 +426,11 @@ export function carryMoves(root: string, since: string, diagnostics: readonly Di
 function typedDiagnostics(root: string): Diagnostic[] {
   const typecheck = Bun.spawnSync([process.execPath, join(root, "scripts", "typecheck.ts")], { cwd: root, stdout: "pipe", stderr: "pipe" });
   if (typecheck.exitCode !== 0) throw new LintSetupError(`typecheck failed, so lint cannot be measured:\n${typecheck.stdout.toString()}${typecheck.stderr.toString()}`);
-  return lintDiagnostics(lintArguments(readFileSync(join(root, "package.json"), "utf8")), root);
+  return lintDiagnostics(scriptArguments(root), root);
 }
+
+/** The oxlint arguments of the lint script of the checkout at `root`. */
+const scriptArguments = (root: string): string[] => lintArguments(readFileSync(join(root, "package.json"), "utf8"));
 
 /** Each file's count in `category` as the lint script reads the checkout at `root` (typedDiagnostics). */
 export function lintCounts(category: string, root: string = repo): Record<string, number> {
@@ -454,7 +457,7 @@ if (import.meta.main) {
     const written = judged(() => {
       const since = ratchetBase();
       if (since === null) throw new LintSetupError("no base to tell a move from: set RATCHET_BASE or fetch origin/main");
-      return carryMoves(repo, since, typedDiagnostics(repo));
+      return carryMoves(repo, since, typedDiagnostics(repo), scriptArguments(repo));
     });
     console.log(written.length ? `lint: wrote the moves into ${written.join(", ")}` : "lint: no record changed");
   } else {
