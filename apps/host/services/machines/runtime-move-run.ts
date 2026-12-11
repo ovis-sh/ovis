@@ -36,6 +36,8 @@ export interface MoveRunOptions {
   pause?: (ms: number) => Promise<void>;
   now?: () => number;
   onStep?: (status: MoveStatus) => void;
+  /** the herdr-core socket the move builds on, which this server holds through the switch: recorded in the journal */
+  core?: string;
 }
 
 type Phase = "ending" | "building" | "starting" | "switching" | "rolling_back";
@@ -45,6 +47,10 @@ export interface MoveJournal {
   reason?: string;
   ended: { pane_id: string; agent: string; argv: string[]; session: string | null }[];
   left: { pane_id: string; agent: string; why: string }[];
+  /** the herdr-core socket the move went to, to look for its conversations there before any is reopened here */
+  core?: string;
+  /** the person asked once to reopen the listed agents in herdr: never again */
+  reopened?: true;
 }
 
 export const journalPath = (stateDir: string, port: number): string => join(stateDir, `runtime-move-${port}.json`);
@@ -95,18 +101,30 @@ const firstPane = (node: MoveNode): string => "pane" in node ? node.pane : first
 export function journalStatus(journal: MoveJournal | null): MoveStatus | null {
   if (!journal) return null;
   if (journal.state === "done" || journal.state === "committed") return { state: "done" };
-  if (journal.state === "rolled_back" || journal.state === "interrupted") return { state: journal.state, reason: journal.reason ?? "", left: journal.left };
+  if (journal.state === "rolled_back" || journal.state === "interrupted") return { state: journal.state, reason: journal.reason ?? "", left: journal.left, ...(reopenable(journal) ? { reopen: true } : {}) };
   return null;
 }
 
-export function settleJournal(stateDir: string, port: number, serving: RuntimeName): MoveJournal | null {
+/**
+ * Whether the person may ask once to reopen the listed agents in herdr (reopenMove): a move stopped after it ended them
+ * here, that recorded the core it went to (so their conversations can be looked for there first), not asked yet.
+ */
+function reopenable(journal: MoveJournal): boolean {
+  return journal.state === "interrupted" && journal.core !== undefined && journal.reopened !== true && journal.left.some((entry) => entry.why === "running_on_herdr_core");
+}
+
+/**
+ * `coreTaken`: whether another Ovis serves the core a move went to now (its lock is held), which is why a switch to it
+ * did not complete.
+ */
+export function settleJournal(stateDir: string, port: number, serving: RuntimeName, coreTaken: (core: string) => boolean = () => false): MoveJournal | null {
   const journal = readJournal(stateDir, port);
   if (!journal) return null;
   if (journal.state === "done" && serving === "herdr") { setAsideJournal(stateDir, port); return null; }
   if (journal.state === "committed" || journal.state === "switching") {
     journal.state = serving === "herdr-core" ? "done" : "interrupted";
     if (serving === "herdr") {
-      journal.reason = "switch_not_started";
+      journal.reason = journal.core !== undefined && coreTaken(journal.core) ? "core_taken" : "switch_not_started";
       journal.left = journal.ended.map((entry) => ({ pane_id: entry.pane_id, agent: entry.agent, why: "running_on_herdr_core" }));
     }
   } else if (journal.state !== "done" && journal.state !== "rolled_back" && journal.state !== "interrupted") {
@@ -121,7 +139,7 @@ export function settleJournal(stateDir: string, port: number, serving: RuntimeNa
 }
 
 export async function runMove(stateDir: string, port: number, id: string, plan: MovePlan, source: MoveSource, destination: MoveDestination, options: MoveRunOptions): Promise<MoveJournal> {
-  const journal: MoveJournal = { id, state: "ending", ended: [], left: [] };
+  const journal: MoveJournal = { id, state: "ending", ended: [], left: [], ...(options.core === undefined ? {} : { core: options.core }) };
   const save = () => writePrivateState(journalPath(stateDir, port), journal);
   const pause = options.pause ?? Bun.sleep;
   const clock = options.now ?? Date.now;
@@ -228,43 +246,60 @@ export async function runMove(stateDir: string, port: number, id: string, plan: 
   return journal;
 }
 
-/**
- * A move whose switch was asked for, put back by the herdr server that came up instead of the herdr-core one (another
- * server took the core between this server's end and the next one's start, or the next one failed): what it built on
- * herdr-core is ended and the agents it ended start again in their herdr panes, as a rollback does. Never left
- * interrupted with the agents on a core no server here serves.
- */
-export async function restoreMove(stateDir: string, port: number, journal: MoveJournal, source: MoveSource, destination: MoveDestination): Promise<MoveJournal> {
-  const save = () => writePrivateState(journalPath(stateDir, port), journal);
-  journal.state = "rolling_back";
-  journal.reason = "failed: the switch to herdr-core did not come up, so the agents were put back in herdr";
-  try { save(); } catch {}
-  await rollBack(journal, source, destination, journal.id, Bun.sleep, Date.now, 5_000);
-  journal.state = "rolled_back";
-  try { save(); } catch {}
-  return journal;
-}
-
 async function rollBack(journal: MoveJournal, source: MoveSource, destination: MoveDestination, id: string, pause: (ms: number) => Promise<unknown>, clock: () => number, settleMs: number): Promise<void> {
   let destinationClear = true;
   try { await destination.endMove(id); } catch { destinationClear = false; }
   for (const entry of journal.ended) {
-    // a copy on herdr-core not proven gone, an agent back in the pane, or the conversation running in
-    // another pane: starting it again could run one conversation twice, so it is left to the person
-    if (!destinationClear) { journal.left.push({ pane_id: entry.pane_id, agent: entry.agent, why: "herdr_core_not_cleared" }); continue; }
-    try {
-      let now = await source.pane(entry.pane_id);
-      for (const deadline = clock() + settleMs; now && !(now.agent === null && now.shellInFront === true) && clock() < deadline;) {
-        await pause(200);
-        now = await source.pane(entry.pane_id);
-      }
-      if (!now) { journal.left.push({ pane_id: entry.pane_id, agent: entry.agent, why: "pane_gone" }); continue; }
-      if (now.agent !== null || now.shellInFront !== true) { journal.left.push({ pane_id: entry.pane_id, agent: entry.agent, why: "agent_still_there" }); continue; }
-      if (entry.session !== null && await source.runsConversation(entry.agent, entry.session)) { journal.left.push({ pane_id: entry.pane_id, agent: entry.agent, why: "conversation_open_elsewhere" }); continue; }
-      await source.start(entry.pane_id, entry.argv);
-    } catch (error) {
-      journal.left.push({ pane_id: entry.pane_id, agent: entry.agent, why: `start_failed: ${error instanceof Error ? error.message : String(error)}` });
-    }
+    // a copy on herdr-core not proven gone: starting it again could run one conversation twice, so it is left to the person
+    const why = destinationClear ? await reopenInHerdr(entry, source, pause, clock, settleMs) : "herdr_core_not_cleared";
+    if (why !== null) journal.left.push({ pane_id: entry.pane_id, agent: entry.agent, why });
   }
+}
+
+/**
+ * Starts an ended agent again in its herdr pane, or answers why not: an agent back in the pane, the pane gone, or the
+ * conversation running in another pane would run one conversation twice, so each is left to the person.
+ */
+async function reopenInHerdr(entry: MoveJournal["ended"][number], source: MoveSource, pause: (ms: number) => Promise<unknown>, clock: () => number, settleMs: number): Promise<string | null> {
+  try {
+    let now = await source.pane(entry.pane_id);
+    for (const deadline = clock() + settleMs; now && !(now.agent === null && now.shellInFront === true) && clock() < deadline;) {
+      await pause(200);
+      now = await source.pane(entry.pane_id);
+    }
+    if (!now) return "pane_gone";
+    if (now.agent !== null || now.shellInFront !== true) return "agent_still_there";
+    if (entry.session !== null && await source.runsConversation(entry.agent, entry.session)) return "conversation_open_elsewhere";
+    await source.start(entry.pane_id, entry.argv);
+    return null;
+  } catch (error) {
+    return `start_failed: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/**
+ * The person's one ask to reopen in herdr the agents an interrupted move ended (reopenable): the ask is written down
+ * before anything starts, so it is never carried out twice, and nothing starts when it cannot be. Each listed agent is
+ * reopened in its herdr pane unless its conversation still runs on the core the move went to (`runsOnCore`, true also
+ * when that cannot be told) or anywhere in herdr; those stay listed. Null when there is nothing to reopen.
+ */
+export async function reopenMove(stateDir: string, port: number, source: MoveSource, runsOnCore: (core: string, session: string) => Promise<boolean>): Promise<MoveJournal | null> {
+  const journal = readJournal(stateDir, port);
+  if (journal === null || !reopenable(journal)) return null;
+  const save = () => writePrivateState(journalPath(stateDir, port), journal);
+  journal.reopened = true;
+  save();
+  const left: MoveJournal["left"] = [];
+  for (const listed of journal.left) {
+    const entry = journal.ended.find((ended) => ended.pane_id === listed.pane_id);
+    if (listed.why !== "running_on_herdr_core" || entry === undefined || (entry.session !== null && await runsOnCore(journal.core!, entry.session))) { left.push(listed); continue; }
+    // asked now, of the pane as it is: no wait for an agent to leave it
+    const why = await reopenInHerdr(entry, source, async () => {}, Date.now, 0);
+    if (why !== null) left.push({ ...listed, why });
+  }
+  journal.left = left;
+  journal.reason = "reopened";
+  try { save(); } catch {}
+  return journal;
 }
 
