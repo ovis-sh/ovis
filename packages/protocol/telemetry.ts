@@ -105,7 +105,7 @@ export interface TelemetryChange {
    * with `settings`: the counting generation (TelemetryStatus.counts_generation) the page last heard. Settings told
    * from before an off it did not hear are not kept
    */
-  generation?: number | undefined;
+  generation?: number;
   /** a pane alert was tapped (public/sw.js): counted in today's `alerts_opened`, and nothing else */
   alert_opened?: true;
   /** what a browser used since it last told: added to today's counts (TelemetryCounts). A server before it answers 400 */
@@ -299,7 +299,7 @@ export interface TelemetryUsage {
   prompt_answers: number;
   alerts_delivered: number;
   alerts_opened: number;
-  agents?: Partial<Record<TelemetryHarness, TelemetryAgentDay>> | undefined;
+  agents?: Partial<Record<TelemetryHarness, TelemetryAgentDay>>;
   answers?: Partial<Record<TelemetryAnswerWay, TelemetryBucket>>;
 }
 
