@@ -1,12 +1,13 @@
 import { forcedRenderer, probeGpu, RENDERER_KEY, type GpuProbe, type RendererKind } from "../rendererPick.ts";
 import { ATLAS_SIZE, GlyphAtlas } from "./atlas.ts";
+import { LINES_PER_CELL } from "./lines.ts";
 import { GLYPH_FLOATS, GLYPH_FRAGMENT, GLYPH_VERTEX, RECT_FLOATS, RECT_FRAGMENT, RECT_VERTEX } from "./shaders.ts";
 
 /** the three passes of a pane's frame: rectangles first (backgrounds), then glyphs, then rectangles again (lines) */
 export const PASSES = ["under", "glyphs", "over"] as const;
 export type Pass = (typeof PASSES)[number];
 /** instances one grid row may hold in each pass: a background and a glyph a cell, an underline and a strike a cell */
-export const PER_CELL: Readonly<Record<Pass, number>> = { under: 1, glyphs: 1, over: 2 };
+export const PER_CELL: Readonly<Record<Pass, number>> = { under: 1, glyphs: 1, over: LINES_PER_CELL };
 const FLOATS: Readonly<Record<Pass, number>> = { under: RECT_FLOATS, glyphs: GLYPH_FLOATS, over: RECT_FLOATS };
 
 /**

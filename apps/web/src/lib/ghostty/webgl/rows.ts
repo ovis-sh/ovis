@@ -2,8 +2,9 @@ import { cellPaint, keepsGlyphColor } from "../cellPaint.ts";
 import { isKittyPlaceholder } from "../domRows.ts";
 import type { DrawnRun, RendererStyle } from "../renderer.ts";
 import type { Grid, RowSelection, TextLayer } from "../textLayer.ts";
-import { STYLE_BOLD, STYLE_ITALIC, STYLE_STRIKE, STYLE_UNDERLINE_MASK, type GhosttyColors, type GhosttyRun } from "../vt.ts";
+import { STYLE_BOLD, STYLE_ITALIC, type GhosttyColors, type GhosttyRun } from "../vt.ts";
 import { isColourGlyph, type GlyphAtlas } from "./atlas.ts";
+import { cellLines } from "./lines.ts";
 import { PASSES, PER_CELL, type GlHost, type Pass, type PaneBuffers } from "./host.ts";
 import { GLYPH_FLOATS, RECT_FLOATS } from "./shaders.ts";
 
@@ -148,10 +149,13 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
             glyphs.push1(isColourGlyph(cell.text) ? 1 : 0);
           }
         }
-        if (!placeholder && run.flags & STYLE_UNDERLINE_MASK) { over.push4(x0, top + Math.min(height - line, baseline + line), x1 - x0, line); over.push4(r, g, b, a); }
-        if (!placeholder && run.flags & STYLE_STRIKE) { over.push4(x0, top + Math.round(height / 2), x1 - x0, line); over.push4(r, g, b, a); }
-        // typing drawn ahead of its echo: a faint underline, as PaneTerminal.css draws .ghostty-predicted
-        if ((run as DrawnRun).predicted) { over.push4(x0, top + Math.min(height - line, baseline + PREDICTED_OFFSET * line), x1 - x0, line); over.push4(r, g, b, a * PREDICTED_ALPHA); }
+        if (!placeholder) {
+          for (const kind of cellLines(run.flags, (run as DrawnRun).predicted === true)) {
+            const y = kind === "strike" ? Math.round(height / 2) : Math.min(height - line, baseline + (kind === "predicted" ? PREDICTED_OFFSET : 1) * line);
+            over.push4(x0, top + y, x1 - x0, line);
+            over.push4(r, g, b, kind === "predicted" ? a * PREDICTED_ALPHA : a);
+          }
+        }
         x += cells;
       }
     }
@@ -266,9 +270,9 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       return drawn;
     },
     reselect(selection) {
-      const before = Array.from({ length: grid.rows }, (_, y) => selKey(y));
       lastSelection = selection;
-      if (before.some((key, y) => rowRuns[y] && key !== selKey(y))) render();
+      // against the selection each row was last written with: a frame with no output has already taken the new one
+      if (rowRuns.some((runs, y) => runs && written[y + 1]?.sel !== selKey(y))) render();
     },
     paintAbove(pixels, above) {
       if (above !== undefined) edgeRuns = above;

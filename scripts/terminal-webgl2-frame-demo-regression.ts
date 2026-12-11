@@ -58,6 +58,19 @@ async function cellPixels(page: Page, column: number, row: number): Promise<numb
   }, png);
 }
 
+/** the centre of cell (column, row) on the page, in CSS pixels */
+async function cellPoint(page: Page, column: number, row: number): Promise<{ x: number; y: number }> {
+  return page.evaluate(([pane, c, r]) => {
+    const layer = document.querySelector(`${pane} .ghostty-layer`)!;
+    const style = getComputedStyle(layer);
+    const rect = layer.getBoundingClientRect();
+    const w = parseFloat(style.getPropertyValue("--ghostty-cw")), h = parseFloat(style.getPropertyValue("--ghostty-ch"));
+    return { x: rect.left + (c + 0.5) * w, y: rect.top + (r + 0.5) * h };
+  }, [PANE, column, row] as const);
+}
+
+const twoFrames = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
 const centre = (pixels: number[][]): number[] => pixels[Math.floor(pixels.length / 2)]!;
 const differs = (a: number[], b: number[]): boolean => a.some((value, i) => Math.abs(value - b[i]!) > 40);
 
@@ -82,6 +95,23 @@ await withDemoBrowser({
     assert.equal(await page.locator(`${PANE} .ghostty-canvas`).count(), 1, "forced: one canvas for the pane");
     assert.equal(await kind(page), "webgl2", "forced: still WebGL2 at the end");
     console.log(`PASS WebGL2 forced: a red cell is red (${red.join(",")}), a Hangul cell has ink, data-renderer-kind=webgl2 at start and end`);
+
+    // a selection made with no output after it: the canvas draws the selected cell without its background, so the
+    // selection under the canvas shows; clearing it brings the background back
+    const from = await cellPoint(page, 0, 0), to = await cellPoint(page, 4, 0);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 4 });
+    await page.mouse.up();
+    await twoFrames(page);
+    const selected = centre(await cellPixels(page, 0, 0));
+    assert.ok(differs(selected, red), `selected with no output: cell (0, 0) shows the selection, not its red (${selected.join(",")})`);
+    const away = await cellPoint(page, 10, 4);
+    await page.mouse.click(away.x, away.y);
+    await twoFrames(page);
+    const cleared = centre(await cellPixels(page, 0, 0));
+    assert.ok(cleared.every((value, i) => Math.abs(value - red[i]!) <= 2), `selection cleared with no output: cell (0, 0) is red again (${cleared.join(",")})`);
+    console.log(`PASS WebGL2 selection with no output: selected ${selected.join(",")}, cleared ${cleared.join(",")}`);
 
     // a context that comes back at once keeps WebGL2, and the pane draws through it again
     await page.evaluate(async () => { await window.ovisRendererTest!.lose(); await window.ovisRendererTest!.restore(); });
