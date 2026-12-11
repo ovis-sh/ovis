@@ -7,15 +7,15 @@ export interface SlashCommand {
   description: string;
   source: "builtin" | "user" | "project" | "skill" | "plugin";
   /** `$`: typed as `$name` (Codex skills); `@`: typed as `@name`; otherwise `/name` */
-  trigger?: "$" | "@";
+  trigger?: "$" | "@" | undefined;
   /**
    * where a skill comes from, for every agent: `user` is the person's own (the agent's own
    * directory or ~/.agents/skills), `project` the checkout's, `bundled` ships with the agent,
    * `plugin` comes with one of its plugins
    */
-  origin?: "user" | "project" | "bundled" | "plugin";
+  origin?: "user" | "project" | "bundled" | "plugin" | undefined;
   /** how the command behaves per typed form (bare, with a subcommand, anything else) */
-  forms?: CommandForm[];
+  forms?: CommandForm[] | undefined;
   /** `agent-hidden`: the agent's own menu hides it, it still sends when typed */
   visibility?: "offered" | "agent-hidden";
   /** Omit this ordinary live control from Chat suggestions without changing how typed commands run. */
@@ -30,7 +30,7 @@ export interface SlashCommand {
   /** a skill or custom command that has the same name as a builtin */
   shadows?: "builtin";
   /** stable identity: the canonical path for a skill or custom command file, the qualified name otherwise */
-  id?: string;
+  id?: string | undefined;
 }
 
 /** One way a command can be typed and what it needs from the user. */

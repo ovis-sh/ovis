@@ -48,7 +48,7 @@ export interface DialogReader {
   id: string;
   agents: readonly string[];
   priority: number;
-  kind?: "result";
+  kind?: "result" | undefined;
   echoOf?(line: string, command: string): boolean;
   chromeStart?(lines: string[]): number;
   parse(screen: string, ctx: ReaderContext): ParsedPrompt | null;
@@ -154,12 +154,12 @@ export type ParsedPrompt = InteractivePrompt & {
   resultText?: string;
   catalogChanged?: true;
   responder: Responder;
-  omoQuestion?: { call: string; index: number };
+  omoQuestion?: { call: string; index: number } | undefined;
   /**
    * An OmO question its call asks alone, and does not wait on: the key OmO files its answer under and its options' labels
    * as OmO keeps them (trimmed, as its ask-user schema does), for an answer sent as data on the pane's control socket (omo-answer.ts).
    */
-  omoData?: { key: string; labels: string[] };
+  omoData?: { key: string; labels: string[] } | undefined;
   nativeSteps?: NativeSteps;
   openCodeForm?: {
     formId: string;
@@ -390,7 +390,7 @@ export type PromptDraft = Omit<InteractivePrompt, "id" | "agent" | "title" | "qu
   question: CardWords;
   body: CardWords | null;
   options: (Omit<InteractivePromptOption, "label" | "description"> & { label: CardWords; description: CardWords | null })[];
-  steps?: (Omit<InteractivePromptStep, "label"> & { label: CardWords })[];
+  steps?: (Omit<InteractivePromptStep, "label"> & { label: CardWords })[] | undefined;
 };
 
 function ownByIndex(words: readonly (CardWords | null)[]): Record<number, CardText> | undefined {
@@ -409,7 +409,7 @@ export function finishPrompt(
   agent: string,
   draft: PromptDraft,
   internal: PromptInternal,
-  hashed: Partial<Pick<InteractivePrompt, "title" | "question" | "body" | "steps" | "can_step_back" | "can_step_next" | "default_option_index" | "default_option_indices" | "default_custom_text">> & { call?: string } = {},
+  hashed: Partial<Pick<InteractivePrompt, "title" | "question" | "body" | "steps" | "can_step_back" | "can_step_next" | "default_option_index" | "default_option_indices" | "default_custom_text">> & { call?: string | undefined } = {},
 ): ParsedPrompt {
   const input: Omit<InteractivePrompt, "id" | "agent"> = {
     ...draft,
@@ -709,7 +709,7 @@ export interface OpenCodePromptEntry {
   available: boolean;
   /** the permission requests the latest read listed (null: none read), so an older read finishing later shows none it no longer lists */
   permissions?: OpenCodePermissionRequest[] | null;
-  draft?: OpenCodeFormDraft;
+  draft?: OpenCodeFormDraft | undefined;
   revision: number;
   issued: number;
   applied: number;
