@@ -578,6 +578,9 @@ test("only the own window may close a temporary PC; closing an open one drops it
 
   const gone = spyOn(source.app.context.services.core.push, "gone");
   cleanup.push(() => gone.mockRestore());
+  // a busy PC's own snapshot is above the socket's budget too: it reaches the window's socket before the close does
+  const manager = source.app.context.services.core.machines!;
+  manager.localMessage({ type: "snapshot", snapshot: manager.list().find(row => row.id === "local")!.snapshot! });
 
   const closing = await request(`${routes}/close`, "POST", closeBody);
   expect(closing.status).toBe(200);
