@@ -9,7 +9,7 @@ import { AccountAddChannel } from "./account-add-channel.ts";
 import { AccountPcError, accountPcOffer } from "./account-pc-offer.ts";
 import { MachineActionRequired } from "./machine-setup.ts";
 import { ACCOUNT_ADD_OLD_OVIS, ACCOUNT_PC_CHECK_CACHE_MAX, ACCOUNT_PC_CHECK_WINDOW_MS, ACCOUNT_PC_CHECKS_PER_WINDOW, ACCOUNT_PC_MS, ACCOUNT_PC_NEGATIVE_CACHE_MS, AccountAddError, accountAddTarget, accountPcFailure, type HeldAccountPc, type JobState, RELAY_FOUND_MS, type Runtime, WindowPcError, WindowSignatureTimeout } from "./machines-parts.ts";
-import { offerChanged, openRelayPcTunnel, RelayPcKey, RelayPcRefused, removeRelayPcKey, type RouteRefusals, serverDialable, vouchedSupport, windowPcSuites, WindowRelayPcKey, type RelayPcTunnel, type VouchedSupport } from "./relay-pc.ts";
+import { offerChanged, openRelayPcTunnel, RelayPcKey, RelayPcRefused, relayPcLabel, removeRelayPcKey, type RouteRefusals, serverDialable, vouchedSupport, windowPcSuites, WindowRelayPcKey, type RelayPcTunnel, type VouchedSupport } from "./relay-pc.ts";
 import type { SshConnection } from "./ssh.ts";
 
 /** The MachineManager state the account PC group works on: the manager's own maps, handed over as they are. */
