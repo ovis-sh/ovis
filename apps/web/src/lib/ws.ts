@@ -283,7 +283,7 @@ export class HerdrSocket {
     });
 
     const link: Link = { socket, epoch, earlyNoticeOffer: false, receivedSnapshot: false, pendingNotices: [] };
-    socket.addEventListener("message", (event) => dispatchFrame(this.conn, this.ports, link, event.data));
+    socket.addEventListener("message", (event) => dispatchFrame(this.conn, this.ports, link, event));
 
     socket.addEventListener("close", (event) => {
       this.trace.record("close", { code: event.code, pending: this.conn.submits.size, connection: epoch, socket_state: socket.readyState }, event.code !== 1000 && event.code !== 1001);
@@ -663,7 +663,7 @@ export class HerdrSocket {
    * page already proved, so a send never leaves for a pane ID a replaced herdr gave out again.
    */
   trustFeatures(check: (frame: Extract<ServerMessage, { type: "features" }>) => boolean): void {
-    this.conn.featuresTrusted = check;
+    this.conn.featuresTrusted = check.bind(this);
   }
 
   attach(paneId: string, cols: number, rows: number, keepSize = false, windowsFit = false): void {

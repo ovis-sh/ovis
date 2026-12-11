@@ -36,8 +36,8 @@ const on = <T extends ServerMessage["type"]>(types: readonly T[], run: Run<Extra
 const every = (run: Run<ServerMessage>): Step => ({ types: null, run });
 
 /**
- * Every step a frame can take, in the order they run. A frame takes the steps for its type and those for every
- * frame, in this order, until one stops it.
+ * Every step a frame can take, in the order they run. A frame takes the steps for every frame and those for its type
+ * as it is when the step comes (a listener may change it), in this order, until one stops it.
  */
 const STEPS: readonly Step[] = [
   on(["snapshot", "error"], (message, conn, _ports, _frame, link) => {
@@ -246,19 +246,8 @@ const STEPS: readonly Step[] = [
   every((_message, _conn, ports, frame) => { for (const paneId of frame.unwatched) ports.emit({ type: "watch-end", pane_id: paneId }); }),
 ];
 
-/** Each type's steps, in table order, as its first frame finds them. */
-const stepsByType = new Map<string, readonly Step[]>();
-function stepsFor(type: string): readonly Step[] {
-  let steps = stepsByType.get(type);
-  if (steps === undefined) {
-    steps = STEPS.filter((step) => step.types === null || (step.types as readonly string[]).includes(type));
-    stepsByType.set(type, steps);
-  }
-  return steps;
-}
-
-/** A frame `link.socket` received: dropped when that socket was replaced, or when it is not JSON. */
-export function dispatchFrame(conn: SocketState, ports: SocketPorts, link: Link, data: unknown): void {
+/** A frame `link.socket` received: dropped when that socket was replaced, or when its data is not JSON or cannot be read. */
+export function dispatchFrame(conn: SocketState, ports: SocketPorts, link: Link, event: { readonly data: unknown }): void {
   if (conn.socket !== link.socket) return;
   ports.trace.flush();
   // any frame postpones the idle probe; only the pong of a ping in flight ends a probe (a frame
@@ -266,12 +255,15 @@ export function dispatchFrame(conn: SocketState, ports: SocketPorts, link: Link,
   conn.lastFrameAt = Date.now();
   let message: ServerMessage;
   try {
-    message = JSON.parse(String(data)) as ServerMessage;
+    message = JSON.parse(String(event.data)) as ServerMessage;
   } catch {
     return;
   }
   const frame: Frame = { message, reclaimFit: undefined, readyPane: null, wasReady: false, unwatched: [] };
-  for (const step of stepsFor(message.type)) if (step.run(frame.message, conn, ports, frame, link) === STOP) return;
+  for (const step of STEPS) {
+    if (step.types !== null && !(step.types as readonly string[]).includes(frame.message.type)) continue;
+    if (step.run(frame.message, conn, ports, frame, link) === STOP) return;
+  }
 }
 
 /**
