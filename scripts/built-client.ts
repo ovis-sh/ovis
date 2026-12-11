@@ -49,21 +49,20 @@ const endRun = (): void => {
 
 /**
  * A folder this process made goes when the process ends, once no build of its own still writes there. At its exit the
- * builds are killed and the folders removed. On SIGINT or SIGTERM a build still running is killed outright (its output
- * is a throwaway folder, and SIGKILL cannot be ignored, so waiting for it ends). When no other handler was there as
- * the signal came, the folders then go and the signal ends the run as it would have (128 + its number); a script that
- * handles the signal keeps them through its own shutdown, and they go at its exit. The handler goes first in the list,
- * so it counts the others before any has run.
+ * builds are killed and the folders removed. On SIGINT or SIGTERM with no other handler there as the signal came, a
+ * build still running is killed outright (its output is a throwaway folder, and SIGKILL cannot be ignored, so waiting
+ * for it ends), the folders go, and the signal ends the run as it would have (128 + its number). A script that handles
+ * the signal is left alone: its shutdown runs with its build and folders as they are, and its exit ends them. The
+ * handler goes first in the list, so it counts the others before any has run.
  */
 function own(folder: string): void {
   if (!process.listeners("exit").includes(endRun)) {
     process.on("exit", endRun);
     for (const signal of ["SIGINT", "SIGTERM"] as const) {
       process.prependOnceListener(signal, () => {
-        const alone = process.listenerCount(signal) === 0;
-        const stopped = Promise.all([...builds].map(async (build) => { build.kill("SIGKILL"); await build.exited; }));
-        if (!alone) return;
-        void stopped.then(() => {
+        // a script that handles the signal ends itself, its build and folders untouched until its exit
+        if (process.listenerCount(signal) > 0) return;
+        void Promise.all([...builds].map(async (build) => { build.kill("SIGKILL"); await build.exited; })).then(() => {
           removeOwned();
           process.kill(process.pid, signal);
         });
