@@ -1,0 +1,19 @@
+Red on a VM before the fix (dori heavy uictx4-red, at this commit: bun test scripts/build-cache.test.ts scripts/built-client.test.ts scripts/live-browser-harness.test.ts scripts/ui-contexts-run.test.ts, then bun scripts/markdown-outline-browser-qa.ts with no dist/):
+
+dori heavy: load 13 >= 0, running uictx4-red on pen-cc-05
+(pass) runIsolatedUiContextChecks > refuses with the build's error, and starts no herdr, server or browser, when the web client fails to build [0.21ms]
+(pass) runIsolatedUiContextChecks > starts the checks only once the web client's build has finished [0.12ms]
+(pass) withLiveBrowser > refuses with the build's error, and starts no server, browser or run, when the web client fails to build [0.86ms]
+(pass) withLiveBrowser > starts its server and browser only once the web client's build has finished [56.74ms]
+SyntaxError: Export named 'completeClient' not found in module 'scripts/built-client.ts'.
+SyntaxError: Export named 'distLock' not found in module 'scripts/build-cache.ts'.
+ 4 pass
+ 2 fail
+ 2 errors
+TEST_EXIT=1
+HAD_DIST=no
+      at scripts/markdown-outline-browser-qa.ts:51:8
+MD_EXIT=1
+[ovis-remote] exit 0 after 11s
+
+The two new files fail on the exports the fix adds. The harness and ui-contexts-run tests pass: c8e337b494 already built first; these tests now observe the server and browser start, which Sol asked for. markdown-outline-browser-qa.ts:51 is its "build the app before its enforcing CSP regression" assertion.
