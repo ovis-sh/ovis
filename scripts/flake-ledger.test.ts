@@ -43,6 +43,7 @@ describe("the flaky tests to fix", () => {
   it("count no sighting dated after the report's moment", () => {
     const later = new Date(now + 3_600_000).toISOString();
     expect(toFix([sighting("scripts/a.test.ts", 1, daysAgo(1)), sighting("scripts/a.test.ts", 2, later)], [], now)).toEqual([]);
+    expect(weekGroups([sighting("scripts/a.test.ts", 1, daysAgo(1)), sighting("scripts/a.test.ts", 2, later)], daysAgo(7), AT).byTest.map(({ sightings }) => sightings)).toEqual([1]);
   });
 
   it("take an open issue for a lane's only when someone other than the workflow reopened it last", () => {
@@ -50,6 +51,8 @@ describe("the flaky tests to fix", () => {
     expect(heldByLane([reopened("a-lane", daysAgo(2))])).toBe(true);
     expect(heldByLane([reopened("a-lane", daysAgo(3)), reopened(BOT, daysAgo(1))])).toBe(false);
     expect(heldByLane([])).toBe(false);
+    // a reopening that names no one cannot be told: no one's claim, and not closed either
+    expect(heldByLane([{ event: "reopened", created_at: daysAgo(1), actor: null }])).toBeNull();
   });
 
   it("mark a test whose fix merged with no sighting since as fixed, watching; one seen after its fix is still to fix", () => {
@@ -75,6 +78,9 @@ describe("the flaky tests to fix", () => {
     expect(body).toContain(`| [#42](https://github.com/${REPO}/issues/42) | \`scripts/b.test.ts\` | 1 | 2026-12-09T00:00:00Z |`);
     expect(body).toContain(`| [#41](https://github.com/${REPO}/issues/41) | \`scripts/a.test.ts\` | 2 | 1 | \`${OWNER_LABEL}\` | no |`);
     expect(reportBody([], weekGroups([], AT), REPO, 7, AT, [], [], [43, 44])).toContain("Whether a fix merged could not be read for #43, #44");
+    const many = reportBody([], weekGroups([], AT), REPO, 7, AT, [], [], Array.from({ length: 10_000 }, (_, n) => 10_000 + n));
+    expect(many).toContain("#10019 and 9980 more: listed here");
+    expect(many.length).toBeLessThan(60_000);
   });
 
   it("say how many fixed tests a long report leaves out", () => {

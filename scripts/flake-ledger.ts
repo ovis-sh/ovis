@@ -430,7 +430,7 @@ export async function record(repo: string, sightings: readonly Sighting[], optio
     // open, but taken by no lane (the workflow's own close after opening it failed, or it reopened it as it used to): closed
     if (issue.state === "open" && !opened.some((made) => made.number === issue.number)) {
       await attempt(`check who holds #${issue.number}`, async () => {
-        if (!heldByLane(await pages<TimelineEvent>(api, `repos/${repo}/issues/${issue.number}/timeline?per_page=100`))) await closeAsStorage(api, repo, issue.number, log);
+        if (heldByLane(await pages<TimelineEvent>(api, `repos/${repo}/issues/${issue.number}/timeline?per_page=100`)) === false) await closeAsStorage(api, repo, issue.number, log);
       });
     }
     if (!opened.some((made) => made.number === issue.number)) {
@@ -634,8 +634,8 @@ export interface Grouped {
 }
 
 /** The sightings since `since`, grouped by test (with the host types each was seen on) and by host type (with its tests). */
-export function weekGroups(sightings: readonly Sighting[], since: string): { byTest: Grouped[]; byHost: Grouped[] } {
-  const recent = sightings.filter((sighting) => sighting.at >= since);
+export function weekGroups(sightings: readonly Sighting[], since: string, until?: string): { byTest: Grouped[]; byHost: Grouped[] } {
+  const recent = sightings.filter((sighting) => sighting.at >= since && (until === undefined || sighting.at <= until));
   const group = (key: (sighting: Sighting) => string, other: (sighting: Sighting) => string): Grouped[] => {
     const map = new Map<string, Sighting[]>();
     for (const sighting of recent) map.set(key(sighting), [...(map.get(key(sighting)) ?? []), sighting]);
@@ -673,12 +673,15 @@ export function fixedAt(timeline: readonly TimelineEvent[], repo: string): strin
 }
 
 /**
- * Whether a lane took the open issue: someone other than the workflow reopened it last. One the workflow left open (its
- * close after opening it failed) or reopened (as the ledger did before its issues stayed closed) is no lane's.
+ * Whether a lane took the open issue: someone other than the workflow reopened it last (true). One the workflow left open
+ * (its close after opening it failed) or reopened (as the ledger did before its issues stayed closed) is no lane's
+ * (false). A reopening that names no one cannot be told (null): the issue is left as it is, and counted as no one's claim.
  */
-export function heldByLane(timeline: readonly TimelineEvent[]): boolean {
+export function heldByLane(timeline: readonly TimelineEvent[]): boolean | null {
   const last = timeline.filter((event) => event.event === "reopened").sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? "")).at(-1);
-  return last !== undefined && last.actor?.login !== BOT;
+  if (last === undefined) return false;
+  const who = last.actor?.login;
+  return who === undefined ? null : who !== BOT;
 }
 
 /**
@@ -723,6 +726,49 @@ const cell = (value: string): string => code(value).replaceAll("|", "\\|");
 
 /** The days a test's sightings count toward the list of flaky tests to fix. */
 export const FIX_DAYS = 7;
+/** The most issue numbers the report names whose fix could not be read. */
+const MAX_UNREAD_SHOWN = 20;
+
+/**
+ * What the daily report needs from the ledger, as of `now`: the stale claims, the tests to fix (with each one's fix, read
+ * from its issue's timeline) and the sightings. Each issue's timeline is read apart: one that cannot be read leaves that
+ * issue unknown (no one's claim; its test stays to fix and is named in `unread`), never the report unwritten.
+ */
+export async function dailyLedger(repo: string, now: number, api: Api = githubApi, warn: (line: string) => void = console.error): Promise<{ stale: Stale[]; fix: ToFix[]; unread: number[]; sightings: Sighting[] }> {
+  const issues = await ledgerIssues(repo, api);
+  const timelines = new Map<number, TimelineEvent[] | null>();
+  const timeline = async (number: number): Promise<TimelineEvent[] | null> => {
+    if (!timelines.has(number)) {
+      try { timelines.set(number, await pages<TimelineEvent>(api, `repos/${repo}/issues/${number}/timeline?per_page=100`)); }
+      catch (error) {
+        timelines.set(number, null);
+        warn(`::warning title=Flake ledger::the timeline of #${number} could not be read: ${workflowData(error instanceof Error ? error.message : String(error))}`);
+      }
+    }
+    return timelines.get(number)!;
+  };
+  const states: { issue: LedgerIssue; openedAt: string; linked: boolean }[] = [];
+  const taken = new Set<number>();
+  for (const issue of issues.filter((candidate) => candidate.state === "open")) {
+    const read = await timeline(issue.number);
+    // an issue the workflow left open, or one whose reopening names no one, is no lane's claim: neither taken nor stale
+    if (read === null || heldByLane(read) !== true) continue;
+    taken.add(issue.number);
+    states.push({ issue, ...openedAndLinked(issue, read, repo) });
+  }
+  // the whole history, which the week's tables filter and the soak's first sightings need
+  const sightings = await loadSightings(repo, issues, undefined, api);
+  const fixes = new Map<number, string>();
+  const unread: number[] = [];
+  for (const item of toFix(sightings, issues, now)) {
+    if (item.issue === null) continue;
+    const read = await timeline(item.issue);
+    if (read === null) { unread.push(item.issue); continue; }
+    const merged = fixedAt(read, repo);
+    if (merged !== null) fixes.set(item.issue, merged);
+  }
+  return { stale: staleItems(states, now), fix: toFix(sightings, issues, now, fixes, taken), unread, sightings };
+}
 
 export interface ToFix {
   readonly test: string;
@@ -783,7 +829,7 @@ export function reportBody(stale: readonly Stale[], groups: ReturnType<typeof we
       "",
       ...(open.length === 0 ? ["None."] : ["| Issue | Test | Sightings | In merge queue runs | Owner | Taken |", "|---|---|---:|---:|---|---|", ...open.slice(0, rows).map((item) => `| ${link(item.issue)} | ${cell(item.test)} | ${item.sightings} | ${item.inQueue} | ${cell(item.owner)} | ${item.taken ? "yes" : "no"} |`)]),
       ...(open.length > rows ? ["", `${open.length - rows} more; \`bun scripts/flake-ledger.ts week\` lists every sighting.`] : []),
-      ...(unread.length > 0 ? ["", `Whether a fix merged could not be read for ${unread.map((number) => `#${number}`).join(", ")}: listed here until it can.`] : []),
+      ...(unread.length > 0 ? ["", `Whether a fix merged could not be read for ${unread.slice(0, MAX_UNREAD_SHOWN).map((number) => `#${number}`).join(", ")}${unread.length > MAX_UNREAD_SHOWN ? ` and ${unread.length - MAX_UNREAD_SHOWN} more` : ""}: listed here until it can.`] : []),
       "",
       `### Fixed, watching: ${watched.length}`,
       "",
@@ -905,35 +951,10 @@ async function main(): Promise<void> {
     case "daily": {
       // one moment for the whole report: a sighting that crosses the window's edge mid-job does not move between sections
       const now = Date.now();
-      const issues = await ledgerIssues(repo);
-      const timelines = new Map<number, TimelineEvent[]>();
-      const states: { issue: LedgerIssue; openedAt: string; linked: boolean }[] = [];
-      const taken = new Set<number>();
-      for (const issue of issues.filter((candidate) => candidate.state === "open")) {
-        const timeline = await pages<TimelineEvent>(githubApi, `repos/${repo}/issues/${issue.number}/timeline?per_page=100`);
-        timelines.set(issue.number, timeline);
-        // an issue the workflow left open is no lane's claim: it is neither taken nor stale
-        if (!heldByLane(timeline)) continue;
-        taken.add(issue.number);
-        states.push({ issue, ...openedAndLinked(issue, timeline, repo) });
-      }
-      // the whole history, which the week's tables filter and the soak's first sightings need
-      const sightings = await loadSightings(repo, issues);
-      // the fix of each test to fix, from its issue's timeline: the pull request that referred to it and merged; one that
-      // cannot be read is said so, and its test stays to fix
-      const fixes = new Map<number, string>();
-      const unread: number[] = [];
-      for (const item of toFix(sightings, issues, now)) {
-        if (item.issue === null) continue;
-        try {
-          const merged = fixedAt(timelines.get(item.issue) ?? await pages<TimelineEvent>(githubApi, `repos/${repo}/issues/${item.issue}/timeline?per_page=100`), repo);
-          if (merged !== null) fixes.set(item.issue, merged);
-        } catch (error) {
-          unread.push(item.issue);
-          console.error(`::warning title=Flake ledger::the timeline of #${item.issue} could not be read: ${workflowData(error instanceof Error ? error.message : String(error))}`);
-        }
-      }
-      const body = reportBody(staleItems(states, now), weekGroups(sightings, since), repo, days, new Date(now).toISOString(), soakDays(await soakRuns(repo, since), sightings, days, now), toFix(sightings, issues, now, fixes, taken), unread);
+      const until = new Date(now).toISOString();
+      const from = new Date(now - days * 86_400_000).toISOString();
+      const { stale, fix, unread, sightings } = await dailyLedger(repo, now);
+      const body = reportBody(stale, weekGroups(sightings, from, until), repo, days, until, soakDays(await soakRuns(repo, from), sightings, days, now), fix, unread);
       const open = await pages<{ number: number; title: string; user: { login: string } | null; pull_request?: unknown }>(githubApi, `repos/${repo}/issues?state=open&per_page=100&creator=${encodeURIComponent(BOT)}`);
       const report = open.filter((issue) => issue.pull_request === undefined && issue.title === REPORT_TITLE && issue.user?.login === BOT).map((issue) => issue.number).sort((a, b) => a - b)[0];
       if (dryRun) { console.log(`Would ${report === undefined ? "create" : `replace the body of #${report} with`}:\n${body}`); return; }

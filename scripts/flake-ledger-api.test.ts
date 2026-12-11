@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { BOT, CUT_MARK, LEDGER_LABEL, OWNER_LABEL, commentBody, issueBody, record, runSightings, sightingsIn, sightingsOf, type Api, type LedgerIssue, type Sighting } from "./flake-ledger.ts";
+import { BOT, CUT_MARK, LEDGER_LABEL, OWNER_LABEL, commentBody, dailyLedger, issueBody, record, runSightings, sightingsIn, sightingsOf, type Api, type LedgerIssue, type Sighting } from "./flake-ledger.ts";
 import { flakeRecord, recordLines } from "./queue-flakes.ts";
 
 const REPO = "o/r";
@@ -19,7 +19,7 @@ class FakeGitHub {
   jobs = new Map<string, unknown[]>();
   annotations = new Map<number, unknown[] | Error>();
   logs = new Map<number, string>();
-  timelines = new Map<number, unknown[]>();
+  timelines = new Map<number, unknown[] | Error>();
   next = 100;
 
   api: Api = async (args, options = {}) => {
@@ -47,7 +47,11 @@ class FakeGitHub {
       if (this.unreadable.has(number)) throw new Error("HTTP 502");
       return slurp(this.comments.get(number) ?? []);
     }
-    if ((match = new RegExp(`^repos/${REPO}/issues/(\\d+)/timeline$`).exec(route))) return slurp(this.timelines.get(Number(match[1])) ?? []);
+    if ((match = new RegExp(`^repos/${REPO}/issues/(\\d+)/timeline$`).exec(route))) {
+      const found = this.timelines.get(Number(match[1])) ?? [];
+      if (found instanceof Error) throw found;
+      return slurp(found);
+    }
     if (route === `repos/${REPO}/labels`) {
       if (method === "POST") { this.labels.add(String(input!["name"])); return ""; }
       return slurp([...this.labels].map((name) => ({ name })));
@@ -197,6 +201,27 @@ describe("recording sightings", () => {
     const writes = gh.writes.length;
     await record(REPO, [sighting("scripts/a.test.ts")], { dryRun: false, cap: 20 }, quiet, gh.api);
     expect(gh.writes.length).toBe(writes);
+  });
+});
+
+describe("the daily report's ledger", () => {
+  it("is still read when one issue's timeline cannot be: that issue is no one's claim and named unread, the others' fixes are read", async () => {
+    const gh = new FakeGitHub();
+    // 41: open, its timeline fails; 42: closed, fixed by a merged pull request after its sightings
+    owned(gh, 41, "scripts/a.test.ts");
+    Object.assign(owned(gh, 42, "scripts/b.test.ts"), { state: "closed" });
+    for (const [number, test] of [[41, "scripts/a.test.ts"], [42, "scripts/b.test.ts"]] as const) {
+      gh.comments.set(number, [9, 10].map((run) => ({ body: commentBody(sighting(test, run), REPO), user: { login: BOT }, author_association: "NONE" })));
+    }
+    gh.timelines.set(41, new Error("HTTP 502"));
+    const merged = new Date(Date.parse(AT) + 60_000).toISOString();
+    gh.timelines.set(42, [{ event: "cross-referenced", created_at: merged, source: { issue: { state: "closed", repository_url: `https://api.github.com/repos/${REPO}`, pull_request: { merged_at: merged } } } }]);
+    const warned: string[] = [];
+    const { stale, fix, unread } = await dailyLedger(REPO, Date.parse(AT) + 3_600_000, gh.api, (line) => warned.push(line));
+    expect(unread).toEqual([41]);
+    expect(stale).toEqual([]);
+    expect(fix.map(({ issue, taken, fixedAt }) => [issue, taken, fixedAt])).toEqual([[41, false, null], [42, false, merged]]);
+    expect(warned.join("\n")).toContain("the timeline of #41 could not be read");
   });
 });
 
