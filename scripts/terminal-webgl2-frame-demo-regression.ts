@@ -92,9 +92,51 @@ await withDemoBrowser({
       const half = await cellPixels(page, column, 0);
       assert.ok(half.filter((pixel) => differs(pixel, empty)).length >= 3, `forced: the Hangul cell holds ink in column ${column}`);
     }
-    assert.equal(await page.locator(`${PANE} .ghostty-canvas`).count(), 1, "forced: one canvas for the pane");
+    const backdrop = await page.evaluate(() => {
+      const canvas = document.querySelector(".pane-canvas > canvas.ghostty-backdrop");
+      return {
+        count: document.querySelectorAll("canvas.ghostty-backdrop").length,
+        first: canvas !== null && canvas.parentElement?.firstElementChild === canvas,
+        pointer: canvas ? getComputedStyle(canvas).pointerEvents : null,
+        marked: document.querySelectorAll(".pane-canvas.has-backdrop").length,
+      };
+    });
+    assert.deepEqual(backdrop, { count: 1, first: true, pointer: "none", marked: 1 }, "forced: one backdrop, first in the pane grid, under every pane and taking no pointer");
     assert.equal(await kind(page), "webgl2", "forced: still WebGL2 at the end");
-    console.log(`PASS WebGL2 forced: a red cell is red (${red.join(",")}), a Hangul cell has ink, data-renderer-kind=webgl2 at start and end`);
+    console.log(`PASS WebGL2 forced: a red cell is red (${red.join(",")}), a Hangul cell has ink, one backdrop under the panes, data-renderer-kind=webgl2 at start and end`);
+
+    // a menu opened over the text sits above it and takes the click: the backdrop is under every pane element
+    const over = await cellPoint(page, 0, 0, 0.25);
+    await page.mouse.click(over.x, over.y, { button: "right" });
+    const menu = page.locator("[role='menu']").first();
+    await menu.waitFor();
+    const box = (await menu.boundingBox())!;
+    const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("[role='menu']") !== null, [box.x + box.width / 2, box.y + box.height / 2] as const);
+    assert.ok(hit, "stacking: the menu over the text takes the pointer");
+    const under = await cellPoint(page, 0, 0);
+    assert.ok(under.x > box.x && under.x < box.x + box.width && under.y > box.y && under.y < box.y + box.height, `stacking: the menu covers the red cell (${JSON.stringify({ under, box })})`);
+    const shot = await page.screenshot({ clip: { x: Math.floor(under.x), y: Math.floor(under.y), width: 1, height: 1 } });
+    const menuPixel = await page.evaluate(async (data) => {
+      const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+      const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+      ctx.drawImage(bitmap, 0, 0);
+      return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+    }, shot.toString("base64"));
+    assert.ok(differs(menuPixel, red), `stacking: over the red cell the menu is drawn, not the text under it (${menuPixel.join(",")})`);
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    console.log(`PASS WebGL2 stacking: a menu opened over the text is drawn over it (${menuPixel.join(",")}) and takes the pointer`);
+
+    // the grid resized: the backdrop starts empty at its new size and every pane draws again where it is now
+    await page.setViewportSize({ width: 820, height: 600 });
+    await twoFrames(page);
+    await twoFrames(page);
+    const resized = centre(await cellPixels(page, 0, 0));
+    assert.ok(resized.every((value, i) => Math.abs(value - [255, 0, 0][i]!) <= 2), `resized: cell (0, 0) is drawn red where the pane is now (${resized.join(",")})`);
+    await page.setViewportSize({ width: 1000, height: 700 });
+    await twoFrames(page);
+    await twoFrames(page);
+    console.log("PASS WebGL2 resized: the backdrop draws every pane again at its new place");
 
     // a selection made with no output after it: the canvas draws the selected cell without its background, so the
     // selection under the canvas shows; clearing it brings the background back
@@ -128,9 +170,9 @@ await withDemoBrowser({
     const rows = await page.evaluate((pane) => ({
       rows: document.querySelectorAll(`${pane} .ghostty-text > .ghostty-row`).length,
       grid: Math.round(parseFloat(getComputedStyle(document.querySelector(`${pane} .ghostty-layer`)!).height) / parseFloat(getComputedStyle(document.querySelector(`${pane} .ghostty-layer`)!).getPropertyValue("--ghostty-ch"))),
-      canvases: document.querySelectorAll(`${pane} .ghostty-canvas`).length,
+      canvases: document.querySelectorAll("canvas.ghostty-backdrop").length + document.querySelectorAll(".pane-canvas.has-backdrop").length,
     }), PANE);
-    assert.equal(rows.canvases, 0, "lost for good: the canvas is gone");
+    assert.equal(rows.canvases, 0, "lost for good: the backdrop is gone and the frames take their background again");
     assert.equal(rows.rows, rows.grid, `lost for good: one DOM row per grid row again (${JSON.stringify(rows)})`);
     await print(page, "AFTER-DROP\r\n", "DROP-DONE");
     assert.equal(await kind(page), "dom", "lost for good: it stays DOM");
@@ -172,7 +214,7 @@ await withDemoBrowser({
   {
     const page = await open(browser, port, prefix, null);
     assert.equal(await kind(page), "dom", "unforced: the same software GPU draws with DOM");
-    assert.equal(await page.locator(`${PANE} .ghostty-canvas`).count(), 0, "unforced: no canvas");
+    assert.equal(await page.locator("canvas.ghostty-backdrop, .pane-canvas.has-backdrop").count(), 0, "unforced: no backdrop");
     console.log("PASS WebGL2 not forced: the pane draws with DOM");
     await page.context().close();
   }

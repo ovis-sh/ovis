@@ -7,7 +7,8 @@ import { isColourGlyph, type GlyphAtlas } from "./atlas.ts";
 import { shownCells } from "./cells.ts";
 import { cellLines } from "./lines.ts";
 import { orderMoves, RowSlots } from "./slots.ts";
-import { PASSES, PER_CELL, type GlHost, type Pass, type PaneBuffers } from "./host.ts";
+import { PASSES, PER_CELL, type Box, type GlHost, type Pass, type PaneBuffers } from "./host.ts";
+import { PanePlace } from "./place.ts";
 import { GLYPH_FLOATS, RECT_FLOATS } from "./shaders.ts";
 
 type Rgba = readonly [number, number, number, number];
@@ -87,9 +88,9 @@ class RowScratch {
 }
 
 /**
- * The WebGL2 text layer: one see-through canvas per pane, drawn through the page's host, under it a mirror of the rows
- * as plain text (transparent) so screen readers and scripts that read row text keep working. The canvas has one row
- * more on top, where the row over the first is drawn while the view sits between rows.
+ * The WebGL2 text layer: the pane's rows drawn on the page's backdrop (host.ts) in the pane's own box, and in the pane a
+ * mirror of the rows as plain text (transparent) so screen readers, copy and scripts that read row text keep working.
+ * The picture has one row more on top, where the row over the first is drawn while the view sits between rows.
  *
  * A scroll hands every row over as changed, though most only moved. Each grid row is drawn from a GPU slot (RowSlots):
  * a changed row whose content a slot already holds is drawn from that slot where the row is now (the slot's place,
@@ -98,10 +99,17 @@ class RowScratch {
  */
 export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () => RendererStyle, palette: () => GhosttyColors): TextLayer {
   text.classList.add("is-mirror");
-  const canvas = document.createElement("canvas");
-  canvas.className = "ghostty-canvas";
-  canvas.setAttribute("aria-hidden", "true");
-  const target = canvas.getContext("bitmaprenderer")!;
+  /** the box this pane last drew on the backdrop: cleared when the pane moves, hides or goes */
+  let drawn: Box | null = null;
+  /** how far the view sits down into the row over the first, in CSS pixels (shift) */
+  let shift = 0;
+  let drawFrame = 0;
+  /** a pane that moved draws where it is now, in the next frame */
+  const drawSoon = (): void => {
+    if (drawFrame !== 0) return;
+    drawFrame = requestAnimationFrame(() => { drawFrame = 0; render(); });
+  };
+  const place = new PanePlace(text.parentElement ?? text, host, drawSoon);
   let grid: Grid = { cols: 0, rows: 0, cellW: 0, cellH: 0 };
   const rowRuns: (readonly GhosttyRun[] | undefined)[] = [];
   let pane: PaneBuffers | null = null;
@@ -144,7 +152,6 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
 
   const rebuildMirror = (): void => {
     text.textContent = "";
-    text.append(canvas);
     textSlots = new RowSlots(grid.rows);
     mirrorRows = [];
     mirrorSpans = [];
@@ -230,8 +237,6 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       if (!pane) return;
     }
     const width = Math.round(grid.cols * grid.cellW * dpr), height = Math.round((grid.rows + 1) * grid.cellH * dpr);
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== height) canvas.height = height;
     // a frame samples one generation of the atlas: when it filled while rows were written, every row is written again
     // from an empty atlas, and a frame that fills an empty atlas cannot be drawn this way
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -239,7 +244,15 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       writeChanged(pane, atlas, dpr);
       if (atlas.epoch === epoch) {
         host.placeRows(pane, placed(dpr));
-        host.present(target, pane, width, height);
+        const at = place.read(dpr);
+        if (!at) {
+          // hidden, folded or off the backdrop: nothing of this pane stays on it
+          if (drawn) host.clearBox(drawn);
+          drawn = null;
+          return;
+        }
+        const area = { x: at.x, y: at.y - rowTop(0, dpr) + Math.round(shift * dpr), width, height };
+        if (host.drawPane(pane, area, at.clip, drawn)) drawn = at.clip;
         return;
       }
       // rows encoded across the reset hold slots of both generations: none of them is kept, and the retry starts empty
@@ -286,6 +299,8 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
   };
 
   const stopRepaint = host.onRepaint(() => { forgetGpu(); render(); });
+  // a resized backdrop is empty: every pane draws again, where it is now
+  const stopRedraw = host.onRedraw(() => { drawn = null; place.invalidate(); render(); });
 
   return {
     kind: "webgl2",
@@ -295,8 +310,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       rowRuns.length = Math.min(rowRuns.length, grid.rows);
       // the cells' size moved every instance: nothing on the GPU holds
       forgetGpu();
-      canvas.style.width = `${grid.cols * grid.cellW}px`;
-      canvas.style.height = `${(grid.rows + 1) * grid.cellH}px`;
+      place.invalidate();
       rebuildMirror();
       render();
     },
@@ -354,16 +368,22 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     paintAbove(pixels, above) {
       if (above !== undefined) edgeRuns = above;
       const show = pixels > 0 && edgeRuns !== null;
-      if (show || showEdge) {
+      // the backdrop is not moved with the pane's layer parts: the view's offset is drawn into the picture
+      if (show || showEdge || pixels !== shift) {
         showEdge = show;
+        shift = pixels;
         render();
       }
     },
     dispose() {
       stopRepaint();
+      stopRedraw();
+      place.dispose();
+      if (drawFrame !== 0) cancelAnimationFrame(drawFrame);
+      if (drawn) host.clearBox(drawn);
+      drawn = null;
       host.freePane(pane);
       pane = null;
-      canvas.remove();
       text.classList.remove("is-mirror");
     },
   };

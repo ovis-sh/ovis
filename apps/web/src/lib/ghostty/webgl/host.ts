@@ -100,11 +100,19 @@ function build(gl: WebGL2RenderingContext): Programs {
   };
 }
 
+/** a rectangle on the backdrop, in its device pixels from its top left */
+export interface Box { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+
+const sameBox = (a: Box, b: Box): boolean => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
 /**
- * The page's one WebGL2 context, drawing into an OffscreenCanvas each pane's frame in turn and handing the picture to
- * the pane's own canvas (bitmaprenderer). Browsers keep about 16 contexts per page, so 50 panes share this one. When the
- * context is lost every pane keeps its last picture; one that does not come back within a second, or a third loss within
- * a minute, drops the page to DOM for good (`dropped`, then `onDrop`).
+ * The page's one WebGL2 context, drawing on the backdrop: one canvas laid first in the pane grid (`.pane-canvas`), under
+ * every pane. Each pane draws its text straight into its own rectangle of it, in its own frame, so a frame hands the
+ * compositor one picture whatever the pane count, and every element of a pane (cursor, IME composition, pictures above
+ * the text, menus, scrollbars, borders) stays above the text and takes the pointer. The drawing buffer is kept between
+ * frames: a pane that did not change is not drawn again. Browsers keep about 16 contexts per page, so 50 panes share this
+ * one. A context that does not come back within a second, or a third loss within a minute, drops the page to DOM for good
+ * (`dropped`, then `onDrop`).
  */
 export class GlHost {
   dropped = false;
@@ -116,12 +124,16 @@ export class GlHost {
   private restoreTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly dropListeners = new Set<() => void>();
   private readonly repaintListeners = new Set<() => void>();
+  private readonly redrawListeners = new Set<() => void>();
+  /** the pane grid the backdrop lies in, once a pane asked for it */
+  private container: HTMLElement | null = null;
+  private readonly sizer = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.fitBackdrop()) : null;
   /** taken before any loss: a lost context answers getExtension with null, so it could not be asked for then */
   private readonly loseContext: WEBGL_lose_context | null;
   /** goes up with every context the host builds: pane buffers of an older one are gone */
   private generation = 0;
 
-  private constructor(private readonly canvas: OffscreenCanvas, private readonly gl: WebGL2RenderingContext) {
+  private constructor(private readonly canvas: HTMLCanvasElement, private readonly gl: WebGL2RenderingContext) {
     this.gpu = probeGpu(gl);
     this.loseContext = gl.getExtension("WEBGL_lose_context");
     this.programs = build(gl);
@@ -157,14 +169,16 @@ export class GlHost {
     });
   }
 
-  /** a host, or null where this browser cannot draw this way (no OffscreenCanvas WebGL2, no bitmaprenderer, a small texture limit) */
+  /** a host, or null where this browser cannot draw this way (no WebGL2, a small texture limit) */
   static create(): GlHost | null {
-    if (typeof OffscreenCanvas === "undefined" || typeof document === "undefined") return null;
-    if (!document.createElement("canvas").getContext("bitmaprenderer")) return null;
-    const canvas = new OffscreenCanvas(1, 1);
-    // no failIfMajorPerformanceCaveat: a forced WebGL2 must draw on a software GPU too; the automatic pick reads `gpu`
-    const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, powerPreference: "low-power" });
-    if (!gl || typeof canvas.transferToImageBitmap !== "function") return null;
+    if (typeof document === "undefined") return null;
+    const canvas = document.createElement("canvas");
+    canvas.className = "ghostty-backdrop";
+    canvas.setAttribute("aria-hidden", "true");
+    // no failIfMajorPerformanceCaveat: a forced WebGL2 must draw on a software GPU too; the automatic pick reads `gpu`.
+    // The buffer is kept: a pane draws only when it changed, and every other pane's text must stay on the backdrop
+    const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: true, powerPreference: "low-power" });
+    if (!gl) return null;
     if ((gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) < ATLAS_SIZE) return null;
     try {
       return new GlHost(canvas, gl);
@@ -185,6 +199,47 @@ export class GlHost {
   onRepaint(listener: () => void): () => void {
     this.repaintListeners.add(listener);
     return () => this.repaintListeners.delete(listener);
+  }
+
+  /** told when every pane must draw its rows again where they are now: the backdrop was resized, so its buffer is empty */
+  onRedraw(listener: () => void): () => void {
+    this.redrawListeners.add(listener);
+    return () => this.redrawListeners.delete(listener);
+  }
+
+  /**
+   * lays the backdrop first in `container` (a `.pane-canvas`) and answers true, or answers false when it lies in another
+   * grid still on the page: that grid's panes are the ones drawn on it, this one draws with DOM
+   */
+  mount(container: HTMLElement): boolean {
+    if (this.container === container) return true;
+    if (this.container?.isConnected) return false;
+    this.container?.classList.remove("has-backdrop");
+    if (this.container) this.sizer?.unobserve(this.container);
+    this.container = container;
+    container.prepend(this.canvas);
+    container.classList.add("has-backdrop");
+    this.sizer?.observe(container);
+    this.fitBackdrop();
+    return true;
+  }
+
+  /** the backdrop's box on the page, in CSS pixels: a pane reads it with its own, so a scroll that moves both moves neither */
+  backdropBox(): DOMRect { return this.canvas.getBoundingClientRect(); }
+
+  /** the backdrop's size in device pixels */
+  get size(): { readonly width: number; readonly height: number } { return { width: this.canvas.width, height: this.canvas.height }; }
+
+  private fitBackdrop(): void {
+    const container = this.container;
+    if (!container) return;
+    const dpr = typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? devicePixelRatio : 1;
+    const width = Math.max(1, Math.round(container.clientWidth * dpr)), height = Math.max(1, Math.round(container.clientHeight * dpr));
+    if (this.canvas.width === width && this.canvas.height === height) return;
+    // a resized canvas starts empty: every pane draws again where it is
+    this.canvas.width = width;
+    this.canvas.height = height;
+    for (const listener of this.redrawListeners) listener();
   }
 
   /** a frame that does not fit an empty atlas cannot be drawn this way: the page goes to DOM */
@@ -255,14 +310,34 @@ export class GlHost {
     gl.deleteTexture(pane.places);
   }
 
-  /** draws `pane`'s rows into a `width` by `height` picture and hands it to `target`; false when the context is lost */
-  present(target: ImageBitmapRenderingContext, pane: PaneBuffers, width: number, height: number): boolean {
-    const p = this.programs;
-    if (!p || this.dropped || pane.generation !== this.generation || width < 1 || height < 1) return false;
+  /** clears `box` on the backdrop to see-through: a pane that left it, or one that draws elsewhere now */
+  clearBox(box: Box): void {
+    if (!this.programs || this.dropped) return;
+    this.scissor(box);
+    const { gl } = this;
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+
+  private scissor(box: Box): void {
     const { gl, canvas } = this;
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== height) canvas.height = height;
-    gl.viewport(0, 0, width, height);
+    gl.enable(gl.SCISSOR_TEST);
+    // the backdrop's boxes count from its top left, GL's from its bottom left
+    gl.scissor(box.x, canvas.height - box.y - box.height, Math.max(0, box.width), Math.max(0, box.height));
+  }
+
+  /**
+   * draws `pane`'s rows on the backdrop: the pane's picture is `area` (its row over the first included), cut to `clip`,
+   * the pane's own box. `previous` is where the pane last drew: cleared first when it moved. False when the context is lost
+   */
+  drawPane(pane: PaneBuffers, area: Box, clip: Box, previous: Box | null): boolean {
+    const p = this.programs;
+    if (!p || this.dropped || pane.generation !== this.generation || area.width < 1 || area.height < 1) return false;
+    const { gl, canvas } = this;
+    if (previous && !sameBox(previous, clip)) this.clearBox(previous);
+    this.scissor(clip);
+    const { width, height } = area;
+    gl.viewport(area.x, canvas.height - area.y - height, width, height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
@@ -291,7 +366,6 @@ export class GlHost {
     gl.bindVertexArray(pane.vaos.over);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count("over"));
     gl.bindVertexArray(null);
-    target.transferFromImageBitmap(canvas.transferToImageBitmap());
     return true;
   }
 
@@ -325,6 +399,10 @@ export class GlHost {
     console.warn(`WebGL2 text layer: ${reason}; the page draws its terminals with DOM until it reloads`);
     if (this.restoreTimer !== null) clearTimeout(this.restoreTimer);
     this.restoreTimer = null;
+    // the frames take their own background again, and no stale text is left under the DOM rows that draw now
+    this.sizer?.disconnect();
+    this.canvas.remove();
+    this.container?.classList.remove("has-backdrop");
     for (const listener of this.dropListeners) listener();
   }
 }
