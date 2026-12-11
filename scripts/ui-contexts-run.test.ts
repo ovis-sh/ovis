@@ -1,7 +1,30 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { runIsolatedUiContextChecks } from "./ui-contexts-run.ts";
 
 describe("runIsolatedUiContextChecks", () => {
+  // a run that may go on to herdr, as the integration runner's is; the unit runner sets HERDR_TEST_MODE=unit
+  const before = { mode: process.env["HERDR_TEST_MODE"], live: process.env["HERDR_TEST_LIVE"] };
+  beforeEach(() => {
+    process.env["HERDR_TEST_MODE"] = "integration";
+    delete process.env["HERDR_TEST_LIVE"];
+  });
+  afterEach(() => {
+    for (const [name, value] of [["HERDR_TEST_MODE", before.mode], ["HERDR_TEST_LIVE", before.live]] as const) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+
+  it("refuses a unit or live run before it builds the web client", async () => {
+    for (const [name, value, said] of [["HERDR_TEST_MODE", "unit", "unit"], ["HERDR_TEST_LIVE", "1", "live"]] as const) {
+      process.env[name] = value;
+      let built = false;
+      await expect(runIsolatedUiContextChecks("layout", async (): Promise<string> => { built = true; return "/the/run/client"; }, async () => {}), said).rejects.toThrow(said);
+      expect(built, said).toBe(false);
+      process.env["HERDR_TEST_MODE"] = "integration";
+      delete process.env["HERDR_TEST_LIVE"];
+    }
+  });
+
   it("refuses with the build's error, and starts no herdr, server or browser, when the web client fails to build", async () => {
     const failure = new Error("vite: Transform failed in main.tsx");
     let started = false;
