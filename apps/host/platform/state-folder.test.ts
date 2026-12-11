@@ -142,7 +142,7 @@ it.skipIf(process.platform !== "win32")("on Windows a hold is refused, writing n
   } });
   const restore = cleanup;
   cleanup = () => { delete guardLibrary.windows; restore(); };
-  expect(() => holdStateFolder(join(above, "state"))).toThrow(/changed while it was checked/);
+  expect(() => holdStateFolder(join(above, "state"))).toThrow(StateFolderRefusal);
   expect({ first: readdirSync(join(first, "state")), second: readdirSync(join(second, "state")) }).toEqual({ first: [], second: [] });
 });
 
