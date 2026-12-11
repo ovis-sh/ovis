@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, relative, sep } from "node:path";
 import { HerdrError, type HerdrSubscription, type SubscribeHandlers, type Subscription } from "../herdr/client.ts";
 import { type HerdrWire, serveWire } from "../herdr/wire.ts";
-import { cmdQuote, plainPosixShell, powershellNativeArgs, shellCommandLine } from "../agents/common/shell-agent.ts";
+import { cmdQuote, plainPosixShell, powershellNativeArgs, shellCommandLine } from "../platform/shell-quote.ts";
 import { descendantProcesses, type ProcessRow, windowsProcessTable } from "../platform/windows-processes.ts";
 import { jobProcessesBelow } from "../platform/foreground-job.ts";
 import { PAINT_END } from "./attach-session.ts";
@@ -940,7 +940,7 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
     // herdr starts an agent by its kind (its command is its kind) from herdr's own manifests; hc has
     // none, so the kinds Ovis knows are offered, and the start types the command into the pane's
     // shell as a person would. Ovis's own shell-started agents are offered and started by the
-    // server itself (shell-agent.ts), through pane.send_text, except Command Code, which uses
+    // server itself (shell-agents.ts), through pane.send_text, except Command Code, which uses
     // agent.start here so the adapter checks for an idle shell. Its resolved executable is local, and
     // `cmd` is cmd.exe on Windows; neither Windows nor a machine-scoped adapter offers Command Code.
     async "server.agent_manifests"() {
