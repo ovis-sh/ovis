@@ -321,3 +321,20 @@ it.skipIf(process.platform === "win32")("makes no folder in the place of the one
     expect(existsSync(state)).toBe(false);
   } finally { held(); }
 });
+
+it.skipIf(process.platform !== "win32")("on Windows this server's own herdr-core hold passes only while the folder at that path is the one it holds", () => {
+  const dir = scratch();
+  const state = join(dir, "state");
+  mkdirSync(state);
+  const held = holdStateFolder(state);
+  try {
+    claimStateFolder(state, { heldHere: held })();
+    // another real folder at the path: the held one pinned elsewhere cannot be moved, so the path is pointed away by
+    // a junction above it
+    const above = join(dir, "above");
+    const other = join(dir, "other");
+    mkdirSync(join(other, "state"), { recursive: true });
+    symlinkSync(other, above, "junction");
+    expect(() => claimStateFolder(join(above, "state"), { heldHere: held })).toThrow(StateFolderRefusal);
+  } finally { held(); }
+});
