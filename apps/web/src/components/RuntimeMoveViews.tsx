@@ -107,51 +107,33 @@ export function MovingView({ t, status, leadId }: { t: Translate; status: Extrac
   );
 }
 
-/** what the core an interrupted move went to shows of an agent (its `why`), the group it is listed in; anything else is listed with its reason */
-const GROUPS = { running_on_herdr_core: "running", herdr_core_copy_ended: "ended", herdr_core_unknown: "unknown" } as const;
-type Group = (typeof GROUPS)[keyof typeof GROUPS] | "other";
-const groupOf = (why: string): Group => (GROUPS as Record<string, Group>)[why] ?? "other";
-
 export function ResultView({ t, plan, status, leadId }: { t: Translate; plan: MovePlan; status: Extract<MoveStatus, { state: "rolled_back" | "interrupted" }>; leadId: string }) {
   const byId = new Map(plan.panes.map((pane) => [pane.pane_id, pane]));
-  // a rolled-back move lists what it could not put back, each with its reason; an interrupted one by what each agent is now
-  const grouped = status.state === "interrupted";
-  const heading: Record<Group, string> = {
-    running: status.reason === "core_taken" ? t("Still running on herdr-core, which another Ovis now serves:") : t("Still running on herdr-core:"),
-    ended: t("Their herdr-core copy has ended:"),
-    unknown: t("Ovis could not check whether these still run on herdr-core:"),
-    other: t("Not reopened in herdr:"),
-  };
-  const order: Group[] = ["running", "ended", "unknown", "other"];
-  // what is left to the person: Ovis reopens none of these by itself
-  const byHand = grouped && status.left.some((item) => groupOf(item.why) !== "other");
+  // an interrupted move: Ovis cannot tell where each agent is now, so the list says that once and claims nothing per agent
+  const interrupted = status.state === "interrupted";
   return (
     <>
       {status.state === "rolled_back" && <p className="runtime-move-lead" id={leadId} role="status">{t("Could not move. Ovis put back what it could; anything it could not is listed below.")}</p>}
-      <p className="runtime-move-reason" {...(status.state === "interrupted" ? { id: leadId, role: "status" } : {})}>{moveReasonText(t, status.reason)}</p>
-      {order.map((group) => {
-        const items = status.left.filter((item) => (grouped ? groupOf(item.why) : "other") === group);
-        if (items.length === 0) return null;
-        return (
-          <div key={group} className="runtime-move-group" data-group={group}>
-            <p className="runtime-move-note">{heading[group]}</p>
-            <ul className="runtime-move-list">
-              {items.map((item) => {
-                const pane = byId.get(item.pane_id);
-                return (
-                  <li key={item.pane_id} className="runtime-move-pane">
-                    <span className="runtime-move-pane-text">
-                      <span className="runtime-move-pane-name">{pane ? paneTitle(t, pane) : agentName(item.agent)}</span>
-                      {group === "other" && <span className="runtime-move-why">{moveWhyText(t, item.why)}</span>}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        );
-      })}
-      {byHand && <p className="runtime-move-note">{t("To reach the agents still running, open the Ovis that serves herdr-core. To go on with an ended conversation, reopen it from herdr yourself.")}</p>}
+      <p className="runtime-move-reason" {...(interrupted ? { id: leadId, role: "status" } : {})}>{moveReasonText(t, status.reason)}</p>
+      {status.left.length > 0 && (
+        <>
+          <p className="runtime-move-note">{interrupted ? t("Ovis could not check whether these still run on herdr-core.") : t("Not reopened in herdr:")}</p>
+          <ul className="runtime-move-list">
+            {status.left.map((item) => {
+              const pane = byId.get(item.pane_id);
+              return (
+                <li key={item.pane_id} className="runtime-move-pane">
+                  <span className="runtime-move-pane-text">
+                    <span className="runtime-move-pane-name">{pane ? paneTitle(t, pane) : agentName(item.agent)}</span>
+                    {!interrupted && <span className="runtime-move-why">{moveWhyText(t, item.why)}</span>}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          {interrupted && <p className="runtime-move-note">{t("To reach the agents still running, open the Ovis that serves herdr-core. To go on with an ended conversation, reopen it from herdr yourself.")}</p>}
+        </>
+      )}
     </>
   );
 }

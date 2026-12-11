@@ -1,10 +1,9 @@
 import { existsSync, readdirSync, readFileSync, renameSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import type { RuntimeName } from "../../../../packages/protocol/machines.ts";
 import type { MoveNode, MovePane, MovePlan, MoveStatus } from "../../../../packages/protocol/runtime-move.ts";
 import { writePrivateState } from "../../platform/private-state.ts";
 import { EXIT_COMMANDS } from "./runtime-move.ts";
-import { type MovedTerminal, plainShellInFront } from "./runtime-move-previous.ts";
 
 export interface MoveSource {
   pane: (paneId: string) => Promise<{ agent: string | null; status: string; session: string | null; shellInFront: boolean | null } | null>;
@@ -46,10 +45,9 @@ export interface MoveJournal {
   id: string;
   state: Phase | "committed" | "done" | "rolled_back" | "interrupted";
   reason?: string;
-  /** `terminal`: the herdr-core terminal the agent was started in again, once it was */
-  ended: { pane_id: string; agent: string; argv: string[]; session: string | null; terminal?: string }[];
+  ended: { pane_id: string; agent: string; argv: string[]; session: string | null }[];
   left: { pane_id: string; agent: string; why: string }[];
-  /** the herdr-core socket the move went to, where each agent's own terminal is looked for */
+  /** the herdr-core socket the move went to: another Ovis holding its lock is why a switch to it did not complete */
   core?: string;
 }
 
@@ -215,9 +213,6 @@ export async function runMove(stateDir: string, port: number, id: string, plan: 
       step("starting_agents", index, starts.length);
       const target = placed.get(pane.pane_id)!;
       await destination.start(target, pane.verdict.kind === "resume" ? pane.verdict.argv : [pane.verdict.agent]);
-      // on herdr-core a pane is its terminal: where this agent runs now, to be looked for by address later
-      const entry = journal.ended.find((ended) => ended.pane_id === pane.pane_id);
-      if (entry) { entry.terminal = target; save(); }
       // a process that came up is not yet the conversation: it may have refused the id and quit
       if (pane.verdict.kind === "resume" && !(await destination.confirmResumed(target, pane.verdict.session_id))) throw new MoveAbort("resume_unconfirmed");
     }
@@ -264,40 +259,3 @@ async function rollBack(journal: MoveJournal, source: MoveSource, destination: M
   }
 }
 
-/** What the core a move went to lists: its terminals, or null when it could not be listed (none answers, a refusal, a failure). */
-export type CoreListing = (core: string) => Promise<MovedTerminal[] | null>;
-
-/**
- * An agent the move started again on herdr-core, as the core's listing shows it: running where its own terminal (or any
- * other) names its conversation in front, ended where its own terminal is gone or has its shell back in front, and
- * unknown otherwise (the listing failed, no terminal was recorded for it, the core cannot tell what is in front, or
- * something else runs there): never a guess shown as a fact.
- */
-function onCore(entry: MoveJournal["ended"][number], terminals: MovedTerminal[] | null): "running_on_herdr_core" | "herdr_core_copy_ended" | "herdr_core_unknown" {
-  if (terminals === null) return "herdr_core_unknown";
-  const live = terminals.filter((terminal) => terminal.state === "live");
-  if (entry.session !== null && live.some((terminal) => terminal.foreground?.argv.includes(entry.session!) === true)) return "running_on_herdr_core";
-  if (entry.terminal === undefined) return "herdr_core_unknown";
-  const own = live.find((terminal) => terminal.address === entry.terminal);
-  if (own === undefined || plainShellInFront(own)) return "herdr_core_copy_ended";
-  if (own.foreground == null) return "herdr_core_unknown";
-  const front = own.foreground.argv;
-  return entry.session !== null ? (front.includes(entry.session) ? "running_on_herdr_core" : "herdr_core_unknown")
-    : front[0] !== undefined && basename(front[0]) === entry.agent ? "running_on_herdr_core" : "herdr_core_unknown";
-}
-
-/**
- * An interrupted move that recorded the core it went to, its agents each as that core's listing shows them now (onCore).
- * Null for any other move, whose status stays as its journal has it.
- */
-export async function interruptedStatus(stateDir: string, port: number, list: CoreListing): Promise<MoveStatus | null> {
-  const journal = readJournal(stateDir, port);
-  if (journal === null || journal.state !== "interrupted" || journal.core === undefined) return null;
-  const terminals = await list(journal.core);
-  const shown = new Set(["running_on_herdr_core", "herdr_core_copy_ended", "herdr_core_unknown"]);
-  const left = journal.left.map((listed) => {
-    const entry = journal.ended.find((ended) => ended.pane_id === listed.pane_id);
-    return entry === undefined || !shown.has(listed.why) ? listed : { ...listed, why: onCore(entry, terminals) };
-  });
-  return { state: "interrupted", reason: journal.reason ?? "", left };
-}

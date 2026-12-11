@@ -85,8 +85,6 @@ describe("runMove", () => {
       "switch",
     ]);
     expect(readJournal(dir, PORT)?.state).toBe("committed");
-    // the terminal each agent was started in on herdr-core, to look for that very copy later
-    expect(readJournal(dir, PORT)?.ended.map((entry) => [entry.pane_id, entry.terminal])).toEqual([["a", "P1"], ["c", "P3"]]);
   });
 
   it("types nothing more into an agent that took the exit as work, and puts every other one back", async () => {

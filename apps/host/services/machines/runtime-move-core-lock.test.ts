@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HerdrRuntimeFacts } from "../../../../packages/protocol/machines.ts";
 import type { PaneProcessInfo, SessionSnapshot } from "../../../../packages/protocol/runtime-api.ts";
@@ -9,7 +9,7 @@ import { FakeHcCore } from "../../../../packages/hc/core.fake.ts";
 import { coreDestination, moveService, type MoveService, type MoveServiceOptions } from "./runtime-move-service.ts";
 import { hcPreviousMoveCore } from "./runtime-move-previous.ts";
 import { moveLockPath } from "./runtime-move-lock.ts";
-import { journalPath, type MoveDestination, type MoveJournal } from "./runtime-move-run.ts";
+import type { MoveDestination } from "./runtime-move-run.ts";
 
 /**
  * A move to herdr-core whose core another Ovis already serves: refused before this server's herdr is touched (no agent
@@ -25,10 +25,9 @@ afterEach(() => {
 
 /**
  * A herdr session of one plain shell, ready to move; the core's socket this server would move to, and what the move did
- * there. `duringBuild` runs as the move builds on the core; `journal` is a move this server's state folder holds as it
- * starts (one whose switch never came up); `source` stands in for this server's herdr.
+ * there. `duringBuild` runs as the move builds on the core; `build` replaces the stand-in for where the move builds.
  */
-function setup({ duringBuild, journal, journalAt, taken, build }: { duringBuild?: () => void; journal?: MoveJournal; journalAt?: (socket: string) => MoveJournal; taken?: boolean; build?: MoveServiceOptions["destination"] } = {}) {
+function setup({ duringBuild, build }: { duringBuild?: () => void; build?: MoveServiceOptions["destination"] } = {}) {
   const root = mkdtempSync("/tmp/ovis-move-core-");
   undo.push(() => rmSync(root, { recursive: true, force: true }));
   const socket = join(root, "hc.sock");
@@ -59,17 +58,6 @@ function setup({ duringBuild, journal, journalAt, taken, build }: { duringBuild?
     return armed;
   };
   const state = join(root, "state");
-  // another Ovis serves the core already as this server comes up
-  if (taken) {
-    const release = takeCoreLock(coreEndpoint(socket));
-    if (release === null) throw new Error("the core's lock was taken already");
-    undo.push(release);
-  }
-  const written = journal ?? journalAt?.(socket);
-  if (written) {
-    mkdirSync(state, { recursive: true, mode: 0o700 });
-    writeFileSync(journalPath(state, 0), JSON.stringify(written));
-  }
   const service: MoveService = moveService({
     stateDir: state, port: 0, serving: () => "herdr", facts: () => facts, stores: {}, holdsPending: () => false,
     lane: (_pane, task) => Promise.resolve(task()), settleAfterTyping: async () => {}, inputEmpty: async () => null,
@@ -144,47 +132,6 @@ it("keeps the core reserved from go() through the switch: another server that tr
   expect((await service.read()).status.state).toBe("done");
   // asked to switch, it holds the core until this process ends, when the server the switch starts takes it
   expect(takeCoreLock(coreEndpoint(socket))).toBeNull();
-});
-
-/**
- * A move that ended three agents here and started each in a terminal of its own on the core at `socket`, then asked to
- * switch: that server never came up there.
- */
-const stranded = (socket: string, terminals: readonly string[]): MoveJournal => ({
-  id: "m1", state: "switching", core: socket, left: [],
-  ended: [
-    { pane_id: "p1", agent: "claude", argv: ["claude", "--resume", "s1"], session: "s1", terminal: terminals[0]! },
-    { pane_id: "p2", agent: "codex", argv: ["codex", "resume", "s2"], session: "s2", terminal: terminals[1]! },
-    { pane_id: "p3", agent: "claude", argv: ["claude", "--resume", "s3"], session: "s3", terminal: terminals[2]! },
-  ],
-});
-
-it("shows each agent of an interrupted move as running, ended or unknown by what the core's listing shows of its own terminal, and guesses nothing", async () => {
-  const core = new FakeHcCore();
-  const shell = ["/bin/bash"];
-  // p1: its terminal runs its conversation in front. p3: its terminal is there, but the core cannot tell what runs in front
-  const one = core.spawn({ argv: shell, keep: true });
-  core.setForeground(one.address, { argv: ["claude", "--resume", "s1"], cwd: "/", name: "claude", pid: (one.pid ?? 0) + 1 });
-  const three = core.spawn({ argv: shell, keep: true });
-  core.setForeground(three.address, null);
-  // p2: its terminal is gone from the core
-  const { service, socket, did } = setup({ journalAt: (path) => stranded(path, [one.address, "t-gone", three.address]), taken: true });
-  rmSync(socket, { force: true });
-  const listening = await core.listen(socket);
-  undo.push(() => { void listening.close(); });
-  const { status } = await service.read();
-  expect(status).toMatchObject({ state: "interrupted", reason: "core_taken",
-    left: [{ pane_id: "p1", why: "running_on_herdr_core" }, { pane_id: "p2", why: "herdr_core_copy_ended" }, { pane_id: "p3", why: "herdr_core_unknown" }] });
-  expect(status).not.toHaveProperty("reopen");
-  expect(did).toEqual([]);
-});
-
-it("says it cannot tell for every agent when the core the move went to cannot be listed", async () => {
-  const root = mkdtempSync("/tmp/ovis-move-core-");
-  undo.push(() => rmSync(root, { recursive: true, force: true }));
-  const { service } = setup({ journal: stranded(join(root, "hc.sock"), ["t1", "t2", "t3"]) });
-  expect((await service.read()).status).toMatchObject({ state: "interrupted",
-    left: [{ pane_id: "p1", why: "herdr_core_unknown" }, { pane_id: "p2", why: "herdr_core_unknown" }, { pane_id: "p3", why: "herdr_core_unknown" }] });
 });
 
 it("builds on the core it reserved, through hc connect's own line, when hc's settings name another core by then", async () => {

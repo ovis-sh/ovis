@@ -11,7 +11,6 @@ import { freeAgentName } from "../../panes/agent-name.ts";
 import { agentPrompt, agentStart, HerdrError, layoutSetSplitRatio, paneGet, paneProcessInfo, paneRename, paneSendKeys, paneSplitForMove, sessionSnapshot, tabCreate, tabRename, workspaceCreate } from "../../herdr/client.ts";
 import { startCoreWire } from "../../herdr-core/core-wire.ts";
 import { HcConnection } from "../../../../packages/hc/connection.ts";
-import { connectCoreSocket } from "../../../../packages/hc/socket-transport.ts";
 import { spawnHcConnect } from "../../herdr-core/hc-connect.ts";
 import { coreStartEnv, terminalEnvFor, userTerminalEnv } from "../../herdr-core/terminal-env.ts";
 import { findHc } from "../../herdr-core/discovery.ts";
@@ -21,7 +20,7 @@ import { coreSocket } from "../../../../packages/hc/core-socket.ts";
 import { LAYOUT_DOC } from "../../../../packages/hc/snapshot.ts";
 import { moveUnavailable, planMove, storeResume, type MoveFacts } from "./runtime-move.ts";
 import { MoveLockUnsafe, takeMoveLock, type MoveLockHandle } from "./runtime-move-lock.ts";
-import { type CoreListing, interruptedStatus, journalStatus, ownMoveIds, runMove, setAsideJournal, settleJournal, switchedMove, type MoveDestination, type MoveSource } from "./runtime-move-run.ts";
+import { journalStatus, ownMoveIds, runMove, setAsideJournal, settleJournal, switchedMove, type MoveDestination, type MoveSource } from "./runtime-move-run.ts";
 import { endableShells, endShells, hcPreviousMoveCore, lookAtCore, previousMove, type CoreLook, type PreviousMoveCore, type ShellTarget } from "./runtime-move-previous.ts";
 import type { SessionHistoryOptions } from "../../panes/session-history.ts";
 import { MOVE_LABEL } from "../../herdr-core/core-wire-parts.ts";
@@ -262,17 +261,6 @@ function coreServedByAnother(core: string): boolean {
     return release === null;
   } catch { return false; }
 }
-
-/**
- * The terminals of the herdr-core at `core`, read straight over its socket (socket-transport.ts), which starts no core;
- * null when they cannot be read: no core answers there, inspection is refused, or the call fails.
- */
-const listCore: CoreListing = async (core) => {
-  let transport: Awaited<ReturnType<typeof connectCoreSocket>>;
-  try { transport = await connectCoreSocket(core); } catch { return null; }
-  const hc = new HcConnection(() => transport);
-  try { return (await hc.call("terminal.list", { all: true })).terminals; } catch { return null; } finally { hc.close(); }
-};
 
 /** This server's own process group where the system tells it (Linux /proc), else null. */
 function procGroup(): number | null {
@@ -545,8 +533,6 @@ export function moveService(options: MoveServiceOptions): MoveService {
   return {
     read: async () => {
       if (status.state === "moving" && status.step === "switching" && !running) status = settle();
-      // an interrupted move's agents, each as the core it went to lists it now
-      if (status.state === "interrupted" && !running) status = await interruptedStatus(options.stateDir, options.port, listCore) ?? status;
       const reason = moveUnavailable(options.serving(), options.facts());
       if (reason !== null) {
         const install = reason === "no_herdr_core" ? installOffer() : null;
