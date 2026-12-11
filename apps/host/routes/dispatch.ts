@@ -682,8 +682,16 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   if (pathname === FAP_SOCKET_PATH) {
     setRequestRoute(pathname);
     const deviceId = access.level === "full" ? access.device?.id : undefined;
-    return handleFapSocket(request, access, (owner) =>
-      ctx.upgrade(request, { headers, data: connectionData({ relay: owner, deviceId, readOnly: false, ...(untilRefused ? { untilLock: untilRefused } : {}) }) }));
+    return handleFapSocket(
+      request,
+      access,
+      (owner, socketReadOnly = false) =>
+        ctx.upgrade(request, { headers, data: connectionData({ relay: owner, deviceId, readOnly: socketReadOnly, ...(untilRefused ? { untilLock: untilRefused } : {}) }) }),
+      {
+        ...(options.fapDisabled !== undefined ? { fapDisabled: options.fapDisabled } : {}),
+        ...(options.localFiles !== undefined ? { localFiles: options.localFiles } : {}),
+      },
+    );
   }
   return NO_ROUTE;
 }

@@ -620,6 +620,68 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       toldFailures.get(pane.pane_id)?.agent === pane.agent ? { ...pane, agent_status: displayStatus(pane.pane_id, pane.agent_status) } : pane;
     return cards.apply({ ...snapshot, panes: snapshot.panes.map(display), agents: snapshot.agents.map(display) });
   };
+  // Strictly passive roster projection: returns the same SessionSnapshot shape without entering
+  // deliverySnapshot, readRawSnapshot, completions.readSnapshot, finishes.snapshot, gjcChanged, or drainPending.
+  const passiveSnapshot = async (): Promise<SessionSnapshot> => {
+    if (stopped) throw new HerdrError("connect_failed", "The status hub stopped");
+    const { identity, current } = lifetime.checkpoint();
+    if (identity === null && lifetime.known !== null) {
+      const epoch = lifetime.epoch, roster = await sessionSnapshot();
+      return lifetime.observe() === null && lifetime.epoch === epoch ? roster : passiveSnapshot();
+    }
+    const order = options.orderSequence?.read();
+    const raw = await sessionSnapshot();
+    if (stopped) throw new HerdrError("connect_failed", "The status hub stopped");
+    if (!current()) return passiveSnapshot();
+    const named = failedRests(ownStatus.apply(raw));
+    const projectedStatus = (pane: { pane_id: string; agent?: string | null; agent_status: AgentStatus }): AgentStatus =>
+      completions.current(pane.pane_id) ?? resting(pane.pane_id, pane.agent, pane.agent_status);
+    const passiveFailed = (pane: { pane_id: string; agent?: string | null; agent_status: AgentStatus }): boolean => {
+      if (pane.agent_status !== "blocked" && toldFailures.get(pane.pane_id)?.agent === pane.agent) return true;
+      if (pane.agent_status !== "idle") return false;
+      const rest = completions.failure(pane.pane_id);
+      if (rest === undefined) return false;
+      const bound = failedAgents.get(pane.pane_id);
+      const agent = agentNow.get(pane.pane_id) ?? null;
+      const life = agentLifetime.get(pane.pane_id) ?? 0;
+      return bound?.rest === rest ? bound.agent === agent && bound.lifetime === life : true;
+    };
+    const name = identity !== null ? herdrLifetime(identity) : undefined;
+    const finish_epoch = finishes.epoch;
+    const projected: SessionSnapshot = {
+      ...named,
+      finish_epoch,
+      ...(name === undefined ? {} : { herdr_lifetime: name }),
+      ...(order ?? {}),
+      panes: named.panes.map((pane) => {
+        const status = projectedStatus(pane);
+        const withStatus = status === pane.agent_status ? pane : { ...pane, agent_status: status };
+        const background = backgroundOf(pane.pane_id);
+        const waiting = waitingOn(pane.pane_id);
+        const plan = plans.summaryOf(pane.pane_id);
+        const context = options.hookContextOf?.(pane.pane_id, pane.agent) ?? plans.contextOf(pane.pane_id);
+        const finish_id = finishes.current(pane.pane_id);
+        return {
+          ...withStatus,
+          finish_id,
+          ...(passiveFailed(withStatus) ? { turn_failed: true as const } : {}),
+          ...(background > 0 ? { background_tasks: background } : {}),
+          ...(waiting ? { background_wait: true as const } : {}),
+          ...(plan !== null ? { plan } : {}),
+          ...(context !== null ? { context } : {}),
+        };
+      }),
+      agents: named.agents.map((agent) => {
+        const status = projectedStatus(agent);
+        return status === agent.agent_status ? agent : { ...agent, agent_status: status };
+      }),
+    };
+    const snapshot = copilotActivity.apply(projected);
+    if (toldFailures.size === 0) return cards.apply(snapshot);
+    const display = <T extends { pane_id: string; agent?: string | null; agent_status: AgentStatus }>(pane: T): T =>
+      toldFailures.get(pane.pane_id)?.agent === pane.agent ? { ...pane, agent_status: displayStatus(pane.pane_id, pane.agent_status) } : pane;
+    return cards.apply({ ...snapshot, panes: snapshot.panes.map(display), agents: snapshot.agents.map(display) });
+  };
   let visitReadAt = -Infinity;
   function countVisit(snapshot?: ReturnType<typeof clientSnapshot>, visit: { surface?: TelemetrySurface | undefined; ingress?: TelemetryIngress | undefined } = {}): void {
     const telemetry = options.telemetry;
@@ -1279,5 +1341,5 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     get taskAgents() { return taskAgents; },
     get plans() { return plans; },
     get cards() { return cards; },
-    cardTick, clientSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector: tracked, waitTimer, hookTurn, contextChanged, codexLooks: () => codex.looks() };
+    cardTick, clientSnapshot, passiveSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector: tracked, waitTimer, hookTurn, contextChanged, codexLooks: () => codex.looks() };
 }

@@ -11,7 +11,7 @@ import { NO_ROUTE, tailscaleCli, type RouteAnswer, type RouteRequest } from "./r
 export function localRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { request, pathname, ctx, bridgeAuthorized, requestHost, tailscaleControl, engineRefusal } = route;
   const { options, identityOf, browserSnapshot } = ctx.services;
-  const { clientSnapshot } = ctx.services.core;
+  const { clientSnapshot, passiveSnapshot } = ctx.services.core;
   if (pathname === "/api/herdr-ui") {
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     return jsonResponse(readHerdrUi(options.herdrConfigPath), 200, { "cache-control": "no-store" });
@@ -48,8 +48,11 @@ export function localRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAns
   if (pathname === "/api/session") return (async () => {
     setRequestRoute(pathname);
     try {
+      // Passive callers (`?passive=1` or watch-only sessions) read the roster projection without entering
+      // `deliverySnapshot`, `gjcChanged`, or `drainPending`, so reading the session never dispatches queued input.
+      const passive = route.url.searchParams.get("passive") === "1" || route.readOnly;
       // another Ovis server reading this PC (its bridge token) applies its own rows; a browser gets this server's
-      const snapshot = await clientSnapshot();
+      const snapshot = await (passive ? passiveSnapshot() : clientSnapshot());
       return jsonResponse({ snapshot: bridgeAuthorized ? snapshot : browserSnapshot(snapshot) }, 200, wordedHeaders());
     } catch (error) {
       return options.profile === "machine" ? machineReadError(error, options.machineEngine ?? "herdr", engineRefusal) : errorResponse(error);
