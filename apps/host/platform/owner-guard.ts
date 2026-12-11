@@ -29,6 +29,7 @@ export interface WindowsGuardCalls {
   CloseHandle(handle: bigint): number;
   GetLastError(): number;
   GetFileInformationByHandle(handle: bigint, information: Uint8Array): number;
+  GetFileInformationByHandleEx(handle: bigint, infoClass: number, information: Uint8Array, size: number): number;
 }
 
 export const guardLibrary: { path: string; posix?(calls: PosixGuardCalls): PosixGuardCalls; windows?(calls: WindowsGuardCalls): WindowsGuardCalls } = {
@@ -45,6 +46,8 @@ const LOCKFILE_FAIL_IMMEDIATELY = 1, ERROR_LOCK_VIOLATION = 33;
 const FILE_LIST_DIRECTORY = 0x1, FILE_READ_DATA = 0x1, FILE_WRITE_DATA = 0x2, FILE_TRAVERSE = 0x20, FILE_READ_ATTRIBUTES = 0x80, SYNCHRONIZE = 0x10_0000;
 const OPEN_EXISTING = 3, FILE_FLAG_BACKUP_SEMANTICS = 0x0200_0000, FILE_SHARE_ALL = 7;
 const FILE_ATTRIBUTE_DIRECTORY = 0x10, FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
+/** FileIdInfo, the class GetFileInformationByHandleEx answers FILE_ID_INFO for */
+const FILE_ID_INFO_CLASS = 0x12;
 const INVALID_HANDLE = 0xffff_ffff_ffff_ffffn;
 
 const flockSymbol = { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } as const;
@@ -67,6 +70,7 @@ function windowsLibrary(path: string) {
     CloseHandle: { args: [FFIType.u64], returns: FFIType.i32 },
     GetLastError: { args: [], returns: FFIType.u32 },
     GetFileInformationByHandle: { args: [FFIType.u64, FFIType.ptr], returns: FFIType.i32 },
+    GetFileInformationByHandleEx: { args: [FFIType.u64, FFIType.u32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
   });
 }
 const libraries = new Map<string, ReturnType<typeof posixLibrary> | ReturnType<typeof windowsLibrary>>();
@@ -145,12 +149,26 @@ export interface PinnedFolder { (): void; readonly handle: bigint }
 /** a hold refused as the folder at the path is no longer the one pinned (holdInFolder) */
 export class OwnerGuardMoved extends OwnerGuardUnavailable {}
 
-/** BY_HANDLE_FILE_INFORMATION of `handle` (52 bytes): its attributes, and its volume's serial with its file index as its identity; null when it cannot be read */
-function fileInformation(calls: WindowsGuardCalls, handle: bigint): { attributes: number; identity: string } | null {
+/**
+ * What `handle` is: its attributes (BY_HANDLE_FILE_INFORMATION), and its identity: the volume's 64-bit serial and the
+ * 128-bit file id (FILE_ID_INFO), which ReFS keeps unique where the 64-bit index is not; where a file system answers no
+ * file id (FAT32), the volume serial and 64-bit index. An id or index that names no one file (all zeros, all ones) is
+ * no identity (null). Null as a whole when the handle cannot be read.
+ */
+function fileInformation(calls: WindowsGuardCalls, handle: bigint): { attributes: number; identity: string | null } | null {
   const information = new Uint8Array(52);
   if (calls.GetFileInformationByHandle(handle, information) === 0) return null;
   const view = new DataView(information.buffer);
-  return { attributes: view.getUint32(0, true), identity: `${view.getUint32(28, true)}:${view.getUint32(44, true)}:${view.getUint32(48, true)}` };
+  const attributes = view.getUint32(0, true);
+  const id = new Uint8Array(24);
+  if (calls.GetFileInformationByHandleEx(handle, FILE_ID_INFO_CLASS, id, id.byteLength) !== 0) {
+    const file = id.subarray(8);
+    const none = file.every((byte) => byte === 0) || file.every((byte) => byte === 0xff);
+    return { attributes, identity: none ? null : `${new DataView(id.buffer).getBigUint64(0, true)}:${Buffer.from(file).toString("hex")}` };
+  }
+  const [high, low] = [view.getUint32(44, true), view.getUint32(48, true)];
+  const none = (high === 0 && low === 0) || (high === 0xffff_ffff && low === 0xffff_ffff);
+  return { attributes, identity: none ? null : `index:${view.getUint32(28, true)}:${high}:${low}` };
 }
 
 /** `handle` closed; what closing it says when it fails, to add to an earlier error */
@@ -173,9 +191,12 @@ export function pinFolder(dir: string): PinnedFolder & { readonly identity: stri
   if ((seen.attributes & FILE_ATTRIBUTE_DIRECTORY) === 0 || (seen.attributes & FILE_ATTRIBUTE_REPARSE_POINT) !== 0) {
     throw new OwnerGuardUnavailable(`${dir} is no folder of its own (a junction, a link or a file)${closed(calls, handle)}`);
   }
+  // a folder its file system names no way apart from another cannot be checked to stay the one held
+  if (seen.identity === null) throw new OwnerGuardMoved(`${dir} has no file id that tells it apart from another folder${closed(calls, handle)}`);
+  const identity = seen.identity;
   return Object.assign(() => {
     if (!calls.CloseHandle(handle)) throw new OwnerGuardReleaseFailed(`${dir} was not released cleanly: closing failed (error ${calls.GetLastError()})`);
-  }, { handle, identity: seen.identity });
+  }, { handle, identity });
 }
 
 /** the identity of what the path `dir` names now (its last name not followed), or null when it cannot be read */
@@ -183,7 +204,8 @@ function identityAt(calls: WindowsGuardCalls, dir: string): string | null {
   const handle = calls.CreateFileW(Buffer.from(`${dir}\0`, "utf16le"), FILE_READ_ATTRIBUTES, FILE_SHARE_ALL, null, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, null);
   if (handle === INVALID_HANDLE) return null;
   const seen = fileInformation(calls, handle);
-  calls.CloseHandle(handle);
+  // a look whose handle could not be closed is no look: it is not taken as a match
+  if (!calls.CloseHandle(handle)) return null;
   return seen?.identity ?? null;
 }
 
@@ -202,7 +224,6 @@ export function holdInFolder(dir: string, name: string, kind: "shared" | "exclus
     try { pin(); } catch (left) { throw new OwnerGuardUnavailable(`${describeError(error)}; ${describeError(left)}`); }
     throw error;
   };
-  if (identityAt(calls, dir) !== pin.identity) return unpinAfter(new OwnerGuardMoved(`${dir} is no longer the folder that was checked and held`));
   let handle: bigint;
   try {
     handle = openUnderWindowsDirectory(pin.handle, name, { access: FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, share: FILE_SHARE_READ_WRITE, as: "file", create: true });
@@ -214,6 +235,12 @@ export function holdInFolder(dir: string, name: string, kind: "shared" | "exclus
   let release: () => void;
   try { release = lockWindowsHandle(calls, handle, path, false, kind === "shared"); }
   catch (error) { return unpinAfter(error); }
+  // once locked, the path must still name the pinned folder: everything after writes there by the path
+  if (identityAt(calls, dir) !== pin.identity) {
+    let left = "";
+    try { release(); } catch (error) { left = `; ${describeError(error)}`; }
+    return unpinAfter(new OwnerGuardMoved(`${dir} is no longer the folder that was checked and held${left}`));
+  }
   return () => {
     let first: unknown = null;
     try { release(); } catch (error) { first = error; }
