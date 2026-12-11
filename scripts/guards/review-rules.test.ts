@@ -1,13 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import ts from "typescript-api";
+import { testFiles } from "../ci-test-timings.ts";
 import { read, repo } from "../source-scan.ts";
 
 /**
- * .coderabbit.yaml gives reviewers prose rules per path. Each sentence of them is either held by a named test or marked
+ * .coderabbit.yaml gives reviewers prose rules per path. Each sentence of them is either held by named tests or marked
  * review-only with the reason no check can hold it, in .github/review-rules.json, so a prose rule never stands in for a
- * check unannounced.
+ * check unannounced. A sentence ends at a ".", "!" or "?" followed by whitespace, whatever starts the next one.
  */
 const CONFIG = ".coderabbit.yaml";
 const MAP = ".github/review-rules.json";
@@ -16,52 +15,74 @@ type Rule = { path: string; rule: string };
 type Entry = Rule & { check?: unknown; "review-only"?: unknown };
 
 function ruleSentences(yaml: string): Rule[] {
-  const config = Bun.YAML.parse(yaml) as { reviews?: { path_instructions?: { path: string; instructions: string }[] } };
+  const config = Bun.YAML.parse(yaml) as { reviews?: { path_instructions?: { path: string; instructions?: string | null }[] } };
   return (config.reviews?.path_instructions ?? []).flatMap(({ path, instructions }) =>
-    instructions.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+(?=[A-Z])/).map((rule) => ({ path, rule })));
+    (instructions ?? "").replace(/\s+/g, " ").trim().split(/(?<=[.!?]) /).map((rule) => ({ path, rule })));
 }
 
-/** The calls of `it`, `test` and `describe` (`it.skipIf(c)(...)` and `it.each(rows)(...)` included) by the name they are under. */
-function testKind(callee: ts.Expression): string | undefined {
+function inventoryProblems(rules: Rule[]): string[] {
+  if (rules.length === 0) return [`${CONFIG} has no rule in reviews.path_instructions: a map of nothing would pass without checking anything.`];
+  const seen = new Set<string>();
+  return rules.flatMap(({ path, rule }) => {
+    const key = JSON.stringify([path, rule]);
+    const twice = seen.has(key);
+    seen.add(key);
+    if (rule === "") return [`${path}: its instructions in ${CONFIG} are empty: write its rules, or drop the block.`];
+    if (twice) return [`${path}: "${rule}" is written twice in ${CONFIG}: keep one.`];
+    if (!/[.!?]$/.test(rule)) return [`${path}: "${rule}" in ${CONFIG} does not end a sentence: end each rule with ".", "!" or "?".`];
+    return [];
+  });
+}
+
+/** Why a call to `it`, `test` or `describe` registers nothing that runs (`it.skip`, `describe.todo`, `test.skipIf(c)`...), or "" when it runs. */
+function testCall(callee: ts.Expression): { kind: string; disabled: string } | undefined {
+  const modifiers: string[] = [];
   let node: ts.Expression = callee;
-  while (ts.isPropertyAccessExpression(node) || ts.isCallExpression(node)) node = node.expression;
-  return ts.isIdentifier(node) && ["it", "test", "describe"].includes(node.text) ? node.text : undefined;
+  for (;;) {
+    if (ts.isCallExpression(node)) node = node.expression;
+    else if (ts.isPropertyAccessExpression(node)) { modifiers.unshift(node.name.text); node = node.expression; }
+    else break;
+  }
+  if (!ts.isIdentifier(node) || !["it", "test", "describe"].includes(node.text)) return undefined;
+  const off = modifiers.filter((name) => name !== "each");
+  return { kind: node.text, disabled: off.length ? `${node.text}.${off.join(".")}` : "" };
 }
 
 /**
- * Every test of `source` by its full name, its describe names then its own joined by " > ", and by its own name alone.
- * A name built at run time (a template with a substitution) is none: no check can name it exactly.
+ * The tests of `source` that bun registers by a fixed name, each by its describe names then its own joined by " > ",
+ * mapped to "" when it runs, else to what disables it. Only calls bun reaches when it loads the file count: those at the
+ * top level and in the body of a describe, not in a helper; a name built at run time is none.
  */
-function testNames(source: string, fileName: string): Set<string> {
-  const names = new Set<string>();
-  const visit = (node: ts.Node, under: string[]): void => {
-    if (ts.isCallExpression(node)) {
-      const kind = testKind(node.expression);
-      const first = node.arguments[0];
-      const name = first && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first)) ? first.text : undefined;
-      if (kind !== undefined && name !== undefined) {
-        if (kind !== "describe") {
-          names.add([...under, name].join(" > "));
-          names.add(name);
-          return;
-        }
-        for (const argument of node.arguments.slice(1)) visit(argument, [...under, name]);
-        return;
+function testNames(source: string, fileName: string): Map<string, string[]> {
+  const names = new Map<string, string[]>();
+  const statements = (body: ts.Node | undefined): readonly ts.Statement[] =>
+    body && (ts.isArrowFunction(body) || ts.isFunctionExpression(body)) && ts.isBlock(body.body) ? body.body.statements : [];
+  const visit = (list: readonly ts.Statement[], under: string[], disabled: string): void => {
+    for (const statement of list) {
+      if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) continue;
+      const call = statement.expression;
+      const found = testCall(call.expression);
+      const first = call.arguments[0];
+      if (!found || !first || !(ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))) continue;
+      const off = disabled || found.disabled;
+      if (found.kind === "describe") visit(statements(call.arguments[1]), [...under, first.text], off);
+      else {
+        const name = [...under, first.text].join(" > ");
+        names.set(name, [...(names.get(name) ?? []), off]);
       }
     }
-    ts.forEachChild(node, (child) => visit(child, under));
   };
-  visit(ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true), []);
+  visit(ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true).statements, [], "");
   return names;
 }
 
-function mapProblems(rules: Rule[], entries: Entry[], tests: (file: string) => Set<string> | undefined): string[] {
+function mapProblems(rules: Rule[], entries: Entry[], tests: (file: string) => Map<string, string[]> | undefined): string[] {
   const key = ({ path, rule }: Rule): string => JSON.stringify([path, rule]);
   const said = new Set(rules.map(key));
   const mapped = new Map<string, number>();
-  const problems: string[] = [];
+  const problems = inventoryProblems(rules);
   for (const rule of rules) {
-    if (!entries.some((entry) => key(entry) === key(rule))) {
+    if (rule.rule !== "" && !entries.some((entry) => key(entry) === key(rule))) {
       problems.push(`${rule.path}: "${rule.rule}" is in ${CONFIG} but not in ${MAP}: add an entry for it with a check or a review-only reason (a reworded rule needs its entry's rule reworded the same way).`);
     }
   }
@@ -74,7 +95,7 @@ function mapProblems(rules: Rule[], entries: Entry[], tests: (file: string) => S
     if (extra.length) problems.push(`${where} has ${extra.join(", ")}, which ${MAP} does not read: an entry holds path, rule, and a check or a review-only reason.`);
     const check = entry.check;
     const reason = entry["review-only"];
-    const filled = (value: unknown): boolean => typeof value === "string" && value.trim() !== "";
+    const filled = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
     if (check !== undefined && reason !== undefined) {
       problems.push(`${where} has both a check and a review-only reason: keep the check if it holds the rule, else the reason.`);
       continue;
@@ -83,29 +104,34 @@ function mapProblems(rules: Rule[], entries: Entry[], tests: (file: string) => S
       if (!filled(reason)) problems.push(`${where} is review-only with no reason: say in one line why no check can hold it.`);
       continue;
     }
-    if (!filled(check)) {
-      problems.push(`${where} needs a check ("<test file> > <test name>") that fails when the rule is broken, or a review-only reason.`);
+    const checks = typeof check === "string" ? [check] : check;
+    if (!Array.isArray(checks) || checks.length === 0 || !checks.every(filled)) {
+      problems.push(`${where} needs a check ("<test file> > <test name>", or a list of them that together hold every part of the rule) that fails when the rule is broken, or a review-only reason.`);
       continue;
     }
-    const [file, ...name] = (check as string).split(" > ");
-    if (name.length === 0) {
-      problems.push(`${where}: its check "${check as string}" names no test: write "<test file> > <test name>", with any describe names before the test's own.`);
-      continue;
+    for (const one of checks) {
+      const [file, ...name] = one.split(" > ");
+      const full = name.join(" > ");
+      if (name.length === 0) {
+        problems.push(`${where}: its check "${one}" names no test: write "<test file> > <test name>", with every describe name before the test's own.`);
+        continue;
+      }
+      const names = tests(file!);
+      const found = names?.get(full);
+      if (names === undefined) problems.push(`${where}: its check names ${file}, which is no test file the runner finds: name a *.test.ts or *.test.tsx file from the repository root.`);
+      else if (found === undefined) problems.push(`${where}: its check names "${full}", which ${file} registers no test called: name a test as its it or test call writes it, after every describe name, joined by " > ".`);
+      else if (found.length > 1) problems.push(`${where}: its check names "${full}", which ${file} registers ${found.length} times: name one test.`);
+      else if (found[0] !== "") problems.push(`${where}: its check names "${full}", which ${file} disables (${found[0]}): a test that does not run holds nothing; map a test that runs, or run this one.`);
     }
-    const names = tests(file!);
-    if (names === undefined) problems.push(`${where}: its check names ${file}, which does not exist: name the test file that holds the rule, from the repository root.`);
-    else if (!names.has(name.join(" > "))) problems.push(`${where}: its check names "${name.join(" > ")}", which ${file} has no test called: name a test as its it or test call writes it, after any describe names, joined by " > ".`);
   }
   return problems;
 }
 
-const repositoryTests = (file: string): Set<string> | undefined => (existsSync(join(repo, file)) ? testNames(read(file), file) : undefined);
+const discovered = new Set(testFiles(repo));
+const repositoryTests = (file: string): Map<string, string[]> | undefined => (discovered.has(file) ? testNames(read(file), file) : undefined);
 
-it(`maps every rule sentence of ${CONFIG} to a test that exists, or marks it review-only with a reason`, () => {
-  const rules = ruleSentences(read(CONFIG));
-  // one sentence at least for each block: a parse that found none would map nothing and pass
-  expect(rules.length).toBeGreaterThanOrEqual((Bun.YAML.parse(read(CONFIG)) as { reviews: { path_instructions: unknown[] } }).reviews.path_instructions.length);
-  expect(mapProblems(rules, JSON.parse(read(MAP)) as Entry[], repositoryTests)).toEqual([]);
+it(`maps every rule sentence of ${CONFIG} to tests that run, or marks it review-only with a reason`, () => {
+  expect(mapProblems(ruleSentences(read(CONFIG)), JSON.parse(read(MAP)) as Entry[], repositoryTests)).toEqual([]);
 });
 
 describe("planted", () => {
@@ -115,22 +141,44 @@ describe("planted", () => {
   const FILE = "apps/web/src/lib/x.test.ts";
   const SOURCE = [
     `it("refuses typing while closed", () => {});`,
-    `describe("the pane", () => { describe.skipIf(false)("read-only", () => { it.each([1])("takes no keys", () => {}); }); });`,
+    `describe("the pane", () => { describe.skipIf(false)("read-only", () => { it.each([1])("takes no keys", () => {}); }); it.each([1])("takes no input", () => {}); });`,
+    `it.skip("is skipped", () => {});`,
+    `it.todo("is to do");`,
+    `test.skipIf(true)("is skipped on a condition", () => {});`,
+    `describe.skip("held", () => { it("under a skipped describe", () => {}); });`,
+    `function helper() { it("in a helper", () => {}); }`,
+    `it("twice", () => {}); it("twice", () => {});`,
     "const n = 2;",
     "test(`runs ${n} times`, () => {});",
   ].join("\n");
-  const tests = (file: string): Set<string> | undefined => (file === FILE ? testNames(SOURCE, file) : undefined);
+  const tests = (file: string): Map<string, string[]> | undefined => (file === FILE ? testNames(SOURCE, file) : undefined);
   const config = yaml({ [WEB]: "Never queue input. Render with term.write. Keep panes read-only; ended ones too." });
-  const held = (rule: string, check = `${FILE} > refuses typing while closed`): Entry => ({ path: WEB, rule, check });
+  const held = (rule: string, check: string | string[] = `${FILE} > refuses typing while closed`): Entry => ({ path: WEB, rule, check });
   const good: Entry[] = [
     held("Never queue input."),
     { path: WEB, rule: "Render with term.write.", "review-only": "Only a browser shows how output was drawn." },
-    held("Keep panes read-only; ended ones too.", `${FILE} > the pane > read-only > takes no keys`),
+    held("Keep panes read-only; ended ones too.", [`${FILE} > the pane > takes no input`, `${FILE} > refuses typing while closed`]),
   ];
+  const at = (check: string | string[]): Entry[] => [held("Never queue input.", check), ...good.slice(1)];
 
   it("splits a block into its sentences, past a dotted name and a semicolon", () => {
     expect(ruleSentences(config).map(({ rule }) => rule)).toEqual(["Never queue input.", "Render with term.write.", "Keep panes read-only; ended ones too."]);
     expect(mapProblems(ruleSentences(config), good, tests)).toEqual([]);
+  });
+
+  it("splits a sentence that starts with a flag from the one before it", () => {
+    const flagged = yaml({ [WEB]: "Never queue input. --takeover only on a click. Render with term.write. Keep panes read-only; ended ones too." });
+    expect(mapProblems(ruleSentences(flagged), good, tests)).toEqual([`${WEB}: "--takeover only on a click." is in ${CONFIG} but not in ${MAP}: add an entry for it with a check or a review-only reason (a reworded rule needs its entry's rule reworded the same way).`]);
+  });
+
+  it("fails an empty inventory, an empty block, a rule written twice, and a block that ends mid-sentence", () => {
+    expect(mapProblems(ruleSentences("reviews:\n  path_instructions: []\n"), [], tests)).toEqual([`${CONFIG} has no rule in reviews.path_instructions: a map of nothing would pass without checking anything.`]);
+    expect(mapProblems(ruleSentences("language: en-US\n"), [], tests)).toHaveLength(1);
+    expect(mapProblems([{ path: WEB, rule: "" }], [], tests)).toEqual([`${WEB}: its instructions in ${CONFIG} are empty: write its rules, or drop the block.`]);
+    const twice = yaml({ [WEB]: "Never queue input. Never queue input. Render with term.write. Keep panes read-only; ended ones too." });
+    expect(mapProblems(ruleSentences(twice), good, tests)).toEqual([`${WEB}: "Never queue input." is written twice in ${CONFIG}: keep one.`]);
+    const open = yaml({ [WEB]: "Never queue input. Render with term.write. Keep panes read-only; ended ones too. Preserve IME" });
+    expect(mapProblems(ruleSentences(open), [...good, { path: WEB, rule: "Preserve IME", "review-only": "x" }], tests)).toEqual([`${WEB}: "Preserve IME" in ${CONFIG} does not end a sentence: end each rule with ".", "!" or "?".`]);
   });
 
   it("fails a rule reworded in the YAML, with both halves of the fix", () => {
@@ -153,32 +201,36 @@ describe("planted", () => {
     expect(mapProblems(ruleSentences(config), moved, tests)).toHaveLength(2);
   });
 
-  it("fails a check whose file is not there, or whose test that file does not have", () => {
-    const at = (check: string): Entry[] => [held("Never queue input.", check), ...good.slice(1)];
+  it("fails a check whose file the runner does not find, or whose test that file does not register by that whole name", () => {
     expect(mapProblems(ruleSentences(config), at("apps/web/src/lib/gone.test.ts > refuses typing while closed"), tests)).toEqual([
-      `${WEB}: "Never queue input.": its check names apps/web/src/lib/gone.test.ts, which does not exist: name the test file that holds the rule, from the repository root.`,
+      `${WEB}: "Never queue input.": its check names apps/web/src/lib/gone.test.ts, which is no test file the runner finds: name a *.test.ts or *.test.tsx file from the repository root.`,
     ]);
-    const missing = (name: string) => `${WEB}: "Never queue input.": its check names "${name}", which ${FILE} has no test called: name a test as its it or test call writes it, after any describe names, joined by " > ".`;
-    for (const name of ["refuses typing while open", "the pane", "the pane > takes no keys", "other > refuses typing while closed", "runs 2 times", "runs ${n} times"]) {
+    const missing = (name: string) => `${WEB}: "Never queue input.": its check names "${name}", which ${FILE} registers no test called: name a test as its it or test call writes it, after every describe name, joined by " > ".`;
+    for (const name of ["refuses typing while open", "the pane", "takes no keys", "takes no input", "other > refuses typing while closed", "runs 2 times", "runs ${n} times", "in a helper"]) {
       expect(mapProblems(ruleSentences(config), at(`${FILE} > ${name}`), tests)).toEqual([missing(name)]);
     }
     expect(mapProblems(ruleSentences(config), at(FILE), tests)).toEqual([
-      `${WEB}: "Never queue input.": its check "${FILE}" names no test: write "<test file> > <test name>", with any describe names before the test's own.`,
+      `${WEB}: "Never queue input.": its check "${FILE}" names no test: write "<test file> > <test name>", with every describe name before the test's own.`,
+    ]);
+    expect(mapProblems(ruleSentences(config), at([`${FILE} > refuses typing while closed`, `${FILE} > twice`]), tests)).toEqual([
+      `${WEB}: "Never queue input.": its check names "twice", which ${FILE} registers 2 times: name one test.`,
     ]);
   });
 
-  it("takes a nested test by its whole describe path or by its own name", () => {
-    for (const check of [`${FILE} > the pane > read-only > takes no keys`, `${FILE} > takes no keys`]) {
-      expect(mapProblems(ruleSentences(config), [held("Never queue input.", check), ...good.slice(1)], tests)).toEqual([]);
+  it("fails a check that names a skipped, conditionally skipped or to-do test, or one under a skipped describe", () => {
+    const off = (name: string, how: string) => `${WEB}: "Never queue input.": its check names "${name}", which ${FILE} disables (${how}): a test that does not run holds nothing; map a test that runs, or run this one.`;
+    for (const [name, how] of [["is skipped", "it.skip"], ["is to do", "it.todo"], ["is skipped on a condition", "test.skipIf"], ["held > under a skipped describe", "describe.skip"], ["the pane > read-only > takes no keys", "describe.skipIf"]]) {
+      expect(mapProblems(ruleSentences(config), at(`${FILE} > ${name}`), tests)).toEqual([off(name!, how!)]);
     }
+    expect(mapProblems(ruleSentences(config), at([`${FILE} > refuses typing while closed`, `${FILE} > is skipped`]), tests)).toEqual([off("is skipped", "it.skip")]);
   });
 
   it("fails an entry with both a check and a reason, with neither, with an empty one, or with a key it does not read", () => {
     const one = (entry: Entry): string[] => mapProblems(ruleSentences(config), [entry, ...good.slice(1)], tests);
     const where = `${WEB}: "Never queue input."`;
+    const none = `${where} needs a check ("<test file> > <test name>", or a list of them that together hold every part of the rule) that fails when the rule is broken, or a review-only reason.`;
     expect(one({ ...held("Never queue input."), "review-only": "both" })).toEqual([`${where} has both a check and a review-only reason: keep the check if it holds the rule, else the reason.`]);
-    expect(one({ path: WEB, rule: "Never queue input." })).toEqual([`${where} needs a check ("<test file> > <test name>") that fails when the rule is broken, or a review-only reason.`]);
-    expect(one({ path: WEB, rule: "Never queue input.", check: " " })).toEqual([`${where} needs a check ("<test file> > <test name>") that fails when the rule is broken, or a review-only reason.`]);
+    for (const check of [undefined, " ", [], [" "], 7]) expect(one({ path: WEB, rule: "Never queue input.", ...(check !== undefined && { check }) })).toEqual([none]);
     expect(one({ path: WEB, rule: "Never queue input.", "review-only": "" })).toEqual([`${where} is review-only with no reason: say in one line why no check can hold it.`]);
     expect(one({ ...held("Never queue input."), note: "x" } as Entry)).toEqual([`${where} has note, which ${MAP} does not read: an entry holds path, rule, and a check or a review-only reason.`]);
   });
