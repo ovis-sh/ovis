@@ -28,7 +28,7 @@ beforeAll(async () => {
   (globalThis as any).location = new URL("http://demo.test/demo/app/");
   Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { register: (...args: unknown[]) => { registered.push(args); return Promise.resolve({}); } } });
   (globalThis as any).window = {
-    fetch: async (input: RequestInfo | URL) => { pageFetches.push(String(input)); return new Response("page"); },
+    fetch: async (input: RequestInfo | URL) => { pageFetches.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url); return new Response("page"); },
     WebSocket: PageWebSocket, EventSource: PageEventSource, __ovisDemoHoldTurn: true,
     localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) },
   };
@@ -214,7 +214,7 @@ describe("the demo's pane routes", () => {
     assert.equal(patch.file.path, files[0].path);
     assert.ok((await call(`/api/workspace/diff/refs?pane_id=${panes.api}`)).body.refs.length > 0);
     const branch = (await call(`/api/workspace/diff/files?pane_id=${panes.api}&scope=branch&base=main`)).body;
-    assert.deepEqual(branch.files.map((file: any) => file.path), [...files.map((file: any) => file.path), "src/routes/payments.ts"].sort());
+    assert.deepEqual(branch.files.map((file: any) => file.path), [...files.map((file: any) => file.path), "src/routes/payments.ts"].sort((a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)));
     assert.equal(branch.comparison.head_oid, branch.repository.head);
 
     assert.equal((await call(`/api/workspace/pr?pane_id=${panes.api}`)).status, 404);
