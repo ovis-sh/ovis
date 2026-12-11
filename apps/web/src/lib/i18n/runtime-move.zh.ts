@@ -64,6 +64,8 @@ export const RUNTIME_MOVE_ZH: Record<string, string> = {
   "The switch to herdr-core did not come up. Switch again in Settings.": "没能切换到 herdr-core。请在设置中重新切换。",
   "To reach the agents still running, open the Ovis that serves herdr-core. To go on with an ended conversation, reopen it from herdr yourself.": "要访问仍在运行的代理，请打开使用 herdr-core 的那个 Ovis。要继续已结束的对话，请自己在 herdr 中重新打开它。",
   "See the last move…": "查看上一次移动…",
+  "Ovis could not read the record of the last move in its state folder. It is kept as it is: a new move sets it aside, never deleted.": "Ovis 无法读取状态文件夹中上一次移动的记录。记录保持原样；新的移动会把它另存一旁，不会删除。",
+  "Another Ovis on this PC has a move under way. Look again once it ends.": "这台电脑上的另一个 Ovis 正在进行移动。请在它结束后再查看。",
   "Their copy on herdr-core has ended, and no herdr pane holds their conversation. Ovis can reopen these in their own panes:": "它们在 herdr-core 上的副本已经结束，也没有 herdr 窗格占用这些对话。Ovis 可以在原来的窗格中重新打开它们：",
   "Their copy on herdr-core has ended:": "它们在 herdr-core 上的副本已经结束：",
   "Still running on herdr-core:": "仍在 herdr-core 上运行：",

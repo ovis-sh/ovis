@@ -102,10 +102,11 @@ export interface MoveReopenOffer {
 
 export type MoveReopenRequest = MoveReopenOffer;
 
-/** How many of the asked agents started in herdr, and how many could not. */
+/** How many of the asked agents started in herdr, how many herdr refused, and how many starts were never answered. */
 export interface MoveReopenResponse {
   reopened: number;
   failed: number;
+  unconfirmed: number;
 }
 
 /**

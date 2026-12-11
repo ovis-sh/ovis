@@ -91,6 +91,8 @@ export function moveReasonText(t: Translate, reason: string): string {
   if (reason === "previous_move_running") return t("An earlier move's terminals still run on herdr-core.");
   if (reason === "previous_move_unknown") return t("herdr-core could not be checked for an earlier move's terminals.");
   if (reason === "server_stopped") return t("A server stopped partway; nothing was put back. Check the agents listed below.");
+  if (reason === "journal_unreadable") return t("Ovis could not read the record of the last move in its state folder. It is kept as it is: a new move sets it aside, never deleted.");
+  if (reason === "failed: journal_busy" || reason === "failed: journal_taken") return t("Another Ovis on this PC has a move under way. Look again once it ends.");
   return t("Something failed: {detail}", { detail: reason.replace(/^failed: /, "") });
 }
 

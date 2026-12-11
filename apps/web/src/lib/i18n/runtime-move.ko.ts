@@ -64,6 +64,8 @@ export const RUNTIME_MOVE_KO: Record<string, string> = {
   "The switch to herdr-core did not come up. Switch again in Settings.": "herdr-core 전환이 끝나지 않았습니다. 설정에서 다시 전환해 주세요.",
   "To reach the agents still running, open the Ovis that serves herdr-core. To go on with an ended conversation, reopen it from herdr yourself.": "아직 도는 에이전트는 herdr-core를 쓰는 그 Ovis에서 여세요. 끝난 대화를 이어가려면 herdr에서 직접 다시 여세요.",
   "See the last move…": "지난 옮기기 보기…",
+  "Ovis could not read the record of the last move in its state folder. It is kept as it is: a new move sets it aside, never deleted.": "Ovis가 상태 폴더에 있는 지난 옮기기 기록을 읽지 못했습니다. 기록은 그대로 두며, 새로 옮기면 지우지 않고 한쪽에 보관합니다.",
+  "Another Ovis on this PC has a move under way. Look again once it ends.": "이 PC의 다른 Ovis가 옮기기를 진행하고 있습니다. 끝난 뒤 다시 확인하세요.",
   "Their copy on herdr-core has ended, and no herdr pane holds their conversation. Ovis can reopen these in their own panes:": "herdr-core 쪽 사본이 끝났고, 그 대화를 잡고 있는 herdr 패널도 없습니다. Ovis가 원래 패널에서 다시 열 수 있습니다:",
   "Their copy on herdr-core has ended:": "herdr-core 쪽 사본이 끝났습니다:",
   "Still running on herdr-core:": "herdr-core에서 아직 돌고 있습니다:",

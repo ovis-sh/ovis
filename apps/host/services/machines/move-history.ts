@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, openSync } from "node:fs";
 import { join } from "node:path";
 
-import { ownMoveIds } from "./runtime-move-run.ts";
+import { ownMoveIds } from "./runtime-move-journal.ts";
 
 /** the marker of the one-time move suggestion's answer in the server's state folder: made once, never rewritten or removed */
 export const MOVE_ANSWER_FILE = "move-suggestion-answered";

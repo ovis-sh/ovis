@@ -1,10 +1,6 @@
-import { existsSync, readdirSync, readFileSync, renameSync } from "node:fs";
-import { join } from "node:path";
-import type { RuntimeName } from "../../../../packages/protocol/machines.ts";
 import type { MoveNode, MovePane, MovePlan, MoveStatus } from "../../../../packages/protocol/runtime-move.ts";
-import { writePrivateState } from "../../platform/private-state.ts";
 import { EXIT_COMMANDS } from "./runtime-move.ts";
-import { takeClaimLock } from "./runtime-move-lock.ts";
+import { takeJournalLock, writeHeldJournal, type MoveJournal } from "./runtime-move-journal.ts";
 
 export interface MoveSource {
   pane: (paneId: string) => Promise<{ agent: string | null; status: string; session: string | null; shellInFront: boolean | null } | null>;
@@ -39,99 +35,8 @@ export interface MoveRunOptions {
   onStep?: (status: MoveStatus) => void;
   /** the herdr-core socket the move builds on, which this server holds through the switch: recorded in the journal */
   core?: string;
-  /** the herdr session the move ends agents in (its move lock's path): recorded, so only a server of it reopens them */
+  /** the herdr socket the move ends agents in, resolved to its real path: recorded, so only a server of it reopens them */
   source?: string;
-}
-
-type Phase = "ending" | "building" | "starting" | "switching" | "rolling_back";
-export interface MoveJournal {
-  id: string;
-  state: Phase | "committed" | "done" | "rolled_back" | "interrupted";
-  reason?: string;
-  /**
-   * the agents ended in herdr: what a rollback puts back. `reopen`: the person asked to reopen it after an interruption,
-   * written before its start (`claimed`), then whether it started; asked once only (runtime-move-reopen.ts)
-   */
-  ended: { pane_id: string; agent: string; argv: string[]; session: string | null; reopen?: "claimed" | "started" | `failed: ${string}` }[];
-  /**
-   * every agent the move starts on herdr-core, written before its start, one ended in herdr by the person included.
-   * `terminal`: the herdr-core terminal it is started in, assigned before the start (an older Ovis wrote none)
-   */
-  moved?: { pane_id: string; agent: string; terminal?: string }[];
-  left: { pane_id: string; agent: string; why: string }[];
-  /** the herdr-core socket the move went to: another Ovis holding its lock is why a switch to it did not complete */
-  core?: string;
-  /** the herdr socket it ended agents in (MoveRunOptions.source) */
-  source?: string;
-}
-
-export const journalPath = (stateDir: string, port: number): string => join(stateDir, `runtime-move-${port}.json`);
-
-export function readJournal(stateDir: string, port: number): MoveJournal | null {
-  const path = journalPath(stateDir, port);
-  if (!existsSync(path)) return null;
-  try {
-    const value: unknown = JSON.parse(readFileSync(path, "utf8"));
-    return value !== null && typeof value === "object" && typeof (value as MoveJournal).id === "string" && Array.isArray((value as MoveJournal).ended) ? value as MoveJournal : null;
-  } catch {
-    return null;
-  }
-}
-
-export function switchedMove(stateDir: string, port: number): boolean {
-  const state = readJournal(stateDir, port)?.state;
-  return state === "switching" || state === "committed";
-}
-
-/**
- * The ids of the moves this server ran from its herdr session: its journal and the ones set aside, which name every
- * move id it labeled terminals on herdr-core with. A journal that cannot be read names none.
- */
-export function ownMoveIds(stateDir: string, port: number): Set<string> {
-  const ids = new Set<string>();
-  let names: string[];
-  try { names = readdirSync(stateDir); } catch { return ids; }
-  const ours = new RegExp(`^runtime-move-${port}(?:\\.[^/]+)?\\.json$`);
-  for (const name of names.filter((entry) => ours.test(entry))) {
-    try {
-      const id: unknown = (JSON.parse(readFileSync(join(stateDir, name), "utf8")) as { id?: unknown }).id;
-      if (typeof id === "string" && id !== "") ids.add(id);
-    } catch { /* a journal that cannot be read names no move */ }
-  }
-  return ids;
-}
-
-/**
- * The lock beside the journal that every writer of it holds (a kernel flock, runtime-move-lock.ts takeClaimLock), across
- * servers sharing the state folder: null while another holds it.
- */
-export function holdJournal(stateDir: string, port: number): { release: () => void } | null {
-  return takeClaimLock(join(stateDir, `runtime-move-${port}.journal.lock`));
-}
-
-/**
- * Writes `journal` with the lock held by the caller, only over the same move (`create`: only where none is), so no writer
- * puts back a move set aside or overwrites another one. False when it wrote nothing.
- */
-export function writeHeldJournal(stateDir: string, port: number, journal: MoveJournal, create = false): boolean {
-  const path = journalPath(stateDir, port);
-  if (create ? existsSync(path) : readJournal(stateDir, port)?.id !== journal.id) return false;
-  writePrivateState(path, journal);
-  return true;
-}
-
-const renameAside = (stateDir: string, port: number, journal: MoveJournal): void => renameSync(journalPath(stateDir, port), join(stateDir, `runtime-move-${port}.${journal.id}.json`));
-
-/** Sets the journal aside, never deleted, under its lock: false while another writer holds it. */
-export function setAsideJournal(stateDir: string, port: number): boolean {
-  if (readJournal(stateDir, port) === null) return true;
-  const held = holdJournal(stateDir, port);
-  if (held === null) return false;
-  try {
-    const journal = readJournal(stateDir, port);
-    if (journal) renameAside(stateDir, port, journal);
-    return true;
-  } finally { held.release(); }
 }
 
 class MoveAbort extends Error {}
@@ -139,68 +44,22 @@ class MoveAbort extends Error {}
 const firstPane = (node: MoveNode): string => "pane" in node ? node.pane : firstPane(node.first);
 
 /**
- * Why an interrupted move lists an agent: only that the move ended or moved it. Where it runs now was never checked, so
- * no row says, a row an older Ovis settled included.
+ * Runs the move with its journal's lock (runtime-move-journal.ts) held from before its first save to its outcome: while
+ * it runs no other server settles, sets aside or writes that journal, and the kernel frees the lock if this process dies.
+ * Throws `journal_busy` (another live writer) or `journal_taken` (another move's journal is there) before anything is ended.
  */
-const UNCHECKED = "unchecked";
-
-export function journalStatus(journal: MoveJournal | null): MoveStatus | null {
-  if (!journal) return null;
-  if (journal.state === "done" || journal.state === "committed") return { state: "done" };
-  if (journal.state === "rolled_back") return { state: journal.state, reason: journal.reason ?? "", left: journal.left };
-  if (journal.state === "interrupted") return { state: journal.state, reason: journal.reason ?? "", left: journal.left.map((entry) => ({ ...entry, why: UNCHECKED })) };
-  return null;
-}
-
-/** the agents an interrupted move lists: each it ended in herdr or started on herdr-core, once */
-export function touched(journal: MoveJournal): MoveJournal["left"] {
-  const rows = new Map<string, MoveJournal["left"][number]>();
-  for (const entry of [...journal.ended, ...journal.moved ?? []]) if (!rows.has(entry.pane_id)) rows.set(entry.pane_id, { pane_id: entry.pane_id, agent: entry.agent, why: UNCHECKED });
-  return [...rows.values()];
-}
-
-/**
- * `coreTaken`: whether another Ovis serves the core a move went to now (its lock is held), which is why a switch to it
- * did not complete.
- */
-export function settleJournal(stateDir: string, port: number, serving: RuntimeName, coreTaken: (core: string) => boolean = () => false): MoveJournal | null {
-  const read = readJournal(stateDir, port);
-  if (!read) return null;
-  // another writer holds it (a reopen starting agents): it is read as it is, and settled on a later read
-  const held = holdJournal(stateDir, port);
-  if (held === null) return read;
-  try { return settleHeld(stateDir, port, serving, coreTaken); } finally { held.release(); }
-}
-
-function settleHeld(stateDir: string, port: number, serving: RuntimeName, coreTaken: (core: string) => boolean): MoveJournal | null {
-  const journal = readJournal(stateDir, port);
-  if (!journal) return null;
-  if (journal.state === "done" && serving === "herdr") { renameAside(stateDir, port, journal); return null; }
-  if (journal.state === "committed" || journal.state === "switching") {
-    journal.state = serving === "herdr-core" ? "done" : "interrupted";
-    if (serving === "herdr") {
-      journal.reason = journal.core !== undefined && coreTaken(journal.core) ? "core_taken" : "switch_not_started";
-      journal.left = touched(journal);
-    }
-  } else if (journal.state !== "done" && journal.state !== "rolled_back" && journal.state !== "interrupted") {
-    journal.left = touched(journal);
-    journal.reason = "server_stopped";
-    journal.state = "interrupted";
-  } else {
-    return journal;
-  }
-  writeHeldJournal(stateDir, port, journal);
-  return journal;
-}
-
 export async function runMove(stateDir: string, port: number, id: string, plan: MovePlan, source: MoveSource, destination: MoveDestination, options: MoveRunOptions): Promise<MoveJournal> {
+  const lock = takeJournalLock(stateDir, port);
+  if (lock === null) throw new MoveAbort("journal_busy");
+  try { return await runHeldMove(stateDir, port, id, plan, source, destination, options); } finally { lock.release(); }
+}
+
+async function runHeldMove(stateDir: string, port: number, id: string, plan: MovePlan, source: MoveSource, destination: MoveDestination, options: MoveRunOptions): Promise<MoveJournal> {
   const journal: MoveJournal = { id, state: "ending", ended: [], left: [], ...(options.core === undefined ? {} : { core: options.core }), ...(options.source === undefined ? {} : { source: options.source }) };
-  // the first write makes the journal, only where none is; each later one only over this move's own, each under its lock
+  // the first write makes the journal, only where none is; each later one only over this move's own
   let made = false;
   const save = (): void => {
-    const held = holdJournal(stateDir, port);
-    if (held === null) throw new MoveAbort("journal_busy");
-    try { if (!writeHeldJournal(stateDir, port, journal, !made)) throw new MoveAbort("journal_taken"); } finally { held.release(); }
+    if (!writeHeldJournal(stateDir, port, journal, !made)) throw new MoveAbort("journal_taken");
     made = true;
   };
   const pause = options.pause ?? Bun.sleep;

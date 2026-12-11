@@ -64,6 +64,8 @@ export const RUNTIME_MOVE_JA: Record<string, string> = {
   "The switch to herdr-core did not come up. Switch again in Settings.": "herdr-core への切り替えは完了しませんでした。設定からもう一度切り替えてください。",
   "To reach the agents still running, open the Ovis that serves herdr-core. To go on with an ended conversation, reopen it from herdr yourself.": "まだ動いているエージェントは、herdr-core を使っているその Ovis から開いてください。終了した会話を続けるには、herdr からご自身で開き直してください。",
   "See the last move…": "前回の移動を見る…",
+  "Ovis could not read the record of the last move in its state folder. It is kept as it is: a new move sets it aside, never deleted.": "Ovis は状態フォルダーにある前回の移動の記録を読めませんでした。記録はそのまま残し、新しく移動すると削除せずに別に保管します。",
+  "Another Ovis on this PC has a move under way. Look again once it ends.": "この PC の別の Ovis が移動を進めています。終わってからもう一度確認してください。",
   "Their copy on herdr-core has ended, and no herdr pane holds their conversation. Ovis can reopen these in their own panes:": "herdr-core 側のコピーは終了していて、その会話を持つ herdr のペインもありません。Ovis が元のペインで開き直せます:",
   "Their copy on herdr-core has ended:": "herdr-core 側のコピーは終了しています:",
   "Still running on herdr-core:": "herdr-core でまだ動いています:",

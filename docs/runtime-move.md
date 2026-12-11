@@ -72,11 +72,17 @@ shell or anything else in front: an agent suspended in the background looks like
 terminal naming the same conversation is not counted. An ended agent the move had ended in herdr can
 be reopened in its own pane once, with one click that names the move and the agents shown: only when
 its pane is a plain shell and no herdr pane names its conversation (what a launch's live-pane check
-refuses), only from a server that serves herdr on the very socket the move came from, under that
-session's move lock, and claimed in the journal before the start (`apps/host/services/machines/runtime-move-reopen.ts`).
-Every writer of the journal (a move, its settling, setting it aside, a reopen) holds a lock beside it
-and writes only over the same move, so none puts back a move set aside or overwrites another. A start
-that was never confirmed is listed apart, for the person to check that pane first.
+refuses), only from a server that serves herdr on the very socket the move came from (its real path),
+under that session's move lock, and claimed in the journal before the start (`apps/host/services/machines/runtime-move-reopen.ts`).
+A start whose answer was lost is listed apart, for the person to check that pane first.
+
+The journal has one lock, a kernel lock named for its path (`apps/host/services/machines/runtime-move-journal.ts`).
+A move holds it from its first save to its outcome, and a reopen while it runs, so a journal whose lock
+is held belongs to a live writer: nothing settles it, sets it aside or starts a move over it, and other
+servers show a move in progress. The kernel frees it when that server dies, and the next server to read
+the journal settles it. Setting a result aside takes the lock and names the move it showed; another
+move there now is looked at again, never set aside. A journal that cannot be read is kept and shown
+as a result; a new move sets it aside, never deleted.
 Settings > Runtime keeps the result reachable while an earlier move's terminals still run there.
 
 To go back after a move, switch the runtime to herdr in Settings: herdr's workspaces, tabs and
