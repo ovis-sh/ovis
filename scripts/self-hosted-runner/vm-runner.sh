@@ -138,12 +138,15 @@ read_commit() {
   rm -rf "$g"; printf '%s %s %s\n' "$1" "$M_TREE" "$M_BLOB" > "$MAIN_SEEN"
 }
 # Sets VERDICT to what ci.yml's own verdict job concluded for commit $1, read without credentials from the public API in
-# two calls: the commit's ci.yml push runs on main (the newest one's check suite), then that suite's latest `CI verdict`
-# check runs, each of which must come from GitHub Actions (app github-actions, id 15368), that suite and that commit.
-# success when there is one and every one completed with success; failed when one concluded anything else, or the run
-# completed without one; pending when one has not completed, or no run or verdict exists yet; unreadable when a call
-# failed (a rate limit's 403 among them), an answer is not JSON, lacks a field read here, names another workflow,
-# event, branch, commit, app or suite, or holds more than its one page of 100. Cached in main-verdict, a success for
+# two calls: the commit's ci.yml push runs on main, whose newest run, as its latest attempt stands, must itself have
+# completed with success; then the latest `CI verdict` check runs of that run's current check suite, each of which
+# must come from GitHub Actions (app github-actions, id 15368), that suite and that commit. success only when the run
+# and every verdict (at least one) have status "completed" and conclusion "success" exactly; pending while there is no
+# run yet or the run (a re-run included) or a verdict is queued, waiting or in progress; failed when the run or a
+# verdict concluded anything else (cancelled and superseded included), or the run passed without one; unreadable when
+# a call failed (a rate limit's 403 among them), an answer is not JSON, lacks a field read here, holds a status this
+# does not know (an empty one included), names another workflow, event, branch, commit, app or suite, or holds more
+# than its one page of 100. Cached in main-verdict, a success for
 # good and any other answer for 10 minutes: two calls per main commit, and at most 12 an hour while one waits, of the
 # 60 an address gets unauthenticated.
 ci_verdict() {
@@ -151,25 +154,28 @@ ci_verdict() {
   read -r seen VERDICT 2>/dev/null < "$MAIN_VERDICT" || true
   if [ "$seen" = "$1" ] && { [ "$VERDICT" = success ] || [ -n "$(find "$MAIN_VERDICT" -mmin -10)" ]; }; then return 0; fi
   VERDICT=unreadable
-  # "<suite> <status>" of the newest push run, pending when there is none
+  # The state of a run or check run as reported: "completed" with a non-empty conclusion, one of the waiting states with
+  # a null conclusion, anything else unreadable; then the newest push run's verdict, or its suite when it passed
+  local state='def state: if .status == "completed" and (.conclusion | type) == "string" and .conclusion != "" then (if .conclusion == "success" then "success" else "failed" end)
+    elif (.status | IN("queued", "in_progress", "waiting", "requested", "pending")) and has("conclusion") and .conclusion == null then "pending"
+    else "unreadable" end;'
   if runs=$(gh_api "actions/workflows/ci.yml/runs?head_sha=$1&event=push&branch=main&per_page=100") \
-      && suite=$(jq -er --arg sha "$1" '
-        if (.total_count | type) != "number" or (.workflow_runs | type) != "array" or (.workflow_runs | length) != .total_count then empty
+      && suite=$(jq -er --arg sha "$1" "$state"'
+        if (.total_count | type) != "number" or (.workflow_runs | type) != "array" or (.workflow_runs | length) != .total_count then "unreadable"
         elif any(.workflow_runs[]; .path != ".github/workflows/ci.yml" or .event != "push" or .head_branch != "main" or .head_sha != $sha
-          or (.id | type) != "number" or (.check_suite_id | type) != "number" or (.status | type) != "string") then empty
+          or (.id | type) != "number" or (.run_attempt | type) != "number" or (.check_suite_id | type) != "number" or state == "unreadable") then "unreadable"
         elif .total_count == 0 then "pending"
-        else .workflow_runs | max_by(.id) | "\(.check_suite_id) \(.status)" end' <<<"$runs" 2>/dev/null); then
-    if [ "$suite" = pending ]; then
-      VERDICT=pending
-    elif checks=$(gh_api "check-suites/${suite% *}/check-runs?check_name=CI%20verdict&filter=latest&per_page=100"); then
-      VERDICT=$(jq -er --arg sha "$1" --argjson suite "${suite% *}" --arg run "${suite#* }" '
+        else .workflow_runs | max_by(.id) | if state == "success" then .check_suite_id else state end end' <<<"$runs" 2>/dev/null); then
+    if [[ ! $suite =~ ^[0-9]+$ ]]; then
+      VERDICT=$suite
+    elif checks=$(gh_api "check-suites/$suite/check-runs?check_name=CI%20verdict&filter=latest&per_page=100"); then
+      VERDICT=$(jq -er --arg sha "$1" --argjson suite "$suite" "$state"'
         if (.total_count | type) != "number" or (.check_runs | type) != "array" or (.check_runs | length) != .total_count then "unreadable"
         elif any(.check_runs[]; .name != "CI verdict" or .head_sha != $sha or .app.slug != "github-actions" or .app.id != 15368
-          or .check_suite.id != $suite or (.status | type) != "string" or (has("conclusion") | not)
-          or ((.conclusion | type) != "string" and .conclusion != null)) then "unreadable"
-        elif .total_count == 0 then (if $run == "completed" then "failed" else "pending" end)
-        elif any(.check_runs[]; .status != "completed" or .conclusion == null) then "pending"
-        elif all(.check_runs[]; .conclusion == "success") then "success"
+          or .check_suite.id != $suite or state == "unreadable") then "unreadable"
+        elif .total_count == 0 then "failed"
+        elif any(.check_runs[]; state == "pending") then "pending"
+        elif all(.check_runs[]; state == "success") then "success"
         else "failed" end' <<<"$checks" 2>/dev/null) || VERDICT=unreadable
     fi
   fi

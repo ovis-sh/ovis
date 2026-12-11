@@ -2603,14 +2603,12 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     String.raw`state=$(cat "$FAKE_DIR/verdict" 2>/dev/null || echo success)`,
     String.raw`[ "$state" = rate-limited ] && { echo "curl: (22) The requested URL returned error: 403" >&2; exit 22; }`,
     String.raw`[ -f "$FAKE_DIR/$kind.json" ] && exec sed "s/@SHA@/$sha/g" "$FAKE_DIR/$kind.json"`,
+    String.raw`status=completed conclusion="\"$state\""; [ "$state" = pending ] && status=in_progress conclusion=null`,
     String.raw`if [ "$kind" = runs ]; then`,
     String.raw`  [ "$state" = none ] && { echo '{"total_count":0,"workflow_runs":[]}'; exit 0; }`,
-    String.raw`  printf '{"total_count":1,"workflow_runs":[{"id":7,"path":".github/workflows/ci.yml","event":"push","head_branch":"main","head_sha":"%s","status":"%s","check_suite_id":99}]}
-' "$sha" "$([ "$state" = pending ] && echo in_progress || echo completed)"`,
+    String.raw`  printf '{"total_count":1,"workflow_runs":[{"id":7,"path":".github/workflows/ci.yml","event":"push","head_branch":"main","head_sha":"%s","status":"%s","conclusion":%s,"run_attempt":1,"check_suite_id":99}]}\n' "$sha" "$status" "$conclusion"`,
     String.raw`else`,
-    String.raw`  status=completed conclusion="\"$state\""; [ "$state" = pending ] && status=in_progress conclusion=null`,
-    String.raw`  printf '{"total_count":1,"check_runs":[{"name":"CI verdict","head_sha":"%s","status":"%s","conclusion":%s,"app":{"id":15368,"slug":"github-actions"},"check_suite":{"id":99}}]}
-' "$sha" "$status" "$conclusion"`,
+    String.raw`  printf '{"total_count":1,"check_runs":[{"name":"CI verdict","head_sha":"%s","status":"%s","conclusion":%s,"app":{"id":15368,"slug":"github-actions"},"check_suite":{"id":99}}]}\n' "$sha" "$status" "$conclusion"`,
     String.raw`fi`,
   ]);
   const READLINK = fake(['[ -e "$FAKE_DIR/swap-on-readlink" ] && mv -f "$FAKE_DIR/swap-on-readlink" "$HOME/vm-runner.sh"', 'exec "$REAL_READLINK" "$@"']);
@@ -2715,11 +2713,11 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
   ];
   // an answer like the fake's own passed one, with these fields changed (undefined drops one) or another total
   const runsJson = (run: Record<string, unknown> = {}, total = 1) =>
-    JSON.stringify({ total_count: total, workflow_runs: [{ id: 7, path: ".github/workflows/ci.yml", event: "push", head_branch: "main", head_sha: "@SHA@", status: "completed", check_suite_id: 99, ...run }] });
+    JSON.stringify({ total_count: total, workflow_runs: [{ id: 7, path: ".github/workflows/ci.yml", event: "push", head_branch: "main", head_sha: "@SHA@", status: "completed", conclusion: "success", run_attempt: 1, check_suite_id: 99, ...run }] });
   const checksJson = (check: Record<string, unknown> = {}, total = 1) =>
     JSON.stringify({ total_count: total, check_runs: [{ name: "CI verdict", head_sha: "@SHA@", status: "completed", conclusion: "success", app: { id: 15368, slug: "github-actions" }, check_suite: { id: 99 }, ...check }] });
-  // each answer leaves the VM on its old generation with the verdict cached as unreadable
-  const refusesEach = (v: ReturnType<typeof vm>, answers: ["runs" | "checks", string][]) => {
+  // each answer leaves the VM on its old generation with the verdict cached as unreadable (or as said)
+  const refusesEach = (v: ReturnType<typeof vm>, answers: ["runs" | "checks", string][], said = "unreadable") => {
     for (const [kind, body] of answers) {
       rmSync(join(v.home, ".ovis-ci/main-verdict"), { force: true });
       v.answer("runs");
@@ -2727,7 +2725,7 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       v.answer(kind, body);
       const run = v.refresh();
       expect({ body, status: run.status, builds: builds(run.calls), generation: run.generation, cached: v.cached() })
-        .toEqual({ body, status: 0, builds: [], generation: `${OLD}-1`, cached: `${v.head()} unreadable` });
+        .toEqual({ body, status: 0, builds: [], generation: `${OLD}-1`, cached: `${v.head()} ${said}` });
     }
   };
   const treeOf = (generation: string) => generation.replace(/-\d+$/, "");
@@ -2813,7 +2811,8 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       v.verdict("failure");
       const run = v.refresh();
       expect(run.status).toBe(0);
-      expect(verdictCalls(run.calls)).toEqual(verdictLookup(v.head()));
+      // the push run failed: its suite is not asked
+      expect(verdictCalls(run.calls)).toEqual(verdictLookup(v.head()).slice(0, 1));
       expect(builds(run.calls)).toEqual([]);
       expect(run.generation).toBe(`${OLD}-1`);
       expect(run.log).toContain(`main ${v.head().slice(0, 9)}'s CI verdict is failed`);
@@ -2839,6 +2838,18 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     }
   });
 
+  it("applies nothing from a push run that is not completed with success, whatever verdict its suite shows", () => {
+    const v = vm({ gen: "old" });
+    try {
+      // re-running after an earlier success, whose passed verdict is still listed
+      refusesEach(v, [["runs", runsJson({ status: "in_progress", conclusion: null, run_attempt: 2 })]], "pending");
+      // cancelled (or superseded) with an old passed verdict
+      refusesEach(v, [["runs", runsJson({ conclusion: "cancelled" })]], "failed");
+    } finally {
+      v.cleanup();
+    }
+  });
+
   it("treats a partial or malformed answer as unreadable, never as a pass", () => {
     const v = vm({ gen: "old" });
     try {
@@ -2851,6 +2862,10 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
         ["checks", checksJson({ head_sha: OLD })],
         ["runs", runsJson({ head_sha: OLD })],
         ["runs", runsJson({ check_suite_id: undefined })],
+        ["runs", runsJson({ status: "" })],
+        ["runs", runsJson({ conclusion: undefined })],
+        ["checks", checksJson({ status: "" })],
+        ["checks", checksJson({ status: "done" })],
         ["checks", '{"total_count":1,"check_runs":[{"name":"CI verdict","status":"completed","conclusion":"success"'],
       ]);
     } finally {
