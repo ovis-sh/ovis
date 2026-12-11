@@ -1,16 +1,5 @@
 {
   "limit": 1500,
   "roles": ["web", "host", "shared", "tui", "hc", "scripts", "site"],
-  "files": {
-    "apps/host/agents/codex/codex.ts": 3972,
-    "apps/host/panes/conversation.ts": 3934,
-    "apps/host/core/pending.ts": 1954,
-    "apps/host/services/machines/machines.ts": 2530,
-    "apps/host/panes/prompt.ts": 2956,
-    "packages/protocol/protocol.ts": 1678,
-    "apps/cli/plugin-link.ts": 2447,
-    "apps/cli/plugin.ts": 1919,
-    "scripts/check.ts": 1672,
-    "scripts/ui-regression.ts": 2627
-  }
+  "files": {}
 }

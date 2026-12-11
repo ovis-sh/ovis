@@ -1,4 +1,5 @@
 {
+  "apps/host/herdr-core/discovery.ts": 1,
   "apps/host/herdr-core/runtime.ts": 3,
   "apps/host/services/machines/machines.ts": 1
 }
