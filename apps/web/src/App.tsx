@@ -31,7 +31,7 @@ import { useSettingsDialog } from "./lib/useSettingsDialog.ts";
 import { usePhoneSheetBack } from "./lib/sheetHistory.ts";
 import { SHEET_QUERY } from "./lib/sheets.ts";
 import { linksSomewhere, readLink } from "./lib/deepLink.ts";
-import { pageSearch } from "./lib/pageQuery.ts";
+import { pageAddress, pageSearch } from "./lib/pageQuery.ts";
 import { copyText } from "./lib/clipboard.ts";
 import { AppLayoutContext, appLayoutOf, MachineContext } from "./lib/machineContext.tsx";
 import { addPcExit, addPcMoreItem, MachineActionBanner, MachineSidebar } from "./components/MachineSidebar.tsx";
@@ -134,8 +134,10 @@ import { linkSelects, useLinkLanding, useMachineGone, useNotificationTargets, us
 import { useAddressBar } from "./lib/useAddressBar.ts";
 import { sessionMenuLines, sizeWords, useSessionStats, workedWords } from "./lib/sessionStats.ts";
 import { LazyFilesHost, LazySurface } from "./components/LazySurface.tsx";
-import { FilesDialog, SettingsDialog, SetupGuide } from "./components/lazySurfaces.ts";
+import { FapThreadView, FilesDialog, SettingsDialog, SetupGuide } from "./components/lazySurfaces.ts";
 import { FileViewer } from "./components/lazyViewers.ts";
+import { readFapLink, stripFapParams, writeFapParams, type FapSurfaceLink } from "./lib/fapSurface.ts";
+import type { HandoffTerminalResult } from "./lib/fap/useFapThread.ts";
 
 import { AppHeader, AppStarting } from "./AppHeader.tsx";
 import { AppPaneSlots } from "./AppPaneSlots.tsx";
@@ -158,6 +160,65 @@ export function App() {
     const link = readLink(pageSearch());
     return loadedOnSettingsEntry() ? { ...link, settings: null, section: null } : link;
   });
+  const [fapLink, setFapLink] = useState<FapSurfaceLink | null>(() => readFapLink(pageSearch()));
+  const [fapOpen, setFapOpen] = useState<boolean>(() => readFapLink(pageSearch()) !== null);
+  const [fapActivated, setFapActivated] = useState<boolean>(() => readFapLink(pageSearch()) !== null);
+  const fapMachineId = fapLink?.machineId;
+  useEffect(() => {
+    const onPop = (): void => {
+      const parsed = readFapLink(pageSearch());
+      if (parsed !== null) {
+        setFapLink(parsed);
+        setFapOpen(true);
+        setFapActivated(true);
+      } else {
+        setFapOpen(false);
+      }
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  const closeFapSurface = useCallback(() => {
+    setFapOpen(false);
+    const nextSearch = stripFapParams(pageSearch());
+    if (nextSearch !== pageSearch()) {
+      window.history.replaceState(window.history.state, "", pageAddress(window.location.pathname, nextSearch, window.location.hash));
+    }
+  }, []);
+  const toggleFapSurface = useCallback(() => {
+    setFapOpen((open) => {
+      const nextOpen = !open;
+      if (nextOpen) {
+        const active = fapLink ?? {};
+        setFapLink(active);
+        setFapActivated(true);
+        const nextSearch = writeFapParams(pageSearch(), active);
+        if (nextSearch !== pageSearch()) {
+          window.history.replaceState(window.history.state, "", pageAddress(window.location.pathname, nextSearch, window.location.hash));
+        }
+      } else {
+        const nextSearch = stripFapParams(pageSearch());
+        if (nextSearch !== pageSearch()) {
+          window.history.replaceState(window.history.state, "", pageAddress(window.location.pathname, nextSearch, window.location.hash));
+        }
+      }
+      return nextOpen;
+    });
+  }, [fapLink]);
+  const handleFapThreadChange = useCallback((threadId: string | undefined, harness?: string) => {
+    setFapLink((prev) => {
+      const next: FapSurfaceLink = {
+        ...(prev ?? {}),
+        threadId,
+        ...(harness !== undefined ? { harness } : {}),
+      };
+      const nextSearch = writeFapParams(pageSearch(), next);
+      if (nextSearch !== pageSearch()) {
+        window.history.replaceState(window.history.state, "", pageAddress(window.location.pathname, nextSearch, window.location.hash));
+      }
+      return next;
+    });
+  }, []);
   useRecentFolderMemory({ machines });
   const { selectedMachineId, setSelectedMachineId, selectedMachine, snapshot } = useSelectedMachine({ initialLink, machines });
   const { machinesRef } = useMachinesRef({ machines });
@@ -368,6 +429,14 @@ export function App() {
   const { takeNotificationTargetRef } = useNotificationTargets({ machinesRef, selectTargetRef, selectionHint, pendingLink, pendingFile, setLinkLanded, linkSince, rosterSeq, setLinkTick, load, onLanding: closeSettingsForLanding });
 
 
+  const handleFapHandoff = useCallback((result: HandoffTerminalResult) => {
+    const targetMachine = fapMachineId ?? selectedMachineId ?? LOCAL_MACHINE;
+    closeFapSurface();
+    void load().finally(() => {
+      selectTargetRef.current(targetMachine, result.paneId, "terminal");
+    });
+  }, [closeFapSurface, fapMachineId, load, selectedMachineId, selectTargetRef]);
+
   const { selectedPane } = useSelectedPane({ snapshot, selectedPaneId });
   useScreenWakeLock(settings.keepScreenOn && locked === false && selectedPane !== null);
   const { selectedWorkspace, presentedPaneId } = useSelectedLayout({ selectedPane, snapshot, drawerOpen, selectedMachineId, selectedPaneId, setSelectedPaneId, setAutoSelected });
@@ -404,11 +473,11 @@ export function App() {
       finishPaneTiming(paneStorageId(selectedMachineId, selectedPaneId), () => paneContentPresented(contentKey) && !paneCovered());
   }, [contentKey, contentReady, dialogCover, drawerOpen, selectedMachineId, selectedPaneId]);
   const panePresence = useCallback((): PanePresence => !(locked === false && linkLanded && pendingFile.current === null && pendingCreate.current === null
-    && !drawerOpen && !settingsOpen && !newSessionOpen
+    && !drawerOpen && !settingsOpen && !newSessionOpen && !fapOpen
     && !(filesOpen && !filesDocked) && !machineDialog && !paletteOpen && !diffViewing && !(viewing && !fileDocked)
     && !dialogCover && !paneCovered()) ? "covered"
     : contentReady && paneContentPresented(contentKey) ? "front" : "loading",
-  [locked, linkLanded, drawerOpen, settingsOpen, newSessionOpen, filesOpen, filesDocked, machineDialog, paletteOpen, diffViewing, viewing, fileDocked, dialogCover, contentReady, contentKey]);
+  [locked, linkLanded, drawerOpen, settingsOpen, newSessionOpen, fapOpen, filesOpen, filesDocked, machineDialog, paletteOpen, diffViewing, viewing, fileDocked, dialogCover, contentReady, contentKey]);
   const activity = useSidebarActivityState(machines, selectedMachineId, presentedPaneId, panePresence, shareSeen);
   useAgentStateStamping(machines, activity);
 
@@ -637,7 +706,10 @@ export function App() {
   const stripInHeader = classicStripInHeader;
   // from 769px with a mouse the pane column ends in the Herdr app's status bar: where the pane is, its branch,
   // the connection.
-  const statusBarShown = wideScreen && keyboardLikely && selectedPane !== null && crumb !== null && !guideShown;
+  const statusBarShown = wideScreen && keyboardLikely && selectedPane !== null && crumb !== null && !guideShown && !fapOpen;
+  const fapHostConnected = chipConnected || (fapMachineId === undefined
+    ? localFreshness !== "unavailable" && health !== null
+    : machines.find((machine) => machine.id === fapMachineId)?.state === "connected");
   // one count per screen: More's dot when no status bar or drawer is shown
   const waitingDot = waitingInMore && !statusBarShown && !drawerModal;
   const moreLabel = waitingDot ? `${moreBase} · ${t("{count} waiting for you", { count: moreWaiting })}` : moreBase;
@@ -697,7 +769,8 @@ export function App() {
         toggleMore={toggleMore} closeMore={closeMore} moreGroup={moreGroup} closeMoreGroup={closeMoreGroup} moreWaiting={moreWaiting} groupItems={groupItems}
         moreItems={moreItems} chatShown={chatShown} preloadFiles={preloadFiles} phoneTabRow={phoneTabRow} workspaceTabCount={workspaceTabCount}
         stripInHeader={stripInHeader} statusBarShown={statusBarShown} waitingDot={waitingDot} moreLabel={moreLabel} moreCrumbPath={moreCrumbPath}
-        moreCrumbGoal={moreCrumbGoal} filesBeside={filesBeside} toggleFiles={toggleFiles} />
+        moreCrumbGoal={moreCrumbGoal} filesBeside={filesBeside} toggleFiles={toggleFiles}
+        fapAvailable={fapActivated} fapOpen={fapOpen} onToggleFap={toggleFapSurface} />
 
       <PanePressContext.Provider value={pressPane}>
       <div className="app-body">
@@ -707,7 +780,7 @@ export function App() {
           {listError && <div className="error-state" role="alert"><p>{listError}</p><button className="btn" onClick={() => void load()}>{t("Retry")}</button></div>}
           <RenderBoundary resetKey={null} fallback={(retry) => <RegionCrash message={t("The sidebar can't be shown.")} retry={retry} />}>
             <CrashProbe region="sidebar" />
-            <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} activity={activity} actions={actions} onSelect={selectTarget} closeDrawer={() => setDrawerOpen(false)} onUsageLogin={(paneId) => { selectTarget("local", paneId, "terminal"); void load(); }} onSetup={(machine, update = false) => { setUpdateRemote(update); setMachineDialog(machine); }} onNew={openNewOn}
+            <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} activity={activity} actions={actions} onSelect={(machineId, paneId) => { if (fapOpen) closeFapSurface(); selectTarget(machineId, paneId); }} closeDrawer={() => setDrawerOpen(false)} onUsageLogin={(paneId) => { selectTarget("local", paneId, "terminal"); void load(); }} onSetup={(machine, update = false) => { setUpdateRemote(update); setMachineDialog(machine); }} onNew={openNewOn}
               carrierLost={carrierLost === null ? null : { at: carrierLost, retry: () => void load() }}
               footerStart={setupRow} /></ReorderContext.Provider>
           </RenderBoundary>
@@ -744,7 +817,7 @@ export function App() {
         <PendingKeys pending={ownWindow ? [] : pendingKeys} onDecline={(id) => { void declinePendingKey(id).catch((error: unknown) => console.warn("Ovis: the device was not declined", error instanceof Error ? error.name : error)); }} />
         {removedNotices.length > 0 && <DeviceRemovedNotice events={removedNotices} onDismiss={dismissRemovedNotice} />}
         {setupGuide.guide === null && <FirstStartHints active={locked === false} />}
-        {setupGuide.guide !== null && <MachineContext.Provider value="local"><LazySurface mode="page" hidden={setupGuide.paused} onClose={setupGuide.close} resetKey={setupGuide.guide.step}><SetupGuide auth={auth} security={security} opensAll={machineSessions.peek("local")?.socket?.accountOpensAll() === true} onEnableAlerts={enableNotifications} settingsOpen={settingsOpen} pushOn={pushOn} sharedSettingsKnown={sharedSettingsKnown} notifications={notifications} hidden={setupGuide.paused} state={setupGuide.guide} dispatch={setupGuide.dispatch} onClose={setupGuide.close} onOpenSettings={(page) => { setSettingsLinkPage(page); setSettingsOpen(true); }}
+        {setupGuide.guide !== null && !fapOpen && <MachineContext.Provider value="local"><LazySurface mode="page" hidden={setupGuide.paused} onClose={setupGuide.close} resetKey={setupGuide.guide.step}><SetupGuide auth={auth} security={security} opensAll={machineSessions.peek("local")?.socket?.accountOpensAll() === true} onEnableAlerts={enableNotifications} settingsOpen={settingsOpen} pushOn={pushOn} sharedSettingsKnown={sharedSettingsKnown} notifications={notifications} hidden={setupGuide.paused} state={setupGuide.guide} dispatch={setupGuide.dispatch} onClose={setupGuide.close} onOpenSettings={(page) => { setSettingsLinkPage(page); setSettingsOpen(true); }}
           onOpenTelemetry={() => { setSettingsLinkPage("about"); setSettingsLinkSection("telemetry"); setSettingsOpen(true); }}
           // the tab was just made: picked before the roster has it, the pick would be released as a closed pane
           onOpenTerminal={(paneId) => { const at = picks.current; const latest = setupGuide.ticket(); void load().finally(() => { if (latest() && picks.current === at) selectTarget("local", paneId, "terminal"); }); }}
@@ -752,7 +825,27 @@ export function App() {
           onPaired={() => void loadHealth()}
           onOpened={(paneId, agentStarted) => { if (agentStarted) actions.agentStarted("local", paneId);
             if (agentStarted && setupGuide.guide?.reopened !== true) { try { armHints(window.localStorage); } catch {} } setupGuide.finish(() => selectTarget("local", paneId)); void load(); }} /></LazySurface></MachineContext.Provider>}
-        {guideShown ? null :
+        {fapOpen ? (
+          <div
+            className="fap-surface-host"
+            data-testid="fap-surface"
+            style={{ display: "flex", flex: "1 1 auto", flexDirection: "column", minWidth: 0, minHeight: 0 }}
+          >
+            <LazySurface mode="page" onClose={closeFapSurface} resetKey={`${fapMachineId ?? "local"}:${fapLink?.threadId ?? "list"}`}>
+              <FapThreadView
+                threadId={fapLink?.threadId}
+                bootId={health?.web_ui?.boot_id ?? "local"}
+                machineId={fapMachineId}
+                harness={fapLink?.harness}
+                cwd={fapLink?.cwd ?? selectedPane?.foreground_cwd ?? selectedPane?.cwd ?? undefined}
+                terminalConnected={fapHostConnected}
+                onSwitchToTerminal={closeFapSurface}
+                onHandoffComplete={handleFapHandoff}
+                onThreadChange={handleFapThreadChange}
+              />
+            </LazySurface>
+          </div>
+        ) : guideShown ? null :
         <AppPaneSlots
           apple={apple} settings={settings} resolvedEntry={resolvedEntry} auth={auth} machines={machines} selectedMachineId={selectedMachineId}
           selectedMachine={selectedMachine} snapshot={snapshot} viewOnly={viewOnly} selectedPaneId={selectedPaneId} terminalPeek={terminalPeek}

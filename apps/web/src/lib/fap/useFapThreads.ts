@@ -1,0 +1,367 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { JsonObject } from "../../../../../packages/fap-link/link.ts";
+import { getTransport, type Transport } from "../transport.ts";
+import {
+  createAgentsApi,
+  createWebOvisTransport,
+  type AgentsApi,
+  type FapLink,
+  type LinkUnavailable,
+  type OvisClient,
+} from "./link.ts";
+import { transportLinkSupport, type LinkSupportHandle } from "./support.ts";
+import type { FapConnectionStatus } from "./useFapThread.ts";
+
+export interface FapThreadSummary {
+  readonly id: string;
+  readonly title: string;
+  readonly harness?: string | undefined;
+  readonly status?: string | undefined;
+  readonly cwd?: string | undefined;
+  readonly model?: string | undefined;
+  readonly updatedAt?: string | undefined;
+}
+
+export interface CreateFapThreadInput {
+  readonly harness?: string | undefined;
+  readonly cwd?: string | undefined;
+  readonly name?: string | undefined;
+}
+
+export interface UseFapThreadsOptions {
+  readonly bootId: string;
+  readonly machineId?: string | undefined;
+  readonly harness?: string | undefined;
+  readonly cwd?: string | undefined;
+  readonly terminalConnected?: boolean | undefined;
+  readonly transport?: Transport | undefined;
+  readonly support?: LinkSupportHandle | undefined;
+  readonly client?: OvisClient | undefined;
+}
+
+export interface UseFapThreadsResult {
+  readonly connectionStatus: FapConnectionStatus;
+  readonly unavailable?: LinkUnavailable | undefined;
+  readonly readOnly: boolean;
+  readonly threads: readonly FapThreadSummary[];
+  readonly harnesses: readonly string[];
+  readonly loading: boolean;
+  readonly creating: boolean;
+  readonly error?: string | undefined;
+  readonly refresh: () => Promise<void>;
+  readonly createThread: (
+    input?: CreateFapThreadInput,
+  ) => Promise<{ readonly threadId: string; readonly harness?: string | undefined } | undefined>;
+  readonly clearError: () => void;
+  readonly retry: () => void;
+}
+
+const DEFAULT_HARNESSES: readonly string[] = ["claude", "codex", "opencode", "omo", "agy"];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function uniqueStrings(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0 || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+export function parseFapThreadList(result: JsonObject): FapThreadSummary[] {
+  const rawList = result["threads"] ?? result["items"] ?? result["data"];
+  if (!Array.isArray(rawList)) return [];
+  const out: FapThreadSummary[] = [];
+  const seen = new Set<string>();
+
+  for (const item of rawList) {
+    if (typeof item === "string") {
+      const id = nonEmptyString(item);
+      if (id === undefined || seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, title: id });
+      continue;
+    }
+    if (!isRecord(item)) continue;
+    const id = nonEmptyString(item["thread"]) ?? nonEmptyString(item["thread_id"]) ?? nonEmptyString(item["id"]);
+    if (id === undefined || seen.has(id)) continue;
+    seen.add(id);
+    const title =
+      nonEmptyString(item["name"]) ??
+      nonEmptyString(item["title"]) ??
+      nonEmptyString(item["label"]) ??
+      id;
+    const harness = nonEmptyString(item["harness"]) ?? nonEmptyString(item["agent"]);
+    const status = nonEmptyString(item["status"]) ?? nonEmptyString(item["state"]);
+    const cwd = nonEmptyString(item["cwd"]) ?? nonEmptyString(item["dir"]) ?? nonEmptyString(item["workspace"]);
+    const model = nonEmptyString(item["model"]);
+    const updatedAt =
+      nonEmptyString(item["updated_at"]) ??
+      nonEmptyString(item["at"]) ??
+      nonEmptyString(item["created_at"]);
+    out.push({ id, title, harness, status, cwd, model, updatedAt });
+  }
+
+  return out;
+}
+
+export function parseFapHarnessList(result: JsonObject, preferredHarness?: string): string[] {
+  const rawList = result["harnesses"] ?? result["items"] ?? result["data"];
+  const found: string[] = [];
+  if (Array.isArray(rawList)) {
+    for (const entry of rawList) {
+      if (typeof entry === "string") {
+        found.push(entry);
+      } else if (isRecord(entry)) {
+        const name =
+          nonEmptyString(entry["name"]) ??
+          nonEmptyString(entry["id"]) ??
+          nonEmptyString(entry["harness"]);
+        if (name !== undefined) found.push(name);
+      }
+    }
+  }
+  const base = found.length > 0 ? found : DEFAULT_HARNESSES;
+  return uniqueStrings([...(preferredHarness !== undefined ? [preferredHarness] : []), ...base]);
+}
+
+/**
+ * React hook for discovering and creating FAP agent threads via `@ovis/sdk` and `transportLinkSupport`.
+ * Used when `FapThreadView` is opened without a specific `threadId` (e.g., `?fap=1`).
+ */
+export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResult {
+  const {
+    bootId,
+    machineId,
+    harness: preferredHarness,
+    terminalConnected = true,
+    transport,
+    support,
+    client,
+  } = options;
+
+  const [connectionStatus, setConnectionStatus] = useState<FapConnectionStatus>("connecting");
+  const [unavailable, setUnavailable] = useState<LinkUnavailable | undefined>(undefined);
+  const [readOnly, setReadOnly] = useState(false);
+  const [threads, setThreads] = useState<readonly FapThreadSummary[]>([]);
+  const [harnesses, setHarnesses] = useState<readonly string[]>(() =>
+    uniqueStrings([...(preferredHarness !== undefined ? [preferredHarness] : []), ...DEFAULT_HARNESSES]),
+  );
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [attempt, setAttempt] = useState(0);
+
+  const agentsRef = useRef<AgentsApi | undefined>(undefined);
+  const offeredOpsRef = useRef<readonly string[]>([]);
+  const terminalConnectedRef = useRef(terminalConnected);
+  terminalConnectedRef.current = terminalConnected;
+
+  useEffect(() => {
+    let cancelled = false;
+    let ownedLink: FapLink | undefined;
+
+    agentsRef.current = undefined;
+    offeredOpsRef.current = [];
+    setConnectionStatus("connecting");
+    setUnavailable(undefined);
+    setReadOnly(false);
+    setLoading(true);
+    setError(undefined);
+
+    const activeTransport = transport ?? getTransport();
+    const activeSupport =
+      support ??
+      transportLinkSupport(
+        activeTransport,
+        () => terminalConnectedRef.current,
+        machineId !== undefined ? { machineId } : undefined,
+      );
+
+    void (async () => {
+      let agentsApi: AgentsApi;
+      let offeredOps: readonly string[] = [];
+
+      if (client !== undefined) {
+        const link = client.fapLink(machineId);
+        try {
+          const hello = await link.hello();
+          if (cancelled) return;
+          if (hello.access === "read") setReadOnly(true);
+          offeredOps = hello.ops;
+        } catch (err) {
+          if (cancelled) return;
+          setUnavailable({ reason: "lost" });
+          setConnectionStatus("unavailable");
+          setLoading(false);
+          setError(err instanceof Error ? err.message : "Failed to connect.");
+          return;
+        }
+        agentsApi =
+          machineId !== undefined && machineId !== "" && machineId !== "local"
+            ? client.machine(machineId).agents
+            : client.agents;
+      } else {
+        const result = await activeSupport.connect(bootId, machineId);
+        if (cancelled) {
+          if ("link" in result) void result.link.close();
+          return;
+        }
+        if ("unavailable" in result) {
+          setUnavailable(result.unavailable);
+          setConnectionStatus("unavailable");
+          setLoading(false);
+          return;
+        }
+        ownedLink = result.link;
+        try {
+          const hello = await result.link.hello();
+          if (cancelled) {
+            void result.link.close();
+            return;
+          }
+          if (hello.access === "read") setReadOnly(true);
+          offeredOps = hello.ops;
+        } catch {
+          if (cancelled) {
+            void result.link.close();
+            return;
+          }
+          setUnavailable({ reason: "lost" });
+          setConnectionStatus("unavailable");
+          setLoading(false);
+          void result.link.close();
+          return;
+        }
+        const sdkTransport = createWebOvisTransport(activeTransport);
+        agentsApi = createAgentsApi(sdkTransport, () => result.link, machineId);
+      }
+
+      if (cancelled) return;
+      agentsRef.current = agentsApi;
+      offeredOpsRef.current = offeredOps;
+      setConnectionStatus("connected");
+
+      const tasks: Promise<void>[] = [];
+
+      if (offeredOps.length === 0 || offeredOps.includes("thread_list")) {
+        tasks.push(
+          agentsApi
+            .list({ all: true })
+            .then((listResult) => {
+              if (cancelled) return;
+              setThreads(parseFapThreadList(listResult));
+            })
+            .catch((err) => {
+              if (cancelled) return;
+              setError(err instanceof Error && err.message.length > 0 ? err.message : "Failed to list threads.");
+            }),
+        );
+      }
+
+      if (offeredOps.includes("harnesses")) {
+        tasks.push(
+          agentsApi
+            .harnesses()
+            .then((harnessesResult) => {
+              if (cancelled) return;
+              setHarnesses(parseFapHarnessList(harnessesResult, preferredHarness));
+            })
+            .catch(() => undefined),
+        );
+      }
+
+      await Promise.all(tasks);
+      if (!cancelled) setLoading(false);
+    })();
+
+    return () => {
+      cancelled = true;
+      agentsRef.current = undefined;
+      if (ownedLink !== undefined) {
+        void ownedLink.close();
+      }
+    };
+  }, [bootId, machineId, preferredHarness, transport, support, client, attempt]);
+
+  const refresh = useCallback(async (): Promise<void> => {
+    const api = agentsRef.current;
+    if (api === undefined) return;
+    setLoading(true);
+    setError(undefined);
+    try {
+      const result = await api.list({ all: true });
+      setThreads(parseFapThreadList(result));
+    } catch (err) {
+      setError(err instanceof Error && err.message.length > 0 ? err.message : "Failed to refresh threads.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const createThread = useCallback(
+    async (
+      input?: CreateFapThreadInput,
+    ): Promise<{ readonly threadId: string; readonly harness?: string | undefined } | undefined> => {
+      const api = agentsRef.current;
+      if (api === undefined) return undefined;
+      setCreating(true);
+      setError(undefined);
+      try {
+        const harnessChoice = nonEmptyString(input?.harness) ?? nonEmptyString(preferredHarness);
+        const cwdChoice = nonEmptyString(input?.cwd);
+        const nameChoice = nonEmptyString(input?.name);
+        const created = await api.create({
+          ...(harnessChoice !== undefined ? { harness: harnessChoice } : {}),
+          ...(cwdChoice !== undefined ? { cwd: cwdChoice } : {}),
+          ...(nameChoice !== undefined ? { name: nameChoice } : {}),
+        });
+        const createdHarness =
+          nonEmptyString(created.result["harness"]) ?? harnessChoice;
+        return { threadId: created.thread.id, harness: createdHarness };
+      } catch (err) {
+        setError(err instanceof Error && err.message.length > 0 ? err.message : "Failed to create thread.");
+        return undefined;
+      } finally {
+        setCreating(false);
+      }
+    },
+    [preferredHarness],
+  );
+
+  const clearError = useCallback(() => {
+    setError(undefined);
+  }, []);
+
+  const retry = useCallback(() => {
+    support?.reset(bootId, machineId);
+    setAttempt((current) => current + 1);
+  }, [support, bootId, machineId]);
+
+  return {
+    connectionStatus,
+    unavailable,
+    readOnly,
+    threads,
+    harnesses,
+    loading,
+    creating,
+    error,
+    refresh,
+    createThread,
+    clearError,
+    retry,
+  };
+}

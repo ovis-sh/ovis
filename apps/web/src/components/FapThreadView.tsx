@@ -1,5 +1,5 @@
-import { useState, type FormEvent, type KeyboardEvent } from "react";
-import { ChevronDown, Square, Terminal } from "lucide-react";
+import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
+import { ArrowLeft, ChevronDown, Plus, RefreshCw, Square, Terminal } from "lucide-react";
 
 import "./FapThreadView.css";
 
@@ -9,14 +9,20 @@ import {
   type FapRequestItem,
   type FapUsageSnapshot,
   type HandoffMode,
+  type HandoffTerminalResult,
   type Json,
   type LinkUnavailable,
   type UseFapThreadOptions,
 } from "../lib/fap/useFapThread.ts";
+import { useFapThreads } from "../lib/fap/useFapThreads.ts";
 
-export interface FapThreadViewProps extends UseFapThreadOptions {
+export interface FapThreadViewProps extends Omit<UseFapThreadOptions, "threadId"> {
+  readonly threadId?: string | undefined;
+  readonly cwd?: string | undefined;
   readonly className?: string | undefined;
   readonly onSwitchToTerminal?: (() => void) | undefined;
+  readonly onHandoffComplete?: ((result: HandoffTerminalResult) => void) | undefined;
+  readonly onThreadChange?: ((threadId: string | undefined, harness?: string) => void) | undefined;
 }
 
 function formatCompactCount(count: number): string {
@@ -211,13 +217,286 @@ function RequestCard({
   );
 }
 
-/**
- * Coexisting structured Agent Surface component rendering a live V2 thread timeline,
- * instant model/reasoning pickers, usage badge, terminal handoff split button,
- * subagent cancellation, V2 approval/question request cards, and optimistic interrupt controls.
- */
-export function FapThreadView({ className, onSwitchToTerminal, ...options }: FapThreadViewProps) {
-  const thread = useFapThread(options);
+function FapUnavailableCard({
+  why,
+  onRetry,
+  onSwitchToTerminal,
+}: {
+  readonly why: LinkUnavailable | undefined;
+  readonly onRetry: () => void;
+  readonly onSwitchToTerminal?: (() => void) | undefined;
+}) {
+  const info = describeUnavailable(why);
+  return (
+    <section className="fap-unavailable" role="status" data-testid="fap-unavailable">
+      <h2 className="fap-unavailable-title">{info.title}</h2>
+      <p className="fap-unavailable-body">{info.body}</p>
+      {info.detail !== undefined && <p className="fap-unavailable-detail">{info.detail}</p>}
+      <div className="fap-unavailable-actions">
+        <button type="button" className="fap-btn" onClick={onRetry}>
+          Retry
+        </button>
+        {onSwitchToTerminal !== undefined && (
+          <button type="button" className="fap-btn fap-btn-primary" onClick={onSwitchToTerminal}>
+            Open Terminal View
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+interface FapThreadLauncherProps extends Omit<FapThreadViewProps, "threadId" | "onThreadChange" | "onHandoffComplete"> {
+  readonly onSelectThread: (threadId: string, harness?: string) => void;
+}
+
+function FapThreadLauncher({
+  className,
+  cwd: initialCwd,
+  harness: initialHarness,
+  onSwitchToTerminal,
+  onSelectThread,
+  bootId,
+  machineId,
+  terminalConnected,
+  transport,
+  support,
+  client,
+}: FapThreadLauncherProps) {
+  const directory = useFapThreads({
+    bootId,
+    machineId,
+    harness: initialHarness,
+    cwd: initialCwd,
+    terminalConnected,
+    transport,
+    support,
+    client,
+  });
+
+  const [selectedHarness, setSelectedHarness] = useState<string>(initialHarness ?? directory.harnesses[0] ?? "claude");
+  const [harnessTouched, setHarnessTouched] = useState(false);
+  const [cwdInput, setCwdInput] = useState<string>(initialCwd ?? "");
+
+  useEffect(() => {
+    if (harnessTouched) return;
+    if (initialHarness !== undefined && initialHarness.trim().length > 0) {
+      setSelectedHarness(initialHarness);
+    } else if (directory.harnesses.length > 0 && !directory.harnesses.includes(selectedHarness)) {
+      setSelectedHarness(directory.harnesses[0]!);
+    }
+  }, [directory.harnesses, harnessTouched, initialHarness, selectedHarness]);
+
+  const statusTag = directory.connectionStatus;
+  const statusLabel =
+    directory.connectionStatus === "unavailable"
+      ? "Unavailable"
+      : directory.connectionStatus === "connecting"
+        ? "Connecting..."
+        : "Connected";
+
+  const createDisabled = directory.connectionStatus !== "connected" || directory.readOnly || directory.creating;
+
+  const handleCreate = async (event: FormEvent) => {
+    event.preventDefault();
+    if (createDisabled) return;
+    const created = await directory.createThread({
+      harness: selectedHarness,
+      cwd: cwdInput.trim().length > 0 ? cwdInput.trim() : undefined,
+    });
+    if (created !== undefined) {
+      onSelectThread(created.threadId, created.harness);
+    }
+  };
+
+  return (
+    <div className={className ? `fap-thread ${className}` : "fap-thread"} data-testid="fap-launcher">
+      <header className="fap-header">
+        <div className="fap-header-identity">
+          <span className="fap-thread-title">Agent Link</span>
+          {machineId !== undefined && machineId !== "local" && (
+            <span className="fap-harness-badge">{machineId}</span>
+          )}
+          <span className="fap-status-pill" data-status={statusTag}>
+            {statusLabel}
+          </span>
+        </div>
+
+        <div className="fap-header-controls">
+          {directory.connectionStatus === "connected" && (
+            <button
+              type="button"
+              className="fap-btn"
+              disabled={directory.loading}
+              onClick={() => void directory.refresh()}
+            >
+              <RefreshCw size={13} aria-hidden="true" />
+              <span>{directory.loading ? "Refreshing..." : "Refresh"}</span>
+            </button>
+          )}
+          {onSwitchToTerminal !== undefined && (
+            <button
+              type="button"
+              className="fap-btn"
+              data-testid="fap-close-btn"
+              onClick={onSwitchToTerminal}
+            >
+              <ArrowLeft size={13} aria-hidden="true" />
+              <span>Back to Terminals</span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      {directory.readOnly && (
+        <div className="fap-banner fap-banner-readonly" role="status" data-testid="fap-readonly-banner">
+          <span>Read-only session: creating new agent threads is disabled.</span>
+        </div>
+      )}
+
+      {directory.error !== undefined && (
+        <div className="fap-banner fap-banner-error" role="alert">
+          <span>{directory.error}</span>
+          <button type="button" className="fap-banner-action" onClick={directory.clearError}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <main className="fap-timeline">
+        {directory.connectionStatus === "unavailable" ? (
+          <FapUnavailableCard
+            why={directory.unavailable}
+            onRetry={directory.retry}
+            onSwitchToTerminal={onSwitchToTerminal}
+          />
+        ) : (
+          <div className="fap-launcher-body">
+            <form
+              className="fap-launcher-create"
+              data-testid="fap-create-form"
+              onSubmit={(event) => void handleCreate(event)}
+            >
+              <label className="fap-picker">
+                <span>Harness</span>
+                <select
+                  className="fap-select"
+                  aria-label="Harness"
+                  data-testid="fap-harness-select"
+                  value={selectedHarness}
+                  disabled={createDisabled}
+                  onChange={(event) => {
+                    setHarnessTouched(true);
+                    setSelectedHarness(event.target.value);
+                  }}
+                >
+                  {directory.harnesses.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="fap-launcher-cwd">
+                <span className="fap-picker">Directory</span>
+                <input
+                  type="text"
+                  className="fap-request-input"
+                  aria-label="Working directory"
+                  data-testid="fap-cwd-input"
+                  placeholder="Optional working directory"
+                  value={cwdInput}
+                  disabled={createDisabled}
+                  onChange={(event) => setCwdInput(event.target.value)}
+                />
+              </label>
+
+              <button
+                type="submit"
+                className="fap-btn fap-btn-primary"
+                data-testid="fap-new-thread-btn"
+                disabled={createDisabled}
+              >
+                <Plus size={13} aria-hidden="true" />
+                <span>{directory.creating ? "Creating..." : "New Thread"}</span>
+              </button>
+            </form>
+
+            <section className="fap-launcher-list" aria-label="Agent threads" data-testid="fap-thread-list">
+              <div className="fap-launcher-list-head">
+                <h2 className="fap-launcher-heading">Threads</h2>
+                <span className="fap-launcher-count">{directory.threads.length}</span>
+              </div>
+
+              {directory.loading && directory.threads.length === 0 ? (
+                <div className="fap-empty">
+                  {directory.connectionStatus === "connecting" ? "Connecting to agent link..." : "Loading threads..."}
+                </div>
+              ) : directory.threads.length === 0 ? (
+                <div className="fap-empty">No active agent threads yet. Create one above to start.</div>
+              ) : (
+                <div className="fap-thread-rows">
+                  {directory.threads.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="fap-thread-row"
+                      data-testid="fap-thread-item"
+                      data-thread-id={item.id}
+                      onClick={() => onSelectThread(item.id, item.harness)}
+                    >
+                      <div className="fap-thread-row-main">
+                        <span className="fap-thread-row-title">{item.title}</span>
+                        {item.cwd !== undefined && <span className="fap-thread-row-cwd">{item.cwd}</span>}
+                      </div>
+                      <div className="fap-thread-row-meta">
+                        {item.harness !== undefined && <span className="fap-harness-badge">{item.harness}</span>}
+                        {item.status !== undefined && (
+                          <span className="fap-status-pill" data-status={item.status}>
+                            {item.status}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
+interface FapActiveThreadViewProps extends UseFapThreadOptions {
+  readonly className?: string | undefined;
+  readonly onSwitchToTerminal?: (() => void) | undefined;
+  readonly onHandoffComplete?: ((result: HandoffTerminalResult) => void) | undefined;
+  readonly onBackToThreads?: (() => void) | undefined;
+}
+
+function FapActiveThreadView({
+  className,
+  onSwitchToTerminal,
+  onHandoffComplete,
+  onBackToThreads,
+  onTerminalHandoff,
+  ...options
+}: FapActiveThreadViewProps) {
+  const handleTerminalHandoff = useCallback(
+    (result: HandoffTerminalResult) => {
+      onTerminalHandoff?.(result);
+      onHandoffComplete?.(result);
+    },
+    [onTerminalHandoff, onHandoffComplete],
+  );
+
+  const thread = useFapThread({
+    ...options,
+    onTerminalHandoff: handleTerminalHandoff,
+  });
   const { state } = thread;
   const [draft, setDraft] = useState("");
   const [handoffOpen, setHandoffOpen] = useState(false);
@@ -269,9 +548,20 @@ export function FapThreadView({ className, onSwitchToTerminal, ...options }: Fap
   };
 
   return (
-    <div className={className ? `fap-thread ${className}` : "fap-thread"}>
+    <div className={className ? `fap-thread ${className}` : "fap-thread"} data-testid="fap-thread-view">
       <header className="fap-header">
         <div className="fap-header-identity">
+          {onBackToThreads !== undefined && (
+            <button
+              type="button"
+              className="fap-btn fap-btn-compact"
+              data-testid="fap-threads-back-btn"
+              onClick={onBackToThreads}
+            >
+              <ArrowLeft size={13} aria-hidden="true" />
+              <span>Threads</span>
+            </button>
+          )}
           {options.harness !== undefined && <span className="fap-harness-badge">{options.harness}</span>}
           <span className="fap-thread-title">{state.title ?? options.threadId}</span>
           <span className="fap-status-pill" data-status={statusTag}>
@@ -375,6 +665,17 @@ export function FapThreadView({ className, onSwitchToTerminal, ...options }: Fap
               </div>
             )}
           </div>
+
+          {onSwitchToTerminal !== undefined && (
+            <button
+              type="button"
+              className="fap-btn fap-btn-compact"
+              data-testid="fap-close-btn"
+              onClick={onSwitchToTerminal}
+            >
+              Back to Terminals
+            </button>
+          )}
         </div>
       </header>
 
@@ -393,28 +694,11 @@ export function FapThreadView({ className, onSwitchToTerminal, ...options }: Fap
 
       <main className="fap-timeline">
         {thread.connectionStatus === "unavailable" ? (
-          <section className="fap-unavailable" role="status" data-testid="fap-unavailable">
-            {(() => {
-              const info = describeUnavailable(thread.unavailable);
-              return (
-                <>
-                  <h2 className="fap-unavailable-title">{info.title}</h2>
-                  <p className="fap-unavailable-body">{info.body}</p>
-                  {info.detail !== undefined && <p className="fap-unavailable-detail">{info.detail}</p>}
-                  <div className="fap-unavailable-actions">
-                    <button type="button" className="fap-btn" onClick={thread.retry}>
-                      Retry
-                    </button>
-                    {onSwitchToTerminal !== undefined && (
-                      <button type="button" className="fap-btn fap-btn-primary" onClick={onSwitchToTerminal}>
-                        Open Terminal View
-                      </button>
-                    )}
-                  </div>
-                </>
-              );
-            })()}
-          </section>
+          <FapUnavailableCard
+            why={thread.unavailable}
+            onRetry={thread.retry}
+            onSwitchToTerminal={onSwitchToTerminal}
+          />
         ) : (
           <>
             {state.plans.map((plan) => (
@@ -578,5 +862,76 @@ export function FapThreadView({ className, onSwitchToTerminal, ...options }: Fap
         </form>
       </footer>
     </div>
+  );
+}
+
+/**
+ * Coexisting structured Agent Surface component rendering either a thread directory + 1-click
+ * launcher (when `threadId` is omitted, e.g. `?fap=1`) or a live V2 thread timeline with
+ * instant model/reasoning pickers, usage badge, terminal handoff split button, subagent
+ * cancellation, V2 approval/question request cards, and optimistic interrupt controls.
+ */
+export function FapThreadView({
+  threadId,
+  harness,
+  cwd,
+  className,
+  onSwitchToTerminal,
+  onHandoffComplete,
+  onThreadChange,
+  ...rest
+}: FapThreadViewProps) {
+  const [selected, setSelected] = useState<{ readonly id?: string | undefined; readonly harness?: string | undefined }>(
+    () => ({ id: threadId, harness }),
+  );
+  const [openedFromLauncher, setOpenedFromLauncher] = useState(threadId === undefined);
+
+  useEffect(() => {
+    setSelected((prev) =>
+      prev.id === threadId && prev.harness === harness ? prev : { id: threadId, harness },
+    );
+  }, [threadId, harness]);
+
+  const activeThreadId = selected.id;
+  const activeHarness = selected.harness ?? harness;
+
+  const handleSelectThread = useCallback(
+    (nextThreadId: string, nextHarness?: string) => {
+      const resolvedHarness = nextHarness ?? harness;
+      setOpenedFromLauncher(true);
+      setSelected({ id: nextThreadId, harness: resolvedHarness });
+      onThreadChange?.(nextThreadId, resolvedHarness);
+    },
+    [harness, onThreadChange],
+  );
+
+  const handleBackToThreads = useCallback(() => {
+    setSelected({ id: undefined, harness });
+    onThreadChange?.(undefined, harness);
+  }, [harness, onThreadChange]);
+
+  if (activeThreadId === undefined) {
+    return (
+      <FapThreadLauncher
+        {...rest}
+        harness={activeHarness}
+        cwd={cwd}
+        className={className}
+        onSwitchToTerminal={onSwitchToTerminal}
+        onSelectThread={handleSelectThread}
+      />
+    );
+  }
+
+  return (
+    <FapActiveThreadView
+      {...rest}
+      threadId={activeThreadId}
+      harness={activeHarness}
+      className={className}
+      onSwitchToTerminal={onSwitchToTerminal}
+      onHandoffComplete={onHandoffComplete}
+      onBackToThreads={openedFromLauncher || onThreadChange !== undefined ? handleBackToThreads : undefined}
+    />
   );
 }

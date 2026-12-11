@@ -488,4 +488,114 @@ describe("FapThreadView", () => {
     expect(handoffToggleBtn).toBeDefined();
     expect(handoffToggleBtn!.disabled).toBe(true);
   });
+
+  it("lists existing threads and creates a new thread when mounted without a threadId", async () => {
+    page = openPage("https://ovis.test/");
+    const sockets: ReturnType<typeof fakeSocket>[] = [];
+    const selectedEvents: Array<{ threadId: string | undefined; harness?: string }> = [];
+    let switched = false;
+
+    const support = linkSupport(
+      () => {
+        const next = fakeSocket();
+        sockets.push(next);
+        queueMicrotask(() => next.open());
+        return next.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+
+    await page.render(
+      createElement(FapThreadView, {
+        bootId: "boot-launcher",
+        harness: "codex",
+        cwd: "/work/project",
+        support,
+        onThreadChange: (threadId, harness) => {
+          selectedEvents.push({ threadId, harness });
+        },
+        onSwitchToTerminal: () => {
+          switched = true;
+        },
+      }),
+    );
+
+    const launcherSocket = sockets[0]!;
+    const helloFrame = await launcherSocket.next();
+    await act(async () => {
+      launcherSocket.answer({
+        jsonrpc: "2.0",
+        id: helloFrame["id"],
+        result: {
+          ...HELLO_OPERATE,
+          ops: [...HELLO_OPERATE.ops, "thread_list", "thread_create", "harnesses"],
+        },
+      });
+    });
+
+    const firstCall = await launcherSocket.next();
+    const secondCall = await launcherSocket.next();
+    const calls = [firstCall, secondCall];
+    const listCall = calls.find((frame) => (frame["params"] as { op?: string } | undefined)?.op === "thread_list");
+    const harnessesCall = calls.find((frame) => (frame["params"] as { op?: string } | undefined)?.op === "harnesses");
+    expect(listCall).toBeDefined();
+    expect(harnessesCall).toBeDefined();
+
+    await act(async () => {
+      launcherSocket.answer({
+        jsonrpc: "2.0",
+        id: listCall!["id"],
+        result: {
+          kind: "ok",
+          threads: [
+            { thread: "thr-existing", name: "Existing Thread", harness: "claude", status: "idle", cwd: "/work/old" },
+          ],
+        },
+      });
+      launcherSocket.answer({
+        jsonrpc: "2.0",
+        id: harnessesCall!["id"],
+        result: {
+          kind: "ok",
+          harnesses: [{ name: "claude" }, { name: "codex" }],
+        },
+      });
+    });
+
+    expect(page.container.querySelector('[data-testid="fap-launcher"]')).not.toBeNull();
+    expect(page.container.textContent).toContain("Existing Thread");
+
+    const createBtn = page.container.querySelector<HTMLButtonElement>('[data-testid="fap-new-thread-btn"]')!;
+    expect(createBtn.disabled).toBe(false);
+    await act(async () => {
+      createBtn.click();
+    });
+
+    const createCall = await launcherSocket.next();
+    expect(createCall).toMatchObject({
+      method: "call",
+      params: {
+        op: "thread_create",
+        params: { harness: "codex", cwd: "/work/project" },
+      },
+    });
+
+    await act(async () => {
+      launcherSocket.answer({
+        jsonrpc: "2.0",
+        id: createCall["id"],
+        result: { kind: "ok", thread: "thr-new-1", harness: "codex" },
+      });
+    });
+
+    expect(selectedEvents).toEqual([{ threadId: "thr-new-1", harness: "codex" }]);
+    expect(page.container.querySelector('[data-testid="fap-thread-view"]')).not.toBeNull();
+
+    const closeBtn = page.container.querySelector<HTMLButtonElement>('[data-testid="fap-close-btn"]')!;
+    await act(async () => {
+      closeBtn.click();
+    });
+    expect(switched).toBe(true);
+  });
 });
