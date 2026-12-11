@@ -39,7 +39,6 @@ if (process.env.FIXTURE_BUILD_HANGS) {
   fs.writeFileSync(out + "/partial", "");
   fs.writeFileSync(process.env.FIXTURE_BUILD_HANGS, String(process.pid));
   setInterval(() => fs.writeFileSync(out + "/partial", String(Date.now())), 50);
-  return;
 }
 const out = process.argv[process.argv.indexOf("--outDir") + 1];
 fs.mkdirSync(out + "/assets", { recursive: true });
