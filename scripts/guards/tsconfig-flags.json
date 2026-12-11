@@ -1,8 +1,5 @@
 {
-  "withoutExactOptionalPropertyTypes": [
-    "tsconfig.json",
-    "tsconfig.tools.json"
-  ],
+  "withoutExactOptionalPropertyTypes": [],
   "exceptions": {
     "packages/crypto/vendor/paseo-e2ee/tsconfig.json": {
       "reason": "A vendored fork of getpaseo/paseo's packages/relay, kept as upstream writes it.",
