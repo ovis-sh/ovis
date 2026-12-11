@@ -95,11 +95,12 @@ doesn't retry with the classical offer alone; a PC that fails to handle a well-f
 closes the carrier and never answers classically in its place.
 
 **Turning suite 2 off on a PC.** Set `OVIS_RELAY_SUITE2=0` in the environment of the PC's Ovis
-server. The PC reads it once per connection, when the hello arrives, so it takes effect on the next
-connection with no restart. With it, the PC answers every phone on suite 1 and signs a suite record
-that lists only suite 1. There's no setting for it in the app. Phones that had suite 2 with that PC
-show the notice once ([What you see](#what-you-see-when-security-changes)). Unset, the PC accepts
-suites 2 and 1.
+server. The PC reads the running server's environment once per connection, when the hello arrives.
+A service file or a shell's environment isn't the running server's, so a change there takes effect
+once the server restarts with it. With it, the PC answers every phone on suite 1 and, when it can
+issue one, signs a suite record that lists only suite 1. There's no setting for it in the app.
+Phones that had suite 2 with that PC show the notice until someone presses OK on it
+([What you see](#what-you-see-when-security-changes)). Unset, the PC accepts suites 2 and 1.
 
 ### The strip check
 
@@ -128,12 +129,21 @@ pairs on the provisional `WELCOME`, its `AUTH` or `PAIR` too.
 
 ### The signed suite record
 
-With the digest, the PC's final `WELCOME` carries `suite_record`: the suites this PC accepts,
-strongest first, with a sequence number that never goes down, signed with an Ed25519 key the PC
-derives from its relay key (`packages/crypto/suite-record.ts`). The PC keeps its side in
-`relay/suites.json` in its state folder; resetting the relay identity deletes it. The phone checks
-the record (well formed, names this `server_id`, a strict signature by its own key) and stores it
-with the pairing. A record that fails the check is logged and ignored.
+With the digest, the PC's final `WELCOME` normally carries `suite_record`: the suites this PC
+accepts, strongest first, with a sequence number, signed with an Ed25519 key the PC derives from its
+relay key (`packages/crypto/suite-record.ts`). The PC keeps its side in `relay/suites.json` in its
+state folder; resetting the relay identity deletes it. If the PC can't issue a valid sequence number,
+it sends the digest without a record.
+
+The sequence normally doesn't go down: a running PC never signs one below the highest it signed
+since it started. After a restart it can go lower: an older copy of the file put back while the PC
+was off, a write that was lost, or a file that couldn't be read (the number then starts again from
+the clock). The PC logs the last two.
+
+The phone checks the record (well formed, names this `server_id`, a strict signature by its own key)
+and stores it with the pairing. A valid record with a lower sequence is logged and stored too. A
+record that fails the check is logged and ignored. A missing record or a lower sequence doesn't
+touch the strip check, which rests on the digest alone.
 
 Nothing decides on the record today, and it never refuses a connection. Inside the channel the
 channel already proves the PC, so the signature adds no protection against a relay. It exists so a
@@ -148,7 +158,7 @@ connection:
 | --- | --- | --- |
 | The relay stripped the offer (`4012`) | the blocked screen, below | unchanged |
 | An older PC (no digest) on a weaker suite than before | one line: "Security downgraded. Update Ovis on {name}." On every connection until the PC is updated | unchanged, so updating the PC brings suite 2 back with no new pairing |
-| The digest matched, on a weaker suite than before | one line: "{name} turned off stronger encryption." Once | lowered to the new suite |
+| The digest matched, on a weaker suite than before | one line: "{name} turned off stronger encryption." Until someone presses OK | lowered to the new suite |
 | The phone left suite 2 out by its own choice | nothing | unchanged |
 | Anything else | nothing | the stronger of the two |
 
@@ -194,8 +204,11 @@ What they give is about erasure, and it starts when the erasing is done, not whe
 resume is accepted. Take a generation whose resume was confirmed. Once the secret it started from,
 its own traffic keys and every copy that could give them again are erased on a device, a later copy
 of that device's memory doesn't open that generation's records. The same holds for the first
-carrier, whose keys came from the handshake, and for each earlier epoch of a direction once rekey
-has replaced its key.
+carrier, whose keys came from the handshake. An earlier epoch of a direction is protected under the
+same condition: rekey replacing its key isn't enough on its own. Every copy that could give that key
+again has to be erased too, the resume secret its carrier started from included. The PC can keep
+that secret as the base after it retires a carrier that was accepted and never confirmed, and while
+it does, the base gives that carrier's keys and every later epoch again.
 
 What they don't cover:
 
@@ -1017,15 +1030,24 @@ the relay doesn't pass close codes from one side to the other:
 | `4010` | `stale_generation` | the request is genuine but not newer than the last one the PC accepted: a replay, an older attempt, or another lane of the attempt it just accepted |
 | `4011` | `unknown_session` | everything else: the session expired, was evicted or closed, the PC restarted, the device was revoked, the MAC verifies under no secret the PC still holds, or the message is malformed |
 
-A refusal isn't authenticated, so it ends only the lane it arrived on. A replayed request gets
-`4010` while the secret it was made under is still held and `4011` once it's erased; a relay that
-carried a request can learn roughly when the resume was settled that way, and nothing more.
+A refusal isn't authenticated, so it ends only the lane it arrived on. A valid request sent again on
+a new carrier gets `4010` while the secret that authenticated it is still held and `4011` once it's
+erased; a relay that carried a request can learn roughly when the resume was settled that way, and
+nothing more. The same bytes again on the carrier that accepted them get the cached answer again,
+while that carrier is still attached and unconfirmed and before both the session's deadline and the
+carrier's cutoff. That never makes a second accept.
 
 **Attempts and the wait.** One attempt has one deadline on the phone: 5 s for the answer and the
-proof together, whichever carriers race. An attempt that misses (no answer, or no proof in time) is
-followed by at most one recovery attempt over the direct carriers alone, when a direct socket opened.
-The wait before that recovery attempt is up to 5 s per missed attempt, so up to 10 s of attempt
-budgets when a direct socket first opens in the second miss. That's a latency, not a bound on the
+proof together, whichever carriers race. An attempt misses when it reached the PC (the relay said
+the PC is there, a direct socket opened, or an answer passed its checks) and didn't resume the
+session. An attempt that never reached the PC isn't a miss. After two misses the phone does a full
+handshake, with one exception that comes first: one recovery attempt per suspension, over the
+direct carriers alone. It follows the first miss in which a direct socket opened, or a second miss
+that cut a direct lane still opening, and it's the suspension's last attempt. A single `4011` ends
+only its lane; the phone goes to a full handshake at once when every lane of an attempt got `4011`.
+The wait before the recovery attempt is up to 5 s per missed attempt, so up to 10 s of attempt
+budgets when a direct socket first opens in the second miss, or when a direct open was cut twice.
+That's a latency, not a bound on the
 whole reconnect (pauses between attempts and the recovery attempt itself come on top), and not a
 promise that the recovery attempt then resumes. While the phone waits, the PC's window can run out
 (it's fixed, and can have less than 5 s left when the miss begins), the late-action margin below can
@@ -1040,9 +1062,12 @@ device, a role change, a link to another key or stopping the relay ends a suspen
 and a later resume gets `4011`.
 
 **A pane that kept printing.** While a device is away its terminal sockets are marked away, so it
-never pauses a pane another viewer is watching. A pane that prints less than 256 KiB during the gap
-arrives after the resume with no repaint. One that floods past the limits repaints once, on the
-device that was away, and other viewers notice nothing.
+never pauses a pane another viewer is watching. The pane arrives after the resume with no repaint
+as long as the device's stream stays within the existing output limits
+([terminal flow control](terminal-flow-control.md)). They count what was already pending for that
+viewer and how long it has stalled, not only what the pane printed during the gap, so a viewer
+already near a limit can be stopped even when the pane prints little. One that passes the limits
+repaints once, on the device that was away, and other viewers notice nothing.
 
 **Actions that were on their way.** Nothing the user did may take effect later unannounced. Before
 each attempt the app checks the gap since a carrier last delivered a record: when it's over 2 s and
@@ -1297,10 +1322,10 @@ side to the other, so a refusal the other end has to read also travels as a mess
 
 | Code | Sent by | Meaning |
 | --- | --- | --- |
-| `4002` | the phone | the protected handshake failed, on either suite; also a ready that carries both answers, or a suite the phone didn't offer. A failure on the PC's side closes the carrier instead, which the phone sees as a failed open |
+| `4002` | the phone or the PC | the protected handshake failed. The phone sends it on either suite, also for a ready that carries both answers or a suite the phone didn't offer. The PC's handshake guard sends it for a hello whose bytes it can't keep as they came, a handshake message over its size, or handshake traffic over its budget. A handshake the PC's Noise code refuses is a different path, which the phone sees as a failed open |
 | `4003` | the phone | a record failed its check |
 | `4010` | the PC, after `e2ee_resume_refused` | `stale_generation`: a genuine resume request that isn't newer than the last accepted one ([Resuming a session](#resuming-a-session)) |
-| `4011` | the PC, after `e2ee_resume_refused` | `unknown_session`: any other refused resume; the phone then does a full handshake |
+| `4011` | the PC, after `e2ee_resume_refused` | `unknown_session`: any other refused resume. It ends its lane; the phone does a full handshake when every lane of an attempt got it ([Resuming a session](#resuming-a-session)) |
 | `4012` | the phone | `offer_changed`: the PC's `hello_sha256` isn't the hello this phone sent ([The strip check](#the-strip-check)) |
 
 The relay closes the PC's own sockets with `4401` when its proof is missing, its key doesn't match
@@ -1376,8 +1401,8 @@ can be apart.
   | 0.5.16 or 0.5.0 | this release | as before, byte for byte: suite 1, no rekey, no resume, no new `WELCOME` keys |
   | this release | 0.5.16 or 0.5.0 | suite 1; the PC ignores the `ovis` offer. "Security downgraded. Update Ovis on …" if this phone had suite 2 with that PC before |
   | this release | this release | suite 2, rekey, resume, the digest and the record |
-  | this release | this release, `OVIS_RELAY_SUITE2=0` | suite 1 with rekey and resume; "… turned off stronger encryption." once if this phone had suite 2 before |
-  | this release, holding a session | rolled back meanwhile | the resume gets no answer; after two missed attempts the app does a full handshake and connects on suite 1 |
+  | this release | this release, `OVIS_RELAY_SUITE2=0` | suite 1 with rekey and resume; "… turned off stronger encryption." until OK is pressed, if this phone had suite 2 before |
+  | this release, holding a session | rolled back meanwhile | the resume gets no answer; after two quick missed attempts, or after the one recovery attempt over the direct carriers when a direct socket opened in a miss, the app does a full handshake and connects on suite 1 |
 
   The compatibility tests run the 0.5.16 and 0.5.0 builds' own client and host code against this
   release's, both ways (`apps/host/relay/compat-tags.contract.test.ts`,

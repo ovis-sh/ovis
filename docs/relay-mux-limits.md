@@ -104,15 +104,23 @@ socket buffers, or whole-file blobs owned by the application.
 
 A session that can be resumed ([Resuming a session](relay.md#resuming-a-session)) keeps a copy of
 every counted frame it has sent until the peer acknowledges it, so it can send again what the peer
-didn't get. That buffer is the protected-wire flight above and nothing more: the engine submits a
-frame only while unacknowledged flight stays within 424 KiB, so the copies are at most 424 KiB of
-wire cost per direction. `RECEIVED` isn't counted or copied. If the resume adapter ever sees more
-than the flight allows (over 424 KiB, or over 8,190 frames), it turns resume off for that session, and a lost carrier then ends the
-session as it did before; it never drops a frame quietly.
+didn't get. The protected-wire flight above bounds those copies from above: the engine submits a
+frame only while unacknowledged flight stays within 424 KiB, and it charges each frame its
+protected-wire cost plus the routing overhead, never less than the frame's encoded length. So the
+copies hold at most 424 KiB of encoded frames per direction. `RECEIVED` isn't counted or copied. The
+resume adapter checks its copies itself, in encoded frame bytes and in frames: over 424 KiB or over
+8,190 frames, it turns resume off for that session, and a lost carrier then ends the session as it
+did before; it never drops a frame quietly.
 
 While a session is suspended, output keeps going into the queues that hold it for any slow client:
-the 4 MiB outgoing mux queue and 1 MiB per socket on the PC. Nothing else grows. Live and suspended
-sessions share the PC's session limits (8 in all, 4 per device), and a suspended one gives way first.
+the 4 MiB outgoing mux queue, and per terminal the PC's output window, which ends a viewer's stream
+once 1 MiB of its output is pending (`4008`). That 1 MiB isn't the virtual socket's own cap: its send
+check allows 1 MiB plus a 64 MiB allowance for one large reply, within the mux limits above. Nothing
+else grows. Live and suspended sessions share the PC's session limits: up to 4 chosen sessions per
+device, whose oldest gives way, plus up to 3 racing carriers per device not chosen yet, and 8 in
+all. Past 8, a device already at its 4 still gets in, since its own oldest gives way; any other
+newcomer first takes the place of a suspended session, oldest first, and is refused only when none
+is left.
 Per session, the PC also keeps the resume secret (32 bytes), a second candidate between an accepted
 resume and its confirmation (at most until the window ends), two 32-byte MAC keys per candidate, the
 16-byte session id, and the last request and answer (about 250 and 190 bytes) while a carrier is
