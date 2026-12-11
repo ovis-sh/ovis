@@ -624,18 +624,25 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   // deliverySnapshot, readRawSnapshot, completions.readSnapshot, finishes.snapshot, gjcChanged, or drainPending.
   const passiveSnapshot = async (): Promise<SessionSnapshot> => {
     if (stopped) throw new HerdrError("connect_failed", "The status hub stopped");
-    const { identity, current } = lifetime.checkpoint();
-    if (identity === null && lifetime.known !== null) {
-      const epoch = lifetime.epoch, roster = await sessionSnapshot();
-      return lifetime.observe() === null && lifetime.epoch === epoch ? roster : passiveSnapshot();
-    }
+    // The identity is sampled, never observed: a replacement this read is first to notice runs none of the resets (one
+    // holds and clears the pending queue). Until an active read observes it, the roster is answered as herdr gives it,
+    // with none of the replaced runtime's overlays; so is an unidentified one.
+    const before = lifetime.sample();
+    const settled = () => {
+      const now = lifetime.sample();
+      return now.identity === lifetime.known && now.identity === before.identity && now.epoch === before.epoch;
+    };
+    if (!settled()) return sessionSnapshot();
     const order = options.orderSequence?.read();
     const raw = await sessionSnapshot();
     if (stopped) throw new HerdrError("connect_failed", "The status hub stopped");
-    if (!current()) return passiveSnapshot();
+    if (!settled()) return raw;
+    const identity = before.identity;
     const named = failedRests(ownStatus.apply(raw));
+    // A wait the roster reports now is never hidden behind an older recorded status: a passive read commits nothing, so
+    // it cannot tell a newer event from a stale one, and the fresh blocked wins.
     const projectedStatus = (pane: { pane_id: string; agent?: string | null; agent_status: AgentStatus }): AgentStatus =>
-      completions.current(pane.pane_id) ?? resting(pane.pane_id, pane.agent, pane.agent_status);
+      pane.agent_status === "blocked" ? "blocked" : completions.current(pane.pane_id) ?? resting(pane.pane_id, pane.agent, pane.agent_status);
     const passiveFailed = (pane: { pane_id: string; agent?: string | null; agent_status: AgentStatus }): boolean => {
       if (pane.agent_status !== "blocked" && toldFailures.get(pane.pane_id)?.agent === pane.agent) return true;
       if (pane.agent_status !== "idle") return false;

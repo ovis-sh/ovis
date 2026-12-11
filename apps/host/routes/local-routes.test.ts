@@ -67,8 +67,11 @@ describe("GET /api/session passive roster projection (A3-1)", () => {
   afterEach(() => {
     for (const spy of spies.splice(0).reverse()) spy.mockRestore();
   });
+  const ownerAccess: Access = { level: "full", via: "token", role: "drive" };
+  const watchAccess: Access = { level: "full", via: "device", role: "watch" };
 
-  it("returns the SessionSnapshot roster on ?passive=1 and for watch callers without dispatching queued pane input on a Letta title ready transition", async () => {
+  /** A Letta pane seen working, with one message queued behind its turn, on the runtime `identify` names. */
+  async function lettaQueued(identify: () => string | null) {
     const baseCaps = runtimeCapabilities.capabilities();
     spies.push(spyOn(runtimeCapabilities, "capabilities").mockReturnValue({ ...baseCaps, agents: "reported" }));
 
@@ -107,7 +110,7 @@ describe("GET /api/session passive roster projection (A3-1)", () => {
       TYPED_SETTLE_MS: 0,
     });
 
-    h = hub(undefined, delivery.pending as never, delivery.drainPending, () => "herdr-letta-passive-test");
+    h = hub(undefined, delivery.pending as never, delivery.drainPending, identify);
 
     spies.push(
       spyOn(herdr, "paneRead").mockResolvedValue({ text: "" } as never),
@@ -151,16 +154,18 @@ describe("GET /api/session passive roster projection (A3-1)", () => {
     const submitResult = frames.find((frame) => frame.type === "submit-result" && frame.id === 1);
     expect(submitResult).toMatchObject({ ok: true, pending: { state: "queued" } });
     expect(dispatched).toEqual([]);
-
-    // 3. Letta's title transitions from busy ("⠋ Tutor") to ready ("Tutor").
-    h.herdrSays({ ...lettaPane, terminal_title: "Tutor" });
-
     const core = {
       clientSnapshot: () => h.status.clientSnapshot(),
       passiveSnapshot: () => h.status.passiveSnapshot(),
     };
-    const ownerAccess: Access = { level: "full", via: "token", role: "drive" };
-    const watchAccess: Access = { level: "full", via: "device", role: "watch" };
+    return { h, delivery, dispatched, firstDispatched, lettaPane, core };
+  }
+
+  it("returns the SessionSnapshot roster on ?passive=1 and for watch callers without dispatching queued pane input on a Letta title ready transition", async () => {
+    const { h, delivery, dispatched, firstDispatched, lettaPane, core } = await lettaQueued(() => "herdr-letta-passive-test");
+
+    // 3. Letta's title transitions from busy ("⠋ Tutor") to ready ("Tutor").
+    h.herdrSays({ ...lettaPane, terminal_title: "Tutor" });
 
     // 4a. GET /api/session?passive=1 (as owner) returns the full SessionSnapshot shape and dispatches ZERO input.
     const passiveOwnerResponse = await localRoutes(makeSessionRoute("/api/session?passive=1", ownerAccess, core));
@@ -193,5 +198,46 @@ describe("GET /api/session passive roster projection (A3-1)", () => {
     expect((activeOwnerResponse as Response).status).toBe(200);
     expect(await firstDispatched.promise).toContain("queued letta prompt");
     expect(dispatched).toHaveLength(1);
+  });
+
+  it("leaves the queue to the active observer when a passive read is the first to see the runtime replaced", async () => {
+    let identity = "herdr-before";
+    const { delivery, dispatched, core } = await lettaQueued(() => identity);
+    expect(delivery.pending.waiting("w1:p1")).toBe(true);
+
+    // the terminal server is replaced; no active read has observed it yet
+    identity = "herdr-after";
+    const watched = await localRoutes(makeSessionRoute("/api/session", watchAccess, core)) as Response;
+    expect(watched.status).toBe(200);
+    const body = await watched.json() as { snapshot: SessionSnapshot };
+    // the plain roster, with none of the replaced runtime's overlays
+    expect(body.snapshot.panes[0]).toMatchObject({ pane_id: "w1:p1" });
+    expect(body.snapshot.herdr_lifetime).toBeUndefined();
+    // the read ran no reset: the message is still queued, nothing sent
+    expect(delivery.pending.waiting("w1:p1")).toBe(true);
+    expect(dispatched).toEqual([]);
+
+    // the next active read observes the replacement and retires the old runtime's queue
+    await core.clientSnapshot();
+    expect(delivery.pending.waiting("w1:p1")).toBe(false);
+    expect(dispatched).toEqual([]);
+  });
+
+  it("shows a wait the roster reports now over an older recorded working status", async () => {
+    const baseCaps = runtimeCapabilities.capabilities();
+    spies.push(spyOn(runtimeCapabilities, "capabilities").mockReturnValue({ ...baseCaps, agents: "reported" }));
+    const h = hub(undefined, undefined, undefined, () => "herdr-blocked-test");
+    const pane: HerdrPane = { pane_id: "w1:p1", terminal_id: "t1", workspace_id: "w1", tab_id: "w1:t1", agent: "codex", agent_status: "working", focused: true, revision: 1 };
+    h.herdrSays(pane);
+    // an active read records the turn as working
+    expect((await h.status.clientSnapshot()).panes[0]?.agent_status).toBe("working");
+
+    // the agent now waits on an approval; no event has told the hub yet
+    h.herdrSays({ ...pane, agent_status: "blocked", revision: 2 });
+    const core = { clientSnapshot: () => h.status.clientSnapshot(), passiveSnapshot: () => h.status.passiveSnapshot() };
+    const watched = await localRoutes(makeSessionRoute("/api/session", watchAccess, core)) as Response;
+    const body = await watched.json() as { snapshot: SessionSnapshot };
+    expect(body.snapshot.panes[0]?.agent_status).toBe("blocked");
+    for (const agent of body.snapshot.agents) expect(agent.agent_status).toBe("blocked");
   });
 });
