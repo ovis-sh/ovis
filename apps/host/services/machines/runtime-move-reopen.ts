@@ -121,11 +121,16 @@ export async function interruptedView(journal: MoveJournal, listing: CoreListing
     const why = copyOnCore(journal.id, journal.moved?.find((entry) => entry.pane_id === row.pane_id)?.terminal, row.agent, listed);
     left.push({ ...row, why });
     if (why !== "herdr_core_copy_ended" || ended === undefined || herdr === null || panes === null) continue;
-    if (ended.session !== null && sessionInUse(ended.agent, ended.session, panes)) continue;
-    const now = await herdr.source.pane(ended.pane_id);
-    if (now?.agent === null && now.shellInFront === true) reopen.push(ended.pane_id);
+    if (await freeFor(ended, panes, herdr)) reopen.push(ended.pane_id);
   }
   return { left, reopen };
+}
+
+/** An ended agent's pane as a start needs it: a plain shell in front, and no herdr pane naming its conversation. */
+async function freeFor(entry: MoveJournal["ended"][number], panes: readonly PaneInfo[], herdr: HerdrAt): Promise<boolean> {
+  if (entry.session !== null && sessionInUse(entry.agent, entry.session, panes)) return false;
+  const now = await herdr.source.pane(entry.pane_id);
+  return now?.agent === null && now.shellInFront === true;
 }
 
 /**
@@ -165,7 +170,13 @@ export async function reopenAgents(stateDir: string, port: JournalKey, move: str
   if (chosen.length === 0) return "changed";
   const save = (): boolean => writeHeldJournal(stateDir, port, journal);
   const done = { reopened: 0, failed: 0, unconfirmed: 0 };
-  for (const entry of chosen) {
+  for (const [index, entry] of chosen.entries()) {
+    // a later entry is looked at again just before its start: while an earlier one started, its pane may have got busy
+    // (a launch line typed there would go to whatever runs) or its conversation opened elsewhere; it stays unclaimed
+    if (index > 0) {
+      const panes = await herdr.panes().catch(() => null);
+      if (panes === null || !(await freeFor(entry, panes, herdr))) continue;
+    }
     entry.reopen = "claimed";
     if (!save()) return done.reopened + done.failed + done.unconfirmed === 0 ? "changed" : done;
     try {
