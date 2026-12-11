@@ -190,6 +190,19 @@ describe("release gates", () => {
     }
   });
 
+  // written out, not read from the gate file: a marker lost from SSH-1 there fails here
+  it("holds SSH-1 to every marker of the bridge channel's hardening", () => {
+    const ssh1 = readGates(readFileSync(join(import.meta.dir, "..", GATES_FILE), "utf8")).find((gate) => gate.id === "SSH-1")!;
+    const machines = (file: string) => `apps/host/services/machines/${file}`;
+    expect(ssh1.requires).toEqual([
+      ...["\".ovis\", \"bridges\"", "writeLegacyRegistration(", "migrateLegacyRegistrations(", "/inheritance:r"].map((contains) => ({ path: machines("bridge.ts"), contains })),
+      { path: machines("bridge-proof.ts"), contains: "legacyRegistrations(" },
+      ...["ovis_fdstat", "ovis_absent", "new HomeUnsafe(", "RegistryUnsafe", "ls -led", "nfs4", "Test-OvisOwnerOnly", "ItemNotFoundException"].map((contains) => ({ path: machines("remote-host.ts"), contains })),
+      ...["openSync(file, \"wx\"", "flushFolders("].map((contains) => ({ path: machines("bridge-pins.ts"), contains })),
+      { path: machines("bridge-channel.ts"), contains: "private dropPartial()" },
+    ]);
+  });
+
   it("takes applies only as a non-empty list of known kinds, each once", () => {
     expect(readGates(JSON.stringify({ gates: [{ ...gate, applies: ["host", "bridge"] }] }))[0]!.applies).toEqual(["host", "bridge"]);
     expect(readGates(JSON.stringify({ gates: [gate] }))[0]!.applies).toBeUndefined();

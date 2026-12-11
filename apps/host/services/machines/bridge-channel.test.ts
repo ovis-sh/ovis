@@ -153,6 +153,80 @@ describe("the bridge's protected channel", () => {
   });
 });
 
+/**
+ * What a caller of the adapter receives when the bridge answers by `answer`'s steps, its socket written to as they say:
+ * `seen(text)` holds a step until the caller has received `text`, so an answer can arrive in two parts for certain.
+ */
+async function answeredThrough(answer: (bridge: { write(text: string): void; end(): void }, seen: (text: string) => Promise<void>) => Promise<void>): Promise<string> {
+  let received = "";
+  const waits: { text: string; resolve(): void }[] = [];
+  const settle = () => { for (const wait of [...waits]) if (received.includes(wait.text)) { waits.splice(waits.indexOf(wait), 1); wait.resolve(); } };
+  const seen = (text: string) => new Promise<void>((resolve) => { waits.push({ text, resolve }); settle(); });
+  let asked = false;
+  const source = kept(Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data(socket) {
+    if (asked) return;
+    asked = true;
+    void answer({ write: (text) => { socket.write(text); }, end: () => { socket.end(); } }, seen);
+  } } }));
+  const key = newBridgeKey();
+  const channel = serveBridgeChannel(key.keyPair, source.port);
+  stops.push(() => channel.stop());
+  const adapter = bridgeAdapter(channel.port, key.publicKey, TOKEN, 5_000);
+  stops.push(() => adapter.stop());
+  const ended = Promise.withResolvers<void>();
+  const client = await Bun.connect({ hostname: "127.0.0.1", port: adapter.port, socket: {
+    open(socket) { socket.write(`GET /x HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer ${adapter.secret}\r\n\r\n`); },
+    data(_socket, chunk) { received += Buffer.from(chunk).toString("latin1"); settle(); },
+    close() { ended.resolve(); },
+    error() { ended.resolve(); },
+  } });
+  stops.push(() => client.terminate());
+  await ended.promise;
+  return received;
+}
+
+/** the connection and keep-alive lines of each answer head in `text`, by its status line */
+const connectionLines = (text: string) => text.split("\r\n\r\n").filter((part) => part.startsWith("HTTP/"))
+  .map((head) => { const [status, ...lines] = head.split("\r\n"); return [status, lines.filter((line) => /^(connection|keep-alive):/i.test(line))]; });
+
+describe("the answer the adapter hands its caller", () => {
+  const FINAL = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok";
+
+  it("puts the close on the final answer after an interim one, whether the two come together or apart", async () => {
+    const together = await answeredThrough(async (bridge) => { bridge.write(`HTTP/1.1 100 Continue\r\n\r\n${FINAL}`); bridge.end(); });
+    expect(connectionLines(together)).toEqual([["HTTP/1.1 100 Continue", []], ["HTTP/1.1 200 OK", ["connection: close"]]]);
+    expect(together.endsWith("\r\n\r\nok")).toBe(true);
+    const apart = await answeredThrough(async (bridge, seen) => {
+      bridge.write("HTTP/1.1 103 Early Hints\r\nlink: </a.css>; rel=preload\r\n\r\nHTTP/1.1 200 OK\r\ncontent-le");
+      await seen("rel=preload\r\n\r\n");
+      bridge.write("ngth: 2\r\nconnection: keep-alive\r\n\r\nok");
+      bridge.end();
+    });
+    expect(connectionLines(apart)).toEqual([["HTTP/1.1 103 Early Hints", []], ["HTTP/1.1 200 OK", ["connection: close"]]]);
+    expect(apart).toContain("content-length: 2\r\n");
+  });
+
+  it("hands a WebSocket's switch on as the bridge sent it", async () => {
+    const switched = "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n";
+    expect(await answeredThrough(async (bridge) => { bridge.write(switched); bridge.end(); })).toBe(switched);
+  });
+
+  it("ends the connection on a head with a folded line, a connection line's or any other's", async () => {
+    for (const folded of ["connection: keep-alive,\r\n close", "x-note: one\r\n\ttwo"]) {
+      expect(await answeredThrough(async (bridge) => { bridge.write(`HTTP/1.1 200 OK\r\n${folded}\r\ncontent-length: 2\r\n\r\nok`); bridge.end(); })).toBe("");
+    }
+  });
+
+  it("ends the connection on a head past its limit, though it ends in the last of its parts", async () => {
+    const big = `HTTP/1.1 200 OK\r\nx-big: ${"a".repeat(33_000)}\r\ncontent-length: 2\r\n\r\nok`;
+    expect(await answeredThrough(async (bridge) => { bridge.write(big); bridge.end(); })).toBe("");
+  });
+
+  it("hands on what it held when the bridge ends before the bytes could be an answer head", async () => {
+    expect(await answeredThrough(async (bridge) => { bridge.write("HTT"); bridge.end(); })).toBe("HTT");
+  });
+});
+
 describe("the bridge channel's own prologue", () => {
   /**
    * One handshake over an in-memory carrier with one static key, each end given a prologue or none, as the relay's openers
