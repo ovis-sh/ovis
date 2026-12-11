@@ -25,7 +25,7 @@
     },
     {
       "id": "SSH-1",
-      "what": "The SSH bridge channel ships only with its hardening: a group-writable registry folder's group is proven the account's own (harmless-groups.ts), the opened registration is the object checked and read, each pin file is created exclusively, a partial frame is held within the process budget, and a Windows check error refuses with the path.",
+      "what": "The SSH bridge channel ships only with its hardening: registrations live in ~/.ovis/bridges, the account's own (0700 and 0600; an owner-only DACL on Windows), read only when every folder up to the home folder is the account's own and writable by no one else, the opened file the one checked and read; the old folder only as the fallback for an unpinned PC; each pin file created exclusively and flushed with its folders; a partial frame held within the process budget; and a Windows check error refusing with the path.",
       "pending": {
         "issue": 6336,
         "until": "2027-01-08"
@@ -41,24 +41,68 @@
       },
       "requires": [
         {
-          "path": "apps/host/services/machines/remote-host.ts",
-          "contains": "privateGroup("
+          "path": "apps/host/services/machines/bridge.ts",
+          "contains": "\".ovis\", \"bridges\""
+        },
+        {
+          "path": "apps/host/services/machines/bridge.ts",
+          "contains": "writeLegacyRegistration("
+        },
+        {
+          "path": "apps/host/services/machines/bridge.ts",
+          "contains": "migrateLegacyRegistrations("
+        },
+        {
+          "path": "apps/host/services/machines/bridge.ts",
+          "contains": "/inheritance:r"
+        },
+        {
+          "path": "apps/host/services/machines/bridge-proof.ts",
+          "contains": "legacyRegistrations("
         },
         {
           "path": "apps/host/services/machines/remote-host.ts",
-          "contains": "/dev/fd/3"
+          "contains": "ovis_fdstat"
+        },
+        {
+          "path": "apps/host/services/machines/remote-host.ts",
+          "contains": "ovis_absent"
+        },
+        {
+          "path": "apps/host/services/machines/remote-host.ts",
+          "contains": "new HomeUnsafe("
+        },
+        {
+          "path": "apps/host/services/machines/remote-host.ts",
+          "contains": "RegistryUnsafe"
+        },
+        {
+          "path": "apps/host/services/machines/remote-host.ts",
+          "contains": "ls -led"
+        },
+        {
+          "path": "apps/host/services/machines/remote-host.ts",
+          "contains": "nfs4"
+        },
+        {
+          "path": "apps/host/services/machines/remote-host.ts",
+          "contains": "Test-OvisOwnerOnly"
+        },
+        {
+          "path": "apps/host/services/machines/remote-host.ts",
+          "contains": "ItemNotFoundException"
         },
         {
           "path": "apps/host/services/machines/bridge-pins.ts",
           "contains": "openSync(file, \"wx\""
         },
         {
-          "path": "apps/host/services/machines/bridge-channel.ts",
-          "contains": "private dropPartial()"
+          "path": "apps/host/services/machines/bridge-pins.ts",
+          "contains": "flushFolders("
         },
         {
-          "path": "apps/host/services/machines/remote-host.ts",
-          "contains": "RegistryUnsafe"
+          "path": "apps/host/services/machines/bridge-channel.ts",
+          "contains": "private dropPartial()"
         }
       ]
     }

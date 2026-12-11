@@ -177,13 +177,11 @@ describe("release gates", () => {
 
   it("holds the host, the bridge and the desktop app to SSH-1 while the channel lacks its hardening, and nothing else", () => {
     const gates = readGates(readFileSync(join(import.meta.dir, "..", GATES_FILE), "utf8"));
-    // the channel alone: none of the five calls its hardening adds
+    // the channel alone: none of the markers its hardening adds, each named as missing, whatever the gate file lists
+    const ssh1 = gates.find((gate) => gate.id === "SSH-1")!;
     const channelOnly = (path: string) => (path === "apps/host/services/machines/bridge-channel.ts" ? 'export const CHANNEL = "ovis-bridge-channel/1";' : null);
-    const hardening = [
-      'apps/host/services/machines/remote-host.ts lacks "privateGroup("', 'apps/host/services/machines/remote-host.ts lacks "/dev/fd/3"',
-      'apps/host/services/machines/bridge-pins.ts lacks "openSync(file, "wx""', 'apps/host/services/machines/bridge-channel.ts lacks "private dropPartial()"',
-      'apps/host/services/machines/remote-host.ts lacks "RegistryUnsafe"',
-    ];
+    const hardening = ssh1.requires.map((half) => `${half.path} lacks "${half.contains}"`);
+    expect(hardening.length).toBeGreaterThan(0);
     for (const kind of ARTIFACT_KINDS) {
       const problems = gateProblems(channelOnly, gatesFor(gates, [kind]));
       const held = ["host", "bridge", "desktop"].includes(kind);
