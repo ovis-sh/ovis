@@ -65,19 +65,19 @@ export interface LoopOptions {
   /** one attempt at the socket: the real socket transport unless a test wraps it */
   connect?: (path: string) => Promise<HcTransport>;
   /** makes each pane's emulator: the embedded engine unless a test hands in its own */
-  createEmulator?: PanesOptions["createEmulator"];
+  createEmulator?: PanesOptions["createEmulator"] | undefined;
   /** the hc session joined, shown in the header */
   session?: string;
   /** the folder the command was typed in: a new workspace starts there */
-  cwd?: string;
+  cwd?: string | undefined;
   /** the user's home: a first workspace opened there is named `~`, as herdr's server names its own */
-  home?: string;
+  home?: string | undefined;
   /** where the view is kept per core between runs; none: nothing is kept */
   views?: ViewStore;
   /** the wall clock in ms, shared by every screen on this PC (apps/tui/core/layout.ts `wall`); unset: the system's */
-  wall?: () => number;
+  wall?: (() => number) | undefined;
   /** the Ovis server the launcher named, for herdr's New worktree and Delete worktree checkout...; none: they say to start it */
-  server?: OvisServer;
+  server?: OvisServer | undefined;
 }
 
 export type { LoopEnd } from "./loop-end.ts";

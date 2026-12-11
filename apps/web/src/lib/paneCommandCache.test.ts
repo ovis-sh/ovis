@@ -113,7 +113,7 @@ describe("cachedPaneCommands", () => {
   });
 
   test("the same pane's agent in another session or folder asks for its own list, not the one on its way (#2593)", async () => {
-    const roster = (session: string, cwd: string, foreground_cwd?: string) => observePaneSessions([{ id: "local", snapshot: { panes: [{ pane_id: "w6:p1", agent: "claude", agent_session: { agent: "claude", kind: "id", source: "herdr:claude", value: session }, cwd, foreground_cwd }] } }], paneSessionEvents());
+    const roster = (session: string, cwd: string, foreground_cwd?: string) => observePaneSessions([{ id: "local", snapshot: { panes: [{ pane_id: "w6:p1", agent: "claude", agent_session: { agent: "claude", kind: "id", source: "herdr:claude", value: session }, cwd, ...(foreground_cwd === undefined ? {} : { foreground_cwd }) }] } }], paneSessionEvents());
     const resolvers: ((commands: SlashCommand[]) => void)[] = [];
     const fetchCommands = (): Promise<SlashCommand[]> => new Promise((resolve) => { resolvers.push(resolve); });
     try {
