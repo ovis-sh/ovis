@@ -134,8 +134,8 @@ let adapterSocket: string | null = null;
 let reached: { socket: string; pid: number } | null = null;
 
 let terminalEnvironment: Record<string, string> = {};
-/** a running core's environment is fixed once per server (fixCoreEnvironment), never again after its restart */
-let coreEnvironmentFixed = false;
+/** the cores (by socket) whose environment this server fixed (fixCoreEnvironment): each once, never again after its restart */
+const coresFixed = new Set<string>();
 /** what the server's fix of a running core's environment came to: `not-own` where the core is not on the desktop app's own session */
 export type CoreEnvironmentFix = "restarted" | "not-own" | "unchanged";
 let coreFix: Promise<CoreEnvironmentFix> = Promise.resolve("unchanged");
@@ -332,8 +332,8 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     if (!reachesAppSession(hcEnv() ?? process.env, process.env["OVIS_APP_SESSION_FILE"] || undefined)) {
       console.log("[herdr-core] left the running core's environment as it is: it is not on the desktop app's own session");
       coreFix = Promise.resolve("not-own");
-    } else if (!coreEnvironmentFixed) {
-      coreEnvironmentFixed = true;
+    } else if (!coresFixed.has(coreSocketPath())) {
+      coresFixed.add(coreSocketPath());
       coreFix = reading.then(async (): Promise<CoreEnvironmentFix> => {
         const source = hcEnv() ?? process.env;
         const read = answeredTerminalEnv(source);
