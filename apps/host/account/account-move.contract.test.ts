@@ -8,6 +8,7 @@ import { importPublicKey } from "../../../packages/mux/relay-e2ee.ts";
 import { createServer } from "../index.ts";
 import { privateStateFs } from "../platform/private-state.ts";
 import { bounded, relayConnection } from "../relay/test-helpers.ts";
+import { ACCOUNT_DEVICES_FILE } from "./account-devices.ts";
 import { ask, firstPairingRead, memberRow, pairingPc, phone, setUpFor } from "./pairing.test-helpers.ts";
 import { PcAccountState } from "./pc-binding.ts";
 
@@ -201,6 +202,14 @@ test("a paired account key still authenticates after a restart during the local 
   f.pc.account.registerDevice(FROM, listed.spki, "Listed");
   expect(await accountMailbox.readSnapshot()).toMatchObject({ committed: true });
   expect(f.pc.devices.sessionRow(id)?.key).toBe(listed.spki);
+  // the account each listed row of this key stands under, as the PC keeps it on disk
+  const listedUnder = (): (string | null)[] => {
+    const path = join(f.pc.stateDir, ACCOUNT_DEVICES_FILE);
+    if (!existsSync(path)) return [];
+    const file = JSON.parse(readFileSync(path, "utf8")) as { account: string | null; devices: { id: string }[] };
+    return file.devices.filter((row) => row.id === id).map(() => file.account);
+  };
+  expect(listedUnder()).toEqual([FROM]);
   await f.ready();
   const rename = privateStateFs.renameSync;
   const write = spyOn(privateStateFs, "renameSync").mockImplementation((from, to) => {
@@ -221,7 +230,7 @@ test("a paired account key still authenticates after a restart during the local 
   const link = await relayConnection({ ...f.pc, app }, { serverId: f.identity.server_id });
   await link.auth({ id, keys: listed.keys, publicKey: listed.spki });
   expect((await ask(link, "/api/devices")).status).toBe(200);
-  expect(app.context.services.devices.isAccountApproverSession(id, listed.spki)).toBe(false);
+  expect(listedUnder()).not.toContain(FROM);
   expect(await f.rows(FROM)).toEqual([]);
 });
 
