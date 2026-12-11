@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordOf } from "./flake-runs.ts";
 import { sightingsOf } from "./flake-ledger.ts";
-import { activeRuns, activity, ciJobs, decide, dispatchTick, toCancel, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MAX_SOAK_RUNS, MIN_IDLE, MIN_IDLE_BUSY, MIN_IDLE_PAIR, parseHeartbeat, preempted, QUEUE_WAIT_S, queueWaiting, type Activity } from "./soak-dispatch.ts";
+import { activeRuns, activity, cancelAll, ciJobs, decide, dispatchTick, SOAK_PARTS, slotOf, toCancel, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MAX_SOAK_RUNS, MIN_IDLE, MIN_IDLE_BUSY, MIN_IDLE_PAIR, parseHeartbeat, preempted, QUEUE_WAIT_S, queueWaiting, type Activity } from "./soak-dispatch.ts";
 import { PARTS, seedRecord, settleAll, shardFrom, shardOf, stepOf, TUI_SEEDED, uiSuites, ZOOM_COPIES, zoomDir, zoomLanes, ZOOM_SCRIPT } from "./soak-part.ts";
 import { recordLines } from "./queue-flakes.ts";
 
@@ -109,12 +109,31 @@ describe("when a soak run starts", () => {
     expect(decide(beat(60, 10), NOW, { ...quiet, queueRuns: 1, ciQueued: 1, ciStartedSince: 2 })).toMatchObject({ start: false });
   });
 
-  it("starts a second soak run beside one only on a quiet queue with MIN_IDLE_PAIR runners free, and never a third", () => {
-    expect(decide(beat(60, 9), NOW, { ...quiet, soakRuns: 1 })).toMatchObject({ start: false, why: expect.stringContaining(`fewer than ${MIN_IDLE_PAIR}`) });
-    expect(decide(beat(60, MIN_IDLE_PAIR - 1, 40, 60), NOW, { ...quiet, soakRuns: 1 })).toMatchObject({ start: false });
-    expect(decide(beat(60, MIN_IDLE_PAIR, 40, 60), NOW, { ...quiet, soakRuns: 1 })).toEqual({ start: true, slots: Math.floor(MIN_IDLE_PAIR / 2), why: `${MIN_IDLE_PAIR} CI-only runners free` });
+  it("starts a second soak run beside one only on a quiet queue with 30 runners free, never a third, and all of them on one half", () => {
+    expect([MAX_SOAK_RUNS, MIN_IDLE_PAIR, SOAK_PARTS]).toEqual([2, 30, 16]);
+    // 30 idle, and one job of the other run started since the heartbeat: 29 free
+    expect(decide(beat(60, 30, 40, 60), NOW, { ...quiet, soakRuns: 1, ciStartedSince: 1, soakHeld: 1 })).toMatchObject({ start: false, why: expect.stringContaining("fewer than 30") });
+    expect(decide(beat(60, 30, 40, 60), NOW, { ...quiet, soakRuns: 1 })).toEqual({ start: true, slots: 15, why: "30 CI-only runners free" });
+    // the other run holds 16 of 46 that were free before either: one half, 23, for both, so 7 for this one
+    expect(decide(beat(60, 30, 40, 60), NOW, { ...quiet, soakRuns: 1, soakHeld: 16 })).toMatchObject({ start: true, slots: 7 });
+    // one that lists no soak job yet may still take all 16 parts: counted before this one is given any
+    expect(decide(beat(60, 46, 50, 60), NOW, { ...quiet, soakRuns: 1, soakPending: 1 })).toMatchObject({ start: true, slots: 7 });
+    expect(decide(beat(60, 45, 50, 60), NOW, { ...quiet, soakRuns: 1, soakPending: 1 })).toMatchObject({ start: false, why: expect.stringContaining("fewer than 30") });
+    expect(decide(beat(60, 30, 40, 60), NOW, { ...quiet, soakRuns: 1, soakHeld: 30 })).toMatchObject({ start: false, why: expect.stringContaining("hold 30") });
     expect(decide(beat(60, 50, 50, 60), NOW, { ...quiet, soakRuns: 1, queueRuns: 1 })).toMatchObject({ start: false, why: expect.stringContaining("another soak run") });
-    expect(decide(beat(60, 50, 50, 60), NOW, { ...quiet, soakRuns: MAX_SOAK_RUNS })).toMatchObject({ start: false, why: `${MAX_SOAK_RUNS} soak runs are queued or running` });
+    expect(decide(beat(60, 50, 50, 60), NOW, { ...quiet, soakRuns: 2 })).toMatchObject({ start: false, why: "2 soak runs are queued or running" });
+  });
+
+  it("reads the slot a soak run holds from its run-name, the input's default for one that names none", () => {
+    const run = (title?: string) => ({ id: 1, path: ".github/workflows/soak.yml", event: "workflow_dispatch", status: "in_progress", updated_at: "", display_title: title });
+    expect([slotOf(run("Soak (slot 2)")), slotOf(run("Soak (slot 1)")), slotOf(run("Soak")), slotOf(run())]).toEqual(["2", "1", "1", "1"]);
+  });
+
+  it("asks GitHub to cancel every soak run, whichever of them it refuses", async () => {
+    const asked: number[] = [];
+    const failed = await cancelAll([7, 8], async (id) => { asked.push(id); if (id === 7) throw new Error("HTTP 409: run 7 has finished"); });
+    expect(asked).toEqual([7, 8]);
+    expect(failed.map(({ id }) => id)).toEqual([7]);
   });
 });
 
@@ -215,7 +234,17 @@ describe("the merge queue comes first", () => {
       const id = Number(/runs\/(\d+)\/jobs/.exec(path)![1]);
       return JSON.stringify([{ jobs: id === 2 ? [] : [job("queued", 120)] }]);
     };
-    expect(await activity("o/r", parseHeartbeat(`${NOW / 1000} 30 12 9`), null, api, () => NOW)).toMatchObject({ queueRuns: 1, soakRuns: 1, soakRunIds: [2], queueWaiting: 1, ciQueued: 2 });
+    expect(await activity("o/r", parseHeartbeat(`${NOW / 1000} 30 12 9`), null, api, () => NOW)).toMatchObject({ queueRuns: 1, soakRuns: 1, soakRunIds: [2], queueWaiting: 1, ciQueued: 2, soakPending: 1, soakHeld: 0, soakSlots: ["1"] });
+    // a soak run's parts, queued or running, are held; skipped and finished ones are not; its run-name names its slot
+    const parts = async (args: string[]) => {
+      const path = args[1]!;
+      if (path.includes("/actions/runs?")) {
+        const soak = [{ ...runs[1]!, display_title: "Soak (slot 2)" }];
+        return path.includes("status=") ? JSON.stringify([{ workflow_runs: soak }]) : JSON.stringify({ workflow_runs: soak });
+      }
+      return JSON.stringify([{ jobs: [{ ...job("queued", 1), name: "Soak (unit)" }, { ...job("in_progress", 1), name: "Soak (browser ui)" }, { ...job("completed", 1), name: "Soak (tui seeds 1/2)" }, { ...job("completed", 1), name: "Admit the soak" }] }]);
+    };
+    expect(await activity("o/r", parseHeartbeat(`${NOW / 1000} 30 12 9`), null, parts, () => NOW)).toMatchObject({ soakRuns: 1, soakPending: 0, soakHeld: 2, soakSlots: ["2"] });
     // the clock is read once the jobs are listed: a queue job that crossed its minute while they were read counts
     let listed = false;
     const slow = async (args: string[]) => {

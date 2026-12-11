@@ -28,6 +28,7 @@
  */
 import { parseArgs } from "node:util";
 import { gh } from "./ci-flakes.ts";
+import { PARTS } from "./soak-part.ts";
 
 export const HEARTBEAT_MAX_AGE_S = 600;
 export const HEARTBEAT_AHEAD_S = 60;
@@ -37,6 +38,8 @@ export const MIN_IDLE_BUSY = 8;
 /** The most soak runs at once; a second starts only on a quiet queue with at least MIN_IDLE_PAIR CI-only runners free. */
 export const MAX_SOAK_RUNS = 2;
 export const MIN_IDLE_PAIR = 30;
+/** The parts of a soak run's matrix, the most CI-only runners one may take. */
+export const SOAK_PARTS = PARTS.length;
 /** How long a merge queue job may wait for a runner before a soak run is cancelled for it. */
 export const QUEUE_WAIT_S = 60;
 export const CI_ONLY_LABEL = "ovis-vm-ci";
@@ -71,6 +74,12 @@ export interface Activity {
   readonly soakRunIds?: readonly number[];
   /** merge queue CI jobs for a runner a soak may hold, queued for at least QUEUE_WAIT_S */
   readonly queueWaiting?: number;
+  /** the other soak runs' soak jobs queued or running (already out of the free count) */
+  readonly soakHeld?: number;
+  /** the other soak runs that list no soak job yet: each may still start all its parts (SOAK_PARTS), not yet out of it */
+  readonly soakPending?: number;
+  /** the concurrency slots (soak.yml's `slot` input) the soak runs hold */
+  readonly soakSlots?: readonly string[];
 }
 
 export type Decision = { readonly start: true; readonly slots: number; readonly why: string } | { readonly start: false; readonly why: string };
@@ -86,9 +95,15 @@ export function decide(heartbeat: Heartbeat | string, nowMs: number, activity: A
   const queue = activity.queueRuns > 0 ? `, with ${activity.queueRuns} merge queue runs of CI queued or running` : "";
   // another soak run going: a second only while no merge queue run is active and many runners sit free
   if (activity.soakRuns > 0 && activity.queueRuns > 0) return { start: false, why: `another soak run is queued or running${queue}` };
+  const held = activity.soakHeld ?? 0;
+  const pending = (activity.soakPending ?? 0) * SOAK_PARTS;
   const need = activity.soakRuns > 0 ? MIN_IDLE_PAIR : activity.queueRuns > 0 ? MIN_IDLE_BUSY : MIN_IDLE;
-  if (free < need) return { start: false, why: `${free} CI-only runners free (${heartbeat.idleCi} idle, ${activity.ciQueued} jobs queued for them, ${activity.ciStartedSince} started since), fewer than ${need}${queue}` };
-  return { start: true, slots: Math.floor(free / 2), why: `${free} CI-only runners free${queue}` };
+  const left = free - pending;
+  if (left < need) return { start: false, why: `${free} CI-only runners free (${heartbeat.idleCi} idle, ${activity.ciQueued} jobs queued for them, ${activity.ciStartedSince} started since${pending > 0 ? `, ${pending} a soak run still to start` : ""}), fewer than ${need}${queue}` };
+  // one half for every soak run together: of the runners free before any soak took one, the others' jobs count first
+  const slots = Math.floor((free + held) / 2) - held - pending;
+  if (slots < 1) return { start: false, why: `the other soak runs hold ${held + pending} of the ${Math.floor((free + held) / 2)} runners the soak may take` };
+  return { start: true, slots, why: `${free} CI-only runners free${held + pending > 0 ? `, ${held + pending} of them the other soak run's` : ""}${queue}` };
 }
 
 /** The soak runs to cancel now: all of them, when a merge queue job has waited QUEUE_WAIT_S for a runner they may hold. */
@@ -100,9 +115,12 @@ export interface Run {
   readonly event: string;
   readonly status: string;
   readonly updated_at: string;
+  /** soak.yml's run-name, "Soak (slot <n>)": the concurrency slot the run holds */
+  readonly display_title?: string;
 }
 
 export interface JobInfo {
+  readonly name?: string;
   readonly status: string;
   readonly labels: readonly string[];
   readonly started_at: string | null;
@@ -158,6 +176,12 @@ export function ciJobs(jobs: readonly JobInfo[], heartbeat: Heartbeat | string):
 
 const isQueueRun = (run: Run) => run.path === ".github/workflows/ci.yml" && run.event === "merge_group";
 const isSoakRun = (run: Run) => run.path === ".github/workflows/soak.yml";
+/** The slots soak.yml's concurrency groups give: GitHub runs at most one run of each at a time, whatever starts it. */
+export const SLOTS = ["1", "2"] as const;
+/** The slot a soak run holds, read from its run-name; "1" for one that names none (a manual dispatch takes the input's default). */
+export const slotOf = (run: Run): string => /\(slot (\d+)\)/.exec(run.display_title ?? "")?.[1] ?? "1";
+/** A part of a soak run's matrix (soak.yml's "Soak (<part>)" jobs), skipped ones included. */
+const isSoakJob = (job: JobInfo) => (job.name ?? "").startsWith("Soak (");
 
 /** Merge queue jobs a CI-only runner may take that have been queued for at least QUEUE_WAIT_S at `nowMs`. */
 export const queueWaiting = (jobs: readonly JobInfo[], nowMs: number): number =>
@@ -189,10 +213,17 @@ export async function activity(repo: string, heartbeat: Heartbeat | string, self
   const runs = (await activeRuns(repo, api)).filter((run) => run.id !== self);
   const jobs: JobInfo[] = [];
   const queueJobs: JobInfo[] = [];
+  let soakHeld = 0;
+  let soakPending = 0;
   for (const run of runs) {
     const listed = (JSON.parse(await api(["api", `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, "--paginate", "--slurp"])) as { jobs: JobInfo[] }[]).flatMap((page) => page.jobs);
     jobs.push(...listed);
     if (isQueueRun(run)) queueJobs.push(...listed);
+    if (isSoakRun(run)) {
+      const parts = listed.filter(isSoakJob);
+      if (parts.length === 0) soakPending++;
+      else soakHeld += parts.filter((job) => job.status === "queued" || job.status === "in_progress").length;
+    }
   }
   return {
     ...ciJobs(jobs, heartbeat),
@@ -201,10 +232,22 @@ export async function activity(repo: string, heartbeat: Heartbeat | string, self
     soakRunIds: runs.filter(isSoakRun).map((run) => run.id),
     // the clock read after the lists: a queue job that crossed its minute while they were read counts
     queueWaiting: queueWaiting(queueJobs, now()),
+    soakHeld,
+    soakPending,
+    soakSlots: runs.filter(isSoakRun).map(slotOf),
   };
 }
 
-export type Tick = { readonly act: "cancel"; readonly ids: readonly number[] } | { readonly act: "start"; readonly slots: number; readonly why: string } | { readonly act: "skip"; readonly why: string };
+/** Cancels every run of `ids`, each whatever happens to the others; the ones that could not be cancelled, with why. */
+export async function cancelAll(ids: readonly number[], cancel: (id: number) => Promise<unknown>): Promise<{ id: number; error: unknown }[]> {
+  const failed: { id: number; error: unknown }[] = [];
+  for (const id of ids) {
+    try { await cancel(id); } catch (error) { failed.push({ id, error }); }
+  }
+  return failed;
+}
+
+export type Tick = { readonly act: "cancel"; readonly ids: readonly number[] } | { readonly act: "start"; readonly slots: number; readonly slot: string; readonly why: string } | { readonly act: "skip"; readonly why: string };
 
 /**
  * One tick of the timer: the queue first (a soak a queue job waits behind is cancelled before anything else is read or
@@ -228,7 +271,9 @@ export async function dispatchTick(repo: string, heartbeat: Heartbeat | string, 
   if (late.length > 0) return { act: "cancel", ids: late };
   // the clock read after the lists, so that their time does not age the heartbeat unseen
   const decision = decide(heartbeat, now(), seen);
-  return decision.start ? { act: "start", slots: decision.slots, why: decision.why } : { act: "skip", why: decision.why };
+  if (!decision.start) return { act: "skip", why: decision.why };
+  const slot = SLOTS.find((free) => !(seen.soakSlots ?? []).includes(free));
+  return slot === undefined ? { act: "skip", why: "both soak slots are held" } : { act: "start", slots: decision.slots, slot, why: decision.why };
 }
 
 async function main(): Promise<void> {
@@ -257,13 +302,15 @@ async function main(): Promise<void> {
   const stamp = new Date().toISOString();
   const dry = values["dry-run"];
   if (tick.act === "cancel") {
-    for (const id of tick.ids) if (!dry) await gh(["run", "cancel", String(id), "--repo", repo], { attempts: 1 });
-    console.log(`${stamp} soak: ${dry ? "would cancel" : "cancelled"} run ${tick.ids.join(", ")}, a merge queue job waited ${QUEUE_WAIT_S}s for a runner`);
+    const failed = dry ? [] : await cancelAll(tick.ids, (id) => gh(["run", "cancel", String(id), "--repo", repo], { attempts: 1 }));
+    console.log(`${stamp} soak: ${dry ? "would cancel" : "cancelled"} run ${tick.ids.filter((id) => !failed.some((f) => f.id === id)).join(", ") || "none"}, a merge queue job waited ${QUEUE_WAIT_S}s for a runner`);
+    for (const { id, error } of failed) console.error(`${stamp} soak: run ${id} not cancelled: ${error instanceof Error ? error.message : String(error)}`);
+    if (failed.length > 0) process.exitCode = 1;
     return;
   }
   if (tick.act === "skip") { console.log(`${stamp} soak: skipped, ${tick.why}`); return; }
-  if (!dry) await gh(["workflow", "run", "soak.yml", "--repo", repo, "--ref", "main"], { attempts: 1 });
-  console.log(`${stamp} soak: ${dry ? "would start" : "started"}, ${tick.why}`);
+  if (!dry) await gh(["workflow", "run", "soak.yml", "--repo", repo, "--ref", "main", "-f", `slot=${tick.slot}`], { attempts: 1 });
+  console.log(`${stamp} soak: ${dry ? "would start" : "started"} in slot ${tick.slot}, ${tick.why}`);
 }
 
 if (import.meta.main) {
