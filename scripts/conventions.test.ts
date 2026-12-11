@@ -1356,10 +1356,10 @@ describe("the tools typecheck", () => {
   });
 
   it("finds a root's source no build project takes, and a test the tools typecheck does not", () => {
-    const sources = ["apps/cli/a.ts", "apps/cli/b.ts", "apps/cli/b.tsx", "apps/cli/a.test.ts", "apps/cli/c.test.ts"];
-    expect(uncovered(sources, [["apps/cli/a.ts"], ["apps/cli/b.tsx"]], ["apps/cli/a.test.ts"])).toEqual([
-      "apps/cli/b.ts: no project of tsconfig.build.json checks it",
-      "apps/cli/c.test.ts: tsconfig.tools.json does not check it",
+    const sources = ["r/a.ts", "r/b.ts", "r/b.tsx", "r/a.test.ts", "r/c.test.ts"];
+    expect(uncovered(sources, [["r/a.ts"], ["r/b.tsx"]], ["r/a.test.ts"])).toEqual([
+      "r/b.ts: no project of tsconfig.build.json checks it",
+      "r/c.test.ts: tsconfig.tools.json does not check it",
     ]);
   });
 
