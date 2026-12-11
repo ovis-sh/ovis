@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { coreFolder, IsolatedCore, stoppedCleanly } from "../../../scripts/test-hc.ts";
 import { APP_SESSION_FILE, writeAppSession } from "../../../packages/hc/app-session.ts";
@@ -8,11 +8,9 @@ import { installCore, openLog } from "./children.ts";
 /**
  * The app's start beside a running core, on a real hc. The app's copy in its data folder is older than the hc it
  * bundles, so the app would update it; that update (`hc update --from`) restarts the running core onto the app's hc.
- * Only a core positively the app's may be: the one listener at the exact address of the app's session, held by a
- * process whose own environment serves that session there. A core serving another session at that address, one hc
- * reaches through HC_SOCKET or a socket its config names, keeps its pid, uptime and program, and the app runs no hc
- * command that could reach it (the copy is replaced as a file). Linux only: listeners and their holders are read from
- * /proc.
+ * The app never does that to a running core: while one answers, the app's own session's included, it asks hc nothing,
+ * the core keeps its pid, uptime and program, the copy stays as it is, and the bundled hc waits whole in `bin.next` for
+ * the next start no core answers at. Linux only: the program a process runs is read from /proc.
  */
 const bin = process.env["OVIS_TEST_HC_BIN"];
 const TEST_MS = 60_000;
@@ -60,6 +58,7 @@ describe.skipIf(!bin || process.platform !== "linux")("the app's start beside a 
     // logs every command but `--version` that reaches it, then runs the real hc
     writeFileSync(copy, `#!/bin/sh\nif [ "$1" = --version ]; then echo 'hc 0.1.0'; exit 0; fi\necho "$*" >> '${join(root, "asked")}'\nexec "$(dirname "$0")/hc-real" "$@"\n`);
     chmodSync(copy, 0o755);
+    const copyBefore = readFileSync(copy, "utf8");
     const core = new IsolatedCore(copy, { root, env: coreEnv });
     cores.push(core);
     await core.start();
@@ -77,24 +76,19 @@ describe.skipIf(!bin || process.platform !== "linux")("the app's start beside a 
       await new Promise<void>((resolve) => log.end(resolve));
     }
     const askedByApp = (existsSync(join(root, "asked")) ? readFileSync(join(root, "asked"), "utf8") : "").slice(startedBy.length).trim();
-    return { before, after: await read(), askedByApp, hcReal: realpathSync(join(data, "hc-real")), copy, bundled };
+    return { before, after: await read(), askedByApp, copy, copyBefore, staged: join(userData, "bin.next", "herdr-core"), bundled };
   }
 
   it.each([
     { kind: "serves another session at the app's address" },
     { kind: "HC_SOCKET elsewhere" },
     { kind: "config names a socket" },
-  ] as const)("leaves a core that is not positively the app's as it runs, and asks hc nothing ($kind)", async (at) => {
-    const { before, after, askedByApp, copy, bundled } = await running(at);
-    expect({ pid: after.pid, program: after.program, askedByApp }).toEqual({ pid: before.pid, program: before.program, askedByApp: "" });
+    { kind: "own", session: "ovis" },
+    { kind: "own", session: "ost" },
+  ] as const)("leaves a running core as it runs, the app's own included, asks hc nothing, and stages the bundled hc (%o)", async (at) => {
+    const { before, after, askedByApp, copy, copyBefore, staged, bundled } = await running(at);
+    expect({ pid: after.pid, program: after.program, askedByApp, copy: readFileSync(copy, "utf8"), staged: readFileSync(staged) })
+      .toEqual({ pid: before.pid, program: before.program, askedByApp: "", copy: copyBefore, staged: readFileSync(bundled) });
     expect(after.uptime_ms).toBeGreaterThanOrEqual(before.uptime_ms);
-    // the copy is still brought up to the bundled hc, as a file
-    expect(readFileSync(copy)).toEqual(readFileSync(bundled));
-  }, TEST_MS);
-
-  it.each(["ovis", "ost"])("updates the core of the app's session %s onto the bundled hc, whoever started it", async (session) => {
-    const { before, after, hcReal } = await running({ kind: "own", session });
-    expect(after.pid).not.toBe(before.pid);
-    expect(after.program).toBe(hcReal);
   }, TEST_MS);
 });

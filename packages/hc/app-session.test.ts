@@ -148,13 +148,17 @@ it.skipIf(process.platform === "win32" || Bun.which("node") === null)("in Node, 
   expect((JSON.parse(out) as { kind: string }).kind).toBe("unknown");
 });
 
-it.skipIf(process.platform !== "win32")("on Windows, leaves a pipe named like the app's session's but for its case not known to be the app's", async () => {
+it.skipIf(process.platform !== "win32")("on Windows, finds no core where no pipe is listed, and leaves one named like the session's but for its case not known to be the app's", async () => {
   const { createServer } = await import("node:net");
+  // a session of this test's own, and a config folder with nothing in it: neither the installed app's pipe nor the user's config
+  const session = `ovistest${process.pid}`;
+  const env = { ...process.env, HC_SESSION: session, HC_SOCKET: undefined, XDG_CONFIG_HOME: tempDir() };
+  expect(appCore(env, session, "win32").kind).toBe("none");
   const user = (process.env["USERNAME"] ?? "").replace(/[^A-Za-z0-9]/g, "");
   const twin = createServer();
-  await new Promise<void>((resolve) => twin.listen(`\\\\.\\pipe\\herdr-core-${user}-Ovis.sock`, resolve));
+  await new Promise<void>((resolve) => twin.listen(`\\\\.\\pipe\\herdr-core-${user}-OVISTEST${process.pid}.sock`, resolve));
   try {
-    expect(appCore({ ...process.env, HC_SESSION: "ovis", HC_SOCKET: undefined }, "ovis", "win32").kind).toBe("unknown");
+    expect(appCore(env, session, "win32").kind).toBe("unknown");
   } finally {
     await new Promise<void>((resolve) => twin.close(() => resolve()));
   }

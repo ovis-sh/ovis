@@ -284,6 +284,60 @@ describe("installCore", () => {
     log.end();
   });
 
+  /** where the app's session's own core listens for `root`: its own runtime folder, no HC_SOCKET, no config of the user's */
+  const appEnv = (root: string) => ({ PATH: process.env["PATH"], HOME: root, HC_SESSION: "ovis", XDG_RUNTIME_DIR: join(root, "run"), XDG_CONFIG_HOME: join(root, "config") });
+
+  it.skipIf(!posix)("stages a newer hc beside the app's while its session's core answers, and leaves the set that core runs from as it is", async () => {
+    const root = tempDir();
+    const bundled = fakeHc(join(root, "bundle"), "0.1.18");
+    const installed = fakeHc(join(root, "data", "bin"), "0.1.17");
+    const before = readFileSync(installed, "utf8");
+    mkdirSync(join(root, "run", "herdr-core"), { recursive: true });
+    const core = Bun.listen({ unix: join(root, "run", "herdr-core", "ovis.sock"), socket: { data() {} } });
+    const log = openLog(join(root, "ovis.log"));
+    try {
+      expect(await installCore(bundled, join(root, "data", "bin"), appEnv(root), log)).toBe(installed);
+      expect({ installed: readFileSync(installed, "utf8"), asked: existsSync(join(root, "data", "bin", "ran")), staged: readFileSync(join(root, "data", "bin.next", "herdr-core"), "utf8") })
+        .toEqual({ installed: before, asked: false, staged: readFileSync(bundled, "utf8") });
+    } finally {
+      core.stop(true);
+      log.end();
+    }
+  });
+
+  it.skipIf(!posix)("switches to the staged hc at the next start no core answers at, keeping the set before as bin.prev", async () => {
+    const root = tempDir();
+    const bundled = fakeHc(join(root, "bundle"), "0.1.18");
+    const installed = fakeHc(join(root, "data", "bin"), "0.1.17");
+    const before = readFileSync(installed, "utf8");
+    const log = openLog(join(root, "ovis.log"));
+    expect(await installCore(bundled, join(root, "data", "bin"), appEnv(root), log)).toBe(installed);
+    expect({ installed: readFileSync(installed, "utf8"), previous: readFileSync(join(root, "data", "bin.prev", "herdr-core"), "utf8"), staged: existsSync(join(root, "data", "bin.next")) })
+      .toEqual({ installed: readFileSync(bundled, "utf8"), previous: before, staged: false });
+    log.end();
+  });
+
+  // a folder its owner may not change stands in for an installation Windows holds in use; root may change any
+  it.skipIf(!posix || process.getuid?.() === 0)("leaves every old file usable, its ConPTY too, when the set cannot be switched", async () => {
+    const root = tempDir();
+    const bundled = fakeHc(join(root, "bundle"), "0.1.18");
+    mkdirSync(join(root, "bundle", "conpty"));
+    writeFileSync(join(root, "bundle", "conpty", "conpty.dll"), "new");
+    const installed = fakeHc(join(root, "data", "bin"), "0.1.17");
+    const before = readFileSync(installed, "utf8");
+    mkdirSync(join(root, "data", "bin", "conpty"));
+    writeFileSync(join(root, "data", "bin", "conpty", "conpty.dll"), "old");
+    chmodSync(join(root, "data", "bin"), 0o555);
+    const log = openLog(join(root, "ovis.log"));
+    try {
+      expect(await installCore(bundled, join(root, "data", "bin"), appEnv(root), log)).toBe(installed);
+      expect({ installed: readFileSync(installed, "utf8"), conpty: readFileSync(join(root, "data", "bin", "conpty", "conpty.dll"), "utf8") }).toEqual({ installed: before, conpty: "old" });
+    } finally {
+      chmodSync(join(root, "data", "bin"), 0o755);
+      log.end();
+    }
+  });
+
   it.skipIf(!posix)("leaves a core on hc's default session as it runs: no hc update --from, which would restart it", async () => {
     const root = tempDir();
     const bundled = fakeHc(join(root, "bundle"), "0.1.18");
@@ -328,8 +382,21 @@ describe.skipIf(!posix)("startAppCore", () => {
     mkdirSync(join(root, "data"));
     writeFileSync(join(root, "data", "hc-session"), "ovis\n");
     const log = openLog(join(root, "ovis.log"));
-    await startAppCore(bundledHc(root, 0), join(root, "data"), { ...process.env, HC_SESSION: "work", HC_SOCKET: join(root, "none.sock") }, log);
+    await startAppCore(bundledHc(root, 0), join(root, "data"), { PATH: process.env["PATH"], HOME: root, HC_SESSION: "work", XDG_RUNTIME_DIR: join(root, "run"), XDG_CONFIG_HOME: join(root, "config") }, log);
     expect(readFileSync(join(root, "data", "hc-session"), "utf8")).toBe("work\n");
+    await new Promise<void>((resolve) => log.end(resolve));
+  });
+
+  it.each(["HC_SOCKET", "config"] as const)("keeps the session the app recorded before when this launch's start reached another address (%s), as a start succeeds on a core already running there", async (redirect) => {
+    const root = tempDir();
+    mkdirSync(join(root, "data"));
+    writeFileSync(join(root, "data", "hc-session"), "ovis\n");
+    mkdirSync(join(root, "config", "herdr-core"), { recursive: true });
+    if (redirect === "config") writeFileSync(join(root, "config", "herdr-core", "config.toml"), `socket = "${join(root, "elsewhere.sock")}"\n`);
+    const env = { PATH: process.env["PATH"], HOME: root, HC_SESSION: "work", XDG_RUNTIME_DIR: join(root, "run"), XDG_CONFIG_HOME: join(root, "config"), ...(redirect === "HC_SOCKET" ? { HC_SOCKET: join(root, "elsewhere.sock") } : {}) };
+    const log = openLog(join(root, "ovis.log"));
+    await startAppCore(bundledHc(root, 0), join(root, "data"), env, log);
+    expect(readFileSync(join(root, "data", "hc-session"), "utf8")).toBe("ovis\n");
     await new Promise<void>((resolve) => log.end(resolve));
   });
 });
