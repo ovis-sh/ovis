@@ -1,0 +1,21 @@
+Red run (recorded 2026-12-11 via dori heavy; no commit rewritten): bridge-fallback.test.ts as an out-of-repo probe (the
+refusal's sentence spelled out, the fallback list read from the rows) on the product code of 75ca7e77c. This commit's parent
+c7333b63f0 differs from it only in bridge-channel.ts, which none of these files touch. On the parent an old bridge with no
+bundle is refused (never connected), no pin is recorded, and no fallback list exists:
+
+== RED v60: probe on parent product code (75ca7e77c); decision fn in file: 0
+(fail) the protected channel's fallback for bridges too old for it > reaches an older bridge this build cannot update as before, records the PC as a fallback PC and names it on its row [5001.90ms]
+82 |   deadline.addEventListener("abort", () => { stop(); reject(new Error(`waited in vain; PCs: ${JSON.stringify(made.list().map(({ id, state, error }) => ({ id, state, error })))}`)); }, { once: true });
+error: waited in vain; PCs: [{"id":"local","state":"connected","error":null}]
+error: expect(received).toMatchObject(expected)
+- Expected  - 1
++ Received  + 23
+(fail) the protected channel's fallback for bridges too old for it > refuses a registration without the channel once the PC's bridge has opened it, after a restart too, and sends it nothing [46.40ms]
+error: This app is already connecting to this PC; wait for that to finish, or cancel it.
+(fail) the protected channel's fallback for bridges too old for it > lists exactly the PCs reached through the fallback [1.35ms]
+ 0 pass
+ 3 fail
+
+Green on this commit: bridge-fallback.test.ts 3/3, bridge-proof.test.ts (decision table) all pass, machine-update.test.ts
+all pass; typecheck 0, lint 0/0; conventions, machines folder, machine routes, api, remote-entry and relay contracts,
+platform, web SecurityNotice/userError/i18n, crypto and mux: 3295 pass, 0 fail.
