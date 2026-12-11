@@ -1,0 +1,888 @@
+export type SurfaceCategory = "machines" | "agents" | "terminals" | "workspaces" | "files" | "usage";
+export type SurfaceAccess = "read" | "write";
+
+export interface JsonSchemaObject {
+  readonly type: "object";
+  readonly properties: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  readonly required?: readonly string[];
+  readonly additionalProperties: false;
+}
+
+export interface OvisSurfaceEntry {
+  readonly name: string;
+  readonly category: SurfaceCategory;
+  readonly access: SurfaceAccess;
+  /** True when the operation is strictly passive and permitted under read-only mode. */
+  readonly readOnly?: boolean;
+  /** False for tools withheld from the default MCP surface unless explicitly opted in via `--only`. */
+  readonly defaultMcp?: boolean;
+  /** True for unscoped host filesystem read tools (`files.read`, `files.stat`, `files.diff`). */
+  readonly unscopedFile?: boolean;
+  readonly description: string;
+  readonly inputSchema: JsonSchemaObject;
+}
+
+const MACHINE_ID_PROP = {
+  machineId: { type: "string", description: "Target machine id (defaults to local)." },
+} as const;
+
+const AGENT_LAUNCH_SCHEMA = {
+  type: "object",
+  properties: {
+    kind: { type: "string" },
+    name: { type: "string" },
+    args: { type: "array", items: { type: "string" } },
+  },
+  required: ["kind"],
+  additionalProperties: false,
+} as const;
+
+/**
+ * Single declarative registry of Ovis SDK operations exposed to `ovis sdk` and `ovis mcp`.
+ * Every entry defines its access class (`read` vs `write`), description, and strict JSON Schema.
+ */
+export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
+  // machines.*
+  {
+    name: "machines.list",
+    category: "machines",
+    access: "read",
+    readOnly: true,
+    description: "List machines known to the Ovis host.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        verifySourceBoot: { type: "string", description: "Optional machine id whose live boot id should be verified." },
+        compact: { type: "boolean", description: "Request compact agent fields in the machine roster." },
+      },
+      additionalProperties: false,
+    },
+  },
+
+  // agents.*
+  {
+    name: "agents.harnesses",
+    category: "agents",
+    access: "read",
+    readOnly: true,
+    description: "List available FAP agent harnesses.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        account: { type: "boolean", description: "Include each harness's sign-in state." },
+        harness: { type: "string", description: "Optional harness id filter." },
+        refresh: { type: "boolean", description: "Re-query the harness past cached results." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.models",
+    category: "agents",
+    access: "read",
+    readOnly: false,
+    description: "List available models for a FAP agent harness.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        harness: { type: "string", description: "Harness id (as listed by agents.harnesses)." },
+        refresh: { type: "boolean", description: "Re-query the harness past cached results." },
+      },
+      required: ["harness"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.list",
+    category: "agents",
+    access: "read",
+    readOnly: true,
+    description: "List FAP agent threads.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        all_scope: { type: "boolean", description: "Reach every workspace's threads." },
+        state: {
+          type: "array",
+          items: { type: "string", enum: ["running", "idle", "archived"] },
+          description: "Filter by thread states (default: running and idle).",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.create",
+    category: "agents",
+    access: "write",
+    description: "Create a new FAP agent thread.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        harness: { type: "string" },
+        prompt: { type: "string" },
+        content: { type: "array", items: { type: "object" } },
+        name: { type: "string" },
+        alias: { type: "string" },
+        cwd: { type: "string" },
+        model: { type: "string" },
+        idempotency_key: { type: "string" },
+        fork_from: { type: "string" },
+        surface: { type: "string" },
+        reasoning: { type: "string", enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
+        permission_preset: { type: "string", enum: ["full-access", "auto", "accept-edits", "read-only"] },
+        skills: { type: "array", items: { type: "string" } },
+        add_dirs: { type: "array", items: { type: "string" } },
+        extra_args: { type: "array", items: { type: "string" } },
+        handover: { anyOf: [{ type: "string", enum: ["all", "none"] }, { type: "object" }] },
+        memory: { anyOf: [{ type: "string", enum: ["auto"] }, { type: "object" }] },
+        parent: { anyOf: [{ type: "string", enum: ["auto", "none"] }, { type: "object" }] },
+        origin: { type: "object" },
+        json_schema: { type: "object" },
+        writes: { type: "array", items: { type: "string" } },
+        checks: { type: "array", items: { type: "object" } },
+        requests: { anyOf: [{ type: "string", enum: ["preset", "wait"] }, { type: "object" }] },
+        config: { type: "object" },
+        session: { type: "string" },
+        client: { type: "object" },
+        mcp_servers: { type: "array", items: { type: "object" } },
+        system_prompt: { anyOf: [{ type: "string" }, { type: "object" }] },
+        sender: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.read",
+    category: "agents",
+    access: "read",
+    readOnly: true,
+    description: "Read a FAP agent thread's state and history.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        threadId: { type: "string" },
+        all_scope: { type: "boolean" },
+        cursor: { type: "string" },
+        max_bytes: { type: "integer", minimum: 1 },
+        wait_ms: { type: "integer", minimum: 1 },
+        limit: { type: "integer", minimum: 1, maximum: 200 },
+        view: { type: "string", enum: ["messages", "full"] },
+      },
+      required: ["threadId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.send",
+    category: "agents",
+    access: "write",
+    description: "Send a prompt or content blocks to a FAP agent thread.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        threadId: { type: "string" },
+        all_scope: { type: "boolean" },
+        message: { type: "string" },
+        content: { type: "array", items: { type: "object" } },
+        delivery: { type: "string", enum: ["auto", "steer", "follow_up"] },
+        expected_turn_id: { type: "string" },
+        summary: { type: "string" },
+        sender: { type: "string" },
+        idempotency_key: { type: "string" },
+        mcp_values: { type: "array", items: { type: "object" } },
+      },
+      required: ["threadId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.interrupt",
+    category: "agents",
+    access: "write",
+    description: "Interrupt the active turn on a FAP agent thread.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        threadId: { type: "string" },
+        all_scope: { type: "boolean" },
+        turn_id: { type: "string" },
+      },
+      required: ["threadId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.retract",
+    category: "agents",
+    access: "write",
+    description: "Withdraw a queued turn on a FAP agent thread before it starts.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        threadId: { type: "string" },
+        turn_id: { type: "string" },
+        all_scope: { type: "boolean" },
+        idempotency_key: { type: "string" },
+      },
+      required: ["threadId", "turn_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.set_model",
+    category: "agents",
+    access: "write",
+    description: "Set the model (and optional provider) for a FAP agent thread.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        threadId: { type: "string" },
+        model: { type: "string" },
+        provider: { type: "string" },
+        all_scope: { type: "boolean" },
+        idempotency_key: { type: "string" },
+      },
+      required: ["threadId", "model"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.set_reasoning",
+    category: "agents",
+    access: "write",
+    description: "Set the reasoning effort level for a FAP agent thread.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        threadId: { type: "string" },
+        level: { type: "string", enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
+        scope: { type: "string", enum: ["session", "turn"] },
+        all_scope: { type: "boolean" },
+        idempotency_key: { type: "string" },
+      },
+      required: ["threadId", "level"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.config_get",
+    category: "agents",
+    access: "read",
+    readOnly: false,
+    description: "Get configuration options for a FAP agent thread.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        threadId: { type: "string" },
+        all_scope: { type: "boolean" },
+      },
+      required: ["threadId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.config_set",
+    category: "agents",
+    access: "write",
+    description: "Set or release (value: null) a configuration option for a FAP agent thread.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        threadId: { type: "string" },
+        config_id: { type: "string" },
+        value: {
+          anyOf: [{ type: "string" }, { type: "boolean" }, { type: "null" }],
+          description: "A select option value id, boolean, or null to release a held value.",
+        },
+        all_scope: { type: "boolean" },
+      },
+      required: ["threadId", "config_id", "value"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.rename",
+    category: "agents",
+    access: "write",
+    description: "Rename or set an alias on a FAP agent thread.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        threadId: { type: "string" },
+        name: { type: "string" },
+        alias: { type: "string" },
+        all_scope: { type: "boolean" },
+        idempotency_key: { type: "string" },
+      },
+      required: ["threadId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.close",
+    category: "agents",
+    access: "write",
+    description: "Close a FAP agent thread.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        threadId: { type: "string" },
+        all_scope: { type: "boolean" },
+        force: { type: "boolean" },
+        graceful: { type: "boolean" },
+        wait_ms: { type: "integer", minimum: 1 },
+      },
+      required: ["threadId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.answer_request",
+    category: "agents",
+    access: "write",
+    description: "Answer a pending approval or question request on a FAP agent thread.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        threadId: { type: "string" },
+        requestId: { type: "string" },
+        option_id: { type: "string" },
+        answer: {},
+        comment: { type: "string" },
+        digest: { type: "string" },
+        all_scope: { type: "boolean" },
+      },
+      required: ["threadId", "requestId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.cancel_entity",
+    category: "agents",
+    access: "write",
+    description: "Cancel a running entity (tool_call, terminal, or subagent) on a FAP agent thread.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        threadId: { type: "string" },
+        entityId: { type: "string" },
+        entity: { type: "string", enum: ["tool_call", "terminal", "subagent"] },
+        all_scope: { type: "boolean" },
+      },
+      required: ["threadId", "entityId", "entity"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.sessions",
+    category: "agents",
+    access: "read",
+    readOnly: false,
+    description: "List recorded sessions for a FAP agent harness.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        harness: { type: "string" },
+        cwd: { type: "string" },
+        cursor: { type: "string" },
+        surface: { type: "string" },
+      },
+      required: ["harness"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.open_in_terminal",
+    category: "agents",
+    access: "write",
+    description: "Hand off a FAP agent thread into a terminal pane.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        threadId: { type: "string" },
+        mode: { type: "string", enum: ["auto", "co-attach", "fork", "takeover"] },
+        placement: { type: "string", enum: ["new-workspace", "new-tab", "split"] },
+        direction: { type: "string", enum: ["right", "down"] },
+        workspaceId: { type: "string" },
+        tabId: { type: "string" },
+        paneId: { type: "string" },
+      },
+      required: ["threadId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agents.release_handoff",
+    category: "agents",
+    access: "write",
+    description: "Release a terminal handoff for a FAP agent thread.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        threadId: { type: "string" },
+        paneId: { type: "string" },
+      },
+      required: ["threadId"],
+      additionalProperties: false,
+    },
+  },
+
+  // terminals.*
+  {
+    name: "terminals.list",
+    category: "terminals",
+    access: "read",
+    readOnly: false,
+    description: "List terminal panes in the current session.",
+    inputSchema: {
+      type: "object",
+      properties: { ...MACHINE_ID_PROP },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "terminals.read",
+    category: "terminals",
+    access: "read",
+    readOnly: true,
+    description: "Read visible screen or scrollback output from a terminal pane.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string" },
+        source: { type: "string", enum: ["visible", "recent", "recent_unwrapped", "detection"] },
+        format: { type: "string", enum: ["text", "ansi"] },
+        lines: { type: "integer", minimum: 0 },
+      },
+      required: ["paneId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "terminals.send",
+    category: "terminals",
+    access: "write",
+    description: "Send text (and optional trailing key) to a terminal pane with optional screen expectation guard.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string" },
+        text: { type: "string" },
+        expect: { type: "string" },
+        key: { type: "string" },
+        delivery: { type: "string", enum: ["immediate", "queue", "hold"] },
+        force: { type: "boolean" },
+      },
+      required: ["paneId", "text"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "terminals.keys",
+    category: "terminals",
+    access: "write",
+    description: "Send named keys (such as enter, esc, ctrl+c) to a terminal pane.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string" },
+        keys: { type: "array", items: { type: "string" } },
+      },
+      required: ["paneId", "keys"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "terminals.interrupt",
+    category: "terminals",
+    access: "write",
+    description: "Send Ctrl+C to interrupt the foreground process in a terminal pane.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string" },
+      },
+      required: ["paneId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "terminals.resize",
+    category: "terminals",
+    access: "write",
+    description: "Resize a terminal pane border in a given direction.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string" },
+        direction: { type: "string", enum: ["left", "right", "up", "down"] },
+        amount: { type: "number", exclusiveMinimum: 0, maximum: 0.5 },
+      },
+      required: ["paneId", "direction"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "terminals.rename",
+    category: "terminals",
+    access: "write",
+    description: "Rename a terminal pane.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string" },
+        label: { type: "string" },
+      },
+      required: ["paneId", "label"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "terminals.close",
+    category: "terminals",
+    access: "write",
+    description: "Close a terminal pane.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string" },
+      },
+      required: ["paneId"],
+      additionalProperties: false,
+    },
+  },
+
+  // workspaces.*
+  {
+    name: "workspaces.list",
+    category: "workspaces",
+    access: "read",
+    readOnly: false,
+    description: "List workspaces in the current session.",
+    inputSchema: {
+      type: "object",
+      properties: { ...MACHINE_ID_PROP },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "workspaces.create",
+    category: "workspaces",
+    access: "write",
+    description: "Create a new workspace (optionally launching an agent).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        cwd: { type: "string" },
+        label: { type: "string" },
+        agent: AGENT_LAUNCH_SCHEMA,
+        first_message: { type: "string" },
+        first_message_connection: { type: "string" },
+        env: { type: "object", additionalProperties: { type: "string" } },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "workspaces.rename",
+    category: "workspaces",
+    access: "write",
+    description: "Rename a workspace.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        workspaceId: { type: "string" },
+        label: { type: "string" },
+      },
+      required: ["workspaceId", "label"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "workspaces.close",
+    category: "workspaces",
+    access: "write",
+    description: "Close a workspace.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        workspaceId: { type: "string" },
+        closeGroup: { type: "boolean" },
+      },
+      required: ["workspaceId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "workspaces.create_tab",
+    category: "workspaces",
+    access: "write",
+    description: "Create a new tab inside an existing workspace.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        workspaceId: { type: "string" },
+        cwd: { type: "string" },
+        label: { type: "string" },
+        agent: AGENT_LAUNCH_SCHEMA,
+        first_message: { type: "string" },
+        first_message_connection: { type: "string" },
+        env: { type: "object", additionalProperties: { type: "string" } },
+      },
+      required: ["workspaceId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "workspaces.split",
+    category: "workspaces",
+    access: "write",
+    description: "Split a pane right or down.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string" },
+        direction: { type: "string", enum: ["right", "down"] },
+        focus: { type: "boolean" },
+      },
+      required: ["paneId", "direction"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "workspaces.worktrees_list",
+    category: "workspaces",
+    access: "read",
+    readOnly: true,
+    description: "List git worktrees for a workspace's repository.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        workspaceId: { type: "string" },
+      },
+      required: ["workspaceId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "workspaces.worktrees_create",
+    category: "workspaces",
+    access: "write",
+    description: "Create and open a new git worktree workspace.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        workspaceId: { type: "string" },
+        branch: { type: "string" },
+        base: { type: "string" },
+        label: { type: "string" },
+        path: { type: "string" },
+        agent: AGENT_LAUNCH_SCHEMA,
+      },
+      required: ["workspaceId", "branch"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "workspaces.worktrees_remove",
+    category: "workspaces",
+    access: "write",
+    description: "Remove a git worktree checkout.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        workspaceId: { type: "string" },
+        force: { type: "boolean" },
+        expectedCheckout: { type: "string" },
+        expectedGitId: { type: "string" },
+      },
+      required: ["workspaceId"],
+      additionalProperties: false,
+    },
+  },
+
+  // files.*
+  {
+    name: "files.read",
+    category: "files",
+    access: "read",
+    readOnly: false,
+    defaultMcp: false,
+    unscopedFile: true,
+    description: "Read a file from the host (returning UTF-8 text or base64 for binary content).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        path: { type: "string" },
+        paneId: { type: "string" },
+        download: { type: "boolean" },
+        render: { type: "boolean" },
+        maxBytes: { type: "integer", minimum: 1 },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "files.stat",
+    category: "files",
+    access: "read",
+    readOnly: false,
+    defaultMcp: false,
+    unscopedFile: true,
+    description: "Read file metadata (size, MIME type, modified timestamp, and kind).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        path: { type: "string" },
+        paneId: { type: "string" },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "files.diff",
+    category: "files",
+    access: "read",
+    readOnly: false,
+    defaultMcp: false,
+    unscopedFile: true,
+    description: "List changed repository files or read a single file's git diff patch.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string" },
+        directory: { type: "string" },
+        scope: { type: "string", enum: ["workspace", "staged", "commit", "branch"] },
+        base: { type: "string" },
+        head: { type: "string" },
+        path: { type: "string" },
+        oldPath: { type: "string" },
+        status: { type: "string" },
+        comparison: {
+          type: "object",
+          properties: {
+            repository_root: { type: "string" },
+            head_oid: { type: "string" },
+            base_oid: { type: "string" },
+            merge_base_oid: { type: "string" },
+          },
+          required: ["repository_root", "head_oid", "base_oid", "merge_base_oid"],
+          additionalProperties: false,
+        },
+        contextLines: { type: "integer", minimum: 0 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "files.search_conversation",
+    category: "files",
+    access: "read",
+    readOnly: true,
+    description: "Search a pane's agent conversation history.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string" },
+        query: { type: "string" },
+        before: { type: "string" },
+        historyId: { type: "string" },
+      },
+      required: ["paneId", "query"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "files.upload_image",
+    category: "files",
+    access: "write",
+    description: "Upload a base64-encoded image for a pane.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string" },
+        contentType: { type: "string" },
+        dataBase64: { type: "string" },
+        name: { type: "string" },
+      },
+      required: ["paneId", "contentType", "dataBase64"],
+      additionalProperties: false,
+    },
+  },
+
+  // usage.*
+  {
+    name: "usage.quotas",
+    category: "usage",
+    access: "read",
+    readOnly: false,
+    description: "Read Ovis subscription quota windows and status across signed-in providers.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        refresh: { type: "boolean" },
+        providers: { type: "array", items: { type: "string" } },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "usage.accounts",
+    category: "usage",
+    access: "read",
+    readOnly: false,
+    description: "List active and removed subscription accounts tracked by Ovis.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        refresh: { type: "boolean" },
+        providers: { type: "array", items: { type: "string" } },
+      },
+      additionalProperties: false,
+    },
+  },
+];

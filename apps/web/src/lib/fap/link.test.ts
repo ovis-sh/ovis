@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import type { WebSocketLike } from "../transport.ts";
-import { LinkUnavailableError, socketLink, StreamEndedError } from "./link.ts";
+import type { Transport, WebSocketLike } from "../transport.ts";
+import { createWebOvisTransport, LinkUnavailableError, socketLink, StreamEndedError } from "./link.ts";
 import { linkSupport } from "./support.ts";
 
 /** A socket held in memory: the test opens or refuses it, reads what the link sent, and answers. */
@@ -299,6 +299,136 @@ describe("the web's agent link", () => {
     expect(await fake.next()).toEqual({ jsonrpc: "2.0", method: "credit", params: { sub: 2, n: 32 } });
     await values.return?.();
     expect(await fake.next()).toEqual({ jsonrpc: "2.0", method: "cancel", params: { id: 2 } });
+  });
+
+  it("routes socketLink with machineId to /ws/fap?machine_id=<id> and keeps local on /ws/fap", async () => {
+    const paths: string[] = [];
+    const localFake = fakeSocket();
+    const localLink = socketLink((path) => { paths.push(path); return localFake.socket; });
+    const localReady = localLink.hello();
+    localFake.open();
+    await localFake.next();
+    localFake.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    await localReady;
+
+    const remoteFake = fakeSocket();
+    const remoteLink = socketLink((path) => { paths.push(path); return remoteFake.socket; }, { machineId: "pc-east" });
+    const remoteReady = remoteLink.hello();
+    remoteFake.open();
+    await remoteFake.next();
+    remoteFake.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    await remoteReady;
+
+    expect(paths).toEqual(["/ws/fap", "/ws/fap?machine_id=pc-east"]);
+    await localLink.close();
+    await remoteLink.close();
+  });
+
+  it("probes and caches linkSupport independently per (bootId, machineId)", async () => {
+    const openedPaths: string[] = [];
+    const probedPaths: (string | undefined)[] = [];
+    const support = linkSupport(
+      (path) => {
+        openedPaths.push(path);
+        const fake = fakeSocket();
+        if (path === "/ws/fap?machine_id=pc-b") {
+          queueMicrotask(() => {
+            fake.open();
+            void fake.next().then((hello) => fake.answer({ jsonrpc: "2.0", id: hello["id"], result: HELLO }));
+          });
+        } else {
+          queueMicrotask(() => fake.refuse());
+        }
+        return fake.socket;
+      },
+      async (path) => {
+        probedPaths.push(path);
+        return 200;
+      },
+      () => true,
+    );
+
+    expect(await support.connect("boot-1", "pc-a")).toEqual({ unavailable: { reason: "not_offered" } });
+    // Cached for (boot-1, pc-a)
+    expect(await support.connect("boot-1", "pc-a")).toEqual({ unavailable: { reason: "not_offered" } });
+    // Same bootId on another machine (pc-b) probes and connects independently
+    const connected = await support.connect("boot-1", "pc-b");
+    expect("link" in connected).toBe(true);
+    if ("link" in connected) await connected.link.close();
+
+    expect(openedPaths).toEqual(["/ws/fap?machine_id=pc-a", "/ws/fap?machine_id=pc-b"]);
+    expect(probedPaths).toEqual(["/ws/fap?machine_id=pc-a"]);
+  });
+
+  it("createWebOvisTransport attaches x-herdr-machine: 1 on /api/machines requests only", async () => {
+    const seen: { path: string; headers: Headers }[] = [];
+    const baseTransport: Transport = {
+      kind: "native",
+      async fetch(input, init) {
+        const path = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        seen.push({ path, headers: new Headers(init?.headers) });
+        return Response.json({ ok: true });
+      },
+      openSocket: () => fakeSocket().socket,
+      openEventSource: () => ({ readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener() {}, close() {} }),
+      resourceUrl: (path) => path,
+    };
+
+    const webTransport = createWebOvisTransport(baseTransport);
+    await webTransport.fetch("/api/fap/handoff-terminal", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    await webTransport.fetch("/api/machines?compact=1");
+    await webTransport.fetch("/api/machines/pc-2/fap/handoff-terminal", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ thread: "t1" }),
+    });
+
+    expect(seen[0]?.headers.get("x-herdr-machine")).toBeNull();
+    expect(seen[0]?.headers.get("content-type")).toBe("application/json");
+    expect(seen[1]?.headers.get("x-herdr-machine")).toBe("1");
+    expect(seen[2]?.headers.get("x-herdr-machine")).toBe("1");
+    expect(seen[2]?.headers.get("content-type")).toBe("application/json");
+  });
+
+  it("aborts linkSupport.connect while hello is unanswered, closing the socket immediately without probing", async () => {
+    let closedCount = 0;
+    let probeCalls = 0;
+    const fake = fakeSocket();
+    const rawClose = fake.socket.close.bind(fake.socket);
+    fake.socket.close = (...args: Parameters<WebSocketLike["close"]>) => {
+      closedCount += 1;
+      rawClose(...args);
+    };
+    const openedPaths: string[] = [];
+    const support = linkSupport(
+      (path) => {
+        openedPaths.push(path);
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => {
+        probeCalls += 1;
+        return 200;
+      },
+      () => true,
+    );
+
+    const controller = new AbortController();
+    const connecting = support.connect("boot-abort", { signal: controller.signal, machineId: "pc-east" });
+    const helloFrame = await fake.next();
+    expect(helloFrame["method"]).toBe("hello");
+
+    controller.abort();
+    const outcome = await connecting;
+    expect(outcome).toEqual({ unavailable: { reason: "closed" } });
+    expect(closedCount).toBe(1);
+    expect(fake.socket.readyState).toBe(3);
+    expect(probeCalls).toBe(0);
+    expect(openedPaths).toEqual(["/ws/fap?machine_id=pc-east"]);
   });
 
 });

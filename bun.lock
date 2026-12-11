@@ -54,6 +54,7 @@
         "@ovis/host": "workspace:*",
         "@ovis/mux": "workspace:*",
         "@ovis/protocol": "workspace:*",
+        "@ovis/sdk": "workspace:*",
         "@ovis/tui": "workspace:*",
       },
     },
@@ -137,6 +138,7 @@
         "@ovis/ghostty-wasm": "workspace:*",
         "@ovis/mux": "workspace:*",
         "@ovis/protocol": "workspace:*",
+        "@ovis/sdk": "workspace:*",
       },
     },
     "packages/account": {
@@ -190,15 +192,24 @@
         "@ovis/crypto": "workspace:*",
       },
     },
+    "packages/sdk": {
+      "name": "@ovis/sdk",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ovis/fap-link": "workspace:*",
+        "@ovis/hc": "workspace:*",
+        "@ovis/protocol": "workspace:*",
+      },
+    },
   },
   "trustedDependencies": [
     "electron",
   ],
   "patchedDependencies": {
+    "@legendapp/list@3.9.2": "patches/@legendapp%2Flist@3.9.2.patch",
     "@capacitor/barcode-scanner@3.1.5": "apps/mobile/patches/@capacitor%2Fbarcode-scanner@3.1.5.patch",
     "bun-types@1.4.5": "patches/bun-types@1.4.5.patch",
     "@tanstack/highlight@1.2.12": "patches/@tanstack%2Fhighlight@1.2.12.patch",
-    "@legendapp/list@3.9.2": "patches/@legendapp%2Flist@3.9.2.patch",
   },
   "overrides": {
     "dompurify": "3.5.1",
@@ -310,9 +321,9 @@
 
     "@noble/post-quantum": ["@noble/post-quantum@0.7.1", "", { "dependencies": { "@noble/ciphers": "2.4.0", "@noble/curves": "2.4.0", "@noble/hashes": "2.4.0" } }, "sha512-+P9981IiAnVh+rmcubozzVwrEy3XsN/tMhTnvsjV9VDaYpOnNCqWqKo2FLWxbu92YHfjGIlE5XnW175UK+ln+Q=="],
 
-    "@ovis/cli": ["@ovis/cli@workspace:apps/cli"],
-
     "@ovis/account": ["@ovis/account@workspace:packages/account"],
+
+    "@ovis/cli": ["@ovis/cli@workspace:apps/cli"],
 
     "@ovis/crypto": ["@ovis/crypto@workspace:packages/crypto"],
 
@@ -335,6 +346,8 @@
     "@ovis/push-relay": ["@ovis/push-relay@workspace:apps/push-relay"],
 
     "@ovis/relay": ["@ovis/relay@workspace:apps/relay"],
+
+    "@ovis/sdk": ["@ovis/sdk@workspace:packages/sdk"],
 
     "@ovis/telemetry": ["@ovis/telemetry@workspace:apps/telemetry"],
 
