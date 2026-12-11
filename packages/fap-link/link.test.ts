@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { CallerFrame, Delivered, HostFrame } from "./link.ts";
-import type { FapSocketPath, SocketHello } from "./socket.ts";
+import type { FapSocketPath, SocketErrorData, SocketHello } from "./socket.ts";
 
 const dir = new URL("./", import.meta.url);
 const transpiler = new Bun.Transpiler({ loader: "ts" });
@@ -80,7 +80,7 @@ const socketHellos: readonly SocketHello[] = [
   { link: 1, wire: 1, ops: ["thread_send"], access: "operate", preset_ceiling: "accept-edits", secrets: true },
   { link: 1, wire: 1, ops: ["thread_send"], access: "operate", preset_ceiling: "accept-edits", secrets: false },
 ];
-
+const socketErrorFields: readonly NonNullable<SocketErrorData["field"]>[] = ["env", "env_given", "all_scope"];
 describe("packages/fap-link", () => {
   it("depends on nothing", () => {
     const manifest = JSON.parse(readFileSync(new URL("package.json", dir), "utf8")) as Record<string, unknown>;
@@ -103,5 +103,6 @@ describe("packages/fap-link", () => {
     expect(socketPaths).toHaveLength(2);
     expect(refusedSocketContracts).toEqual([true, true, true]);
     expect(socketHellos).toHaveLength(3);
+    expect(socketErrorFields).toEqual(["env", "env_given", "all_scope"]);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { AccessVia, DeviceRole } from "../../../packages/protocol/access.ts";
 import type { Access } from "../services/access/access.ts";
-import { fapRefusal, fapSessionMode } from "./fap-routes.ts";
+import { fapRefusal, fapSessionMode, handleFapSocket } from "./fap-routes.ts";
 
 const VIAS: readonly AccessVia[] = ["local", "tailscale", "device", "token", "open", "portal", "relay"];
 const ROLES: readonly DeviceRole[] = ["drive", "watch"];
@@ -50,12 +50,41 @@ describe("fapRefusal and fapSessionMode", () => {
       "relay/drive": "operate", "relay/watch": "read",
     });
 
+    const defaultUrl = new URL("http://127.0.0.1/ws/fap");
     const readUrl = new URL("http://127.0.0.1/ws/fap?mode=read");
     const operateUrl = new URL("http://127.0.0.1/ws/fap?mode=operate");
+    expect(fapSessionMode({ level: "full", via: "device", role: "drive" }, defaultUrl)).toBe("operate");
+    expect(fapSessionMode({ level: "full", via: "device", role: "drive" }, operateUrl)).toBe("operate");
     expect(fapSessionMode({ level: "full", via: "device", role: "drive" }, readUrl)).toBe("read");
     expect(fapSessionMode({ level: "full", via: "device", role: "watch" }, operateUrl)).toBe("read");
+    expect(fapSessionMode({ level: "full", via: "relay", role: "watch" }, operateUrl)).toBe("read");
     expect(fapSessionMode({ level: "none", reason: "token_required" })).toBeNull();
     expect(fapSessionMode({ level: "none", reason: "token_required" }, undefined, true)).toBe("operate");
     expect(fapSessionMode({ level: "none", reason: "token_required" }, readUrl, true)).toBe("read");
+  });
+
+  it("refuses /ws/fap with 400 unsupported when fapDisabled or localFiles is false without calling bridge or upgrade", async () => {
+    let upgraded = false;
+    let bridgeTouched = false;
+    const fakeBridge = {
+      status: () => { bridgeTouched = true; return { state: "none" as const }; },
+      hello: () => { bridgeTouched = true; throw new Error("should not call bridge"); },
+      call: () => { bridgeTouched = true; throw new Error("should not call bridge"); },
+      subscribe: () => { bridgeTouched = true; throw new Error("should not call bridge"); },
+      close: async () => { bridgeTouched = true; },
+    };
+    const owner: Access = { level: "full", via: "token", role: "drive" };
+    for (const opts of [{ fapDisabled: true }, { localFiles: false }]) {
+      const response = await handleFapSocket(
+        new Request("http://127.0.0.1/ws/fap", { headers: { host: "127.0.0.1", origin: "http://127.0.0.1" } }),
+        owner,
+        () => { upgraded = true; return true; },
+        { ...opts, bridge: fakeBridge },
+      );
+      expect(response?.status).toBe(400);
+      expect(await response?.json()).toMatchObject({ error: { code: "unsupported" } });
+    }
+    expect(upgraded).toBe(false);
+    expect(bridgeTouched).toBe(false);
   });
 });

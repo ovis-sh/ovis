@@ -256,6 +256,55 @@ await withDemoBrowser({
     await page.context().close();
   }
   {
+    // a selection looks the same drawn by WebGL2 as by DOM: the same cells take the selection's colour (a cell's own
+    // background gives way to it), and the selected text keeps the same readable ink
+    type SelectionLook = { redCell: number[]; blankCell: number[]; outside: number[]; ink: number[]; edge: number[][]; inked: number };
+    const selectionLook = async (renderer: string): Promise<SelectionLook> => {
+      const page = await open(browser, port, prefix, renderer);
+      assert.equal(await kind(page), renderer, `selection parity: the pane draws with ${renderer}`);
+      await print(page, "\x1b[2J\x1b[H\x1b[48;2;255;0;0mRR\x1b[0m sel EEEE here\r\n", "PARITY");
+      const unselected = centre(await cellPixels(page, 19, 0));
+      const from = await cellPoint(page, 0, 0, 0.25), to = await cellPoint(page, 21, 0);
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 6 });
+      await page.mouse.up();
+      await twoFrames(page);
+      const blankCell = centre(await cellPixels(page, 19, 0));
+      assert.ok(differs(blankCell, unselected), `selection parity, ${renderer}: the selected blank cell changed (${blankCell.join(",")} from ${unselected.join(",")})`);
+      // the ink of a selected letter: its pixel farthest from the selection's colour
+      const letter = await cellPixels(page, 8, 0);
+      const distance = (pixel: number[]): number => pixel.reduce((sum, value, i) => sum + Math.abs(value - blankCell[i]!), 0);
+      const ink = letter.reduce((best, pixel) => (distance(pixel) > distance(best) ? pixel : best), letter[0]!);
+      const inked = letter.filter((pixel) => differs(pixel, blankCell)).length;
+      // the cells around the selection's end: where it stops must match too
+      const edge = [];
+      for (const column of [20, 21, 22, 23]) edge.push(centre(await cellPixels(page, column, 0)));
+      const look = { redCell: centre(await cellPixels(page, 0, 0)), blankCell, outside: centre(await cellPixels(page, 30, 0)), ink, edge, inked };
+      assert.equal(await kind(page), renderer, `selection parity: the pane still draws with ${renderer} when sampled`);
+      if (renderer === "webgl2") {
+        // while the context is away the backdrop draws nothing: the DOM selection shows instead, and hides once it is back
+        const shown = () => page.evaluate((pane) => getComputedStyle(document.querySelector(`${pane} .xterm-selection`)!).visibility, PANE);
+        assert.equal(await shown(), "hidden", "selection parity: the backdrop owns the selection");
+        await page.evaluate(() => window.ovisRendererTest!.lose());
+        assert.equal(await shown(), "visible", "selection, context lost: the DOM selection shows");
+        await page.evaluate(() => window.ovisRendererTest!.restore());
+        assert.equal(await shown(), "hidden", "selection, context back: the backdrop owns the selection again");
+      }
+      await page.context().close();
+      return look;
+    };
+    const dom = await selectionLook("dom"), gl = await selectionLook("webgl2");
+    const near = (a: number[], b: number[], tolerance: number): boolean => a.every((value, i) => Math.abs(value - b[i]!) <= tolerance);
+    assert.ok(near(gl.blankCell, dom.blankCell, 3), `selection parity: a selected blank cell (${gl.blankCell.join(",")} vs DOM ${dom.blankCell.join(",")})`);
+    assert.ok(near(gl.redCell, dom.redCell, 3), `selection parity: a selected red cell takes the selection's colour (${gl.redCell.join(",")} vs DOM ${dom.redCell.join(",")})`);
+    assert.ok(near(gl.outside, dom.outside, 3), `selection parity: a cell outside the selection (${gl.outside.join(",")} vs DOM ${dom.outside.join(",")})`);
+    assert.ok(near(gl.ink, dom.ink, 48), `selection parity: selected text keeps its readable ink over the selection (${gl.ink.join(",")} vs DOM ${dom.ink.join(",")})`);
+    assert.ok(gl.inked >= 3 && dom.inked >= 3, `selection parity: the selected letter holds ink in both (${gl.inked} / ${dom.inked})`);
+    gl.edge.forEach((pixel, i) => assert.ok(near(pixel, dom.edge[i]!, 3), `selection parity: column ${20 + i} at the selection's end (${pixel.join(",")} vs DOM ${dom.edge[i]!.join(",")})`));
+    console.log(`PASS WebGL2 selection parity with DOM: blank ${gl.blankCell.join(",")}, red ${gl.redCell.join(",")}, outside ${gl.outside.join(",")}, ink ${gl.ink.join(",")} vs DOM ${dom.ink.join(",")}`);
+  }
+  {
     // two panes, each with its own marker, swapped and one zoomed with no new output: each is drawn where it is now,
     // and nothing stays where a pane was. Only one pane is drawn at a time, so a pane drawn later must not wipe one
     // drawn before it

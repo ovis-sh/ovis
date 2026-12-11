@@ -47,6 +47,7 @@ export interface FapMachineLookup {
 
 export interface FapSocketOptions {
   readonly hub?: Link;
+  readonly bridge?: Link;
   readonly machines?: FapMachineLookup | null;
   readonly windowCredential?: boolean;
   readonly bridgeAuthorized?: boolean;
@@ -229,7 +230,7 @@ export function handleFapSocket(
   }
 
   if (open >= MAX_SESSIONS) return jsonResponse({ error: { code: "busy", message: "Too many agent link sockets are open" } }, 503);
-  const link = options.hub ?? defaultHub();
+  const link = options.hub ?? options.bridge ?? defaultHub();
   const session = createSession(link, { mode });
   open += 1;
   let counted = true;

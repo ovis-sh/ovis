@@ -48,13 +48,17 @@ Var pid
 ; there: it is named after this package (package.json name, as electron-updater names it).
 !macro customUnInstall
   ${ifNot} ${isUpdated}
-    ${if} ${FileExists} "$APPDATA\${PRODUCT_NAME}\hc-session"
-      InitPluginsDir
-      File "/oname=$PLUGINSDIR\stop-ovis-core.ps1" "${PROJECT_DIR}\windows\stop-ovis-core.ps1"
-      nsExec::ExecToLog /TIMEOUT=15000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-ovis-core.ps1" -Hc "$APPDATA\${PRODUCT_NAME}\bin\herdr-core.exe" -Data "$APPDATA\${PRODUCT_NAME}"'
-      Pop $0
-      DetailPrint "Stopping the herdr-core server of the app's session: $0"
+    InitPluginsDir
+    File "/oname=$PLUGINSDIR\stop-ovis-core.ps1" "${PROJECT_DIR}\windows\stop-ovis-core.ps1"
+    ; the native PowerShell: the script reads the core's memory as a 64-bit process. A 32-bit uninstaller's $SYSDIR is
+    ; SysWOW64, and Sysnative names System32 for it; a 64-bit one sees no Sysnative
+    StrCpy $3 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+    ${if} ${FileExists} "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+      StrCpy $3 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
     ${endIf}
+    nsExec::ExecToLog /TIMEOUT=15000 '"$3" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-ovis-core.ps1" -Data "$APPDATA\${PRODUCT_NAME}"'
+    Pop $0
+    DetailPrint "Stopping the herdr-core server of the app's session: $0"
     RMDir /r "$LOCALAPPDATA\${APP_PACKAGE_NAME}-updater"
     ; the ovis:// links the app registered for itself as it started (src/main.ts setAsDefaultProtocolClient),
     ; only when they still start this install: its command is "$INSTDIR\Ovis.exe" -- "%1". Another

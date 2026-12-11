@@ -165,8 +165,8 @@ function resolveBounds(options: SessionOptions): Record<keyof typeof LIMITS, num
 /**
  * One /ws/fap socket in front of the host's Link. It takes the frames of the subset and nothing else (a frame out of
  * grammar, out of order or too large closes the socket 1002), refuses what a browser may not ask (102: env, an op that
- * is not offered, or scope expansion in read mode), answers each call with what the Link answered, and pulls a
- * stream's next event only while the browser has credit and the socket has room. Closing it stops every call's wait
+ * is not offered, or `all_scope`/scope expansion in read mode), answers each call with what the Link answered, and pulls
+ * a stream's next event only while the browser has credit and the socket has room. Closing it stops every call's wait
  * and every stream; the work a call started goes on in the child, as the spec's cancel says.
  */
 export function createSession(link: Link, options: SessionOptions = {}): FapSession {

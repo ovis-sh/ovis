@@ -24,7 +24,7 @@ import { answerCode, moveAll, moveAllPlans, PC_MOVE_PATH, PC_UPDATE_REQUIRED, to
 import { ADDRESS_PC_WORDS, AddressPcError } from "../services/machines/address-pc.ts";
 import type { Access } from "../services/access/access.ts";
 import { FAP_FEATURE_DISABLED_CODE, FAP_FEATURE_DISABLED_MESSAGE, resolveFapRelayTarget, resolveRemoteFapCredential } from "../services/fap/fap-relay.ts";
-import { extractRequestPaneIds, FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, filterFapOwnerOnlyMachines, ownerOnlyPaneIds } from "../services/fap/owner-only-panes.ts";
+import { extractRequestPaneIds, FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, filterFapOwnerOnlyMachines, filterFapOwnerOnlySnapshot, ownerOnlyPaneIds } from "../services/fap/owner-only-panes.ts";
 
 const fail = (code: string, message: string, status: number) => jsonResponse({ error: { code, message } }, status);
 
@@ -35,6 +35,7 @@ const fail = (code: string, message: string, status: number) => jsonResponse({ e
 const OWNER_ONLY = "Only the owner's own signed-in or paired devices can change this PC's PCs, from this app's own page.";
 const MOVE_OWNER_ONLY = "Only the owner, from a device signed in or paired to drive this PC, can move another PC";
 const MOVE_FROM_PAGE = "A move must come from this app's own page";
+const WATCH_ROSTER_UPDATE = "Update Ovis on that PC to watch its panes from this device.";
 /** Who may have a PC pair itself with another PC of the account: this PC's own routes (dispatch.ts) and another PC's through it. */
 export const ACCOUNT_PC_OWNER_ONLY = "Add PCs of your account on this PC itself, or from a device paired with it.";
 /**
@@ -275,6 +276,9 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         return jsonResponse({ machines: shown().map((machine) => wireMachine(machine, wire)) } satisfies { machines: WireMachine[] });
       }
       if (asked.length > 1 || asked[0] === "") return fail("invalid_query", "verify_source_boot names one PC", 400);
+      // a proof can start an active read of that PC's session (MachineManager.proved), which a watcher never causes;
+      // its client takes a refusal as a server that proves nothing (apps/web/src/lib/api.ts verifySourceBoot)
+      if (readOnly) return fail("read_only", "this device can only watch", 403);
       const machineId = asked[0]!;
       const proof = await manager.verifySourceBoot(machineId, request.signal);
       if ("refused" in proof) {
@@ -643,7 +647,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         }
         const resolved = resolveFapRelayTarget(manager, id);
         if (resolved.refusal !== null) {
-          if (resolved.refusal.code === "disconnected") manager.retryNow(id);
+          if (resolved.refusal.code === "disconnected" && !readOnly) manager.retryNow(id);
           return fail(resolved.refusal.code, resolved.refusal.message, resolved.refusal.status);
         }
       }
@@ -659,9 +663,13 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
           }
         }
       }
+      // A watching device's roster is asked of the PC's passive route, which reads it without delivering queued input
+      // there. A PC without that route (0.5.16) answers it 404 and gives a watcher no roster, never an active read; nor
+      // does any read of a watcher hurry a disconnected PC's reconnect, which reads its session actively.
+      const watchedRoster = readOnly && path === "session";
       const endpoint = manager.endpoint(id);
       if (!endpoint) {
-        if (!windowLinks) manager.retryNow(id);
+        if (!windowLinks && !readOnly) manager.retryNow(id);
         return fail("machine_offline", "This PC is disconnected", 503);
       }
       // Explicit header allowlist: cookies, browser Authorization, forwarded headers
@@ -724,7 +732,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // A watching device gets a plan card as the PC's screen shows it, never Claude's plan file:
       // the PC is asked for that (`plan=0`), and a PC that ignores the ask loses the file here.
       const watchedPrompt = readOnly && path === "pane/prompt";
-      const target = new URL(`${endpoint.url}/api/${path}${url.search}`);
+      const target = new URL(`${endpoint.url}/api/${watchedRoster ? "session/passive" : path}${url.search}`);
       if (watchedPrompt) target.searchParams.set("plan", "0");
       // nor has it the PC run its shell profile again: the PC sees this server's full token, not the watch
       if (readOnly && (path === "agent-catalog" || path === "agents")) {
@@ -748,6 +756,10 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       const moved = path === "workspace/move" && request.method === "POST" ? manager.refreshAfterMove(id) : null;
       try {
         const response = await fetch(target, { method: request.method, headers, body: sent, redirect: "error", signal: AbortSignal.any([request.signal, abort.signal, AbortSignal.timeout(path === "runtime/move/install" ? 200_000 : slowMachinePath(path) ? 165_000 : 75_000)]) });
+        if (watchedRoster && response.status >= 400 && response.status < 500) {
+          await response.body?.cancel();
+          return fail("watch_roster_unsupported", WATCH_ROSTER_UPDATE, 409);
+        }
         if (moved && response.ok) moved();
         if (movePath && request.method !== "GET" && response.ok) manager.moveOfferSoon(id);
         const etag = response.headers.get("etag");
@@ -771,7 +783,8 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         // any method the PC answers with a body (its route takes them all); a HEAD's is empty
         if (path === "session" && response.ok && body && body.byteLength > 0) {
           const answer = parseJson<{ snapshot?: SessionSnapshot }>(body);
-          const shown = answer.snapshot && snapshotWithoutHiddenTokens(herdrSidebar?.get() ?? null, answer.snapshot);
+          let shown = answer.snapshot && snapshotWithoutHiddenTokens(herdrSidebar?.get() ?? null, answer.snapshot);
+          if (shown && fapOptions?.hideFapOwnerOnly === true) shown = filterFapOwnerOnlySnapshot(shown);
           if (shown && shown !== answer.snapshot) body = new TextEncoder().encode(JSON.stringify({ ...answer, snapshot: shown }));
         }
         return new Response(body, { status: response.status, headers: {

@@ -58,7 +58,6 @@ export function experimentalFapRelayHandoffEnabled(
   const raw = env[OVIS_EXPERIMENTAL_FAP_RELAY_HANDOFF];
   return raw === "1" || raw === "true";
 }
-
 export const FAP_SOCKET_PATH = "/ws/fap" satisfies FapSocketPath;
 
 /** The ops that carry `env_given` (fap/docs/protocol/link.mdx "call request"); no other op does. */

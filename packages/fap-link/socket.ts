@@ -33,7 +33,7 @@ export type BrowserFrame = SocketHelloRequest | SocketCallRequest | SocketSubscr
 
 export interface SocketErrorData {
   readonly reason?: Unavailable;
-  readonly field?: "env" | "env_given";
+  readonly field?: "env" | "env_given" | "all_scope";
   readonly op?: string;
   readonly limit?: "pending" | "subscriptions" | "bytes";
   readonly bytes?: number;

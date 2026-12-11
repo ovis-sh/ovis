@@ -263,11 +263,10 @@ describe("an agent link socket session", () => {
     session.message(frame({ jsonrpc: "2.0", id: 3, method: "call", params: { op: "thread_list", params: {} } }));
     expect(await next()).toMatchObject({ id: 3, result: { kind: "ok" } });
   });
-
   it("caps hello to read access and READ_OFFERED ops in read mode, allows subscribe, and refuses other ops with 102", async () => {
     const richHello: Hello = {
       link: 1,
-      ops: ["thread_list", "thread_read", "harnesses", "models", "sessions", "thread_send", "thread_create", "install"],
+      ops: ["thread_list", "thread_read", "harnesses", "models", "sessions", "thread_config_get", "thread_send", "thread_create", "install", "session_delete"],
       access: "full",
       preset_ceiling: "auto",
       skill_head: "fake",
@@ -286,14 +285,14 @@ describe("an agent link socket session", () => {
       expect(await next()).toEqual({ jsonrpc: "2.0", id, result: { kind: "ok", op: allowed } });
       id += 1;
     }
-    for (const denied of ["models", "sessions", "thread_send", "thread_create", "install"]) {
+    for (const denied of ["models", "sessions", "thread_config_get", "thread_send", "thread_create", "install", "session_delete"]) {
       session.message(frame({ jsonrpc: "2.0", id, method: "call", params: { op: denied, params: {} } }));
       expect(await next()).toMatchObject({ id, error: { code: 102, data: { op: denied } } });
       id += 1;
     }
     expect(calls.map((c) => c.op)).toEqual(["thread_list", "thread_read", "harnesses"]);
 
-    session.message(frame({ jsonrpc: "2.0", id, method: "subscribe", params: { thread: "t-read" } }));
+    session.message(frame({ jsonrpc: "2.0", id, method: "subscribe", params: { thread: "t-read", replay: true } }));
     expect(await next()).toEqual({ jsonrpc: "2.0", id, result: { sub: id } });
     push({ kind: "cursor", seq: 0 });
     session.message(frame({ jsonrpc: "2.0", method: "credit", params: { sub: id, n: 1 } }));
@@ -316,15 +315,17 @@ describe("an agent link socket session", () => {
     expect(await watch.next()).toMatchObject({ id: 4, error: { code: 102, data: { field: "all_scope" } } });
     watch.session.message(frame({ jsonrpc: "2.0", id: 5, method: "call", params: { op: "thread_list", params: { all_scope: 1 } } }));
     expect(await watch.next()).toMatchObject({ id: 5, error: { code: 102, data: { field: "all_scope" } } });
+    watch.session.message(frame({ jsonrpc: "2.0", id: 6, method: "call", params: { op: "thread_list", params: { all_scope: null } } }));
+    expect(await watch.next()).toMatchObject({ id: 6, error: { code: 102, data: { field: "all_scope" } } });
     expect(watch.calls).toEqual([]);
 
     // Workspace-scoped calls (omitting all_scope or explicitly false) succeed in watch mode.
-    watch.session.message(frame({ jsonrpc: "2.0", id: 6, method: "call", params: { op: "thread_list", params: {} } }));
-    expect(await watch.next()).toEqual({ jsonrpc: "2.0", id: 6, result: { kind: "ok", op: "thread_list" } });
-    watch.session.message(frame({ jsonrpc: "2.0", id: 7, method: "call", params: { op: "thread_read", params: { thread: "ws1-thread" } } }));
-    expect(await watch.next()).toEqual({ jsonrpc: "2.0", id: 7, result: { kind: "ok", op: "thread_read" } });
-    watch.session.message(frame({ jsonrpc: "2.0", id: 8, method: "call", params: { op: "thread_list", params: { all_scope: false } } }));
-    expect(await watch.next()).toEqual({ jsonrpc: "2.0", id: 8, result: { kind: "ok", op: "thread_list" } });
+    watch.session.message(frame({ jsonrpc: "2.0", id: 7, method: "call", params: { op: "thread_list", params: {} } }));
+    expect(await watch.next()).toEqual({ jsonrpc: "2.0", id: 7, result: { kind: "ok", op: "thread_list" } });
+    watch.session.message(frame({ jsonrpc: "2.0", id: 8, method: "call", params: { op: "thread_read", params: { thread: "ws1-thread" } } }));
+    expect(await watch.next()).toEqual({ jsonrpc: "2.0", id: 8, result: { kind: "ok", op: "thread_read" } });
+    watch.session.message(frame({ jsonrpc: "2.0", id: 9, method: "call", params: { op: "thread_list", params: { all_scope: false } } }));
+    expect(await watch.next()).toEqual({ jsonrpc: "2.0", id: 9, result: { kind: "ok", op: "thread_list" } });
     expect(watch.calls).toEqual([
       { op: "thread_list", params: {} },
       { op: "thread_read", params: { thread: "ws1-thread" } },

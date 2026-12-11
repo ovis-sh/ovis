@@ -56,7 +56,7 @@ import { runtimeRoutes, updateRoutes } from "./runtime-routes.ts";
 import { moveSuggestionRoutes } from "./move-suggestion-routes.ts";
 import { serviceRoutes, usageRoutes } from "./service-routes.ts";
 import { healthRoutes } from "./health-routes.ts";
-import { localRoutes } from "./local-routes.ts";
+import { localRoutes, SESSION_PASSIVE_PATH } from "./local-routes.ts";
 import { askedRoutes } from "./asked-routes.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
 import { handleMachineFileRequest } from "../services/files/machine-files.ts";
@@ -234,7 +234,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   // the same server runs the move to herdr-core here for the person on its side (docs/runtime-move.md,
   // "On another PC"); each move route still asks for the app's own header and no query (updateRequestAllowed)
   const bridgeMovePath = RUNTIME_MOVE_ROUTE.test(pathname);
-  const bridgePath = pathname === "/api/bridge" || pathname === "/api/session" || pathname === SESSION_HISTORY_PATH || pathname === SESSION_RESUME_PATH || pathname === "/api/agents" || pathname === "/api/agent-catalog" || pathname === INSTALL_PATH || pathname === SIGN_IN_PATH || pathname === "/api/agent/rename" || pathname === "/api/agent/commands" || pathname === "/api/integrations" || (pathname === "/api/system" && request.method === "GET") || (pathname === "/api/usage/peer" && request.method === "POST") || pathname === "/api/usage/statusline" || pathname === "/api/plugins/actions" || pathname === "/api/plugin/action" || pathname.startsWith("/api/pane/") || pathname.startsWith("/api/workspace/") || pathname.startsWith("/api/worktree/") || pathname.startsWith("/api/tab/") || pathname === "/api/layout/ratio" || pathname.startsWith("/api/fs/") || pathname === "/ws" || pathname === FAP_SOCKET_PATH || pathname === FAP_HANDOFF_TERMINAL_PATH || pathname === FAP_RELEASE_HANDOFF_PATH || bridgeUpdatePath || bridgeMovePath;
+  const bridgePath = pathname === "/api/bridge" || pathname === "/api/session" || pathname === SESSION_PASSIVE_PATH || pathname === SESSION_HISTORY_PATH || pathname === SESSION_RESUME_PATH || pathname === "/api/agents" || pathname === "/api/agent-catalog" || pathname === INSTALL_PATH || pathname === SIGN_IN_PATH || pathname === "/api/agent/rename" || pathname === "/api/agent/commands" || pathname === "/api/integrations" || (pathname === "/api/system" && request.method === "GET") || (pathname === "/api/usage/peer" && request.method === "POST") || pathname === "/api/usage/statusline" || pathname === "/api/plugins/actions" || pathname === "/api/plugin/action" || pathname.startsWith("/api/pane/") || pathname.startsWith("/api/workspace/") || pathname.startsWith("/api/worktree/") || pathname.startsWith("/api/tab/") || pathname === "/api/layout/ratio" || pathname.startsWith("/api/fs/") || pathname === "/ws" || pathname === FAP_SOCKET_PATH || pathname === FAP_HANDOFF_TERMINAL_PATH || pathname === FAP_RELEASE_HANDOFF_PATH || bridgeUpdatePath || bridgeMovePath;
   const ip = relayPeer === undefined ? ctx.requestIP(request) : null;
   const loopback = ip !== null && isLoopbackAddress(ip.address);
   const forwarded = relayPeer === undefined && cameThroughProxy(request.headers);
@@ -364,7 +364,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     return jsonResponse({ error: { code: "machine_profile", message: "This control is unavailable in the machine profile" } }, 409);
   }
   const profileRoster = options.profile === "machine" && machineRosterPath(pathname);
-  const engineRefusal = profileRoster || (options.profile === "machine" && (pathname === "/api/session" || pathname === "/ws")) ? await options.machineRefusal?.() : undefined;
+  const engineRefusal = profileRoster || (options.profile === "machine" && (pathname === "/api/session" || pathname === SESSION_PASSIVE_PATH || pathname === "/ws")) ? await options.machineRefusal?.() : undefined;
 
   const readOnly = access.level === "full" && access.role === "watch";
   // who started a followed sign-in: only that device (or that signed-in browser) reaches it again
@@ -686,38 +686,42 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
     if (upgraded) return undefined;
     return new Response("websocket upgrade required", { status: 426 });
   })();
-  const fapDisabled = options.localFiles === false || options.fapDisabled === true;
   const fapRelayHandoffEnabled = experimentalFapRelayHandoffEnabled(options.experimentalFapRelayHandoff);
   if (pathname === FAP_SOCKET_PATH) {
     setRequestRoute(pathname);
-    if (fapDisabled) {
-      return jsonResponse({ error: { code: "unsupported", message: "This machine is an hc-only proxy and does not expose a FAP agent link" } }, 400);
-    }
     const deviceId = access.level === "full" ? access.device?.id : undefined;
     return handleFapSocket(request, access, (owner, socketReadOnly = false) =>
       ctx.upgrade(request, { headers, data: connectionData({ relay: owner, deviceId, readOnly: socketReadOnly, bridge: bridgeAuthorized, ...(untilRefused ? { untilLock: untilRefused } : {}) }) }),
-      { hub: ctx.services.core.fapHub, machines, windowCredential, bridgeAuthorized, remoteEnabled: fapRelayHandoffEnabled });
+      {
+        hub: ctx.services.core.fapHub,
+        machines,
+        windowCredential,
+        bridgeAuthorized,
+        remoteEnabled: fapRelayHandoffEnabled,
+        ...(options.fapDisabled !== undefined ? { fapDisabled: options.fapDisabled } : {}),
+        ...(options.localFiles !== undefined ? { localFiles: options.localFiles } : {}),
+      });
   }
   if (pathname === FAP_HANDOFF_TERMINAL_PATH) {
     setRequestRoute(pathname);
-    if (fapDisabled) {
-      return jsonResponse({ error: { code: "unsupported", message: "This machine is an hc-only proxy and does not expose a FAP agent link" } }, 400);
-    }
     return handleFapHandoffTerminal(request, access, {
       hub: ctx.services.core.fapHub,
       bridgeAuthorized,
       featureEnabled: fapRelayHandoffEnabled,
       onPaneLaunched: ctx.services.core.markOwnerOnlyPane,
+      ...(options.fapDisabled !== undefined ? { fapDisabled: options.fapDisabled } : {}),
+      ...(options.localFiles !== undefined ? { localFiles: options.localFiles } : {}),
       ...(options.fapHandoffLauncher === undefined ? {} : { launchTerminal: options.fapHandoffLauncher }),
       ...(options.codexHome === undefined ? {} : { codexHome: options.codexHome }),
     });
   }
   if (pathname === FAP_RELEASE_HANDOFF_PATH) {
     setRequestRoute(pathname);
-    if (fapDisabled) {
-      return jsonResponse({ error: { code: "unsupported", message: "This machine is an hc-only proxy and does not expose a FAP agent link" } }, 400);
-    }
-    return handleFapReleaseHandoff(request, access, ctx.services.core.fapHub, bridgeAuthorized, { featureEnabled: fapRelayHandoffEnabled });
+    return handleFapReleaseHandoff(request, access, ctx.services.core.fapHub, bridgeAuthorized, {
+      featureEnabled: fapRelayHandoffEnabled,
+      ...(options.fapDisabled !== undefined ? { fapDisabled: options.fapDisabled } : {}),
+      ...(options.localFiles !== undefined ? { localFiles: options.localFiles } : {}),
+    });
   }
   return NO_ROUTE;
 }

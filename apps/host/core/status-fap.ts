@@ -254,11 +254,10 @@ export function createFapStatusBridge({ hub, push, onActivityChanged, logPushErr
  * shared bridge when an individual status hub tears down, persisting takeover locks under `stateDir`.
  */
 export function createDefaultFapHub(stateDir?: string): ThreadHub {
-  const bridge = hostBridge();
   const sharedLink: Link = {
-    hello: () => bridge.hello(),
-    call: (op, params, limits) => bridge.call(op, params, limits),
-    subscribe: (params) => bridge.subscribe(params),
+    hello: () => hostBridge().hello(),
+    call: (op, params, limits) => hostBridge().call(op, params, limits),
+    subscribe: (params) => hostBridge().subscribe(params),
     close: async () => {},
   };
   return createThreadHub(sharedLink, stateDir === undefined ? {} : { lockStatePath: join(stateDir, FAP_HANDOFF_LOCKS_FILE) });
