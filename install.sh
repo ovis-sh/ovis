@@ -4,7 +4,7 @@
 #   curl -fsSL https://ovis.sh/install.sh | sh
 #
 # 1. Installs what is missing, for this user only and without sudo: herdr (its own installer, into
-#    ~/.local/bin), and the release's compiled server into ~/.local/share/ovis: ovis-server for this
+#    ~/.local/bin) where herdr is already in use, and the release's compiled server into ~/.local/share/ovis: ovis-server for this
 #    platform and the built client (ovis-dist.tar.gz), taken only once the release's ovis-server.json
 #    carries a valid signature by the key pinned below (RELEASE_PUBLIC_KEY) and each file has the size
 #    and SHA-256 it names, then made the one that runs by a single rename (install_binary). No Bun or
@@ -42,8 +42,9 @@
 #
 #   curl -fsSL https://ovis.sh/install.sh | sh -s -- --add --account <id>
 #
-# On a PC with herdr-core (hc, the core the Herdr app runs on) and no herdr, steps 1 and 2 are instead:
-# the compiled server alone (from source: Bun, and Ovis in its own checkout, ~/.local/share/ovis/app),
+# On a PC with herdr-core (hc, the core the Herdr app runs on) and no herdr, and on a Linux or macOS PC
+# with no trace of herdr at all (which first gets the pinned herdr-core, HC_VERSION, checked against its
+# SHA-256, in ~/.local/bin), steps 1 and 2 are instead: the compiled server alone (from source: Bun, and Ovis in its own checkout, ~/.local/share/ovis/app),
 # started on herdr-core (OVIS_RUNTIME=herdr-core) as a user service that starts again at login
 # (systemd's on Linux, launchd's on macOS).
 #
@@ -92,6 +93,8 @@ RELEASE_PUBLIC_KEY="C8+dOD0gpFHoy008ZqHO89vXutaLqlt5uWyIh250OiY="
 VECTOR_KEY="PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw="
 VECTOR_SIG="kqAJqfDUyrhyDoILX2QlQKKye1QWUD+Ps3YiI+vbadoIWsHkPhWZbkWPNhPQ8R2MOHsurrQwKu6wDSkWErsMAA=="
 INSTALL_LOCK_WAIT_SECONDS=600
+# the herdr-core a PC with no herdr gets (hc_pin), the one Ovis's own install pins: apps/host/herdr-core/install.ts HC_RELEASE
+HC_VERSION="0.1.23"
 
 say() { printf '%s\n' "Ovis: $*"; }
 
@@ -1252,6 +1255,101 @@ find_core() {
   return 1
 }
 
+# Whether herdr's TUI left a trace on this PC: the traces the server reads to keep herdr
+# (apps/host/herdr-core/runtime-choice.ts runtimeTraces, tuiInstalled or tuiRunning).
+herdr_here() {
+  command -v herdr >/dev/null 2>&1 && return 0
+  [ -f "$HOME/.local/bin/herdr" ] && return 0
+  case "${OVIS_HERDR_BIN:-}" in
+    "") ;;
+    */*) [ -f "$OVIS_HERDR_BIN" ] && return 0 ;;
+    *) command -v "$OVIS_HERDR_BIN" >/dev/null 2>&1 && return 0 ;;
+  esac
+  [ -n "${HERDR_CONFIG_PATH:-}" ] && [ -f "$HERDR_CONFIG_PATH" ] && return 0
+  [ -n "${HERDR_SOCKET:-}" ] && [ -e "$HERDR_SOCKET" ] && return 0
+  for herdr_dir in "${XDG_CONFIG_HOME:-$HOME/.config}/herdr" "$HOME/.config/herdr"; do
+    { [ -f "$herdr_dir/config.toml" ] || [ -e "$herdr_dir/herdr.sock" ]; } && return 0
+  done
+  return 1
+}
+
+# Whether the Herdr app is installed, where the server looks for it (runtimeTraces, appInstalled).
+herdr_app_here() {
+  for app_dir in "$HOME/.local/share/herdr-app" "$HOME/Applications/Herdr.app" "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app"; do
+    [ -e "$app_dir" ] && return 0
+  done
+  [ "$os" = darwin ] && [ -e /Applications/Herdr.app ] && return 0
+  return 1
+}
+
+# herdr-core's release for this platform, "<archive name> <SHA-256>" (releases.herdr.dev/core/<version>/manifest.json),
+# equal to HC_RELEASE's; nothing (and status 1) where it has no build.
+hc_pin() {
+  case "$platform" in
+    linux-x64) echo "linux-x86_64 c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d" ;;
+    linux-arm64) echo "linux-aarch64 7ea2d4a3ed1d5b8b93331f72666aabf6e219dc73c1791a84ab4ff4a6ef93483d" ;;
+    darwin-x64) echo "macos-x86_64 e0fb56a1ed6209bfff082ad78344e2b5847fbe3122db55df355d5bbb4c2a8e33" ;;
+    darwin-arm64) echo "macos-aarch64 42627cb9328d181b80aaa82f64e4f404fd7df12f9f8c723269d7208d5ea76d09" ;;
+    *) return 1 ;;
+  esac
+}
+
+# herdr-core for a PC with no herdr, as Settings installs it (apps/host/herdr-core/install.ts): the pinned release,
+# checked against its SHA-256, its herdr-core asked --version and linked into BIN_DIR where nothing has that name,
+# and hc linked to it where no hc is. Sets core.
+install_hc() {
+  hc_archive=$(hc_pin | awk '{ print $1 }')
+  hc_sha=$(hc_pin | awk '{ print $2 }')
+  hc_dest="$BIN_DIR/herdr-core"
+  if [ -e "$hc_dest" ] || [ -L "$hc_dest" ]; then
+    fail "$hc_dest is there but does not answer as herdr-core; move it away and run this again, or run it with OVIS_RUNTIME=herdr"
+  fi
+  say "no herdr on this PC, so Ovis runs on herdr-core: installing herdr-core $HC_VERSION into $BIN_DIR"
+  hc_work=$(mktemp -d) || fail "could not make a folder to download herdr-core into"
+  if ! curl -fsSL --max-time 120 "https://releases.herdr.dev/core/$HC_VERSION/herdr-core-$hc_archive.tar.gz" -o "$hc_work/hc.tar.gz"; then
+    rm -rf "$hc_work"
+    fail "could not download herdr-core $HC_VERSION from releases.herdr.dev. Check the connection and run this again, or run it with OVIS_RUNTIME=herdr"
+  fi
+  if [ "$(sha256 "$hc_work/hc.tar.gz")" != "$hc_sha" ]; then
+    rm -rf "$hc_work"
+    fail "the herdr-core download does not match its pinned checksum, so nothing was installed"
+  fi
+  # the member named, nothing else: the archive's other files are its license and notices
+  if ! (cd "$hc_work" && tar -xzf hc.tar.gz herdr-core) </dev/null >/dev/null 2>&1 || ! hc_is "$hc_work/herdr-core"; then
+    rm -rf "$hc_work"
+    fail "the downloaded herdr-core is not herdr-core $HC_VERSION that runs on this PC, so nothing was installed"
+  fi
+  mkdir -p "$BIN_DIR"
+  # copied in beside its place and asked again there (a home mounted noexec runs nothing), then linked: never over one
+  hc_staged="$BIN_DIR/.herdr-core.ovis-$$"
+  cp "$hc_work/herdr-core" "$hc_staged" && chmod 755 "$hc_staged" || { rm -rf "$hc_work" "$hc_staged"; fail "could not copy herdr-core into $BIN_DIR"; }
+  rm -rf "$hc_work"
+  if ! hc_is "$hc_staged" || ! ln "$hc_staged" "$hc_dest" 2>/dev/null; then
+    rm -f "$hc_staged"
+    fail "herdr-core does not run from $BIN_DIR, or another one appeared there, so nothing was installed"
+  fi
+  rm -f "$hc_staged"
+  if [ ! -e "$BIN_DIR/hc" ] && [ ! -L "$BIN_DIR/hc" ] && ! command -v hc >/dev/null 2>&1; then
+    ln -s herdr-core "$BIN_DIR/hc" 2>/dev/null || true
+  fi
+  core=$hc_dest
+  installed_here="${installed_here:-} herdr-core"
+}
+
+# Whether $1 is herdr-core HC_VERSION, asked as is_core asks: `--version` alone, bounded.
+hc_is() {
+  is_core "$1" || return 1
+  hc_answer=$(mktemp) || return 1
+  bounded 5 "$1" --version </dev/null >"$hc_answer" 2>/dev/null || true
+  hc_first=$(sed -n 1p "$hc_answer")
+  rm -f "$hc_answer"
+  case "$hc_first" in "hc $HC_VERSION" | "hc $HC_VERSION "*) return 0 ;; *) return 1 ;; esac
+}
+
+# The runtime: OVIS_RUNTIME, else herdr-core for an earlier install on it, herdr wherever herdr left a trace,
+# herdr-core where it answers, and on a Linux or macOS PC with nothing of herdr, no Herdr app and no earlier
+# herdr plugin install, the pinned herdr-core installed (install_hc). The server picks the same
+# (runtime-choice.ts detectRuntime).
 pick_runtime() {
   case "${OVIS_RUNTIME:-}" in
     herdr) runtime=herdr; return 0 ;;
@@ -1259,8 +1357,14 @@ pick_runtime() {
     "")
       if [ -d "$APP_DIR/.git" ] || [ "$(cat "$OVIS_HOME/runtime" 2>/dev/null || true)" = herdr-core ]; then
         runtime=herdr-core
-      elif ! command -v herdr >/dev/null 2>&1 && find_core; then
+      elif herdr_here; then
+        runtime=herdr
+        return 0
+      elif find_core; then
         runtime=herdr-core
+      elif ! herdr_app_here && [ ! -e "$OVIS_HOME/plugin" ] && hc_pin >/dev/null; then
+        runtime=herdr-core
+        install_hc
       else
         runtime=herdr
         return 0
@@ -1954,7 +2058,8 @@ usage_help() {
   cat <<EOF
 $USAGE
 
-Installs Ovis for this user (and herdr where it is missing), and leaves it running.
+Installs Ovis for this user, and leaves it running: on herdr where herdr is already in use, or on
+Windows; elsewhere on herdr-core, installed where it is missing. Settings > Runtime shows which one runs.
 
   --add               end with \`ovis add\`: this PC signs in to your Ovis account, at a terminal you answer at
   --account <id>      your Ovis account's id (ovis status on a PC already in it shows it): the add asks nothing

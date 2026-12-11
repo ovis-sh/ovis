@@ -11,7 +11,7 @@ import { installerSandbox, type Pc } from "./install-sh.test-helpers.ts";
  */
 
 const { pc, sh, cleanup } = installerSandbox(
-  ["say", "fail", "sha256", "kill_tree", "bounded", "is_core", "core_dirs", "saved_setting", "find_core", "herdr_here", "herdr_app_here", "hc_pin", "install_hc", "pick_runtime"],
+  ["say", "fail", "sha256", "kill_tree", "bounded", "is_core", "core_dirs", "saved_setting", "find_core", "herdr_here", "herdr_app_here", "hc_pin", "hc_is", "install_hc", "pick_runtime"],
   "ovis-install-default-",
   ["BIN_DIR", "HC_VERSION"],
 );

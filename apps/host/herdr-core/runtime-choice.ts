@@ -1,7 +1,8 @@
 /**
  * A PC with any trace of herdr's TUI keeps herdr and nothing is run to decide it; only a PC with
  * none looks for herdr-core, asking a candidate `--version` and nothing else (every other hc
- * command starts a core).
+ * command starts a core), and serves it when one answers. install.sh reads the same traces
+ * (herdr_here) to install herdr-core on such a PC.
  */
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
@@ -125,10 +126,9 @@ export async function detectRuntime(options: DetectOptions): Promise<{ runtime: 
   if (platform === "win32") return { runtime: "herdr", reason: "herdr is the default on Windows; Settings switches to herdr-core" };
   const { traces } = options;
   if (traces.tuiInstalled || traces.tuiRunning) return { runtime: "herdr", reason: "herdr's TUI is on this PC" };
-  if (!traces.appInstalled && !traces.coreRunning) return { runtime: "herdr", reason: "neither herdr's TUI nor the Herdr app is on this PC" };
   const core = await (options.find ?? (() => discoverHc({ env, ...(options.home === undefined ? {} : { home: options.home }), ...(options.platform === undefined ? {} : { platform: options.platform }) })))();
-  if (core === null) return { runtime: "herdr", reason: "the Herdr app is on this PC, but no herdr-core answered --version" };
-  return { runtime: "herdr-core", reason: `no herdr TUI on this PC, and the Herdr app's core (hc ${core.version}) is` };
+  if (core === null) return { runtime: "herdr", reason: "no herdr TUI on this PC, and no herdr-core answered --version" };
+  return { runtime: "herdr-core", reason: `no herdr TUI on this PC, and herdr-core (hc ${core.version}) is` };
 }
 
 /**
