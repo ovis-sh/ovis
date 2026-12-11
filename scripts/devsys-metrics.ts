@@ -392,10 +392,23 @@ export function renderMarkdown(r: Report): string {
 
 type Get = <T>(args: string[]) => Promise<T>;
 
-const client = (budget: Budget): Get => async <T>(args: string[]): Promise<T> => {
-  budget.spend(args.find((arg) => !arg.startsWith("-")) ?? "a call");
-  return JSON.parse(await gh(["api", ...args])) as T;
-};
+/**
+ * One read with up to `tries` attempts, a server error (HTTP 5xx) tried again, each attempt charged to the budget before
+ * it is made: a retry the budget has no room for throws instead of going out.
+ */
+export async function attempts(budget: Budget, what: string, call: () => Promise<string>, tries = 3): Promise<string> {
+  for (let attempt = 1; ; attempt++) {
+    budget.spend(what);
+    try {
+      return await call();
+    } catch (error) {
+      if (attempt >= tries || !(error instanceof Error && /HTTP 5\d\d\b/.test(error.message))) throw error;
+    }
+  }
+}
+
+const client = (budget: Budget): Get => async <T>(args: string[]): Promise<T> =>
+  JSON.parse(await attempts(budget, args.find((arg) => !arg.startsWith("-")) ?? "a call", () => gh(["api", ...args], { attempts: 1 }))) as T;
 
 /** Every page of a REST list, one counted call each, and the total the first page reports (else what was read). */
 async function restPages<B, T>(get: Get, path: string, pick: (body: B) => { items: readonly T[]; total?: number }): Promise<{ items: T[]; total: number }> {

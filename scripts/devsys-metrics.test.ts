@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  apiRange, Budget, classifyRunner, dayShards, dequeueReasons, failuresByJob, fastChecksByRunner, gap, greenToMerged, inWindow, jobDurations,
+  apiRange, attempts, Budget, classifyRunner, dayShards, dequeueReasons, failuresByJob, fastChecksByRunner, gap, greenToMerged, inWindow, jobDurations,
   mergeStats, options, percentile, renderMarkdown, runDurationStats, sampleEvenly, searchNodes, stableStringify, waitStats, windowOf,
   type Job, type PullRequest, type Report, type Run, type Window,
 } from "./devsys-metrics.ts";
@@ -222,6 +222,35 @@ test("dequeues count removals made inside the window, by when they were made, no
     pr({ mergedAt: null, dequeues: [{ createdAt: "2026-12-08T00:00:00Z", reason: "manual" }] }),
   ];
   expect(dequeueReasons(prs, w)).toEqual({ merge_conflict: 1 });
+});
+
+describe("retried reads", () => {
+  const failingThen = (outcomes: readonly (string | Error)[]) => {
+    const made: number[] = [];
+    const call = (): Promise<string> => {
+      const outcome = outcomes[made.length] ?? "ok";
+      made.push(made.length + 1);
+      return outcome instanceof Error ? Promise.reject(outcome) : Promise.resolve(outcome);
+    };
+    return { call, made };
+  };
+  test("a retry after a server error is charged, and one past the budget throws instead of going out", async () => {
+    const budget = new Budget(2);
+    expect(await attempts(budget, "page 1", failingThen(["one"]).call)).toBe("one");
+    const last = failingThen([new Error("HTTP 503: Service Unavailable"), "two"]);
+    await expect(attempts(budget, "page 2", last.call)).rejects.toThrow("API call budget of 2 spent before page 2");
+    expect(last.made).toEqual([1]);
+    expect(budget.used).toBe(2);
+  });
+  test("each attempt is one call, and an error that is no server error is not tried again", async () => {
+    const budget = new Budget(10);
+    expect(await attempts(budget, "p", failingThen([new Error("HTTP 502"), new Error("HTTP 500"), "three"]).call)).toBe("three");
+    expect(budget.used).toBe(3);
+    const notFound = failingThen([new Error("HTTP 404: Not Found"), "x"]);
+    await expect(attempts(budget, "p", notFound.call)).rejects.toThrow("HTTP 404");
+    expect(notFound.made).toEqual([1]);
+    expect(budget.used).toBe(4);
+  });
 });
 
 describe("options", () => {
