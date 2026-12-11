@@ -319,7 +319,7 @@ it.skipIf(!onWindows)("reads this account's own profile folder as Windows sets i
   try {
     const bridges = join(home, ".ovis", "bridges");
     ensureBridgeRegistry(bridges);
-    writeFileSync(join(bridges, "a1.json"), JSON.stringify({ port: 1, token: "a".repeat(64) }));
+    writeFileSync(join(bridges, "a1.json"), JSON.stringify({ port: 1, token: "a".repeat(64), socket_path: "a" }));
     await Bun.$`icacls ${home} /grant ${`*${capability}:(RX)`}`.quiet();
     expect(await read()).toBe(1);
     await Bun.$`icacls ${home} /grant ${`*${capability}:(W)`}`.quiet();
@@ -442,7 +442,7 @@ it.skipIf(!onWindows)("refuses a bridges folder or a registration another accoun
   try {
     const bridges = join(home, ".ovis", "bridges"), file = join(bridges, "a1.json");
     ensureBridgeRegistry(bridges);
-    writeFileSync(file, JSON.stringify({ port: 1, token: "a".repeat(64) }));
+    writeFileSync(file, JSON.stringify({ port: 1, token: "a".repeat(64), socket_path: "a" }));
     expect(await read()).toBe(1);
     await Bun.$`icacls ${file} /grant ${`*${guest}:(R)`}`.quiet();
     expect(await read()).toContain(`at ${file} `);

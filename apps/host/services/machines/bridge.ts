@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { isIP } from "node:net";
@@ -77,16 +76,12 @@ export function ensureBridgeRegistry(dir = bridgeRegistry()): CheckedRegistry {
   const windows = process.platform === "win32";
   // a PowerShell 7 parent's module path would keep Windows PowerShell from loading Get-Acl's module
   const { PSModulePath: _, ...env } = process.env;
-  let said: string;
-  try {
-    said = windows
-      ? execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", windowsBridgesChecked(WINDOWS_OWNER_ONLY)], { encoding: "utf8", windowsHide: true, env: { ...env, USERPROFILE: home } })
-      : execFileSync("sh", ["-c", posixBridgesChecked(process.platform)], { encoding: "utf8", env: { ...env, HOME: home } });
-  } catch (error) {
-    // a refusal exits non-zero: what it printed is the answer
-    const stdout = (error as { stdout?: unknown }).stdout;
-    said = typeof stdout === "string" ? stdout : "";
-  }
+  // run as a process of its own, its answer read whatever its exit (a refusal exits non-zero); on Windows encoded, as the
+  // app sends its own reads: quotes in a plain -Command argument do not survive Windows' command line
+  const run = windows
+    ? Bun.spawnSync(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(`$ProgressPreference = 'SilentlyContinue'\n${windowsBridgesChecked(WINDOWS_OWNER_ONLY)}`, "utf16le").toString("base64")], { env: { ...env, USERPROFILE: home }, stdin: "ignore", stderr: "ignore", windowsHide: true })
+    : Bun.spawnSync(["sh", "-c", posixBridgesChecked(process.platform)], { env: { ...env, HOME: home }, stdin: "ignore", stderr: "ignore" });
+  const said = run.stdout.toString();
   const lines = said.split(/\r?\n/);
   refuseUnsafe(lines);
   const ready = lines.find((line) => line.startsWith("READY"));
@@ -127,7 +122,7 @@ export function stillChecked(checked: CheckedRegistry): void {
 /**
  * Sets the protected DACL of this account, SYSTEM and Administrators (full control, inherited by what is put in the folder)
  * on $env:OVIS_BRIDGES, replacing every entry it had and the inheritance from above, then prints owner-only only when it
- * reads back exactly that.
+ * reads back exactly that. One line: the writer's check carries it as a quoted literal (psQuote takes no line break).
  */
 const WINDOWS_OWNER_ONLY = [
   "$ErrorActionPreference = 'Stop'",
@@ -139,7 +134,7 @@ const WINDOWS_OWNER_ONLY = [
   "$now = [IO.Directory]::GetAccessControl($p); $rules = @($now.GetAccessRules($true, $true, $t))",
   "$extra = @($rules | Where-Object { $_.AccessControlType -ne 'Allow' -or $sids -notcontains $_.IdentityReference.Value -or $_.IsInherited })",
   "if ($now.AreAccessRulesProtected -and $rules.Count -eq 3 -and $extra.Count -eq 0) { 'owner-only' } else { 'other entries: ' + (($rules | ForEach-Object { $_.IdentityReference.Value }) -join ',') }",
-].join("\n");
+].join("; ");
 
 /**
  * The old folder's bridges folder alone (writeLegacyRegistration), whose folders above stay as older releases left them:
