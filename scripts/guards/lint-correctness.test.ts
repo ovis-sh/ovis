@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { repo } from "../source-scan.ts";
-import { type BaseRecord, type Diagnostic, type Git, LintSetupError, type OxlintRun, baseRecord, ceilingCodes, gitAt, countCodes, judge, lint, lintDiagnostics, readCeilingRecord, readReport, readRules } from "../ratchets/lint.ts";
+import { type BaseRecord, type Diagnostic, type Git, LintSetupError, type OxlintRun, baseRecord, carryMoves, ceilingCodes, gitAt, countCodes, judge, lint, lintDiagnostics, readCeilingRecord, readReport, readRules } from "../ratchets/lint.ts";
 import { LINT_CORRECTNESS, lintArguments } from "../ratchets/measure.ts";
 import { tightenCounts } from "../ratchets/tighten.ts";
 
@@ -25,8 +25,8 @@ describe("the lint ceilings", () => {
 
   it("fails a file above its ceiling and a file the record leaves out, and passes one at or under it", () => {
     const at = [diagnostic("a.ts", "eslint(no-control-regex)"), diagnostic("a.ts", "eslint(no-control-regex)")];
-    expect(judge(at, held({ "a.ts": 2 }))).toEqual({ others: [], over: [], seed: [] });
-    expect(judge(at.slice(1), held({ "a.ts": 2 }))).toEqual({ others: [], over: [], seed: [] });
+    expect(judge(at, held({ "a.ts": 2 }))).toEqual({ others: [], over: [], seed: [], raised: [] });
+    expect(judge(at.slice(1), held({ "a.ts": 2 }))).toEqual({ others: [], over: [], seed: [], raised: [] });
     expect(judge([...at, diagnostic("a.ts", "eslint(no-control-regex)")], held({ "a.ts": 2 })).over.map(({ file, count, ceiling }) => [file, count, ceiling])).toEqual([["a.ts", 3, 2]]);
     expect(judge([diagnostic("b.ts", "eslint(no-control-regex)")], held({ "a.ts": 2 })).over.map(({ file, ceiling }) => [file, ceiling])).toEqual([["b.ts", 0]]);
   });
@@ -57,11 +57,11 @@ describe("lint with planted violations", () => {
     return root;
   };
   const regex = (name: string) => `export const ${name} = /\\x01/;\n`;
-  /** Lints a checkout of `files`; `base` is the record at the ratchets' base, its counts by default (a record already there). */
-  const run = (files: Record<string, string>, record?: Record<string, unknown>, base: BaseRecord = {}): string[] => {
+  /** Lints a checkout of `files`; `base` is the record at the ratchets' base, the record itself by default (a record already there). */
+  const run = (files: Record<string, string>, record?: Record<string, unknown>, base?: BaseRecord): string[] => {
     const root = checkout(files, record);
     try {
-      return lint(["src"], root, () => base);
+      return lint(["src"], root, () => base ?? (record ?? { "src/recorded.ts": 2 }) as Record<string, number>);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -216,15 +216,91 @@ describe("lint against the record at the base", () => {
   });
 });
 
-describe(LINT_CORRECTNESS, () => {
-  it("never rises above the one at the ratchets' base: tighten.ts lowers it, and a new violation is fixed instead", () => {
-    const before = baseRecord(LINT_CORRECTNESS);
-    const now = readCeilingRecord(readFileSync(join(repo, LINT_CORRECTNESS), "utf8"), LINT_CORRECTNESS);
-    if (before === null) throw new Error("no base commit to compare with: set RATCHET_BASE or fetch origin/main");
-    if (before === "introduced") return;
-    expect(Object.entries(now).filter(([file, count]) => count > (before[file] ?? 0)).map(([file, count]) => `${file}: ${count}, the base has ${before[file] ?? 0}`)).toEqual([]);
+describe("a violation moved to another file", () => {
+  const kept = "export const kept = /\\x01/;";
+  const moved = ["export function moved(): RegExp {", "  return /\\x02/;", "}"];
+  const fresh = "export const fresh = /\\x03/;";
+  /** A failure line less the advice after its first sentence. */
+  const raise = (line: string): string => line.split(". An entry")[0]!;
+  /**
+   * Lints a git checkout whose base commit holds src/a.ts with `kept` and `moved`, two violations held at 2, after
+   * `change` (each file's lines; null takes it out) and `record`, written over the record and added to git's index as
+   * `git mv` leaves a move, with `bun scripts/ratchets/lint.ts --moves` run first when `carry`. Gives what fails and the
+   * record linted against.
+   */
+  const judgeMove = (change: Record<string, string[] | null>, { carry = true, record }: { carry?: boolean; record?: Record<string, number> } = {}) => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-lint-moves-"));
+    try {
+      const git = gitAt(root);
+      const put = (files: Record<string, string | null>) => {
+        for (const [file, text] of Object.entries(files)) {
+          rmSync(join(root, file), { force: true });
+          if (text === null) continue;
+          mkdirSync(dirname(join(root, file)), { recursive: true });
+          writeFileSync(join(root, file), text);
+        }
+      };
+      const commit = () => {
+        git("add", "-A");
+        git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "c");
+      };
+      git("init", "-q");
+      put({
+        "package.json": JSON.stringify({ scripts: { lint: "bun scripts/ratchets/lint.ts src" } }), ".oxlintrc.json": JSON.stringify({ categories: { correctness: "error" } }),
+        [LINT_CORRECTNESS]: JSON.stringify({ "src/a.ts": 2 }), "src/a.ts": [kept, ...moved, ""].join("\n"),
+      });
+      commit();
+      const base = git("rev-parse", "HEAD").stdout.trim();
+      put(Object.fromEntries(Object.entries(change).map(([file, lines]) => [file, lines === null ? null : [...lines, ""].join("\n")])));
+      if (record) put({ [LINT_CORRECTNESS]: JSON.stringify(record) });
+      git("add", "-A");
+      if (carry) carryMoves(root, base, lintDiagnostics(["src"], root));
+      commit();
+      return { failures: lint(["src"], root, undefined, base), record: JSON.parse(readFileSync(join(root, LINT_CORRECTNESS), "utf8")) as Record<string, number> };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  it("fails a fresh violation planted in a new file, and a record raised by hand for it", () => {
+    const planted = judgeMove({ "src/b.ts": [fresh] });
+    expect(planted.record).toEqual({ "src/a.ts": 2 });
+    expect(planted.failures[0]).toStartWith("src/b.ts: 1 diagnostics its ceiling");
+    expect(planted.failures).toHaveLength(2);
+    expect(judgeMove({ "src/b.ts": [fresh] }, { carry: false, record: { "src/a.ts": 2, "src/b.ts": 1 } }).failures.map(raise))
+      .toEqual([`${LINT_CORRECTNESS} may only fall: src/b.ts: 1, the base has 0`, `${LINT_CORRECTNESS} may only fall: total: 3, the base has 2`]);
   });
 
+  it("passes a pure move: a function cut from src/a.ts into a new file, a's entry falling by what b's takes", () => {
+    expect(judgeMove({ "src/a.ts": [kept], "src/b.ts": moved })).toEqual({ failures: [], record: { "src/a.ts": 1, "src/b.ts": 1 } });
+  });
+
+  it("fails a move beside one fresh violation by exactly the one", () => {
+    const { failures, record } = judgeMove({ "src/a.ts": [kept], "src/b.ts": [...moved, fresh] });
+    expect(record).toEqual({ "src/a.ts": 1, "src/b.ts": 1 });
+    expect(failures[0]).toStartWith(`src/b.ts: 2 diagnostics its ceiling in ${LINT_CORRECTNESS} holds, ceiling 1.`);
+  });
+
+  it("fails a moved violation whose lines changed, and a record raised by hand for it", () => {
+    const changed = { "src/a.ts": [kept], "src/b.ts": [moved[0]!, "  return /\\x02/ ;", moved[2]!] };
+    const carried = judgeMove(changed);
+    expect(carried.record).toEqual({ "src/a.ts": 1 });
+    expect(carried.failures[0]).toStartWith("src/b.ts: 1 diagnostics its ceiling");
+    expect(judgeMove(changed, { carry: false, record: { "src/a.ts": 1, "src/b.ts": 1 } }).failures.map(raise)).toEqual([`${LINT_CORRECTNESS} may only fall: src/b.ts: 1, the base has 0`]);
+  });
+
+  it("fails a copy: the function lands in a new file and src/a.ts keeps it", () => {
+    const copied = judgeMove({ "src/b.ts": moved });
+    expect(copied.record).toEqual({ "src/a.ts": 2 });
+    expect(copied.failures[0]).toStartWith("src/b.ts: 1 diagnostics its ceiling");
+  });
+
+  it("passes a renamed file, which takes its entry along", () => {
+    expect(judgeMove({ "src/a.ts": null, "src/b.ts": [kept, ...moved] })).toEqual({ failures: [], record: { "src/b.ts": 2 } });
+  });
+});
+
+describe(LINT_CORRECTNESS, () => {
   it("reads a real base commit without the record as its introduction, and one with it as its counts", () => {
     // built in a repository of its own: CI's checkout is one commit deep, so no commit of this one is sure to predate the record
     const root = mkdtempSync(join(tmpdir(), "ovis-lint-base-"));

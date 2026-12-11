@@ -1,16 +1,19 @@
 // The lint script: oxlint on the folders package.json names, with each file's diagnostics of a ceiling category (an
 // oxlint category .oxlintrc.json turned on with old violations left) held to its count in that category's record. A
 // file above its ceiling, a file the record leaves out with any, and every diagnostic of another rule fail the run.
-// The records are ceilings: tighten.ts lowers them, nothing raises them.
+// The records are ceilings: tighten.ts lowers them, and only a move raises one: a file's entry may rise by the
+// violations it took in from files whose counts and entries fell by as many in the same change (count-moves.ts).
 //
 //   bun scripts/ratchets/lint.ts <oxlint flags> <folders>   what package.json's lint script runs
 //   bun scripts/ratchets/lint.ts --measure <category>       prints each file's count in that category, as a record is written
-import { existsSync, readFileSync } from "node:fs";
+//   bun scripts/ratchets/lint.ts --moves                    writes into each record the violations moved since the ratchets' base
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { repo } from "../source-scan.ts";
+import { type CountChanges, atBase, changedSince, movesInto, raisedAbove, renamesSince } from "./count-moves.ts";
 import { LINT_CORRECTNESS, codeIn, lintArguments, lintFolderList } from "./measure.ts";
 
-export type Diagnostic = { code: string; filename: string; message: string; severity: string; labels?: { span: { line: number; column: number } }[] };
+export type Diagnostic = { code: string; filename: string; message: string; severity: string; labels?: { span: { line: number; column: number; offset?: number; length?: number } }[] };
 export type Rule = { scope: string; value: string; category: string };
 export type Ceiling = { record: string; category: string };
 
@@ -46,7 +49,17 @@ export type Over = { file: string; count: number; ceiling: number; record: strin
  * in that category's record (no entry is a ceiling of none).
  */
 export type Seed = { file: string; count: number; ceiling: number; record: string };
-export type Held = { record: string; codes: ReadonlySet<string>; counts: Readonly<Record<string, number>>; introduced?: boolean; exists?: (file: string) => boolean };
+/**
+ * A held category: its record's counts now and, once the base has the record, the base's (`before`), with the files
+ * renamed since the base (`renames`) and what moved into the files given (`moved`) with the record at `record`, which is
+ * all a raise above `before` may be.
+ */
+export type Held = {
+  record: string; codes: ReadonlySet<string>; counts: Readonly<Record<string, number>>; introduced?: boolean; exists?: (file: string) => boolean;
+  before?: Readonly<Record<string, number>>; renames?: ReadonlyMap<string, string>;
+  moved?: (files: readonly string[], record: Readonly<Record<string, number>>) => ReadonlyMap<string, number>;
+};
+export type Raised = { record: string; line: string };
 
 /**
  * What fails: the diagnostics no ceiling holds, each file whose diagnostics of a held category outnumber its entry in
@@ -54,9 +67,10 @@ export type Held = { record: string; codes: ReadonlySet<string>; counts: Readonl
  * base has none), each entry not equal to its file's count, or given to a file with none: the first record is the
  * measure itself, so no ceiling starts with room for a new violation. An entry for a file the tree no longer has
  * (`exists`), which main took out since the record was measured, holds no violation and is left to tighten. Later, an
- * entry above its file's count is the tighten job's to lower.
+ * entry above its file's count is the tighten job's to lower. And each entry above the base's record by more than moved
+ * into its file, or a total above the base's (`raised`).
  */
-export function judge(diagnostics: readonly Diagnostic[], ceilings: readonly Held[]): { others: Diagnostic[]; over: Over[]; seed: Seed[] } {
+export function judge(diagnostics: readonly Diagnostic[], ceilings: readonly Held[]): { others: Diagnostic[]; over: Over[]; seed: Seed[]; raised: Raised[] } {
   const others = diagnostics.filter(({ code }) => !ceilings.some(({ codes }) => codes.has(code)));
   const over = ceilings.flatMap(({ record, codes, counts }) => Object.entries(countCodes(diagnostics, codes))
     .filter(([file, count]) => count > (counts[file] ?? 0))
@@ -66,7 +80,83 @@ export function judge(diagnostics: readonly Diagnostic[], ceilings: readonly Hel
     return Object.entries(counts).filter(([file, ceiling]) => (exists?.(file) ?? true) && (ceiling > (found[file] ?? 0) || !found[file]))
       .map(([file, ceiling]) => ({ file, count: found[file] ?? 0, ceiling, record }));
   });
-  return { others, over, seed };
+  const raised = ceilings.flatMap(({ record, counts, before, renames, moved }) =>
+    before === undefined ? [] : raisedAbove(counts, before, renames ?? new Map(), moved && ((files) => moved(files, counts))).map((line) => ({ record, line })));
+  return { others, over, seed, raised };
+}
+
+/**
+ * The move key of each of `found`, diagnostics in a file whose text is `text`: the rule, where the span lies in the whole
+ * lines it touches, and those lines byte for byte, so the same violation matches wherever the same lines go. A
+ * diagnostic without a span has a key no other file's can match. `lines` gives each key's lines.
+ */
+export function lintKeys(found: readonly Diagnostic[], text: string, lines: Map<string, string>): string[] {
+  const bytes = Buffer.from(text);
+  return found.map(({ code, filename, message, labels }) => {
+    const span = labels?.[0]?.span;
+    if (span?.offset === undefined || span.length === undefined) return `${code}\n${filename}\n${message}`;
+    const start = bytes.lastIndexOf(0x0a, span.offset - 1) + 1;
+    const newline = bytes.indexOf(0x0a, span.offset + span.length);
+    const block = bytes.subarray(start, newline < 0 ? bytes.length : newline).toString();
+    const key = `${code}\n${span.offset - start}+${span.length}\n${block}`;
+    lines.set(key, block);
+    return key;
+  });
+}
+
+/** How many times the whole lines `block` stand in `text`, each a run of its lines. */
+function occurrences(block: string, text: string): number {
+  const [lines, wanted] = [`\n${text}\n`, `\n${block}\n`];
+  let count = 0;
+  for (let at = lines.indexOf(wanted); at >= 0; at = lines.indexOf(wanted, at + 1)) count += 1;
+  return count;
+}
+
+/**
+ * The lint violations of `codes` in each file that changed since `base` in the checkout at `root`, by their move keys
+ * (lintKeys), as movesInto reads them. A file's violations now are `diagnostics`; the base's are not linted again but
+ * read from its text: a base path had each violation a file that comes from it still makes, as often as the base's text
+ * holds that violation's lines, and one more for each time the lines of a violation found now in any changed file stood
+ * in the base path's text and stand in none of the files that come from it now. A file comes from its base path, or
+ * the one it was renamed or copied from (`renames`); `readsNow` and `readsAtBase` tell the files the lint run reads now
+ * and read at the base, and only a base path read there may give a violation.
+ */
+export function lintChanges(base: string, root: string, diagnostics: readonly Diagnostic[], codes: ReadonlySet<string>, renames: ReadonlyMap<string, string>,
+  readsNow: (file: string) => boolean, readsAtBase: (file: string) => boolean): CountChanges {
+  const lines = new Map<string, string>();
+  const textNow = (file: string): string => existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "";
+  const textAtBase = (file: string): string => atBase(base, file, root) ?? "";
+  const changed = [...changedSince(base, root, renames)].sort();
+  const sourceOf = (file: string): string => renames.get(file) ?? file;
+  const after = new Map(changed.map((file) => [file, lintKeys(diagnostics.filter((found) => found.filename === file && codes.has(found.code)), textNow(file), lines)]));
+  const found = new Set([...after.values()].flat());
+  const befores = new Map<string, string[]>();
+  const beforeOf = (source: string): string[] => {
+    const known = befores.get(source);
+    if (known !== undefined) return known;
+    const was = textAtBase(source);
+    const paths = changed.filter((file) => sourceOf(file) === source);
+    const kept = new Map<string, number>();
+    for (const key of paths.flatMap((file) => after.get(file)!)) kept.set(key, (kept.get(key) ?? 0) + 1);
+    const before = [...kept].flatMap(([key, count]) => Array<string>(Math.min(count, lines.has(key) ? occurrences(lines.get(key)!, was) : 0)).fill(key));
+    for (const key of found) {
+      const gone = occurrences(lines.get(key)!, was) - paths.reduce((sum, file) => sum + occurrences(lines.get(key)!, textNow(file)), 0);
+      if (gone > 0) before.push(...Array<string>(gone).fill(key));
+    }
+    befores.set(source, before);
+    return before;
+  };
+  const renamedFrom = new Set(renames.values());
+  const files = new Map<string, { before: string[]; after: string[]; source: string }>();
+  const sources = new Map<string, string[]>();
+  for (const file of changed) {
+    const source = sourceOf(file);
+    const sourceRead = readsAtBase(source);
+    if (!sourceRead && !readsNow(file)) continue;
+    files.set(file, { before: renamedFrom.has(file) && !renames.has(file) ? [] : beforeOf(source), after: after.get(file)!, source });
+    if (sourceRead) sources.set(source, beforeOf(source));
+  }
+  return { files, sources };
 }
 
 /**
@@ -184,21 +274,30 @@ export const gitAt = (root: string): Git => (...args) => {
 export type BaseRecord = Record<string, number> | "introduced" | null;
 
 /**
- * The ceiling record at `path` as the ratchets' base holds it: RATCHET_BASE, or where HEAD left origin/main. With no
- * base to compare with (neither is there) it is null. A named base that is not in the checkout, or a tree or record
- * git cannot read, throws: only a successful listing that names no record is an introduction.
+ * The ratchets' base: RATCHET_BASE, or where HEAD left origin/main; null with neither. A named base that is not in the
+ * checkout throws.
  */
-export function baseRecord(path: string, env: Record<string, string | undefined> = process.env, git: Git = gitAt(repo)): BaseRecord {
+export function ratchetBase(env: Record<string, string | undefined> = process.env, git: Git = gitAt(repo)): string | null {
   const named = env["RATCHET_BASE"];
-  let at: string;
   if (named) {
     if (git("cat-file", "-e", `${named}^{commit}`).status !== 0) throw new LintSetupError(`RATCHET_BASE ${named} is not in this checkout: fetch it first`);
-    at = named;
-  } else {
-    const found = git("merge-base", "HEAD", "origin/main");
-    if (found.status !== 0) return null;
-    at = found.stdout.trim();
+    return named;
   }
+  const found = git("merge-base", "HEAD", "origin/main");
+  return found.status === 0 ? found.stdout.trim() : null;
+}
+
+/**
+ * The ceiling record at `path` as the ratchets' base holds it (ratchetBase). With no base to compare with it is null. A
+ * tree or record git cannot read throws: only a successful listing that names no record is an introduction.
+ */
+export function baseRecord(path: string, env: Record<string, string | undefined> = process.env, git: Git = gitAt(repo)): BaseRecord {
+  const at = ratchetBase(env, git);
+  return at === null ? null : recordAt(at, path, git);
+}
+
+/** The ceiling record at `path` in the commit `at`: "introduced" when its tree has none. */
+export function recordAt(at: string, path: string, git: Git): Exclude<BaseRecord, null> {
   const listed = git("ls-tree", "--name-only", at, "--", path);
   if (listed.status !== 0) throw new LintSetupError(`git ls-tree ${at} failed: ${listed.stderr}`);
   if (listed.stdout.trim() === "") return "introduced";
@@ -208,17 +307,65 @@ export function baseRecord(path: string, env: Record<string, string | undefined>
 }
 
 /**
- * The ceilings of the checkout at `root`, each with the codes it holds, its record's counts (read by readCeilingRecord)
- * and whether this change introduces the record, which `base` tells.
+ * The ceilings of the checkout at `root`, each with the codes it holds, its record's counts (read by readCeilingRecord),
+ * whether this change introduces the record, which `base` tells, and else the base's record.
  */
 export function ceilingsAt(root: string, rules: readonly Rule[] = oxlintRules(), base: (record: string) => BaseRecord = (record) => baseRecord(record, process.env, gitAt(root))): Held[] {
   const configured = configuredRules(root);
   const reads = lintReads(text(root, "package.json"), text(root, ".oxlintrc.json"));
-  return CEILINGS.map(({ record, category }) => ({ record, codes: ceilingCodes(rules, category, configured), counts: readCeilingRecord(text(root, record), record, reads), introduced: base(record) === "introduced", exists: (file) => existsSync(join(root, file)) }));
+  return CEILINGS.map(({ record, category }) => {
+    const before = base(record);
+    return {
+      record, codes: ceilingCodes(rules, category, configured), counts: readCeilingRecord(text(root, record), record, reads), introduced: before === "introduced",
+      exists: (file) => existsSync(join(root, file)), ...typeof before === "object" && before !== null ? { before } : {},
+    };
+  });
+}
+
+/**
+ * `ceilings`, each with the base's record, given the files renamed since the ratchets' base `since` in the checkout at
+ * `root` and what moved into a file of those it is asked about, as movesInto tells it from `diagnostics`.
+ */
+export function withMoves(ceilings: readonly Held[], since: string, root: string, diagnostics: readonly Diagnostic[]): Held[] {
+  const renames = renamesSince(since, root);
+  const readsNow = lintReads(text(root, "package.json"), text(root, ".oxlintrc.json"));
+  const [manifest, oxlintrc] = [atBase(since, "package.json", root), atBase(since, ".oxlintrc.json", root)];
+  const readsAtBase = manifest === null || oxlintrc === null ? () => false : lintReads(manifest, oxlintrc);
+  return ceilings.map((held) => {
+    const before = held.before;
+    if (before === undefined) return held;
+    let changes: CountChanges | undefined;
+    return { ...held, renames, moved: (files, record) => movesInto(files, changes ??= lintChanges(since, root, diagnostics, held.codes, renames, readsNow, readsAtBase), record, before, { partial: true }) };
+  });
+}
+
+/**
+ * Each record of `ceilings` (withMoves gave them the base's) with the moves since `since` written into it: an entry of a
+ * changed file above its count comes down to it, a renamed file takes the entry of the path it left, and a file above
+ * its entry rises by what moved into it, never above its count. A record this change introduces, or one with no
+ * base, stays as it is.
+ */
+export function movedRecords(ceilings: readonly Held[], since: string, root: string, diagnostics: readonly Diagnostic[]): Map<string, Record<string, number>> {
+  const records = new Map<string, Record<string, number>>();
+  for (const { record, codes, counts, before, renames = new Map(), moved } of ceilings) {
+    if (before === undefined) continue;
+    const now = countCodes(diagnostics, codes);
+    const next: Record<string, number> = { ...counts };
+    for (const [to, from] of renames) if (!(to in next) && from in next && !existsSync(join(root, from))) {
+      next[to] = next[from]!;
+      delete next[from];
+    }
+    for (const file of changedSince(since, root, renames)) if (file in next) next[file] = Math.min(next[file]!, now[file] ?? 0);
+    const over = Object.keys(now).filter((file) => now[file]! > (next[file] ?? 0));
+    const credit = over.length > 0 && moved ? moved(over, next) : new Map<string, number>();
+    for (const file of over) next[file] = Math.min(now[file]!, (next[file] ?? 0) + (credit.get(file) ?? 0));
+    records.set(record, Object.fromEntries(Object.entries(next).filter(([, count]) => count > 0).sort(([a], [b]) => a.localeCompare(b))));
+  }
+  return records;
 }
 
 /** The failure report of a lint run, one line per diagnostic; empty when the run passes. */
-export function report({ others, over, seed }: ReturnType<typeof judge>): string[] {
+export function report({ others, over, seed, raised }: ReturnType<typeof judge>): string[] {
   const line = (found: Diagnostic): string => {
     const at = found.labels?.[0]?.span;
     return `${found.filename}${at ? `:${at.line}:${at.column}` : ""} ${found.code} ${found.message}`;
@@ -226,26 +373,54 @@ export function report({ others, over, seed }: ReturnType<typeof judge>): string
   return [
     ...others.map(line),
     ...over.flatMap(({ file, count, ceiling, record, diagnostics }) => [
-      `${file}: ${count} diagnostics its ceiling in ${record} holds, ceiling ${ceiling}. Fix the one this change added (the file's list follows); never raise ${record}.`,
+      `${file}: ${count} diagnostics its ceiling in ${record} holds, ceiling ${ceiling}. Fix the one this change added (the file's list follows); never raise ${record} by hand. Violations moved here byte for byte, with their whole lines, from a file that drops them in this change move its entry along: \`bun scripts/ratchets/lint.ts --moves\` after typecheck.`,
       ...diagnostics.map((found) => `  ${line(found)}`),
     ]),
     ...seed.map(({ file, count, ceiling, record }) => `${file}: ${record}, which this change introduces, gives it ${ceiling} where it has ${count}. A new record is the measure itself: write it with \`bun scripts/ratchets/lint.ts --measure <category>\` after typecheck.`),
+    ...raised.map(({ record, line }) => `${record} may only fall: ${line}. An entry rises only by the violations its file took in, byte for byte with their whole lines, from files whose counts and entries fell by as many in this change (\`bun scripts/ratchets/lint.ts --moves\` writes that); fix a new violation instead.`),
   ];
 }
 
-/** Lints the checkout at `root` with `args` and gives what fails; `base` tells each record at the ratchets' base. */
-export function lint(args: readonly string[], root: string = repo, base?: (record: string) => BaseRecord): string[] {
-  return report(judge(lintDiagnostics(args, root), ceilingsAt(root, oxlintRules(), base)));
+/**
+ * Lints the checkout at `root` with `args` and gives what fails. `since` is the ratchets' base, which tells the moves
+ * and, unless `base` tells it, each record there.
+ */
+export function lint(args: readonly string[], root: string = repo, base?: (record: string) => BaseRecord,
+  since: string | null = base === undefined ? ratchetBase(process.env, gitAt(root)) : null): string[] {
+  const diagnostics = lintDiagnostics(args, root);
+  const held = ceilingsAt(root, oxlintRules(), base ?? ((record) => since === null ? null : recordAt(since, record, gitAt(root))));
+  return report(judge(diagnostics, since === null ? held : withMoves(held, since, root, diagnostics)));
 }
 
 /**
- * Each file's count in `category` as the lint script reads the checkout at `root`, after typecheck: the type-aware rules
- * read the vendor declarations it builds, and give other counts without them.
+ * Writes into each record of the checkout at `root` the moves since the ratchets' base `since`, as movedRecords tells
+ * them from `diagnostics`, and gives the records it wrote.
  */
-export function lintCounts(category: string, root: string = repo): Record<string, number> {
+export function carryMoves(root: string, since: string, diagnostics: readonly Diagnostic[]): string[] {
+  const held = withMoves(ceilingsAt(root, oxlintRules(), (record) => recordAt(since, record, gitAt(root))), since, root, diagnostics);
+  const written: string[] = [];
+  for (const [record, counts] of movedRecords(held, since, root, diagnostics)) {
+    const next = `${JSON.stringify(counts, null, 2)}\n`;
+    if (next === text(root, record)) continue;
+    writeFileSync(join(root, record), next);
+    written.push(record);
+  }
+  return written;
+}
+
+/**
+ * The diagnostics of the lint script in the checkout at `root`, after typecheck: the type-aware rules read the vendor
+ * declarations it builds, and give other counts without them.
+ */
+function typedDiagnostics(root: string): Diagnostic[] {
   const typecheck = Bun.spawnSync([process.execPath, join(root, "scripts", "typecheck.ts")], { cwd: root, stdout: "pipe", stderr: "pipe" });
   if (typecheck.exitCode !== 0) throw new LintSetupError(`typecheck failed, so lint cannot be measured:\n${typecheck.stdout.toString()}${typecheck.stderr.toString()}`);
-  const counts = countCodes(lintDiagnostics(lintArguments(readFileSync(join(root, "package.json"), "utf8")), root), ceilingCodes(oxlintRules(), category, configuredRules(root)));
+  return lintDiagnostics(lintArguments(readFileSync(join(root, "package.json"), "utf8")), root);
+}
+
+/** Each file's count in `category` as the lint script reads the checkout at `root` (typedDiagnostics). */
+export function lintCounts(category: string, root: string = repo): Record<string, number> {
+  const counts = countCodes(typedDiagnostics(root), ceilingCodes(oxlintRules(), category, configuredRules(root)));
   return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
 }
 
@@ -264,6 +439,13 @@ if (import.meta.main) {
   if (args[0] === "--measure") {
     if (!CEILINGS.some(({ category }) => category === args[1])) throw new Error(`--measure takes a held category: ${CEILINGS.map(({ category }) => category).join(", ")}`);
     console.log(JSON.stringify(judged(() => lintCounts(args[1]!)), null, 2));
+  } else if (args[0] === "--moves") {
+    const written = judged(() => {
+      const since = ratchetBase();
+      if (since === null) throw new LintSetupError("no base to tell a move from: set RATCHET_BASE or fetch origin/main");
+      return carryMoves(repo, since, typedDiagnostics(repo));
+    });
+    console.log(written.length ? `lint: wrote the moves into ${written.join(", ")}` : "lint: no record changed");
   } else {
     const failures = judged(() => lint(args));
     for (const failure of failures) console.error(failure);
