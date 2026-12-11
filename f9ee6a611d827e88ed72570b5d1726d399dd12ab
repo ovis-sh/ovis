@@ -1,0 +1,9 @@
+Red on a VM against the pre-fix code (dori heavy uictx3-red4 -- bun test scripts/ui-contexts-run.test.ts, in a detached worktree at this commit):
+
+dori heavy: load 14 >= 0, running uictx3-red4 on pen-cc-11
+(fail) runIsolatedUiContextChecks > refuses with the build's error, and starts no herdr, server or browser, when the web client fails to build [0.52ms]
+(fail) runIsolatedUiContextChecks > starts the checks only once the web client's build has finished [0.33ms]
+ 0 pass
+ 2 fail
+Ran 2 tests across 1 file. [195.00ms]
+[ovis-remote] exit 1 after 9s
