@@ -6,7 +6,7 @@
 // node scripts/pr-title-check.mjs --pull N reads pull request N's current title and description instead, with one GraphQL
 // query (GITHUB_GRAPHQL_URL, else GITHUB_API_URL's /graphql; GITHUB_REPOSITORY; GH_TOKEN or GITHUB_TOKEN when set). A rate
 // limit, a server error or no answer is asked again after a pause (Retry-After when given, else 10, 20 then 40 s;
-// PR_TITLE_RETRY_MS scales them), each try logging the answer's rate-limit headers; still no answer after the last try
+// PR_TITLE_RETRY_MS scales them; each try is bounded by PR_TITLE_TRY_MS, 20 s), each try logging the answer's rate-limit headers; still no answer after the last try
 // fails the check (closed, never open).
 import fs from "node:fs";
 const pullArg = process.argv[2] === "--pull" ? process.argv[3] : undefined;
@@ -23,21 +23,25 @@ if (pullArg !== undefined) {
   const query = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { title body state number } } }";
   const scale = Number(process.env.PR_TITLE_RETRY_MS ?? 1000) / 1000;
   const pauses = [10, 20, 40];
+  const tryMs = Number(process.env.PR_TITLE_TRY_MS ?? 20000);
   let pull, why = "no answer";
   for (let attempt = 0; ; attempt++) {
     const response = await fetch(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ query, variables: { owner, name, number: Number(pullArg) } }),
+      // one bound for the headers and the body together: a server that stops answering is no answer, asked again
+      signal: AbortSignal.timeout(tryMs),
     }).catch(() => null);
     const limit = response ? ["limit", "remaining", "used", "reset", "resource"].map((key) => `${key}=${response.headers.get(`x-ratelimit-${key}`) ?? "-"}`).join(" ") : "no answer";
     console.log(`Pull request ${pullArg}'s title, try ${attempt + 1}: ${response ? `HTTP ${response.status}` : "no answer"}, rate limit ${limit}`);
     const answer = response?.ok ? await response.json().catch(() => null) : null;
     const errors = Array.isArray(answer?.errors) ? answer.errors : [];
-    const limited = !response || response.status === 429 || response.status >= 500 || (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0")
+    // no answer, or a 200 whose body never came whole, counts as no answer
+    const limited = !response || (response.ok && answer === null) || response.status === 429 || response.status >= 500 || (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0")
       || errors.some((entry) => entry?.type === "RATE_LIMITED");
     if (response?.ok && answer && errors.length === 0) { pull = answer.data?.repository?.pullRequest; break; }
-    why = response ? (errors.length ? `GraphQL: ${errors.map((entry) => entry?.type ?? entry?.message).join(", ")}` : `HTTP ${response.status}`) : "no answer";
+    why = response?.ok && answer === null ? "no whole answer" : response ? (errors.length ? `GraphQL: ${errors.map((entry) => entry?.type ?? entry?.message).join(", ")}` : `HTTP ${response.status}`) : "no answer";
     if (!limited || attempt >= pauses.length) break;
     const after = Number(response?.headers.get("retry-after"));
     const seconds = Number.isFinite(after) && after > 0 ? Math.min(after, 60) : pauses[attempt];

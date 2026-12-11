@@ -971,14 +971,15 @@ jobs:
       # the title and description: a pull request's run reads its event's payload (no API call; an edit reruns
       # pr-title.yml), a merge queue run the queued pull request's as they are now, so one edited after the pull request's
       # CI still counts there (a push or a manual run has no pull request)
-      - if: needs.changes.outputs.pull != ''
+      - if: needs.changes.outputs.pull != '' || github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: scripts/pr-title-check.mjs
           sparse-checkout-cone-mode: false
       - name: Check the pull request's current title and description
-        if: needs.changes.outputs.pull != ''
+        # a pull request's run always checks its payload, a merge queue run the pull request Detect changes named
+        if: needs.changes.outputs.pull != '' || github.event_name == 'pull_request'
         env:
           PULL: ${{ needs.changes.outputs.pull }}
           GH_TOKEN: ${{ github.token }}

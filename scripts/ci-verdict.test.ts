@@ -118,7 +118,7 @@ describe.skipIf(process.platform === "win32")("CI verdict", () => {
   });
 
   it("checks the title whenever the run has a pull request: a pull request's from its payload, the merge queue's from the API", () => {
-    expect(titleStep.if).toBe("needs.changes.outputs.pull != ''");
+    expect(titleStep.if).toBe("needs.changes.outputs.pull != '' || github.event_name == 'pull_request'");
     expect(titleStep.run).toBe('if [ "$GITHUB_EVENT_NAME" = pull_request ]; then node scripts/pr-title-check.mjs; else node scripts/pr-title-check.mjs --pull "$PULL"; fi\n');
     expect(titleStep.env).toEqual({ PULL: "${{ needs.changes.outputs.pull }}", GH_TOKEN: "${{ github.token }}" });
     expect(verdict.permissions).toEqual({ contents: "read", "pull-requests": "read" });
@@ -213,6 +213,20 @@ describe.skipIf(process.platform === "win32")("CI verdict", () => {
       expect(await new Response(child.stdout).text()).toContain("could not be read (HTTP 403)");
     } finally {
       await never.server.stop(true);
+    }
+    // a server that sends its headers and part of a body, then nothing: each try ends at its bound and is asked again, then the check fails
+    let hung = 0;
+    const silent = Bun.serve({ port: 0, fetch: () => { hung++; return new Response(new ReadableStream({ start: (stream) => stream.enqueue(new TextEncoder().encode('{"data":')) }), { headers: { "content-type": "application/json" } }); } });
+    try {
+      const child = Bun.spawn(["node", `${root}scripts/pr-title-check.mjs`, "--pull", "7"], {
+        env: { PATH: process.env.PATH ?? "", GITHUB_GRAPHQL_URL: `http://127.0.0.1:${silent.port}/graphql`, GITHUB_REPOSITORY: "ovis-sh/ovis", PR_TITLE_RETRY_MS: "1", PR_TITLE_TRY_MS: "200" },
+        stdout: "pipe", stderr: "pipe",
+      });
+      expect(await child.exited).toBe(1);
+      expect(hung).toBe(4);
+      expect(await new Response(child.stdout).text()).toContain("could not be read (no whole answer)");
+    } finally {
+      await silent.stop(true);
     }
     // a refusal that is no rate limit is not asked again
     const refused = graphql([() => new Response("bad credentials", { status: 401 })]);
