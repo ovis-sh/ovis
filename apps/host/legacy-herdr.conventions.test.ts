@@ -27,8 +27,8 @@ function repositoryFiles(): string[] {
 }
 
 const isCode = (file: string): boolean => SOURCE_EXTENSIONS.some((extension) => file.endsWith(extension));
-/** What runs code without importing it: a workflow, a shell or PowerShell script, a package's scripts. */
-const isRunner = (file: string): boolean => /\.(?:ya?ml|sh|ps1|bash|zsh)$|(?:^|\/)package\.json$/.test(file);
+/** What runs code without importing it: a workflow or action, a shell or PowerShell script, a package's scripts. */
+const isRunner = (file: string): boolean => /\.(?:sh|ps1|bash|zsh)$|(?:^|\/)package\.json$/.test(file) || (file.startsWith(".github/") && /\.ya?ml$/.test(file));
 const mayImportLegacy = (file: string): boolean => file.startsWith(LEGACY) || file === SELECTOR;
 
 const parsed = new Map<string, ts.SourceFile>();
@@ -170,5 +170,7 @@ describe("legacy herdr", () => {
     expect(legacyMentions("package.json", `"x": "bun -e 'import(\\"${subpath}\\")'"`, stems)).toHaveLength(1);
     expect(legacyMentions(".github/workflows/x.yml", "run: bun tools/legacy-env.ts && bun socket.ts", stems)).toHaveLength(0);
     expect(legacyMentions(".github/workflows/x.yml", "run: cat tools/legacy/socket.json", stems)).toHaveLength(0);
+    // a tool's own config naming a path (a review filter) is no runner
+    expect([".github/workflows/ci.yml", ".github/actions/setup-ci/action.yml", "install.sh", "package.json", ".coderabbit.yaml"].map(isRunner)).toEqual([true, true, true, true, false]);
   });
 });
