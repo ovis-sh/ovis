@@ -174,6 +174,19 @@ it("publishes this server's record over one a killed server left, with its URL o
   expect(core.docs.get(SERVER_DOC)?.value).toBeNull();
 });
 
+it("writes nothing more, and says nothing, once its server began to clear its record (a start refused or stopping)", async () => {
+  const core = new FakeHcCore();
+  const record = new ServerRecord(line(core), { pid: 2, state: "/s", desktop: false });
+  const warned: unknown[] = [];
+  const warn = console.warn;
+  console.warn = (...args: unknown[]) => { warned.push(args); };
+  cleanups.push(() => { console.warn = warn; });
+  const cleared = record.clear();
+  await record.publish("http://127.0.0.1:7420");
+  await cleared;
+  expect({ record: core.docs.get(SERVER_DOC)?.value ?? null, warned }).toEqual({ record: null, warned: [] });
+});
+
 it("leaves a later writer's record when it clears its own", async () => {
   const core = new FakeHcCore();
   const record = new ServerRecord(line(core), { pid: 2, state: "/s", desktop: false });
