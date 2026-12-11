@@ -1,0 +1,24 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): bridge-pins.test.ts on this commit's parent store (f2d9360a4), then on this commit (5 runs, plus the fallback tests).
+
+== RED pins durability on parent (f2d9360a4)
+(pass) the pins of bridges that advertised the protected channel > keeps every pin a writer said it saved while another process adds pins at the same time [57.12ms]
+Expected: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+Received: ""
+(fail) the pins of bridges that advertised the protected channel > completes a pin file another writer left before writing it, and flushes it before counting it saved [0.76ms]
+- Expected  - 1
++ Received  + 0
+(fail) the pins of bridges that advertised the protected channel > flushes the pins' folder and the folder above it, and fails when a flush fails [0.90ms]
+(pass) the pins of bridges that advertised the protected channel > never takes a store it cannot read for none [0.28ms]
+(pass) the pins of bridges that advertised the protected channel > tells a pin it could not save [0.13ms]
+(pass) the pins of bridges that advertised the protected channel > names a PC by its host keys and login, the same in any order, and a slot of it by its herdr socket [0.25ms]
+ 4 pass
+ 2 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 30 pass
+ 0 fail
+ 10 pass
