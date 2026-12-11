@@ -477,6 +477,7 @@ export class GhosttyTerminal {
       }), this.domOnly ? "dom" : pageRendererKind(), (kind) => {
         // the text layer in use, beside data-renderer="ghostty": scripts check a forced run really drew with it
         this.host?.setAttribute("data-renderer-kind", kind);
+        this.paintViewport();
         // a new layer holds no row over the first: the next frame that sits between rows fetches it again
         this.edgeFor = null;
         if (this.renderer) this.schedule(true);
@@ -559,6 +560,7 @@ export class GhosttyTerminal {
     this.vt = null;
     // no layer draws now: scripts must not read a kind for it
     this.host?.removeAttribute("data-renderer-kind");
+    this.paintViewport();
     this.host?.dispatchEvent(new CustomEvent<TerminalFailure>(TERMINAL_FAILED_EVENT, { detail: { error, restarting: false } }));
   }
 
@@ -572,6 +574,7 @@ export class GhosttyTerminal {
     this.host?.removeAttribute("data-native-scroll");
     // the next engine's layer names its kind once it is made
     this.host?.removeAttribute("data-renderer-kind");
+    this.paintViewport();
     this.stream.reset();
     this.decoder = new TextDecoder();
     this.pictures.reset();
@@ -748,6 +751,15 @@ export class GhosttyTerminal {
     return { fit: () => this.fit(), proposeDimensions: () => this.proposeDimensions() };
   }
 
+  /**
+   * the viewport paints the terminal's background, but stays see-through over a pane drawn on the WebGL2 backdrop
+   * (webgl/host.ts), which lies under it: the backdrop's text would be hidden
+   */
+  private paintViewport(): void {
+    if (!this.viewport) return;
+    this.viewport.style.background = this.host?.getAttribute("data-renderer-kind") === "webgl2" ? "transparent" : themeColors(this.options.theme).background;
+  }
+
   private optionChanged(key: keyof GhosttyTerminalOptions): void {
     switch (key) {
       case "fontFamily": case "fontSize": case "lineHeight": case "letterSpacing":
@@ -755,7 +767,7 @@ export class GhosttyTerminal {
         this.measure(true);
         break;
       case "theme":
-        if (this.viewport) this.viewport.style.background = themeColors(this.options.theme).background;
+        this.paintViewport();
         this.drawnSelectionKey = null;
         this.renderer?.restyle();
         this.schedule();

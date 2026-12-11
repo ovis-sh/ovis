@@ -7,7 +7,7 @@ import { createDomRows, isKittyPlaceholder, type DomRows } from "./domRows.ts";
 import { createNativeScroller, type NativeScrollSync } from "./nativeScroller.ts";
 import type { RendererKind } from "./rendererPick.ts";
 import type { RowSelection, TextLayer } from "./textLayer.ts";
-import { glHost } from "./webgl/host.ts";
+import { glHost, type GlHost } from "./webgl/host.ts";
 import { createGlRows } from "./webgl/rows.ts";
 import type { GhosttyColors, GhosttyImage, GhosttyRun, GhosttyVt } from "./vt.ts";
 import { NO_PREDICTION, type PredictedCell, type PredictionPatch } from "../terminalInput/predict.ts";
@@ -222,7 +222,13 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     Object.assign(layer.style, { fontFamily, fontSize: `${fontSize}px` });
   };
 
-  const host = kind === "webgl2" ? glHost() : null;
+  // the backdrop lies under one pane grid: a terminal outside it (or in another grid) draws with DOM
+  const backdropHost = (): GlHost | null => {
+    const page = glHost();
+    const grid = page ? screen.closest(".pane-canvas") : null;
+    return page && grid instanceof HTMLElement && page.mount(grid) ? page : null;
+  };
+  const host = kind === "webgl2" ? backdropHost() : null;
   let dom: DomRows | null = host ? null : createDomRows(text, edge, currentStyle, () => cachedPalette);
   let textLayer: TextLayer = dom ?? createGlRows(text, host!, currentStyle, () => cachedPalette);
   /** the DOM layer, swapped in for good where WebGL2 was drawing: its rows are filled by the next draw's full paint */
