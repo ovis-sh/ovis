@@ -320,6 +320,13 @@ describe("the keymap table", () => {
     expect(qPrefixes.keymap.notes).toEqual([{ code: "detach_unreachable", skipped: [{ key: "prefix+q", holder: "prefix" }, { key: "prefix+ctrl+q", holder: "prefix" }, { key: "prefix+alt+q", holder: "prefix" }] }]);
   });
 
+  it("navigate mode bar shows the workspace keys the table holds", () => {
+    const bar = (keys?: unknown) => modeBar(reduce(start(keys), { type: "action", action: "workspace_picker", at: AT }).state)!.hints.find((hint) => hint.label === "workspace")!.key;
+    expect(bar()).toBe("\u2191/\u2193");
+    expect(bar({ navigate_workspace_up: "k", navigate_workspace_down: "j" })).toBe("k/j");
+    expect(bar({ navigate_workspace_up: "" })).toBe("unset/\u2193");
+  });
+
   it("working navigate key has no note", () => {
     const keys = { navigate_pane_right: "right" };
     expect(buildKeymap(keys).notes).toEqual([]);

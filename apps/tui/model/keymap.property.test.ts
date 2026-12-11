@@ -310,6 +310,10 @@ function checkConfig(keys: Record<string, unknown>): void {
     check(bar?.mode === "prefix" && bar.hints[1]!.key === cleanConfigText(keymap.prefixes[0]?.text ?? "unset") && bar.hints[3]!.key === afterPrefix("help"), "the armed mode bar's keys differ from the table's");
   }
   for (const mode of ["navigate", "resize", "copy"] as const) check(modeBar(at[mode]!)?.mode === mode, `the ${mode} mode bar does not show its mode`);
+  // navigate mode's workspace hint: the first key the help gives each move (each fires, by (a)), the arrows drawn as such
+  const firstNavigate = (action: KeyAction) => helpRows(keymap).find((row) => row.mode === "navigate" && row.action === action)!.keys[0] ?? "unset";
+  const workspaceHint = modeBar(at.navigate!)!.hints.find((hint) => hint.label === "workspace")!.key.replace("\u2191", "up").replace("\u2193", "down");
+  check(workspaceHint === `${firstNavigate("navigate_workspace_up")}/${firstNavigate("navigate_workspace_down")}`, `the navigate mode bar shows ${workspaceHint} for the workspace moves`);
   const hintMode = at.copy && reduce(at.copy, { type: "action", action: "copy_hints", at: AT }).state;
   check(hintMode !== null && modeBar(hintMode)?.mode === "copy", "the copy hint mode bar does not show copy mode");
   check(modeBar(at.idle!) === null, "terminal mode shows a mode bar");
