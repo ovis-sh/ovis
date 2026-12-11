@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { WINDOW_SECRET_HEADER, type Machine, type MachineEvent } from "../../../../packages/protocol/machines.ts";
 import type { ServerMessage } from "../../../../packages/protocol/protocol.ts";
 import { MUX_SETUP_MS } from "../../../../packages/mux/relay-mux-engine.ts";
+import { OUTPUT_LOW_BYTES } from "../../terminal/output-window.ts";
 import { exportAccountKey } from "../../../../packages/crypto/account-records.ts";
 import { openRelayChannel, WINDOW_SIGN_MS } from "../../../../packages/mux/relay-channel.ts";
 import * as channels from "../../../../packages/mux/relay-channel.ts";
@@ -171,6 +172,23 @@ async function savedRow(source: ReturnType<typeof relayFixture>, id: string, mat
 }
 
 const attemptEnded = (row: Machine) => row.state === "error" || row.retry_in_ms !== undefined;
+
+/**
+ * A busy PC: its own session's row alone is more than a socket may queue (OUTPUT_LOW_BYTES), as on a PC with some 70
+ * panes open, whatever the test herdr holds on this machine
+ */
+function busyLocalSession(source: ReturnType<typeof relayFixture>) {
+  const manager = source.app.context.services.core.machines!;
+  const list = manager.list.bind(manager);
+  const panes = Array.from({ length: Math.ceil(OUTPUT_LOW_BYTES / 100) }, (_, n) => ({
+    pane_id: `w9:p${n}`, terminal_id: `term_busy_${n}`, workspace_id: "w9", tab_id: "w9:t1", focused: false, revision: 0, agent_status: "unknown" as const, cwd: "/busy",
+  }));
+  const busy = spyOn(manager, "list").mockImplementation(() => list().map(row => row.id !== "local" ? row : {
+    ...row, snapshot: { version: "test", protocol: 22, workspaces: [], tabs: [], layouts: [], agents: [], ...row.snapshot, panes: [...row.snapshot?.panes ?? [], ...panes] },
+  }));
+  cleanup.push(() => busy.mockRestore());
+  expect(JSON.stringify(manager.list()).length).toBeGreaterThan(OUTPUT_LOW_BYTES);
+}
 
 test("the desktop reads the target's links through its window tunnel, not the source's roster", async () => {
   const { opened, request, target } = await sourceWindow();
@@ -418,6 +436,7 @@ test("a reloaded window receives its retained tunnel before grace expires and ke
 
 test("a paired device and another local program are never told of the window's PCs; the own window is", async () => {
   const { source, base, opened, roster } = await sourceWindow();
+  busyLocalSession(source);
   const { machine } = await opened();
   const phone = await relayConnection(source, { websocket: source.app.context.services.core.socketHandlers });
   await phone.auth(await relayDevice(source));
@@ -511,6 +530,7 @@ test("a PC that admits the window's key only to watch is not driven by the windo
 
 test("only the own window may close a temporary PC; closing an open one drops it from the roster and repeats are idempotent", async () => {
   const { target, source, base, request, opened, roster, closed } = await sourceWindow();
+  busyLocalSession(source);
   const phone = await relayConnection(source);
   await phone.auth(await relayDevice(source));
   const closeBody = { server_id: target.offer.server_id };
