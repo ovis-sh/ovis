@@ -58,15 +58,18 @@ async function cellPixels(page: Page, column: number, row: number): Promise<numb
   }, png);
 }
 
-/** the centre of cell (column, row) on the page, in CSS pixels */
-async function cellPoint(page: Page, column: number, row: number): Promise<{ x: number; y: number }> {
-  return page.evaluate(([pane, c, r]) => {
+/**
+ * a point in cell (column, row) on the page, in CSS pixels, `across` of the way from its left edge: a drag starts at a
+ * quarter, away from the half where the selection's anchor flips to the next column
+ */
+async function cellPoint(page: Page, column: number, row: number, across = 0.5): Promise<{ x: number; y: number }> {
+  return page.evaluate(([pane, c, r, a]) => {
     const layer = document.querySelector(`${pane} .ghostty-layer`)!;
     const style = getComputedStyle(layer);
     const rect = layer.getBoundingClientRect();
     const w = parseFloat(style.getPropertyValue("--ghostty-cw")), h = parseFloat(style.getPropertyValue("--ghostty-ch"));
-    return { x: rect.left + (c + 0.5) * w, y: rect.top + (r + 0.5) * h };
-  }, [PANE, column, row] as const);
+    return { x: rect.left + (c + a) * w, y: rect.top + (r + 0.5) * h };
+  }, [PANE, column, row, across] as const);
 }
 
 const twoFrames = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -98,7 +101,7 @@ await withDemoBrowser({
 
     // a selection made with no output after it: the canvas draws the selected cell without its background, so the
     // selection under the canvas shows; clearing it brings the background back
-    const from = await cellPoint(page, 0, 0), to = await cellPoint(page, 4, 0);
+    const from = await cellPoint(page, 0, 0, 0.25), to = await cellPoint(page, 4, 0);
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
     await page.mouse.move(to.x, to.y, { steps: 4 });
