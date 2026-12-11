@@ -26,7 +26,13 @@ process.env["TMPDIR"] = realpathSync(tmpdir());
 
 // before the test herdr server below starts: it takes its environment from process.env
 isolateGit();
-if (process.env["NODE_ENV"] === "test") (await import("bun:test")).afterAll(removeGitConfig);
+// bun test runs no process "exit" handler, so its git config folder goes after the last test file; a process outside the
+// test runner (a script, or this file run alone, NODE_ENV=test inherited or not) removes it on exit instead
+try {
+  (await import("bun:test")).afterAll(removeGitConfig);
+} catch (error) {
+  if (!(error instanceof Error && error.message.includes("outside of the test runner"))) throw error;
+}
 
 // the config folder this run started with: the live-herdr guard (apps/host/herdr/client.ts) refuses its
 // herdr socket, in this process and the children tests spawn, whatever XDG_CONFIG_HOME a test sets later
