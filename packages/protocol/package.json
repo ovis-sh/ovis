@@ -5,6 +5,7 @@
   "type": "module",
   "license": "MIT",
   "description": "Wire types and pure helpers shared by every app",
+  "purpose": "The wire types and pure helpers every app imports.",
   "dependencies": {
     "@ovis/crypto": "workspace:*"
   }

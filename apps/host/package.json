@@ -5,6 +5,7 @@
   "type": "module",
   "license": "MIT",
   "description": "The Ovis server (the host each PC runs)",
+  "purpose": "The server each PC runs: the only code that talks to herdr and the terminals.",
   "dependencies": {
     "@ovis/protocol": "workspace:*",
     "@ovis/crypto": "workspace:*",
