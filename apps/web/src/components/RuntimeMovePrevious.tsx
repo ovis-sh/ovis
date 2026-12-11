@@ -1,32 +1,44 @@
 /**
- * The move row while an earlier move's terminals still run on herdr-core (the runtime went back to herdr): no
- * move is offered beside them. Shells with nothing in front end after one confirm; a terminal with a program or
- * agent in front is only listed, for the person to end on herdr-core.
+ * The move row while earlier moves' terminals still run on herdr-core (the runtime went back to herdr), or while
+ * herdr-core cannot be asked: no move starts beside them. Shells this PC's own moves left, with a plain shell in front,
+ * end after a confirm that names each; anything else is only listed, for the person to end on herdr-core.
  */
 import { useState } from "react";
 
-import type { MovePrevious } from "../../../../packages/protocol/runtime-move.ts";
-import { endPreviousMove } from "../lib/api.ts";
+import type { MoveEndPreviousOffer, MovePrevious } from "../../../../packages/protocol/runtime-move.ts";
+import { confirmEndPrevious, prepareEndPrevious } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
 import { said } from "../lib/runtimeMove.ts";
 import { SettingsRow } from "./SettingsControls.tsx";
 
 export function RuntimeMovePrevious({ previous, onEnded }: { previous: MovePrevious; onEnded: () => void }) {
   const t = useT();
-  const [confirming, setConfirming] = useState(false);
+  const [offer, setOffer] = useState<MoveEndPreviousOffer | null>(null);
   const [pending, setPending] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { shells, running } = previous;
-  const left = shells + running.length;
-  const end = async (): Promise<void> => {
+  // the row's whole point, so always in sight: a row's description is read only on a tap here
+  if (!previous.checked) {
+    return <SettingsRow label={t("Move everything to herdr-core")} condition={<p className="runtime-move-previous-lead">{t("Ovis could not check herdr-core for terminals an earlier move left there, so it does not move now. Look again in a moment.")}</p>}>{null}</SettingsRow>;
+  }
+  const { shells, running, others } = previous;
+  const left = shells + running.length + others;
+  const act = async (deed: () => Promise<void>): Promise<void> => {
     setPending(true);
     setError(null);
-    try { await endPreviousMove(); setConfirming(false); }
-    catch (reason: unknown) { setError(said(reason)); }
-    finally { setPending(false); onEnded(); }
+    setNote(null);
+    try { await deed(); }
+    catch (reason: unknown) { setOffer(null); setError(said(reason)); onEnded(); }
+    finally { setPending(false); }
   };
+  const ask = () => act(async () => { setOffer(await prepareEndPrevious()); });
+  const end = (shown: MoveEndPreviousOffer) => act(async () => {
+    const result = await confirmEndPrevious(shown.token);
+    setOffer(null);
+    if (result.skipped > 0) setNote(result.skipped === 1 ? t("One changed since you looked and was left running.") : t("{n} changed since you looked and were left running.", { n: result.skipped }));
+    onEnded();
+  });
   return (
-    // the row's whole point, so always in sight: a row's description is read only on a tap here
     <SettingsRow label={t("Move everything to herdr-core")}
       condition={<>
         <p className="runtime-move-previous-lead">{left === 1 ? t("An earlier move left one terminal running on herdr-core. Move again once it is ended, so nothing is copied twice.") : t("An earlier move left {n} terminals running on herdr-core. Move again once they are ended, so nothing is copied twice.", { n: left })}</p>
@@ -34,13 +46,18 @@ export function RuntimeMovePrevious({ previous, onEnded }: { previous: MovePrevi
           <p className="runtime-move-note">{t("A program runs in these, so Ovis leaves them alone. End them on herdr-core first, for example after switching the view to herdr-core:")}</p>
           <ul className="runtime-move-previous-list">{running.map((entry, index) => <li key={index}>{entry.command} · {entry.cwd}</li>)}</ul>
         </>}
-        {confirming && <p className="runtime-move-confirm" role="alert">{shells === 1 ? t("Ends 1 shell on herdr-core that has nothing running in it.") : t("Ends {n} shells on herdr-core that have nothing running in them.", { n: shells })}</p>}
+        {others > 0 && <p className="runtime-move-note">{others === 1 ? t("One of them was left by a move from another Ovis on this PC: end it on herdr-core yourself.") : t("{n} of them were left by moves from another Ovis on this PC: end those on herdr-core yourself.", { n: others })}</p>}
+        {offer && <div className="runtime-move-confirm" role="alert">
+          {t("Ends these shells on herdr-core. When Ovis last looked, only the shell was in front in each; a line typed there and not run is lost:")}
+          <ul className="runtime-move-confirm-list">{offer.shells.map((shell, index) => <li key={index}>{shell.cwd}</li>)}</ul>
+        </div>}
+        {note && <p className="runtime-move-note" role="status">{note}</p>}
         {error && <p className="runtime-move-error" role="alert">{error}</p>}
       </>}>
-      {shells > 0 && (confirming ? <span className="runtime-move-previous-actions">
-        <button type="button" className="btn" disabled={pending} onClick={() => setConfirming(false)}>{t("Cancel")}</button>
-        <button type="button" className="btn btn-danger" disabled={pending} onClick={() => void end()}>{t("End")}</button>
-      </span> : <button type="button" className="btn" disabled={pending} onClick={() => setConfirming(true)}>{shells === 1 ? t("End the idle shell") : t("End {n} idle shells", { n: shells })}</button>)}
+      {offer ? <span className="runtime-move-previous-actions">
+        <button type="button" className="btn" disabled={pending} onClick={() => setOffer(null)}>{t("Cancel")}</button>
+        <button type="button" className="btn btn-danger" disabled={pending} onClick={() => void end(offer)}>{t("End")}</button>
+      </span> : shells > 0 && <button type="button" className="btn" disabled={pending} onClick={() => void ask()}>{shells === 1 ? t("End the shell…") : t("End {n} shells…", { n: shells })}</button>}
     </SettingsRow>
   );
 }
