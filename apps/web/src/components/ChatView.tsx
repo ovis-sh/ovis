@@ -329,6 +329,8 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const pagingAway = useRef(false);
   const openedAway = useRef(false);
   const lastScrollTop = useRef(0);
+  // the end (scrollHeight - clientHeight) when lastScrollTop was recorded, from the same moment
+  const lastScrollEnd = useRef<number | null>(null);
   const scrollEventHeight = useRef<number | null>(null);
   const lastScrollGeometry = useRef<{ readonly node: HTMLDivElement; readonly height: number; readonly viewport: number } | null>(null);
   const scrollUpInputAt = useRef(-Infinity);
@@ -357,7 +359,12 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const scrollbarPress = useRef<{ y: number; movedUp: boolean } | null>(null);
   const onScrollRef = useRef<(corrected?: boolean) => void>(() => undefined);
   const onTimelineScroll = useCallback((corrected?: boolean) => onScrollRef.current(corrected), []);
-  const followed = useCallback((top: number) => { lastScrollTop.current = top; }, []);
+  // The place the chat last took in, by a scroll it heard or a follow it made, and where the end was then.
+  const followed = useCallback((top: number) => {
+    lastScrollTop.current = top;
+    const node = scroller.current;
+    lastScrollEnd.current = node === null ? null : node.scrollHeight - node.clientHeight;
+  }, []);
   const renderedState = useRef<ChatState | null>(null);
   const [older, setOlder] = useState<ConversationTurn[]>([]);
   const olderCount = useRef(0);
@@ -521,7 +528,8 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     const movedBy = node.scrollTop - lastScrollTop.current;
     const scrollingDown = movedBy > 0;
     const scrollingUp = movedBy < 0;
-    lastScrollTop.current = node.scrollTop;
+    const endHeard = lastScrollEnd.current;
+    followed(node.scrollTop);
     const geometry = lastScrollGeometry.current;
     lastScrollGeometry.current = { node, height: node.scrollHeight, viewport: node.clientHeight };
     // a shrink moves the view only before its scroll event: what the list measured while handling it did not
@@ -547,7 +555,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     // transcript grew below (a box the list never measured): no more than that pixel from the end the chat last
     // took in, and no gesture of the reader's under way. The room that grew is followed; any further move up,
     // or one a held stroke or scrollbar makes, is the reader's.
-    const wentUp = geometry?.node === node ? geometry.height - geometry.viewport - node.scrollTop : distanceFromBottom;
+    const wentUp = endHeard === null ? distanceFromBottom : endHeard - node.scrollTop;
     const grewBelow = wentUp <= READER_ALLOWANCE_PX && distanceFromBottom - wentUp > READER_ALLOWANCE_PX
       && !followHeld() && scrollbarPress.current === null;
     const layoutMoved = !byReader && (listCorrected || stoppedShort || (scrollingUp && (shrank || grewBelow || selectionTrimmed || pendingBubbleLeft)));
@@ -656,7 +664,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         pagingAway.current = true;
         dropPendingListScroll(timeline.current);
       }
-      if (moved) lastScrollTop.current = before;
+      if (moved) followed(before);
       // A physical end may still report a positive subpixel gap, even with no movement.
       if (direction > 0 && gap <= READER_ALLOWANCE_PX) pagingAway.current = false;
       onScroll();

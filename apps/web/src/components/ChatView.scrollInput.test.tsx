@@ -464,6 +464,23 @@ test("an upward wheel still scrolling past its input window leaves the end thoug
   expect(jumps()).toHaveLength(1);
 });
 
+test("a scroll up heard after the chat followed a grown row is measured from that row's end", async () => {
+  scroller.scrollTop = scroller.scrollHeight;
+  await mountVirtualChat("up-after-follow");
+  await act(async () => { scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1242);
+
+  // the newest row grows 65 px and the chat follows it to the new end before any scroll event says so
+  await act(async () => { scroller.scrollHeight += 65; measure(185); });
+  expect(scroller.scrollTop).toBe(1307);
+  // the reader moves 60 px up before that move's event is handled: 60 px from the end the chat moved to
+  await act(async () => { scroller.scrollTop -= 60; scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1247);
+  expect(jumps()).toHaveLength(1);
+});
+
 test.each(["wheel", "input-less"] as const)(
   "a late virtual list correction keeps following, but %s scrolling leaves the end",
   async (input) => {
