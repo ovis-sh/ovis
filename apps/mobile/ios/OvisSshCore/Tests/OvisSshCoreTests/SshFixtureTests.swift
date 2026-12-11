@@ -142,6 +142,27 @@ final class SshFixtureTests: XCTestCase {
         }
     }
 
+    /// The fixture account's bridge registry names its Ovis at http-port and only it may write it: the PC opens there.
+    /// Once anyone may write the registration, the PC is refused with its path and no port is taken.
+    func testOpensAPcWhoseRegistryOnlyItsAccountMayWriteAndRefusesOneAnyoneMay() async throws {
+        let f = try fixture()
+        let connection = try await SshConnection.open(host: f.host, port: f.port, check: try await confirmed(f), user: f.user, key: f.key)
+        defer { connection.close() }
+        let port = try await SshLink.ovisPort(connection, waitSeconds: 0)
+        XCTAssertEqual(port, f.httpPort)
+        let answers = try await SshLink.answersAsOvis(connection, port: port)
+        XCTAssertTrue(answers)
+        let registration = try await connection.run("f=$(ls \"$HOME\"/.config/herdr-web-ui/bridges/*.json | head -n 1); chmod 666 \"$f\"; printf %s \"$f\"", timeout: 10, mustSucceed: true)
+        do {
+            _ = try await SshLink.ovisPort(connection, waitSeconds: 0)
+            XCTFail("a registration anyone may write was taken")
+        } catch let failure as SshFailure {
+            XCTAssertEqual(failure.kind, "registry-unsafe")
+            XCTAssertEqual(failure.message, registration)
+        }
+        try await connection.run("chmod 600 '\(registration)'", timeout: 10, mustSucceed: true)
+    }
+
     func testNothingAnswersOnAClosedPort() async throws {
         let f = try fixture()
         do {
