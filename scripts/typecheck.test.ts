@@ -59,6 +59,8 @@ const PLANTS: Plant[] = [
     fails: "apps/relay/tsconfig.bun.json", error: "TS2584" },
   { what: "server code uses the DOM", file: "apps/host/index.ts", code: "export const planted = () => document.title;",
     fails: "tsconfig.server.json", error: "TS2584" },
+  { what: "server code sets an optional property to undefined", file: "apps/host/index.ts", code: "export const planted: { optional?: string } = { optional: undefined };",
+    fails: "tsconfig.server.json", error: "TS2375" },
   { what: "browser code calls Bun", file: "apps/web/src/main.tsx", code: "export const planted = () => Bun.version;",
     fails: "apps/web/tsconfig.web.json", error: "TS2868" },
   { what: "browser code imports a package file that needs Node", file: "apps/web/src/main.tsx", code: 'import "../../../packages/protocol/user-home.ts";',
