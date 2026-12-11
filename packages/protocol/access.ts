@@ -162,7 +162,7 @@ export interface PairedDevice {
    * no `account_key`: that names a devices.json member, whose key signs removes on this PC
    */
   readonly account_device_key?: string;
-  /** account members only, and only to a caller that may drive (docs/account.md, "PC API") */
+  /** account members only, and only to a caller that may drive */
   readonly account?: string;
   /** that member's account key: its `relay_public_key`, which is public */
   readonly account_key?: string;

@@ -795,7 +795,7 @@ test("refused requests do not spend the PC's account joins", async () => {
   expect((await askToJoin(f, admitted)).refused).toBeUndefined();
 });
 
-// Another PC of the account vouched for (docs/account.md, "Adding a PC"): the account join's gates,
+// Another PC of the account vouched for (`pair-intent-pc-vouched`, docs/relay.md, "Who gets in"): the account join's gates,
 // window or not, shown to members as "pair this PC", a plain row once approved, and its own failure count.
 
 const vouched = (f: Fixture, admitKey?: (key: string) => Promise<unknown>) => askToJoin(f, admitKey, PAIR_INTENT_VOUCHED, { keys: generateKeyPair() });

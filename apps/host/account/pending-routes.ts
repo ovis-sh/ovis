@@ -1,5 +1,5 @@
 /**
- * /api/devices/pending (docs/relay.md, "Who gets in"): the devices waiting for this PC's screen, for whoever
+ * /api/devices/pending: the devices waiting for this PC's screen, for whoever
  * may drive this PC, and a decline of one, which only narrows. No route approves one: that is a confirm of its key on
  * this PC's screen.
  */

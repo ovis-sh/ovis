@@ -11,7 +11,7 @@ import type { Vouch } from "./mailbox.ts";
 
 export type RecordRefusal = "record_invalid" | "signature_invalid" | "account_mismatch" | "signer_not_member" | "tombstoned" | "link_not_owner" | "account_unavailable" | "enrolling" | "removal_pending" | "older_device" | "closed";
 
-/** What holds an `add` back on this PC (mailbox.ts `gates`, docs/account.md "Adding a PC"). */
+/** What holds an `add` back on this PC (mailbox.ts `gates`). */
 export interface AddGates {
   /** A flag-on mailbox keeps signed adds pending until its whole snapshot commits. */
   readonly deferAdd?: (record: AccountRecord) => boolean;

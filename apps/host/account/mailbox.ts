@@ -125,7 +125,7 @@ export class AccountMailbox {
   }
 
   /**
-   * What holds an add back here (docs/account.md, "Adding a PC"): the enrollment barrier, a waiting
+   * What holds an add back here: the enrollment barrier, a waiting
    * remove for its key (whatever its signer), a held key, and a queue that is full or cannot be read.
    */
   gates(_source: "add" | "list" = "add"): AddGates {

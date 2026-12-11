@@ -2267,8 +2267,8 @@ describe("ovis link, on the PC itself", () => {
     ends?: boolean;
     soon?: boolean;
     /**
-     * This PC makes its codes for the account `x-ovis-expect-account` names (docs/account.md, "A code made for an
-     * account"): its answers repeat that account, or `expect`'s, and name the code `p<n>` (the typed code's id
+     * This PC makes its codes for the account `x-ovis-expect-account` names (docs/relay.md, "Who gets
+     * in"): its answers repeat that account, or `expect`'s, and name the code `p<n>` (the typed code's id
      * `typedId`'s); `read` answers the read of a code by its id, live by default. Unset: an Ovis from before that.
      */
     tied?: { expect?: { code?: string; offer?: string }; typedId?: string; read?: (id: string, looks: number) => Record<string, unknown> | undefined };

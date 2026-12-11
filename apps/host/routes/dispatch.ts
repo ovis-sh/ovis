@@ -486,8 +486,8 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     setRequestRoute("owner-refusal");
     return jsonResponse({ error: { code: "owner_only", message: "Add PCs from your Tailscale on this PC itself, or from a device paired with it directly." } }, 403);
   }
-  // Another PC of the account is paired with this PC's server by a device that drives this PC (docs/account.md, "Adding a
-  // PC of your account"): a window direct to it, or a device paired with it over the relay, which is how the hosted shell
+  // Another PC of the account is paired with this PC's server by a device that drives this PC (docs/remote-pcs.md, "Through
+  // the relay"): a window direct to it, or a device paired with it over the relay, which is how the hosted shell
   // and the phone reach this PC at all. Their account sign-in posts the admission that vouches for this PC, and a member
   // still picks the digits on the other PC. An open LAN window or a Portal visitor has no such sign-in and must not have
   // this PC pair itself with whatever PC they name; a watching device is refused above and in machine-api.ts (read_only).

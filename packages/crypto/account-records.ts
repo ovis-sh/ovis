@@ -198,8 +198,8 @@ export const PC_ADD_PREFIX = "ovis-pc-add/1";
 export type PcAddPurpose = "admit" | "confirm" | "list";
 
 /**
- * What a sign-in's registered key signs to add a PC once that sign-in is older than ten minutes (docs/account.md, "In
- * one press"): `ovis-pc-add/1`, then the purpose, the account, the PC's server_id, the listing ID (the one a confirm
+ * What a sign-in's registered key signs to add a PC once that sign-in is older than ten minutes (docs/relay.md, "A PC
+ * with no screen"): `ovis-pc-add/1`, then the purpose, the account, the PC's server_id, the listing ID (the one a confirm
  * names, else the PC's current one, "" when the account lists none), the challenge id and the challenge, laid out as
  * registerSigningBytes lays out its own. Must stay byte-for-byte equal to the account service's.
  */
