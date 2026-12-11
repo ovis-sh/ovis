@@ -877,9 +877,10 @@ describe("starts at the same moment", () => {
 
   /**
    * The old id's dir holds the record when the command starts, so it reads that one; while it waits for its turn, that
-   * server goes and one recorded in the dir herdr hands the plugin comes.
+   * server goes and one recorded in the dir herdr hands the plugin comes. `ended` looks at that server before the
+   * fixture's own clean-up kills it.
    */
-  const waitThroughRecordMove = async (command: "start" | "stop", extra: Record<string, string>) => {
+  const waitThroughRecordMove = async (command: "start" | "stop", extra: Record<string, string>, ended: (pid: number) => void = () => {}) => {
     const plugins = join(scratch, "plugins");
     const legacy = join(plugins, "devswha.herdr-web-ui");
     const current = join(plugins, "devswha.ovis");
@@ -897,6 +898,7 @@ describe("starts at the same moment", () => {
       await holder.release();
       const [code, err] = await Promise.all([child.exited, new Response(child.stderr).text()]);
       for (;;) { const { value, done } = await reader.read(); if (done) break; out += new TextDecoder().decode(value); }
+      ended(ours.pid!);
       return { code, out, err, pid: ours.pid! };
     } finally {
       holder.kill();
@@ -905,10 +907,9 @@ describe("starts at the same moment", () => {
   };
 
   it("stop the server recorded in the dir herdr hands them once they have their turn, when the old id's record went while they waited", async () => {
-    const { code, out, err, pid } = await waitThroughRecordMove("stop", { PORT: "1" });
+    const { code, out, err, pid } = await waitThroughRecordMove("stop", { PORT: "1" }, expectGone);
     expect(out, `regression: the stop kept the record it read before its turn; ${err}`).toContain(`stopped Ovis (pid ${pid})`);
     expect(code).toBe(0);
-    expectGone(pid);
   }, 30_000);
 
   it("start nothing beside the server recorded in the dir herdr hands them once they have their turn, when the old id's record went while they waited", async () => {
@@ -1750,8 +1751,12 @@ describe("add and login", () => {
       writeFileSync(join(release, "scripts", "plugin.ts"), "console.log(process.cwd());");
       const revision = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: ROOT, windowsHide: true }).stdout.toString().trim();
       writeFileSync(join(release, "..", "current.json"), JSON.stringify({ source_revision: revision, directory: release }));
-      const result = await run("a-later-command", { ...env, HERDR_PLUGIN_ROOT: ROOT });
-      expect([result.out, result.exitCode], result.err).toEqual([`${realpathSync(ROOT)}\n`, 0]);
+      // run from a folder of its own, so a release that inherited the caller's folder would say so
+      const caller = join(scratch, "caller");
+      mkdirSync(caller);
+      const child = Bun.spawn([process.execPath, join(ROOT, "apps", "cli", "plugin.ts"), "a-later-command"], { cwd: caller, env: launchEnv({ ...env, HERDR_PLUGIN_ROOT: ROOT }), stdout: "pipe", stderr: "pipe" });
+      const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      expect([out, code], err).toEqual([`${realpathSync(ROOT)}\n`, 0]);
     } finally { await server.stop(true); }
   });
 
