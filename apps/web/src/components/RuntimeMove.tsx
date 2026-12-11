@@ -14,7 +14,7 @@ import "./RuntimeMove.css";
 
 import type { MovePane, MovePlanResponse, MoveStopAllOffer } from "../../../../packages/protocol/runtime-move.ts";
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
-import { cancelMove, confirmStopAll, fetchBridgeHealth, fetchMovePlan, installHerdrCore, prepareStopAll, reopenMoveAgents, startMove, stopMovePane } from "../lib/api.ts";
+import { cancelMove, confirmStopAll, fetchBridgeHealth, fetchMovePlan, installHerdrCore, prepareStopAll, startMove, stopMovePane } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
 import { paneLifetimes } from "../lib/paneLifetime.ts";
 import { moveInProgress, runningCommands, said } from "../lib/runtimeMove.ts";
@@ -141,8 +141,13 @@ export function useRuntimeMove({ bootId, onServerRestarted, onOpenPane, onSwitch
       dialog,
     };
   }
-  // earlier moves' terminals on herdr-core (or a herdr-core that could not be asked): the row says so, and the move waits
-  if (previous !== null) return { pending: false, offered, action: earlier.action, condition: earlier.condition, dialog };
+  // earlier moves' terminals on herdr-core (or a herdr-core that could not be asked): the row says so, and a new move
+  // waits; a move that ended without moving everything can still be looked at
+  if (previous !== null) {
+    const unfinished = state === "interrupted" || state === "rolled_back";
+    const action = unfinished ? <>{earlier.action}<button type="button" className="btn" onClick={openDialog}>{t("See the last move…")}</button></> : earlier.action;
+    return { pending: false, offered, action, condition: earlier.condition, dialog };
+  }
   const action = answer.available
     ? <button type="button" className="btn" onClick={openDialog}>{state === "waiting" ? t("Waiting…") : state === "moving" ? t("Moving…") : t("Move…")}</button>
     : null;
@@ -199,16 +204,6 @@ function RuntimeMoveDialog({ answer, onAnswer, onClose, onSwitchOnly, onOpenPane
   });
   const cancel = () => act(async () => { await cancelMove(); onAnswer(await fetchMovePlan()); });
   const again = () => act(async () => { onAnswer(await fetchMovePlan()); setAcknowledged(true); });
-  // the person's one ask: the server reopens each listed agent whose conversation runs nowhere, and never again. A second
-  // press before the button is drawn disabled sends nothing
-  const reopening = useRef(false);
-  const reopen = () => {
-    if (reopening.current) return;
-    reopening.current = true;
-    void act(async () => {
-      try { await reopenMoveAgents(); } finally { onAnswer(await fetchMovePlan()); }
-    }).finally(() => { reopening.current = false; });
-  };
   const stopping = status.state === "waiting" ? status.stopping ?? [] : [];
   // the command each row shows: the server ends none that runs in its place
   const shown = (pane: MovePane): string | null => pane.verdict.kind === "busy" ? pane.verdict.command : null;
@@ -226,8 +221,6 @@ function RuntimeMoveDialog({ answer, onAnswer, onClose, onSwitchOnly, onOpenPane
 
   if (!answer.available) return null;
   const { plan } = answer;
-  // the agents the server says can be reopened now: the button names them, and is drawn only while there are some
-  const reopenable = status.state === "interrupted" && status.reopen === true ? status.left.filter((item) => item.why === "reopenable").length : 0;
   const untried = runningCommands(plan).filter((pane) => !stopping.some((entry) => entry.pane_id === pane.pane_id)).length;
   return createPortal(
     <div className="modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget && !pending) onClose(); }}>
@@ -262,7 +255,6 @@ function RuntimeMoveDialog({ answer, onAnswer, onClose, onSwitchOnly, onOpenPane
           {(view === "moving" || view === "done") && <button ref={first} type="button" className="btn" onClick={onClose}>{t("Close")}</button>}
           {view === "result" && <>
             <button ref={first} type="button" className="btn" disabled={pending} onClick={onClose}>{t("Close")}</button>
-            {reopenable > 0 && <button type="button" className="btn" disabled={pending} onClick={reopen}>{reopenable === 1 ? t("Reopen 1 agent") : t("Reopen {n} agents", { n: reopenable })}</button>}
             <button type="button" className="btn btn-primary" disabled={pending} onClick={() => void again()}>{t("Try again")}</button>
           </>}
         </footer>

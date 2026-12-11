@@ -201,13 +201,6 @@ export async function confirmEndPrevious(token: string): Promise<MoveEndPrevious
   return (await response.json()) as MoveEndPreviousResponse;
 }
 
-/** Reopens in herdr, once, the agents an interrupted move lists, except those whose conversation still runs somewhere. */
-export async function reopenMoveAgents(): Promise<void> {
-  const url = "/api/runtime/move/reopen";
-  const response = await apiFetch(url, { method: "POST", headers: { "x-herdr-update": "1" } });
-  if (!response.ok) throw await errorFrom(url, response);
-}
-
 export async function installHerdrCore(): Promise<void> {
   const url = "/api/runtime/move/install";
   const response = await apiFetch(url, { method: "POST", headers: { "x-herdr-update": "1" } });

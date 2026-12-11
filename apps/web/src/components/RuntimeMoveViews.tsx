@@ -107,8 +107,8 @@ export function MovingView({ t, status, leadId }: { t: Translate; status: Extrac
   );
 }
 
-/** what an interrupted move's agent is now (its `why`), the group it is listed in; anything else is listed with its reason */
-const GROUPS = { reopenable: "reopenable", running_on_herdr_core: "running", conversation_open_elsewhere: "elsewhere" } as const;
+/** what the core an interrupted move went to shows of an agent (its `why`), the group it is listed in; anything else is listed with its reason */
+const GROUPS = { running_on_herdr_core: "running", herdr_core_copy_ended: "ended", herdr_core_unknown: "unknown" } as const;
 type Group = (typeof GROUPS)[keyof typeof GROUPS] | "other";
 const groupOf = (why: string): Group => (GROUPS as Record<string, Group>)[why] ?? "other";
 
@@ -117,12 +117,14 @@ export function ResultView({ t, plan, status, leadId }: { t: Translate; plan: Mo
   // a rolled-back move lists what it could not put back, each with its reason; an interrupted one by what each agent is now
   const grouped = status.state === "interrupted";
   const heading: Record<Group, string> = {
-    reopenable: t("Their copy on herdr-core has ended. They can be reopened here in herdr:"),
-    running: status.reason === "core_taken" ? t("Still running on herdr-core, which another Ovis now serves. Open that Ovis to reach them:") : t("Still running on herdr-core:"),
-    elsewhere: t("Already open in another herdr pane, so not reopened:"),
+    running: status.reason === "core_taken" ? t("Still running on herdr-core, which another Ovis now serves:") : t("Still running on herdr-core:"),
+    ended: t("Their herdr-core copy has ended:"),
+    unknown: t("Ovis could not check whether these still run on herdr-core:"),
     other: t("Not reopened in herdr:"),
   };
-  const order: Group[] = ["reopenable", "running", "elsewhere", "other"];
+  const order: Group[] = ["running", "ended", "unknown", "other"];
+  // what is left to the person: Ovis reopens none of these by itself
+  const byHand = grouped && status.left.some((item) => groupOf(item.why) !== "other");
   return (
     <>
       {status.state === "rolled_back" && <p className="runtime-move-lead" id={leadId} role="status">{t("Could not move. Ovis put back what it could; anything it could not is listed below.")}</p>}
@@ -149,6 +151,7 @@ export function ResultView({ t, plan, status, leadId }: { t: Translate; plan: Mo
           </div>
         );
       })}
+      {byHand && <p className="runtime-move-note">{t("To reach the agents still running, open the Ovis that serves herdr-core. To go on with an ended conversation, reopen it from herdr yourself.")}</p>}
     </>
   );
 }
