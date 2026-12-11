@@ -10,7 +10,7 @@ import { type Client, connectionOf, presenceOf, relayClient, send, drainMachineE
 import { type AttachmentView, validGeometry } from "./terminals.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../../packages/protocol/telemetry.ts";
 import { knownMachineActions } from "../../../packages/protocol/machines.ts";
-import { FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, filterFapOwnerOnlySnapshot } from "../services/fap/owner-only-panes.ts";
+import { FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, filterFapOwnerOnlySnapshot, isFapVisitorSocket } from "../services/fap/owner-only-panes.ts";
 
 const SERVER_FEATURES: ServerFeature[] = ["submit", "pending-input", "pending-hold", "secret-input", "input-ready", "take-over", "watch", "conversation-watch", "ping", "terminal-insert", "agent-only", "input-receipt", "keys-receipt", "conversation-search", "conversation-watch-detached", "prompt-watch", "secret-prompts-2", "secret-prompts-3"];
 
@@ -183,7 +183,7 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
       try {
         const read = await snapshot;
         const shown = client.data.bridge ? read : browserSnapshot(read);
-        send(client, { type: "snapshot", snapshot: client.data.fapVisitor ? filterFapOwnerOnlySnapshot(shown) : shown, features: featuresOf(client), connection: client.data.connectionId });
+        send(client, { type: "snapshot", snapshot: isFapVisitorSocket(client.data) ? filterFapOwnerOnlySnapshot(shown) : shown, features: featuresOf(client), connection: client.data.connectionId });
       } catch (error) {
         const fault = faultOf(error, "snapshot_failed", herdrFailure);
         send(client, { type: "error", operation: "session.snapshot", code: fault.code, message: fault.message });
@@ -220,7 +220,7 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
           return;
         }
         try {
-          if (client.data.fapVisitor && isOwnerOnlyPane !== undefined) {
+          if (isFapVisitorSocket(client.data) && isOwnerOnlyPane !== undefined) {
             const targetPane = (message as unknown as Record<string, unknown>)["pane_id"];
             if (typeof targetPane === "string" && targetPane !== "" && await isOwnerOnlyPane(targetPane)) {
               send(client, { type: "error", code: FAP_OWNER_ONLY_CODE, message: FAP_OWNER_ONLY_MESSAGE, pane_id: targetPane });

@@ -29,6 +29,8 @@ export interface ThreadWriteHold {
 export interface ThreadWriteLock {
   lockedPaneOf(thread: string): string | undefined;
   writeHoldOf?(thread: string): ThreadWriteHold | undefined;
+  isLockStoreCorrupt?(): boolean;
+  isBaselineReady?(): boolean;
 }
 
 /**
@@ -173,18 +175,19 @@ export function createSession(link: Link, options: SessionOptions = {}): FapSess
   const bound = resolveBounds(options);
   const mode: SessionMode = options.mode ?? "operate";
   const allowedOps = mode === "read" ? READ_OFFERED : OFFERED;
-  const checkWriteLock = (thread: string): ThreadWriteHold | undefined => {
+  const explicitLock = (thread: string): ThreadWriteHold | undefined => {
     if (options.isWriteLocked !== undefined) {
       const held = options.isWriteLocked(thread);
       if (held === false || held === undefined) return undefined;
       return typeof held === "string" ? { paneId: held } : { pending: true };
     }
-    const lock = options.writeLock ?? (hasWriteLock(link) ? link : undefined);
+    const lock = options.writeLock;
     if (lock === undefined) return undefined;
     if (lock.writeHoldOf !== undefined) return lock.writeHoldOf(thread);
     const paneId = lock.lockedPaneOf(thread);
     return paneId === undefined ? undefined : { paneId };
   };
+  const linkLock = options.writeLock ?? (hasWriteLock(link) ? link : undefined);
   let socket: OwnedSocket | undefined;
   let closed = false;
   let lastId = 0;
@@ -284,9 +287,15 @@ export function createSession(link: Link, options: SessionOptions = {}): FapSess
       }
     }
     if (MUTATING_THREAD_OPS.has(op)) {
+      if (linkLock?.isLockStoreCorrupt?.() === true) {
+        refuse(id, 102, "FAP handoff lock store is corrupt; writes are refused.", { op });
+        return;
+      }
       const thread = typeof callParams["thread"] === "string" ? callParams["thread"] : undefined;
       if (thread !== undefined) {
-        const held = checkWriteLock(thread);
+        // Explicit caller-supplied lock predicate runs here; when `link` is a `ThreadHub`, `link.call` resolves the
+        // canonical UUID fresh via `thread_read`, enforces baseline/lock state, and rewrites outbound params.
+        const held = explicitLock(thread);
         if (held !== undefined) {
           const details: JsonObject = held.paneId !== undefined
             ? { reason: "handed_off_to_pane", pane_id: held.paneId }

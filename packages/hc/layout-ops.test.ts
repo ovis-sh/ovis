@@ -92,4 +92,28 @@ describe("LayoutStore direct argv launch", () => {
     expect(core.terminal(defaultWs.root_pane.pane_id).argv).toEqual(["sh"]);
     expect(core.terminal(emptyArgvAddress).argv).toEqual(["sh"]);
   });
+
+  it("preserves launchedPaneId on AdapterError when snapshot fails after terminal.run succeeds", async () => {
+    const core = new FakeHcCore({ version: "0.1.23" });
+    const hc = new HcConnection(() => core.transport());
+    connections.push(hc);
+    const store = new LayoutStore(hc, {
+      snapshot: async () => { throw new Error("snapshot transport lost"); },
+      newId: newLayoutId,
+      terminal: (address) => hc.call("terminal.get", { terminal: address }),
+    });
+
+    let caught: unknown;
+    try {
+      await store.createWorkspace({ name: "Takeover", argv: ["claude", "--resume", "s1"], cwd: "/tmp/work" });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    const err = caught as { code?: string; launchedPaneId?: string; message?: string };
+    expect(err.code).toBe("internal");
+    expect(typeof err.launchedPaneId).toBe("string");
+    expect(err.launchedPaneId!.length).toBeGreaterThan(0);
+    expect(err.message).toContain(`hc started ${err.launchedPaneId},`);
+  });
 });

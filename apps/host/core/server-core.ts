@@ -126,7 +126,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
 
   return {
     readPaneServices: () => { status.captureLifetime(); return status; },
-    sidecar, serialize, settleAfterTyping, personTyped, push, alertWebhook, logPushError, clientSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn, fapHub: status.fapHub, fapSeen: status.fapSeen, markOwnerOnlyPane: status.markOwnerOnlyPane, isKnownOwnerOnlyPane: status.isKnownOwnerOnlyPane, isOwnerOnlyPane: status.isOwnerOnlyPane,
+    sidecar, serialize, settleAfterTyping, personTyped, push, alertWebhook, logPushError, clientSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn, fapHub: status.fapHub, fapSeen: status.fapSeen, markOwnerOnlyPane: status.markOwnerOnlyPane, ownerOnlyPaneSet: status.ownerOnlyPaneSet, isKnownOwnerOnlyPane: status.isKnownOwnerOnlyPane, isOwnerOnlyPane: status.isOwnerOnlyPane, isOwnerOnlyTab: status.isOwnerOnlyTab, isOwnerOnlyWorkspace: status.isOwnerOnlyWorkspace, isOwnerOnlyPath: status.isOwnerOnlyPath,
     chatConnected,
     /**
      * Readies an agent's input box before typing a command (such as Claude Code's `/model` switch).

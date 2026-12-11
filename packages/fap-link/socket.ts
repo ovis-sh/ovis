@@ -5,7 +5,7 @@
  */
 import type { CancelNotification, CreditNotification, EndNotification, EventNotification, Hello, JsonObject, Result, SubscribeParams } from "./link.ts";
 
-export type FapSocketPath = "/ws/fap" | `/ws/fap?machine_id=${string}`;
+export type FapSocketPath = "/ws/fap";
 /** This subset's version: a change a client cannot ignore raises it. */
 export type FapWire = 1;
 

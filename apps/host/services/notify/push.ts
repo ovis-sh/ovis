@@ -287,12 +287,22 @@ export function createPushService(options: PushServiceOptions): PushService {
 
   const iso = (at: number | null): string | null => at === null ? null : new Date(at).toISOString();
 
+  async function isOwnerOnlyTarget(machineId: string, paneId: string | null): Promise<boolean> {
+    if (machineId !== "local" || paneId === null) return false;
+    if (paneId.startsWith("fap:")) return true;
+    return options.isOwnerOnlyPane !== undefined ? (await options.isOwnerOnlyPane(paneId)) === true : false;
+  }
+
   async function deliver(subscription: PushSubscriptionRecord, sent: PushPayload, urgency: "normal" | "high"): Promise<PushDelivery> {
     // the alert's words in the language this device said it reads (AlertPrefs.language); every other field as sent
     const body = alertBodyIn(sent.body, subscription.alerts?.language);
     const message = body === sent.body ? sent : { ...sent, body };
     // denied here, nothing went out: not a delivery, so nothing is recorded
     if (options.canDeliver && !options.canDeliver(subscription.device_id)) return { ok: false, status: null, gone: false };
+    // open-LAN / unowned subscriptions (device_id === undefined) must never receive owner-only pane or FAP alerts
+    if (subscription.device_id === undefined && await isOwnerOnlyTarget(sent.machine_id ?? "local", sent.pane_id)) {
+      return { ok: false, status: null, gone: false };
+    }
     // what the push goes to, taken now: by the time the answer comes the endpoint may be
     // registered again by another owner or with other keys, and that subscription is not told
     const identity = identityOf(subscription);
@@ -632,10 +642,14 @@ export function createPushService(options: PushServiceOptions): PushService {
       if ((status === "blocked" || ignorePresence) && changes.get(pane.key) !== statusAt) return;
       if (!ignorePresence && options.inUse?.()) return "defer";
       const kind: AlertKind = status === "blocked" ? blockedAlertKind(agentKind) : "done";
-      // a device that dropped out meanwhile is not written to, nor one that does not want this kind
+      const ownerOnly = await isOwnerOnlyTarget(machineId, pane.paneId);
+      // a device that dropped out meanwhile is not written to, nor one that does not want this kind;
+      // open-LAN subscribers (device_id === undefined) never receive owner-only pane or FAP alerts.
       const live = to.flatMap((subscription) => {
         const current = store().get(subscription.endpoint);
-        return current && current.device_id === subscription.device_id && wants(current, kind, machineId) ? [current] : [];
+        if (!current || current.device_id !== subscription.device_id || !wants(current, kind, machineId)) return [];
+        if (ownerOnly && current.device_id === undefined) return [];
+        return [current];
       });
       const hook = delay === hookDelay && options.webhook?.wants(kind) === true;
       if (live.length === 0 && !hook) return;
@@ -897,9 +911,12 @@ export function createPushService(options: PushServiceOptions): PushService {
         if (options.inUse?.() || muted(machineId, pane.paneId)) return;
         const { title } = await lookUp(pane, machineId);
         if (options.inUse?.() || silenced() || muted(machineId, pane.paneId)) return;
+        const ownerOnly = await isOwnerOnlyTarget(machineId, pane.paneId);
         const live = group.flatMap((subscription) => {
           const current = store().get(subscription.endpoint);
-          return current && current.device_id === subscription.device_id && wants(current, "error", machineId) ? [current] : [];
+          if (!current || current.device_id !== subscription.device_id || !wants(current, "error", machineId)) return [];
+          if (ownerOnly && current.device_id === undefined) return [];
+          return [current];
         });
         const hook = options.webhook?.wants("error") === true;
         if (live.length === 0 && !hook) return;
@@ -920,7 +937,9 @@ export function createPushService(options: PushServiceOptions): PushService {
       turnStart.delete(key);
       turnWorked.delete(key);
       if (muted(machineId, paneId)) return;
+      const ownerOnly = await isOwnerOnlyTarget(machineId, paneId);
       const to = [...store().values()].filter((subscription) => {
+        if (ownerOnly && subscription.device_id === undefined) return false;
         const prefs = subscription.alerts ?? DEFAULT_ALERTS;
         return alertKindAllowed(prefs, "ended") && alertPcAllowed(prefs, ...pcKeys(machineId));
       });

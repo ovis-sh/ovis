@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { lstatSync, readFileSync } from "node:fs";
 import type { Delivered, EventVocabulary, FapError, Json, JsonObject, Link, Result, StopSignal, SubscribeParams } from "../../../../packages/fap-link/link.ts";
+import { writePrivateState } from "../../platform/private-state.ts";
 import { MUTATING_THREAD_OPS } from "./ops.ts";
 import { LinkError, linkFailure } from "./pipe-link.ts";
 import type { ThreadWriteHold, ThreadWriteLock } from "./session.ts";
@@ -69,11 +68,23 @@ export interface FapThreadActivity {
   readonly pendingRequestIds: readonly string[];
   readonly lastSeq?: number;
   readonly lockedPaneId?: string;
+  readonly handoffPaneId?: string;
+  readonly handoffMode?: HandoffLockMode;
 }
 
+export type HandoffLockMode = "takeover" | "co-attach";
+
 export interface PersistedHandoffLock {
+  readonly herdrIdentity: string;
   readonly paneId: string;
+  readonly mode: HandoffLockMode;
   readonly generation: number;
+}
+
+export interface ReleasedHandoffTombstone {
+  readonly herdrIdentity: string;
+  readonly threadId: string;
+  readonly paneId: string;
 }
 
 export interface LiveHandoffPane {
@@ -87,13 +98,40 @@ export interface ThreadHubOptions {
   readonly maxBufferEvents?: number;
   /** Max unread events queued for one slow subscriber before that subscriber is dropped (default 1024). */
   readonly maxSubscriberQueue?: number;
-  /** Optional path to persist takeover write-locks and explicit-release tombstones atomically (`0600`). */
+  /** Optional path to persist handoff locks and explicit-release tombstones atomically (`0600`). */
   readonly lockStatePath?: string;
+  /**
+   * When `true` (default whenever `lockStatePath` is provided), all lock-sensitive writes, handoffs, and releases
+   * are refused fail-closed until `reconcileLivePanes` completes the initial live-pane baseline.
+   */
+  readonly requireBaseline?: boolean;
+  /** Current herdr core lifetime identity provider used to scope locks and tombstones. */
+  readonly herdrIdentity?: () => string | null;
 }
 
-export type TakeoverReserveResult =
+export type HandoffReserveResult =
   | { readonly ok: true; readonly generation: number }
-  | { readonly ok: false; readonly paneId?: string; readonly pending?: boolean };
+  | {
+      readonly ok: false;
+      readonly paneId?: string;
+      readonly pending?: boolean;
+      readonly mode?: HandoffLockMode;
+      readonly reason?: "lock_store_corrupt" | "baseline_not_ready";
+    };
+
+export type TakeoverReserveResult = HandoffReserveResult;
+
+export interface HandoffHold extends ThreadWriteHold {
+  readonly mode: HandoffLockMode;
+}
+
+export type UnlockMatchingResult =
+  | "released"
+  | "mismatch"
+  | "not_found"
+  | "lock_store_corrupt"
+  | "baseline_not_ready"
+  | "persist_failed";
 
 export interface ThreadHub extends Link, ThreadWriteLock {
   /** Number of threads currently mid-turn or awaiting a pending request. */
@@ -104,51 +142,68 @@ export interface ThreadHub extends Link, ThreadWriteLock {
   threadActivity(threadId: string): FapThreadActivity | undefined;
   /** Subscribe to host-level thread notices (`turn_started`, `turn_ended`, `request`, `request_resolved`, `active_changed`). */
   onNotice(listener: (notice: FapThreadNotice) => void): () => void;
-  /** Records that `selector` (e.g. a name or unique prefix) resolves to the canonical immutable thread UUID `canonicalId`. */
-  rememberThreadAlias(selector: string, canonicalId: string): void;
-  /** Resolves a thread selector to its canonical immutable thread UUID via cached aliases or `thread_read`. */
+  /** True once the initial live-pane baseline has reconciled cleanly (and lock store is not corrupt). */
+  isBaselineReady(): boolean;
+  /** True when the lock state file on disk was unreadable, non-regular, or corrupt (refuses all writes fail-closed). */
+  isLockStoreCorrupt(): boolean;
+  /** Resolves a thread selector fresh against the live FAP server via `thread_read` (never trusts a stale alias cache). */
   resolveCanonicalThreadId(selector: string, limits?: { readonly signal?: StopSignal }): Promise<{ readonly id: string; readonly read?: JsonObject; readonly error?: FapError }>;
   /**
-   * Synchronously reserves exclusive takeover ownership for `canonicalThreadId` BEFORE any side effect
-   * (`thread_interrupt` or `terminal.run`), immediately blocking concurrent takeovers, co-attaches, and web writes.
+   * Synchronously reserves handoff ownership (`takeover` or `co-attach`) for `canonicalThreadId` BEFORE any side effect
+   * (`thread_interrupt` or `terminal.run`), immediately preventing concurrent takeovers or conflicting co-attaches.
    */
+  reserveHandoff(canonicalThreadId: string, mode: HandoffLockMode): HandoffReserveResult;
+  /** Convenience wrapper for `reserveHandoff(canonicalThreadId, "takeover")`. */
   reserveTakeover(canonicalThreadId: string): TakeoverReserveResult;
   /** Interrupts an active thread using a live takeover reservation generation, bypassing the caller's own hold. */
   interruptReservedTakeover(canonicalThreadId: string, generation: number): Promise<Result>;
-  /** Binds an active takeover reservation to the `hc` pane id returned by launch and persists it to disk. */
+  /** Binds an active handoff reservation to the `hc` pane id returned by launch and persists it to disk. */
+  bindHandoffPane(canonicalThreadId: string, generation: number, paneId: string): boolean;
+  /** Convenience wrapper for `bindHandoffPane`. */
   bindTakeoverPane(canonicalThreadId: string, generation: number, paneId: string): boolean;
-  /** Cancels an active takeover reservation (only called when confirmed no pane was launched). */
+  /** Cancels an active handoff reservation (only called when confirmed no pane was launched). */
+  cancelHandoffReservation(canonicalThreadId: string, generation: number): boolean;
+  /** Convenience wrapper for `cancelHandoffReservation`. */
   cancelTakeoverReservation(canonicalThreadId: string, generation: number): boolean;
-  /** Locks `threadId` for exclusive terminal takeover by `paneId`, refusing FAP mutating ops on that thread. */
-  lockThreadForPane(threadId: string, paneId: string): void;
-  /** Removes a write-lock on `threadId` and records an explicit-release tombstone for its pane. Returns true if a lock was present. */
+  /** Locks `threadId` for terminal handoff by `paneId` (`mode` defaults to `"takeover"`). */
+  lockThreadForPane(threadId: string, paneId: string, mode?: HandoffLockMode): boolean;
+  /** Removes a handoff lock on `threadId` and persists an explicit-release tombstone for `(herdrIdentity, threadId, paneId)`. */
   unlockThread(threadId: string): boolean;
   /**
-   * Removes every write-lock owned by `paneId`. Pass `{ explicit: true }` on user-initiated release to record a tombstone
-   * so live-pane reconciliation never re-locks that pane; omit on natural pane exit.
+   * Removes every handoff lock owned by `paneId`. Pass `{ explicit: true }` on user-initiated release to record
+   * tombstones so live-pane reconciliation never re-locks that `(herdrIdentity, threadId, paneId)`; omit on natural pane exit.
    */
   unlockByPane(paneId: string, options?: { readonly explicit?: boolean }): string[];
   /**
-   * Removes a write-lock only when `threadId` is currently locked by `paneId` (recording an explicit-release tombstone).
-   * Returns `"released"` if unlocked, `"mismatch"` if either `threadId` or `paneId` is held under a different pair or
-   * has a takeover in flight (without modifying any lock), or `"not_found"` if neither is locked.
+   * Removes a handoff lock only when `threadId` is currently held by `paneId` under the current core identity,
+   * persisting an explicit-release tombstone. Rolls back and returns `"persist_failed"` if saving fails.
    */
-  unlockMatching(threadId: string, paneId: string): "released" | "mismatch" | "not_found";
-  /** Reconciles persisted locks and live `hc` panes bearing `ovis.fap_thread` + `ovis.handoff_mode="takeover"`. */
-  reconcileLivePanes(panes: readonly LiveHandoffPane[], newer?: ReadonlySet<string>): { readonly unlocked: string[]; readonly recovered: string[] };
-  /** Clears all pane locks when the underlying herdr instance itself is replaced with a new process. */
-  clearLocksOnHerdrReplace(): void;
-  /** Returns the owning terminal pane id if `threadId` (or its known alias) is write-locked, else undefined. */
+  unlockMatching(threadId: string, paneId: string): UnlockMatchingResult;
+  /**
+   * Reconciles persisted locks, tombstones, and live `hc` panes bearing `ovis.fap_thread` +
+   * `ovis.handoff_mode` (`"takeover"` or `"co-attach"`), scoped by `herdrIdentity`.
+   */
+  reconcileLivePanes(
+    panes: readonly LiveHandoffPane[],
+    newer?: ReadonlySet<string>,
+    herdrIdentity?: string | null,
+  ): { readonly unlocked: string[]; readonly recovered: string[] };
+  /** Clears all pane locks and tombstones when the underlying herdr instance itself is replaced with a new process. */
+  clearLocksOnHerdrReplace(nextIdentity?: string | null): void;
+  /** Returns the owning terminal pane id if `threadId` is write-locked (`takeover`), else undefined. */
   lockedPaneOf(threadId: string): string | undefined;
-  /** Returns active lock or in-flight takeover reservation for `threadId` (or its known alias). */
+  /** Returns active write-lock or in-flight takeover reservation for `threadId` (blocks web FAP writes). */
   writeHoldOf(threadId: string): ThreadWriteHold | undefined;
-  /** True when `threadId` (or its known alias) is write-locked or has an active takeover reservation. */
+  /** Returns active ownership hold (`takeover` OR `co-attach`) for `threadId` (blocks conflicting handoffs). */
+  handoffHoldOf(threadId: string): HandoffHold | undefined;
+  /** True when `threadId` is write-locked (`takeover`) or has an active takeover reservation. */
   isWriteLocked(threadId: string): boolean;
 }
 
 const DEFAULT_BUFFER_EVENTS = 4096;
 const DEFAULT_SUBSCRIBER_QUEUE = 1024;
-const MAX_RELEASED_PANES = 2048;
+const DEFAULT_HERDR_IDENTITY = "default";
+const LOCK_FILE_VERSION = 2;
 
 interface Subscriber {
   readonly vocabulary: EventVocabulary;
@@ -178,9 +233,9 @@ interface ThreadEntry {
 }
 
 interface LockStateFile {
-  readonly version: 1;
+  readonly version: typeof LOCK_FILE_VERSION;
   readonly locks: Record<string, PersistedHandoffLock>;
-  readonly releasedPanes: readonly string[];
+  readonly tombstones: readonly ReleasedHandoffTombstone[];
 }
 
 function isObject(value: unknown): value is JsonObject {
@@ -193,6 +248,15 @@ function stringField(value: unknown, key: string): string | undefined {
   return typeof field === "string" && field.trim() !== "" ? field.trim() : undefined;
 }
 
+function normalizeIdentity(identity: string | null | undefined): string {
+  const trimmed = identity?.trim();
+  return trimmed && trimmed !== "" ? trimmed : DEFAULT_HERDR_IDENTITY;
+}
+
+function tombstoneKey(herdrIdentity: string, threadId: string, paneId: string): string {
+  return JSON.stringify([herdrIdentity, threadId, paneId]);
+}
+
 /** Extracts the authoritative immutable thread UUID from a `thread_read` or `thread_create` response. */
 export function extractCanonicalThreadId(result: JsonObject, fallback?: string): string | undefined {
   const nested = isObject(result["thread"]) ? result["thread"] : undefined;
@@ -201,11 +265,6 @@ export function extractCanonicalThreadId(result: JsonObject, fallback?: string):
     if (id !== undefined) return id;
   }
   return stringField(result, "thread") ?? stringField(result, "id") ?? fallback;
-}
-
-function extractThreadName(result: JsonObject): string | undefined {
-  const nested = isObject(result["thread"]) ? result["thread"] : undefined;
-  return (nested === undefined ? undefined : stringField(nested, "name")) ?? stringField(result, "name");
 }
 
 function createdTurnId(result: JsonObject): string | undefined {
@@ -224,74 +283,120 @@ function eventSeq(event: Delivered): number | undefined {
   return "seq" in event && typeof event.seq === "number" ? event.seq : undefined;
 }
 
+function isHandoffLockMode(value: unknown): value is HandoffLockMode {
+  return value === "takeover" || value === "co-attach";
+}
+
 function loadLockState(lockStatePath: string | undefined): {
   locks: Map<string, PersistedHandoffLock>;
-  releasedPanes: Set<string>;
+  tombstones: Map<string, ReleasedHandoffTombstone>;
   nextGeneration: number;
+  corrupt: boolean;
 } {
   const locks = new Map<string, PersistedHandoffLock>();
-  const releasedPanes = new Set<string>();
+  const tombstones = new Map<string, ReleasedHandoffTombstone>();
   let maxGen = 0;
-  if (lockStatePath === undefined || !existsSync(lockStatePath)) {
-    return { locks, releasedPanes, nextGeneration: 1 };
+  if (lockStatePath === undefined) {
+    return { locks, tombstones, nextGeneration: 1, corrupt: false };
   }
+
+  let stats;
   try {
-    const raw = JSON.parse(readFileSync(lockStatePath, "utf8")) as unknown;
-    if (!isObject(raw)) return { locks, releasedPanes, nextGeneration: 1 };
-    if (isObject(raw["locks"])) {
-      for (const [threadId, value] of Object.entries(raw["locks"])) {
-        if (threadId.trim() === "" || !isObject(value)) continue;
-        const paneId = stringField(value, "paneId");
-        const gen = typeof value["generation"] === "number" && Number.isSafeInteger(value["generation"]) && value["generation"] > 0
-          ? value["generation"]
-          : 1;
-        if (paneId === undefined) continue;
-        locks.set(threadId, { paneId, generation: gen });
-        if (gen > maxGen) maxGen = gen;
-      }
-    }
-    if (Array.isArray(raw["releasedPanes"])) {
-      for (const entry of raw["releasedPanes"]) {
-        if (typeof entry === "string" && entry.trim() !== "") {
-          releasedPanes.add(entry.trim());
-        }
-      }
-    }
+    stats = lstatSync(lockStatePath);
   } catch (error) {
-    console.warn(`fap-handoff-locks: could not read ${lockStatePath}:`, error instanceof Error ? error.message : String(error));
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { locks, tombstones, nextGeneration: 1, corrupt: false };
+    }
+    console.warn(`fap-handoff-locks: could not stat ${lockStatePath}:`, error instanceof Error ? error.message : String(error));
+    return { locks, tombstones, nextGeneration: 1, corrupt: true };
   }
-  return { locks, releasedPanes, nextGeneration: maxGen + 1 };
+
+  if (stats.isSymbolicLink() || !stats.isFile()) {
+    console.warn(`fap-handoff-locks: refusing non-regular lock file ${lockStatePath}`);
+    return { locks, tombstones, nextGeneration: 1, corrupt: true };
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(lockStatePath, "utf8")) as unknown;
+  } catch (error) {
+    console.warn(`fap-handoff-locks: corrupt lock file ${lockStatePath}:`, error instanceof Error ? error.message : String(error));
+    return { locks, tombstones, nextGeneration: 1, corrupt: true };
+  }
+
+  if (!isObject(raw) || raw["version"] !== LOCK_FILE_VERSION) {
+    console.warn(`fap-handoff-locks: invalid schema version in ${lockStatePath}`);
+    return { locks, tombstones, nextGeneration: 1, corrupt: true };
+  }
+  if (!isObject(raw["locks"]) || !Array.isArray(raw["tombstones"])) {
+    console.warn(`fap-handoff-locks: malformed locks/tombstones in ${lockStatePath}`);
+    return { locks, tombstones, nextGeneration: 1, corrupt: true };
+  }
+
+  for (const [threadId, value] of Object.entries(raw["locks"])) {
+    if (threadId.trim() === "" || !isObject(value)) {
+      return { locks: new Map(), tombstones: new Map(), nextGeneration: 1, corrupt: true };
+    }
+    const herdrIdentity = stringField(value, "herdrIdentity");
+    const paneId = stringField(value, "paneId");
+    const mode = value["mode"];
+    const gen = value["generation"];
+    if (
+      herdrIdentity === undefined
+      || paneId === undefined
+      || !isHandoffLockMode(mode)
+      || typeof gen !== "number"
+      || !Number.isSafeInteger(gen)
+      || gen <= 0
+    ) {
+      return { locks: new Map(), tombstones: new Map(), nextGeneration: 1, corrupt: true };
+    }
+    locks.set(threadId, { herdrIdentity, paneId, mode, generation: gen });
+    if (gen > maxGen) maxGen = gen;
+  }
+
+  for (const entry of raw["tombstones"]) {
+    if (!isObject(entry)) {
+      return { locks: new Map(), tombstones: new Map(), nextGeneration: 1, corrupt: true };
+    }
+    const herdrIdentity = stringField(entry, "herdrIdentity");
+    const threadId = stringField(entry, "threadId");
+    const paneId = stringField(entry, "paneId");
+    if (herdrIdentity === undefined || threadId === undefined || paneId === undefined) {
+      return { locks: new Map(), tombstones: new Map(), nextGeneration: 1, corrupt: true };
+    }
+    tombstones.set(tombstoneKey(herdrIdentity, threadId, paneId), { herdrIdentity, threadId, paneId });
+  }
+
+  return { locks, tombstones, nextGeneration: maxGen + 1, corrupt: false };
 }
 
 function persistLockState(
   lockStatePath: string | undefined,
   locks: ReadonlyMap<string, PersistedHandoffLock>,
-  releasedPanes: ReadonlySet<string>,
-): void {
-  if (lockStatePath === undefined) return;
+  tombstones: ReadonlyMap<string, ReleasedHandoffTombstone>,
+): { readonly ok: true } | { readonly ok: false; readonly error: unknown } {
+  if (lockStatePath === undefined) return { ok: true };
   const serializedLocks: Record<string, PersistedHandoffLock> = {};
   for (const [threadId, entry] of locks) {
-    serializedLocks[threadId] = { paneId: entry.paneId, generation: entry.generation };
+    serializedLocks[threadId] = {
+      herdrIdentity: entry.herdrIdentity,
+      paneId: entry.paneId,
+      mode: entry.mode,
+      generation: entry.generation,
+    };
   }
-  const tombstones = [...releasedPanes].slice(-MAX_RELEASED_PANES);
   const doc: LockStateFile = {
-    version: 1,
+    version: LOCK_FILE_VERSION,
     locks: serializedLocks,
-    releasedPanes: tombstones,
+    tombstones: [...tombstones.values()],
   };
-  const payload = `${JSON.stringify(doc, null, 2)}\n`;
   try {
-    mkdirSync(dirname(lockStatePath), { recursive: true });
-    const tmp = `${lockStatePath}.${process.pid}.${randomUUID()}.tmp`;
-    writeFileSync(tmp, payload, { encoding: "utf8", mode: 0o600 });
-    try {
-      chmodSync(tmp, 0o600);
-    } catch {
-      // Best-effort on filesystems without POSIX chmod support.
-    }
-    renameSync(tmp, lockStatePath);
+    writePrivateState(lockStatePath, doc);
+    return { ok: true };
   } catch (error) {
     console.warn(`fap-handoff-locks: could not save ${lockStatePath}:`, error instanceof Error ? error.message : String(error));
+    return { ok: false, error };
   }
 }
 
@@ -311,56 +416,76 @@ function writesHeldResult(thread: string, hold: ThreadWriteHold): Result {
   };
 }
 
+function corruptStoreResult(): Result {
+  return {
+    kind: "error",
+    error: {
+      code: "device_unavailable",
+      message: "FAP handoff lock store is corrupt; writes are refused.",
+      details: { reason: "lock_store_corrupt" },
+    },
+  };
+}
+
+function baselineNotReadyResult(): Result {
+  return {
+    kind: "error",
+    error: {
+      code: "device_unavailable",
+      message: "FAP handoff lock baseline is not ready yet; writes are refused.",
+      details: { reason: "baseline_not_ready" },
+    },
+  };
+}
+
 /**
- * Lazy upstream `Link.subscribe` multiplexer with canonical-ID atomic takeover locks, restart persistence, and
- * strict replay-vs-live notice separation.
- *
- * Starts nothing on construction (never spawns `link serve` at host boot). Tracks threads only when `thread_create`,
- * `thread_send`, or a client `subscribe` occurs, keeping at most one upstream `vocabulary: 2` subscription per thread.
- * Marks historical replay notices with `replayed: true` so host alerts (push / webhook) never re-fire when opening
- * an old failed thread.
+ * Lazy upstream `Link.subscribe` multiplexer with fail-closed baseline/corrupt lock handling, canonical-ID fresh
+ * resolution + param rewriting, `(herdrIdentity, threadId, paneId)` scoped takeover/co-attach ownership and tombstones,
+ * and strict replay-vs-live notice separation.
  */
 export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}): ThreadHub {
   const maxBufferEvents = options.maxBufferEvents ?? DEFAULT_BUFFER_EVENTS;
   const maxSubscriberQueue = options.maxSubscriberQueue ?? DEFAULT_SUBSCRIBER_QUEUE;
   const lockStatePath = options.lockStatePath;
+  const requireBaseline = options.requireBaseline ?? (lockStatePath !== undefined);
   const threads = new Map<string, ThreadEntry>();
   const loaded = loadLockState(lockStatePath);
   const locks = loaded.locks;
-  const releasedPanes = loaded.releasedPanes;
+  const tombstones = loaded.tombstones;
+  const lockStoreCorrupt = loaded.corrupt;
+  let baselineReady = !requireBaseline && !lockStoreCorrupt;
+  let activeHerdrIdentity = normalizeIdentity(options.herdrIdentity?.());
   let nextGeneration = loaded.nextGeneration;
-  const reservations = new Map<string, number>();
-  const aliases = new Map<string, string>();
+  const reservations = new Map<string, { readonly generation: number; readonly mode: HandoffLockMode }>();
   const listeners = new Set<(notice: FapThreadNotice) => void>();
   let closed = false;
 
-  const saveLocks = (): void => {
-    persistLockState(lockStatePath, locks, releasedPanes);
-  };
-
-  const rememberAlias = (selector: string, canonicalId: string): void => {
-    const cleanSel = selector.trim();
-    const cleanCan = canonicalId.trim();
-    if (cleanSel === "" || cleanCan === "" || cleanSel === cleanCan) return;
-    aliases.set(cleanSel, cleanCan);
-    if (aliases.size > 4096) {
-      const oldest = aliases.keys().next().value;
-      if (oldest !== undefined) aliases.delete(oldest);
+  const currentIdentity = (): string => {
+    const fresh = options.herdrIdentity?.();
+    if (fresh !== undefined && fresh !== null && fresh.trim() !== "") {
+      activeHerdrIdentity = fresh.trim();
     }
+    return activeHerdrIdentity;
   };
 
-  const canonicalKnown = (selector: string): string => {
-    const clean = selector.trim();
-    if (locks.has(clean) || reservations.has(clean)) return clean;
-    return aliases.get(clean) ?? clean;
+  const saveLocks = (): boolean => {
+    if (lockStoreCorrupt) return false;
+    return persistLockState(lockStatePath, locks, tombstones).ok;
   };
 
-  const writeHoldFor = (selector: string): ThreadWriteHold | undefined => {
-    const canonical = canonicalKnown(selector);
-    const lock = locks.get(canonical);
-    if (lock !== undefined) return { paneId: lock.paneId };
-    if (reservations.has(canonical)) return { pending: true };
+  const handoffHoldForCanonical = (canonicalId: string): HandoffHold | undefined => {
+    const clean = canonicalId.trim();
+    const lock = locks.get(clean);
+    if (lock !== undefined) return { paneId: lock.paneId, mode: lock.mode };
+    const res = reservations.get(clean);
+    if (res !== undefined) return { pending: true, mode: res.mode };
     return undefined;
+  };
+
+  const writeHoldForCanonical = (canonicalId: string): ThreadWriteHold | undefined => {
+    const hold = handoffHoldForCanonical(canonicalId);
+    if (hold === undefined || hold.mode !== "takeover") return undefined;
+    return hold.paneId !== undefined ? { paneId: hold.paneId } : { pending: true };
   };
 
   const emit = (notice: FapThreadNotice): void => {
@@ -430,7 +555,7 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
   };
 
   interface ReplayTracker {
-    inReplayPhase: boolean;
+    replayComplete: boolean;
     cursorSeq: number | undefined;
   }
 
@@ -454,13 +579,13 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
     }
 
     if (event.kind === "replay_complete") {
-      replay.inReplayPhase = false;
+      replay.replayComplete = true;
       syncActive(entry);
       return;
     }
 
     if (event.kind === "idle") {
-      replay.inReplayPhase = false;
+      replay.replayComplete = true;
       entry.hostTracked = false;
       entry.inTurn = false;
       entry.pendingRequests.clear();
@@ -468,10 +593,8 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
       return;
     }
 
-    if (replay.cursorSeq !== undefined && replay.cursorSeq > 0 && seq !== undefined && seq > replay.cursorSeq) {
-      replay.inReplayPhase = false;
-    }
-    const replayed = replay.inReplayPhase || (replay.cursorSeq !== undefined && seq !== undefined && seq <= replay.cursorSeq);
+    // Any event received before `replay_complete` on a replay/resumed subscription is unconditionally `replayed: true`.
+    const replayed = !replay.replayComplete || (replay.cursorSeq !== undefined && seq !== undefined && seq <= replay.cursorSeq);
 
     switch (event.kind) {
       case "turn_started": {
@@ -560,7 +683,7 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
   const ensureUpstream = (
     entry: ThreadEntry,
     seed: Omit<SubscribeParams, "thread" | "signal" | "until_idle" | "vocabulary"> = {},
-    suppressInitialCursor = false,
+    upstreamOptions: { readonly suppressInitialCursor?: boolean; readonly expectReplay?: boolean } = {},
   ): void => {
     if (closed || entry.upstream !== undefined) return;
     const stop = new AbortController();
@@ -578,8 +701,10 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
       ...(seed.all_scope === undefined ? {} : { all_scope: seed.all_scope }),
     };
 
+    const expectReplay = upstreamOptions.expectReplay
+      ?? (seed.replay === true || seed.from_seq !== undefined || seed.from_turn !== undefined);
     const replayTracker: ReplayTracker = {
-      inReplayPhase: seed.replay === true,
+      replayComplete: !expectReplay,
       cursorSeq: undefined,
     };
 
@@ -588,7 +713,7 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
       let streamError: unknown;
       let hasStreamError = false;
       let reopenAsLive = false;
-      let skipCursor = suppressInitialCursor;
+      let skipCursor = upstreamOptions.suppressInitialCursor === true;
       try {
         while (!stop.signal.aborted && !closed) {
           const next = await iterator.next();
@@ -613,16 +738,13 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
               }
             }
             if (!hasLiveSubscribers(entry)) {
-              // Reached idle with no live subscriber remaining: release upstream immediately.
               break;
             }
             if (entry.upstreamUntilIdle) {
-              // Upstream was opened with `until_idle: true` before a live subscriber joined: seamlessly reopen live.
               reopenAsLive = true;
               break;
             }
           } else if (!entry.upstreamUntilIdle && !entry.active && !entry.hostTracked && entry.subscribers.size === 0) {
-            // All subscribers disconnected from a live stream and the active turn has ended: release upstream.
             break;
           }
         }
@@ -649,7 +771,11 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
           syncActive(entry);
         }
         if (reopenAsLive && !closed && !hasStreamError && hasLiveSubscribers(entry)) {
-          ensureUpstream(entry, entry.lastSeq === undefined ? {} : { from_seq: entry.lastSeq + 1 }, true);
+          ensureUpstream(
+            entry,
+            entry.lastSeq === undefined ? {} : { from_seq: entry.lastSeq + 1 },
+            { suppressInitialCursor: true, expectReplay: false },
+          );
         } else {
           for (const sub of entry.subscribers) {
             if (hasStreamError && !sub.hasError) {
@@ -674,27 +800,60 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
     if (closed) return;
     const entry = getOrCreateEntry(thread);
     entry.hostTracked = true;
-    ensureUpstream(entry, fromTurn === undefined ? {} : { from_turn: fromTurn });
+    ensureUpstream(entry, fromTurn === undefined ? {} : { from_turn: fromTurn }, { expectReplay: false });
   };
 
+  /** Always resolves fresh via `thread_read` against the live FAP server so stale names/prefixes are never trusted. */
   const resolveCanonicalThreadId = async (
     selector: string,
     limits?: { readonly signal?: StopSignal },
   ): Promise<{ readonly id: string; readonly read?: JsonObject; readonly error?: FapError }> => {
     const clean = selector.trim();
     if (clean === "") return { id: selector };
-    if (locks.has(clean) || reservations.has(clean)) return { id: clean };
-    const cached = aliases.get(clean);
-    if (cached !== undefined) return { id: cached };
     const res = await upstream.call("thread_read", { thread: clean }, limits);
     if (res.kind === "error") {
       return { id: clean, error: res.error };
     }
     const canonical = extractCanonicalThreadId(res, clean) ?? clean;
-    rememberAlias(clean, canonical);
-    const name = extractThreadName(res);
-    if (name !== undefined) rememberAlias(name, canonical);
     return { id: canonical, read: res };
+  };
+
+  const reserveHandoff = (canonicalThreadId: string, mode: HandoffLockMode): HandoffReserveResult => {
+    if (lockStoreCorrupt) return { ok: false, reason: "lock_store_corrupt" };
+    if (!baselineReady) return { ok: false, reason: "baseline_not_ready" };
+    const id = canonicalThreadId.trim();
+    const existingLock = locks.get(id);
+    if (existingLock !== undefined) {
+      return { ok: false, paneId: existingLock.paneId, mode: existingLock.mode };
+    }
+    const existingRes = reservations.get(id);
+    if (existingRes !== undefined) {
+      return { ok: false, pending: true, mode: existingRes.mode };
+    }
+    const generation = nextGeneration++;
+    reservations.set(id, { generation, mode });
+    return { ok: true, generation };
+  };
+
+  const bindHandoffPane = (canonicalThreadId: string, generation: number, paneId: string): boolean => {
+    if (lockStoreCorrupt) return false;
+    const id = canonicalThreadId.trim();
+    const res = reservations.get(id);
+    if (res === undefined || res.generation !== generation) return false;
+    const identity = currentIdentity();
+    reservations.delete(id);
+    tombstones.delete(tombstoneKey(identity, id, paneId));
+    locks.set(id, { herdrIdentity: identity, paneId, mode: res.mode, generation });
+    saveLocks();
+    return true;
+  };
+
+  const cancelHandoffReservation = (canonicalThreadId: string, generation: number): boolean => {
+    const id = canonicalThreadId.trim();
+    const res = reservations.get(id);
+    if (res === undefined || res.generation !== generation) return false;
+    reservations.delete(id);
+    return true;
   };
 
   return {
@@ -709,17 +868,18 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
     activeThreads: activeThreadIds,
 
     threadActivity(threadId: string): FapThreadActivity | undefined {
-      const canonical = canonicalKnown(threadId);
-      const entry = threads.get(canonical) ?? threads.get(threadId);
-      const lockedPaneId = locks.get(canonical)?.paneId;
-      if (entry === undefined && lockedPaneId === undefined) return undefined;
+      const id = threadId.trim();
+      const entry = threads.get(id);
+      const lock = locks.get(id);
+      if (entry === undefined && lock === undefined) return undefined;
       return {
-        thread: canonical,
+        thread: id,
         active: entry?.active ?? false,
         ...(entry?.turnId === undefined ? {} : { turnId: entry.turnId }),
         pendingRequestIds: entry === undefined ? [] : [...entry.pendingRequests],
         ...(entry?.lastSeq === undefined ? {} : { lastSeq: entry.lastSeq }),
-        ...(lockedPaneId === undefined ? {} : { lockedPaneId }),
+        ...(lock?.mode === "takeover" ? { lockedPaneId: lock.paneId } : {}),
+        ...(lock === undefined ? {} : { handoffPaneId: lock.paneId, handoffMode: lock.mode }),
       };
     },
 
@@ -728,30 +888,21 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
       return () => { listeners.delete(listener); };
     },
 
-    rememberThreadAlias: rememberAlias,
+    isBaselineReady: () => baselineReady,
+    isLockStoreCorrupt: () => lockStoreCorrupt,
 
     resolveCanonicalThreadId,
 
-    reserveTakeover(canonicalThreadId: string): TakeoverReserveResult {
-      const id = canonicalKnown(canonicalThreadId);
-      const existingLock = locks.get(id);
-      if (existingLock !== undefined) {
-        return { ok: false, paneId: existingLock.paneId };
-      }
-      if (reservations.has(id)) {
-        return { ok: false, pending: true };
-      }
-      const generation = nextGeneration++;
-      reservations.set(id, generation);
-      return { ok: true, generation };
-    },
+    reserveHandoff,
+    reserveTakeover: (canonicalThreadId: string) => reserveHandoff(canonicalThreadId, "takeover"),
 
     async interruptReservedTakeover(canonicalThreadId: string, generation: number): Promise<Result> {
       if (closed) {
         return { kind: "error", error: linkFailure("link_closed", "not_reached", "This link to the agent host is closed.") };
       }
-      const id = canonicalKnown(canonicalThreadId);
-      if (reservations.get(id) !== generation) {
+      const id = canonicalThreadId.trim();
+      const res = reservations.get(id);
+      if (res === undefined || res.generation !== generation || res.mode !== "takeover") {
         return {
           kind: "error",
           error: {
@@ -764,131 +915,175 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
       return upstream.call("thread_interrupt", { thread: id });
     },
 
-    bindTakeoverPane(canonicalThreadId: string, generation: number, paneId: string): boolean {
-      const id = canonicalKnown(canonicalThreadId);
-      if (reservations.get(id) !== generation) return false;
-      reservations.delete(id);
-      releasedPanes.delete(paneId);
-      locks.set(id, { paneId, generation });
-      saveLocks();
-      return true;
-    },
+    bindHandoffPane,
+    bindTakeoverPane: bindHandoffPane,
 
-    cancelTakeoverReservation(canonicalThreadId: string, generation: number): boolean {
-      const id = canonicalKnown(canonicalThreadId);
-      if (reservations.get(id) !== generation) return false;
-      reservations.delete(id);
-      return true;
-    },
+    cancelHandoffReservation,
+    cancelTakeoverReservation: cancelHandoffReservation,
 
-    lockThreadForPane(threadId: string, paneId: string): void {
-      const id = canonicalKnown(threadId);
+    lockThreadForPane(threadId: string, paneId: string, mode: HandoffLockMode = "takeover"): boolean {
+      if (lockStoreCorrupt) return false;
+      const id = threadId.trim();
+      const identity = currentIdentity();
       reservations.delete(id);
-      releasedPanes.delete(paneId);
-      locks.set(id, { paneId, generation: nextGeneration++ });
-      saveLocks();
+      tombstones.delete(tombstoneKey(identity, id, paneId));
+      locks.set(id, { herdrIdentity: identity, paneId, mode, generation: nextGeneration++ });
+      return saveLocks();
     },
 
     unlockThread(threadId: string): boolean {
-      const id = canonicalKnown(threadId);
+      if (lockStoreCorrupt || !baselineReady) return false;
+      const id = threadId.trim();
       const existing = locks.get(id);
       if (existing === undefined) return false;
+      const key = tombstoneKey(existing.herdrIdentity, id, existing.paneId);
+      const hadTombstone = tombstones.has(key);
       locks.delete(id);
-      releasedPanes.add(existing.paneId);
-      saveLocks();
+      tombstones.set(key, { herdrIdentity: existing.herdrIdentity, threadId: id, paneId: existing.paneId });
+      if (!saveLocks()) {
+        locks.set(id, existing);
+        if (!hadTombstone) tombstones.delete(key);
+        return false;
+      }
       return true;
     },
 
     unlockByPane(paneId: string, unlockOptions?: { readonly explicit?: boolean }): string[] {
-      const unlocked: string[] = [];
+      if (lockStoreCorrupt) return [];
+      const identity = currentIdentity();
+      const unlocked: { threadId: string; entry: PersistedHandoffLock }[] = [];
       for (const [threadId, entry] of locks) {
-        if (entry.paneId === paneId) {
-          locks.delete(threadId);
-          unlocked.push(threadId);
+        if (entry.paneId === paneId && entry.herdrIdentity === identity) {
+          unlocked.push({ threadId, entry });
         }
       }
-      let tombstoneChanged = false;
-      if (unlockOptions?.explicit === true) {
-        if (!releasedPanes.has(paneId)) {
-          releasedPanes.add(paneId);
-          tombstoneChanged = true;
+      const addedTombstones: string[] = [];
+      const removedTombstones: [string, ReleasedHandoffTombstone][] = [];
+      for (const { threadId, entry } of unlocked) {
+        locks.delete(threadId);
+        if (unlockOptions?.explicit === true) {
+          const key = tombstoneKey(entry.herdrIdentity, threadId, entry.paneId);
+          if (!tombstones.has(key)) {
+            tombstones.set(key, { herdrIdentity: entry.herdrIdentity, threadId, paneId: entry.paneId });
+            addedTombstones.push(key);
+          }
         }
-      } else {
-        tombstoneChanged = releasedPanes.delete(paneId);
       }
-      if (unlocked.length > 0 || tombstoneChanged) saveLocks();
-      return unlocked;
+      if (unlockOptions?.explicit !== true) {
+        for (const [key, t] of [...tombstones]) {
+          if (t.herdrIdentity === identity && t.paneId === paneId) {
+            tombstones.delete(key);
+            removedTombstones.push([key, t]);
+          }
+        }
+      }
+      if (unlocked.length > 0 || addedTombstones.length > 0 || removedTombstones.length > 0) {
+        if (!saveLocks() && unlockOptions?.explicit === true) {
+          for (const { threadId, entry } of unlocked) locks.set(threadId, entry);
+          for (const key of addedTombstones) tombstones.delete(key);
+          return [];
+        }
+      }
+      return unlocked.map((item) => item.threadId);
     },
 
-    unlockMatching(threadId: string, paneId: string): "released" | "mismatch" | "not_found" {
-      const id = canonicalKnown(threadId);
+    unlockMatching(threadId: string, paneId: string): UnlockMatchingResult {
+      if (lockStoreCorrupt) return "lock_store_corrupt";
+      if (!baselineReady) return "baseline_not_ready";
+      const id = threadId.trim();
+      const identity = currentIdentity();
       if (reservations.has(id)) return "mismatch";
       const owner = locks.get(id);
       if (owner !== undefined) {
-        if (owner.paneId !== paneId) return "mismatch";
+        if (owner.paneId !== paneId || owner.herdrIdentity !== identity) return "mismatch";
+        const key = tombstoneKey(identity, id, paneId);
+        const hadTombstone = tombstones.has(key);
         locks.delete(id);
-        releasedPanes.add(paneId);
-        saveLocks();
+        tombstones.set(key, { herdrIdentity: identity, threadId: id, paneId });
+        if (!saveLocks()) {
+          locks.set(id, owner);
+          if (!hadTombstone) tombstones.delete(key);
+          return "persist_failed";
+        }
         return "released";
       }
       for (const entry of locks.values()) {
-        if (entry.paneId === paneId) return "mismatch";
+        if (entry.paneId === paneId && entry.herdrIdentity === identity) return "mismatch";
       }
       return "not_found";
     },
 
-    reconcileLivePanes(panes: readonly LiveHandoffPane[], newer: ReadonlySet<string> = new Set()): { readonly unlocked: string[]; readonly recovered: string[] } {
+    reconcileLivePanes(
+      panes: readonly LiveHandoffPane[],
+      newer: ReadonlySet<string> = new Set(),
+      herdrIdentity?: string | null,
+    ): { readonly unlocked: string[]; readonly recovered: string[] } {
+      if (herdrIdentity !== undefined) {
+        activeHerdrIdentity = normalizeIdentity(herdrIdentity);
+      } else {
+        currentIdentity();
+      }
+      if (lockStoreCorrupt) {
+        return { unlocked: [], recovered: [] };
+      }
+
+      const identity = activeHerdrIdentity;
       const present = new Set(panes.map((pane) => pane.pane_id));
       const unlocked: string[] = [];
       const recovered: string[] = [];
       let changed = false;
 
       for (const [threadId, entry] of [...locks]) {
-        if (!present.has(entry.paneId) && !newer.has(entry.paneId)) {
+        if (entry.herdrIdentity !== identity || (!present.has(entry.paneId) && !newer.has(entry.paneId))) {
           locks.delete(threadId);
           unlocked.push(threadId);
           changed = true;
         }
       }
-      for (const paneId of [...releasedPanes]) {
-        if (!present.has(paneId) && !newer.has(paneId)) {
-          releasedPanes.delete(paneId);
+      for (const [key, entry] of [...tombstones]) {
+        if (entry.herdrIdentity !== identity || (!present.has(entry.paneId) && !newer.has(entry.paneId))) {
+          tombstones.delete(key);
           changed = true;
         }
       }
       for (const pane of panes) {
-        if (pane.fap_handoff_mode !== "takeover") continue;
+        if (!isHandoffLockMode(pane.fap_handoff_mode)) continue;
         const threadId = pane.fap_thread?.trim();
         if (threadId === undefined || threadId === "") continue;
-        if (releasedPanes.has(pane.pane_id)) continue;
-        const canonical = canonicalKnown(threadId);
-        if (locks.has(canonical) || reservations.has(canonical)) continue;
-        locks.set(canonical, { paneId: pane.pane_id, generation: nextGeneration++ });
-        recovered.push(canonical);
+        if (tombstones.has(tombstoneKey(identity, threadId, pane.pane_id))) continue;
+        if (locks.has(threadId) || reservations.has(threadId)) continue;
+        locks.set(threadId, { herdrIdentity: identity, paneId: pane.pane_id, mode: pane.fap_handoff_mode, generation: nextGeneration++ });
+        recovered.push(threadId);
         changed = true;
       }
 
+      baselineReady = true;
       if (changed) saveLocks();
       return { unlocked, recovered };
     },
 
-    clearLocksOnHerdrReplace(): void {
-      if (locks.size === 0 && reservations.size === 0 && releasedPanes.size === 0) return;
+    clearLocksOnHerdrReplace(nextIdentity?: string | null): void {
+      if (nextIdentity !== undefined) {
+        activeHerdrIdentity = normalizeIdentity(nextIdentity);
+      }
+      if (requireBaseline) baselineReady = false;
+      if (locks.size === 0 && reservations.size === 0 && tombstones.size === 0) return;
       locks.clear();
       reservations.clear();
-      releasedPanes.clear();
+      tombstones.clear();
       saveLocks();
     },
 
     lockedPaneOf(threadId: string): string | undefined {
-      return locks.get(canonicalKnown(threadId))?.paneId;
+      const lock = locks.get(threadId.trim());
+      return lock?.mode === "takeover" ? lock.paneId : undefined;
     },
 
-    writeHoldOf: writeHoldFor,
+    writeHoldOf: writeHoldForCanonical,
+    handoffHoldOf: handoffHoldForCanonical,
 
     isWriteLocked(threadId: string): boolean {
-      const id = canonicalKnown(threadId);
-      return locks.has(id) || reservations.has(id);
+      return writeHoldForCanonical(threadId) !== undefined;
     },
 
     async hello() {
@@ -900,56 +1095,52 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
       if (closed) {
         return { kind: "error", error: linkFailure("link_closed", "not_reached", "This link to the agent host is closed.") };
       }
+      let outboundParams: Json = params;
+      let resolvedCanonical: string | undefined;
+
       if (MUTATING_THREAD_OPS.has(op)) {
-        const thread = stringField(params, "thread");
-        if (thread !== undefined && (locks.size > 0 || reservations.size > 0)) {
-          let hold = writeHoldFor(thread);
-          if (hold === undefined) {
-            const resolved = await resolveCanonicalThreadId(thread, limits);
-            if (resolved.error !== undefined && (resolved.error.code === "ambiguous_target" || resolved.error.code === "device_unavailable")) {
-              return { kind: "error", error: resolved.error };
-            }
-            hold = writeHoldFor(resolved.id);
+        if (lockStoreCorrupt) return corruptStoreResult();
+        if (!baselineReady) return baselineNotReadyResult();
+
+        const submitted = stringField(params, "thread");
+        if (submitted !== undefined) {
+          const resolved = await resolveCanonicalThreadId(submitted, limits);
+          if (resolved.error !== undefined) {
+            return { kind: "error", error: resolved.error };
           }
+          resolvedCanonical = resolved.id;
+          const hold = writeHoldForCanonical(resolvedCanonical);
           if (hold !== undefined) {
-            return writesHeldResult(thread, hold);
+            return writesHeldResult(resolvedCanonical, hold);
+          }
+          // Rewrite the outbound call params to the exact canonical UUID that was checked.
+          if (isObject(params)) {
+            outboundParams = { ...params, thread: resolvedCanonical };
           }
         }
       }
-      const result = await upstream.call(op, params, limits);
+
+      const result = await upstream.call(op, outboundParams, limits);
       if (result.kind === "ok" && !closed) {
         if (op === "thread_create") {
           const thread = extractCanonicalThreadId(result);
-          const name = extractThreadName(result);
           if (thread !== undefined) {
-            if (name !== undefined) rememberAlias(name, thread);
             trackFromHost(thread, createdTurnId(result));
           }
         } else if (op === "thread_send") {
-          const submitted = stringField(params, "thread");
+          const submitted = resolvedCanonical ?? stringField(outboundParams, "thread");
           const thread = extractCanonicalThreadId(result, submitted);
           if (thread !== undefined) {
-            if (submitted !== undefined) rememberAlias(submitted, thread);
             trackFromHost(thread, stringField(result, "turn_id"));
           }
         } else if (op === "thread_read") {
           const submitted = stringField(params, "thread");
           const canonical = extractCanonicalThreadId(result, submitted);
-          const name = extractThreadName(result);
           if (canonical !== undefined) {
-            if (submitted !== undefined) rememberAlias(submitted, canonical);
-            if (name !== undefined) rememberAlias(name, canonical);
-            const lockedPane = locks.get(canonical)?.paneId;
-            if (lockedPane !== undefined) {
-              return { ...result, handed_off_to_pane: lockedPane };
+            const lock = locks.get(canonical);
+            if (lock?.mode === "takeover") {
+              return { ...result, handed_off_to_pane: lock.paneId };
             }
-          }
-        } else if (op === "thread_list" && Array.isArray(result["threads"])) {
-          for (const item of result["threads"]) {
-            if (!isObject(item)) continue;
-            const id = stringField(item, "thread") ?? stringField(item, "id");
-            const name = stringField(item, "name");
-            if (id !== undefined && name !== undefined) rememberAlias(name, id);
           }
         }
       }
@@ -973,7 +1164,7 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
               return: async () => ({ done: true, value: undefined }),
             };
           }
-          const entry = getOrCreateEntry(canonicalKnown(params.thread));
+          const entry = getOrCreateEntry(params.thread.trim());
           const sub: Subscriber = {
             vocabulary: params.vocabulary ?? 2,
             untilIdle: params.until_idle === true,
@@ -1010,7 +1201,8 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
               ...(params.replay === undefined ? {} : { replay: params.replay }),
               ...(params.all_scope === undefined ? {} : { all_scope: params.all_scope }),
             };
-            ensureUpstream(entry, seed);
+            const expectReplay = params.replay === true || params.from_seq !== undefined || params.from_turn !== undefined;
+            ensureUpstream(entry, seed, { expectReplay });
           }
 
           let released = false;
@@ -1057,7 +1249,6 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
             async return(): Promise<IteratorResult<Delivered>> {
               const upstreamRun = entry.upstream;
               release();
-              // If aborting upstream because this was the last subscriber on an idle stream, wait for upstream release.
               if (entry.subscribers.size === 0 && !entry.hostTracked && !entry.active && upstreamRun !== undefined) {
                 await upstreamRun;
               }

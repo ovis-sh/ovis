@@ -1,20 +1,24 @@
 ### Added
-- Multi-PC `/ws/fap?machine_id=<id>` relay (`FapRelay`), 3-tier FAP-to-`hc` terminal handoff
-  (`co-attach`, `fork`, `takeover`), and `ThreadHub` host status/activity multiplexing behind the
-  default-OFF `experimentalFapRelayHandoff` (`OVIS_EXPERIMENTAL_FAP_RELAY_HANDOFF`) setting.
+- Local 3-tier FAP-to-`hc` terminal handoff (`co-attach`, `fork`, `takeover`), `/api/fap/handoff-terminal`
+  and `/api/fap/release-handoff` routes, and `ThreadHub` host status/activity multiplexing behind the
+  default-OFF `experimentalFapHandoff` (`OVIS_EXPERIMENTAL_FAP_HANDOFF`) flag.
 - Direct `argv` launch, `split` `env` forwarding, `file.*` machine scoping, and regenerated `hc`
   RPC protocol types.
 
 ### Fixed
-- Remote FAP relay now forwards a paired device's own `Device` credential instead of borrowing the
-  forwarding PC's owner token, and fails closed with error `101` and close `1008` when a legacy
-  peer answers `access !== "read"` to a read-only relay.
+- Feature-OFF startup isolation: when `experimentalFapHandoff` is off (default), the host creates
+  no `ThreadHub` or status collector hook and performs zero lock-file I/O, ignoring any leftover or
+  corrupt lock file without blocking local `/ws/fap` writes.
 - Handed-off `hc` terminals are labeled `ovis.fap_owner_only="1"` and hidden or refused (`403
-  owner_only`) for open LAN and Portal visitors across snapshots, `/api/pane/*`, `/api/machines/*`,
-  and `/ws`.
-- Exclusive terminal takeover now resolves canonical thread UUIDs across aliases, preflights
-  placement before interrupt/launch, reserves ownership atomically, requires an exact `(thread,
-  paneId)` match on release, and persists active locks and release tombstones (`0600`) for restart
-  reconciliation.
-- Historical cold-replay notices are separated from live FAP thread transitions so replaying an old
-  failed thread never re-fires push or webhook alerts.
+  owner_only`) for open LAN and Portal visitors across snapshots (with recomputed mixed-tab sidebar
+  status), `/api/pane/*` (including repeated query params and media-type-agnostic JSON bodies),
+  file/directory/diff/git/PR/session-history routes, `/api/seen`, push/webhook deliveries, and `/ws`.
+- Terminal handoff now enforces ownership for both `takeover` and `co-attach`, resolves canonical
+  thread UUIDs fresh and rewrites outbound mutating params to the checked UUID, preserves confirmed
+  `launchedPaneId` on post-launch failures, validates split eligibility and confirms thread stop on
+  interrupt, and validates local trusted endpoints without echoing URLs or `argv` in responses.
+- Lock recovery fails closed until initial baseline completes and on corrupt lock files, scopes
+  locks and tombstones by `(herdrIdentity, threadId, paneId)` without a drop cap, requires both
+  `threadId` and `paneId` on release, and returns `500` if persisting a release fails.
+- Replayed events before `replay_complete` (including resumed `from_seq`/`from_turn` subscriptions)
+  are always marked `replayed: true` so push and webhook alerts never re-fire on historical failures.

@@ -8,7 +8,6 @@ import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/termina
 import type { MachineManager } from "./machines.ts";
 import type { ServerMessage, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { LARGE_REPLY_BYTES } from "../../herdr/client.ts";
-import { FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, filterFapOwnerOnlySnapshot, ownerOnlyPaneIds } from "../fap/owner-only-panes.ts";
 
 /** What a PC from before the built-in browser's removal says of the agents' browser tabs; no connection is told it. */
 const OLD_BROWSER_FRAMES: ReadonlySet<string> = new Set(["browser-control", "browser-file-chooser", "browser-copied"]);
@@ -73,7 +72,6 @@ export class MachineRelay {
   private untrack: () => void;
   private timer: ReturnType<typeof setInterval>;
   private stall = new RelayStallClock();
-  private hiddenPanes = new Set<string>();
   readonly ready: Promise<void>;
 
   /**
@@ -81,13 +79,9 @@ export class MachineRelay {
    * server's sidebar rows hide (#2160). Other frames pass as they came.
    */
   constructor(manager: MachineManager, id: string, private readonly readOnly: boolean, private readonly browserSnapshot: (snapshot: SessionSnapshot) => SessionSnapshot,
-    private readonly receiptId?: (browser: string) => string | undefined, browser?: string, private readonly fapVisitor = false) {
+    private readonly receiptId?: (browser: string) => string | undefined, browser?: string) {
     const endpoint = manager.endpoint(id);
     if (!endpoint) throw new Error("This PC is disconnected");
-    if (this.fapVisitor) {
-      const existing = manager.list().find((machine) => machine.id === id)?.snapshot;
-      if (existing) this.hiddenPanes = ownerOnlyPaneIds(existing);
-    }
     const target = new URL(endpoint.url.replace("http:", "ws:") + "/ws");
     const scoped = !readOnly && browser ? receiptId?.(browser) : undefined;
     if (scoped) target.searchParams.set("receipt_resume_id", scoped);
@@ -127,8 +121,7 @@ export class MachineRelay {
   private told(raw: string): string | null {
     const pasteDir = this.readOnly && raw.includes('"paste_dir"');
     const tabs = raw.includes('"browser-');
-    const visitorCheck = this.fapVisitor && (raw.includes('"snapshot"') || this.hiddenPanes.size > 0);
-    if (!raw.includes('"tokens"') && !pasteDir && !tabs && !visitorCheck) return raw;
+    if (!raw.includes('"tokens"') && !pasteDir && !tabs) return raw;
     let message: ServerMessage;
     try { message = JSON.parse(raw) as ServerMessage; } catch { return raw; }
     if (typeof message !== "object" || message === null || Array.isArray(message)) return raw;
@@ -144,17 +137,8 @@ export class MachineRelay {
     }
     // a watch-only browser is not told the PC's upload folder (server/core/socket.ts), whatever its bridge says
     if (message.type === "features" && pasteDir) { const { paste_dir: _folder, ...features } = message; return JSON.stringify(features); }
-    if (message.type !== "snapshot") {
-      if (this.fapVisitor && this.hiddenPanes.size > 0) {
-        const record = message as unknown as Record<string, unknown>;
-        if (typeof record["pane_id"] === "string" && this.hiddenPanes.has(record["pane_id"])) return null;
-        if (message.type === "pane-moved" && (this.hiddenPanes.has(message.from) || this.hiddenPanes.has(message.to))) return null;
-      }
-      return raw;
-    }
-    if (this.fapVisitor) this.hiddenPanes = ownerOnlyPaneIds(message.snapshot);
-    const hiddenStripped = this.browserSnapshot(message.snapshot);
-    const snapshot = this.fapVisitor ? filterFapOwnerOnlySnapshot(hiddenStripped) : hiddenStripped;
+    if (message.type !== "snapshot") return raw;
+    const snapshot = this.browserSnapshot(message.snapshot);
     return snapshot === message.snapshot && !tabs ? raw : JSON.stringify({ ...message, snapshot });
   }
   tick(now = Date.now()): void {
@@ -184,13 +168,6 @@ export class MachineRelay {
     let text = String(raw);
     try {
       const message = JSON.parse(text);
-      if (this.fapVisitor && typeof message?.pane_id === "string" && this.hiddenPanes.has(message.pane_id)) {
-        this.send(JSON.stringify({ type: "error", code: FAP_OWNER_ONLY_CODE, message: FAP_OWNER_ONLY_MESSAGE, pane_id: message.pane_id }));
-        if ((message.type === "input" || message.type === "keys") && Number.isSafeInteger(message.id)) {
-          this.send(JSON.stringify({ type: "input-result", id: message.id, pane_id: message.pane_id, ok: false, code: FAP_OWNER_ONLY_CODE }));
-        }
-        return;
-      }
       if (message?.type === "attach") {
         // The bridge authenticates this server's shared token, not the browser's device.
         // Only controlling clients receive a server-scoped receipt identity.

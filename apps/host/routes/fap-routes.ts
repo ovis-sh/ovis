@@ -1,10 +1,14 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { JsonObject, Link, Result } from "../../../packages/fap-link/link.ts";
+import { foreignLayout, OVIS_LAYOUT_DOC } from "../../../packages/hc/layout-doc.ts";
+import { layoutCalls } from "../../../packages/hc/layout-ops.ts";
+import { LAYOUT_DOC } from "../../../packages/hc/snapshot.ts";
 import { HC_OTHER_WORKSPACE_ID } from "../../../packages/protocol/machines.ts";
 import type { SplitPaneDirection } from "../../../packages/protocol/protocol.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
-import type { SocketOwner } from "../core/index.ts";
+import type { OwnerOnlyPaneMeta, SocketOwner } from "../core/index.ts";
+import { coreConnection } from "../herdr-core/runtime.ts";
 import { HerdrError, paneSplit, sessionSnapshot, tabCreate, workspaceCreate } from "../herdr/client.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 import { badRequest, conflictResponse, jsonResponse } from "../platform/http.ts";
@@ -12,14 +16,12 @@ import { capabilities } from "../runtime/capabilities.ts";
 import { type Access, ownerAccess } from "../services/access/access.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { hostBridge } from "../services/fap/bridge.ts";
-import { createFapRelay, FAP_FEATURE_DISABLED_CODE, FAP_FEATURE_DISABLED_MESSAGE, FapRelayError, type FapRelayMachineKind, type FapRelayOptions, resolveFapRelayTarget, resolveRemoteFapCredential } from "../services/fap/fap-relay.ts";
-import { buildTerminalHandoff, type HandoffMode, type HandoffOptions, type HandoffPlan, type HandoffThreadInfo } from "../services/fap/handoff.ts";
-import { FAP_SOCKET_PATH } from "../services/fap/ops.ts";
+import { buildTerminalHandoff, type HandoffMode, type HandoffOptions, type HandoffPlan, type HandoffThreadInfo, validateTrustedLocalEndpoint } from "../services/fap/handoff.ts";
+import { FAP_FEATURE_DISABLED_CODE, FAP_FEATURE_DISABLED_MESSAGE, FAP_SOCKET_PATH } from "../services/fap/ops.ts";
 import { createSession, type SessionMode } from "../services/fap/session.ts";
-import { createThreadHub, extractCanonicalThreadId, type ThreadHub } from "../services/fap/thread-hub.ts";
-import { windowPcOnly } from "./machine-api.ts";
+import { extractCanonicalThreadId, type ThreadHub } from "../services/fap/thread-hub.ts";
 
-export { FAP_FEATURE_DISABLED_CODE, FAP_FEATURE_DISABLED_MESSAGE, FAP_SOCKET_PATH, resolveRemoteFapCredential };
+export { FAP_FEATURE_DISABLED_CODE, FAP_FEATURE_DISABLED_MESSAGE, FAP_SOCKET_PATH };
 
 export const FAP_HANDOFF_TERMINAL_PATH = "/api/fap/handoff-terminal";
 export const FAP_RELEASE_HANDOFF_PATH = "/api/fap/release-handoff";
@@ -28,34 +30,18 @@ export const FAP_RELEASE_HANDOFF_PATH = "/api/fap/release-handoff";
 export const MAX_SESSIONS = 32;
 let open = 0;
 
-let fallbackHub: ThreadHub | undefined;
-function defaultHub(): ThreadHub {
-  fallbackHub ??= createThreadHub(hostBridge());
-  return fallbackHub;
-}
-
 const VALID_HANDOFF_MODES: ReadonlySet<string> = new Set<HandoffMode>(["auto", "co-attach", "fork", "takeover"]);
 const VALID_PLACEMENTS: ReadonlySet<string> = new Set<HandoffPlacement>(["new-workspace", "new-tab", "split"]);
 const ACTIVE_THREAD_STATUSES: ReadonlySet<string> = new Set(["running", "working", "active", "blocked"]);
-
-export interface FapMachineLookup {
-  endpoint(id: string): { url: string; token: string } | undefined;
-  ownWindowDrives(id: string): boolean;
-  trackTerminal(id: string, close: () => void): () => void;
-  list(): readonly { id: string; kind?: FapRelayMachineKind; fapUnsupported?: boolean; localFiles?: boolean }[];
-}
+const DEFAULT_INTERRUPT_STOP_TIMEOUT_MS = 5_000;
 
 export interface FapSocketOptions {
-  readonly hub?: Link;
-  readonly bridge?: Link;
-  readonly machines?: FapMachineLookup | null;
-  readonly windowCredential?: boolean;
-  readonly bridgeAuthorized?: boolean;
+  /** Active `ThreadHub` when `experimentalFapHandoff` is enabled; omitted when feature is OFF. */
+  readonly hub?: Link | undefined;
+  /** Bare local `Link` fallback used when `hub` is omitted (defaults to `hostBridge()`). */
+  readonly bridge?: Link | undefined;
   readonly fapDisabled?: boolean;
   readonly localFiles?: boolean;
-  /** Enables remote `?machine_id != local` FAP relay (defaults to `false`). */
-  readonly remoteEnabled?: boolean;
-  readonly relayOptions?: Pick<FapRelayOptions, "openSocket" | "connectTimeoutMs">;
 }
 
 export type HandoffPlacement = "new-workspace" | "new-tab" | "split";
@@ -78,31 +64,30 @@ export interface HandoffLaunchResult {
 export type HandoffLauncher = (request: HandoffLaunchRequest) => Promise<HandoffLaunchResult>;
 
 export interface FapHandoffOptions {
-  readonly hub?: ThreadHub;
-  readonly bridgeAuthorized?: boolean;
+  readonly hub?: ThreadHub | undefined;
   readonly fapDisabled?: boolean;
   readonly localFiles?: boolean;
-  /** Enables terminal handoff / release endpoints (defaults to `false`). */
+  /** Enables local terminal handoff / release endpoints (defaults to `false`). */
   readonly featureEnabled?: boolean;
   readonly launchTerminal?: HandoffLauncher;
   /** Optional placement preflight hook run BEFORE `thread_interrupt` or launch. */
   readonly verifyPlacement?: (target: { readonly placement: HandoffPlacement; readonly workspaceId?: string; readonly tabId?: string; readonly paneId?: string }) => Promise<void> | void;
   /** Called immediately after a pane is launched so owner-only ACL is active before the next snapshot sweep. */
-  readonly onPaneLaunched?: (paneId: string) => void;
+  readonly onPaneLaunched?: (paneId: string, meta?: OwnerOnlyPaneMeta) => void;
   readonly codexHome?: string;
   readonly resolveEndpoints?: (info: HandoffThreadInfo) => HandoffOptions | Promise<HandoffOptions>;
+  /** Failure-deadline bound for event-driven stop confirmation after `thread_interrupt` (defaults to 5000 ms). */
+  readonly interruptStopTimeoutMs?: number;
 }
 
 /**
- * Who may reach this PC's agent link:
- * - Authenticated SSH/bridge peer (`bridgeAuthorized`): allowed (`operate` by default, or `read` with `?mode=read`).
+ * Who may reach this PC's local agent link:
  * - Unauthenticated (`level === "none"`): refused `401 unauthorized`.
  * - Open LAN or Portal visitors (`via === "open" | "portal"`): refused `403 owner_only` even with drive.
  * - Owner (`ownerAccess(access)`): allowed (`operate` by default, or `read` with `?mode=read`).
  * - Paired watch device (`access.role === "watch"`, neither open nor Portal): allowed in strict `read` mode.
  */
-export function fapRefusal(access: Access, bridgeAuthorized = false): { status: 401 | 403; code: "unauthorized" | "owner_only"; message: string } | null {
-  if (bridgeAuthorized) return null;
+export function fapRefusal(access: Access): { status: 401 | 403; code: "unauthorized" | "owner_only"; message: string } | null {
   if (access.level === "none") return { status: 401, code: "unauthorized", message: "pair this device, or use the token" };
   if (access.via === "open" || access.via === "portal") {
     return { status: 403, code: "owner_only", message: "Only this PC's owner can use its agent link" };
@@ -113,9 +98,9 @@ export function fapRefusal(access: Access, bridgeAuthorized = false): { status: 
 }
 
 /** Resolves the `/ws/fap` session mode for an authorized caller, or null if refused. */
-export function fapSessionMode(access: Access, url?: URL, bridgeAuthorized = false): SessionMode | null {
-  if (fapRefusal(access, bridgeAuthorized) !== null) return null;
-  if (bridgeAuthorized || ownerAccess(access)) return url?.searchParams.get("mode") === "read" ? "read" : "operate";
+export function fapSessionMode(access: Access, url?: URL): SessionMode | null {
+  if (fapRefusal(access) !== null) return null;
+  if (ownerAccess(access)) return url?.searchParams.get("mode") === "read" ? "read" : "operate";
   return "read";
 }
 
@@ -136,101 +121,31 @@ function featureDisabledResponse(): Response {
 }
 
 /**
- * Upgrades `/ws/fap` to a local `ThreadHub`-backed agent-link session or a remote `FapRelay` when
- * `?machine_id=<id>` targets another PC (gated by `remoteEnabled`, OFF by default), or answers why not.
+ * Upgrades `/ws/fap` strictly to a LOCAL agent-link session (refusing any remote `?machine_id != local` with
+ * `400 unsupported`), or answers why not. When `experimentalFapHandoff` is OFF (`options.hub === undefined`),
+ * attaches directly to `options.bridge ?? hostBridge()` with zero `ThreadHub` or lock-file I/O.
  */
 export function handleFapSocket(
   request: Request,
   access: Access,
   upgrade: (owner: SocketOwner, readOnly?: boolean) => boolean,
   bridgeOrOptions?: Link | FapSocketOptions,
-): Response | undefined | Promise<Response | undefined> {
+): Response | undefined {
   if (!sameOrigin(request)) return new Response("invalid origin", { status: 403 });
-  const options: FapSocketOptions = isLink(bridgeOrOptions) ? { hub: bridgeOrOptions } : (bridgeOrOptions ?? {});
-  const bridgeAuthorized = options.bridgeAuthorized === true;
-  const refusal = fapRefusal(access, bridgeAuthorized);
+  const options: FapSocketOptions = isLink(bridgeOrOptions) ? { bridge: bridgeOrOptions } : (bridgeOrOptions ?? {});
+  const refusal = fapRefusal(access);
   if (refusal !== null) return jsonResponse({ error: { code: refusal.code, message: refusal.message } }, refusal.status);
   if (options.fapDisabled === true || options.localFiles === false) {
     return jsonResponse({ error: { code: "unsupported", message: "This machine is an hc-only proxy and does not expose a FAP agent link" } }, 400);
   }
   const url = new URL(request.url);
-  const mode = fapSessionMode(access, url, bridgeAuthorized) ?? "read";
   const machineId = url.searchParams.get("machine_id");
-
   if (machineId !== null && machineId !== "local") {
-    if (options.remoteEnabled !== true) return featureDisabledResponse();
-    if (access.level === "none") return jsonResponse({ error: { code: "unauthorized", message: "pair this device, or use the token" } }, 401);
-    const machines = options.machines;
-    if (machines === null || machines === undefined) {
-      return jsonResponse({ error: { code: "unsupported", message: "The agent link is this PC's own" } }, 400);
-    }
-    if (options.windowCredential !== true && machines.ownWindowDrives(machineId)) return windowPcOnly();
-
-    const resolved = resolveFapRelayTarget(machines, machineId);
-    if (resolved.refusal !== null) {
-      return jsonResponse({ error: { code: resolved.refusal.code, message: resolved.refusal.message } }, resolved.refusal.status);
-    }
-    const { target } = resolved;
-    const credential = resolveRemoteFapCredential(request, access, target.token);
-    if (!credential.ok) {
-      return jsonResponse({ error: { code: credential.code, message: credential.message } }, credential.status);
-    }
-    if (open >= MAX_SESSIONS) return jsonResponse({ error: { code: "busy", message: "Too many agent link sockets are open" } }, 503);
-
-    open += 1;
-    let counted = true;
-    const release = () => {
-      if (counted) {
-        counted = false;
-        open -= 1;
-      }
-    };
-
-    let relay: ReturnType<typeof createFapRelay>;
-    try {
-      relay = createFapRelay(
-        { ...target, token: credential.token, authScheme: credential.authScheme },
-        {
-          readOnly: mode === "read",
-          trackDisconnect: (onDisconnect) => machines.trackTerminal(machineId, onDisconnect),
-          ...options.relayOptions,
-        },
-      );
-    } catch (error) {
-      release();
-      if (error instanceof FapRelayError) {
-        return jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
-      }
-      return jsonResponse({ error: { code: "unavailable", message: error instanceof Error ? error.message : "Remote agent link unavailable" } }, 502);
-    }
-
-    const owner: SocketOwner = {
-      bind: (client) => relay.bind(client),
-      message: (raw) => relay.message(raw),
-      close(code?: number, reason?: string) {
-        release();
-        relay.close(code, reason);
-      },
-    };
-
-    return (async (): Promise<Response | undefined> => {
-      try {
-        await relay.ready;
-      } catch (error) {
-        owner.close();
-        if (error instanceof FapRelayError) {
-          return jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
-        }
-        return jsonResponse({ error: { code: "unavailable", message: "Remote agent link unavailable" } }, 502);
-      }
-      if (upgrade(owner, mode === "read")) return undefined;
-      owner.close();
-      return new Response("websocket upgrade required", { status: 426 });
-    })();
+    return jsonResponse({ error: { code: "unsupported", message: "The agent link is this PC's own" } }, 400);
   }
-
+  const mode = fapSessionMode(access, url) ?? "read";
   if (open >= MAX_SESSIONS) return jsonResponse({ error: { code: "busy", message: "Too many agent link sockets are open" } }, 503);
-  const link = options.hub ?? options.bridge ?? defaultHub();
+  const link = options.hub ?? options.bridge ?? hostBridge();
   const session = createSession(link, { mode });
   open += 1;
   let counted = true;
@@ -263,7 +178,22 @@ function resolveCodexAppServerSocket(codexHome?: string): string | undefined {
   return undefined;
 }
 
-function extractThreadMetadata(canonicalThreadId: string, result: JsonObject): { info: HandoffThreadInfo; endpoints: Omit<HandoffOptions, "mode" | "env"> } {
+function extractStatusFromRead(result: JsonObject): string | undefined {
+  const nested = isRecord(result["thread"]) ? result["thread"] : undefined;
+  const fromNested = nested === undefined ? undefined : nonEmptyString(nested["status"]);
+  return fromNested ?? nonEmptyString(result["status"]);
+}
+
+function isActiveReadStatus(result: JsonObject): boolean {
+  const status = extractStatusFromRead(result);
+  return status !== undefined && ACTIVE_THREAD_STATUSES.has(status);
+}
+
+function extractThreadMetadata(
+  canonicalThreadId: string,
+  result: JsonObject,
+  trustedDirs?: readonly string[],
+): { info: HandoffThreadInfo; endpoints: Omit<HandoffOptions, "mode" | "env" | "trustedDirs"> } {
   const nested = isRecord(result["thread"]) ? result["thread"] : undefined;
   const pick = (...keys: string[]): string | undefined => {
     for (const key of keys) {
@@ -282,9 +212,10 @@ function extractThreadMetadata(canonicalThreadId: string, result: JsonObject): {
   const model = pick("model");
   const status = pick("status");
 
-  const socketUrl = pick("socket_url", "socketUrl");
-  const rpcSocket = pick("rpc_socket", "rpcSocket");
-  const serverUrl = pick("server_url", "serverUrl");
+  // Strictly validate any endpoint metadata against local trusted socket/loopback rules before ever accepting it.
+  const socketUrl = validateTrustedLocalEndpoint("socketUrl", pick("socket_url", "socketUrl"), trustedDirs);
+  const rpcSocket = validateTrustedLocalEndpoint("rpcSocket", pick("rpc_socket", "rpcSocket"), trustedDirs);
+  const serverUrl = validateTrustedLocalEndpoint("serverUrl", pick("server_url", "serverUrl"), trustedDirs);
 
   const info: HandoffThreadInfo = {
     thread: canonicalThreadId,
@@ -296,7 +227,7 @@ function extractThreadMetadata(canonicalThreadId: string, result: JsonObject): {
     ...(status === undefined ? {} : { status }),
   };
 
-  const endpoints: Omit<HandoffOptions, "mode" | "env"> = {
+  const endpoints: Omit<HandoffOptions, "mode" | "env" | "trustedDirs"> = {
     ...(socketUrl === undefined ? {} : { socketUrl }),
     ...(rpcSocket === undefined ? {} : { rpcSocket }),
     ...(serverUrl === undefined ? {} : { serverUrl }),
@@ -334,8 +265,28 @@ async function defaultVerifyPlacement(target: { readonly placement: HandoffPlace
   }
   if (target.placement === "split") {
     const pId = target.paneId!;
-    if (!snap.panes.some((pane) => pane.pane_id === pId)) {
+    const pane = snap.panes.find((candidate) => candidate.pane_id === pId);
+    if (!pane) {
       throw new HerdrError("pane_not_found", `pane ${pId} not found`);
+    }
+    // Check split eligibility BEFORE interrupting any active thread (mirrors LayoutStore.split preconditions).
+    if (pane.own_tab === true || pane.workspace_id === HC_OTHER_WORKSPACE_ID) {
+      throw new HerdrError("unsupported", `pane ${pId} is in a tab of its own terminal: it does not split`);
+    }
+    if (capabilities().attach === "hc") {
+      const hc = coreConnection();
+      const hello = await hc.hello();
+      if (!layoutCalls(hello)) {
+        throw new HerdrError("unsupported", "this herdr-core keeps no documents Ovis can write");
+      }
+      const appDoc = await hc.call("doc.get", { name: LAYOUT_DOC });
+      if (appDoc.value !== null && appDoc.value !== undefined) {
+        throw new HerdrError("unsupported", "the Herdr app arranges this core's workspaces, tabs and panes");
+      }
+      const ovisDoc = await hc.call("doc.get", { name: OVIS_LAYOUT_DOC });
+      if (foreignLayout(ovisDoc.value)) {
+        throw new HerdrError("unsupported", "a newer Ovis keeps this core's layout");
+      }
     }
   }
 }
@@ -408,27 +359,93 @@ function isPostLaunchError(error: unknown): boolean {
   return false;
 }
 
-function ownerMutationRefusal(request: Request, access: Access, bridgeAuthorized = false): Response | null {
+/**
+ * Confirms via fresh `thread_read` and (if still stopping asynchronously) an event-driven wait on `hub`
+ * that an interrupted thread has actually reached a non-active/stopped state (zero fixed sleeps / zero polling).
+ */
+async function confirmThreadStopped(hub: ThreadHub, canonicalId: string, timeoutMs: number): Promise<boolean> {
+  const checkRead = async (): Promise<boolean> => {
+    const fresh = await hub.call("thread_read", { thread: canonicalId });
+    if (fresh.kind === "error") return false;
+    return !isActiveReadStatus(fresh) && hub.threadActivity(canonicalId)?.active !== true;
+  };
+
+  if (await checkRead()) return true;
+
+  // Event-driven wait: subscribe until `turn_ended` or `idle` arrives, bounded by a failure-deadline timer.
+  const stop = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsubNotice: (() => void) | undefined;
+
+  const stoppedEvent = await new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      unsubNotice?.();
+      stop.abort();
+      resolve(value);
+    };
+
+    timer = setTimeout(() => finish(false), timeoutMs);
+    unsubNotice = hub.onNotice((notice) => {
+      if (notice.kind === "turn_ended" && notice.thread === canonicalId && !notice.replayed) {
+        finish(true);
+      } else if (notice.kind === "active_changed" && !notice.activeThreads.includes(canonicalId)) {
+        finish(true);
+      }
+    });
+
+    void (async () => {
+      try {
+        for await (const event of hub.subscribe({ thread: canonicalId, until_idle: true, signal: stop.signal })) {
+          if (event.kind === "idle" || (event.kind === "turn_ended" && !("v" in event))) {
+            finish(true);
+            return;
+          }
+        }
+        finish(hub.threadActivity(canonicalId)?.active !== true);
+      } catch {
+        finish(false);
+      }
+    })();
+  });
+
+  if (!stoppedEvent) return false;
+  return checkRead();
+}
+
+function ownerMutationRefusal(request: Request, access: Access): Response | null {
   if (request.method !== "POST") return jsonResponse({ error: { code: "method_not_allowed", message: "Use POST" } }, 405);
   if (!sameOrigin(request)) return jsonResponse({ error: { code: "invalid_origin", message: "Use controls from this app" } }, 403);
-  if (bridgeAuthorized) return null;
   if (access.level === "none") return jsonResponse({ error: { code: "unauthorized", message: "pair this device, or use the token" } }, 401);
   if (!ownerAccess(access)) return jsonResponse({ error: { code: "owner_only", message: "Only this PC's owner can manage FAP terminal handoffs" } }, 403);
   return null;
 }
 
 /**
- * `POST /api/fap/handoff-terminal`: preflights feature flag, runtime, and placement, resolves the canonical immutable
- * thread UUID, atomically reserves takeover ownership BEFORE interrupting or launching, binds the lock to `hc`'s
- * returned pane id, and marks every launched pane owner-only.
+ * `POST /api/fap/handoff-terminal`: preflights feature flag, runtime, and placement/split eligibility, resolves the
+ * canonical immutable thread UUID fresh, atomically reserves ownership (`takeover` or `co-attach`) BEFORE interrupting
+ * or launching, verifies interrupt actually stops an active thread, binds the lock to `hc`'s returned pane id (never
+ * rolling back a confirmed launch), and marks every launched pane owner-only.
  */
 export async function handleFapHandoffTerminal(request: Request, access: Access, options: FapHandoffOptions): Promise<Response> {
-  const denied = ownerMutationRefusal(request, access, options.bridgeAuthorized === true);
+  const denied = ownerMutationRefusal(request, access);
   if (denied !== null) return denied;
   if (options.fapDisabled === true || options.localFiles === false) {
     return badRequest("unsupported", "This machine is an hc-only proxy and does not expose a FAP agent link");
   }
   if (options.featureEnabled !== true) return featureDisabledResponse();
+
+  const hub = options.hub;
+  if (hub === undefined) return featureDisabledResponse();
+  if (hub.isLockStoreCorrupt()) {
+    return jsonResponse({ error: { code: "lock_store_corrupt", message: "FAP handoff lock store is corrupt; handoffs are refused" } }, 503);
+  }
+  if (!hub.isBaselineReady()) {
+    return jsonResponse({ error: { code: "baseline_not_ready", message: "FAP handoff lock baseline is not ready yet" } }, 503);
+  }
 
   let raw: unknown;
   try {
@@ -481,7 +498,7 @@ export async function handleFapHandoffTerminal(request: Request, access: Access,
     return badRequest("unsupported", "Terminal handoff requires the herdr-core (hc) runtime");
   }
 
-  // Preflight placement BEFORE interrupting or launching anything.
+  // Preflight placement and split eligibility BEFORE interrupting or launching anything.
   try {
     if (options.verifyPlacement !== undefined) {
       await options.verifyPlacement({
@@ -498,19 +515,20 @@ export async function handleFapHandoffTerminal(request: Request, access: Access,
       });
     }
   } catch (error) {
+    if (error instanceof HerdrError && error.code === "unsupported") {
+      return jsonResponse({ error: { code: error.code, message: error.message } }, 400);
+    }
     return errorResponse(error);
   }
 
-  const hub = options.hub ?? defaultHub();
   const read = await hub.call("thread_read", { thread: submittedThread });
   if (read.kind === "error") {
     return jsonResponse({ error: { code: read.error.code, message: read.error.message } }, fapErrorStatus(read.error.code));
   }
 
   const canonicalId = extractCanonicalThreadId(read, submittedThread) ?? submittedThread;
-  hub.rememberThreadAlias(submittedThread, canonicalId);
-
-  const { info, endpoints } = extractThreadMetadata(canonicalId, read);
+  const trustedDirs = options.codexHome !== undefined ? [options.codexHome] : undefined;
+  const { info, endpoints } = extractThreadMetadata(canonicalId, read, trustedDirs);
   const extraEndpoints = options.resolveEndpoints === undefined ? {} : await options.resolveEndpoints(info);
   const detectedCodexSocket =
     info.harness === "codex" && info.surface === "app-server" && endpoints.socketUrl === undefined && extraEndpoints.socketUrl === undefined
@@ -521,6 +539,7 @@ export async function handleFapHandoffTerminal(request: Request, access: Access,
     ...endpoints,
     ...extraEndpoints,
     ...(detectedCodexSocket === undefined ? {} : { socketUrl: detectedCodexSocket }),
+    ...(trustedDirs === undefined ? {} : { trustedDirs }),
     ...(mode === undefined ? {} : { mode }),
   };
 
@@ -540,43 +559,51 @@ export async function handleFapHandoffTerminal(request: Request, access: Access,
 
   const { plan } = built;
 
-  if (plan.mode === "co-attach") {
-    const hold = hub.writeHoldOf(canonicalId);
-    if (hold !== undefined) {
-      const msg = hold.paneId !== undefined
-        ? `Thread ${canonicalId} is already handed off to terminal pane ${hold.paneId}`
-        : `Thread ${canonicalId} already has a terminal takeover in progress`;
-      return conflictResponse("writes_held", msg);
-    }
-  }
-
+  // Both `takeover` AND `co-attach` reserve ownership so a takeover can never start a second live writer during co-attach.
   let reservationGeneration: number | undefined;
-  if (plan.requiresLock) {
-    const reserved = hub.reserveTakeover(canonicalId);
+  if (plan.mode === "takeover" || plan.mode === "co-attach") {
+    const reserved = hub.reserveHandoff(canonicalId, plan.mode);
     if (!reserved.ok) {
+      if (reserved.reason === "lock_store_corrupt") {
+        return jsonResponse({ error: { code: "lock_store_corrupt", message: "FAP handoff lock store is corrupt; handoffs are refused" } }, 503);
+      }
+      if (reserved.reason === "baseline_not_ready") {
+        return jsonResponse({ error: { code: "baseline_not_ready", message: "FAP handoff lock baseline is not ready yet" } }, 503);
+      }
       const msg = reserved.paneId !== undefined
         ? `Thread ${canonicalId} is already handed off to terminal pane ${reserved.paneId}`
-        : `Thread ${canonicalId} already has a terminal takeover in progress`;
+        : `Thread ${canonicalId} already has a terminal handoff in progress`;
       return conflictResponse("writes_held", msg);
     }
     reservationGeneration = reserved.generation;
 
-    const isActive = hub.threadActivity(canonicalId)?.active === true || (info.status !== undefined && ACTIVE_THREAD_STATUSES.has(info.status));
-    if (isActive) {
-      let interrupted: Result;
-      try {
-        interrupted = await hub.interruptReservedTakeover(canonicalId, reservationGeneration);
-      } catch (error) {
-        hub.cancelTakeoverReservation(canonicalId, reservationGeneration);
-        const message = error instanceof Error && error.message !== "" ? error.message : "Failed to interrupt active thread before takeover";
-        return jsonResponse({ error: { code: "interrupt_failed", message } }, 502);
-      }
-      if (interrupted.kind === "error") {
-        hub.cancelTakeoverReservation(canonicalId, reservationGeneration);
-        return jsonResponse(
-          { error: { code: interrupted.error.code, message: interrupted.error.message } },
-          fapErrorStatus(interrupted.error.code),
-        );
+    if (plan.mode === "takeover") {
+      const isActive = hub.threadActivity(canonicalId)?.active === true || (info.status !== undefined && ACTIVE_THREAD_STATUSES.has(info.status));
+      if (isActive) {
+        let interrupted: Result;
+        try {
+          interrupted = await hub.interruptReservedTakeover(canonicalId, reservationGeneration);
+        } catch (error) {
+          hub.cancelHandoffReservation(canonicalId, reservationGeneration);
+          const message = error instanceof Error && error.message !== "" ? error.message : "Failed to interrupt active thread before takeover";
+          return jsonResponse({ error: { code: "interrupt_failed", message } }, 502);
+        }
+        if (interrupted.kind === "error") {
+          hub.cancelHandoffReservation(canonicalId, reservationGeneration);
+          return jsonResponse(
+            { error: { code: interrupted.error.code, message: interrupted.error.message } },
+            fapErrorStatus(interrupted.error.code),
+          );
+        }
+        const stopTimeoutMs = options.interruptStopTimeoutMs ?? DEFAULT_INTERRUPT_STOP_TIMEOUT_MS;
+        const stopped = await confirmThreadStopped(hub, canonicalId, stopTimeoutMs);
+        if (!stopped) {
+          hub.cancelHandoffReservation(canonicalId, reservationGeneration);
+          return jsonResponse(
+            { error: { code: "interrupt_not_stopped", message: "Thread did not reach a stopped state after interrupt; takeover aborted." } },
+            504,
+          );
+        }
       }
     }
   }
@@ -593,23 +620,24 @@ export async function handleFapHandoffTerminal(request: Request, access: Access,
       plan,
     });
   } catch (error) {
-    if (reservationGeneration !== undefined) {
-      const postLaunchPane = extractLaunchedPaneId(error);
-      if (postLaunchPane !== undefined) {
-        hub.bindTakeoverPane(canonicalId, reservationGeneration, postLaunchPane);
-        options.onPaneLaunched?.(postLaunchPane);
-      } else if (!isPostLaunchError(error)) {
-        hub.cancelTakeoverReservation(canonicalId, reservationGeneration);
+    const postLaunchPane = extractLaunchedPaneId(error);
+    if (postLaunchPane !== undefined) {
+      if (reservationGeneration !== undefined) {
+        hub.bindHandoffPane(canonicalId, reservationGeneration, postLaunchPane);
       }
+      options.onPaneLaunched?.(postLaunchPane, { cwd: plan.cwd });
+    } else if (reservationGeneration !== undefined && !isPostLaunchError(error)) {
+      hub.cancelHandoffReservation(canonicalId, reservationGeneration);
     }
     return errorResponse(error);
   }
 
-  options.onPaneLaunched?.(launched.paneId);
+  options.onPaneLaunched?.(launched.paneId, { cwd: plan.cwd, tabId: launched.tabId, workspaceId: launched.workspaceId });
   if (reservationGeneration !== undefined) {
-    hub.bindTakeoverPane(canonicalId, reservationGeneration, launched.paneId);
+    hub.bindHandoffPane(canonicalId, reservationGeneration, launched.paneId);
   }
 
+  // Never echo endpoint URLs or raw command argv in the HTTP response.
   return jsonResponse({
     ok: true,
     thread: canonicalId,
@@ -617,26 +645,34 @@ export async function handleFapHandoffTerminal(request: Request, access: Access,
     tabId: launched.tabId,
     paneId: launched.paneId,
     mode: plan.mode,
-    argv: plan.argv,
     requiresLock: plan.requiresLock,
     ...(plan.warning === undefined ? {} : { warning: plan.warning }),
   });
 }
 
-/** `POST /api/fap/release-handoff`: unlocks a FAP thread write-lock by exact thread/pane pair (or thread/pane alone). */
+/**
+ * `POST /api/fap/release-handoff`: unlocks a FAP thread handoff lock ONLY when BOTH non-empty `thread` (or `threadId`)
+ * AND non-empty `paneId` match the active lock, persisting a scoped tombstone.
+ */
 export async function handleFapReleaseHandoff(
   request: Request,
   access: Access,
   hub: ThreadHub | undefined,
-  bridgeAuthorized = false,
   options?: { readonly fapDisabled?: boolean; readonly localFiles?: boolean; readonly featureEnabled?: boolean },
 ): Promise<Response> {
-  const denied = ownerMutationRefusal(request, access, bridgeAuthorized);
+  const denied = ownerMutationRefusal(request, access);
   if (denied !== null) return denied;
   if (options?.fapDisabled === true || options?.localFiles === false) {
     return badRequest("unsupported", "This machine is an hc-only proxy and does not expose a FAP agent link");
   }
   if (options?.featureEnabled !== true) return featureDisabledResponse();
+  if (hub === undefined) return featureDisabledResponse();
+  if (hub.isLockStoreCorrupt()) {
+    return jsonResponse({ error: { code: "lock_store_corrupt", message: "FAP handoff lock store is corrupt; releases are refused" } }, 503);
+  }
+  if (!hub.isBaselineReady()) {
+    return jsonResponse({ error: { code: "baseline_not_ready", message: "FAP handoff lock baseline is not ready yet" } }, 503);
+  }
 
   let raw: unknown;
   try {
@@ -644,36 +680,60 @@ export async function handleFapReleaseHandoff(
   } catch {
     return badRequest("invalid_json", "The request body is not valid JSON");
   }
-  if (!isRecord(raw)) return badRequest("invalid_body", "Expected a JSON object body");
+  if (!isRecord(raw)) return badRequest("invalid_request", "Expected a JSON object body");
 
-  const submittedThread = nonEmptyString(raw["thread"]);
-  if (raw["thread"] !== undefined && submittedThread === undefined) {
-    return badRequest("invalid_body", "thread must be a non-empty string");
+  const threadFromThread = nonEmptyString(raw["thread"]);
+  const threadFromThreadId = nonEmptyString(raw["threadId"]);
+  if (raw["thread"] !== undefined && threadFromThread === undefined) {
+    return badRequest("invalid_request", "thread must be a non-empty string");
   }
-  const paneId = nonEmptyString(raw["paneId"]);
-  if (raw["paneId"] !== undefined && paneId === undefined) {
-    return badRequest("invalid_body", "paneId must be a non-empty string");
+  if (raw["threadId"] !== undefined && threadFromThreadId === undefined) {
+    return badRequest("invalid_request", "threadId must be a non-empty string");
+  }
+  if (threadFromThread !== undefined && threadFromThreadId !== undefined && threadFromThread !== threadFromThreadId) {
+    return badRequest("invalid_request", "thread and threadId must match when both are provided");
+  }
+  const submittedThread = threadFromThread ?? threadFromThreadId;
+
+  const paneFromPaneId = nonEmptyString(raw["paneId"]);
+  const paneFromSnake = nonEmptyString(raw["pane_id"]);
+  if (raw["paneId"] !== undefined && paneFromPaneId === undefined) {
+    return badRequest("invalid_request", "paneId must be a non-empty string");
+  }
+  if (raw["pane_id"] !== undefined && paneFromSnake === undefined) {
+    return badRequest("invalid_request", "pane_id must be a non-empty string");
+  }
+  if (paneFromPaneId !== undefined && paneFromSnake !== undefined && paneFromPaneId !== paneFromSnake) {
+    return badRequest("invalid_request", "paneId and pane_id must match when both are provided");
+  }
+  const paneId = paneFromPaneId ?? paneFromSnake;
+
+  // Require BOTH threadId and paneId — reject thread-only or pane-only payloads.
+  if (submittedThread === undefined || paneId === undefined) {
+    return badRequest("invalid_request", "Both threadId (or thread) and paneId are required to release a handoff lock");
   }
 
-  const activeHub = hub ?? defaultHub();
   let canonicalThread = submittedThread;
-  if (submittedThread !== undefined) {
-    const resolved = await activeHub.resolveCanonicalThreadId(submittedThread).catch(() => ({ id: submittedThread }));
+  const resolved = await hub.resolveCanonicalThreadId(submittedThread).catch(() => ({ id: submittedThread, error: undefined }));
+  if (resolved.error !== undefined && (resolved.error.code === "ambiguous_target" || resolved.error.code === "device_unavailable")) {
+    return jsonResponse({ error: { code: resolved.error.code, message: resolved.error.message } }, fapErrorStatus(resolved.error.code));
+  }
+  if (resolved.error === undefined) {
     canonicalThread = resolved.id;
   }
 
-  if (paneId === undefined) {
-    if (canonicalThread === undefined) {
-      return badRequest("invalid_body", "Specify thread or paneId to release a handoff lock");
-    }
-    return jsonResponse({ ok: true, released: activeHub.unlockThread(canonicalThread) });
+  const outcome = hub.unlockMatching(canonicalThread, paneId);
+  if (outcome === "lock_store_corrupt") {
+    return jsonResponse({ error: { code: "lock_store_corrupt", message: "FAP handoff lock store is corrupt" } }, 503);
   }
-  if (canonicalThread !== undefined) {
-    const outcome = activeHub.unlockMatching(canonicalThread, paneId);
-    if (outcome === "mismatch") {
-      return conflictResponse("conflict", `Handoff lock for thread ${canonicalThread} does not match pane ${paneId}`);
-    }
-    return jsonResponse({ ok: true, released: outcome === "released" });
+  if (outcome === "baseline_not_ready") {
+    return jsonResponse({ error: { code: "baseline_not_ready", message: "FAP handoff lock baseline is not ready yet" } }, 503);
   }
-  return jsonResponse({ ok: true, released: activeHub.unlockByPane(paneId, { explicit: true }).length > 0 });
+  if (outcome === "persist_failed") {
+    return jsonResponse({ error: { code: "persist_failed", message: "Failed to persist handoff release state" } }, 500);
+  }
+  if (outcome === "mismatch") {
+    return conflictResponse("conflict", `Handoff lock for thread ${canonicalThread} does not match pane ${paneId}`);
+  }
+  return jsonResponse({ ok: true, released: outcome === "released" });
 }

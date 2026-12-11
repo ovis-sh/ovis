@@ -232,6 +232,8 @@ export interface PushServiceOptions {
   timing?: Partial<AlertTiming> | undefined;
   now?: (() => number) | undefined;
   canDeliver?: (deviceId: string | null | undefined) => boolean;
+  /** True when a local pane is a FAP handed-off owner-only pane whose alerts must never reach open-LAN subscribers. */
+  isOwnerOnlyPane?: (paneId: string) => boolean | Promise<boolean>;
   inUse?: () => boolean;
   muted?: (machineId: string, paneId: string) => boolean;
   /** accept plain-http loopback endpoints: only for the tests' fake push service (push.fake.ts) */

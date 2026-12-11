@@ -59,7 +59,7 @@ export function localRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAns
       // another Ovis server reading this PC (its bridge token) applies its own rows; a browser gets this server's
       const snapshot = await (passive ? passiveSnapshot() : clientSnapshot());
       const shown = bridgeAuthorized ? snapshot : browserSnapshot(snapshot);
-      return jsonResponse({ snapshot: isFapVisitor(access, bridgeAuthorized) ? filterFapOwnerOnlySnapshot(shown) : shown }, 200, wordedHeaders());
+      return jsonResponse({ snapshot: isFapVisitor(access, bridgeAuthorized) ? filterFapOwnerOnlySnapshot(shown, ctx.services.core.ownerOnlyPaneSet()) : shown }, 200, wordedHeaders());
     } catch (error) {
       return options.profile === "machine" ? machineReadError(error, options.machineEngine ?? "herdr", engineRefusal) : errorResponse(error);
     }

@@ -68,7 +68,8 @@ import { broadcastMessage, type Client } from "./connections.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../../packages/protocol/telemetry.ts";
 import { readRawSnapshot, type RawSnapshotHub } from "./status-raw-snapshot.ts";
 import { statusCollectorArgs } from "./status-collector.ts";
-import { attachFapCollectorHooks, createDefaultFapHub, createFapStatusBridge, isFapTarget } from "./status-fap.ts";
+import { attachFapCollectorHooks, createDefaultFapHub, createFapStatusBridge, type FapStatusBridge, isFapTarget, type OwnerOnlyPaneMeta } from "./status-fap.ts";
+import { experimentalFapHandoffEnabled } from "../services/fap/ops.ts";
 import type { ThreadHub } from "../services/fap/thread-hub.ts";
 import { plain } from "../agents/claude/claude-subagent-files.ts";
 import { ClaudeSubagentStatus } from "../agents/claude/claude-subagent-status.ts";
@@ -123,7 +124,9 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     observeHookAgent?: (paneId: string, kind: string | null) => void;
     /** runs each tick of the card reads (CARD_READ_MS) and returns how to stop them; tests tick by hand */
     cardTimer?: (tick: () => Promise<void>) => () => void;
-    /** shared host FAP ThreadHub; defaults to a hub backed by hostBridge() */
+    /** Opts into local FAP terminal handoff/takeover hub and lock reconciliation (OFF by default). */
+    experimentalFapHandoff?: boolean;
+    /** shared host FAP ThreadHub; only created/hooked when `experimentalFapHandoff` is enabled */
     fapHub?: ThreadHub;
   };
   devices: DeviceStore;
@@ -139,13 +142,20 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
 }) {
   const herdrIdentity = options.herdrIdentity ?? finishHerdrIdentity;
   const lifetime = new HerdrLifetime(herdrIdentity);
-  const ownedFapHub = options.fapHub === undefined;
-  const fapHub: ThreadHub = lifetime.register(options.fapHub ?? createDefaultFapHub(options.stateDir ?? defaultStateDir()), hub => {
-    hub.clearLocksOnHerdrReplace();
-  });
+  const currentCoreIdentity = (): string | null => lifetime.known ?? herdrIdentity();
+  const fapHub: ThreadHub | undefined = lifetime.register(
+    experimentalFapHandoffEnabled(options.experimentalFapHandoff)
+      ? (options.fapHub ?? createDefaultFapHub(options.stateDir ?? defaultStateDir(), currentCoreIdentity))
+      : undefined,
+    hub => {
+      hub?.clearLocksOnHerdrReplace(currentCoreIdentity());
+    },
+  );
+  const ownedFapHub = fapHub !== undefined && options.fapHub === undefined;
   const canDeliver = (id: string | null | undefined): boolean => id === null || (id === undefined ? !devices.gated : devices.has(id));
-  const alertWebhook = createAlertWebhook({ stateDir: options.stateDir ?? defaultStateDir(), canDeliver });
-  let fapBridge!: ReturnType<typeof createFapStatusBridge>;
+  let fapBridge: FapStatusBridge | undefined;
+  const checkOwnerOnlyPane = (paneId: string): boolean | Promise<boolean> => fapBridge?.isOwnerOnlyPane(paneId) ?? false;
+  const alertWebhook = createAlertWebhook({ stateDir: options.stateDir ?? defaultStateDir(), canDeliver, isOwnerOnlyPane: checkOwnerOnlyPane });
   const push = lifetime.register(createPushService({
     stateDir: options.stateDir ?? defaultStateDir(),
     webhook: alertWebhook,
@@ -154,6 +164,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     now: options.statusNow,
     loopbackHttp: options.pushLoopbackHttp === true,
     canDeliver,
+    isOwnerOnlyPane: checkOwnerOnlyPane,
     // a device paired to watch gets the alert, never its answer buttons
     canAnswer: (id) => id === null || (id === undefined ? !devices.gated : devices.canDrive(id)),
     lookupPrompt: (paneId, signal) => isFapTarget(paneId) ? Promise.resolve(null) : currentPrompt(paneId, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: options.openCodeState, signal }),
@@ -161,7 +172,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     muted: (machineId, paneId) => paneAlertsMuted(preferences.get().muted_panes, machineId, paneId),
     localLifetime: () => lifetime.capture(),
     lookupPane: async (paneId) => {
-      if (isFapTarget(paneId)) return fapBridge.lookupPane(paneId);
+      if (isFapTarget(paneId)) return fapBridge?.lookupPane(paneId) ?? { title: paneId.slice(4) };
       const pane: Pick<HerdrPane, "agent_kind"> & Parameters<typeof pushPaneTitle>[0] = await paneGet(paneId);
       // or what the card it waits on asks, where the agent itself did not say (apps/host/panes/card-waits.ts)
       const kind = pane.agent_kind ?? cards.kindOf(paneId) ?? undefined;
@@ -749,7 +760,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   const desktopActivity = options.desktopActivity === true ? trackDesktopActivity({
     path: join(options.stateDir ?? defaultStateDir(), DESKTOP_ACTIVITY_FILE),
     working: async () => {
-      const fapActive = fapHub.activeCount();
+      const fapActive = fapHub?.activeCount() ?? 0;
       try { return busyPanes((await clientSnapshot()).panes) + fapActive; }
       catch { return fapActive; }
     },
@@ -762,8 +773,8 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   }
   /** A broken state file must cost the alert, never the server. */
   const logPushError = (error: unknown): void => { console.error(`web push: ${error instanceof Error ? error.message : String(error)}`); };
-  fapBridge = lifetime.register(
-    createFapStatusBridge({ hub: fapHub, push, onActivityChanged: () => desktopActivity?.changed(), logPushError }),
+  fapBridge = fapHub === undefined ? undefined : lifetime.register(
+    createFapStatusBridge({ hub: fapHub, push, onActivityChanged: () => desktopActivity?.changed(), logPushError, herdrIdentity: currentCoreIdentity }),
     bridge => bridge.resetForHerdrReplace(),
   );
   // The registry write succeeded: notify other devices, excluding the originating browser's stream keys.
@@ -1295,7 +1306,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     eventAgent.delete(paneId);
     forgetPaneTranscriptState(paneId);
     bridgeAgents.forget(paneId);
-    fapBridge.paneGone(paneId);
+    fapBridge?.paneGone(paneId);
   }
   let holderLostAt = -Infinity;
     // the queue's gate, which the collector's handlers ask through: its calls stay with the hub, as the queue is its own
@@ -1340,7 +1351,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
 
   lifetime.onReplace(() => { closeOpenCodeNative(); forgetTranscriptState(); forgetPromptAsking(); options.resetLocalPaneBindings?.(); service = null; holderLostAt = visitReadAt = -Infinity; });
   const untrackOpenCode = trackVerifiedOpenCodePanes((paneId) => collector.trackPane(paneId), () => collector.refresh(), () => lifetime.capture());
-  const tracked = { ...collector, stop() { lifetime.dispose(); stopped = true; cardsStopped = true; cardFollowUp.clear(); for (const timer of codexLookTimers) clearTimeout(timer); codexLookTimers.clear(); clearInterval(activityTimer); copilotActivity.stop(); untrackOpenCode(); stopMutes(); stopSubmitted(); stopAnswered(); stopCardTimer(); fapBridge.stop(); if (ownedFapHub) void fapHub.close(); desktopActivity?.stop(); taskAgents.stop(); stopServed(); collector.stop(); } };
+  const tracked = { ...collector, stop() { lifetime.dispose(); stopped = true; cardsStopped = true; cardFollowUp.clear(); for (const timer of codexLookTimers) clearTimeout(timer); codexLookTimers.clear(); clearInterval(activityTimer); copilotActivity.stop(); untrackOpenCode(); stopMutes(); stopSubmitted(); stopAnswered(); stopCardTimer(); fapBridge?.stop(); if (ownedFapHub && fapHub !== undefined) void fapHub.close(); desktopActivity?.stop(); taskAgents.stop(); stopServed(); collector.stop(); } };
 
   /**
    * `fresh` is asked of every caller: a wiring that dropped it would make delivery's last checks read an answer up
@@ -1372,5 +1383,15 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     get taskAgents() { return taskAgents; },
     get plans() { return plans; },
     get cards() { return cards; },
-    cardTick, clientSnapshot, passiveSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector: tracked, waitTimer, hookTurn, contextChanged, codexLooks: () => codex.looks(), fapHub, fapSeen: (finish: Parameters<typeof fapBridge.seen>[0]) => fapBridge.seen(finish), markOwnerOnlyPane: (paneId: string) => fapBridge.markOwnerOnlyPane(paneId), isKnownOwnerOnlyPane: (paneId: string) => fapBridge.isKnownOwnerOnlyPane(paneId), isOwnerOnlyPane: (paneId: string) => fapBridge.isOwnerOnlyPane(paneId) };
+    cardTick, clientSnapshot, passiveSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector: tracked, waitTimer, hookTurn, contextChanged, codexLooks: () => codex.looks(),
+    fapHub,
+    fapSeen: (finish: Parameters<FapStatusBridge["seen"]>[0]) => fapBridge?.seen(finish),
+    markOwnerOnlyPane: (paneId: string, meta?: OwnerOnlyPaneMeta) => fapBridge?.markOwnerOnlyPane(paneId, meta),
+    ownerOnlyPaneSet: (): ReadonlySet<string> => fapBridge?.ownerOnlyPaneSet() ?? new Set(),
+    isKnownOwnerOnlyPane: (paneId: string): boolean => fapBridge?.isKnownOwnerOnlyPane(paneId) ?? false,
+    isOwnerOnlyPane: (paneId: string): Promise<boolean> => fapBridge?.isOwnerOnlyPane(paneId) ?? Promise.resolve(false),
+    isOwnerOnlyTab: (tabId: string): Promise<boolean> => fapBridge?.isOwnerOnlyTab(tabId) ?? Promise.resolve(false),
+    isOwnerOnlyWorkspace: (workspaceId: string, wsOptions?: { readonly destructive?: boolean; readonly checkFolder?: boolean }): Promise<boolean> => fapBridge?.isOwnerOnlyWorkspace(workspaceId, wsOptions) ?? Promise.resolve(false),
+    isOwnerOnlyPath: (targetPath: string, basePaneId?: string): Promise<boolean> => fapBridge?.isOwnerOnlyPath(targetPath, basePaneId) ?? Promise.resolve(false),
+  };
 }

@@ -143,7 +143,7 @@ export type SessionOf = (terminal: HcTerminal) => AgentSessionInfo | null;
 const STATUS_RANK: Record<string, number> = { blocked: 4, working: 3, done: 2, idle: 1 };
 
 /** A group's status is its most pressing pane's, as herdr's sidebar rolls it up. */
-function rollUp(statuses: readonly AgentStatus[]): AgentStatus {
+export function rollUp(statuses: readonly AgentStatus[]): AgentStatus {
   let best: AgentStatus = "unknown";
   for (const status of statuses) if ((STATUS_RANK[status] ?? 0) > (STATUS_RANK[best] ?? 0)) best = status;
   return best;

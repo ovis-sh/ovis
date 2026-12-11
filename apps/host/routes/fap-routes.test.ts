@@ -24,9 +24,8 @@ describe("fapRefusal and fapSessionMode", () => {
     });
   });
 
-  it("answers 401 unauthorized for nobody known, 403 owner_only for open/portal, and allows paired watch and authorized bridges", () => {
+  it("answers 401 unauthorized for nobody known, 403 owner_only for open/portal, and allows paired watch", () => {
     expect(fapRefusal({ level: "none", reason: "token_required" })).toMatchObject({ status: 401, code: "unauthorized" });
-    expect(fapRefusal({ level: "none", reason: "token_required" }, true)).toBeNull();
     expect(fapRefusal({ level: "full", via: "device", role: "watch" })).toBeNull();
     expect(fapRefusal({ level: "full", via: "open", role: "drive" })).toMatchObject({ status: 403, code: "owner_only" });
     expect(fapRefusal({ level: "full", via: "open", role: "watch" })).toMatchObject({ status: 403, code: "owner_only" });
@@ -59,8 +58,19 @@ describe("fapRefusal and fapSessionMode", () => {
     expect(fapSessionMode({ level: "full", via: "device", role: "watch" }, operateUrl)).toBe("read");
     expect(fapSessionMode({ level: "full", via: "relay", role: "watch" }, operateUrl)).toBe("read");
     expect(fapSessionMode({ level: "none", reason: "token_required" })).toBeNull();
-    expect(fapSessionMode({ level: "none", reason: "token_required" }, undefined, true)).toBe("operate");
-    expect(fapSessionMode({ level: "none", reason: "token_required" }, readUrl, true)).toBe("read");
+  });
+
+  it("refuses remote ?machine_id != local on /ws/fap with 400 unsupported (local-only B1)", async () => {
+    const owner: Access = { level: "full", via: "token", role: "drive" };
+    let upgraded = false;
+    const response = handleFapSocket(
+      new Request("http://127.0.0.1/ws/fap?machine_id=remote-pc", { headers: { host: "127.0.0.1", origin: "http://127.0.0.1" } }),
+      owner,
+      () => { upgraded = true; return true; },
+    );
+    expect(response?.status).toBe(400);
+    expect(await response?.json()).toMatchObject({ error: { code: "unsupported" } });
+    expect(upgraded).toBe(false);
   });
 
   it("refuses /ws/fap with 400 unsupported when fapDisabled or localFiles is false without calling bridge or upgrade", async () => {
@@ -75,7 +85,7 @@ describe("fapRefusal and fapSessionMode", () => {
     };
     const owner: Access = { level: "full", via: "token", role: "drive" };
     for (const opts of [{ fapDisabled: true }, { localFiles: false }]) {
-      const response = await handleFapSocket(
+      const response = handleFapSocket(
         new Request("http://127.0.0.1/ws/fap", { headers: { host: "127.0.0.1", origin: "http://127.0.0.1" } }),
         owner,
         () => { upgraded = true; return true; },

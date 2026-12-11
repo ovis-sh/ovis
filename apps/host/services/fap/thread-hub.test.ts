@@ -403,14 +403,16 @@ describe("ThreadHub lazy active-only multiplexer", () => {
       active: false,
       pendingRequestIds: [],
       lockedPaneId: "pane-A",
+      handoffPaneId: "pane-A",
+      handoffMode: "takeover",
     });
 
-    // Direct hub.call refuses mutating ops with writes_held without calling upstream.
+    // Direct hub.call resolves canonical ID via fresh thread_read, then refuses mutating ops with writes_held without sending thread_send.
     expect(await hub.call("thread_send", { thread: "t1", message: "blocked" })).toMatchObject({
       kind: "error",
       error: { code: "writes_held", details: { reason: "handed_off_to_pane", pane_id: "pane-A" } },
     });
-    expect(upstream.calls).toEqual([]);
+    expect(upstream.calls.map((c) => c.op)).toEqual(["thread_read"]);
 
     // createSession(hub) automatically respects hub's write-lock without extra wiring.
     const frames: Record<string, unknown>[] = [];
@@ -669,9 +671,11 @@ describe("ThreadHub lazy active-only multiplexer", () => {
     await hub.close();
   });
 
-  it("enforces canonical thread ID lock sharing across selector aliases (A1-5)", async () => {
+  it("resolves canonical thread ID fresh on every write, blocks aliases, and rewrites outbound params to the canonical UUID (A1-5)", async () => {
     const upstream = fakeLink();
-    const canonical = "00000000-0000-7000-8000-00000000aa01";
+    const canonical1 = "00000000-0000-7000-8000-00000000aa01";
+    const canonical2 = "00000000-0000-7000-8000-00000000aa02";
+    let aliasTarget = canonical1;
     const wrappedLink: Link = {
       hello: () => upstream.link.hello(),
       subscribe: (params) => upstream.link.subscribe(params),
@@ -679,8 +683,11 @@ describe("ThreadHub lazy active-only multiplexer", () => {
       async call(op, params, limits) {
         if (op === "thread_read") {
           const selector = (params as Record<string, unknown>)["thread"];
-          if (selector === canonical || selector === "my-alias" || selector === "00000000-0000-7000") {
-            return { kind: "ok", thread: { thread: canonical, name: "my-alias", harness: "claude", session_id: "s1", cwd: "/tmp" } };
+          if (selector === canonical1 || selector === "00000000-0000-7000") {
+            return { kind: "ok", thread: { thread: canonical1, name: "my-alias", harness: "claude", session_id: "s1", cwd: "/tmp" } };
+          }
+          if (selector === "my-alias") {
+            return { kind: "ok", thread: { thread: aliasTarget, name: "my-alias", harness: "claude", session_id: "s1", cwd: "/tmp" } };
           }
         }
         return upstream.link.call(op, params, limits);
@@ -688,33 +695,63 @@ describe("ThreadHub lazy active-only multiplexer", () => {
     };
 
     const hub = createThreadHub(wrappedLink);
-    hub.lockThreadForPane(canonical, "pane-canonical");
+    hub.lockThreadForPane(canonical1, "pane-canonical");
 
-    // Mutating ops using a name or prefix alias resolve to the canonical UUID and fail with writes_held.
+    // Mutating ops using a name or prefix alias resolve fresh to canonical1 and fail with writes_held.
     const byName = await hub.call("thread_send", { thread: "my-alias", message: "sneak" });
     expect(byName).toMatchObject({ kind: "error", error: { code: "writes_held", details: { pane_id: "pane-canonical" } } });
 
     const byPrefix = await hub.call("thread_rename", { thread: "00000000-0000-7000", name: "other" });
     expect(byPrefix).toMatchObject({ kind: "error", error: { code: "writes_held", details: { pane_id: "pane-canonical" } } });
 
-    // Releasing via the alias unlocks the canonical lock cleanly.
-    expect(hub.unlockMatching("my-alias", "pane-canonical")).toBe("released");
-    expect(hub.isWriteLocked(canonical)).toBe(false);
+    // If the alias is reassigned to canonical2 (unlocked), fresh resolution succeeds AND rewrites outbound params to canonical2.
+    aliasTarget = canonical2;
+    const allowed = await hub.call("thread_send", { thread: "my-alias", message: "to-new-target" });
+    expect(allowed).toMatchObject({ kind: "ok", thread: canonical2 });
+    const sent = upstream.calls.find((c) => c.op === "thread_send");
+    expect(sent?.params).toEqual({ thread: canonical2, message: "to-new-target" });
+
+    // Releasing by canonical UUID unlocks cleanly.
+    expect(hub.unlockMatching(canonical1, "pane-canonical")).toBe("released");
+    expect(hub.isWriteLocked(canonical1)).toBe(false);
     await hub.close();
   });
 
-  it("atomically reserves takeover before interrupt/launch and persists locks + tombstones across simulated restart (A1-4, A2-5)", async () => {
+  it("enforces fail-closed baseline, co-attach ownership, core-lifetime/thread-scoped locks & tombstones, and corrupt lock store refusal", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ovis-thread-hub-locks-"));
     try {
       const lockStatePath = join(dir, "fap-handoff-locks.json");
       const upstream1 = fakeLink();
-      const hub1 = createThreadHub(upstream1.link, { lockStatePath });
+      const hub1 = createThreadHub(upstream1.link, { lockStatePath, herdrIdentity: () => "core-1" });
 
-      // Atomic reservation blocks concurrent reserveTakeover and web writes immediately.
+      // Before initial baseline completes, writes and handoffs are refused fail-closed.
+      expect(hub1.isBaselineReady()).toBe(false);
+      expect(await hub1.call("thread_send", { thread: "thr-atomic", message: "early" })).toMatchObject({
+        kind: "error",
+        error: { code: "device_unavailable", details: { reason: "baseline_not_ready" } },
+      });
+      expect(hub1.reserveTakeover("thr-atomic")).toEqual({ ok: false, reason: "baseline_not_ready" });
+
+      // Initial baseline opens operations.
+      hub1.reconcileLivePanes([], new Set(), "core-1");
+      expect(hub1.isBaselineReady()).toBe(true);
+
+      // Co-attach holds ownership: blocks concurrent takeover, allows web FAP writes.
+      const coRes = hub1.reserveHandoff("thr-co", "co-attach");
+      expect(coRes.ok).toBe(true);
+      if (!coRes.ok) throw new Error("expected co-attach reservation");
+      expect(hub1.bindHandoffPane("thr-co", coRes.generation, "hc-pane-co")).toBe(true);
+      expect(hub1.reserveTakeover("thr-co")).toEqual({ ok: false, paneId: "hc-pane-co", mode: "co-attach" });
+      expect(hub1.isWriteLocked("thr-co")).toBe(false);
+      expect(await hub1.call("thread_send", { thread: "thr-co", message: "shared ok" })).toMatchObject({ kind: "ok" });
+      expect(hub1.unlockMatching("thr-co", "hc-pane-co")).toBe("released");
+
+      // Atomic takeover reservation blocks concurrent reserveTakeover, co-attach, and web writes immediately.
       const res1 = hub1.reserveTakeover("thr-atomic");
       expect(res1.ok).toBe(true);
       if (!res1.ok) throw new Error("expected reservation");
-      expect(hub1.reserveTakeover("thr-atomic")).toEqual({ ok: false, pending: true });
+      expect(hub1.reserveTakeover("thr-atomic")).toEqual({ ok: false, pending: true, mode: "takeover" });
+      expect(hub1.reserveHandoff("thr-atomic", "co-attach")).toEqual({ ok: false, pending: true, mode: "takeover" });
       expect(hub1.isWriteLocked("thr-atomic")).toBe(true);
       expect(await hub1.call("thread_send", { thread: "thr-atomic", message: "blocked" })).toMatchObject({
         kind: "error",
@@ -729,11 +766,16 @@ describe("ThreadHub lazy active-only multiplexer", () => {
       expect(statSync(lockStatePath).mode & 0o777).toBe(0o600);
       await hub1.close();
 
-      // Simulated Ovis restart: fresh ThreadHub reads persisted locks and immediately blocks web writes.
+      // Simulated Ovis restart on same core-1: before baseline refuses writes; after baseline blocks thr-atomic.
       const upstream2 = fakeLink();
-      const hub2 = createThreadHub(upstream2.link, { lockStatePath });
+      const hub2 = createThreadHub(upstream2.link, { lockStatePath, herdrIdentity: () => "core-1" });
       expect(hub2.lockedPaneOf("thr-atomic")).toBe("hc-pane-7");
-      expect(await hub2.call("thread_send", { thread: "thr-atomic", message: "after restart" })).toMatchObject({
+      expect(await hub2.call("thread_send", { thread: "thr-atomic", message: "before baseline" })).toMatchObject({
+        kind: "error",
+        error: { code: "device_unavailable", details: { reason: "baseline_not_ready" } },
+      });
+      hub2.reconcileLivePanes([{ pane_id: "hc-pane-7", fap_thread: "thr-atomic", fap_handoff_mode: "takeover" }], new Set(), "core-1");
+      expect(await hub2.call("thread_send", { thread: "thr-atomic", message: "after baseline" })).toMatchObject({
         kind: "error",
         error: { code: "writes_held", details: { pane_id: "hc-pane-7" } },
       });
@@ -742,34 +784,61 @@ describe("ThreadHub lazy active-only multiplexer", () => {
       expect(hub2.unlockMatching("thr-atomic", "hc-pane-old")).toBe("mismatch");
       expect(hub2.lockedPaneOf("thr-atomic")).toBe("hc-pane-7");
 
-      // Explicit release persists a tombstone; another restart reconciling live pane hc-pane-7 does NOT re-lock it.
+      // Explicit release persists a scoped tombstone (core-1, thr-atomic, hc-pane-7).
       expect(hub2.unlockMatching("thr-atomic", "hc-pane-7")).toBe("released");
       await hub2.close();
 
+      // Same core-1 restart: tombstone suppresses (core-1, thr-atomic, hc-pane-7) but NOT a different thread on hc-pane-7!
       const upstream3 = fakeLink();
-      const hub3 = createThreadHub(upstream3.link, { lockStatePath });
+      const hub3 = createThreadHub(upstream3.link, { lockStatePath, herdrIdentity: () => "core-1" });
       const reconciled = hub3.reconcileLivePanes([
         { pane_id: "hc-pane-7", fap_thread: "thr-atomic", fap_handoff_mode: "takeover" },
         { pane_id: "hc-pane-8", fap_thread: "thr-recovered", fap_handoff_mode: "takeover" },
-      ]);
+      ], new Set(), "core-1");
       expect(reconciled.recovered).toEqual(["thr-recovered"]);
       expect(hub3.isWriteLocked("thr-atomic")).toBe(false);
       expect(hub3.lockedPaneOf("thr-recovered")).toBe("hc-pane-8");
+
+      // Different core identity (core-2) reusing hc-pane-7 is NOT misled by core-1's tombstone or old lock.
+      const reconciledCore2 = hub3.reconcileLivePanes([
+        { pane_id: "hc-pane-7", fap_thread: "thr-atomic", fap_handoff_mode: "takeover" },
+      ], new Set(), "core-2");
+      expect(reconciledCore2.unlocked).toEqual(["thr-recovered"]);
+      expect(reconciledCore2.recovered).toEqual(["thr-atomic"]);
+      expect(hub3.lockedPaneOf("thr-atomic")).toBe("hc-pane-7");
       await hub3.close();
+
+      // Corrupt lock file refuses writes/handoffs/releases fail-closed and NEVER overwrites the corrupt file.
+      const { writeFileSync, readFileSync } = await import("node:fs");
+      const corruptBytes = "{ not valid json !!!";
+      writeFileSync(lockStatePath, corruptBytes, "utf8");
+      const upstream4 = fakeLink();
+      const hub4 = createThreadHub(upstream4.link, { lockStatePath, herdrIdentity: () => "core-2" });
+      expect(hub4.isLockStoreCorrupt()).toBe(true);
+      expect(await hub4.call("thread_send", { thread: "thr-any", message: "blocked" })).toMatchObject({
+        kind: "error",
+        error: { code: "device_unavailable", details: { reason: "lock_store_corrupt" } },
+      });
+      expect(hub4.reserveTakeover("thr-any")).toEqual({ ok: false, reason: "lock_store_corrupt" });
+      expect(hub4.unlockMatching("thr-any", "p-1")).toBe("lock_store_corrupt");
+      hub4.reconcileLivePanes([], new Set(), "core-2");
+      expect(readFileSync(lockStatePath, "utf8")).toBe(corruptBytes);
+      await hub4.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("marks cold replay notices with replayed: true and subsequent live events with replayed: false (A1-6)", async () => {
+  it("marks cold and resumed (from_seq / from_turn) replay notices before replay_complete as replayed: true and subsequent live events as replayed: false (A1-6)", async () => {
     const upstream = fakeLink();
     const hub = createThreadHub(upstream.link);
-    const notices: Array<{ kind: string; seq?: number; replayed?: boolean }> = [];
+    const notices: Array<{ kind: string; thread?: string; seq?: number; replayed?: boolean }> = [];
     hub.onNotice((n) => {
       if (n.kind === "active_changed") notices.push({ kind: n.kind });
-      else notices.push({ kind: n.kind, seq: n.seq, replayed: n.replayed });
+      else notices.push({ kind: n.kind, thread: n.thread, seq: n.seq, replayed: n.replayed });
     });
 
+    // 1. Cold replay: replay: true.
     const sub = hub.subscribe({ thread: "t-replay", replay: true, until_idle: false })[Symbol.asyncIterator]();
     await upstream.waitForStreams(1);
     const stream = upstream.streams[0]!;
@@ -783,13 +852,43 @@ describe("ThreadHub lazy active-only multiplexer", () => {
 
     for (let i = 0; i < 6; i++) await sub.next();
 
-    expect(notices.filter((n) => n.kind !== "active_changed")).toEqual([
-      { kind: "turn_started", seq: 1, replayed: true },
-      { kind: "turn_ended", seq: 2, replayed: true },
-      { kind: "turn_started", seq: 3, replayed: false },
-      { kind: "turn_ended", seq: 4, replayed: false },
+    expect(notices.filter((n) => n.thread === "t-replay")).toEqual([
+      { kind: "turn_started", thread: "t-replay", seq: 1, replayed: true },
+      { kind: "turn_ended", thread: "t-replay", seq: 2, replayed: true },
+      { kind: "turn_started", thread: "t-replay", seq: 3, replayed: false },
+      { kind: "turn_ended", thread: "t-replay", seq: 4, replayed: false },
     ]);
     await sub.return?.();
+
+    // 2. Resumed subscription with from_seq > 0 (even when seq > cursorSeq before replay_complete!).
+    const subSeq = hub.subscribe({ thread: "t-resume-seq", from_seq: 5, until_idle: false })[Symbol.asyncIterator]();
+    await upstream.waitForStreams(2);
+    const seqStream = upstream.streams[1]!;
+    seqStream.push({ kind: "cursor", seq: 4 });
+    seqStream.push({ kind: "turn_ended", seq: 6, turn_id: "turn-old", at: "2026-12-10T00:00:01Z", status: "error", response: "", error: "replayed failure" });
+    seqStream.push({ v: 2, kind: "replay_complete", seq: 6, turn_id: "turn-old", at: "2026-12-10T00:00:02Z" } as unknown as Delivered);
+    seqStream.push({ kind: "turn_ended", seq: 7, turn_id: "turn-new", at: "2026-12-11T00:00:01Z", status: "error", response: "", error: "live failure" });
+    for (let i = 0; i < 4; i++) await subSeq.next();
+    expect(notices.filter((n) => n.thread === "t-resume-seq")).toEqual([
+      { kind: "turn_ended", thread: "t-resume-seq", seq: 6, replayed: true },
+      { kind: "turn_ended", thread: "t-resume-seq", seq: 7, replayed: false },
+    ]);
+    await subSeq.return?.();
+
+    // 3. Resumed subscription with from_turn before replay_complete.
+    const subTurn = hub.subscribe({ thread: "t-resume-turn", from_turn: "turn-old", until_idle: false })[Symbol.asyncIterator]();
+    await upstream.waitForStreams(3);
+    const turnStream = upstream.streams[2]!;
+    turnStream.push({ kind: "cursor", seq: 1 });
+    turnStream.push({ kind: "turn_ended", seq: 9, turn_id: "turn-old", at: "2026-12-10T00:00:01Z", status: "error", response: "", error: "replayed failure" });
+    turnStream.push({ v: 2, kind: "replay_complete", seq: 9, turn_id: "turn-old", at: "2026-12-10T00:00:02Z" } as unknown as Delivered);
+    turnStream.push({ kind: "turn_ended", seq: 10, turn_id: "turn-new", at: "2026-12-11T00:00:01Z", status: "error", response: "", error: "live failure" });
+    for (let i = 0; i < 4; i++) await subTurn.next();
+    expect(notices.filter((n) => n.thread === "t-resume-turn")).toEqual([
+      { kind: "turn_ended", thread: "t-resume-turn", seq: 9, replayed: true },
+      { kind: "turn_ended", thread: "t-resume-turn", seq: 10, replayed: false },
+    ]);
+    await subTurn.return?.();
     await hub.close();
   });
 });

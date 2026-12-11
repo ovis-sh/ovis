@@ -2,6 +2,8 @@ import { jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { handleTelemetryRequest } from "../services/telemetry.ts";
 import { handlePreferencesRequest } from "../services/preferences.ts";
 import { handleSeenRequest } from "../services/notify/seen.ts";
+import { isFapTarget } from "../services/fap/ops.ts";
+import { FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, isFapVisitor } from "../services/fap/owner-only-panes.ts";
 import { handleSystemRequest } from "../services/system-stats.ts";
 import { USER_FONTS_PATH } from "../../../packages/protocol/user-fonts.ts";
 import { handleUserFontsRequest } from "../services/user-fonts.ts";
@@ -18,7 +20,39 @@ export function serviceRoutes(route: RouteRequest): RouteAnswer | Promise<RouteA
   // what every browser of this server shares; a watching device reads it and cannot change it (above)
   if (pathname === "/api/preferences") { setRequestRoute(pathname); return handlePreferencesRequest(request, preferences); }
   // the finishes read in some browser of this server; a watching device reads them and cannot add to them (above)
-  if (pathname === "/api/seen") { setRequestRoute(pathname); return handleSeenRequest(request, seen); }
+  if (pathname === "/api/seen") {
+    setRequestRoute(pathname);
+    if (isFapVisitor(route.access, route.bridgeAuthorized)) {
+      const { isOwnerOnlyPane } = ctx.services.core;
+      return (async () => {
+        if (request.method === "GET") {
+          const all = seen.list();
+          const visible = [];
+          for (const finish of all) {
+            if (finish.pc === "local" && (isFapTarget(finish.pane) || await isOwnerOnlyPane(finish.pane))) continue;
+            visible.push(finish);
+          }
+          return jsonResponse({ finishes: visible }, 200, { "cache-control": "no-store" });
+        }
+        try {
+          const raw = JSON.parse(await request.clone().text()) as unknown;
+          if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+            const obj = raw as Record<string, unknown>;
+            const pc = typeof obj["pc"] === "string" ? obj["pc"] : "local";
+            const pane = typeof obj["pane"] === "string" ? obj["pane"] : (typeof obj["pane_id"] === "string" ? obj["pane_id"] : undefined);
+            if (pc === "local" && pane !== undefined && (isFapTarget(pane) || await isOwnerOnlyPane(pane))) {
+              setRequestRoute("owner-refusal");
+              return jsonResponse({ error: { code: FAP_OWNER_ONLY_CODE, message: FAP_OWNER_ONLY_MESSAGE } }, 403);
+            }
+          }
+        } catch {
+          // Non-JSON or empty body: handleSeenRequest will validate and return 400/405.
+        }
+        return handleSeenRequest(request, seen);
+      })();
+    }
+    return handleSeenRequest(request, seen);
+  }
 
   if (pathname === "/api/system") { setRequestRoute(pathname); return handleSystemRequest(request, ctx.services.systemSampler); }
   if (pathname === USER_FONTS_PATH || pathname.startsWith(`${USER_FONTS_PATH}/`)) return handleUserFontsRequest(request, pathname, ctx.services.fontsDir, url.search);

@@ -81,6 +81,8 @@ export interface AlertWebhookOptions {
   loopbackHttp?: boolean;
   /** whether whoever saved it may still hear alerts (push-payload.ts canDeliver): asked before each try */
   canDeliver?: (owner: string | null | undefined) => boolean;
+  /** True when a local pane is a FAP handed-off owner-only pane whose alerts must never reach open-LAN webhooks. */
+  isOwnerOnlyPane?: (paneId: string) => boolean | Promise<boolean>;
 }
 
 export class WebhookInputError extends Error {}
@@ -227,6 +229,14 @@ export function createAlertWebhook(options: AlertWebhookOptions): AlertWebhook {
       for (let attempt = 0; ; attempt += 1) {
         const target = current();
         if (target === null || at !== generation || options.canDeliver?.(target.owner) === false || alert.current?.() === false || !alertKindAllowed(target.alerts, alert.kind)) break;
+        if (
+          target.owner === undefined
+          && alert.machine_id === undefined
+          && alert.pane_id !== undefined
+          && (alert.pane_id.startsWith("fap:") || (options.isOwnerOnlyPane !== undefined && await options.isOwnerOnlyPane(alert.pane_id) === true))
+        ) {
+          break;
+        }
         const result = await post(target, alert);
         if (at !== generation) break;
         record(result);

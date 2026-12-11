@@ -10,7 +10,7 @@ import { handlePluginRequest } from "./plugin-routes.ts";
 import { handlePaneRequest } from "./pane-routes.ts";
 import { handleTasksRequest } from "./tasks-routes.ts";
 import { BACKGROUND_AGENT_PATH, handleBackgroundAgentRequest } from "../panes/background-agent.ts";
-import { agentPrompt, paneGet } from "../herdr/client.ts";
+import { agentPrompt, paneGet, sessionSnapshot } from "../herdr/client.ts";
 import { handlePlanRequest } from "./plan-routes.ts";
 import { handleArtifactsRequest } from "../agents/claude/claude-artifacts.ts";
 import { handleBtwRequest } from "../agents/omp/omp-btw.ts";
@@ -20,7 +20,7 @@ import { catalogLocate, handleSideQuestionRequest } from "../panes/side-question
 import { paneContext } from "../agents/common/pane-context.ts";
 import { handleSessionHistoryRequest, handleSessionResumeRequest, SESSION_HISTORY_PATH, SESSION_RESUME_PATH } from "./session-history-routes.ts";
 import { jsonResponse, setRequestRoute } from "../platform/http.ts";
-import { extractRequestPaneIds, FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, isFapVisitor } from "../services/fap/owner-only-panes.ts";
+import { extractRequestTargets, FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, filterFapOwnerOnlySnapshot, isFapVisitor } from "../services/fap/owner-only-panes.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 import type { PromptRequestOptions } from "../panes/prompt-read.ts";
 import { confirmClaudeModelSwitch, handlePromptRequest } from "../panes/prompt.ts";
@@ -43,14 +43,36 @@ function agentModelsHandler(detector: AgentDetector): ReturnType<typeof createAg
 export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
   const { request, url, pathname, ctx, access, bridgeAuthorized, forwarded, requestHost, client, readOnly } = route;
   const { options, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, piReader, orderSequence } = ctx.services;
-  const { serialize, settleAfterTyping, personTyped, machines, broadcastAll, queueFirstMessage, askFirstMessage, isOwnerOnlyPane } = ctx.services.core;
-  if (pathname.startsWith("/api/pane/") && isFapVisitor(access, bridgeAuthorized)) {
-    const paneIds = await extractRequestPaneIds(request, url);
-    for (const paneId of paneIds) {
-      if (await isOwnerOnlyPane(paneId)) {
-        setRequestRoute("owner-refusal");
-        return jsonResponse({ error: { code: FAP_OWNER_ONLY_CODE, message: FAP_OWNER_ONLY_MESSAGE } }, 403);
+  const { serialize, settleAfterTyping, personTyped, machines, broadcastAll, queueFirstMessage, askFirstMessage, isOwnerOnlyPane, isOwnerOnlyTab, isOwnerOnlyWorkspace, isOwnerOnlyPath, ownerOnlyPaneSet } = ctx.services.core;
+  const fapVisitor = isFapVisitor(access, bridgeAuthorized);
+  if (fapVisitor) {
+    const ownerOnlyRefusal = () => {
+      setRequestRoute("owner-refusal");
+      return jsonResponse({ error: { code: FAP_OWNER_ONLY_CODE, message: FAP_OWNER_ONLY_MESSAGE } }, 403);
+    };
+    const targets = await extractRequestTargets(request, url);
+    for (const paneId of targets.paneIds) {
+      if (await isOwnerOnlyPane(paneId)) return ownerOnlyRefusal();
+    }
+    for (const tabId of targets.tabIds) {
+      if (await isOwnerOnlyTab(tabId)) return ownerOnlyRefusal();
+    }
+    const destructiveWorkspace =
+      pathname === "/api/workspace/close"
+      || pathname === "/api/worktree/remove"
+      || pathname === "/api/worktree/remove-checked";
+    const checkWorkspaceFolder =
+      pathname === SESSION_HISTORY_PATH
+      || pathname === SESSION_RESUME_PATH
+      || pathname.startsWith("/api/worktree/");
+    for (const workspaceId of targets.workspaceIds) {
+      if (await isOwnerOnlyWorkspace(workspaceId, { destructive: destructiveWorkspace, checkFolder: checkWorkspaceFolder })) {
+        return ownerOnlyRefusal();
       }
+    }
+    const basePaneId = targets.paneIds[0];
+    for (const path of targets.paths) {
+      if (await isOwnerOnlyPath(path, basePaneId)) return ownerOnlyRefusal();
     }
   }
   // A PC proxy sends its full token for watchers too, with an opt-out from profile refresh.
@@ -127,13 +149,22 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
 
   if (pathname === SESSION_HISTORY_PATH) {
     setRequestRoute(SESSION_HISTORY_PATH);
-    return handleSessionHistoryRequest(request, url, { readOnly, stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome, piReader } });
+    return handleSessionHistoryRequest(request, url, {
+      readOnly,
+      stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome, piReader },
+      ...(fapVisitor ? { snapshot: async () => filterFapOwnerOnlySnapshot(await sessionSnapshot(), ownerOnlyPaneSet()) } : {}),
+    });
   }
 
   if (pathname === SESSION_RESUME_PATH) {
     setRequestRoute(SESSION_RESUME_PATH);
     // agent.start can legitimately take a minute; Bun's default idle timeout is shorter
-    return handleSessionResumeRequest(request, { readOnly, stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome }, holdOpen: (seconds) => ctx.timeout(request, seconds) });
+    return handleSessionResumeRequest(request, {
+      readOnly,
+      stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome },
+      holdOpen: (seconds) => ctx.timeout(request, seconds),
+      ...(fapVisitor ? { snapshot: async () => filterFapOwnerOnlySnapshot(await sessionSnapshot(), ownerOnlyPaneSet()) } : {}),
+    });
   }
 
   const promptOptions = (): PromptRequestOptions => ({ serialize, codexHome: options.codexHome, claudeTranscript: (paneId) => claudeAgents.sessionOf(paneId)?.path ?? null, readOnly, openCodeStateDir: options.openCodeStateDir, openCodeState, approvals, ...(options.telemetry ? { onAnswering: (paneId: string) => options.telemetry!.answering(paneId) } : {}) });

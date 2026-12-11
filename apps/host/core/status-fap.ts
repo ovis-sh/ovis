@@ -5,25 +5,12 @@ import type { SeenFinish } from "../../../packages/protocol/seen.ts";
 import type { startStatusCollector } from "../herdr-host/collector.ts";
 import { sessionSnapshot } from "../herdr/client.ts";
 import { hostBridge } from "../services/fap/bridge.ts";
+import { FAP_HANDOFF_LOCKS_FILE, FAP_SEEN_EPOCH, FAP_TARGET_PREFIX, fapTarget, isFapTarget } from "../services/fap/ops.ts";
+import { isPathWithinOwnerOnlyCwd } from "../services/fap/owner-only-panes.ts";
 import { createThreadHub, type FapThreadNotice, type ThreadHub } from "../services/fap/thread-hub.ts";
 import type { PushService } from "../services/notify/push-payload.ts";
 
-/** Target namespace for FAP thread push and seen notifications (`fap:<threadId>`). */
-export const FAP_TARGET_PREFIX = "fap:";
-
-/** Seen-store epoch for FAP thread finishes (outlives herdr restarts). */
-export const FAP_SEEN_EPOCH = "fap";
-
-/** Persisted takeover write-lock and explicit-release tombstone filename under `stateDir`. */
-export const FAP_HANDOFF_LOCKS_FILE = "fap-handoff-locks.json";
-
-export function fapTarget(threadId: string): string {
-  return `${FAP_TARGET_PREFIX}${threadId}`;
-}
-
-export function isFapTarget(paneId: string): boolean {
-  return paneId.startsWith(FAP_TARGET_PREFIX);
-}
+export { FAP_HANDOFF_LOCKS_FILE, FAP_SEEN_EPOCH, FAP_TARGET_PREFIX, fapTarget, isFapTarget };
 
 interface ThreadMeta {
   title: string;
@@ -33,7 +20,14 @@ interface ThreadMeta {
   lastNotifiedSeq: number;
 }
 
-export type ReconcilableFapPane = Pick<HerdrPane, "pane_id" | "fap_owner_only" | "fap_thread" | "fap_handoff_mode">;
+export type ReconcilableFapPane = Pick<HerdrPane, "pane_id" | "fap_owner_only" | "fap_thread" | "fap_handoff_mode"> &
+  Partial<Pick<HerdrPane, "cwd" | "foreground_cwd" | "tab_id" | "workspace_id">>;
+
+export interface OwnerOnlyPaneMeta {
+  readonly cwd?: string;
+  readonly tabId?: string;
+  readonly workspaceId?: string;
+}
 
 export interface FapStatusBridge {
   lookupPane(target: string): { title: string; agent_kind?: string };
@@ -42,39 +36,93 @@ export interface FapStatusBridge {
   reconcilePanes(panes: readonly ReconcilableFapPane[], newer: ReadonlySet<string>): string[];
   clearPanes(): string[];
   resetForHerdrReplace(): void;
-  markOwnerOnlyPane(paneId: string): void;
+  markOwnerOnlyPane(paneId: string, meta?: OwnerOnlyPaneMeta): void;
+  ownerOnlyPaneSet(): ReadonlySet<string>;
   isKnownOwnerOnlyPane(paneId: string): boolean;
   isOwnerOnlyPane(paneId: string): Promise<boolean>;
+  isOwnerOnlyTab(tabId: string): Promise<boolean>;
+  isOwnerOnlyWorkspace(workspaceId: string, options?: { readonly destructive?: boolean; readonly checkFolder?: boolean }): Promise<boolean>;
+  isOwnerOnlyPath(targetPath: string, basePaneId?: string): Promise<boolean>;
   stop(): void;
+}
+
+interface ObservedPaneInfo {
+  readonly paneId: string;
+  readonly ownerOnly: boolean;
+  readonly cwd?: string;
+  readonly tabId?: string;
+  readonly workspaceId?: string;
 }
 
 /**
  * Bridges `ThreadHub` host notices into `desktop-activity`, `PushService`, and `SeenStore` under the
- * `fap:<threadId>` target namespace, and reconciles terminal takeover write-locks against live `hc` panes.
+ * `fap:<threadId>` target namespace, reconciles terminal handoff locks against live `hc` panes, and tracks
+ * owner-only panes (including their tabs, workspaces, and cwds) so visitors are refused access across every route.
  *
  * Historical replay notices (`notice.replayed === true`) and previously seen sequences (`notice.seq <= lastNotifiedSeq`)
  * silently seed metadata without invoking `PushService` or webhooks, so opening an old failed thread never re-fires alerts.
  */
-export function createFapStatusBridge({ hub, push, onActivityChanged, logPushError, onPanesSynced }: {
+export function createFapStatusBridge({ hub, push, onActivityChanged, logPushError, onPanesSynced, herdrIdentity, readSnapshot }: {
   hub: ThreadHub;
   push: Pick<PushService, "assume" | "onStatus" | "onFailed">;
   onActivityChanged: () => void;
   logPushError: (error: unknown) => void;
   onPanesSynced?: (panes: readonly ReconcilableFapPane[]) => void;
+  herdrIdentity?: () => string | null;
+  readSnapshot?: () => Promise<{ readonly panes: readonly ReconcilableFapPane[] }>;
 }): FapStatusBridge {
   const threads = new Map<string, ThreadMeta>();
   const seenPanes = new Set<string>();
   const ownerOnlyPanes = new Set<string>();
-  const markedOwnerOnlyPanes = new Set<string>();
-  const observedPanes = new Set<string>();
+  const markedOwnerOnlyPanes = new Map<string, OwnerOnlyPaneMeta>();
+  const observedPanes = new Map<string, ObservedPaneInfo>();
+  let snapshotSynced = false;
 
-  const syncOwnerOnly = (panes: readonly Pick<ReconcilableFapPane, "pane_id" | "fap_owner_only">[]): void => {
+  const syncOwnerOnly = (panes: readonly ReconcilableFapPane[]): void => {
     ownerOnlyPanes.clear();
     observedPanes.clear();
+    snapshotSynced = true;
     for (const pane of panes) {
-      observedPanes.add(pane.pane_id);
-      if (pane.fap_owner_only === true) ownerOnlyPanes.add(pane.pane_id);
+      const marked = markedOwnerOnlyPanes.get(pane.pane_id);
+      const ownerOnly = pane.fap_owner_only === true || marked !== undefined;
+      const cwd = pane.foreground_cwd || pane.cwd || marked?.cwd;
+      const tabId = pane.tab_id ?? marked?.tabId;
+      const workspaceId = pane.workspace_id ?? marked?.workspaceId;
+      observedPanes.set(pane.pane_id, {
+        paneId: pane.pane_id,
+        ownerOnly,
+        ...(cwd ? { cwd } : {}),
+        ...(tabId ? { tabId } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
+      });
+      if (ownerOnly) ownerOnlyPanes.add(pane.pane_id);
     }
+  };
+
+  const refreshIfNeeded = async (force = false): Promise<void> => {
+    if (!force && snapshotSynced) return;
+    try {
+      const snap = await (readSnapshot ?? sessionSnapshot)();
+      syncOwnerOnly(snap.panes);
+    } catch {
+      // Keep existing known state if snapshot cannot be read right now.
+    }
+  };
+
+  const allPaneEntries = (): ObservedPaneInfo[] => {
+    const entries = new Map<string, ObservedPaneInfo>(observedPanes);
+    for (const [paneId, meta] of markedOwnerOnlyPanes) {
+      if (!entries.has(paneId)) {
+        entries.set(paneId, {
+          paneId,
+          ownerOnly: true,
+          ...(meta.cwd ? { cwd: meta.cwd } : {}),
+          ...(meta.tabId ? { tabId: meta.tabId } : {}),
+          ...(meta.workspaceId ? { workspaceId: meta.workspaceId } : {}),
+        });
+      }
+    }
+    return [...entries.values()];
   };
 
   const metaOf = (threadId: string): ThreadMeta => {
@@ -179,7 +227,6 @@ export function createFapStatusBridge({ hub, push, onActivityChanged, logPushErr
 
     seen(finish) {
       if (finish.pc !== "local" || !isFapTarget(finish.pane)) return;
-      // Calling off a pending finish alert once a browser has marked the FAP thread seen.
       push.onStatus(finish.pane, "idle", "local", "idle").catch(logPushError);
     },
 
@@ -195,7 +242,7 @@ export function createFapStatusBridge({ hub, push, onActivityChanged, logPushErr
       syncOwnerOnly(panes);
       onPanesSynced?.(panes);
       const present = new Set(panes.map((pane) => pane.pane_id));
-      const { unlocked } = hub.reconcileLivePanes(panes, newer);
+      const { unlocked } = hub.reconcileLivePanes(panes, newer, herdrIdentity?.());
       for (const paneId of [...seenPanes]) {
         if (!present.has(paneId) && !newer.has(paneId)) {
           seenPanes.delete(paneId);
@@ -207,10 +254,11 @@ export function createFapStatusBridge({ hub, push, onActivityChanged, logPushErr
     },
 
     clearPanes() {
-      // Do not clear persisted takeover locks on transient holder loss: live hc panes survive disconnects and are
+      // Do not clear persisted handoff locks on transient holder loss: live hc panes survive disconnects and are
       // reconciled again on the next baseline/resync.
       seenPanes.clear();
       observedPanes.clear();
+      snapshotSynced = false;
       return [];
     },
 
@@ -219,12 +267,31 @@ export function createFapStatusBridge({ hub, push, onActivityChanged, logPushErr
       ownerOnlyPanes.clear();
       markedOwnerOnlyPanes.clear();
       observedPanes.clear();
-      hub.clearLocksOnHerdrReplace();
+      snapshotSynced = false;
+      hub.clearLocksOnHerdrReplace(herdrIdentity?.());
     },
 
-    markOwnerOnlyPane(paneId) {
-      markedOwnerOnlyPanes.add(paneId);
+    markOwnerOnlyPane(paneId, meta = {}) {
+      markedOwnerOnlyPanes.set(paneId, meta);
       ownerOnlyPanes.add(paneId);
+      const existing = observedPanes.get(paneId);
+      const cwd = meta.cwd ?? existing?.cwd;
+      const tabId = meta.tabId ?? existing?.tabId;
+      const workspaceId = meta.workspaceId ?? existing?.workspaceId;
+      observedPanes.set(paneId, {
+        paneId,
+        ownerOnly: true,
+        ...(cwd !== undefined ? { cwd } : {}),
+        ...(tabId !== undefined ? { tabId } : {}),
+        ...(workspaceId !== undefined ? { workspaceId } : {}),
+      });
+    },
+
+    ownerOnlyPaneSet() {
+      if (markedOwnerOnlyPanes.size === 0) return ownerOnlyPanes;
+      const merged = new Set(ownerOnlyPanes);
+      for (const id of markedOwnerOnlyPanes.keys()) merged.add(id);
+      return merged;
     },
 
     isKnownOwnerOnlyPane(paneId) {
@@ -234,13 +301,56 @@ export function createFapStatusBridge({ hub, push, onActivityChanged, logPushErr
     async isOwnerOnlyPane(paneId) {
       if (ownerOnlyPanes.has(paneId) || markedOwnerOnlyPanes.has(paneId)) return true;
       if (observedPanes.has(paneId)) return false;
-      try {
-        const snap = await sessionSnapshot();
-        syncOwnerOnly(snap.panes);
-        return ownerOnlyPanes.has(paneId) || markedOwnerOnlyPanes.has(paneId);
-      } catch {
-        return ownerOnlyPanes.has(paneId) || markedOwnerOnlyPanes.has(paneId);
+      await refreshIfNeeded(true);
+      return ownerOnlyPanes.has(paneId) || markedOwnerOnlyPanes.has(paneId);
+    },
+
+    async isOwnerOnlyTab(tabId) {
+      await refreshIfNeeded(!snapshotSynced);
+      let entries = allPaneEntries();
+      if (!entries.some((entry) => entry.tabId === tabId)) {
+        await refreshIfNeeded(true);
+        entries = allPaneEntries();
       }
+      return entries.some((entry) => entry.tabId === tabId && entry.ownerOnly);
+    },
+
+    async isOwnerOnlyWorkspace(workspaceId, wsOptions) {
+      await refreshIfNeeded(!snapshotSynced);
+      let entries = allPaneEntries();
+      if (!entries.some((entry) => entry.workspaceId === workspaceId)) {
+        await refreshIfNeeded(true);
+        entries = allPaneEntries();
+      }
+      const inWorkspace = entries.filter((entry) => entry.workspaceId === workspaceId);
+      const hiddenInWs = inWorkspace.filter((entry) => entry.ownerOnly);
+      if (hiddenInWs.length === 0) return false;
+      if (wsOptions?.destructive === true) return true;
+      const visibleInWs = inWorkspace.filter((entry) => !entry.ownerOnly);
+      if (visibleInWs.length === 0) return true;
+      if (wsOptions?.checkFolder === true) {
+        const visibleCwds = entries.filter((entry) => !entry.ownerOnly && entry.cwd).map((entry) => entry.cwd!);
+        const hiddenCwds = hiddenInWs.filter((entry) => entry.cwd).map((entry) => entry.cwd!);
+        // If any hidden pane's folder in this workspace is not shared by any visible pane, and no visible pane has a cwd in this workspace, refuse.
+        if (visibleInWs.every((entry) => !entry.cwd) && hiddenCwds.some((cwd) => isPathWithinOwnerOnlyCwd(cwd, hiddenCwds, visibleCwds))) {
+          return true;
+        }
+      }
+      return false;
+    },
+
+    async isOwnerOnlyPath(targetPath, basePaneId) {
+      await refreshIfNeeded(!snapshotSynced);
+      let entries = allPaneEntries();
+      if (entries.every((entry) => !entry.ownerOnly) && markedOwnerOnlyPanes.size === 0 && !snapshotSynced) {
+        await refreshIfNeeded(true);
+        entries = allPaneEntries();
+      }
+      const hiddenCwds = entries.filter((entry) => entry.ownerOnly && entry.cwd).map((entry) => entry.cwd!);
+      if (hiddenCwds.length === 0) return false;
+      const visibleCwds = entries.filter((entry) => !entry.ownerOnly && entry.cwd).map((entry) => entry.cwd!);
+      const baseDir = basePaneId !== undefined ? entries.find((entry) => entry.paneId === basePaneId && !entry.ownerOnly)?.cwd : undefined;
+      return isPathWithinOwnerOnlyCwd(targetPath, hiddenCwds, visibleCwds, baseDir);
     },
 
     stop() {
@@ -251,26 +361,30 @@ export function createFapStatusBridge({ hub, push, onActivityChanged, logPushErr
 
 /**
  * Creates a default status-hub `ThreadHub` backed by the process-wide `hostBridge()` singleton without closing that
- * shared bridge when an individual status hub tears down, persisting takeover locks under `stateDir`.
+ * shared bridge when an individual status hub tears down, persisting handoff locks under `stateDir`.
  */
-export function createDefaultFapHub(stateDir?: string): ThreadHub {
+export function createDefaultFapHub(stateDir?: string, herdrIdentity?: () => string | null): ThreadHub {
   const sharedLink: Link = {
     hello: () => hostBridge().hello(),
     call: (op, params, limits) => hostBridge().call(op, params, limits),
     subscribe: (params) => hostBridge().subscribe(params),
     close: async () => {},
   };
-  return createThreadHub(sharedLink, stateDir === undefined ? {} : { lockStatePath: join(stateDir, FAP_HANDOFF_LOCKS_FILE) });
+  return createThreadHub(sharedLink, {
+    ...(stateDir === undefined ? {} : { lockStatePath: join(stateDir, FAP_HANDOFF_LOCKS_FILE), requireBaseline: true }),
+    ...(herdrIdentity === undefined ? {} : { herdrIdentity }),
+  });
 }
 
 /**
- * Attaches FAP terminal-takeover lock reconciliation to `startStatusCollector` arguments without altering
+ * Attaches FAP terminal-handoff lock reconciliation to `startStatusCollector` arguments without altering
  * `statusCollectorArgs` or any turn-gate call site.
  */
 export function attachFapCollectorHooks(
   args: Parameters<typeof startStatusCollector>,
-  bridge: Pick<FapStatusBridge, "reconcilePanes" | "clearPanes">,
+  bridge: Pick<FapStatusBridge, "reconcilePanes" | "clearPanes"> | undefined,
 ): Parameters<typeof startStatusCollector> {
+  if (bridge === undefined) return args;
   const [handlers, collectorOptions] = args;
   const { onBaseline, onResync, onHolderLost } = handlers;
   return [{

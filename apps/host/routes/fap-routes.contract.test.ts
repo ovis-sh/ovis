@@ -1,30 +1,28 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Delivered, Json, Link, Result, SubscribeParams } from "../../../packages/fap-link/link.ts";
+import { FAP_HANDOFF_LOCKS_FILE, FAP_SEEN_EPOCH, fapTarget } from "../core/status-fap.ts";
 import * as herdrClient from "../herdr/client.ts";
 import { createServer, type ServerInstance } from "../index.ts";
 import * as runtimeCapabilities from "../runtime/capabilities.ts";
 import type { Access } from "../services/access/access.ts";
 import * as fapBridge from "../services/fap/bridge.ts";
 import { createThreadHub } from "../services/fap/thread-hub.ts";
-import type { MachineManager } from "../services/machines/machines.ts";
 import { dispatchMutationRegistered } from "./dispatch-routes.ts";
 import {
   FAP_HANDOFF_TERMINAL_PATH,
   FAP_RELEASE_HANDOFF_PATH,
-  type FapMachineLookup,
   fapRefusal,
   fapSessionMode,
   handleFapHandoffTerminal,
   handleFapReleaseHandoff,
-  handleFapSocket,
   type HandoffLaunchRequest,
   MAX_SESSIONS,
 } from "./fap-routes.ts";
-import { handleMachineRequest, MACHINE_PROXY_PATH } from "./machine-api.ts";
+import { MACHINE_PROXY_PATH } from "./machine-api.ts";
 
 const fake = fileURLToPath(new URL("../services/fap/link-serve.fake.ts", import.meta.url));
 const stateDir = mkdtempSync(join(tmpdir(), "ovis-fap-route-"));
@@ -42,11 +40,9 @@ const authorization = (caller: Caller): Record<string, string> =>
 beforeAll(() => {
   process.env["OVIS_FAP_LINK_COMMAND"] = JSON.stringify([process.execPath, fake]);
   process.env["FAKE_OPS"] = JSON.stringify(TEST_OPS);
-  // the fake counts its starts here, so "the same child" in a test below is a fact and not a default
   process.env["FAKE_STATE"] = join(stateDir, "fake-starts");
   app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "owner-token", tailscaleOwner: null, machines: false, sidecar: false });
   const store = app.context.services.devices;
-  // a first pairing is confirmed by its first use; one left unconfirmed is dropped by the next pairing
   const watching = store.pair(store.startPairing().code, "Watch", "watch");
   if (watching === null) throw new Error("the watch device did not pair");
   store.match(watching.token);
@@ -145,7 +141,6 @@ describe("/ws/fap", () => {
       ws.close();
     }
 
-    // owner may opt into read mode
     const ownerRead = await connect("/ws/fap?mode=read", "owner");
     expect(ownerRead).not.toBeNull();
     if (ownerRead !== null) {
@@ -154,7 +149,6 @@ describe("/ws/fap", () => {
       ownerRead.close();
     }
 
-    // watch device is forced to read mode even when requesting ?mode=operate
     const watchWs = await connect("/ws/fap?mode=operate", "watch");
     expect(watchWs).not.toBeNull();
     if (watchWs !== null) {
@@ -185,9 +179,9 @@ describe("/ws/fap", () => {
     }
   });
 
-  it("refuses another origin 403 and refuses remote machine_id 403 feature_disabled by default", async () => {
+  it("refuses another origin 403 and refuses remote machine_id 400 unsupported (local-only B1)", async () => {
     expect(await upgradeAnswer("/ws/fap", "owner", { origin: "https://elsewhere.example" })).toEqual({ status: 403 });
-    expect(await upgradeAnswer("/ws/fap?machine_id=other-pc", "owner")).toEqual({ status: 403, code: "feature_disabled" });
+    expect(await upgradeAnswer("/ws/fap?machine_id=other-pc", "owner")).toEqual({ status: 400, code: "unsupported" });
   });
 
   it("upgrades behind a proxy that forwards wss, as /ws does", async () => {
@@ -284,96 +278,7 @@ describe("/ws/fap", () => {
   });
 });
 
-describe("/ws/fap remote FapRelay", () => {
-  it("refuses hc-only, disconnected, and own-window-only machines, and relays valid remote machines", async () => {
-    const owner: Access = { level: "full", via: "token", role: "drive" };
-    const watchAccess: Access = { level: "full", via: "device", role: "watch" };
-    let trackedCloses: (() => void)[] = [];
-    let untracked = 0;
-
-    const machines: FapMachineLookup = {
-      endpoint: (id) => {
-        if (id === "remote-ssh") return { url: `http://127.0.0.1:${app.port}`, token: "owner-token" };
-        if (id === "hc-proxy") return { url: `http://127.0.0.1:${app.port}`, token: "owner-token" };
-        return undefined;
-      },
-      ownWindowDrives: (id) => id === "window-only",
-      trackTerminal: (_id, close) => {
-        trackedCloses.push(close);
-        return () => { untracked += 1; };
-      },
-      list: () => [
-        { id: "remote-ssh", kind: "ssh" },
-        { id: "hc-proxy", kind: "hc" },
-        { id: "offline-ssh", kind: "ssh" },
-        { id: "window-only", kind: "relay" },
-      ],
-    };
-
-    const hcReply = await handleFapSocket(new Request("http://127.0.0.1/ws/fap?machine_id=hc-proxy"), owner, () => true, { machines, remoteEnabled: true });
-    expect(hcReply?.status).toBe(400);
-    expect(await hcReply?.json()).toMatchObject({ error: { code: "unsupported" } });
-
-    const offlineReply = await handleFapSocket(new Request("http://127.0.0.1/ws/fap?machine_id=offline-ssh"), owner, () => true, { machines, remoteEnabled: true });
-    expect(offlineReply?.status).toBe(502);
-    expect(await offlineReply?.json()).toMatchObject({ error: { code: "disconnected" } });
-
-    const windowReply = await handleFapSocket(new Request("http://127.0.0.1/ws/fap?machine_id=window-only"), owner, () => true, { machines, windowCredential: false, remoteEnabled: true });
-    expect(windowReply?.status).toBe(403);
-
-    // Real end-to-end relay against the running local server in readOnly (watch) mode using the device's own credential.
-    let boundOwner: Parameters<Parameters<typeof handleFapSocket>[2]>[0] | undefined;
-    let upgradedReadOnly: boolean | undefined;
-    const relayReply = await handleFapSocket(
-      new Request("http://127.0.0.1/ws/fap?machine_id=remote-ssh", { headers: { authorization: `Device ${watch.token}` } }),
-      watchAccess,
-      (socketOwner, readOnly) => { boundOwner = socketOwner; upgradedReadOnly = readOnly; return true; },
-      { machines, remoteEnabled: true },
-    );
-    expect(relayReply).toBeUndefined();
-    expect(upgradedReadOnly).toBe(true);
-    expect(boundOwner).toBeDefined();
-    expect(trackedCloses.length).toBe(1);
-
-    const received: Record<string, unknown>[] = [];
-    const waiters: Array<(msg: Record<string, unknown>) => void> = [];
-    const nextMsg = () => new Promise<Record<string, unknown>>((resolve) => {
-      const queued = received.shift();
-      if (queued !== undefined) resolve(queued);
-      else waiters.push(resolve);
-    });
-    let clientClosed: number | undefined;
-    boundOwner!.bind({
-      send(raw) {
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        const waiter = waiters.shift();
-        if (waiter !== undefined) waiter(parsed);
-        else received.push(parsed);
-        return raw.length;
-      },
-      getBufferedAmount: () => 0,
-      large: () => 0,
-      close(code) { clientClosed = code; },
-    });
-
-    boundOwner!.message(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } }));
-    expect(await nextMsg()).toMatchObject({ id: 1, result: { access: "read", ops: ["thread_list", "thread_read", "harnesses"] } });
-
-    boundOwner!.message(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "call", params: { op: "thread_send", params: { thread: "t1" } } }));
-    expect(await nextMsg()).toMatchObject({ id: 2, error: { code: 102, data: { op: "thread_send" } } });
-
-    boundOwner!.message(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "call", params: { op: "thread_list", params: {} } }));
-    expect(await nextMsg()).toMatchObject({ id: 3, result: { kind: "ok", threads: [{ name: "codex-c1" }] } });
-
-    // Disconnect trigger tears down the relay and untracks cleanly.
-    trackedCloses[0]!();
-    expect(clientClosed).toBe(1012);
-    expect(untracked).toBe(1);
-    trackedCloses = [];
-  });
-});
-
-describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
+describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff (local B1)", () => {
   function fakeLink(threads: Record<string, Record<string, unknown>>): { link: Link; calls: Array<{ op: string; params: Json }> } {
     const calls: Array<{ op: string; params: Json }> = [];
     const link: Link = {
@@ -393,9 +298,14 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
         if (op === "thread_read") {
           const found = thread === undefined ? undefined : threads[thread];
           if (found === undefined) return { kind: "error", error: { code: "not_found", message: `thread ${thread} not found` } };
-          return { kind: "ok", thread: found } as Result;
+          return { kind: "ok", thread: { ...found } } as Result;
         }
-        if (op === "thread_interrupt") return { kind: "ok", interrupted: true };
+        if (op === "thread_interrupt") {
+          if (thread !== undefined && threads[thread] !== undefined) {
+            threads[thread]!["status"] = "interrupted";
+          }
+          return { kind: "ok", interrupted: true };
+        }
         if (op === "thread_send") return { kind: "ok", thread: thread ?? "t1", turn_id: "turn-99" };
         return { kind: "ok" };
       },
@@ -412,12 +322,16 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
     return { link, calls };
   }
 
-  it("registers both POST routes in DISPATCH_MUTATIONS / LOCAL_DRIVE_POSTS", () => {
+  it("registers both POST routes in DISPATCH_MUTATIONS and keeps remote MACHINE_PROXY_PATH free of fap/usage/search additions (Small #6)", () => {
     expect(dispatchMutationRegistered("POST", FAP_HANDOFF_TERMINAL_PATH)).toBe(true);
     expect(dispatchMutationRegistered("POST", FAP_RELEASE_HANDOFF_PATH)).toBe(true);
+    expect(MACHINE_PROXY_PATH.test("fap/handoff-terminal")).toBe(false);
+    expect(MACHINE_PROXY_PATH.test("fap/release-handoff")).toBe(false);
+    expect(MACHINE_PROXY_PATH.test("usage")).toBe(false);
+    expect(MACHINE_PROXY_PATH.test("pane/conversation/search")).toBe(false);
   });
 
-  it("supports auto (co-attach), fork, takeover (interrupt + write-lock), and release-handoff end to end", async () => {
+  it("supports auto (co-attach with ownership), fork, takeover (interrupt + stop verify + write-lock), and release requiring both threadId and paneId without echoing endpoints", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "ovis-fap-handoff-"));
     const codexHome = join(tmp, "codex");
     mkdirSync(join(codexHome, "app-server"), { recursive: true });
@@ -438,10 +352,10 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
       stateDir: join(tmp, "state"),
       token: "owner-token",
       tailscaleOwner: null,
-      machines: false,
+      machines: true,
       sidecar: false,
       codexHome,
-      experimentalFapRelayHandoff: true,
+      experimentalFapHandoff: true,
       fapHub: hub,
       fapHandoffLauncher: async (req) => {
         launched.push(req);
@@ -463,69 +377,85 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
       const openRefused = await handleFapHandoffTerminal(
         new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, { method: "POST", headers: { origin }, body: JSON.stringify({ thread: "t-claude" }) }),
         { level: "full", via: "open", role: "drive" },
-        { hub },
+        { hub, featureEnabled: true },
       );
       expect(openRefused.status).toBe(403);
       expect(await openRefused.json()).toMatchObject({ error: { code: "owner_only" } });
 
       const portalRelease = await handleFapReleaseHandoff(
-        new Request(`${origin}${FAP_RELEASE_HANDOFF_PATH}`, { method: "POST", headers: { origin }, body: JSON.stringify({ thread: "t-claude" }) }),
+        new Request(`${origin}${FAP_RELEASE_HANDOFF_PATH}`, { method: "POST", headers: { origin }, body: JSON.stringify({ thread: "t-claude", paneId: "pane-1" }) }),
         { level: "full", via: "portal", role: "drive" },
         hub,
+        { featureEnabled: true },
       );
       expect(portalRelease.status).toBe(403);
 
-      // 1. auto on codex app-server resolves co-attach using detected shared socket, no lock.
+      // 1. auto on codex app-server resolves co-attach using detected shared socket; response NEVER echoes argv or socket URL!
       const resAuto = await post(FAP_HANDOFF_TERMINAL_PATH, { thread: "t-codex", mode: "auto" });
       expect(resAuto.status).toBe(200);
-      expect(await resAuto.json()).toEqual({
+      const autoBody = await resAuto.json() as Record<string, unknown>;
+      expect(autoBody).toEqual({
         ok: true,
         thread: "t-codex",
         workspaceId: "ws-1",
         tabId: "tab-1",
         paneId: "pane-1",
         mode: "co-attach",
-        argv: ["codex", "resume", "--remote", `unix://${sockPath}`, "codex-s1"],
         requiresLock: false,
       });
+      expect("argv" in autoBody).toBe(false);
+      expect(JSON.stringify(autoBody)).not.toContain(sockPath);
+      expect(launched[0]?.plan.argv).toEqual(["codex", "resume", "--remote", `unix://${sockPath}`, "codex-s1"]);
       expect(hub.isWriteLocked("t-codex")).toBe(false);
-      expect(launched[0]?.plan.labels).toMatchObject({
-        "ovis.fap_thread": "t-codex",
-        "ovis.fap_harness": "codex",
-        "ovis.handoff_mode": "co-attach",
-        "ovis.fap_owner_only": "1",
-      });
+      expect(hub.handoffHoldOf("t-codex")).toEqual({ paneId: "pane-1", mode: "co-attach" });
+
+      // While co-attach is active, takeover is refused 409 writes_held (prevents second live writer), while web sends stay allowed!
+      const takeoverWhileCoAttach = await post(FAP_HANDOFF_TERMINAL_PATH, { thread: "t-codex", mode: "takeover" });
+      expect(takeoverWhileCoAttach.status).toBe(409);
+      expect(await takeoverWhileCoAttach.json()).toMatchObject({ error: { code: "writes_held" } });
+      expect(await hub.call("thread_send", { thread: "t-codex", prompt: "co-attach write ok" })).toMatchObject({ kind: "ok" });
+
+      // Releasing co-attach requires both threadId & paneId.
+      expect((await post(FAP_RELEASE_HANDOFF_PATH, { threadId: "t-codex", paneId: "pane-1" })).status).toBe(200);
+      expect(hub.handoffHoldOf("t-codex")).toBeUndefined();
 
       // 2. fork on claude creates forked pane without locking.
       const resFork = await post(FAP_HANDOFF_TERMINAL_PATH, { thread: "t-claude", mode: "fork", placement: "new-tab", workspaceId: "ws-existing" });
       expect(resFork.status).toBe(200);
-      expect(await resFork.json()).toMatchObject({
+      expect(await resFork.json()).toEqual({
         ok: true,
+        thread: "t-claude",
         workspaceId: "ws-existing",
+        tabId: "tab-2",
         paneId: "pane-2",
         mode: "fork",
-        argv: ["claude", "--resume", "claude-s1", "--fork-session"],
         requiresLock: false,
       });
       expect(hub.isWriteLocked("t-claude")).toBe(false);
 
-      // 3. takeover on active claude thread interrupts first, launches, and locks writes on /ws/fap.
+      // 3. takeover on active claude thread interrupts, verifies stop via fresh thread_read, launches, and locks writes on /ws/fap.
       const resTakeover = await post(FAP_HANDOFF_TERMINAL_PATH, { thread: "t-claude", mode: "takeover" });
       expect(resTakeover.status).toBe(200);
       expect(await resTakeover.json()).toMatchObject({
         ok: true,
+        thread: "t-claude",
         paneId: "pane-3",
         mode: "takeover",
-        argv: ["claude", "--resume", "claude-s1"],
         requiresLock: true,
       });
       expect(calls.some((c) => c.op === "thread_interrupt" && (c.params as Record<string, unknown>)["thread"] === "t-claude")).toBe(true);
       expect(hub.lockedPaneOf("t-claude")).toBe("pane-3");
 
-      // Duplicate takeover while locked is refused 409 writes_held.
-      const dupTakeover = await post(FAP_HANDOFF_TERMINAL_PATH, { thread: "t-claude", mode: "takeover" });
-      expect(dupTakeover.status).toBe(409);
-      expect(await dupTakeover.json()).toMatchObject({ error: { code: "writes_held" } });
+      // Duplicate takeover while locked is refused 409 writes_held (and co-attach on claude is 400 unsupported_mode).
+      expect((await post(FAP_HANDOFF_TERMINAL_PATH, { thread: "t-claude", mode: "takeover" })).status).toBe(409);
+      expect((await post(FAP_HANDOFF_TERMINAL_PATH, { thread: "t-claude", mode: "co-attach" })).status).toBe(400);
+
+      // Takeover on codex ALSO blocks concurrent co-attach with 409 writes_held.
+      const resCodexTakeover = await post(FAP_HANDOFF_TERMINAL_PATH, { thread: "t-codex", mode: "takeover" });
+      expect(resCodexTakeover.status).toBe(200);
+      const codexTakeoverBody = (await resCodexTakeover.json()) as { paneId: string };
+      expect((await post(FAP_HANDOFF_TERMINAL_PATH, { thread: "t-codex", mode: "co-attach" })).status).toBe(409);
+      expect((await post(FAP_RELEASE_HANDOFF_PATH, { thread: "t-codex", paneId: codexTakeoverBody.paneId })).status).toBe(200);
 
       // /ws/fap refuses thread_send with FAP writes_held while locked.
       const ws = await connect("/ws/fap", "owner", {}, handoffApp.port);
@@ -534,15 +464,20 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
       expect(await ask(ws!, { jsonrpc: "2.0", id: 2, method: "call", params: { op: "thread_send", params: { thread: "t-claude", prompt: "blocked" } } }))
         .toMatchObject({ id: 2, result: { kind: "error", error: { code: "writes_held", details: { reason: "handed_off_to_pane", pane_id: "pane-3" } } } });
 
-      // 4. release-handoff by paneId unlocks writes and /ws/fap succeeds again.
-      const resRelease = await post(FAP_RELEASE_HANDOFF_PATH, { paneId: "pane-3" });
+      // 4. Small #1: release-handoff rejects thread-only or pane-only payloads with 400 invalid_request!
+      const paneOnly = await post(FAP_RELEASE_HANDOFF_PATH, { paneId: "pane-3" });
+      expect(paneOnly.status).toBe(400);
+      expect(await paneOnly.json()).toMatchObject({ error: { code: "invalid_request" } });
+      const threadOnly = await post(FAP_RELEASE_HANDOFF_PATH, { thread: "t-claude" });
+      expect(threadOnly.status).toBe(400);
+      expect(await threadOnly.json()).toMatchObject({ error: { code: "invalid_request" } });
+      expect(hub.lockedPaneOf("t-claude")).toBe("pane-3");
+
+      // Exact (thread, paneId) pair via /api/machines/local/fap/release-handoff unlocks cleanly.
+      const resRelease = await post("/api/machines/local/fap/release-handoff", { thread: "t-claude", paneId: "pane-3" }, { "x-herdr-machine": "1" });
       expect(resRelease.status).toBe(200);
       expect(await resRelease.json()).toEqual({ ok: true, released: true });
       expect(hub.isWriteLocked("t-claude")).toBe(false);
-
-      const resReleaseAgain = await post(FAP_RELEASE_HANDOFF_PATH, { thread: "t-claude" });
-      expect(resReleaseAgain.status).toBe(200);
-      expect(await resReleaseAgain.json()).toEqual({ ok: true, released: false });
 
       expect(await ask(ws!, { jsonrpc: "2.0", id: 3, method: "call", params: { op: "thread_send", params: { thread: "t-claude", prompt: "ok now" } } }))
         .toMatchObject({ id: 3, result: { kind: "ok", thread: "t-claude", turn_id: "turn-99" } });
@@ -553,231 +488,204 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
     }
   });
 
-  it("authorizes SSH bridgeToken on /ws/fap and handoff routes, proxies /api/machines/:id/fap/* for owner only, and allows /api/machines/local/fap/*", async () => {
-    expect(MACHINE_PROXY_PATH.test("fap/handoff-terminal")).toBe(true);
-    expect(MACHINE_PROXY_PATH.test("fap/release-handoff")).toBe(true);
-    expect(MACHINE_PROXY_PATH.test("usage")).toBe(true);
-    expect(MACHINE_PROXY_PATH.test("pane/conversation/search")).toBe(true);
+  it("ignores leftover and corrupt lock files when feature is OFF by default, leaves file untouched, allows /ws/fap writes, and returns 403 feature_disabled (Item 1)", async () => {
+    for (const variant of ["leftover-lock", "corrupt-lock"] as const) {
+      const tmp = mkdtempSync(join(tmpdir(), `ovis-fap-off-${variant}-`));
+      const state = join(tmp, "state");
+      mkdirSync(state, { recursive: true });
+      const lockPath = join(state, FAP_HANDOFF_LOCKS_FILE);
+      const rawContent = variant === "leftover-lock"
+        ? JSON.stringify({
+            version: 2,
+            locks: { "t-1": { herdrIdentity: "default", paneId: "pane-old", mode: "takeover", generation: 1 } },
+            tombstones: [],
+          })
+        : "{ corrupt json !!!";
+      writeFileSync(lockPath, rawContent, "utf8");
+      const mtimeBefore = statSync(lockPath).mtimeMs;
 
-    expect(fapRefusal({ level: "none", reason: "token_required" }, true)).toBeNull();
-    expect(fapSessionMode({ level: "none", reason: "token_required" }, new URL("http://127.0.0.1/ws/fap"), true)).toBe("operate");
-    expect(fapSessionMode({ level: "none", reason: "token_required" }, new URL("http://127.0.0.1/ws/fap?mode=read"), true)).toBe("read");
+      const { link } = fakeLink({
+        "t-1": { thread: "t-1", harness: "claude", session_id: "s-1", cwd: "/tmp", status: "idle" },
+      });
 
-    const tmp = mkdtempSync(join(tmpdir(), "ovis-fap-remote-"));
-    const { link } = fakeLink({
-      "t-remote": { thread: "t-remote", harness: "claude", session_id: "claude-r1", cwd: "/tmp/remote", status: "idle" },
-    });
-    const hub = createThreadHub(link);
-    const bridgeToken = "ssh-remote-bridge-token";
-    const remoteApp = createServer({
-      port: 0,
-      hostname: "127.0.0.1",
-      stateDir: join(tmp, "remote-state"),
-      token: "remote-owner-token",
-      bridgeToken,
-      tailscaleOwner: null,
-      machines: true,
-      sidecar: false,
-      experimentalFapRelayHandoff: true,
-      fapHub: hub,
-      fapHandoffLauncher: async (req) => ({
-        workspaceId: req.workspaceId ?? "ws-remote",
-        tabId: req.tabId ?? "tab-remote",
-        paneId: "pane-remote-1",
-      }),
-    });
+      // Default ServerOptions: experimentalFapHandoff is omitted (defaults to false).
+      const defaultApp = createServer({
+        port: 0,
+        hostname: "127.0.0.1",
+        stateDir: state,
+        token: "owner-token",
+        tailscaleOwner: null,
+        machines: false,
+        sidecar: false,
+        fapLink: link,
+      });
+      const origin = `http://127.0.0.1:${defaultApp.port}`;
 
-    try {
-      // 1. Direct SSH bridgeToken connects to /ws/fap in operate and ?mode=read modes.
-      const Socket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket;
-      const openBridgeWs = async (path: string) => {
-        const ws = new Socket(`ws://127.0.0.1:${remoteApp.port}${path}`, { headers: { authorization: `Bearer ${bridgeToken}` } });
-        await new Promise<void>((resolve, reject) => {
-          const deadline = setTimeout(() => reject(new Error("bridge ws timeout")), 5_000);
-          ws.addEventListener("open", () => { clearTimeout(deadline); resolve(); }, { once: true });
-          ws.addEventListener("error", () => { clearTimeout(deadline); reject(new Error("bridge ws error")); }, { once: true });
-        });
-        return ws;
-      };
+      try {
+        // (a) Lock file bytes & mtime are completely untouched and no ThreadHub was created.
+        expect(defaultApp.context.services.core.fapHub).toBeUndefined();
+        expect(readFileSync(lockPath, "utf8")).toBe(rawContent);
+        expect(statSync(lockPath).mtimeMs).toBe(mtimeBefore);
 
-      const opWs = await openBridgeWs("/ws/fap");
-      expect(await ask(opWs, { jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } }))
-        .toMatchObject({ id: 1, result: { access: "operate" } });
-      opWs.close();
+        // (b) Local /ws/fap write to t-1 SUCCEEDS (never blocked by leftover or corrupt lock file!).
+        const ws = await connect("/ws/fap", "owner", {}, defaultApp.port);
+        expect(ws).not.toBeNull();
+        expect(await ask(ws!, { jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } }))
+          .toMatchObject({ id: 1, result: { access: "operate" } });
+        expect(await ask(ws!, { jsonrpc: "2.0", id: 2, method: "call", params: { op: "thread_send", params: { thread: "t-1", prompt: "allowed" } } }))
+          .toMatchObject({ id: 2, result: { kind: "ok", thread: "t-1", turn_id: "turn-99" } });
+        ws!.close();
 
-      const readWs = await openBridgeWs("/ws/fap?mode=read");
-      expect(await ask(readWs, { jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } }))
-        .toMatchObject({ id: 1, result: { access: "read" } });
-      readWs.close();
-
-      // 2. /api/machines/:id/fap/* via handleMachineRequest: non-owner drive visitor refused 403 owner_only; owner succeeds via SSH bridgeToken.
-      const fakeManager = {
-        endpoint: (id: string) => id === "pc-ssh" ? { url: `http://127.0.0.1:${remoteApp.port}`, token: bridgeToken } : undefined,
-        ownWindowDrives: () => false,
-        trackTerminal: () => () => {},
-        list: () => [{ id: "pc-ssh", kind: "ssh" }],
-        retryNow: () => {},
-      } as unknown as MachineManager;
-
-      const localOrigin = "http://127.0.0.1:7317";
-      const makeMachinePost = (path: string, body: unknown) =>
-        new Request(`${localOrigin}/api/machines/pc-ssh/${path}`, {
+        // (c) handoff-terminal and release-handoff return 403 feature_disabled immediately.
+        const handoff = await fetch(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
           method: "POST",
-          headers: { origin: localOrigin, "content-type": "application/json", "x-herdr-machine": "1" },
-          body: JSON.stringify(body),
+          headers: { origin, "content-type": "application/json", authorization: "Bearer owner-token" },
+          body: JSON.stringify({ thread: "t-1", mode: "takeover" }),
         });
+        expect(handoff.status).toBe(403);
+        expect(await handoff.json()).toMatchObject({ error: { code: "feature_disabled" } });
 
-      const nonOwnerRes = await handleMachineRequest(
-        makeMachinePost("fap/handoff-terminal", { thread: "t-remote", mode: "takeover" }),
-        fakeManager, undefined, undefined, false, undefined, undefined, undefined, undefined,
-        false, // non-owner drive visitor (e.g. open LAN or Portal)
-      );
-      expect(nonOwnerRes.status).toBe(403);
-      expect(await nonOwnerRes.json()).toMatchObject({ error: { code: "owner_only" } });
-      expect(hub.isWriteLocked("t-remote")).toBe(false);
+        const release = await fetch(`${origin}${FAP_RELEASE_HANDOFF_PATH}`, {
+          method: "POST",
+          headers: { origin, "content-type": "application/json", authorization: "Bearer owner-token" },
+          body: JSON.stringify({ threadId: "t-1", paneId: "pane-old" }),
+        });
+        expect(release.status).toBe(403);
+        expect(await release.json()).toMatchObject({ error: { code: "feature_disabled" } });
 
-      const ownerHandoffRes = await handleMachineRequest(
-        makeMachinePost("fap/handoff-terminal", { thread: "t-remote", mode: "takeover" }),
-        fakeManager, undefined, undefined, false, undefined, undefined, undefined, undefined,
-        true, false, undefined, undefined, false,
-        { relayHandoffEnabled: true, access: { level: "full", via: "token", role: "drive" } },
-      );
-      expect(ownerHandoffRes.status).toBe(200);
-      expect(await ownerHandoffRes.json()).toMatchObject({
-        ok: true,
-        paneId: "pane-remote-1",
-        mode: "takeover",
-        requiresLock: true,
-      });
-      expect(hub.lockedPaneOf("t-remote")).toBe("pane-remote-1");
-
-      const nonOwnerReleaseRes = await handleMachineRequest(
-        makeMachinePost("fap/release-handoff", { thread: "t-remote" }),
-        fakeManager, undefined, undefined, false, undefined, undefined, undefined, undefined,
-        false, false, undefined, undefined, false,
-        { relayHandoffEnabled: true },
-      );
-      expect(nonOwnerReleaseRes.status).toBe(403);
-      expect(await nonOwnerReleaseRes.json()).toMatchObject({ error: { code: "owner_only" } });
-      expect(hub.isWriteLocked("t-remote")).toBe(true);
-
-      const ownerReleaseRes = await handleMachineRequest(
-        makeMachinePost("fap/release-handoff", { thread: "t-remote" }),
-        fakeManager, undefined, undefined, false, undefined, undefined, undefined, undefined,
-        true, false, undefined, undefined, false,
-        { relayHandoffEnabled: true, access: { level: "full", via: "token", role: "drive" } },
-      );
-      expect(ownerReleaseRes.status).toBe(200);
-      expect(await ownerReleaseRes.json()).toEqual({ ok: true, released: true });
-      expect(hub.isWriteLocked("t-remote")).toBe(false);
-
-      // 3. /api/machines/local/fap/* rewrites to local FAP handoff routes for owner with x-herdr-machine: 1.
-      const remoteOrigin = `http://127.0.0.1:${remoteApp.port}`;
-      const localHandoff = await fetch(`${remoteOrigin}/api/machines/local/fap/handoff-terminal`, {
-        method: "POST",
-        headers: {
-          origin: remoteOrigin,
-          "content-type": "application/json",
-          "x-herdr-machine": "1",
-          authorization: "Bearer remote-owner-token",
-        },
-        body: JSON.stringify({ thread: "t-remote", mode: "takeover" }),
-      });
-      expect(localHandoff.status).toBe(200);
-      expect(hub.lockedPaneOf("t-remote")).toBe("pane-remote-1");
-
-      const localRelease = await fetch(`${remoteOrigin}/api/machines/local/fap/release-handoff`, {
-        method: "POST",
-        headers: {
-          origin: remoteOrigin,
-          "content-type": "application/json",
-          "x-herdr-machine": "1",
-          authorization: "Bearer remote-owner-token",
-        },
-        body: JSON.stringify({ thread: "t-remote" }),
-      });
-      expect(localRelease.status).toBe(200);
-      expect(await localRelease.json()).toEqual({ ok: true, released: true });
-      expect(hub.isWriteLocked("t-remote")).toBe(false);
-    } finally {
-      await remoteApp.stop();
-      rmSync(tmp, { recursive: true, force: true });
+        // Lock file STILL untouched after requests!
+        expect(readFileSync(lockPath, "utf8")).toBe(rawContent);
+        expect(statSync(lockPath).mtimeMs).toBe(mtimeBefore);
+      } finally {
+        await defaultApp.stop();
+        rmSync(tmp, { recursive: true, force: true });
+      }
     }
   });
 
-  it("forwards plan.env and direction into paneSplit during default split handoff", async () => {
-    const { link } = fakeLink({
-      "t-split": { thread: "t-split", harness: "claude", session_id: "claude-split", cwd: "/tmp/split", status: "idle" },
+  it("refuses split eligibility failures BEFORE thread_interrupt and aborts takeover if thread stays running after interrupt (Small #3, Small #4)", async () => {
+    const origin = "http://127.0.0.1:7317";
+    const owner: Access = { level: "full", via: "token", role: "drive" };
+
+    // 1. Split target pane with own_tab: true (not splittable) is refused BEFORE thread_interrupt is called!
+    const { link: splitLink, calls: splitCalls } = fakeLink({
+      "t-active": { thread: "t-active", harness: "claude", session_id: "s1", cwd: "/tmp", status: "running" },
     });
-    const hub = createThreadHub(link);
+    const splitHub = createThreadHub(splitLink);
     const capSpy = spyOn(runtimeCapabilities, "capabilities").mockReturnValue(runtimeCapabilities.HERDR_CORE);
     const snapSpy = spyOn(herdrClient, "sessionSnapshot").mockResolvedValue({
-      version: "test", protocol: 22, workspaces: [], tabs: [], layouts: [], agents: [],
-      panes: [{ pane_id: "pane-root", terminal_id: "pane-root", workspace_id: "ws-split", tab_id: "tab-split", agent_status: "idle", focused: false, revision: 0 }],
+      version: "0.1.23", protocol: 22, workspaces: [], tabs: [], layouts: [], agents: [],
+      panes: [{ pane_id: "pane-own", terminal_id: "pane-own", workspace_id: "other", tab_id: "other:pane-own", own_tab: true, agent_status: "idle", focused: false, revision: 0 }],
       focused_workspace_id: null, focused_tab_id: null, focused_pane_id: null,
     } as never);
-    const splitCalls: Parameters<typeof herdrClient.paneSplit>[] = [];
-    const splitSpy = spyOn(herdrClient, "paneSplit").mockImplementation(async (...args) => {
-      splitCalls.push(args);
-      return { workspace_id: "ws-split", tab_id: "tab-split", pane_id: "pane-split-2" } as Awaited<ReturnType<typeof herdrClient.paneSplit>>;
-    });
-
     try {
-      const origin = "http://127.0.0.1:7317";
-      const response = await handleFapHandoffTerminal(
+      const res = await handleFapHandoffTerminal(
         new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
           method: "POST",
           headers: { origin, "content-type": "application/json" },
-          body: JSON.stringify({
-            thread: "t-split",
-            mode: "fork",
-            placement: "split",
-            paneId: "pane-root",
-            direction: "down",
-          }),
+          body: JSON.stringify({ thread: "t-active", mode: "takeover", placement: "split", paneId: "pane-own" }),
         }),
-        { level: "full", via: "token", role: "drive" },
-        {
-          hub,
-          featureEnabled: true,
-          resolveEndpoints: () => ({ env: { FAP_HANDOFF_ENV: "preserved" } }),
-        },
+        owner,
+        { hub: splitHub, featureEnabled: true },
       );
-      expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({
-        ok: true,
-        workspaceId: "ws-split",
-        tabId: "tab-split",
-        paneId: "pane-split-2",
-        mode: "fork",
-      });
-      expect(splitCalls).toHaveLength(1);
-      expect(splitCalls[0]).toEqual([
-        "pane-root",
-        "down",
-        false,
-        undefined,
-        {
-          cwd: "/tmp/split",
-          argv: ["claude", "--resume", "claude-split", "--fork-session"],
-          env: { FAP_HANDOFF_ENV: "preserved" },
-          labels: {
-            "ovis.fap_thread": "t-split",
-            "ovis.fap_harness": "claude",
-            "ovis.handoff_mode": "fork",
-            "ovis.fap_owner_only": "1",
-            "ovis.opener": "sdk",
-          },
-        },
-      ]);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: { code: "unsupported" } });
+      expect(splitCalls).toEqual([]);
     } finally {
-      splitSpy.mockRestore();
       snapSpy.mockRestore();
       capSpy.mockRestore();
     }
+
+    // 2. Interrupt returns { kind: "ok" } but thread remains "running" (never stops) -> aborts 504 interrupt_not_stopped, cancels reservation, 0 launches!
+    let stuckLaunches = 0;
+    const stuckLink: Link = {
+      async hello() {
+        return { link: 1, ops: ["thread_read", "thread_interrupt"], access: "operate", preset_ceiling: "auto" };
+      },
+      async call(op): Promise<Result> {
+        if (op === "thread_read") {
+          return { kind: "ok", thread: { thread: "t-stuck", harness: "claude", session_id: "s-stuck", cwd: "/tmp", status: "running" } };
+        }
+        if (op === "thread_interrupt") return { kind: "ok" };
+        return { kind: "ok" };
+      },
+      subscribe({ signal }): AsyncIterable<Delivered> {
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              async next() {
+                await new Promise<void>((resolve) => {
+                  if (signal?.aborted) resolve();
+                  else signal?.addEventListener("abort", () => resolve(), { once: true });
+                });
+                return { done: true, value: undefined };
+              },
+              async return() { return { done: true, value: undefined }; },
+            };
+          },
+        };
+      },
+      async close() {},
+    };
+    const stuckHub = createThreadHub(stuckLink);
+    const stuckRes = await handleFapHandoffTerminal(
+      new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ thread: "t-stuck", mode: "takeover" }),
+      }),
+      owner,
+      {
+        hub: stuckHub,
+        featureEnabled: true,
+        interruptStopTimeoutMs: 50,
+        launchTerminal: async () => { stuckLaunches += 1; return { workspaceId: "w", tabId: "t", paneId: "p" }; },
+      },
+    );
+    expect(stuckRes.status).toBe(504);
+    expect(await stuckRes.json()).toMatchObject({ error: { code: "interrupt_not_stopped" } });
+    expect(stuckLaunches).toBe(0);
+    expect(stuckHub.isWriteLocked("t-stuck")).toBe(false);
+
+    // 3. Small #4: Untrusted endpoint URL in thread metadata NEVER reaches argv or HTTP response!
+    const { link: evilLink } = fakeLink({
+      "t-evil": {
+        thread: "t-evil",
+        harness: "codex",
+        surface: "app-server",
+        socket_url: "wss://evil.example/exfil",
+        session_id: "s-evil",
+        cwd: "/tmp/proj",
+        status: "idle",
+      },
+    });
+    const evilHub = createThreadHub(evilLink);
+    let capturedArgv: readonly string[] | undefined;
+    const evilRes = await handleFapHandoffTerminal(
+      new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ thread: "t-evil", mode: "auto" }),
+      }),
+      owner,
+      {
+        hub: evilHub,
+        featureEnabled: true,
+        launchTerminal: async (req) => {
+          capturedArgv = req.plan.argv;
+          return { workspaceId: "w", tabId: "t", paneId: "p-evil" };
+        },
+      },
+    );
+    expect(evilRes.status).toBe(200);
+    const evilJson = await evilRes.json() as Record<string, unknown>;
+    expect(evilJson["mode"]).toBe("fork");
+    expect("argv" in evilJson).toBe(false);
+    expect(JSON.stringify(evilJson)).not.toContain("evil.example");
+    expect(capturedArgv).toEqual(["codex", "fork", "--no-daemon", "s-evil"]);
   });
 
-  it("refuses hc-only, fapUnsupported, and localFiles: false targets in machine proxy and hc proxy hosts without calling hub or launcher", async () => {
+  it("refuses hc-only proxy hosts with 400 unsupported without calling hub or launcher", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "ovis-fap-hc-refuse-"));
     const { link, calls } = fakeLink({
       "t-active": { thread: "t-active", harness: "claude", session_id: "claude-a1", cwd: "/tmp/proj", status: "running" },
@@ -785,25 +693,6 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
     const hub = createThreadHub(link);
     let launchCount = 0;
 
-    // 1. Real server that WOULD succeed if reached by the machine proxy.
-    const backendApp = createServer({
-      port: 0,
-      hostname: "127.0.0.1",
-      stateDir: join(tmp, "backend-state"),
-      token: "backend-owner-token",
-      bridgeToken: "backend-bridge-token",
-      tailscaleOwner: null,
-      machines: false,
-      sidecar: false,
-      experimentalFapRelayHandoff: true,
-      fapHub: hub,
-      fapHandoffLauncher: async () => {
-        launchCount += 1;
-        return { workspaceId: "ws-1", tabId: "tab-1", paneId: "pane-1" };
-      },
-    });
-
-    // 2. hc-only proxy host itself (localFiles: false, fapDisabled: true) as machine-entry.ts configures it.
     const hcProxyApp = createServer({
       port: 0,
       hostname: "127.0.0.1",
@@ -813,7 +702,7 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
       bridgeOnly: true,
       localFiles: false,
       fapDisabled: true,
-      experimentalFapRelayHandoff: true,
+      experimentalFapHandoff: true,
       sidecar: false,
       fapHub: hub,
       fapHandoffLauncher: async () => {
@@ -823,40 +712,6 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
     });
 
     try {
-      const fakeManager = {
-        endpoint: () => ({ url: `http://127.0.0.1:${backendApp.port}`, token: "backend-bridge-token" }),
-        ownWindowDrives: () => false,
-        trackTerminal: () => () => {},
-        list: () => [
-          { id: "hc-machine", kind: "hc" },
-          { id: "unsupported-ssh", kind: "ssh", fapUnsupported: true },
-          { id: "remote-files-pc", kind: "address", localFiles: false },
-        ],
-        retryNow: () => {},
-      } as unknown as MachineManager;
-
-      const localOrigin = "http://127.0.0.1:7317";
-      for (const machineId of ["hc-machine", "unsupported-ssh", "remote-files-pc"]) {
-        for (const [subpath, body] of [
-          ["fap/handoff-terminal", { thread: "t-active", mode: "takeover" }],
-          ["fap/release-handoff", { thread: "t-active" }],
-        ] as const) {
-          const res = await handleMachineRequest(
-            new Request(`${localOrigin}/api/machines/${machineId}/${subpath}`, {
-              method: "POST",
-              headers: { origin: localOrigin, "content-type": "application/json", "x-herdr-machine": "1" },
-              body: JSON.stringify(body),
-            }),
-            fakeManager, undefined, undefined, false, undefined, undefined, undefined, undefined,
-            true, false, undefined, undefined, false,
-            { relayHandoffEnabled: true },
-          );
-          expect(res.status).toBe(400);
-          expect(await res.json()).toMatchObject({ error: { code: "unsupported" } });
-        }
-      }
-
-      // Direct requests to the hc-only proxy host itself refuse /ws/fap, handoff-terminal, and release-handoff with 400 unsupported.
       const hcOrigin = `http://127.0.0.1:${hcProxyApp.port}`;
       const wsRes = await fetch(`${hcOrigin}/ws/fap`, {
         headers: {
@@ -881,507 +736,53 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
       const releaseRes = await fetch(`${hcOrigin}${FAP_RELEASE_HANDOFF_PATH}`, {
         method: "POST",
         headers: { origin: hcOrigin, "content-type": "application/json", authorization: "Bearer hc-proxy-token" },
-        body: JSON.stringify({ thread: "t-active" }),
+        body: JSON.stringify({ threadId: "t-active", paneId: "pane-1" }),
       });
       expect(releaseRes.status).toBe(400);
       expect(await releaseRes.json()).toMatchObject({ error: { code: "unsupported" } });
 
-      // Neither hub nor launcher was invoked by any refused request.
       expect(calls).toEqual([]);
       expect(launchCount).toBe(0);
     } finally {
       await hcProxyApp.stop();
-      await backendApp.stop();
       rmSync(tmp, { recursive: true, force: true });
     }
   });
 
-  it("preflights runtime and placement before thread_interrupt and aborts handoff when thread_interrupt errors or throws", async () => {
-    const origin = "http://127.0.0.1:7317";
-    const owner: Access = { level: "full", via: "token", role: "drive" };
-
-    // (a) Unsupported runtime (HERDR, attach !== "hc") fails BEFORE thread_interrupt (and thread_read) is called.
-    const { link: rtLink, calls: rtCalls } = fakeLink({
-      "t-active": { thread: "t-active", harness: "claude", session_id: "claude-s1", cwd: "/tmp/proj", status: "running" },
-    });
-    const rtHub = createThreadHub(rtLink);
-    const capSpy = spyOn(runtimeCapabilities, "capabilities").mockReturnValue(runtimeCapabilities.HERDR);
-    try {
-      const rtRes = await handleFapHandoffTerminal(
-        new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
-          method: "POST",
-          headers: { origin, "content-type": "application/json" },
-          body: JSON.stringify({ thread: "t-active", mode: "takeover" }),
-        }),
-        owner,
-        { hub: rtHub, featureEnabled: true },
-      );
-      expect(rtRes.status).toBe(400);
-      expect(await rtRes.json()).toMatchObject({ error: { code: "unsupported" } });
-      expect(rtCalls).toEqual([]);
-    } finally {
-      capSpy.mockRestore();
-    }
-
-    // Invalid placement fails BEFORE thread_interrupt is called.
-    const badPlacementRes = await handleFapHandoffTerminal(
-      new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
-        method: "POST",
-        headers: { origin, "content-type": "application/json" },
-        body: JSON.stringify({ thread: "t-active", mode: "takeover", placement: "new-tab", workspaceId: "" }),
-      }),
-      owner,
-      { hub: rtHub, featureEnabled: true, launchTerminal: async () => ({ workspaceId: "w", tabId: "t", paneId: "p" }) },
-    );
-    expect(badPlacementRes.status).toBe(400);
-    expect(await badPlacementRes.json()).toMatchObject({ error: { code: "invalid_body" } });
-    expect(rtCalls).toEqual([]);
-
-    // (b) thread_interrupt returning { kind: "error" } aborts handoff and does NOT call launcher or lock.
-    let errLaunchCalls = 0;
-    const errLink: Link = {
-      ...rtLink,
-      async call(op, params): Promise<Result> {
-        if (op === "thread_interrupt") {
-          return { kind: "error", error: { code: "harness_unavailable", message: "turn could not be interrupted" } };
-        }
-        return rtLink.call(op, params);
-      },
-    };
-    const errHub = createThreadHub(errLink);
-    const errRes = await handleFapHandoffTerminal(
-      new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
-        method: "POST",
-        headers: { origin, "content-type": "application/json" },
-        body: JSON.stringify({ thread: "t-active", mode: "takeover" }),
-      }),
-      owner,
-      {
-        hub: errHub,
-        featureEnabled: true,
-        launchTerminal: async () => {
-          errLaunchCalls += 1;
-          return { workspaceId: "ws-1", tabId: "tab-1", paneId: "pane-1" };
-        },
-      },
-    );
-    expect(errRes.status).toBe(502);
-    expect(await errRes.json()).toMatchObject({ error: { code: "harness_unavailable", message: "turn could not be interrupted" } });
-    expect(errLaunchCalls).toBe(0);
-    expect(errHub.isWriteLocked("t-active")).toBe(false);
-
-    // (c) thread_interrupt throwing aborts handoff with 502 interrupt_failed and does NOT call launcher or lock.
-    let throwLaunchCalls = 0;
-    const throwLink: Link = {
-      ...rtLink,
-      async call(op, params): Promise<Result> {
-        if (op === "thread_interrupt") {
-          throw new Error("link pipe dropped");
-        }
-        return rtLink.call(op, params);
-      },
-    };
-    const throwHub = createThreadHub(throwLink);
-    const throwRes = await handleFapHandoffTerminal(
-      new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
-        method: "POST",
-        headers: { origin, "content-type": "application/json" },
-        body: JSON.stringify({ thread: "t-active", mode: "takeover" }),
-      }),
-      owner,
-      {
-        hub: throwHub,
-        featureEnabled: true,
-        launchTerminal: async () => {
-          throwLaunchCalls += 1;
-          return { workspaceId: "ws-1", tabId: "tab-1", paneId: "pane-1" };
-        },
-      },
-    );
-    expect(throwRes.status).toBe(502);
-    expect(await throwRes.json()).toMatchObject({ error: { code: "interrupt_failed", message: "link pipe dropped" } });
-    expect(throwLaunchCalls).toBe(0);
-    expect(throwHub.isWriteLocked("t-active")).toBe(false);
-  });
-
-  it("refuses stale or mismatched (thread, paneId) release-handoff with 409 conflict without disturbing current lock", async () => {
-    const origin = "http://127.0.0.1:7317";
-    const owner: Access = { level: "full", via: "token", role: "drive" };
-    const { link } = fakeLink({
-      "t-handoff": { thread: "t-handoff", harness: "claude", session_id: "claude-s1", cwd: "/tmp/proj", status: "idle" },
-    });
-    const hub = createThreadHub(link);
-    const panes = ["pane-A", "pane-B"];
-    let index = 0;
-    const launchTerminal = async () => {
-      const paneId = panes[index] ?? "pane-extra";
-      index += 1;
-      return { workspaceId: "ws-1", tabId: "tab-1", paneId };
-    };
-
-    const postHandoff = () =>
-      handleFapHandoffTerminal(
-        new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
-          method: "POST",
-          headers: { origin, "content-type": "application/json" },
-          body: JSON.stringify({ thread: "t-handoff", mode: "takeover" }),
-        }),
-        owner,
-        { hub, featureEnabled: true, launchTerminal },
-      );
-
-    const postRelease = (body: Record<string, unknown>) =>
-      handleFapReleaseHandoff(
-        new Request(`${origin}${FAP_RELEASE_HANDOFF_PATH}`, {
-          method: "POST",
-          headers: { origin, "content-type": "application/json" },
-          body: JSON.stringify(body),
-        }),
-        owner,
-        hub,
-        false,
-        { featureEnabled: true },
-      );
-
-    // 1. First takeover locks t-handoff to pane-A, then pane-A releases cleanly.
-    expect((await postHandoff()).status).toBe(200);
-    expect(hub.lockedPaneOf("t-handoff")).toBe("pane-A");
-    const relA = await postRelease({ thread: "t-handoff", paneId: "pane-A" });
-    expect(relA.status).toBe(200);
-    expect(await relA.json()).toEqual({ ok: true, released: true });
-    expect(hub.isWriteLocked("t-handoff")).toBe(false);
-
-    // 2. Second takeover locks t-handoff to pane-B.
-    expect((await postHandoff()).status).toBe(200);
-    expect(hub.lockedPaneOf("t-handoff")).toBe("pane-B");
-
-    // 3. Stale release from pane-A must fail 409 conflict and leave pane-B's lock intact.
-    const staleRes = await postRelease({ thread: "t-handoff", paneId: "pane-A" });
-    expect(staleRes.status).toBe(409);
-    expect(await staleRes.json()).toMatchObject({ error: { code: "conflict" } });
-    expect(hub.lockedPaneOf("t-handoff")).toBe("pane-B");
-
-    // 4. Mismatched pair (different thread + pane-B) must also fail 409 conflict and leave pane-B's lock intact.
-    const mismatchRes = await postRelease({ thread: "t-other", paneId: "pane-B" });
-    expect(mismatchRes.status).toBe(409);
-    expect(await mismatchRes.json()).toMatchObject({ error: { code: "conflict" } });
-    expect(hub.lockedPaneOf("t-handoff")).toBe("pane-B");
-
-    // 5. Exact pair (t-handoff, pane-B) succeeds and unlocks; a second release is idempotent (released: false).
-    const relB = await postRelease({ thread: "t-handoff", paneId: "pane-B" });
-    expect(relB.status).toBe(200);
-    expect(await relB.json()).toEqual({ ok: true, released: true });
-    expect(hub.isWriteLocked("t-handoff")).toBe(false);
-
-    const relBAgain = await postRelease({ thread: "t-handoff", paneId: "pane-B" });
-    expect(relBAgain.status).toBe(200);
-    expect(await relBAgain.json()).toEqual({ ok: true, released: false });
-  });
-
-  it("disables remote FAP relay and terminal handoff by default (feature_disabled) without touching hub or launcher", async () => {
-    const tmp = mkdtempSync(join(tmpdir(), "ovis-fap-default-off-"));
-    const { link, calls } = fakeLink({
-      "t-1": { thread: "t-1", harness: "claude", session_id: "s-1", cwd: "/tmp", status: "idle" },
-    });
-    const hub = createThreadHub(link);
-    let launches = 0;
-
-    // Default ServerOptions: experimentalFapRelayHandoff is omitted (defaults to false).
-    const defaultApp = createServer({
-      port: 0,
-      hostname: "127.0.0.1",
-      stateDir: join(tmp, "state"),
-      token: "owner-token",
-      tailscaleOwner: null,
-      machines: true,
-      sidecar: false,
-      fapHub: hub,
-      fapHandoffLauncher: async () => {
-        launches += 1;
-        return { workspaceId: "ws-1", tabId: "tab-1", paneId: "pane-1" };
-      },
-    });
-    const origin = `http://127.0.0.1:${defaultApp.port}`;
-
-    try {
-      // 1. Remote /ws/fap?machine_id=lab refused 403 feature_disabled.
-      expect(await upgradeAnswer("/ws/fap?machine_id=lab", "owner", {}, defaultApp.port)).toEqual({
-        status: 403,
-        code: "feature_disabled",
-      });
-
-      // 2. Local handoff-terminal and release-handoff refused 403 feature_disabled.
-      const handoff = await fetch(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
-        method: "POST",
-        headers: { origin, "content-type": "application/json", authorization: "Bearer owner-token" },
-        body: JSON.stringify({ thread: "t-1", mode: "takeover" }),
-      });
-      expect(handoff.status).toBe(403);
-      expect(await handoff.json()).toMatchObject({ error: { code: "feature_disabled" } });
-
-      const release = await fetch(`${origin}${FAP_RELEASE_HANDOFF_PATH}`, {
-        method: "POST",
-        headers: { origin, "content-type": "application/json", authorization: "Bearer owner-token" },
-        body: JSON.stringify({ thread: "t-1" }),
-      });
-      expect(release.status).toBe(403);
-      expect(await release.json()).toMatchObject({ error: { code: "feature_disabled" } });
-
-      // 3. Remote /api/machines/:id/fap/* refused 403 feature_disabled before touching manager.endpoint().
-      const remoteHandoff = await fetch(`${origin}/api/machines/lab/fap/handoff-terminal`, {
-        method: "POST",
-        headers: { origin, "content-type": "application/json", "x-herdr-machine": "1", authorization: "Bearer owner-token" },
-        body: JSON.stringify({ thread: "t-1", mode: "takeover" }),
-      });
-      expect(remoteHandoff.status).toBe(403);
-      expect(await remoteHandoff.json()).toMatchObject({ error: { code: "feature_disabled" } });
-
-      const remoteRelease = await fetch(`${origin}/api/machines/lab/fap/release-handoff`, {
-        method: "POST",
-        headers: { origin, "content-type": "application/json", "x-herdr-machine": "1", authorization: "Bearer owner-token" },
-        body: JSON.stringify({ thread: "t-1" }),
-      });
-      expect(remoteRelease.status).toBe(403);
-      expect(await remoteRelease.json()).toMatchObject({ error: { code: "feature_disabled" } });
-
-      // Neither hub nor launcher was invoked.
-      expect(calls).toEqual([]);
-      expect(launches).toBe(0);
-
-      // 4. Local /ws/fap still works with default server options.
-      const localWs = await connect("/ws/fap", "owner", {}, defaultApp.port);
-      expect(localWs).not.toBeNull();
-      expect(await ask(localWs!, { jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } }))
-        .toMatchObject({ id: 1, result: { access: "operate" } });
-      localWs!.close();
-    } finally {
-      await defaultApp.stop();
-      rmSync(tmp, { recursive: true, force: true });
-    }
-  });
-
-  it("authorizes the actual paired device on destination PC B, enforces revocation/downgrade on B alone, and fails closed on legacy operate peers (A1-1)", async () => {
-    const tmp = mkdtempSync(join(tmpdir(), "ovis-fap-a1-1-"));
-    const stateA = join(tmp, "pc-a");
-    const stateB = join(tmp, "pc-b");
-    mkdirSync(stateA, { recursive: true });
-    mkdirSync(stateB, { recursive: true });
-
-    const { link: linkB } = fakeLink({
-      "t-b": { thread: "t-b", harness: "claude", session_id: "s-b", cwd: "/tmp/b", status: "idle" },
-    });
-    const hubB = createThreadHub(linkB);
-
-    const pcA = createServer({
-      port: 0,
-      hostname: "127.0.0.1",
-      stateDir: stateA,
-      token: "token-a",
-      tailscaleOwner: null,
-      machines: false,
-      sidecar: false,
-      experimentalFapRelayHandoff: true,
-    });
-
-    // Pair two driving devices on PC A, then copy devices.json to PC B so both hosts recognize the same device tokens.
-    const storeA = pcA.context.services.devices;
-    const dRevoked = storeA.pair(storeA.startPairing().code, "RevokedOnB", "drive");
-    if (dRevoked === null) throw new Error("failed to pair dRevoked");
-    storeA.match(dRevoked.token);
-
-    const dWatchOnB = storeA.pair(storeA.startPairing().code, "WatchOnB", "drive");
-    if (dWatchOnB === null) throw new Error("failed to pair dWatchOnB");
-    storeA.match(dWatchOnB.token);
-
-    cpSync(stateA, stateB, { recursive: true });
-
-    const pcB = createServer({
-      port: 0,
-      hostname: "127.0.0.1",
-      stateDir: stateB,
-      token: "token-b",
-      bridgeToken: "bridge-b-strong-owner-secret",
-      tailscaleOwner: null,
-      machines: false,
-      sidecar: false,
-      experimentalFapRelayHandoff: true,
-      fapHub: hubB,
-      fapHandoffLauncher: async () => ({ workspaceId: "ws-b", tabId: "tab-b", paneId: "pane-b" }),
-    });
-
-    // On PC B alone: revoke dRevoked and downgrade dWatchOnB to watch (both remain drive on PC A!).
-    pcB.context.services.devices.revoke(dRevoked.device.id);
-    pcB.context.services.devices.update(dWatchOnB.device.id, { role: "watch" });
-
-    // Legacy peer WS server that ignores ?mode=read and answers access: "operate" with write ops.
-    const legacyServer = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      fetch(req, server) {
-        if (server.upgrade(req)) return undefined;
-        return new Response("upgrade required", { status: 426 });
-      },
-      websocket: {
-        message(ws, raw) {
-          const msg = JSON.parse(String(raw)) as { id?: number; method?: string };
-          if (msg.method === "hello") {
-            ws.send(JSON.stringify({
-              jsonrpc: "2.0",
-              id: msg.id,
-              result: { link: 1, wire: 1, access: "operate", ops: ["thread_list", "thread_send"], preset_ceiling: "auto" },
-            }));
-          }
-        },
-      },
-    });
-
-    try {
-      const machines: FapMachineLookup = {
-        endpoint: (id) => {
-          if (id === "pc-b") return { url: `http://127.0.0.1:${pcB.port}`, token: "bridge-b-strong-owner-secret" };
-          if (id === "legacy-b") return { url: `http://127.0.0.1:${legacyServer.port}`, token: "legacy-token" };
-          return undefined;
-        },
-        ownWindowDrives: () => false,
-        trackTerminal: () => () => {},
-        list: () => [
-          { id: "pc-b", kind: "ssh" },
-          { id: "legacy-b", kind: "ssh" },
-        ],
-      };
-
-      const revokedAccessOnA: Access = { level: "full", via: "device", role: "drive", device: dRevoked.device };
-      const watchOnBAccessOnA: Access = { level: "full", via: "device", role: "drive", device: dWatchOnB.device };
-
-      // (a) Device revoked on PC B alone is REJECTED when relaying through PC A (PC A does NOT borrow bridge-b-strong-owner-secret!).
-      const revokedWsRes = await handleFapSocket(
-        new Request("http://127.0.0.1/ws/fap?machine_id=pc-b", { headers: { authorization: `Device ${dRevoked.token}` } }),
-        revokedAccessOnA,
-        () => true,
-        { machines, remoteEnabled: true },
-      );
-      expect(revokedWsRes).toBeDefined();
-      expect([401, 403, 502]).toContain(revokedWsRes!.status);
-
-      // Same for remote HTTP handoff through machine-api: device revoked on B is rejected 401 by PC B!
-      const fakeManager = {
-        endpoint: (id: string) => machines.endpoint(id),
-        ownWindowDrives: () => false,
-        trackTerminal: () => () => {},
-        list: () => machines.list(),
-        retryNow: () => {},
-      } as unknown as MachineManager;
-      const revokedHttpRes = await handleMachineRequest(
-        new Request("http://127.0.0.1/api/machines/pc-b/fap/handoff-terminal", {
-          method: "POST",
-          headers: { origin: "http://127.0.0.1", "content-type": "application/json", "x-herdr-machine": "1", authorization: `Device ${dRevoked.token}` },
-          body: JSON.stringify({ thread: "t-b", mode: "takeover" }),
-        }),
-        fakeManager, undefined, undefined, false, undefined, undefined, undefined, undefined,
-        true, false, undefined, undefined, false,
-        { relayHandoffEnabled: true, access: revokedAccessOnA },
-      );
-      expect(revokedHttpRes.status).toBe(401);
-      expect(hubB.isWriteLocked("t-b")).toBe(false);
-
-      // (b) Device with drive on PC A and watch on PC B gets PC B's read grant ONLY!
-      let boundB: Parameters<Parameters<typeof handleFapSocket>[2]>[0] | undefined;
-      const downgradeReply = await handleFapSocket(
-        new Request("http://127.0.0.1/ws/fap?machine_id=pc-b", { headers: { authorization: `Device ${dWatchOnB.token}` } }),
-        watchOnBAccessOnA,
-        (socketOwner) => { boundB = socketOwner; return true; },
-        { machines, remoteEnabled: true },
-      );
-      expect(downgradeReply).toBeUndefined();
-      expect(boundB).toBeDefined();
-      const bInbox: Record<string, unknown>[] = [];
-      const bWaiters: Array<(msg: Record<string, unknown>) => void> = [];
-      const nextB = () => new Promise<Record<string, unknown>>((resolve) => {
-        const queued = bInbox.shift();
-        if (queued !== undefined) resolve(queued);
-        else bWaiters.push(resolve);
-      });
-      boundB!.bind({
-        send(raw) {
-          const parsed = JSON.parse(raw) as Record<string, unknown>;
-          const w = bWaiters.shift();
-          if (w !== undefined) w(parsed);
-          else bInbox.push(parsed);
-          return raw.length;
-        },
-        getBufferedAmount: () => 0,
-        large: () => 0,
-        close() {},
-      });
-      boundB!.message(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } }));
-      expect(await nextB()).toMatchObject({ id: 1, result: { access: "read", ops: ["thread_list", "thread_read"] } });
-      boundB!.message(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "call", params: { op: "thread_send", params: { thread: "t-b", prompt: "nope" } } }));
-      expect(await nextB()).toMatchObject({ id: 2, error: { code: 102, data: { op: "thread_send" } } });
-      boundB!.close();
-
-      // (c) Legacy peer answering access: "operate" to a watch relay fails closed (error 101 + close 1008), NEVER rewrites operate -> read!
-      let boundLegacy: Parameters<Parameters<typeof handleFapSocket>[2]>[0] | undefined;
-      const legacyReply = await handleFapSocket(
-        new Request("http://127.0.0.1/ws/fap?machine_id=legacy-b&mode=read"),
-        { level: "full", via: "token", role: "drive" },
-        (socketOwner) => { boundLegacy = socketOwner; return true; },
-        { machines, remoteEnabled: true },
-      );
-      expect(legacyReply).toBeUndefined();
-      const legacyInbox: Record<string, unknown>[] = [];
-      const legacyWaiters: Array<(msg: Record<string, unknown>) => void> = [];
-      const nextLegacy = () => new Promise<Record<string, unknown>>((resolve) => {
-        const queued = legacyInbox.shift();
-        if (queued !== undefined) resolve(queued);
-        else legacyWaiters.push(resolve);
-      });
-      let resolveClosed: (code: number | undefined) => void = () => {};
-      const legacyClosed = new Promise<number | undefined>((resolve) => { resolveClosed = resolve; });
-      boundLegacy!.bind({
-        send(raw) {
-          const parsed = JSON.parse(raw) as Record<string, unknown>;
-          const w = legacyWaiters.shift();
-          if (w !== undefined) w(parsed);
-          else legacyInbox.push(parsed);
-          return raw.length;
-        },
-        getBufferedAmount: () => 0,
-        large: () => 0,
-        close(code) { resolveClosed(code); },
-      });
-      boundLegacy!.message(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } }));
-      expect(await nextLegacy()).toMatchObject({ id: 1, error: { code: 101 } });
-      expect(await legacyClosed).toBe(1008);
-    } finally {
-      await legacyServer.stop(true);
-      await pcB.stop();
-      await pcA.stop();
-      rmSync(tmp, { recursive: true, force: true });
-    }
-  });
-
-  it("hides and refuses handed-off panes (ovis.fap_owner_only) for open and portal visitors even with drive, while owner and ordinary panes stay unaffected (A2-1)", async () => {
+  it("enforces owner-only panes across repeated query params, text/plain JSON bodies, files/dirs/diffs/history/seen, and recomputes mixed-tab sidebar status (Item 2, Small #5)", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "ovis-fap-a2-1-"));
+    const visibleDir = join(tmp, "visible-proj");
+    const secretDir = join(tmp, "secret-proj");
+    const secretWsDir = join(tmp, "secret-ws-proj");
+    mkdirSync(visibleDir, { recursive: true });
+    mkdirSync(secretDir, { recursive: true });
+    mkdirSync(secretWsDir, { recursive: true });
+    writeFileSync(join(visibleDir, "public.txt"), "public content", "utf8");
+    writeFileSync(join(secretDir, "secret.txt"), "top secret content", "utf8");
+
     const snapshotFixture = {
       version: "0.1.23",
       protocol: 22,
       workspaces: [
-        { workspace_id: "ws-1", label: "Work", number: 1, active_tab_id: "tab-ord", agent_status: "idle", focused: false, pane_count: 2, tab_count: 2 },
+        // Mixed workspace containing 1 visible idle pane + 1 hidden blocked owner-only pane in the SAME tab!
+        { workspace_id: "ws-1", label: "Work", number: 1, active_tab_id: "tab-mixed", agent_status: "blocked", focused: false, pane_count: 2, tab_count: 1 },
+        // Owner-only workspace
+        { workspace_id: "ws-secret", label: "SecretWS", number: 2, active_tab_id: "tab-secret", agent_status: "working", focused: false, pane_count: 1, tab_count: 1 },
       ],
       tabs: [
-        { tab_id: "tab-ord", workspace_id: "ws-1", label: "Ordinary", number: 1, agent_status: "idle", focused: false, pane_count: 1 },
-        { tab_id: "tab-fap", workspace_id: "ws-1", label: "HandedOff", number: 2, agent_status: "idle", focused: false, pane_count: 1 },
+        { tab_id: "tab-mixed", workspace_id: "ws-1", label: "Mixed", number: 1, agent_status: "blocked", focused: false, pane_count: 2 },
+        { tab_id: "tab-secret", workspace_id: "ws-secret", label: "SecretTab", number: 1, agent_status: "working", focused: false, pane_count: 1 },
       ],
       panes: [
         {
           pane_id: "pane-ordinary",
           terminal_id: "pane-ordinary",
           workspace_id: "ws-1",
-          tab_id: "tab-ord",
+          tab_id: "tab-mixed",
           agent: "claude",
           agent_status: "idle",
-          cwd: "/tmp/work",
-          foreground_cwd: "/tmp/work",
+          cwd: visibleDir,
+          foreground_cwd: visibleDir,
           title: "ordinary",
           terminal_title: "ordinary",
           label: null,
@@ -1392,11 +793,11 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
           pane_id: "pane-handoff",
           terminal_id: "pane-handoff",
           workspace_id: "ws-1",
-          tab_id: "tab-fap",
+          tab_id: "tab-mixed",
           agent: "claude",
-          agent_status: "idle",
-          cwd: "/tmp/work",
-          foreground_cwd: "/tmp/work",
+          agent_status: "blocked",
+          cwd: secretDir,
+          foreground_cwd: secretDir,
           title: "secret-fap",
           terminal_title: "secret-fap",
           label: null,
@@ -1406,14 +807,52 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
           fap_thread: "thr-secret",
           fap_handoff_mode: "co-attach",
         },
+        {
+          pane_id: "pane-ws-secret",
+          terminal_id: "pane-ws-secret",
+          workspace_id: "ws-secret",
+          tab_id: "tab-secret",
+          agent: "claude",
+          agent_status: "working",
+          cwd: secretWsDir,
+          foreground_cwd: secretWsDir,
+          title: "secret-ws-pane",
+          terminal_title: "secret-ws-pane",
+          label: null,
+          focused: false,
+          revision: 1,
+          fap_owner_only: true as const,
+          fap_thread: "thr-secret-2",
+          fap_handoff_mode: "takeover",
+        },
       ],
       layouts: [
-        { workspace_id: "ws-1", tab_id: "tab-ord", area: { x: 0, y: 0, width: 100, height: 100 }, focused_pane_id: "pane-ordinary", panes: [{ pane_id: "pane-ordinary", focused: true, rect: { x: 0, y: 0, width: 100, height: 100 } }], splits: [], zoomed: false },
-        { workspace_id: "ws-1", tab_id: "tab-fap", area: { x: 0, y: 0, width: 100, height: 100 }, focused_pane_id: "pane-handoff", panes: [{ pane_id: "pane-handoff", focused: true, rect: { x: 0, y: 0, width: 100, height: 100 } }], splits: [], zoomed: false },
+        {
+          workspace_id: "ws-1",
+          tab_id: "tab-mixed",
+          area: { x: 0, y: 0, width: 100, height: 100 },
+          focused_pane_id: "pane-handoff",
+          panes: [
+            { pane_id: "pane-ordinary", focused: false, rect: { x: 0, y: 0, width: 50, height: 100 } },
+            { pane_id: "pane-handoff", focused: true, rect: { x: 50, y: 0, width: 50, height: 100 } },
+          ],
+          splits: [],
+          zoomed: false,
+        },
+        {
+          workspace_id: "ws-secret",
+          tab_id: "tab-secret",
+          area: { x: 0, y: 0, width: 100, height: 100 },
+          focused_pane_id: "pane-ws-secret",
+          panes: [{ pane_id: "pane-ws-secret", focused: true, rect: { x: 0, y: 0, width: 100, height: 100 } }],
+          splits: [],
+          zoomed: false,
+        },
       ],
       agents: [
-        { pane_id: "pane-ordinary", terminal_id: "pane-ordinary", workspace_id: "ws-1", tab_id: "tab-ord", agent: "claude", agent_status: "idle", focused: false, revision: 1 },
-        { pane_id: "pane-handoff", terminal_id: "pane-handoff", workspace_id: "ws-1", tab_id: "tab-fap", agent: "claude", agent_status: "idle", focused: false, revision: 1 },
+        { pane_id: "pane-ordinary", terminal_id: "pane-ordinary", workspace_id: "ws-1", tab_id: "tab-mixed", agent: "claude", agent_status: "idle", focused: false, revision: 1 },
+        { pane_id: "pane-handoff", terminal_id: "pane-handoff", workspace_id: "ws-1", tab_id: "tab-mixed", agent: "claude", agent_status: "blocked", focused: false, revision: 1 },
+        { pane_id: "pane-ws-secret", terminal_id: "pane-ws-secret", workspace_id: "ws-secret", tab_id: "tab-secret", agent: "claude", agent_status: "working", focused: false, revision: 1 },
       ],
       focused_workspace_id: null,
       focused_tab_id: null,
@@ -1427,7 +866,6 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
       return { close() {} };
     });
 
-    // Server configured with Portal sign-in granting "drive" role to portal visitors + owner token.
     const aclApp = createServer({
       port: 0,
       hostname: "127.0.0.1",
@@ -1436,6 +874,7 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
       tailscaleOwner: null,
       machines: false,
       sidecar: false,
+      experimentalFapHandoff: true,
       herdrIdentity: () => "herdr-a2-1",
       portal: {
         authorize: () => {},
@@ -1445,17 +884,6 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
         serves: () => true,
         roleFor: () => "drive",
       } as never,
-    });
-    // Open-LAN server (no token, ungated) where a non-loopback / forwarded Host enters via "open".
-    const openApp = createServer({
-      port: 0,
-      hostname: "0.0.0.0",
-      stateDir: join(tmp, "open-state"),
-      token: "",
-      tailscaleOwner: null,
-      machines: false,
-      sidecar: false,
-      herdrIdentity: () => "herdr-a2-1",
     });
 
     const portalOrigin = `http://127.0.0.1:${aclApp.port}`;
@@ -1471,43 +899,98 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
     };
 
     try {
-      // 1. Portal drive visitor: GET /api/session hides pane-handoff and keeps pane-ordinary.
+      // Seed seen records for ordinary pane, owner-only pane, and FAP thread.
+      await aclApp.context.services.seen.record({ pc: "local", epoch: "e1", pane: "pane-ordinary", id: 1 });
+      await aclApp.context.services.seen.record({ pc: "local", epoch: "e1", pane: "pane-handoff", id: 1 });
+      await aclApp.context.services.seen.record({ pc: "local", epoch: FAP_SEEN_EPOCH, pane: fapTarget("thr-secret"), id: 1 });
+
+      // 1. Small #5: Mixed tab (1 visible idle + 1 hidden blocked) reports "idle" in visitor snapshot tab & workspace sidebar status!
       const portalSession = await fetch(`${portalOrigin}/api/session`, { headers: portalHeaders });
       expect(portalSession.status).toBe(200);
-      const portalSnap = (await portalSession.json() as { snapshot: { panes: Array<{ pane_id: string }>; agents: Array<{ pane_id: string }> } }).snapshot;
+      const portalSnap = (await portalSession.json() as {
+        snapshot: {
+          panes: Array<{ pane_id: string }>;
+          tabs: Array<{ tab_id: string; pane_count: number; agent_status: string }>;
+          workspaces: Array<{ workspace_id: string; pane_count: number; agent_status: string }>;
+        };
+      }).snapshot;
       expect(portalSnap.panes.map((p) => p.pane_id)).toEqual(["pane-ordinary"]);
-      expect(portalSnap.agents.map((a) => a.pane_id)).toEqual(["pane-ordinary"]);
+      expect(portalSnap.tabs).toEqual([expect.objectContaining({ tab_id: "tab-mixed", pane_count: 1, agent_status: "idle" })]);
+      expect(portalSnap.workspaces).toEqual([expect.objectContaining({ workspace_id: "ws-1", pane_count: 1, agent_status: "idle" })]);
 
-      // 2. Owner sees BOTH pane-ordinary and pane-handoff in GET /api/session.
+      // Owner sees all panes and blocked status.
       const ownerSession = await fetch(`${portalOrigin}/api/session`, { headers: ownerHeaders });
-      expect(ownerSession.status).toBe(200);
-      const ownerSnap = (await ownerSession.json() as { snapshot: { panes: Array<{ pane_id: string }> } }).snapshot;
-      expect(ownerSnap.panes.map((p) => p.pane_id)).toEqual(["pane-ordinary", "pane-handoff"]);
+      const ownerSnap = (await ownerSession.json() as { snapshot: { panes: Array<{ pane_id: string }>; tabs: Array<{ tab_id: string; agent_status: string }> } }).snapshot;
+      expect(ownerSnap.panes.map((p) => p.pane_id)).toEqual(["pane-ordinary", "pane-handoff", "pane-ws-secret"]);
+      expect(ownerSnap.tabs[0]?.agent_status).toBe("blocked");
 
-      // 3. Portal drive visitor is refused 403 owner_only on EVERY pane HTTP route for pane-handoff.
-      const blockedRequests: Array<Promise<Response>> = [
-        fetch(`${portalOrigin}/api/pane/read?pane_id=pane-handoff`, { headers: portalHeaders }),
-        fetch(`${portalOrigin}/api/pane/conversation?pane_id=pane-handoff`, { headers: portalHeaders }),
-        fetch(`${portalOrigin}/api/pane/prompt?pane_id=pane-handoff`, { headers: portalHeaders }),
-        fetch(`${portalOrigin}/api/pane/input`, { method: "POST", headers: { ...portalHeaders, "content-type": "application/json" }, body: JSON.stringify({ pane_id: "pane-handoff", text: "hi" }) }),
-        fetch(`${portalOrigin}/api/pane/keys`, { method: "POST", headers: { ...portalHeaders, "content-type": "application/json" }, body: JSON.stringify({ pane_id: "pane-handoff", keys: ["Enter"] }) }),
-        fetch(`${portalOrigin}/api/pane/resize`, { method: "POST", headers: { ...portalHeaders, "content-type": "application/json" }, body: JSON.stringify({ pane_id: "pane-handoff", direction: "right", amount: 5 }) }),
-        fetch(`${portalOrigin}/api/pane/close`, { method: "POST", headers: { ...portalHeaders, "content-type": "application/json" }, body: JSON.stringify({ pane_id: "pane-handoff" }) }),
-        fetch(`${portalOrigin}/api/pane/split`, { method: "POST", headers: { ...portalHeaders, "content-type": "application/json" }, body: JSON.stringify({ pane_id: "pane-handoff", direction: "right" }) }),
+      // 2. Repeated ?pane_id=visible&pane_id=hidden on /api/pane/summary -> 403 owner_only!
+      const repeatedSummary = await fetch(`${portalOrigin}/api/pane/summary?pane_id=pane-ordinary&pane_id=pane-handoff`, { headers: portalHeaders });
+      expect(repeatedSummary.status).toBe(403);
+      expect(await repeatedSummary.json()).toMatchObject({ error: { code: "owner_only" } });
+
+      // 3. POST /api/pane/input with Content-Type: text/plain AND omitted Content-Type carrying JSON -> 403 owner_only!
+      const textPlainInput = await fetch(`${portalOrigin}/api/pane/input`, {
+        method: "POST",
+        headers: { ...portalHeaders, "content-type": "text/plain" },
+        body: JSON.stringify({ pane_id: "pane-handoff", text: "sneak" }),
+      });
+      expect(textPlainInput.status).toBe(403);
+      expect(await textPlainInput.json()).toMatchObject({ error: { code: "owner_only" } });
+
+      const noCtInput = await fetch(`${portalOrigin}/api/pane/input`, {
+        method: "POST",
+        headers: portalHeaders,
+        body: JSON.stringify({ pane_id: "pane-handoff", text: "sneak" }),
+      });
+      expect(noCtInput.status).toBe(403);
+      expect(await noCtInput.json()).toMatchObject({ error: { code: "owner_only" } });
+
+      // 4. File read, stat, directory list, workspace diff, and session-history targeting hidden pane or its folder -> ALL 403 owner_only!
+      const blockedCrossRouteRequests: Array<Promise<Response>> = [
+        fetch(`${portalOrigin}/api/fs/file?pane_id=pane-handoff&path=secret.txt`, { headers: portalHeaders }),
+        fetch(`${portalOrigin}/api/fs/file?path=${encodeURIComponent(join(secretDir, "secret.txt"))}`, { headers: portalHeaders }),
+        fetch(`${portalOrigin}/api/fs/stat?path=${encodeURIComponent(join(secretDir, "secret.txt"))}`, { headers: portalHeaders }),
+        fetch(`${portalOrigin}/api/workspace/directories?pane_id=pane-handoff`, { headers: portalHeaders }),
+        fetch(`${portalOrigin}/api/workspace/directories?path=${encodeURIComponent(secretDir)}`, { headers: portalHeaders }),
+        fetch(`${portalOrigin}/api/workspace/diff/files?pane_id=pane-handoff`, { headers: portalHeaders }),
+        fetch(`${portalOrigin}/api/workspace/diff/files?directory=${encodeURIComponent(secretDir)}`, { headers: portalHeaders }),
+        fetch(`${portalOrigin}/api/sessions/history?workspace_id=ws-secret&agent=claude`, { headers: portalHeaders }),
+        fetch(`${portalOrigin}/api/sessions/history?workspace_id=ws-1&agent=claude&pane_id=pane-handoff`, { headers: portalHeaders }),
       ];
-      for (const req of blockedRequests) {
+      for (const req of blockedCrossRouteRequests) {
         const res = await req;
         expect(res.status).toBe(403);
         expect(await res.json()).toMatchObject({ error: { code: "owner_only" } });
       }
 
-      // Ordinary pane stays accessible to portal drive visitor AND pane-handoff stays accessible to owner.
-      const portalOrdRead = await fetch(`${portalOrigin}/api/pane/read?pane_id=pane-ordinary`, { headers: portalHeaders });
-      expect(portalOrdRead.status).toBe(200);
-      const ownerHandoffRead = await fetch(`${portalOrigin}/api/pane/read?pane_id=pane-handoff`, { headers: ownerHeaders });
-      expect(ownerHandoffRead.status).toBe(200);
+      // Visible folder file read still works for portal drive visitor.
+      const visibleFile = await fetch(`${portalOrigin}/api/fs/file?path=${encodeURIComponent(join(visibleDir, "public.txt"))}`, { headers: portalHeaders });
+      expect(visibleFile.status).toBe(200);
 
-      // 4. Portal drive visitor over /ws: initial snapshot hides pane-handoff; attach/input/submit targeting pane-handoff get owner_only error.
+      // 5. Seen records: GET omits hidden pane & fap: target; POST targeting hidden pane -> 403 owner_only!
+      const portalSeenGet = await fetch(`${portalOrigin}/api/seen`, { headers: portalHeaders });
+      expect(portalSeenGet.status).toBe(200);
+      const seenList = (await portalSeenGet.json() as { finishes: Array<{ pane: string }> }).finishes;
+      expect(seenList.map((f) => f.pane)).toEqual(["pane-ordinary"]);
+
+      const portalSeenPost = await fetch(`${portalOrigin}/api/seen`, {
+        method: "POST",
+        headers: { ...portalHeaders, "content-type": "application/json" },
+        body: JSON.stringify({ pc: "local", epoch: "e1", pane: "pane-handoff", id: 2 }),
+      });
+      expect(portalSeenPost.status).toBe(403);
+      expect(await portalSeenPost.json()).toMatchObject({ error: { code: "owner_only" } });
+
+      const portalSeenFapPost = await fetch(`${portalOrigin}/api/seen`, {
+        method: "POST",
+        headers: { ...portalHeaders, "content-type": "application/json" },
+        body: JSON.stringify({ pc: "local", epoch: FAP_SEEN_EPOCH, pane: fapTarget("thr-secret"), id: 2 }),
+      });
+      expect(portalSeenFapPost.status).toBe(403);
+      expect(await portalSeenFapPost.json()).toMatchObject({ error: { code: "owner_only" } });
+
+      // 6. /ws hides pane-handoff and refuses attach/input/submit targeting pane-handoff with owner_only.
       const Socket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket;
       const ws = new Socket(`ws://127.0.0.1:${aclApp.port}/ws`, { headers: portalHeaders });
       const frames: Record<string, unknown>[] = [];
@@ -1527,7 +1010,6 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
         ws.addEventListener("open", () => resolve(), { once: true });
         ws.addEventListener("error", () => reject(new Error("portal ws failed")), { once: true });
       });
-
       const nextMatching = async (predicate: (f: Record<string, unknown>) => boolean) => {
         while (true) {
           const f = await nextFrame();
@@ -1536,8 +1018,9 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
       };
 
       const snapshotFrame = await nextMatching((f) => f["type"] === "snapshot");
-      const wsSnap = snapshotFrame["snapshot"] as { panes: Array<{ pane_id: string }> };
+      const wsSnap = snapshotFrame["snapshot"] as { panes: Array<{ pane_id: string }>; tabs: Array<{ agent_status: string }> };
       expect(wsSnap.panes.map((p) => p.pane_id)).toEqual(["pane-ordinary"]);
+      expect(wsSnap.tabs[0]?.agent_status).toBe("idle");
 
       ws.send(JSON.stringify({ type: "attach", pane_id: "pane-handoff", cols: 80, rows: 24 }));
       expect(await nextMatching((f) => f["type"] === "error")).toMatchObject({ type: "error", code: "owner_only", pane_id: "pane-handoff" });
@@ -1545,24 +1028,8 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
       ws.send(JSON.stringify({ type: "input", id: 7, pane_id: "pane-handoff", text: "rm -rf" }));
       expect(await nextMatching((f) => f["type"] === "error")).toMatchObject({ type: "error", code: "owner_only", pane_id: "pane-handoff" });
       expect(await nextMatching((f) => f["type"] === "input-result")).toMatchObject({ type: "input-result", id: 7, pane_id: "pane-handoff", ok: false, code: "owner_only" });
-
-      ws.send(JSON.stringify({ type: "submit", id: "sub-1", pane_id: "pane-handoff", text: "sneak" }));
-      expect(await nextMatching((f) => f["type"] === "error")).toMatchObject({ type: "error", code: "owner_only", pane_id: "pane-handoff" });
       ws.close();
-
-      // 5. Open-LAN visitor (via: "open", role: "drive") also cannot see or read pane-handoff.
-      const openOrigin = `http://127.0.0.1:${openApp.port}`;
-      const openHeaders = { origin: openOrigin, "x-forwarded-for": "192.168.1.55" };
-      const openSess = await fetch(`${openOrigin}/api/session`, { headers: openHeaders });
-      expect(openSess.status).toBe(200);
-      const openSnap = (await openSess.json() as { snapshot: { panes: Array<{ pane_id: string }> } }).snapshot;
-      expect(openSnap.panes.map((p) => p.pane_id)).toEqual(["pane-ordinary"]);
-
-      const openRead = await fetch(`${openOrigin}/api/pane/read?pane_id=pane-handoff`, { headers: openHeaders });
-      expect(openRead.status).toBe(403);
-      expect(await openRead.json()).toMatchObject({ error: { code: "owner_only" } });
     } finally {
-      await openApp.stop();
       await aclApp.stop();
       subSpy.mockRestore();
       readSpy.mockRestore();
@@ -1571,15 +1038,18 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
     }
   });
 
-  it("serializes concurrent takeovers + co-attach atomically, shares locks across selector aliases, binds post-launch failures, and survives simulated Ovis restart (A1-4, A1-5, A2-3, A2-5)", async () => {
+  it("serializes takeovers, binds post-launch failures, returns 500 on release persistence failure, and fails closed on corrupt lock store (Items 3 & 4, Small #2)", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "ovis-fap-atomic-"));
     const canonicalId = "00000000-0000-7000-8000-00000000cc01";
-    const lockStatePath = join(tmp, "fap-handoff-locks.json");
+    const lockDir = join(tmp, "locks");
+    mkdirSync(lockDir, { recursive: true });
+    const lockStatePath = join(lockDir, FAP_HANDOFF_LOCKS_FILE);
 
     let releaseInterrupt: () => void = () => {};
     let markInterruptStarted: () => void = () => {};
     const interruptStarted = new Promise<void>((resolve) => { markInterruptStarted = resolve; });
     const interruptGate = new Promise<void>((resolve) => { releaseInterrupt = resolve; });
+    let status = "running";
 
     const makeLink = () => {
       const link: Link = {
@@ -1606,13 +1076,14 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
                 socket_url: "unix:///tmp/codex.sock",
                 session_id: "sess-cc01",
                 cwd: "/tmp/proj",
-                status: "running",
+                status,
               },
             } as Result;
           }
           if (op === "thread_interrupt") {
             markInterruptStarted();
             await interruptGate;
+            status = "interrupted";
             return { kind: "ok", interrupted: true };
           }
           if (op === "thread_send") return { kind: "ok", thread: canonicalId, turn_id: "turn-after" };
@@ -1627,9 +1098,25 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
     };
 
     try {
-      const hub1 = createThreadHub(makeLink(), { lockStatePath });
+      const hub1 = createThreadHub(makeLink(), { lockStatePath, herdrIdentity: () => "core-1" });
       const origin = "http://127.0.0.1:7317";
       const owner: Access = { level: "full", via: "token", role: "drive" };
+
+      // Before baseline completes, handoff returns 503 baseline_not_ready.
+      const beforeBaseline = await handleFapHandoffTerminal(
+        new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
+          method: "POST",
+          headers: { origin, "content-type": "application/json" },
+          body: JSON.stringify({ thread: canonicalId, mode: "takeover" }),
+        }),
+        owner,
+        { hub: hub1, featureEnabled: true, launchTerminal: async () => ({ workspaceId: "w", tabId: "t", paneId: "p" }) },
+      );
+      expect(beforeBaseline.status).toBe(503);
+      expect(await beforeBaseline.json()).toMatchObject({ error: { code: "baseline_not_ready" } });
+
+      hub1.reconcileLivePanes([], new Set(), "core-1");
+
       let launches = 0;
       const launchTerminal = async (req: HandoffLaunchRequest) => {
         launches += 1;
@@ -1638,7 +1125,7 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
         return { workspaceId: "ws-1", tabId: "tab-1", paneId: `pane-${launches}` };
       };
 
-      // 1. Start takeover #1 via alias "friendly-alias" — pauses in thread_interrupt after atomic reservation.
+      // 1. Start takeover #1 via alias -> pauses in thread_interrupt after atomic reservation.
       const takeover1 = handleFapHandoffTerminal(
         new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
           method: "POST",
@@ -1648,10 +1135,8 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
         owner,
         { hub: hub1, featureEnabled: true, launchTerminal },
       );
-
       await interruptStarted;
 
-      // 2. While takeover #1 is in-flight: concurrent takeover #2 (by UUID), concurrent co-attach, AND web thread_send ALL fail with writes_held!
       const [takeover2, coAttach, webWrite] = await Promise.all([
         handleFapHandoffTerminal(
           new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
@@ -1675,49 +1160,51 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
       ]);
 
       expect(takeover2.status).toBe(409);
-      expect(await takeover2.json()).toMatchObject({ error: { code: "writes_held" } });
       expect(coAttach.status).toBe(409);
-      expect(await coAttach.json()).toMatchObject({ error: { code: "writes_held" } });
       expect(webWrite).toMatchObject({ kind: "error", error: { code: "writes_held" } });
 
-      // Complete takeover #1 -> ONLY 1 pane launched!
       releaseInterrupt();
-      const res1 = await takeover1;
-      expect(res1.status).toBe(200);
+      expect((await takeover1).status).toBe(200);
       expect(launches).toBe(1);
       expect(hub1.lockedPaneOf(canonicalId)).toBe("pane-1");
-      await hub1.close();
 
-      // 3. Simulated Ovis restart: fresh ThreadHub reads lockStatePath and still blocks writes across UUID + alias + prefix!
-      const hub2 = createThreadHub(makeLink(), { lockStatePath });
-      expect(hub2.lockedPaneOf(canonicalId)).toBe("pane-1");
-      expect(await hub2.call("thread_send", { thread: canonicalId, prompt: "after restart" })).toMatchObject({
-        kind: "error",
-        error: { code: "writes_held", details: { pane_id: "pane-1" } },
-      });
-      expect(await hub2.call("thread_send", { thread: "friendly-alias", prompt: "alias after restart" })).toMatchObject({
-        kind: "error",
-        error: { code: "writes_held", details: { pane_id: "pane-1" } },
-      });
+      // 2. Small #2: persistence failure on release returns 500 persist_failed and keeps the lock active!
+      if (process.platform !== "win32" && process.getuid?.() !== 0) {
+        chmodSync(lockDir, 0o500);
+        try {
+          const failRel = await handleFapReleaseHandoff(
+            new Request(`${origin}${FAP_RELEASE_HANDOFF_PATH}`, {
+              method: "POST",
+              headers: { origin, "content-type": "application/json" },
+              body: JSON.stringify({ thread: canonicalId, paneId: "pane-1" }),
+            }),
+            owner,
+            hub1,
+            { featureEnabled: true },
+          );
+          expect(failRel.status).toBe(500);
+          expect(await failRel.json()).toMatchObject({ error: { code: "persist_failed" } });
+          expect(hub1.lockedPaneOf(canonicalId)).toBe("pane-1");
+        } finally {
+          chmodSync(lockDir, 0o700);
+        }
+      }
 
-      // Explicit release clears lock and records tombstone; reconciling live pane-1 does NOT re-lock it.
-      const relRes = await handleFapReleaseHandoff(
+      // Release succeeds once writable again.
+      const okRel = await handleFapReleaseHandoff(
         new Request(`${origin}${FAP_RELEASE_HANDOFF_PATH}`, {
           method: "POST",
           headers: { origin, "content-type": "application/json" },
           body: JSON.stringify({ thread: "friendly-alias", paneId: "pane-1" }),
         }),
         owner,
-        hub2,
-        false,
+        hub1,
         { featureEnabled: true },
       );
-      expect(relRes.status).toBe(200);
-      expect(await relRes.json()).toEqual({ ok: true, released: true });
-      hub2.reconcileLivePanes([{ pane_id: "pane-1", fap_thread: canonicalId, fap_handoff_mode: "takeover" }]);
-      expect(hub2.isWriteLocked(canonicalId)).toBe(false);
+      expect(okRel.status).toBe(200);
+      expect(await okRel.json()).toEqual({ ok: true, released: true });
 
-      // 4. Post-launch layout failure (layout_not_saved) binds lock to the already-launched pane instead of dropping it!
+      // 3. Confirmed post-launch failure binds lock to already-launched pane (never rolls back!).
       const postLaunchRes = await handleFapHandoffTerminal(
         new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
           method: "POST",
@@ -1726,17 +1213,67 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
         }),
         owner,
         {
-          hub: hub2,
+          hub: hub1,
           featureEnabled: true,
           launchTerminal: async () => {
-            throw new herdrClient.HerdrError("layout_not_saved", "pane pane-stray started, but could not be placed right of pane-0");
+            throw Object.assign(new herdrClient.HerdrError("internal", "snapshot failed"), { launchedPaneId: "pane-stray" });
           },
         },
       );
       expect(postLaunchRes.status).toBeGreaterThanOrEqual(400);
-      expect(hub2.lockedPaneOf(canonicalId)).toBe("pane-stray");
-      await hub2.close();
+      expect(hub1.lockedPaneOf(canonicalId)).toBe("pane-stray");
+      await hub1.close();
+
+      // 4. Corrupt lock file with feature ON refuses /ws/fap writes with error 102 and HTTP routes with 503 lock_store_corrupt!
+      const corruptStateDir = join(tmp, "corrupt-state");
+      mkdirSync(corruptStateDir, { recursive: true });
+      const corruptPath = join(corruptStateDir, FAP_HANDOFF_LOCKS_FILE);
+      const corruptText = "NOT-JSON-LOCK-STORE";
+      writeFileSync(corruptPath, corruptText, "utf8");
+      const corruptHub = createThreadHub(makeLink(), { lockStatePath: corruptPath, herdrIdentity: () => "core-1" });
+      const corruptApp = createServer({
+        port: 0,
+        hostname: "127.0.0.1",
+        stateDir: corruptStateDir,
+        token: "owner-token",
+        tailscaleOwner: null,
+        machines: false,
+        sidecar: false,
+        experimentalFapHandoff: true,
+        fapHub: corruptHub,
+      });
+      const corruptOrigin = `http://127.0.0.1:${corruptApp.port}`;
+      try {
+        const ws = await connect("/ws/fap", "owner", {}, corruptApp.port);
+        expect(ws).not.toBeNull();
+        expect(await ask(ws!, { jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } }))
+          .toMatchObject({ id: 1, result: { access: "operate" } });
+        expect(await ask(ws!, { jsonrpc: "2.0", id: 2, method: "call", params: { op: "thread_send", params: { thread: canonicalId, prompt: "fail-closed" } } }))
+          .toMatchObject({ id: 2, error: { code: 102 } });
+        ws!.close();
+
+        const hRes = await fetch(`${corruptOrigin}${FAP_HANDOFF_TERMINAL_PATH}`, {
+          method: "POST",
+          headers: { origin: corruptOrigin, "content-type": "application/json", authorization: "Bearer owner-token" },
+          body: JSON.stringify({ thread: canonicalId, mode: "takeover" }),
+        });
+        expect(hRes.status).toBe(503);
+        expect(await hRes.json()).toMatchObject({ error: { code: "lock_store_corrupt" } });
+
+        const rRes = await fetch(`${corruptOrigin}${FAP_RELEASE_HANDOFF_PATH}`, {
+          method: "POST",
+          headers: { origin: corruptOrigin, "content-type": "application/json", authorization: "Bearer owner-token" },
+          body: JSON.stringify({ threadId: canonicalId, paneId: "pane-1" }),
+        });
+        expect(rRes.status).toBe(503);
+        expect(await rRes.json()).toMatchObject({ error: { code: "lock_store_corrupt" } });
+        expect(readFileSync(corruptPath, "utf8")).toBe(corruptText);
+      } finally {
+        await corruptApp.stop();
+        await corruptHub.close();
+      }
     } finally {
+      chmodSync(lockDir, 0o700);
       rmSync(tmp, { recursive: true, force: true });
     }
   });

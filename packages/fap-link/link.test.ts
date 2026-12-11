@@ -65,22 +65,19 @@ const refusedHost: HostFrame[] = [
 // @ts-expect-error a cursor without its seq
 const noSeq: Delivered = { kind: "cursor" };
 
-const socketPaths: readonly FapSocketPath[] = [
-  "/ws/fap",
-  "/ws/fap?machine_id=lab",
-];
+const socketPaths: readonly FapSocketPath[] = ["/ws/fap"];
 type RefusedSocketContracts = [
   "/ws/other" extends FapSocketPath ? never : true,
-  "/ws/fap?foo=bar" extends FapSocketPath ? never : true,
   "full" extends SocketHello["access"] ? never : true,
 ];
-const refusedSocketContracts: RefusedSocketContracts = [true, true, true];
+const refusedSocketContracts: RefusedSocketContracts = [true, true];
 const socketHellos: readonly SocketHello[] = [
   { link: 1, wire: 1, ops: ["thread_list"], access: "read", preset_ceiling: "read-only" },
   { link: 1, wire: 1, ops: ["thread_send"], access: "operate", preset_ceiling: "accept-edits", secrets: true },
   { link: 1, wire: 1, ops: ["thread_send"], access: "operate", preset_ceiling: "accept-edits", secrets: false },
 ];
 const socketErrorFields: readonly NonNullable<SocketErrorData["field"]>[] = ["env", "env_given", "all_scope"];
+
 describe("packages/fap-link", () => {
   it("depends on nothing", () => {
     const manifest = JSON.parse(readFileSync(new URL("package.json", dir), "utf8")) as Record<string, unknown>;
@@ -100,8 +97,8 @@ describe("packages/fap-link", () => {
   it("reads the spec's example frames as frames", () => {
     expect([...callerFrames, ...hostFrames].every((frame) => frame.jsonrpc === "2.0")).toBe(true);
     expect([...refused, ...refusedHost, noSeq]).toHaveLength(11);
-    expect(socketPaths).toHaveLength(2);
-    expect(refusedSocketContracts).toEqual([true, true, true]);
+    expect(socketPaths).toHaveLength(1);
+    expect(refusedSocketContracts).toEqual([true, true]);
     expect(socketHellos).toHaveLength(3);
     expect(socketErrorFields).toEqual(["env", "env_given", "all_scope"]);
   });

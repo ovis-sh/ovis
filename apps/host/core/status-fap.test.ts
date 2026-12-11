@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Delivered, Link, Result, SubscribeParams } from "../../../packages/fap-link/link.ts";
 import type { AgentStatus, HerdrPane } from "../../../packages/protocol/protocol.ts";
+import { DEFAULT_ALERTS } from "../../../packages/protocol/notify-policy.ts";
 import * as collector from "../herdr-host/collector.ts";
 import * as herdr from "../herdr/client.ts";
 import { PendingInputs } from "../panes/pending-input.ts";
@@ -331,6 +332,20 @@ describe("core/status-fap ThreadHub wiring", () => {
       expect(failedCalls).toEqual([]);
       expect(statusCalls).toEqual([]);
 
+      // Resumed subscription with from_seq > 0 replaying an old failure BEFORE replay_complete -> 0 alerts; live failure AFTER -> 1 alert.
+      const resumedStream = openNewStream("t-resumed-fail");
+      resumedStream.push({ kind: "cursor", seq: 3 });
+      resumedStream.push({ kind: "turn_ended", seq: 5, turn_id: "turn-old", at: "2026-12-10T00:00:05Z", status: "error", response: "", error: "old resumed" });
+      resumedStream.push({ v: 2, kind: "replay_complete", seq: 5, turn_id: "turn-old", at: "2026-12-10T00:00:06Z" } as unknown as Delivered);
+      resumedStream.push({ kind: "turn_ended", seq: 6, turn_id: "turn-live", at: "2026-12-11T00:00:05Z", status: "error", response: "", error: "live after resume" });
+      resumedStream.push({ kind: "idle" });
+      resumedStream.end();
+      for await (const _ev of hub.subscribe({ thread: "t-resumed-fail", from_seq: 4, until_idle: true })) {
+        // drain
+      }
+      await signal.waitUntil(() => failedCalls.includes(fapTarget("t-resumed-fail")));
+      expect(failedCalls.filter((id) => id === fapTarget("t-resumed-fail"))).toEqual([fapTarget("t-resumed-fail")]);
+
       // Now a NEW live failure happens on seq 11..12: MUST fire exactly 1 push/webhook call!
       const liveStream = openNewStream("t-old-fail");
       const liveSub = hub.subscribe({ thread: "t-old-fail", until_idle: true })[Symbol.asyncIterator]();
@@ -343,9 +358,9 @@ describe("core/status-fap ThreadHub wiring", () => {
       while (!(await liveSub.next()).done) {
         // drain live stream
       }
-      await signal.waitUntil(() => failedCalls.length === 1);
-      expect(failedCalls).toEqual([fapTarget("t-old-fail")]);
-      expect(statusCalls).toEqual([
+      await signal.waitUntil(() => failedCalls.includes(fapTarget("t-old-fail")));
+      expect(failedCalls.filter((id) => id === fapTarget("t-old-fail"))).toEqual([fapTarget("t-old-fail")]);
+      expect(statusCalls.filter((c) => c.paneId === fapTarget("t-old-fail"))).toEqual([
         { paneId: fapTarget("t-old-fail"), status: "working" },
         { paneId: fapTarget("t-old-fail"), status: "idle" },
       ]);
@@ -458,7 +473,8 @@ describe("core/status-fap ThreadHub wiring", () => {
   it("wires createStatusHub end-to-end for desktop-activity working count and pane-disappearance auto-unlock", async () => {
     const dir = tempDir();
     const { link, streamOf } = controlledLink();
-    const hub = createThreadHub(link);
+    let identity = "herdr-1";
+    const hub = createThreadHub(link, { herdrIdentity: () => identity });
     let collectorHandlers: collector.StatusCollectorHandlers | undefined;
     const collectSpy = spyOn(collector, "startStatusCollector").mockImplementation((h) => {
       collectorHandlers = h;
@@ -468,12 +484,12 @@ describe("core/status-fap ThreadHub wiring", () => {
       agents: [], layouts: [], panes: [], protocol: 1, tabs: [], version: "test", workspaces: [],
     } as never);
 
-    let identity = "herdr-1";
     const status = createStatusHub({
       options: {
         stateDir: dir,
         machines: false,
         desktopActivity: true,
+        experimentalFapHandoff: true,
         fapHub: hub,
         herdrIdentity: () => identity,
         cardTimer: () => () => {},
@@ -551,6 +567,135 @@ describe("core/status-fap ThreadHub wiring", () => {
       collectSpy.mockRestore();
       snapSpy.mockRestore();
       await hub.close();
+    }
+  });
+
+  it("constructs no ThreadHub, performs zero lock-file I/O, and does not hook the collector when experimentalFapHandoff is off (default)", async () => {
+    const dir = tempDir();
+    const lockPath = join(dir, FAP_HANDOFF_LOCKS_FILE);
+    const { statSync, writeFileSync } = await import("node:fs");
+    const corruptContent = "{corrupt-lock-leftover";
+    writeFileSync(lockPath, corruptContent, "utf8");
+    const mtimeBefore = statSync(lockPath).mtimeMs;
+
+    const collectSpy = spyOn(collector, "startStatusCollector").mockImplementation(() => ({
+      ready: Promise.resolve(),
+      structureReady: Promise.resolve(),
+      focusReady: Promise.resolve(),
+      trackPane() {},
+      refresh() {},
+      stop() {},
+    }));
+    const snapSpy = spyOn(herdr, "sessionSnapshot").mockResolvedValue({
+      agents: [], layouts: [], panes: [], protocol: 1, tabs: [], version: "test", workspaces: [],
+    } as never);
+
+    const status = createStatusHub({
+      options: {
+        stateDir: dir,
+        machines: false,
+        herdrIdentity: () => "herdr-off",
+        cardTimer: () => () => {},
+      },
+      devices: new DeviceStore(dir),
+      preferences: new PreferenceStore(dir),
+      clients: new Set(),
+      present: new Set(),
+      pending: new PendingInputs(() => {}),
+      drainPending: () => {},
+      holdPendingPane: () => {},
+      usage: { invalidate() {} } as unknown as UsageService,
+      usageLogin: { ended: () => null, forgetPanes() {} } as unknown as UsageLoginService,
+    });
+
+    try {
+      expect(status.fapHub).toBeUndefined();
+      expect(readFileSync(lockPath, "utf8")).toBe(corruptContent);
+      expect(statSync(lockPath).mtimeMs).toBe(mtimeBefore);
+    } finally {
+      clearInterval(status.waitTimer);
+      status.collector.stop();
+      status.omo.stop();
+      status.gjc.stop();
+      status.letta.stop();
+      status.claudeAgents.stop();
+      status.opencodeAgents.stop();
+      status.taskAgents.stop();
+      status.plans.stop();
+      collectSpy.mockRestore();
+      snapSpy.mockRestore();
+    }
+  });
+
+  it("suppresses push and webhook deliveries for owner-only panes to open-LAN subscribers while keeping owner deliveries", async () => {
+    const dir = tempDir();
+    const { createAlertWebhook } = await import("../services/notify/alert-webhook.ts");
+    const receivedWebhook: unknown[] = [];
+    const receivedPush: string[] = [];
+    const srv = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const pathname = new URL(req.url).pathname;
+        if (pathname === "/webhook") {
+          receivedWebhook.push(await req.json());
+          return new Response("ok", { status: 200 });
+        }
+        receivedPush.push(pathname);
+        return new Response("ok", { status: 201 });
+      },
+    });
+    const baseUrl = `http://127.0.0.1:${srv.port}`;
+
+    try {
+      const isOwnerOnlyPane = (paneId: string) => paneId === "pane-secret";
+      const webhook = createAlertWebhook({ stateDir: dir, loopbackHttp: true, isOwnerOnlyPane });
+      const alertPrefs = { ...DEFAULT_ALERTS, done: "always" as const };
+      // Save webhook as open-LAN visitor (owner === undefined).
+      webhook.save({ preset: "json", url: `${baseUrl}/webhook`, alerts: alertPrefs }, undefined, undefined);
+
+      const push = createPushService({
+        stateDir: dir,
+        loopbackHttp: true,
+        timing: { short: 0, long: 0, longTurn: 0 },
+        webhook,
+        isOwnerOnlyPane,
+        lookupPane: async (paneId) => ({ title: paneId === "pane-secret" ? "Secret Handoff Title" : "Public Pane" }),
+        lookupPrompt: async () => null,
+        inUse: () => false,
+      });
+
+      const subKey = { p256dh: Buffer.alloc(65, 4).toString("base64url"), auth: Buffer.alloc(16, 1).toString("base64url") };
+      // Use real ECDH keys via crypto so web-push encrypts cleanly.
+      const { createECDH } = await import("node:crypto");
+      const ecdh1 = createECDH("prime256v1");
+      ecdh1.generateKeys();
+      const ecdh2 = createECDH("prime256v1");
+      ecdh2.generateKeys();
+      // Open-LAN subscriber (device_id === undefined) + owner subscriber (device_id === null).
+      push.subscribe({ endpoint: `${baseUrl}/push-open`, keys: { p256dh: ecdh1.getPublicKey("base64url"), auth: subKey.auth } }, alertPrefs, undefined);
+      push.subscribe({ endpoint: `${baseUrl}/push-owner`, keys: { p256dh: ecdh2.getPublicKey("base64url"), auth: subKey.auth } }, alertPrefs, null);
+
+      // Fire blocked + failed + ended alerts for the owner-only pane.
+      push.assume("pane-secret", "working");
+      await push.onStatus("pane-secret", "blocked", "local", "blocked");
+      await push.settled();
+      await push.onFailed("pane-secret", "local");
+      await push.settled();
+      await push.onEnded("pane-secret", "local");
+      await webhook.settled();
+
+      expect(receivedPush).toContain("/push-owner");
+      expect(receivedPush).not.toContain("/push-open");
+      expect(receivedWebhook).toEqual([]);
+
+      // Fire ended alert for a normal visible pane: both open-LAN webhook and open-LAN push still receive it.
+      await push.onEnded("pane-visible", "local");
+      await webhook.settled();
+      expect(receivedPush).toContain("/push-open");
+      expect(receivedWebhook.length).toBe(1);
+    } finally {
+      await srv.stop(true);
     }
   });
 });

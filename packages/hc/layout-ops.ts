@@ -397,12 +397,20 @@ export class LayoutStore {
    */
   async startShell(labels: Record<string, string>, start: { argv?: readonly string[] | undefined; cwd?: string | undefined; env?: Record<string, string> | undefined } = {}) {
     const address = await this.runShell(labels, start);
-    const { shown } = await this.options.snapshot();
-    const root_pane = shown.panes.find((pane) => pane.pane_id === address);
-    const tab = root_pane && shown.tabs.find((candidate) => candidate.tab_id === root_pane.tab_id);
-    const workspace = root_pane && shown.workspaces.find((candidate) => candidate.workspace_id === root_pane.workspace_id);
-    if (!root_pane || !tab || !workspace) throw new AdapterError("internal", `hc started ${address}, but it is not in the snapshot`);
-    return { workspace, tab, root_pane };
+    try {
+      const { shown } = await this.options.snapshot();
+      const root_pane = shown.panes.find((pane) => pane.pane_id === address);
+      const tab = root_pane && shown.tabs.find((candidate) => candidate.tab_id === root_pane.tab_id);
+      const workspace = root_pane && shown.workspaces.find((candidate) => candidate.workspace_id === root_pane.workspace_id);
+      if (!root_pane || !tab || !workspace) {
+        throw new AdapterError("internal", `hc started ${address}, but it is not in the snapshot`, { launchedPaneId: address });
+      }
+      return { workspace, tab, root_pane };
+    } catch (error) {
+      if (error instanceof AdapterError && error.launchedPaneId !== undefined) throw error;
+      const reason = error instanceof AdapterError || error instanceof HcError ? error.message : (error instanceof Error ? error.message : String(error));
+      throw new AdapterError("internal", `hc started ${address}, but reading the snapshot failed: ${reason}`, { launchedPaneId: address });
+    }
   }
 
   /** The worktree label of a workspace's terminals as written, for a terminal joining it; none for a workspace outside git. */
@@ -500,7 +508,11 @@ export class LayoutStore {
     } catch (error) {
       // the shell runs and shows to the right of the tab (layout-doc.ts `reconcile`): said, so nobody splits again for it
       const reason = error instanceof AdapterError || error instanceof HcError ? error.message : String(error);
-      throw new AdapterError("layout_not_saved", `pane ${root_pane.pane_id} started, but could not be placed ${direction === "right" ? "right of" : "below"} ${paneId} (${reason}); it shows at the right of the tab`);
+      throw new AdapterError(
+        "layout_not_saved",
+        `pane ${root_pane.pane_id} started, but could not be placed ${direction === "right" ? "right of" : "below"} ${paneId} (${reason}); it shows at the right of the tab`,
+        { launchedPaneId: root_pane.pane_id },
+      );
     }
     return root_pane;
   }

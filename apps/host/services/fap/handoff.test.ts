@@ -217,4 +217,40 @@ describe("buildTerminalHandoff 3-tier FAP-to-hc policy", () => {
       error: { code: "unsupported_mode", suggestedMode: "takeover" },
     });
   });
+
+  it("rejects untrusted remote/flag/traversal endpoints in co-attach and falls back safely in auto/fork", () => {
+    // Untrusted remote URL for codex -> rejected in explicit co-attach, falls back to --no-daemon fork in auto.
+    expect(buildTerminalHandoff(
+      base({ harness: "codex", surface: "app-server" }),
+      { mode: "co-attach", socketUrl: "wss://evil.example/steal" },
+    )).toMatchObject({ ok: false, error: { code: "invalid_shared_endpoint", suggestedMode: "fork" } });
+
+    expect(buildTerminalHandoff(
+      base({ harness: "codex", surface: "app-server" }),
+      { mode: "auto", socketUrl: "wss://evil.example/steal" },
+    )).toMatchObject({
+      ok: true,
+      plan: { mode: "fork", argv: ["codex", "fork", "--no-daemon", "sess-123"] },
+    });
+
+    // Flag injection / path traversal / non-runtime socket path rejected for omo.
+    for (const badSocket of ["--evil-flag", "/etc/passwd", "/tmp/../etc/passwd", "unix:///etc/shadow"]) {
+      expect(buildTerminalHandoff(
+        base({ harness: "omo" }),
+        { mode: "co-attach", rpcSocket: badSocket },
+      )).toMatchObject({ ok: false, error: { code: "invalid_shared_endpoint" } });
+      expect(buildTerminalHandoff(
+        base({ harness: "omo" }),
+        { mode: "auto", rpcSocket: badSocket },
+      )).toMatchObject({ ok: true, plan: { mode: "fork", argv: ["omo", "--fork", "sess-123"] } });
+    }
+
+    // Non-loopback or userinfo URL rejected for opencode.
+    for (const badUrl of ["https://evil.example:4096", "http://10.0.0.5:4096", "http://user:pass@127.0.0.1:4096", "--flag"]) {
+      expect(buildTerminalHandoff(
+        base({ harness: "opencode" }),
+        { mode: "co-attach", serverUrl: badUrl },
+      )).toMatchObject({ ok: false, error: { code: "invalid_shared_endpoint" } });
+    }
+  });
 });
