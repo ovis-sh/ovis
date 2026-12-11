@@ -1,0 +1,20 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): the new pin test on this commit's parent (205e0fe7f), then on this commit (typecheck, lint, pins 5 runs, the platform and fallback tests). A first green run failed on this change's own wx (write-only, so the check could not read it), fixed to wx+ before this commit.
+
+2026-12-11T15:41:26Z run=devswha-ThinkStation-P620-20261212004118-1686070 session=ovis-test removed=0 ids= failed=0
+== RED on parent (205e0fe7f)
+error: expect(received).toThrow(expected)
+Expected substring: "EIO"
+Received function did not throw
+Received value: undefined
+(fail) the pins of bridges that advertised the protected channel > writes the pin through however many writes it takes, and closes the file even when a write fails [16.63ms]
+ 0 pass
+ 1 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 35 pass
+ 0 fail
+ 181 pass
