@@ -1,0 +1,8 @@
+set -u
+[ -d node_modules ] || bun install --frozen-lockfile >/dev/null 2>&1
+echo "== HEAD $(git rev-parse --short HEAD) on $(hostname)"
+echo "== tui project with the flag"; bun --bun tsc -b apps/tui/tsconfig.json --pretty false > /tmp/e.log 2>&1; echo "tui exit=$?"; grep -E "error TS" /tmp/e.log | head -20 | cut -c1-300
+echo "== emitted JavaScript, HEAD~1 vs HEAD"; mkdir -p /tmp/js/a /tmp/js/b
+for f in packages/protocol/runtime-api.ts apps/tui/testing/pane-harness.ts apps/tui/model/focus.ts apps/tui/input/decode.ts apps/tui/model/reduce.ts apps/tui/model/overlays.ts apps/tui/testing/entry-pty.ts apps/tui/testing/run.ts packages/ghostty-wasm/types.ts scripts/install-gjc-integration.ts apps/web/src/lib/workspaceOrder.ts; do n=$(echo $f | tr / _); git show HEAD~1:$f > /tmp/js/a/$n; cp $f /tmp/js/b/$n; bun build --no-bundle /tmp/js/a/$n > /tmp/js/a/$n.js 2>&1; bun build --no-bundle /tmp/js/b/$n > /tmp/js/b/$n.js 2>&1; if cmp -s /tmp/js/a/$n.js /tmp/js/b/$n.js; then echo "$f: identical JS ($(wc -c < /tmp/js/b/$n.js) bytes)"; else echo "$f: JS DIFFERS"; diff /tmp/js/a/$n.js /tmp/js/b/$n.js | head -10; fi; done
+echo "== record writer"; bun scripts/guards/tsconfig-flags.ts --write; echo "writer exit=$?"; git diff -- scripts/guards/tsconfig-flags.json; git diff --quiet -- scripts/guards/tsconfig-flags.json && echo "record: unchanged"; cp scripts/guards/tsconfig-flags.json /tmp/record-written.json; git checkout -- scripts/guards/tsconfig-flags.json
+echo DONE
