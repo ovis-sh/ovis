@@ -228,7 +228,7 @@ describe("options", () => {
     expect(() => options(["--daily", "--weekly"])).toThrow("pick one");
     expect(() => options(["--issue", " "])).toThrow("needs a title");
     for (const [flag, value] of [["--days", "0"], ["--days", "32"], ["--days", "1.5"], ["--days", "x"], ["--max-runs", "1001"], ["--max-runs", "0"], ["--max-calls", "5001"], ["--max-calls", "-1"]] as const) {
-      expect(() => options([flag, value])).toThrow(`${flag} must be a whole number from 1 to`);
+      expect(() => options([`${flag}=${value}`])).toThrow(`${flag} must be a whole number from 1 to`);
     }
   });
 });
