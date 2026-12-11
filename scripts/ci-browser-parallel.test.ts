@@ -773,7 +773,7 @@ describe("the demo build a run copies", () => {
 });
 
 describe("prepareClient", () => {
-  it("prepares the web client once for all the scripts that serve it, and hands every worker the same one as OVIS_ASSETS", async () => {
+  it("prepares the web client once for all the scripts that serve it, and hands every worker the same one as OVIS_TEST_CLIENT_DIR", async () => {
     let prepared = 0;
     const ensure = async (): Promise<string> => { prepared++; return "/tmp/ovis-client-run/dist"; };
     const env = await prepareClient(["scripts/ui-contexts-layout-regression.ts", "scripts/workspace-rows-regression.ts", "scripts/alignment-demo-regression.ts"], ensure);
