@@ -26,6 +26,20 @@ import { SettingsRow } from "./SettingsControls.tsx";
 
 const POLL_MS = 2000;
 
+/** Reads the move's plan again every POLL_MS while `active`, until it is not or the caller unmounts. */
+function useMovePlanPoll(active: boolean, onAnswer: (next: MovePlanResponse) => void, onError: (reason: unknown) => void): void {
+  const latest = useRef({ onAnswer, onError });
+  latest.current = { onAnswer, onError };
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    const timer = setInterval(() => {
+      void fetchMovePlan().then((next) => { if (live) latest.current.onAnswer(next); }, (reason: unknown) => { if (live) latest.current.onError(reason); });
+    }, POLL_MS);
+    return () => { live = false; clearInterval(timer); };
+  }, [active]);
+}
+
 interface Props {
   bootId: string | null;
   hidden: boolean;
@@ -49,6 +63,8 @@ export function RuntimeMove({ bootId, hidden, onOffered, onServerRestarted, onOp
     void fetchMovePlan().then((next) => { if (live) setAnswer(next); }, () => { if (live) setAnswer(null); });
     return () => { live = false; };
   }, [bootId]);
+  // the earlier-move row has no action for a program it leaves alone: only reading again shows it ended, and the move
+  useMovePlanPoll(!hidden && answer?.available === true && answer.previous !== undefined && !open, setAnswer, () => {});
 
   const offered = answer !== null && (answer.available || answer.install !== undefined);
   useEffect(() => { onOffered?.(offered); }, [offered, onOffered]);
@@ -137,13 +153,7 @@ function RuntimeMoveDialog({ answer, onAnswer, onClose, onOpenPane, follow, onSt
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose, pending]);
-  useEffect(() => {
-    let live = true;
-    const timer = setInterval(() => {
-      void fetchMovePlan().then((next) => { if (live) { onAnswer(next); setError(null); } }, (reason: unknown) => { if (live) setError(said(reason)); });
-    }, POLL_MS);
-    return () => { live = false; clearInterval(timer); };
-  }, [onAnswer]);
+  useMovePlanPoll(true, (next) => { onAnswer(next); setError(null); }, (reason) => setError(said(reason)));
   useEffect(() => { if (status.state === "done") follow(); }, [status.state, follow]);
   useEffect(() => { if (view !== "waiting") setConfirming(null); }, [view]);
   useEffect(() => { if (!answer.available && status.state !== "done" && !moveInProgress(status)) onClose(); }, [answer.available, status, onClose]);
