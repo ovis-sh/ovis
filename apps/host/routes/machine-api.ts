@@ -265,6 +265,9 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         return jsonResponse({ machines: shown().map((machine) => wireMachine(machine, wire)) } satisfies { machines: WireMachine[] });
       }
       if (asked.length > 1 || asked[0] === "") return fail("invalid_query", "verify_source_boot names one PC", 400);
+      // a proof can start an active read of that PC's session (MachineManager.proved), which a watcher never causes;
+      // its client takes a refusal as a server that proves nothing (apps/web/src/lib/api.ts verifySourceBoot)
+      if (readOnly) return fail("read_only", "this device can only watch", 403);
       const machineId = asked[0]!;
       const proof = await manager.verifySourceBoot(machineId, request.signal);
       if ("refused" in proof) {
@@ -627,9 +630,13 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // a connection that may only watch is refused here as well as at the access check, by the same rule
       // (index.ts `mutating`): it writes nothing on another PC
       if (readOnly && !["GET", "HEAD", "OPTIONS"].includes(request.method)) return fail("read_only", "this device can only watch", 403);
+      // A watching device's roster is asked of the PC's passive route, which reads it without delivering queued input
+      // there. A PC without that route (0.5.16) answers it 404 and gives a watcher no roster, never an active read; nor
+      // does a watcher's read of a disconnected PC hurry its reconnect, which reads its session actively.
+      const watchedRoster = readOnly && path === "session";
       const endpoint = manager.endpoint(id);
       if (!endpoint) {
-        if (!windowLinks) manager.retryNow(id);
+        if (!windowLinks && !watchedRoster) manager.retryNow(id);
         return fail("machine_offline", "This PC is disconnected", 503);
       }
       // Explicit header allowlist: cookies, browser Authorization, forwarded headers
@@ -686,9 +693,6 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // A watching device gets a plan card as the PC's screen shows it, never Claude's plan file:
       // the PC is asked for that (`plan=0`), and a PC that ignores the ask loses the file here.
       const watchedPrompt = readOnly && path === "pane/prompt";
-      // A watching device's roster is asked of the PC's passive route, which reads it without delivering queued input
-      // there. A PC without that route (0.5.16) answers it 404 and gives a watcher no roster, never an active read.
-      const watchedRoster = readOnly && path === "session";
       const target = new URL(`${endpoint.url}/api/${watchedRoster ? "session/passive" : path}${url.search}`);
       if (watchedPrompt) target.searchParams.set("plan", "0");
       // nor has it the PC run its shell profile again: the PC sees this server's full token, not the watch

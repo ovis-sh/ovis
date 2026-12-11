@@ -468,10 +468,35 @@ it("asks a PC for its roster passively for a watching device, and refuses rather
   // the watcher's read takes the passive route; a driver's keeps the active one
   expect(sessionAsked.slice(before)).toEqual(["/api/session/passive", "/api/session"]);
 
-  const oldManager = { ...manager, endpoint: () => ({ url: `http://127.0.0.1:${oldRemote.port}`, token: "remote-token" }) } as unknown as MachineManager;
+  const oldManager = { endpoint: () => ({ url: `http://127.0.0.1:${oldRemote.port}`, token: "remote-token" }), trackTerminal: () => () => undefined } as unknown as MachineManager;
   const refused = await handleMachineRequest(new Request(url), oldManager, undefined, undefined, true);
   expect(refused.status).toBe(409);
   expect(await refused.json()).toMatchObject({ error: { code: "watch_roster_unsupported" } });
   // the older PC was never asked its active session route on the watcher's behalf
   expect(oldSessionAsked).toEqual(["/api/session/passive"]);
+});
+
+it("has no watching device hurry a disconnected PC's reconnect for its roster, nor prove its boot (A3-1)", async () => {
+  const retried: string[] = [];
+  const verified: string[] = [];
+  const offline = {
+    endpoint: () => null,
+    retryNow: (id: string) => { retried.push(id); },
+    verifySourceBoot: async (id: string) => { verified.push(id); return { refused: "unverified" }; },
+    list: () => [],
+    ownWindowDrives: () => false,
+    trackTerminal: () => () => undefined,
+  } as unknown as MachineManager;
+  const roster = "http://127.0.0.1/api/machines/pc1/session";
+  expect((await handleMachineRequest(new Request(roster), offline, undefined, undefined, true)).status).toBe(503);
+  expect(retried).toEqual([]);
+  // a driver's read still asks for the reconnect at once
+  expect((await handleMachineRequest(new Request(roster), offline, undefined, undefined, false)).status).toBe(503);
+  expect(retried).toEqual(["pc1"]);
+
+  // a boot proof can start an active read of that PC's session: a watcher is refused before any is asked
+  const proof = await handleMachineRequest(new Request("http://127.0.0.1/api/machines?verify_source_boot=pc1"), offline, undefined, undefined, true);
+  expect(proof.status).toBe(403);
+  expect(await proof.json()).toMatchObject({ error: { code: "read_only" } });
+  expect(verified).toEqual([]);
 });

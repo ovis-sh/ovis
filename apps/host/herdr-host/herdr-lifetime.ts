@@ -48,10 +48,6 @@ export class HerdrLifetime {
 
   capture(): () => boolean { return this.checkpoint().current; }
 
-  /** The identity the core reports now and the epoch already observed, read without applying a replacement:
-   * `observe` runs every reset the first time a reader notices one, which a passive reader must never do. */
-  sample(): { identity: string | null; epoch: string } { return { identity: this.identify(), epoch: this.generation }; }
-
   onReplace(reset: () => void): () => void {
     this.stores.add(reset);
     return () => { this.stores.delete(reset); };

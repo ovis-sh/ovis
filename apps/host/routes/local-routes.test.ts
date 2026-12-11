@@ -223,21 +223,25 @@ describe("GET /api/session passive roster projection (A3-1)", () => {
     expect(dispatched).toEqual([]);
   });
 
-  it("shows a wait the roster reports now over an older recorded working status", async () => {
+  it("shows a wait herdr reports now over an older recorded working status, in panes and agents", async () => {
     const baseCaps = runtimeCapabilities.capabilities();
     spies.push(spyOn(runtimeCapabilities, "capabilities").mockReturnValue({ ...baseCaps, agents: "reported" }));
     const h = hub(undefined, undefined, undefined, () => "herdr-blocked-test");
-    const pane: HerdrPane = { pane_id: "w1:p1", terminal_id: "t1", workspace_id: "w1", tab_id: "w1:t1", agent: "codex", agent_status: "working", focused: true, revision: 1 };
-    h.herdrSays(pane);
+    const codex: HerdrPane = { pane_id: "w1:p1", terminal_id: "t1", workspace_id: "w1", tab_id: "w1:t1", agent: "codex", agent_status: "working", focused: true, revision: 1 };
+    const row = (pane: HerdrPane) => ({ pane_id: pane.pane_id, workspace_id: pane.workspace_id, tab_id: pane.tab_id, agent: pane.agent, agent_status: pane.agent_status });
+    h.herdrSays(codex);
+    h.herdrAgents(row(codex));
     // an active read records the turn as working
     expect((await h.status.clientSnapshot()).panes[0]?.agent_status).toBe("working");
 
     // the agent now waits on an approval; no event has told the hub yet
-    h.herdrSays({ ...pane, agent_status: "blocked", revision: 2 });
+    const waiting = { ...codex, agent_status: "blocked" as const, revision: 2 };
+    h.herdrSays(waiting);
+    h.herdrAgents(row(waiting));
     const core = { clientSnapshot: () => h.status.clientSnapshot(), passiveSnapshot: () => h.status.passiveSnapshot() };
     const watched = await localRoutes(makeSessionRoute("/api/session", watchAccess, core)) as Response;
     const body = await watched.json() as { snapshot: SessionSnapshot };
-    expect(body.snapshot.panes[0]?.agent_status).toBe("blocked");
-    for (const agent of body.snapshot.agents) expect(agent.agent_status).toBe("blocked");
+    expect(body.snapshot.panes.map((pane) => [pane.pane_id, pane.agent_status])).toEqual([["w1:p1", "blocked"]]);
+    expect(body.snapshot.agents.map((agent) => [agent.pane_id, agent.agent_status])).toEqual([["w1:p1", "blocked"]]);
   });
 });
