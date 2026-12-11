@@ -390,6 +390,7 @@ describe("pty-sidecar-attach.yml", () => {
   const changed: [string, string, Between][] = [
     ["the launcher's signed companion is gone", SERVER + "\n" + COMPANION, ({ assets }) => writeFileSync(assets, SERVER + "\n")],
     ["the companion's signature is gone", SERVER + "\n" + COMPANION, ({ assets }) => writeFileSync(assets, SERVER + "\novis-launcher-server.json\n")],
+    ["the server manifest's signature is gone", SERVER + "\n" + COMPANION, ({ assets }) => writeFileSync(assets, "ovis-server.json\n" + COMPANION + "\n")],
     ["the companion was replaced by other bytes under its name", SERVER + "\n" + COMPANION, ({ docs }) => writeFileSync(join(docs, "ovis-launcher-server.json.sig"), "another signature\n")],
     ["the server manifest was replaced by other bytes under its name", SERVER + "\n" + COMPANION, ({ docs }) => writeFileSync(join(docs, "ovis-server.json"), "{}\n")],
     ["a launcher companion appeared on a release prepare saw without one", SERVER, ({ assets }) => writeFileSync(assets, SERVER + "\n" + COMPANION + "\n")],
@@ -398,6 +399,20 @@ describe("pty-sidecar-attach.yml", () => {
     it("attach uploads nothing when " + what + " after prepare", async () => {
       const result = await attach(view, "good", between);
       expect(result.staged).toBe(true);
+      expect(result.code).not.toBe(0);
+      expect(result.uploads).toEqual([]);
+    });
+  }
+
+  // a signature the release did not list when prepare read it is never fetched and checked as if it had been
+  const unlisted: [string, string][] = [
+    ["the server manifest's signature", "ovis-server.json\n" + COMPANION],
+    ["the launcher companion's signature", SERVER + "\novis-launcher-server.json"],
+  ];
+  for (const [what, view] of unlisted) {
+    it("prepare stops when the release does not list " + what + ", even though its download would succeed", async () => {
+      const result = await attach(view, "good");
+      expect(result.staged).toBe(false);
       expect(result.code).not.toBe(0);
       expect(result.uploads).toEqual([]);
     });

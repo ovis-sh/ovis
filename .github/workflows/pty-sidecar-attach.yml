@@ -86,6 +86,12 @@ jobs:
             exit 1
           fi
           docs=$(mktemp -d) check=$(mktemp -d)
+          # fetch <name> <path>: a release file the first listing named, else no repair; a file it did not list is never
+          # fetched and checked as if it had been
+          fetch() {
+            if ! grep -qxF -- "$1" <<<"$assets"; then echo "::error::$RELEASE_TAG did not list $1 when it was read, so nothing was uploaded." >&2; exit 1; fi
+            gh release download "$RELEASE_TAG" --pattern "$1" --output "$2"
+          }
           mkdir "$stage"
           hosts=(ovis-pty-sidecar-{linux-x64,linux-arm64,darwin-universal})
           launchers=(ovis-launcher-{linux-x64,linux-arm64,darwin-universal} ovis-launcher-windows-x64.exe)
@@ -102,19 +108,17 @@ jobs:
               echo "::error::$RELEASE_TAG's scripts/verify-repair.ts cannot check this set, so nothing was uploaded." >&2
               exit 1
             fi
-            for file in ovis-server.json ovis-server.json.sig; do
-              gh release download "$RELEASE_TAG" --pattern "$file" --output "$docs/$file"
-            done
+            for file in ovis-server.json ovis-server.json.sig; do fetch "$file" "$docs/$file"; done
             if [ "${#extras[@]}" -gt 0 ]; then
-              for file in ovis-launcher-server.json ovis-launcher-server.json.sig; do gh release download "$RELEASE_TAG" --pattern "$file" --output "$docs/$file"; done
+              for file in ovis-launcher-server.json ovis-launcher-server.json.sig; do fetch "$file" "$docs/$file"; done
               for file in "${extras[@]}" ovis-launcher.json; do cp "$dir/$file" "$stage/$file"; done
             fi
             cp "$stage"/* "$check"/
             # the checker of v0.5.10 to v0.5.16 also reads the ACP keeper's signed companion and hashes the keepers: the
             # release's own, in a folder for checking only, so no keeper is ever staged
             if grep -qx ovis-acp-keeper-server.json <<<"$assets"; then
-              for file in ovis-acp-keeper-server.json ovis-acp-keeper-server.json.sig; do gh release download "$RELEASE_TAG" --pattern "$file" --output "$docs/$file"; done
-              for file in ovis-acp-keeper-{linux-x64,linux-arm64,darwin-universal}; do gh release download "$RELEASE_TAG" --pattern "$file" --output "$check/$file"; done
+              for file in ovis-acp-keeper-server.json ovis-acp-keeper-server.json.sig; do fetch "$file" "$docs/$file"; done
+              for file in ovis-acp-keeper-{linux-x64,linux-arm64,darwin-universal}; do fetch "$file" "$check/$file"; done
             fi
             bun scripts/verify-repair.ts "$check" "$docs" "$version"
           else
@@ -125,13 +129,16 @@ jobs:
           (cd "$stage" && sha256sum -- "${hosts[@]}" "${extras[@]}" >SHA256SUMS)
           # and of every staged file, for attach to check what it downloads against
           { echo 'sums<<EOF_SUMS'; (cd "$stage" && sha256sum -- *); echo EOF_SUMS; } >>"$GITHUB_OUTPUT"
-          # and of the signing documents this decision rests on, or that each was absent, for attach to find unchanged
+          # and of the signing documents this decision rests on: the bytes of each one checked, and absent only for one the
+          # release did not list (a listed one nothing was checked against stops the repair), for attach to find unchanged
           {
             echo 'docs<<EOF_DOCS'
             for file in ovis-server.json ovis-server.json.sig ovis-launcher-server.json ovis-launcher-server.json.sig; do
-              if grep -qxF -- "$file" <<<"$assets"; then
-                [ -f "$docs/$file" ] || gh release download "$RELEASE_TAG" --pattern "$file" --output "$docs/$file"
+              if [ -f "$docs/$file" ]; then
                 echo "$(sha256sum <"$docs/$file" | cut -d ' ' -f 1)  $file"
+              elif grep -qxF -- "$file" <<<"$assets"; then
+                echo "::error::$RELEASE_TAG lists $file, but this repair checked nothing against it, so nothing was uploaded." >&2
+                exit 1
               else
                 echo "absent  $file"
               fi
