@@ -1,15 +1,16 @@
 // Every project `bun run typecheck` checks has these four compiler flags on, through its own options or its `extends`
 // chain. A project still without one is listed in scripts/guards/tsconfig-flags.json: exactOptionalPropertyTypes by
-// name until it turns it on, or under exceptions with the one-line reason it stays off for good (kept as written), any
-// other flag with the reason it stays off. A tsconfig typecheck does not reach is under notRun, with a reason
+// name until it turns it on, or under exceptions with the one-line reason it stays off for good and the docs/decisions/
+// record that decided it (both kept as written), any other flag with the reason it stays off. A tsconfig typecheck does not reach is under notRun, with a reason
 // naming the workflow that checks it. The list only shrinks, and only this command writes it: it drops an entry only
 // when its file is gone, or typecheck checks the project with the flag on (a notRun tsconfig: typecheck now reaches
 // it), never adds one, and refuses (exit 2) while a listed project exists but typecheck does not check it. scripts/guards/tsconfig-flags.test.ts refuses a record that differs from what it
 // writes, an unlisted project without a flag, and an exception the base commit did not list.
 //
 //   bun scripts/guards/tsconfig-flags.ts --write                       rewrites the record from the projects typecheck reaches now
-//   bun scripts/guards/tsconfig-flags.ts --except <project> <reason>   moves a project listed without exactOptionalPropertyTypes
-//                                                                       to exceptions with that one-line reason, then writes
+//   bun scripts/guards/tsconfig-flags.ts --except <project> --decision <file> <reason>
+//       moves a project listed without exactOptionalPropertyTypes to exceptions with that one-line reason and decision
+//       record, then writes
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -20,13 +21,17 @@ import { repo } from "../source-scan.ts";
 export const FLAGS = ["strict", "noUncheckedIndexedAccess", "verbatimModuleSyntax", "exactOptionalPropertyTypes"] as const;
 export const RECORD = "scripts/guards/tsconfig-flags.json";
 export const WRITE = "bun scripts/guards/tsconfig-flags.ts --write";
-export const EXCEPT = "bun scripts/guards/tsconfig-flags.ts --except <project> <reason>";
+export const EXCEPT = "bun scripts/guards/tsconfig-flags.ts --except <project> --decision <docs/decisions/file.md> <reason>";
+const DECISIONS = "docs/decisions/";
+
+/** A lasting exception: the one-line reason, and the docs/decisions/ record that decided it, which names the project. */
+export type Exception = { reason: string; decision: string };
 
 export type FlagRecord = {
   /** The projects still without exactOptionalPropertyTypes. */
   withoutExactOptionalPropertyTypes: string[];
-  /** The projects that stay without exactOptionalPropertyTypes for good, each with its one-line reason, kept as written. */
-  exceptions: Record<string, string>;
+  /** The projects that stay without exactOptionalPropertyTypes for good, each with its reason and decision, kept as written. */
+  exceptions: Record<string, Exception>;
   /** The projects still without another of the flags, and why. */
   withoutOtherFlags: Record<string, { flags: string[]; why: string }>;
   /** The tracked tsconfig files `bun run typecheck` does not check, and what does. */
@@ -163,8 +168,9 @@ export function offenders(root: string, record: FlagRecord): string[] {
       if (set[flag] !== true && !listed.includes(flag)) out.push(`${project} lacks ${flag}: turn it on and fix the errors it shows (the record in ${RECORD} takes no new entries).`);
     }
   }
-  for (const [project, reason] of Object.entries(record.exceptions)) {
+  for (const [project, { reason, decision }] of Object.entries(record.exceptions)) {
     if (!oneLine(reason)) out.push(`${project} is excepted in ${RECORD} without a one-line reason: say in one line why it stays without exactOptionalPropertyTypes.`);
+    if (!decides(root, decision, project)) out.push(undecided(project, decision));
   }
   for (const [project, { flags }] of Object.entries(record.withoutOtherFlags)) {
     for (const flag of flags) {
@@ -191,11 +197,21 @@ function checkedBy(root: string, file: string, why: string): boolean {
 }
 
 /** A reason the record keeps: something said, on one line. */
-const oneLine = (reason: string): boolean => reason.trim() !== "" && !/[\r\n]/.test(reason);
+const oneLine = (reason: string): boolean => typeof reason === "string" && reason.trim() !== "" && !/[\r\n]/.test(reason);
+
+/** Whether `decision` is a file under docs/decisions/ in the checkout that names `project`. */
+function decides(root: string, decision: string, project: string): boolean {
+  if (typeof decision !== "string" || !decision.startsWith(DECISIONS) || !decision.endsWith(".md") || decision.split("/").includes("..")) return false;
+  const path = join(root, decision);
+  return existsSync(path) && readFileSync(path, "utf8").includes(project);
+}
+
+const undecided = (project: string, decision: string): string =>
+  `${project}'s exception in ${RECORD} names ${decision}, which is not a decision file under ${DECISIONS} that names ${project}: record the decision there (docs/decisions/README.md).`;
 
 /** The record in `text`; one written before exceptions existed has none. */
 export const parseRecord = (text: string): FlagRecord => {
-  const record = JSON.parse(text) as Omit<FlagRecord, "exceptions"> & { exceptions?: Record<string, string> };
+  const record = JSON.parse(text) as Omit<FlagRecord, "exceptions"> & { exceptions?: Record<string, Exception> };
   return { ...record, exceptions: record.exceptions ?? {} };
 };
 
@@ -234,25 +250,26 @@ export function writeRecord(root: string, rename: (from: string, to: string) => 
  * Moves `project` from withoutExactOptionalPropertyTypes to exceptions with `reason`, then writes the record as --write
  * does; whether it changed. Only a project already listed can become an exception, so the record still never grows.
  */
-export function exceptProject(root: string, project: string, reason: string): boolean {
+export function exceptProject(root: string, project: string, reason: string, decision: string): boolean {
   if (!oneLine(reason)) throw new Error(`${project} needs a one-line reason to stay without exactOptionalPropertyTypes for good.`);
+  if (!decides(root, decision, project)) throw new Error(undecided(project, decision));
   return writeRecord(root, renameSync, (record) => {
     if (!record.withoutExactOptionalPropertyTypes.includes(project)) {
       throw new Error(`${project} is not listed under withoutExactOptionalPropertyTypes in ${RECORD}: only a project already without the flag becomes an exception.`);
     }
-    return { ...record, withoutExactOptionalPropertyTypes: record.withoutExactOptionalPropertyTypes.filter((listed) => listed !== project), exceptions: { ...record.exceptions, [project]: reason } };
+    return { ...record, withoutExactOptionalPropertyTypes: record.withoutExactOptionalPropertyTypes.filter((listed) => listed !== project), exceptions: { ...record.exceptions, [project]: { reason, decision } } };
   });
 }
 
 if (import.meta.main) {
-  const [mode, project, ...words] = process.argv.slice(2);
+  const [mode, project, flag, decision, ...words] = process.argv.slice(2);
   const write = mode === "--write" && project === undefined;
-  if (!write && !(mode === "--except" && project !== undefined && words.length > 0)) {
+  if (!write && !(mode === "--except" && project !== undefined && flag === "--decision" && decision !== undefined && words.length > 0)) {
     console.error(`usage: ${WRITE}\n       ${EXCEPT}`);
     process.exit(2);
   }
   try {
-    const changed = write ? writeRecord(repo) : exceptProject(repo, project!, words.join(" "));
+    const changed = write ? writeRecord(repo) : exceptProject(repo, project!, words.join(" "), decision!);
     console.log(changed ? `tsconfig-flags: wrote ${RECORD}` : "tsconfig-flags: no change");
   } catch (error) {
     console.error(`tsconfig-flags: wrote nothing, ${RECORD} is as it was: ${(error as Error).message.replaceAll("\n", " ")}`);

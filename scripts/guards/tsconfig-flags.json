@@ -1,14 +1,11 @@
 {
   "withoutExactOptionalPropertyTypes": [
-    "apps/tui/tsconfig.json",
     "apps/web/tsconfig.web.json",
+    "packages/crypto/vendor/paseo-e2ee/tsconfig.json",
     "tsconfig.json",
     "tsconfig.server.json",
     "tsconfig.tools.json"
   ],
-  "exceptions": {
-    "packages/crypto/vendor/paseo-e2ee/tsconfig.json": "A vendored fork of getpaseo/paseo's packages/relay, kept as upstream writes it."
-  },
   "withoutOtherFlags": {
     "packages/crypto/vendor/paseo-e2ee/tsconfig.json": {
       "flags": ["noUncheckedIndexedAccess", "verbatimModuleSyntax"],
