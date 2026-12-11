@@ -10,7 +10,7 @@ import { fn, installerSandbox, ROOT } from "./install-sh.test-helpers.ts";
  * install-runtime-default.test.ts's.
  */
 
-const { pc, sh, cleanup } = installerSandbox(["say", "fail", "kill_tree", "bounded", "is_core", "core_dirs", "saved_setting", "find_core", "herdr_here", "system_apps", "herdr_app_here", "ovis_plugin_here", "hc_pin", "pick_runtime", "core_settings", "xml_text", "unit_text", "core_service", "export_core_settings", "install_core", "install_core_binary", "path_advice"], "ovis-install-core-", ["BIN_DIR"]);
+const { pc, sh, cleanup } = installerSandbox(["say", "fail", "kill_tree", "bounded", "is_core", "core_dirs", "saved_setting", "find_core", "on_path", "herdr_here", "system_apps", "herdr_app_here", "ovis_plugin_here", "hc_pin", "pick_runtime", "core_settings", "xml_text", "unit_text", "core_service", "export_core_settings", "install_core", "install_core_binary", "path_advice"], "ovis-install-core-", ["BIN_DIR"]);
 afterAll(cleanup);
 
 const CORE = `[ "$1" = --version ] && echo "hc 0.1.17" || { echo "ran $*" >> "$(dirname "$0")/ran"; exit 1; }`;
@@ -271,7 +271,7 @@ describe("core_service", () => {
 describe("--no-service on herdr-core", () => {
   const recorder = (name: string, extra = "") => `echo "${name} $*" >> "$HOME/calls"\n${extra}`;
   const branches = {
-    binary: `version=9.9.9; binary_changed=1; install_binary() { :; }; ovis_cli() { echo "ovis_cli $*" >> "$HOME/calls"; }; install_core_binary`,
+    binary: `version=9.9.9; binary_changed=1; install_binary() { mkdir -p "$OVIS_HOME"; }; ovis_cli() { echo "ovis_cli $*" >> "$HOME/calls"; }; install_core_binary`,
     source: `mkdir -p "$APP_DIR/.git"; ref_not_moved() { :; }; running_code() { echo "$1"; }; install_native_helpers() { :; }; install_core`,
   };
 
@@ -281,7 +281,7 @@ describe("--no-service on herdr-core", () => {
         const { home, env } = pc({ bun: recorder("bun"), systemctl: recorder("systemctl"), launchctl: recorder("launchctl"), loginctl: recorder("loginctl", "echo Linger=no"), id: "echo 501" });
         const result = sh(`os=${os}; no_service=1; core=/stand-in/hc; ${call}`, env);
         const calls = existsSync(join(home, "calls")) ? readFileSync(join(home, "calls"), "utf8") : "";
-        expect({ branch, os, code: result.code, started: /(ovis_cli|bun) .*start\n/.test(calls), registered: /systemctl --user enable|launchctl bootstrap/.test(calls) })
+        expect({ branch, os, code: result.code, started: /(ovis_cli|bun) .*start\n/.test(calls), registered: /systemctl --user enable|launchctl bootstrap/.test(calls) }, result.out)
           .toEqual({ branch, os, code: 0, started: true, registered: false });
         expect(existsSync(join(home, ".config", "systemd", "user", "ovis.service")) || existsSync(join(home, "Library", "LaunchAgents", "sh.ovis.server.plist"))).toBe(false);
         expect(result.out).toContain("--no-service");
