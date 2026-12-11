@@ -381,7 +381,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
         drained = answers.stop(options);
       }
       catch (error) { void finish(); throw error; }
-      if (drained) return drained.finally(finish);
+      if (drained) return drained.then(() => finish(), async (error: unknown) => { await finish(); throw error; });
       return finish();
     },
   };

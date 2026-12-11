@@ -145,7 +145,7 @@ export async function takeCoreLease(hc: Pick<HcConnection, "call" | "hello">, me
     });
     return writing;
   };
-  const timer = setInterval(renew, BEAT_MS);
+  const timer = setInterval(() => void renew(), BEAT_MS);
   timer.unref();
   return {
     listening: (at) => {
