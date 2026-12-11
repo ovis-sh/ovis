@@ -31,13 +31,15 @@ export async function runSupervisor(root = ROOT) {
     console.error(marked);
     process.exit(1);
   }
-  const appStateDir = resolve(defaultStateDir(process.env, supervisor));
-  // the server's own check of the folder, before this supervisor writes anything there (its update folder and lock)
-  const refused = stateFolderRefusal(appStateDir);
+  // the server's own check of the folder, on its spelling before anything resolves it, before this supervisor writes
+  // anything there (its update folder and lock)
+  const given = defaultStateDir(process.env, supervisor);
+  const refused = stateFolderRefusal(given, process.env);
   if (refused !== null) {
     console.error(refused);
     process.exit(1);
   }
+  const appStateDir = resolve(given);
   const socketPath = resolve(herdrSocketPath());
   const stateDir = updateStateDir(root, port, appStateDir);
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });

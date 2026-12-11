@@ -1,6 +1,6 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { holdFolderForLife, holdForLife, OwnerGuardBusy } from "./owner-guard.ts";
+import { holdFolderForLife, holdForLife, OwnerGuardBusy, OwnerGuardUnavailable } from "./owner-guard.ts";
 
 /** on Windows, the file whose lock says which server serves herdr-core from a state folder */
 const STATE_OWNER = "herdr-core.own";
@@ -27,6 +27,14 @@ export class StateFolderRefusal extends Error {
 export function refuseDotSegments(path: string, setting: string, platform: NodeJS.Platform = process.platform): void {
   if (platform === "win32" || !path.split("/").some((segment) => segment === "." || segment === "..")) return;
   throw new StateFolderRefusal(`${setting} ${path} has a "." or ".." in it, which names one folder to a lock and another to the files written there: set it without them`);
+}
+
+/**
+ * With no OVIS_STATE_DIR, XDG_CONFIG_HOME names the state folder: its dot segments are refused (refuseDotSegments)
+ * before defaultStateDir's join drops them. An XDG_CONFIG_HOME an OVIS_STATE_DIR leaves unused is not looked at.
+ */
+export function refuseStateSettings(env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform = process.platform): void {
+  if (!env["OVIS_STATE_DIR"]) refuseDotSegments(env["XDG_CONFIG_HOME"] ?? "", "XDG_CONFIG_HOME", platform);
 }
 
 /**
@@ -83,14 +91,20 @@ export function claimStateFolder(stateDir: string, { heldHere }: { heldHere: boo
 
 /**
  * What a process that starts a server checks of the app state folder before its first write there (the launch plan the
- * Rust launcher runs, the TypeScript supervisor): the server's own check (claimStateFolder), its lease let go of at once.
- * A parent holds no lease for its life, as the server it starts may hold the folder for herdr-core. Returns why the
- * folder cannot be used, said as the server says it, or null.
+ * Rust launcher runs, the TypeScript supervisor), on `given` as defaultStateDir names it, before anything resolves it:
+ * the settings and the spelling serve() refuses (refuseStateSettings, stateFolderEntry), then the server's own check
+ * (claimStateFolder) with its lease let go of at once. A parent holds no lease for its life, as the server it starts may
+ * hold the folder for herdr-core. A folder of this account's it cannot open to try the lease (one it may not read) is
+ * left to the server's start, which repairs its mode before it holds it (startRuntime) or says why it cannot. Returns
+ * why the folder cannot be used, said as the server says it, or null.
  */
-export function stateFolderRefusal(stateDir: string, platform: NodeJS.Platform = process.platform): string | null {
-  try { claimStateFolder(stateDir, { heldHere: false }, platform)(); }
-  catch (error) {
+export function stateFolderRefusal(given: string, env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform = process.platform): string | null {
+  try {
+    refuseStateSettings(env, platform);
+    claimStateFolder(stateFolderEntry(given, platform), { heldHere: false }, platform)();
+  } catch (error) {
     if (error instanceof StateFolderRefusal) return `Ovis cannot start: ${error.message}.`;
+    if (error instanceof OwnerGuardUnavailable) return null;
     throw error;
   }
   return null;

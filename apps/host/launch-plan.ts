@@ -55,10 +55,12 @@ export async function launchPlan(env: Env = process.env, platform: NodeJS.Platfo
   const supervisor = { root, port, directory: server.root };
   const marked = profileFolderRefusal(resolve(defaultStateDir(env, supervisor)));
   if (marked !== null) return marked;
-  const appStateDir = resolve(defaultStateDir(env, supervisor));
-  // the server's own check of the folder, before this plan or the launcher writes anything there (its lock first)
-  const refused = stateFolderRefusal(appStateDir, platform);
+  // the server's own check of the folder, on its spelling before anything resolves it, before this plan or the launcher
+  // writes anything there (its lock first)
+  const given = defaultStateDir(env, supervisor);
+  const refused = stateFolderRefusal(given, env, platform);
   if (refused !== null) return refused;
+  const appStateDir = resolve(given);
   const stateDir = updateStateDir(root, port, appStateDir);
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const pluginRoot = env["HERDR_PLUGIN_ROOT"];
