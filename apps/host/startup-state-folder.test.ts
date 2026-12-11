@@ -1,7 +1,8 @@
 import { afterEach, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { saveRuntime } from "./herdr-core/runtime-file.ts";
+import { launcherPaths } from "./services/updates/launcher-bin.ts";
 
 /** processes a test started, killed by the handle it recorded and awaited after it however it ended */
 const started: { kill: () => Promise<void> }[] = [];
@@ -186,6 +187,58 @@ it.skipIf(process.platform === "win32")("exits, writing nothing, when herdr is c
   expect({ code: run.code, listened: run.listened, entries: readdirSync(state) }).toEqual({ code: 1, listened: false, entries: [] });
   expect(run.stderr).toContain("Another Ovis owns this state directory");
 }, 90_000);
+
+/**
+ * A process that starts a server (the launch plan, the supervisor, the Rust launcher), run until it exits or something
+ * appears in `watched`: how it ended, what it said, and what `watched` held then. One still running once it wrote there
+ * is stopped by its own handle.
+ */
+async function starting(argv: string[], env: Record<string, string>, watched: string): Promise<{ code: number | null; stderr: string; entries: string[] }> {
+  const wrote = Promise.withResolvers<void>();
+  const watcher = watch(watched, () => wrote.resolve());
+  const child = Bun.spawn(argv, { env, stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 60_000 });
+  started.push({ kill: async () => { child.kill(); await child.exited; } });
+  const stderr = new Response(child.stderr).text();
+  await Promise.race([child.exited, wrote.promise]);
+  watcher.close();
+  const entries = readdirSync(watched);
+  if (child.exitCode === null) child.kill();
+  return { code: await child.exited, stderr: await stderr, entries };
+}
+
+// the Rust launcher as it runs (OVIS_LAUNCHER_BIN, CI's build, else a local cargo build), here with the real launch plan
+const LAUNCHER = process.env["OVIS_LAUNCHER_BIN"] || (existsSync(launcherPaths().build) ? launcherPaths().build : null);
+const PARENTS: [string, () => string[]][] = [
+  ["the launch plan", () => [process.execPath, join(import.meta.dir, "launch-plan.ts")]],
+  ["the supervisor", () => [process.execPath, join(import.meta.dir, "supervisor.ts")]],
+  ["the Rust launcher", () => [LAUNCHER!, process.execPath, join(import.meta.dir, "launch-plan.ts")]],
+];
+
+for (const [parent, argv] of PARENTS) {
+  const skip = process.platform === "win32" || (parent === "the Rust launcher" && LAUNCHER === null);
+  // git for the updater the launch plan and the supervisor ask which release to run
+  const withGit = (env: Record<string, string>) => ({ ...env, PATH: `${env["PATH"]}:/usr/bin:/bin` });
+
+  it.skipIf(skip)(`${parent} exits, writing nothing through it, when the state folder is a link, and says what to set`, async () => {
+    const { dir, env, state } = pc();
+    const target = join(dir, "target");
+    mkdirSync(target, { mode: 0o700 });
+    symlinkSync(target, state);
+    const run = await starting(argv(), withGit(env), target);
+    expect({ code: run.code, entries: run.entries }).toEqual({ code: 1, entries: [] });
+    expect(run.stderr).toContain(`the state directory is a link: ${state}`);
+    expect(run.stderr).toContain("OVIS_STATE_DIR");
+  }, 90_000);
+
+  it.skipIf(skip)(`${parent} exits, writing nothing, when another Ovis serving herdr-core holds the state folder`, async () => {
+    const { env, state } = pc();
+    mkdirSync(state, { mode: 0o700 });
+    await holding(state);
+    const run = await starting(argv(), withGit(env), state);
+    expect({ code: run.code, entries: run.entries }).toEqual({ code: 1, entries: [] });
+    expect(run.stderr).toContain("Another Ovis owns this state directory");
+  }, 90_000);
+}
 
 it.skipIf(process.platform === "win32")("lets two servers that serve herdr share one state folder", async () => {
   const { env, port } = pc();
