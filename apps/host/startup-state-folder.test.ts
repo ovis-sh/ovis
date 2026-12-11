@@ -277,10 +277,13 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("the launch 
   await holding(state);
   chmodSync(state, 0o300);
   cleanup = ((then) => () => { chmodSync(state, 0o700); then(); })(cleanup);
-  const run = await starting([process.execPath, join(import.meta.dir, "launch-plan.ts")], { ...env, PATH: `${env.PATH}:/usr/bin:/bin` }, state);
+  // a folder it may not read cannot be watched either: the plan, which always exits, is waited for instead
+  const plan = Bun.spawn([process.execPath, join(import.meta.dir, "launch-plan.ts")], { env: { ...env, PATH: `${env.PATH}:/usr/bin:/bin` }, stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 60_000 });
+  started.push({ kill: async () => { plan.kill(); await plan.exited; } });
+  const [code, stderr] = await Promise.all([plan.exited, new Response(plan.stderr).text()]);
   chmodSync(state, 0o700);
-  expect({ code: run.code, entries: readdirSync(state) }).toEqual({ code: 1, entries: [] });
-  expect(run.stderr).toContain("Another Ovis owns this state directory");
+  expect({ code, entries: readdirSync(state) }).toEqual({ code: 1, entries: [] });
+  expect(stderr).toContain("Another Ovis owns this state directory");
 }, 90_000);
 
 it.skipIf(process.platform === "win32")("lets two servers that serve herdr share one state folder", async () => {
