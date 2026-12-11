@@ -38,6 +38,8 @@ export interface MoveRunOptions {
   onStep?: (status: MoveStatus) => void;
   /** the herdr-core socket the move builds on, which this server holds through the switch: recorded in the journal */
   core?: string;
+  /** the herdr session the move ends agents in (its move lock's path): recorded, so only a server of it reopens them */
+  source?: string;
 }
 
 type Phase = "ending" | "building" | "starting" | "switching" | "rolling_back";
@@ -45,13 +47,21 @@ export interface MoveJournal {
   id: string;
   state: Phase | "committed" | "done" | "rolled_back" | "interrupted";
   reason?: string;
-  /** the agents ended in herdr: what a rollback puts back */
-  ended: { pane_id: string; agent: string; argv: string[]; session: string | null }[];
-  /** every agent the move starts on herdr-core, written before its start, one ended in herdr by the person included */
-  moved?: { pane_id: string; agent: string }[];
+  /**
+   * the agents ended in herdr: what a rollback puts back. `reopen`: the person asked to reopen it after an interruption,
+   * written before its start (`claimed`), then whether it started; asked once only (runtime-move-reopen.ts)
+   */
+  ended: { pane_id: string; agent: string; argv: string[]; session: string | null; reopen?: "claimed" | "started" | `failed: ${string}` }[];
+  /**
+   * every agent the move starts on herdr-core, written before its start, one ended in herdr by the person included.
+   * `terminal`: the herdr-core terminal it is started in, assigned before the start (an older Ovis wrote none)
+   */
+  moved?: { pane_id: string; agent: string; terminal?: string }[];
   left: { pane_id: string; agent: string; why: string }[];
   /** the herdr-core socket the move went to: another Ovis holding its lock is why a switch to it did not complete */
   core?: string;
+  /** the herdr session it ended agents in (MoveRunOptions.source) */
+  source?: string;
 }
 
 export const journalPath = (stateDir: string, port: number): string => join(stateDir, `runtime-move-${port}.json`);
@@ -114,7 +124,7 @@ export function journalStatus(journal: MoveJournal | null): MoveStatus | null {
 }
 
 /** the agents an interrupted move lists: each it ended in herdr or started on herdr-core, once */
-function touched(journal: MoveJournal): MoveJournal["left"] {
+export function touched(journal: MoveJournal): MoveJournal["left"] {
   const rows = new Map<string, MoveJournal["left"][number]>();
   for (const entry of [...journal.ended, ...journal.moved ?? []]) if (!rows.has(entry.pane_id)) rows.set(entry.pane_id, { pane_id: entry.pane_id, agent: entry.agent, why: UNCHECKED });
   return [...rows.values()];
@@ -146,7 +156,7 @@ export function settleJournal(stateDir: string, port: number, serving: RuntimeNa
 }
 
 export async function runMove(stateDir: string, port: number, id: string, plan: MovePlan, source: MoveSource, destination: MoveDestination, options: MoveRunOptions): Promise<MoveJournal> {
-  const journal: MoveJournal = { id, state: "ending", ended: [], left: [], ...(options.core === undefined ? {} : { core: options.core }) };
+  const journal: MoveJournal = { id, state: "ending", ended: [], left: [], ...(options.core === undefined ? {} : { core: options.core }), ...(options.source === undefined ? {} : { source: options.source }) };
   const save = () => writePrivateState(journalPath(stateDir, port), journal);
   const pause = options.pause ?? Bun.sleep;
   const clock = options.now ?? Date.now;
@@ -229,8 +239,9 @@ export async function runMove(stateDir: string, port: number, id: string, plan: 
     for (const [index, pane] of starts.entries()) {
       step("starting_agents", index, starts.length);
       const target = placed.get(pane.pane_id)!;
-      // named before it starts: a server stopped from here on lists it, whether or not it was ended in herdr
-      (journal.moved ??= []).push({ pane_id: pane.pane_id, agent: pane.verdict.agent });
+      // named with its terminal before it starts: a server stopped from here on lists it, whether or not it was ended in
+      // herdr, and looks for it in that very terminal
+      (journal.moved ??= []).push({ pane_id: pane.pane_id, agent: pane.verdict.agent, terminal: target });
       save();
       await destination.start(target, pane.verdict.kind === "resume" ? pane.verdict.argv : [pane.verdict.agent]);
       // a process that came up is not yet the conversation: it may have refused the id and quit

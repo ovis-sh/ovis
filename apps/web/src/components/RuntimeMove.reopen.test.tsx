@@ -92,6 +92,13 @@ test("sends the move and the agents it shows with the click", async () => {
   expect(posted).toEqual([{ move: "m1", panes: ["b"] }]);
 });
 
+test("names each agent the move ended, not the shell its pane shows now, under the name the person gave the pane", async () => {
+  const panes = [{ pane_id: "b", cwd: "/w", name: null, verdict: { kind: "shell" as const } }, { pane_id: "c", cwd: "/w", name: "api", verdict: { kind: "shell" as const } }];
+  answer = { ...interrupted, plan: { ...plan, panes } };
+  await openResult("Move…");
+  expect({ reopenable: group("reopenable"), ended: group("ended") }).toEqual({ reopenable: ["Claude Code"], ended: ["api"] });
+});
+
 test("offers no reopen when the server offers none", async () => {
   answer = { ...interrupted, status: { state: "interrupted", reason: "core_taken", left } };
   await openResult("Move…");

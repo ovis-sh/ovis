@@ -9,7 +9,7 @@ import type { ConversationSearchResponse } from "../../../../packages/protocol/c
 import { resumeConnectionTraces } from "./connectionTrace.ts";
 import type { SystemReport } from "../../../../packages/protocol/system.ts";
 import type { PaneModelChange, PaneModelChanged, PaneModelState } from "../../../../packages/protocol/pane-model.ts";
-import { MOVE_SUGGESTION_PATH, type MoveEndPreviousOffer, type MoveEndPreviousRequest, type MoveEndPreviousResponse, type MovePlanResponse, type MoveStartRequest, type MoveStopAllOffer, type MoveStopAllRequest, type MoveStopRequest, type MoveSuggestionFacts } from "../../../../packages/protocol/runtime-move.ts";
+import { MOVE_SUGGESTION_PATH, type MoveEndPreviousOffer, type MoveEndPreviousRequest, type MoveEndPreviousResponse, type MovePlanResponse, type MoveReopenRequest, type MoveReopenResponse, type MoveStartRequest, type MoveStopAllOffer, type MoveStopAllRequest, type MoveStopRequest, type MoveSuggestionFacts } from "../../../../packages/protocol/runtime-move.ts";
 import type { PaneDocuments } from "../../../../packages/protocol/files.ts";
 import { parseSystemReport } from "./systemReport.ts";
 import { TAILNET_NODE_ROUTES, type TailnetNodesAnswer } from "../../../../packages/protocol/tailnet-nodes.ts";
@@ -210,6 +210,14 @@ export async function confirmEndPrevious(token: string): Promise<MoveEndPrevious
   const response = await apiFetch(url, { method: "POST", headers: { "content-type": "application/json", "x-herdr-update": "1" }, body: JSON.stringify({ token } satisfies MoveEndPreviousRequest) });
   if (!response.ok) throw await errorFrom(url, response);
   return (await response.json()) as MoveEndPreviousResponse;
+}
+
+/** Reopens in herdr the agents of the interrupted move shown, as shown: the server adds none and drops those no longer offered. */
+export async function reopenMoveAgents(shown: MoveReopenRequest): Promise<MoveReopenResponse> {
+  const url = "/api/runtime/move/reopen";
+  const response = await apiFetch(url, { method: "POST", headers: { "content-type": "application/json", "x-herdr-update": "1" }, body: JSON.stringify(shown satisfies MoveReopenRequest) });
+  if (!response.ok) throw await errorFrom(url, response);
+  return (await response.json()) as MoveReopenResponse;
 }
 
 export async function installHerdrCore(): Promise<void> {

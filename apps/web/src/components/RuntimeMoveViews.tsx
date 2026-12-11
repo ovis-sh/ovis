@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Check } from "lucide-react";
 
-import type { MovePane, MovePlan, MoveStatus, MoveStopAllOffer, MoveStopping } from "../../../../packages/protocol/runtime-move.ts";
+import type { MoveLeft, MovePane, MovePlan, MoveStatus, MoveStopAllOffer, MoveStopping } from "../../../../packages/protocol/runtime-move.ts";
 import type { Translate } from "../lib/i18n.ts";
 import { agentName, blockingPanes, moveReasonText, moveStepText, moveWhyText, paneAgent, paneTitle, tabPaneIds, verdictTag } from "../lib/runtimeMove.ts";
 
@@ -107,33 +107,74 @@ export function MovingView({ t, status, leadId }: { t: Translate; status: Extrac
   );
 }
 
+/**
+ * What the server found of an interrupted move's agent (its `why`), the group it is listed in: an ended one it offers to
+ * reopen apart from the other ended ones, anything it did not check as unknown, and a reopen that failed with its reason.
+ */
+const GROUPS = { herdr_core_copy_ended: "ended", running_on_herdr_core: "running", herdr_core_unknown: "unknown", unchecked: "unknown", reopened: "reopened" } as const;
+type Group = (typeof GROUPS)[keyof typeof GROUPS] | "reopenable" | "other";
+const ORDER: readonly Group[] = ["reopenable", "ended", "running", "unknown", "reopened", "other"];
+
+function PaneList({ t, items, byId, why }: { t: Translate; items: MoveLeft[]; byId: ReadonlyMap<string, MovePane>; why: boolean }) {
+  return (
+    <ul className="runtime-move-list">
+      {items.map((item) => {
+        // the agent the move ended or started there, under the name the person gave its pane: the pane itself may show a
+        // shell by now
+        const name = byId.get(item.pane_id)?.name ?? null;
+        return (
+          <li key={item.pane_id} className="runtime-move-pane">
+            <span className="runtime-move-pane-text">
+              <span className="runtime-move-pane-name">{name ?? agentName(item.agent)}</span>
+              {why && <span className="runtime-move-why">{moveWhyText(t, item.why)}</span>}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function ResultView({ t, plan, status, leadId }: { t: Translate; plan: MovePlan; status: Extract<MoveStatus, { state: "rolled_back" | "interrupted" }>; leadId: string }) {
   const byId = new Map(plan.panes.map((pane) => [pane.pane_id, pane]));
-  // an interrupted move: Ovis cannot tell where each agent is now, so the list says that once and claims nothing per agent
-  const interrupted = status.state === "interrupted";
+  if (status.state === "rolled_back") {
+    return (
+      <>
+        <p className="runtime-move-lead" id={leadId} role="status">{t("Could not move. Ovis put back what it could; anything it could not is listed below.")}</p>
+        <p className="runtime-move-reason">{moveReasonText(t, status.reason)}</p>
+        {status.left.length > 0 && <>
+          <p className="runtime-move-note">{t("Not reopened in herdr:")}</p>
+          <PaneList t={t} items={status.left} byId={byId} why />
+        </>}
+      </>
+    );
+  }
+  const offered = new Set(status.reopen?.panes ?? []);
+  const groupOf = (item: MoveLeft): Group => {
+    const group = (GROUPS as Record<string, Group>)[item.why] ?? "other";
+    return group === "ended" && offered.has(item.pane_id) ? "reopenable" : group;
+  };
+  const heading: Record<Group, string> = {
+    reopenable: t("Their copy on herdr-core has ended, and no herdr pane holds their conversation. Ovis can reopen these in their own panes:"),
+    ended: t("Their copy on herdr-core has ended:"),
+    running: status.reason === "core_taken" ? t("Still running on herdr-core, which another Ovis now serves:") : t("Still running on herdr-core:"),
+    unknown: t("Ovis could not check whether these still run on herdr-core."),
+    reopened: t("Reopened in herdr:"),
+    other: t("Not reopened in herdr:"),
+  };
   return (
     <>
-      {status.state === "rolled_back" && <p className="runtime-move-lead" id={leadId} role="status">{t("Could not move. Ovis put back what it could; anything it could not is listed below.")}</p>}
-      <p className="runtime-move-reason" {...(interrupted ? { id: leadId, role: "status" } : {})}>{moveReasonText(t, status.reason)}</p>
-      {status.left.length > 0 && (
-        <>
-          <p className="runtime-move-note">{interrupted ? t("Ovis could not check whether these still run on herdr-core.") : t("Not reopened in herdr:")}</p>
-          <ul className="runtime-move-list">
-            {status.left.map((item) => {
-              const pane = byId.get(item.pane_id);
-              return (
-                <li key={item.pane_id} className="runtime-move-pane">
-                  <span className="runtime-move-pane-text">
-                    <span className="runtime-move-pane-name">{pane ? paneTitle(t, pane) : agentName(item.agent)}</span>
-                    {!interrupted && <span className="runtime-move-why">{moveWhyText(t, item.why)}</span>}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      )}
-      {interrupted && <p className="runtime-move-note">{t("To reach the agents still running, open the Ovis that serves herdr-core. To go on with an ended conversation, reopen it from herdr yourself.")}</p>}
+      <p className="runtime-move-reason" id={leadId} role="status">{moveReasonText(t, status.reason)}</p>
+      {ORDER.map((group) => {
+        const items = status.left.filter((item) => groupOf(item) === group);
+        return items.length === 0 ? null : (
+          <div key={group} className="runtime-move-group" data-group={group}>
+            <p className="runtime-move-note">{heading[group]}</p>
+            <PaneList t={t} items={items} byId={byId} why={group === "other"} />
+          </div>
+        );
+      })}
+      <p className="runtime-move-note">{t("To reach the agents still running, open the Ovis that serves herdr-core. To go on with an ended conversation, reopen it from herdr yourself.")}</p>
     </>
   );
 }

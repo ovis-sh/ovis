@@ -143,6 +143,27 @@ export function runtimeRoutes(route: RouteRequest): RouteAnswer | Promise<RouteA
     }
   })();
 
+  if (pathname === `${RUNTIME_MOVE_PATH}/reopen`) return (async () => {
+    setRequestRoute(pathname);
+    // starts agents in this PC's herdr panes: the move's own boundary, and only from this app's page
+    const move = requireMovePost("only a device that drives this PC can reopen the agents a move ended", "reopening them must come from this app's own page");
+    if (move instanceof Response) return move;
+    let body: unknown;
+    try { body = await request.json(); } catch { return badRequest("invalid_json", "send { \"move\": \"...\", \"panes\": [...] } as shown"); }
+    const fields = body !== null && typeof body === "object" ? body as Record<string, unknown> : {};
+    const id = fields["move"];
+    const panes = fields["panes"];
+    if (typeof id !== "string" || id === "" || !Array.isArray(panes) || !panes.every((pane) => typeof pane === "string")) return badRequest("invalid_reopen", "move must name the move shown and panes the agents shown");
+    try {
+      const answer = await move.reopen(id, panes as string[]);
+      if (typeof answer === "object") return "lock_unsafe" in answer ? jsonResponse({ error: { code: "move_lock_unsafe", message: answer.lock_unsafe } }, 409) : jsonResponse(answer);
+      if (answer === "locked") return jsonResponse({ error: { code: "already_moving", message: "Another Ovis on this PC is moving or reopening this herdr session: wait for it to end." } }, 409);
+      return jsonResponse({ error: { code: answer, message: reopenRefusalText(answer) } }, 409);
+    } catch (error) {
+      return errorResponse(error);
+    }
+  })();
+
   if (pathname === RUNTIME_MOVE_PATH) return (async () => {
     setRequestRoute(pathname);
     // folders and conversation ids of every pane, and agents ended and started: the runtime switch's own boundary
@@ -171,6 +192,15 @@ export function runtimeRoutes(route: RouteRequest): RouteAnswer | Promise<RouteA
     }
   })();
   return NO_ROUTE;
+}
+
+function reopenRefusalText(refused: "no_offer" | "already_moving" | "changed" | "not_owner"): string {
+  switch (refused) {
+    case "no_offer": return "no interrupted move is shown here";
+    case "already_moving": return "a move is waiting or running";
+    case "changed": return "the agents or the move changed since you looked: look again";
+    case "not_owner": return "that move ended agents in another herdr session: reopen them from the Ovis that serves it";
+  }
 }
 
 function endPreviousRefusalText(refused: "no_offer" | "unavailable" | "already_moving" | "runtime_switching" | "changed" | "previous_move_unknown" | "nothing_to_end"): string {

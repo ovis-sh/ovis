@@ -18,7 +18,7 @@ import { checkoutHolding, defaultCheckoutPath, factsOf, git, gitDirIdentity, lab
 import type { PaneInfo, SessionSnapshot, WorkspaceWorktreeInfo } from "../../../packages/protocol/runtime-api.ts";
 import type { WorktreeInfo } from "../../../packages/hc/worktree-info.ts";
 import type { HerdrWorkspaceWorktree } from "../../../packages/protocol/protocol.ts";
-import { AGENT_COMMANDS, AGENT_START_MS, alternateScreenAt, CHECKOUT_FACTS_MS, CHECKOUT_FACTS_WAIT_MS, CONSOLE_HOSTS, cwdOf, DRAFT_HOLD_MS, envOf, herdrCode, moveLabel, PAINT_CLEAR, PAINT_MS, PAINT_START, paintedScreen, paneIdOf, type PanePlaces, REMOTE_CHECKOUT_FACTS_MS, shellName, startLine, startShellOf, windowsProgram } from "./core-wire-parts.ts";
+import { AGENT_COMMANDS, AGENT_START_MS, alternateScreenAt, CHECKOUT_FACTS_MS, CHECKOUT_FACTS_WAIT_MS, CONSOLE_HOSTS, cwdOf, DRAFT_HOLD_MS, envOf, herdrCode, moveLabel, namesAgent, PAINT_CLEAR, PAINT_MS, PAINT_START, paintedScreen, paneIdOf, type PanePlaces, REMOTE_CHECKOUT_FACTS_MS, shellName, startLine, startShellOf, windowsProgram } from "./core-wire-parts.ts";
 import type { AdapterOptions } from "./core-wire.ts";
 
 interface Request { method: string; params: Record<string, unknown> }
@@ -514,7 +514,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
           const front = record.foreground;
           const started = kind === "cmd"
             ? !!front && isCmdProcess(front.argv?.length ? front.argv : [front.name])
-            : installedHermes || programs.flat().some((part) => part === command || part.startsWith(`${command}-`) || part.startsWith(`${command}.`));
+            : installedHermes || namesAgent(programs.flat(), kind);
           if (started) return { type: "agent_started", pane_id: paneId };
           // a shell still reading its rc files puts programs of its own in front (conda, brew, a prompt's git) before
           // it reads the typed line (#5061): only one the line ran, or a command-not-found handler named for it

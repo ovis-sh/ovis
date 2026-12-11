@@ -64,6 +64,17 @@ conversation, unless the pane has an agent again or the conversation runs elsewh
 names those). Each step is written to `runtime-move-<port>.json` in the state folder before it is
 taken; a server that stops mid-move leaves the move `interrupted`, and nothing is retried by itself.
 
+Before it starts an agent on herdr-core, the move records the terminal it starts it in. An interrupted
+move's result lists each agent by what the core it went to lists of that terminal, read straight over
+the core's socket: still running there (that agent in front), ended (the terminal is gone or its shell
+is back in front), or unknown (no answer, no recorded terminal, or anything else in front). Another
+terminal naming the same conversation is not counted. An ended agent the move had ended in herdr can
+be reopened in its own pane once, with one click that names the move and the agents shown: only when
+its pane is a plain shell and no herdr pane names its conversation (what a launch would refuse), only
+from a server of the herdr session the move came from, and under that session's move lock and a claim
+lock beside the journal, written to the journal before the start (`apps/host/services/machines/runtime-move-reopen.ts`).
+Settings > Runtime keeps the result reachable while an earlier move's terminals still run there.
+
 To go back after a move, switch the runtime to herdr in Settings: herdr's workspaces, tabs and
 shells are where they were, but the agents the move ended there stay ended (their conversations
 run on herdr-core); end those on herdr-core first, then reopen them in herdr from Earlier sessions.
