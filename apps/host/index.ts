@@ -180,16 +180,16 @@ export interface ServerInstance {
 }
 
 /**
- * The install's other state folder, leased as a server's own (claimStateFolder) for as long as this server merges from
- * and writes to it, or null when it is not one this server may write (a link, another account's, or one another Ovis
- * serving herdr-core holds): then nothing is taken from it, and the start goes on with this server's own folder.
+ * Whether the install's other state folder passes a server's own check (claimStateFolder, its lease let go of at once):
+ * not when it is one this server may not write (a link, another account's, or one another Ovis serving herdr-core
+ * holds). Then nothing is taken from it, and the start goes on with this server's own folder.
  */
-function leaseSibling(dir: string): (() => void) | null {
-  try { return claimStateFolder(dir, { heldHere: false }); }
+function siblingClear(dir: string): boolean {
+  try { claimStateFolder(dir, { heldHere: false })(); return true; }
   catch (error) {
     if (!(error instanceof StateFolderRefusal)) throw error;
     console.warn(`[state] nothing is taken from the other state folder ${dir}: ${error.message}`);
-    return null;
+    return false;
   }
 }
 
@@ -230,16 +230,13 @@ export function createServer(
   // follows no list
   // The local pairing registry and owner socket both need the private folder even on a first, accountless run: made 0700
   // where absent, and checked as serve() checks it (claimStateFolder: a real folder of this account's that no other Ovis
-  // serving herdr-core holds), leased for this server's life, unless serve() holds it already. A bridge starts here
-  // (remote-entry.ts, machine-entry.ts)
-  const releaseState = options.stateFolderClaimed === true ? () => {} : claimStateFolder(stateDir, { heldHere: false });
+  // serving herdr-core holds, its lease let go of at once) before anything here writes to it, unless serve() claimed
+  // it already. A bridge starts here (remote-entry.ts, machine-entry.ts)
+  if (options.stateFolderClaimed !== true) claimStateFolder(stateDir, { heldHere: false })();
   const sameIdentity = (other: string) => { const [mine, theirs] = [savedServerId(stateDir), savedServerId(other)]; return mine === undefined || theirs === undefined || mine === theirs; };
   const candidate = options.siblingStateDir;
-  // the install's other folder is merged from and written to only under the same check and lease as this server's own
-  const siblingLease = candidate && realStateDirectory(candidate) ? leaseSibling(candidate) : null;
-  const sibling = candidate && siblingLease !== null && sameIdentity(candidate) ? candidate : null;
-  if (siblingLease !== null && sibling === null) siblingLease();
-  const releaseSibling = sibling === null ? () => {} : siblingLease!;
+  // the install's other folder is merged from and written to only once it passes the same check as this server's own
+  const sibling = candidate && realStateDirectory(candidate) && siblingClear(candidate) && sameIdentity(candidate) ? candidate : null;
   const opensAll = true;
   /** paired devices (apps/host/services/access/devices.ts) and the PC's Tailscale login: the two ways in besides the token and this PC itself */
   const ovisRelay = (typeof options.relay === "function" ? options.relay() : options.relay)
@@ -820,10 +817,7 @@ export function createServer(
       releaseFilePool();
       releaseCommandHistory();
       requestLog.close();
-      return Promise.all([seen.close(), stoppingMachines]).then(() => {
-        releaseSibling();
-        releaseState();
-      });
+      return Promise.all([seen.close(), stoppingMachines]).then(() => undefined);
     },
   };
 }

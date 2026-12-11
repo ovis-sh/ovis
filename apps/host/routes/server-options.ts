@@ -36,8 +36,8 @@ export type ServerOptions = {
   /** where VAPID keys and push subscriptions persist; tests pass a temp dir */
   stateDir?: string;
   /**
-   * serve() checked and holds `stateDir` (claimStateFolder, or herdr-core's hold): createServer takes no second claim.
-   * Unset (a bridge, a test), createServer claims the folder itself for the server's life.
+   * serve() checked and holds `stateDir` (claimStateFolder, or herdr-core's hold): createServer checks it no second time.
+   * Unset (a bridge, a test), createServer checks the folder itself before it writes there.
    */
   stateFolderClaimed?: boolean;
   siblingStateDir?: string | null;
