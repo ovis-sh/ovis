@@ -1608,21 +1608,34 @@ describe("the demo app's file server", () => {
   };
   const servesFiles = (code: string): boolean =>
     /\bBun\.serve\s*\(/.test(code) && /\bdecodeURIComponent\s*\(/.test(code) && /\bBun\.file\s*\(/.test(code);
-  const servers = under([scripts], "**/*.{ts,tsx,mjs,js}").filter((file) => file !== `${scripts}/demo-server.ts` && file !== `${scripts}/conventions.test.ts` && servesFiles(stripComments(read(file))));
+  /** The scripts of `files` that serve files themselves without an OWN_SERVER entry, and the entries that no longer do. */
+  const ownServers = (files: readonly string[], source: (file: string) => string) => {
+    const servers = files.filter((file) => servesFiles(stripComments(source(file))));
+    return { offenders: servers.filter((file) => !(file in OWN_SERVER)), stale: staleEntries(OWN_SERVER, (file) => servers.includes(file)) };
+  };
+  const real = ownServers(under([scripts], "**/*.{ts,tsx,mjs,js}").filter((file) => file !== `${scripts}/demo-server.ts` && file !== `${scripts}/conventions.test.ts`), read);
 
   it(`is serveDemo from ${scripts}/demo-server.ts`, () => {
-    fail(servers.filter((file) => !(file in OWN_SERVER)),
+    fail(real.offenders,
       `Serve the demo app with serveDemo(dir) from ${scripts}/demo-server.ts (serveDemo(dir, { prefix }) for another path) instead of a Bun.serve of your own: a copy is one more to fix when the server changes. If a script needs something serveDemo does not do, add it to serveDemo as an option. OWN_SERVER in ${scripts}/conventions.test.ts only holds the scripts that had their own before it existed.`);
   });
 
   it("lists only scripts that still serve the files themselves", () => {
-    fail(staleEntries(OWN_SERVER, (file) => servers.includes(file)),
+    fail(real.stale,
       `These scripts no longer serve files themselves: take them out of OWN_SERVER in ${scripts}/conventions.test.ts.`);
   });
 
   it("tells a file server from one that only answers requests", () => {
     expect(servesFiles("Bun.serve( { async fetch(req) { const p = new URL(req.url).pathname; const name = decodeURIComponent( p.slice(base.length)); return new Response(Bun.file( join(root, name))); } })")).toBe(true);
     expect(servesFiles("Bun.serve({ fetch: () => Response.json({ turns: [] }) }); const pane = decodeURIComponent(id);")).toBe(false);
+  });
+
+  it("refuses a file server of its own outside OWN_SERVER, and takes out an entry that no longer serves", () => {
+    const [listed, other] = Object.keys(OWN_SERVER);
+    const server = "Bun.serve({ fetch(req) { return new Response(Bun.file(join(root, decodeURIComponent(new URL(req.url).pathname)))); } });";
+    const { offenders, stale } = ownServers([listed!, `${scripts}/x-regression.ts`], () => server);
+    expect(offenders).toEqual([`${scripts}/x-regression.ts`]);
+    expect([stale.includes(listed!), stale.includes(other!)]).toEqual([false, true]);
   });
 });
 
@@ -1644,6 +1657,16 @@ describe("demo transport", () => {
   };
   /** The frames a demo transport's socket switch has a case for. */
   const casesOf = (code: string): Set<string> => new Set([...code.matchAll(/\bcase\s+"([\w-]+)"\s*:/g)].map((match) => match[1]!));
+  /** The server's routes the demo does not answer and DEMO_404 does not excuse, and the DEMO_404 entries that no longer hold. */
+  const routeProblems = (routes: ReadonlySet<string>, answers: (route: string) => boolean) => ({
+    missing: [...routes].filter((route) => !answers(route) && !(route in DEMO_404)).sort(),
+    stale: staleEntries(DEMO_404, (route) => !answers(route) && routes.has(route)),
+  });
+  /** The client frames the demo does not handle and DEMO_IGNORES does not excuse, and the DEMO_IGNORES entries that no longer hold. */
+  const frameProblems = (frames: readonly string[], cases: ReadonlySet<string>) => ({
+    unhandled: frames.filter((frame) => !cases.has(frame) && !(frame in DEMO_IGNORES)),
+    stale: staleEntries(DEMO_IGNORES, (frame) => !cases.has(frame) && frames.includes(frame)),
+  });
 
   const DEMO_404: Record<string, string> = {
     "/api/worktree/create-checked": "Only the terminal screen sends checkout mutations bound to a herdr-core identity.",
@@ -1702,27 +1725,35 @@ describe("demo transport", () => {
     const routes = new Set(under([host], "**/*.ts").filter((file) => !/\.test\.ts$|\.fake\.ts$/.test(file))
       .flatMap((file) => [...stripComments(read(file)).matchAll(/["'`](\/api\/[\w./-]*[\w.-])["'`]/g)].map((match) => match[1]!)));
     expect(routes.size).toBeGreaterThan(60);
-    fail([...routes].filter((route) => !answered(route) && !(route in DEMO_404)).sort(),
+    const { missing, stale } = routeProblems(routes, answered);
+    fail(missing,
       `Answer these routes in route() in ${site}/demo/transport.ts (with fixtures from ${site}/demo/fixtures.ts), so the demo does not 404. Only a route the browser never asks the demo for (server to server, or behind a state the demo never reaches) goes into DEMO_404 in ${scripts}/conventions.test.ts instead, with its reason.`);
-    fail(staleEntries(DEMO_404, (route) => !answered(route) && routes.has(route)),
+    fail(stale,
       `Remove these entries from DEMO_404 in ${scripts}/conventions.test.ts: the demo answers them now, or the server no longer has them.`);
   });
 
   it("handles every WS frame a client sends", () => {
     const frames = framesOf(read(within(shared, "protocol.ts")));
     expect(frames.length).toBeGreaterThan(10);
-    const cases = casesOf(demo);
-    fail(frames.filter((frame) => !cases.has(frame) && !(frame in DEMO_IGNORES)),
+    const { unhandled, stale } = frameProblems(frames, casesOf(demo));
+    fail(unhandled,
       `Handle these ClientMessage frames (${within(shared, "protocol.ts")}) in the demo socket's switch in ${site}/demo/transport.ts, answering the way the server would. A frame that needs no answer goes into DEMO_IGNORES in ${scripts}/conventions.test.ts with its reason.`);
-    fail(staleEntries(DEMO_IGNORES, (frame) => !cases.has(frame) && frames.includes(frame)),
+    fail(stale,
       `Remove these entries from DEMO_IGNORES in ${scripts}/conventions.test.ts: the demo handles them now, or the protocol no longer has them.`);
   });
 
-  it("tells a route and a frame the demo answers from one it does not", () => {
-    const planted = 'if (path === "/api/panes") return panes();\nif (path.startsWith("/api/pane/")) return pane(path);\nswitch (frame.type) { case "input": break; }';
-    expect(["/api/panes", "/api/pane/read", "/api/health"].map(answeredBy(planted))).toEqual([true, true, false]);
-    const frames = framesOf('export type ClientMessage =\n  | { type: "input"; data: string }\n  | { type: "resize"; cols: number };\nexport type ServerFeature = "x";');
-    expect(frames.filter((frame) => !casesOf(planted).has(frame))).toEqual(["resize"]);
+  it("refuses a route the demo does not answer unless DEMO_404 excuses it, and takes out an entry the demo answers now", () => {
+    const [answeredNow, excused] = Object.keys(DEMO_404);
+    const planted = `if (path === "/api/panes" || path === "${answeredNow}") return panes();\nif (path.startsWith("/api/pane/")) return pane(path);`;
+    const { missing, stale } = routeProblems(new Set(["/api/panes", "/api/pane/read", "/api/health", excused!]), answeredBy(planted));
+    expect(missing).toEqual(["/api/health"]);
+    expect([stale.includes(answeredNow!), stale.includes(excused!)]).toEqual([true, false]);
+  });
+
+  it("refuses a frame the demo does not handle unless DEMO_IGNORES excuses it, and takes out an entry the demo handles now", () => {
+    const frames = framesOf('export type ClientMessage =\n  | { type: "input"; data: string }\n  | { type: "resize"; cols: number }\n  | { type: "pty-ack" }\n  | { type: "prompt-watch" };\nexport type ServerFeature = "x";');
+    const cases = casesOf('switch (frame.type) { case "input": break; case "prompt-watch": break; }');
+    expect(frameProblems(frames, cases)).toEqual({ unhandled: ["resize"], stale: ["prompt-watch"] });
   });
 
   it("takes out an allowance entry that no longer holds", () => {
@@ -1751,26 +1782,30 @@ describe("names from before Ovis", () => {
     return grep.status === null || grep.status > 1 ? null : grep.stdout.split("\n").filter((file) => file !== "");
   };
 
+  // a pattern holds in every folder of the role it is written in
+  const carried = new Set(Object.keys(CARRY_OVER).flatMap((path) => {
+    const folder = folderOf(path);
+    return !path.includes("*") ? [path] : folder === undefined ? files(path) : under([roleOf(folder)!], path.slice(folder.length + 1));
+  }));
+  /** The files of the checkout at `cwd` that name an old name and are not in CARRY_OVER; null when git grep cannot run. */
+  const oldNameOffenders = (cwd: string): string[] | null => oldNameFiles(cwd)?.filter((file) => !carried.has(file)) ?? null;
+
   it("appear only where an older install hands them in", () => {
-    const found = oldNameFiles(repo);
-    if (found === null) return;
-    // a pattern holds in every folder of the role it is written in
-    const carried = new Set(Object.keys(CARRY_OVER).flatMap((path) => {
-      const folder = folderOf(path);
-      return !path.includes("*") ? [path] : folder === undefined ? files(path) : under([roleOf(folder)!], path.slice(folder.length + 1));
-    }));
-    const offenders = found.filter((file) => !carried.has(file));
+    const offenders = oldNameOffenders(repo);
+    if (offenders === null) return;
     fail(offenders, `Use the Ovis names: OVIS_* for settings, ovis_token and ovis_device for cookies, ovis:* for browser storage keys, .ovis for pasted files. The old names are read only by the files in CARRY_OVER (${scripts}/conventions.test.ts), which carry an older install over.`);
   });
 
-  it("finds an old setting name in a file, and no Ovis name", () => {
+  it("refuses an old setting name outside CARRY_OVER, and finds no Ovis name", () => {
     const root = mkdtempSync(join(tmpdir(), "ovis-old-names-"));
     try {
       gitIn(root, "init", "-q");
       // spelled in pieces so that this file does not hold the old name the scan above looks for
-      writeFileSync(join(root, "old.ts"), `const token = process.env.${["HERDR", "WEB", "TOKEN"].join("_")};\n`);
+      const old = `const token = process.env.${["HERDR", "WEB", "TOKEN"].join("_")};\n`;
+      writeFileSync(join(root, "old.ts"), old);
+      writeFileSync(join(root, "install.sh"), old);
       writeFileSync(join(root, "new.ts"), "const token = process.env.OVIS_TOKEN;\n");
-      expect(oldNameFiles(root)).toEqual(["old.ts"]);
+      expect(oldNameOffenders(root)).toEqual(["old.ts"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
