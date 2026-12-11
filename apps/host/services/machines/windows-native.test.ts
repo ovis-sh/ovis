@@ -311,7 +311,7 @@ it.skipIf(!onWindows)("recognizes Windows Agy executable names and full paths re
 
 it.skipIf(!onWindows)("reads this account's own profile folder as Windows sets it, read-only entries included, and refuses a write right for another SID", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-profile-")));
-  const run = (script: string) => Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env({ ...process.env, USERPROFILE: home }).nothrow().text();
+  const run = (script: string) => Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env(asSshSession(home)).nothrow().text();
   const read = () => windowsHost.descriptors({ runPowerShell: run } as unknown as SshConnection).then((found) => found.length, (error: Error) => error.message);
   // a read-only entry for an AppContainer capability, as on every real profile folder
   const capability = "S-1-15-3-65536-599108337-2355189375-1353122160-3480128286-3345335107-485756383-4087318168-230526575";
@@ -328,10 +328,19 @@ it.skipIf(!onWindows)("reads this account's own profile folder as Windows sets i
   }
 }, 30_000);
 
+/**
+ * The environment Windows PowerShell gets in an SSH session, with this test's profile: not this process's PSModulePath,
+ * which a PowerShell 7 parent leaves pointing at its own modules, where 5.1 cannot load Get-Acl's.
+ */
+function asSshSession(home: string): Record<string, string | undefined> {
+  const { PSModulePath: _, ...rest } = process.env;
+  return { ...rest, USERPROFILE: home };
+}
+
 it.skipIf(!onWindows)("reads the old folder's registrations only as regular files, 16 KiB and a byte at most each", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-legacy-")));
   let said = "";
-  const run = async (script: string) => (said = await Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env({ ...process.env, USERPROFILE: home }).nothrow().text());
+  const run = async (script: string) => (said = await Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env(asSshSession(home)).nothrow().text());
   try {
     const legacy = join(home, ".config", "herdr-web-ui", "bridges");
     mkdirSync(legacy, { recursive: true });
@@ -350,7 +359,7 @@ it.skipIf(!onWindows)("reads the old folder's registrations only as regular file
 
 it.skipIf(!onWindows)("starts a bridge only into a bridges folder of the account's own, writing nothing into one that is not (#6427)", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-start-")));
-  const run = (script: string) => Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env({ ...process.env, USERPROFILE: home }).nothrow().text();
+  const run = (script: string) => Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env(asSshSession(home)).nothrow().text();
   const start = () => windowsHost.start({ runPowerShell: run } as unknown as SshConnection, { session: undefined, herdrPath: "C:\\none\\herdr.exe", inspection: { home, platform: "win32-x64", runtimeDir: join(home, "no-runtime") }, headless: true } as never).then(() => "started", (error: Error) => error.message);
   try {
     const elsewhere = join(home, "elsewhere");
@@ -405,7 +414,7 @@ it.skipIf(!onWindows)("replaces every entry of a bridges folder that was there b
 
 it.skipIf(!onWindows)("refuses a bridges folder or a registration another account may read", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-readable-")));
-  const run = (script: string) => Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env({ ...process.env, USERPROFILE: home }).nothrow().text();
+  const run = (script: string) => Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env(asSshSession(home)).nothrow().text();
   const read = () => windowsHost.descriptors({ runPowerShell: run } as unknown as SshConnection).then((found) => found.length, (error: Error) => error.message);
   const guest = (await run("(Get-LocalUser | Where-Object { $_.SID.Value -like '*-501' }).SID.Value")).trim();
   try {
