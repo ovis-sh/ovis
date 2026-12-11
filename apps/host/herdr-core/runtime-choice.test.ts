@@ -147,6 +147,29 @@ it("keeps each port's choice to itself, and a failed switch from the PC's facts 
   expect(await chooseRuntime({ stateDir: state, port: 7, env, home, platform: "linux", find: async () => core })).toMatchObject({ runtime: "herdr", source: "detected" });
 });
 
+it("tells Settings the runtime the PC's facts pick by themselves, whatever OVIS_RUNTIME or the saved choice serves", async () => {
+  const { home, state, env, touch } = scratch();
+  const facts = async (start: Record<string, string>, platform: NodeJS.Platform = "linux") => {
+    const choice = await chooseRuntime({ stateDir: state, port: 7, env: start, home, platform, find: async () => core });
+    const service = runtimeService({ stateDir: state, port: 7, serving: choice.runtime, source: choice.source, detected: choice.detected, env: start, core: () => ({ version: core.version, session: "test", running: false }), restart: () => {}, platform, managed: true, systemAppDirs: [] });
+    return service.facts();
+  };
+  // nothing of herdr or the Herdr app on the PC
+  expect(await facts(env)).toMatchObject({ serving: "herdr", source: "detected", default_runtime: "herdr" });
+  // the Herdr app and no TUI: herdr-core, though OVIS_RUNTIME or Settings serves herdr
+  mkdirSync(join(home, ".local", "share", "herdr-app"), { recursive: true });
+  expect(await facts(env)).toMatchObject({ serving: "herdr-core", source: "detected", default_runtime: "herdr-core" });
+  expect(await facts({ ...env, OVIS_RUNTIME: "herdr" })).toMatchObject({ serving: "herdr", source: "env", default_runtime: "herdr-core" });
+  saveRuntime(state, 7, { runtime: "herdr", previous: null });
+  expect(await facts(env)).toMatchObject({ serving: "herdr", source: "saved", default_runtime: "herdr-core" });
+  // Windows keeps herdr by itself
+  expect(await facts(env, "win32")).toMatchObject({ source: "saved", default_runtime: "herdr" });
+  // herdr's TUI left a trace: herdr, though herdr-core is chosen in Settings
+  touch(join(home, ".config", "herdr", "config.toml"));
+  saveRuntime(state, 7, { runtime: "herdr-core", previous: "herdr" });
+  expect(await facts(env)).toMatchObject({ serving: "herdr-core", source: "saved", default_runtime: "herdr" });
+});
+
 it("takes a launcher that does not say it restarts on a switch for no launcher", () => {
   expect(runtimeLock({ OVIS_MANAGED: "1" }, "linux", undefined, true)).toBe("unmanaged");
   expect(runtimeLock({ OVIS_MANAGED: "1", OVIS_RUNTIME_SWITCH: "1" }, "linux", undefined, true)).toBeNull();
