@@ -51,9 +51,8 @@ async function waitFor<T>(check: () => T | null | undefined, label: string, atte
   for (let index = 0; index < attempts; index += 1) {
     const found = check();
     if (found !== null && found !== undefined) return found;
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    });
+    await Bun.sleep(10);
+    await act(async () => {});
   }
   throw new Error(`Timed out waiting for ${label}`);
 }

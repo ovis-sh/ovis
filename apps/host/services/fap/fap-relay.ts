@@ -1,5 +1,6 @@
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/terminal-flow.ts";
 import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
+import { socketHandler } from "../../platform/socket-handler.ts";
 import { FAP_SOCKET_PATH, READ_OFFERED } from "./ops.ts";
 import type { FapSession, OwnedSocket } from "./session.ts";
 
@@ -194,19 +195,29 @@ export class FapRelay implements FapSession {
       }, connectTimeoutMs);
       (timeout as { unref?: () => void }).unref?.();
 
-      this.upstream.addEventListener("open", () => done(), { once: true });
-      this.upstream.addEventListener("error", () => {
+      const onReadyHandlerError = (error: unknown) => {
+        const message = error instanceof Error && error.message !== "" ? error.message : "Remote agent link handler failed";
+        done(new FapRelayError("unavailable", message, 502));
+        this.close(SERVICE_RESTART_CLOSE_CODE, "Remote agent link handler failed");
+      };
+
+      this.upstream.addEventListener("open", socketHandler(() => done(), onReadyHandlerError), { once: true });
+      this.upstream.addEventListener("error", socketHandler(() => {
         done(new FapRelayError("unavailable", "Remote agent link websocket unavailable", 502));
         this.close(SERVICE_RESTART_CLOSE_CODE, "Remote agent link unavailable");
-      }, { once: true });
-      this.upstream.addEventListener("close", () => {
+      }, onReadyHandlerError), { once: true });
+      this.upstream.addEventListener("close", socketHandler(() => {
         done(new FapRelayError("unavailable", "Remote agent link websocket closed", 502));
-      }, { once: true });
+      }, onReadyHandlerError), { once: true });
     });
     // Avoid unhandled rejection if the caller closes before awaiting `ready`.
     this.ready.catch(() => undefined);
 
-    this.upstream.addEventListener("message", (event) => {
+    const onHandlerError = () => {
+      this.close(SERVICE_RESTART_CLOSE_CODE, "Remote agent link handler failed");
+    };
+
+    this.upstream.addEventListener("message", socketHandler((event) => {
       if (this.closed) return;
       const data = (event as { data?: unknown }).data;
       const text = typeof data === "string"
@@ -229,14 +240,14 @@ export class FapRelay implements FapSession {
       } else {
         this.sendToClient(raw);
       }
-    });
+    }, onHandlerError));
 
-    this.upstream.addEventListener("close", (event) => {
+    this.upstream.addEventListener("close", socketHandler((event) => {
       const closeEvent = event as { code?: unknown; reason?: unknown };
       const code = typeof closeEvent.code === "number" ? fapUpstreamCloseCode(closeEvent.code) : SERVICE_RESTART_CLOSE_CODE;
       const reason = typeof closeEvent.reason === "string" && closeEvent.reason !== "" ? closeEvent.reason : "Remote agent link ended";
       this.close(code, reason);
-    });
+    }, onHandlerError));
 
     this.timer = setInterval(() => this.tick(), options.tickMs ?? DEFAULT_TICK_MS);
     (this.timer as { unref?: () => void }).unref?.();
