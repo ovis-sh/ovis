@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import webpush from "web-push";
-import { RELAY_MAX_BODY_BYTES } from "../host/services/notify/push.ts";
+import { RELAY_MAX_BODY_BYTES } from "../host/services/notify/push-payload.ts";
 import {
   DEVICE_RATE_LIMIT, ENDPOINTS_PER_TOKEN, ENDPOINT_TTL_SECONDS, FALLBACK_BODY, RATE_LIMIT, RATE_WINDOW_SECONDS,
   expire, handle, readRegistration, verifyVapid, type Env,

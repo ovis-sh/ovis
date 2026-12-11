@@ -69,7 +69,7 @@ import { handlePortalRequest } from "../services/access/portal.ts";
 import { handleAccountRequest } from "../account/routes.ts";
 import { handleRelayRequest } from "../relay/routes.ts";
 import { handleAlertWebhookRequest } from "../services/notify/alert-webhook.ts";
-import { handlePushRequest } from "../services/notify/push.ts";
+import { handlePushRequest } from "../services/notify/push-requests.ts";
 
 type PortalStartup = { ok: true } | { ok: false; error: unknown };
 

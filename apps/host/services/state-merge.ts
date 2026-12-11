@@ -20,7 +20,7 @@ import type { RowOrigin } from "../account/admission-order.ts";
 import { OWED_STRIPS_FILE, owesStrip, readOwedStrips, VOUCHED, withoutMembership, type OwedStrip } from "./access/devices.ts";
 import { readDeviceRegistry, type DeviceRegistry, type StoredDevice } from "./access/device-registry.ts";
 import { preparePrivateState, publishPrivateState, writePrivateState } from "../platform/private-state.ts";
-import { normalizeEndpoint, PUSH_EXTRA_KEYS } from "./notify/push.ts";
+import { normalizeEndpoint, PUSH_EXTRA_KEYS } from "./notify/push-payload.ts";
 import { readStateId, STATE_ID_FILE, writeStateId } from "./preferences.ts";
 import { readStateDocument, writeStateDocument } from "../platform/state-document.ts";
 import { stateDirNames } from "../platform/update-state.ts";
