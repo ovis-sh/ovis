@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { APP_SESSION, APP_SESSION_FILE, appOwnsSession, readAppSession, writeAppSession } from "./app-session.ts";
+import { APP_SESSION, APP_SESSION_FILE, appCore, appOwnsSession, readAppSession, writeAppSession } from "./app-session.ts";
 import { sessionSocket } from "./core-socket.ts";
 
 const DESKTOP = join(import.meta.dir, "..", "..", "apps", "desktop");
@@ -146,4 +146,16 @@ it.skipIf(process.platform === "win32" || Bun.which("node") === null)("in Node, 
   const [out, err, exit] = await Promise.all([new Response(node.stdout).text(), new Response(node.stderr).text(), node.exited]);
   expect({ exit, err }).toEqual({ exit: 0, err: "" });
   expect((JSON.parse(out) as { kind: string }).kind).toBe("unknown");
+});
+
+it.skipIf(process.platform !== "win32")("on Windows, leaves a pipe named like the app's session's but for its case not known to be the app's", async () => {
+  const { createServer } = await import("node:net");
+  const user = (process.env["USERNAME"] ?? "").replace(/[^A-Za-z0-9]/g, "");
+  const twin = createServer();
+  await new Promise<void>((resolve) => twin.listen(`\\\\.\\pipe\\herdr-core-${user}-Ovis.sock`, resolve));
+  try {
+    expect(appCore({ ...process.env, HC_SESSION: "ovis", HC_SOCKET: undefined }, "ovis", "win32").kind).toBe("unknown");
+  } finally {
+    await new Promise<void>((resolve) => twin.close(() => resolve()));
+  }
 });
