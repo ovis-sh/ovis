@@ -1,0 +1,31 @@
+Red and green (recorded 2026-12-11 via dori heavy; no commit rewritten). The new bridge.test.ts cases on the parent's bridge.ts and remote-host.ts (123771205) fail at import (no stillChecked); the behavioural red is the parent accepting a group-writable home and making ~/.ovis under it. Green: typecheck, lint, bridge tests 3 runs, the machines, routes and remote-entry suites. One routes test failed once in the green suite run and passed 315/315 in 5 runs on this change and on the parent. Windows and macOS proofs follow (winvm, eamac).
+
+--- red and green
+== RED on parent (123771205)
+SyntaxError: Export named 'stillChecked' not found in module 'apps/host/services/machines/bridge.ts'.
+ 0 pass
+ 1 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 78 pass
+ 1 fail
+ 1539 pass
+(fail) a PC whose own Ovis is away (#2047) > keeps its own offer and words when a setup at another address fails while the PC is disabled [18.55ms]
+EXIT 0
+
+--- behavioural red, and the flaky test
+== now
+      1  0 fail
+      1  315 pass
+== parent (123771205)
+      1  0 fail
+      1  315 pass
+== behavioural red on the parent
+group-writable home: accepted | .ovis created: true
+== the same on this change
+group-writable home: refused: This PC's home folder /tmp/red-h4-9igTnU/home can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again. | .ovis created: false
+EXIT 0
