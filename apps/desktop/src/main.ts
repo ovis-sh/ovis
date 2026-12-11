@@ -24,8 +24,8 @@ import { choosableLinkBrowser, findBrowsers, linkBrowserChoices, readLinkBrowser
 import { homedir, userInfo } from "node:os";
 import { commandState, installCommand, READ_TERMINAL_PATH, readMacShellPath, SHELL_PATH_SCRIPT, shellPath, writeLauncher, type CommandHost } from "./terminalCommand.ts";
 import { readStagingProfile } from "./stagingProfile.ts";
-import { APP_SESSION, APP_SESSION_FILE } from "../../../packages/hc/app-session.ts";
-import { chosenSession, ownCore, sessionState, switchToShared } from "./coreSession.ts";
+import { APP_SESSION, APP_SESSION_FILE, SHARED_SESSION } from "../../../packages/hc/app-session.ts";
+import { chosenSession, probeCore, sessionState, switchSession, type Choice, type SwitchResult } from "./coreSession.ts";
 import { WINDOW_SECRET_HEADER } from "../../../packages/protocol/machines.ts";
 
 type StepState = "pending" | "ok" | "failed";
@@ -245,39 +245,48 @@ const restart = () => lifecycle(async () => {
   await launch();
 });
 
-/** the hc the last launch started the core with, which the switch to the shared session stops the app's own core with */
-let appHc: string | null = null;
-/** the last switch to the shared session did not happen (the log says why): Settings → Runtime says so */
-let switchFailed = false;
+/** why the last switch of session (Settings → Runtime) did not happen, which Settings shows, or null */
+let sessionRefusal: string | null = null;
 
 /**
- * Settings → Runtime's switch to the shared session (coreSession.ts): its server stops, the app's own core is stopped
- * with its terminals, and the app starts again on the shared session; where that core cannot be stopped, on the
- * session it had. Answers at once whether it goes ahead: a core the app cannot tell for its own refuses it before
- * anything stops.
+ * Settings → Runtime's switch between the app's own session and the shared one (coreSession.ts switchSession): the
+ * target is probed with S3's lock through the app's own server binary before anything stops, and no core is stopped.
+ * Settles once the switch is over: a refusal before anything stopped answers the page that asked; otherwise the page
+ * is loaded anew on whichever session the app ends on.
  */
-function shareSession(): boolean {
-  const own = ownCore(coreEnv(process.env, APP_SESSION), app.getPath("userData"));
-  if (own.kind === "refused" || appHc === null) {
-    switchFailed = true;
-    console.error(`Ovis stays on hc session ${APP_SESSION}: ${own.kind === "refused" ? own.reason : "its core did not start this run"}`);
-    return false;
-  }
-  const hc = appHc;
-  void lifecycle(async () => {
-    const running = server;
-    server = null;
-    if (running) await stopServer(running);
-    const result = await switchToShared(hc, coreEnv(process.env, APP_SESSION), app.getPath("userData"));
-    switchFailed = !result.switched;
-    if (!result.switched) console.error(`Ovis stays on hc session ${APP_SESSION}: ${result.reason}`);
-    writeCommand();
-    await launch();
+async function switchSessions(): Promise<SwitchResult> {
+  const userData = app.getPath("userData");
+  const { offer } = sessionState(process.env, userData);
+  if (offer === null) return { switched: false, refusal: "there is no session to switch to" };
+  const from = chosenSession(userData);
+  const to = offer === "shared" ? SHARED_SESSION : APP_SESSION;
+  let result: SwitchResult = { switched: false, refusal: "Ovis was busy starting or stopping" };
+  await lifecycle(async () => {
+    result = await switchSession(userData, from, to, {
+      probe: (session) => probeCore([programs.serverBinary, "core-free"], coreEnv(process.env, session)),
+      stopServer: async () => {
+        const running = server;
+        server = null;
+        if (running) await stopServer(running);
+      },
+      launch: async (session) => {
+        await launch(session);
+        return server !== null ? null : status.detail || "the Ovis server did not start";
+      },
+      // said before the page loads again, so Settings shows why it stayed
+      restore: async (session, refusal) => {
+        sessionRefusal = refusal;
+        await launch(session);
+      },
+    });
   });
-  return true;
+  sessionRefusal = result.switched ? null : result.refusal;
+  writeCommand();
+  return result;
 }
 
-async function launch(): Promise<void> {
+/** Starts the app's core and server, on `session` where the switch names one, else on the session the install chose. */
+async function launch(session?: Choice): Promise<void> {
   setStatus({ core: "pending", server: "pending", detail: "" });
   showConnect();
   let log: WriteStream | null = null;
@@ -289,11 +298,10 @@ async function launch(): Promise<void> {
     // Probe alongside core startup; a slow profile need not add its full wait to the server start.
     const startupPath = process.platform === "darwin" ? terminalPath() : Promise.resolve(null);
     let hc: string;
-    const chosen = chosenSession(app.getPath("userData"));
+    const chosen = session ?? chosenSession(app.getPath("userData"));
     try {
       log = openLog(join(logs, "ovis.log"));
       hc = await startAppCore(programs.hc, app.getPath("userData"), coreEnv(process.env, chosen), log);
-      appHc = hc;
       setStatus({ core: "ok" });
     } catch (error) {
       setStatus({ core: "failed", detail: message(error) });
@@ -957,10 +965,10 @@ if (!app.requestSingleInstanceLock()) {
     if (serverPage(event.senderFrame) && typeof url === "string") void openWebLink(url);
   });
   // Settings → Runtime: the session the app's core runs on, and the switch to the shared one (coreSession.ts); only the server's own page
-  ipcMain.handle("ovis:session", (event) => serverPage(event.senderFrame) ? { ...sessionState(process.env, app.getPath("userData")), failed: switchFailed } : null);
-  ipcMain.handle("ovis:session-share", (event) => {
-    if (!serverPage(event.senderFrame) || !sessionState(process.env, app.getPath("userData")).offered) throw new Error("Switching to the shared session is not offered here");
-    return { switched: shareSession() };
+  ipcMain.handle("ovis:session", (event) => serverPage(event.senderFrame) ? { offer: sessionState(process.env, app.getPath("userData")).offer, refusal: sessionRefusal } : null);
+  ipcMain.handle("ovis:session-switch", (event) => {
+    if (!serverPage(event.senderFrame)) throw new Error("Switching sessions is not offered here");
+    return switchSessions();
   });
   // Settings → About → Terminal command (terminalCommand.ts): only the server's own page, and only once the launcher is written
   ipcMain.handle("ovis:command", (event) => serverPage(event.senderFrame) && commandLauncher !== null ? commandState(commandHost(commandLauncher)) : null);

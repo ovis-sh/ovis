@@ -10,11 +10,13 @@ terminals and their agents running. The logs are in `<user data>/logs/ovis.log`.
 
 A new install uses hc's shared session (`default`), the one hc's command line and the Herdr app use,
 so their terminals show in the app too. An install from before keeps the app's own session (`ovis`)
-until Settings → Runtime → Shared terminals moves it: hc cannot move a terminal between sessions, so
-the move closes the terminals in `ovis` after a confirm that says so. The choice is kept in
-`<user data>/core-session` (`src/coreSession.ts`); `HC_SESSION` overrides it. On `default` the app
-never updates, restarts or stops the core (it may be the user's own), and a second Ovis on that core
-is refused, as on any core.
+until Settings → Runtime → Shared terminals switches it, after a confirm. A switch stops no core:
+the app first asks S3's lock whether another Ovis already serves `default` (`ovis-server core-free`)
+and changes nothing if one does; the terminals in `ovis` keep running, and Settings says so and
+offers the way back while a core is there. The choice is saved only once the app serves `default`,
+in `<user data>/core-session` (`src/coreSession.ts`); `HC_SESSION` overrides it. On `default` the
+app never updates, restarts or stops the core (it may be the user's own), writes nothing into hc's
+settings file by itself, and a second Ovis on that core is refused, as on any core.
 
 `<user data>` is Electron's: `~/.config/Ovis` on Linux, `~/Library/Application Support/Ovis` on macOS,
 `%APPDATA%\Ovis` on Windows.
@@ -67,8 +69,9 @@ when all of these hold:
   is not a server, and on Windows a listed pipe whose name differs from it only in case means
   nothing is stopped;
 - on Linux, exactly one listener is bound there, and every process holding it serves the session
-  by its own environment (`HC_SESSION`, and its `HC_SOCKET` or the socket hc derives from it). Windows
-  offers no such check here, so there the name of the pipe is all that is checked.
+  by its own environment (`HC_SESSION`, and its `HC_SOCKET` or the socket hc derives from it). On
+  Windows the pipe is opened once, the process serving that very connection must serve the session
+  by its own environment, and the stop is asked on that same connection.
 
 Then it asks hc to stop the server at exactly that address (`HC_SOCKET` set to it, so an inherited
 `HC_SOCKET` or a config cannot point elsewhere) and counts it as stopped only when hc says so. In

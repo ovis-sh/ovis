@@ -1,38 +1,39 @@
 import { useEffect, useState } from "react";
-import { Share2 } from "lucide-react";
+import { History, Share2 } from "lucide-react";
 
 import { useT } from "../lib/i18n.ts";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { SettingsRow } from "./SettingsControls.tsx";
 
-/** The hc session the desktop app's core runs on (apps/desktop/src/coreSession.ts sessionState), and whether its last switch failed. */
+/** Which switch of hc session the desktop app offers (apps/desktop/src/coreSession.ts sessionState), and why its last one did not happen. */
 interface SessionState {
-  session: string;
-  offered: boolean;
-  failed: boolean;
+  offer: "shared" | "own" | null;
+  refusal: string | null;
 }
 
 /** The desktop app's bridge (apps/desktop/src/preload.ts ovisSession); null elsewhere, where there is no row. */
 interface SessionBridge {
   state(): Promise<unknown>;
-  share(): Promise<unknown>;
+  switch(): Promise<unknown>;
 }
 
 function sessionBridge(): SessionBridge | null {
   const bridge = typeof window === "undefined" ? undefined : (window as Window & { ovisSession?: Partial<SessionBridge> }).ovisSession;
-  return typeof bridge?.state === "function" && typeof bridge.share === "function" ? bridge as SessionBridge : null;
+  return typeof bridge?.state === "function" && typeof bridge.switch === "function" ? bridge as SessionBridge : null;
 }
 
 function parseState(value: unknown): SessionState | null {
   if (typeof value !== "object" || value === null) return null;
-  const { session, offered, failed } = value as Record<string, unknown>;
-  return typeof session === "string" && typeof offered === "boolean" ? { session, offered, failed: failed === true } : null;
+  const { offer, refusal } = value as Record<string, unknown>;
+  if (offer !== "shared" && offer !== "own" && offer !== null) return null;
+  return { offer, refusal: typeof refusal === "string" ? refusal : null };
 }
 
 /**
- * Settings → Runtime in the desktop app, for an install on the app's own hc session: the one-way switch to herdr-core's
- * shared session, after a confirm that says what happens to the terminals in the app's own session: hc cannot move a
- * terminal between sessions, so they are closed. The app restarts on the new session and reloads this page.
+ * Settings → Runtime in the desktop app: the switch between the app's own hc session and herdr-core's shared one.
+ * Neither direction stops a terminal: the session left keeps its terminals running, and while the app's own session
+ * still has a core, the shared session's row says so and switches back. Going to the shared session asks first; a
+ * refusal (another Ovis already serves the shared session) says why the app stayed.
  */
 export function SharedSessionRow() {
   const t = useT();
@@ -40,35 +41,50 @@ export function SharedSessionRow() {
   const [state, setState] = useState<SessionState | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [switching, setSwitching] = useState(false);
-  const [refused, setRefused] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
     void bridge?.state().then((read) => { if (current) setState(parseState(read)); }).catch(() => {});
     return () => { current = false; };
   }, [bridge]);
-  if (bridge === null || state === null || !state.offered) return null;
-  const failed = refused || state.failed;
-  const condition = switching ? <span className="settings-condition" role="status">{t("Restarting Ovis on the shared session…")}</span>
-    : failed ? <span className="settings-condition" role="status" data-shared-session-failed>{t("Ovis couldn't close the terminals in its own session, so it stayed there. Ovis's log says why.")}</span>
+  if (bridge === null || state === null || state.offer === null) return null;
+  const switchNow = async (): Promise<void> => {
+    setSwitching(true);
+    setRefusal(null);
+    const answer = await bridge.switch();
+    const refused = typeof answer === "object" && answer !== null && (answer as { switched?: unknown }).switched !== true;
+    const said = refused ? (answer as { refusal?: unknown }).refusal : null;
+    setSwitching(!refused);
+    if (refused) setRefusal(typeof said === "string" ? said : t("Ovis could not switch."));
+  };
+  const why = refusal ?? state.refusal;
+  const status = switching ? <span className="settings-condition" role="status">{state.offer === "shared" ? t("Restarting Ovis on the shared session…") : t("Restarting Ovis on its own session…")}</span>
+    : why !== null ? <span className="settings-condition" role="status" data-session-refused>{t("Ovis stayed where it was: {reason}", { reason: why })}</span>
     : undefined;
+  if (state.offer === "own") {
+    return (
+      <SettingsRow icon={History} label={t("Ovis's own session")}
+        description={t("The terminals Ovis ran before you switched to the shared session.")}
+        condition={status ?? <span className="settings-condition" data-own-session-note>{t("The terminals from before the switch are still running in Ovis's own session. Switch back to see them. Ending them is up to you: close them there, or run HC_SESSION=ovis hc server stop in a terminal.")}</span>}>
+        <button type="button" className="btn" data-own-session disabled={switching} onClick={() => void switchNow()}>{t("Switch back")}</button>
+      </SettingsRow>
+    );
+  }
   return (
     <>
       <SettingsRow icon={Share2} label={t("Shared terminals")}
         description={t("Ovis keeps its terminals in a session of its own. On herdr-core's shared session it also shows the terminals the hc command and the Herdr app open.")}
-        condition={condition}>
+        condition={status}>
         <button type="button" className="btn" data-shared-session disabled={switching} onClick={() => setConfirming(true)}>{t("Switch")}</button>
       </SettingsRow>
       {confirming && (
         <ConfirmDialog
           title={t("Switch to the shared session?")}
-          body={t("Ovis restarts on herdr-core's shared session. A terminal can't move from one session to another, so Ovis closes the terminals in its own session: programs running in them stop, what they showed is lost, and agents in them are not reopened. Terminals already in the shared session keep running. Ovis stays on the shared session from then on.")}
-          confirmLabel={t("Close them and switch")}
+          body={t("Ovis restarts on herdr-core's shared session and shows the terminals there, including the ones the hc command and the Herdr app open. The terminals in Ovis's own session keep running; Ovis just stops showing them. You can switch back here at any time.")}
+          confirmLabel={t("Switch")}
           onConfirm={async () => {
-            const answer = await bridge.share();
-            const switched = typeof answer === "object" && answer !== null && (answer as { switched?: unknown }).switched === true;
-            setRefused(!switched);
-            setSwitching(switched);
             setConfirming(false);
+            await switchNow();
           }}
           onClose={() => setConfirming(false)}
         />

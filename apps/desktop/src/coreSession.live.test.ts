@@ -71,7 +71,11 @@ describe.skipIf(!bin || process.platform !== "linux")("the switch between sessio
     return { core, data };
   }
 
-  const live = async (core: IsolatedCore) => (JSON.parse((await core.hc(["server", "status", "--json"])).out) as { pid: number; live: number });
+  /** the core answering, and how many terminals live in it */
+  const live = async (core: IsolatedCore) => {
+    const { pid, live: terminals } = JSON.parse((await core.hc(["server", "status", "--json"])).out) as { pid: number; live: number };
+    return { pid, terminals };
+  };
 
   /** steps whose probe is the real one on `target`'s environment, and which write down any stop or launch they are asked */
   function steps(target: Record<string, string>) {
@@ -80,6 +84,7 @@ describe.skipIf(!bin || process.platform !== "linux")("the switch between sessio
       probe: () => probeCore(PROBE, target),
       stopServer: async () => { asked.push("stop server"); },
       launch: async (session) => { asked.push(`launch ${session}`); return null; },
+      restore: async (session) => { asked.push(`launch ${session}`); },
     };
     return { asked, given };
   }

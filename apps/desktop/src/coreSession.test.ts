@@ -88,6 +88,7 @@ describe("the switch between sessions", () => {
       probe: async (session) => { asked.push(`probe ${session}`); return probe; },
       stopServer: async () => { asked.push("stop server"); },
       launch: async (session) => { asked.push(`launch ${session}`); return launch(session); },
+      restore: async (session) => { asked.push(`launch ${session}`); },
     };
     return { asked, given };
   }
