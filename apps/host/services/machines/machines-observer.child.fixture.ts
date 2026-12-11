@@ -2,7 +2,8 @@
  * A server with one added PC whose status socket sends the frames in `OVIS_FIXTURE_FRAMES` (a JSON list of raw text
  * frames), then one well-formed pane-status for fixture:p1. Once this server has handled that last frame it prints
  * what it knows of the PC as JSON and exits 0. Bun ends the whole process when a WebSocket client's handler throws,
- * so a frame this server cannot take shows as a non-zero exit (machines-observer.test.ts).
+ * so a frame this server cannot take shows as a non-zero exit (machines-observer.test.ts). `OVIS_FIXTURE_SESSION`, when
+ * set, is the PC's first answer to /api/session instead; a connection refused for it prints `refused` and exits 0.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,7 +27,7 @@ const bridge = Bun.serve({
   fetch(request, server) {
     if (new URL(request.url).pathname === "/ws") return server.upgrade(request) ? undefined : new Response(null, { status: 400 });
     // the first read answers and later ones never do: what this server knows of the PC after it comes from the frames alone
-    if (reads++ === 0) return jsonResponse({ snapshot });
+    if (reads++ === 0) return process.env["OVIS_FIXTURE_SESSION"] ? new Response(process.env["OVIS_FIXTURE_SESSION"], { headers: { "content-type": "application/json" } }) : jsonResponse({ snapshot });
     return new Promise<Response>(() => {});
   },
   websocket: {
@@ -53,9 +54,9 @@ manager.subscribe((event) => {
   if (event.type === "machine-message" && event.machine_id === "remote" && event.message.type === "pane-status"
     && event.message.pane_id === "fixture:p1" && event.message.agent_status === "blocked") last.resolve();
 });
-await drive.observe(runtime);
-await last.promise;
-console.log(JSON.stringify({ state: runtime.machine.state, snapshot: runtime.machine.snapshot }));
+const refused = await drive.observe(runtime).then(() => null, (error: unknown) => String(error));
+if (refused === null) await last.promise;
+console.log(JSON.stringify({ state: runtime.machine.state, snapshot: runtime.machine.snapshot, ...(refused === null ? {} : { refused }) }));
 await manager.stop();
 await bridge.stop(true);
 rmSync(root, { recursive: true, force: true });

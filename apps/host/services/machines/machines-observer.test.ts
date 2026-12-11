@@ -2,12 +2,12 @@ import { expect, it } from "bun:test";
 import { join } from "node:path";
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 
-type Seen = { state: string; snapshot: SessionSnapshot | null };
+type Seen = { state: string; snapshot: SessionSnapshot | null; refused?: string };
 
 /** What machines-observer.child.fixture.ts's server knows of its added PC after `frames` and one good status frame. */
-async function afterFrames(frames: string[]): Promise<{ exit: number; seen: Seen | null; stderr: string }> {
+async function afterFrames(frames: string[], session?: string): Promise<{ exit: number; seen: Seen | null; stderr: string }> {
   const child = Bun.spawn([process.execPath, join(import.meta.dir, "machines-observer.child.fixture.ts")], {
-    env: { ...process.env, OVIS_FIXTURE_FRAMES: JSON.stringify(frames) }, stdout: "pipe", stderr: "pipe",
+    env: { ...process.env, OVIS_FIXTURE_FRAMES: JSON.stringify(frames), ...(session === undefined ? {} : { OVIS_FIXTURE_SESSION: session }) }, stdout: "pipe", stderr: "pipe",
   });
   const deadline = setTimeout(() => child.kill(), 20_000);
   try {
@@ -26,12 +26,21 @@ it("keeps running and keeps the PC when its status socket sends a frame of no kn
     "null", "[]", "\"x\"", "1", "{}",
     "{\"type\":\"snapshot\"}", "{\"type\":\"snapshot\",\"snapshot\":null}", "{\"type\":\"snapshot\",\"snapshot\":{}}",
     "{\"type\":\"snapshot\",\"snapshot\":{\"panes\":[null],\"agents\":[]}}", "{\"type\":\"snapshot\",\"snapshot\":{\"panes\":[],\"agents\":{}}}",
+    "{\"type\":\"snapshot\",\"snapshot\":{\"panes\":[{\"pane_id\":\"x\",\"agent\":7}],\"agents\":[]}}",
+    "{\"type\":\"snapshot\",\"snapshot\":{\"panes\":[],\"agents\":[{\"pane_id\":\"x\",\"tokens\":\"off\"}]}}",
     "{\"type\":\"pane-status\",\"pane_id\":7,\"agent_status\":\"done\"}", "{\"type\":\"pane-exited\"}",
   ]);
   expect({ exit, stderr: exit === 0 ? "" : stderr }).toEqual({ exit: 0, stderr: "" });
   expect(seen?.state).toBe("connected");
   expect(seen?.snapshot?.panes.map((pane) => pane.pane_id)).toEqual(["fixture:p1", "fixture:p2"]);
   expect(paneOf(seen, "fixture:p1")).toMatchObject({ agent_status: "blocked", finish_id: 2 });
+}, 20_000);
+
+it("refuses a PC whose session read it cannot use, and keeps none of it", async () => {
+  const { exit, seen } = await afterFrames([], JSON.stringify({ snapshot: { panes: [{ pane_id: "x", agent: 7 }], agents: [] } }));
+  expect(exit).toBe(0);
+  expect(seen?.refused).toContain("This PC sent a session this server cannot read");
+  expect(seen?.snapshot).toBeNull();
 }, 20_000);
 
 it("keeps the finishes it holds when a status frame names no pane", async () => {
