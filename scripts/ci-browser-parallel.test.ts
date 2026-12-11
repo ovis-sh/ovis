@@ -59,6 +59,15 @@ const STARTED = [
   "}",
 ].join("\n");
 
+/** A complete web client the lane is named (OVIS_ASSETS), as CI names the one it built, so it builds none for stand-ins. */
+function namedClient(dir: string): string {
+  const dist = join(dir, "client", "dist");
+  mkdirSync(join(dist, "assets"), { recursive: true });
+  writeFileSync(join(dist, "index.html"), '<script type="module" src="/assets/index.js"></script>');
+  for (const file of ["assets/index.js", "sw.js", "manifest.webmanifest"]) writeFileSync(join(dist, file), "");
+  return join(dir, "client");
+}
+
 async function runStub(end: string, timeoutSeconds: string) {
   const dir = mkdtempSync(join(tmpdir(), "browser-parallel-test-"));
   const bin = join(dir, "bin");
@@ -77,6 +86,7 @@ async function runStub(end: string, timeoutSeconds: string) {
         BROWSER_SCRIPTS: "scripts/ui-regression.ts",
         BROWSER_SCRIPT_TIMEOUT_SECONDS: timeoutSeconds,
         CHECK_DIR: dir,
+        OVIS_ASSETS: namedClient(dir),
       },
       stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 15_000,
     });
@@ -510,6 +520,7 @@ describe("parallel browser output timestamps", () => {
           BROWSER_SCRIPTS: "scripts/ui-regression.ts",
           BROWSER_RETRY: "0",
           CHECK_DIR: dir,
+          OVIS_ASSETS: namedClient(dir),
         },
         stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 10_000,
       });
@@ -587,7 +598,7 @@ describe("browser flake quarantine", () => {
     try {
       const child = Bun.spawn([process.execPath, "scripts/ci-browser-parallel.ts"], {
         cwd: join(import.meta.dir, ".."),
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, BROWSER_SCRIPTS: script, BROWSER_EXCLUDE: "", BROWSER_SHARD: "", BROWSER_RETRY: "", CHECK_DIR: dir, GITHUB_ACTIONS: actions ? "true" : "", GITHUB_STEP_SUMMARY: "", GITHUB_EVENT_NAME: event, GITHUB_RUN_ID: "", GITHUB_RUN_ATTEMPT: "", GITHUB_SHA: "", RUNNER_NAME: "", GITHUB_JOB: "", OVIS_SOAK: soak ? "1" : "" },
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, BROWSER_SCRIPTS: script, BROWSER_EXCLUDE: "", BROWSER_SHARD: "", BROWSER_RETRY: "", CHECK_DIR: dir, OVIS_ASSETS: namedClient(dir), GITHUB_ACTIONS: actions ? "true" : "", GITHUB_STEP_SUMMARY: "", GITHUB_EVENT_NAME: event, GITHUB_RUN_ID: "", GITHUB_RUN_ATTEMPT: "", GITHUB_SHA: "", RUNNER_NAME: "", GITHUB_JOB: "", OVIS_SOAK: soak ? "1" : "" },
         stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 15_000,
       });
       const [text, , code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
