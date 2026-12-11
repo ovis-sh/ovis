@@ -219,7 +219,7 @@ describe("the keymap table", () => {
     const spread = buildKeymap({ prefix: "!", ...Object.fromEntries(holders.map((action, i) => [action, `prefix+${"@#$%^&*("[i]}`])), switch_tab: "prefix+shift+1..9" });
     expect(spread.notes.filter((note) => "action" in note && note.action === "switch_tab")).toEqual([
       { code: "taken", action: "switch_tab", binding: "prefix+shift+1", holder: "prefix" },
-      ...holders.map((holder, i) => ({ code: "taken", action: "switch_tab", binding: `prefix+shift+${i + 2}`, holder })),
+      ...holders.map((holder, i) => ({ code: "taken" as const, action: "switch_tab", binding: `prefix+shift+${i + 2}`, holder })),
     ]);
     expect(helpRows(spread).find((row) => row.action === "switch_tab")!.keys).toEqual([]);
   });
