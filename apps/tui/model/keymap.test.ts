@@ -167,6 +167,15 @@ describe("the keymap table", () => {
     expect(navigate.notes).toEqual([{ code: "fixed_key", action: "navigate_pane_down", binding: "left" }, { code: "fixed_key", action: "navigate_pane_up", binding: "shift+tab" }]);
   });
 
+  it("notes two bindings that would arrive as one key no input event can send for why neither fires, not as taken", () => {
+    // shift+hyper+/ would arrive as hyper and "?": no key event carries hyper, so neither binding holds that key
+    const keymap = buildKeymap({ help: "prefix+shift+hyper+/", split_horizontal: "prefix+hyper+?" });
+    expect(keymap.notes).toEqual([
+      { code: "no_such_modifier", action: "help", binding: "prefix+shift+hyper+/" },
+      { code: "no_such_modifier", action: "split_horizontal", binding: "prefix+hyper+?" },
+    ]);
+  });
+
   it("gives the lock's chord to a custom command that binds it, with a note", () => {
     const keymap = buildKeymap({ command: [{ key: "ctrl+alt+g", command: "x" }] });
     expect(keymap.rows.find((row) => row.action === "lock")!.bindings).toEqual([]);

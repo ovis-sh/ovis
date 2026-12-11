@@ -393,6 +393,8 @@ function checkConfig(keys: Record<string, unknown>): void {
 describe("the key table over random configs", () => {
   // seed 587381716 config 182, reduced: the prefix arrives as "?", so help's default prefix+? is the prefix again
   it("holds for a prefix that arrives as a default's key after the prefix", () => checkConfig({ prefix: "shift+/" }));
+  // seed 381418805 config 178, reduced: both would arrive as hyper and "?", which no key event carries
+  it("holds for two bindings that would arrive as one key no input event can send", () => checkConfig({ help: "prefix+shift+hyper+/", split_horizontal: "prefix+hyper+?" }));
   // every digit of a range arrives as a key another holds: the prefix holds 1 ("!"), eight actions the others
   it("holds for a range whose digits are lost to different holders", () => checkConfig({
     prefix: "!", help: "prefix+@", settings: "prefix+#", new_workspace: "prefix+$", new_worktree: "prefix+%", open_worktree: "prefix+^",
