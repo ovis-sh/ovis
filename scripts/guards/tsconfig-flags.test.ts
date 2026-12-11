@@ -142,7 +142,8 @@ const exceptions = (record: FlagRecord): string[] => [
 ];
 
 type Git = (...args: string[]) => { status: number | null; stdout: string; stderr: string };
-const realGit: Git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+const gitAt = (cwd: string): Git => (...args) => spawnSync("git", args, { cwd, encoding: "utf8" });
+const realGit = gitAt(repo);
 
 // The exceptions the record was introduced with; a base commit without the record holds it to these.
 const INTRODUCED = [
@@ -159,8 +160,12 @@ const INTRODUCED = [
   "apps/desktop/tsconfig.json notRun",
 ];
 
-/** The exceptions of the base commit: RATCHET_BASE when set, else the merge base with origin/main. A base it cannot read fails. */
-function baseAccepted(env: Record<string, string | undefined> = process.env, git: Git = realGit): Set<string> {
+/**
+ * The exceptions of the base commit: RATCHET_BASE when set, else the merge base with origin/main. A RATCHET_BASE that is
+ * not a commit here, or a base it cannot read, fails. With neither (a one-commit checkout, as release-validate.yml's),
+ * there is none and the record compares with nothing, as the ratchets of scripts/conventions.test.ts do.
+ */
+function baseAccepted(env: Record<string, string | undefined> = process.env, git: Git = realGit): Set<string> | null {
   const named = env["RATCHET_BASE"];
   let at: string | null = null;
   if (named) {
@@ -170,7 +175,10 @@ function baseAccepted(env: Record<string, string | undefined> = process.env, git
     const found = git("merge-base", "HEAD", "origin/main");
     if (found.status === 0) at = found.stdout.trim();
   }
-  if (at === null) throw new Error("no base commit to compare with: set RATCHET_BASE or fetch origin/main");
+  if (at === null) {
+    if (env["CI"]) console.log("No base for the ratchets here (no RATCHET_BASE, no origin/main): they compare with nothing.");
+    return null;
+  }
   const listed = git("ls-tree", "--name-only", at, "--", RECORD);
   if (listed.status !== 0) throw new Error(`git ls-tree ${at} failed: ${listed.stderr}`);
   if (listed.stdout.trim() === "") return new Set(INTRODUCED);
@@ -191,19 +199,46 @@ describe("the typecheck projects' compiler flags", () => {
   });
 
   it("list no exception the base commit did not, or the ones the record was introduced with", () => {
-    expect(grown(readRecord(repo), baseAccepted()), `${RECORD} lists exceptions the base did not: turn the flag on, or check the tsconfig from scripts/typecheck.ts, instead; the list only shrinks`).toEqual([]);
+    const before = baseAccepted();
+    if (before === null) return;
+    expect(grown(readRecord(repo), before), `${RECORD} lists exceptions the base did not: turn the flag on, or check the tsconfig from scripts/typecheck.ts, instead; the list only shrinks`).toEqual([]);
   });
 
-  it("hold a base without the record to the introduced exceptions, and fail a base they cannot read", () => {
+  it("read a real base commit without the record as the introduction, and one with it as its exceptions", () => {
+    // built in a repository of its own: CI's checkout is one commit deep, so no commit of this one is sure to predate the record
+    const root = mkdtempSync(join(tmpdir(), "ovis-tsconfig-flags-base-"));
+    try {
+      const git = gitAt(root);
+      const commit = (files: Record<string, string>): string => {
+        for (const [file, text] of Object.entries(files)) {
+          mkdirSync(dirname(join(root, file)), { recursive: true });
+          writeFileSync(join(root, file), text);
+        }
+        git("add", "-A");
+        git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "c");
+        return git("rev-parse", "HEAD").stdout.trim();
+      };
+      expect(git("init", "-q").status).toBe(0);
+      const before = commit({ "tsconfig.json": "{}\n" });
+      const after = commit({ [RECORD]: JSON.stringify({ withoutExactOptionalPropertyTypes: ["tsconfig.json"], withoutOtherFlags: {}, notRun: {} }) });
+      expect(baseAccepted({ RATCHET_BASE: before }, git)).toEqual(new Set(INTRODUCED));
+      expect(baseAccepted({ RATCHET_BASE: after }, git)).toEqual(new Set(["tsconfig.json exactOptionalPropertyTypes"]));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("have no base with neither RATCHET_BASE nor origin/main, and fail a base they cannot read", () => {
     const answer = (over: Record<string, { status: number; stdout?: string }>): Git => (...args) => ({ stdout: "", stderr: "failed", ...over[args[0]!] ?? { status: 0 } });
     const base = { RATCHET_BASE: "abc" };
     const seen = { withoutExactOptionalPropertyTypes: ["a/tsconfig.json"], withoutOtherFlags: { "b/tsconfig.json": { flags: ["strict"], why: "r" } }, notRun: { "d/tsconfig.json": "r" } };
-    expect(() => baseAccepted({}, answer({ "merge-base": { status: 1 } }))).toThrow("no base commit");
+    expect(baseAccepted({}, answer({ "merge-base": { status: 1 } }))).toBeNull();
     expect(() => baseAccepted(base, answer({ "cat-file": { status: 1 } }))).toThrow("RATCHET_BASE abc is not a commit");
     expect(baseAccepted(base, answer({ "ls-tree": { status: 0, stdout: "" } }))).toEqual(new Set(INTRODUCED));
     expect(() => baseAccepted(base, answer({ "ls-tree": { status: 128 } }))).toThrow("git ls-tree abc failed");
     expect(() => baseAccepted(base, answer({ "ls-tree": { status: 0, stdout: RECORD }, show: { status: 128 } }))).toThrow(`git show abc:${RECORD} failed`);
     const readable = baseAccepted(base, answer({ "ls-tree": { status: 0, stdout: RECORD }, show: { status: 0, stdout: JSON.stringify(seen) } }));
+    if (readable === null) throw new Error("a readable base has a record to compare with");
     expect(readable).toEqual(new Set(["a/tsconfig.json exactOptionalPropertyTypes", "b/tsconfig.json strict", "d/tsconfig.json notRun"]));
     expect(grown(seen, readable)).toEqual([]);
     // the round 1 hole: a flag turned off and listed in the same change
@@ -211,9 +246,6 @@ describe("the typecheck projects' compiler flags", () => {
     expect(grown({ ...seen, withoutOtherFlags: { "b/tsconfig.json": { flags: ["strict", "verbatimModuleSyntax"], why: "r" } } }, readable)).toEqual(["b/tsconfig.json verbatimModuleSyntax"]);
     // the round 2 hole: a project dropped from typecheck and put under notRun
     expect(grown({ ...seen, notRun: { ...seen.notRun, "e/tsconfig.json": "" } }, readable)).toEqual(["e/tsconfig.json notRun"]);
-    // the root commit has no record: the introduction holds
-    const root = realGit("rev-list", "--max-parents=0", "HEAD").stdout.trim().split("\n")[0]!;
-    expect(baseAccepted({ RATCHET_BASE: root })).toEqual(new Set(INTRODUCED));
   });
 
   describe("on a planted checkout", () => {
