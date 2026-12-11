@@ -356,11 +356,15 @@ function checkConfig(keys: Record<string, unknown>): void {
       const lookup = binding.prefixed ? keymap.afterPrefix : keymap.direct;
       const holders = (chord: HerdrChord) => new Set(matchIds(chord).flatMap((id) => [...Object.hasOwn(lookup, id) ? [lookup[id]!.action] : [], ...Object.hasOwn(keymap.prefixIds, id) ? ["prefix"] : []]));
       const shownChords = new Set(row.bindings.filter((b) => b.text === binding.text).flatMap((b) => b.chords.map(({ chord }) => chordId(chord))));
+      const holds = (note: (typeof notes)[number], chord: HerdrChord) => check(holders(chord).has(note.holder!), `${action} "${binding.text}" is noted as taken by ${note.holder}, which does not hold ${chordId(chord)}`);
       for (const { chord } of binding.chords) {
-        const noted = [...notesFor(action, binding.text), ...binding.range ? notesFor(action, binding.text.replace("1..9", chord.key)) : []];
-        check(shownChords.has(chordId(chord)) || noted.length > 0, `${action} "${binding.text}" is written and kept by herdr, but neither shown nor noted`);
-        for (const note of noted.filter((n) => n.code === "taken")) check(holders(chord).has(note.holder!), `${action} "${binding.text}" is noted as taken by ${note.holder}, which does not hold ${chordId(chord)}`);
+        const digit = binding.range ? notesFor(action, binding.text.replace("1..9", chord.key)) : [];
+        check(shownChords.has(chordId(chord)) || notesFor(action, binding.text).length > 0 || digit.length > 0, `${action} "${binding.text}" is written and kept by herdr, but neither shown nor noted`);
+        for (const note of digit.filter((n) => n.code === "taken")) holds(note, chord);
       }
+      // a note on the whole binding names what holds every chord it is written with: a range's nine digits, those herdr
+      // refused included
+      for (const note of notesFor(action, binding.text).filter((n) => n.code === "taken")) for (const { chord } of chordsOf(binding.text, action)) holds(note, chord);
     }
   }
   for (const { name, text, chord } of herdr.navigate) {
@@ -395,6 +399,10 @@ describe("the key table over random configs", () => {
   it("holds for a prefix that arrives as a default's key after the prefix", () => checkConfig({ prefix: "shift+/" }));
   // seed 381418805 config 178, reduced: both would arrive as hyper and "?", which no key event carries
   it("holds for two bindings that would arrive as one key no input event can send", () => checkConfig({ help: "prefix+shift+hyper+/", split_horizontal: "prefix+hyper+?" }));
+  // herdr refuses digit 1 of the range (the prefix is shift+1) and the other eight lose to help
+  it("holds for a range herdr refuses in part and the rest loses to one holder", () => checkConfig({
+    prefix: "shift+1", help: [..."@#$%^&*("].map((char) => `prefix+${char}`), switch_tab: "prefix+shift+1..9",
+  }));
   // every digit of a range arrives as a key another holds: the prefix holds 1 ("!"), eight actions the others
   it("holds for a range whose digits are lost to different holders", () => checkConfig({
     prefix: "!", help: "prefix+@", settings: "prefix+#", new_workspace: "prefix+$", new_worktree: "prefix+%", open_worktree: "prefix+^",

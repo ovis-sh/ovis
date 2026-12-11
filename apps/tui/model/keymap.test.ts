@@ -4,7 +4,7 @@ import { Framer } from "../input/framer.ts";
 import { resolveAllHerdrKeys } from "../../../packages/protocol/herdr-keys.ts";
 import type { World } from "./focus.ts";
 import { cleanConfigText, helpRows, modeBar, shownRefusals } from "./hints.ts";
-import { buildKeymap, type DropCode } from "./keymap.ts";
+import { buildKeymap, type DropCode, resolveScreenKeys } from "./keymap.ts";
 import { initialState, type ModelEvent, type ModelState, reduce, type Step } from "./reduce.ts";
 
 const AT = 1_000;
@@ -231,6 +231,17 @@ describe("the keymap table", () => {
       ...holders.map((holder, i) => ({ code: "taken" as const, action: "switch_tab", binding: `prefix+shift+${i + 2}`, holder })),
     ]);
     expect(helpRows(spread).find((row) => row.action === "switch_tab")!.keys).toEqual([]);
+    // herdr refuses digit 1 (it is the prefix) and the rest lose to help: help is named for those eight only
+    const mixed = buildKeymap({ prefix: "shift+1", help: [..."@#$%^&*("].map((char) => `prefix+${char}`), switch_tab: "prefix+shift+1..9" });
+    expect(mixed.notes.filter((note) => "action" in note && note.action === "switch_tab")).toEqual(
+      [2, 3, 4, 5, 6, 7, 8, 9].map((digit) => ({ code: "taken" as const, action: "switch_tab", binding: `prefix+shift+${digit}`, holder: "help" })),
+    );
+    expect(mixed.refusals.filter((refusal) => refusal.action === "switch_tab").map(({ code, binding }) => ({ code, binding }))).toEqual([{ code: "prefix", binding: "prefix+shift+1..9" }]);
+  });
+
+  it("lists no command key that never arrives", () => {
+    // hyper never arrives, so the command holds no key the screen could give the lock or a fallback
+    expect(resolveScreenKeys({ command: [{ key: ["prefix+hyper+/", "prefix+ctrl+x"], command: "x" }] }).commands.map(({ chord }) => chord.key)).toEqual(["x"]);
   });
 
   it("notes a navigate binding that arrives as the key another binding of the same name holds", () => {
