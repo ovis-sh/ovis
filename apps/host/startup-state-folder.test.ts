@@ -82,6 +82,36 @@ it.skipIf(process.platform === "win32")("exits, writing nothing, when another Ov
   expect(run.stderr).toContain("Another Ovis owns this state directory");
 }, 90_000);
 
+/**
+ * A herdr-core found on the PC (the Herdr app's trace, and an hc that answers the server's first `--version`) that is
+ * gone by the start; asked again, the stand-in runs `then` before it answers as no hc does.
+ */
+function foundThenGone(home: string, bin: string, then = ""): void {
+  mkdirSync(join(home, ".local", "share", "herdr-app"), { recursive: true });
+  const asked = join(bin, "asked");
+  writeFileSync(join(bin, "hc"), `#!/bin/sh\nif [ "$1" = --version ] && [ ! -e '${asked}' ]; then : > '${asked}'; echo 'hc 0.1.23'; exit 0; fi\n${then}\nexit 1\n`, { mode: 0o700 });
+}
+
+it.skipIf(process.platform === "win32")("exits, writing nothing, when another Ovis holds the state folder and the herdr-core found on the PC is gone by the start", async () => {
+  const { bin, env, state } = pc();
+  mkdirSync(state, { mode: 0o700 });
+  foundThenGone(env.HOME, bin);
+  await holding(state);
+  const run = await serve(env);
+  expect({ code: run.code, listened: run.listened, entries: readdirSync(state) }).toEqual({ code: 1, listened: false, entries: [] });
+  expect(run.stderr).toContain("Another Ovis owns this state directory");
+}, 90_000);
+
+it.skipIf(process.platform === "win32")("exits, writing nothing through it, when the herdr-core found on the PC is gone by the start and the folder is a link by then", async () => {
+  const { dir, bin, env, state } = pc();
+  const target = join(dir, "target");
+  mkdirSync(state, { mode: 0o700 });
+  mkdirSync(target, { mode: 0o700 });
+  foundThenGone(env.HOME, bin, `if [ ! -L '${state}' ]; then /bin/mv '${state}' '${state}.real' && /bin/ln -s '${target}' '${state}'; fi`);
+  const run = await serve(env);
+  expect({ code: run.code, listened: run.listened, entries: readdirSync(target) }).toEqual({ code: 1, listened: false, entries: [] });
+}, 90_000);
+
 it.skipIf(process.platform === "win32")("exits, writing nothing through it, when the state folder is a link by the time the first writer runs", async () => {
   const { dir, bin, port, env, state } = pc();
   const target = join(dir, "target");
