@@ -139,7 +139,7 @@ pane's write number at the PTY read the output came from.
   server ran, under another pane id, or by writers the ledger can't see), or the server has no record of the pane.
 
 No stamp says that only this connection wrote. A client treats both stamps as foreign and neither as proof that a write
-of its own reached the pane: that guarantee belongs to the typing lease at the write gate (#6327 step 2). The rule
+of its own reached the pane: that guarantee belongs to the typing lease at the write gate (below). The rule
 lives in one place, `InputLedger.stamp`. The bridge's own output (a question to the viewer's terminal) carries no
 stamp and moves no watermark. A page keeps a stamp only for a pane it has attached, drops it on detach, ignores output
 that arrives after the detach, and keeps the last stamp across a frame that carries none.
@@ -150,6 +150,42 @@ Through another PC, a forwarding PC passes the stamps on unchanged and adds its 
 route its socket takes: none for a paired PC's row, which opens that PC's own session, one for a
 machine reached through this PC. A forwarder from before the ledger passes the list on unmarked,
 so the path reads as unsupported.
+
+## Typing lease: holding other writers at the write gate
+
+A connection that wants to draw its own keys before the pane echoes them holds the pane's typing lease. The PC that
+owns the pane's attach grants it (`apps/host/terminal/typing-lease.ts`), one holder per pane, only to a connection that
+may type into the pane through a ready attach it is a member of. A server advertising `typing-lease` takes these frames
+(`packages/protocol/typing-lease.ts`):
+
+- client: `lease-request { pane_id }`, `lease-ack { pane_id, seq }`, `lease-release { pane_id, seq }`
+- server: `lease-grant { pane_id, seq }`, `lease-revoke { pane_id, seq }`, `lease-end { pane_id, seq?, reason }`,
+  with `reason` one of `refused`, `timeout`, `idle`, `ended`
+
+The guarantee lives at the write gate, the ledger's hand-off. A sink gets its admission from the hand-off before its
+bytes go (`enter` now, or `admit`, which waits), and only that admission records the write in the ledger. While a
+lease is held, any other writer's hand-off (another connection's typing and its terminal's replies, composer, pending,
+card, http, agent launch, model change, a mirror's relay) first sends the holder `lease-revoke`, and its bytes go only
+after the holder acks, gives the lease back, leaves the pane or disconnects, or `LEASE_ACK_MS` (2 s) passes. On that
+timeout the PC ends the lease itself, tells the holder `lease-end` with `timeout`, and the bytes go: input never waits
+longer and is never dropped. The revoke is sent on the holder's own ordered socket before those bytes are handed, so
+the holder hears it before any output they cause. A reconnect is a new connection with no lease, and the old lease
+ended at the disconnect.
+
+The wait happens in the turn the sink already runs in: the herdr-core adapter's per-pane turn, the input lane's
+per-pane queue (typing that would go straight into the attach waits there as queued typing does), herdr's socket
+before the request's first byte. A synchronous sink that is not admitted writes nothing and says so. No lease is
+granted while another writer's bytes are admitted and not yet handed (held by hc or herdr until they answer included),
+so once a lease is granted no other Ovis writer's byte reaches the pane before its holder was told. The holder's own
+typing never waits. A lease ends when its holder gives it back, leaves the pane, turns to observe mode or disconnects,
+when the pane's attach ends, and after `LEASE_IDLE_MS` (30 s) without the holder typing; a client gives it back
+sooner. `apps/host/conventions.test.ts` refuses a hand-off made outside the ledger, a direct call of the ledger's
+recorders, and a gateless `UNNAMED` fallback outside the sinks it lists.
+
+Through another PC, a forwarding PC passes the lease frames on both ways unchanged and adds its mark,
+`typing_lease_hops`, to the features and snapshot frames when the PC behind it lists `typing-lease` (the same hop rule
+as `input-ledger`, `packages/protocol/hop-marks.ts`). A forwarder from before the lease leaves it unmarked, so the path
+reads as unsupported. The lease covers Ovis's own writers only; the writers below are outside it.
 
 Writers that talk to hc or herdr directly are not in the ledger: herdr's own window, `hc attach`,
 `hc send` from an agent or a script, and the Ovis TUI (`apps/tui`), which writes to its own hc

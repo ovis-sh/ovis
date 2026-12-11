@@ -21,7 +21,8 @@ import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 import { opencodeRootSessions, opencodeSessionsTitled } from "../agents/opencode/opencode.ts";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
 import { DRAFT_HOLD_MS, paintedScreen } from "./core-wire-parts.ts";
-import { inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
+import { inputLedger, ovisWriter, typingOf } from "../terminal/input-ledger.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
 import { testGitEnv } from "../../../scripts/test-git.ts";
 
 type Handler = (params: Record<string, unknown>) => unknown;
@@ -3221,5 +3222,50 @@ describe("herdr-core adapter, the input ledger's hand-over", () => {
     const start = inputLedger.mark("t1");
     await agentStart({ name: "claude-1", kind: "claude", paneId: "t1" }, socket, inputLedger.handOff("t1", ovisWriter("agent")));
     expect(kind(readNow(start))).toBe("foreign");
+  });
+});
+
+describe("herdr-core adapter, the typing lease's write gate", () => {
+  /** A viewer holding t1's lease, and the revokes it is told: its ack withheld until the test sends it. */
+  const holding = () => {
+    const revoked = Promise.withResolvers<number>();
+    let seq = 0;
+    typingLeases.request("t1", "holder", (frame) => {
+      if (frame.type === "lease-grant") seq = frame.seq;
+      if (frame.type === "lease-revoke") revoked.resolve(frame.seq);
+    });
+    return { revoked: revoked.promise, ack: () => typingLeases.ack("t1", "holder", seq) };
+  };
+  afterEach(() => typingLeases.leave("holder"));
+
+  it("types no foreign byte into hc before the holder acks, then types it once", async () => {
+    const { socket, cores } = await setup([terminal("t1")]);
+    const lease = holding();
+    const sending = paneSendText("t1", "x", socket, undefined, undefined, undefined, inputLedger.handOff("t1", ovisWriter("http")));
+    await lease.revoked;
+    expect(cores.flatMap((core) => core.typed)).toEqual([]);
+    expect(cores.flatMap((core) => core.calls).some((call) => call.method === "terminal.attach")).toBe(false);
+    lease.ack();
+    await sending;
+    expect(cores[0]!.typed.map((write) => write.text)).toEqual(["x"]);
+  });
+
+  it("hands hc no prompt before the holder acks", async () => {
+    const { socket, cores } = await setup([terminal("t1", { status: { app: "claude", state: "idle" } })], { "terminal.send": () => ({ turn: 1 }) });
+    const lease = holding();
+    const prompt = agentPrompt("t1", "hello", socket, undefined, inputLedger.handOff("t1", ovisWriter("composer", "holder")));
+    await lease.revoked;
+    expect(cores[0]!.calls.filter((call) => call.method === "terminal.send")).toEqual([]);
+    lease.ack();
+    await prompt;
+    expect(cores[0]!.calls.filter((call) => call.method === "terminal.send")).toHaveLength(1);
+  });
+
+  it("lets the holder's own typing through at once, with no revoke", async () => {
+    const { socket, cores } = await setup([terminal("t1")]);
+    let revokes = 0;
+    typingLeases.request("t1", "holder", (frame) => { if (frame.type === "lease-revoke") revokes++; });
+    await paneSendText("t1", "own", socket, undefined, undefined, undefined, inputLedger.handOff("t1", typingOf("holder")));
+    expect([cores[0]!.typed.map((write) => write.text), revokes]).toEqual([["own"], 0]);
   });
 });

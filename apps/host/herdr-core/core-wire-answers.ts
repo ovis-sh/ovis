@@ -13,7 +13,7 @@ import { isRecord } from "../../../packages/hc/record.ts";
 import { agentInfoOf, agyPlanReview, coreHost, type FirstTurn, type SessionOf, type HcTerminal, hcKeyName, HERDR_PROTOCOL, keyBytes, LAYOUT_DOC, OTHER_WORKSPACE_ID, processInfoOf, runsCommandString, SPACE_LABEL, TAB_LABEL, WORKSPACE_NAME_LABEL } from "../../../packages/hc/snapshot.ts";
 import { restoreScreenSupported } from "./restore-screen.ts";
 import { AdapterError } from "../../../packages/hc/errors.ts";
-import { type HandOff, handOver, handOverHeld, UNNAMED } from "../herdr/channel.ts";
+import { type HandOff, handOverAs, handOverHeld, UNNAMED } from "../herdr/channel.ts";
 import { layoutCalls, LayoutStore, moveBesideEdit, newLayoutId, ownsLayout, ratioEdit, readCore, RESIZE_STEP, resizeEdit, swapEdit, zoomEdit } from "../../../packages/hc/layout-ops.ts";
 import { checkoutHolding, defaultCheckoutPath, factsOf, git, gitDirIdentity, labeledWorktree, realPath, type Checkout, type Repository, repositoryOf, type RepositoryReads, WORKTREE_LABEL, WorktreeError, worktreeFolder, worktreeLabel } from "../../../packages/hc/worktrees.ts";
 import type { PaneInfo, SessionSnapshot, WorkspaceWorktreeInfo } from "../../../packages/protocol/runtime-api.ts";
@@ -209,17 +209,21 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
   /**
    * Bytes typed into the terminal, as a person at it would: over an attach at the grid hc says the
    * terminal has (a viewer that typed sets the size, so it must set this one), answered once hc
-   * took the close that follows them, so what the caller does next comes after the bytes. `hand` is told
+   * took the close that follows them, so what the caller does next comes after the bytes. `hand` is admitted at the
+   * pane's write gate first, in the pane's turn, and held until the bytes went (no lease is granted meanwhile), then told
    * where the channel takes them, once the attach opened.
    */
   const type = async (paneId: string, bytes: string, hand: HandOff, automatic = false): Promise<void> => {
-    const record = await terminal(paneId);
-    const { result, channel } = await hc.open("terminal.attach", { terminal: paneId, cols: record.cols, rows: record.rows }, { onData: () => {}, onClose: () => {} });
-    // resized since it was looked up: type at the size it has now
-    const now = result.terminal;
-    if (now && (now.cols !== record.cols || now.rows !== record.rows)) channel.resize(now.cols, now.rows);
-    handOver(hand, () => automatic ? channel.writeAutomatic(bytes) : channel.write(bytes));
-    await channel.close();
+    const admission = await hand.admit();
+    try {
+      const record = await terminal(paneId);
+      const { result, channel } = await hc.open("terminal.attach", { terminal: paneId, cols: record.cols, rows: record.rows }, { onData: () => {}, onClose: () => {} });
+      // resized since it was looked up: type at the size it has now
+      const now = result.terminal;
+      if (now && (now.cols !== record.cols || now.rows !== record.rows)) channel.resize(now.cols, now.rows);
+      handOverAs(admission, () => automatic ? channel.writeAutomatic(bytes) : channel.write(bytes));
+      await channel.close();
+    } finally { admission.leave(); }
   };
 
   /**

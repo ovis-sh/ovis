@@ -1,5 +1,7 @@
 import type { ACCOUNT_OPENS_ALL_CAPABILITY, BlockReceipt, DeviceNotice, NoticeAnswer, NoticeReplay, NoticeSeen } from "./account-devices-api.ts";
+import type { HopMarks } from "./hop-marks.ts";
 import type { WriteStamp } from "./input-ledger.ts";
+import type { LeaseClientFrame, LeaseServerFrame } from "./typing-lease.ts";
 import type { MachineAction, MachineEvent } from "./machines.ts";
 import type { CoreStatusTime, PaneContext, PlanSummary, SessionSnapshot } from "./protocol.ts";
 import type { AgentStatus } from "./runtime-api.ts";
@@ -81,6 +83,8 @@ export type ClientMessage =
    * `actions`: the PC actions this client words (MACHINE_ACTIONS, as a roster read's `actions=`); an older server ignores it.
    */
   | { type: "machine-events"; enabled: boolean; compact_agents?: boolean; notify?: boolean; actions?: readonly MachineAction[] }
+  /** the typing lease (feature `typing-lease`, typing-lease.ts) */
+  | LeaseClientFrame
   /** keep_size: the grid is covered (the chat lens), so the attach leaves the shared pty's size as it is */
   | { type: "attach"; pane_id: string; cols: number; rows: number; flow_control?: "ack"; /** Output of this stream may come zstd-compressed (packages/protocol/terminal-zstd.ts); an older server ignores it. */ compress?: "zstd"; keep_size?: boolean; /** Understands an explicit fixed:false geometry grant on a Windows mirror. Never grants authority by itself. */ windows_fit?: boolean; /** Opaque browser UUID for device-bound Pi presentation receipts only; never input authority. */ receipt_resume_id?: string | undefined }
   | { type: "detach"; pane_id: string }
@@ -252,9 +256,12 @@ export interface ClientConnectionTrace {
  * `input-ledger`: each `pty-data` frame read from the pane carries `writes` (input-ledger.ts WriteStamp): `foreign` is
  * always true, alone when a write by someone other than this connection was recorded since its previous frame, with
  * `unknown: true` when the PC can't tell. Through another PC it holds only when each forwarding PC marked its hop in
- * `input_ledger_hops` (inputLedgerReaches).
+ * `input_ledger_hops` (hop-marks.ts `reaches`).
+ * `typing-lease`: the PC grants a pane's typing lease and holds every other Ovis writer at its write gate while it is
+ * held (typing-lease.ts). Through another PC it holds only when each forwarding PC marked its hop in
+ * `typing_lease_hops`.
  */
-export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "input-ledger" | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "keys-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3";
+export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "input-ledger" | "typing-lease" | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "keys-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3";
 
 /** Where a connection's machine events go on once the PC ends them on its socket (machine-events-ended). */
 export type MachineEventsFallback = "sse" | "poll";
@@ -273,9 +280,10 @@ export type ServerMessage =
    * when that herdr is the one it already knows. Older bridges never send it: their features come with the snapshot.
    * `paste_dir`: the absolute folder `OVIS_PASTE_DIR` sends this PC's uploads to, so the page reads an upload's
    * path whole through it (apps/web/src/lib/pasteFolders.ts, #2771); absent when uploads go to each pane's `<cwd>/.ovis` */
-  | { type: "features"; features: ServerFeature[]; connection: string; herdr_lifetime?: string; paste_dir?: string; /** this PC's clock (ms) as it sent the frame: a page reckons the PC's times on its own clock from it */ server_time?: number; /** forwarding PCs that vouched for `input-ledger` (inputLedgerReaches) */ input_ledger_hops?: number }
+  | { type: "features"; features: ServerFeature[]; connection: string; herdr_lifetime?: string; paste_dir?: string; /** this PC's clock (ms) as it sent the frame: a page reckons the PC's times on its own clock from it */ server_time?: number; } & HopMarks
   /** `connection`: this socket's id on the PC, for a create request's `first_message_connection`; older bridges send none */
-  | { type: "snapshot"; snapshot: SessionSnapshot; features?: ServerFeature[]; connection?: string; input_ledger_hops?: number }
+  | ({ type: "snapshot"; snapshot: SessionSnapshot; features?: ServerFeature[]; connection?: string } & HopMarks)
+  | LeaseServerFrame
   /** raw PTY bytes: append to the terminal, never repaint over it. A mirrored pane (HerdrIdentity.terminal_mirror) sends whole screens the same way. */
   /**
    * `replay`: these bytes are the screen from before this client attached (the first frame of a new

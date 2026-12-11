@@ -9,6 +9,9 @@ import type { MachineManager } from "./machines.ts";
 import type { ServerMessage, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { LARGE_REPLY_BYTES } from "../../herdr/client.ts";
 import { parseWriteStamp } from "../../../../packages/protocol/input-ledger.ts";
+import { HOP_MARKS, type HopMarks, type VouchedFeature } from "../../../../packages/protocol/hop-marks.ts";
+
+const VOUCHED = Object.keys(HOP_MARKS) as VouchedFeature[];
 
 /** A `writes` this server's own InputLedger.stamp makes, as JSON.stringify writes it: one passes unread. */
 const STAMP_AS_SENT = /^"writes":\{"through":\d+,"foreign":true(?:,"unknown":true)?\}/;
@@ -119,19 +122,19 @@ export class MachineRelay {
    * A frame as the browser is told it: a frame that names `tokens` anywhere is read, whatever its key
    * order, and a snapshot among them re-written where a value leaves; a watch-only browser's features frame
    * leaves its `paste_dir`; the agents' browser tabs of a PC from before the built-in browser's removal are told to
-   * no one (`OLD_BROWSER_FRAMES`); a features or snapshot frame that lists `input-ledger` gets this hop's mark, as
-   * this server passes the PC's stamps on unchanged (inputLedgerReaches), and a `writes` that is no stamp leaves an
+   * no one (`OLD_BROWSER_FRAMES`); a features or snapshot frame gets this hop's mark for each feature it lists that this
+   * server carries on unchanged (HOP_MARKS: the PC's stamps, and the typing lease's frames both ways), and a `writes` that is no stamp leaves an
    * output frame, its bytes going on; the rest pass unread. A snapshot this server cannot read for those values is told
    * to no one either. null: not told.
    */
   private told(raw: string): string | null {
     const pasteDir = this.readOnly && raw.includes('"paste_dir"');
     const tabs = raw.includes('"browser-');
-    const ledger = raw.includes('"input-ledger"');
+    const vouched = VOUCHED.filter((feature) => raw.includes(`"${feature}"`));
     // a key is unescaped only outside a JSON string: this finds the frame's own `writes`, never one in its data
     const writesAt = raw.indexOf('"writes":');
     const oddStamp = writesAt >= 0 && !STAMP_AS_SENT.test(raw.slice(writesAt));
-    if (!raw.includes('"tokens"') && !pasteDir && !tabs && !ledger && !oddStamp) return raw;
+    if (!raw.includes('"tokens"') && !pasteDir && !tabs && vouched.length === 0 && !oddStamp) return raw;
     let message: ServerMessage;
     try { message = JSON.parse(raw) as ServerMessage; } catch { return raw; }
     if (typeof message !== "object" || message === null || Array.isArray(message)) return raw;
@@ -141,9 +144,14 @@ export class MachineRelay {
       return JSON.stringify(bytes);
     }
     let marked = false;
-    if ((message.type === "features" || message.type === "snapshot") && message.features?.includes("input-ledger")) {
-      message = { ...message, input_ledger_hops: (message.input_ledger_hops ?? 0) + 1 };
-      marked = true;
+    if (message.type === "features" || message.type === "snapshot") {
+      for (const feature of vouched) {
+        if (!message.features?.includes(feature)) continue;
+        const mark: keyof HopMarks = HOP_MARKS[feature];
+        const listed: HopMarks = message;
+        message = { ...message, [mark]: (listed[mark] ?? 0) + 1 };
+        marked = true;
+      }
     }
     if (tabs) {
       const { type, features } = message as { type?: unknown; features?: unknown };

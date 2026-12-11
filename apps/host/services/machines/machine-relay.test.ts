@@ -7,7 +7,7 @@ import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/termina
 import { agentRowTokens, snapshotWithoutHiddenTokens } from "../../herdr-host/herdr-sidebar.ts";
 import { RECEIPT_RESUME_ID } from "../../../../packages/protocol/receipt-resume.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
-import { inputLedgerReaches } from "../../../../packages/protocol/input-ledger.ts";
+import { reaches, type VouchedFeature } from "../../../../packages/protocol/hop-marks.ts";
 
 function run(clock: RelayStallClock, buffered: (at: number) => number, from: number, until: number): number {
   for (let at = from; at <= until; at += 100) {
@@ -316,12 +316,12 @@ describe("MachineRelay snapshot frames", () => {
 });
 
 /** What a browser one forwarding PC away is told by `forward` of a PC that lists `features`, read by the client's rule. */
-async function readThrough(forward: (raw: string) => Promise<string>, features: string[]): Promise<{ features: boolean; snapshot: boolean }> {
+async function readThrough(forward: (raw: string) => Promise<string>, features: string[], feature: VouchedFeature = "input-ledger"): Promise<{ features: boolean; snapshot: boolean }> {
   const told = await Promise.all([
     forward(JSON.stringify({ type: "features", features, connection: "c1" })),
     forward(JSON.stringify({ type: "snapshot", snapshot: { workspaces: [], tabs: [], panes: [], agents: [] }, features, connection: "c1" })),
   ]);
-  const [first, snapshot] = told.map((raw) => inputLedgerReaches(JSON.parse(raw) as Parameters<typeof inputLedgerReaches>[0], 1));
+  const [first, snapshot] = told.map((raw) => reaches(JSON.parse(raw) as Parameters<typeof reaches>[0], feature, 1));
   return { features: first!, snapshot: snapshot! };
 }
 
@@ -352,8 +352,8 @@ const oldForwarder = (raw: string): Promise<string> => Promise.resolve(raw);
 
 describe("MachineRelay input-ledger hop rule", () => {
   test("a PC's own browser reads the ledger it lists, with no forwarder between", () => {
-    expect(inputLedgerReaches({ features: ["submit", "input-ledger"] }, 0)).toBe(true);
-    expect(inputLedgerReaches({ features: ["submit"] }, 0)).toBe(false);
+    expect(reaches({ features: ["submit", "input-ledger"] }, "input-ledger", 0)).toBe(true);
+    expect(reaches({ features: ["submit"] }, "input-ledger", 0)).toBe(false);
   });
 
   test("new forwarder, new PC: the ledger reaches the browser", async () => {
@@ -366,6 +366,27 @@ describe("MachineRelay input-ledger hop rule", () => {
 
   test("new forwarder, old PC: nothing to vouch for", async () => {
     expect(await readThrough(newForwarder, ["submit"])).toEqual({ features: false, snapshot: false });
+  });
+});
+
+describe("MachineRelay typing-lease hop rule", () => {
+  test("new forwarder, new PC: the lease reaches the browser, and each feature counts its own marks", async () => {
+    expect(await readThrough(newForwarder, ["input-ledger", "typing-lease"], "typing-lease")).toEqual({ features: true, snapshot: true });
+    expect(await readThrough(newForwarder, ["input-ledger", "typing-lease"], "input-ledger")).toEqual({ features: true, snapshot: true });
+  });
+
+  test("old forwarder, new PC: unsupported", async () => {
+    expect(await readThrough(oldForwarder, ["input-ledger", "typing-lease"], "typing-lease")).toEqual({ features: false, snapshot: false });
+  });
+
+  test("new forwarder, PC without the lease: unsupported, though the ledger still reaches it", async () => {
+    expect(await readThrough(newForwarder, ["input-ledger"], "typing-lease")).toEqual({ features: false, snapshot: false });
+    expect(await readThrough(newForwarder, ["input-ledger"], "input-ledger")).toEqual({ features: true, snapshot: true });
+  });
+
+  test("two hops: a lease vouched for by one forwarder of two reads as unsupported", () => {
+    expect(reaches({ features: ["typing-lease"], typing_lease_hops: 1 }, "typing-lease", 2)).toBe(false);
+    expect(reaches({ features: ["typing-lease"], typing_lease_hops: 2 }, "typing-lease", 2)).toBe(true);
   });
 });
 

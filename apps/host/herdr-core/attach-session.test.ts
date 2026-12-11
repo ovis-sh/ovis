@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { TERMINAL_REPLAY_LINES } from "../../../packages/protocol/terminal-flow.ts";
 import { CoreAttachSession } from "./attach-session.ts";
+import type { HandOff } from "../herdr/channel.ts";
 import { encodeFrame, FRAME_AUTOMATIC_INPUT, FRAME_CLOSE, FRAME_CREDIT, FRAME_DATA, FRAME_FACTS, FRAME_FOCUS, FRAME_RESIZE, type Frame, HcConnection, type HcTransport, makeFrameReader } from "../../../packages/hc/connection.ts";
 
 const CHANNEL = 7;
@@ -499,10 +500,14 @@ describe("CoreAttachSession, automatic input", () => {
 
 describe("CoreAttachSession hand-over", () => {
   /** A hand-off that notes `label` when the session tells it the bytes reached hc's channel. */
-  const hand = (events: string[], label: string) => ({
-    now: () => { events.push(label); },
-    begin: (): (() => void) => { throw new Error("an attach write reaches hc's channel whole, never held"); },
-  });
+  const hand = (events: string[], label: string): HandOff => {
+    const admission = {
+      now: () => { events.push(label); },
+      begin: (): (() => void) => { throw new Error("an attach write reaches hc's channel whole, never held"); },
+      leave() {},
+    };
+    return { enter: () => admission, admit: async () => admission };
+  };
 
   it("tells a write's hand-over when hc's channel takes it: a write queued while the attach opens, once the open flushes it", async () => {
     const { core, session } = attach(() => {}, { holdReply: true });
@@ -516,6 +521,17 @@ describe("CoreAttachSession hand-over", () => {
     expect(events).toEqual(["a", "b"]);
     session.write("c", false, hand(events, "c"));
     expect(events).toEqual(["a", "b", "c"]);
+  });
+
+  it("writes nothing, now or once the attach opens, while the pane's write gate is shut, and says so", async () => {
+    const { core, session } = attach(() => {}, { holdReply: true });
+    const shut: HandOff = { enter: () => null, admit: () => Promise.reject(new Error("a synchronous write never waits")) };
+    expect(session.write("queued", false, shut)).toBe(false);
+    await core.askedAttach;
+    core.reply();
+    await core.attached;
+    expect(session.typeLiterally("open", shut)).toBe(false);
+    expect(core.of(FRAME_DATA)).toEqual([]);
   });
 
   it("tells no hand-over for a write that types nothing: a report the session takes itself, or one after it closed", async () => {

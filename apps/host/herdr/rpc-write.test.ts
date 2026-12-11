@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { HandOff } from "./channel.ts";
 import { HerdrError, herdrRpc } from "./client.ts";
 import { socketAddress } from "./legacy/socket.ts";
 
@@ -157,9 +158,10 @@ it("does not reconnect after the peer closes during a large request", async () =
   } finally { await fixture.close(); }
 });
 
-/** A hand-off that tells, in order, what herdr's client told it. */
-function recordedHand(events: string[], label: () => string) {
-  return { now: () => { events.push(`now ${label()}`); }, begin: () => { events.push(`begin ${label()}`); return () => { events.push("end"); }; } };
+/** A hand-off that tells, in order, what herdr's client told it, its gate always open. */
+function recordedHand(events: string[], label: () => string): HandOff {
+  const admission = { now: () => { events.push(`now ${label()}`); }, begin: () => { events.push(`begin ${label()}`); return () => { events.push("end"); }; }, leave() {} };
+  return { enter: () => admission, admit: async () => admission };
 }
 
 it("hands a request over once its last byte, the newline, is written, and holds the hand-over until herdr answers", async () => {

@@ -710,8 +710,8 @@ describe("pane writes", () => {
   const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart)\s*\(/;
   /** Where bytes reach a pane's owner: hc's channel, hc's own typing calls, an attach's input. */
   const SINK = /\bchannel!?\.(?:write|writeAutomatic)\s*\(|["']terminal\.(?:send|keys)["']\s*,|\.typeLiterally\s*\(|\b(?:process|session)[!?]*\.write\s*\(|\b(?:process|session)\s+as\s+[^)]*\)\s*\.write\s*\(/;
-  /** A sink's line that tells the input ledger: it hands over through handOver/handOverHeld, or passes a hand-off or a Writer on. */
-  const TOLD = /\bhand(?:Off|Over|OverHeld)?\b|\bwriter\b/;
+  /** A sink's line that tells the input ledger: it hands over through handOver/handOverAs/handOverHeld, or passes a hand-off or a Writer on. */
+  const TOLD = /\bhand(?:Off|Over|OverAs|OverHeld)?\b|\bwriter\b/;
   const UNTOLD: Record<string, number> = {
     [`${host}/core/terminal-process.ts`]: 1,
   };
@@ -749,7 +749,7 @@ describe("pane writes", () => {
     const from = source.lastIndexOf("\n", index) + 1;
     const to = source.indexOf("\n", index);
     const line = source.slice(from, to === -1 ? undefined : to)
-      .replace(/\bhandOver(?:Held)?\(\s*\w+\s*,\s*\(\)\s*=>\s*/g, "(").replace(/\binputLedger\.handOff\b/g, "nobody").replace(/\bhand(?:Off)?\b|\bwriter\b/g, "nobody");
+      .replace(/\bhandOver(?:Held|As)?\(\s*\w+\s*,\s*\(\)\s*=>\s*/g, "(").replace(/\binputLedger\.handOff\b/g, "nobody").replace(/\bhand(?:Off)?\b|\bwriter\b/g, "nobody");
     return source.slice(0, from) + line + (to === -1 ? "" : source.slice(to));
   };
 
@@ -764,7 +764,7 @@ describe("pane writes", () => {
       }
       // a hand-over on a line the sink pattern does not see (a new receiver, a cast) would leave that sink unguarded
       const sinkLines = new Set(sinks.map((sink) => lineOf(sink.code, sink.index)));
-      const unseen = matchesIn(file, source, /\bhandOver(?:Held)?\(/).filter((use) => !sinkLines.has(lineOf(use.code, use.index))).map((use) => use.at);
+      const unseen = matchesIn(file, source, /\bhandOver(?:Held|As)?\(/).filter((use) => !sinkLines.has(lineOf(use.code, use.index))).map((use) => use.at);
       expect(unseen).toEqual([]);
     }
     const x = `${host}/routes/x.ts`;
@@ -776,6 +776,40 @@ describe("pane writes", () => {
     // the move service's stop key is the server's own write like any: a raw one there is caught
     const move = `${host}/services/machines/runtime-move-service.ts`;
     expect(filesOf(rawCalls([move], () => "sendKeys: (paneId, keys, guard) => paneSendKeys(paneId, keys, undefined, guard),").offenders)).toEqual([move]);
+  });
+
+  /** Where a HandOff is made: UNNAMED's, and the ledger's, which the typing lease's write gate admits (apps/host/terminal/typing-lease.ts). */
+  const HAND_MAKERS: Record<string, number> = { [`${host}/herdr/channel.ts`]: 1, [LEDGER]: 1 };
+  const HAND_MADE = /\benter\s*:\s*\(\s*\)\s*=>/;
+  /** The ledger's recorders, which only an Admission calls: called anywhere else, a write is told without passing the gate. */
+  const RECORDED = /\binputLedger\.(?:record|begin)\s*\(/;
+  /** A sink's fallback to UNNAMED, the hand-off of no writer and no gate: only where a test or a script at the PC drives it. */
+  const GATELESS: Record<string, number> = {
+    [`${host}/herdr-core/attach-session.ts`]: 2,
+    [`${host}/herdr-core/core-wire-answers.ts`]: 1,
+    [`${host}/terminal/windows-control.ts`]: 1,
+  };
+  const UNNAMED_USE = /(?:=|\?\?)\s*UNNAMED\b/;
+  const GATE_RULE = `Every write into a pane passes the typing lease's write gate before its bytes go: a sink gets its admission from a HandOff (enter or admit, ${host}/herdr/channel.ts), and only an Admission tells the ledger. Make hand-offs with inputLedger.handOff (${LEDGER}), never by hand, and never call its record or begin yourself.`;
+  const gateBypasses = (files: readonly string[], source: (file: string) => string) => {
+    const made = scan(files, source, HAND_MADE, (file, count) => HAND_MAKERS[file] === count);
+    const recorded = scan(files, source, RECORDED, (file) => file === LEDGER);
+    const gateless = scan(files, source, UNNAMED_USE, (file, count) => GATELESS[file] === count);
+    return {
+      offenders: [...made.offenders, ...recorded.offenders, ...gateless.offenders],
+      stale: [...staleEntries(HAND_MAKERS, (file, kept) => made.counts.get(file) === kept), ...staleEntries(GATELESS, (file, kept) => gateless.counts.get(file) === kept)],
+    };
+  };
+
+  it("records a write only through an admission the typing lease's write gate gave", () => {
+    const { offenders, stale } = gateBypasses(serverCode(), read);
+    fail(offenders, GATE_RULE);
+    fail(stale, `These files no longer make that many hand-offs or UNNAMED fallbacks: set their count in HAND_MAKERS or GATELESS in ${host}/conventions.test.ts.`);
+    const x = `${host}/routes/x.ts`;
+    expect(filesOf(gateBypasses([x], () => "const hand = { enter: () => open, admit: async () => open };").offenders)).toEqual([x]);
+    expect(filesOf(gateBypasses([x], () => "inputLedger.record(paneId, ovisWriter(\"http\"));").offenders)).toEqual([x]);
+    expect(filesOf(gateBypasses([x], () => "write(data: string, hand: HandOff = UNNAMED): boolean {").offenders)).toEqual([x]);
+    expect(filesOf(gateBypasses([x], () => "handOver(inputLedger.handOff(paneId, writer), () => channel.write(data));").offenders)).toEqual([]);
   });
 });
 

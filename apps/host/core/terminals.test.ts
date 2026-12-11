@@ -827,7 +827,7 @@ it("sends the bridge's own display query unstamped, so it spends no hand-over's 
   using pane = corePane();
   await pane.join();
   const frames = streaming(pane);
-  inputLedger.handOff("p", ovisWriter("http")).now();
+  inputLedger.record("p", ovisWriter("http"));
   const before = frames().length;
   pane.registry.sight(pane.client, "p").write("\x1b[I", false);
   jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS * 2);
@@ -845,7 +845,7 @@ it("sends a first batch holding only the bridge's display query unstamped, so th
   await pane.join();
   const frames = streaming(pane);
   const before = frames().length;
-  inputLedger.handOff("p", ovisWriter("http")).now();
+  inputLedger.record("p", ovisWriter("http"));
   await pane.replace();
   jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
   pane.data("x");
@@ -879,7 +879,7 @@ it("stamps each chunk with the ledger's number at its PTY read, also one the bat
   pane.data("a");
   pane.data("old");
   const before = frames().length;
-  inputLedger.handOff("p", ovisWriter("http")).now();
+  inputLedger.record("p", ovisWriter("http"));
   jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
   pane.data("echo");
   jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
