@@ -510,10 +510,11 @@ test("a paired device and another local program are never told of the window's P
 test("the socket's full roster names the window's PCs to the own window only, never to a paired device or another local program", async () => {
   const { source, base, opened } = await sourceWindow();
   const { machine } = await opened();
-  // a small, fixed roster: the local row carries no session, so the whole roster goes out as one frame
+  // a small, fixed roster: no row carries a session (this PC's nor the window's PC, which reads the same test herdr), so
+  // the whole roster goes out as one frame; who is told of which row stays the server's own filter
   const manager = source.app.context.services.core.machines!;
   const list = manager.list.bind(manager);
-  const small = spyOn(manager, "list").mockImplementation(() => list().map(row => row.id === "local" ? { ...row, snapshot: null } : row));
+  const small = spyOn(manager, "list").mockImplementation(() => list().map(row => ({ ...row, snapshot: null })));
   cleanup.push(() => small.mockRestore());
   expect(JSON.stringify(manager.list()).length).toBeLessThan(OUTPUT_LOW_BYTES / 4);
 
