@@ -85,6 +85,11 @@ describe("verify-turn-gate enforcement", () => {
       .not.toBe(extractCallerGateSlice("apps/host/core/pending.ts", caller));
     expect(extractCallerGateSlice(DISPATCH, dispatch.replace("          behindCodexTurn(paneId, viaData.over);\n          noteSubmitted(", "          noteSubmitted(")))
       .not.toBe(extractCallerGateSlice(DISPATCH, dispatch));
+    // the delivery handing dispatchPendingText another function as behindCodexTurn, while both files' calls stay as they are
+    const swapped = caller.replace(/(createPendingTextDispatch\(\{[^}]*?)\bbehindCodexTurn, /, "$1behindCodexTurn: () => {}, ");
+    expect(swapped).not.toBe(caller);
+    expect(extractCallerGateSlice("apps/host/core/pending.ts", swapped))
+      .not.toBe(extractCallerGateSlice("apps/host/core/pending.ts", caller));
 
     const statusCode = read("apps/host/core/status.ts");
     expect(extractCallerGateSlice("apps/host/core/status.ts", statusCode.replace("pending.status(paneId,", "if (false) pending.status(paneId,")))
