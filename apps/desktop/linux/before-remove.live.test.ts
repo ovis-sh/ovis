@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { coreFolder, IsolatedCore, isolatedHcEnv, pidAlive, stoppedCleanly } from "../../../scripts/test-hc.ts";
 
@@ -14,7 +14,6 @@ const bin = process.env["OVIS_TEST_HC_BIN"];
 const SCRIPT = join(import.meta.dir, "before-remove.sh");
 /** an account number with no /run/user folder of its own, so the runtime folder is the one runuser's stand-in gives */
 const UID = "4000000";
-const WAIT_MS = 10_000;
 const TEST_MS = 60_000;
 
 interface Folder {
@@ -58,21 +57,6 @@ async function removePackage({ root }: Folder): Promise<{ exit: number; out: str
   return { exit, out: out + err };
 }
 
-/** resolves once `path` is gone, from the folder's change events; rejects after WAIT_MS */
-async function gone(path: string): Promise<void> {
-  const { promise, resolve, reject } = Promise.withResolvers<void>();
-  const signal = AbortSignal.timeout(WAIT_MS);
-  const watcher = watch(dirname(path), { signal }, () => { if (!existsSync(path)) resolve(); });
-  signal.addEventListener("abort", () => reject(new Error(`${path} still there after ${WAIT_MS} ms`)));
-  // watching first: a removal right before the watch began is seen here
-  if (!existsSync(path)) resolve();
-  try {
-    await promise;
-  } finally {
-    watcher.close();
-  }
-}
-
 describe.skipIf(!bin || process.platform !== "linux")("removing the .deb, against a real hc", () => {
   const cores: IsolatedCore[] = [];
   const roots: string[] = [];
@@ -83,46 +67,28 @@ describe.skipIf(!bin || process.platform !== "linux")("removing the .deb, agains
     expect(reports.filter((report) => !stoppedCleanly(report))).toEqual([]);
   });
 
-  it("leaves a core on the app's session that runs from another hc running, and names that hc", async () => {
+  it("leaves the core on the app's session running, even one started from the app's own copy outside the app", async () => {
     const place = folder();
-    const other = join(place.root, "other", "herdr-core");
-    mkdirSync(dirname(other));
-    copyFileSync(bin!, other);
-    const core = new IsolatedCore(other, place);
+    copyFileSync(bin!, place.copy);
+    chmodSync(place.copy, 0o755);
+    // what the herdr-core CLI or another client does with that copy: nothing tells it from the app's start
+    const core = new IsolatedCore(place.copy, place);
     cores.push(core);
     await core.start();
     const pid = core.pids[0]!;
-    const asked = join(place.root, "asked");
-    loggingHc(place.copy, other, asked);
 
     const removed = await removePackage(place);
 
     const status = await core.hc(["server", "status", "--json"]);
     expect({
       exit: removed.exit,
-      namesOther: removed.out.includes(other),
-      stopAsked: askedOf(asked).filter((command) => command.startsWith("server stop")),
       alive: pidAlive(pid),
       // a stopped core would leave status to start a new one, with another pid
       answeringPid: (JSON.parse(status.out) as { pid: number }).pid,
-    }).toEqual({ exit: 0, namesOther: true, stopAsked: [], alive: true, answeringPid: pid });
+    }).toEqual({ exit: 0, alive: true, answeringPid: pid });
   }, TEST_MS);
 
-  it("stops the core on the app's session that runs from the app's own copy", async () => {
-    const place = folder();
-    copyFileSync(bin!, place.copy);
-    chmodSync(place.copy, 0o755);
-    const core = new IsolatedCore(place.copy, place);
-    cores.push(core);
-    await core.start();
-
-    const removed = await removePackage(place);
-
-    expect(removed.exit).toBe(0);
-    await gone(place.env.HC_SOCKET);
-  }, TEST_MS);
-
-  it("starts no core when none runs on the app's session", async () => {
+  it("asks hc nothing, so starts no core, when none runs on the app's session", async () => {
     const place = folder();
     roots.push(place.root);
     const asked = join(place.root, "asked");
