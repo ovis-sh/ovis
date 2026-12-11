@@ -557,6 +557,8 @@ export class GhosttyTerminal {
     try { this.vt?.dispose(); } catch { /* a trapped engine is gone already */ }
     this.renderer = null;
     this.vt = null;
+    // no layer draws now: scripts must not read a kind for it
+    this.host?.removeAttribute("data-renderer-kind");
     this.host?.dispatchEvent(new CustomEvent<TerminalFailure>(TERMINAL_FAILED_EVENT, { detail: { error, restarting: false } }));
   }
 
@@ -568,6 +570,8 @@ export class GhosttyTerminal {
     this.vt = null;
     this.nativeScrollOn = false;
     this.host?.removeAttribute("data-native-scroll");
+    // the next engine's layer names its kind once it is made
+    this.host?.removeAttribute("data-renderer-kind");
     this.stream.reset();
     this.decoder = new TextDecoder();
     this.pictures.reset();
