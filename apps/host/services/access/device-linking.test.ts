@@ -45,15 +45,18 @@ const rename = privateStateFs.renameSync;
 
 /**
  * Every private-state write, by file, in order. A file in `fail` fails each write as a full disk would; `failNth`
- * fails only the n-th write of a file (1 is the first) from the moment it is set.
+ * fails only the n-th write of a file (1 is the first) counted from the moment it is set, once.
  */
 function recordWrites(log: string[], fail: Set<string>, failNth: Map<string, number>): void {
-  const seen = new Map<string, number>();
   const spy = spyOn(privateStateFs, "renameSync").mockImplementation((from: PathLike, to: PathLike) => {
     const file = basename(String(to));
-    const n = (seen.get(file) ?? 0) + 1;
-    seen.set(file, n);
-    if (fail.has(file) || failNth.get(file) === n) {
+    const left = failNth.get(file);
+    const nth = left === 1;
+    if (left !== undefined) {
+      if (nth) failNth.delete(file);
+      else failNth.set(file, left - 1);
+    }
+    if (fail.has(file) || nth) {
       log.push(`fail ${file}`);
       throw Object.assign(new Error(`EIO: planted write failure, ${file}`), { code: "EIO" });
     }
