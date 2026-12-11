@@ -71,7 +71,7 @@ function legacyStems(known: Iterable<string>): string[] {
  */
 function namesLegacy(text: string, stems: readonly string[]): boolean {
   const path = text.replaceAll("\\", "/");
-  return path.includes("herdr/legacy/") || stems.some((stem) => new RegExp(`(?:^|[^\\w.-])legacy/${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\.[cm]?[jt]sx?)?(?![\\w-])`).test(path));
+  return path.includes("herdr/legacy/") || stems.some((stem) => new RegExp(`(?:^|[^\\w.-])legacy/${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\.[cm]?[jt]sx?)?(?![\\w.-])`).test(path));
 }
 
 /** Each line of a runner's text that names a path into LEGACY, as `file:line: text`. */
@@ -169,5 +169,6 @@ describe("legacy herdr", () => {
     expect(legacyMentions(".github/workflows/x.ps1", "bun .\\legacy\\socket", stems)).toHaveLength(1);
     expect(legacyMentions("package.json", `"x": "bun -e 'import(\\"${subpath}\\")'"`, stems)).toHaveLength(1);
     expect(legacyMentions(".github/workflows/x.yml", "run: bun tools/legacy-env.ts && bun socket.ts", stems)).toHaveLength(0);
+    expect(legacyMentions(".github/workflows/x.yml", "run: cat tools/legacy/socket.json", stems)).toHaveLength(0);
   });
 });
