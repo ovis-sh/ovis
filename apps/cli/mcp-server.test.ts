@@ -16,7 +16,9 @@ const EXPECTED_PASSIVE_READ_ONLY_TOOLS = [
   "agents.read",
   "files.search_conversation",
   "machines.list",
+  "terminals.list",
   "terminals.read",
+  "workspaces.list",
   "workspaces.worktrees_list",
 ];
 
@@ -253,7 +255,9 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
     const readOnlyHandler = createMcpHandler({ client, readOnly: true });
     expect(readOnlyHandler.tools.map((t) => t.name).sort()).toEqual(EXPECTED_PASSIVE_READ_ONLY_TOOLS);
     expect(readOnlyHandler.tools.some((tool) => tool.name === "terminals.send")).toBe(false);
-    expect(readOnlyHandler.tools.some((tool) => tool.name === "terminals.list")).toBe(false);
+    expect(readOnlyHandler.tools.some((tool) => tool.name === "terminals.list")).toBe(true);
+    expect(readOnlyHandler.tools.some((tool) => tool.name === "workspaces.list")).toBe(true);
+    expect(readOnlyHandler.tools.some((tool) => tool.name === "usage.quotas")).toBe(false);
     expect(readOnlyHandler.tools.some((tool) => tool.name === "files.read")).toBe(false);
 
     // Even explicit --only files.read NEVER allows files.read under --read-only, while allowing it without --read-only.

@@ -103,8 +103,8 @@ describe("createHttpTransport", () => {
     expect(seen[3]?.headers.get("authorization")).toBe("Device dev-xyz");
     expect(seen[3]?.headers.get("origin")).toBe("http://custom.origin");
 
-    device.openSocket("/ws/fap?machine_id=pc-1");
-    expect(wsArgs?.url).toBe("ws://127.0.0.1:4190/ws/fap?machine_id=pc-1");
+    device.openSocket("/ws?machine_id=pc-1");
+    expect(wsArgs?.url).toBe("ws://127.0.0.1:4190/ws?machine_id=pc-1");
     expect(wsArgs?.options).toEqual({
       headers: { Origin: "http://custom.origin", Authorization: "Device dev-xyz" },
     });
@@ -262,15 +262,17 @@ describe("createHttpTransport", () => {
     expect(pulls).toBeLessThanOrEqual(3);
   });
 
-  it("forwards AbortSignal on openInTerminal and releaseHandoff to transport.fetch", async () => {
-    const signals: (AbortSignal | null | undefined)[] = [];
+  it("routes passive terminals.list and workspaces.list to /api/session/passive and forwards AbortSignal", async () => {
+    const calls: { path: string; signal: AbortSignal | null | undefined }[] = [];
     const transport: OvisTransport = {
-      fetch: async (_path, init) => {
-        signals.push(init?.signal);
+      fetch: async (path, init) => {
+        calls.push({ path, signal: init?.signal });
         if (init?.signal?.aborted) {
           throw new DOMException("Aborted", "AbortError");
         }
-        return jsonResp({ ok: true, workspaceId: "w1", tabId: "t1", paneId: "p1", mode: "auto", released: true });
+        return jsonResp({
+          snapshot: { protocol: 22, version: "1.0", workspaces: [], tabs: [], panes: [], agents: [], layouts: [] },
+        });
       },
       openSocket: () => new MockSocket(),
     };
@@ -280,14 +282,18 @@ describe("createHttpTransport", () => {
     const c2 = new AbortController();
     c2.abort();
 
-    await client.agents.get("th-1").openInTerminal({ signal: c1.signal });
-    expect(signals[0]).toBe(c1.signal);
+    await client.terminals.list({ signal: c1.signal });
+    await client.workspaces.list({ passive: true, signal: c1.signal });
+    await client.terminals.list({ passive: false });
+    expect(calls.map((c) => c.path)).toEqual(["/api/session/passive", "/api/session/passive", "/api/session"]);
+    expect(calls[0]?.signal).toBe(c1.signal);
+    expect(calls[1]?.signal).toBe(c1.signal);
 
-    await expect(client.agents.get("th-1").releaseHandoff({ signal: c2.signal })).rejects.toMatchObject({
+    await expect(client.workspaces.list({ signal: c2.signal })).rejects.toMatchObject({
       kind: "timeout",
       code: "aborted",
     });
-    expect(signals[1]).toBe(c2.signal);
+    expect(calls[3]?.signal).toBe(c2.signal);
   });
 });
 
@@ -307,7 +313,12 @@ describe("createOvisClient domain APIs", () => {
         if (path === "/api/machines") {
           return jsonResp({ machines: [{ id: "local", name: "Local", kind: "local", enabled: true, state: "connected", error: null }] });
         }
-        if (path.endsWith("/api/session") || path.endsWith("/session")) {
+        if (
+          path === "/api/session/passive" ||
+          path === "/api/session" ||
+          path.endsWith("/session") ||
+          path.endsWith("/session?passive=1")
+        ) {
           return jsonResp({
             snapshot: {
               protocol: 22,
@@ -374,12 +385,6 @@ describe("createOvisClient domain APIs", () => {
             providers: [{ id: "claude", key: "claude:u1", account: "a@b.com", plan: "max", windows: [], problem: null, checked_at: "2026-12-11T00:00:00Z" }],
             removed: [{ id: "codex", key: "codex:u2", account: "c@d.com", plan: "pro", windows: [], problem: null, checked_at: null }],
           });
-        }
-        if (path.endsWith("/fap/handoff-terminal")) {
-          return jsonResp({ ok: true, workspaceId: "w1", tabId: "t1", paneId: "p9", thread: body.thread, mode: body.mode ?? "auto", requiresLock: false });
-        }
-        if (path.endsWith("/fap/release-handoff")) {
-          return jsonResp({ ok: true, released: true, thread: body.thread });
         }
         return jsonResp({ error: { code: "not_found", message: `Unhandled ${path}` } }, 404);
       },
@@ -458,7 +463,7 @@ describe("createOvisClient domain APIs", () => {
     const roster = await client.machines.list();
     expect(roster.machines.length).toBe(1);
 
-    // Agents + ThreadHandle + sendAndStream + handoff
+    // Agents + ThreadHandle + sendAndStream
     await client.agents.harnesses({ account: true, refresh: false });
     await client.agents.models({ harness: "codex", refresh: true });
     await client.agents.list({ all_scope: true, state: ["running", "idle"] });
@@ -496,12 +501,6 @@ describe("createOvisClient domain APIs", () => {
     }
     expect(streamed).toEqual(["cursor", "assistant", "turn_ended"]);
 
-    const handoff = await thread.openInTerminal({ mode: "co-attach", placement: "split", paneId: "p1" });
-    expect(handoff.ok).toBe(true);
-    expect(handoff.mode).toBe("co-attach");
-    const released = await thread.releaseHandoff();
-    expect(released.ok).toBe(true);
-    expect(released.released).toBe(true);
     await thread.close({ graceful: true, wait_ms: 1000 });
 
     // Assert exact upstream FAP wire payloads for all ops
@@ -611,13 +610,16 @@ describe("createOvisClient domain APIs", () => {
     await client.usage.removeAccount("claude:u1");
     await client.usage.restoreAccount("codex:u2");
 
-    // Machine-scoped client routes HTTP through /api/machines/:id/... and FAP through /ws/fap?machine_id=:id
+    // Machine-scoped client routes HTTP through /api/machines/:id/... and refuses remote FAP cleanly
     const remote = client.machine("east-1");
     await remote.terminals.list();
-    await remote.agents.harnesses();
-    expect(requests.some((r) => r.path === "/api/machines/east-1/session")).toBe(true);
-    expect(socketPaths).toContain("/ws/fap?machine_id=east-1");
-    expect(fapOps.length).toBeGreaterThanOrEqual(19);
+    expect(requests.some((r) => r.path === "/api/machines/east-1/session?passive=1")).toBe(true);
+    await expect(remote.agents.harnesses()).rejects.toMatchObject({
+      kind: "unsupported",
+      code: "remote_fap_unsupported",
+    });
+    expect(socketPaths).toEqual(["/ws/fap"]);
+    expect(fapOps.length).toBeGreaterThanOrEqual(18);
   });
 
   it("rejects deprecated/invalid FAP option keys and missing required parameters client-side", async () => {
@@ -701,67 +703,6 @@ describe("createOvisClient domain APIs", () => {
     expect(events).toEqual(["cursor", "assistant", "turn_ended"]);
   });
 
-  it("openInTerminal and releaseHandoff route via options.machineId and forward split direction", async () => {
-    const requests: { method: string; path: string; body?: unknown }[] = [];
-    const transport: OvisTransport = {
-      async fetch(path, init) {
-        const method = init?.method ?? "GET";
-        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-        requests.push({ method, path, body });
-        if (path.endsWith("/fap/handoff-terminal")) {
-          return jsonResp({ ok: true, workspaceId: "w1", tabId: "t1", paneId: "p9", mode: "auto" });
-        }
-        if (path.endsWith("/fap/release-handoff")) {
-          return jsonResp({ ok: true, released: true });
-        }
-        return jsonResp({ error: "not_found" }, 404);
-      },
-      openSocket: () => new MockSocket(),
-    };
-
-    await using client = createOvisClient({ transport });
-    const handoff = await client.agents.get("th-remote").openInTerminal({
-      machineId: "pc-2",
-      placement: "split",
-      direction: "down",
-      paneId: "p1",
-    });
-    expect(handoff.ok).toBe(true);
-    expect(requests[0]).toEqual({
-      method: "POST",
-      path: "/api/machines/pc-2/fap/handoff-terminal",
-      body: {
-        thread: "th-remote",
-        placement: "split",
-        direction: "down",
-        paneId: "p1",
-        machineId: "pc-2",
-      },
-    });
-
-    const release = await client.agents.get("th-remote").releaseHandoff({
-      machineId: "pc-2",
-      paneId: "p9",
-    });
-    expect(release.released).toBe(true);
-    expect(requests[1]).toEqual({
-      method: "POST",
-      path: "/api/machines/pc-2/fap/release-handoff",
-      body: {
-        thread: "th-remote",
-        paneId: "p9",
-        machineId: "pc-2",
-      },
-    });
-
-    expect(() =>
-      client.agents.get("th-remote").openInTerminal({
-        placement: "split",
-        direction: "left" as never,
-      }),
-    ).toThrow(OvisError);
-  });
-
   it("machines.fanout bounds concurrency, enforces per-item timeouts, and skips items after abort", async () => {
     const transport: OvisTransport = {
       fetch: async () => jsonResp({ ok: true }),
@@ -824,7 +765,7 @@ describe("createOvisClient domain APIs", () => {
 
     const transport: OvisTransport = {
       async fetch(path) {
-        if (path === "/api/session") {
+        if (path === "/api/session/passive") {
           resyncCalls += 1;
           markResyncStarted?.();
           return jsonResp({

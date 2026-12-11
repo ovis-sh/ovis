@@ -175,7 +175,7 @@ export function createOvisClient(options: OvisClientOptions): OvisClient {
     closeFapLink,
     trackEventStream,
   });
-  const agents = createAgentsApi(transport, () => getFapLink());
+  const agents = createAgentsApi(() => getFapLink());
   const terminals = createTerminalsApi(transport);
   const workspaces = createWorkspacesApi(transport);
   const files = createFilesApi(transport);
@@ -274,19 +274,12 @@ export {
   type CancelEntityKind,
   type CreateThreadOptions,
   type FapCallOptions,
-  type HandoffDirection,
-  type HandoffMode,
-  type HandoffPlacement,
-  type HandoffTerminalResult,
   type ListHarnessesOptions,
   type ListModelsOptions,
   type ListThreadsOptions,
-  type OpenInTerminalOptions,
   type PermissionPreset,
   type ReasoningLevel,
   type ReasoningScope,
-  type ReleaseHandoffOptions,
-  type ReleaseHandoffResult,
   type SessionsOptions,
   type ThreadAnswerRequestOptions,
   type ThreadCloseOptions,
@@ -310,6 +303,7 @@ export {
   createTerminalsApi,
   type TerminalDelivery,
   type TerminalHandle,
+  type TerminalListOptions,
   type TerminalReadOptions,
   type TerminalResizeOptions,
   type TerminalSendOptions,
@@ -326,6 +320,7 @@ export {
   type RemoveWorktreeOptions,
   type SplitPaneOptions,
   type WorkspaceAgentLaunch,
+  type WorkspaceListOptions,
   type WorkspacesApi,
   type WorktreesApi,
 } from "./workspaces.ts";

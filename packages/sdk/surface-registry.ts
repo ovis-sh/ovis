@@ -409,50 +409,13 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
       additionalProperties: false,
     },
   },
-  {
-    name: "agents.open_in_terminal",
-    category: "agents",
-    access: "write",
-    description: "Hand off a FAP agent thread into a terminal pane.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...MACHINE_ID_PROP,
-        threadId: { type: "string" },
-        mode: { type: "string", enum: ["auto", "co-attach", "fork", "takeover"] },
-        placement: { type: "string", enum: ["new-workspace", "new-tab", "split"] },
-        direction: { type: "string", enum: ["right", "down"] },
-        workspaceId: { type: "string" },
-        tabId: { type: "string" },
-        paneId: { type: "string" },
-      },
-      required: ["threadId"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "agents.release_handoff",
-    category: "agents",
-    access: "write",
-    description: "Release a terminal handoff for a FAP agent thread.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...MACHINE_ID_PROP,
-        threadId: { type: "string" },
-        paneId: { type: "string" },
-      },
-      required: ["threadId"],
-      additionalProperties: false,
-    },
-  },
 
   // terminals.*
   {
     name: "terminals.list",
     category: "terminals",
     access: "read",
-    readOnly: false,
+    readOnly: true,
     description: "List terminal panes in the current session.",
     inputSchema: {
       type: "object",
@@ -584,7 +547,7 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "workspaces.list",
     category: "workspaces",
     access: "read",
-    readOnly: false,
+    readOnly: true,
     description: "List workspaces in the current session.",
     inputSchema: {
       type: "object",

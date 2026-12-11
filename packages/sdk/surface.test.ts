@@ -112,10 +112,15 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       "agents.read",
       "files.search_conversation",
       "machines.list",
+      "terminals.list",
       "terminals.read",
+      "workspaces.list",
       "workspaces.worktrees_list",
     ];
     expect(listSurfaceEntries({ readOnly: true }).map((e) => e.name).sort()).toEqual(EXPECTED_PASSIVE_READ_ONLY_TOOLS);
+    // Handoff tools belong to Part B and must not be registered in Part C.
+    expect(getSurfaceEntry("agents.open_in_terminal")).toBeUndefined();
+    expect(getSurfaceEntry("agents.release_handoff")).toBeUndefined();
     // Unscoped file tools are withheld from default MCP surface.
     expect(listSurfaceEntries({ defaultMcp: false }).map((e) => e.name).sort()).toEqual([
       "files.diff",
@@ -130,6 +135,12 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     const transport: OvisTransport = {
       async fetch(path) {
         seenHttpPaths.push(path);
+        if (path === "/api/session/passive") {
+          return new Response(
+            JSON.stringify({ snapshot: { protocol: 22, version: "1", workspaces: [], tabs: [], panes: [], agents: [], layouts: [] } }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
         return new Response(JSON.stringify({ machines: [] }), { status: 200, headers: { "content-type": "application/json" } });
       },
       openSocket(path) {
@@ -144,8 +155,6 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
 
     // Every withheld read tool MUST be blocked under readOnly: true with zero host/socket calls.
     const withheldCalls: Array<[string, Record<string, unknown>]> = [
-      ["terminals.list", {}],
-      ["workspaces.list", {}],
       ["files.read", { path: "/etc/passwd" }],
       ["files.stat", { path: "/etc/passwd" }],
       ["files.diff", {}],
@@ -170,6 +179,11 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     });
     expect(seenHttpPaths).toEqual([]);
     expect(seenSocketPaths).toEqual([]);
+
+    // Passive roster reads (terminals.list, workspaces.list) succeed under readOnly: true via /api/session/passive.
+    expect(await invokeSurface(client, "terminals.list", {}, { readOnly: true })).toEqual([]);
+    expect(await invokeSurface(client, "workspaces.list", {}, { readOnly: true })).toEqual([]);
+    expect(seenHttpPaths).toEqual(["/api/session/passive", "/api/session/passive"]);
 
     // Opening an operate link first, then invoking a readOnly agent tool must open a SEPARATE mode=read socket.
     await invokeSurface(client, "agents.list", {});
@@ -300,7 +314,7 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     // Dispatches across categories + machineId scoping + files.read text serialization
     const panes = await invokeSurface(client, "terminals.list", { machineId: "m2" });
     expect(panes).toEqual([]);
-    expect(seenPaths).toContain("/api/machines/m2/session");
+    expect(seenPaths).toContain("/api/machines/m2/session?passive=1");
 
     const created = await invokeSurface(client, "agents.create", { harness: "codex" });
     expect(created).toEqual({ threadId: "th-9", result: { kind: "ok", thread: "th-9" } });
@@ -312,21 +326,12 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     expect(usageAccounts).toEqual({ accounts: [], removed: [] });
   });
 
-  it("includes direction in agents.open_in_terminal schema and forwards remote handoff options", async () => {
-    const entry = getSurfaceEntry("agents.open_in_terminal");
-    expect(entry?.inputSchema.properties["direction"]).toEqual({ type: "string", enum: ["right", "down"] });
-
-    const requests: { path: string; body: unknown }[] = [];
+  it("refuses remote machineId on FAP agents.* surface tools cleanly with unsupported OvisError", async () => {
+    let socketOpens = 0;
     const transport: OvisTransport = {
-      async fetch(path, init) {
-        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-        requests.push({ path, body });
-        return new Response(
-          JSON.stringify({ ok: true, workspaceId: "w1", tabId: "t1", paneId: "p2", mode: "auto" }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      },
+      fetch: async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }),
       openSocket() {
+        socketOpens += 1;
         const ws = new StubFapSocket();
         queueMicrotask(() => ws.open());
         return ws;
@@ -334,24 +339,15 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     };
 
     await using client = createOvisClient({ transport });
-    const res = await invokeSurface(client, "agents.open_in_terminal", {
-      threadId: "th-1",
-      machineId: "pc-2",
-      placement: "split",
-      direction: "down",
+    await expect(invokeSurface(client, "agents.list", { machineId: "pc-2" })).rejects.toMatchObject({
+      kind: "unsupported",
+      code: "remote_fap_unsupported",
     });
-    expect(res).toMatchObject({ ok: true, paneId: "p2" });
-    expect(requests).toEqual([
-      {
-        path: "/api/machines/pc-2/fap/handoff-terminal",
-        body: {
-          thread: "th-1",
-          placement: "split",
-          direction: "down",
-          machineId: "pc-2",
-        },
-      },
-    ]);
+    await expect(invokeSurface(client, "agents.list", { machineId: "pc-2" }, { readOnly: true })).rejects.toMatchObject({
+      kind: "unsupported",
+      code: "remote_fap_unsupported",
+    });
+    expect(socketOpens).toBe(0);
   });
 
   it("aligns all agents.* surface schemas and wire params with upstream FAP ops", async () => {

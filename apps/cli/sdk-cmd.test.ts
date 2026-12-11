@@ -20,7 +20,9 @@ const EXPECTED_PASSIVE_READ_ONLY_TOOLS = [
   "agents.read",
   "files.search_conversation",
   "machines.list",
+  "terminals.list",
   "terminals.read",
+  "workspaces.list",
   "workspaces.worktrees_list",
 ];
 
@@ -191,8 +193,10 @@ describe("ovis sdk CLI", () => {
     const table = await runCaptured(["list", "--read-only"]);
     expect(table.code).toBe(0);
     expect(table.stdout).toContain("machines.list");
+    expect(table.stdout).toContain("terminals.list");
+    expect(table.stdout).toContain("workspaces.list");
     expect(table.stdout).not.toContain("terminals.send");
-    expect(table.stdout).not.toContain("terminals.list");
+    expect(table.stdout).not.toContain("usage.quotas");
     expect(table.stdout).not.toContain("files.read");
   });
 
@@ -203,7 +207,11 @@ describe("ovis sdk CLI", () => {
     expect(desc.stdout).toContain("Read-only:   true");
     expect(desc.stdout).toContain('"paneId"');
 
-    const descWithheld = await runCaptured(["describe", "terminals.list"]);
+    const descPassive = await runCaptured(["describe", "terminals.list"]);
+    expect(descPassive.code).toBe(0);
+    expect(descPassive.stdout).toContain("Read-only:   true");
+
+    const descWithheld = await runCaptured(["describe", "usage.quotas"]);
     expect(descWithheld.code).toBe(0);
     expect(descWithheld.stdout).toContain("Read-only:   false");
 

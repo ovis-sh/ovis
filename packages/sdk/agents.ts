@@ -8,7 +8,6 @@ import type {
 } from "../fap-link/link.ts";
 import { OvisError, assertKnownKeys, fromFapError } from "./errors.ts";
 import { type FapLink, StreamEndedError } from "./fap-client.ts";
-import { type OvisTransport, assertValidMachineId, machinePath, sendJson } from "./transport.ts";
 
 export interface FapCallOptions {
   readonly signal?: StopSignal | undefined;
@@ -147,47 +146,6 @@ export interface SessionsOptions extends FapCallOptions {
   readonly surface?: string | undefined;
 }
 
-export type HandoffMode = "auto" | "co-attach" | "fork" | "takeover";
-export type HandoffPlacement = "new-workspace" | "new-tab" | "split";
-export type HandoffDirection = "right" | "down";
-
-export interface OpenInTerminalOptions {
-  readonly mode?: HandoffMode | undefined;
-  readonly placement?: HandoffPlacement | undefined;
-  readonly direction?: HandoffDirection | undefined;
-  readonly workspaceId?: string | undefined;
-  readonly tabId?: string | undefined;
-  readonly paneId?: string | undefined;
-  readonly machineId?: string | undefined;
-  readonly signal?: AbortSignal | undefined;
-}
-
-export interface HandoffTerminalResult {
-  readonly ok: true;
-  readonly workspaceId: string;
-  readonly tabId: string;
-  readonly paneId: string;
-  readonly mode: string;
-  readonly argv?: readonly string[];
-  readonly requiresLock?: boolean;
-  readonly warning?: string;
-  readonly thread?: string;
-  readonly [key: string]: unknown;
-}
-
-export interface ReleaseHandoffOptions {
-  readonly paneId?: string | undefined;
-  readonly machineId?: string | undefined;
-  readonly signal?: AbortSignal | undefined;
-}
-
-export interface ReleaseHandoffResult {
-  readonly ok: true;
-  readonly released: boolean;
-  readonly thread?: string;
-  readonly [key: string]: unknown;
-}
-
 export interface ThreadHandle {
   readonly id: string;
   read(options?: ThreadReadOptions): Promise<JsonObject>;
@@ -204,8 +162,6 @@ export interface ThreadHandle {
   close(options?: ThreadCloseOptions): Promise<JsonObject>;
   answerRequest(requestId: string, answer?: Json, options?: ThreadAnswerRequestOptions): Promise<JsonObject>;
   cancelEntity(entityId: string, entity: CancelEntityKind, options?: ThreadScopeOptions): Promise<JsonObject>;
-  openInTerminal(options?: OpenInTerminalOptions): Promise<HandoffTerminalResult>;
-  releaseHandoff(options?: ReleaseHandoffOptions): Promise<ReleaseHandoffResult>;
 }
 
 export interface AgentsApi {
@@ -275,8 +231,6 @@ const RENAME_KEYS = ["name", "alias", "all_scope", "idempotency_key", "signal"] 
 const CLOSE_KEYS = ["all_scope", "force", "graceful", "wait_ms", "signal"] as const;
 const ANSWER_REQUEST_KEYS = ["all_scope", "option_id", "comment", "digest", "signal"] as const;
 const SESSIONS_KEYS = ["harness", "cwd", "cursor", "surface", "signal"] as const;
-const HANDOFF_KEYS = ["mode", "placement", "direction", "workspaceId", "tabId", "paneId", "machineId", "signal"] as const;
-const RELEASE_KEYS = ["paneId", "machineId", "signal"] as const;
 
 const THREAD_STATES = new Set<ThreadState>(["running", "idle", "archived"]);
 const REASONING_LEVELS = new Set<ReasoningLevel>(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -285,9 +239,6 @@ const PERMISSION_PRESETS = new Set<PermissionPreset>(["full-access", "auto", "ac
 const THREAD_READ_VIEWS = new Set<ThreadReadView>(["messages", "full"]);
 const SEND_DELIVERIES = new Set<ThreadSendDelivery>(["auto", "steer", "follow_up"]);
 const CANCEL_ENTITY_KINDS = new Set<CancelEntityKind>(["tool_call", "terminal", "subagent"]);
-const HANDOFF_MODES = new Set<HandoffMode>(["auto", "co-attach", "fork", "takeover"]);
-const HANDOFF_PLACEMENTS = new Set<HandoffPlacement>(["new-workspace", "new-tab", "split"]);
-const HANDOFF_DIRECTIONS = new Set<HandoffDirection>(["right", "down"]);
 
 function compactJson(entries: Record<string, Json | undefined>): JsonObject {
   const out: Record<string, Json> = {};
@@ -369,12 +320,8 @@ function assertEnumValue<T extends string>(
   }
 }
 
-/** Creates the FAP-backed `AgentsApi` for a local or machine-scoped client. */
-export function createAgentsApi(
-  transport: OvisTransport,
-  getFapLink: () => FapLink,
-  machineId?: string,
-): AgentsApi {
+/** Creates the FAP-backed `AgentsApi` for a local client. */
+export function createAgentsApi(getFapLink: () => FapLink): AgentsApi {
   const invoke = async (op: string, params: JsonObject, signal?: StopSignal): Promise<JsonObject> => {
     const link = getFapLink();
     const limits = signal !== undefined ? { signal } : undefined;
@@ -727,74 +674,6 @@ export function createAgentsApi(
             entity,
             entity_id: entityId,
           }),
-          options?.signal,
-        );
-      },
-      openInTerminal(options?: OpenInTerminalOptions): Promise<HandoffTerminalResult> {
-        if (options !== undefined) {
-          assertKnownKeys(options as unknown as Record<string, unknown>, HANDOFF_KEYS, "agents.openInTerminal");
-          if (options.mode !== undefined && !HANDOFF_MODES.has(options.mode)) {
-            throw new OvisError({
-              kind: "usage",
-              code: "invalid_mode",
-              message: `Invalid handoff mode "${String(options.mode)}": expected auto, co-attach, fork, or takeover.`,
-            });
-          }
-          if (options.placement !== undefined && !HANDOFF_PLACEMENTS.has(options.placement)) {
-            throw new OvisError({
-              kind: "usage",
-              code: "invalid_placement",
-              message: `Invalid handoff placement "${String(options.placement)}": expected new-workspace, new-tab, or split.`,
-            });
-          }
-          if (options.direction !== undefined && !HANDOFF_DIRECTIONS.has(options.direction)) {
-            throw new OvisError({
-              kind: "usage",
-              code: "invalid_direction",
-              message: `Invalid handoff direction "${String(options.direction)}": expected right or down.`,
-            });
-          }
-        }
-        if (options?.machineId !== undefined) {
-          assertValidMachineId(options.machineId);
-        }
-        const effectiveMachineId = options?.machineId ?? machineId;
-        const body: Record<string, unknown> = {
-          thread: id,
-          ...(options?.mode !== undefined ? { mode: options.mode } : {}),
-          ...(options?.placement !== undefined ? { placement: options.placement } : {}),
-          ...(options?.direction !== undefined ? { direction: options.direction } : {}),
-          ...(options?.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
-          ...(options?.tabId !== undefined ? { tabId: options.tabId } : {}),
-          ...(options?.paneId !== undefined ? { paneId: options.paneId } : {}),
-          ...(effectiveMachineId !== undefined ? { machineId: effectiveMachineId } : {}),
-        };
-        return sendJson<HandoffTerminalResult>(
-          transport,
-          "POST",
-          machinePath("/api/fap/handoff-terminal", effectiveMachineId),
-          body,
-          options?.signal,
-        );
-      },
-      releaseHandoff(options?: ReleaseHandoffOptions): Promise<ReleaseHandoffResult> {
-        if (options !== undefined) {
-          assertKnownKeys(options as unknown as Record<string, unknown>, RELEASE_KEYS, "agents.releaseHandoff");
-        }
-        if (options?.machineId !== undefined) {
-          assertValidMachineId(options.machineId);
-        }
-        const effectiveMachineId = options?.machineId ?? machineId;
-        const body: Record<string, unknown> = {
-          thread: id,
-          ...(options?.paneId !== undefined ? { paneId: options.paneId } : {}),
-          ...(effectiveMachineId !== undefined ? { machineId: effectiveMachineId } : {}),
-        };
-        return sendJson<ReleaseHandoffResult>(
-          transport,
-          "POST",
-          machinePath("/api/fap/release-handoff", effectiveMachineId),
-          body,
           options?.signal,
         );
       },

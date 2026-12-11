@@ -66,7 +66,7 @@ function makeHello(vocabularies?: readonly EventVocabulary[]): SocketHello {
 }
 
 describe("createFapLink", () => {
-  it("opens /ws/fap for local and /ws/fap?machine_id=<id> for remote machines", async () => {
+  it("opens /ws/fap for local and refuses remote machineId cleanly with unsupported OvisError", async () => {
     const openedPaths: FapAnySocketPath[] = [];
     const open = (path: FapAnySocketPath) => {
       openedPaths.push(path);
@@ -85,13 +85,17 @@ describe("createFapLink", () => {
 
     const explicitLocal = createFapLink(open, { machineId: "local" });
     await explicitLocal.hello();
-    await explicitLocal.close();
+    await explicitLocal[Symbol.asyncDispose]();
 
-    const remote = createFapLink(open, { machineId: "pc-east" });
-    await remote.hello();
-    await remote[Symbol.asyncDispose]();
-
-    expect(openedPaths).toEqual(["/ws/fap", "/ws/fap", "/ws/fap?machine_id=pc-east"]);
+    let caught: unknown;
+    try {
+      createFapLink(open, { machineId: "pc-east" });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(OvisError);
+    expect(caught).toMatchObject({ kind: "unsupported", code: "remote_fap_unsupported" });
+    expect(openedPaths).toEqual(["/ws/fap", "/ws/fap"]);
   });
 
   it("prefers vocabulary 2 when host advertises it and falls back to V1 when omitted", async () => {
@@ -272,12 +276,12 @@ describe("createFapLink", () => {
         queueMicrotask(() => readSocket.open());
         return readSocket;
       },
-      { mode: "read", machineId: "pc-east" },
+      { mode: "read" },
     );
 
     const negotiated = await okRead.hello();
     expect(negotiated.access).toBe("read");
-    expect(openedPaths).toEqual(["/ws/fap?machine_id=pc-east&mode=read"]);
+    expect(openedPaths).toEqual(["/ws/fap?mode=read"]);
     await okRead.close();
 
     let downgradedSocket!: FakeSocket;

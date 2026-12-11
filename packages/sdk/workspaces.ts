@@ -61,8 +61,13 @@ export interface WorktreesApi {
   remove(workspaceId: string, options?: RemoveWorktreeOptions): Promise<WorktreeRemoved>;
 }
 
+export interface WorkspaceListOptions {
+  readonly passive?: boolean | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
 export interface WorkspacesApi {
-  list(options?: { readonly signal?: AbortSignal | undefined }): Promise<HerdrWorkspace[]>;
+  list(options?: WorkspaceListOptions): Promise<HerdrWorkspace[]>;
   create(options?: CreateWorkspaceOptions): Promise<WorkspaceCreated>;
   rename(workspaceId: string, label: string, options?: { readonly signal?: AbortSignal | undefined }): Promise<{ readonly ok: true }>;
   close(workspaceId: string, options?: CloseWorkspaceOptions): Promise<{ readonly ok: true }>;
@@ -71,6 +76,7 @@ export interface WorkspacesApi {
   readonly worktrees: WorktreesApi;
 }
 
+const LIST_KEYS = ["passive", "signal"] as const;
 const CREATE_KEYS = ["cwd", "label", "agent", "first_message", "first_message_connection", "env", "signal"] as const;
 const CLOSE_KEYS = ["closeGroup", "signal"] as const;
 const SPLIT_KEYS = ["focus", "signal"] as const;
@@ -151,9 +157,16 @@ export function createWorkspacesApi(transport: OvisTransport, machineId?: string
   };
 
   return {
-    async list(options?: { readonly signal?: AbortSignal | undefined }): Promise<HerdrWorkspace[]> {
+    async list(options?: WorkspaceListOptions): Promise<HerdrWorkspace[]> {
+      if (options !== undefined) {
+        assertKnownKeys(options as unknown as Record<string, unknown>, LIST_KEYS, "workspaces.list");
+      }
+      const passive = options?.passive ?? true;
+      const sessionPath = passive
+        ? (machineId === undefined ? "/api/session/passive" : `${pathOf("/api/session")}?passive=1`)
+        : pathOf("/api/session");
       const init: RequestInit = { method: "GET", ...(options?.signal !== undefined ? { signal: options.signal } : {}) };
-      const body = await requestJson<{ snapshot: SessionSnapshot }>(transport, pathOf("/api/session"), init);
+      const body = await requestJson<{ snapshot: SessionSnapshot }>(transport, sessionPath, init);
       return body.snapshot.workspaces;
     },
     create(options?: CreateWorkspaceOptions): Promise<WorkspaceCreated> {

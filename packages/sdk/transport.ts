@@ -50,8 +50,8 @@ export type OvisWebSocketConstructor = new (url: string, options?: unknown) => O
 export type OvisEventSourceConstructor = new (url: string) => OvisEventSourceLike;
 
 export type FapLinkMode = "operate" | "read";
-export type FapOperateSocketPath = FapSocketPath | `/ws/fap?machine_id=${string}`;
-export type FapReadSocketPath = "/ws/fap?mode=read" | `/ws/fap?machine_id=${string}&mode=read`;
+export type FapOperateSocketPath = FapSocketPath;
+export type FapReadSocketPath = "/ws/fap?mode=read";
 export type FapAnySocketPath = FapOperateSocketPath | FapReadSocketPath;
 
 export interface HttpTransportOptions {
@@ -284,19 +284,23 @@ export function machinePath(path: string, machineId?: string): string {
   return path;
 }
 
-/** Returns `/ws/fap` for local or `/ws/fap?machine_id=<id>` for a remote machine, appending `mode=read` when `mode === "read"`. */
+/** Returns `/ws/fap` (or `/ws/fap?mode=read` in read mode) for the local host; refuses non-local `machineId`. */
 export function fapSocketPath(machineId?: string, mode?: "operate"): FapOperateSocketPath;
 export function fapSocketPath(machineId: string | undefined, mode: "read"): FapReadSocketPath;
 export function fapSocketPath(machineId?: string, mode?: FapLinkMode): FapAnySocketPath;
 export function fapSocketPath(machineId?: string, mode: FapLinkMode = "operate"): FapAnySocketPath {
   const normalized = normalizeOptionalMachineId(machineId);
-  if (mode === "read") {
-    return normalized === undefined
-      ? "/ws/fap?mode=read"
-      : `/ws/fap?machine_id=${encodeURIComponent(normalized)}&mode=read`;
+  if (normalized !== undefined) {
+    throw new OvisError({
+      kind: "unsupported",
+      code: "remote_fap_unsupported",
+      message: `Remote FAP agent links are not supported for machine "${normalized}"; FAP is local-only.`,
+      hint: "Connect directly to the target host or target the local machine for FAP agent operations.",
+      retryable: false,
+      details: { machineId: normalized },
+    });
   }
-  if (normalized === undefined) return "/ws/fap";
-  return `/ws/fap?machine_id=${encodeURIComponent(normalized)}`;
+  return mode === "read" ? "/ws/fap?mode=read" : "/ws/fap";
 }
 
 /** Returns `/ws` for local or `/ws?machine_id=<id>` for a remote machine. */

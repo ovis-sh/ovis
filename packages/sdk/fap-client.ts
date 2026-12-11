@@ -132,8 +132,8 @@ function resolveRequestedMode(options?: CreateFapLinkOptions): FapLinkMode {
 }
 
 /**
- * Portable `/ws/fap` JSON-RPC 2.0 client implementing the FAP `Link` contract.
- * Supports optional remote machine targeting (`/ws/fap?machine_id=<id>`),
+ * Portable local `/ws/fap` JSON-RPC 2.0 client implementing the FAP `Link` contract.
+ * Refuses non-local `machineId` cleanly with an `unsupported` `OvisError`, and supports
  * read-only mode negotiation (`/ws/fap?mode=read`) with fail-closed enforcement,
  * 64/32 stream credit flow control, V2 vocabulary preference with V1 fallback,
  * request/stream cancellation, abortable handshake, and `Symbol.asyncDispose`.
@@ -324,6 +324,9 @@ export function createFapLink(
     greeting ??= (async () => {
       try {
         const reply = await request("hello", { versions: [1] }).answer;
+        if (finished?.reason === "closed") {
+          throw new LinkUnavailableError({ reason: "closed" });
+        }
         if (protocolFailure !== undefined) {
           throw new OvisError({
             kind: "protocol",
@@ -662,7 +665,6 @@ export function createFapLink(
 
 export interface FapSupportConnectOptions {
   readonly signal?: StopSignal | undefined;
-  readonly machineId?: string | undefined;
 }
 
 export interface FapSupport {
@@ -671,10 +673,6 @@ export interface FapSupport {
     options?: FapSupportConnectOptions,
   ): Promise<{ readonly link: FapLink } | { readonly unavailable: LinkUnavailable }>;
   reset(bootId?: string): void;
-}
-
-function normalizeSupportMachineKey(machineId?: string): string {
-  return machineId === undefined || machineId === "" || machineId === "local" ? "local" : machineId;
 }
 
 /**
@@ -693,10 +691,12 @@ export function createFapSupport(
     if (signal?.aborted) return { reason: "closed" };
     let onAbort: (() => void) | undefined;
     try {
+      const probed = Promise.resolve().then(() => probe(signal));
+      if (signal !== undefined) void probed.catch(() => undefined);
       const outcome = await (signal === undefined
-        ? probe()
+        ? probed
         : Promise.race<number | "aborted">([
-            probe(signal),
+            probed,
             new Promise<"aborted">((resolve) => {
               onAbort = () => resolve("aborted");
               signal.addEventListener("abort", onAbort, { once: true });
@@ -721,22 +721,12 @@ export function createFapSupport(
         return { unavailable: { reason: "closed" } };
       }
 
-      const effectiveMachineId = connectOptions?.machineId ?? options?.machineId;
-      const cacheKey = `${bootId}\0${normalizeSupportMachineKey(effectiveMachineId)}`;
-      if (notOffered.has(cacheKey)) {
+      if (notOffered.has(bootId)) {
         if (isConnected()) return { unavailable: { reason: "not_offered" } };
-        notOffered.delete(cacheKey);
+        notOffered.delete(bootId);
       }
 
-      const linkOptions: CreateFapLinkOptions | undefined =
-        options !== undefined || connectOptions?.machineId !== undefined
-          ? {
-              ...options,
-              ...(effectiveMachineId !== undefined ? { machineId: effectiveMachineId } : {}),
-            }
-          : undefined;
-
-      const link = createFapLink(open, linkOptions);
+      const link = createFapLink(open, options);
       try {
         await link.hello(signal);
         if (signal?.aborted) {
@@ -745,7 +735,7 @@ export function createFapSupport(
         }
         return { link };
       } catch (error) {
-        if (signal?.aborted) {
+        if (signal?.aborted || (error instanceof LinkUnavailableError && error.why.reason === "closed")) {
           await link.close();
           return { unavailable: { reason: "closed" } };
         }
@@ -755,7 +745,7 @@ export function createFapSupport(
         }
         const said: LinkUnavailable = error instanceof LinkUnavailableError ? error.why : { reason: "lost" };
         const why = link.opened() ? said : await whyNotOpened(signal);
-        if (why.reason === "not_offered" && !signal?.aborted) notOffered.add(cacheKey);
+        if (why.reason === "not_offered" && !signal?.aborted) notOffered.add(bootId);
         await link.close();
         return { unavailable: signal?.aborted ? { reason: "closed" } : why };
       }
@@ -765,10 +755,7 @@ export function createFapSupport(
         notOffered.clear();
         return;
       }
-      const prefix = `${bootId}\0`;
-      for (const key of notOffered) {
-        if (key.startsWith(prefix)) notOffered.delete(key);
-      }
+      notOffered.delete(bootId);
     },
   };
 }

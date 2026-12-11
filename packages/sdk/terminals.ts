@@ -50,11 +50,17 @@ export interface TerminalHandle {
   close(options?: { readonly signal?: AbortSignal | undefined }): Promise<{ readonly ok: true }>;
 }
 
+export interface TerminalListOptions {
+  readonly passive?: boolean | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
 export interface TerminalsApi {
-  list(options?: { readonly signal?: AbortSignal | undefined }): Promise<HerdrPane[]>;
+  list(options?: TerminalListOptions): Promise<HerdrPane[]>;
   get(paneId: string): TerminalHandle;
 }
 
+const LIST_KEYS = ["passive", "signal"] as const;
 const READ_KEYS = ["source", "format", "lines", "signal"] as const;
 const SEND_KEYS = ["expect", "key", "delivery", "force", "signal"] as const;
 const RESIZE_KEYS = ["amount", "signal"] as const;
@@ -364,9 +370,16 @@ export function createTerminalsApi(transport: OvisTransport, machineId?: string)
   };
 
   return {
-    async list(options?: { readonly signal?: AbortSignal | undefined }): Promise<HerdrPane[]> {
+    async list(options?: TerminalListOptions): Promise<HerdrPane[]> {
+      if (options !== undefined) {
+        assertKnownKeys(options as unknown as Record<string, unknown>, LIST_KEYS, "terminals.list");
+      }
+      const passive = options?.passive ?? true;
+      const sessionPath = passive
+        ? (machineId === undefined ? "/api/session/passive" : `${pathOf("/api/session")}?passive=1`)
+        : pathOf("/api/session");
       const init: RequestInit = { method: "GET", ...(options?.signal !== undefined ? { signal: options.signal } : {}) };
-      const body = await requestJson<{ snapshot: SessionSnapshot }>(transport, pathOf("/api/session"), init);
+      const body = await requestJson<{ snapshot: SessionSnapshot }>(transport, sessionPath, init);
       return body.snapshot.panes;
     },
     get,

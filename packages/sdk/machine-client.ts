@@ -80,7 +80,7 @@ export function createMachineClient(id: string, deps: MachineClientFactoryDeps):
   const normalizedId = assertValidMachineId(id);
   const scopeId = normalizedId === "local" ? undefined : normalizedId;
 
-  const agents = createAgentsApi(deps.transport, () => deps.getFapLink(scopeId), scopeId);
+  const agents = createAgentsApi(() => deps.getFapLink(scopeId));
   const terminals = createTerminalsApi(deps.transport, scopeId);
   const workspaces = createWorkspacesApi(deps.transport, scopeId);
   const files = createFilesApi(deps.transport, scopeId);

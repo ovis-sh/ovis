@@ -88,9 +88,12 @@ export function openOvisEvents(
     resyncing = true;
     resyncController = new AbortController();
     const resyncSignal = resyncController.signal;
+    const resyncPath = role === "observe"
+      ? (machineId === undefined ? "/api/session/passive" : `${machinePath("/api/session", machineId)}?passive=1`)
+      : machinePath("/api/session", machineId);
     void requestJson<{ snapshot: SessionSnapshot }>(
       transport,
-      machinePath("/api/session", machineId),
+      resyncPath,
       { method: "GET", signal: resyncSignal },
     )
       .then((data) => {

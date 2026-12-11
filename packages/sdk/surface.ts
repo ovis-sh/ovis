@@ -6,9 +6,6 @@ import type { UsageProviderId } from "../protocol/usage.ts";
 import {
   type AgentsApi,
   type CancelEntityKind,
-  type HandoffDirection,
-  type HandoffMode,
-  type HandoffPlacement,
   type PermissionPreset,
   type ReasoningLevel,
   type ReasoningScope,
@@ -526,8 +523,8 @@ export async function invokeSurface(
   const target: Pick<OvisSurfaceClient, "agents" | "terminals" | "workspaces" | "files" | "usage"> =
     scopeId !== undefined ? client.machine(scopeId) : client;
   const agentsTarget: AgentsApi =
-    options?.readOnly === true && client.transport !== undefined && typeof client.fapLink === "function"
-      ? createAgentsApi(client.transport, () => client.fapLink!(scopeId, "read"), scopeId)
+    options?.readOnly === true && typeof client.fapLink === "function"
+      ? createAgentsApi(() => client.fapLink!(scopeId, "read"))
       : target.agents;
 
   switch (toolName) {
@@ -725,27 +722,10 @@ export async function invokeSurface(
         surface: readString(args, "surface", toolName),
         signal,
       });
-    case "agents.open_in_terminal":
-      return target.agents.get(readString(args, "threadId", toolName, true)).openInTerminal({
-        mode: readString(args, "mode", toolName) as HandoffMode | undefined,
-        placement: readString(args, "placement", toolName) as HandoffPlacement | undefined,
-        direction: readString(args, "direction", toolName) as HandoffDirection | undefined,
-        workspaceId: readString(args, "workspaceId", toolName),
-        tabId: readString(args, "tabId", toolName),
-        paneId: readString(args, "paneId", toolName),
-        machineId,
-        signal,
-      });
-    case "agents.release_handoff":
-      return target.agents.get(readString(args, "threadId", toolName, true)).releaseHandoff({
-        paneId: readString(args, "paneId", toolName),
-        machineId,
-        signal,
-      });
 
     // terminals.*
     case "terminals.list":
-      return target.terminals.list({ signal });
+      return target.terminals.list({ passive: true, signal });
     case "terminals.read":
       return target.terminals.get(readString(args, "paneId", toolName, true)).read({
         source: readString(args, "source", toolName) as ReadSource | undefined,
@@ -785,7 +765,7 @@ export async function invokeSurface(
 
     // workspaces.*
     case "workspaces.list":
-      return target.workspaces.list({ signal });
+      return target.workspaces.list({ passive: true, signal });
     case "workspaces.create":
       return target.workspaces.create({
         cwd: readString(args, "cwd", toolName),
