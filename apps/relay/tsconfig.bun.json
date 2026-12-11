@@ -13,8 +13,8 @@
     "declaration": true,
     "emitDeclarationOnly": true,
     "rootDir": ".",
-    "outDir": "../../.tsbuild/relay",
-    "tsBuildInfoFile": "../../.tsbuild/relay.tsbuildinfo"
+    "outDir": "../../.tsbuild/relay-bun",
+    "tsBuildInfoFile": "../../.tsbuild/relay-bun.tsbuildinfo"
   },
   "references": [
     {
@@ -32,6 +32,7 @@
   ],
   "exclude": [
     "**/*.test.ts",
-    "netsim.ts"
+    "netsim.ts",
+    "worker.ts"
   ]
 }
