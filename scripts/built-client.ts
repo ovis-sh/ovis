@@ -49,9 +49,11 @@ const endRun = (): void => {
 
 /**
  * A folder this process made goes when the process ends, once no build of its own still writes there. At its exit the
- * builds are killed and the folders removed. On SIGINT or SIGTERM the builds are stopped and awaited first; the signal
- * then ends the run as it would have (128 + its number) only if no other handler was there when it came: a script that
- * handles it ends itself. The handler goes first in the list, so it counts the others before any has run.
+ * builds are killed and the folders removed. On SIGINT or SIGTERM a build still running is killed outright (its output
+ * is a throwaway folder, and SIGKILL cannot be ignored, so waiting for it ends). When no other handler was there as
+ * the signal came, the folders then go and the signal ends the run as it would have (128 + its number); a script that
+ * handles the signal keeps them through its own shutdown, and they go at its exit. The handler goes first in the list,
+ * so it counts the others before any has run.
  */
 function own(folder: string): void {
   if (!process.listeners("exit").includes(endRun)) {
@@ -59,9 +61,11 @@ function own(folder: string): void {
     for (const signal of ["SIGINT", "SIGTERM"] as const) {
       process.prependOnceListener(signal, () => {
         const alone = process.listenerCount(signal) === 0;
-        void Promise.all([...builds].map(async (build) => { build.kill("SIGTERM"); await build.exited; })).then(() => {
+        const stopped = Promise.all([...builds].map(async (build) => { build.kill("SIGKILL"); await build.exited; }));
+        if (!alone) return;
+        void stopped.then(() => {
           removeOwned();
-          if (alone) process.kill(process.pid, signal);
+          process.kill(process.pid, signal);
         });
       });
     }
@@ -88,10 +92,13 @@ async function buildForRun(what: string, root: string, env: Record<string, strin
   // any way the build fails, from a process that will not start to an output that will not read, removes the folder
   try {
     console.log(`${what}: building the web client for this run into ${dist}; the checkout's dist/ is left as it is`);
-    // Vite itself, as build-cache.ts runs it for a build with arguments (no cache), in one process this one can stop.
+    // Vite itself, as build-cache.ts runs it for a build with arguments (no cache), from its own entry file so that the
+    // process this one stops is Vite's (`bun --bun vite` starts it in a process of its own, which SIGKILL never reaches).
     // Vite locks a build per command, root, config and mode, not per output: a run building its own folder passes the
     // lock another run's build in this checkout holds (https://vite.dev/guide/cli#process-locks)
-    const child = Bun.spawn([process.execPath, "--bun", "vite", "build", "apps/web", "--outDir", dist, "--emptyOutDir", "--bypass-lock"], { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const vite = [join(root, "node_modules", "vite", "bin", "vite.js"), join(root, "node_modules", ".bin", "vite")].find(isFile);
+    if (vite === undefined) throw new Error(`${what}: no Vite installed in ${root}: run bun install`);
+    const child = Bun.spawn([process.execPath, vite, "build", "apps/web", "--outDir", dist, "--emptyOutDir", "--bypass-lock"], { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     builds.add(child);
     void child.exited.then(() => builds.delete(child));
     const [out, err, code] = await Promise.all([tee(child.stdout, process.stdout), tee(child.stderr, process.stderr), child.exited]);
