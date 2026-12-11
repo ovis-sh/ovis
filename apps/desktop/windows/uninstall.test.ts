@@ -17,6 +17,7 @@ const STEPS = [
   { step: "refuses a pipe that differs from the session's only in case", at: /\$_ -ieq \$pipe -and \$_ -cne \$pipe/, refuses: true },
   { step: "returns early when the session's pipe is not there", at: /\$pipes -cnotcontains \$pipe/, refuses: true },
   { step: "refuses a pipe other than the one the app recorded", at: /\$endpoint -cne \$pipe/, refuses: true },
+  { step: "refuses a pipe whose server does not serve the session by its own settings", at: /if \(-not \$serves\)/, refuses: true },
   { step: "takes the hc hc-current selects, else the one it was given", at: /'bin\\hc-current'/, refuses: false },
   { step: "hands hc that pipe", at: /\$env:HC_SOCKET = \$pipe/, refuses: false },
   { step: "asks for the stop", at: /& \$Hc server stop/, refuses: false },
