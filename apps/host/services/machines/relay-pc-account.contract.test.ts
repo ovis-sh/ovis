@@ -88,7 +88,9 @@ async function accountPcs(options: { clock?: () => number; accountOpensAll?: boo
   await service.fetch(new Request(`https://account.test/v1/pcs/${aRelayIdentity.server_id}`, { method: "PUT", headers: { authorization: `Bearer ${token}` },
     body: JSON.stringify({ label: "Source PC", public_key: bytesToHex(importPublicKey(aRelayIdentity.public_key)), relay: offer.relay }) }));
   writeFileSync(join(aState, "devices.json"), JSON.stringify({ gate_closed_at: member.created_at, devices: [{ ...member, id: randomBytes(8).toString("hex") }] }), { mode: 0o600 });
-  const a = createServer({ port: 0, hostname: "127.0.0.1", stateDir: aState, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false, relayPcSocket: local, accountOpensAll, platform: "linux", accountService: { url: "https://account.test", fetch: service.fetch } });
+  /** A's server on its folder, as it starts again after a stop */
+  const startA = () => createServer({ port: 0, hostname: "127.0.0.1", stateDir: aState, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false, relayPcSocket: local, accountOpensAll, platform: "linux", accountService: { url: "https://account.test", fetch: service.fetch } });
+  const a = startA();
   cleanup.push(() => a.stop());
   const aBase = `http://127.0.0.1:${a.port}`;
   /** what A's page would post: an admission naming `key` at B, under this account's sign-in */
@@ -96,7 +98,7 @@ async function accountPcs(options: { clock?: () => number; accountOpensAll?: boo
     method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ server_id: serverId, label: "Ovis on A", key }),
   }));
   const pc = { server_id: offer.server_id, server_public_key: offer.server_public_key, relay: offer.relay, name: "Desk" };
-  return { a, aBase, aState, aRelayIdentity, b, bState, stopB, member, service, token, pc, admit };
+  return { a, aBase, startA, aState, aRelayIdentity, b, bState, stopB, member, service, token, pc, admit };
 }
 
 const machineHeaders = (base: string) => ({ origin: base, "x-herdr-machine": "1", "x-herdr-update": "1", "content-type": "application/json" });
@@ -152,18 +154,31 @@ function addEnded(a: ReturnType<typeof createServer>, serverId: string): Promise
   return bounded(held.running.done, 30_000);
 }
 
-/** Resolves once a session of B's ends, from the next one that does: the comparison A started there is over on B too. */
+/**
+ * Resolves once a session of B's ends, from the next one that does (endPairing, which a close on either side and a
+ * lost carrier both reach): the comparison A started there is over on B too.
+ */
 function bSessionEnded(): Promise<void> {
   const ended = deferred<void>();
-  const proto = RelaySession.prototype as unknown as { markClosed: (this: RelaySession, reason: unknown) => boolean };
-  const markClosed = proto.markClosed;
-  Object.defineProperty(proto, "markClosed", { configurable: true, writable: true, value(this: RelaySession, reason: unknown) {
-    const closed = markClosed.call(this, reason);
-    if (closed) ended.resolve();
-    return closed;
+  const proto = RelaySession.prototype as unknown as { endPairing: (this: RelaySession, counted: boolean) => void };
+  const endPairing = proto.endPairing;
+  Object.defineProperty(proto, "endPairing", { configurable: true, writable: true, value(this: RelaySession, counted: boolean) {
+    endPairing.call(this, counted);
+    ended.resolve();
   } });
-  cleanup.push(() => { Object.defineProperty(proto, "markClosed", { configurable: true, writable: true, value: markClosed }); });
+  cleanup.push(() => { Object.defineProperty(proto, "endPairing", { configurable: true, writable: true, value: endPairing }); });
   return bounded(ended.promise, 30_000);
+}
+
+/** The tunnel `server` holds to the PC `id` once it is connected: a fresh sign-in, with the key its row on that PC holds. */
+function tunnelWhenConnected(server: ReturnType<typeof createServer>, id: string): Promise<{ url: string; token: string }> {
+  const machines = server.context.services.core.machines!;
+  const runtimes = (machines as unknown as { machines: Map<string, { machine: Machine; endpoint?: { url: string; token: string } }> }).machines;
+  const found = deferred<{ url: string; token: string }>();
+  const check = (): void => { const runtime = runtimes.get(id); if (runtime?.machine.state === "connected" && runtime.endpoint) found.resolve(runtime.endpoint); };
+  const stop = machines.subscribe(check, { internal: true });
+  check();
+  return bounded(found.promise, 30_000).finally(stop);
 }
 
 const relayKeys = (aState: string): string[] => existsSync(join(aState, "relay-pcs")) ? readdirSync(join(aState, "relay-pcs")) : [];
@@ -235,16 +250,18 @@ it("adds a PC of the account with nothing to approve, announces its watch row no
 }, 60_000);
 
 it("keeps a PC added on the account's word the account's: it shares usage, stays after B restarts, B stays listed, and it goes when B leaves the account", async () => {
-  const { a, aBase, b, bState, stopB, service, token, pc, admit } = await accountPcs();
+  const { a, aBase, startA, b, bState, stopB, service, token, pc, admit } = await accountPcs();
   const started = await start(aBase, pc);
   await admit(started.body.key);
   const next = lines(await post(aBase, "pair", { ticket: started.body.ticket }));
   expect(await next()).toEqual({ waiting: true });
   const { machine } = await next();
   // usage is shared with B as A's usage exchange does it (usage-peer.ts postSync): through the relay tunnel A holds to B,
-  // signed in with the key of the row this Add wrote
-  const endpoint = (a.context.services.core.machines as unknown as { machines: Map<string, { endpoint?: { url: string; token: string } }> }).machines.get(machine!.id)?.endpoint;
-  if (!endpoint) throw new Error("No tunnel to B on A");
+  // signed in afresh, after a restart of A, with the key of the row this Add wrote
+  await a.stop();
+  const aAgain = startA();
+  cleanup.push(() => aAgain.stop());
+  const endpoint = await tunnelWhenConnected(aAgain, machine!.id);
   const usage = await fetch(`${endpoint.url}/api/usage/peer`, { method: "POST", headers: { authorization: `Bearer ${endpoint.token}`, "content-type": "application/json", "x-herdr-machine": "1" },
     body: JSON.stringify({ pc: "A", boot_id: "item2", accounts: [] }) });
   expect(usage.status).toBe(200);

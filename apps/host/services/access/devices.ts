@@ -28,7 +28,7 @@ import type { TailnetNodes } from "./tailnet-nodes.ts";
 import { DeviceRevocations, type RevocationPorts } from "./device-revocations.ts";
 import { type AccountRowsPorts, DeviceAccountRows } from "./device-account-rows.ts";
 import { DevicePairing, same, type PairingPorts } from "./device-pairing.ts";
-import { readDeviceRegistry, type AccountTombstone, type StoredDevice, isRelayPublicKey, keepsPairingOnUnlist, pairedHere } from "./device-registry.ts";
+import { readDeviceRegistry, type AccountTombstone, type StoredDevice, isRelayPublicKey, keepsPairingOnUnlist, pairedHere, accountVouched } from "./device-registry.ts";
 import { DeviceRemovals, describe, type RemovalPorts } from "./device-removals.ts";
 import { DeviceMatching, type MatchingPorts } from "./device-matching.ts";
 import { DeviceEnrollment, type EnrollmentPorts } from "./device-enrollment.ts";
@@ -278,7 +278,7 @@ export class DeviceStore {
     const row = this.state.devices.find(device => device.id === id);
     const origin = row?.origin;
     // a PC the account vouched for came in on the account's word, never on digits this PC's screen approved
-    return since != null && origin !== undefined && row?.member_approved_in === undefined && origin.admit_no >= since && origin.by === null && (origin.from === "pc" || (origin.from === "remote" && origin.how === "digits"));
+    return since != null && origin !== undefined && !accountVouched(row!) && origin.admit_no >= since && origin.by === null && (origin.from === "pc" || (origin.from === "remote" && origin.how === "digits"));
   }
 
   /** Whether the code `pinned` (pinnedCode) was started at this PC itself, by its own window or command, and is still the code pending. */
