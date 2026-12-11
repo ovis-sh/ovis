@@ -134,10 +134,13 @@ peer_serves() {
 }
 
 stop_app_core() {
-  local user="$1" data="$2" hc session endpoint socket inodes holders pid out code
-  session="$(app_session "$data/hc-session")"
+  local user="$1" data="$2" hc record session endpoint socket inodes holders pid out code
+  # read once: the session and the address come from the same record, whatever the app writes meanwhile
+  record="$(app_record "$data/hc-session")"
+  session="$(printf '%s\n' "$record" | sed -n 1p)"
+  endpoint="$(printf '%s\n' "$record" | sed -n 2p)"
   if [ -z "$session" ]; then
-    echo "Ovis: this install records no hc session of its own ($data/hc-session), so no herdr-core server is stopped for $user. If the app's own core still runs, stop it yourself: run hc server stop with HC_SESSION set to the app's session, ovis (that also ends its terminals)."
+    echo "Ovis: this install records no hc session of its own ($data/hc-session), so nothing was stopped automatically for $user. If the app's core still runs, stop it yourself: find the address it listens at (the app's default session is ovis), then run hc server stop with HC_SOCKET set to that address. That also ends its terminals."
     return 0
   fi
   if [ "$session" = default ]; then
@@ -150,7 +153,6 @@ stop_app_core() {
   fi
   # the app recorded where its core listened (under its launch's own runtime folder too): only a core there is looked
   # at, and only one whose every holder serves the session at that very address by its own environment (peer_serves)
-  endpoint="$(app_endpoint "$data/hc-session")"
   case "$endpoint" in
     /*) socket="$endpoint" ;;
     *)
@@ -158,6 +160,12 @@ stop_app_core() {
       return 0
       ;;
   esac
+  # the listeners are read by the path they were bound at, and hc reaches the path as it resolves now: a path through
+  # a link could lead elsewhere by now, so only a path with no link in it is taken
+  if [ "$(readlink -f -- "$socket" 2>/dev/null)" != "$socket" ]; then
+    echo "Ovis: the address this install recorded for session $session ($socket) goes through a link, so it may lead to another core now; no herdr-core server is stopped for $user. $HAND"
+    return 0
+  fi
   if ! inodes="$(listening_inodes "$socket" 2>/dev/null)"; then
     echo "Ovis: could not read the list of listening sockets, so the herdr-core server of session $session for $user is not stopped. $HAND"
     return 0

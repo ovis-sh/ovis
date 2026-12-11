@@ -4,7 +4,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { APP_SESSION, APP_SESSION_FILE, appCore, appOwnsSession, readAppRecord, readAppSession, removableAddress, writeAppSession } from "./app-session.ts";
 import { sessionSocket } from "./core-socket.ts";
-import { HC_POINTER, HC_SET_NAME, selectedHc } from "./app-hc.ts";
+import { HC_POINTER, selectedHc } from "./app-hc.ts";
 
 const DESKTOP = join(import.meta.dir, "..", "..", "apps", "desktop");
 const SCRIPT = join(DESKTOP, "linux", "before-remove.sh");
@@ -150,13 +150,7 @@ describe("the uninstallers, which cannot import this, read the session and work 
     expect(found.map((pair) => pair.shell)).toEqual(found.map((pair) => pair.ts));
   });
 
-  it("stop-ovis-core.ps1 runs the hc hc-current selects, by the name pattern selectedHc takes", () => {
-    const ps1 = readFileSync(join(DESKTOP, "windows", "stop-ovis-core.ps1"), "utf8");
-    expect({
-      pointer: /Join-Path \$Data 'bin\\hc-current'/.test(ps1),
-      pattern: /\$name -cmatch '([^']+)'/.exec(ps1)?.[1] ?? null,
-    }).toEqual({ pointer: true, pattern: HC_SET_NAME.source });
-  });
+
 
   it.skipIf(process.platform !== "linux")("before-remove.sh's app_session and app_endpoint read every record as readAppRecord does", () => {
     const dir = tempDir();
@@ -198,11 +192,7 @@ describe("the uninstallers, which cannot import this, read the session and work 
     expect({ readsAsRoot: /app_hc "\$data"|hc-current|hc-session/.test(rootPart.replace(/declare -f [^)]*\)/, "")), handsOn: /declare -f [^)]*\bapp_hc\b/.test(rootPart) }).toEqual({ readsAsRoot: false, handsOn: true });
   });
 
-  it("stop-ovis-core.ps1 takes a set only by the generated name, and no link", () => {
-    const ps1 = readFileSync(join(DESKTOP, "windows", "stop-ovis-core.ps1"), "utf8");
-    expect({ pattern: /\$name -cmatch '([^']+)'/.exec(ps1)?.[1] ?? null, links: (ps1.match(/ReparsePoint/g) ?? []).length >= 2 })
-      .toEqual({ pattern: "^hc-([0-9]+\\.[0-9]+\\.[0-9]+|unknown)-[0-9a-f]{8}$", links: true });
-  });
+
 
   it("before-remove.sh hands hc the session it read, never one of its own", () => {
     const commands = readFileSync(SCRIPT, "utf8").split("\n").filter((line) => !/^\s*#/.test(line)).join("\n");
@@ -219,11 +209,9 @@ describe("the uninstallers, which cannot import this, read the session and work 
     expect({
       names: name === undefined ? null : sessions.map((session) => new RegExp(name).test(session) && session !== "." && session !== ".."),
       pipes: cases.map(([user, session]) => render(user, session)),
-      handed: [...ps1.matchAll(/\$env:HC_SESSION = (\S+)/g)].map((match) => match[1]),
     }).toEqual({
       names: FILES.map(([text]) => readAppSessionText(text) !== null),
       pipes: cases.map(([user, session]) => sessionSocket(session, { env: { USERNAME: user }, platform: "win32" })),
-      handed: ["$session"],
     });
   });
 });

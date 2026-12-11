@@ -1,72 +1,18 @@
 # Stops the core of the hc session the app recorded as its own ($Data\hc-session, written at each launch;
 # packages/hc/app-session.ts), with the terminals in it, as the app is removed; nothing else (README.md "Removing the
-# app"). installer.nsh runs it with the app's copy of hc and its data folder. No record, an unusable one, or the shared
-# `default` session: nothing. A socket named in hc's config: nothing, as the pipe's name then no longer tells the
-# session. A listed pipe that differs from the session's only in case: nothing, as Windows would take one for the
-# other. Otherwise hc is asked only while that session's pipe is listed (listed, never opened: a pipe exists only
-# while its server does), it gets that pipe as HC_SOCKET, and only a reply that says it stopped counts. The pipe is
-# named as core-socket.ts sessionSocket does (app-session.test.ts holds it to that). The process serving the pipe must
-# serve the session there by its own environment, read from its process parameters (HC_SESSION, and HC_SOCKET or the
-# pipe hc names after its USERNAME), as before-remove.sh's peer_serves asks on Linux; one that cannot be read is not.
-param([Parameter(Mandatory = $true)][string]$Hc, [Parameter(Mandatory = $true)][string]$Data)
+# app"). installer.nsh runs it with the app's data folder, with the native PowerShell. No record, an unusable one, or
+# the shared `default` session: nothing, and it says how to stop the core by hand. A socket named in hc's config:
+# nothing, as the pipe's name then no longer tells the session. A listed pipe that differs from the session's only in
+# case: nothing, as Windows would take one for the other. Otherwise the session's pipe, named as core-socket.ts
+# sessionSocket does (app-session.test.ts holds it to that), is opened once: the process serving that very connection
+# must serve the session there by its own environment, read from its process parameters (HC_SESSION, and HC_SOCKET or
+# the pipe hc names after its USERNAME), as before-remove.sh's peer_serves asks on Linux, and the stop (hc's
+# server.stop) is asked on that same connection, so no other instance or server of that name can take it. One that
+# cannot be read is not stopped, and only a reply that says it stopped counts.
+param([Parameter(Mandatory = $true)][string]$Data)
 $ErrorActionPreference = 'Stop'
 $hand = 'To stop it yourself: check which core listens on that session''s pipe, then run hc server stop with HC_SOCKET set to it.'
-# The process serving a pipe, and that process's own environment, read from its process parameters (PEB, x64): a
-# client that opens the pipe for a moment and says nothing, then a read of the same account's process memory.
-Add-Type -TypeDefinition @'
-using System;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class OvisPipePeer {
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint pid);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
-    [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int infoClass, byte[] info, int length, out int returned);
-    // 0 when the pipe cannot be opened (every instance busy, or gone) or names no server
-    public static uint ServerOf(string pipe) {
-        IntPtr handle = CreateFileW(pipe, 0x80000000, 0, IntPtr.Zero, 3, 0, IntPtr.Zero);
-        if (handle == new IntPtr(-1)) return 0;
-        try { uint pid; return GetNamedPipeServerProcessId(handle, out pid) ? pid : 0; } finally { CloseHandle(handle); }
-    }
-    static byte[] Read(IntPtr process, IntPtr address, int size) {
-        byte[] buffer = new byte[size];
-        IntPtr read;
-        if (!ReadProcessMemory(process, address, buffer, new IntPtr(size), out read) || read.ToInt64() != size) throw new InvalidOperationException("its memory cannot be read");
-        return buffer;
-    }
-    // the process's own environment, or null when it cannot be read
-    public static Dictionary<string, string> EnvironmentOf(uint pid) {
-        if (IntPtr.Size != 8) return null;
-        // PROCESS_QUERY_INFORMATION | PROCESS_VM_READ
-        IntPtr process = OpenProcess(0x0400 | 0x0010, false, pid);
-        if (process == IntPtr.Zero) return null;
-        try {
-            byte[] basic = new byte[48];
-            int returned;
-            if (NtQueryInformationProcess(process, 0, basic, basic.Length, out returned) != 0) return null;
-            IntPtr peb = new IntPtr(BitConverter.ToInt64(basic, 8));
-            IntPtr parameters = new IntPtr(BitConverter.ToInt64(Read(process, peb + 0x20, 8), 0));
-            IntPtr block = new IntPtr(BitConverter.ToInt64(Read(process, parameters + 0x80, 8), 0));
-            long size = BitConverter.ToInt64(Read(process, parameters + 0x3F0, 8), 0);
-            if (size <= 0 || size > 1048576) return null;
-            string text = Encoding.Unicode.GetString(Read(process, block, (int)size));
-            Dictionary<string, string> environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string entry in text.Split('\0')) {
-                // a name may start with '=' (the per-drive folders): the '=' that ends it comes after its first character
-                if (entry.Length < 2) continue;
-                int equals = entry.IndexOf('=', 1);
-                if (equals < 0) continue;
-                environment[entry.Substring(0, equals)] = entry.Substring(equals + 1);
-            }
-            return environment;
-        } catch (InvalidOperationException) { return null; } finally { CloseHandle(process); }
-    }
-}
-'@
+$byHand = 'Nothing was stopped automatically. If the app''s core still runs, stop it yourself: find the pipe it listens on (the app''s default session is ovis), then run hc server stop with HC_SOCKET set to that pipe. That also ends its terminals.'
 # hc's config names no socket for certain only when it is not there, or when it passes line by line until its first
 # table: each line blank, a comment, or `<bare key other than socket> = <scalar>`, the scalar whole on that line (a
 # basic string with no unescaped quote, a literal string, a number, true or false) and maybe a comment after it. Any
@@ -87,6 +33,126 @@ function ConfigMayNameSocket([string]$Path) {
     return $false
 }
 try {
+    # The process serving a pipe, and that process's own environment, read from its process parameters (PEB, x64, a
+    # 64-bit process of the same account only); then hc's protocol on that same connection: its hello in one plain line,
+    # then framed JSON-RPC (packages/hc/connection.ts).
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
+public sealed class OvisPipeConnection : IDisposable {
+    readonly FileStream stream;
+    readonly List<byte> buffer = new List<byte>();
+    public readonly uint ServerPid;
+    internal OvisPipeConnection(SafeFileHandle handle, uint pid) { stream = new FileStream(handle, FileAccess.ReadWrite, 1, false); ServerPid = pid; }
+    void Fill(int timeoutMs) {
+        byte[] chunk = new byte[65536];
+        Task<int> read = stream.ReadAsync(chunk, 0, chunk.Length);
+        if (!read.Wait(timeoutMs)) throw new TimeoutException("the core did not answer in time");
+        if (read.Result <= 0) throw new EndOfStreamException("the core closed the connection");
+        for (int i = 0; i < read.Result; i++) buffer.Add(chunk[i]);
+    }
+    void Send(byte[] data) { stream.Write(data, 0, data.Length); stream.Flush(); }
+    // hc's hello: its answer is one plain line
+    public string Hello(int timeoutMs) {
+        Send(Encoding.UTF8.GetBytes("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"hello\",\"params\":{\"generation\":1,\"framed\":true}}\n"));
+        for (;;) {
+            int end = buffer.IndexOf((byte)10);
+            if (end >= 0) {
+                string line = Encoding.UTF8.GetString(buffer.GetRange(0, end).ToArray());
+                buffer.RemoveRange(0, end + 1);
+                return line;
+            }
+            if (buffer.Count > 1048576) throw new InvalidDataException("the core's hello is over its size limit");
+            Fill(timeoutMs);
+        }
+    }
+    // one framed request on channel 0 (channel u32, kind u8, length u32, little-endian), and the answer to its id
+    public string Call(string method, int timeoutMs) {
+        byte[] body = Encoding.UTF8.GetBytes("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":{}}");
+        byte[] frame = new byte[9 + body.Length];
+        BitConverter.GetBytes(body.Length).CopyTo(frame, 5);
+        body.CopyTo(frame, 9);
+        Send(frame);
+        for (;;) {
+            while (buffer.Count >= 9) {
+                int length = BitConverter.ToInt32(buffer.GetRange(5, 4).ToArray(), 0);
+                if (length < 0 || length > 16777216) throw new InvalidDataException("the core sent an invalid frame");
+                if (buffer.Count < 9 + length) break;
+                uint channel = BitConverter.ToUInt32(buffer.GetRange(0, 4).ToArray(), 0);
+                byte kind = buffer[4];
+                string payload = Encoding.UTF8.GetString(buffer.GetRange(9, length).ToArray());
+                buffer.RemoveRange(0, 9 + length);
+                if (channel == 0 && kind == 0 && payload.Contains("\"id\":1")) return payload;
+            }
+            Fill(timeoutMs);
+        }
+    }
+    public void Dispose() { stream.Dispose(); }
+}
+public static class OvisPipePeer {
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetNamedPipeServerProcessId(SafeFileHandle pipe, out uint pid);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool IsWow64Process(IntPtr process, out bool wow64);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
+    [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int infoClass, byte[] info, int length, out int returned);
+    // the session's pipe opened once, for reading and writing, with the process serving this very connection; null
+    // when it cannot be opened (every instance busy, or gone) or names no server
+    public static OvisPipeConnection Open(string pipe) {
+        SafeFileHandle handle = CreateFileW(pipe, 0xC0000000, 0, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        if (handle.IsInvalid) return null;
+        uint pid;
+        if (!GetNamedPipeServerProcessId(handle, out pid) || pid == 0) { handle.Dispose(); return null; }
+        return new OvisPipeConnection(handle, pid);
+    }
+    static byte[] Read(IntPtr process, IntPtr address, int size) {
+        byte[] buffer = new byte[size];
+        IntPtr read;
+        if (!ReadProcessMemory(process, address, buffer, new IntPtr(size), out read) || read.ToInt64() != size) throw new InvalidOperationException("its memory cannot be read");
+        return buffer;
+    }
+    // the process's own environment, or null when it cannot be read: this reader and the process must both be 64-bit,
+    // as the offsets are x64's
+    public static Dictionary<string, string> EnvironmentOf(uint pid) {
+        if (IntPtr.Size != 8) return null;
+        // PROCESS_QUERY_INFORMATION | PROCESS_VM_READ
+        IntPtr process = OpenProcess(0x0400 | 0x0010, false, pid);
+        if (process == IntPtr.Zero) return null;
+        try {
+            bool wow64;
+            if (!IsWow64Process(process, out wow64) || wow64) return null;
+            byte[] basic = new byte[48];
+            int returned;
+            if (NtQueryInformationProcess(process, 0, basic, basic.Length, out returned) != 0) return null;
+            IntPtr peb = new IntPtr(BitConverter.ToInt64(basic, 8));
+            IntPtr parameters = new IntPtr(BitConverter.ToInt64(Read(process, peb + 0x20, 8), 0));
+            IntPtr block = new IntPtr(BitConverter.ToInt64(Read(process, parameters + 0x80, 8), 0));
+            long size = BitConverter.ToInt64(Read(process, parameters + 0x3F0, 8), 0);
+            if (size <= 0 || size > 1048576 || size % 2 != 0) return null;
+            string text = Encoding.Unicode.GetString(Read(process, block, (int)size));
+            // the block ends at its first empty entry (two NULs); one that does not end is no block
+            int ends = text.IndexOf("\0\0", StringComparison.Ordinal);
+            if (ends < 0) return null;
+            Dictionary<string, string> environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string entry in text.Substring(0, ends).Split('\0')) {
+                // a name may start with '=' (the per-drive folders): the '=' that ends it comes after its first character
+                if (entry.Length < 2) continue;
+                int equals = entry.IndexOf('=', 1);
+                if (equals < 0) continue;
+                environment[entry.Substring(0, equals)] = entry.Substring(equals + 1);
+            }
+            return environment;
+        } catch (InvalidOperationException) { return null; } finally { CloseHandle(process); }
+    }
+}
+'@
     $file = Join-Path $Data 'hc-session'
     # the record (packages/hc/app-session.ts readAppRecord): the session on its first line, then the pipe the app's core
     # listened at where it names one; a file that is no record names neither
@@ -104,7 +170,7 @@ try {
         }
     }
     if ($session -cnotmatch '^[A-Za-z0-9_.-]{1,64}$' -or $session -ceq '.' -or $session -ceq '..') {
-        Write-Output "this install records no hc session of its own ($file), so no herdr-core server is stopped"
+        Write-Output "this install records no hc session of its own ($file). $byHand"
         exit 0
     }
     if ($session -ceq 'default') {
@@ -133,50 +199,43 @@ try {
         Write-Output "this install recorded $(if ($endpoint) { $endpoint } else { 'no pipe' }) for session $session, not $pipe, so no herdr-core server is stopped. $hand"
         exit 0
     }
-    # the process serving the pipe serves the app's session there by its own environment: HC_SESSION names it, and
-    # HC_SOCKET names this pipe, or, with none, its own hc config names no socket and the pipe hc names after its own
-    # USERNAME is this one (as hc and core-socket.ts sessionSocket name it)
-    $server = [OvisPipePeer]::ServerOf($pipe)
-    $peer = if ($server -ne 0) { [OvisPipePeer]::EnvironmentOf($server) } else { $null }
-    if ($null -eq $peer) {
-        Write-Output "could not read which session the server on $pipe serves, so the herdr-core server of session $session is not stopped. $hand"
+    # the process serving this connection serves the app's session there by its own environment: HC_SESSION names it,
+    # and HC_SOCKET names this pipe, or, with none, its own hc config names no socket and the pipe hc names after its
+    # own USERNAME is this one (as hc and core-socket.ts sessionSocket name it)
+    $connection = [OvisPipePeer]::Open($pipe)
+    if ($null -eq $connection) {
+        Write-Output "could not open $pipe to check its server, so the herdr-core server of session $session is not stopped. $hand"
         exit 0
     }
-    $peerSession = if ($peer.ContainsKey('HC_SESSION') -and $peer['HC_SESSION'].Trim()) { $peer['HC_SESSION'].Trim() } else { 'default' }
-    $serves = $peerSession -ceq $session
-    if ($serves -and $peer.ContainsKey('HC_SOCKET') -and $peer['HC_SOCKET']) { $serves = $peer['HC_SOCKET'] -ieq $pipe }
-    elseif ($serves) {
-        $peerHome = if ($peer.ContainsKey('XDG_CONFIG_HOME') -and $peer['XDG_CONFIG_HOME']) { $peer['XDG_CONFIG_HOME'] } elseif ($peer.ContainsKey('USERPROFILE')) { Join-Path $peer['USERPROFILE'] '.config' } else { '' }
-        $peerUser = if ($peer.ContainsKey('USERNAME')) { $peer['USERNAME'] -replace '[^A-Za-z0-9]', '' } else { '' }
-        $serves = $peerHome -and -not (ConfigMayNameSocket (Join-Path $peerHome 'herdr-core\config.toml')) -and ("\\.\pipe\herdr-core-$peerUser-$session.sock" -ceq $pipe)
-    }
-    if (-not $serves) {
-        Write-Output "the server on $pipe (process $server) does not serve session $session by its own settings, so nothing is stopped"
-        exit 0
-    }
-    # the hc the app's next start of its core runs (packages/hc/app-hc.ts selectedHc): the set bin\hc-current names,
-    # else the copy -Hc names, from before sets
-    $pointer = Join-Path $Data 'bin\hc-current'
-    $plain = { param($path) -not ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) }
-    if ((Test-Path -LiteralPath $pointer -PathType Leaf) -and (& $plain $pointer) -and (Get-Item -LiteralPath $pointer -Force).Length -le 128) {
-        $name = [IO.File]::ReadAllText($pointer).TrimEnd("`n")
-        # only a name the app gives a set, and only a set and hc that are no links (ReparsePoint)
-        if ($name -cmatch '^hc-([0-9]+\.[0-9]+\.[0-9]+|unknown)-[0-9a-f]{8}$') {
-            $folder = Join-Path $Data "bin\$name"
-            $set = Join-Path $folder 'herdr-core.exe'
-            if ((Test-Path -LiteralPath $folder -PathType Container) -and (& $plain $folder) -and (Test-Path -LiteralPath $set -PathType Leaf) -and (& $plain $set)) { $Hc = $set }
+    try {
+        $server = $connection.ServerPid
+        $peer = [OvisPipePeer]::EnvironmentOf($server)
+        if ($null -eq $peer) {
+            Write-Output "could not read which session the server on $pipe (process $server) serves, so the herdr-core server of session $session is not stopped. $hand"
+            exit 0
         }
-    }
-    if (-not (Test-Path -LiteralPath $Hc -PathType Leaf)) {
-        Write-Output "this install has no copy of hc, so the herdr-core server of session $session is not stopped. $hand"
-        exit 0
-    }
-    $env:HC_SESSION = $session
-    $env:HC_SOCKET = $pipe
-    $reply = (& $Hc server stop 2>$null | Out-String)
-    if ($LASTEXITCODE -eq 0 -and $reply.Contains('"stopped":true')) { Write-Output "the herdr-core server of session $session is stopped, with the terminals in it; cores on other sessions keep running" }
-    elseif ($LASTEXITCODE -eq 0 -and $reply.Contains('"stopped":false')) { Write-Output "the herdr-core server of session $session had already ended; nothing was stopped" }
-    else { Write-Output "could not stop the herdr-core server of session $session (exit code $LASTEXITCODE); it may still run. $hand" }
+        $peerSession = if ($peer.ContainsKey('HC_SESSION') -and $peer['HC_SESSION'].Trim()) { $peer['HC_SESSION'].Trim() } else { 'default' }
+        $serves = $peerSession -ceq $session
+        if ($serves -and $peer.ContainsKey('HC_SOCKET') -and $peer['HC_SOCKET']) { $serves = $peer['HC_SOCKET'] -ieq $pipe }
+        elseif ($serves) {
+            $peerHome = if ($peer.ContainsKey('XDG_CONFIG_HOME') -and $peer['XDG_CONFIG_HOME']) { $peer['XDG_CONFIG_HOME'] } elseif ($peer.ContainsKey('USERPROFILE')) { Join-Path $peer['USERPROFILE'] '.config' } else { '' }
+            $peerUser = if ($peer.ContainsKey('USERNAME')) { $peer['USERNAME'] -replace '[^A-Za-z0-9]', '' } else { '' }
+            $serves = $peerHome -and -not (ConfigMayNameSocket (Join-Path $peerHome 'herdr-core\config.toml')) -and ("\\.\pipe\herdr-core-$peerUser-$session.sock" -ceq $pipe)
+        }
+        if (-not $serves) {
+            Write-Output "the server on $pipe (process $server) does not serve session $session by its own settings, so nothing is stopped"
+            exit 0
+        }
+        $hello = $connection.Hello(5000) | ConvertFrom-Json
+        if ($hello.result.generation -ne 1 -or $hello.result.framed -ne $true -or @($hello.result.methods) -notcontains 'server.stop') {
+            Write-Output "the server on $pipe did not answer as a herdr-core that can be stopped, so nothing is stopped. $hand"
+            exit 0
+        }
+        $reply = $connection.Call('server.stop', 5000)
+    } finally { $connection.Dispose() }
+    if ($reply.Contains('"stopped":true')) { Write-Output "the herdr-core server of session $session is stopped, with the terminals in it; cores on other sessions keep running" }
+    elseif ($reply.Contains('"stopped":false')) { Write-Output "the herdr-core server of session $session had already ended; nothing was stopped" }
+    else { Write-Output "could not stop the herdr-core server of session $session; it may still run. $hand" }
 } catch {
     Write-Output "could not check the herdr-core server of this install: $($_.Exception.Message). $hand"
 }
