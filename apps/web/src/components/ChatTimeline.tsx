@@ -399,7 +399,12 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
     const node = scroller.current;
     if (node === null) return;
     const scrolled = () => { if (anchor.current !== null) keep(); };
-    const resized = new ResizeObserver(scrolled);
+    // What the list draws below its measured rows (a header or footer it measures later, room it has not
+    // measured yet) can come after its scroll to the end has landed: the transcript growing follows again.
+    const resized = new ResizeObserver(() => {
+      if (anchor.current !== null) keep();
+      else if (following.current && !manualLayout.current && !selecting.current) followMeasured();
+    });
     const content = node.querySelector<HTMLElement>(".chat-transcript-virtual");
     if (content !== null) resized.observe(content);
     observer.current = resized;
