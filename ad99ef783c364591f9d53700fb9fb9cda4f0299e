@@ -1,21 +1,6 @@
-Red run (recorded 2026-12-11 via dori heavy; no commit rewritten): the four checks of
-bridge-channel-access.test.ts as an out-of-repo probe on this commit's parent product code c50879492 (which wired the
-channel to the server's plain port). Green: bridge-channel-access.test.ts on this commit, 4/4 pass.
+Red run (recorded 2026-12-11 via dori heavy; no commit rewritten): the four handshakes of the "own prologue" test as
+an out-of-repo probe on this commit's parent product code ad99ef783 (its vendored secure-channel.ts has no prologue
+option), outcomes printed for (bridge, bridge), (none, none), (bridge client, relay daemon), (relay client, bridge daemon):
 
-== RED C1: probe on parent product code (c50879492)
-error: expect(received).toBe(expected)
-Expected: "HTTP/1.1 401 Unauthorized"
-Received: "HTTP/1.1 200 OK"
-(fail) H1 bridge side: no one gets in through the channel without the bridge's token [106.83ms]
-error: expect(received).not.toBe(expected)
-Expected: not "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-(fail) H1 app side and H3: the adapter refuses a caller without its own secret, and the bridge's token is never handed out [16.04ms]
-error: expect(received).toBe(expected)
-Expected: 401
-Received: 200
-(fail) plain port: the bridge's token opens nothing there once a channel is served [10.12ms]
-error: expect(received).not.toBe(expected)
-Expected: not "decoy"
-(fail) H2: the channel never reaches another program on the server's port number [17.79ms]
- 0 pass
- 4 fail
+== parent ad99ef783: OUTCOMES ["open","open","open","open"]   (the last two must be refused: red)
+== this commit:      OUTCOMES ["open","open","refused","refused"]; bridge-channel.test.ts "own prologue" 1/1 pass
