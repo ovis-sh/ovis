@@ -100,10 +100,11 @@ async function metrics(page: Page) {
   });
 }
 /**
- * The view rests at the end: there now and in the two frames after. A view a step put at the end at once (the browser
- * clamps it when the content shrinks) has not been heard by the chat yet: its scroll event comes in the next frame and
- * the list hands it to the chat in a frame callback, so a next step taken before then lands in the same event, read
- * as a move the reader made.
+ * The view is within a pixel of the end at three animation frames in a row (it may move with the end between them):
+ * two frame boundaries pass at the end. A view the browser put at the end at once (it clamps it when the content
+ * shrinks) has its scroll event dispatched in the next frame, and the list hands that to the chat in a frame callback;
+ * a next step taken before then lands in the same event, read as a move the reader made. This does not wait for the
+ * transcript to stop changing.
  */
 async function settleBottom(page: Page) {
   await page.waitForFunction(() => {
