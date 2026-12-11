@@ -1591,6 +1591,14 @@ const build = JSON.parse(read("tsconfig.build.json")) as { files?: unknown; refe
 const referencesOf = (project: string, config: { references?: unknown }): string[] =>
   ((config.references ?? []) as { path: string }[]).map(({ path }) => posix.normalize(posix.join(posix.dirname(project), path)));
 /** The options a project of the build adds to what it checks: it writes its declarations under .tsbuild/, never beside the sources. */
+/**
+ * Each environment's package projects: the shared one (FLAVOR) and every package's own (<package>/tsconfig.web.json,
+ * <package>/tsconfig.bun.json) that the build lists, which the shared one leaves out.
+ */
+const PACKAGE_PROJECTS = (Object.keys(FLAVOR) as (keyof typeof FLAVOR)[]).reduce((all, name) => ({
+  ...all,
+  [name]: referencesOf("tsconfig.build.json", build).filter((project) => project === FLAVOR[name] || (project.startsWith(`${packages}/`) && posix.basename(project) === `tsconfig.${name}.json`)),
+}), {} as Record<keyof typeof FLAVOR, string[]>);
 const BUILD_OPTIONS = ["composite", "declaration", "emitDeclarationOnly", "noEmit", "outDir", "rootDir", "tsBuildInfoFile"];
 const builds = (project: string, options: Record<string, unknown> = {}): void => {
   expect(referencesOf("tsconfig.build.json", build), `tsconfig.build.json lists ${project}: bun run typecheck builds it.`).toContain(project);
@@ -1621,20 +1629,30 @@ describe("the packages' projects", () => {
     sources.filter((file) => !isTestCode(file) && !projects.some((files) => files.includes(file)));
 
   it("check the browser's packages without Bun or Node, and Bun's without the DOM", () => {
-    const [browser, bun] = [flavor(FLAVOR.web), flavor(FLAVOR.bun)];
-    for (const [project, config] of [[FLAVOR.web, browser], [FLAVOR.bun, bun]] as const) {
-      builds(project, config.compilerOptions);
-      expect(referencesOf(project, config), `${project} reads the vendor through its built declarations.`).toEqual([VENDOR]);
+    expect(PACKAGE_PROJECTS.web, `tsconfig.build.json lists ${FLAVOR.web}.`).toContain(FLAVOR.web);
+    expect(PACKAGE_PROJECTS.bun, `tsconfig.build.json lists ${FLAVOR.bun}.`).toContain(FLAVOR.bun);
+    for (const [name, projects] of Object.entries(PACKAGE_PROJECTS)) {
+      for (const project of projects) {
+        const config = flavor(project);
+        builds(project, config.compilerOptions);
+        expect(referencesOf(project, config).filter((reference) => reference !== VENDOR && !projects.includes(reference)), `${project} reads the vendor and the other ${name} package projects through their built declarations, and nothing else.`).toEqual([]);
+      }
     }
-    expect([browser.compilerOptions?.lib?.includes("DOM"), browser.compilerOptions?.types?.filter((name) => /^(?:bun|bun-types|node)$/.test(name))], `${FLAVOR.web} has the DOM and no Bun or Node types: a package file the browser imports must not call them.`).toEqual([true, []]);
-    expect([bun.compilerOptions?.lib, bun.compilerOptions?.types], `${FLAVOR.bun} has ES2022 and Bun's types alone: a package file the server or the terminal screen imports must not use document or window.`).toEqual([["ES2022"], ["bun"]]);
+    for (const project of PACKAGE_PROJECTS.web) {
+      const { compilerOptions } = flavor(project);
+      expect([compilerOptions?.lib?.includes("DOM"), compilerOptions?.types?.filter((name) => /^(?:bun|bun-types|node)$/.test(name))], `${project} has the DOM and no Bun or Node types: a package file the browser imports must not call them.`).toEqual([true, []]);
+    }
+    for (const project of PACKAGE_PROJECTS.bun) {
+      const { compilerOptions } = flavor(project);
+      expect([compilerOptions?.lib, compilerOptions?.types], `${project} has ES2022 and Bun's types alone: a package file the server or the terminal screen imports must not use document or window.`).toEqual([["ES2022"], ["bun"]]);
+    }
   });
 
   it("check every package file that is not test code in one environment at least", () => {
     const sources = gitIn(repo, "ls-files", packages).stdout.split("\n").filter((file) => /\.tsx?$/.test(file) && !file.startsWith(`${VENDOR}/`));
     expect(sources.length).toBeGreaterThan(100);
-    fail(unchecked(sources, [checked(FLAVOR.web), checked(FLAVOR.bun)]),
-      `Check these in ${FLAVOR.web} or ${FLAVOR.bun}: a package file each leaves out (its "exclude") is checked in neither environment. Leave a file out only of the environment it cannot run in.`);
+    fail(unchecked(sources, [...PACKAGE_PROJECTS.web, ...PACKAGE_PROJECTS.bun].map((project) => checked(project))),
+      `Check these in a package project of the browser or of Bun (${FLAVOR.web}, ${FLAVOR.bun}, or a package's own tsconfig.web.json or tsconfig.bun.json the build lists): a package file every one leaves out is checked in neither environment. Leave a file out only of the environment it cannot run in.`);
   });
 
   it("finds a package file that both leave out", () => {
@@ -1663,8 +1681,8 @@ describe("the browser typecheck", () => {
       .toEqual(sorted(sources.flatMap((folder) => [`${folder}/**/*.test.ts`, `${folder}/**/*.test.tsx`, `${folder}/**/*.fixture.ts`, `${folder}/**/*.fake.ts`, `${folder}/**/*test-helpers.ts`])));
     expect(config.compilerOptions?.types?.filter((name) => /^(?:bun|bun-types|node)$/.test(name)), "Browser code runs without Bun and Node: keep their types out of tsconfig.web.json.").toEqual([]);
     builds(project, config.compilerOptions);
-    expect(referencesOf(project, config), `${project} reaches the packages only through ${FLAVOR.web}, built without Bun and Node: a browser import of a package file that needs them is refused (TS6307).`)
-      .toEqual([VENDOR, FLAVOR.web]);
+    expect(sorted(referencesOf(project, config)), `${project} reaches the packages only through their browser projects (${FLAVOR.web} and each package's own tsconfig.web.json), built without Bun and Node: a browser import of a package file that needs them is refused (TS6307).`)
+      .toEqual(sorted([VENDOR, ...PACKAGE_PROJECTS.web]));
   });
 });
 

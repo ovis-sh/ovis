@@ -14,6 +14,12 @@
       "path": "./packages/fap-link"
     },
     {
+      "path": "./packages/ghostty-wasm/tsconfig.web.json"
+    },
+    {
+      "path": "./packages/ghostty-wasm/tsconfig.bun.json"
+    },
+    {
       "path": "./apps/web/tsconfig.web.json"
     },
     {
