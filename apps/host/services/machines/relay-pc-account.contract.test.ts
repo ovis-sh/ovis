@@ -8,7 +8,6 @@ import { startBunRelay } from "../../../relay/bun.ts";
 import { FakeAccountService } from "../../../../packages/mux/account-service-fake.ts";
 import { AccountService } from "../../../../packages/account/service.ts";
 import { memoryAccountStore } from "../../../../packages/account/store.ts";
-import { vouchedPcName } from "../../../web/src/lib/account/vouched-pc.ts";
 import type { Machine, RemotePairingRequest } from "../../../../packages/protocol/machines.ts";
 import { importPublicKey } from "../../../../packages/mux/relay-e2ee.ts";
 import { FrameType, PAIR_INTENT_VOUCHED } from "../../../../packages/mux/relay-mux.ts";
@@ -144,9 +143,9 @@ async function start(base: string, pc: unknown) {
   return { status: response.status, body: await response.json() as { ticket: string; key: string; label: string; error?: { code: string } } };
 }
 
-it("adds a PC of the account with one member tap, announces its watch row, and persists after restart", async () => {
+it("adds a PC of the account with nothing to approve, announces its watch row nobody added, and persists after restart", async () => {
   const accountOpensAll = true;
-  const { a, aBase, aState, aRelayIdentity, b, bState, member, keys, service, pc, approver, admit } = await accountPcs({ accountOpensAll });
+  const { a, aBase, aState, aRelayIdentity, b, bState, member, service, pc, admit } = await accountPcs({ accountOpensAll });
   const checked = await post(aBase, "check", { pcs: [pc] });
   expect(await checked.json()).toEqual({ pcs: [{ server_id: pc.server_id, state: "ready" }] });
   const started = await start(aBase, pc);
@@ -166,31 +165,26 @@ it("adds a PC of the account with one member tap, announces its watch row, and p
   const push = await startFakePushService();
   cleanup.push(() => push.stop());
   b.context.services.core.push.subscribe(push.subscription, undefined, member.id);
-  const member0 = await approver();
-  const prompted = remotePrompt(b);
+  // B lets A in on the account's admission alone: nothing is shown to anyone there, on B's own window or on a member's device
+  let shown = false;
+  const approvals = b.context.services.relay.approvals;
+  const stopRemote = approvals.subscribeRemote((list) => { if (list.length > 0) shown = true; });
+  const stopOwn = approvals.subscribe((list) => { if (list.length > 0) shown = true; });
+  cleanup.push(() => { stopRemote(); stopOwn(); });
   const next = lines(await post(aBase, "pair", { ticket: started.body.ticket }));
   expect(await next()).toEqual({ waiting: true });
-  const [request] = await prompted;
-  // The member gets only the proven source identity, never a digit choice or A’s chosen label.
-  expect(request).toMatchObject({ intent: "pc", vouched: true, key: started.body.key, label: aRelayIdentity.server_id });
-  expect(request?.proven_server_id).toBe(aRelayIdentity.server_id);
-  expect(b.context.services.relay.approvals.list()).toEqual([]);
-  if (!request) throw new Error("Missing member prompt");
-  const evidence = { account: ACCOUNT, accountKey: member.relay_public_key, paired: { list: async () => [aRelayIdentity, { server_id: pc.server_id, public_key: pc.server_public_key }].map(identity => ({
-    account: ACCOUNT, public_spki: member.relay_public_key, private_key: keys.privateKey, device_id: member.id,
-    server_id: identity.server_id, server_public_key: identity.public_key, relay: pc.relay, label: "Member phone", account_enrollment: { account: ACCOUNT, state: "complete" },
-  })) } };
-  const shownPc = await vouchedPcName(account, { ...request, through: pc.server_id }, evidence);
-  expect(shownPc).toBe("Source PC");
-  expect(await member0.decide(request.id, "approve")).toBe(200);
   const { machine } = await next();
+  expect(shown).toBe(false);
+  expect(approvals.ownJoins()).toEqual([]);
   expect(machine).toMatchObject({ kind: "relay", name: "Desk", relay: { server_id: pc.server_id } });
 
   const registry = readDeviceRegistry(join(bState, "devices.json"));
   const row = registry.kind === "ok" ? registry.devices.find((device) => device.relay_public_key === started.body.key) : undefined;
-  expect(row).toMatchObject({ label: "Source PC", role: "watch", added_by: member.id });
+  // named as A names itself, as any device that pairs is; added by nobody, since nobody was asked
+  expect(row).toMatchObject({ label: started.body.label, role: "watch" });
   if (!row) throw new Error("Missing vouched WATCH row");
-  const ring = await push.waitFor(({ payload }) => payload.body === "New device paired: Source PC", "member enrollment notification", 5_000);
+  expect(row).not.toHaveProperty("added_by");
+  const ring = await push.waitFor(({ payload }) => payload.body === `New device paired: ${started.body.label}`, "member enrollment notification", 5_000);
   expect(ring.vapidValid).toBe(true);
   expect(row).not.toHaveProperty("account");
   expect(row).not.toHaveProperty("account_add");

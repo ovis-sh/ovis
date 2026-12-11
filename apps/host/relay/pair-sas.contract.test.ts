@@ -896,24 +896,46 @@ test("a PC vouched for is refused by a PC with no drive account member to approv
   expect((await vouched(f, (key) => admit(key))).refused).toBe("auth_failed");
 });
 
-test("a PC vouched for waits for a member as 'pair this PC', and an approval makes a watch row the approver added, no member", async () => {
-  const { f, member, admit } = await joinFixture(Date.now, true);
-  const link = await signedIn(f, member);
-  const prompt = remotePrompt(f);
-  const { p } = await vouched(f, (key) => admit(key));
-  const request = await prompt;
-  // the approver's app is asked to pair this PC only, so it signs no add and introduces nothing
-  expect(request).toMatchObject({ label: request.proven_server_id, intent: "pc", vouched: true, key: p.publicKey });
-  expect(f.app.context.services.relay.approvals.list()).toEqual([]);
-  expect(f.app.context.services.relay.approvals.decide(request.id, true)).toBe(false);
-  expect((await post(link, "/api/relay/pairing", { id: request.id, decision: "approve", proven_server_id: request.proven_server_id, pc_label: "Verified PC" })).status).toBe(200);
+test("a PC vouched for is let in once it confirms, with nothing to approve: a watch row nobody added, shown to nobody", async () => {
+  const { f, admit } = await joinFixture(Date.now, true);
+  const approvals = f.app.context.services.relay.approvals;
+  let shown = false;
+  const stopRemote = approvals.subscribeRemote((list) => { if (list.length > 0) shown = true; });
+  const stopOwn = approvals.subscribe((list) => { if (list.length > 0) shown = true; });
+  try {
+    const { p, refused } = await vouched(f, (key) => admit(key));
+    expect(refused).toBeUndefined();
+    await confirm(p);
+    expect((await bounded(p.inbox.next())).type).toBe(FrameType.AUTH_OK);
+    expect(shown).toBe(false);
+    expect(approvals.ownJoins()).toEqual([]);
+    const registry = readDeviceRegistry(join(f.stateDir, "devices.json"));
+    const row = registry.kind === "ok" ? registry.devices.find((device) => device.relay_public_key === p.publicKey) : undefined;
+    expect(row).toMatchObject({ label: "Mac app", role: "watch" });
+    expect(row).not.toHaveProperty("added_by");
+    expect(row).not.toHaveProperty("account");
+    expect(row).not.toHaveProperty("account_add");
+  } finally { stopRemote(); stopOwn(); }
+});
+
+test("a PC vouched for whose server proof does not hold is refused, and nothing is written", async () => {
+  const { f, admit } = await joinFixture(Date.now, true);
+  const { p, refused } = await askToJoin(f, (key) => admit(key), PAIR_INTENT_VOUCHED, { keys: generateKeyPair(), replay: toBase64Url(randomBytes(64)) });
+  expect(refused).toBeUndefined();
+  expect(await bounded(sessionError(p))).toBe("auth_failed");
+  expect(f.app.context.services.devices.hasKey(p.publicKey)).toBe(false);
+});
+
+test("a PC vouched for is refused once the account no longer confirms this PC's listing, and nothing is written", async () => {
+  const { f, admit } = await joinFixture(Date.now, true);
+  const mailbox = f.app.context.services.accountMailbox;
+  mailbox.listingFresh = () => false;
+  mailbox.confirmsListing = async () => "refused";
+  const { p, refused } = await vouched(f, (key) => admit(key));
+  expect(refused).toBeUndefined();
   await confirm(p);
-  expect((await p.inbox.next()).type).toBe(FrameType.AUTH_OK);
-  const registry = readDeviceRegistry(join(f.stateDir, "devices.json"));
-  const row = registry.kind === "ok" ? registry.devices.find((device) => device.relay_public_key === p.publicKey) : undefined;
-  expect(row).toMatchObject({ label: "Verified PC", role: "watch", added_by: member.id });
-  expect(row).not.toHaveProperty("account");
-  expect(row).not.toHaveProperty("account_add");
+  expect(await bounded(sessionError(p))).toBe("auth_failed");
+  expect(f.app.context.services.devices.hasKey(p.publicKey)).toBe(false);
 });
 
 test("a legacy digit answer for a proven PC counts on its own path only", async () => {
