@@ -102,7 +102,7 @@ jobs:
       - name: Check the release gates on the selected commit
         env:
           SHA: ${{ steps.version.outputs.sha }}
-        run: bun scripts/release-guards.ts --gates-at "$SHA"
+        run: bun scripts/release-guards.ts --gates-at "$SHA" --artifact host,desktop,mobile
       - name: Locate the mobile app in the selected commit
         id: mobile
         env:

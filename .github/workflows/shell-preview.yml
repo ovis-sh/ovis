@@ -37,7 +37,7 @@ jobs:
       - name: Check the release gates on this commit
         env:
           SHA: ${{ github.sha }}
-        run: bun scripts/release-guards.ts --gates-at "$SHA"
+        run: bun scripts/release-guards.ts --gates-at "$SHA" --artifact site
       - run: bun install --frozen-lockfile
       - name: Build the shell
         run: bun run build:shell

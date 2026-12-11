@@ -81,7 +81,7 @@ jobs:
       - name: Check the release gates on this commit
         env:
           SHA: ${{ github.sha }}
-        run: bun scripts/release-guards.ts --gates-at "$SHA"
+        run: bun scripts/release-guards.ts --gates-at "$SHA" --artifact relay
   deploy:
     needs: [validate, gates, changes]
     # a push skips the production environment only when the comparison finished and said deploy=false; a run started

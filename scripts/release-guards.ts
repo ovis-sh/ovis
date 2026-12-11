@@ -3,9 +3,10 @@
  *   bun scripts/release-guards.ts --release X.Y.Z   release.yml preflight: remote-vN must be published from this tree,
  *                                                   its manifest and archives downloadable, not only tagged
  *   bun scripts/release-guards.ts --worker-deployed after `wrangler deploy`: records the Worker in apps/telemetry/deployed.json
- *   bun scripts/release-guards.ts --gates-at <sha>  a workflow that publishes a commit the release check never saw (beta,
- *                                                   the site, previews, remote bundles, the relay): every release gate,
- *                                                   pending ones included, on that commit
+ *   bun scripts/release-guards.ts --gates-at <sha> --artifact <kind>[,<kind>...]
+ *                                                   a workflow that publishes a commit the release check never saw (beta,
+ *                                                   the site, previews, remote bundles, the relay): every release gate that
+ *                                                   applies to a kind it ships, pending ones included, on that commit
  *
  * Reads tags, so a shallow checkout fetches them first (ci.yml does).
  */
@@ -16,7 +17,7 @@ import ts from "typescript-api";
 import { releaseNotes } from "./release-notes.ts";
 import { SUMMARIES_FILE } from "../apps/host/services/updates/release-notes.ts";
 import { discard, readCappedJson, REMOTE_LIMITS, RemoteResponseInvalid, RemoteResponseTooLarge } from "../apps/host/platform/remote-json.ts";
-import { gateProblems, GATES_FILE, missingGates, readGates } from "./release-gates.ts";
+import { type ArtifactKind, gateProblems, GATES_FILE, gatesFor, missingGates, readArtifactKinds, readGates } from "./release-gates.ts";
 
 const root = resolve(import.meta.dir, "..");
 const MACHINES = "packages/protocol/machines.ts";
@@ -176,15 +177,18 @@ export interface Verdict {
   problems: string[];
 }
 
-/** gateProblems over every gate, pending ones included, with each file read from commit `sha`: a release's check for a commit published outside a release. */
-export function gatesAt(cwd: string, sha: string): string[] {
+/**
+ * gateProblems over every gate that applies to one of `kinds`, pending ones included, with each file read from commit
+ * `sha`: a release's check for a commit published outside a release.
+ */
+export function gatesAt(cwd: string, sha: string, kinds: readonly ArtifactKind[]): string[] {
   if (!git(cwd, "rev-parse", "-q", "--verify", `${sha}^{commit}`).ok) throw new Error(`No commit ${sha} in this checkout: fetch it first.`);
   const read = (path: string): string | null => {
     const shown = git(cwd, "show", `${sha}:${path}`);
     return shown.ok ? shown.out : null;
   };
   const gates = read(GATES_FILE);
-  return gateProblems(read, gates === null ? missingGates() : readGates(gates));
+  return gateProblems(read, gatesFor(gates === null ? missingGates() : readGates(gates), kinds));
 }
 
 export function check(cwd: string, publishing: boolean, base?: string): Verdict {
@@ -246,8 +250,9 @@ if (import.meta.main) {
     const sha = args[1] ?? "";
     let problems: string[];
     try {
-      if (sha === "") throw new Error("--gates-at needs the commit to check.");
-      problems = gatesAt(root, sha);
+      if (sha === "" || sha.startsWith("--")) throw new Error("--gates-at needs the commit to check.");
+      if (args[2] !== "--artifact" || args[3] === undefined) throw new Error("--gates-at needs --artifact with the kinds the workflow ships.");
+      problems = gatesAt(root, sha, readArtifactKinds(args[3]));
     } catch (error) {
       problems = [(error as Error).message];
     }
