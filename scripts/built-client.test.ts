@@ -171,7 +171,7 @@ describe("ensureBuiltClient", () => {
         if (done) break;
         out += decoder.decode(value, { stream: true });
       }
-      expect(out, await new Response(child.stderr).text()).toMatch(/^READY /m);
+      expect(out).toMatch(/^READY /m);
       expect(readdirSync(tmp)).toHaveLength(1);
       child.kill(signal);
       await child.exited;
