@@ -343,9 +343,10 @@ function resolveKeys(keys: unknown, arrival: (chord: HerdrChord) => string | nul
       if (field === "command") continue;
       if (chords.length > 0) kept.get(field)!.push({ text: raw.trim(), prefixed: binding.prefixed, range: binding.range, chords });
       if (!written) continue;
-      // a binding that lost all to one holder is named whole; else each digit it lost is named with its own holder
+      // a binding every chord of which lost to one holder is named whole; else each digit it lost is named with its own
+      // holder (a digit herdr refused has herdr's refusal)
       const { prefixed } = binding;
-      if (chords.length === 0 && lost.length > 0 && lost.every(({ holder }) => holder === lost[0]!.holder)) arrivalTaken.push({ action: field, binding: raw.trim(), prefixed, holder: lost[0]!.holder });
+      if (lost.length === items.length && lost.every(({ holder }) => holder === lost[0]!.holder)) arrivalTaken.push({ action: field, binding: raw.trim(), prefixed, holder: lost[0]!.holder });
       else for (const { key, holder } of lost) arrivalTaken.push({ action: field, binding: raw.trim().replace("1..9", key), prefixed, holder });
     }
   };
