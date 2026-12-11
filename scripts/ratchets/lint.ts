@@ -165,6 +165,13 @@ const text = (root: string, file: string): string => {
 const configuredRules = (root: string): string[] =>
   Object.keys((JSON.parse(text(root, ".oxlintrc.json")) as { rules?: Record<string, unknown> }).rules ?? {});
 
+/**
+ * Whether a path from the repository's root is a code file the lint run reads, from package.json's and .oxlintrc.json's
+ * text: in a folder the lint script names, matching none of the ignore patterns. Every reader of a ceiling record
+ * (lint, tighten) holds its keys to it.
+ */
+export const lintReads = (manifest: string, oxlintrc: string): ((file: string) => boolean) => codeIn(lintFolderList(manifest), oxlintrc);
+
 export type Git = (...args: string[]) => { status: number | null; stdout: string; stderr: string };
 
 /** git in the checkout at `root`. */
@@ -206,7 +213,7 @@ export function baseRecord(path: string, env: Record<string, string | undefined>
  */
 export function ceilingsAt(root: string, rules: readonly Rule[] = oxlintRules(), base: (record: string) => BaseRecord = (record) => baseRecord(record, process.env, gitAt(root))): Held[] {
   const configured = configuredRules(root);
-  const reads = codeIn(lintFolderList(text(root, "package.json")), text(root, ".oxlintrc.json"));
+  const reads = lintReads(text(root, "package.json"), text(root, ".oxlintrc.json"));
   return CEILINGS.map(({ record, category }) => ({ record, codes: ceilingCodes(rules, category, configured), counts: readCeilingRecord(text(root, record), record, reads), introduced: base(record) === "introduced", exists: (file) => existsSync(join(root, file)) }));
 }
 

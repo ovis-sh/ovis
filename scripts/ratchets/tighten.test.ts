@@ -182,8 +182,10 @@ describe("the tighten command line", () => {
   });
 
   /** A repository of four records in memory, measured as `now` says, and the writes the command line makes. */
-  const memory = (now: { lengths: Map<string, number>; violations: Record<string, number> }, extra: Record<string, string> = {}) => {
+  const memory = (now: { lengths: Map<string, number>; violations: Record<string, number>; lintCorrectness?: Record<string, number> }, extra: Record<string, string> = {}) => {
     const files: Record<string, string> = {
+      "package.json": JSON.stringify({ scripts: { lint: "bun scripts/ratchets/lint.ts --type-aware src" } }),
+      ".oxlintrc.json": JSON.stringify({ ignorePatterns: ["src/vendor/**"] }),
       [LONG_FILES]: recordText({ limit: 1500, roles: ["host"], files: { "a.ts": 2000 } }),
       [VIOLATIONS]: recordText({ "v.ts": 2 }),
       [AGENT_FOLDERS]: recordText({}),
@@ -196,7 +198,7 @@ describe("the tighten command line", () => {
     const io = {
       read: (path: string) => { if (!(path in files)) throw new Error(`no file ${path}`); return files[path]!; },
       write: (path: string, text: string) => { writes.push(path); files[path] = text; },
-      measure: () => ({ ...now, agentFolders: {}, suppressions: {}, lintCorrectness: {}, cycles: [] }),
+      measure: () => ({ lintCorrectness: {}, ...now, agentFolders: {}, suppressions: {}, cycles: [] }),
       inRepo: (path: string) => path in files && !path.startsWith("/out/"),
     };
     return { files, writes, io };
@@ -239,6 +241,17 @@ describe("the tighten command line", () => {
     const { writes, io } = memory({ lengths: new Map([["a.ts", 1900]]), violations: {} }, { [LINT_CORRECTNESS]: '{"l.ts": "9"}' });
     expect(() => runCli([], io)).toThrow("is no count");
     expect(writes).toEqual([]);
+  });
+
+  it("refuses a lint-correctness.json entry the lint run does not read, held or not, and keeps a held code file's entry", () => {
+    for (const file of ["docs/a.md", "src/vendor/x.ts", "other/a.ts"]) {
+      const { writes, io } = memory({ lengths: new Map([["a.ts", 1900]]), violations: {} }, { [LINT_CORRECTNESS]: JSON.stringify({ [file]: 1 }), "/out/keep.txt": `${file}\n` });
+      expect(() => runCli(["--keep", "/out/keep.txt"], io)).toThrow("no code file the lint run reads");
+      expect(writes).toEqual([]);
+    }
+    const { files, io } = memory({ lengths: new Map([["a.ts", 2000]]), violations: { "v.ts": 2 }, lintCorrectness: { "src/a.ts": 1, "src/b.ts": 1 } }, { [LINT_CORRECTNESS]: recordText({ "src/a.ts": 3, "src/b.ts": 2 }), "/out/keep.txt": "src/a.ts\n" });
+    runCli(["--keep", "/out/keep.txt"], io);
+    expect(JSON.parse(files[LINT_CORRECTNESS]!)).toEqual({ "src/a.ts": 3, "src/b.ts": 1 });
   });
 
   it("writes only the records that changed", () => {
