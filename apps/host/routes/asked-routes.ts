@@ -15,7 +15,7 @@ import { ovisWriter, promptAgent } from "../terminal/input-ledger.ts";
 import { handlePlanRequest } from "./plan-routes.ts";
 import { handleArtifactsRequest } from "../agents/claude/claude-artifacts.ts";
 import { handleBtwRequest } from "../agents/omp/omp-btw.ts";
-import { paneTranscript } from "../panes/conversation.ts";
+import { paneTranscript } from "../panes/transcript-paths.ts";
 import { ConversationNotStarted, ConversationUnavailable } from "../agents/common/conversation-shared.ts";
 import { catalogLocate, handleSideQuestionRequest } from "../panes/side-question.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
