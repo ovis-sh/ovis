@@ -54,9 +54,6 @@ export class HcError extends Error {
 /** An error answer from the core, rather than a local failure to receive the answer. */
 export class HcReplyError extends HcError {}
 
-/** Whether a failed call was hc's own answer (a refusal, a cancel it acknowledged), not this side's timeout or a line that went. */
-export const hcAnswered = (error: unknown): boolean => error instanceof HcReplyError;
-
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
 const EMPTY_BYTES = new Uint8Array(0);
@@ -208,10 +205,9 @@ export interface Channel {
    * attach answer confirmed it, as hc's protocol requires before a client may send the kind.
    */
   readonly automaticInput: boolean;
-  /** false: the line took none of it (the stream or the line is gone, or its transport refused the write) */
-  write: (payload: Uint8Array | string) => boolean;
+  write: (payload: Uint8Array | string) => void;
   /** Bytes no person typed (FRAME_AUTOMATIC_INPUT): FRAME_AUTOMATIC_INPUT where confirmed, else plain DATA as before. */
-  writeAutomatic: (payload: Uint8Array | string) => boolean;
+  writeAutomatic: (payload: Uint8Array | string) => void;
   /** the viewer's grid; hc takes it as the terminal's size, this being the last active viewer */
   resize: (cols: number, rows: number) => void;
   credit: (bytes: number) => void;
@@ -220,11 +216,11 @@ export interface Channel {
   /** what the viewer's own terminal looks like (hc's `Display`: `fg`, `bg`, `cursor` as `#rrggbb`, `cell` in pixels) */
   facts: (display: Record<string, unknown>) => void;
   /**
-   * Detaches; settles once hc answered with its own CLOSE (true: what was written before has gone in) or the
-   * line ended (false: nothing says it did). A CLOSE hc leaves unanswered past the connection's timeout ends the line
-   * (`timeout`): hc lets go of every viewer on a connection that went, so no next attach overlaps this one.
+   * Detaches; settles once hc answered with its own CLOSE (what was written before has gone in) or the
+   * line ended. A CLOSE hc leaves unanswered past the connection's timeout ends the line (`timeout`):
+   * hc lets go of every viewer on a connection that went, so no next attach overlaps this one.
    */
-  close: () => Promise<boolean>;
+  close: () => Promise<void>;
 }
 
 interface PendingCall {
@@ -237,14 +233,13 @@ interface PendingCall {
 
 interface OpenChannel {
   handlers: ChannelHandlers;
-  /** this side sent CLOSE: hc's answering CLOSE settles it (true), or the line's end (false); the stream's last bytes go unheard */
-  closing?: (answered: boolean) => void;
+  /** this side sent CLOSE: hc's answering CLOSE settles it, and the stream's last bytes go unheard */
+  closing?: () => void;
 }
 
 export interface HcTransport {
   readable: ReadableStream<Uint8Array>;
-  /** false: the transport refused the bytes (its process went); undefined or true: it took them */
-  write: (bytes: Uint8Array) => boolean | void;
+  write: (bytes: Uint8Array) => void;
   exited: Promise<unknown>;
   kill: () => void;
   /**
@@ -320,8 +315,12 @@ export class HcConnection {
       channel: {
         id,
         automaticInput,
-        write: (payload) => live() && line.transport.write(encodeFrame(id, FRAME_DATA, payload)) !== false,
-        writeAutomatic: (payload) => live() && line.transport.write(encodeFrame(id, automaticInput ? FRAME_AUTOMATIC_INPUT : FRAME_DATA, payload)) !== false,
+        write: (payload) => {
+          if (live()) line.transport.write(encodeFrame(id, FRAME_DATA, payload));
+        },
+        writeAutomatic: (payload) => {
+          if (live()) line.transport.write(encodeFrame(id, automaticInput ? FRAME_AUTOMATIC_INPUT : FRAME_DATA, payload));
+        },
         resize: (cols, rows) => {
           if (!live()) return;
           const grid = new Uint8Array(4);
@@ -341,16 +340,16 @@ export class HcConnection {
         },
         close: () => {
           const open = line.channels.get(id);
-          if (line.dead || !open) return Promise.resolve(false);
+          if (line.dead || !open) return Promise.resolve();
           if (open.closing) {
-            const { promise, resolve } = Promise.withResolvers<boolean>();
+            const { promise, resolve } = Promise.withResolvers<void>();
             const before = open.closing;
-            open.closing = (answered) => { before(answered); resolve(answered); };
+            open.closing = () => { before(); resolve(); };
             return promise;
           }
-          const { promise, resolve } = Promise.withResolvers<boolean>();
+          const { promise, resolve } = Promise.withResolvers<void>();
           const timer = setTimeout(() => this.end(line, "timeout", "hc did not answer a CLOSE"), this.timeoutMs);
-          open.closing = (answered) => { clearTimeout(timer); resolve(answered); };
+          open.closing = () => { clearTimeout(timer); resolve(); };
           line.transport.write(encodeFrame(id, FRAME_CLOSE, new Uint8Array(0)));
           return promise;
         },
@@ -493,7 +492,7 @@ export class HcConnection {
       }
     } else if (frame.kind === FRAME_CLOSE) {
       line.channels.delete(frame.channel);
-      open.closing?.(true);
+      open.closing?.();
       open.handlers.onClose(parseReason(frame.payload));
     }
   }
@@ -556,7 +555,7 @@ export class HcConnection {
       const channels = [...line.channels.values()];
       line.channels.clear();
       for (const open of channels) {
-        open.closing?.(false);
+        open.closing?.();
         open.handlers.onClose({ reason: "connection_lost" });
       }
       try { line.transport.kill(); } catch { }

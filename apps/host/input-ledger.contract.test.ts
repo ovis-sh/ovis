@@ -67,14 +67,14 @@ class Viewer {
 
 const foreign = (frames: Output[]) => frames.map((frame) => frame.writes?.foreign);
 /**
- * A viewer's own key, as its stamps tell it: the frame that carries the echo is evidence and clean, and no frame says
- * anyone else wrote. Bytes a buffer held from a read before the key go as frames of their own, which may be unknown.
+ * A viewer's own key, as its stamps tell it: no frame says anyone else wrote, and the echo is unknown (no stamp says
+ * only this viewer wrote).
  */
 const ownEcho = (frames: Output[]) => ({
   echo: frames.at(-1)?.writes,
   knownForeign: frames.some((frame) => frame.writes?.foreign === true && frame.writes.unknown !== true),
 });
-const CLEAN_OWN = { echo: { through: expect.any(Number), foreign: false }, knownForeign: false };
+const OWN = { echo: { through: expect.any(Number), foreign: true as const, unknown: true as const }, knownForeign: false };
 
 let pane: string;
 
@@ -110,14 +110,14 @@ it("stamps each viewer's output with whether anyone else's write went in before 
   // C's own key: never foreign to C, foreign to D
   let [cMark, dMark] = [c.frames.length, d.frames.length];
   c.type(pane, "a");
-  expect(ownEcho(await c.echoed(cMark, "a"))).toEqual(CLEAN_OWN);
+  expect(ownEcho(await c.echoed(cMark, "a"))).toEqual(OWN);
   expect(foreign(await d.echoed(dMark, "a"))).toContain(true);
 
   // D's key: foreign to C, and D's own range has moved past C's key
   [cMark, dMark] = [c.frames.length, d.frames.length];
   d.type(pane, "b");
   expect(foreign(await c.echoed(cMark, "b"))).toContain(true);
-  expect(ownEcho(await d.echoed(dMark, "b"))).toEqual(CLEAN_OWN);
+  expect(ownEcho(await d.echoed(dMark, "b"))).toEqual(OWN);
 
   // a write through the HTTP pane route is no viewer's typing
   [cMark, dMark] = [c.frames.length, d.frames.length];
@@ -130,7 +130,7 @@ it("stamps each viewer's output with whether anyone else's write went in before 
   cMark = c.frames.length;
   c.type(pane, "z");
   const own = await c.echoed(cMark, "z");
-  expect(ownEcho(own)).toEqual(CLEAN_OWN);
+  expect(ownEcho(own)).toEqual(OWN);
   expect(Math.min(...own.map((frame) => frame.writes!.through))).toBeGreaterThan(joined!.writes!.through);
 
   // a viewer joining now replays a screen others wrote into

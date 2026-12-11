@@ -15,8 +15,6 @@ class FakeCore implements HcTransport {
   readonly exited = Promise.withResolvers<unknown>().promise;
   readonly sent: Frame[] = [];
   killed = false;
-  /** hc's line takes no more: each write is refused, as a transport whose child went refuses it */
-  refusing = false;
   attachParams: Record<string, unknown> | null = null;
   private controller!: ReadableStreamDefaultController<Uint8Array>;
   private plain = true;
@@ -40,15 +38,13 @@ class FakeCore implements HcTransport {
     return this.asked.promise;
   }
 
-  write(bytes: Uint8Array): boolean {
-    if (this.refusing) return false;
+  write(bytes: Uint8Array): void {
     if (this.plain) {
       this.plain = false;
       this.controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ id: 0, jsonrpc: "2.0", result: { generation: 1, framed: true, version: "0.1.14", core: { id: "c1", name: "lab" }, features: this.options.features ?? ["framed", "attach"] } })}\n`));
-      return true;
+      return;
     }
     this.frames(bytes);
-    return true;
   }
 
   kill(): void {
@@ -505,7 +501,6 @@ describe("CoreAttachSession hand-over", () => {
   /** A hand-off that notes `label` when the session tells it the bytes reached hc's channel. */
   const hand = (events: string[], label: string) => ({
     now: () => { events.push(label); },
-    lost: () => { events.push(`lost ${label}`); },
     begin: (): (() => void) => { throw new Error("an attach write reaches hc's channel whole, never held"); },
   });
 
@@ -534,15 +529,4 @@ describe("CoreAttachSession hand-over", () => {
     expect(session.typeLiterally("y", hand(events, "closed"))).toBe(false);
     expect(events).toEqual([]);
   });
-});
-
-// finding 7: bytes the line refused never reached hc
-it("tells no hand-over for bytes hc's line refused", async () => {
-  const { core, session } = attach();
-  session.write("a");
-  await core.until(FRAME_DATA, 1);
-  const events: string[] = [];
-  core.refusing = true;
-  session.write("x", false, { now: () => { events.push("now"); }, lost: () => { events.push("lost"); }, begin: () => () => {} });
-  expect(events).toEqual([]);
 });

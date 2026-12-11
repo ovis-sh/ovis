@@ -50,25 +50,15 @@ function connect(bin: string, env: Record<string, string>): HcTransport {
   } catch (error) {
     throw new HcError("closed", `hc could not be started (${bin}): ${error instanceof Error ? error.message : String(error)}`);
   }
-  // a write the child refused, at once or later: what was handed meanwhile may not have gone in, so the line ends
-  // (`exited`) and refuses every write after it, never taking bytes it cannot deliver
-  let refused = false;
-  const refuse = () => {
-    if (refused) return;
-    refused = true;
-    child.kill();
-  };
   return {
     readable: child.stdout,
     write: (bytes) => {
-      if (refused) return false;
+      // a child that just exited takes no more: its end is reported through `exited`
       try {
-        Promise.resolve(child.stdin.write(bytes)).catch(refuse);
-        Promise.resolve(child.stdin.flush()).catch(refuse);
-        return true;
+        Promise.resolve(child.stdin.write(bytes)).catch(() => {});
+        Promise.resolve(child.stdin.flush()).catch(() => {});
       } catch {
-        refuse();
-        return false;
+        /* the line ends on `exited` */
       }
     },
     exited: child.exited,
@@ -101,11 +91,8 @@ function afterStart(opening: Promise<HcTransport>): HcTransport {
     readable,
     ready,
     write: (bytes) => {
-      if (open) return open.write(bytes);
-      if (killed) return false;
-      // held until the core is up; a start that fails ends the line, so nothing held is typed
-      waiting.push(bytes);
-      return true;
+      if (open) open.write(bytes);
+      else if (!killed) waiting.push(bytes);
     },
     exited,
     kill: () => {

@@ -125,28 +125,23 @@ Claude Code's `/model` and `/effort` lines are recorded too. Server code writes 
 `agentStart`, and a sink (an hc channel write, `terminal.send`, `terminal.keys`, an attach write)
 that tells no hand-off.
 
-A server advertising `input-ledger` stamps each `pty-data` frame with `writes: { through, foreign }`
-or `writes: { through, foreign: true, unknown: true }`. `through` is the pane's number at the PTY read the output
-came from. Every stamp goes through one rule (`InputLedger.evidence`): a frame says `foreign: false` only on positive
-evidence, and anything uncertain is `unknown`. Evidence needs all of these:
+A server advertising `input-ledger` stamps each `pty-data` frame with one of two stamps. `through` is the
+pane's write number at the PTY read the output came from.
 
-- the frame's bytes were read in one interval across which the pane's ledger did not change. A batch, a merge or a
-  split character that joins reads from both sides of a write is unknown.
-- no hand-over, the viewer's own or anyone else's, was open during that interval. A held `terminal.send` or
-  `terminal.keys`, or a herdr request not yet answered, is no evidence until its outcome is known.
-- every write in the range has a known outcome. A real reply, or a cancel hc acknowledged, closes a hand-over. A local
-  timeout, a line that went, or a write herdr took only in part is lost: the pane stays unknown until a hand-over begun
-  after it is answered (or, for a lost attach line, until a fresh attach), and a range holding it stays unknown.
-- the pane has a ledger entry in this bridge process, the range is inside the writes kept (256 per pane), and the
-  frame is no replay or first paint: those draw the terminal's history, written before this server ran, under another
-  pane id, or by writers the ledger cannot see.
-- the frame came from a PTY read. The bridge's own output (a question to the viewer's terminal) carries no stamp and
-  moves no watermark, and a mirror's screen read across a change of the ledger is unknown.
+- `writes: { through, foreign: true }`: a write by someone other than this connection was handed to the pane since
+  the connection's previous frame. That's known. A server-side write counts as foreign even for the connection that
+  asked for it, because the composer types text that connection never saw as keystrokes. A held write (a
+  `terminal.send` hc may hold behind a typed draft, a herdr request until it answers) is recorded where it's handed
+  and again when the owner answers, so output read either side of the hold sees it.
+- `writes: { through, foreign: true, unknown: true }`: the server can't tell. No other writer's write was recorded
+  in the range, or the frame is a replay or a first paint (those draw the terminal's history, written before this
+  server ran, under another pane id, or by writers the ledger can't see), or the server has no record of the pane.
 
-When the range is evidence, `foreign` is true if any write in it was not the connection's own typing. A server-side
-write counts as foreign even for the connection that asked for it: the composer types text that connection never saw as
-keystrokes. A page keeps a stamp only for a pane it has attached, drops it on detach, and keeps the last stamp across a
-frame that carries none.
+No stamp says that only this connection wrote. A client treats both stamps as foreign and neither as proof that a write
+of its own reached the pane: that guarantee belongs to the typing lease at the write gate (#6327 step 2). The rule
+lives in one place, `InputLedger.stamp`. The bridge's own output (a question to the viewer's terminal) carries no
+stamp and moves no watermark. A page keeps a stamp only for a pane it has attached, drops it on detach, ignores output
+that arrives after the detach, and keeps the last stamp across a frame that carries none.
 
 Through another PC, a forwarding PC passes the stamps on unchanged and adds its mark,
 `input_ledger_hops`, to the features and snapshot frames when the PC behind it lists

@@ -5,7 +5,7 @@ import { basename, isAbsolute, relative, sep } from "node:path";
 import { descendantProcesses, windowsProcessTable } from "../platform/windows-processes.ts";
 import { jobProcessesBelow } from "../platform/foreground-job.ts";
 import { PAINT_END } from "./attach-session.ts";
-import { type Channel, type HcConnection, HcError, HcReplyError, hcAnswered } from "../../../packages/hc/connection.ts";
+import { type HcConnection, HcError, HcReplyError } from "../../../packages/hc/connection.ts";
 import { foreignLayout, OVIS_LAYOUT_DOC, type PaneDirection } from "../../../packages/hc/layout-doc.ts";
 import { AGENT_LABELS, isCmdProcess, isHermesInstalledLauncher, SHELL_AGENT_KINDS } from "../../../packages/hc/agent-identity.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
@@ -13,7 +13,7 @@ import { isRecord } from "../../../packages/hc/record.ts";
 import { agentInfoOf, agyPlanReview, coreHost, type FirstTurn, type SessionOf, type HcTerminal, hcKeyName, HERDR_PROTOCOL, keyBytes, LAYOUT_DOC, OTHER_WORKSPACE_ID, processInfoOf, runsCommandString, SPACE_LABEL, TAB_LABEL, WORKSPACE_NAME_LABEL } from "../../../packages/hc/snapshot.ts";
 import { restoreScreenSupported } from "./restore-screen.ts";
 import { AdapterError } from "../../../packages/hc/errors.ts";
-import { type HandOff, handOverHeld, UNNAMED } from "../herdr/channel.ts";
+import { type HandOff, handOver, handOverHeld, UNNAMED } from "../herdr/channel.ts";
 import { layoutCalls, LayoutStore, moveBesideEdit, newLayoutId, ownsLayout, ratioEdit, readCore, RESIZE_STEP, resizeEdit, swapEdit, zoomEdit } from "../../../packages/hc/layout-ops.ts";
 import { checkoutHolding, defaultCheckoutPath, factsOf, git, gitDirIdentity, labeledWorktree, realPath, type Checkout, type Repository, repositoryOf, type RepositoryReads, WORKTREE_LABEL, WorktreeError, worktreeFolder, worktreeLabel } from "../../../packages/hc/worktrees.ts";
 import type { PaneInfo, SessionSnapshot, WorkspaceWorktreeInfo } from "../../../packages/protocol/runtime-api.ts";
@@ -23,16 +23,6 @@ import { AGENT_COMMANDS, AGENT_START_MS, alternateScreenAt, CHECKOUT_FACTS_MS, C
 import type { AdapterOptions } from "./core-wire.ts";
 
 interface Request { method: string; params: Record<string, unknown>; handOff?: HandOff | undefined }
-
-/** hc's line took none of a typed write: nothing went in, an outcome as known as hc's own answer. */
-class NothingTyped extends Error {}
-
-/** Typed bytes are in once hc answered the CLOSE that follows them; a line that went first leaves their outcome lost. */
-async function typedThrough(channel: Channel, took: boolean): Promise<void> {
-  if (await channel.close()) return;
-  throw took ? new HcError("closed", "hc's line went before it answered the close after the typed bytes") : new NothingTyped("hc's line took none of the typed bytes");
-}
-const typedAnswered = (error: unknown): boolean => hcAnswered(error) || error instanceof NothingTyped;
 type Reply = { result: unknown } | { error: { code: string; message: string } };
 
 export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (live: ReadonlySet<string>) => void, options: AdapterOptions, layoutChanged: () => void, places: PanePlaces, sessionOf?: SessionOf): (request: Request) => Promise<Reply> {
@@ -219,8 +209,8 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
   /**
    * Bytes typed into the terminal, as a person at it would: over an attach at the grid hc says the
    * terminal has (a viewer that typed sets the size, so it must set this one), answered once hc
-   * took the close that follows them, so what the caller does next comes after the bytes. `hand` is held from the
-   * channel's write, once the attach opened, until hc answered that close.
+   * took the close that follows them, so what the caller does next comes after the bytes. `hand` is told
+   * where the channel takes them, once the attach opened.
    */
   const type = async (paneId: string, bytes: string, hand: HandOff, automatic = false): Promise<void> => {
     const record = await terminal(paneId);
@@ -228,7 +218,8 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     // resized since it was looked up: type at the size it has now
     const now = result.terminal;
     if (now && (now.cols !== record.cols || now.rows !== record.rows)) channel.resize(now.cols, now.rows);
-    await handOverHeld(hand, () => typedThrough(channel, automatic ? channel.writeAutomatic(bytes) : channel.write(bytes)), typedAnswered);
+    handOver(hand, () => automatic ? channel.writeAutomatic(bytes) : channel.write(bytes));
+    await channel.close();
   };
 
   /**
@@ -555,7 +546,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         const sendRun = async () => {
           if (typed) { await type(paneId, typed, hand, params["automatic"] === true); typed = ""; }
           // hc holds a named key until nobody has typed for a moment (#6311): held until it answers
-          if (named.length > 0) { await handOverHeld(hand, () => hc.call("terminal.keys", { terminal: paneId, keys: named }), hcAnswered); named = []; }
+          if (named.length > 0) { await handOverHeld(hand, () => hc.call("terminal.keys", { terminal: paneId, keys: named })); named = []; }
         };
         for (const key of keys) {
           const bytes = keyBytes(key);
@@ -582,7 +573,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         const draftHeld = new AbortController();
         const asked = setTimeout(() => draftHeld.abort(), DRAFT_HOLD_MS);
         try {
-          await handOverHeld(hand, () => hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, 30_000, draftHeld.signal), hcAnswered);
+          await handOverHeld(hand, () => hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, 30_000, draftHeld.signal));
         } catch (error) {
           if (error instanceof HcReplyError && error.kind === "cancelled") throw new AdapterError("input_draft", AGENT_INPUT_DRAFT_MESSAGE);
           throw error;

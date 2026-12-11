@@ -2,7 +2,7 @@ import type { HerdrPane, ServerMessage, SessionSnapshot } from "../../../package
 import { AttachOutputTail, AttachReverseVideo, AttachStartupProbes, isTakeoverExit } from "../terminal/attach-output.ts";
 import { AttachBatch } from "./attach-batch.ts";
 import { checkedHerdrSocket, faultOf, HerdrError, type HerdrFailureView, herdrSocketPath, paneRead, sessionSnapshot } from "../herdr/client.ts";
-import { inputLedger, joinReads, type ReadMark, sendText, uncertain } from "../terminal/input-ledger.ts";
+import { inputLedger, type Read, sendText } from "../terminal/input-ledger.ts";
 import type { WindowsControl } from "../terminal/windows-control.ts";
 import { CoreAttachSession } from "../herdr-core/attach-session.ts";
 import { coreConnection, HC_MOVED, hcBin } from "../herdr-core/runtime.ts";
@@ -212,8 +212,9 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
   isStopped: () => boolean;
   closeAttachment: (paneId: string) => void;
   broadcast: (paneId: string, message: ServerMessage) => void;
-  /** `read`: the input ledger's read of the PTY reads the output came from, a replay, or null for the bridge's own output */
-  sendOutput: (client: Client, paneId: string, data: string, read: ReadMark | "replay" | null) => void;
+  /** `read`: the input ledger's number at the PTY read the output came from, or a replay of what was read before */
+  /** `read`: where the output came from (InputLedger's Read); null for the bridge's own output, sent unstamped */
+  sendOutput: (client: Client, paneId: string, data: string, read: Read | null) => void;
   reconcileOutput: (paneId: string) => void;
   holdPendingPane: (paneId: string, fault: { code: string; message: string }) => void;
   inputReady: (paneId: string) => void;
@@ -283,7 +284,7 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
         read: async () => (await paneRead({ paneId, source: "visible", format: "ansi" })).text,
         retryRead: () => !!attachment.fit?.lease?.granted,
         write: (data, writer) => sendText(writer, paneId, data),
-        mark: () => inputLedger.read(paneId),
+        mark: () => inputLedger.mark(paneId),
         onData: (frame, read) => {
           if (attachments.get(paneId) !== attachment) return;
           const recipients = attachment.fit?.lease?.granted ? attachment.fit.passiveMirrors : attachment.clients;
@@ -311,7 +312,7 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
     // transcript matches): an attach that races one, typically a phone reconnecting just as
     // Codex finished an answer, is started again for the same clients, for as long as such
     // a read can last, instead of ending their terminal.
-    const forward = (data: string, read: ReadMark | null): void => {
+    const forward = (data: string, read: Read | null): void => {
       if (attachments.get(paneId) !== attachment) return;
       attachment.replay.append(data);
       for (const client of attachment.clients) sendOutput(client, paneId, data, read);
@@ -348,8 +349,6 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
     let recoveryRetries = 0;
     const start = (): HerdrAttach | CoreAttachSession => {
       const onCore = capabilities().attach === "hc";
-      // a fresh attach: a line lost before it no longer holds the pane's reads (its writes' ranges stay unknown)
-      inputLedger.recover(paneId);
       let takingOver = mayTakeOver(takeover) ? takeover : null;
       takeover = null;
       trying = true;
@@ -366,46 +365,23 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
       const outputTail = new AttachOutputTail();
       let tailTimer: ReturnType<typeof setTimeout> | undefined;
       let tailDeadline: number | null = null;
-      // herdr's attach (herdr-core's batch joins its own): each read by the stretch of the stream it carried, which the
-      // buffers below delay and pass on in order (the hold until ready, a possible refusal, a takeover's words, a cut
-      // style). A frame carries the reads of every stretch it holds, joined; chars past what was read are uncertain.
-      const reads: { from: number; to: number; read: ReadMark }[] = [];
+      // herdr's attach (herdr-core's batch keeps each chunk's own): the ledger's number at each read, by where its bytes
+      // end in the stream the buffers below delay and pass on in order (the hold until ready, a possible refusal, a
+      // takeover's words, a cut style). A frame carries the number of the read its newest byte came in, never one read
+      // after it; bytes a buffer drops only make `shownChars` lag, which gives an older number. Bytes read before the
+      // attach is ready are herdr's paint of the terminal's history.
+      const reads: { end: number; mark: Read }[] = [];
       let readChars = 0;
       let shownChars = 0;
-      let framedTo = 0;
-      const framed = (to: number): ReadMark => {
-        while (reads.length > 0 && reads[0]!.to <= framedTo) reads.shift();
-        let joined: ReadMark | null = null;
-        for (const stretch of reads) if (stretch.from < to) joined = joinReads(joined, stretch.read);
-        const now = inputLedger.read(paneId);
-        const read = joined === null || to > readChars ? uncertain(joinReads(joined, now)!) : joined;
-        framedTo = to;
-        return read;
-      };
-      // where a frame from `at` to `end` would join a read to one made after a write: bytes a buffer held from the earlier
-      // read go as their own frame, so the later read's can be evidence. Reads with no write between them (a paint's
-      // many reads, a burst) stay one frame
-      const cutAt = (at: number, end: number): number | null => {
-        let previous: ReadMark | null = null;
-        for (const stretch of reads) {
-          if (stretch.to <= at) continue;
-          if (stretch.from >= end) break;
-          if (previous !== null && previous.seq !== stretch.read.seq && stretch.from > at) return stretch.from;
-          previous = stretch.read;
-        }
-        return null;
+      const readAt = (end: number): Read => {
+        while (reads.length > 1 && reads[0]!.end < end) reads.shift();
+        return reads[0]?.mark ?? inputLedger.mark(paneId);
       };
       // drawn bytes only: readiness, refusals and takeovers are read from the attach's own
       const show = (data: string): void => {
-        for (let from = 0; from < data.length;) {
-          const at = shownChars;
-          const cut = cutAt(at, at + data.length - from);
-          const piece = data.slice(from, cut === null ? data.length : from + cut - at);
-          from += piece.length;
-          shownChars += piece.length;
-          const drawn = reverseVideo ? reverseVideo.push(piece) : piece;
-          if (drawn) forward(drawn, framed(shownChars - (reverseVideo?.cut ?? 0)));
-        }
+        shownChars += data.length;
+        const drawn = reverseVideo ? reverseVideo.push(data) : data;
+        if (drawn) forward(drawn, readAt(shownChars - (reverseVideo?.cut ?? 0)));
       };
       const flushTail = (taken = false): void => {
         clearTimeout(tailTimer);
@@ -413,7 +389,7 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
         const data = outputTail.flush(taken);
         if (data) show(data);
         const cut = reverseVideo?.flush();
-        if (cut) forward(cut, framed(shownChars));
+        if (cut) forward(cut, readAt(shownChars));
       };
       const publish = (data: string): void => {
         clearTimeout(tailTimer);
@@ -498,8 +474,6 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
       const ended = (code: number | null): void => {
         if (endedOnce) return;
         endedOnce = true;
-        // hc's line went (no exit code): what this attach handed it may never have gone in
-        if (onCore && code === null) inputLedger.lose(paneId);
         history?.end();
         trying = false;
         clearTimeout(holdTimer);
@@ -710,10 +684,8 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
             data = taken.output;
           } else data = (probes?.flush() ?? "") + data;
           if (!data) return;
-          // read before the attach is ready: the screen herdr paints, the terminal's history
-          const read = inputLedger.read(paneId);
-          reads.push({ from: readChars, to: readChars + data.length, read: held !== null ? uncertain(read) : read });
           readChars += data.length;
+          reads.push({ end: readChars, mark: held !== null ? "paint" : inputLedger.mark(paneId) });
           output = (output + data).slice(-1024);
           if (held === null) return guard(data);
           noteResize();
@@ -754,8 +726,8 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
               held = null;
               took();
             }
-            // the bridge's own question to the viewer's terminal is no PTY read: it carries no read and spends none
-            history.push(data, fromCore ? inputLedger.read(paneId) : null);
+            // the bridge's own question to the viewer's terminal is no PTY read: it goes unstamped and moves no watermark
+            history.push(data, fromCore ? inputLedger.mark(paneId) : null);
             // A display query does not replace the old screen. Publish the actual replacement
             // bytes before its ready transition, both to current viewers and to the replay tail.
             if (recovering && fromCore) {

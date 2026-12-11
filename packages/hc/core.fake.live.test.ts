@@ -568,7 +568,7 @@ describe.skipIf(!bin)("the fake herdr-core against a real hc", () => {
       steps.push(heard.slice(from));
     };
     const attach = (cols: number, rows: number) => call("terminal.attach", { terminal, cols, rows, resumed: true });
-    const close = () => { raw.write(encodeFrame(stream, FRAME_CLOSE, new Uint8Array(0))); };
+    const close = () => raw.write(encodeFrame(stream, FRAME_CLOSE, new Uint8Array(0)));
     try {
       raw.write(new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", id: 0, method: "hello", params: { generation: 1, framed: true } })}\n`));
       await until("the hello answer", () => greeted);

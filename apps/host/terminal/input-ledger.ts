@@ -1,5 +1,5 @@
 import { agentPrompt, agentStart, paneSendKeys, paneSendText } from "../herdr/client.ts";
-import type { HandOff, HandOutcome } from "../herdr/channel.ts";
+import type { HandOff } from "../herdr/channel.ts";
 import type { WriteStamp } from "../../../packages/protocol/input-ledger.ts";
 
 /** The server's own writers, none of them a browser's typing. */
@@ -16,54 +16,31 @@ export type Writer =
 export const typingOf = (connection: string): Writer => ({ kind: "typing", connection });
 export const ovisWriter = (source: OvisSource, origin?: string): Writer => origin === undefined ? { kind: "ovis", source } : { kind: "ovis", source, origin };
 
-/** Writes each pane keeps: a stamp whose range reaches past them is unknown. */
+/** Writes each pane keeps, for the stamps of frames read after them. */
 export const WRITES_KEPT = 256;
-/** Panes kept: the one written to longest ago with no hand-over held is forgotten past it. */
+/** Panes kept: past it the one written to longest ago is forgotten, never the one being written. */
 export const PANES_KEPT = 1024;
 /** Forgotten panes whose last number is kept, so one written again numbers on above it. */
 const RETIRED_KEPT = 8 * PANES_KEPT;
 
 /**
- * A read of a pane's output: the pane's number when it was read, and whether that read can be evidence (`clean`): the
- * pane has a ledger entry, no hand-over of anyone's is open, and no outcome is lost (a hand-over's, or the attach line's).
+ * Where a frame's output came from: the pane's number at the PTY read it came in (`mark`), `replay` for a screen
+ * replayed to a joining viewer, or `paint` for a first or recovery paint (the terminal's history). The last two hold
+ * writes this ledger never saw.
  */
-export interface ReadMark { readonly seq: number; readonly clean: boolean }
-
-/**
- * One frame made of several reads (a batch, a merge, a split character): clean only when each read was and the pane's
- * ledger did not change between them. null: output no PTY read gave (the bridge's own), which adds nothing.
- */
-export function joinReads(a: ReadMark | null, b: ReadMark | null): ReadMark | null {
-  if (a === null) return b;
-  if (b === null) return a;
-  return { seq: Math.max(a.seq, b.seq), clean: a.clean && b.clean && a.seq === b.seq };
-}
-
-/** A read whose output cannot be evidence however clean the ledger was: a first or recovery paint, a mirror's moved screen. */
-export const uncertain = (read: ReadMark): ReadMark => ({ seq: read.seq, clean: false });
-
-/** A write's state: handed whole; a hand-over still open; one its owner answered; one whose outcome is lost. */
-type State = "handed" | "open" | HandOutcome;
+export type Read = number | "replay" | "paint";
 
 interface PaneWrites {
   /** the pane's newest number */
   seq: number;
-  /** the newest number no longer kept */
-  floor: number;
-  writes: { seq: number; writer: Writer; state: State }[];
-  /** hand-overs open now */
-  open: number;
-  /** the number at which a hand-over's outcome was lost, until a hand-over begun after it is answered; null: none */
-  lostAt: number | null;
-  /** the line the pane's attach wrote on went (lose), until a fresh attach (recover) */
-  lineLost: boolean;
+  writes: { seq: number; writer: Writer }[];
 }
 
 const own = (writer: Writer, connection: string): boolean => writer.kind === "typing" && writer.connection === connection;
 
 /**
  * Every write into every pane, numbered per pane in the order its bytes reached the pane's owner (hc, herdr, the PTY
- * host), each with its outcome, and the reads of the pane's output. Every stamp goes through `evidence`.
+ * host), with its writer. Every stamp goes through `stamp`.
  */
 export class InputLedger {
   private readonly panes = new Map<string, PaneWrites>();
@@ -77,18 +54,18 @@ export class InputLedger {
     if (pane === undefined) {
       const start = this.retired.get(paneId) ?? this.retiredFloor;
       this.retired.delete(paneId);
-      pane = { seq: start, floor: start, writes: [], open: 0, lostAt: null, lineLost: false };
+      pane = { seq: start, writes: [] };
     }
     this.panes.delete(paneId);
     this.panes.set(paneId, pane);
-    if (this.panes.size > PANES_KEPT) this.forgetOne(paneId);
+    if (this.panes.size > PANES_KEPT) this.forgetOldest(paneId);
     return pane;
   }
 
-  /** Forgets the pane written to longest ago, never `keep` (the one being written) nor one with a hand-over open. */
-  private forgetOne(keep: string): void {
+  /** Forgets the pane written to longest ago, never `keep` (the one being written), keeping its last number. */
+  private forgetOldest(keep: string): void {
     for (const [id, gone] of this.panes) {
-      if (id === keep || gone.open > 0) continue;
+      if (id === keep) continue;
       this.panes.delete(id);
       this.retired.set(id, gone.seq);
       if (this.retired.size > RETIRED_KEPT) {
@@ -100,96 +77,49 @@ export class InputLedger {
     }
   }
 
-  private number(pane: PaneWrites, writer: Writer, state: State): { seq: number; writer: Writer; state: State } {
-    const write = { seq: ++pane.seq, writer, state };
-    pane.writes.push(write);
-    if (pane.writes.length > WRITES_KEPT) pane.floor = pane.writes.shift()!.seq;
-    return write;
-  }
-
-  /** Bytes `writer` handed to the pane's owner whole, now. */
+  /** Bytes `writer` handed to the pane's owner, now. */
   record(paneId: string, writer: Writer): void {
-    this.number(this.pane(paneId), writer, "handed");
+    const pane = this.pane(paneId);
+    pane.writes.push({ seq: ++pane.seq, writer });
+    if (pane.writes.length > WRITES_KEPT) pane.writes.shift();
   }
 
   /**
-   * Bytes `writer` handed to an owner that may still hold them: the pane's reads are no evidence until the returned
-   * function tells the outcome. Answered, it is numbered again, so output read after it counts it; a hand-over begun
-   * after a loss and answered ends that loss. Lost, the pane stays unknown until it recovers.
+   * Bytes `writer` handed to an owner that may still hold them: recorded now, so output read while it holds them
+   * counts the write, and again when the returned function says the owner answered, so output read after counts it too.
    */
-  begin(paneId: string, writer: Writer): (outcome: HandOutcome) => void {
-    const pane = this.pane(paneId);
-    const opened = this.number(pane, writer, "open");
-    pane.open += 1;
+  begin(paneId: string, writer: Writer): () => void {
+    this.record(paneId, writer);
     let ended = false;
-    return (outcome) => {
+    return () => {
       if (ended) return;
       ended = true;
-      const now = this.pane(paneId);
-      now.open -= 1;
-      opened.state = outcome;
-      const end = this.number(now, writer, outcome);
-      if (outcome === "lost") now.lostAt = end.seq;
-      else if (now.lostAt !== null && opened.seq > now.lostAt) now.lostAt = null;
+      this.record(paneId, writer);
     };
   }
 
-  /** Bytes `writer` may or may not have handed over (a write cut short): the pane is unknown until it recovers. */
-  lost(paneId: string, writer: Writer): void {
-    const pane = this.pane(paneId);
-    pane.lostAt = this.number(pane, writer, "lost").seq;
-  }
-
-  /** The line the pane's attach wrote on went: each write handed to it whole may not have gone in, so each is lost. */
-  lose(paneId: string): void {
-    const pane = this.panes.get(paneId);
-    if (pane === undefined) return;
-    for (const write of pane.writes) if (write.state === "handed") write.state = "lost";
-    pane.lineLost = true;
+  /** The pane's number now, taken where its output is read (Read). */
+  mark(paneId: string): number {
+    return this.panes.get(paneId)?.seq ?? this.retired.get(paneId) ?? this.retiredFloor;
   }
 
   /**
-   * A fresh attach: a lost line no longer holds the pane's reads (the ranges of its writes stay unknown). A lost
-   * hand-over does: hc may still type what it held, so only an answered hand-over begun after it ends that.
+   * What `connection` is told of the writes into `paneId` after number `after` (its previous frame's), for output from
+   * `read`. The one rule: a frame is known foreign only when a write by someone other than `connection` was recorded
+   * in its range (after, read]. Anything else is unknown: a range holding only this connection's own writes or none, a
+   * replay or a paint, a pane with no record. No stamp says that only this connection wrote: that guarantee is the typing
+   * lease's, at the write gate (#6327 step 2).
    */
-  recover(paneId: string): void {
-    const pane = this.panes.get(paneId);
-    if (pane) pane.lineLost = false;
-  }
-
-  /** The pane at a read of its output, taken where the bytes are read (ReadMark). */
-  read(paneId: string): ReadMark {
-    const pane = this.panes.get(paneId);
-    if (pane === undefined) return { seq: this.retired.get(paneId) ?? this.retiredFloor, clean: false };
-    return { seq: pane.seq, clean: pane.open === 0 && pane.lostAt === null && !pane.lineLost };
-  }
-
-  /**
-   * The one rule every stamp goes through: a frame is `foreign: false` only on positive evidence, and anything uncertain
-   * is unknown. Evidence needs all of: (a) the frame's bytes were read in one interval the pane's ledger did not change
-   * across (joinReads); (b) no hand-over, own or foreign, was open at any point of it; (c) every write in the range has a
-   * known outcome, and none was lost since the pane last recovered; (d) the pane has a ledger entry in this process and
-   * the range is inside the writes kept, and the frame is no replay or paint; (e) it came from a PTY read (the bridge's
-   * own output carries no stamp, and a snapshot whose ledger moved under it is uncertain).
-   */
-  private evidence(pane: PaneWrites | undefined, after: number, read: ReadMark | "replay"): pane is PaneWrites {
-    if (read === "replay" || !read.clean || pane === undefined) return false;
-    if (after < pane.floor || after > read.seq) return false;
-    return pane.writes.every((write) => write.seq <= after || write.seq > read.seq || write.state === "handed" || write.state === "answered");
-  }
-
-  /** What `connection` is told of the writes into `paneId` after number `after` (its previous frame's), as of `read`. */
-  stamp(paneId: string, after: number, read: ReadMark | "replay", connection: string): WriteStamp {
-    const pane = this.panes.get(paneId);
-    const through = Math.max(after, read === "replay" ? this.read(paneId).seq : read.seq);
-    if (!this.evidence(pane, after, read)) return { through, foreign: true, unknown: true };
-    const seq = (read as ReadMark).seq;
-    return { through, foreign: pane.writes.some((write) => write.seq > after && write.seq <= seq && !own(write.writer, connection)) };
+  stamp(paneId: string, after: number, read: Read, connection: string): WriteStamp {
+    const through = Math.max(after, typeof read === "number" ? read : this.mark(paneId));
+    const known = typeof read === "number"
+      && (this.panes.get(paneId)?.writes.some((write) => write.seq > after && write.seq <= read && !own(write.writer, connection)) ?? false);
+    return known ? { through, foreign: true } : { through, foreign: true, unknown: true };
   }
 
   /** A write into `paneId` by `writer`, told to this ledger where its bytes reach the pane's owner. */
   handOff(paneId: string, writer: Writer): LedgerHandOff {
-    return { paneId, writer, now: () => this.record(paneId, writer), begin: () => this.begin(paneId, writer), lost: () => this.lost(paneId, writer) };
+    return { paneId, writer, now: () => this.record(paneId, writer), begin: () => this.begin(paneId, writer) };
   }
 }
 

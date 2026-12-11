@@ -10,7 +10,7 @@ import { offersZstd, TERMINAL_ZSTD_MIN_BYTES } from "../../../packages/protocol/
 import { backlog, broadcastMessage, type Client, connectionOf, send } from "./connections.ts";
 import { ATTACH_HELD_MESSAGE, ATTACH_READ_RACE_RE, ATTACH_RETRY_MAX_MS, ATTACH_RETRY_MS, createSpawnAttachment, type MirrorAttachment, type PaneAttachment, type PtyAttachment } from "./terminal-process.ts";
 import { WindowsControl } from "../terminal/windows-control.ts";
-import { inputLedger, type ReadMark, typingOf, uncertain } from "../terminal/input-ledger.ts";
+import { inputLedger, type Read, typingOf } from "../terminal/input-ledger.ts";
 import { handOver } from "../herdr/channel.ts";
 
 const DETACHED_CONVERSATION_WATCHES = 32;
@@ -158,11 +158,11 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
   }
 
   /**
-   * `read`: the ledger's read of the PTY reads the output came from (terminal-process.ts), or a replay; its stamp goes
-   * through InputLedger's one rule. null: output the bridge made itself (a question to the viewer's terminal), which
-   * carries no stamp and moves no watermark.
+   * `read`: where the output came from (terminal-process.ts), whose stamp InputLedger.stamp gives. A frame never stamps
+   * a number below the connection's last: output read before a replay it follows is already in that range. null: output
+   * the bridge made itself (a question to the viewer's terminal), which carries no stamp and moves no watermark.
    */
-  function sendOutput(client: Client, paneId: string, data: string, read: ReadMark | "replay" | null): void {
+  function sendOutput(client: Client, paneId: string, data: string, read: Read | null): void {
     const window = client.data.output.get(paneId);
     const claim = client.data.attached.get(paneId);
     const replay = read === "replay";
@@ -346,8 +346,8 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
         lease.session = new WindowsControl({ command: fit.command, socket: checkedHerdrSocket(fit.socket), target: fit.terminal, takeover: takeExternal, ...initial,
           onFrame: (data, grid, full) => {
             if (!valid()) return;
-            // a whole screen repainted draws what any writer left: no evidence
-            const read = full ? uncertain(inputLedger.read(pane)) : inputLedger.read(pane);
+            // a whole screen repainted draws what any writer left
+            const read: Read = full ? "paint" : inputLedger.mark(pane);
             const first = !lease.granted;
             lease.granted = true;
             delete fit.slot;
@@ -605,7 +605,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
         // the connection's typing and its terminal's replies alike, told where each sink takes the bytes
         const writer = typingOf(client.data.connectionId);
         const hand = inputLedger.handOff(paneId, writer);
-        if (lease) return fit?.lease === lease && lease.owner === client && lease.session?.write(data, hand) === true;
+        if (lease) return fit?.lease === lease && lease.owner === client && lease.session !== undefined && handOver(hand, () => lease.session!.write(data));
         if (process instanceof CoreAttachSession) return process.write(data, automatic, hand);
         // a mirror relays them to herdr through the recorded sendText (terminal-process.ts)
         if (attachment?.kind === "mirror") return attachment.process.write(data, writer);

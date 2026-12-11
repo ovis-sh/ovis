@@ -1,7 +1,6 @@
 import { HERDR_MOUSE_SCROLL_LINES } from "../../../packages/protocol/herdr-input.ts";
 import { LEAVE_WITHIN_MS, terminalEnv, writeLine } from "../platform/child-io.ts";
 import { WatchStreamParser } from "./watch.ts";
-import { type HandOff, UNNAMED } from "../herdr/channel.ts";
 
 type Grid = { cols: number; rows: number };
 
@@ -45,18 +44,6 @@ export function controlCommands(text: string): object[] {
     type: "terminal.scroll", direction: button === "64" ? "up" : "down", lines: HERDR_MOUSE_SCROLL_LINES, source: "wheel",
     column: Math.min(CELL_MAX, Math.max(0, Number(column) - 1)), row: Math.min(CELL_MAX, Math.max(0, Number(row) - 1)),
   }));
-}
-
-/**
- * Sends `commands` in order until one is refused, telling `hand` what reached the pane: all of them, one hand-over;
- * some and then a refusal, a lost outcome (the program got part of what was typed); none, nothing.
- */
-export function sendCommands(commands: readonly object[], send: (command: object) => boolean, hand: HandOff): boolean {
-  let taken = 0;
-  while (taken < commands.length && send(commands[taken]!)) taken++;
-  if (taken === commands.length) hand.now();
-  else if (taken > 0) hand.lost();
-  return taken === commands.length;
 }
 
 export interface WindowsControlOptions extends Grid {
@@ -127,7 +114,7 @@ export class WindowsControl {
     return this.live && this.granted && !this.leaving && writeLine(this.child.stdin, `${JSON.stringify(frame)}\n`);
   }
   resize(cols: number, rows: number): boolean { return this.send({ type: "terminal.resize", cols, rows }); }
-  write(text: string, hand: HandOff = UNNAMED): boolean { return sendCommands(controlCommands(text), (command) => this.send(command), hand); }
+  write(text: string): boolean { return controlCommands(text).every((command) => this.send(command)); }
   pause(): void { this.resumeRead ??= Promise.withResolvers<void>(); }
   resume(): void { this.resumeRead?.resolve(); this.resumeRead = undefined; }
   leave(): void {

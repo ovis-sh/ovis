@@ -1641,12 +1641,16 @@ it("reads the input ledger only where every forwarding PC on the way vouched for
     socket.open();
     client.attach("w1:p1", 80, 24);
     expect(client.paneWrites("w1:p1")).toBeUndefined();
-    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "a", writes: { through: 3, foreign: false } });
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "a", writes: { through: 3, foreign: true, unknown: true } });
+    expect(client.paneWrites("w1:p1")).toEqual({ through: 3, foreign: true, unknown: true });
     socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "b", writes: { through: 5, foreign: true } });
     expect(client.paneWrites("w1:p1")).toEqual({ through: 5, foreign: true });
-    // a stamp that is not one leaves the pane unknown, never trusted
-    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "c", writes: { through: "6", foreign: false } });
-    expect(client.paneWrites("w1:p1")).toBeUndefined();
+    // a stamp that is not one leaves the pane unknown, never trusted: a clean stamp is none
+    for (const writes of [{ through: "6", foreign: true }, { through: 6, foreign: false }]) {
+      socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "b", writes: { through: 5, foreign: true } });
+      socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "c", writes });
+      expect([writes, client.paneWrites("w1:p1")]).toEqual([writes, undefined]);
+    }
   } finally { client.close(); }
 });
 
@@ -3963,14 +3967,14 @@ it("drops a pane's stamp on detach, and keeps output that comes after detach fro
     const socket = FakeSocket.last;
     socket.open();
     client.attach("w1:p1", 80, 24);
-    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "a", writes: { through: 3, foreign: false } });
-    expect(client.paneWrites("w1:p1")).toEqual({ through: 3, foreign: false });
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "a", writes: { through: 3, foreign: true } });
+    expect(client.paneWrites("w1:p1")).toEqual({ through: 3, foreign: true });
     // output the bridge stamped nothing on says nothing: the last stamp stands
     socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "b" });
-    expect(client.paneWrites("w1:p1")).toEqual({ through: 3, foreign: false });
+    expect(client.paneWrites("w1:p1")).toEqual({ through: 3, foreign: true });
     client.detach("w1:p1");
     expect(client.paneWrites("w1:p1")).toBeUndefined();
-    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "late", writes: { through: 4, foreign: false } });
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "late", writes: { through: 4, foreign: true } });
     expect(client.paneWrites("w1:p1")).toBeUndefined();
   } finally { client.close(); }
 });

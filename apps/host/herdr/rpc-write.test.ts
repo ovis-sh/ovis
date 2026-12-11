@@ -159,7 +159,7 @@ it("does not reconnect after the peer closes during a large request", async () =
 
 /** A hand-off that tells, in order, what herdr's client told it. */
 function recordedHand(events: string[], label: () => string) {
-  return { now: () => { events.push(`now ${label()}`); }, lost: () => { events.push("lost"); }, begin: () => { events.push(`begin ${label()}`); return (outcome: string) => { events.push(`end ${outcome}`); }; } };
+  return { now: () => { events.push(`now ${label()}`); }, begin: () => { events.push(`begin ${label()}`); return () => { events.push("end"); }; } };
 }
 
 it("hands a request over once its last byte, the newline, is written, and holds the hand-over until herdr answers", async () => {
@@ -190,7 +190,7 @@ it("hands a request over once its last byte, the newline, is written, and holds 
     expect(events).toEqual([`begin after write ${writes}`]);
     answer.resolve();
     await call;
-    expect(events).toEqual([`begin after write ${writes}`, "answered", "end answered"]);
+    expect(events).toEqual([`begin after write ${writes}`, "answered", "end"]);
   } finally { await fixture.close(); }
 });
 
@@ -203,18 +203,5 @@ it("hands nothing over for a request whose guard refused it", async () => {
     expect((error as HerdrError).code).toBe("cancelled");
     await ended.promise;
     expect(events).toEqual([]);
-  } finally { await fixture.close(); }
-});
-
-// finding 2: closing the caller's socket on its own timeout says nothing of what herdr did with the request
-it("ends a hand-over whose request timed out after its newline as lost, never as answered", async () => {
-  const lined = Promise.withResolvers<void>();
-  const fixture = await peer((socket) => { socket.on("data", (chunk: Buffer) => { if (chunk.includes(10)) lined.resolve(); }); });
-  try {
-    const events: string[] = [];
-    const call = herdrRpc("fixture.write", { text: "x" }, fixture.path, 300, () => true, undefined, recordedHand(events, () => ""));
-    await lined.promise;
-    expect((await call.catch((e: unknown) => e) as HerdrError).code).toBe("timeout");
-    expect(events).toEqual(["begin ", "end lost"]);
   } finally { await fixture.close(); }
 });

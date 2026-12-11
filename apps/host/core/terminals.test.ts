@@ -727,12 +727,12 @@ function corePane() {
   spyOn(Bun, "which").mockReturnValue("/fixture/hc");
   const hc = new HcConnection(() => { throw new Error("fixture must not open a real transport"); });
   const closed = Promise.withResolvers<void>();
-  const close = mock(async () => { await closed.promise; return true; });
+  const close = mock(() => closed.promise);
   const open = spyOn(hc, "open").mockResolvedValue({
     result: { channel: 1, automatic_input: false, resize_notifications: false, terminal: {
       address: "term_0", argv: [], cols: 80, created_ms: 0, cwd: pane.cwd, labels: {}, rows: 24, screen: "", state: "running",
     } },
-    channel: { id: 1, automaticInput: false, close, credit() {}, resize() {}, write: () => true, writeAutomatic: () => true, focus() {}, facts() {} },
+    channel: { id: 1, automaticInput: false, close, credit() {}, resize() {}, write() {}, writeAutomatic() {}, focus() {}, facts() {} },
   });
   let opening = Promise.withResolvers<void>();
   spyOn(coreRuntime, "coreConnection").mockImplementation(() => {
@@ -795,13 +795,10 @@ function corePane() {
 
 const coreOutput = (frames: readonly ServerMessage[]) => frames.filter((frame) => frame.type === "pty-data");
 
-/** Past the first paint, with a write of this viewer's own in the ledger: its frames from here on can be evidence. */
+/** Past the first paint: the frames from here on are live output. */
 function streaming(pane: ReturnType<typeof corePane>) {
   pane.data("first");
   jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
-  pane.registry.sight(pane.client, "p").write("w", false);
-  pane.data("w");
-  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS * 2);
   return () => coreOutput(pane.client.frames);
 }
 const UNKNOWN = expect.objectContaining({ foreign: true, unknown: true });
@@ -825,20 +822,6 @@ it("stamps the first paint, and a recovering attach's, unknown", async () => {
   expect(recovered.map((frame) => frame.writes)).toEqual(recovered.map(() => UNKNOWN));
 });
 
-// finding 4: two reads on opposite sides of a write, with no flush between them
-it("stamps a frame that joins reads from both sides of a hand-over unknown", async () => {
-  using pane = corePane();
-  await pane.join();
-  const frames = streaming(pane);
-  pane.data("a");
-  pane.data("x");
-  pane.registry.sight(pane.client, "p").write("k", false);
-  pane.data("cursor");
-  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
-  const last = frames().at(-1)!;
-  expect([last.data, last.writes]).toEqual(["xcursor", UNKNOWN]);
-});
-
 // finding 8: the bridge's own question to the viewer's terminal is no PTY read
 it("sends the bridge's own display query unstamped, so it spends no hand-over's mark", async () => {
   using pane = corePane();
@@ -855,7 +838,7 @@ it("sends the bridge's own display query unstamped, so it spends no hand-over's 
     .toEqual([["query", undefined, false], ["echo", true, true]]);
 });
 
-it("stamps each chunk with the ledger's number at its PTY read, also one the batch held past a hand-over", async () => {
+it("stamps each chunk with the ledger's number at its PTY read, also one the batch held past a hand-over, and calls only another's write foreign", async () => {
   using pane = corePane();
   await pane.join();
   pane.data("first");
@@ -871,16 +854,16 @@ it("stamps each chunk with the ledger's number at its PTY read, also one the bat
   pane.data("echo");
   jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
   const [old, echo] = frames().slice(before);
-  expect(stamps(before)).toEqual([["old", { through: old!.writes!.through, foreign: false }], ["echo", { through: old!.writes!.through + 1, foreign: true }]]);
+  expect(stamps(before)).toEqual([["old", { through: old!.writes!.through, foreign: true, unknown: true }], ["echo", { through: old!.writes!.through + 1, foreign: true }]]);
 
-  // the viewer's own key in the same gap: output read before it never carries its number
+  // the viewer's own key in the same gap: output read before it never carries its number, and its own key says nothing
   pane.data("older");
   const own = frames().length;
   pane.registry.sight(pane.client, "p").write("k", false);
   jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
   pane.data("k");
   jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
-  expect(stamps(own)).toEqual([["older", { through: echo!.writes!.through, foreign: false }], ["k", { through: echo!.writes!.through + 1, foreign: false }]]);
+  expect(stamps(own)).toEqual([["older", { through: echo!.writes!.through, foreign: true, unknown: true }], ["k", { through: echo!.writes!.through + 1, foreign: true, unknown: true }]]);
 });
 
 it("compresses a stream only for a viewer that offered zstd, keeps echo-sized output plain, and counts the payload in its offsets", async () => {

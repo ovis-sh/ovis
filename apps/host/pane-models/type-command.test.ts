@@ -73,20 +73,20 @@ it("says so where safe typing is not running on this PC", async () => {
   expect(await typeTerminalCommand("t1", "claude", "/model x", atPrompt)).toMatchObject({ code: "unavailable" });
 });
 
-it("holds the line's hand-over open while hc may still hold it, for the writer that asked", async () => {
+it("records the line where hc takes it and again once hc answers, for the writer that asked", async () => {
   reads = [{ state: "idle", pid: 7 }];
   const answer = Promise.withResolvers<void>();
   sendHeld = answer.promise;
-  const readNow = (after: number) => inputLedger.stamp("t1", after, inputLedger.read("t1"), "viewer");
-  const start = inputLedger.read("t1").seq;
+  const readNow = (after: number) => inputLedger.stamp("t1", after, inputLedger.mark("t1"), "viewer");
+  const kind = (stamp: { unknown?: true }) => stamp.unknown ? "unknown" : "foreign";
+  const start = inputLedger.mark("t1");
   const typing = typeTerminalCommand("t1", "claude", "/model x", atPrompt, ovisWriter("composer", "viewer"));
   await arrived.promise;
   const first = readNow(start);
   const second = readNow(first.through);
-  expect([first.foreign, second.foreign]).toEqual([true, true]);
+  expect([kind(first), kind(second)]).toEqual(["foreign", "unknown"]);
   answer.resolve();
   expect(await typing).toBeNull();
   const after = readNow(second.through);
-  expect(after.foreign).toBe(true);
-  expect(readNow(after.through).foreign).toBe(false);
+  expect([kind(after), kind(readNow(after.through))]).toEqual(["foreign", "unknown"]);
 });

@@ -1,5 +1,5 @@
 import { makeLineReader } from "../../../../packages/hc/line-reader.ts";
-import { checkedHerdrSocket, type EventFrame, type HandOff, type HandOutcome, HerdrError, type HerdrSubscription, isRecord, LARGE_REPLY_BYTES, LARGE_REPLY_METHODS, LINE_BYTES, refuseLiveHerdr, type SubscribeHandlers, type Subscription } from "../channel.ts";
+import { checkedHerdrSocket, type EventFrame, type HandOff, HerdrError, type HerdrSubscription, isRecord, LARGE_REPLY_BYTES, LARGE_REPLY_METHODS, LINE_BYTES, refuseLiveHerdr, type SubscribeHandlers, type Subscription } from "../channel.ts";
 
 /**
  * The client of herdr's own socket: legacy herdr, the runtime herdr-core replaces. The runtime selector
@@ -51,8 +51,7 @@ function readReply(frame: unknown, id: string): Reply | string {
  * One request over herdr's socket, for herdrRpc (client.ts): one request, one connection. The herdr server closes the
  * connection after a single response, so a pooled or reused socket would never see a second reply. `connected` is
  * told once the connect has settled with a socket. `handOff` begins once the request's last byte, its newline, is
- * written, when herdr can act on it, and ends when the call settles: answered on herdr's reply, lost on anything else
- * (a timeout, a closed or failed socket, a reply that breaks the protocol), which says nothing of what herdr did.
+ * written, when herdr can act on it, and ends when the call settles: herdr may still be typing until it answers.
  */
 export function socketCall(socketPath: string, id: string, method: string, params: object, timeoutMs: number, guard: (() => boolean) | undefined, confirm: (() => Promise<boolean>) | undefined, connected: () => void, handOff?: HandOff): Promise<unknown> {
   return new Promise<unknown>((resolve, reject) => {
@@ -61,12 +60,12 @@ export function socketCall(socketPath: string, id: string, method: string, param
   let timer: ReturnType<typeof setTimeout> | null = null;
   let request: Buffer | null = null;
   let written = 0;
-  let handedOver: ((outcome: HandOutcome) => void) | undefined;
+  let handedOver: (() => void) | undefined;
 
-  const finish = (fn: () => void, outcome: HandOutcome = "lost") => {
+  const finish = (fn: () => void) => {
     if (settled) return;
     settled = true;
-    handedOver?.(outcome);
+    handedOver?.();
     if (timer) clearTimeout(timer);
     try {
       socket?.end();
@@ -97,8 +96,8 @@ export function socketCall(socketPath: string, id: string, method: string, param
     }
     const reply = readReply(frame, id);
     if (typeof reply === "string") invalid(reply, bytes);
-    else if ("error" in reply) finish(() => reject(new HerdrError(reply.error.code, reply.error.message, true)), "answered");
-    else finish(() => resolve(reply.result), "answered");
+    else if ("error" in reply) finish(() => reject(new HerdrError(reply.error.code, reply.error.message, true)));
+    else finish(() => resolve(reply.result));
   };
 
   const limit = LARGE_REPLY_METHODS.has(method) ? LARGE_REPLY_BYTES : LINE_BYTES;
