@@ -51,6 +51,7 @@ import { handleVoiceRequest, type VoiceService } from "../services/voice.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 import { deviceRoutes } from "./device-routes.ts";
 import { runtimeRoutes, updateRoutes } from "./runtime-routes.ts";
+import { moveSuggestionRoutes } from "./move-suggestion-routes.ts";
 import { serviceRoutes, usageRoutes } from "./service-routes.ts";
 import { healthRoutes } from "./health-routes.ts";
 import { localRoutes } from "./local-routes.ts";
@@ -134,21 +135,21 @@ export interface RequestServices {
   readonly clientConnectionLog: ClientConnectionLog;
   readonly requestLog: RequestLog;
   /** acts waiting for this PC's screen (apps/host/account/local-confirm.ts); only with the Step 2 release flag */
-  readonly localConfirms?: LocalConfirms;
+  readonly localConfirms?: LocalConfirms | undefined;
   /** releases `ovis recover` made since this start (apps/host/account/recovery.ts); only with the release flag */
   /** devices waiting for this PC's screen to approve their key (apps/host/account/pending.ts); only with the release flag */
-  readonly pendingRedemptions?: PendingRedemptions;
+  readonly pendingRedemptions?: PendingRedemptions | undefined;
   /** pairings that prove their key and wait for this PC's screen (apps/host/account/key-proof.ts); Linux with the flag only */
-  readonly keyProofPairings?: KeyProofPairings;
+  readonly keyProofPairings?: KeyProofPairings | undefined;
   /**
    * Opens this PC's local confirm page in a browser on its own desktop, as `ovis confirm` does, so its port stays in no
    * answer (R8). False when no page listens or there is no desktop to open it on.
    */
-  readonly openConfirmPage?: () => Promise<boolean>;
+  readonly openConfirmPage?: (() => Promise<boolean>) | undefined;
   /** the tailscale CLI /api/access reads and POST /api/access/tailscale/serve runs; unset, the one this PC has */
   readonly tailscaleBinary?: string | null | undefined;
   /** puts a waiting key on this PC's screen */
-  readonly askScreenForKey?: (entry: PendingRedemption) => void;
+  readonly askScreenForKey?: ((entry: PendingRedemption) => void) | undefined;
   readonly portalStartupResult: PortalStartup | undefined;
   readonly portalStartup: Promise<PortalStartup>;
 }
@@ -165,7 +166,7 @@ export interface ServerContext {
    */
   readonly peer: { kind: "socket" } | { kind: "channel" } | { kind: "relay"; device: DeviceMatch; sessionId: string; serverId: string; key: string };
   readonly services: RequestServices;
-  readonly relayBodyBudget?: EventStreamBudget;
+  readonly relayBodyBudget?: EventStreamBudget | undefined;
   /**
    * The request came in on the machine profile's owner socket (`<state folder>/serve.sock`): set by the
    * server for that listener alone, never read from the request. Only there is a local owner of the profile.
@@ -181,7 +182,7 @@ export interface ServerContext {
 
 /** the route groups in the order handleRequest asks them */
 const ROUTE_GROUPS: readonly ((route: RouteRequest) => RouteAnswer | Promise<RouteAnswer>)[] = [
-  pcRoutes, deviceRoutes, updateRoutes, accountRoutes, serviceRoutes, usageRoutes, notifyRoutes, healthRoutes, runtimeRoutes,
+  pcRoutes, deviceRoutes, updateRoutes, accountRoutes, serviceRoutes, usageRoutes, notifyRoutes, healthRoutes, runtimeRoutes, moveSuggestionRoutes,
   localRoutes, askedRoutes,
 ];
 
@@ -428,7 +429,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   // a repository's checkouts are its folders' paths and branches, those not open in herdr too; the worktree
   // dialog that lists them is a drive feature, and the sidebar names a branch only for a driving device (#2250)
   const worktreeList = /^\/api\/(?:machines\/[^/]+\/)?worktree\/(?:list|inventory)$/.test(pathname);
-  // the digits of a waiting comparison are what approving it takes (docs/account.md, "Who may admit a device")
+  // the digits of a waiting comparison are what approving it takes (docs/relay.md, "Who gets in")
   const pairingDigits = pathname === "/api/relay/pairings";
   // a device that waits to link (it paired with a code made for a PC in no account) has the role with the fewest
   // rights, and sends one mutation: its own link, which makes it a device (apps/host/account/routes.ts). Its relay
@@ -507,8 +508,8 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     setRequestRoute("owner-refusal");
     return jsonResponse({ error: { code: "owner_only", message: "Add PCs from your Tailscale on this PC itself, or from a device paired with it directly." } }, 403);
   }
-  // Another PC of the account is paired with this PC's server by a device that drives this PC (docs/account.md, "Adding a
-  // PC of your account"): a window direct to it, or a device paired with it over the relay, which is how the hosted shell
+  // Another PC of the account is paired with this PC's server by a device that drives this PC (docs/remote-pcs.md, "Through
+  // the relay"): a window direct to it, or a device paired with it over the relay, which is how the hosted shell
   // and the phone reach this PC at all. Their account sign-in posts the admission that vouches for this PC, and a member
   // still picks the digits on the other PC. An open LAN window or a Portal visitor has no such sign-in and must not have
   // this PC pair itself with whatever PC they name; a watching device is refused above and in machine-api.ts (read_only).
@@ -695,7 +696,7 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
       pairings: machinePairingEvents(ctx, access, keys, joinViewer),
     } : undefined;
     const managedReceipts = options.bridgeOnly === true && ctx.peer.kind !== "relay" && bearerMatches(request, token);
-    const upgraded = ctx.upgrade(request, { headers, data: connectionData({ machineEvents, deviceId, commandBrowser, managedReceipts, ...(ctx.peer.kind === "relay" && ctx.peer.device.id === deviceId && ctx.peer.key ? { provedKey: ctx.peer.key } : {}), readOnly, ...(openAccess && !bridgeAuthorized ? { open: true } : {}), bridge: bridgeAuthorized, ...(surface ? { surface } : {}), ...(ingress === undefined ? {} : { ingress }), ...recheck, ...(untilRefused ? { untilLock: untilRefused } : {}) }) });
+    const upgraded = ctx.upgrade(request, { headers, data: connectionData({ ...(machineEvents === undefined ? {} : { machineEvents }), deviceId, ...(commandBrowser === undefined ? {} : { commandBrowser }), managedReceipts, ...(ctx.peer.kind === "relay" && ctx.peer.device.id === deviceId && ctx.peer.key ? { provedKey: ctx.peer.key } : {}), readOnly, ...(openAccess && !bridgeAuthorized ? { open: true } : {}), bridge: bridgeAuthorized, ...(surface ? { surface } : {}), ...(ingress === undefined ? {} : { ingress }), ...recheck, ...(untilRefused ? { untilLock: untilRefused } : {}) }) });
     if (upgraded) return undefined;
     return new Response("websocket upgrade required", { status: 426 });
   })();

@@ -50,7 +50,6 @@ import { createSkillMatcher } from "../lib/skillMentions.ts";
 import { endsWithTurn, stoppedTurn, type TurnIdentity } from "../lib/compose.ts";
 import { afterMove, moveCommand, type HistoryMove, outcomeRows } from "../lib/outcomeChip.ts";
 import { usePaneCommands } from "../lib/usePaneCommands.ts";
-import { commandScreenClosed, sentOutcome, type TerminalPeek } from "../lib/terminalPeek.ts";
 
 const SCROLL_INPUT_MS = 500;
 // Without a reader input event or a known layout correction, an upward scroll must leave
@@ -113,9 +112,9 @@ const ANSWER_READ_WAIT_MS = 2_000;
 const LOAD_OLDER_PX = 400;
 
 export interface ChatViewProps {
-  presentationKey?: string;
-  finishEpoch?: string;
-  finishId?: number;
+  presentationKey?: string | undefined;
+  finishEpoch?: string | undefined;
+  finishId?: number | undefined;
   paneId: string;
   active?: boolean;
   visible?: boolean;
@@ -134,7 +133,7 @@ export interface ChatViewProps {
   connected: boolean;
   ended: boolean;
   agent: string | null;
-  agentStatus?: AgentStatus;
+  agentStatus?: AgentStatus | undefined;
   backgroundWait?: boolean;
   /** no composer stands under this chat (an observer's view, a secret prompt): its tasks chip cannot say that the turn waits on background work, so the transcript's last line does */
   backgroundWaitLine?: boolean;
@@ -149,7 +148,7 @@ export interface ChatViewProps {
   onRestored?: (paneId: string, restored: string | null) => void;
   promptRefreshKey?: number;
   approvalReflowRevision?: number;
-  approvalReflowPromptId?: string;
+  approvalReflowPromptId?: string | undefined;
   refreshingApproval?: boolean;
   onApprovalReflowRead?: (paneId: string, revision: number) => void;
   pendingAnswer?: { promptId: string; answer: TypedAnswer } | null;
@@ -157,11 +156,8 @@ export interface ChatViewProps {
   promptDock?: HTMLElement | null;
   onPromptAnswered?: (toMessageBox: boolean) => void;
   title?: string | null;
-  onOpenTerminal?: (text: string) => void;
+  onOpenTerminal?: ((text: string) => void) | undefined;
   covered?: boolean;
-  peek?: TerminalPeek | null;
-  onCommandScreenClosed?: (peek: TerminalPeek) => void;
-  onOutcomes?: (paneId: string, ids: readonly string[]) => void;
   /** this connection may type into the pane (it is no watching device or observer): only then can a message be rewound to */
   interactive?: boolean;
   /** this device may only watch (its pairing's permission, not a window that lets another type): the prompt card answers nothing */
@@ -176,7 +172,7 @@ export interface ChatViewProps {
 const NO_ROWS: readonly Pick<PendingMessage, "id" | "state">[] = [];
 
 
-export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, onConversationDelta, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, agentStatus, backgroundWait = false, backgroundWaitLine = false, agentSession = null, agentSessionLastSeen = false, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, peek = null, onCommandScreenClosed, onOutcomes, interactive = false, watching = false, quotable = false, cwd = null, promptContext = null, searchRequest = 0 }: ChatViewProps) {
+export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, onConversationDelta, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, agentStatus, backgroundWait = false, backgroundWaitLine = false, agentSession = null, agentSessionLastSeen = false, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, interactive = false, watching = false, quotable = false, cwd = null, promptContext = null, searchRequest = 0 }: ChatViewProps) {
   const t = useT();
   const { fetchPaneConversation, peekPaneConversation, fetchPanePromptState, fetchPaneTranscript } = useMachineApi();
   const { settings } = useSettings();
@@ -307,8 +303,6 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const moveMade = useRef<CommandOutcome | null>(null);
   const enteredMoves = useRef<Set<string> | null>(null);
   const shownAt = useRef(0);
-  const onOutcomesRef = useRef(onOutcomes);
-  onOutcomesRef.current = onOutcomes;
   const catalogNoted = useRef(new Set<string>());
   const sentKeyRef = useRef(sentKey);
   sentKeyRef.current = sentKey;
@@ -329,6 +323,12 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const pagingAway = useRef(false);
   const openedAway = useRef(false);
   const lastScrollTop = useRef(0);
+  // Where the view was and where the end was, from one moment: the last scroll the chat heard or the last layout
+  // write (the chat's own, or the list's), whichever came later. Every automatic move writes through layoutScroll.
+  const lastPlace = useRef<{ readonly top: number; readonly end: number } | null>(null);
+  const tookPlace = useCallback((node: HTMLElement) => {
+    lastPlace.current = { top: node.scrollTop, end: node.scrollHeight - node.clientHeight };
+  }, []);
   const scrollEventHeight = useRef<number | null>(null);
   const lastScrollGeometry = useRef<{ readonly node: HTMLDivElement; readonly height: number; readonly viewport: number } | null>(null);
   const scrollUpInputAt = useRef(-Infinity);
@@ -349,6 +349,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   // scroll has ended: a slow renderer can deliver the scroll long after the input, past any input window (CI).
   // Keys and the scrollbar keep the input window.
   const strokeHold = useRef<"touch" | "scroll" | null>(null);
+  const scrollEndUnheard = useRef(false);
   const followHeld = useCallback(() => strokeHold.current !== null || performance.now() - scrollUpInputAt.current < SCROLL_INPUT_MS, []);
   const pointerDragAt = useRef(-Infinity);
   const scrollInputRead = useRef(-Infinity);
@@ -459,7 +460,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const blocked = agentStatus === "blocked";
   useChatPrompt({
     answeredPrompt, approvalReflowPromptId, approvalReflowRevision, blocked, catalogNoted, enteredMoves,
-    failedPromptReads, fetchPanePromptState, machineId, onApprovalReflowRead, onOutcomesRef, onPendingAnswerDone,
+    failedPromptReads, fetchPanePromptState, machineId, onApprovalReflowRead, onPendingAnswerDone,
     onPrompt, onRestoredRef, onSuggestionRef, paneId, pollPrompt, prompt, promptGone, promptPollKey, promptRefreshKey,
     readApprovalReflow, readApprovalReflowRef, sentKeyRef, sessionRef, setAnsweredPrompt, setOutcomes, setOutcomesRead,
     setPrompt, setPromptStale, setReadApprovalReflow, setRestored, shownAt, visible
@@ -511,8 +512,8 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   useScrollFollow({
     ChatTimeline, active, agentStatus, connected, ended, fallbackWaitVisible, followed, lastScrollTop, liveStreamActive,
     manualLayout, markScrollInput, measureEndRef, navigated, onScrollRef, pagingAway, pointerDragAt, prompt, restoring,
-    scrollEventHeight, scrollGesture, scrollUpInputAt, scrollbarInputAt, scrollbarPress, scroller, selecting, state, stickToBottom,
-    strokeHold, timeline, visible
+    scrollEndUnheard, scrollEventHeight, scrollGesture, scrollUpInputAt, scrollbarInputAt, scrollbarPress, scroller, selecting, state,
+    stickToBottom, strokeHold, timeline, tookPlace, visible
   });
   const onScroll = (listCorrected = false): void => {
     const node = scroller.current;
@@ -521,7 +522,9 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     const movedBy = node.scrollTop - lastScrollTop.current;
     const scrollingDown = movedBy > 0;
     const scrollingUp = movedBy < 0;
+    const place = lastPlace.current;
     lastScrollTop.current = node.scrollTop;
+    tookPlace(node);
     const geometry = lastScrollGeometry.current;
     lastScrollGeometry.current = { node, height: node.scrollHeight, viewport: node.clientHeight };
     // a shrink moves the view only before its scroll event: what the list measured while handling it did not
@@ -543,7 +546,14 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     // A held selection can be trimmed by a pixel even when the rounded transcript height is unchanged.
     const selectionTrimmed = selecting.current && -movedBy <= READER_ALLOWANCE_PX;
     const pendingBubbleLeft = performance.now() - pendingBubbleRemovedAt.current < PENDING_BUBBLE_SHRINK_MS;
-    const layoutMoved = !byReader && (listCorrected || stoppedShort || (scrollingUp && (shrank || selectionTrimmed || pendingBubbleLeft)));
+    // A follower's view the browser keeps a pixel inside a view whose height changed, heard only after the
+    // transcript grew below (a box the list never measured): at the end at the last place the chat took in, no more
+    // than that pixel below it now, and no gesture of the reader's under way. The room that grew is followed; any
+    // further move up, or one a held stroke or scrollbar makes, is the reader's.
+    const wentUp = place === null ? distanceFromBottom : place.end - node.scrollTop;
+    const grewBelow = place !== null && place.end - place.top <= READER_ALLOWANCE_PX && wentUp <= READER_ALLOWANCE_PX
+      && distanceFromBottom - wentUp > READER_ALLOWANCE_PX && !followHeld() && scrollbarPress.current === null;
+    const layoutMoved = !byReader && (listCorrected || stoppedShort || (scrollingUp && (shrank || grewBelow || selectionTrimmed || pendingBubbleLeft)));
     const readingUp = scrollingUp && (byReader || (!layoutMoved && distanceFromBottom > LAYOUT_ALLOWANCE_PX));
     if (readingUp) navigated();
     if ((!pagingAway.current || scrollingDown) && distanceFromBottom <= 1) pagingAway.current = false;
@@ -564,6 +574,11 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       const following = !pagingAway.current && distanceFromBottom <= allowance;
       if (following && !stickToBottom.current) manualLayout.current = false;
       stickToBottom.current = following;
+    }
+    // the last move of a scroll stroke whose scrollend came first has been judged with the stroke held: it lets go
+    if (scrollEndUnheard.current) {
+      scrollEndUnheard.current = false;
+      if (strokeHold.current === "scroll") strokeHold.current = null;
     }
     setAway(!stickToBottom.current);
     measureEnd();
@@ -806,17 +821,6 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     control?.focus();
   }, [promptDock]);
   const promptUp = prompt !== null;
-  const peekSentAt = useRef<{ peek: TerminalPeek; at: string } | null>(null);
-  useEffect(() => {
-    if (peek === null || onCommandScreenClosed === undefined) return;
-    let at = peekSentAt.current?.peek === peek ? peekSentAt.current.at : null;
-    if (at === null) {
-      at = sentOutcome(peek, outcomes)?.created_at ?? null;
-      if (at === null) return;
-      peekSentAt.current = { peek, at };
-    }
-    if (commandScreenClosed(peek, agent, at, turns)) onCommandScreenClosed(peek);
-  }, [peek, outcomes, turns, agent, onCommandScreenClosed]);
   const openTerminal = useMemo(() => onOpenTerminal ? () => onOpenTerminal("") : undefined, [onOpenTerminal]);
   const outcomeActions = useMemo((): OutcomeActions => ({ answer: promptUp ? focusPrompt : null, terminal: onOpenTerminal ?? null }), [promptUp, focusPrompt, onOpenTerminal]);
 

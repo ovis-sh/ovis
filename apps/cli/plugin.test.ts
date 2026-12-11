@@ -632,6 +632,16 @@ describe.skipIf(process.platform === "win32")("the Rust launcher", () => {
     expect(readFileSync(join(scratch, "state", "server.log"), "utf8")).toContain("start: the Rust launcher");
   });
 
+  it("hands the server no OVIS_APP_SESSION_FILE it inherited: only the desktop app names its core's session to its server", async () => {
+    const root = checkout();
+    const launcher = join(scratch, "ovis-launcher");
+    // answers the identity probe as the launcher does, then records the environment it was started in
+    writeFileSync(launcher, `#!/bin/sh\n[ $# -eq 0 ] && { echo "Usage: ovis-launcher PLAN" >&2; exit 2; }\nenv > ${JSON.stringify(join(scratch, "launcher-env"))}\nexit 1\n`);
+    chmodSync(launcher, 0o755);
+    await run("start", { HERDR_PLUGIN_ROOT: root, OVIS_LAUNCHER_BIN: launcher, OVIS_APP_SESSION_FILE: join(scratch, "hc-session"), PORT: String(quietPort()) });
+    expect(readFileSync(join(scratch, "launcher-env"), "utf8").split("\n").filter((line) => line.startsWith("OVIS_APP_SESSION_FILE="))).toEqual([]);
+  });
+
   it("runs only the TypeScript launcher with OVIS_NATIVE_LAUNCHER=0", async () => {
     const root = checkout();
     await run("start", { HERDR_PLUGIN_ROOT: root, OVIS_LAUNCHER_BIN: fakeLauncher(), OVIS_NATIVE_LAUNCHER: "0", PORT: String(quietPort()) });
@@ -1490,7 +1500,7 @@ it.skipIf(process.platform === "win32").each(["restart", "proxy"] as const)("kee
   const proxy = serveOffRealPorts({ hostname: "127.0.0.1", port: 0, fetch: answer(proxied) });
   const next = scenario === "restart" ? Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { env: process.env, stdin: "ignore" }) : null;
   const save = (pid: number) => {
-    writeSaved(record, { port: server.port, server: { pid, ready: true, bun: process.execPath, started: processStartSync(pid) } });
+    writeSaved(record, { port: server.port as number, server: { pid, ready: true, bun: process.execPath, started: processStartSync(pid) } });
     return recordDesktopListener(record, pid);
   };
   let withdraw = save(process.pid);
@@ -1610,7 +1620,7 @@ describe("the devices status lists apart", () => {
       expect(result.exitCode, result.err).toBe(0);
       expect(result.out.split("\n")).toHaveLength(2);
       const said = JSON.parse(result.out) as Record<string, unknown>;
-      expect({ ...said, version: typeof said["version"] }).toEqual({
+      expect<Record<string, unknown>>({ ...said, version: typeof said["version"] }).toEqual({
         version: "string", running: true, server_id: serverId, relay: { on: true, connected: false, phase: "connecting" },
         account: null, account_known: true, waiting_for_add: true, problem: null,
       });
@@ -1620,7 +1630,7 @@ describe("the devices status lists apart", () => {
     const down = await run("status", { HOST: "127.0.0.1", PORT: "1", OVIS_STATE_DIR: join(scratch, "app-state") }, { args: ["--json"] });
     expect(down.exitCode).toBe(0);
     const said = JSON.parse(down.out) as Record<string, unknown>;
-    expect({ ...said, version: typeof said["version"] }).toEqual({ version: "string", running: false, server_id: null, relay: null, account: null, account_known: false, waiting_for_add: null, problem: null });
+    expect<Record<string, unknown>>({ ...said, version: typeof said["version"] }).toEqual({ version: "string", running: false, server_id: null, relay: null, account: null, account_known: false, waiting_for_add: null, problem: null });
   });
 
   it("--json says of a PC that cannot read its account state what it cannot read, and nothing else of its account", async () => {
@@ -2665,7 +2675,7 @@ describe("pair relay offer", () => {
     const offer = decodeOffer(printedUrl!);
     expect(offer?.code).toBe("123456");
     const printedCode = /Pairing code: (\d{3}) (\d{3})/.exec(result.out);
-    expect(printedCode?.[1] + printedCode?.[2]).toBe(offer?.code);
+    expect<string | undefined>((printedCode?.[1] as string) + (printedCode?.[2] as string)).toBe(offer?.code);
     expect(result.out.slice(result.out.indexOf(printedUrl!) + printedUrl!.length)).toContain("█");
     expect(result.offerRequests).toBe(1);
   });

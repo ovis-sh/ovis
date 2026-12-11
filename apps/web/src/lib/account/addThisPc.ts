@@ -34,7 +34,7 @@ export async function thisPcAccount(): Promise<string | null> {
 
 /**
  * The account this PC belongs to (null while it is in none), and whether it still waits for its first member's
- * enrollment (docs/account.md, "Enrolling a PC"): until that ends, the account's other devices are not let in.
+ * enrollment: until that ends, the account's other devices are not let in.
  */
 export async function thisPcMembership(): Promise<{ readonly account: string | null; readonly enrolling: boolean }> {
   const status = await pcAccountStatus(apiFetch);
@@ -220,7 +220,7 @@ export function labelTaken(label: string, serverId: string, listed: readonly { r
  * PC of the account has, the given one too, throws PcNameTaken before anything is written. A wait's own listing again
  * (`for`) keeps the name it was listed under and asks nothing.
  */
-export async function listThisPc(service: AccountService, options: { relistMs: number; for?: ListedFor; as?: ListedAs; opened?: (windowId: string) => void; name?: string }): Promise<ListedPc> {
+export async function listThisPc(service: AccountService, options: { relistMs: number; for?: ListedFor | undefined; as?: ListedAs; opened?: (windowId: string) => void; name?: string }): Promise<ListedPc> {
   const wait = options.for;
   const as = options.as;
   // asked before the window: one is never opened on another PC than the wait's
