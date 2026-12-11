@@ -550,7 +550,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       await closeMarked(context);
     }
 
-    await pushQa(h, scope);
+    await pushQa(h);
 
 
     if (resolve(tree.dir) === resolve(repo)) await accountQa(h);

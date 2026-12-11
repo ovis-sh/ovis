@@ -672,11 +672,25 @@ describe("browser contexts", () => {
     expect(found("const context = await appContext(browser, { viewport });")).toBe(0);
   });
 
-  it("keys a direct context by its call's line, so that one cut into another file and indented anew keeps its key", () => {
-    const call = "const context = await browser.newContext({ viewport });";
-    expect(directContextKeys(`async function a() {\n    ${call}\n}\n`, `${scripts}/a-regression.ts`)).toEqual([call]);
-    expect(directContextKeys(`async function b() {\n  ${call}\n}\n`, `${scripts}/b-harness.ts`)).toEqual([call]);
-    expect(directContextScopeOf(() => null)(`${scripts}/app-context.ts`)).toBe(false);
+  it("keys a direct context by its whole call, so that one cut into another file and indented anew keeps its key and a changed one does not", () => {
+    const call = (options: string) => `async function f() {\n    const context = await browser.newContext({\n      viewport,\n      ${options}\n    });\n}\n`;
+    const moved = call("serviceWorkers: \"block\",").replace(/\n {4}/g, "\n  ").replace(/\n {6}/g, "\n    ");
+    const [key] = directContextKeys(call("serviceWorkers: \"block\","), `${scripts}/a-regression.ts`);
+    expect(directContextKeys(moved, `${scripts}/b-harness.ts`)).toEqual([key!]);
+    // an argument changed on a continuation line, or past where a listed line is cut, makes another call
+    expect(directContextKeys(call("serviceWorkers: \"allow\","), `${scripts}/b-harness.ts`)).not.toEqual([key!]);
+    const long = `const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "dark", deviceScaleFactor: 3, isMobile: true, hasTouch: true, locale: "en-US", serviceWorkers: `;
+    expect(directContextKeys(`${long}"block" });`, `${scripts}/a.ts`)).not.toEqual(directContextKeys(`${long}"allow" });`, `${scripts}/a.ts`));
+  });
+
+  it("reads every folder of the scripts role in the tree it is given, less the shared factory, for a move", () => {
+    const roles = JSON.parse(read(`${scripts}/ratchets/roots.json`)) as Record<string, string | string[]>;
+    const tree = (file: string) => file === `${scripts}/ratchets/roots.json` ? JSON.stringify(roles) : null;
+    const reads = directContextScopeOf(tree)!;
+    for (const folder of folders(scripts)) expect(reads(`${folder}/x-regression.ts`)).toBe(true);
+    expect(reads(`${scripts}/app-context.ts`)).toBe(false);
+    expect(reads(`${scripts}/node_modules/x/a.ts`)).toBe(false);
+    expect(directContextScopeOf(() => null)).toBeNull();
   });
 });
 

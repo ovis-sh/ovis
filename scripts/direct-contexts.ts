@@ -66,7 +66,7 @@ const LAUNCHERS: Readonly<Record<string, readonly string[]>> = {
   [`${scripts}/live-browser-harness.ts`]: ["withLiveBrowser"],
 };
 
-interface Found { contexts: string[]; launches: string[] }
+interface Found { contexts: string[]; launches: string[]; contextKeys: string[] }
 const scanned = new Map<string, { text: string; found: Found }>();
 
 function scan(file: string, text: string): Found {
@@ -80,7 +80,7 @@ function scan(file: string, text: string): Found {
     const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
     return `${file}:${line + 1}: ${lines[line]!.trim().slice(0, 160)}`;
   };
-  const found: Found = { contexts: [], launches: [] };
+  const found: Found = { contexts: [], launches: [], contextKeys: [] };
   let setsUpDemo = false;
   // the names a launcher is bound to here, however it was imported: `{ launchBrowser as open }`, `* as page`, `await import(…)`
   const launchers = new Set<string>();
@@ -116,7 +116,11 @@ function scan(file: string, text: string): Found {
       if (called !== null && on !== null && ts.isIdentifier(on) && namespaces.get(on.text)?.includes(called.name)) found.launches.push(where(called.at));
       if (called !== null) {
         const { name } = called;
-        if (name === "newContext" || name === "launchPersistentContext" || (name === "newPage" && isBrowser(called.on))) found.contexts.push(where(called.at));
+        if (name === "newContext" || name === "launchPersistentContext" || (name === "newPage" && isBrowser(called.on))) {
+          found.contexts.push(where(called.at));
+          // the whole call, each line trimmed: a move may indent it anew, any other change makes it another call
+          found.contextKeys.push(node.getText(source).split("\n").map((line) => line.trim()).join("\n"));
+        }
         if (name === "launch" || name === "launchPersistentContext") found.launches.push(where(called.at));
       }
     }
@@ -132,15 +136,28 @@ function scan(file: string, text: string): Found {
 export const directContexts = (file: string, text = read(file)): string[] => scan(file, text).contexts;
 
 /**
- * The move key of each direct context in `code`: the call's line, trimmed, so that one cut out of a file into another
- * (scripts/conventions.test.ts tells such a move) keeps its key however the new file indents it.
+ * The move key of each direct context in `code`: the whole call, arguments and all, each of its lines trimmed, so that
+ * one cut out of a file into another (scripts/conventions.test.ts tells such a move) keeps its key however the new file
+ * indents it, and a call changed on the way is another call.
  */
-export const directContextKeys = (code: string, file: string): string[] =>
-  scan(file, code).contexts.map((found) => found.slice(found.indexOf(": ", file.length) + 2));
+export const directContextKeys = (code: string, file: string): string[] => scan(file, code).contextKeys;
 
-/** The files the count of direct contexts reads, in a checkout or a commit: the browser scripts but the shared factory and harness. */
-export const directContextScopeOf = (_text: (file: string) => string | null): ((file: string) => boolean) =>
-  (file) => file.startsWith(`${scripts}/`) && new Bun.Glob("**/*.{ts,tsx,mjs,js}").match(file) && !file.split("/").includes("node_modules") && !SHARED.includes(file);
+/**
+ * The files the count of direct contexts reads in a tree whose files `text` gives (a checkout or a commit; null for a
+ * missing one), by that tree's own ratchets/roots.json: every folder of the scripts role, less the shared factory and
+ * harness. Null when the tree has no roots.json.
+ */
+export function directContextScopeOf(text: (file: string) => string | null): ((file: string) => boolean) | null {
+  const table = text(`${scripts}/ratchets/roots.json`);
+  if (table === null) return null;
+  const roots = JSON.parse(table) as Record<string, string | string[]>;
+  const role = Object.keys(HOME).find((name) => HOME[name as keyof typeof HOME] === scripts)!;
+  const roleFolders = [roots[role] ?? scripts].flat();
+  const shared = SHARED.map((file) => file.replace(`${scripts}/`, `${roleFolders[0]}/`));
+  const code = new Bun.Glob("**/*.{ts,tsx,mjs,js}");
+  return (file) => roleFolders.some((folder) => file.startsWith(`${folder}/`)) && code.match(file)
+    && !file.split("/").includes("node_modules") && !shared.includes(file);
+}
 
 export const demoLaunches = (file: string, text = read(file)): string[] => scan(file, text).launches;
 

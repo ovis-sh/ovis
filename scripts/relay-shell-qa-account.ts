@@ -18,7 +18,7 @@ import type { RelayShellHarness } from "./relay-shell-qa-harness.ts";
 
 export async function accountQa(h: RelayShellHarness): Promise<void> {
   const { createServer, RelayService, evidence, keep, RELAY, relayUrl, pages, restartRelay,
-    origin, bridgeRelay, csp, note, seed, saved, state, inApp, pairedStraightIn, browser } = h;
+    origin, bridgeRelay, csp, note, seed, saved, state, inApp, pairedStraightIn } = h;
   const APP = "https://app.ovis.sh";
   const ACCOUNT_SERVICE = "https://account.ovis.sh";
   const ACCT = "acct_github";
@@ -141,6 +141,7 @@ export async function accountQa(h: RelayShellHarness): Promise<void> {
     assert.equal(await page.locator(`[role=dialog][data-add-pc-mode="${mode}"]`).getByRole("button", { name: "Pair", exact: true }).count(), 0, `${mode}: no second Pair button`);
   };
   const hosted = async (options: { width: number; height: number; theme: "dark" | "light" }) => {
+    const browser = h.browser;
     if (!browser) throw new Error("no browser");
     const mobile = options.width < 600;
     // the worker would fetch past these routes; the shell runs without one

@@ -1,7 +1,7 @@
 /**
  * Parts (l), (l2), (m) and the version checks of scripts/relay-shell-browser-qa.ts: push alerts for two PCs in one
  * shell origin, another PC as a tree on a PC's page, a subscription rotated with no window open, and PCs and shells of
- * other versions. `scope` is the first PC's scope in the hosted shell.
+ * other versions.
  */
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -28,7 +28,7 @@ import type { RelayShellHarness } from "./relay-shell-qa-harness.ts";
 declare const ExtendableEvent: { new (type: string): Event };
 interface ServiceWorkerGlobalScope { clients: { matchAll(options: { type: string; includeUncontrolled: boolean }): Promise<readonly unknown[]> } }
 
-export async function pushQa(h: RelayShellHarness, scope: string): Promise<void> {
+export async function pushQa(h: RelayShellHarness): Promise<void> {
   const { createServer, RelayService, repo, evidence, keep, RELAY, relayUrl, service, pcConnections, app,
     base, devices, origin, serverOffer, scopeOf, stateDir2, app2, base2, fakes, fakePushManager, csp, note, saved,
     open, state, inApp, pairedStraightIn, pairFrom, tree } = h;
