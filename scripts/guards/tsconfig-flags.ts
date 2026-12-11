@@ -1,0 +1,180 @@
+// Every project `bun run typecheck` checks has these four compiler flags on, through its own options or its `extends`
+// chain. A project still without one is listed in scripts/guards/tsconfig-flags.json: exactOptionalPropertyTypes by
+// name, any other flag with the reason it stays off. A tsconfig typecheck does not reach is under notRun, with a reason
+// naming the workflow that checks it. The list only shrinks, and only this command writes it: it drops each entry that
+// is no longer true (a project gone or no longer checked, a flag now on, a notRun tsconfig typecheck now reaches or
+// that is gone) and never adds one. scripts/guards/tsconfig-flags.test.ts refuses a record that differs from what it
+// writes, an unlisted project without a flag, and an exception the base commit did not list.
+//
+//   bun scripts/guards/tsconfig-flags.ts --write   rewrites the record from the projects typecheck reaches now
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join, posix } from "node:path";
+import { parse, printParseErrorCode, type ParseError } from "jsonc-parser";
+import { repo } from "../source-scan.ts";
+
+export const FLAGS = ["strict", "noUncheckedIndexedAccess", "verbatimModuleSyntax", "exactOptionalPropertyTypes"] as const;
+export const RECORD = "scripts/guards/tsconfig-flags.json";
+export const WRITE = "bun scripts/guards/tsconfig-flags.ts --write";
+
+export type FlagRecord = {
+  /** The projects still without exactOptionalPropertyTypes. */
+  withoutExactOptionalPropertyTypes: string[];
+  /** The projects still without another of the flags, and why. */
+  withoutOtherFlags: Record<string, { flags: string[]; why: string }>;
+  /** The tracked tsconfig files `bun run typecheck` does not check, and what does. */
+  notRun: Record<string, string>;
+};
+
+type Config = { extends?: string | string[]; compilerOptions?: Record<string, unknown>; references?: { path: string }[]; files?: unknown; include?: unknown };
+
+function readConfig(root: string, file: string): Config {
+  const errors: ParseError[] = [];
+  const config = parse(readFileSync(join(root, file), "utf8"), errors, { allowTrailingComma: true, disallowComments: false }) as Config;
+  if (errors.length > 0) throw new SyntaxError(`${file}: ${errors.map(({ error, offset }) => `${printParseErrorCode(error)} at ${offset}`).join(", ")}`);
+  return config;
+}
+
+/** The tracked tsconfig files under `root`, and new ones git does not ignore. */
+function trackedConfigs(root: string): string[] {
+  const listed = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8" });
+  if (listed.status !== 0) throw new Error(`git ls-files failed: ${listed.stderr}`);
+  return listed.stdout.split("\0").filter((file) => /(?:^|\/)tsconfig(?:\.[\w-]+)?\.json$/.test(file)).sort();
+}
+
+/** The file a reference or an `extends` names: a folder means its tsconfig.json. */
+function configAt(from: string, path: string, folderMeansConfig: boolean): string {
+  if (!path.startsWith(".")) throw new Error(`${from} extends ${path}: only relative paths are read here`);
+  const file = posix.normalize(posix.join(posix.dirname(from), path));
+  if (file.endsWith(".json")) return file;
+  return folderMeansConfig ? posix.join(file, "tsconfig.json") : `${file}.json`;
+}
+
+/** The options `file` checks with, its `extends` chain applied as tsc applies it: the nearer config wins per option. */
+function effective(root: string, file: string): { options: Record<string, unknown>; files: unknown; include: unknown } {
+  const config = readConfig(root, file);
+  const parents = config.extends === undefined ? [] : [config.extends].flat().map((path) => effective(root, configAt(file, path, false)));
+  const merged = parents.reduce((base, parent) => ({
+    options: { ...base.options, ...parent.options },
+    files: parent.files ?? base.files,
+    include: parent.include ?? base.include,
+  }), { options: {}, files: undefined, include: undefined } as { options: Record<string, unknown>; files: unknown; include: unknown });
+  return { options: { ...merged.options, ...config.compilerOptions }, files: config.files ?? merged.files, include: config.include ?? merged.include };
+}
+
+/** A solution checks no file of its own (`"files": []`, no include): it only lists the projects it builds. */
+export const isSolution = (root: string, file: string): boolean => {
+  const { files, include } = effective(root, file);
+  return Array.isArray(files) && files.length === 0 && include === undefined;
+};
+
+/**
+ * Every tsconfig `bun run typecheck` reaches: the ones scripts/typecheck.ts and the declaration build it runs
+ * (scripts/declarations.ts) name, then their references, which `tsc -b` builds first.
+ */
+export function reached(root: string): string[] {
+  const text = ["scripts/typecheck.ts", "scripts/declarations.ts"].map((file) => readFileSync(join(root, file), "utf8")).join("\n");
+  const queue = [...text.matchAll(/"([^"\s]*tsconfig[^"\s]*\.json)"/g)].map((match) => match[1]!);
+  const seen = new Set<string>();
+  for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const { path } of readConfig(root, file).references ?? []) queue.push(configAt(file, path, true));
+  }
+  return [...seen].sort();
+}
+
+/** What typecheck checks in the checkout at `root`: the tsconfigs it reaches, the projects among them with their options, and the tracked tsconfigs. */
+function checkout(root: string): { run: string[]; options: Map<string, Record<string, unknown>>; tracked: string[] } {
+  const run = reached(root);
+  const options = new Map(run.filter((file) => !isSolution(root, file)).map((project) => [project, effective(root, project).options]));
+  return { run, options, tracked: trackedConfigs(root) };
+}
+
+const byKey = ([a]: [string, unknown], [b]: [string, unknown]): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The record `--write` writes from `record`: each entry that is still true, sorted, and nothing else. A listed project
+ * stays only while typecheck checks it and it still lacks the flag; a notRun tsconfig only while it is tracked and
+ * typecheck does not reach it. Nothing is ever added: a project newly without a flag is offenders' to report.
+ */
+export function written(root: string, record: FlagRecord): FlagRecord {
+  const { run, options, tracked } = checkout(root);
+  const lacks = (project: string, flag: string): boolean => options.has(project) && options.get(project)![flag] !== true;
+  return {
+    withoutExactOptionalPropertyTypes: [...new Set(record.withoutExactOptionalPropertyTypes)].filter((project) => lacks(project, "exactOptionalPropertyTypes")).sort(),
+    withoutOtherFlags: Object.fromEntries(Object.entries(record.withoutOtherFlags).sort(byKey)
+      .map(([project, { flags, why }]) => [project, { flags: [...new Set(flags)].filter((flag) => lacks(project, flag)), why }] as const)
+      .filter(([, { flags }]) => flags.length > 0)),
+    notRun: Object.fromEntries(Object.entries(record.notRun).sort(byKey).filter(([file]) => tracked.includes(file) && !run.includes(file))),
+  };
+}
+
+/** The record as it is written: two-space JSON, each flags list on one line. */
+export function recordText(record: FlagRecord): string {
+  return `${JSON.stringify(record, null, 2).replace(/"flags": \[[^\]]*\]/g, (flags) => flags.replace(/\s*\n\s*/g, "").replaceAll(",", ", "))}\n`;
+}
+
+/** What the writer cannot fix between the projects' flags and the record, one line per change to make. */
+export function offenders(root: string, record: FlagRecord): string[] {
+  const { run, options, tracked } = checkout(root);
+  const out: string[] = [];
+  for (const [project, set] of options) {
+    const listed = [
+      ...(record.withoutExactOptionalPropertyTypes.includes(project) ? ["exactOptionalPropertyTypes"] : []),
+      ...(record.withoutOtherFlags[project]?.flags ?? []),
+    ];
+    for (const flag of FLAGS) {
+      if (set[flag] !== true && !listed.includes(flag)) out.push(`${project} lacks ${flag}: turn it on and fix the errors it shows (the record in ${RECORD} takes no new entries).`);
+    }
+  }
+  for (const [project, { flags }] of Object.entries(record.withoutOtherFlags)) {
+    for (const flag of flags) {
+      if (flag === "exactOptionalPropertyTypes" || !FLAGS.includes(flag as (typeof FLAGS)[number])) out.push(`${project} lists ${flag} under withoutOtherFlags in ${RECORD}: list only ${FLAGS.slice(0, 3).join(", ")} there.`);
+    }
+  }
+  for (const file of tracked) {
+    if (!run.includes(file) && record.notRun[file] === undefined) out.push(`${file} is a tsconfig bun run typecheck does not reach: check it from scripts/typecheck.ts, or say under notRun in ${RECORD} what checks it.`);
+  }
+  for (const [file, why] of Object.entries(record.notRun)) {
+    if (tracked.includes(file) && !run.includes(file) && !checkedBy(root, file, why)) out.push(`${file} is under notRun in ${RECORD} without the workflow that checks it: name that .github/workflows file in its reason; the workflow must name ${file} or its folder.`);
+  }
+  return out;
+}
+
+/** Whether `why` names a workflow file that exists and names `file` or its folder. */
+function checkedBy(root: string, file: string, why: string): boolean {
+  const folder = posix.dirname(file);
+  return (why.match(/\.github\/workflows\/[\w.-]+\.ya?ml/g) ?? []).some((workflow) => {
+    if (!existsSync(join(root, workflow))) return false;
+    const text = readFileSync(join(root, workflow), "utf8");
+    return text.includes(file) || (folder !== "." && text.includes(folder));
+  });
+}
+
+export const parseRecord = (text: string): FlagRecord => JSON.parse(text) as FlagRecord;
+
+/** Everything wrong with the record `text` in the checkout at `root`: offenders, and a record that is not what the writer writes from it. */
+export function problems(root: string, text: string): string[] {
+  const record = parseRecord(text);
+  const out = offenders(root, record);
+  if (recordText(written(root, record)) !== text) out.push(`${RECORD} is not what \`${WRITE}\` writes from it: run that and commit the result (it drops the entries that are no longer true and adds none).`);
+  return out;
+}
+
+/** Rewrites the record in the checkout at `root` as the writer writes it; whether it changed. */
+export function writeRecord(root: string): boolean {
+  const text = readFileSync(join(root, RECORD), "utf8");
+  const next = recordText(written(root, parseRecord(text)));
+  if (next === text) return false;
+  writeFileSync(join(root, RECORD), next);
+  return true;
+}
+
+if (import.meta.main) {
+  if (process.argv.slice(2).join(" ") !== "--write") {
+    console.error(`usage: ${WRITE}`);
+    process.exit(2);
+  }
+  console.log(writeRecord(repo) ? `tsconfig-flags: wrote ${RECORD}` : "tsconfig-flags: no change");
+}
