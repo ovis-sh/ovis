@@ -110,7 +110,7 @@ describe("the typecheck projects' compiler flags", () => {
   it("have no base with neither RATCHET_BASE nor origin/main, and fail a base they cannot read", () => {
     const answer = (over: Record<string, { status: number; stdout?: string }>): Git => (...args) => ({ stdout: "", stderr: "failed", ...over[args[0]!] ?? { status: 0 } });
     const base = { RATCHET_BASE: "abc" };
-    const seen = { withoutExactOptionalPropertyTypes: ["a/tsconfig.json"], withoutOtherFlags: { "b/tsconfig.json": { flags: ["strict"], why: "r" } }, notRun: { "d/tsconfig.json": "r" } };
+    const seen = { withoutExactOptionalPropertyTypes: ["a/tsconfig.json"], exceptions: {}, withoutOtherFlags: { "b/tsconfig.json": { flags: ["strict"], why: "r" } }, notRun: { "d/tsconfig.json": "r" } };
     expect(baseAccepted({}, answer({ "merge-base": { status: 1 } }))).toBeNull();
     expect(() => baseAccepted(base, answer({ "cat-file": { status: 1 } }))).toThrow("RATCHET_BASE abc is not a commit");
     expect(baseAccepted(base, answer({ "ls-tree": { status: 0, stdout: "" } }))).toEqual(new Set(INTRODUCED));
