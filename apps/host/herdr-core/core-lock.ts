@@ -79,8 +79,12 @@ const filesystem: PathLookup = {
 /** as many links as a lookup follows before it gives up (Linux's MAXSYMLINKS) */
 const LINKS_FOLLOWED = 40;
 
-/** A name as one key spells it in every case: one Unicode form (NFC), lower case. */
-const foldCase = (path: string): string => path.normalize("NFC").toLowerCase();
+/**
+ * A path as one key spells it in every case: one Unicode form (NFC), each code point upper-cased then lower-cased on its
+ * own, so letters with more than one lower form (final sigma and sigma) meet, and none depends on the letters around it.
+ * Folding past a volume's own (ß and ss here) only makes two names share a key: a second server is refused, never let in.
+ */
+const foldCase = (path: string): string => path.normalize("NFC").replace(/./gsu, (letter) => letter.toUpperCase().toLowerCase()).normalize("NFC");
 
 /** a path's last name, as a socket's must be: not empty (a trailing slash), not "." or ".." */
 const namesAFile = (path: string): boolean => !/(?:^|\/)(?:\.\.?)?$/.test(path);
