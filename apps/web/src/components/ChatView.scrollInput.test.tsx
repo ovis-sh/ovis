@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test";
 import { act, createElement, Fragment, useLayoutEffect, type ComponentProps } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 
@@ -190,6 +190,8 @@ beforeEach(() => {
 const undo: (() => void)[] = [];
 
 afterEach(async () => {
+  // a test's own clock ends before the page closes, which waits on real timers
+  jest.useRealTimers();
   try {
     await page.close();
   } finally {
@@ -716,6 +718,9 @@ test("a minimap row jump still waiting for the list to settle lands on its row a
     { role: "user", parts: [{ kind: "text", text: `Question ${n}` }] },
     { role: "assistant", parts: [{ kind: "text", text: `Answer ${n}` }] },
   ]).flat();
+  // the list's timers run only when the test runs them, as its frames do: a slow runner runs whichever came due
+  // at the end of the step it is in
+  jest.useFakeTimers();
   let count = 8;
   await loadChatTimeline();
   fetchSpy.mockImplementation(Object.assign(async () => Response.json({ source: "grok-transcript", turns: turnsOf(count) }), { preconnect: globalThis.fetch.preconnect }));
@@ -743,7 +748,11 @@ test("a minimap row jump still waiting for the list to settle lands on its row a
   // waits for them, still waiting when the tap comes
   count = 9;
   await render(1);
-  await act(async () => { measureAll(150); page.one<HTMLButtonElement>('[aria-label="Go to turn 1"]').click(); });
+  await act(async () => {
+    measureAll(150);
+    page.one<HTMLButtonElement>('[aria-label="Go to turn 1"]').click();
+    jest.runOnlyPendingTimers();
+  });
   expect(scroller.scrollTop).toBe(642);
   await act(async () => { fingers("touchstart", [200]); });
   await act(async () => { fingers("touchend", []); });
