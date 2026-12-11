@@ -234,11 +234,11 @@ describe("CoreAttachSession", () => {
     const { core, session } = attach((data) => { seen.push(data); if (data.includes(ASKED)) asked.resolve(); });
     await asked.promise;
     // xterm's answers, then a typed key: the answers are hc's, the key the program's
-    session.write("\x1b]10;rgb:eeee/eeee/eeee\x1b\\\x1b]11;rgb:1818/1818/1818\x07\x1b[6;17;9t\x1b[?62;22ca", true);
+    session.write("\x1b]10;rgb:eeee/eeee/eeee\x1b\\\x1b]11;rgb:1818/1818/1818\x07\x1b[6;17;9t\x1b[?62;22ca");
     await core.until(FRAME_DATA, 1);
     expect(core.of(FRAME_DATA).map((frame) => new TextDecoder().decode(frame.payload))).toEqual(["a"]);
     expect(core.of(FRAME_FACTS).map((frame) => JSON.parse(new TextDecoder().decode(frame.payload)))).toEqual([{ fg: "#eeeeee", bg: "#181818", cell: [9, 17] }]);
-    session.write("\x1b]11;rgb:1818/1818/1818\x07b", true);
+    session.write("\x1b]11;rgb:1818/1818/1818\x07b");
     await core.until(FRAME_DATA, 2);
     expect(core.of(FRAME_FACTS)).toHaveLength(1);
   });
@@ -249,7 +249,7 @@ describe("CoreAttachSession", () => {
     const { core, session } = attach((data) => { seen.push(data); if (next.want && seen.join("").includes(next.want)) next.hit.resolve(); });
     next.want = ASKED;
     await next.hit.promise;
-    session.write("\x1b[O\x1b[I", true);
+    session.write("\x1b[O\x1b[I");
     await core.until(FRAME_FOCUS, 2);
     expect(core.of(FRAME_FOCUS).map((frame) => frame.payload[0])).toEqual([0, 1]);
     expect(core.of(FRAME_DATA)).toHaveLength(0);
@@ -304,7 +304,7 @@ describe("CoreAttachSession", () => {
     for (const [cut, rest] of [["Label:\x1b[", "31mRED"], ["title\x1b]2;a", "b\x1b\\done"], ["osc\x1b]2;x\x1b", "\\end"]]) {
       await heard(cut!, cut!);
       // the viewer gains focus while the sequence is cut: its ask waits for the rest
-      session.write("\x1b[I", true);
+      session.write("\x1b[I");
       await heard(rest!, rest!);
       expect(seen.join("")).toEndWith(cut! + rest! + ASKED_AGAIN);
     }
@@ -360,7 +360,7 @@ describe("CoreAttachSession", () => {
     await asked.promise;
     let rounds = 0;
     while (answers.length > 0 && rounds < 10) {
-      for (const answer of answers.splice(0)) session.write(answer, true);
+      for (const answer of answers.splice(0)) session.write(answer);
       rounds++;
     }
     expect(answers).toEqual([]);
@@ -431,18 +431,6 @@ describe("HcConnection streams", () => {
     await core.until(FRAME_CLOSE, 1);
     expect(core.of(FRAME_CLOSE)).toHaveLength(1);
     hc.close();
-  });
-});
-
-describe("CoreAttachSession, a person's typing", () => {
-  it("types what a person wrote as they wrote it, never read for the viewer terminal's replies: ESC [ I in a paste is no focus-in", async () => {
-    const { core, session } = attach();
-    await core.attached;
-    session.write("a\x1b[Ib");
-    await core.until(FRAME_DATA, 1);
-    expect(core.of(FRAME_DATA).map((frame) => new TextDecoder().decode(frame.payload))).toEqual(["a\x1b[Ib"]);
-    expect(core.of(FRAME_FOCUS)).toEqual([]);
-    session.kill();
   });
 });
 

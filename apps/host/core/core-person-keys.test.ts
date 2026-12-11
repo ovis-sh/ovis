@@ -196,24 +196,18 @@ it("types a person's lone Left right after their typing at once in the program's
   lane.session.kill();
 });
 
-for (const [label, before] of [["right after their lone Left", ["\x1b[D"]], ["with nothing before it", []]] as const) {
-  it(`types a person's paste ${label} on their attach as they wrote it, in order, though it looks like a terminal's reply`, async () => {
-    const lane = await attachedLane();
-    for (const key of before) lane.type(key);
-    // not tagged automatic: ESC [ I in it is the person's, no focus-in
-    lane.type("a\x1b[Ib");
-    await lane.happened((event) => (event.startsWith("program") && event.endsWith(`b"`)) || event.startsWith("herdr") || event.startsWith("settle"));
-    expect(lane.events).toEqual([...before.map((key) => `program ${JSON.stringify(key)}`), `program "a\\u001b[Ib"`]);
-    expect(lane.frames()).toEqual([...before.map((key) => `DATA@person ${JSON.stringify(key)}`), `DATA@person "a\\u001b[Ib"`]);
-    // the viewer terminal's own focus-in is still its reply, never typed
-    lane.reply("\x1b[I");
-    lane.type("z");
-    await lane.reads("z");
-    expect(lane.events.at(-1)).toBe(`program "z"`);
-    expect(lane.received()).not.toContain("b\x1b[I");
-    lane.session.kill();
-  });
-}
+it("writes a person's lone Left at once on an attach that was paused once, and the paste right after it arrives behind it", async () => {
+  const lane = await attachedLane();
+  lane.session.pause();
+  lane.session.resume();
+  await lane.prints("$ ");
+  lane.type("\x1b[D");
+  lane.type("echo hi");
+  await lane.happened((event) => event === `program "echo hi"` || event.startsWith("herdr") || event.startsWith("settle"));
+  expect(lane.events).toEqual([`program "\\u001b[D"`, `program "echo hi"`]);
+  expect(lane.frames()).toEqual([`DATA@person "\\u001b[D"`, `DATA@person "echo hi"`]);
+  lane.session.kill();
+});
 
 it("leaves a key Ovis cannot type in the program's modes to hc, after the settle, in its turn after the typing before it", async () => {
   const lane = await attachedLane();

@@ -265,20 +265,13 @@ export class CoreAttachSession {
   }
 
   /**
-   * `automatic`: the viewer's terminal made these bytes itself (a query's answer, a focus report), nobody typed them,
-   * and only these are read for its replies. A person's typing goes as they typed it (typeLiterally): `ESC [ I` in a
-   * paste is theirs, no focus-in. The tag comes from a client, so as input it holds only for what a reply looks like:
-   * escape sequences with no line break. Anything else (a command and its Enter) goes as typing, whatever the client
-   * says.
+   * `automatic`: the viewer's terminal made these bytes itself (a query's answer), nobody typed them.
+   * The tag comes from a client, so it holds only for what a reply looks like: escape sequences with
+   * no line break. Anything else (a command and its Enter) goes as typing, whatever the client says.
    */
   write(data: string, automatic = false): boolean {
-    if (!automatic) {
-      // a lone cursor key goes in the form the program reads now, whichever the viewer's terminal still believed in
-      const key = CURSOR_KEY.exec(data);
-      return this.typeLiterally(key ? `${this.keyModes.applicationCursor ? "\x1bO" : "\x1b["}${key[1]}` : data);
-    }
     if (this.closed) return false;
-    const reply = /^\x1b[^\r\n]*$/.test(data);
+    automatic &&= /^\x1b[^\r\n]*$/.test(data);
     const { rest, focus } = takeReplies(data, this.display);
     this.report();
     for (const focused of focus) {
@@ -286,8 +279,11 @@ export class CoreAttachSession {
       if (focused) this.ask();
     }
     if (!rest) return true;
-    if (this.channel) this.send(rest, reply);
-    else this.typed.push({ data: rest, automatic: reply });
+    // a lone cursor key goes in the form the program reads now, whichever the viewer's terminal still believed in
+    const key = automatic ? null : CURSOR_KEY.exec(rest);
+    const typed = key ? `${this.keyModes.applicationCursor ? "\x1bO" : "\x1b["}${key[1]}` : rest;
+    if (this.channel) this.send(typed, automatic);
+    else this.typed.push({ data: typed, automatic });
     return true;
   }
 
@@ -311,9 +307,9 @@ export class CoreAttachSession {
   }
 
   /**
-   * Types bytes a person made (what encodeKeys made of their keys, text they typed) as they are: not read for the
-   * viewer terminal's replies the way write() reads automatic input (`ESC [ I` in them, a legacy Alt+[ then I or a
-   * paste, is not a focus-in).
+   * Types bytes a person made (what encodeKeys made of their keys, text they typed that waited its turn) as they are:
+   * not read for the viewer terminal's replies the way write() reads its input (`ESC [ I` in them, a legacy Alt+[ then
+   * I or a paste, is not a focus-in).
    */
   typeLiterally(bytes: string): boolean {
     if (this.closed) return false;
