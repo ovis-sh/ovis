@@ -23,10 +23,9 @@ const shown = (status: PredictStatus | null): string => {
   return renderToStaticMarkup(createElement(SettingsProvider, null, createElement(PredictiveEchoSetting))).replace(/<[^>]*>/g, " ");
 };
 
-it("names the experiment, and says why typing is not shown early in the pane in use: another device, an unknown viewer count, no line editor, a fast link", () => {
+it("names the experiment, and says why typing is not shown early in the pane in use: another device, no line editor, a fast link", () => {
   expect(shown(null)).toContain("Predictive echo (experimental)");
   expect(shown("viewer")).toContain("Paused: another device is viewing this pane.");
-  expect(shown("unverified")).toContain("Paused: this PC does not say yet whether another device is viewing this pane.");
   expect(shown("editor")).toContain("Paused: the program in this terminal is not a shell line editor with bracketed paste on.");
   expect(shown("fast")).toContain("Paused: the link to this PC is fast enough without it.");
   for (const status of ["active", "off", null] as const) expect(shown(status)).not.toContain("Paused");

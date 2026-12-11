@@ -251,15 +251,9 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         // read at every draw: a pane watched, mirrored, followed, recovering, an agent's or holding a draft draws no guess
         predictionAllowed: () => !observeRef.current && !followRef.current && mirroredRef.current !== true && deps.agentRef.current === null
           && m.recoveringPane === null && draftHeldForRef.current !== paneRef.current,
-        // who views the pane: the PC's count (unknown until a PC sends one, ws.ts paneViewers), and what this page sees of
-        // another device (watching it, or sizing it in this tab's place)
-        predictionViewers: () => {
-          const count = paneRef.current === null ? null : socket.paneViewers(paneRef.current);
-          if (count === null) return "unknown";
-          const shared = count > 1 || observeRef.current || keepsCoreGrid()
-            || (sharedGridRef.current !== null && (sharedGridRef.current.cols !== term.cols || sharedGridRef.current.rows !== term.rows));
-          return shared ? "shared" : "sole";
-        },
+        // another device views the pane: watching it, or sizing it in this tab's place
+        predictionShared: () => observeRef.current || keepsCoreGrid()
+          || (sharedGridRef.current !== null && (sharedGridRef.current.cols !== term.cols || sharedGridRef.current.rows !== term.rows)),
         // input this page did not type (a line, the composer, a secret) or another client sizing the pane
         predictionLifetime: () => m.foreignGrids + (paneRef.current === null ? 0 : socket.inputCount(paneRef.current) - m.ownInputs),
         onPredictionStatus: (status: PredictStatus) => { if (activeRef.current) predictionStatus.set(status); },

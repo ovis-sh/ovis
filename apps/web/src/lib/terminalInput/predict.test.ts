@@ -499,10 +499,8 @@ describe("output as it arrives", () => {
     const h = await confirmedPrompt();
     h.type("s");
     expect(h.frame().rows[0]).toBe("$ ls");
-    h.state.viewers = "shared";
+    h.state.shared = true;
     expect(patchCells(h.frame().patch)).toEqual([]);
-    h.state.viewers = "sole";
-    h.state.viewers = "unknown";
     h.type("t");
     expect(patchCells(h.frame().patch)).toEqual([]);
   });
@@ -550,13 +548,10 @@ describe("output as it arrives", () => {
     h.server("\x1b[?2004h");
     h.frame();
     expect(h.predictor.status()).toBe("fast");
-    h.state.viewers = "shared";
+    h.state.shared = true;
     h.frame();
     expect(h.predictor.status()).toBe("viewer");
-    h.state.viewers = "unknown";
-    h.frame();
-    expect(h.predictor.status()).toBe("unverified");
-    h.state.viewers = "sole";
+    h.state.shared = false;
     h.state.mode = "always";
     h.frame();
     expect(h.predictor.status()).toBe("active");

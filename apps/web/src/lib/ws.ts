@@ -238,7 +238,6 @@ export class HerdrSocket {
     this.conn.featuresKnown = false;
     this.conn.lifetime = null;
     this.conn.terminalHistory = false;
-    this.paneViewerCounts.clear();
     this.conn.machineEventsOffered = null;
     this.conn.featuresSeen = new Promise((resolve) => { this.conn.markFeatures = resolve; });
     this.clearConnectTimer();
@@ -976,15 +975,6 @@ export class HerdrSocket {
   inputCount(paneId: string): number { return this.inputsSent.get(paneId) ?? 0; }
 
   private readonly inputsSent = new Map<string, number>();
-
-  /**
-   * How many devices view a pane, as the PC counts them, or null while no PC told this connection (none counts them yet):
-   * typing drawn ahead of its echo needs a count of one (useTerminalMount.ts predictionViewers). The one place the count
-   * comes in: the frame that carries it calls notePaneViewers once a PC advertises it.
-   */
-  paneViewers(paneId: string): number | null { return this.paneViewerCounts.get(paneId) ?? null; }
-  notePaneViewers(paneId: string, count: number): void { this.paneViewerCounts.set(paneId, count); }
-  private readonly paneViewerCounts = new Map<string, number>();
 
   close(): void {
     this.trace.close();

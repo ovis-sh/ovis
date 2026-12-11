@@ -57,11 +57,11 @@ export interface TerminalInputHost {
   lineEditor?(): boolean;
   lineEditorEnds?(): number;
   // Output frames of the pane: the last one's receive number, and the highest one parsed; a count that moves when the
-  // screen or its typists change; who views the pane; the last live frame that turned bracketed paste on.
+  // screen or its typists change; another device viewing the pane; the last live frame that turned bracketed paste on.
   outputReceived?(): number;
   outputParsed?(): number;
   predictionLifetime?(): number;
-  predictionViewers?(): "sole" | "shared" | "unknown";
+  predictionShared?(): boolean;
   lineEditorStarted?(): number;
   hasSelection?(): boolean;
   selectionText?(): string;
@@ -164,7 +164,7 @@ export class TerminalInput {
       received: () => host.outputReceived?.() ?? 0,
       parsed: () => host.outputParsed?.() ?? 0,
       lifetime: () => host.predictionLifetime?.() ?? 0,
-      viewers: () => host.predictionViewers?.() ?? "unknown",
+      shared: () => host.predictionShared?.() ?? false,
       lineEditorStarted: () => host.lineEditorStarted?.() ?? 0,
       open: () => (host.predictionOpen?.() ?? false) && !(host.secretUp?.() ?? false) && !this._composition.isComposing,
       mode: () => host.predictiveEcho?.() ?? "off",

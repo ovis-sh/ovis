@@ -45,8 +45,8 @@ export interface PredictScreen {
   /** a count that moves when the pane's screen or its typists change: a terminal reset, input this page did not type,
    *  another client sizing it */
   lifetime(): number;
-  /** who views the pane, as the PC says (`unknown` until a PC that counts its viewers says): only `sole` draws */
-  viewers(): "sole" | "shared" | "unknown";
+  /** another device may be typing into the pane (it watches it, sizes it, or sent input this page did not type): nothing is drawn */
+  shared(): boolean;
   /** the receive number of the last live frame that turned bracketed paste on: a prompt the line editor drew anew */
   lineEditorStarted(): number;
   mode(): PredictiveEcho;
@@ -54,7 +54,7 @@ export interface PredictScreen {
 }
 
 /** why guesses are drawn or not, for Settings: `active` draws them once a line is confirmed */
-export type PredictStatus = "active" | "off" | "viewer" | "unverified" | "editor" | "fast";
+export type PredictStatus = "active" | "off" | "viewer" | "editor" | "fast";
 
 export interface PredictedCell { readonly x: number; readonly text: string }
 /** what a frame draws over the screen: guessed cells by row, and the cursor where the guesses leave it, if elsewhere */
@@ -146,7 +146,7 @@ export class EchoPredictor {
 
   /** a key that left for the pane (`predictable`: plain typing entered as such, not a chord, a paste or a named key) */
   typed(data: string, predictable: boolean): void {
-    if (this.screen.mode() === "off" || !this.screen.lineEditor() || this.screen.viewers() !== "sole") { this.drop(); return; }
+    if (this.screen.mode() === "off" || !this.screen.lineEditor() || this.screen.shared()) { this.drop(); return; }
     this.resume();
     switch (this.state.kind) {
       case "suspended": return;
@@ -166,8 +166,7 @@ export class EchoPredictor {
   /** Run as a frame is drawn, before its rows are painted: judges the guesses against the screen and returns the patch. */
   frame(): PredictionPatch {
     const mode = this.screen.mode();
-    const viewers = this.screen.viewers();
-    this.shownStatus = mode === "off" ? "off" : viewers === "shared" ? "viewer" : viewers === "unknown" ? "unverified"
+    this.shownStatus = mode === "off" ? "off" : this.screen.shared() ? "viewer"
       : !this.screen.lineEditor() ? "editor" : mode === "auto" && !this.autoOn ? "fast" : "active";
     if (mode === "off") { this.end(); return NO_PREDICTION; }
     this.resume();
@@ -268,7 +267,7 @@ export class EchoPredictor {
 
   private judge(epoch: Epoch, at: { readonly x: number; readonly y: number }): PredictionPatch {
     const row = this.screen.row(epoch.y);
-    if (!this.screen.open() || !this.screen.lineEditor() || this.screen.viewers() !== "sole" || this.screen.lineEditorEnds() !== epoch.editorEnds
+    if (!this.screen.open() || !this.screen.lineEditor() || this.screen.shared() || this.screen.lineEditorEnds() !== epoch.editorEnds
       || this.screen.lifetime() !== epoch.lifetime || at.y !== epoch.y
       || row.slice(0, epoch.anchor).map((cell) => cell.text || " ").join("") !== epoch.prompt) {
       this.end();

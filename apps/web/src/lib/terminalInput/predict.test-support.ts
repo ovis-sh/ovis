@@ -52,7 +52,7 @@ export interface PredictHarness {
   readonly clock: ReturnType<typeof manualClock>;
   /** what the screen and the mount say now: the setting, a view scrolled back, a gate the mount closes, frames asked
    *  for, the rows read (one a decision), and the pane's lifetime (a reset, input this page did not type) */
-  readonly state: { mode: PredictiveEcho; scrolledBack: boolean; closed: boolean; viewers: "sole" | "shared" | "unknown"; frames: number; rowReads: number; lifetime: number };
+  readonly state: { mode: PredictiveEcho; scrolledBack: boolean; closed: boolean; shared: boolean; frames: number; rowReads: number; lifetime: number };
   server(bytes: string): void;
   arrive(bytes: string): void;
   parse(): void;
@@ -67,7 +67,7 @@ export interface PredictHarness {
 export async function predictHarness({ cols = 40, rows = 6, mode = "always" as PredictiveEcho } = {}): Promise<PredictHarness> {
   const vt = await GhosttyVt.create(cols, rows);
   const clock = manualClock();
-  const state = { mode, scrolledBack: false, closed: false, viewers: "sole" as "sole" | "shared" | "unknown", frames: 0, rowReads: 0, lifetime: 0 };
+  const state = { mode, scrolledBack: false, closed: false, shared: false, frames: 0, rowReads: 0, lifetime: 0 };
   let received = 0;
   let parsed = 0;
   let editorEnds = 0;
@@ -90,7 +90,7 @@ export async function predictHarness({ cols = 40, rows = 6, mode = "always" as P
     parsed: () => parsed,
     lifetime: () => state.lifetime,
     lineEditorStarted: () => editorStarted,
-    viewers: () => state.viewers,
+    shared: () => state.shared,
     mode: () => state.mode,
     requestFrame: () => { state.frames++; },
   };

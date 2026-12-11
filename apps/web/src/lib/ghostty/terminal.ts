@@ -57,8 +57,8 @@ export interface GhosttyTerminalOptions {
   predictiveEchoUnderline?: () => boolean;
   /** the mount lets typing be drawn ahead of its echo now: a pane this device types into, no draft held for it */
   predictionAllowed?: () => boolean;
-  /** who views the pane, as the PC says: `unknown` until a PC that counts its viewers says (useTerminalMount.ts) */
-  predictionViewers?: () => "sole" | "shared" | "unknown";
+  /** another device views the pane (it may type into it) */
+  predictionShared?: () => boolean;
   /** a count the mount moves when input this page did not type left for the pane, or another client sized it */
   predictionLifetime?: () => number;
   /** why typing is drawn ahead of its echo or not, told at every frame (Settings shows the pane in use's) */
@@ -393,7 +393,7 @@ export class GhosttyTerminal {
       outputReceived: () => this.outputReceived,
       outputParsed: () => this.outputParsed,
       predictionLifetime: () => this.resets + (this.options.predictionLifetime?.() ?? 0),
-      predictionViewers: () => this.options.predictionViewers?.() ?? "unknown",
+      predictionShared: () => this.options.predictionShared?.() ?? false,
       lineEditorStarted: () => this.lineEditorStarted,
       macOptionClickForcesSelection: this.options.macOptionClickForcesSelection,
     });
@@ -754,7 +754,7 @@ export class GhosttyTerminal {
         if (this.inputLayer) this.inputLayer.disableStdin = this.options.disableStdin || this.broken;
         break;
       case "cursorBlink": case "cursorStyle": case "macOptionClickForcesSelection": case "secretUp":
-      case "predictiveEcho": case "predictiveEchoUnderline": case "predictionAllowed": case "predictionViewers": case "predictionLifetime": case "onPredictionStatus":
+      case "predictiveEcho": case "predictiveEchoUnderline": case "predictionAllowed": case "predictionShared": case "predictionLifetime": case "onPredictionStatus":
       case "wordSeparator": break;
     }
   }
