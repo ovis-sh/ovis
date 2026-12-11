@@ -12,13 +12,15 @@ import type { PushService } from "../services/notify/push.ts";
 import { RemoteResponseTooLarge } from "../platform/remote-json.ts";
 import { BRIDGE_PROOF } from "../services/machines/bridge.ts";
 import { proofAnswer } from "../services/machines/machine-tunnel.fixture.ts";
+import { BRIDGE_UNPINNED } from "../services/machines/machine-setup.ts";
 
 describe("approved bridge replacement", () => {
-  async function scenario(options: { identity?: Record<string, unknown>; unauthorized?: boolean; replacementProtocol?: number; initialBundle?: string; replacementBundle?: string; reconnect?: boolean; updateAgain?: boolean; repeatBundle?: string; repeatIdentity?: Record<string, unknown>; initialProtocol?: number; onlyFirst?: boolean; oversizedIdentity?: boolean; preProof?: boolean; registered?: boolean } = {}) {
+  async function scenario(options: { identity?: Record<string, unknown>; unauthorized?: boolean; replacementProtocol?: number; initialBundle?: string; replacementBundle?: string; reconnect?: boolean; updateAgain?: boolean; repeatBundle?: string; repeatIdentity?: Record<string, unknown>; initialProtocol?: number; onlyFirst?: boolean; oversizedIdentity?: boolean; preProof?: boolean; registered?: boolean; birthless?: boolean; otherAtPid?: boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "herdr-bridge-replacement-"));
     const socket = "/home/fixture/.config/herdr/herdr.sock";
     const token = "a".repeat(64);
-    let descriptor = { pid: 4242, port: 29431, token, socket_path: socket, managed_remote: true, bridge_protocol: options.initialProtocol ?? BRIDGE_PROTOCOL + 1, bundle_version: options.initialBundle ?? "older", ...(options.preProof ? {} : { bridge_proof: BRIDGE_PROOF }) };
+    let descriptor = { pid: 4242, port: 29431, token, socket_path: socket, managed_remote: true, bridge_protocol: options.initialProtocol ?? BRIDGE_PROTOCOL + 1, bundle_version: options.initialBundle ?? "older", ...(options.preProof ? {} : { bridge_proof: BRIDGE_PROOF }),
+      ...(options.birthless ? {} : { birth: { platform: "linux", value: "00000000-0000-4000-8000-000000000000:4242" } }) };
     let stopped = false;
     const forwarded: number[] = [];
     let replacementChecks = 0;
@@ -48,12 +50,16 @@ describe("approved bridge replacement", () => {
       SshConnection.prototype.start = async () => {};
       SshConnection.prototype.close = () => {};
       SshConnection.prototype.run = async (script: string) => {
+        // the stop that checks the process's birth and signals it in the same command (bridge-proof.ts stopRegisteredBridge)
+        if (script.includes("kill -TERM 4242")) {
+          if (options.otherAtPid) { operations.push("left running:4242"); return ""; }
+          operations.push("stop:4242"); stopped = true; return "stopped";
+        }
         if (script.includes("printf registered")) { operations.push(`registered:${descriptor.pid}`); return options.registered === false ? "" : "registered"; }
         if (script.includes("uname")) return `Linux\nx86_64\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\nbundle-older\n${JSON.stringify(descriptor)}\n`;
         if (script.includes("socket=")) return socket;
         if (script.includes("--version")) return "herdr 0.9.3";
         if (script.includes("kill -0")) return stopped && script.includes("4242") ? "" : "live";
-        if (script === "kill -TERM 4242") { operations.push("stop:4242"); stopped = true; return ""; }
         if (script.includes("nohup")) {
           operations.push("start");
           descriptor = { ...descriptor, pid: 4243, bridge_protocol: options.replacementProtocol ?? BRIDGE_PROTOCOL, bundle_version: options.replacementBundle ?? REMOTE_BUNDLE_VERSION, bridge_proof: BRIDGE_PROOF };
@@ -95,7 +101,7 @@ describe("approved bridge replacement", () => {
       expect(operations).toEqual([]);
       const update = await request("", { destination: "fixture-only", update_remote: true });
       const approval = await until(update.id, ["approval", "failed"]);
-      if (options.initialBundle) {
+      if (options.initialBundle || options.birthless) {
         expect(approval.phase).toBe("failed");
         return { result: approval, operations: [...operations], registered: 0, forwarded };
       }
@@ -131,6 +137,18 @@ describe("approved bridge replacement", () => {
     expect(result.error).toContain("no process was stopped");
     expect(operations).toEqual(["install", "registered:4242"]);
     expect([registered, forwarded]).toEqual([0, []]);
+  });
+  it("never stops, and installs nothing for, a bridge whose registration recorded no start time", async () => {
+    const { result, operations, registered, forwarded } = await scenario({ preProof: true, birthless: true });
+    expect(result).toMatchObject({ phase: "failed", action_required: "setup", error: BRIDGE_UNPINNED });
+    expect([operations, registered, forwarded]).toEqual([[], 0, []]);
+  });
+  it("leaves running another process that took the old bridge's pid, and starts nothing in its place", async () => {
+    const { result, operations, registered } = await scenario({ otherAtPid: true });
+    expect(result.phase).toBe("failed");
+    expect(result.error).toContain("no process was stopped");
+    expect(operations).toEqual(["install", "verify:4242", "left running:4242"]);
+    expect(registered).toBe(0);
   });
   it("replaces a different protocol only after approval, then verifies the new bridge normally", async () => {
     const { result, operations, registered } = await scenario();

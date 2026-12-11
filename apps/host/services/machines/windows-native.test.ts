@@ -21,6 +21,7 @@ import { gjcSessionFile, storeRelative } from "../../agents/common/held-transcri
 import { descendantArgv, windowsProcessTable } from "../../platform/windows-processes.ts";
 import { windowsBridgeFiles, windowsHost } from "./remote-host.ts";
 import { bridgeRegistry } from "./bridge.ts";
+import { stopRegisteredBridge } from "./bridge-proof.ts";
 import type { SshConnection } from "./ssh.ts";
 import { psQuote } from "../../platform/powershell.ts";
 import { powershellNativeArgs, shellCommandLine } from "../../platform/shell-quote.ts";
@@ -377,12 +378,13 @@ for (const migrated of [false, true]) {
       }
       const inspection = await windowsHost.inspect(ssh, session);
       expect(inspection.registryDir).toBe(join(legacy, "bridges"));
-      const descriptor = { pid: 2147483647, port: 1, token: "fixture", socket_path: "C:\\Users\\홍길동\\herdr.sock", bridge_protocol: 1, bundle_version: REMOTE_BUNDLE_VERSION };
+      const descriptor = { pid: 2147483647, port: 1, token: "fixture", socket_path: "C:\\Users\\홍길동\\herdr.sock", bridge_protocol: 1, bundle_version: REMOTE_BUNDLE_VERSION, birth: { platform: "win32", value: "1" } };
       // UTF-8 without a BOM, as the bridge writes it: a non-ASCII profile must read back unchanged (#3852)
       writeFileSync(join(registry, "fixture[1].json"), JSON.stringify(descriptor));
       expect(await windowsHost.descriptors(ssh)).toEqual([descriptor]);
       expect((await windowsHost.inspect(ssh, session)).descriptors).toEqual([descriptor]);
-      await windowsHost.stop(ssh, descriptor.pid);
+      // no process holds that pid: the bridge is gone, and the registration it could not withdraw goes too
+      expect(await stopRegisteredBridge(ssh, "windows", descriptor)).toBe(true);
       expect(existsSync(join(registry, "fixture[1].json"))).toBe(false);
       mkdirSync(inspection.runtimeDir, { recursive: true });
       const standIn = join(home, "stand-in.ts");

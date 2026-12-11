@@ -872,7 +872,7 @@ describe("a first connect that finds a bridge of another version", () => {
 describe("a bridge update on a PC that cannot be reached", () => {
   const id = "0b9d6a52-7a5e-4f8e-9a51-2f3c4d5e6f70";
   const socket = "/home/u/.config/herdr/herdr.sock";
-  const descriptor = { pid: 4242, port: 29431, token: "a".repeat(64), socket_path: socket, bridge_protocol: BRIDGE_PROTOCOL, bundle_version: "0", managed_remote: true };
+  const descriptor = { pid: 4242, port: 29431, token: "a".repeat(64), socket_path: socket, bridge_protocol: BRIDGE_PROTOCOL, bundle_version: "0", managed_remote: true, birth: { platform: "linux", value: "00000000-0000-4000-8000-000000000000:4242" } };
   const real = { start: SshConnection.prototype.start, run: SshConnection.prototype.run, close: SshConnection.prototype.close, connected: SshConnection.prototype.connected };
   afterEach(() => { Object.assign(SshConnection.prototype, real); });
 

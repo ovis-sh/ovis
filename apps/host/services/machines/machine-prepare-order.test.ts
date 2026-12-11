@@ -28,7 +28,7 @@ const CORE_SOCKET = `${HOME}/.local/state/ovis/herdr-core.sock`;
 const SOCKET_ID = "64769:1234";
 const token = (n: number) => String(n).repeat(64).slice(0, 64);
 const bridge = (fields: Partial<BridgeDescriptor> = {}): BridgeDescriptor => ({
-  socket_path: DEFAULT_SOCKET, pid: 4100, port: 41000, token: token(1), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, managed_remote: true, bridge_proof: BRIDGE_PROOF, ...fields,
+  socket_path: DEFAULT_SOCKET, pid: 4100, port: 41000, token: token(1), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, managed_remote: true, bridge_proof: BRIDGE_PROOF, birth: { platform: "linux", value: "00000000-0000-4000-8000-000000000000:4100" }, ...fields,
 });
 const olderBundle = String(Number(REMOTE_BUNDLE_VERSION) - 1);
 
@@ -113,7 +113,7 @@ afterEach(() => { mock.restore(); rmSync(dir, { recursive: true, force: true });
 afterAll(() => mock.restore());
 
 /** one SSH command by what it asks, never its text: a command reworded keeps its row */
-const asked = (command: string) => command.includes("herdr-web-ui/bridges") ? "registration" : command.includes("confined()") ? "confined socket" : command.includes("test -S") ? "served socket" : "other";
+const asked = (command: string) => command.includes("kill -TERM") ? "pinned stop" : command.includes("herdr-web-ui/bridges") ? "registration" : command.includes("confined()") ? "confined socket" : command.includes("test -S") ? "served socket" : "other";
 /**
  * A remote step that is still under way when its call returns, as an SSH command is: it ends once the caller's own code
  * has run on, so a caller that does not wait for it shows its next step before the step's "done".
@@ -144,7 +144,6 @@ async function connect(name: string): Promise<string[]> {
       if (scenario.during?.step === "host.installBundle") during();
       await underWay("host.installBundle");
     },
-    stop: async (_ssh, pid) => { steps.push(`host.stop ${pid}`); await underWay("host.stop"); alive.delete(pid); },
     start: async (_ssh, options) => {
       steps.push(`host.start ${options.herdrPath || "(no herdr)"} session=${options.session ?? "-"} ${Object.keys(options).filter((key) => !["inspection", "herdrPath", "session"].includes(key)).sort().join(",")}`);
       await underWay("host.start");
@@ -169,6 +168,7 @@ async function connect(name: string): Promise<string[]> {
       steps.push(`ssh.run ${what}${descriptor ? ` of bridge ${descriptor.pid}` : ""}`);
       if (what === "registration") return JSON.stringify(descriptor ?? {});
       if (what === "confined socket") return `${SOCKET_ID}\n`;
+      if (what === "pinned stop" && descriptor) { alive.delete(descriptor.pid); return "stopped"; }
       return "";
     },
     forward: async (local: number, remote: number) => {
@@ -386,8 +386,7 @@ const EXPECTED: Record<string, string[]> = {
     "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/bridge (bridge 4100)",
     "stage starting restart_bridge",
-    "host.stop 4100",
-    "host.stop done",
+    "ssh.run pinned stop of bridge 4100",
     "host.alive 4100",
     "stage starting start_bridge",
     "host.start /usr/local/bin/herdr session=- ",

@@ -60,6 +60,12 @@ export class BridgePortTaken extends Error {
 /** a bridge too old to prove itself whose update would install the same bundle again (a build before its bundle was published) */
 export const BRIDGE_TOO_OLD = "The bridge on this PC is too old to prove it holds its access key, and this app has no newer bridge to update it to. Its key was not sent.";
 
+/**
+ * a bridge this app started that would have to be stopped to update it, whose registration recorded no start time this
+ * PC can read back (bridge-proof.ts pinnedBirth): nothing tells it from a process that took its pid, so it is not stopped
+ */
+export const BRIDGE_UNPINNED = "This PC runs an older bridge that recorded no start time, so Ovis cannot be sure which program it is and does not stop it from here. Stop that bridge on the PC, then reconnect; herdr sessions keep running.";
+
 /** the words for a bridge this app started that runs another version: it is updated through the setup */
 export const UPDATE_BRIDGE = "This PC runs a bridge from a different version. Update the bridge to reconnect; herdr sessions keep running.";
 

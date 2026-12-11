@@ -12,8 +12,8 @@ import { shellQuote } from "../access/machine-security.ts";
 import { BRIDGE_PROOF, BRIDGE_PROOF_PATH, bridgeProof, type BridgeDescriptor } from "./bridge.ts";
 import { BRIDGE_ANSWER_MS, BRIDGE_TOO_OLD, BridgePortTaken, bridgeUnreachable, independentBridge, MachineActionRequired, newerBundle, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { freePort } from "./port-forward.ts";
-import { parseBirth } from "../../platform/process-owner.ts";
-import { registeredAs, registeredIn, runs } from "./pc-install.ts";
+import { parseBirth, type ProcessBirth } from "../../platform/process-owner.ts";
+import { bornAs, registeredAs, registeredIn, runs } from "./pc-install.ts";
 import { type RemoteHost, WINDOWS_REGISTRY } from "./remote-host.ts";
 import type { SshConnection } from "./ssh.ts";
 
@@ -72,30 +72,60 @@ export function unprovenBridge(descriptor: BridgeDescriptor): Error {
 }
 
 /**
+ * The birth a registration recorded, when it is one this PC's kind of host can read back (process-owner.ts birthValue):
+ * the only thing that tells the bridge from a process that took its pid after it ended. A registration with none (an older
+ * bridge's) or of another platform's is never stopped from here.
+ */
+export function pinnedBirth(descriptor: Pick<BridgeDescriptor, "birth">, kind: RemoteHost["kind"]): ProcessBirth | null {
+  const birth = descriptor.birth === undefined ? null : parseBirth(descriptor.birth);
+  return birth && (kind === "windows" ? birth.platform === "win32" : birth.platform === "linux" || birth.platform === "darwin") ? birth : null;
+}
+
+/**
  * Whether the process at a registration's pid is still the bridge that registered it, read on that PC with no token: its
- * registry file names that pid, and the process is of the birth recorded there or, a registration with none, started
- * before the file was written. What stops a bridge too old to prove itself (prepare-run.ts) stops no other process
- * that took its pid.
+ * registry file names that pid, and the process is of the birth recorded there (pinnedBirth). Nothing else counts.
  */
 export async function registeredBridge(ssh: SshConnection, kind: RemoteHost["kind"], descriptor: BridgeDescriptor): Promise<boolean> {
   const { pid } = descriptor;
-  if (!Number.isSafeInteger(pid) || pid <= 0 || typeof descriptor.socket_path !== "string") return false;
-  if (kind === "posix") return (await ssh.run(`${registeredAs(pid, descriptor)} && ${runs(pid)} && printf registered || true`)) === "registered";
-  const birth = descriptor.birth === undefined ? undefined : parseBirth(descriptor.birth);
-  // the creation time as Windows records it, in Unix milliseconds: what bridge.ts records there (process-owner.ts birthValue)
-  const born = descriptor.birth === undefined ? "$born -le ([DateTimeOffset]$item.LastWriteTimeUtc).ToUnixTimeMilliseconds() + 2000"
-    : birth?.platform === "win32" ? `$born -eq ${birth.value}` : "$false";
+  const birth = pinnedBirth(descriptor, kind);
+  if (!Number.isSafeInteger(pid) || pid <= 0 || typeof descriptor.socket_path !== "string" || !birth) return false;
+  if (kind === "posix") return (await ssh.run(`${registeredAs(pid, { socket_path: descriptor.socket_path, birth })} && ${runs(pid)} && printf registered || true`)) === "registered";
   const answer = await ssh.runPowerShell([
     `$f = Join-Path "${WINDOWS_REGISTRY}" '${createHash("sha256").update(descriptor.socket_path).digest("hex")}.json'`,
     `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction SilentlyContinue`,
     "if ($p -and $p.CreationDate -and (Test-Path -LiteralPath $f -PathType Leaf)) {",
     "  $item = Get-Item -LiteralPath $f -Force",
-    "  $born = ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds()",
     "  $named = try { (Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json).pid } catch { $null }",
-    `  if (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $named -eq ${pid} -and (${born})) { Write-Output 'registered' }`,
+    // the creation time as Windows records it, in Unix milliseconds: what bridge.ts records there
+    `  if (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $named -eq ${pid} -and ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() -eq ${birth.value}) { Write-Output 'registered' }`,
     "}",
   ].join("\n"));
   return answer.trim() === "registered";
+}
+
+/**
+ * Stops the bridge a registration names, on that PC, in one step that checks the process is still of its recorded birth
+ * and signals it only then: a process that took the pid meanwhile is left running. True once that bridge is gone (stopped
+ * now, or already ended); false for a registration whose birth cannot be pinned (pinnedBirth), or another process at its
+ * pid. On Windows, where the bridge cannot withdraw its own registration, the files naming that pid go too.
+ */
+export async function stopRegisteredBridge(ssh: SshConnection, kind: RemoteHost["kind"], descriptor: BridgeDescriptor): Promise<boolean> {
+  const { pid } = descriptor;
+  const birth = pinnedBirth(descriptor, kind);
+  if (!Number.isSafeInteger(pid) || pid <= 0 || !birth) return false;
+  if (kind === "posix") {
+    const said = await ssh.run(`if ! ${runs(pid)}; then printf gone; elif ${bornAs(pid, birth)}; then kill -TERM ${pid} && printf stopped; fi; true`);
+    return said === "gone" || said === "stopped";
+  }
+  const said = await ssh.runPowerShell([
+    `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction SilentlyContinue`,
+    "if (-not $p) { $said = 'gone' }",
+    `elseif ($p.CreationDate -and ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() -eq ${birth.value}) { Stop-Process -Id ${pid} -Force -ErrorAction Stop; $said = 'stopped' }`,
+    "else { $said = 'another' }",
+    `if ($said -ne 'another' -and (Test-Path -LiteralPath "${WINDOWS_REGISTRY}")) { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json | ForEach-Object { try { if ((Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).pid -eq ${pid}) { Remove-Item -LiteralPath $_.FullName -Force } } catch {} } }`,
+    "Write-Output $said",
+  ].join("\n"));
+  return said.trim() === "gone" || said.trim() === "stopped";
 }
 
 /**

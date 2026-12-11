@@ -9,7 +9,7 @@ import type { CompletionTracker } from "../../panes/completion.ts";
 import { readProcessBirth } from "../../platform/process-owner.ts";
 import type { PushService } from "../notify/push.ts";
 import { BRIDGE_PROOF, BRIDGE_PROOF_PATH, type BridgeDescriptor } from "./bridge.ts";
-import { proveBridge, registeredBridge } from "./bridge-proof.ts";
+import { proveBridge, registeredBridge, stopRegisteredBridge } from "./bridge-proof.ts";
 import { BRIDGE_TOO_OLD, MachineActionRequired } from "./machine-setup.ts";
 import { MachineManager } from "./machines.ts";
 import type { SshConnection } from "./ssh.ts";
@@ -140,6 +140,42 @@ describe.skipIf(process.platform !== "linux")("telling a bridge too old to prove
     expect(await registeredBridge(ssh, "posix", { ...descriptor, birth: { ...reading.birth, value: `${boot}:${Number(ticks) + 1}` } })).toBe(false);
     // a pid its registration does not name
     expect(await registeredBridge(ssh, "posix", { ...descriptor, pid: process.pid })).toBe(false);
+    // no recorded birth: nothing tells it from a process that took its pid, so nothing is even asked
+    const asked = commands.length;
+    const { birth: _, ...birthless } = descriptor;
+    expect(await registeredBridge(ssh, "posix", birthless)).toBe(false);
+    expect(commands.length).toBe(asked);
+    expect(commands.join("\n")).not.toContain(TOKEN);
+  });
+
+  it("stops the bridge in the one command that checks its birth, and leaves another process at that pid running", async () => {
+    const spawn = () => Bun.spawn(["sleep", "30"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    const bridge = spawn(), other = spawn();
+    stops.push(() => { bridge.kill(); other.kill(); });
+    const birthOf = (pid: number) => {
+      const reading = readProcessBirth(pid);
+      if (reading.state !== "identified") throw new Error(`no birth read for ${pid}`);
+      return reading.birth;
+    };
+    const commands: string[] = [];
+    const ssh = { run: async (script: string) => { commands.push(script); return Bun.$`sh -c ${script}`.nothrow().text(); } } as unknown as SshConnection;
+    const registration: BridgeDescriptor = { managed_remote: true, port: 18472, token: TOKEN, pid: bridge.pid, birth: birthOf(bridge.pid), socket_path: "/s", bridge_protocol: 1, bundle_version: "59" };
+    // the bridge's registration, its pid now another process's, which started later: what a pid taken after the bridge
+    // ended looks like (two processes started in the same clock tick share a birth, so the later one is written out)
+    const [boot, ticks] = birthOf(other.pid).value.split(":");
+    expect(await stopRegisteredBridge(ssh, "posix", { ...registration, pid: other.pid, birth: { platform: "linux", value: `${boot}:${Number(ticks) - 1}` } })).toBe(false);
+    expect([other.exitCode, other.signalCode, other.killed]).toEqual([null, null, false]);
+    expect(() => process.kill(other.pid, 0)).not.toThrow();
+    // no recorded birth: never stopped, and nothing is run on the PC
+    const asked = commands.length;
+    const { birth: _, ...birthless } = registration;
+    expect(await stopRegisteredBridge(ssh, "posix", birthless)).toBe(false);
+    expect(await stopRegisteredBridge(ssh, "posix", { ...registration, birth: { platform: "win32", value: "1" } })).toBe(false);
+    expect(commands.length).toBe(asked);
+    expect(bridge.exitCode).toBeNull();
+    expect(await stopRegisteredBridge(ssh, "posix", registration)).toBe(true);
+    await bridge.exited;
+    expect([bridge.signalCode, other.exitCode]).toEqual(["SIGTERM", null]);
     expect(commands.join("\n")).not.toContain(TOKEN);
   });
 });
