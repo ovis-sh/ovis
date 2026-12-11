@@ -371,7 +371,8 @@ export class DeviceLinking {
     const updated: StoredDevice = { ...pairing, relay_public_key: confirm.key, account: waiting.account, linked_at: new Date(now).toISOString(), link_moved_key: true, ...(ownWord ? { joined_by: vouched ? "service" as const : "word" as const } : {}), origin: this.ports.pc()!.admit("pc", "link", null, now) };
     delete updated.imported;
     delete updated.invalid_origin;
-    this.bindingWith(waiting.account, confirm.key, () => this.ports.enroll(updated, now, [], false, { replaces: device, confirm: proof }));
+    // a refused enrollment links nothing: no link is told and no session relinks (the moved-key link above does the same)
+    if (!this.bindingWith(waiting.account, confirm.key, () => this.ports.enroll(updated, now, [], false, { replaces: device, confirm: proof }))) return null;
     this.ports.endNoAccountCode();
     for (const listener of [...this.relinks.get(confirm.row) ?? []]) listener(sessionId);
     return { id: updated.id, label: updated.label, role: updated.role };
