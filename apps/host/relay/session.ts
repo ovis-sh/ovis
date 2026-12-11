@@ -599,8 +599,11 @@ export class RelaySession implements ResumeHost {
     if (!sas || !sas.phoneConfirmed || !sas.approved || this.state !== "pair-wait") return;
     // a member's approval from afar, or a PC of the account vouched for, lets a device in on the account's word: asked
     // about first, as a sign-in's is, and nothing is written until the account service confirms this PC's listing
-    const onAccountWord = sas.approvedBy?.scope === "account" || this.intent === "vouched";
-    const binding = onAccountWord ? this.options.services.devices.serviceBinding() : null;
+    // a PC vouched for is checked against whichever binding put this PC in the account, as a sign-in is
+    const { devices } = this.options.services;
+    const bindingNow = (): string | null => this.intent === "vouched" ? devices.serviceBinding() ?? devices.linkBinding()
+      : sas.approvedBy?.scope === "account" ? devices.serviceBinding() : null;
+    const binding = bindingNow();
     // a PC vouched for is never let in by a PC whose listing the account cannot confirm
     if (this.intent === "vouched" && binding === null) { this.close("auth_failed"); return; }
     if (binding !== null && !this.options.services.accountMailbox.listingFresh(binding)) {
@@ -608,7 +611,7 @@ export class RelaySession implements ResumeHost {
       void this.listingVerdict(binding).then((verdict) => {
         if (!this.mux.active || this.sas !== sas || sas.ended) return;
         // no word of the account service is no failed pairing of this device's: it counts against nobody
-        if (verdict !== "confirmed" || this.options.services.devices.serviceBinding() !== binding) { this.endPairing(true); this.refuseListing(verdict); return; }
+        if (verdict !== "confirmed" || bindingNow() !== binding) { this.endPairing(true); this.refuseListing(verdict); return; }
         this.state = "pair-wait";
         this.admitCompared(sas);
       });
