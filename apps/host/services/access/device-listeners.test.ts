@@ -127,6 +127,19 @@ describe("the gate closing to strangers (closeGate, onGateClosed, endWithGate)",
     expect([log, ended, store.gated, store.activePairing() === null]).toEqual([["fail devices.json"], 0, false, false]);
   });
 
+  it("tells the listeners standing when its turn comes: one taken back after closeGate returns is not told, one added then is", async () => {
+    const store = new DeviceStore(folder());
+    const log: string[] = [];
+    const stop = store.onGateClosed(() => log.push("taken back told"));
+    store.onGateClosed(() => log.push("kept told"));
+    store.closeGate();
+    stop();
+    store.onGateClosed(() => log.push("added late told"));
+    expect(log).toEqual([]);
+    await Promise.resolve();
+    expect(log).toEqual(["kept told", "added late told"]);
+  });
+
   it("an end taken back before the gate closes is never called, and a listener taken back is not told", async () => {
     const store = new DeviceStore(folder());
     let ended = 0, told = 0;
@@ -139,9 +152,8 @@ describe("the gate closing to strangers (closeGate, onGateClosed, endWithGate)",
 });
 
 describe("a durable enrollment told (onPaired)", () => {
-  it("tells each listener after the write, with the event of that moment, the origin it came with, and no approver for a code", async () => {
+  it("tells each listener after the write that made it durable, at that write's moment, with its origin, a new event id each, and no approver for a code", async () => {
     const dir = folder();
-    writeFileSync(join(dir, "devices.json"), JSON.stringify({ gate_closed_at: day(1), devices: [] }), { mode: 0o600 });
     const store = new DeviceStore(dir);
     const log: string[] = [];
     const events: DevicePairedEvent[] = [];
@@ -151,13 +163,22 @@ describe("a durable enrollment told (onPaired)", () => {
     });
     store.onPaired(() => log.push("unsubscribed told"))();
     recordWrites(log);
-    const now = Date.UTC(2026, 10, 2, 3, 4, 5);
-    const paired = store.pair(store.startPairing(now).code, "Phone", "drive", now, ["key1", "key2"])!;
+    const issuedAt = Date.UTC(2026, 10, 2, 3, 4, 5);
+    const confirmedAt = issuedAt + 60_000;
+    const laterAt = confirmedAt + 60_000;
+    // a first-pair cookie is no enrollment until it comes back: issued at one moment, enrolled at a later one
+    const issued = store.pair(store.startPairing(issuedAt).code, "Phone", "drive", issuedAt, ["key1", "key2"])!;
+    expect([log, events]).toEqual([[], []]);
+    expect(store.match(issued.token, confirmedAt)?.id).toBe(issued.device.id);
     expect(log).toEqual(["write devices.json", "paired Phone origin key1+key2 disk Phone"]);
-    expect(events).toHaveLength(1);
-    const { event_id, ...rest } = events[0]!;
-    expect(event_id).toMatch(/^[0-9a-f]{16}$/);
-    expect(rest).toEqual({ type: "device-paired", device_id: paired.device.id, label: "Phone", enrolled_at: new Date(now).toISOString() });
+    const second = store.pair(store.startPairing(laterAt).code, "Tablet", "drive", laterAt)!;
+    expect(log.slice(2)).toEqual(["write devices.json", "paired Tablet origin  disk Phone,Tablet"]);
+    const ids = events.map(event => event.event_id);
+    expect(ids.every(id => /^[0-9a-f]{16}$/.test(id)) && ids[0] !== ids[1]).toBe(true);
+    expect(events.map(({ event_id: _id, ...rest }) => rest)).toEqual([
+      { type: "device-paired", device_id: issued.device.id, label: "Phone", enrolled_at: new Date(confirmedAt).toISOString() },
+      { type: "device-paired", device_id: second.device.id, label: "Tablet", enrolled_at: new Date(laterAt).toISOString() },
+    ]);
   });
 
   it("names the row that approved it, and a listener that throws fails the pairing after its write, telling no later listener", async () => {
@@ -200,5 +221,8 @@ describe("the end of a row's authority (onRevoke)", () => {
     store.turnAway(waiting.device.id, "unverified");
     store.update("d0d0d0d0d0d0d0d0", { role: "watch" });
     expect(log).toEqual(["unknown closed undefined", "registered", "waiting closed true", "device closed undefined"]);
+    store.closeAccountSessions(listed.id);
+    store.closeAccountSessions(listed.id);
+    expect(log).toEqual(["unknown closed undefined", "registered", "waiting closed true", "device closed undefined", "listed closed"]);
   });
 });
