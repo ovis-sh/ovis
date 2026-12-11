@@ -412,13 +412,17 @@ describe("a link from a row on disk (linkAccountKey)", () => {
     const r = await relayRow(w, "R");
     const moved = await key();
     let linking = false;
-    w.store.attachAccountRows({ blocked: () => linking && w.log.includes("write devices.json") ? "account rows unreadable" : null, missing: () => false, rows: () => [], row: () => null, rowsByKey: () => [] } as never);
+    // once the row is written the account rows turn unreadable (enroll answers false), and the binding's commit after it fails
+    const blocked = () => {
+      if (!linking || !w.log.includes("write devices.json")) return null;
+      w.fail.add("account-pc.json");
+      return "account rows unreadable";
+    };
+    w.store.attachAccountRows({ blocked, missing: () => false, rows: () => [], row: () => null, rowsByKey: () => [] } as never);
     w.log.splice(0);
     linking = true;
-    // the binding is written before the row and committed after it: the commit fails
-    w.failNth.set("account-pc.json", 2);
     expect(() => w.store.linkAccountKey(r.id, r.key, moved, ACCOUNT, "s1", false)).toThrow("planted write failure");
-    expect(w.log).toContain("fail account-pc.json");
+    expect(w.log.slice(w.log.indexOf("write devices.json"))).toEqual(expect.arrayContaining(["write devices.json", "fail account-pc.json"]));
     expect(w.log).toContain("closed R");
     expect(w.log.filter(line => line.startsWith("relinked"))).toEqual([]);
   });
@@ -429,12 +433,16 @@ describe("a link from a row on disk (linkAccountKey)", () => {
     const moved = await key();
     w.store.linkAccountKey(s.id, s.key, moved, ACCOUNT, "s1", true, true);
     let confirming = false;
-    w.store.attachAccountRows({ blocked: () => confirming && w.log.includes("write devices.json") ? "account rows unreadable" : null, missing: () => false, rows: () => [], row: () => null, rowsByKey: () => [] } as never);
+    const blocked = () => {
+      if (!confirming || !w.log.includes("write devices.json")) return null;
+      w.fail.add("account-pc.json");
+      return "account rows unreadable";
+    };
+    w.store.attachAccountRows({ blocked, missing: () => false, rows: () => [], row: () => null, rowsByKey: () => [] } as never);
     w.log.splice(0);
     confirming = true;
-    w.failNth.set("account-pc.json", 2);
     expect(() => w.store.replaceConfirmed({ row: s.id, key: moved, source: "screen" })).toThrow("planted write failure");
-    expect(w.log).toContain("fail account-pc.json");
+    expect(w.log.slice(w.log.indexOf("write devices.json"))).toEqual(expect.arrayContaining(["write devices.json", "fail account-pc.json"]));
     expect(w.log).toContain("closed S");
     expect(w.log.filter(line => line.startsWith("relinked"))).toEqual([]);
   });
