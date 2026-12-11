@@ -134,6 +134,23 @@ describe.skipIf(!bin || process.platform !== "linux")("removing the .deb, agains
     await terminal.ended;
   }, TEST_MS);
 
+  it("stops the app's core where its launch recorded it, under a runtime place of the launch's own, and the terminals in it end", async () => {
+    // the launch's hc reached its core somewhere removal would not work the session's socket out (another runtime
+    // folder, or HC_SOCKET): the record names that place, and the core there serves the session by its own environment
+    const { root: elsewhere } = coreFolder();
+    const at = join(elsewhere, "run", "ovis.sock");
+    mkdirSync(dirname(at), { recursive: true, mode: 0o700 });
+    const place = account("ovis", "real", at);
+    roots.push(place.root, elsewhere);
+    const core = await started(place.core("ovis", at), place.copy);
+    const terminal = await terminalOf(core, place.root);
+
+    const removed = await removePackage(place);
+
+    expect(removed.exit).toBe(0);
+    await terminal.ended;
+  }, TEST_MS);
+
   it("stops nothing while hc's config names a socket of its own, the app's core and that socket's core alike", async () => {
     const place = account("ovis");
     roots.push(place.root);
