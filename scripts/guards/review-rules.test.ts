@@ -6,13 +6,14 @@ import { read, repo } from "../source-scan.ts";
 /**
  * .coderabbit.yaml gives reviewers prose rules per path. Each sentence of them is either held by named tests or marked
  * review-only with the reason no check can hold it, in .github/review-rules.json, so a prose rule never stands in for a
- * check unannounced. A sentence ends at a ".", "!" or "?" followed by whitespace, whatever starts the next one.
+ * check unannounced. A sentence ends at a ".", "!" or "?" followed by whitespace, whatever starts the next one. A rule
+ * only part of which a check holds is split: one entry per part, each naming its `part`.
  */
 const CONFIG = ".coderabbit.yaml";
 const MAP = ".github/review-rules.json";
 
 type Rule = { path: string; rule: string };
-type Entry = Rule & { check?: unknown; "review-only"?: unknown };
+type Entry = Rule & { part?: unknown; check?: unknown; "review-only"?: unknown };
 
 function ruleSentences(yaml: string): Rule[] {
   const config = Bun.YAML.parse(yaml) as { reviews?: { path_instructions?: { path: string; instructions?: string | null }[] } };
@@ -51,14 +52,22 @@ function testCall(callee: ts.Expression): { kind: string; disabled: string } | u
 /**
  * The tests of `source` that bun registers by a fixed name, each by its describe names then its own joined by " > ",
  * mapped to "" when it runs, else to what disables it. Only calls bun reaches when it loads the file count: those at the
- * top level and in the body of a describe, not in a helper; a name built at run time is none.
+ * top level and in the body of a describe, not in a helper, nor after a return or throw that may end the describe's body
+ * first; a name built at run time is none.
  */
 function testNames(source: string, fileName: string): Map<string, string[]> {
   const names = new Map<string, string[]>();
   const statements = (body: ts.Node | undefined): readonly ts.Statement[] =>
     body && (ts.isArrowFunction(body) || ts.isFunctionExpression(body)) && ts.isBlock(body.body) ? body.body.statements : [];
-  const visit = (list: readonly ts.Statement[], under: string[], disabled: string): void => {
+  const exits = (node: ts.Node): boolean =>
+    ts.isReturnStatement(node) || ts.isThrowStatement(node) || (!ts.isFunctionLike(node) && !ts.isClassLike(node) && ts.forEachChild(node, (child) => exits(child) || undefined) === true);
+  const visit = (list: readonly ts.Statement[], under: string[], before: string): void => {
+    let disabled = before;
     for (const statement of list) {
+      if (!disabled && exits(statement)) {
+        disabled = `a return or throw before it in ${under.length ? `"${under.join(" > ")}"` : "the file"}`;
+        continue;
+      }
       if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) continue;
       const call = statement.expression;
       const found = testCall(call.expression);
@@ -79,23 +88,32 @@ function testNames(source: string, fileName: string): Map<string, string[]> {
 function mapProblems(rules: Rule[], entries: Entry[], tests: (file: string) => Map<string, string[]> | undefined): string[] {
   const key = ({ path, rule }: Rule): string => JSON.stringify([path, rule]);
   const said = new Set(rules.map(key));
-  const mapped = new Map<string, number>();
+  const filled = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
   const problems = inventoryProblems(rules);
+  const byRule = new Map<string, Entry[]>();
+  for (const entry of entries) byRule.set(key(entry), [...(byRule.get(key(entry)) ?? []), entry]);
+  for (const list of byRule.values()) {
+    const where = `${list[0]!.path}: "${list[0]!.rule}"`;
+    if (list.length === 1) {
+      if (list[0]!.part !== undefined) problems.push(`${where} names a part, but no entry holds the rest of the rule: drop part, or add an entry for each other part.`);
+    } else if (!list.every((entry) => filled(entry.part))) {
+      problems.push(`${where} has ${list.length} entries in ${MAP}: keep one, or split the rule with one entry per part, each naming its part.`);
+    } else if (new Set(list.map((entry) => (entry.part as string).trim())).size < list.length) {
+      problems.push(`${where} names one part in two entries: name each part once.`);
+    }
+  }
   for (const rule of rules) {
     if (rule.rule !== "" && !entries.some((entry) => key(entry) === key(rule))) {
       problems.push(`${rule.path}: "${rule.rule}" is in ${CONFIG} but not in ${MAP}: add an entry for it with a check or a review-only reason (a reworded rule needs its entry's rule reworded the same way).`);
     }
   }
   for (const entry of entries) {
-    const where = `${entry.path}: "${entry.rule}"`;
-    mapped.set(key(entry), (mapped.get(key(entry)) ?? 0) + 1);
-    if (mapped.get(key(entry)) === 2) problems.push(`${where} has two entries in ${MAP}: keep one.`);
+    const where = `${entry.path}: "${entry.rule}"${filled(entry.part) ? ` (${entry.part})` : ""}`;
     if (!said.has(key(entry))) problems.push(`${where} is in ${MAP} but no longer in ${CONFIG}: remove the entry, or reword its rule to the sentence as ${CONFIG} writes it.`);
-    const extra = Object.keys(entry).filter((name) => !["path", "rule", "check", "review-only"].includes(name));
-    if (extra.length) problems.push(`${where} has ${extra.join(", ")}, which ${MAP} does not read: an entry holds path, rule, and a check or a review-only reason.`);
+    const extra = Object.keys(entry).filter((name) => !["path", "rule", "part", "check", "review-only"].includes(name));
+    if (extra.length) problems.push(`${where} has ${extra.join(", ")}, which ${MAP} does not read: an entry holds path, rule, an optional part, and a check or a review-only reason.`);
     const check = entry.check;
     const reason = entry["review-only"];
-    const filled = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
     if (check !== undefined && reason !== undefined) {
       problems.push(`${where} has both a check and a review-only reason: keep the check if it holds the rule, else the reason.`);
       continue;
@@ -148,6 +166,9 @@ describe("planted", () => {
     `describe.skip("held", () => { it("under a skipped describe", () => {}); });`,
     `function helper() { it("in a helper", () => {}); }`,
     `it("twice", () => {}); it("twice", () => {});`,
+    `describe("on Linux", () => { it("before the exit", () => {}); if (process.platform !== "linux") return; it("after the exit", () => {}); describe("inside", () => { it("below the exit", () => {}); }); });`,
+    `describe("thrown", () => { if (!globalThis.Bun) { throw new Error("no Bun"); } it("after the throw", () => {}); });`,
+    `describe("helpers", () => { const done = () => { return 1; }; it("after a helper that returns", () => {}); });`,
     "const n = 2;",
     "test(`runs ${n} times`, () => {});",
   ].join("\n");
@@ -225,6 +246,16 @@ describe("planted", () => {
     expect(mapProblems(ruleSentences(config), at([`${FILE} > refuses typing while closed`, `${FILE} > is skipped`]), tests)).toEqual([off("is skipped", "it.skip")]);
   });
 
+  it("fails a check that names a test after a return or throw in its describe, which may end the describe before it", () => {
+    const off = (name: string, how: string) => `${WEB}: "Never queue input.": its check names "${name}", which ${FILE} disables (${how}): a test that does not run holds nothing; map a test that runs, or run this one.`;
+    for (const [name, how] of [
+      ["on Linux > after the exit", 'a return or throw before it in "on Linux"'],
+      ["on Linux > inside > below the exit", 'a return or throw before it in "on Linux"'],
+      ["thrown > after the throw", 'a return or throw before it in "thrown"'],
+    ]) expect(mapProblems(ruleSentences(config), at(`${FILE} > ${name}`), tests)).toEqual([off(name!, how!)]);
+    for (const name of ["on Linux > before the exit", "helpers > after a helper that returns"]) expect(mapProblems(ruleSentences(config), at(`${FILE} > ${name}`), tests)).toEqual([]);
+  });
+
   it("fails an entry with both a check and a reason, with neither, with an empty one, or with a key it does not read", () => {
     const one = (entry: Entry): string[] => mapProblems(ruleSentences(config), [entry, ...good.slice(1)], tests);
     const where = `${WEB}: "Never queue input."`;
@@ -232,10 +263,24 @@ describe("planted", () => {
     expect(one({ ...held("Never queue input."), "review-only": "both" })).toEqual([`${where} has both a check and a review-only reason: keep the check if it holds the rule, else the reason.`]);
     for (const check of [undefined, " ", [], [" "], 7]) expect(one({ path: WEB, rule: "Never queue input.", ...(check !== undefined && { check }) })).toEqual([none]);
     expect(one({ path: WEB, rule: "Never queue input.", "review-only": "" })).toEqual([`${where} is review-only with no reason: say in one line why no check can hold it.`]);
-    expect(one({ ...held("Never queue input."), note: "x" } as Entry)).toEqual([`${where} has note, which ${MAP} does not read: an entry holds path, rule, and a check or a review-only reason.`]);
+    expect(one({ ...held("Never queue input."), note: "x" } as Entry)).toEqual([`${where} has note, which ${MAP} does not read: an entry holds path, rule, an optional part, and a check or a review-only reason.`]);
   });
 
   it("fails a rule mapped twice", () => {
-    expect(mapProblems(ruleSentences(config), [...good, good[0]!], tests)).toEqual([`${WEB}: "Never queue input." has two entries in ${MAP}: keep one.`]);
+    expect(mapProblems(ruleSentences(config), [...good, good[0]!], tests)).toEqual([`${WEB}: "Never queue input." has 2 entries in ${MAP}: keep one, or split the rule with one entry per part, each naming its part.`]);
+  });
+
+  it("takes a rule split into named parts, a check for one and a reason for the other, and fails a split that names no part, the same part twice, or a lone part", () => {
+    const rule = "Never queue input.";
+    const split = (first: unknown, second: unknown): Entry[] => [
+      { path: WEB, rule, ...(first !== undefined && { part: first }), check: `${FILE} > refuses typing while closed` },
+      { path: WEB, rule, ...(second !== undefined && { part: second }), "review-only": "Only a browser shows it." },
+      ...good.slice(1),
+    ];
+    expect(mapProblems(ruleSentences(config), split("typing while closed", "typing on a dead network"), tests)).toEqual([]);
+    const where = `${WEB}: "${rule}"`;
+    expect(mapProblems(ruleSentences(config), split("typing while closed", undefined), tests)).toEqual([`${where} has 2 entries in ${MAP}: keep one, or split the rule with one entry per part, each naming its part.`]);
+    expect(mapProblems(ruleSentences(config), split("typing", " typing "), tests)).toEqual([`${where} names one part in two entries: name each part once.`]);
+    expect(mapProblems(ruleSentences(config), [{ ...held(rule), part: "typing while closed" }, ...good.slice(1)], tests)).toEqual([`${where} names a part, but no entry holds the rest of the rule: drop part, or add an entry for each other part.`]);
   });
 });
