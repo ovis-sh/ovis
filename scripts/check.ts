@@ -881,7 +881,7 @@ export async function main(groupSeams: GroupSeams & {
   probeSession?: (socket: string) => Promise<void>;
   scheduleDrainTimeout?: (expire: () => void, ms: number) => () => void;
 } = {}): Promise<void> {
-  refuseCheckHere();
+  refuseCheckHere(process.cwd());
   applyHostLimits(process.env);
   let todo: ReturnType<typeof plan>;
   const args = process.argv.slice(2);

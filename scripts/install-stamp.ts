@@ -3,6 +3,8 @@
  * node_modules a SHA-256 of bun.lock and of every patch file (the folders package.json's patchedDependencies name,
  * patches/ always). `bun run check` refuses an install whose stamp is missing or differs: a pull or branch switch
  * that changed the lockfile or a patch leaves node_modules behind, and the checks then fail in ways that do not say so.
+ * The refusal judges the checkout check runs on (its working directory), whichever copy of this file it loaded; a
+ * folder with no bun.lock has no install of a lockfile to judge (check's own tests run it in such folders).
  *
  * The stamp goes only into node_modules beside this file's checkout, and only when that folder exists. The root
  * manifest is installed only in full checkouts (a developer's, CI's, a source install on a user's PC); the desktop
@@ -44,18 +46,23 @@ export function writeInstallStamp(root: string = REPO): void {
   writeFileSync(stampPath(root), `${installHash(root)}\n`);
 }
 
-/** Why this checkout's node_modules is not the install of its lockfile and patches, in one line naming the fix, or null. */
-export function staleInstall(root: string = REPO): string | null {
-  const stamp = existsSync(stampPath(root)) ? readFileSync(stampPath(root), "utf8").trim() : null;
-  if (stamp === installHash(root)) return null;
-  const why = stamp === null ? "node_modules has no install stamp (installed before the stamp existed, or with --ignore-scripts)" : "node_modules was installed for another bun.lock or patches/";
-  return `check: ${why}: run \`${INSTALL_FIX}\``;
+/** Why root's node_modules is not the install of its lockfile and patches, in one line, or null. */
+export function staleInstall(root: string): string | null {
+  if (!existsSync(join(root, "bun.lock"))) return null;
+  const fix = `run \`${INSTALL_FIX}\``;
+  if (!existsSync(stampPath(root))) return `check: node_modules has no install stamp (installed before the stamp existed, or with --ignore-scripts): ${fix}`;
+  try {
+    if (readFileSync(stampPath(root), "utf8").trim() === installHash(root)) return null;
+  } catch (error) {
+    return `check: could not compare node_modules with bun.lock and the patches: ${(error as Error).message}`;
+  }
+  return `check: node_modules was installed for another bun.lock or patches/: ${fix}`;
 }
 
-/** `bun run check`'s first step: the no-heavy-here refusal first, then a stale install's. */
-export function refuseCheckHere(): void {
+/** `bun run check`'s first step, on the checkout it runs on: the no-heavy-here refusal first, then a stale install's. */
+export function refuseCheckHere(root: string): void {
   refuseHeavyHere("bun run check");
-  const message = staleInstall();
+  const message = staleInstall(root);
   if (message === null) return;
   console.error(message);
   process.exit(2);

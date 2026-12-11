@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INSTALL_FIX, staleInstall, writeInstallStamp } from "./install-stamp.ts";
@@ -54,10 +55,59 @@ describe("install stamp", () => {
     refusal(staleInstall(root));
   });
 
+  it("judges no folder without a lockfile", () => {
+    const root = checkout();
+    rmSync(join(root, "bun.lock"));
+    expect(staleInstall(root)).toBeNull();
+  });
+
+  it("names an input it cannot read instead of asking for a reinstall", () => {
+    const root = checkout();
+    writeInstallStamp(root);
+    writeFileSync(join(root, "package.json"), "{");
+    expect(staleInstall(root)).toStartWith("check: could not compare node_modules with bun.lock and the patches: ");
+  });
+
   it("writes nothing where there is no node_modules", () => {
     const root = checkout();
     rmSync(join(root, "node_modules"), { recursive: true });
     writeInstallStamp(root);
     expect(existsSync(join(root, "node_modules"))).toBe(false);
+  });
+});
+
+// this module copied into checkout A and run on checkout B, as a wrapper in B may run A's check.ts
+describe("the checkout check runs on, not the one holding the script", () => {
+  const scriptIn = (root: string): string => {
+    mkdirSync(join(root, "scripts"));
+    for (const name of ["install-stamp.ts", "no-heavy-here.ts"]) copyFileSync(join(import.meta.dir, name), join(root, "scripts", name));
+    return join(root, "scripts", "install-stamp.ts");
+  };
+  const refuse = (script: string, root: string) => spawnSync(process.execPath, ["-e", `import { refuseCheckHere } from ${JSON.stringify(script)}; refuseCheckHere(${JSON.stringify(root)}); console.log("passed");`], { cwd: root, encoding: "utf8" });
+
+  it("refuses an unstamped checkout though the script's own checkout is fresh", () => {
+    const [a, b] = [checkout(), checkout()];
+    const script = scriptIn(a);
+    writeInstallStamp(a);
+    const ran = refuse(script, b);
+    expect(ran.status).toBe(2);
+    expect(ran.stderr.trim().endsWith(`run \`${INSTALL_FIX}\``)).toBe(true);
+  });
+
+  it("passes a fresh checkout though the script's own checkout is stale", () => {
+    const [a, b] = [checkout(), checkout()];
+    const script = scriptIn(a);
+    writeInstallStamp(a);
+    writeFileSync(join(a, "bun.lock"), "{ lockfileVersion: 2, changed: true }\n");
+    writeInstallStamp(b);
+    const ran = refuse(script, b);
+    expect([ran.status, ran.stdout.trim()]).toEqual([0, "passed"]);
+  });
+
+  it("stamps, as the postinstall, the checkout holding the script wherever it is run from", () => {
+    const [a, b] = [checkout(), checkout()];
+    expect(spawnSync(process.execPath, [scriptIn(a)], { cwd: b }).status).toBe(0);
+    expect(staleInstall(a)).toBeNull();
+    expect(staleInstall(b)).not.toBeNull();
   });
 });
