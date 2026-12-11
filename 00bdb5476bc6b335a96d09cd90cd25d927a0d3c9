@@ -1,0 +1,11 @@
+Red on a VM before the fix, at this commit on origin/main (dori heavy uictx8-red -- bun test scripts/built-client.test.ts scripts/live-browser-harness.test.ts scripts/ui-contexts-run.test.ts):
+
+dori heavy: load 12 >= 0, running uictx8-red on pen-cc-79
+(fail) runIsolatedUiContextChecks > refuses with the build's error, and starts no herdr, server or browser, when the web client fails to build [747.09ms]
+(fail) runIsolatedUiContextChecks > starts the checks only once the web client's build has finished [3.05ms]
+(fail) withLiveBrowser > refuses with the build's error, and starts no server, browser or run, when the web client fails to build [54.30ms]
+(fail) withLiveBrowser > starts its server and browser only once the web client's build has finished [3.90ms]
+error: Cannot find module './built-client.ts' from 'scripts/built-client.test.ts'
+ 0 pass
+ 5 fail
+[ovis-remote] exit 1 after 10s
