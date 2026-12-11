@@ -17,8 +17,8 @@ export function useScrollFollow({
   ChatTimeline, active, agentStatus, connected, ended, fallbackWaitVisible, followed, lastScrollTop, liveStreamActive,
   manualLayout, markScrollInput, measureEndRef, navigated, onScrollRef, pagingAway, pointerDragAt, prompt, restoring,
   scrollEventHeight, scrollGesture, scrollUpInputAt, scrollbarInputAt, scrollbarPress, scroller, selecting, state, stickToBottom,
-  strokeHold, timeline, visible
-}: Pick<ChatViewScope, "ChatTimeline" | "active" | "agentStatus" | "connected" | "ended" | "fallbackWaitVisible" | "followed" | "lastScrollTop" | "liveStreamActive" | "manualLayout" | "markScrollInput" | "measureEndRef" | "navigated" | "onScrollRef" | "pagingAway" | "pointerDragAt" | "prompt" | "restoring" | "scrollEventHeight" | "scrollGesture" | "scrollUpInputAt" | "scrollbarInputAt" | "scrollbarPress" | "scroller" | "selecting" | "state" | "stickToBottom" | "strokeHold" | "timeline" | "visible">): void {
+  strokeHold, timeline, tookPlace, visible
+}: Pick<ChatViewScope, "ChatTimeline" | "active" | "agentStatus" | "connected" | "ended" | "fallbackWaitVisible" | "followed" | "lastScrollTop" | "liveStreamActive" | "manualLayout" | "markScrollInput" | "measureEndRef" | "navigated" | "onScrollRef" | "pagingAway" | "pointerDragAt" | "prompt" | "restoring" | "scrollEventHeight" | "scrollGesture" | "scrollUpInputAt" | "scrollbarInputAt" | "scrollbarPress" | "scroller" | "selecting" | "state" | "stickToBottom" | "strokeHold" | "timeline" | "tookPlace" | "visible">): void {
   useLayoutEffect(() => {
     const node = scroller.current;
     // a stroke under way keeps its place (a key's or the scrollbar's input window does not: nothing would
@@ -124,7 +124,14 @@ export function useScrollFollow({
     // Paging keys record their direction; the scroll event confirms they moved the transcript.
     const mark = (event: Event): void => {
       const node = scroller.current;
-      if (event.type === LAYOUT_SCROLL_START || event.type === LAYOUT_SCROLL_END) { if (node !== null && event.target === node) { if (event.type === LAYOUT_SCROLL_START) layoutFrom = node.scrollTop; else if (strokeHold.current === "touch") strokeFrom += node.scrollTop - layoutFrom; } return; }
+      // every automatic move (the chat's own and the list's) ends here: the chat takes in where it left the view
+      if (event.type === LAYOUT_SCROLL_START || event.type === LAYOUT_SCROLL_END) {
+        if (node === null || event.target !== node) return;
+        if (event.type === LAYOUT_SCROLL_START) { layoutFrom = node.scrollTop; return; }
+        tookPlace(node);
+        if (strokeHold.current === "touch") strokeFrom += node.scrollTop - layoutFrom;
+        return;
+      }
       // a scroll that never ended (it moved nothing) lets go at the next input
       if (strokeHold.current === "scroll" && (event.type === "keydown" || event.type === "touchstart" || (event instanceof PointerEvent && event.type === "pointerdown" && event.pointerType !== "touch"))) release();
       if (event instanceof KeyboardEvent) {
@@ -246,5 +253,5 @@ export function useScrollFollow({
       document.removeEventListener("visibilitychange", hidden);
       letGo();
     };
-  }, [active, visible, markScrollInput, scrollGesture]);
+  }, [active, visible, markScrollInput, scrollGesture, tookPlace]);
 }

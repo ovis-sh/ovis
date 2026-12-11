@@ -190,6 +190,8 @@ export interface ChatViewScope {
   timeline: RefObject<LegendListRef | null>;
   timelineRows: ChatRow[];
   timelineScope: string;
+  /** records where the view is and where the end is, now: by every scroll the chat hears and every layout write */
+  tookPlace: (node: HTMLElement) => void;
   turnsRead: boolean;
   validatedPresentation: RefObject<string | undefined>;
   visible: boolean;

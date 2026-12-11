@@ -464,6 +464,24 @@ test("an upward wheel still scrolling past its input window leaves the end thoug
   expect(jumps()).toHaveLength(1);
 });
 
+test("a scroll up in the plain view after it followed new output to the end is measured from that end", async () => {
+  const render = (agentStatus: "idle" | "working") => page.render(createElement(SettingsProvider, null, createElement(ChatView, {
+    paneId: "plain-follow-then-up", refreshKey: 0, connected: true, ended: false, agent: null, agentStatus,
+  })));
+  await render("idle");
+  await act(async () => { scroll(); });
+  expect(scroller.scrollTop).toBe(1242);
+
+  // output grows 65 px and the view follows it to the end at once, with no scroll event heard yet
+  scroller.scrollHeight += 65;
+  await render("working");
+  expect(scroller.scrollTop).toBe(1307);
+  // the reader moves 66 px up before that move's event: one pixel above the end heard before, nothing resized
+  await act(async () => { scroller.scrollTop -= 66; scroll(); });
+  expect(scroller.scrollTop).toBe(1241);
+  expect(jumps()).toHaveLength(1);
+});
+
 test("a scroll up heard after the chat followed a grown row is measured from that row's end", async () => {
   scroller.scrollTop = scroller.scrollHeight;
   await mountVirtualChat("up-after-follow");
