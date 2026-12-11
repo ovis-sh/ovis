@@ -82,6 +82,26 @@ describe("the Link over a pipe held in memory", () => {
     expect(m.killed()).toBe(true);
   });
 
+  it("answers a write the agent host failed after taking it as may-have-run, and a failed read as host_error", async () => {
+    const m = memoryPipe();
+    const link = pipeLink(m.pipe);
+    const write = link.call("thread_send", { thread: UUID, message: "hi" });
+    await m.wrote(1);
+    m.send({ jsonrpc: "2.0", id: 1, result: HELLO });
+    await m.wrote(2);
+    m.send({ jsonrpc: "2.0", id: 2, error: { code: 1, message: "turn failed" } });
+    expect(await write).toMatchObject({
+      kind: "error",
+      error: { code: "device_unavailable", details: { reason: "delivery_unknown", prior_effect: true, output: "turn failed", link: { phase: "unanswered" } } },
+    });
+    const read = link.call("thread_list", {});
+    await m.wrote(3);
+    m.send({ jsonrpc: "2.0", id: 3, error: { code: 1, message: "list failed" } });
+    const readAnswer = await read;
+    expect(readAnswer).toMatchObject({ kind: "error", error: { details: { reason: "host_error", output: "list failed" } } });
+    expect(JSON.stringify(readAnswer)).not.toContain("prior_effect");
+  });
+
   it("answers every request on a stalled pipe at once, a write as delivery_unknown", async () => {
     const m = memoryPipe();
     const link = pipeLink(m.pipe, { callMs: 100 });

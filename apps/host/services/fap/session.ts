@@ -1,6 +1,6 @@
 import type { Delivered, FapError, JsonObject, Link } from "../../../../packages/fap-link/link.ts";
 import type { HostSocketFrame, SocketErrorCode, SocketErrorData, SocketHello, Unavailable } from "../../../../packages/fap-link/socket.ts";
-import { OFFERED, READ_OFFERED } from "./ops.ts";
+import { OFFERED, READ_OFFERED, RETRY } from "./ops.ts";
 import { LinkError } from "./pipe-link.ts";
 
 /** What the core hands a socket's owner: the socket, seen through these four. */
@@ -230,7 +230,17 @@ export function createSession(link: Link, limitsOrOptions?: SessionLimits | Sess
     try {
       result = await link.call(op, callParams, { signal: call.stop.signal });
     } catch {
-      result = { kind: "error", error: { code: "device_unavailable", message: "The agent link failed this call.", details: { reason: "link_lost" } } };
+      // a link that throws gives no proof the call was never sent: a write may have run
+      result = RETRY[op] === "read"
+        ? { kind: "error", error: { code: "device_unavailable", message: "The agent link failed this call.", details: { reason: "link_lost" } } }
+        : {
+            kind: "error",
+            error: {
+              code: "device_unavailable",
+              message: "The agent link failed this call after it may have run: read the thread before calling again.",
+              details: { reason: "delivery_unknown", prior_effect: true, link: { phase: "unanswered" } },
+            },
+          };
     } finally {
       // the slot is free only once the link has let the call go, cancelled or not
       if (calls.get(id) === call) calls.delete(id);
