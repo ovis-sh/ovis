@@ -1,6 +1,6 @@
 import { accessSync, chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
-import { holdFolderForLife, holdInFolder, OwnerGuardBusy, OwnerGuardUnavailable } from "./owner-guard.ts";
+import { holdFolderForLife, holdInFolder, OwnerGuardBusy, OwnerGuardMoved, OwnerGuardUnavailable } from "./owner-guard.ts";
 
 /** on Windows, the file whose lock says which server serves herdr-core from a state folder */
 const STATE_OWNER = "herdr-core.own";
@@ -85,6 +85,7 @@ function holdOnWindows(stateDir: string, kind: "shared" | "exclusive"): () => vo
   catch (error) {
     // a junction put in the folder's place since it was checked is refused as one
     refuseStateFolderEntry(stateDir, "win32");
+    if (error instanceof OwnerGuardMoved) throw new StateFolderRefusal(`the state directory changed while it was checked: ${stateDir} is no longer the folder that was checked and held. Start Ovis again, and keep other programs from moving that folder or the folders above it`);
     throw busy(held, error);
   }
 }

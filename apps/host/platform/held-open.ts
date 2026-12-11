@@ -183,12 +183,6 @@ export function openUnderWindowsDirectory(root: bigint, name: string, { access, 
   return handle;
 }
 
-/** The attributes of the entry a Windows handle is on (BY_HANDLE_FILE_INFORMATION): whether it is a directory, a reparse point. */
-export function windowsHandleKind(handle: bigint): { directory: boolean; reparse: boolean } {
-  const { attributes } = handleInformation(handle);
-  return { directory: (attributes & FILE_ATTRIBUTE_DIRECTORY) !== 0, reparse: (attributes & FILE_ATTRIBUTE_REPARSE_POINT) !== 0 };
-}
-
 /**
  * An absolute Windows path as its root (`C:\`, or a share's `\\server\share\`) and the names below it,
  * a `\\?\` prefix taken off; null for any other form: a relative path, a device path (`\\.\`), or one
