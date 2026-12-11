@@ -1,0 +1,18 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): bridge.test.ts's folder tests and remote-entry.test.ts on this commit's parent product code (0dc7ee432: no ensureBridgeRegistry, the bridge's files in the old folder), then on this commit. Note: an earlier draft of the folder tests changed HOME at runtime, which Bun's os.homedir() does not follow, so two of them wrote in that VM user's real home (a dead pid's old-folder entry and an empty ~/.ovis/bridges); the committed tests take explicit paths.
+
+== RED bridge folders: new tests on parent's product code (0dc7ee432)
+SyntaxError: Export named 'ensureBridgeRegistry' not found in module 'apps/host/services/machines/bridge.ts'.
+ 0 pass
+ 1 fail
+ 12 pass
+ 7 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 66 pass
+SUITE-EXIT 0
+ 1773 pass
+ 0 fail
