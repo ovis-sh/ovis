@@ -358,11 +358,9 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     } catch (error) {
       throw new CoreStartFailed(`herdr-core could not be reached: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
-    // which Ovis holds the core's lock, for a second server's message: written in the background, and never waited for
-    if (hcMachine() === null) {
-      record = new ServerRecord(hc!, { pid: process.pid, state: realpathSync.native(stateDir), desktop: process.env["OVIS_DESKTOP_APP"] === "1" });
-      void record.publish(null);
-    }
+    // which Ovis holds the core's lock, for a second server's message: first written once this server listens (listening),
+    // past every check that may still refuse its start, so a refused start writes nothing there
+    if (hcMachine() === null) record = new ServerRecord(hc!, { pid: process.pid, state: realpathSync.native(stateDir), desktop: process.env["OVIS_DESKTOP_APP"] === "1" });
     // A presence at the address (platform/presence.ts), which speaks nothing, is what an SSH peer checks and what keeps a
     // server of the previous version, which takes no folder lock, out: its probe (POSIX) or its bind (a Windows pipe)
     // finds it held
@@ -436,7 +434,10 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
         const core = coreRuns && login !== null ? await coreEnvironment(asked) : null;
         if (core !== null && login !== null && lacksLoginEnv(core, login)) told({ login_env_missing: true });
       }),
-    ]).then(() => {}, (error: unknown) => console.warn(`[herdr-core] what Settings says of the running core could not be read: ${error instanceof Error ? error.message : String(error)}`));
+    ]).then(() => {}, (error: unknown) => {
+      // a start that is ending refuses the reads itself (asked): that is no failure to tell
+      if (!ending) console.warn(`[herdr-core] what Settings says of the running core could not be read: ${error instanceof Error ? error.message : String(error)}`);
+    });
   }
   const held = presence;
   const answers = core!;
@@ -448,7 +449,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     listening: (url) => publishing?.publish(url) ?? Promise.resolve(),
     // once: a stop asked again (a failed start's boundary after a branch that stopped already) is the same stop
     stop: (options) => stopping ??= (async () => {
-      // no new work: no report, no call through the adapter, no new viewer, and no environment restart while it drains
+      // no new work: no report, no call through the adapter, no new viewer, and no read for Settings while it drains
       ending = true;
       void resumes?.stop();
       let failed: { error: unknown } | null = null;

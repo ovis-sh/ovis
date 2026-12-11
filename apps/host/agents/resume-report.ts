@@ -227,11 +227,14 @@ export class ResumeReports {
     return this.sweeping ?? Promise.resolve();
   }
 
-  /** One look at the terminals; a sweep asked for while one runs is that one. A failure is told once until a sweep succeeds. */
+  /**
+   * One look at the terminals; a sweep asked for while one runs is that one. A failure is told once until a sweep
+   * succeeds, and not at all once stopped: its server is ending, and the failure is its line's going.
+   */
   sweep(): Promise<void> {
     this.sweeping ??= this.look().then(() => { this.failed = null; }, (error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
-      if (message !== this.failed) console.warn(`[herdr-core] resume reports: ${message}`);
+      if (message !== this.failed && !this.stopped) console.warn(`[herdr-core] resume reports: ${message}`);
       this.failed = message;
     }).finally(() => { this.sweeping = null; });
     return this.sweeping;
