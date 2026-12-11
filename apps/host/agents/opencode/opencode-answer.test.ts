@@ -15,7 +15,7 @@ import type { OpenCodeFormInfo } from "./opencode-service.ts";
 const deferred = <T>() => Promise.withResolvers<T>();
 let serial = 0;
 
-const refusal = async (response: Response): Promise<{ status: number; code?: string; message?: string }> => {
+const refusal = async (response: Response): Promise<{ status: number; code?: string | undefined; message?: string | undefined }> => {
   const { error } = await response.json() as { error?: { code: string; message: string } };
   return { status: response.status, code: error?.code, message: error?.message };
 };
@@ -29,14 +29,14 @@ async function fixture(run: (f: {
   version: string;
   permissions: unknown[];
   permissionReplies: { path: string; body: unknown }[];
-  permissionReply?: () => Response;
-  permissionListing?: () => Promise<Response>;
+  permissionReply?: (() => Response) | undefined;
+  permissionListing?: (() => Promise<Response>) | undefined;
   /** GET /api/session/{id}/message/{messageID} answers, by message id */
   messages: Record<string, unknown>;
   messageReads: number;
-  listing?: () => Promise<Response>;
-  replying?: () => Promise<Response>;
-  snapshot?: () => Promise<void>;
+  listing?: (() => Promise<Response>) | undefined;
+  replying?: (() => Promise<Response>) | undefined;
+  snapshot?: (() => Promise<void>) | undefined;
   serviceFile: string;
   working(): void;
   readResponse(): Promise<Response>;

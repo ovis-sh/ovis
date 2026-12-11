@@ -245,7 +245,7 @@ describe("an omp pane's chat", () => {
   let home = "";
   let savedHome: string | undefined;
   let agentSession: unknown;
-  let processes: { pid: number; name?: string; argv?: string[] }[] = [];
+  let processes: { pid: number; name?: string; argv?: string[] | undefined }[] = [];
   let pane: HerdrPane;
   let readProcess: typeof ompProbe.ompProcessMemory;
   const restores: Array<() => void> = [];
@@ -372,7 +372,7 @@ describe("an omp pane's chat", () => {
     ]) {
       const omp = await standIn(options, [path], { moveTo: target });
       processes = [{ pid: omp.pid, name: "omp", argv: omp.argv }];
-      for (const foreground of [pane.cwd, null]) {
+      for (const foreground of [pane.cwd!, null]) {
         pane.foreground_cwd = foreground;
         for (const session of [undefined, otherAgent]) {
           agentSession = session;
@@ -385,7 +385,7 @@ describe("an omp pane's chat", () => {
     mkdirSync(join(home, ".omp/agent/terminal-sessions"));
     writeFileSync(join(home, ".omp/agent/terminal-sessions/tmux-%4243"), `${target}\n${path}\n`);
     processes = [{ pid: omp.pid, name: "omp", argv: omp.argv }];
-    pane.foreground_cwd = pane.cwd;
+    pane.foreground_cwd = pane.cwd!;
     agentSession = undefined;
     expect(await chat()).toEqual(synthetic);
     expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBe(path);
