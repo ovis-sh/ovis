@@ -1,0 +1,63 @@
+Red and green (recorded 2026-12-11 via dori heavy; no commit rewritten): the three new tests on 99bccddb4a's bridge.ts and index.ts, then on this change.
+== RED on parent (99bccddb4)
+- Expected  - 1
++ Received  + 3
+(fail) an SSH bridge writes, and cleans up, nothing in the legacy state folder another Ovis serving herdr-core holds, and registers [71.51ms]
+- Expected  - 1
++ Received  + 1
+(fail) keeps the legacy state folder held from its check until the entry for older apps is removed, so no Ovis takes it between [49.96ms]
+(fail) starts and registers in ~/.ovis/bridges when the legacy state folder cannot be looked at, skipping only the entry for older apps [247.38ms]
+ 0 pass
+ 3 fail
+== GREEN
+TYPECHECK-RC 2
+apps/host/index.ts(6,39): error TS6133: 'OwnerGuardUnavailable' is declared but its value is never read.
+apps/host/index.ts(96,10): error TS6133: 'legacyRegistry' is declared but its value is never read.
+LINT-RC 2
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: the declarations the type-aware rules read did not build (tsc -b tsconfig.build.json --emitDeclarationOnly) (exit 2): apps/host/index.ts(6,39): error TS6133: 'OwnerGuardUnavailable' is declared but its value is never read.
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: the declarations the type-aware rules read did not build (tsc -b tsconfig.build.json --emitDeclarationOnly) (exit 2): apps/host/index.ts(6,39): error TS6133: 'OwnerGuardUnavailable' is declared
+ 0 fail
+ 36 pass
+EXIT 0
+
+With the unused imports removed: typecheck, lint, apps/host in two parts, the gate tests, the new tests 30 times:
+== 2 paths  EXIT 0  WALL 263s
+ 1557 pass
+ 39 skip
+ 0 fail
+== 517 paths  EXIT 0  WALL 1166s
+ 12164 pass
+ 64 skip
+ 8 fail
+(fail) OpenCode 2.2.2 permission and question form events wake the prompt watch of their session's pane > wakes the pane of each recorded event's session only, two sessions of one directory apart [12.10ms]
+(fail) OpenCode 2.2.2's /compact settles a Chat send from the compaction it started > takes the compaction's end, as recorded [12.74ms]
+(fail) keeps the holder's line on its own core when a start in the same process is refused [0.56ms]
+(fail) keeps the line on the core whose lock it holds: a reconnect after HC_SOCKET names another core reaches the same one [1.37ms]
+(fail) keeps the next server out until an adapter call already handed over is done, and lets no call of the stopped run reach the core [0.62ms]
+(fail) keeps the next server out while the one that holds the core is still stopping, and lets it in once that one is done [0.56ms]
+(fail) sends /compact to an OpenCode session only while the pane shows it, never to one only last seen there [4.94ms]
+(fail) terminals Ovis starts on a core an agent's shell started > gives a workspace a herdr-core server opens the same [0.35ms]
+== gate tests
+ 0 fail
+ 60 pass
+== new tests 30x
+ 0 fail
+ 90 pass
+EXIT 0
+
+The 8 failures above (all 517 other host files in one process) pass file by file, on 99bccddb4a and on this change alike:
+== each alone on 99bccddb4a
+apps/host/agents/opencode/opencode-prompt-wake.contract.test.ts  8 pass  0 fail
+apps/host/agents/opencode/opencode-result-events.contract.test.ts  4 pass  0 fail
+apps/host/herdr-core/core-lock-handover.test.ts  4 pass  0 fail
+apps/host/agents/opencode/opencode-last-seen.test.ts  3 pass  0 fail
+apps/host/herdr-core/terminal-env.contract.test.ts  2 pass  0 fail
+== each alone on the change
+apps/host/agents/opencode/opencode-prompt-wake.contract.test.ts  8 pass  0 fail
+apps/host/agents/opencode/opencode-result-events.contract.test.ts  4 pass  0 fail
+apps/host/herdr-core/core-lock-handover.test.ts  4 pass  0 fail
+apps/host/agents/opencode/opencode-last-seen.test.ts  3 pass  0 fail
+apps/host/herdr-core/terminal-env.contract.test.ts  2 pass  0 fail
+EXIT 0
