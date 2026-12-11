@@ -136,11 +136,13 @@ export interface RemoteHost {
 
 /**
  * The PC's bridge registrations, each read only once the paths to it are the SSH account's own (or root's) and writable by
- * no group or other account, in the same command that reads them: ~/.config and ~/.config/herdr-web-ui (links to such a
- * folder allowed), the bridges folder and each registration (no link). The first path that is not printed as
- * \`UNSAFE <path>\`, and nothing after it is read (parseDescriptors refuses it).
+ * no other account, in the same command that reads them: ~/.config and ~/.config/herdr-web-ui (links to such a folder
+ * allowed), the bridges folder and each registration (no link). Write for others is never allowed; write for the group
+ * only where the group is the account's own (its primary group, named after it, with no other member: the user private
+ * groups of a umask 002, as OpenSSH's own path checks allow them on Debian and Ubuntu). The first path that is not is
+ * printed as \`UNSAFE <path>\`, and nothing after it is read (parseDescriptors refuses it).
  */
-const POSIX_REGISTRATIONS = `ovis_unsafe() { m=$1; shift; for p in "$@"; do if test "$m" = strict && test -L "$p"; then printf '%s' "$p"; return; fi; test -e "$p" || continue; if test -n "$(find -L "$p" -maxdepth 0 \\( -perm -020 -o -perm -002 \\) -print 2>/dev/null)" || test -z "$(find -L "$p" -maxdepth 0 \\( -user "$(id -u)" -o -user 0 \\) -print 2>/dev/null)"; then printf '%s' "$p"; return; fi; done; }; r="$HOME/.config/herdr-web-ui/bridges"; bad=$(ovis_unsafe follow "$HOME/.config" "$HOME/.config/herdr-web-ui"); test -n "$bad" || bad=$(ovis_unsafe strict "$r"); if test -n "$bad"; then printf 'UNSAFE %s\\n' "$bad"; else for f in "$r/"*.json; do test -e "$f" || test -L "$f" || continue; bad=$(ovis_unsafe strict "$f"); if test -n "$bad"; then printf 'UNSAFE %s\\n' "$bad"; break; fi; test -f "$f" && cat "$f"; printf '\\n'; done; fi`;
+const POSIX_REGISTRATIONS = `ovis_uid=$(id -u); ovis_gid=$(id -g); ovis_login=$(id -un); ovis_private() { test "$1" = "$ovis_gid" || return 1; g=$(getent group "$1" 2>/dev/null) || return 1; test "\${g%%:*}" = "$ovis_login" || return 1; m=\${g##*:}; test -z "$m" || test "$m" = "$ovis_login"; }; ovis_unsafe() { m=$1; shift; for p in "$@"; do if test "$m" = strict && test -L "$p"; then printf '%s' "$p"; return; fi; test -e "$p" || continue; if test -n "$(find -L "$p" -maxdepth 0 -perm -002 -print 2>/dev/null)" || test -z "$(find -L "$p" -maxdepth 0 \\( -user "$ovis_uid" -o -user 0 \\) -print 2>/dev/null)"; then printf '%s' "$p"; return; fi; if test -n "$(find -L "$p" -maxdepth 0 -perm -020 -print 2>/dev/null)" && ! ovis_private "$(stat -L -c %g "$p" 2>/dev/null || stat -L -f %g "$p")"; then printf '%s' "$p"; return; fi; done; }; r="$HOME/.config/herdr-web-ui/bridges"; bad=$(ovis_unsafe follow "$HOME/.config" "$HOME/.config/herdr-web-ui"); test -n "$bad" || bad=$(ovis_unsafe strict "$r"); if test -n "$bad"; then printf 'UNSAFE %s\\n' "$bad"; else for f in "$r/"*.json; do test -e "$f" || test -L "$f" || continue; bad=$(ovis_unsafe strict "$f"); if test -n "$bad"; then printf 'UNSAFE %s\\n' "$bad"; break; fi; test -f "$f" && cat "$f"; printf '\\n'; done; fi`;
 
 const DISCOVERY_OUTPUT_BYTES = 256 * 1024;
 

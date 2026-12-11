@@ -30,19 +30,38 @@ const ssh = (home: string, shims?: string) => ({
 
 const read = (home: string, shims?: string) => posixHost.descriptors(ssh(home, shims)).then((found) => found, (error: Error) => error.message);
 
+/** `getent group <gid>` as a PC answers it, for its group named `name` with `members`; `id` stays the real one */
+function groupShim(home: string, name: string, members: string): string {
+  const shims = join(home, "shims");
+  mkdirSync(shims, { recursive: true });
+  writeFileSync(join(shims, "getent"), `#!/bin/sh\nif [ "$1" = group ]; then echo "${name}:x:$2:${members}"; fi\n`, { mode: 0o755 });
+  return shims;
+}
+
 describe.skipIf(process.platform === "win32")("reading a PC's bridge registrations only from paths no other account can change", () => {
   it("reads a registration whose paths are the account's own and writable by it alone", async () => {
     const { home } = pc();
     expect(await read(home)).toEqual([registration]);
   });
 
-  it("refuses a registration another account could write: group-writable, world-writable", async () => {
+  it("refuses a registration another account could write: writable by a shared group, or by anyone", async () => {
     const group = pc();
     chmodSync(group.file, 0o620);
-    expect(await read(group.home)).toBe(registryUnsafe(group.file));
+    expect(await read(group.home, groupShim(group.home, "staff", ""))).toBe(registryUnsafe(group.file));
     const world = pc();
     chmodSync(world.bridges, 0o707);
     expect(await read(world.home)).toBe(registryUnsafe(world.bridges));
+  });
+
+  it("allows group write only where the group is the account's own, with no other member (a umask 002's user private group)", async () => {
+    const login = (await Bun.$`id -un`.text()).trim();
+    const own = pc();
+    chmodSync(own.bridges, 0o770);
+    chmodSync(own.file, 0o660);
+    expect(await read(own.home, groupShim(own.home, login, ""))).toEqual([registration]);
+    const shared = pc();
+    chmodSync(shared.bridges, 0o770);
+    expect(await read(shared.home, groupShim(shared.home, login, `${login},alice`))).toBe(registryUnsafe(shared.bridges));
   });
 
   it("refuses a registration that is a link, or in a bridges folder that is one", async () => {
