@@ -263,7 +263,9 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   if (presented === "wrong" && !bridgeAuthorized) recordPresentedTokenFailure(client);
   const tokenMatched = presented === "match";
   // the channel lets in nobody by where they come from: only its connection server's token
-  if (channelPeer && !tokenMatched && !bridgeAuthorized) {
+  // the token the channel's registration names alone: the bridge token, or for a bridge this app started (bridgeOnly) its own
+  // token, which is the one it registers; never another way in this server has
+  if (channelPeer && !(options.bridgeOnly === true ? tokenMatched : bridgeAuthorized)) {
     setRequestRoute("bridge-channel");
     return unauthorizedJson();
   }

@@ -186,9 +186,9 @@ class ChannelPipe {
     this.toPeer.onLow = () => { if (this.readingPaused) { this.readingPaused = false; transport.resumeReading(); } };
     transport.writer.onLow = () => this.letPeerGo();
   }
-  fromChannel(data: string | ArrayBuffer): void {
+  fromChannel(data: string | ArrayBuffer | Uint8Array): void {
     if (this.ended) return;
-    this.toPeer.write(typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data));
+    this.toPeer.write(typeof data === "string" ? new TextEncoder().encode(data) : data instanceof Uint8Array ? data : new Uint8Array(data));
     if (this.toPeer.backlog > HIGH_WATER && !this.readingPaused) { this.readingPaused = true; this.transport.pauseReading(); }
   }
   fromPeer(chunk: Uint8Array): void {
@@ -231,18 +231,39 @@ class ChannelPipe {
 /** the transport each channel this process opened runs on, for the pipe that carries it */
 const transports = new WeakMap<SecureChannel, FramedTransport>();
 
-interface BridgeSide { transport?: FramedTransport; pipe?: ChannelPipe; target?: Socket<unknown>; held: Uint8Array[]; heldBytes: number }
+/** the header the bridge's end puts on the first request it carries out of a channel, with that end's secret */
+export const CHANNEL_HEADER = "x-ovis-bridge-channel";
+
+/** Whether `request` carries the channel's `secret`, which only the channel's own end puts in (serveBridgeChannel). */
+export function cameThroughChannel(request: Request, secret: string): boolean {
+  const given = Buffer.from(request.headers.get(CHANNEL_HEADER) ?? "");
+  const expected = Buffer.from(secret);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
+/** a request head as it leaves the channel: whatever header of the channel's it brought taken out, the channel's secret put in */
+function channelHead(head: Uint8Array, secret: string): Uint8Array {
+  const [line, ...fields] = Buffer.from(head).toString("latin1").split("\r\n");
+  const kept = fields.filter((field) => field.slice(0, Math.max(field.indexOf(":"), 0)).trim().toLowerCase() !== CHANNEL_HEADER);
+  return Buffer.from(`${[line, ...kept, `${CHANNEL_HEADER}: ${secret}`].join("\r\n")}\r\n\r\n`, "latin1");
+}
+
+interface Held { held: Uint8Array[]; heldBytes: number }
+interface BridgeSide extends Held { transport?: FramedTransport; pipe?: ChannelPipe; target?: Socket<unknown>; head?: Held }
 
 /**
  * The bridge's end: a listener on the PC's 127.0.0.1 that takes the app's handshake with `keyPair` on each connection, then
- * carries its bytes to and from the bridge's own HTTP listener at `127.0.0.1:target`.
+ * carries its bytes to and from the bridge's own HTTP listener at `127.0.0.1:target`. With `secret`, the first request
+ * head out of each channel is marked with it (CHANNEL_HEADER), whatever the caller sent there: the listener behind lets in
+ * only requests that carry it (cameThroughChannel), so another program on this PC that reaches that listener directly
+ * cannot pass for the channel.
  */
-export function serveBridgeChannel(keyPair: KeyPair, target: number | (() => number), options: { port?: number } = {}): { port: number; stop(): void } {
+export function serveBridgeChannel(keyPair: KeyPair, target: number | (() => number), options: { port?: number; secret?: string } = {}): { port: number; stop(): void } {
   const listener = Bun.listen<BridgeSide>({
     hostname: "127.0.0.1", port: options.port ?? 0,
     socket: {
       open(socket) {
-        socket.data = { held: [], heldBytes: 0 };
+        socket.data = { held: [], heldBytes: 0, ...(options.secret ? { head: { held: [], heldBytes: 0 } } : {}) };
         const transport = new FramedTransport(socket as Socket<unknown>);
         socket.data.transport = transport;
         // the handshake may finish before its opener hands the channel over: the bridge is reached once both are there
@@ -258,7 +279,7 @@ export function serveBridgeChannel(keyPair: KeyPair, target: number | (() => num
                   inner.data = { pipe };
                   socket.data.pipe = pipe;
                   socket.data.target = inner as Socket<unknown>;
-                  for (const held of release(socket.data)) pipe.fromChannel(held.slice().buffer);
+                  for (const held of release(socket.data)) pipe.fromChannel(held);
                   transport.resumeReading();
                 },
                 data(inner, chunk) { inner.data.pipe?.fromPeer(chunk); },
@@ -273,13 +294,25 @@ export function serveBridgeChannel(keyPair: KeyPair, target: number | (() => num
             // reading stops until the bridge is reached: only what was already on its way is held
             onopen: () => { handshaken = true; transport.pauseReading(); reach(); },
             onmessage: (data) => {
+              let bytes: Uint8Array = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
+              const head = socket.data.head;
+              if (head) {
+                // the first request head is read whole, within the limits, then marked as the channel's
+                if (hold(head, bytes)) { release(head); socket.end(); return; }
+                const joined = Buffer.concat(head.held);
+                const end = headEnd(joined);
+                if (end < 0) { if (head.heldBytes > HEAD_BYTES) { release(head); socket.end(); } return; }
+                release(head);
+                socket.data.head = undefined;
+                bytes = Buffer.concat([channelHead(joined.subarray(0, end), options.secret!), joined.subarray(end + 4)]);
+              }
               const pipe = socket.data.pipe;
-              if (pipe) { pipe.fromChannel(data); return; }
-              if (hold(socket.data, typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data))) socket.end();
+              if (pipe) { pipe.fromChannel(bytes); return; }
+              if (hold(socket.data, bytes)) socket.end();
             },
             // the transport ends the connection itself, once the frames still queued for a slow reader are out: a raw end here
             // would cut them off
-            onclose: () => { release(socket.data); socket.data.pipe?.close(); socket.data.target?.end(); },
+            onclose: () => { release(socket.data); if (socket.data.head) release(socket.data.head); socket.data.pipe?.close(); socket.data.target?.end(); },
           },
         }).then((opened) => { channel = opened; reach(); }, () => socket.end());
       },
@@ -395,7 +428,7 @@ interface AdapterSide { pipe?: ChannelPipe; held: Uint8Array[]; heldBytes: numbe
  * Holds `bytes` for a connection until its channel opens, within the connection's `held` limit and the process's total;
  * otherwise, and nothing held, the limit it would pass: the caller closes the connection.
  */
-function hold(side: { held: Uint8Array[]; heldBytes: number }, bytes: Uint8Array): "held" | "total" | null {
+function hold(side: Held, bytes: Uint8Array): "held" | "total" | null {
   if (side.heldBytes + bytes.byteLength > channelLimits.held) return "held";
   if (!charge(bytes.byteLength)) return "total";
   side.held.push(bytes);
@@ -404,7 +437,7 @@ function hold(side: { held: Uint8Array[]; heldBytes: number }, bytes: Uint8Array
 }
 /** the answer to a caller refused at a limit */
 const pastLimit = (limit: "held" | "total"): [number, string] => limit === "held" ? [413, "Content Too Large"] : [503, "Service Unavailable"];
-function release(side: { held: Uint8Array[]; heldBytes: number }): Uint8Array[] {
+function release(side: Held): Uint8Array[] {
   const held = side.held;
   refund(side.heldBytes);
   side.held = [];

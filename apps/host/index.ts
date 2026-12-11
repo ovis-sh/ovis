@@ -88,7 +88,7 @@ import { PeerUsageSync } from "./services/usage/usage-peer.ts";
 import { VoiceService } from "./services/voice.ts";
 import { hostname as hostName } from "node:os";
 import { loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
-import { serveBridgeChannel } from "./services/machines/bridge-channel.ts";
+import { cameThroughChannel, serveBridgeChannel } from "./services/machines/bridge-channel.ts";
 import { exportPublicKey, importPublicKey, importSecretKey, type KeyPair } from "../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
 import { PiSessionReader } from "./agents/pi/pi-session-metadata.ts";
 import { herdrConfigPath } from "../../packages/hc/config-file.ts";
@@ -746,12 +746,17 @@ export function createServer(
   const relay = target ? loopbackRelay(target, server.port ?? 0) : null;
   // the channel ends at a listener this server binds for it alone, so the address its requests go to can be no other
   // program's, whatever HOST this server listens on; they are a `channel` peer there, which only a bearer token admits
+  // A request there is the channel's only if it carries the secret the channel's own end puts on what it carries out
+  // (bridge-channel.ts CHANNEL_HEADER): another program here that reaches this listener directly is refused before any route
+  const channelSecret = randomBytes(32).toString("hex");
   const channelListener = channelKey ? Bun.serve<SocketData>({
     hostname: "127.0.0.1", port: 0, maxRequestBodySize: BUN_BODY_CEILING,
-    fetch: (request, bunServer) => handleRequest(request, { ...socketContext(bunServer), get port() { return server.port; }, peer: { kind: "channel" } }),
+    fetch: (request, bunServer) => cameThroughChannel(request, channelSecret)
+      ? handleRequest(request, { ...socketContext(bunServer), get port() { return server.port; }, peer: { kind: "channel" } })
+      : Response.json({ error: { code: "unauthorized", message: "Not through this server's channel" } }, { status: 401 }),
     websocket: core.websocket,
   }) : null;
-  const bridgeChannel = channelKey && channelListener ? serveBridgeChannel(channelKey, channelListener.port ?? 0) : null;
+  const bridgeChannel = channelKey && channelListener ? serveBridgeChannel(channelKey, channelListener.port ?? 0, { secret: channelSecret }) : null;
   const registration = options.registerBridge ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, {
     ...(recoverySocket ? { recoverSocket: recoverySocket.path } : {}),
     ...(bridgeChannel && channelKey ? { channel: { port: bridgeChannel.port, key: exportPublicKey(channelKey.publicKey) } } : {}),

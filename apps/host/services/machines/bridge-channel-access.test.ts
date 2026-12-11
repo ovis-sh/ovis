@@ -61,6 +61,24 @@ describe("who the bridge's protected channel lets in", () => {
     expect((await fetch(`${endpoint.url}/api/agents`, { headers: { authorization: `Bearer ${endpoint.token}` } })).status).toBe(200);
   });
 
+  it("refuses a program that reaches the channel's listener directly, with the bridge's token and a channel header of its own", async () => {
+    const { server } = standalone();
+    const direct = (headers: Record<string, string>) => fetch(`http://127.0.0.1:${server.bridgeChannelTarget}/api/agents`, { headers }).then((answer) => answer.status);
+    expect(await direct({ authorization: `Bearer ${BRIDGE_TOKEN}` })).toBe(401);
+    expect(await direct({ authorization: `Bearer ${BRIDGE_TOKEN}`, "x-ovis-bridge-channel": "f".repeat(64) })).toBe(401);
+  });
+
+  it("lets in the bridge's token alone through the channel, never the server's own", async () => {
+    const { descriptor } = standalone("127.0.0.1", "owner-token");
+    expect(await throughChannel(descriptor, "GET /api/agents HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer owner-token\r\nconnection: close\r\n\r\n")).toBe("HTTP/1.1 401 Unauthorized");
+    expect(await throughChannel(descriptor, `GET /api/agents HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer ${BRIDGE_TOKEN}\r\nconnection: close\r\n\r\n`)).toBe("HTTP/1.1 200 OK");
+  });
+
+  it("puts the channel's own mark on a request that brought a forged one", async () => {
+    const { descriptor } = standalone();
+    expect(await throughChannel(descriptor, `GET /api/agents HTTP/1.1\r\nhost: 127.0.0.1\r\nx-ovis-bridge-channel: forged\r\nauthorization: Bearer ${BRIDGE_TOKEN}\r\nconnection: close\r\n\r\n`)).toBe("HTTP/1.1 200 OK");
+  });
+
   // a server with an access token of its own, so that its plain port lets in no local connection by itself
   it("no longer takes the bridge's token on the server's plain port once it serves a channel", async () => {
     const { server } = standalone("127.0.0.1", "owner-token");
