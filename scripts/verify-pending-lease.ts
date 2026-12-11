@@ -40,7 +40,9 @@ const CODEX_WRITE_METHODS = new Set(["steer", "startTurn"]);
 /**
  * What pending.ts pins of its lease calls, and pending-dispatch.ts and pending-frames.ts the same: dispatchPendingText,
  * which types a pending message, and pendingFrames, which takes a page's frames about them, were split out of
- * createPendingDelivery into them, and their guards are held by the same names in each file.
+ * createPendingDelivery into them, and their guards are held by the same names in each file. The calls that hand them
+ * the delivery's functions (createPendingTextDispatch, createPendingFrames) are pinned whole: a function swapped there
+ * would leave every file's calls as they were.
  */
 const PENDING_DELIVERY_CALLS: { pattern: RegExp; wholeDecls: ReadonlySet<string> } = {
   wholeDecls: new Set([
@@ -51,7 +53,7 @@ const PENDING_DELIVERY_CALLS: { pattern: RegExp; wholeDecls: ReadonlySet<string>
     // the queue going behind a turn Codex's own server tells the end of (SentAsTurn, DataBusy, TurnOver)
     "behindCodexTurn",
   ]),
-  pattern: /\b(?:pendingAuthorities|pendingLease|authorizePending|authorizeSocket|holdPending|holdPendingPane|holdRequested|closeConnection|askFirstMessage|queueFirstMessage|typists|paneSendText|paneSendKeys|typeWithSkills|freeClaudeBox|refusedFirstWrite|behindCodexTurn|target\.send|pending\.(?:enqueue|next|claim|settle|discard|hold|holdItem|rehold|holdPane|move|close|awaitTurn|turnOver|waiting)|item\.lease|way\.(?:at|left)|arrived)\b/,
+  pattern: /\b(?:pendingAuthorities|pendingLease|authorizePending|authorizeSocket|holdPending|holdPendingPane|holdRequested|closeConnection|askFirstMessage|queueFirstMessage|typists|paneSendText|paneSendKeys|typeWithSkills|freeClaudeBox|refusedFirstWrite|behindCodexTurn|createPendingTextDispatch|createPendingFrames|target\.send|pending\.(?:enqueue|next|claim|settle|discard|hold|holdItem|rehold|holdPane|move|close|awaitTurn|turnOver|waiting)|item\.lease|way\.(?:at|left)|arrived)\b/,
 };
 
 export const CALLER_PATTERNS: ReadonlyArray<{ file: string; pattern: RegExp; wholeDecls?: ReadonlySet<string> }> = [

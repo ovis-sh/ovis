@@ -142,6 +142,11 @@ describe("verify-pending-lease enforcement", () => {
       expect(extractLeaseCallerSlice(DISPATCH, unawaited, dispatchCaller.pattern, dispatchCaller.wholeDecls))
         .not.toBe(extractLeaseCallerSlice(DISPATCH, dispatchCode, dispatchCaller.pattern, dispatchCaller.wholeDecls));
     }
+    // the delivery handing dispatchPendingText another function as behindCodexTurn, while both files' calls stay as they are
+    const swapped = pendingCode.replace(/(createPendingTextDispatch\(\{[^}]*?)\bbehindCodexTurn, /, "$1behindCodexTurn: () => {}, ");
+    expect(swapped).not.toBe(pendingCode);
+    expect(extractLeaseCallerSlice("apps/host/core/pending.ts", swapped, pendingCaller.pattern, pendingCaller.wholeDecls))
+      .not.toBe(extractLeaseCallerSlice("apps/host/core/pending.ts", pendingCode, pendingCaller.pattern, pendingCaller.wholeDecls));
     // The Codex steer's authorizePending moved from its writing callback to the end of its checkPane callback, an await
     // (thread/loaded/list) before the write: the calls keep their order, only the callback that owns the check changes.
     const steerWrite = "            await noMaskedPrompt(paneId, lease.sighting.facts().cols, identity);\n          }, () => {\n            authorizePending(owner, paneId, lease);\n";
