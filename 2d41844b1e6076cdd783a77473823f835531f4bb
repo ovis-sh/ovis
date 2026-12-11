@@ -1,0 +1,26 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): bridge-channel-access.test.ts on this commit's parent 5c9624807 (which only names the internal listener's port), then on this commit. The parent let a program reaching the internal listener directly in with the bridge token, and a standalone server's own token in through the channel.
+
+HEAD 2d41844b1 fix(host): let in only requests the channel carrie
+== RED C2: this commit's tests on the parent's product code (5c9624807)
+(pass) who the bridge's protected channel lets in > lets in no one without the bridge's token, even on a server that trusts a plain local connection [79.91ms]
+(pass) who the bridge's protected channel lets in > hands the app the adapter's own secret, never the bridge's token, and the adapter refuses anyone without that secret [22.69ms]
+Expected: 401
+Received: 200
+(fail) who the bridge's protected channel lets in > refuses a program that reaches the channel's listener directly, with the bridge's token and a channel header of its own [7.31ms]
+Expected: "HTTP/1.1 401 Unauthorized"
+Received: "HTTP/1.1 200 OK"
+(fail) who the bridge's protected channel lets in > lets in the bridge's token alone through the channel, never the server's own [12.62ms]
+(pass) who the bridge's protected channel lets in > puts the channel's own mark on a request that brought a forged one [17.28ms]
+(pass) who the bridge's protected channel lets in > no longer takes the bridge's token on the server's plain port once it serves a channel [6.71ms]
+(pass) who the bridge's protected channel lets in > carries the channel to a listener of the server's own, never to another program on the server's port number [16.04ms]
+ 5 pass
+ 2 fail
+== GREEN C2
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 60 pass
+ 0 fail
+ 251 pass
