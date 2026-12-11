@@ -32,8 +32,11 @@ function pc() {
   return { dir, bin, port, env, state: join(dir, "state") };
 }
 
-/** The real server, run until it exits or says it listens (then stopped by its own handle): whether it refused to start. */
-async function serve(env: Record<string, string>): Promise<{ code: number | null; listened: boolean; stderr: string }> {
+/**
+ * The real server, run until it exits or says it listens: whether it refused to start. One that listens is stopped by its
+ * own handle there, or, with `stay`, left running until the test ends.
+ */
+async function serve(env: Record<string, string>, { stay = false } = {}): Promise<{ code: number | null; listened: boolean; stderr: string }> {
   const server = Bun.spawn([process.execPath, join(import.meta.dir, "index.ts")], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
   started.push({ kill: async () => { server.kill(); await server.exited; } });
   const stderr = new Response(server.stderr).text();
@@ -46,6 +49,7 @@ async function serve(env: Record<string, string>): Promise<{ code: number | null
     return false;
   })();
   const listened = await Promise.race([listening, server.exited.then(() => false)]);
+  if (listened && stay) return { code: null, listened, stderr: "" };
   if (listened) server.kill();
   return { code: await server.exited, listened, stderr: await stderr };
 }
@@ -90,11 +94,30 @@ it.skipIf(process.platform === "win32")("exits, writing nothing through it, when
   expect({ code: run.code, listened: run.listened, entries: readdirSync(target) }).toEqual({ code: 1, listened: false, entries: [] });
 }, 90_000);
 
-it.skipIf(process.platform === "win32")("exits, writing nothing through it, when herdr is chosen and the state folder is a link", async () => {
+it.skipIf(process.platform === "win32")("exits, writing nothing through it, when herdr is chosen and the state folder is a link, however it is spelled", async () => {
   const { dir, env, state } = pc();
   const target = join(dir, "target");
   mkdirSync(target, { mode: 0o700 });
   symlinkSync(target, state);
+  // a trailing slash names the folder a link points to: the link itself is what is refused, either way
+  for (const spelling of [state, `${state}/`, `${state}//`]) {
+    const run = await serve({ ...env, OVIS_STATE_DIR: spelling });
+    expect({ spelling, code: run.code, listened: run.listened, entries: readdirSync(target) }).toEqual({ spelling, code: 1, listened: false, entries: [] });
+  }
+}, 90_000);
+
+it.skipIf(process.platform === "win32")("exits, writing nothing, when herdr is chosen and another Ovis serving herdr-core holds the state folder", async () => {
+  const { env, state } = pc();
+  mkdirSync(state, { mode: 0o700 });
+  await holding(state);
   const run = await serve(env);
-  expect({ code: run.code, listened: run.listened, entries: readdirSync(target) }).toEqual({ code: 1, listened: false, entries: [] });
+  expect({ code: run.code, listened: run.listened, entries: readdirSync(state) }).toEqual({ code: 1, listened: false, entries: [] });
+  expect(run.stderr).toContain("Another Ovis owns this state directory");
+}, 90_000);
+
+it.skipIf(process.platform === "win32")("lets two servers that serve herdr share one state folder", async () => {
+  const { env, port } = pc();
+  const first = await serve(env, { stay: true });
+  const second = await serve({ ...env, PORT: String(port + 1) }, { stay: true });
+  expect({ first: first.listened, second: second.listened }).toEqual({ first: true, second: true });
 }, 90_000);
