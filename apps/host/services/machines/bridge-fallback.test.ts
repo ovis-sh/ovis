@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRIDGE_PROTOCOL, type Machine, REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
@@ -26,6 +26,13 @@ function pcs() {
   const bridges = new Map<string, BridgeDescriptor>();
   const heard = new Map<string, string[]>();
   const forwards: string[] = [];
+  /** each PC's sshd host key, by destination: a PC reached at another address answers with the same one */
+  const hostKeys = new Map<string, string>();
+  /** destinations whose forward something else answers with bytes no channel speaks */
+  const junk = new Set<string>();
+  /** what bridge-pins.json held when each PC's bridge was first asked something */
+  const pinsAtFirstAsk = new Map<string, string>();
+  let pinsFile = "";
   const mocks: { mockRestore(): void }[] = [
     spyOn(posixHost, "installBundle").mockImplementation(async () => { throw new Error("nothing is installed here"); }),
     spyOn(SshConnection.prototype, "start").mockResolvedValue(undefined),
@@ -34,7 +41,8 @@ function pcs() {
   cleanups.push(() => { for (const mock of mocks) mock.mockRestore(); });
   mocks.push(spyOn(SshConnection.prototype, "run").mockImplementation(async function (this: SshConnection, script: string) {
     const descriptor = bridges.get(this.target.destination)!;
-    if (script.includes("uname")) return `Linux\nx86_64\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\nbundle-ready\n${JSON.stringify(descriptor)}\n`;
+    const key = hostKeys.get(this.target.destination) ?? `ssh-ed25519 AAAA${this.target.destination}`;
+    if (script.includes("uname")) return `Linux\nx86_64\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\nbundle-ready\nhostkey ${key}\nlogin fixture\n${JSON.stringify(descriptor)}\n`;
     if (script.includes("socket=")) return SOCKET;
     if (script.includes("--version")) return "herdr 0.9.3";
     if (script.includes("kill -0")) return "live";
@@ -45,7 +53,13 @@ function pcs() {
     const at = this.target.destination;
     const descriptor = bridges.get(at)!;
     forwards.push(`${at} ${channelReady(descriptor) ? "channel" : "plain"}`);
+    if (junk.has(at)) {
+      const squatter = Bun.listen({ hostname: "127.0.0.1", port: local, socket: { data(socket) { socket.write("\x00\x00\x00\x05\x09junk"); } } });
+      cleanups.push(() => squatter.stop(true));
+      return { listening: () => true, close: async () => { squatter.stop(true); } };
+    }
     const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request, server) {
+      if (pinsFile && !pinsAtFirstAsk.has(at)) pinsAtFirstAsk.set(at, existsSync(pinsFile) ? readFileSync(pinsFile, "utf8") : "");
       const authorization = request.headers.get("authorization") ?? "";
       (heard.get(at) ?? heard.set(at, []).get(at)!).push(authorization);
       if (authorization !== `Bearer ${descriptor.token}`) return new Response("unauthorized", { status: 401 });
@@ -59,7 +73,7 @@ function pcs() {
     cleanups.push(() => http.stop(true), () => front.stop());
     return { listening: () => true, close: async () => { front.stop(); } };
   }));
-  return { bridges, heard, forwards };
+  return { bridges, heard, forwards, hostKeys, junk, pinsAtFirstAsk, watchPins: (dir: string) => { pinsFile = join(dir, "bridge-pins.json"); } };
 }
 
 /** a bridge this app started, of this app's version, with or without a protected channel */
@@ -102,7 +116,6 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     // the log names a fixed reason and this app's id for the PC, nothing the PC's registration says
     expect(warned.filter((line) => line.includes("fallback"))).toEqual([`ssh_bridge_fallback reason=no_channel machine=${id}`]);
     expect(pc(list, id)).toMatchObject({ bridge_fallback: true });
-    expect(pc(list, id)?.bridge_channel).toBeUndefined();
     expect(made.fallbackPcs()).toEqual([id]);
     // today's path: the plain forward, with the bridge's token, as before the channel
     expect(forwards.every((forward) => forward === "old-pc plain")).toBe(true);
@@ -117,11 +130,11 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     bridges.set("pinned-pc", bridge(31002, token, true));
     const first = manager(dir);
     const { machine_id: id } = first.setup({ destination: "pinned-pc" });
-    expect(pc(await until(first, (all) => pc(all, id)?.state === "connected"), id)).toMatchObject({ bridge_channel: true });
+    await until(first, (all) => pc(all, id)?.state === "connected");
     expect(first.fallbackPcs()).toEqual([]);
     await first.stop();
-    // saved with the PC: what a restart reads
-    expect((JSON.parse(readFileSync(join(dir, "machines.json"), "utf8")) as { id: string; bridge_channel?: true }[]).find((saved) => saved.id === id)?.bridge_channel).toBe(true);
+    // saved apart from the PC: what a restart reads
+    expect((JSON.parse(readFileSync(join(dir, "bridge-pins.json"), "utf8")) as { pins: string[] }).pins).toHaveLength(1);
     // the PC now registers a bridge without the channel: a rolled-back bridge, or a registration someone else wrote
     bridges.set("pinned-pc", bridge(31002, token, false));
     heard.clear();
@@ -148,6 +161,125 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     const current = made.setup({ destination: "current" }).machine_id;
     const list = await until(made, (all) => pc(all, older)?.state === "connected" && pc(all, current)?.state === "connected");
     expect(made.fallbackPcs()).toEqual([older]);
-    expect([pc(list, older)?.bridge_fallback, pc(list, current)?.bridge_fallback, pc(list, current)?.bridge_channel]).toEqual([true, undefined, true]);
+    expect([pc(list, older)?.bridge_fallback, pc(list, current)?.bridge_fallback]).toEqual([true, undefined]);
+  });
+
+  /** a manager on `dir` that connected `destination`'s bridge through its channel once, then stopped */
+  async function pinnedOnce(dir: string, fixture: ReturnType<typeof pcs>, destination: string, token: string): Promise<string> {
+    fixture.bridges.set(destination, bridge(31010, token, true));
+    const first = manager(dir);
+    const { machine_id: id } = first.setup({ destination });
+    await until(first, (all) => pc(all, id)?.state === "connected");
+    await first.stop();
+    return id;
+  }
+  const temporary = (name: string) => { const dir = mkdtempSync(join(tmpdir(), `ovis-bridge-${name}-`)); cleanups.push(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+
+  it("saves the pin before the first request that carries a credential", async () => {
+    const dir = temporary("pin-first");
+    const fixture = pcs();
+    fixture.watchPins(dir);
+    await pinnedOnce(dir, fixture, "first-pc", "e".repeat(64));
+    expect((JSON.parse(fixture.pinsAtFirstAsk.get("first-pc") || "{}") as { pins?: string[] }).pins).toHaveLength(1);
+  });
+
+  it("sends nothing when the pin cannot be saved", async () => {
+    const dir = temporary("pin-unsaved");
+    const fixture = pcs();
+    // a directory where the pins file goes: it cannot be read or written
+    mkdirSync(join(dir, "bridge-pins.json"));
+    fixture.bridges.set("unsaved-pc", bridge(31011, "f".repeat(64), true));
+    const made = manager(dir);
+    const job = made.setup({ destination: "unsaved-pc" });
+    await until(made, () => ["failed", "connected"].includes(made.job(job.id)?.phase ?? ""));
+    expect(made.job(job.id)?.phase).toBe("failed");
+    expect([...fixture.heard.values()].flat()).toEqual([]);
+    expect(fixture.forwards).toEqual([]);
+  });
+
+  it("keeps the pin of a bridge that advertised the channel even when its handshake failed", async () => {
+    const dir = temporary("pin-failed");
+    const fixture = pcs();
+    const token = "1".repeat(64);
+    fixture.bridges.set("squatted-pc", bridge(31012, token, true));
+    fixture.junk.add("squatted-pc");
+    const first = manager(dir);
+    const job = first.setup({ destination: "squatted-pc" });
+    await until(first, () => ["failed", "connected"].includes(first.job(job.id)?.phase ?? ""));
+    expect(first.job(job.id)?.phase).toBe("failed");
+    await first.stop();
+    fixture.junk.delete("squatted-pc");
+    fixture.bridges.set("squatted-pc", bridge(31012, token, false));
+    fixture.forwards.length = 0;
+    const again = manager(dir);
+    const retry = again.setup({ destination: "squatted-pc" });
+    await until(again, () => ["failed", "connected"].includes(again.job(retry.id)?.phase ?? ""));
+    expect(again.job(retry.id)).toMatchObject({ phase: "failed", error: BRIDGE_CHANNEL_GONE });
+    expect([fixture.forwards, [...fixture.heard.values()].flat()]).toEqual([[], []]);
+  });
+
+  it("refuses a PC removed and added again under a new id, or reached at another address, once its bridge advertised the channel", async () => {
+    const dir = temporary("pin-readded");
+    const fixture = pcs();
+    const token = "2".repeat(64);
+    const firstId = await pinnedOnce(dir, fixture, "readded-pc", token);
+    const made = manager(dir);
+    made.remove(firstId);
+    fixture.bridges.set("readded-pc", bridge(31010, token, false));
+    const readded = made.setup({ destination: "readded-pc" });
+    await until(made, () => ["failed", "connected"].includes(made.job(readded.id)?.phase ?? ""));
+    expect(made.job(readded.id)).toMatchObject({ phase: "failed", error: BRIDGE_CHANNEL_GONE });
+    expect(readded.machine_id).not.toBe(firstId);
+    // the same PC at another address: its sshd answers with the same host key
+    fixture.hostKeys.set("readded-pc.lan", "ssh-ed25519 AAAAreadded-pc");
+    fixture.bridges.set("readded-pc.lan", bridge(31010, token, false));
+    const elsewhere = made.setup({ destination: "readded-pc.lan" });
+    await until(made, () => ["failed", "connected"].includes(made.job(elsewhere.id)?.phase ?? ""));
+    expect(made.job(elsewhere.id)).toMatchObject({ phase: "failed", error: BRIDGE_CHANNEL_GONE });
+    expect([...fixture.heard.values()].flat().filter((sent) => sent !== `Bearer ${token}`)).toEqual([]);
+  });
+
+  it("refuses the same PC listed by herdr once its bridge advertised the channel", async () => {
+    const dir = temporary("pin-profile");
+    const fixture = pcs();
+    const token = "3".repeat(64);
+    const savedId = await pinnedOnce(dir, fixture, "profile-pc", token);
+    fixture.bridges.set("profile-pc", bridge(31010, token, false));
+    const made = manager(dir);
+    // the PC as herdr lists it, and no longer as a PC added here
+    made.remove(savedId);
+    fixture.heard.clear();
+    made.watchHerdrProfiles(async () => [{ id: "herdr-profile-1", label: "From herdr", enabled: true, target: { destination: "profile-pc" } }], 60_000);
+    const refused = await until(made, (all) => all.some((machine) => machine.herdr_profile_id === "herdr-profile-1" && machine.error === BRIDGE_CHANNEL_GONE));
+    expect(refused.find((machine) => machine.herdr_profile_id === "herdr-profile-1")?.state).not.toBe("connected");
+    expect([...fixture.heard.values()].flat()).toEqual([]);
+  });
+
+  it("keeps the pin when an older release rewrites the list of PCs, or another manager writes a stale one", async () => {
+    const dir = temporary("pin-rewritten");
+    const fixture = pcs();
+    const token = "4".repeat(64);
+    // a second manager on the same folder, started before the pin, which writes the list as it knew it
+    const stale = manager(dir);
+    const id = await pinnedOnce(dir, fixture, "rewritten-pc", token);
+    fixture.bridges.set("stale-pc", bridge(31013, "5".repeat(64), false));
+    const staleJob = stale.setup({ destination: "stale-pc" });
+    await until(stale, () => ["failed", "connected"].includes(stale.job(staleJob.id)?.phase ?? ""));
+    await stale.stop();
+    // an older release keeps only the fields it knows
+    const saved = JSON.parse(readFileSync(join(dir, "machines.json"), "utf8")) as { id: string; name: string; enabled: boolean; target: unknown }[];
+    writeFileSync(join(dir, "machines.json"), JSON.stringify(saved.map(({ id: savedId, name, enabled, target }) => ({ id: savedId, name, enabled, target }))));
+    fixture.bridges.set("rewritten-pc", bridge(31010, token, false));
+    fixture.heard.delete("rewritten-pc");
+    const again = manager(dir);
+    if (saved.some((row) => row.id === id)) {
+      // still listed: it reconnects by itself when the app starts
+      await until(again, (all) => pc(all, id)?.error === BRIDGE_CHANNEL_GONE);
+    } else {
+      const retry = again.setup({ destination: "rewritten-pc" });
+      await until(again, () => ["failed", "connected"].includes(again.job(retry.id)?.phase ?? ""));
+      expect(again.job(retry.id)).toMatchObject({ phase: "failed", error: BRIDGE_CHANNEL_GONE });
+    }
+    expect(fixture.heard.get("rewritten-pc") ?? []).toEqual([]);
   });
 });

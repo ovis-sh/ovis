@@ -156,7 +156,6 @@ describe("approved bridge replacement", () => {
     // never reached without the channel: the old bridge is never forwarded to, and the PC is no fallback PC
     expect(forwarded.length > 0 && forwarded.every((pid) => pid === 4243)).toBe(true);
     expect(fallback).toEqual([]);
-    expect(pcs?.[0]).toMatchObject({ bridge_channel: true });
     expect(pcs?.[0]?.bridge_fallback).toBeUndefined();
   });
   // a manifest from before the channel, whatever its files, is no bundle this build can update a bridge to: no regression,

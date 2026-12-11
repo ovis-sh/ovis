@@ -49,7 +49,7 @@ export interface WindowSigner { send(line: WindowChallenge | { ready: true; reta
 export type HeldAccountPc = { offer: RelayOffer; key: RelayPcKey; id: string; name: string; at: number; running?: { comparison: AbortController; done: Promise<void> } };
 
 export type StoredMachine = { id: string; name: string; enabled: boolean; snapshot?: SessionSnapshot | null }
-  & ({ kind?: "ssh"; target: SshTarget; server_id?: string; bridge_channel?: true; bridge_fallback?: true } | { kind: "relay"; relay: NonNullable<Machine["relay"]> } | { kind: "address"; address: string });
+  & ({ kind?: "ssh"; target: SshTarget; server_id?: string; bridge_fallback?: true } | { kind: "relay"; relay: NonNullable<Machine["relay"]> } | { kind: "address"; address: string });
 export interface Runtime {
   machine: Machine;
   ssh?: SshConnection;
@@ -92,6 +92,7 @@ export interface Runtime {
    */
   ownOvisAt?: SshTarget;
   channelUpdate?: (descriptor: BridgeDescriptor) => boolean; // this app can replace that bridge with one answering the channel (prepare-run.ts)
+  remoteIdentity?: string; // who the PC is, for its bridges' pins (bridge-pins.ts), as its last setup read it
   move?: { herdr?: Machine["herdr"]; snapshot?: SessionSnapshot; snapshotServer?: string; ownOvisAt?: SshTarget | null };
   finishes: FinishEpochLedger;
   ownOffer?: PcUpdateOffer | null;

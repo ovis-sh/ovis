@@ -14,6 +14,7 @@ import { sameSshSession } from "./herdr-profiles.ts";
 import { shellQuote } from "../access/machine-security.ts";
 import { channelReady, coreSocketConfined, ownedRegistration, registeredBridge, stoppable, stopRegisteredBridge } from "./bridge-proof.ts";
 import { carriesChannelBundle } from "./remote-bundle.ts";
+import { remoteIdentity } from "./bridge-pins.ts";
 import { parseFoundHerdrSessions, throwawayPath, validHerdrSocket } from "../../herdr-host/herdr-discovery.ts";
 import { isCoreAdapterSocket } from "../../herdr-core/pipe.ts";
 import { installPlanFor } from "./pc-install.ts";
@@ -198,6 +199,8 @@ async function detect(c: PrepareContext): Promise<void> {
     c.session = c.target.session;
     c.moving = !!c.job && (!sameSshSession(c.target, c.runtime.machine.target!) || c.target.herdr_socket !== c.runtime.machine.target!.herdr_socket || c.target.own_ovis !== c.runtime.machine.target!.own_ovis);
     ({ host: c.host, inspection: c.inspection } = await detectHost(c.ssh, c.session, c.target.herdr_socket));
+    // who the PC is, for the pins of its bridges (bridge-pins.ts): read before anything is asked of a bridge
+    c.runtime.remoteIdentity = remoteIdentity(c.inspection.hostKeys ?? [], c.inspection.login ?? "", `${c.target.destination}:${c.target.port ?? ""}`);
     // the owner's socket an account add needs is POSIX only (apps/host/account/recovery.ts); a Windows PC adds itself by its number
     if (c.job?.accountAdd && c.host.kind !== "posix") throw new MachineActionRequired(ACCOUNT_ADD_WINDOWS, "setup");
     if (c.job) c.job.defaultSocket = !c.session && !!c.target.herdr_socket && c.inspection.expectedSocket === c.inspection.defaultSocket;

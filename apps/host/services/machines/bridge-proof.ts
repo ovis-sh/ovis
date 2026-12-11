@@ -17,6 +17,7 @@ import { registeredAs, registeredIn, runs } from "./pc-install.ts";
 import { BUNDLE_DIR, type RemoteHost, WINDOWS_REGISTRY } from "./remote-host.ts";
 import type { SshConnection } from "./ssh.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
+import { type BridgePins, remotePin } from "./bridge-pins.ts";
 
 /** Whether a registration names a protected channel the app can open: its port, and a key of the right shape. */
 export function channelReady(descriptor: Pick<BridgeDescriptor, "bridge_key" | "channel_port">): descriptor is { bridge_key: string; channel_port: number } {
@@ -27,7 +28,7 @@ export function channelReady(descriptor: Pick<BridgeDescriptor, "bridge_key" | "
 
 /** What the app knows of a PC when it reaches its bridge (MachineManager.tunnel). */
 export interface PcChannelState {
-  /** this PC's bridge has opened the protected channel before (Machine.bridge_channel): it must from now on */
+  /** this bridge slot of the PC has advertised the protected channel before (bridge-pins.ts): it must use it from now on */
   channelPinned: boolean;
   /**
    * this app can replace this bridge with one that answers the channel by itself: it carries a bundle of its own that does,
@@ -86,16 +87,20 @@ export async function provenTunnel(ssh: SshConnection, descriptor: BridgeDescrip
 }
 
 /**
- * The bridge's endpoint for the PC `pc` names (none: no PC is known, the channel is required), acting on bridgeTransport's
- * answer: a PC whose bridge opens the channel is pinned to it and `changed` saves that before the endpoint is used; one
- * reached without it is recorded as a fallback PC (Machine.bridge_fallback), with a line in the log that names no secret.
+ * The bridge's endpoint for the PC `pc` names (none, or one whose identity is not known: the channel is required), acting on
+ * bridgeTransport's answer. A registration that names the channel pins its bridge slot in `pins` first (bridge-pins.ts),
+ * durably, before any request that carries a credential and whether or not its handshake then succeeds; a pin that cannot
+ * be saved throws, and nothing is sent. A PC reached without the channel is recorded as a fallback PC
+ * (Machine.bridge_fallback), with a line in the log that names no secret.
  */
-export async function reachBridge(ssh: SshConnection, descriptor: BridgeDescriptor, pc: { machine: Machine; channelUpdate?: (descriptor: BridgeDescriptor) => boolean } | undefined, changed: () => void): Promise<{ url: string; token: string }> {
+export async function reachBridge(ssh: SshConnection, descriptor: BridgeDescriptor, pc: { machine: Machine; channelUpdate?: (descriptor: BridgeDescriptor) => boolean; remoteIdentity?: string } | undefined,
+  pins: BridgePins, changed: () => void): Promise<{ url: string; token: string }> {
   const machine = pc?.machine;
-  const { transport, ...endpoint } = await provenTunnel(ssh, descriptor, machine ? { channelPinned: machine.bridge_channel === true, channelBundle: pc!.channelUpdate?.(descriptor) === true } : undefined);
+  const pin = pc?.remoteIdentity && typeof descriptor.socket_path === "string" ? remotePin(pc.remoteIdentity, descriptor.socket_path) : undefined;
+  if (pin && channelReady(descriptor)) pins.add(pin);
+  const { transport, ...endpoint } = await provenTunnel(ssh, descriptor, machine && pin ? { channelPinned: pins.has(pin), channelBundle: pc!.channelUpdate?.(descriptor) === true } : undefined);
   if (!machine) return endpoint;
-  if (transport === "channel" && (!machine.bridge_channel || machine.bridge_fallback)) {
-    machine.bridge_channel = true;
+  if (transport === "channel" && machine.bridge_fallback) {
     delete machine.bridge_fallback;
     changed();
   } else if (transport === "plain") {

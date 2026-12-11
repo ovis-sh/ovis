@@ -33,6 +33,7 @@ import { appRelease, INSTALLER, PcInstaller, samePc, type InstallConnect } from 
 import { BRIDGE_ANSWER_MS, bridgeUnreachable, CHANGED_OFFER, independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED, setupStepWords, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { type PrepareManager, prepareRun } from "./prepare-run.ts";
 import { reachBridge } from "./bridge-proof.ts";
+import { BridgePins } from "./bridge-pins.ts";
 import { type OwnUpdateManager, ownUpdateOffer, runOwnUpdate } from "./own-update.ts";
 import { openWebForward } from "./port-forward.ts";
 import { AccountPcError, accountPcOffer } from "./account-pc-offer.ts";
@@ -71,6 +72,7 @@ export class MachineManager {
   private profileState: HerdrProfileState;
   private readonly agentChanges: AgentChanges;
   private statePath: string;
+  private readonly pins: BridgePins; // the bridges pinned to the protected channel, apart from the list of PCs (bridge-pins.ts)
   private written: string | undefined;
   private relayStatePath: string;
   private addressStatePath: string;
@@ -161,6 +163,7 @@ export class MachineManager {
     this.profileState = new HerdrProfileState(stateDir);
     this.agentChanges = new AgentChanges(stateDir);
     this.statePath = join(stateDir, "machines.json");
+    this.pins = new BridgePins(join(stateDir, "bridge-pins.json"));
     this.relayStatePath = join(stateDir, "relay-pcs.json");
     this.addressStatePath = join(stateDir, "address-pcs.json");
     this.sshDir = join(stateDir, "ssh");
@@ -203,7 +206,7 @@ export class MachineManager {
             if (item.kind !== "address" || !savedOrigin(item.address)) throw new Error("Invalid machine registration");
             machine = { ...common, kind: "address", address: item.address };
           } else if (item.kind === "relay" || item.kind === "address") throw new Error("Invalid machine registration");
-          else machine = { ...common, kind: "ssh", target: validateTarget(item.target), ...(typeof item.server_id === "string" && SERVER_ID_PATTERN.test(item.server_id) ? { server_id: item.server_id } : {}), ...(item.bridge_channel === true ? { bridge_channel: true as const } : {}), ...(item.bridge_fallback === true ? { bridge_fallback: true as const } : {}) };
+          else machine = { ...common, kind: "ssh", target: validateTarget(item.target), ...(typeof item.server_id === "string" && SERVER_ID_PATTERN.test(item.server_id) ? { server_id: item.server_id } : {}), ...(item.bridge_fallback === true ? { bridge_fallback: true as const } : {}) };
           const runtime = this.runtime(machine);
           this.machines.set(item.id, runtime);
           if (item.enabled) queueMicrotask(() => void this.reconnect(runtime));
@@ -574,7 +577,7 @@ export class MachineManager {
   private persist(last?: "relay" | "address"): void {
     for (const kind of ["relay", "address"] as const) if (kind !== last) this.persistApart(kind);
     const owned = [...this.machines.values()].filter(({ machine }) => !machine.herdr_profile_id && machine.kind !== "hc").map(({ machine }) => machine);
-    const data: StoredMachine[] = owned.filter((m) => m.kind !== "relay" && m.kind !== "address").map((m) => ({ id: m.id, name: m.name, target: m.target!, ...(m.server_id ? { server_id: m.server_id } : {}), ...(m.bridge_channel ? { bridge_channel: true as const } : {}), ...(m.bridge_fallback ? { bridge_fallback: true as const } : {}), enabled: m.enabled, snapshot: m.snapshot }));
+    const data: StoredMachine[] = owned.filter((m) => m.kind !== "relay" && m.kind !== "address").map((m) => ({ id: m.id, name: m.name, target: m.target!, ...(m.server_id ? { server_id: m.server_id } : {}), ...(m.bridge_fallback ? { bridge_fallback: true as const } : {}), enabled: m.enabled, snapshot: m.snapshot }));
     const text = JSON.stringify(data);
     // the PCs' registrations are written last: a save that fails before them leaves them as they were on disk, so a
     // PC moved to another address (setup) is saved there only when nothing else of its save can still fail (#2075)
@@ -1196,7 +1199,7 @@ export class MachineManager {
     return prepareRun(this.prepareManager, runtime, job);
   }
   /** The bridge's endpoint for the PC this SSH connection reaches, by bridge-proof.ts bridgeTransport (reachBridge). */
-  private tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> { return reachBridge(ssh, descriptor, this.sshRuntimes.get(ssh), () => { this.persist(); this.emit(); }); }
+  private tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> { return reachBridge(ssh, descriptor, this.sshRuntimes.get(ssh), this.pins, () => { this.persist(); this.emit(); }); }
   fallbackPcs(): string[] { return [...this.machines.values()].flatMap(({ machine }) => machine.bridge_fallback ? [machine.id] : []); } // PCs reached without the channel, until remote-v61
   /** A browser's local TCP forward is separate from the bridge and belongs to this SSH connection (port-forward.ts). */
   forwardWebPort(id: string, remotePort: number, bind: string, ovisPort: number, signal: AbortSignal): Promise<number> {

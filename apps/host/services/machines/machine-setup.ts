@@ -58,7 +58,7 @@ export class BridgePortTaken extends Error {
 }
 
 /**
- * a PC whose bridge opened the protected channel before (Machine.bridge_channel) and whose registration now names none: a
+ * a PC whose bridge advertised the protected channel before (bridge-pins.ts) and whose registration now names none: a
  * forged registration or a rolled-back bridge, never reached without the channel (bridge-proof.ts bridgeTransport)
  */
 export const BRIDGE_CHANNEL_GONE = "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.";
