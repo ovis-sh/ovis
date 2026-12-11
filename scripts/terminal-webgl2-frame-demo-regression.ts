@@ -108,24 +108,34 @@ await withDemoBrowser({
     assert.equal(await kind(page), "webgl2", "forced: still WebGL2 at the end");
     console.log(`PASS WebGL2 forced: a red cell is red (${red.join(",")}), a Hangul cell has ink, one backdrop under the panes, data-renderer-kind=webgl2 at start and end`);
 
-    // a menu opened over the text sits above it and takes the click: the backdrop is under every pane element
-    const over = await cellPoint(page, 0, 0, 0.25);
-    await page.mouse.click(over.x, over.y, { button: "right" });
+    // a menu opened over the text sits above it and takes the click: the backdrop is under every pane element. A red block
+    // is drawn away from the cursor (saved and restored), the menu opened inside it, and a point inside the menu read
+    await page.evaluate((text) => window.ghosttyFixture.print(text), `\x1b7${Array.from({ length: 8 }, (_, i) => `\x1b[${6 + i};1H\x1b[48;2;255;0;0m${" ".repeat(30)}\x1b[0m`).join("")}\x1b[6;1H\x1b[48;2;255;0;0mMENU-BLOCK\x1b[0m\x1b8`);
+    await page.locator(`${PANE} .ghostty-row`, { hasText: "MENU-BLOCK" }).first().waitFor();
+    await twoFrames(page);
+    const opener = await cellPoint(page, 2, 6);
+    const probe = { x: Math.round(opener.x + 40), y: Math.round(opener.y + 40) };
+    const pixelAt = async (point: { x: number; y: number }): Promise<number[]> => {
+      const png = (await page.screenshot({ clip: { x: point.x, y: point.y, width: 1, height: 1 } })).toString("base64");
+      return page.evaluate(async (data) => {
+        const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+        const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+        ctx.drawImage(bitmap, 0, 0);
+        return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      }, png);
+    };
+    const before = await pixelAt(probe);
+    assert.ok(before.every((value, i) => Math.abs(value - [255, 0, 0][i]!) <= 2), `stacking: the point is red text before the menu opens (${before.join(",")})`);
+    await page.mouse.click(opener.x, opener.y, { button: "right" });
     const menu = page.locator("[role='menu']").first();
     await menu.waitFor();
-    const box = (await menu.boundingBox())!;
-    const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("[role='menu']") !== null, [box.x + box.width / 2, box.y + box.height / 2] as const);
-    assert.ok(hit, "stacking: the menu over the text takes the pointer");
-    const under = await cellPoint(page, 0, 0);
-    assert.ok(under.x > box.x && under.x < box.x + box.width && under.y > box.y && under.y < box.y + box.height, `stacking: the menu covers the red cell (${JSON.stringify({ under, box })})`);
-    const shot = await page.screenshot({ clip: { x: Math.floor(under.x), y: Math.floor(under.y), width: 1, height: 1 } });
-    const menuPixel = await page.evaluate(async (data) => {
-      const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
-      const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
-      ctx.drawImage(bitmap, 0, 0);
-      return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)];
-    }, shot.toString("base64"));
-    assert.ok(differs(menuPixel, red), `stacking: over the red cell the menu is drawn, not the text under it (${menuPixel.join(",")})`);
+    // the menu fades in: its pixels are read once its animations finished
+    await menu.evaluate((element) => Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished)));
+    await twoFrames(page);
+    const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("[role='menu']") !== null, [probe.x, probe.y] as const);
+    assert.ok(hit, `stacking: the menu is over the probed point and takes the pointer (${JSON.stringify({ probe, box: await menu.boundingBox() })})`);
+    const menuPixel = await pixelAt(probe);
+    assert.ok(differs(menuPixel, before), `stacking: over the red text the menu is drawn, not the text under it (${menuPixel.join(",")})`);
     await page.keyboard.press("Escape");
     await menu.waitFor({ state: "hidden" });
     console.log(`PASS WebGL2 stacking: a menu opened over the text is drawn over it (${menuPixel.join(",")}) and takes the pointer`);
