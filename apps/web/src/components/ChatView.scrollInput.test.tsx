@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { act, createElement, Fragment, type ComponentProps } from "react";
+import { act, createElement, Fragment, useLayoutEffect, type ComponentProps } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 
 import * as i18n from "../lib/i18n.ts";
@@ -14,6 +14,8 @@ const { loadChatTimeline } = timelineLoader;
 
 /** while set, each scrollTop change with where it came from: what moved the view under a held stroke (once in a loaded full fast run) */
 let heldWrites: string[] | null = null;
+/** each scrollBy on the chat's scroller: the list's ScrollAdjust moves the view this way to hold rows in place, the chat never does */
+let scrolledBy: number[] = [];
 class Scroller {
   clientHeight = 758;
   clientWidth = 600;
@@ -116,6 +118,7 @@ beforeEach(() => {
   laidOut = new WeakMap();
   rowHeights = new Map();
   heldWrites = null;
+  scrolledBy = [];
   const proto = page.window.HTMLElement.prototype;
   const bounds = proto.getBoundingClientRect;
   const query = proto.querySelector;
@@ -127,7 +130,13 @@ beforeEach(() => {
     },
   });
   const nativeScrollTo = proto.scrollTo;
+  const nativeScrollBy = proto.scrollBy;
   Object.defineProperties(proto, {
+    scrollBy: { configurable: true, value(this: HTMLElement, options: ScrollToOptions) {
+      if (!isScroller(this)) return nativeScrollBy.call(this, options.left ?? 0, options.top ?? 0);
+      scrolledBy.push(options.top ?? 0);
+      scroller.scrollTop += options.top ?? 0;
+    } },
     scrollTo: { configurable: true, value(this: HTMLElement, options: ScrollToOptions) {
       if (!isScroller(this)) return nativeScrollTo.call(this, options.left ?? this.scrollLeft, options.top ?? this.scrollTop);
       // The fixture supplies browser/list offsets explicitly; only pane paging moves the viewport here.
@@ -381,31 +390,45 @@ test("a one-pixel browser trim does not stop following during selection", async 
 test.each(["wheel", "input-less"] as const)(
   "a late virtual list correction keeps following, but %s scrolling leaves the end",
   async (input) => {
-    scroller.scrollTop = scroller.scrollHeight;
-    await mountVirtualChat(`late-list-correction-${input}`);
-    await act(async () => { scroll(); });
-    expect(scroller.scrollTop).toBe(1242);
-
-    // The virtual list measures its row late, with no net change in scroll height: whatever it does to
-    // the view in its frames is the list's own, and the chat keeps following.
-    await act(async () => { measure(121); });
-    await runFrames();
-    expect(jumps()).toHaveLength(0);
-    expect(scroller.scrollTop).toBe(1242);
-
-    if (input === "wheel") {
+    const chat = await mountLaidOutChat(`late-list-correction-${input}`, 8);
+    try {
+      scroller.scrollHeight = 16 * 120;
+      scroller.scrollTop = scroller.scrollHeight;
+      await chat.render(0);
+      await runFrames();
       await act(async () => {
-        box().dispatchEvent(new page.window.WheelEvent("wheel", { deltaY: -190, bubbles: true }) as unknown as Event);
-        scroller.scrollTop -= 61;
-        scroll();
+        resize(box(), scroller.clientHeight);
+        for (const row of page.container.querySelectorAll("[data-chat-row]")) resize(chat.rowBox(row), 120);
       });
-    } else {
-      await act(async () => { scroller.scrollTop -= 30; scroll(); });
+      await act(async () => { scroll(); });
+      await runFrames();
+      expect(scroller.scrollTop).toBe(1162);
+
+      // A row above the view is measured shorter, late: the list moves the view up by as much to keep the rows
+      // on screen in place, the transcript's end moving up with it. That move is the list's, and the chat keeps following.
+      const first = page.container.querySelector("[data-chat-row]")!;
+      scrolledBy = [];
+      await act(async () => { scroller.scrollHeight -= 61; resize(chat.rowBox(first), 120 - 61); });
+      await runFrames();
+      expect(scrolledBy).toEqual([-61]);
+      expect(scroller.scrollTop).toBe(1162 - 61);
       expect(jumps()).toHaveLength(0);
-      await act(async () => { scroller.scrollTop -= 31; scroll(); });
-    }
-    expect(jumps()).toHaveLength(1);
-    expect(scroller.scrollTop).toBe(1181);
+
+      // the same 61 px up made by the reader leaves the end
+      if (input === "wheel") {
+        await act(async () => {
+          box().dispatchEvent(new page.window.WheelEvent("wheel", { deltaY: -190, bubbles: true }) as unknown as Event);
+          scroller.scrollTop -= 61;
+          scroll();
+        });
+      } else {
+        await act(async () => { scroller.scrollTop -= 30; scroll(); });
+        expect(jumps()).toHaveLength(0);
+        await act(async () => { scroller.scrollTop -= 31; scroll(); });
+      }
+      expect(jumps()).toHaveLength(1);
+      expect(scroller.scrollTop).toBe(1162 - 61 - 61);
+    } finally { chat.restore(); }
   },
 );
 
@@ -594,13 +617,24 @@ test("a minimap row jump still waiting for the list to settle lands on its row a
   expect(scroller.scrollTop).toBe(0);
 });
 
-/** Chat with the list laid out (every row measured, frames run by hand) and its list ref. */
+/** Runs a test's step inside the list's commit, before the list's own layout effects run (it is drawn in the list's footer). */
+function DuringListCommit({ step }: { step: { run: (() => void) | null } }) {
+  useLayoutEffect(() => {
+    const run = step.run;
+    step.run = null;
+    run?.();
+  });
+  return null;
+}
+
+/** Chat with the list laid out (every row measured, frames run by hand), its list ref, and a step to run inside the list's next commit. */
 async function mountLaidOutChat(paneId: string, turnCount: number) {
   const Timeline = await loadChatTimeline();
   const listRef: { current: ChatTimelineProps<ChatTimelineRow>["listRef"] | null } = { current: null };
+  const duringCommit: { run: (() => void) | null } = { run: null };
   function captureList<Row extends ChatTimelineRow>(props: ChatTimelineProps<Row>) {
     listRef.current = props.listRef;
-    return <Timeline {...props} />;
+    return <Timeline {...props} footer={<>{props.footer}<DuringListCommit step={duringCommit} /></>} />;
   }
   const loader = spyOn(timelineLoader, "useChatTimeline").mockReturnValue(captureList);
   const turns = { count: turnCount };
@@ -626,8 +660,48 @@ async function mountLaidOutChat(paneId: string, turnCount: number) {
     if (!row) throw new Error(`The list did not draw row ${index}`);
     return rowBox(row);
   };
-  return { list, turns, render, rowBox, rowAt, restore: () => { loader.mockRestore(); } };
+  return { list, turns, render, rowBox, rowAt, duringCommit, restore: () => { loader.mockRestore(); } };
 }
+
+test("a minimap jump still waiting for the list to settle a new answer lands on its row after a touch under the list's scroll to the end", async () => {
+  const chat = await mountLaidOutChat("minimap-pending-touch", 8);
+  try {
+    scroller.scrollHeight = 16 * 120;
+    scroller.scrollTop = scroller.scrollHeight;
+    await chat.render(0);
+    await runFrames();
+    await act(async () => {
+      resize(box(), scroller.clientHeight);
+      for (const row of page.container.querySelectorAll("[data-chat-row]")) resize(chat.rowBox(row), 120);
+    });
+    await act(async () => { scroll(); });
+    await runFrames();
+    // the reader reads up, then asks for the end: that scroll is under way (its end is a frame away)
+    await act(async () => {
+      box().dispatchEvent(new page.window.WheelEvent("wheel", { deltaY: -600, bubbles: true }) as unknown as Event);
+      scroller.scrollTop -= 600;
+      scroll();
+    });
+    await act(async () => { void chat.list().scrollToEnd({ animated: false }); });
+    expect(frames.size).toBeGreaterThan(0);
+    // the next answer comes, and the minimap jump is asked for in the commit that draws it, while the list
+    // still settles it: the jump waits for the list's next frames
+    let asked = false;
+    chat.duringCommit.run = () => { page.one<HTMLButtonElement>('[aria-label="Go to turn 1"]').click(); asked = true; };
+    chat.turns.count += 1;
+    await chat.render(1);
+    expect(asked).toBe(true);
+    const waiting = scroller.scrollTop;
+    expect(waiting).toBeGreaterThan(0);
+    // a finger lands and lifts before those frames: it ends the list's scroll to the end, not the waiting jump
+    await act(async () => { fingers("touchstart", [200]); });
+    await act(async () => { fingers("touchend", []); });
+    expect(scroller.scrollTop).toBe(waiting);
+    // the list settles: the jump starts and lands on its row
+    await runFrames();
+    expect(scroller.scrollTop).toBe(0);
+  } finally { chat.restore(); }
+});
 
 test("a scroll to the end still waiting when the first finger landed ends when the second finger lands", async () => {
   const chat = await mountLaidOutChat("waiting-end-second-finger", 1);
