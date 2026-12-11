@@ -31,8 +31,9 @@ async function choices(setup: Fixture, platform: "linux" | "darwin", hc: boolean
   const env = { ...at.env, ...setup(at) };
   const shell = sh(`os=${platform}; platform=${platform}-arm64; system_apps() { echo '${apps}'; }; ${STAND_IN}; pick_runtime; echo "RUNTIME $runtime"`, env).out;
   const installer = `${/RUNTIME (\S+)/.exec(shell)?.[1]}${shell.includes("INSTALL_HC") ? " + install" : ""}`;
-  const traces = runtimeTraces({ env, home: at.home, platform, systemAppDirs: [apps] });
-  const server = (await detectRuntime({ env, home: at.home, platform, systemAppDirs: [apps], traces, find: async () => (hc ? found : null) })).runtime;
+  const systemAppDirs = platform === "darwin" ? [apps] : [];
+  const traces = runtimeTraces({ env, home: at.home, platform, systemAppDirs });
+  const server = (await detectRuntime({ env, home: at.home, platform, systemAppDirs, traces, find: async () => (hc ? found : null) })).runtime;
   return { installer, server };
 }
 
@@ -116,7 +117,8 @@ describe("herdr_here, herdr_app_here and ovis_plugin_here", () => {
         const at = pc();
         const apps = join(at.home, "system-apps");
         const env = { ...at.env, ...setup(at) };
-        const server = runtimeTraces({ env, home: at.home, platform, systemAppDirs: [apps] });
+        // the server looks in the system folder on macOS only (/Applications), as herdr_app_here does
+        const server = runtimeTraces({ env, home: at.home, platform, systemAppDirs: platform === "darwin" ? [apps] : [] });
         const shell = sh(`os=${platform}; system_apps() { echo '${apps}'; }; herdr_here && echo TUI; herdr_app_here && echo APP; ovis_plugin_here && echo PLUGIN; echo DONE`, env).out;
         expect({ setupIndex, platform, tui: shell.includes("TUI\n"), app: shell.includes("APP\n"), plugin: shell.includes("PLUGIN\n") })
           .toEqual({ setupIndex, platform, tui: server.tuiInstalled || server.tuiRunning, app: server.appInstalled, plugin: server.pluginInstalled });

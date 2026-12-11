@@ -1219,15 +1219,17 @@ install_binary() {
   say "installed Ovis $version (ovis-server-$platform, checked against the signed ovis-server.json) in $OVIS_HOME"
 }
 
-# Whether $1 is herdr-core: it exits 0 from `--version` within 5 s and its first line is `hc <version>`.
-# Only `--version` is run: any other hc command starts a core, and other programs are called hc too.
+# Whether $1 is herdr-core: it exits 0 from `--version` within 5 s and its first line is `hc X.Y.Z...`, a full version as
+# the server's hcVersion (apps/host/herdr-core/discovery.ts) takes it. Only `--version` is run: any other hc command
+# starts a core, and other programs are called hc too.
 is_core() {
   [ -n "$1" ] && [ -f "$1" ] && [ -x "$1" ] || return 1
   # into a file for the same reason as server_arch's
   core_file=$(mktemp 2>/dev/null) || return 1
   core_status=0
   bounded 5 "$1" --version </dev/null >"$core_file" 2>/dev/null || core_status=$?
-  core_answer=$(sed -n '1s/^hc [0-9][0-9]*\.[0-9][0-9.]*.*/yes/p' "$core_file" 2>/dev/null || true)
+  core_answer=no
+  if sed -n 1p "$core_file" 2>/dev/null | grep -Eq '^hc [0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*([[:space:]]|$)'; then core_answer=yes; fi
   rm -f "$core_file"
   [ "$core_status" = 0 ] && [ "$core_answer" = yes ]
 }
@@ -1245,16 +1247,31 @@ saved_setting() {
     | tail -n 1 | sed -e 's/[[:space:]]*$//' -e "s/^[\"']//" -e "s/[\"']\$//"
 }
 
+# Where herdr-core gets installed, as the server's usualHcDirs lists it: its own installer, Homebrew, mise, Nix, cargo.
+usual_hc_dirs() {
+  printf '%s\n' "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin "$HOME/.local/share/mise/shims" "$HOME/.nix-profile/bin" \
+    /run/current-system/sw/bin "$HOME/.cargo/bin"
+}
+
+# The hc Ovis would run, as the server's findHc looks for it: the one named or saved, then in the usual folders and in
+# every PATH folder after them, `herdr-core` before `hc` in each, the first that answers (some window managers ship
+# an unrelated `hc`, which a folder later on the PATH does not hide).
 find_core() {
   core=""
-  for core_candidate in "${OVIS_HC_BIN:-}" "$(saved_setting OVIS_HC_BIN)" "$(command -v herdr-core 2>/dev/null || true)" "$(command -v hc 2>/dev/null || true)"; do
+  for core_candidate in "${OVIS_HC_BIN:-}" "$(saved_setting OVIS_HC_BIN)"; do
     if is_core "$core_candidate"; then core=$core_candidate; return 0; fi
   done
-  for core_dir in "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin "$HOME/.local/share/mise/shims" "$HOME/.nix-profile/bin" "$HOME/.cargo/bin"; do
+  core_folders=$(usual_hc_dirs; printf '%s\n' "$PATH" | tr ':' '\n')
+  core_ifs=$IFS
+  IFS='
+'
+  for core_dir in $core_folders; do
+    [ -n "$core_dir" ] || continue
     for core_name in herdr-core hc; do
-      if is_core "$core_dir/$core_name"; then core="$core_dir/$core_name"; return 0; fi
+      if is_core "$core_dir/$core_name"; then IFS=$core_ifs; core="$core_dir/$core_name"; return 0; fi
     done
   done
+  IFS=$core_ifs
   return 1
 }
 
