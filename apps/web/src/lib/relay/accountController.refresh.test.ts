@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { exportPublicKey, generateKeyPair, importPublicKey } from "../../../../../packages/mux/relay-e2ee.ts";
 import { deriveServerId } from "../../../../../packages/crypto/relay-server-proof.ts";
 import { knownPcs } from "../account/knownPcs.ts";
+import { newRecordId, signAccountRecord } from "../../../../../packages/crypto/account-records.ts";
 import { memoryAccountStore, newKey, type AccountSession, type AccountStore } from "../account/store.ts";
 import { createAccountController } from "./accountController.ts";
 import type { RelayDevice, ShellDeviceStore } from "./device.ts";
@@ -63,6 +64,8 @@ describe("refresh, as the controller runs it", () => {
     const memory = memoryAccountStore();
     // reads of the stored sign-in left before it cannot be read (storage failing): undefined, never
     let readable: number | undefined;
+    const addsWritten = Promise.withResolvers<void>();
+    const posted: unknown[] = [];
     const accountStore: AccountStore = {
       ...memory,
       key: () => { trace.push("key"); return memory.key(); },
@@ -76,7 +79,9 @@ describe("refresh, as the controller runs it", () => {
           trace.push("session");
           if (readable !== undefined && readable-- <= 0) return Promise.reject(new Error("Storage cannot be read"));
         }
-        return memory.update(name, change);
+        const written = memory.update(name, change);
+        if (name === "adds") void written.then(() => addsWritten.resolve());
+        return written;
       }) as AccountStore["update"],
     };
     if (options.signedIn !== undefined) await memory.set("session", sessionOf(options.signedIn));
@@ -118,6 +123,7 @@ describe("refresh, as the controller runs it", () => {
       if (route === "POST /v1/devices/challenge") {
         return options.register ? Response.json({ challenge_id: "12".repeat(16), challenge: "register-this-sign-in" }) : Response.json({ error: { code: "refused", message: "No" } }, { status: 400 });
       }
+      if (route === "POST /v1/records") { posted.push(await request.json()); return Response.json({ queued: 1 }); }
       if (route === "POST /v1/devices" && options.register) return Response.json({ no: 7, key: (await request.json() as { key: string }).key });
       return Response.json({ error: { code: "not_found", message: "No such route" } }, { status: 404 });
     };
@@ -136,7 +142,9 @@ describe("refresh, as the controller runs it", () => {
     });
     controllers.push(controller);
     return {
-      controller, trace, memory, devices, desk, laptop, paired: pairedDevice,
+      controller, trace, memory, devices, desk, laptop, paired: pairedDevice, posted,
+      /** the kept adds were written back after a send */
+      addsWritten: addsWritten.promise,
       first: sessionOf("first"), later: sessionOf("later", "google"),
       setActive: (next: boolean) => { active = next; },
       answerPcs: (next: "rows" | "503") => { pcsAnswer = next; },
@@ -208,6 +216,21 @@ describe("refresh, as the controller runs it", () => {
       await run.controller.refresh(false, true);
       expect(run.trace).toEqual([]);
       expect(run.controller.state).toBeNull();
+    });
+  });
+
+  describe("the adds kept for the account", () => {
+    it("are sent for the sign-in's account once its directory is read, and what was sent is dropped", async () => {
+      const run = await fixture({ signedIn: "first" });
+      const signer = await run.memory.key();
+      const peer = await newKey();
+      const record = await signAccountRecord({ v: 1, kind: "add", account: "account", key: peer.public_spki, label: "Other device", role: "drive", issued_at: new Date().toISOString(), id: newRecordId(), signer: signer.public_spki }, signer.private_key);
+      await run.memory.set("adds", { [record.id]: { account: "account", record, to: [run.desk.server_id] } });
+      await run.controller.refresh(true);
+      await run.addsWritten;
+      expect(run.trace.filter((line) => line.startsWith("svc"))).toEqual(["svc GET /v1/pcs as first", "svc POST /v1/records as first"]);
+      expect(run.posted).toEqual([{ server_ids: [run.desk.server_id], record }]);
+      expect(await run.memory.get("adds")).toBeUndefined();
     });
   });
 
@@ -452,12 +475,12 @@ describe("refresh, as the controller runs it", () => {
       expect(run.controller.openKey).toBeNull();
     });
 
-    it("a skip carries into the read of a sign-in that took the read's place; a sign-in just tried does not", async () => {
-      for (const tried of ["skip", "first"] as const) {
+    it("a skip carries into the read of a sign-in that took the read's place; a sign-in just tried does not, even when it is the new one", async () => {
+      for (const tried of ["skip", "later"] as const) {
         const run = await signedIn();
         await keptFor(run, run.later, null);
         const held = run.hold();
-        const reading = run.controller.refresh(false, true, tried === "skip" ? "skip" : run.first);
+        const reading = run.controller.refresh(false, true, tried === "skip" ? "skip" : run.later);
         await held.reached;
         await run.memory.set("session", run.later);
         held.release();

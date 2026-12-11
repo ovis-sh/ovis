@@ -10,6 +10,7 @@ import { indexedAccountStore } from "../account/store.ts";
 import { beginSignIn, redeemSignIn, SignInError, takePendingSignIn, type SignInPurpose } from "../account/signin.ts";
 import type { SignInReturn } from "../account/signin.ts";
 import type { AccountKey, AccountProvider, AccountSession, PendingPairing, SignInKey } from "../account/store.ts";
+import { sendQueuedAdds } from "../account/join.ts";
 import { deleteAccount as deleteAccountOf, holdingSessionStore, installSignInAgain } from "../account/deleteAccount.ts";
 import type { LeaveOutcome, Shown } from "../account/hostedSignIn.ts";
 import { leaveAccount } from "../account/leave.ts";
@@ -143,7 +144,10 @@ export function createAccountController(mount: RelayShellMount, view: {
   // what a read of the account (accountRefresh.ts) reads and writes of this controller, whose state it stays: each
   // property of `state` reads or writes the variable here at the moment the read uses it
   const refreshPorts: RefreshPorts = {
-    store: { list: () => store.list() }, accountStore, account, enabled: accountService !== null,
+    store: { list: () => store.list() }, enabled: accountService !== null,
+    session: () => account.session(), listPcs: (session) => account.forSignIn(session).listPcs(),
+    signInKey: () => accountStore.get("signin_key"), accountKey: () => accountStore.key(),
+    sendQueuedAdds: (signedIn) => sendQueuedAdds({ service: account, store: accountStore, account: signedIn }),
     view: { active: () => view.active(), outdated: () => view.outdated() }, changed, cancelRegistration,
     startRegistration: (session, retry) => startRegistration(session, retry),
     state: {
@@ -153,7 +157,7 @@ export function createAccountController(mount: RelayShellMount, view: {
       get shownFor() { return shownFor; }, set shownFor(next) { shownFor = next; },
       get pendingFreshRegistration() { return pendingFreshRegistration; }, set pendingFreshRegistration(next) { pendingFreshRegistration = next; },
       get reading() { return reading; }, set reading(next) { reading = next; },
-      get generation() { return generation; }, get deviceGeneration() { return deviceGeneration; }, get registering() { return registering; },
+      get generation() { return generation; }, get deviceGeneration() { return deviceGeneration; }, get registeringFor() { return registering === null ? null : registering.session; },
       get leaving() { return leaving; }, get deleting() { return deletion !== undefined; },
     },
   };

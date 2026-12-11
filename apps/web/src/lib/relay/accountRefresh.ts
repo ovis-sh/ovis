@@ -1,9 +1,8 @@
 import { dropKnownPcs, keepKnownPcs, knownPcs } from "../account/knownPcs.ts";
 import { myPcs } from "../account/myPcs.ts";
-import { accountNow, type AccountService } from "../account/service.ts";
+import { accountNow } from "../account/service.ts";
 import { sameSignIn, SignedOutError, type DirectoryPc } from "../account/service-wire.ts";
-import type { AccountSession, AccountStore, SignInKey } from "../account/store.ts";
-import { sendQueuedAdds } from "../account/join.ts";
+import type { AccountKey, AccountSession, SignInKey } from "../account/store.ts";
 import { t } from "../i18n.ts";
 import type { RelayDeviceStore } from "./device.ts";
 import type { AccountView } from "./shellState.ts";
@@ -31,17 +30,29 @@ export interface RefreshState {
   reading: Reading | undefined;
   readonly generation: number;
   readonly deviceGeneration: number;
-  readonly registering: Registering | null;
+  /** the sign-in whose key registration is in flight, and nothing more of it; null when none is */
+  readonly registeringFor: AccountSession | null;
   readonly leaving: boolean;
   /** a delete or a sign-out of every device is under way */
   readonly deleting: boolean;
 }
 
-/** What a read of the account uses of the controller that runs it; `changed` draws its view again. */
+/**
+ * What a read of the account uses of the controller that runs it, and nothing more: each call the read makes, bound to
+ * the controller's own store or service and made when the read makes it. `changed` draws its view again.
+ */
 export interface RefreshPorts {
   readonly store: Pick<RelayDeviceStore, "list">;
-  readonly accountStore: AccountStore;
-  readonly account: AccountService;
+  /** the stored sign-in (AccountService.session) */
+  readonly session: () => Promise<AccountSession | undefined>;
+  /** `session`'s account's PCs (AccountService.forSignIn(session).listPcs) */
+  readonly listPcs: (session: AccountSession) => Promise<DirectoryPc[]>;
+  /** the sign-in key kept on this device (AccountStore.get("signin_key")) */
+  readonly signInKey: () => Promise<SignInKey | undefined>;
+  /** the account key (AccountStore.key) */
+  readonly accountKey: () => Promise<AccountKey>;
+  /** sends the adds kept for `account` (join.ts, sendQueuedAdds) */
+  readonly sendQueuedAdds: (account: string) => Promise<void>;
   /** an account service is configured */
   readonly enabled: boolean;
   readonly view: { readonly active: () => boolean; readonly outdated: () => ReadonlySet<string> };
@@ -53,7 +64,7 @@ export interface RefreshPorts {
 
 /** The sign-in and its directory, read and drawn: `initial` names the sign-in before its directory is read. */
 export async function refreshAccount(ports: RefreshPorts, initial = false, forced = false, registrationJustTried?: AccountSession | "skip"): Promise<void> {
-  const { store, accountStore, account, enabled, view, changed, cancelRegistration, startRegistration, state } = ports;
+  const { store, session: storedSession, listPcs, signInKey, accountKey, sendQueuedAdds, enabled, view, changed, cancelRegistration, startRegistration, state } = ports;
   if (state.reading?.epoch === state.generation || state.leaving || (state.deleting && !initial && !forced) || !enabled || (!initial && !forced && (!view.active() || state.accountView?.kind !== "signed-in"))) return;
   const epoch = state.generation;
   let current = state.accountView;
@@ -63,7 +74,7 @@ export async function refreshAccount(ports: RefreshPorts, initial = false, force
   // when its own read then fails, so it starts from its heading alone, drawn now, and is read again
   const replacedBy = async (next: AccountSession): Promise<void> => {
     if (state.pendingFreshRegistration !== null && !sameSignIn(state.pendingFreshRegistration.session, next)) state.pendingFreshRegistration = null;
-    if (state.registering !== null && !sameSignIn(state.registering.session, next)) cancelRegistration();
+    if (state.registeringFor !== null && !sameSignIn(state.registeringFor, next)) cancelRegistration();
     state.directory = [];
     state.listedFor = undefined;
     state.accountView = { kind: "signed-in", provider: next.provider, pcs: null, error: null };
@@ -75,7 +86,7 @@ export async function refreshAccount(ports: RefreshPorts, initial = false, force
   let readFor: AccountSession | undefined;
   const read = (async () => {
     try {
-      const session = await account.session();
+      const session = await storedSession();
       if (!live()) return;
       if (session === undefined) { if (initial) { await changed(); return; } throw new SignedOutError(); }
       // the rows on screen are another sign-in's (another tab signed in since they were read): they go before this
@@ -92,8 +103,8 @@ export async function refreshAccount(ports: RefreshPorts, initial = false, force
       }
       state.shownFor = session;
       readFor = session;
-      const listed = await account.forSignIn(session).listPcs();
-      const kept = await accountStore.get("signin_key");
+      const listed = await listPcs(session);
+      const kept = await signInKey();
       // Never clear pendingFreshRegistration for another session here: an older refresh paused across freshSignIn
       // must not erase the new session's pending retry before checking `still = await account.session()` below.
       const matchesPending = state.pendingFreshRegistration !== null && sameSignIn(state.pendingFreshRegistration.session, session);
@@ -104,15 +115,15 @@ export async function refreshAccount(ports: RefreshPorts, initial = false, force
         openKey = kept;
         if (matchesPending) state.pendingFreshRegistration = null;
       } else if (canRegister && (matchesPending || keptMatches)) {
-        if (state.registering !== null && sameSignIn(state.registering.session, session)) {
+        if (state.registeringFor !== null && sameSignIn(state.registeringFor, session)) {
           // A registration for this sign-in is already in flight (e.g. from freshSignIn): publish the fetched
           // directory now instead of starting a duplicate challenge or stalling behind it; applyRegisteredKey
           // will upgrade account-open eligibility if that attempt succeeds for this sign-in.
           openKey = null;
         } else {
-          if (state.registering !== null && !sameSignIn(state.registering.session, session)) {
+          if (state.registeringFor !== null && !sameSignIn(state.registeringFor, session)) {
             // Confirm `session` is still current before cancelling another sign-in's in-flight registration.
-            const active = await account.session();
+            const active = await storedSession();
             if (!live()) return;
             if (active === undefined) throw new SignedOutError();
             if (!sameSignIn(active, session)) { await replacedBy(active); return; }
@@ -140,10 +151,10 @@ export async function refreshAccount(ports: RefreshPorts, initial = false, force
       }
       let devGen = state.deviceGeneration;
       let devices = await store.list();
-      const key = await accountStore.key();
+      const key = await accountKey();
       if (!live()) return;
       // the answer was on its way while another tab stored another sign-in, or none: it is not drawn
-      let still = await account.session();
+      let still = await storedSession();
       if (!live()) return;
       if (still === undefined) throw new SignedOutError();
       if (!sameSignIn(still, session)) { await replacedBy(still); return; }
@@ -152,7 +163,7 @@ export async function refreshAccount(ports: RefreshPorts, initial = false, force
         devGen = state.deviceGeneration;
         devices = await store.list();
         if (!live()) return;
-        still = await account.session();
+        still = await storedSession();
         if (!live()) return;
         if (still === undefined) throw new SignedOutError();
         if (!sameSignIn(still, session)) { await replacedBy(still); return; }
@@ -166,12 +177,12 @@ export async function refreshAccount(ports: RefreshPorts, initial = false, force
       state.listedFor = { epoch, projection, at, openKey };
       state.accountView = { kind: "signed-in", provider: session.provider, error: null, pcs: myPcs(listed, devices, { now: at, ...projection, outdated: view.outdated() }) };
       keepKnownPcs(session.account, state.accountView.pcs ?? []);
-      sendQueuedAdds({ service: account, store: accountStore, account: session.account }).catch((error: unknown) => console.warn("Ovis: kept adds could not be sent", error instanceof Error ? error.name : error));
+      sendQueuedAdds(session.account).catch((error: unknown) => console.warn("Ovis: kept adds could not be sent", error instanceof Error ? error.name : error));
     } catch (error) {
       if (!live()) return;
       if (error instanceof SignedOutError) {
         let readOk = true;
-        const next = await account.session().catch(() => { readOk = false; return undefined; });
+        const next = await storedSession().catch(() => { readOk = false; return undefined; });
         if (!live()) return;
         if (next !== undefined) { await replacedBy(next); return; }
         if (readOk) {
@@ -193,13 +204,13 @@ export async function refreshAccount(ports: RefreshPorts, initial = false, force
         let devGen = state.deviceGeneration;
         let devices = await store.list();
         // another tab may have stored another sign-in after the service's own check of this one: its heading, not these rows
-        let now = readFor === undefined ? undefined : await account.session().catch(() => undefined);
+        let now = readFor === undefined ? undefined : await storedSession().catch(() => undefined);
         if (!live()) return;
         if (now !== undefined && readFor !== undefined && !sameSignIn(now, readFor)) { await replacedBy(now); return; }
         while (live() && state.deviceGeneration !== devGen) {
           devGen = state.deviceGeneration;
           devices = await store.list();
-          now = readFor === undefined ? undefined : await account.session().catch(() => undefined);
+          now = readFor === undefined ? undefined : await storedSession().catch(() => undefined);
           if (!live()) return;
           if (now !== undefined && readFor !== undefined && !sameSignIn(now, readFor)) { await replacedBy(now); return; }
         }
