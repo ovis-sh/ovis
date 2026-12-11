@@ -57,24 +57,14 @@ setInterval(() => {}, 1 << 30);
     await page.locator(shownRows(), { hasText: "ROWS_READY" }).waitFor();
     await page.evaluate(() => document.fonts.ready.then(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))));
 
+    // a cell's centre from the grid's own cell size and the row's place, whichever renderer draws the text: the rows'
+    // text is laid out by the browser, and under WebGL2 it is a mirror whose wide characters keep their font's width
     const cellCentre = (row: string, column: number) => page.evaluate(([text, at, rowSelector]) => {
       const element = [...document.querySelectorAll<HTMLElement>(rowSelector)].find((candidate) => candidate.textContent?.includes(text))!;
-      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-      const glyph = (wanted: string): DOMRect => {
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          const index = node.textContent!.indexOf(wanted);
-          if (index < 0) continue;
-          const range = document.createRange();
-          range.setStart(node, index);
-          range.setEnd(node, index + 1);
-          return range.getBoundingClientRect();
-        }
-        throw new Error(`no ${wanted} in the row`);
-      };
-      const first = glyph(text);
-      walker.currentNode = element;
-      const width = (glyph("NORMAL").left - first.left) / 23;
-      return { x: first.left + width * (at + 0.5), y: first.top + first.height / 2, width };
+      const layer = element.closest(".ghostty-layer") ?? document.querySelector(".pane-terminal .ghostty-layer")!;
+      const width = parseFloat(getComputedStyle(layer).getPropertyValue("--ghostty-cw"));
+      const left = layer.getBoundingClientRect().left, box = element.getBoundingClientRect();
+      return { x: left + width * (at + 0.5), y: box.top + box.height / 2, width };
     }, [row, column, shownRow()] as const);
 
     // the app's CSP refuses a data: URL, so the screenshot is decoded in a blank page of its own
@@ -132,11 +122,12 @@ setInterval(() => {}, 1 << 30);
       check(near(selected[index]!, plain), `the ${probe.name} shows the selection colour ${plain}, not ${selected[index]}`);
     });
     check(near(selected[PROBES.length]!, PROBES[truecolor]!.own!), `a coloured cell outside the selection keeps its colour (${selected[PROBES.length]})`);
-    const dark = await page.evaluate(([rowSelector]) => {
-      const row = [...document.querySelectorAll<HTMLElement>(rowSelector)].find((candidate) => candidate.textContent?.includes("DARK-ON-LIGHT"))!;
-      const glyphs = [...row.querySelectorAll<HTMLElement>("span")].find((span) => span.textContent?.startsWith("DARK"))!;
-      return getComputedStyle(glyphs).color;
-    }, [shownRow()] as const);
+    // the selected letter's ink as drawn, whichever renderer drew it: the pixel of its cell farthest from the selection
+    const letterCell = await cellCentre("DARK-ON-LIGHT-TEXT", 0);
+    const letterPixels = await pixels(Array.from({ length: 49 }, (_, i) => ({ x: letterCell.x + ((i % 7) - 3) * letterCell.width / 8, y: letterCell.y + (Math.floor(i / 7) - 3) * letterCell.width / 5 })));
+    const far = (pixel: Rgb): number => pixel.reduce((sum, value, i) => sum + Math.abs(value - boxRgb[i]!), 0);
+    const inkRgb = letterPixels.reduce((best, pixel) => (far(pixel) > far(best) ? pixel : best));
+    const dark = `rgb(${inkRgb.join(", ")})`;
     const hex = (rgb: string): string => `#${rgb.match(/\d+/g)!.slice(0, 3).map((n) => Number(n).toString(16).padStart(2, "0")).join("")}`;
     const darkContrast = contrastRatio(hex(dark), hex(box))!;
     check(darkContrast >= MINIMUM_CONTRAST - 0.05, `selected text is readable on the selection: ${dark} on ${box} is ${darkContrast.toFixed(2)}:1`);

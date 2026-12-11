@@ -21,6 +21,49 @@ const itermSquare = (): string => {
 };
 
 const settled = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+/** whether the current pane draws its text with WebGL2 (OVIS_TEST_RENDERER=webgl2): its rows are then a text mirror */
+const drawnWithGl = (page: Page) => page.evaluate(() => document.querySelector(".pane-frame.is-current .pane-terminal")?.getAttribute("data-renderer-kind") === "webgl2");
+
+/** a row's ink as drawn on screen, per cell: pixels unlike the row's blank background, whichever renderer drew them */
+interface RowInk { readonly cols: number; readonly height: number; readonly cell: number; readonly ink: (column: number) => { count: number; top: number; bottom: number; colour: number[] | null } }
+async function rowInk(page: Page, has: string, cols: number): Promise<RowInk> {
+  const at = await page.evaluate((has) => {
+    const layer = document.querySelector(".pane-frame.is-current .ghostty-layer")!;
+    const style = getComputedStyle(layer);
+    const row = [...document.querySelectorAll<HTMLElement>(".pane-frame.is-current .ghostty-text > .ghostty-row")].find((r) => r.textContent?.includes(has))!;
+    return { x: layer.getBoundingClientRect().left, y: row.getBoundingClientRect().top, cw: parseFloat(style.getPropertyValue("--ghostty-cw")), ch: parseFloat(style.getPropertyValue("--ghostty-ch")) };
+  }, has);
+  // a blank strip past the text tells the background
+  const png = (await page.screenshot({ clip: { x: at.x, y: at.y, width: at.cw * (cols + 4), height: at.ch } })).toString("base64");
+  const shot = await page.evaluate(async (data) => {
+    const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+    const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+    ctx.drawImage(bitmap, 0, 0);
+    return { width: bitmap.width, height: bitmap.height, rgba: [...ctx.getImageData(0, 0, bitmap.width, bitmap.height).data] };
+  }, png);
+  const pixel = (x: number, y: number) => [0, 1, 2].map((c) => shot.rgba[(y * shot.width + x) * 4 + c]!);
+  const background = pixel(shot.width - 2, Math.floor(shot.height / 2));
+  const cell = shot.width / (cols + 4);
+  const far = (rgb: number[]) => rgb.reduce((sum, value, i) => sum + Math.abs(value - background[i]!), 0);
+  return {
+    cols, height: shot.height, cell,
+    ink(column) {
+      let count = 0, top = shot.height, bottom = -1, colour: number[] | null = null;
+      for (let y = 0; y < shot.height; y++) {
+        for (let x = Math.round(column * cell); x < Math.round((column + 1) * cell); x++) {
+          const rgb = pixel(x, y);
+          if (far(rgb) < 60) continue;
+          count++;
+          top = Math.min(top, y);
+          bottom = Math.max(bottom, y);
+          if (colour === null || far(rgb) > far(colour)) colour = rgb;
+        }
+      }
+      return { count, top, bottom, colour };
+    },
+  };
+}
 const print = async (page: Page, data: string, marker: string) => {
   await page.evaluate((data) => window.ghosttyFixture.print(data), `${data}${marker}\r\n`);
   await page.waitForFunction((marker) => [...document.querySelectorAll(".pane-frame.is-current .ghostty-row")].some((row) => row.textContent?.includes(marker)), marker);
@@ -119,11 +162,25 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
     assert.ok(ink.every((value, i) => Math.abs(value - want[i]!) <= 28), `core: ANSI red follows the theme token (or xterm's default), made readable as xterm makes it (${hex(ink)} drawn, ${expected} wanted)`);
 
     await print(page, "e\u0301\u754cX\r\n", "COMBINED");
-    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".pane-frame.is-current .ghostty-wide")].map((cell) => cell.textContent)), ["\u754c"], "core: the wide cell is the CJK character, not the accent");
+    // the DOM rows are measured by their markup; under WebGL2, where the rows are a mirror, by the ink on screen
+    const gl = await drawnWithGl(page);
+    if (gl) {
+      // (the line is written over an older one without clearing it: what lies past X is that line's)
+      const combined = await rowInk(page, "\u754cX", 4);
+      const counts = [0, 1, 2, 3].map((column) => combined.ink(column).count);
+      assert.ok(counts[0]! > 0 && counts[1]! > 0 && counts[2]! > 0 && counts[3]! > 0, `core: the accent stays on its letter, the CJK character fills columns 1 and 2, and X is at column 3 (ink by column ${counts.join(",")})`);
+    } else {
+      assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".pane-frame.is-current .ghostty-wide")].map((cell) => cell.textContent)), ["\u754c"], "core: the wide cell is the CJK character, not the accent");
+    }
 
     // an emoji ZWJ sequence is one two-column cell, as xterm (the cursor, selection and links) counts it
     await print(page, "ABC\u{1F468}\u200D\u{1F469}\u200D\u{1F467}XYZ\r\n", "ZWJ");
-    const zwj = await page.evaluate(() => {
+    if (gl) {
+      const family = await rowInk(page, "XYZ", 8);
+      const counts = Array.from({ length: 8 }, (_, column) => family.ink(column).count);
+      assert.ok(counts[3]! > 0 && counts[4]! > 0 && counts[5]! > 0 && counts[7]! > 0, `core: the ZWJ family fills columns 3 and 4, and the text after it starts at xterm's column 5 (ink by column ${counts.join(",")})`);
+    }
+    const zwj = gl ? null : await page.evaluate(() => {
       const layer = document.querySelector(".pane-frame.is-current .ghostty-layer")!;
       const span = [...layer.querySelectorAll<HTMLElement>(".ghostty-row > span")].find((s) => s.textContent?.includes("XYZ"))!;
       const node = [...span.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.startsWith("XYZ"))!;
@@ -133,8 +190,10 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
       const cw = parseFloat(getComputedStyle(layer).getPropertyValue("--ghostty-cw"));
       return { column: (range.getBoundingClientRect().left - layer.getBoundingClientRect().left) / cw, wide: [...span.querySelectorAll(".ghostty-wide")].map((cell) => cell.textContent) };
     });
-    assert.deepEqual(zwj.wide, ["\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"], "core: the ZWJ family is one wide cell");
-    assert.ok(Math.abs(zwj.column - 5) < 0.1, `core: the text after a ZWJ family starts at xterm's column 5 (${zwj.column})`);
+    if (zwj) {
+      assert.deepEqual(zwj.wide, ["\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"], "core: the ZWJ family is one wide cell");
+      assert.ok(Math.abs(zwj.column - 5) < 0.1, `core: the text after a ZWJ family starts at xterm's column 5 (${zwj.column})`);
+    }
 
     const cursorLeft = () => page.evaluate(() => parseFloat(document.querySelector<HTMLElement>(".pane-frame.is-current .ghostty-cursor")!.style.left));
     await page.evaluate(() => window.ghosttyFixture.print("ab"));
@@ -148,7 +207,17 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
     await print(page, "\x1b[4m\uD55C\x1b[24m\ue0a0Q|\ue0b0\r\nPLAIN-Q\r\n", "GLYPHS");
     await page.evaluate(() => document.fonts.ready);
     await settled(page);
-    const glyphs = await page.evaluate(() => {
+    if (gl) {
+      const row = await rowInk(page, "Q|", 6), plain = await rowInk(page, "PLAIN-Q", 7);
+      const [hangulLeft, hangulRight, icon, q, separator] = [row.ink(0), row.ink(1), row.ink(2), row.ink(3), row.ink(5)];
+      assert.ok(hangulLeft.count > 0 && hangulRight.count > 0, `core: a Hangul syllable fills its two cells (${hangulLeft.count}/${hangulRight.count})`);
+      // the underline: ink along the row's bottom under both of its cells
+      assert.ok(hangulLeft.bottom >= row.height * 0.8 && hangulRight.bottom >= row.height * 0.8, `core: an underlined Hangul syllable is underlined (bottoms ${hangulLeft.bottom}/${hangulRight.bottom} of ${row.height})`);
+      assert.ok(icon.count > 0 && icon.top >= 0 && icon.bottom < row.height, "core: a fitted icon stands inside its row");
+      assert.ok((separator.bottom - separator.top + 1) / row.height >= 0.75, `core: a Powerline separator keeps the row's full height (${separator.bottom - separator.top + 1} of ${row.height})`);
+      assert.ok(q.count > 0 && Math.abs(q.bottom - plain.ink(6).bottom) <= 1, `core: the text after them starts at xterm's column 3, on the row's baseline (Q bottom ${q.bottom} against ${plain.ink(6).bottom})`);
+    }
+    const glyphs = gl ? null : await page.evaluate(() => {
       const layer = document.querySelector(".pane-frame.is-current .ghostty-layer")!;
       const cw = parseFloat(getComputedStyle(layer).getPropertyValue("--ghostty-cw"));
       const row = [...layer.querySelectorAll<HTMLElement>(".ghostty-row")].find((r) => r.textContent?.includes("Q|"))!;
@@ -180,23 +249,36 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
         column: (box("Q").rect.left - left) / cw,
       };
     });
-    assert.ok(glyphs.fill >= 0.88, `core: a Hangul syllable fills its two cells as xterm draws it (${glyphs.fill})`);
-    assert.ok(glyphs.underline.includes("underline"), `core: an underlined Hangul syllable is underlined (${glyphs.underline})`);
-    assert.ok(glyphs.icon <= 1.05, `core: a Nerd Font icon stays in its one cell (${glyphs.icon} cells)`);
-    assert.ok(glyphs.iconInRow, "core: a fitted icon stands inside its row, not on its clipped box's bottom edge");
-    assert.ok(glyphs.separator >= 0.75, `core: a Powerline separator keeps the row's full height (${glyphs.separator} rows)`);
-    assert.ok(Math.abs(glyphs.textDrop) < 0.5, `core: the text after an icon stands on the row's baseline (${glyphs.textDrop}px lower)`);
-    assert.ok(Math.abs(glyphs.column - 3) < 0.1, `core: the text after them starts at xterm's column 3 (${glyphs.column})`);
+    if (glyphs) {
+      assert.ok(glyphs.fill >= 0.88, `core: a Hangul syllable fills its two cells as xterm draws it (${glyphs.fill})`);
+      assert.ok(glyphs.underline.includes("underline"), `core: an underlined Hangul syllable is underlined (${glyphs.underline})`);
+      assert.ok(glyphs.icon <= 1.05, `core: a Nerd Font icon stays in its one cell (${glyphs.icon} cells)`);
+      assert.ok(glyphs.iconInRow, "core: a fitted icon stands inside its row, not on its clipped box's bottom edge");
+      assert.ok(glyphs.separator >= 0.75, `core: a Powerline separator keeps the row's full height (${glyphs.separator} rows)`);
+      assert.ok(Math.abs(glyphs.textDrop) < 0.5, `core: the text after an icon stands on the row's baseline (${glyphs.textDrop}px lower)`);
+      assert.ok(Math.abs(glyphs.column - 3) < 0.1, `core: the text after them starts at xterm's column 3 (${glyphs.column})`);
+    }
 
     // a bold, coloured, underlined wide cell: bold (xterm's own rule would set its box to normal), and its underline in its colour
     await print(page, "\x1b[1;32;4m\uAC00\x1b[0m|\r\n", "BOLDLINE");
-    const boldLine = await page.evaluate(() => {
+    if (gl) {
+      await print(page, "\x1b[32m\uAC00\x1b[0m!\r\n", "THINLINE");
+      const bold = await rowInk(page, "\uAC00|", 3), thin = await rowInk(page, "\uAC00!", 3);
+      const inkOf = (row: RowInk) => row.ink(0).count + row.ink(1).count;
+      assert.ok(inkOf(bold) > inkOf(thin) * 1.1, `core: a bold wide cell is drawn bold (${inkOf(bold)} against ${inkOf(thin)} pixels)`);
+      // the underline's pixels, along the bottom, are the glyph's colour
+      const line = bold.ink(0), glyph = thin.ink(0).colour!;
+      assert.ok(line.colour !== null && line.colour.every((value, i) => Math.abs(value - glyph[i]!) <= 40), `core: an underline is in its text's colour (${line.colour?.join(",") ?? "none"} against ${glyph.join(",")})`);
+    }
+    const boldLine = gl ? null : await page.evaluate(() => {
       const glyph = [...document.querySelectorAll<HTMLElement>(".pane-frame.is-current .ghostty-wide, .pane-frame.is-current .ghostty-fit")].filter((el) => el.textContent === "\uAC00").at(-1)!;
       const lined = glyph.closest<HTMLElement>("[style*='text-decoration']")!;
       return { weight: getComputedStyle(glyph).fontWeight, glyph: getComputedStyle(glyph).color, line: getComputedStyle(lined).textDecorationColor, lineColor: getComputedStyle(lined).color };
     });
-    assert.ok(Number(boldLine.weight) >= 600, `core: a bold wide cell is drawn bold (${boldLine.weight})`);
-    assert.equal(boldLine.line === "currentcolor" ? boldLine.lineColor : boldLine.line, boldLine.glyph, "core: an underline is in its text's colour");
+    if (boldLine) {
+      assert.ok(Number(boldLine.weight) >= 600, `core: a bold wide cell is drawn bold (${boldLine.weight})`);
+      assert.equal(boldLine.line === "currentcolor" ? boldLine.lineColor : boldLine.line, boldLine.glyph, "core: an underline is in its text's colour");
+    }
 
     await print(page, "\x1b_Ga=d,d=I,i=7,q=2\x1b\\", "RED-DELETED");
     assert.equal(await picture(page), null, "core: a picture the program deletes goes");
@@ -221,6 +303,29 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
       return { latin: at("j"), hangul: at("\uAC00"), after: at("~") };
     }; });
     const columnsKept = async (when: string) => {
+      // (Settings covers the pane while its font size changes: there the cells are told by the layer's spacing, which
+      // the mirror's text shares, and the screen is read once Settings is closed)
+      const covered = await page.locator(".settings-dialog").count() > 0;
+      if (covered && await drawnWithGl(page)) {
+        const spaced = await page.waitForFunction(() => {
+          const layer = document.querySelector<HTMLElement>(".pane-frame.is-current .ghostty-layer")!;
+          return layer.style.letterSpacing !== "0.64px";
+        }, undefined, { timeout: 5000 }).then(() => true, () => false);
+        assert.ok(spaced, `core, ${when}: the refit spaces the layer from the font, not from the stale fit`);
+        return;
+      }
+      if (await drawnWithGl(page)) {
+        // under WebGL2 the rows are a mirror whose wide characters keep their font's width: the columns are read off the
+        // screen, a frame at a time until the refit has drawn (bounded)
+        let counts: number[] = [];
+        for (let frame = 0; frame < 120; frame++) {
+          await settled(page);
+          const ruler = await rowInk(page, "ABCDEFGHIJ", 40);
+          counts = [35, 36, 37, 38, 39].map((column) => ruler.ink(column).count);
+          if (counts.slice(0, 4).every((count) => count > 0) && counts[4] === 0) return;
+        }
+        assert.fail(`core, ${when}: Latin keeps xterm's cells, and the Hangul and Latin after it their columns (ink in columns 35 to 39: ${counts.join(",")})`);
+      }
       const kept = await page.waitForFunction(() => {
         const columns = window.ghosttyRuler!();
         return Math.abs(columns.latin - 35) < 0.2 && Math.abs(columns.hangul - 36) < 0.2 && Math.abs(columns.after - 38) < 0.2;
@@ -277,6 +382,7 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
     }
     await page.keyboard.press("Escape");
     await page.locator(".settings-dialog").waitFor({ state: "detached" });
+    await columnsKept("after the terminal font size changed under Settings");
 
     await page.locator(".pane-frame.is-current .pane-terminal").click();
     await page.keyboard.type("x");

@@ -321,19 +321,33 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
         const [r, g, b, a] = rgba(paint.fgAdjusted && keepsGlyphColor(cell.text) ? paint.ink(paint.original) : paint.ink(paint.foreground) ?? colors.foreground);
         if (!placeholder && cell.text.trim() !== "") {
           const glyph = atlas.glyph(cell.text, (run.flags & STYLE_BOLD) !== 0, (run.flags & STYLE_ITALIC) !== 0, cells);
-          // the slot is the font's own box: drawn at the cell's left edge on the row's baseline, never stretched
-          // and clipped to its cells, as the DOM rows clip it: ink past the cell's rounded edge would cross into the next
+          // the slot is the font's own box, drawn on the row's baseline and clipped to its cells as the DOM rows clip it:
+          // ink past the cell's rounded edge would cross into the next
           if (glyph) {
-            // a symbol wider than its cell is fitted to it as the DOM rows fit it (glyphBox): a Powerline separator is
-            // narrowed to the cell, an icon drawn smaller on the baseline; anything else is clipped to its cells
-            const fit = !cell.wide && mayBePrivateUse(cell.text) ? glyphBox(cell, glyph.natural / dpr, style.fontSize, grid.cellW) : null;
-            const scale = fit?.kind === "icon" ? fit.fontSize / style.fontSize : 1;
-            const clipped = Math.min(glyph.w, x1 - x0);
-            const width = fit?.kind === "powerline" ? x1 - x0 : fit?.kind === "icon" ? Math.min(Math.round(glyph.w * scale), x1 - x0) : clipped;
+            // a glyph is fitted to its cells as the DOM rows fit it (glyphBox): a Powerline separator is narrowed to its
+            // cell, an icon drawn smaller on the baseline, and a wide glyph centred in its two cells, grown and widened
+            // where its font draws it narrower than them; anything else, or a wide glyph wider than its cells, is clipped
+            const fit = cell.wide || mayBePrivateUse(cell.text) ? glyphBox(cell, glyph.natural / dpr, style.fontSize, grid.cellW) : null;
             // the glyph's own advance, never past its slot (the packer's gutter is not cleared when it starts over)
             const inked = Math.min(glyph.w, Math.ceil(glyph.natural));
-            const source = fit ? Math.min(inked, fit.kind === "icon" ? Math.round(width / scale) : inked) : clipped;
-            glyphs.push4(x0, baseline - Math.round(atlas.baselinePx * scale), width, Math.round(glyph.h * scale));
+            let left = x0, width = Math.min(glyph.w, x1 - x0), source = width, scale = 1;
+            if (fit?.kind === "powerline") {
+              width = x1 - x0;
+              source = inked;
+            } else if (fit?.kind === "icon") {
+              scale = fit.fontSize / style.fontSize;
+              width = Math.min(Math.round(glyph.w * scale), x1 - x0);
+              source = Math.min(inked, Math.round(width / scale));
+            } else if (fit?.kind === "wide") {
+              const drawn = Math.round(inked * fit.scale * fit.stretch);
+              if (drawn <= x1 - x0) {
+                scale = fit.scale;
+                left = x0 + Math.round((x1 - x0 - drawn) / 2);
+                width = drawn;
+                source = inked;
+              }
+            }
+            glyphs.push4(left, baseline - Math.round(atlas.baselinePx * scale), width, Math.round(glyph.h * scale));
             glyphs.push4(glyph.x, glyph.y, source, glyph.h);
             glyphs.push4(r, g, b, a);
             glyphs.push1(isColourGlyph(cell.text) ? 1 : 0);
