@@ -1,9 +1,10 @@
 import { existsSync, readdirSync, readFileSync, renameSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { RuntimeName } from "../../../../packages/protocol/machines.ts";
 import type { MoveNode, MovePane, MovePlan, MoveStatus } from "../../../../packages/protocol/runtime-move.ts";
 import { writePrivateState } from "../../platform/private-state.ts";
 import { EXIT_COMMANDS } from "./runtime-move.ts";
+import { type MovedTerminal, plainShellInFront } from "./runtime-move-previous.ts";
 
 export interface MoveSource {
   pane: (paneId: string) => Promise<{ agent: string | null; status: string; session: string | null; shellInFront: boolean | null } | null>;
@@ -45,12 +46,11 @@ export interface MoveJournal {
   id: string;
   state: Phase | "committed" | "done" | "rolled_back" | "interrupted";
   reason?: string;
-  ended: { pane_id: string; agent: string; argv: string[]; session: string | null }[];
+  /** `terminal`: the herdr-core terminal the agent was started in again, once it was */
+  ended: { pane_id: string; agent: string; argv: string[]; session: string | null; terminal?: string }[];
   left: { pane_id: string; agent: string; why: string }[];
-  /** the herdr-core socket the move went to, to look for its conversations there before any is reopened here */
+  /** the herdr-core socket the move went to, where each agent's own terminal is looked for */
   core?: string;
-  /** the person asked once to reopen the listed agents in herdr: never again */
-  reopened?: true;
 }
 
 export const journalPath = (stateDir: string, port: number): string => join(stateDir, `runtime-move-${port}.json`);
@@ -103,14 +103,6 @@ export function journalStatus(journal: MoveJournal | null): MoveStatus | null {
   if (journal.state === "done" || journal.state === "committed") return { state: "done" };
   if (journal.state === "rolled_back" || journal.state === "interrupted") return { state: journal.state, reason: journal.reason ?? "", left: journal.left };
   return null;
-}
-
-/**
- * Whether the person may still ask once to reopen listed agents in herdr (reopenMove): a move stopped after it ended them
- * here, that recorded the core it went to (so their copies can be looked for there first), not asked yet.
- */
-function reopenable(journal: MoveJournal): boolean {
-  return journal.state === "interrupted" && journal.core !== undefined && journal.reopened !== true && journal.left.some((entry) => entry.why === "running_on_herdr_core");
 }
 
 /**
@@ -223,6 +215,9 @@ export async function runMove(stateDir: string, port: number, id: string, plan: 
       step("starting_agents", index, starts.length);
       const target = placed.get(pane.pane_id)!;
       await destination.start(target, pane.verdict.kind === "resume" ? pane.verdict.argv : [pane.verdict.agent]);
+      // on herdr-core a pane is its terminal: where this agent runs now, to be looked for by address later
+      const entry = journal.ended.find((ended) => ended.pane_id === pane.pane_id);
+      if (entry) { entry.terminal = target; save(); }
       // a process that came up is not yet the conversation: it may have refused the id and quit
       if (pane.verdict.kind === "resume" && !(await destination.confirmResumed(target, pane.verdict.session_id))) throw new MoveAbort("resume_unconfirmed");
     }
@@ -250,88 +245,59 @@ async function rollBack(journal: MoveJournal, source: MoveSource, destination: M
   let destinationClear = true;
   try { await destination.endMove(id); } catch { destinationClear = false; }
   for (const entry of journal.ended) {
-    // a copy on herdr-core not proven gone: starting it again could run one conversation twice, so it is left to the person
-    const why = destinationClear ? await reopenInHerdr(entry, source, pause, clock, settleMs) : "herdr_core_not_cleared";
-    if (why !== null) journal.left.push({ pane_id: entry.pane_id, agent: entry.agent, why });
-  }
-}
-
-/**
- * Starts an ended agent again in its herdr pane, or answers why not: an agent back in the pane, the pane gone, or the
- * conversation running in another pane would run one conversation twice, so each is left to the person.
- */
-async function reopenInHerdr(entry: MoveJournal["ended"][number], source: MoveSource, pause: (ms: number) => Promise<unknown>, clock: () => number, settleMs: number): Promise<string | null> {
-  try {
-    let now = await source.pane(entry.pane_id);
-    for (const deadline = clock() + settleMs; now && !(now.agent === null && now.shellInFront === true) && clock() < deadline;) {
-      await pause(200);
-      now = await source.pane(entry.pane_id);
+    // a copy on herdr-core not proven gone, an agent back in the pane, or the conversation running in
+    // another pane: starting it again could run one conversation twice, so it is left to the person
+    if (!destinationClear) { journal.left.push({ pane_id: entry.pane_id, agent: entry.agent, why: "herdr_core_not_cleared" }); continue; }
+    try {
+      let now = await source.pane(entry.pane_id);
+      for (const deadline = clock() + settleMs; now && !(now.agent === null && now.shellInFront === true) && clock() < deadline;) {
+        await pause(200);
+        now = await source.pane(entry.pane_id);
+      }
+      if (!now) { journal.left.push({ pane_id: entry.pane_id, agent: entry.agent, why: "pane_gone" }); continue; }
+      if (now.agent !== null || now.shellInFront !== true) { journal.left.push({ pane_id: entry.pane_id, agent: entry.agent, why: "agent_still_there" }); continue; }
+      if (entry.session !== null && await source.runsConversation(entry.agent, entry.session)) { journal.left.push({ pane_id: entry.pane_id, agent: entry.agent, why: "conversation_open_elsewhere" }); continue; }
+      await source.start(entry.pane_id, entry.argv);
+    } catch (error) {
+      journal.left.push({ pane_id: entry.pane_id, agent: entry.agent, why: `start_failed: ${error instanceof Error ? error.message : String(error)}` });
     }
-    if (!now) return "pane_gone";
-    if (now.agent !== null || now.shellInFront !== true) return "agent_still_there";
-    if (entry.session !== null && await source.runsConversation(entry.agent, entry.session)) return "conversation_open_elsewhere";
-    await source.start(entry.pane_id, entry.argv);
-    return null;
-  } catch (error) {
-    return `start_failed: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
-/** Whether an ended agent's copy still runs on the core a move went to (`core`, the move `id`): true also when that cannot be told. */
-export type RunsOnCore = (core: string, id: string, entry: MoveJournal["ended"][number]) => Promise<boolean>;
+/** What the core a move went to lists: its terminals, or null when it could not be listed (none answers, a refusal, a failure). */
+export type CoreListing = (core: string) => Promise<MovedTerminal[] | null>;
 
 /**
- * The agents an interrupted move lists, each as it is now (while the person may still ask to reopen them): its copy
- * still running on the core the move went to (`running_on_herdr_core`), its conversation open in another herdr pane
- * (`conversation_open_elsewhere`), or neither, so it can be reopened here (`reopenable`). Anything else listed stays.
+ * An agent the move started again on herdr-core, as the core's listing shows it: running where its own terminal (or any
+ * other) names its conversation in front, ended where its own terminal is gone or has its shell back in front, and
+ * unknown otherwise (the listing failed, no terminal was recorded for it, the core cannot tell what is in front, or
+ * something else runs there): never a guess shown as a fact.
  */
-async function sortedLeft(journal: MoveJournal, source: MoveSource, runsOnCore: RunsOnCore): Promise<MoveJournal["left"]> {
-  const left: MoveJournal["left"] = [];
-  for (const listed of journal.left) {
-    const entry = journal.ended.find((ended) => ended.pane_id === listed.pane_id);
-    if (entry === undefined || (listed.why !== "running_on_herdr_core" && listed.why !== "reopenable")) { left.push(listed); continue; }
-    const why = await runsOnCore(journal.core!, journal.id, entry) ? "running_on_herdr_core"
-      : entry.session !== null && await source.runsConversation(entry.agent, entry.session).catch(() => true) ? "conversation_open_elsewhere"
-      : "reopenable";
-    left.push({ ...listed, why });
-  }
-  return left;
+function onCore(entry: MoveJournal["ended"][number], terminals: MovedTerminal[] | null): "running_on_herdr_core" | "herdr_core_copy_ended" | "herdr_core_unknown" {
+  if (terminals === null) return "herdr_core_unknown";
+  const live = terminals.filter((terminal) => terminal.state === "live");
+  if (entry.session !== null && live.some((terminal) => terminal.foreground?.argv.includes(entry.session!) === true)) return "running_on_herdr_core";
+  if (entry.terminal === undefined) return "herdr_core_unknown";
+  const own = live.find((terminal) => terminal.address === entry.terminal);
+  if (own === undefined || plainShellInFront(own)) return "herdr_core_copy_ended";
+  if (own.foreground == null) return "herdr_core_unknown";
+  const front = own.foreground.argv;
+  return entry.session !== null ? (front.includes(entry.session) ? "running_on_herdr_core" : "herdr_core_unknown")
+    : front[0] !== undefined && basename(front[0]) === entry.agent ? "running_on_herdr_core" : "herdr_core_unknown";
 }
 
 /**
- * The interrupted move's status as the person sees it: its agents sorted as they are now (sortedLeft) while it may still
- * be asked to reopen them, with `reopen` only when one of them can be. Null when there is no such move.
+ * An interrupted move that recorded the core it went to, its agents each as that core's listing shows them now (onCore).
+ * Null for any other move, whose status stays as its journal has it.
  */
-export async function interruptedStatus(stateDir: string, port: number, source: MoveSource, runsOnCore: RunsOnCore): Promise<MoveStatus | null> {
+export async function interruptedStatus(stateDir: string, port: number, list: CoreListing): Promise<MoveStatus | null> {
   const journal = readJournal(stateDir, port);
-  if (journal === null || !reopenable(journal)) return null;
-  const left = await sortedLeft(journal, source, runsOnCore);
-  return { state: "interrupted", reason: journal.reason ?? "", left, ...(left.some((entry) => entry.why === "reopenable") ? { reopen: true as const } : {}) };
-}
-
-/**
- * The person's one ask to reopen in herdr the agents of an interrupted move that can be (sortedLeft, looked at again
- * now): the ask is written down before anything starts, so it is never carried out twice, and nothing starts when it
- * cannot be. The others stay listed as they are. Null when none can be reopened, and then nothing is written down.
- */
-export async function reopenMove(stateDir: string, port: number, source: MoveSource, runsOnCore: RunsOnCore): Promise<MoveJournal | null> {
-  const journal = readJournal(stateDir, port);
-  if (journal === null || !reopenable(journal)) return null;
-  const sorted = await sortedLeft(journal, source, runsOnCore);
-  if (!sorted.some((entry) => entry.why === "reopenable")) return null;
-  const save = () => writePrivateState(journalPath(stateDir, port), journal);
-  journal.reopened = true;
-  save();
-  const left: MoveJournal["left"] = [];
-  for (const listed of sorted) {
+  if (journal === null || journal.state !== "interrupted" || journal.core === undefined) return null;
+  const terminals = await list(journal.core);
+  const shown = new Set(["running_on_herdr_core", "herdr_core_copy_ended", "herdr_core_unknown"]);
+  const left = journal.left.map((listed) => {
     const entry = journal.ended.find((ended) => ended.pane_id === listed.pane_id);
-    if (listed.why !== "reopenable" || entry === undefined) { left.push(listed); continue; }
-    // asked now, of the pane as it is: no wait for an agent to leave it
-    const why = await reopenInHerdr(entry, source, async () => {}, Date.now, 0);
-    if (why !== null) left.push({ ...listed, why });
-  }
-  journal.left = left;
-  journal.reason = "reopened";
-  try { save(); } catch {}
-  return journal;
+    return entry === undefined || !shown.has(listed.why) ? listed : { ...listed, why: onCore(entry, terminals) };
+  });
+  return { state: "interrupted", reason: journal.reason ?? "", left };
 }

@@ -66,15 +66,14 @@ export type MoveUnavailable = "not_herdr" | "no_herdr_core" | "runtime_locked" |
  * busy), `moving` (ending agents, then building everything on herdr-core), `done` (the runtime is
  * switching to herdr-core), `rolled_back` (it could not finish: everything Ovis did is undone, `reason`
  * says why; `left` names the agents it could not reopen in herdr and why), `interrupted` (a server
- * stopped mid-move: see `left`). `reopen`: the person may ask, once, to reopen the listed agents in herdr
- * (POST /api/runtime/move/reopen); one whose conversation still runs somewhere stays listed.
+ * stopped mid-move: see `left`).
  */
 export type MoveStatus =
   | { state: "idle" }
   | { state: "waiting"; revision: string; stopping?: MoveStopping[] }
   | { state: "moving"; step: "ending_agents" | "building" | "starting_agents" | "switching"; done: number; total: number }
   | { state: "done" }
-  | { state: "rolled_back" | "interrupted"; reason: string; left: { pane_id: string; agent: string; why: string }[]; reopen?: true };
+  | { state: "rolled_back" | "interrupted"; reason: string; left: { pane_id: string; agent: string; why: string }[] };
 
 /**
  * Terminals earlier moves built on herdr-core that still run there, the runtime having been switched

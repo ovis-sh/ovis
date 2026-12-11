@@ -143,22 +143,6 @@ export function runtimeRoutes(route: RouteRequest): RouteAnswer | Promise<RouteA
     }
   })();
 
-  if (pathname === `${RUNTIME_MOVE_PATH}/reopen`) return (async () => {
-    setRequestRoute(pathname);
-    // starts agents in this PC's herdr panes: the move's own boundary, only from this app's page, and once
-    const move = requireMovePost("only a device that drives this PC can reopen the agents a move ended", "reopening them must come from this app's own page");
-    if (move instanceof Response) return move;
-    try {
-      const refused = await move.reopen();
-      if (refused === null) return jsonResponse({ ok: true });
-      if (typeof refused === "object") return jsonResponse({ error: { code: "move_lock_unsafe", message: refused.lock_unsafe } }, 409);
-      if (refused === "locked") return jsonResponse({ error: { code: "already_moving", message: "Another Ovis on this PC is moving this herdr session: wait for that move to end." } }, 409);
-      return jsonResponse({ error: { code: refused, message: refused === "no_offer" ? "there is nothing to reopen: the agents were reopened already, or none was listed" : "a move is waiting or running" } }, 409);
-    } catch (error) {
-      return errorResponse(error);
-    }
-  })();
-
   if (pathname === RUNTIME_MOVE_PATH) return (async () => {
     setRequestRoute(pathname);
     // folders and conversation ids of every pane, and agents ended and started: the runtime switch's own boundary
