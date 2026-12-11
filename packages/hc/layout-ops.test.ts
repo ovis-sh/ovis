@@ -60,11 +60,13 @@ describe("LayoutStore direct argv launch", () => {
 
     const splitPane = await store.split(created.root_pane.pane_id, "right", {
       argv: ["opencode", "--session", "s1"],
+      env: { HANDOFF_ENV: "split" },
     });
     const splitRun = core.calls().filter((entry) => entry.method === "terminal.run").at(-1);
     expect(splitRun?.params).toMatchObject({
       argv: ["opencode", "--session", "s1"],
       cwd: "/tmp/project",
+      env: { COLORTERM: "truecolor", HANDOFF_ENV: "split" },
       keep: true,
     });
     expect(core.terminal(splitPane.pane_id).argv).toEqual(["opencode", "--session", "s1"]);

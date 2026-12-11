@@ -54,6 +54,7 @@
         "@ovis/host": "workspace:*",
         "@ovis/mux": "workspace:*",
         "@ovis/protocol": "workspace:*",
+        "@ovis/sdk": "workspace:*",
         "@ovis/tui": "workspace:*",
       },
     },
@@ -137,6 +138,7 @@
         "@ovis/ghostty-wasm": "workspace:*",
         "@ovis/mux": "workspace:*",
         "@ovis/protocol": "workspace:*",
+        "@ovis/sdk": "workspace:*",
       },
     },
     "packages/account": {

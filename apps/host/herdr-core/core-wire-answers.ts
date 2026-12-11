@@ -631,7 +631,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       // a move from herdr (runtime-move-run.ts) names the folder the new side had there
       const cwd = typeof params["cwd"] === "string" && params["cwd"] !== "" ? params["cwd"] : undefined;
       const argv = argvOf(params);
-      const made = await layouts.split(paneId, direction, { ...(argv === undefined ? {} : { argv }), cwd, labels: { ...moveLabel(params), ...labelsOf(params) } });
+      const made = await layouts.split(paneId, direction, { ...(argv === undefined ? {} : { argv }), cwd, env: envOf(params), labels: { ...moveLabel(params), ...labelsOf(params) } });
       return { pane: (await snapshot()).panes.find((candidate) => candidate.pane_id === made.pane_id) ?? made };
     },
     async "layout.set_split_ratio"(params) {

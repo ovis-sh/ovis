@@ -479,7 +479,7 @@ export class LayoutStore {
    * then the pane's leaf in Ovis's document turned into a split holding both. hc has no focus to move.
    * Answers the new pane as the snapshot right after its start showed it.
    */
-  async split(paneId: string, direction: SplitDirection, { argv, cwd, labels }: Pick<NewShell, "argv" | "cwd" | "labels"> = {}): Promise<PaneInfo> {
+  async split(paneId: string, direction: SplitDirection, { argv, cwd, env, labels }: Pick<NewShell, "argv" | "cwd" | "env" | "labels"> = {}): Promise<PaneInfo> {
     const shown = await this.ownLayout();
     const pane = shown.panes.find((candidate) => candidate.pane_id === paneId);
     if (!pane) throw new AdapterError("pane_not_found", `pane ${paneId} not found`);
@@ -494,7 +494,7 @@ export class LayoutStore {
     const names = { ...(workspaceName ? { [WORKSPACE_NAME_LABEL]: workspaceName } : {}), ...(held[TAB_NAME_LABEL] ? { [TAB_NAME_LABEL]: held[TAB_NAME_LABEL] } : {}), ...(held[WORKTREE_LABEL] ? { [WORKTREE_LABEL]: held[WORKTREE_LABEL] } : {}) };
     const own = pane.cwd ?? undefined;
     const folder = cwd ?? (this.options.startFolder ? this.options.startFolder(own) : own);
-    const { root_pane } = await this.startShell({ [SPACE_LABEL]: pane.workspace_id, [TAB_LABEL]: pane.tab_id, ...names, ...labels }, { ...(argv !== undefined ? { argv } : {}), ...(folder ? { cwd: folder } : {}) });
+    const { root_pane } = await this.startShell({ [SPACE_LABEL]: pane.workspace_id, [TAB_LABEL]: pane.tab_id, ...names, ...labels }, { ...(argv !== undefined ? { argv } : {}), ...(folder ? { cwd: folder } : {}), ...(env !== undefined ? { env } : {}) });
     try {
       await this.edit(splitEdit(paneId, root_pane.pane_id, direction));
     } catch (error) {
