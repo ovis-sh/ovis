@@ -125,13 +125,14 @@ it.skipIf(process.platform !== "win32")("on Windows the pin alone keeps an empty
   expect(readdirSync(state)).toEqual([]);
 });
 
-it.skipIf(process.platform !== "win32")("on Windows the lock file is made in the pinned folder, though a junction above it is pointed elsewhere right after the pin", () => {
+it.skipIf(process.platform !== "win32")("on Windows a hold is refused, writing nothing, when a junction above the folder is pointed elsewhere right after the pin", () => {
   const dir = scratch();
   const [first, second] = [join(dir, "first"), join(dir, "second")];
   for (const folder of [first, second]) mkdirSync(join(folder, "state"), { recursive: true });
   const above = join(dir, "above");
   symlinkSync(first, above, "junction");
-  // the folder's own open (the pin) goes through `above` to first\state; at once `above` names second instead
+  // the folder's own open (the pin) goes through `above` to first\state; at once `above` names second instead, where
+  // every later write by that path would go
   guardLibrary.windows = (calls) => ({ ...calls, CreateFileW: (...args) => {
     const handle = calls.CreateFileW(...args);
     delete guardLibrary.windows;
@@ -141,10 +142,24 @@ it.skipIf(process.platform !== "win32")("on Windows the lock file is made in the
   } });
   const restore = cleanup;
   cleanup = () => { delete guardLibrary.windows; restore(); };
-  const release = holdStateFolder(join(above, "state"));
-  try {
-    expect({ pinned: existsSync(join(first, "state", "herdr-core.own")), elsewhere: readdirSync(join(second, "state")) }).toEqual({ pinned: true, elsewhere: [] });
-  } finally { release(); }
+  expect(() => holdStateFolder(join(above, "state"))).toThrow(/changed while it was checked/);
+  expect({ first: readdirSync(join(first, "state")), second: readdirSync(join(second, "state")) }).toEqual({ first: [], second: [] });
+});
+
+it.skipIf(process.platform !== "win32")("on Windows a hold whose lock file cannot be read closes it, so nothing stays open in the folder", () => {
+  const dir = scratch();
+  const state = join(dir, "state");
+  mkdirSync(state);
+  let asked = 0;
+  // the pin's look and the path's look pass; the lock file's own look fails
+  guardLibrary.windows = (calls) => ({ ...calls, GetFileInformationByHandle: (handle, information) => (++asked === 3 ? 0 : calls.GetFileInformationByHandle(handle, information)) });
+  const restore = cleanup;
+  cleanup = () => { delete guardLibrary.windows; restore(); };
+  expect(() => holdStateFolder(state)).toThrow();
+  delete guardLibrary.windows;
+  rmSync(join(state, "herdr-core.own"), { force: true });
+  renameSync(state, join(dir, "moved"));
+  expect(readdirSync(join(dir, "moved"))).toEqual([]);
 });
 
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a parent repairs the mode of the folder it checked alone, not of one a link puts in its place right before", () => {
