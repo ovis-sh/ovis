@@ -69,7 +69,10 @@ async function accountPcs(options: { clock?: () => number; accountOpensAll?: boo
   // A previously paired drive member approves through its own authenticated session at B.
   const b = createServer({ port: 0, hostname: "127.0.0.1", stateDir: bState, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false, relay: relayService, accountOpensAll, platform: "linux", pushLoopbackHttp: true,
     accountService: { url: "https://account.test", fetch: service.fetch } });
-  cleanup.push(async () => { await relayService.shutdown(); await b.stop(); });
+  let bStopped = false;
+  /** B stops as a PC does, its relay first; once, whoever asks */
+  const stopB = async () => { if (bStopped) return; bStopped = true; await relayService.shutdown(); await b.stop(); };
+  cleanup.push(stopB);
   const bBase = `http://127.0.0.1:${b.port}`;
   expect((await fetch(`${bBase}/api/relay/start`, { method: "POST", headers: { origin: bBase, "x-herdr-update": "1" } })).status).toBe(200);
   await bounded(synced.promise);
@@ -93,7 +96,7 @@ async function accountPcs(options: { clock?: () => number; accountOpensAll?: boo
     method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ server_id: serverId, label: "Ovis on A", key }),
   }));
   const pc = { server_id: offer.server_id, server_public_key: offer.server_public_key, relay: offer.relay, name: "Desk" };
-  return { a, aBase, aState, aRelayIdentity, b, bState, member, service, pc, admit };
+  return { a, aBase, aState, aRelayIdentity, b, bState, stopB, member, service, token, pc, admit };
 }
 
 const machineHeaders = (base: string) => ({ origin: base, "x-herdr-machine": "1", "x-herdr-update": "1", "content-type": "application/json" });
@@ -117,29 +120,50 @@ function lines(response: Response) {
 }
 
 /**
- * Holds B's first check of an admission until `refuse`: an Add stays under way there, at a point the test knows it
- * reached, and the account then answers that it holds none, so that join takes no slot on B. Later checks are real.
+ * Holds B's first check of an admission: an Add stays under way there, at a point the test knows it reached. `refuse`
+ * answers that the account holds none, so that join takes no slot on B; `release` gives the account's real answer.
+ * Later checks are real.
  */
 function holdAdmission(b: ReturnType<typeof createServer>) {
   const mailbox = b.context.services.accountMailbox;
   const real = mailbox.admitted.bind(mailbox);
-  const reached = deferred<void>();
+  const reached = deferred<string>();
   const answer = deferred<boolean>();
   let checks = 0;
   mailbox.admitted = (key: string) => {
     checks += 1;
     if (checks > 1) return real(key);
-    reached.resolve();
+    reached.resolve(key);
     return answer.promise;
   };
   cleanup.push(() => answer.resolve(false));
-  return { reached: () => bounded(reached.promise, 30_000), refuse: () => answer.resolve(false), checks: () => checks };
+  return {
+    reached: () => bounded(reached.promise, 30_000),
+    refuse: () => answer.resolve(false),
+    release: async () => answer.resolve(await real(await reached.promise)),
+    checks: () => checks,
+  };
 }
 
 /** The Add of `serverId` under way on A ends: its comparison is over, whatever it came to. */
 function addEnded(a: ReturnType<typeof createServer>, serverId: string): Promise<void> {
   const held = (a.context.services.core.machines as unknown as { accountPcs: Map<string, { running?: { done: Promise<void> } }> }).accountPcs.get(serverId);
-  return bounded(held?.running?.done ?? Promise.resolve(), 30_000);
+  if (held?.running === undefined) throw new Error("No Add of that PC is under way on A");
+  return bounded(held.running.done, 30_000);
+}
+
+/** Resolves once a session of B's ends, from the next one that does: the comparison A started there is over on B too. */
+function bSessionEnded(): Promise<void> {
+  const ended = deferred<void>();
+  const proto = RelaySession.prototype as unknown as { markClosed: (this: RelaySession, reason: unknown) => boolean };
+  const markClosed = proto.markClosed;
+  Object.defineProperty(proto, "markClosed", { configurable: true, writable: true, value(this: RelaySession, reason: unknown) {
+    const closed = markClosed.call(this, reason);
+    if (closed) ended.resolve();
+    return closed;
+  } });
+  cleanup.push(() => { Object.defineProperty(proto, "markClosed", { configurable: true, writable: true, value: markClosed }); });
+  return bounded(ended.promise, 30_000);
 }
 
 const relayKeys = (aState: string): string[] => existsSync(join(aState, "relay-pcs")) ? readdirSync(join(aState, "relay-pcs")) : [];
@@ -210,6 +234,42 @@ it("adds a PC of the account with nothing to approve, announces its watch row no
   expect(restarted.machines.some((m) => m.id === machine!.id && m.kind === "relay")).toBe(true);
 }, 60_000);
 
+it("keeps a PC added on the account's word the account's: it shares usage, stays after B restarts, B stays listed, and it goes when B leaves the account", async () => {
+  const { aBase, b, bState, stopB, service, token, pc, admit } = await accountPcs();
+  const started = await start(aBase, pc);
+  await admit(started.body.key);
+  const next = lines(await post(aBase, "pair", { ticket: started.body.ticket }));
+  expect(await next()).toEqual({ waiting: true });
+  const { machine } = await next();
+  // usage is shared with B over the row this Add wrote, by A's server signed in with that row's key
+  const usage = await fetch(`${aBase}/api/machines/${machine!.id}/usage/peer`, { method: "POST", headers: machineHeaders(aBase), body: JSON.stringify({ pc: "A", boot_id: "item2", accounts: [] }) });
+  expect(usage.status).toBe(200);
+  // on disk: a computer that watches, in the account that admitted it, approved by no device
+  const rowOf = (dir: string) => { const registry = readDeviceRegistry(join(dir, "devices.json")); return registry.kind === "ok" ? registry.devices.find((device) => device.relay_public_key === started.body.key) : undefined; };
+  expect(rowOf(bState)).toMatchObject({ role: "watch", kind: "computer", member_approved_in: ACCOUNT });
+  expect(rowOf(bState)).not.toHaveProperty("added_by");
+  // B is still a PC of the account, listed there
+  await b.context.services.accountMailbox.pull();
+  expect(b.context.services.devices.account()).toBe(ACCOUNT);
+  const listing = await service.fetch(new Request("https://account.test/v1/pcs?include=unconfirmed", { headers: { authorization: `Bearer ${token}` } }));
+  expect(((await listing.json()) as { pcs: { server_id: string }[] }).pcs.map((listed) => listed.server_id)).toContain(pc.server_id);
+  // B restarts: the row is read back as the account's
+  await stopB();
+  const again = createServer({ port: 0, hostname: "127.0.0.1", stateDir: bState, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false, accountOpensAll: true, platform: "linux",
+    accountService: { url: "https://account.test", fetch: service.fetch } });
+  cleanup.push(() => again.stop());
+  const devices = again.context.services.devices;
+  const row = rowOf(bState)!;
+  expect(devices.hasKey(started.body.key)).toBe(true);
+  expect(devices.isVouchedPeerPcSession(row.id, started.body.key)).toBe(true);
+  // the account takes B off its list: B leaves it, and the PC its word let in leaves with it
+  expect((await service.fetch(new Request(`https://account.test/v1/pcs/${pc.server_id}`, { method: "DELETE", headers: { authorization: `Bearer ${service.issueToken(ACCOUNT)}` } }))).status).toBe(204);
+  await again.context.services.accountMailbox.pull();
+  expect(devices.account()).toBeNull();
+  expect(devices.hasKey(started.body.key)).toBe(false);
+  expect(rowOf(bState)).toBeUndefined();
+}, 60_000);
+
 it("admits the PC's server there as a device that only watches: reads pass through it, writes and adding PCs there are refused", async () => {
   const { aBase, bState, pc, admit } = await accountPcs();
   const started = await start(aBase, pc);
@@ -264,6 +324,7 @@ it("cancelling while it is under way ends the comparison and keeps nothing on ei
   const started = await start(aBase, pc);
   await admit(started.body.key);
   const held = holdAdmission(b);
+  const onB = bSessionEnded();
   const abort = new AbortController();
   const pairing = post(aBase, "pair", { ticket: started.body.ticket }, abort.signal).catch(() => {});
   await held.reached();
@@ -271,7 +332,9 @@ it("cancelling while it is under way ends the comparison and keeps nothing on ei
   abort.abort();
   await ended;
   await pairing;
-  held.refuse();
+  // the comparison is over on B as well; only then does the account answer, and its answer is a valid admission
+  await onB;
+  await held.release();
   expect(b.context.services.devices.hasKey(started.body.key)).toBe(false);
   const listed = await (await fetch(`${aBase}/api/machines`, { headers: { origin: aBase } })).json() as { machines: Machine[] };
   expect(listed.machines.some((machine) => machine.kind === "relay")).toBe(false);
