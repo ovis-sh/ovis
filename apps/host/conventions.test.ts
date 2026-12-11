@@ -792,7 +792,8 @@ describe("test servers", () => {
   it("refuses an open server in an unlisted file, and takes out a count the file no longer holds", () => {
     const [listed, other] = Object.keys(OWN);
     const open = "import { createServer } from \"./index.ts\";\nconst server = createServer({ port: 7317 });";
-    const { offenders, stale } = openServers([listed!, `${host}/x.test.ts`], () => open);
+    const isolated = "import { createServer } from \"./index.ts\";\nconst server = createServer({ port: 0, stateDir: dir });";
+    const { offenders, stale } = openServers([listed!, `${host}/x.test.ts`, `${host}/y.test.ts`], (file) => file === `${host}/y.test.ts` ? isolated : open);
     expect(filesOf(offenders)).toEqual([`${host}/x.test.ts`]);
     expect([stale.includes(listed!), stale.includes(other!)]).toEqual([false, true]);
   });

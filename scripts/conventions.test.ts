@@ -1301,6 +1301,7 @@ describe("import cycles", () => {
     expect(inTwo([["a.ts", "b.ts"], ["x.ts", "y.ts"]].map((cycle) => cycle.map((file) => renames.get(file) ?? file))).length).toBe(2);
     expect(inTwo([["a.ts", "b.ts", "c.ts"], ["a.ts", "b.ts"]])).toEqual(['a.ts: in ["a.ts","b.ts","c.ts"] and ["a.ts","b.ts"]', 'b.ts: in ["a.ts","b.ts","c.ts"] and ["a.ts","b.ts"]']);
     expect(badRows([["a.ts", "b.ts"], ["c.ts"]])).toEqual(['["c.ts"]: no cycle']);
+    expect(badRows([["a.ts", "b.ts"], ["b.ts", "d.ts"]])).toEqual(['b.ts: in ["a.ts","b.ts"] and ["b.ts","d.ts"]']);
   });
 
   it("holds a cycle the record holds, split or smaller, and refuses one it does not", () => {
