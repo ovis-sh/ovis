@@ -25,6 +25,13 @@ let answers: MovePlanResponse[];
 let server: { answered: boolean; tried: boolean; refuses: boolean };
 let reads = 0;
 let answerPosts = 0;
+let suggestionReads = 0;
+/** set by a test: the PC's answer to a POST, or to a read of the suggestion's facts, never comes until the request is given up */
+let stall: { posts: boolean; reads: boolean };
+/** until the request's signal gives it up */
+const stalled = (init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+  init?.signal?.addEventListener("abort", () => reject(new DOMException("given up", "AbortError")));
+});
 let starts: unknown[] = [];
 let installs = 0;
 /** set by a test to hold the start's answer until it says so */
@@ -46,6 +53,8 @@ beforeEach(() => {
   server = { answered: false, tried: false, refuses: false };
   reads = 0;
   answerPosts = 0;
+  suggestionReads = 0;
+  stall = { posts: false, reads: false };
   starts = [];
   installs = 0;
   holdStart = null;
@@ -55,9 +64,14 @@ beforeEach(() => {
     const url = new URL(input instanceof Request ? input.url : input, "http://localhost");
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
     if (url.pathname === "/api/runtime/move" && method === "GET") { reads++; return Response.json(answers.length > 1 ? answers.shift() : answers[0]); }
-    if (url.pathname === "/api/runtime/move-suggestion" && method === "GET") return Response.json({ answered: server.answered, tried: server.tried });
+    if (url.pathname === "/api/runtime/move-suggestion" && method === "GET") {
+      suggestionReads++;
+      if (stall.reads) return stalled(init);
+      return Response.json({ answered: server.answered, tried: server.tried });
+    }
     if (url.pathname === "/api/runtime/move-suggestion" && method === "POST") {
       answerPosts++;
+      if (stall.posts) return stalled(init);
       if (server.refuses) return Response.json({ error: { code: "unwritable", message: "the state folder refused the write" } }, { status: 500 });
       server.answered = true;
       return Response.json({ answered: true });
@@ -166,6 +180,45 @@ test("a pending answer of PC A never hides the suggestion on PC B, which is not 
   expect(answerPosts).toBe(1);
 });
 
+test("on a PC with no relay identity a refused answer is not kept for the next page under that origin, which may serve another PC", async () => {
+  server.refuses = true;
+  await render("a", "");
+  await until(() => phase() === "shown");
+  await click(button(line(), "Not now"));
+  await until(() => answerPosts === 1);
+  server.refuses = false;
+  await render("tunnel-moved", "");
+  await until(() => phase() === "shown");
+  expect(answerPosts).toBe(1);
+});
+
+test("with session storage refusing writes, the answer is still sent to the PC", async () => {
+  spyOn(page.window.Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+  await render();
+  await until(() => phase() === "shown");
+  await click(button(line(), "Not now"));
+  await until(() => server.answered);
+  expect(answerPosts).toBe(1);
+});
+
+test("an answer whose request stalls is given up after its time and sent again", async () => {
+  const timers: { ms: number | undefined; run: () => void }[] = [];
+  spyOn(page.window, "setTimeout").mockImplementation(((run: () => void, ms?: number) => { timers.push({ ms, run }); return timers.length; }) as unknown as typeof page.window.setTimeout);
+  stall.posts = true;
+  await render();
+  await until(() => phase() === "shown");
+  await click(button(line(), "Not now"));
+  await until(() => answerPosts === 1);
+  stall.posts = false;
+  const attempt = timers.find((timer) => timer.ms === 10_000);
+  expect(attempt).toBeDefined();
+  await act(async () => { attempt!.run(); });
+  await until(() => timers.some((timer) => timer.ms === 5000));
+  await act(async () => { timers.find((timer) => timer.ms === 5000)!.run(); });
+  await until(() => server.answered);
+  expect(answerPosts).toBe(2);
+});
+
 test("an old moveSuggestionDismissed in this origin's settings is ignored", async () => {
   page.window.localStorage.setItem("ovis:settings", JSON.stringify({ moveSuggestionDismissed: true }));
   await render();
@@ -272,6 +325,16 @@ test("an answer another device gave closes the confirm open here, starts nothing
   expect(answerPosts).toBe(0);
   expect(line()).toBeNull();
   expect(doc().activeElement?.textContent).toBe("Next control");
+});
+
+test("the confirm's check for another device's answer keeps one read in flight", async () => {
+  await openConfirm();
+  stall.reads = true;
+  const before = suggestionReads;
+  const poll = polls.find((entry) => entry.ms === 2000);
+  expect(poll).toBeDefined();
+  await act(async () => { poll!.run(); poll!.run(); poll!.run(); });
+  expect(suggestionReads - before).toBe(1);
 });
 
 test("an answer from another device leaves alone a focus the confirm did not hold", async () => {
