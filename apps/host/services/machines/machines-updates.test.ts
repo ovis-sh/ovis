@@ -155,7 +155,7 @@ describe("watchOwnOffer: the offer a PC's own Ovis makes", () => {
   function ownStatus(answer: () => Response | Promise<Response>) {
     const asked: Asked[] = [];
     const state = { answer };
-    restored(spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
+    restored(spyOn(globalThis, "fetch").mockImplementation((async (input: string | URL, init?: RequestInit) => {
       asked.push({ url: String(input), auth: new Headers(init?.headers).get("authorization") });
       return state.answer();
     }) as unknown as typeof fetch));
@@ -681,11 +681,11 @@ describe("updateOwn: a PC's own Ovis updating itself, asked from here", () => {
   type Installed = { body: unknown; auth: string | null; update: string | null };
   function ownOvis(revision: string) {
     const state = { installed: false, building: false, installs: [] as Installed[], refuse: null as null | (() => Response), onInstall: null as null | (() => void), onStatus: null as null | (() => void) };
-    restored(spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
+    restored(spyOn(globalThis, "fetch").mockImplementation((async (input: string | URL, init?: RequestInit) => {
       const url = String(input);
       const headers = new Headers(init?.headers);
       if (url === `${OWN_URL}/api/updates/install`) {
-        state.installs.push({ body: JSON.parse(String(init?.body)), auth: headers.get("authorization"), update: headers.get("x-herdr-update") });
+        state.installs.push({ body: JSON.parse(init?.body as string), auth: headers.get("authorization"), update: headers.get("x-herdr-update") });
         state.onInstall?.();
         if (state.refuse) return state.refuse();
         if (!state.building) state.installed = true;
