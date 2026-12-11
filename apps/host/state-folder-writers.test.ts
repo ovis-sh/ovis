@@ -28,9 +28,9 @@ function heldByCore(dir: string): void {
 }
 
 /** createServer as a bridge calls it; a server it started anyway is stopped, and the refusal returned */
-async function bridgeServer(options: Parameters<typeof createServer>[0]): Promise<unknown> {
+async function bridgeServer(stateDir: string, options: Parameters<typeof createServer>[0] = {}): Promise<unknown> {
   try {
-    const server = createServer({ port: 0, hostname: "127.0.0.1", tailscaleOwner: null, machines: false, bridgeOnly: true, ...options });
+    const server = createServer({ port: 0, stateDir, hostname: "127.0.0.1", tailscaleOwner: null, machines: false, bridgeOnly: true, ...options });
     await server.stop();
     return null;
   } catch (error) { return error; }
@@ -42,7 +42,7 @@ it.skipIf(posixOnly)("createServer refuses a state folder another Ovis serving h
   const state = join(folder(), "state");
   mkdirSync(state, { mode: 0o700 });
   heldByCore(state);
-  const refused = await bridgeServer({ stateDir: state });
+  const refused = await bridgeServer(state);
   expect({ refused: String(refused), entries: readdirSync(state) }).toEqual({ refused: expect.stringContaining("Another Ovis owns this state directory") as unknown as string, entries: [] });
 });
 
@@ -53,7 +53,7 @@ it.skipIf(posixOnly)("createServer refuses a state folder another account owns, 
   // the folder is this test's: the server is told it runs as another account
   const other = spyOn(process, "geteuid").mockReturnValue(uid + 1);
   cleanup.push(() => other.mockRestore());
-  const refused = await bridgeServer({ stateDir: state });
+  const refused = await bridgeServer(state);
   other.mockRestore();
   expect({ refused: String(refused), entries: readdirSync(state) }).toEqual({ refused: expect.stringContaining("not owned by this user") as unknown as string, entries: [] });
 });
@@ -68,7 +68,7 @@ it.skipIf(posixOnly)("createServer neither merges from nor writes to a sibling f
   // a retired account file the migration of a folder deletes
   writeFileSync(join(sibling, "account-log.json"), "{}", { mode: 0o600 });
   heldByCore(sibling);
-  const refused = await bridgeServer({ stateDir: active, siblingStateDir: sibling, bridgeOnly: false });
+  const refused = await bridgeServer(active, { siblingStateDir: sibling, bridgeOnly: false });
   const merged = join(active, "devices.json");
   expect({ refused, merged: existsSync(merged) ? readFileSync(merged, "utf8").includes("0123456789abcdef") : false, sibling: readdirSync(sibling).sort() })
     .toEqual({ refused: null, merged: false, sibling: ["account-log.json", "devices.json"] });
