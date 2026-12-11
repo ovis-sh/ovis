@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { TYPECHECK_PROJECTS } from "./declarations.ts";
 import { repo } from "./source-scan.ts";
 
 /**
@@ -67,6 +68,17 @@ const PLANTS: Plant[] = [
     fails: "apps/web/tsconfig.web.json", error: "TS6307" },
   { what: "a browser file the terminal screen imports uses the DOM", file: "apps/web/src/lib/status.ts", code: "export const planted = () => document.title;",
     fails: "apps/tui/tsconfig.json", error: "TS2584" },
+];
+
+/**
+ * Plants in files only the projects typecheck checks with tsc -p once the build is done hold (TYPECHECK_PROJECTS: the
+ * root and the tools project, which the build does not list): each is built as typecheck builds, then checked alone.
+ */
+const CHECKED_PLANTS: readonly Plant[] = [
+  { what: "a server test sets an optional property to undefined", file: "apps/host/core/socket.test.ts", code: "export const planted: { optional?: string } = { optional: undefined };",
+    fails: "tsconfig.json", error: "TS2375" },
+  { what: "a repository script sets an optional property to undefined", file: "scripts/browser-page.ts", code: "export const planted: { optional?: string } = { optional: undefined };",
+    fails: "tsconfig.tools.json", error: "TS2375" },
 ];
 
 const LIMIT = 180_000;
@@ -189,6 +201,17 @@ describe("bun run typecheck's environments", () => {
       // tsc's exit for errors whose output was not skipped (each project's end is the .tsbuildinfo check); every other project still ran to its end without one
       expect(planted.outcome, planted.output).toEqual({ exit: { error: undefined, signal: null, status: 2 }, started: targets, finished: targets, failing: [plant.fails], unattributed: [] });
       expect(planted.errors(plant.fails).some((line) => line.includes(`error ${plant.error}:`)), planted.output).toBe(true);
+    }), LIMIT);
+  }
+
+  for (const plant of CHECKED_PLANTS) {
+    it(`fail only ${plant.fails} of the checked projects when ${plant.what}`, onCopy((root) => {
+      appendFileSync(join(root, plant.file), `\n${plant.code}\n`);
+      const built = buildAll(root);
+      expect(built.outcome.failing, built.output).toEqual([]);
+      const checked = TYPECHECK_PROJECTS.map(([project]) => ({ project, ...run(root, ["--bun", "tsc", "-p", project, "--noEmit", "--pretty", "false"]) }));
+      expect(checked.filter(({ output }) => /\berror TS\d+:/.test(output)).map(({ project }) => project)).toEqual([plant.fails]);
+      expect(checked.find(({ project }) => project === plant.fails)!.output).toContain(`error ${plant.error}:`);
     }), LIMIT);
   }
 });
