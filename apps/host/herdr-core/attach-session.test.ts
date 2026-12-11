@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { TERMINAL_REPLAY_LINES } from "../../../packages/protocol/terminal-flow.ts";
 import { CoreAttachSession } from "./attach-session.ts";
-import { CREDIT_WINDOW_BYTES, encodeFrame, FRAME_AUTOMATIC_INPUT, FRAME_CLOSE, FRAME_CREDIT, FRAME_DATA, FRAME_FACTS, FRAME_FOCUS, FRAME_RESIZE, type Frame, HcConnection, type HcTransport, makeFrameReader } from "../../../packages/hc/connection.ts";
+import { encodeFrame, FRAME_AUTOMATIC_INPUT, FRAME_CLOSE, FRAME_CREDIT, FRAME_DATA, FRAME_FACTS, FRAME_FOCUS, FRAME_RESIZE, type Frame, HcConnection, type HcTransport, makeFrameReader } from "../../../packages/hc/connection.ts";
 
 const CHANNEL = 7;
 /** what the session asks the viewers' terminal on attach, as `hc attach` asks its own */
@@ -389,20 +389,17 @@ describe("CoreAttachSession, a person's named keys", () => {
     session.kill();
   });
 
-  it("encodes none for the rest of the attach once a pause filled hc's credit window, as hc may hold output that changed the modes", async () => {
+  it("encodes none for the rest of the attach once it was paused, though only part of hc's window came before the resume", async () => {
     const { session, program } = await attachedProgram();
     await program("\x1b[=0;1u\x1b[0m\x1b[?9001l");
-    // a pause that ended before hc's window filled: every byte hc sent was read here
-    session.pause();
-    await program("x".repeat(CREDIT_WINDOW_BYTES / 4));
-    session.resume();
     expect(session.encodeKeys(["ctrl+c"])).toBe("\x03");
-    // a pause that took a full window without a credit back: hc may be holding the rest, a kitty push among it
+    // hc sent its whole window and holds a kitty push behind it; 240 KiB of it had come when the stream resumed, the
+    // rest still on its way: what this attach counted proves nothing about what hc sent
     session.pause();
-    await program("x".repeat(CREDIT_WINDOW_BYTES));
+    await program("x".repeat(240 * 1024));
     session.resume();
     expect(session.encodeKeys(["ctrl+c"])).toBeNull();
-    await program("\x1b[>1u$ ");
+    await program("x".repeat(16 * 1024), "\x1b[>1u$ ");
     expect(session.encodeKeys(["ctrl+c"])).toBeNull();
     session.kill();
   });

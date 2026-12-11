@@ -25,8 +25,6 @@ const MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
 
 export const FRAME_DATA = 0;
 export const FRAME_CREDIT = 1;
-/** What hc sends on a stream unacknowledged before it holds the rest until the viewer credits it back. */
-export const CREDIT_WINDOW_BYTES = 256 * 1024;
 export const FRAME_CLOSE = 2;
 export const FRAME_RESIZE = 3;
 export const FRAME_FOCUS = 4;
@@ -487,7 +485,7 @@ export class HcConnection {
       return;
     }
     if (frame.kind === FRAME_DATA) {
-      // credit back what was taken: hc holds a stream at CREDIT_WINDOW_BYTES unacknowledged
+      // credit back what was taken: hc holds a stream at 256 KiB unacknowledged
       if (!open.closing) {
         if (open.handlers.credit !== "manual") line.transport.write(encodeFrame(frame.channel, FRAME_CREDIT, credit(frame.payload.length)));
         open.handlers.onData(frame.payload);

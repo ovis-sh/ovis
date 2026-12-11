@@ -11,11 +11,13 @@ afterEach(() => mock.restore());
 
 /**
  * A herdr-core attach whose keys Ovis leaves to hc (a mode it does not encode), so a key takes herdr's turn as elsewhere,
- * and whose cursor mode is hc's latest (`modeCurrent`) or may be stale (a paused stream).
+ * whose cursor mode is hc's latest (`modeCurrent`) or may be stale (a paused stream), and which writes what is typed
+ * into it literally to `typed` as the lane's pty writes go there.
  */
-const heldKeysAttach = (modeCurrent = true): CoreAttachSession => Object.create(CoreAttachSession.prototype, {
+const heldKeysAttach = (modeCurrent = true, typed: string[] = []): CoreAttachSession => Object.create(CoreAttachSession.prototype, {
   encodeKeys: { value: () => null },
   modeCurrent: { value: modeCurrent },
+  typeLiterally: { value: (bytes: string) => { typed.push(`pty ${bytes}`); return true; } },
 }) as CoreAttachSession;
 
 type Told = { type: string; id?: number; pane_id?: string; ok?: boolean; code?: string };
@@ -24,8 +26,7 @@ function connection(told: Told[]): Client {
   return { data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN, send: (raw: string) => { told.push(JSON.parse(raw)); return 1; }, getBufferedAmount: () => 0, close: () => {} } as unknown as Client;
 }
 
-function lane(ready = true, pty: unknown = "pty") {
-  const typed: string[] = [];
+function lane(ready = true, pty: unknown = "pty", typed: string[] = []) {
   const told: Told[] = [];
   const phone = connection(told);
   const other = connection([]);
@@ -146,8 +147,9 @@ it("types a lone cursor key queued behind a key into a herdr-core attach, which 
 it("sends a lone cursor key as hc's named key while the herdr-core attach is paused, in order with the typing after it", async () => {
   // the typing behind the named key stays on the person's attach, in its turn
   for (const [paused, sent] of [[true, ["pty a", "keys up", "pty b"]], [false, ["pty a", "pty \u001bOA", "pty b"]]] as const) {
-    const attach = heldKeysAttach(!paused);
-    const { typed, results, phone, other, inputFrames, typedInto, answer } = lane(true, attach);
+    const written: string[] = [];
+    const attach = heldKeysAttach(!paused, written);
+    const { typed, results, phone, other, inputFrames, typedInto, answer } = lane(true, attach, written);
     inputFrames.input(phone, { type: "input", pane_id: "w:p1", text: "a" });
     inputFrames.input(phone, { type: "input", pane_id: "w:p1", text: "\u001bOA", id: 4 });
     inputFrames.input(phone, { type: "input", pane_id: "w:p1", text: "b" });

@@ -145,10 +145,12 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         // The terminal's answers to its attach's questions go to that attach too, or they are typed (#2816):
         // only what the browser's terminal made itself, so a paste of the same bytes is still typed
         // A lone cursor key typed into a herdr-core attach goes there too, which sends it in the form the program reads
-        // when its turn comes, not the one the viewer's terminal believed in when it was pressed. So does what a person types
-        // there while keys or other input wait their turn: a person's named keys go into that attach too, and the typing
-        // behind them stays on the one stream with them
-        const viaAttach = windowsControl || cursorKey !== null || (coreAttach !== null && !stop) || isMouseReport(text) || (message.automatic === true && isTerminalReply(text));
+        // when its turn comes, not the one the viewer's terminal believed in when it was pressed
+        const viaAttach = windowsControl || cursorKey !== null || isMouseReport(text) || (message.automatic === true && isTerminalReply(text));
+        // What a person types into a herdr-core attach while keys or other input wait their turn goes into that attach
+        // too, as they wrote it: a person's named keys go there, and the typing behind them stays on the one stream with
+        // them, never read for the viewer terminal's replies (ESC [ I in a paste is the person's, no focus-in)
+        const literalAttach = coreAttach !== null && !stop && !viaAttach ? coreAttach : null;
         // typed into the attach it saw: one that ended meanwhile (and was attached again) takes none of it
         const roles = connectionOf(client).roles;
         const allowed = () => mayType(client) && connectionOf(client).roles === roles && typingGuards.queuedTyping(sighting.facts());
@@ -167,10 +169,17 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
             poke(message.pane_id);
             return;
           }
+          if (literalAttach !== null) {
+            if (!allowed() || !literalAttach.typeLiterally(text)) { inputFailed(); return; }
+            typedIntoPty(message.pane_id, text);
+            personTyped(message.pane_id);
+            receipt(true);
+            return;
+          }
           if (viaAttach) {
             if (!allowed() || !sighting.write(shaped, message.automatic === true)) { inputFailed(); return; }
             typedIntoPty(message.pane_id, text);
-            if (cursorKey !== null || ((windowsControl || coreAttach !== null) && message.automatic !== true && !isMouseReport(text))) personTyped(message.pane_id);
+            if (cursorKey !== null || (windowsControl && message.automatic !== true && !isMouseReport(text))) personTyped(message.pane_id);
             receipt(true);
             return;
           }
@@ -252,7 +261,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         batch.sent = true;
         const bytes = typedKeys();
         if (coreAttach !== null && bytes !== null) {
-          if (!allowed() || !coreAttach.typeKeys(bytes)) {
+          if (!allowed() || !coreAttach.typeLiterally(bytes)) {
             if (clients.has(client)) send(client, { type: "error", code: "input_failed", message: "Terminal input could not be confirmed. Check the terminal before typing again.", pane_id: message.pane_id });
             return;
           }

@@ -1,5 +1,5 @@
 import { TERMINAL_REPLAY_LINES } from "../../../packages/protocol/terminal-flow.ts";
-import { type Channel, CREDIT_WINDOW_BYTES, type HcConnection } from "../../../packages/hc/connection.ts";
+import type { Channel, HcConnection } from "../../../packages/hc/connection.ts";
 import { encodeKey } from "./key-encoding.ts";
 import { KeyModeTracker } from "./key-modes.ts";
 
@@ -189,8 +189,8 @@ export class CoreAttachSession {
    * later: a key typed in between was encoded in the old modes.
    */
   private readonly keyModes = new KeyModeTracker();
-  /** a pause let hc's credit window fill: hc may have held output that changed the keyboard modes (modeCurrent) */
-  private outputHeld = false;
+  /** the stream was paused: what hc sent meanwhile may not all have come, and the keyboard modes may be stale (modeCurrent) */
+  private pausedOnce = false;
   /** where hc's stream stands, so a display query never lands inside a sequence a frame boundary cut */
   private sequence: SequenceState = "ground";
   /** an ask that came while hc's stream stood inside a sequence (whether it turns focus reports on), made once it ends */
@@ -307,26 +307,19 @@ export class CoreAttachSession {
   }
 
   /**
-   * Types what encodeKeys made as the person's keystrokes, as they are: not read for the viewer terminal's replies the
-   * way write() reads its input (a legacy Alt+[ then I is `ESC [ I`, which write() would take for a focus-in).
+   * Types bytes a person made (what encodeKeys made of their keys, text they typed that waited its turn) as they are:
+   * not read for the viewer terminal's replies the way write() reads its input (`ESC [ I` in them, a legacy Alt+[ then
+   * I or a paste, is not a focus-in).
    */
-  typeKeys(bytes: string): boolean {
+  typeLiterally(bytes: string): boolean {
     if (this.closed) return false;
     if (this.channel) this.send(bytes, false);
     else this.typed.push({ data: bytes, automatic: false });
     return true;
   }
 
-  /**
-   * Follows the program's keyboard modes in hc's stream (KeyModeTracker), and whether a pause let hc hold output
-   * back. hc stops sending a stream once CREDIT_WINDOW_BYTES are unacknowledged and holds the rest; while paused this
-   * attach keeps reading every frame hc does send but credits none, so `owed` counts what hc sent since the last credit.
-   * Below the window hc held nothing: every byte it sent was read here. Once it fills, hc may hold output that changed
-   * the modes, and nothing in the stream says when the held bytes have all come: the modes stay stale for the rest of
-   * the attach (modeCurrent), and named keys go through hc's `terminal.keys`, which reads hc's own screen.
-   */
+  /** Follows the program's keyboard modes in hc's stream (KeyModeTracker). */
   private trackCursorMode(text: string): void {
-    if (this.paused && this.owed >= CREDIT_WINDOW_BYTES) this.outputHeld = true;
     this.keyModes.feed(text);
   }
 
@@ -348,16 +341,20 @@ export class CoreAttachSession {
   winch(): void {}
 
   /**
-   * Whether the keyboard modes this attach parsed are hc's latest: once hc's first paint has set them, and not while
-   * the stream is paused (a viewer behind on output holds hc's credit back) or after a pause let hc hold output
-   * (trackCursorMode), when hc may hold output that changed them and only hc's `terminal.keys` reads them.
+   * Whether the keyboard modes this attach parsed are hc's latest: once hc's first paint has set them, and never again
+   * after the stream was paused (a viewer behind on output holds hc's credit back). Output hc sent or held meanwhile
+   * may have changed them, and nothing proves it has all come: this attach counts the bytes it received, not the ones
+   * hc sent, and the stream carries no mark that says it caught up. So from the first pause until the attach ends (a
+   * new attach starts from hc's first paint again), named keys go through hc's `terminal.keys`, which reads hc's own
+   * screen.
    */
   get modeCurrent(): boolean {
-    return this.keyModes.painted && !this.paused && !this.outputHeld;
+    return this.keyModes.painted && !this.pausedOnce;
   }
 
   pause(): void {
     this.paused = true;
+    this.pausedOnce = true;
   }
 
   resume(): void {

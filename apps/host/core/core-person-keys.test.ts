@@ -147,23 +147,44 @@ it("keeps a key and the typing that comes before its turn on the person's attach
   lane.session.kill();
 });
 
-it("leaves a key to hc's terminal.keys while the attach is paused, after the settle that lets the typing before it land", async () => {
+it("types a person's text queued behind a key on their attach as they wrote it, though it looks like a terminal's reply", async () => {
   const lane = await attachedLane();
+  const blocked = Promise.withResolvers<void>();
+  const before = lane.serialize("w:p1", () => blocked.promise);
+  const key = lane.keys(["left"]);
+  // a paste of five bytes, not tagged automatic: ESC [ I in it is the person's, no focus-in
+  lane.type("a\x1b[Ib");
+  blocked.resolve();
+  await before;
+  await key;
+  await lane.happened((event) => event.startsWith("program") && event.endsWith(`b"`));
+  expect(lane.frames()).toEqual([`DATA@person "\\u001b[D"`, `DATA@person "a\\u001b[Ib"`]);
+  expect(lane.events).toEqual([`program "\\u001b[D"`, `program "a\\u001b[Ib"`]);
+  lane.session.kill();
+});
+
+it("leaves a key to hc's terminal.keys once the attach was paused, resumed or not, after the settle that lets the typing before it land", async () => {
+  const lane = await attachedLane();
+  // the clock stands still from the typing on: the settle after it is due however the test is scheduled
+  spyOn(Date, "now").mockReturnValue(Date.now());
   lane.type("abc");
   await lane.reads("abc");
   lane.session.pause();
   await lane.keys(["ctrl+c"]);
   expect(lane.events).toEqual([`program "abc"`, "settle wait", "herdr keys ctrl+c"]);
+  // resumed: what hc sent meanwhile may still be on its way, so the modes stay stale for the rest of the attach
   lane.session.resume();
   await lane.keys(["ctrl+c"]);
-  await lane.reads("\x03");
-  expect(lane.events).toEqual([`program "abc"`, "settle wait", "herdr keys ctrl+c", `program "\\u0003"`]);
+  expect(lane.events).toEqual([`program "abc"`, "settle wait", "herdr keys ctrl+c", "settle wait", "herdr keys ctrl+c"]);
+  expect(lane.frames()).toEqual([`DATA@person "abc"`]);
   lane.session.kill();
 });
 
 it("leaves a key Ovis cannot type in the program's modes to hc, after the settle, in its turn after the typing before it", async () => {
   const lane = await attachedLane();
   await lane.prints("\x1b[>15u$ ");
+  // the clock stands still from the typing on: the settle after it is due however the test is scheduled
+  spyOn(Date, "now").mockReturnValue(Date.now());
   lane.type("abc");
   await lane.keys(["ctrl+c"]);
   expect(lane.events).toEqual([`program "abc"`, "settle wait", "herdr keys ctrl+c"]);
