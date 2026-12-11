@@ -869,7 +869,7 @@ describe("useFapThread hook", () => {
       () => true,
     );
 
-    const { latest } = await mountHook({ threadId: "thr-req", bootId: "boot-req", support });
+    const { latest, waitForState } = await mountHook({ threadId: "thr-req", bootId: "boot-req", support });
     const helloFrame = await fake.next();
     await act(async () => {
       fake.answer({ jsonrpc: "2.0", id: helloFrame["id"], result: FULL_HELLO });
@@ -990,9 +990,17 @@ describe("useFapThread hook", () => {
         },
       },
     });
-    act(() => fake.answer(swapEvent(3, { command: "ls" }, "sha256:aaaa")));
-    const oldCard = latest().state.pendingRequests.find((r) => r.requestId === "req-swap")!;
-    act(() => fake.answer(swapEvent(4, { command: "rm -rf build" }, "sha256:bbbb")));
+    const shownWith = (digest: string) => (r: { readonly requestId: string; readonly digest?: string | undefined }) =>
+      r.requestId === "req-swap" && r.digest === digest;
+    await act(async () => {
+      fake.answer(swapEvent(3, { command: "ls" }, "sha256:aaaa"));
+    });
+    await waitForState((s) => s.state.pendingRequests.some(shownWith("sha256:aaaa")), "the first request shown");
+    const oldCard = latest().state.pendingRequests.find(shownWith("sha256:aaaa"))!;
+    await act(async () => {
+      fake.answer(swapEvent(4, { command: "rm -rf build" }, "sha256:bbbb"));
+    });
+    await waitForState((s) => s.state.pendingRequests.some(shownWith("sha256:bbbb")), "the replacement shown");
     await act(async () => {
       await latest().answerRequest(oldCard, "allow_once");
     });
