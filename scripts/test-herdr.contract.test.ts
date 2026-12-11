@@ -1,8 +1,7 @@
 import { describe, expect, it, onTestFinished } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { herdrRpc, ping, sessionSnapshot, workspaceCreate, worktreeCreate } from "../apps/host/herdr/client.ts";
-import { DEFAULT_TEST_SESSION } from "../packages/hc/test-session.ts";
+import { join } from "node:path";
+import { herdrRpc, ping, workspaceCreate, worktreeCreate } from "../apps/host/herdr/client.ts";
 import { committedRepo } from "./test-git.ts";
 
 const answers = (socket: string): Promise<boolean> => ping(socket).then(() => true, () => false);
@@ -14,19 +13,18 @@ const pluginIds = async (socket: string): Promise<string[]> =>
  * with it as XDG_CONFIG_HOME. The session's herdr is stopped and the folder removed after the test; a herdr that
  * does not stop keeps its folder, and the test fails naming it.
  */
-function userWithPlugin(installed = true, named: string | null = "plugins") {
+function userWithPlugin(installed = true) {
   // a short root: the session socket lives under it (104 bytes on macOS, 108 on Linux)
   const root = mkdtempSync(join("/tmp", "herdr-test-plugins-"));
   const user = join(root, "config");
   const plugin = join(root, "plugin");
   const ran = join(root, "startup-ran");
-  // null: the session a run uses when it names none
-  const session = named ?? DEFAULT_TEST_SESSION;
+  const session = "plugins";
   const socket = join(user, "herdr", "sessions", session, "herdr.sock");
   const herdr = Bun.which(process.env["OVIS_HERDR_BIN"] || "herdr")!;
   const env: Record<string, string> = {
     ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && !/^(HERDR_|OVIS_TEST_USER_)/.test(entry[0]))),
-    XDG_CONFIG_HOME: user, XDG_STATE_HOME: join(root, "state"), OVIS_HERDR_BIN: herdr, ...(named === null ? {} : { HERDR_TEST_SESSION: named }),
+    XDG_CONFIG_HOME: user, XDG_STATE_HOME: join(root, "state"), HERDR_TEST_SESSION: session, OVIS_HERDR_BIN: herdr,
   };
   const stop = () => Bun.spawnSync([herdr, "--session", session, "server", "stop"], { env, stdout: "pipe", stderr: "pipe" });
   onTestFinished(async () => {
@@ -86,27 +84,8 @@ describe.skipIf(process.platform === "win32" || process.env["HERDR_TEST_MODE"] =
     expect(await older.exited).toBe(0);
   }, 30_000);
 
-  it("leaves a server at the session path older checkouts use alone, and starts its own at the versioned one", async () => {
-    const { herdr, env, socket, preload } = userWithPlugin(false, null);
-    // an older checkout's test herdr, still in use by that checkout's runs: its ownership cannot be told from here
-    const old = join(dirname(dirname(socket)), "ovis-test", "herdr.sock");
-    const older = Bun.spawn([herdr, "--session", "ovis-test", "server"], { env, stdout: "ignore", stderr: "ignore" });
-    onTestFinished(() => older.kill());
-    for (const deadline = Date.now() + 10_000; !(await answers(old));) {
-      if (Date.now() > deadline) throw new Error(`the older checkout's herdr at ${old} did not start`);
-      await Bun.sleep(50);
-    }
-
-    // what a stop and a start in its place would lose: a workspace the older checkout's run has open there
-    const open = (await workspaceCreate({ cwd: dirname(socket), label: "ovis-test-older-run" }, old)).workspace.workspace_id;
-
-    preload();
-    const left = (await sessionSnapshot(old)).workspaces.map((workspace) => workspace.workspace_id);
-    expect({ kept: left.includes(open), ours: await answers(socket) }).toEqual({ kept: true, ours: true });
-  }, 30_000);
-
-  it("starts the versioned session's herdr with the tests' git config, so its git runs none of the account's hooks", async () => {
-    const { root, env, socket, preload } = userWithPlugin(false, null);
+  it("starts the session's herdr with the tests' git config, so its git runs none of the account's hooks", async () => {
+    const { root, env, socket, preload } = userWithPlugin(false);
     // the account's git config: a post-checkout hook that leaves a file, which `git worktree add` runs
     const home = join(root, "home"), hooks = join(home, "hooks"), hooked = join(root, "hook-ran");
     mkdirSync(hooks, { recursive: true });

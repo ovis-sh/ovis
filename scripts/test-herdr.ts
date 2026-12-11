@@ -1,6 +1,6 @@
 /**
  * Tests talk to their own herdr: a headless server for the named session
- * DEFAULT_TEST_SESSION (HERDR_TEST_SESSION overrides), started on first use and left
+ * `ovis-test` (HERDR_TEST_SESSION overrides), started on first use and left
  * running for the next run. The workspaces, panes and agents the tests create never
  * show in the herdr the user works in.
  *
@@ -16,7 +16,6 @@ import { HerdrError, herdrRpc, ping, sessionSnapshot, workspaceClose, workspaceC
 import { testShellEnv } from "./test-shell.ts";
 import { refuseHeavyHere } from "./no-heavy-here.ts";
 import { gitConfigIn, isolateGit } from "./test-git.ts";
-import { DEFAULT_TEST_SESSION } from "../packages/hc/test-session.ts";
 
 // Scripts that import this (the UI regression scripts) are Ovis tests too: none runs on a PC marked no-heavy-here.
 refuseHeavyHere("this Ovis test script");
@@ -42,7 +41,7 @@ if (process.env["NODE_ENV"] === "test") {
   tailscaleWhois.read = async () => null;
 }
 
-export const TEST_SESSION = process.env["HERDR_TEST_SESSION"] || DEFAULT_TEST_SESSION;
+export const TEST_SESSION = process.env["HERDR_TEST_SESSION"] || "ovis-test";
 
 /**
  * Where herdr puts a named session's socket: under XDG_CONFIG_HOME when it is set, on Windows too

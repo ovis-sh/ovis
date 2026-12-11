@@ -7,7 +7,6 @@ import { createServer } from "../apps/host/index.ts";
 import { workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
 import { UsageService } from "../apps/host/services/usage/usage.ts";
 import { ensureEvidenceDir, launchBrowser, saveEvidence, withBrowserPage, type BrowserPageOptions, type BrowserPageSession } from "./browser-page.ts";
-import { DEFAULT_TEST_SESSION } from "../packages/hc/test-session.ts";
 
 export type LiveServerOptions = Omit<NonNullable<Parameters<typeof createServer>[0]>, "port"> & { stateDir?: string };
 
@@ -45,7 +44,7 @@ export async function withLiveBrowser<T>(
   if (isolatedHerdr) {
     assert.notEqual(process.env["HERDR_TEST_LIVE"], "1", "Live-session mode is forbidden");
     assert.notEqual(process.env["HERDR_TEST_MODE"], "unit", "This regression requires isolated herdr");
-    process.env["HERDR_TEST_SESSION"] ||= DEFAULT_TEST_SESSION;
+    process.env["HERDR_TEST_SESSION"] ||= "ovis-test";
     const { testSocketPath } = await import("./test-herdr.ts");
     assert.equal(process.env["HERDR_SOCKET"], testSocketPath(), "test-herdr must select its isolated socket");
   }

@@ -72,7 +72,7 @@ bun run test:unit
 
 ```bash
 bun run test:integration
-bun run test:ui                 # then: herdr --session ovis-test-v2 server stop
+bun run test:ui                 # then: herdr --session ovis-test server stop
 bun scripts/browser-checks.ts
 bun scripts/verify-ui.ts
 ```
