@@ -42,22 +42,24 @@ terminals and their agents running. The logs are in `<user data>/logs/ovis.log`.
 
 ## Removing the app
 
-Removing the app stops no herdr-core server, on any platform: its core and the terminals and agents
-in it keep running, and so does any other core. Ovis's own data stays, its copy of hc
-(`<userData>/bin/herdr-core`) included. The removal asks hc nothing.
+Removing the app stops the herdr-core server of its own hc session, `ovis`, with the terminals and
+agents in it. Only the app uses that session (`src/children.ts`), so its core is the app's. A core
+on any other session (`default`, or one you named) keeps running, and so does one that a configured
+`socket` in hc's config or an `HC_SOCKET` points at: the removal works out the `ovis` session's own
+socket (the pipe on Windows) and stops only what listens there (`packages/hc/app-session.ts`). With
+nothing listening there, or only a stale socket file, it asks hc nothing, since hc may start a core
+for a command when none runs. Ovis's own data stays.
 
-It cannot stop only its own core: hc's `server stop` reaches whatever core holds the session's
-socket at that moment, which may be one another client started, and ending the core's process is
-no stop, since the holder of its terminals starts a core again within seconds.
-
-- **.deb**: the package's `prerm` (`linux/before-remove.sh`) says so and does nothing else.
-- **Windows** (Settings > Apps, or `Uninstall Ovis.exe`): says so in its details, and removes
-  `%LOCALAPPDATA%\ovis-desktop-updater`. `%APPDATA%\Ovis` stays.
-- **AppImage** and **macOS** run nothing as they go.
-
-Stopping a core is a separate, deliberate step of your own, from hc, once you know which core holds
-the session you mean: `server stop` stops whatever core that is, its terminals and agents with it,
-and `server status` starts one when none runs.
+- **.deb**: the package's `prerm` (`linux/before-remove.sh`) does it for the user who removed the
+  package with `sudo` or `pkexec`. A removal by root alone (no `SUDO_UID` or `PKEXEC_UID`) or an app
+  that ran with its data outside `~/.config/Ovis` stops nothing.
+- **Windows** (Settings > Apps, or `Uninstall Ovis.exe`): does it through `windows/stop-ovis-core.ps1`,
+  and removes `%LOCALAPPDATA%\ovis-desktop-updater`. `%APPDATA%\Ovis` stays. A core started from
+  another `--user-data-dir` (the try-it setups below) is not looked for.
+- **AppImage** and **macOS** run nothing as they go: removing the app leaves its core and terminals
+  running. Stopping that core is a separate, deliberate step of your own, from hc, once you have
+  checked which core listens on the `ovis` session's socket: `server stop` stops whatever core that
+  is, and with an `HC_SOCKET` set or a `socket` in hc's config it addresses that one instead.
 
 On Windows the installer replaces Ovis for Windows (`apps/mobile/windows`) through
 `windows/replace-old-setup.ps1`. It never runs that app's own Remove, and herdr, the Ovis server it

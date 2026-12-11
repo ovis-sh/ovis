@@ -39,15 +39,22 @@ Var pid
   !endif
 !macroend
 
-; Removing the app (not the old version's uninstall an update runs) stops no herdr-core server and
-; asks hc nothing (README.md "Removing the app"): hc has no stop bound to one core, so a stop could
-; reach a core another client started on the session, and ending the core's own process is no stop,
-; as the holder of its terminals starts a core again. The terminals keep running. Then the folder electron-builder
+; Removing the app (not the old version's uninstall an update runs) stops the herdr-core server of
+; the app's own session, `ovis`, with the terminals in it, and never a core on another session
+; (stop-ovis-core.ps1, README.md "Removing the app"): quitting the app leaves it running on purpose,
+; but with the app gone nothing could stop or update it. Best effort, at most 15 seconds, and the
+; removal goes on whatever it answers. Then the folder electron-builder
 ; keeps the installer's copy in for later updates (about 170 MB) goes, with any update downloaded
 ; there: it is named after this package (package.json name, as electron-updater names it).
 !macro customUnInstall
   ${ifNot} ${isUpdated}
-    DetailPrint "Ovis stops no herdr-core server: the terminals and agents in it keep running"
+    ${if} ${FileExists} "$APPDATA\${PRODUCT_NAME}\bin\herdr-core.exe"
+      InitPluginsDir
+      File "/oname=$PLUGINSDIR\stop-ovis-core.ps1" "${PROJECT_DIR}\windows\stop-ovis-core.ps1"
+      nsExec::ExecToLog /TIMEOUT=15000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-ovis-core.ps1" -Hc "$APPDATA\${PRODUCT_NAME}\bin\herdr-core.exe"'
+      Pop $0
+      DetailPrint "Stopping the herdr-core server of its session (ovis): $0"
+    ${endIf}
     RMDir /r "$LOCALAPPDATA\${APP_PACKAGE_NAME}-updater"
     ; the ovis:// links the app registered for itself as it started (src/main.ts setAsDefaultProtocolClient),
     ; only when they still start this install: its command is "$INSTDIR\Ovis.exe" -- "%1". Another
