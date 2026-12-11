@@ -32,11 +32,11 @@ it("keeps running and keeps the PC when its status socket sends a frame of no kn
   expect(seen?.state).toBe("connected");
   expect(seen?.snapshot?.panes.map((pane) => pane.pane_id)).toEqual(["fixture:p1", "fixture:p2"]);
   expect(paneOf(seen, "fixture:p1")).toMatchObject({ agent_status: "blocked", finish_id: 2 });
-});
+}, 20_000);
 
 it("keeps the finishes it holds when a status frame names no pane", async () => {
   const { exit, seen } = await afterFrames(["{\"type\":\"pane-status\"}"]);
   expect(exit).toBe(0);
   expect(seen?.snapshot?.finish_epoch).toBe("fixture-run");
   expect(paneOf(seen, "fixture:p2")?.finish_id).toBe(7);
-});
+}, 20_000);

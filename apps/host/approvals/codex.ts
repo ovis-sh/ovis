@@ -31,6 +31,7 @@ import type { ApprovalHub } from "./hub.ts";
 import { publishConversationDelta } from "../agents/common/conversation-delta.ts";
 import { APPROVAL_METHODS, codexAnswer, codexCard, COMMAND_MS, COMPLETED_KEPT, isObject, MODEL_PAGES, runsTurn, SOURCE, supportsCodexServer, tellOutside, text, type FileChange, type Json, type ServedTurn, type ThreadBinding, type TurnEnd } from "./codex-server-wire.ts";
 import type { CodexServers } from "./codex-servers.ts";
+import { socketHandler } from "../platform/socket-handler.ts";
 
 /** Ovis's connection to one pane's Codex server. */
 export class Connection {
@@ -87,10 +88,11 @@ export class Connection {
   constructor(path: string, private paneId: string, private readonly hub: ApprovalHub, private readonly onClose: () => void,
     private readonly done: Done[] = []) {
     this.socket = new WebSocket(`ws+unix://${path}:/`);
-    this.socket.onopen = () => void this.start();
-    this.socket.onmessage = (event) => this.receive(String(event.data));
-    this.socket.onclose = () => this.end();
-    this.socket.onerror = () => this.end();
+    const failed = () => this.close();
+    this.socket.onopen = socketHandler(() => this.start(), failed);
+    this.socket.onmessage = socketHandler((event: MessageEvent) => this.receive(String(event.data)), failed);
+    this.socket.onclose = socketHandler(() => this.end(), failed);
+    this.socket.onerror = socketHandler(() => this.end(), failed);
   }
 
   private call(method: string, params: Json): Promise<Json> {

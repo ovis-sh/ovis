@@ -202,6 +202,8 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
         send(client, { type: "error", code: "invalid_json", message: "message must be JSON" });
         return;
       }
+      // JSON that is no object (null, a list, a number) is a frame of no known type: nothing to do
+      if (typeof message !== "object" || message === null || Array.isArray(message)) return;
       // an older app's acknowledgement of a notice: this PC keeps no notices, so it decides and records nothing
       if (message.type === "notice-seen") return;
       if (message.type === "notice-answer") {
