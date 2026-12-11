@@ -224,6 +224,8 @@ export function holdInFolder(dir: string, name: string, kind: "shared" | "exclus
     try { pin(); } catch (left) { throw new OwnerGuardUnavailable(`${describeError(error)}; ${describeError(left)}`); }
     throw error;
   };
+  // the path names the pinned folder before anything is made in it, and again once locked (below)
+  if (identityAt(calls, dir) !== pin.identity) return unpinAfter(new OwnerGuardMoved(`${dir} is no longer the folder that was checked and held`));
   let handle: bigint;
   try {
     handle = openUnderWindowsDirectory(pin.handle, name, { access: FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, share: FILE_SHARE_READ_WRITE, as: "file", create: true });
