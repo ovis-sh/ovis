@@ -1673,6 +1673,22 @@ describe("a Codex pane whose last answer the screen never shows whole (#3262 cas
     });
   });
 
+  it("binds an answer older than the last eight only through its footed turn, which a candidate with no prompt still answering holds back", () => {
+    const said = "We ran the full test suite and verified that all checks pass successfully across the migrated legacy records and reports.";
+    const screen = codexTurnScreen(asked, [`\u2022 ${said}`]);
+    // the turn the screen shows, then nine short answers and no later completion: the shown one is not among the last eight
+    const own = { path, text: jsonl(
+      event({ type: "item_completed", turn_id: "t1", item: { type: "UserMessage", content: [{ type: "text", text: asked }] } }),
+      message("assistant", said, "final_answer"),
+      event({ type: "task_complete", turn_id: "t1", last_agent_message: said }),
+      ...Array.from({ length: 9 }, (_, at) => event({ type: "agent_message", message: `Note ${at + 1}.` })),
+    ) };
+    const short = event({ type: "agent_message", message: "Short." });
+    // a completion without a turn's id ends that answer, though it finishes no turn the footer could be
+    expect(matchCodexTranscript(screen, [own, { path: other, text: jsonl(short, event({ type: "task_complete" })) }])).toBe(path);
+    expect(matchCodexTranscript(screen, [own, { path: other, text: jsonl(short) }])).toBeNull();
+  });
+
   it("leaves the terminal standing when the screen shows another answer", () => {
     const shown = tail.map((line) => line.replace(/compute_step/g, "describe_page"));
     expect(footedTailTranscript(codexTurnScreen(null, shown), candidates, owners)).toBeNull();
