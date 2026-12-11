@@ -179,6 +179,8 @@ export class GlHost {
       }
       if (this.restoreTimer !== null) clearTimeout(this.restoreTimer);
       this.restoreTimer = null;
+      // a new context holds nothing: every pane is placed and drawn again, whatever moved while it was gone
+      this.layoutChanged();
       this.repaint();
     });
     // a face that loads late (the Hangul and icon fonts load on demand) changes glyphs a slot already holds: start over
@@ -259,18 +261,25 @@ export class GlHost {
 
   /** clears the backdrop and draws every pane where it is now, from the rows already on the GPU (nothing is encoded) */
   private compose(): void {
-    this.layoutDirty = false;
+    // a lost context composes nothing: the layout stays dirty for the composition that follows its return
     if (!this.programs || this.dropped) return;
+    this.layoutDirty = false;
     this.fitBackdrop();
     const { gl } = this;
-    gl.disable(gl.SCISSOR_TEST);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    for (const pane of this.panes) {
-      pane.forgetPlace();
-      pane.drawn = null;
-      const at = pane.place();
-      if (at) pane.drawAt(at);
+    // a pane brought up to date here can start the shared atlas over, which every pane drawn before it sampled: the
+    // backdrop is then composed once more, from rows written against the new atlas
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const epoch = this.programs.atlas.epoch;
+      gl.disable(gl.SCISSOR_TEST);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      for (const pane of this.panes) {
+        pane.forgetPlace();
+        pane.drawn = null;
+        const at = pane.place();
+        if (at) pane.drawAt(at);
+      }
+      if (!this.programs || this.programs.atlas.epoch === epoch) return;
     }
   }
 
