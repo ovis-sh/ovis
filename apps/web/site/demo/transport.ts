@@ -832,6 +832,7 @@ function finishDemoTurn(paneId: string, status: "idle" | "done" = "done"): void 
   }
 }
 
+/** A chat turn's end, after `ms`; with __ovisDemoHoldChatTurn set, the next one waits for __ovisDemoFinishChatTurn instead (a check that must see it at work). */ const scheduleChatTurnEnd = (end: () => void, ms: number): void => { if (Reflect.get(window, "__ovisDemoHoldChatTurn") !== true) { setTimeout(end, ms); return; } Reflect.set(window, "__ovisDemoHoldChatTurn", false); Reflect.set(window, "__ovisDemoFinishChatTurn", () => { Reflect.deleteProperty(window, "__ovisDemoFinishChatTurn"); end(); }); };
 function submitToChat(paneId: string, text: string): void {
   const key = keyOfPane.get(paneId);
   const chat = key ? chats.get(key) : undefined;
@@ -893,7 +894,7 @@ function submitToChat(paneId: string, text: string): void {
       }, startDelay + index * stepMs);
     });
   }
-  setTimeout(() => {
+  scheduleChatTurnEnd(() => {
     if (streamsViaDelta) conversationDelta(paneId, { reset: true, final: true });
     const parts: ConversationTurn["parts"] = thoughtText !== null
       ? [{ kind: "thinking", text: thoughtText }, { kind: "text", phase: "final_answer", text: answerText }]
@@ -925,7 +926,6 @@ function answerPrompt(paneId: string, optionIndex: number | undefined): void {
     finishDemoTurn(paneId);
   }, PROMPT_ANSWER_TURN_MS);
 }
-
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", ...headers } });
