@@ -10,7 +10,7 @@
   ],
   "include": [
     "scripts",
-    "apps/cli/*.test.ts",
+    "apps/cli/**/*.test.ts",
     "apps/host/integrations",
     "apps/web/site",
     "apps/mobile/scripts"
