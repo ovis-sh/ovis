@@ -214,6 +214,14 @@ describe("the keymap table", () => {
     const range = buildKeymap({ switch_workspace: "prefix+shift+1..9", new_tab: "prefix+#" });
     expect(range.notes).toEqual([{ code: "taken", action: "switch_workspace", binding: "prefix+shift+3", holder: "new_tab" }]);
     expect(helpRows(range).find((row) => row.action === "switch_workspace")!.keys).toEqual([1, 2, 4, 5, 6, 7, 8, 9].map((digit) => `prefix+shift+${digit}`));
+    // a range that loses every digit to different holders names each digit and its own holder
+    const holders = ["help", "settings", "new_workspace", "new_worktree", "open_worktree", "remove_worktree", "rename_workspace", "close_workspace"];
+    const spread = buildKeymap({ prefix: "!", ...Object.fromEntries(holders.map((action, i) => [action, `prefix+${"@#$%^&*("[i]}`])), switch_tab: "prefix+shift+1..9" });
+    expect(spread.notes.filter((note) => "action" in note && note.action === "switch_tab")).toEqual([
+      { code: "taken", action: "switch_tab", binding: "prefix+shift+1", holder: "prefix" },
+      ...holders.map((holder, i) => ({ code: "taken", action: "switch_tab", binding: `prefix+shift+${i + 2}`, holder })),
+    ]);
+    expect(helpRows(spread).find((row) => row.action === "switch_tab")!.keys).toEqual([]);
   });
 
   it("notes a navigate binding that arrives as the key another binding of the same name holds", () => {

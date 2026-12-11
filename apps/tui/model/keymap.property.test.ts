@@ -340,17 +340,23 @@ function checkConfig(keys: Record<string, unknown>): void {
     check(Bun.deepEquals(row.bindings, expected), `${action}: the table is the resolver's minus the noted bindings`);
     for (const binding of bindings) check(notesFor(action, binding.text).length <= 1, `${action} "${binding.text}" has more than one note`);
   }
-  // no binding the config writes vanishes in silence, as herdr itself reads them (keys compared as written): each one
-  // herdr keeps is shown, or noted (a range digit by digit), or after a prefix nobody can type (its note is the prefix's)
+  // no binding the config writes vanishes in silence, as herdr itself reads them (keys compared as written): each chord
+  // herdr keeps is shown, or noted (a range's digit by its own text), or after a prefix nobody can type (its note is the
+  // prefix's); a note that it is taken names what holds that very chord
   const herdr = resolveAllHerdrKeys(keys);
   for (const { action, bindings } of herdr.actions) {
     if (!written(action)) continue;
     const row = keymap.rows.find((r) => r.action === action && r.mode === "terminal")!;
     for (const binding of bindings) {
-      if ((binding.prefixed && prefixUnreachable.length > 0) || notesFor(action, binding.text).length > 0) continue;
+      if (binding.prefixed && prefixUnreachable.length > 0) continue;
+      const lookup = binding.prefixed ? keymap.afterPrefix : keymap.direct;
+      const holders = (chord: HerdrChord) => new Set(matchIds(chord).flatMap((id) => [...Object.hasOwn(lookup, id) ? [lookup[id]!.action] : [], ...Object.hasOwn(keymap.prefixIds, id) ? ["prefix"] : []]));
       const shownChords = new Set(row.bindings.filter((b) => b.text === binding.text).flatMap((b) => b.chords.map(({ chord }) => chordId(chord))));
-      const silent = binding.chords.filter(({ chord }) => !shownChords.has(chordId(chord)) && notesFor(action, binding.text.replace("1..9", chord.key)).length === 0);
-      check(silent.length === 0, `${action} "${binding.text}" is written and kept by herdr, but neither shown nor noted`);
+      for (const { chord } of binding.chords) {
+        const noted = [...notesFor(action, binding.text), ...binding.range ? notesFor(action, binding.text.replace("1..9", chord.key)) : []];
+        check(shownChords.has(chordId(chord)) || noted.length > 0, `${action} "${binding.text}" is written and kept by herdr, but neither shown nor noted`);
+        for (const note of noted.filter((n) => n.code === "taken")) check(holders(chord).has(note.holder!), `${action} "${binding.text}" is noted as taken by ${note.holder}, which does not hold ${chordId(chord)}`);
+      }
     }
   }
   for (const { name, text, chord } of herdr.navigate) {
@@ -383,6 +389,11 @@ function checkConfig(keys: Record<string, unknown>): void {
 describe("the key table over random configs", () => {
   // seed 587381716 config 182, reduced: the prefix arrives as "?", so help's default prefix+? is the prefix again
   it("holds for a prefix that arrives as a default's key after the prefix", () => checkConfig({ prefix: "shift+/" }));
+  // every digit of a range arrives as a key another holds: the prefix holds 1 ("!"), eight actions the others
+  it("holds for a range whose digits are lost to different holders", () => checkConfig({
+    prefix: "!", help: "prefix+@", settings: "prefix+#", new_workspace: "prefix+$", new_worktree: "prefix+%", open_worktree: "prefix+^",
+    remove_worktree: "prefix+&", rename_workspace: "prefix+*", close_workspace: "prefix+(", switch_tab: "prefix+shift+1..9",
+  }));
 
   it(`shows only what fires, notes every drop and follows the resolver over ${CONFIGS} configs (seed ${SEED})`, () => {
     let bindings = 0;
