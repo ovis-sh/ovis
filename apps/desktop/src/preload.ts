@@ -57,6 +57,11 @@ if (isConnectionScreen) {
     state: (): Promise<unknown> => ipcRenderer.invoke("ovis:command"),
     install: (): Promise<unknown> => ipcRenderer.invoke("ovis:command-install"),
   });
+  // Settings → Runtime (main.ts, coreSession.ts): the hc session the app's core runs on, and the switch to the shared one
+  contextBridge.exposeInMainWorld("ovisSession", {
+    state: (): Promise<unknown> => ipcRenderer.invoke("ovis:session"),
+    share: (): Promise<unknown> => ipcRenderer.invoke("ovis:session-share"),
+  });
   // the server's pages sign in to the account through the system browser (apps/web/src/accountSignIn.ts);
   // main answers only its own server's pages, and only while an account service is named
   const named = ipcRenderer.sendSync("ovis:account-service") as { service?: unknown; providers?: unknown } | null;

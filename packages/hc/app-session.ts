@@ -1,8 +1,9 @@
 /**
  * The desktop app's own hc session, and the one rule about it every part of Ovis follows. At each launch the app
- * records the session it starts its core on in `<userData>/hc-session` (APP_SESSION unless HC_SESSION names another,
- * as staging's `ost` does; apps/desktop/src/children.ts coreSession). A core on that recorded session is the app's,
- * unless it is `default`: the shared session is never the app's to stop. Where hc puts a session's socket is
+ * records the session it starts its core on in `<userData>/hc-session`: SHARED_SESSION for an install since that
+ * became the default, APP_SESSION for one from before, unless HC_SESSION names another, as staging's `ost` does
+ * (apps/desktop/src/coreSession.ts). A core on that recorded session is the app's, unless it is SHARED_SESSION: the
+ * shared session is never the app's to stop, update or restart. Where hc puts a session's socket is
  * core-socket.ts sessionSocket. The uninstallers, which cannot import this, read the file and work out the socket the
  * same way (app-session.test.ts holds them to it).
  */
@@ -14,8 +15,10 @@ import { plainSession, sessionSocket } from "./core-socket.ts";
 import { sameSocket } from "./test-session.ts";
 import { userHome } from "../protocol/user-home.ts";
 
-/** the session the app starts its core on when HC_SESSION names none */
+/** the app's own session: an install from before SHARED_SESSION became the default keeps its core there */
 export const APP_SESSION = "ovis";
+/** hc's shared session, the one hc's command line and the Herdr app use when none is named */
+export const SHARED_SESSION = "default";
 /** the file in the app's data folder (`<userData>`) that names the session the app last started its core on */
 export const APP_SESSION_FILE = "hc-session";
 
@@ -69,7 +72,7 @@ export function readAppSession(file: string): string | null {
 
 /** whether a core on hc session `session` is the app's, given the session it recorded (`readAppSession`) */
 export const appOwnsSession = (session: string, recorded: string | null): boolean =>
-  recorded !== null && plainSession(recorded) !== null && recorded !== "default" && session === recorded;
+  recorded !== null && plainSession(recorded) !== null && recorded !== SHARED_SESSION && session === recorded;
 
 /**
  * What a running core where hc in an environment reaches is to the app: positively its own (`app`, at `socket`), none

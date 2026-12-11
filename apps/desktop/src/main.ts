@@ -7,7 +7,7 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readSaved } from "../../../packages/protocol/desktop-command-listener.ts";
 import { isFile, processStartSync } from "../../../packages/protocol/desktop-process.ts";
-import { choosePort, coreEnv, coreSession, endLeftover, layout, openLog, processCommand, serverEnv, startAppCore, startServer, stopServer, writeSaved, type RunningServer } from "./children.ts";
+import { choosePort, coreEnv, endLeftover, layout, openLog, processCommand, serverEnv, startAppCore, startServer, stopServer, writeSaved, type RunningServer } from "./children.ts";
 import { accountServiceOf, startLoopbackSignIn, type LoopbackSignIn } from "./accountSignIn.ts";
 import { awakeLabel, DESKTOP_ACTIVITY_FILE, holdAwake, readAwakeSettings, readWorking, writeAwakeSettings, type AwakeSettings } from "./awake.ts";
 import { readUpdateChannel, type UpdateChannel } from "../../../packages/protocol/update.ts";
@@ -24,7 +24,8 @@ import { choosableLinkBrowser, findBrowsers, linkBrowserChoices, readLinkBrowser
 import { homedir, userInfo } from "node:os";
 import { commandState, installCommand, READ_TERMINAL_PATH, readMacShellPath, SHELL_PATH_SCRIPT, shellPath, writeLauncher, type CommandHost } from "./terminalCommand.ts";
 import { readStagingProfile } from "./stagingProfile.ts";
-import { APP_SESSION_FILE } from "../../../packages/hc/app-session.ts";
+import { APP_SESSION, APP_SESSION_FILE } from "../../../packages/hc/app-session.ts";
+import { chosenSession, ownCore, sessionState, switchToShared } from "./coreSession.ts";
 import { WINDOW_SECRET_HEADER } from "../../../packages/protocol/machines.ts";
 
 type StepState = "pending" | "ok" | "failed";
@@ -145,7 +146,7 @@ function writeCommand(): void {
       desktopJson: savedPath,
       stateDir,
       configDir: join(app.getPath("userData"), "cli-settings"),
-      coreSession: coreSession(process.env),
+      coreSession: sessionState(process.env, app.getPath("userData")).session,
       accountService: process.env["OVIS_ACCOUNT_SERVICE_URL"]?.trim() || null,
     });
   } catch (error) {
@@ -244,6 +245,38 @@ const restart = () => lifecycle(async () => {
   await launch();
 });
 
+/** the hc the last launch started the core with, which the switch to the shared session stops the app's own core with */
+let appHc: string | null = null;
+/** the last switch to the shared session did not happen (the log says why): Settings → Runtime says so */
+let switchFailed = false;
+
+/**
+ * Settings → Runtime's switch to the shared session (coreSession.ts): its server stops, the app's own core is stopped
+ * with its terminals, and the app starts again on the shared session; where that core cannot be stopped, on the
+ * session it had. Answers at once whether it goes ahead: a core the app cannot tell for its own refuses it before
+ * anything stops.
+ */
+function shareSession(): boolean {
+  const own = ownCore(coreEnv(process.env, APP_SESSION), app.getPath("userData"));
+  if (own.kind === "refused" || appHc === null) {
+    switchFailed = true;
+    console.error(`Ovis stays on hc session ${APP_SESSION}: ${own.kind === "refused" ? own.reason : "its core did not start this run"}`);
+    return false;
+  }
+  const hc = appHc;
+  void lifecycle(async () => {
+    const running = server;
+    server = null;
+    if (running) await stopServer(running);
+    const result = await switchToShared(hc, coreEnv(process.env, APP_SESSION), app.getPath("userData"));
+    switchFailed = !result.switched;
+    if (!result.switched) console.error(`Ovis stays on hc session ${APP_SESSION}: ${result.reason}`);
+    writeCommand();
+    await launch();
+  });
+  return true;
+}
+
 async function launch(): Promise<void> {
   setStatus({ core: "pending", server: "pending", detail: "" });
   showConnect();
@@ -256,9 +289,11 @@ async function launch(): Promise<void> {
     // Probe alongside core startup; a slow profile need not add its full wait to the server start.
     const startupPath = process.platform === "darwin" ? terminalPath() : Promise.resolve(null);
     let hc: string;
+    const chosen = chosenSession(app.getPath("userData"));
     try {
       log = openLog(join(logs, "ovis.log"));
-      hc = await startAppCore(programs.hc, app.getPath("userData"), coreEnv(process.env), log);
+      hc = await startAppCore(programs.hc, app.getPath("userData"), coreEnv(process.env, chosen), log);
+      appHc = hc;
       setStatus({ core: "ok" });
     } catch (error) {
       setStatus({ core: "failed", detail: message(error) });
@@ -269,7 +304,7 @@ async function launch(): Promise<void> {
     const path = await startupPath;
     const port = await choosePort(saved.port);
     try {
-      const env = await serverEnv(process.env, { hc, stateDir, port, appSessionFile: join(app.getPath("userData"), APP_SESSION_FILE), terminalPath: async () => path, windowSecret, ...(commandLauncher === null ? {} : { commandDir }) });
+      const env = await serverEnv(process.env, { hc, stateDir, port, session: chosen, appSessionFile: join(app.getPath("userData"), APP_SESSION_FILE), terminalPath: async () => path, windowSecret, ...(commandLauncher === null ? {} : { commandDir }) });
       if (quitting) return;
       // recorded as soon as it runs, so a crash of the app before it listens still leaves its pid behind
       const running = await startServer(programs, { ...env, OVIS_DESKTOP_COMMAND_RECORD: savedPath }, log, 60_000, (child) => {
@@ -920,6 +955,12 @@ if (!app.requestSingleInstanceLock()) {
   });
   ipcMain.on("ovis:browser-open", (event, url: unknown) => {
     if (serverPage(event.senderFrame) && typeof url === "string") void openWebLink(url);
+  });
+  // Settings → Runtime: the session the app's core runs on, and the switch to the shared one (coreSession.ts); only the server's own page
+  ipcMain.handle("ovis:session", (event) => serverPage(event.senderFrame) ? { ...sessionState(process.env, app.getPath("userData")), failed: switchFailed } : null);
+  ipcMain.handle("ovis:session-share", (event) => {
+    if (!serverPage(event.senderFrame) || !sessionState(process.env, app.getPath("userData")).offered) throw new Error("Switching to the shared session is not offered here");
+    return { switched: shareSession() };
   });
   // Settings → About → Terminal command (terminalCommand.ts): only the server's own page, and only once the launcher is written
   ipcMain.handle("ovis:command", (event) => serverPage(event.senderFrame) && commandLauncher !== null ? commandState(commandHost(commandLauncher)) : null);

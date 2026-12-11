@@ -53,7 +53,7 @@ describe.skipIf(!bin || process.platform !== "linux")("the switch to the shared 
   }
 
   /** a terminal of `core` holding the write end of a FIFO: its end comes once the terminal's programs have all ended */
-  async function terminalOf(core: IsolatedCore): Promise<Promise<void>> {
+  async function terminalOf(core: IsolatedCore): Promise<{ ended: Promise<void> }> {
     const fifo = join(core.root, "terminal.fifo");
     expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
     const reader = createReadStream(fifo);
@@ -67,12 +67,12 @@ describe.skipIf(!bin || process.platform !== "linux")("the switch to the shared 
     ended.catch(() => {});
     expect((await core.hc(["run", "--bg", `exec 3>'${fifo}'; exec sleep 300`])).exit).toBe(0);
     await opened;
-    return ended;
+    return { ended };
   }
 
   it("stops the app's own core, whose terminals end, leaves the shared session's core running, and moves the install there", async () => {
     const own = await install();
-    const ended = await terminalOf(own.core);
+    const { ended } = await terminalOf(own.core);
     const other = await shared();
     const otherPid = other.pids[0]!;
 

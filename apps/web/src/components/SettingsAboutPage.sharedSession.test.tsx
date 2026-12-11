@@ -8,14 +8,25 @@ import { RuntimeFacts } from "./SettingsAboutPage.tsx";
 
 let page: Page;
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
-beforeEach(() => {
+// the confirm dialog's focus trap reads these as globals, as a browser has them
+const browserGlobals = ["HTMLElement", "Element", "Node", "Event", "KeyboardEvent", "MouseEvent"] as const;
+const saved = new Map(browserGlobals.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+function open(): void {
   page = openPage();
+  for (const key of browserGlobals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: page.window[key] });
+}
+beforeEach(() => {
+  open();
   // no bridge health and no move plan: the rows come from the facts given
   fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => new Response(null, { status: 503 }), { preconnect: () => {} }));
 });
 afterEach(async () => {
   await page.close();
   fetchSpy.mockRestore();
+  for (const [key, descriptor] of saved) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+    else Reflect.deleteProperty(globalThis, key);
+  }
 });
 
 const facts: HerdrRuntimeFacts = { serving: "herdr-core", source: "detected", tui: { installed: false, running: false }, app_installed: true, switch_to: null, locked: "desktop" };
@@ -37,17 +48,17 @@ async function shown(state: { session: string; offered: boolean; failed: boolean
   return asked;
 }
 
-const dialog = () => page.window.document.querySelector('[role="alertdialog"]');
-async function click(element: Element | null): Promise<void> {
+const dialog = () => page.container.ownerDocument.querySelector<HTMLElement>('[role="alertdialog"]');
+async function click(element: { click(): void } | null): Promise<void> {
   expect(element).not.toBeNull();
-  await act(async () => { (element as HTMLElement).click(); });
+  await act(async () => { element!.click(); });
 }
 
 test("offers an install on the app's own session the switch to the shared one, and switches only once confirmed", async () => {
   const asked = await shown({ session: "ovis", offered: true, failed: false });
-  await click(page.container.querySelector("[data-shared-session] button"));
+  await click(page.container.querySelector<HTMLElement>("button[data-shared-session]"));
   expect({ dialog: dialog() !== null, asked }).toEqual({ dialog: true, asked: [] });
-  await click(dialog()!.querySelector(".btn-danger"));
+  await click(dialog()!.querySelector<HTMLElement>(".btn-danger"));
   expect(asked).toEqual(["share"]);
 });
 
@@ -59,11 +70,11 @@ test("offers nothing where the app is on the shared session already", async () =
 test("says so where the switch did not happen, now or on the last try", async () => {
   await shown({ session: "ovis", offered: true, failed: false }, false);
   expect(page.container.querySelector("[data-shared-session-failed]")).toBeNull();
-  await click(page.container.querySelector("[data-shared-session] button"));
-  await click(dialog()!.querySelector(".btn-danger"));
+  await click(page.container.querySelector<HTMLElement>("button[data-shared-session]"));
+  await click(dialog()!.querySelector<HTMLElement>(".btn-danger"));
   expect(page.container.querySelector("[data-shared-session-failed]")).not.toBeNull();
   await page.close();
-  page = openPage();
+  open();
   await shown({ session: "ovis", offered: true, failed: true });
   expect(page.container.querySelector("[data-shared-session-failed]")).not.toBeNull();
 });

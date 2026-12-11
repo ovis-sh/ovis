@@ -44,4 +44,13 @@ export const SETTINGS_LAYOUT_KO: Record<string, string> = {
   "Terminals pick up your login environment the next time the engine starts.": "터미널은 엔진이 다음에 시작될 때 로그인 환경을 이어받습니다.",
 
   "Enter {min}–{max}px": "{min}–{max}px 사이로 입력하세요.",
+
+  "Shared terminals": "공유 터미널",
+  "Ovis keeps its terminals in a session of its own. On herdr-core's shared session it also shows the terminals the hc command and the Herdr app open.": "Ovis는 터미널을 자기만의 세션에 둡니다. herdr-core의 공유 세션으로 바꾸면 hc 명령과 Herdr 앱이 연 터미널도 함께 보입니다.",
+  "Switch": "바꾸기",
+  "Switch to the shared session?": "공유 세션으로 바꿀까요?",
+  "Ovis restarts on herdr-core's shared session. A terminal can't move from one session to another, so Ovis closes the terminals in its own session: programs running in them stop, what they showed is lost, and agents in them are not reopened. Terminals already in the shared session keep running. Ovis stays on the shared session from then on.": "Ovis가 herdr-core의 공유 세션에서 다시 시작합니다. 터미널은 다른 세션으로 옮길 수 없어서, Ovis 자기 세션의 터미널은 닫힙니다. 그 안에서 돌던 프로그램은 멈추고, 화면에 있던 내용은 사라지며, 그 안의 에이전트도 다시 열리지 않습니다. 이미 공유 세션에 있는 터미널은 계속 돌아갑니다. 이후 Ovis는 계속 공유 세션을 씁니다.",
+  "Close them and switch": "닫고 바꾸기",
+  "Restarting Ovis on the shared session…": "공유 세션에서 Ovis를 다시 시작하는 중…",
+  "Ovis couldn't close the terminals in its own session, so it stayed there. Ovis's log says why.": "Ovis가 자기 세션의 터미널을 닫지 못해 그 세션에 그대로 있습니다. 이유는 Ovis 로그에 있습니다.",
 };

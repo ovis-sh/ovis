@@ -20,7 +20,7 @@ export interface LauncherPlaces {
   stateDir: string;
   /** the command line's own settings dir, so a plugin install's ~/.config/ovis never names the port or the token */
   configDir: string;
-  /** the core session the desktop app started; the terminal screen runs on macOS and Linux */
+  /** the core session the desktop app runs on (coreSession.ts sessionState) */
   coreSession: string;
   /** OVIS_ACCOUNT_SERVICE_URL the app was started with (a staging app), which `ovis login` and `ovis logout` read themselves */
   accountService: string | null;
@@ -48,7 +48,7 @@ export function launcherText(platform: NodeJS.Platform, places: LauncherPlaces):
       'if "%PORT%"=="null" goto closed',
       `if not exist "${cmdQuote(places.serverBinary)}" goto closed`,
       `set "OVIS_STATE_DIR=${cmdQuote(places.stateDir)}"`,
-      'set "HC_SESSION=ovis"',
+      `set "HC_SESSION=${cmdQuote(places.coreSession)}"`,
       'set "OVIS_DESKTOP_COMMAND=1"',
       `set "OVIS_DESKTOP_COMMAND_RECORD=${cmdQuote(places.desktopJson)}"`,
       `set "HERDR_PLUGIN_CONFIG_DIR=${cmdQuote(places.configDir)}"`,

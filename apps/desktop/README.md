@@ -4,9 +4,17 @@ A desktop app that carries everything Ovis needs: the Ovis server, [herdr-core](
 (`hc`, which runs the terminals) and Bun (which runs the server). Nothing else has to be installed:
 no herdr, no plugin, no Bun on the PATH. Linux, macOS and Windows (x64).
 
-The app runs its own hc core (`HC_SESSION=ovis`) and starts the same Ovis server the installer runs,
-on `127.0.0.1` with its own state folder (`<user data>/server`). Quitting the app leaves hc, its
+The app runs its terminals on an hc core and starts the same Ovis server the installer runs, on
+`127.0.0.1` with its own state folder (`<user data>/server`). Quitting the app leaves hc, its
 terminals and their agents running. The logs are in `<user data>/logs/ovis.log`.
+
+A new install uses hc's shared session (`default`), the one hc's command line and the Herdr app use,
+so their terminals show in the app too. An install from before keeps the app's own session (`ovis`)
+until Settings → Runtime → Shared terminals moves it: hc cannot move a terminal between sessions, so
+the move closes the terminals in `ovis` after a confirm that says so. The choice is kept in
+`<user data>/core-session` (`src/coreSession.ts`); `HC_SESSION` overrides it. On `default` the app
+never updates, restarts or stops the core (it may be the user's own), and a second Ovis on that core
+is refused, as on any core.
 
 `<user data>` is Electron's: `~/.config/Ovis` on Linux, `~/Library/Application Support/Ovis` on macOS,
 `%APPDATA%\Ovis` on Windows.
@@ -43,7 +51,7 @@ terminals and their agents running. The logs are in `<user data>/logs/ovis.log`.
 ## Removing the app
 
 At each launch the app records the hc session it starts its core on in `<userData>/hc-session`
-(`ovis` unless `HC_SESSION` names another; `packages/hc/app-session.ts`). Removing the app (.deb or
+(`default` or `ovis`, as chosen above, unless `HC_SESSION` names another; `packages/hc/app-session.ts`). Removing the app (.deb or
 Windows) stops the herdr-core server of that session, with the terminals and agents in it, only
 when all of these hold:
 

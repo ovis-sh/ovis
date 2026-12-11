@@ -44,4 +44,13 @@ export const SETTINGS_LAYOUT_ZH: Record<string, string> = {
   "Terminals pick up your login environment the next time the engine starts.": "终端将在引擎下次启动时使用你的登录环境。",
 
   "Enter {min}–{max}px": "请输入 {min}–{max}px 之间的数值。",
+
+  "Shared terminals": "共享终端",
+  "Ovis keeps its terminals in a session of its own. On herdr-core's shared session it also shows the terminals the hc command and the Herdr app open.": "Ovis 把终端放在自己的会话中。切换到 herdr-core 的共享会话后，hc 命令和 Herdr 应用打开的终端也会显示。",
+  "Switch": "切换",
+  "Switch to the shared session?": "要切换到共享会话吗？",
+  "Ovis restarts on herdr-core's shared session. A terminal can't move from one session to another, so Ovis closes the terminals in its own session: programs running in them stop, what they showed is lost, and agents in them are not reopened. Terminals already in the shared session keep running. Ovis stays on the shared session from then on.": "Ovis 将在 herdr-core 的共享会话中重新启动。终端无法从一个会话移到另一个会话，因此 Ovis 会关闭自己会话中的终端：其中运行的程序会停止，显示的内容会丢失，其中的代理也不会重新打开。已在共享会话中的终端会继续运行。此后 Ovis 将一直使用共享会话。",
+  "Close them and switch": "关闭并切换",
+  "Restarting Ovis on the shared session…": "正在共享会话中重新启动 Ovis…",
+  "Ovis couldn't close the terminals in its own session, so it stayed there. Ovis's log says why.": "Ovis 无法关闭自己会话中的终端，因此仍留在该会话。原因见 Ovis 的日志。",
 };

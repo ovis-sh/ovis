@@ -44,4 +44,13 @@ export const SETTINGS_LAYOUT_JA: Record<string, string> = {
   "Terminals pick up your login environment the next time the engine starts.": "ターミナルは、次にエンジンが起動するときにログイン環境を引き継ぎます。",
 
   "Enter {min}–{max}px": "{min}–{max}px の範囲で入力してください。",
+
+  "Shared terminals": "共有ターミナル",
+  "Ovis keeps its terminals in a session of its own. On herdr-core's shared session it also shows the terminals the hc command and the Herdr app open.": "Ovis はターミナルを専用のセッションで動かしています。herdr-core の共有セッションに切り替えると、hc コマンドや Herdr アプリが開いたターミナルも表示されます。",
+  "Switch": "切り替える",
+  "Switch to the shared session?": "共有セッションに切り替えますか？",
+  "Ovis restarts on herdr-core's shared session. A terminal can't move from one session to another, so Ovis closes the terminals in its own session: programs running in them stop, what they showed is lost, and agents in them are not reopened. Terminals already in the shared session keep running. Ovis stays on the shared session from then on.": "Ovis は herdr-core の共有セッションで再起動します。ターミナルは別のセッションへ移せないため、Ovis 専用セッションのターミナルは閉じられます。中で動いているプログラムは止まり、表示されていた内容は失われ、中のエージェントも再び開かれません。共有セッションにあるターミナルはそのまま動き続けます。以後、Ovis は共有セッションを使い続けます。",
+  "Close them and switch": "閉じて切り替える",
+  "Restarting Ovis on the shared session…": "共有セッションで Ovis を再起動しています…",
+  "Ovis couldn't close the terminals in its own session, so it stayed there. Ovis's log says why.": "Ovis は専用セッションのターミナルを閉じられなかったため、そのセッションのままです。理由は Ovis のログにあります。",
 };
