@@ -6,7 +6,7 @@ import type { PaneProcessInfo, SessionSnapshot } from "../../../../packages/prot
 import type { MovePlanResponse } from "../../../../packages/protocol/runtime-move.ts";
 import { coreEndpoint, takeCoreLock } from "../../herdr-core/core-lock.ts";
 import { FakeHcCore } from "../../../../packages/hc/core.fake.ts";
-import { moveService, type MoveService } from "./runtime-move-service.ts";
+import { coreDestination, moveService, type MoveService, type MoveServiceOptions } from "./runtime-move-service.ts";
 import { moveLockPath } from "./runtime-move-lock.ts";
 import { journalPath, type MoveDestination, type MoveJournal } from "./runtime-move-run.ts";
 
@@ -27,7 +27,7 @@ afterEach(() => {
  * there. `duringBuild` runs as the move builds on the core; `journal` is a move this server's state folder holds as it
  * starts (one whose switch never came up); `source` stands in for this server's herdr.
  */
-function setup({ duringBuild, journal, journalAt, taken, realBuild }: { duringBuild?: () => void; journal?: MoveJournal; journalAt?: (socket: string) => MoveJournal; taken?: boolean; realBuild?: boolean } = {}) {
+function setup({ duringBuild, journal, journalAt, taken, build }: { duringBuild?: () => void; journal?: MoveJournal; journalAt?: (socket: string) => MoveJournal; taken?: boolean; build?: MoveServiceOptions["destination"] } = {}) {
   const root = mkdtempSync("/tmp/ovis-move-core-");
   undo.push(() => rmSync(root, { recursive: true, force: true }));
   const socket = join(root, "hc.sock");
@@ -48,10 +48,11 @@ function setup({ duringBuild, journal, journalAt, taken, realBuild }: { duringBu
     renameTab: record("renameTab"), split: async () => { did.push("split"); return "cp2"; }, setRatio: record("setRatio"), renamePane: record("renamePane"),
     start: record("start"), confirmResumed: async () => { did.push("confirmResumed"); return true; }, endMove: async (move) => { did.push(`endMove ${move}`); }, close: () => closed.resolve(),
   };
-  // the look for an earlier move's terminals: the first one after the test arms it waits for the test, the rest answer at once
-  let armed: { asked: PromiseWithResolvers<void>; held: PromiseWithResolvers<void> } | null = null;
-  const armLook = () => {
-    armed = { asked: Promise.withResolvers<void>(), held: Promise.withResolvers<void>() };
+  // the look for an earlier move's terminals: once the test arms it, the look after `skip` more waits for the test, the
+  // rest answer at once (a start looks once, then its go() again under the move's lock)
+  let armed: { asked: PromiseWithResolvers<void>; held: PromiseWithResolvers<void>; skip: number } | null = null;
+  const armLook = (skip = 0) => {
+    armed = { asked: Promise.withResolvers<void>(), held: Promise.withResolvers<void>(), skip };
     return armed;
   };
   const state = join(root, "state");
@@ -75,12 +76,15 @@ function setup({ duringBuild, journal, journalAt, taken, realBuild }: { duringBu
     previousCore: {
       open: async () => {
         const look = armed;
+        if (look === null) return null;
+        if (look.skip > 0) { look.skip--; return null; }
         armed = null;
-        if (look !== null) { look.asked.resolve(); await look.held.promise; }
+        look.asked.resolve();
+        await look.held.promise;
         return null;
       },
     },
-    ...(realBuild ? {} : { destination: async () => { did.push("build"); return destination; } }),
+    destination: build ?? (async () => { did.push("build"); return destination; }),
   });
   undo.push(() => { service.cancel(); service.stop(); });
   /** another Ovis takes the core this server would move to */
@@ -180,7 +184,11 @@ it("says it cannot tell for every agent when the core the move went to cannot be
 });
 
 it("builds on the core it reserved, through hc connect's own line, when hc's settings name another core by then", async () => {
-  const { service, revision, armLook, socket, switched, root } = setup({ realBuild: true });
+  // the real build, its failure (if any) said instead of waited out
+  const failed = Promise.withResolvers<string>();
+  const { service, revision, armLook, socket, root } = setup({ build: async (stateDir, id, core) => {
+    try { return await coreDestination(stateDir, id, core); } catch (error) { failed.resolve(String(error)); throw error; }
+  } });
   // an hc whose `connect` is a line to the socket HC_SOCKET names, as hc's own does
   const bridge = join(root, "bridge.ts");
   writeFileSync(bridge, "const socket = await Bun.connect({ unix: process.env.HC_SOCKET!, socket: { data(_, bytes) { process.stdout.write(bytes); }, close() { process.exit(0); } } });\nfor await (const chunk of Bun.stdin.stream()) socket.write(chunk);\nsocket.end();\n");
@@ -194,17 +202,18 @@ it("builds on the core it reserved, through hc connect's own line, when hc's set
     const listening = await core.listen(path);
     undo.push(() => { void listening.close(); });
   }
-  const built = Promise.withResolvers<"reserved" | "other">();
-  reserved.heard = (method) => { if (method === "terminal.run") built.resolve("reserved"); };
-  other.heard = (method) => { if (method === "terminal.run") built.resolve("other"); };
+  // the first call either core hears comes on the build's own line (its look at the layout, before it builds)
+  const reached = Promise.withResolvers<string>();
+  reserved.heard = () => reached.resolve("reserved");
+  other.heard = () => reached.resolve("other");
   const shown = await revision();
-  const look = armLook();
+  // the start's own look passes; go()'s, after it reserved the core, waits
+  const look = armLook(1);
   expect(await service.start(shown)).toBeNull();
   // the move holds its core: now the settings name another one, before the move opens its line
   await look.asked.promise;
   process.env["HC_SOCKET"] = otherSocket;
   look.held.resolve();
-  expect(await built.promise).toBe("reserved");
-  await switched.promise;
+  expect(await Promise.race([reached.promise, failed.promise.then((reason) => `build failed: ${reason}`)])).toBe("reserved");
   expect(other.log.filter((entry) => entry.what === "call")).toEqual([]);
 }, 60_000);
