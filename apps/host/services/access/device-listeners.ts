@@ -15,7 +15,10 @@ export interface ListenerPorts {
   rawGated(): boolean;
   assertWritable(): void;
   save(devices: StoredDevice[], gateClosedAt?: string | null): void;
-  /** drops the code pending, with nobody told (DevicePairing.voidPending) */
+  /**
+   * drops the code pending (DevicePairing.voidPending): its end is told to the pairing-end listeners (onPairingEnded) in
+   * this same turn, before closeGate returns; only the gate listeners are told later (tellGateClosed)
+   */
   voidPending(): void;
   joinedRows(): Pick<AccountRowSource, "row"> | null;
 }
