@@ -39,11 +39,11 @@ try {
   child = Bun.spawn([server, "remote"], { env, stdout: "inherit", stderr: "inherit" });
   const { createHash } = await import("node:crypto");
   const socket = join(xdg, "herdr/sessions/smoke/herdr.sock");
-  const described = join(home, ".config/herdr-web-ui/bridges", createHash("sha256").update(socket).digest("hex") + ".json");
+  const described = join(home, ".ovis/bridges", createHash("sha256").update(socket).digest("hex") + ".json");
   let descriptor: { port: number; token: string } | undefined;
   for (let i = 0; i < 400; i++) { try { descriptor = JSON.parse(readFileSync(described, "utf8")); break; } catch { await Bun.sleep(100); } }
   if (!descriptor) {
-    for (const log of [join(home, ".config/herdr-web-ui/bridges/herdr.log"), join(xdg, "herdr/sessions/smoke/herdr-server.log")]) {
+    for (const log of [join(home, ".ovis/bridges/herdr.log"), join(xdg, "herdr/sessions/smoke/herdr-server.log")]) {
       console.error(`--- ${log}\n${existsSync(log) ? readFileSync(log, "utf8").slice(-4000) : "(missing)"}`);
     }
   }
