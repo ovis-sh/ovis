@@ -90,7 +90,7 @@
         },
         {
           "path": "apps/host/services/machines/bridge-pins.ts",
-          "contains": "openSync(file, \"wx\""
+          "contains": "openSync(file, \"wx+\""
         },
         {
           "path": "apps/host/services/machines/bridge-pins.ts",
