@@ -15,10 +15,10 @@ export interface AgentInfo {
   agent_session?: AgentSessionInfo | null;
   agent_status: AgentStatus;
   completion_seq?: number | null;
-  cwd?: string | null | undefined;
+  cwd?: string | null;
   display_agent?: string | null;
   focused: boolean;
-  foreground_cwd?: string | null | undefined;
+  foreground_cwd?: string | null;
   interactive_ready?: boolean;
   launch_pending?: boolean;
   name?: string | null;

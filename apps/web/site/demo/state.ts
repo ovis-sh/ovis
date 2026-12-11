@@ -114,7 +114,8 @@ export function addAgent(pane: Pane): void {
   const snap = snapshot();
   if (!pane.agent || !agentTemplate || snap.agents.some((agent) => agent.pane_id === pane.pane_id)) return;
   snap.agents.push({ ...structuredClone(agentTemplate), pane_id: pane.pane_id, tab_id: pane.tab_id, workspace_id: pane.workspace_id, terminal_id: pane.terminal_id,
-    agent: pane.agent, agent_status: pane.agent_status, cwd: pane.cwd, foreground_cwd: pane.foreground_cwd, state_change_seq: nextStateSeq() });
+    // AgentInfo is pinned to herdr's own type (apps/host/herdr/legacy/herdr-api.compat.test.ts); a pane's unset cwd is left out of the JSON either way
+    agent: pane.agent, agent_status: pane.agent_status, cwd: pane.cwd as string | null, foreground_cwd: pane.foreground_cwd as string | null, state_change_seq: nextStateSeq() });
 }
 
 export const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -409,7 +410,7 @@ export const orderControl = {
   moves: [] as (() => void)[],
   verifyMode: "answer" as VerifyMode,
   verifies: [] as { machineId: string; release(mode?: VerifyMode): void }[],
-  log: [] as { kind: string; machine_id?: string; epoch?: string; seq?: number; at: number }[],
+  log: [] as { kind: string; machine_id?: string; epoch?: string | undefined; seq?: number | undefined; at: number }[],
 };
 export function note(kind: string, detail: { machine_id?: string; epoch?: string | undefined; seq?: number | undefined } = {}): void {
   orderControl.log.push({ kind, ...detail, at: orderControl.log.length });
