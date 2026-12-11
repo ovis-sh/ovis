@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assetsFor, ensureBuiltClient, runClientDir } from "./built-client.ts";
@@ -38,6 +39,8 @@ if (process.env.FIXTURE_BUILD_HANGS) {
   const out = process.argv[process.argv.indexOf("--outDir") + 1];
   fs.mkdirSync(out, { recursive: true });
   fs.writeFileSync(out + "/partial", "");
+  // the write end of the test's pipe, held until this process has exited
+  if (process.env.FIXTURE_BUILD_ALIVE) globalThis.alive = fs.openSync(process.env.FIXTURE_BUILD_ALIVE, "w");
   fs.writeFileSync(process.env.FIXTURE_BUILD_HANGS, String(process.pid));
   setInterval(() => fs.writeFileSync(out + "/partial", String(Date.now())), 50);
 }
@@ -219,25 +222,46 @@ describe("ensureBuiltClient", () => {
   /** A script's own SIGTERM handler, which says so and then shuts down as it chooses: on the test's go, exit 7. */
   const ownShutdown = `process.once("SIGTERM", () => { console.log("SHUTTING DOWN"); process.stdin.once("data", () => process.exit(7)); });`;
   const helper = JSON.stringify(join(import.meta.dir, "built-client.ts"));
+  /**
+   * A pipe the fixture's hanging build holds open for writing (FIXTURE_BUILD_ALIVE): `ended` settles on its end of file,
+   * which comes only once that process has exited and its descriptors are closed.
+   */
+  function buildEnds(): { path: string; ended: Promise<void> } {
+    const path = join(temp("ovis-built-client-alive-"), "build.alive");
+    const made = spawnSync("mkfifo", [path], { encoding: "utf8" });
+    if (made.status !== 0) throw new Error(`mkfifo ${path}: ${made.stderr}`);
+    const ended = (async () => {
+      // opening the read end waits for the build to open its write end
+      const reader = await open(path, "r");
+      try {
+        const buffer = Buffer.alloc(64);
+        while ((await reader.read(buffer, 0, buffer.length, null)).bytesRead > 0);
+      } finally {
+        await reader.close();
+      }
+    })();
+    return { path, ended };
+  }
 
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     it(`stops its build first when ${signal} ends the run mid-build, then removes the folder, and still ends by it`, async () => {
       const { root } = checkout();
       const tmp = temp("ovis-built-client-tmp-");
       const pidFile = join(temp("ovis-built-client-pid-"), "vite.pid");
+      const build = buildEnds();
       const code = `import { ensureBuiltClient } from ${helper}; await ensureBuiltClient("mid-build", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} });`;
-      const { child } = await startedUntil(code, root, fixtureEnv({ FIXTURE_BUILD_HANGS: pidFile }), /building the web client/);
+      const { child } = await startedUntil(code, root, fixtureEnv({ FIXTURE_BUILD_HANGS: pidFile, FIXTURE_BUILD_ALIVE: build.path }), /building the web client/);
       // the build has written part of its folder and goes on writing
       const pidDir = join(pidFile, "..");
       await new Promise<void>((resolve) => {
         const watcher = watch(pidDir, () => { if (existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "") { watcher.close(); resolve(); } });
         if (existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "") { watcher.close(); resolve(); }
       });
-      const vite = Number(readFileSync(pidFile, "utf8"));
       child.kill(signal);
       await child.exited;
       expect(child.signalCode).toBe(signal);
-      expect(() => process.kill(vite, 0)).toThrow();
+      // the pipe ends once the build has exited, killed or not yet reaped: a pid's signal test would pass a zombie
+      await build.ended;
       expect(readdirSync(tmp)).toEqual([]);
     }, 60_000);
   }
@@ -246,19 +270,20 @@ describe("ensureBuiltClient", () => {
     const { root } = checkout();
     const tmp = temp("ovis-built-client-tmp-");
     const pidFile = join(temp("ovis-built-client-pid-"), "vite.pid");
+    const build = buildEnds();
     const code = `import { ensureBuiltClient } from ${helper}; await ensureBuiltClient("stubborn", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} });`;
-    const { child } = await startedUntil(code, root, fixtureEnv({ FIXTURE_BUILD_HANGS: pidFile, FIXTURE_BUILD_IGNORES_TERM: "1" }), /building the web client/);
+    const { child } = await startedUntil(code, root, fixtureEnv({ FIXTURE_BUILD_HANGS: pidFile, FIXTURE_BUILD_IGNORES_TERM: "1", FIXTURE_BUILD_ALIVE: build.path }), /building the web client/);
     const pidDir = join(pidFile, "..");
     await new Promise<void>((resolve) => {
       const watcher = watch(pidDir, () => { if (existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "") { watcher.close(); resolve(); } });
       if (existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "") { watcher.close(); resolve(); }
     });
-    const vite = Number(readFileSync(pidFile, "utf8"));
     child.kill("SIGTERM");
     await child.exited;
     // ended by our SIGTERM, not by the bound's SIGKILL a run waiting on its build forever would meet
     expect(child.signalCode).toBe("SIGTERM");
-    expect(() => process.kill(vite, 0)).toThrow();
+    // the pipe ends once the build has exited, killed or not yet reaped: a pid's signal test would pass a zombie
+    await build.ended;
     expect(readdirSync(tmp)).toEqual([]);
   }, 60_000);
 
@@ -266,8 +291,9 @@ describe("ensureBuiltClient", () => {
     const { root } = checkout();
     const tmp = temp("ovis-built-client-tmp-");
     const pidFile = join(temp("ovis-built-client-pid-"), "vite.pid");
+    const build = buildEnds();
     const code = `${ownShutdown} const { ensureBuiltClient } = await import(${helper}); await ensureBuiltClient("mid-build shutdown", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} });`;
-    const { child, until, go } = await startedUntil(code, root, fixtureEnv({ FIXTURE_BUILD_HANGS: pidFile }), /building the web client/);
+    const { child, until, go } = await startedUntil(code, root, fixtureEnv({ FIXTURE_BUILD_HANGS: pidFile, FIXTURE_BUILD_ALIVE: build.path }), /building the web client/);
     const pidDir = join(pidFile, "..");
     await new Promise<void>((resolve) => {
       const watcher = watch(pidDir, () => { if (existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "") { watcher.close(); resolve(); } });
@@ -283,7 +309,8 @@ describe("ensureBuiltClient", () => {
     await child.exited;
     // its own ending, not a rejected build that ended it first
     expect(child.exitCode).toBe(7);
-    expect(() => process.kill(vite, 0)).toThrow();
+    // the pipe ends once the build has exited, killed or not yet reaped: a pid's signal test would pass a zombie
+    await build.ended;
     expect(readdirSync(tmp)).toEqual([]);
   }, 60_000);
 
