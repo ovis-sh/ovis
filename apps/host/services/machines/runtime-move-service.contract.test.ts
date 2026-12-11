@@ -209,7 +209,7 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
       mkdirSync(work);
       const created = await workspaceCreate({ cwd: work, label: "imported" }, own!.socket);
       const ownPanes = (await sessionSnapshot(own!.socket)).panes.length;
-      const server = createServer({ port: 0, hostname: "127.0.0.1", token: "test-import", stateDir: mkdtempSync(join(root, "import-")), runtimeService, herdrImport: () => own!.socket });
+      const server = createServer({ port: 0, hostname: "127.0.0.1", token: "test-import", stateDir: mkdtempSync(join(root, "import-")), runtimeService, herdrImport: { source: () => own!.socket, core: reservedCore } });
       const headers = { authorization: "Bearer test-import", "content-type": "application/json", "x-herdr-update": "1" };
       const url = `http://127.0.0.1:${server.port}/api/runtime/move`;
       const read = async () => (await (await fetch(url, { headers })).json()) as Extract<MovePlanResponse, { available: true }> & { mode?: string };

@@ -210,6 +210,33 @@ describe("runMove, the desktop app's import", () => {
     // the server serves that core already: the import is done there, never interrupted
     expect(journalStatus(settleJournal(dir, PORT, "herdr-core"))).toEqual({ state: "done" });
   });
+
+  const shellsOnly: MovePlan = { ...plan, panes: plan.panes.map((pane) => ({ ...pane, verdict: { kind: "shell" } })) };
+
+  it("says what may still run on the destination when its build fails and the move's terminals cannot be ended there", async () => {
+    const dir = stateDir();
+    const { world, source, destination, options } = fakes();
+    const { switchRuntime: _switch, ...imports } = options;
+    destination.split = async () => { throw new Error("split failed"); };
+    destination.endMove = async () => { throw new Error("terminals still running"); };
+    const journal = await runMove(dir, PORT, "i2", shellsOnly, source, destination, imports);
+    expect([journal.state, journal.reason]).toEqual(["rolled_back", "failed: split failed"]);
+    expect(world.calls).toContain("core workspace ovis /a");
+    // no agent was ended in the source, and still the result names what was left on the destination
+    expect(journal.ended).toEqual([]);
+    expect(journalStatus(journal)).toEqual({ state: "rolled_back", reason: "failed: split failed", left: [], uncleared: true });
+  });
+
+  it("types and starts nothing through a read-only source: an agent to end stops the run before anything is built", async () => {
+    const dir = stateDir();
+    const { world, source, destination, options } = fakes();
+    const { switchRuntime: _switch, ...imports } = options;
+    const { sendExit: _exit, start: _start, ...readOnly } = source;
+    const journal = await runMove(dir, PORT, "i3", plan, readOnly, destination, imports);
+    expect([journal.state, journal.reason]).toEqual(["rolled_back", "read_only"]);
+    expect(journal.ended).toEqual([]);
+    expect(world.calls.filter((call) => call.startsWith("herdr") || call.startsWith("core workspace"))).toEqual([]);
+  });
 });
 
 describe("settleJournal", () => {

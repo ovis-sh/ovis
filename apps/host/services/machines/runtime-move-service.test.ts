@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import type { MovePane, MovePlan } from "../../../../packages/protocol/runtime-move.ts";
 import { HerdrError } from "../../herdr/client.ts";
-import { herdrSource, sameShape } from "./runtime-move-service.ts";
+import { herdrSource, importSource, sameShape } from "./runtime-move-service.ts";
 
 const plan = (panes: MovePane[]): MovePlan => ({ ready: true, revision: "r", workspaces: [{ workspace_id: "w1", name: "ovis", tabs: [{ tab_id: "t1", name: "1", root: { pane: "a" } }] }], panes });
 const shown = plan([
@@ -18,6 +18,12 @@ it("lets a waiting move go only when what was shown is what moves", () => {
   const waited = plan([{ pane_id: "a", cwd: "/a", name: null, verdict: { kind: "needs_you", agent: "copilot" } }, shown.panes[1]!]);
   expect(sameShape(waited, plan([{ ...waited.panes[0]!, verdict: { kind: "shell" } }, shown.panes[1]!]))).toBe(true);
   expect(sameShape(waited, plan([{ ...waited.panes[0]!, verdict: { kind: "resume", agent: "copilot" as never, session_id: "s", argv: ["copilot"], ended: true } }, shown.panes[1]!]))).toBe(true);
+});
+
+it("gives the desktop app's import a source that can read herdr and neither type into it nor start anything there", () => {
+  const source = importSource("/home/u/.config/herdr/herdr.sock");
+  expect([typeof source.pane, typeof source.runsConversation, source.sendExit, source.start]).toEqual(["function", "function", undefined, undefined]);
+  expect(source.holdsPending("p1")).toBe(false);
 });
 
 const HELD = Promise.resolve();

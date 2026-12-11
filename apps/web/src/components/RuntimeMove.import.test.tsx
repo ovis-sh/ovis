@@ -80,12 +80,29 @@ test("offers bringing herdr's work in from the herdr TUI row of the desktop app,
   expect(text()).toContain("End it yourself");
 });
 
-test("while it waits, asks the person to close each agent in herdr, and opens no pane the app does not have", async () => {
-  answer = { available: true, mode: "import", plan, status: { state: "waiting", revision: "r" } };
+test("while it waits, leaves herdr's agents and commands to the person: no End, no End all, no pane the app does not have", async () => {
+  const running: MovePlan = { ...plan, panes: [...plan.panes, { pane_id: "p3", cwd: "/w/logs", name: null, verdict: { kind: "busy", reason: "command_running", agent: null, command: "sleep" } }] };
+  answer = { available: true, mode: "import", plan: running, status: { state: "waiting", revision: "r", stopping: [{ pane_id: "p3", force: true }] } };
   await open("Waiting…");
   expect(dialog()?.dataset["view"]).toBe("waiting");
-  expect(text()).toContain("Close each agent marked above in herdr yourself");
-  expect(button("Open the agent's pane")).toBeNull();
+  expect(text()).toContain("sleep running");
+  expect(text()).toContain("End each command and close each agent marked above in herdr yourself");
+  for (const label of ["End", "Force end", "Ending…", "End all and move now", "Open the agent's pane"]) expect(button(label)).toBeNull();
+});
+
+test("shows an interrupted import from the herdr TUI row while herdr is closed", async () => {
+  answer = { available: false, reason: "no_herdr_tui", mode: "import", status: { state: "interrupted", reason: "server_stopped", left: [] } };
+  await open("See the last import…");
+  expect(dialog()?.dataset["view"]).toBe("result");
+  expect(text()).toContain("A server stopped partway");
+  expect(button("Try again")).toBeNull();
+});
+
+test("says what may still run in the app when an import's rollback could not end it", async () => {
+  answer = { available: true, mode: "import", plan, status: { state: "rolled_back", reason: "failed: split failed", left: [], uncleared: true } };
+  await open();
+  expect(dialog()?.dataset["view"]).toBe("result");
+  expect(text()).toContain("Some terminals the import started in the app may still run.");
 });
 
 test("says the work runs in the app once done, and waits for no restart", async () => {

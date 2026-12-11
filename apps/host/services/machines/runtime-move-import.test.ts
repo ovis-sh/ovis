@@ -5,17 +5,18 @@ import type { MovedTerminal } from "./runtime-move-previous.ts";
 import type { HerdrRuntimeFacts } from "../../../../packages/protocol/machines.ts";
 import type { PaneProcessInfo, SessionSnapshot } from "../../../../packages/protocol/runtime-api.ts";
 import type { MovePlanResponse } from "../../../../packages/protocol/runtime-move.ts";
-import { coreEndpoint, takeCoreLock } from "../../herdr-core/core-lock.ts";
-import { moveService, type MoveService } from "./runtime-move-service.ts";
+import { moveService, type MoveService, type MoveServiceOptions } from "./runtime-move-service.ts";
 import { moveLockPath, takeMoveLock } from "./runtime-move-lock.ts";
+import { herdrImportSocket } from "./runtime-move.ts";
 import type { MoveDestination } from "./runtime-move-run.ts";
 
 /**
- * The desktop app's import of herdr's work: the plan of herdr's own session, built on the core the app's server serves
- * (and holds), with no runtime switch at the end. On that core an earlier import's terminals are the person's work.
+ * The desktop app's import of herdr's work: the plan of herdr's own session, built on the core the app's server holds,
+ * with no runtime switch at the end. herdr is only read; on the app's core an earlier import's terminals are the
+ * person's work.
  */
 const facts: HerdrRuntimeFacts = { serving: "herdr-core", source: "env", tui: { installed: true, running: true }, app_installed: false, switch_to: null, locked: "desktop" };
-const saved = { HC_SOCKET: process.env["HC_SOCKET"], OVIS_HC_ENV: process.env["OVIS_HC_ENV"] };
+const saved = { HC_SOCKET: process.env["HC_SOCKET"], OVIS_HC_ENV: process.env["OVIS_HC_ENV"], XDG_CONFIG_HOME: process.env["XDG_CONFIG_HOME"] };
 const undo: (() => void)[] = [];
 afterEach(() => {
   for (const step of undo.splice(0).reverse()) step();
@@ -23,26 +24,48 @@ afterEach(() => {
 });
 
 const shell = (id: string, cwd: string) => ({ pane_id: id, tab_id: "t1", workspace_id: "w1", cwd, agent: null, agent_status: "unknown" });
+/** a socket something listens on, as herdr's is while it runs */
+const listening = (path: string) => {
+  mkdirSync(join(path, ".."), { recursive: true });
+  const server = Bun.listen({ unix: path, socket: { data() {} } });
+  undo.push(() => server.stop(true));
+};
 
-/**
- * herdr's session (a shell, and an idle Claude Code when `agent`), the app's core, and what the import did. `earlier`:
- * terminals an earlier import labeled on that core; `herdr`: whether herdr's socket is on the PC.
- */
-function setup({ agent = false, earlier = [], herdr = true }: { agent?: boolean; earlier?: MovedTerminal[]; herdr?: boolean } = {}) {
-  const root = mkdtempSync("/tmp/ovis-move-import-");
-  undo.push(() => rmSync(root, { recursive: true, force: true }));
-  const core = join(root, "hc.sock");
-  process.env["HC_SOCKET"] = core;
+interface Setup {
+  /** an idle Claude Code beside the shell */
+  agent?: boolean;
+  /** the shell runs `sleep` in front */
+  command?: boolean;
+  /** terminals an earlier import labeled on the app's core */
+  earlier?: MovedTerminal[];
+  /** herdr's socket as discovery finds it now (null: none on the PC); default, one fixed socket */
+  source?: (root: string) => () => string | null;
+  /** the core this server holds (null: none), default `<root>/held.sock` */
+  held?: (root: string) => string | null;
+  /** where the move builds, in place of the stand-in */
+  build?: MoveServiceOptions["destination"];
+  port?: number;
+  root?: string;
+}
+
+/** herdr's session, the app's core, and what the import did */
+function setup({ agent = false, command = false, earlier = [], source, held, build, port = 0, root: given }: Setup = {}) {
+  const root = given ?? mkdtempSync("/tmp/ovis-move-import-");
+  if (given === undefined) undo.push(() => rmSync(root, { recursive: true, force: true }));
+  // hc's own settings name another core than the one this server holds: the import never reads them
+  process.env["HC_SOCKET"] = join(root, "settings-core.sock");
   delete process.env["OVIS_HC_ENV"];
-  const herdrSocket = join(root, "herdr", "herdr.sock");
-  mkdirSync(join(root, "herdr"));
+  const fixed = join(root, "herdr", "herdr.sock");
+  mkdirSync(join(root, "herdr"), { recursive: true });
+  const heldCore = held ? held(root) : join(root, "held.sock");
   const panes = [shell("p1", root), ...agent ? [{ pane_id: "p2", tab_id: "t1", workspace_id: "w1", cwd: root, agent: "claude", agent_status: "idle" }] : []];
   const snapshot = { workspaces: [{ workspace_id: "w1", label: "web" }], tabs: [{ tab_id: "t1", workspace_id: "w1", label: "1", number: 1 }], layouts: [], agents: [], panes } as unknown as SessionSnapshot;
   const did: string[] = [];
   const record = (what: string) => async () => { did.push(what); };
   const closed = Promise.withResolvers<void>();
-  /** the core each build was given */
+  /** the core each build was given, and each look for an earlier import's terminals was asked of */
   const built: string[] = [];
+  const looked: (string | undefined)[] = [];
   const destination: MoveDestination & { close: () => void } = {
     appArranged: async () => false,
     createWorkspace: async () => { did.push("createWorkspace"); return { workspaceId: "cw", tabId: "ct", paneId: "cp" }; },
@@ -50,61 +73,95 @@ function setup({ agent = false, earlier = [], herdr = true }: { agent?: boolean;
     renameTab: record("renameTab"), split: async () => { did.push("split"); return "cp2"; }, setRatio: record("setRatio"), renamePane: record("renamePane"),
     start: record("start"), confirmResumed: async () => true, endMove: async (move) => { did.push(`endMove ${move}`); }, close: () => closed.resolve(),
   };
-  const state = join(root, "state");
+  // the shell's own group in front, or `sleep`'s (group 20) when a command runs
+  const info = (command ? { shell_pid: 10, foreground_process_group_id: 20, foreground_processes: [{ pid: 20, name: "sleep" }] } : { shell_pid: 10, foreground_process_group_id: 10 }) as PaneProcessInfo;
   const service: MoveService = moveService({
-    stateDir: state, port: 0, serving: () => "herdr-core", facts: () => facts, stores: {},
+    stateDir: join(root, "state"), port, serving: () => "herdr-core", facts: () => facts, stores: {},
     // this server's own panes: an import never asks them about herdr's, whose input box it cannot read
     holdsPending: () => false, lane: (_pane, task) => Promise.resolve(task()), settleAfterTyping: async () => {}, inputEmpty: async () => true,
     switchRuntime: () => { did.push("switchRuntime"); return null; }, accepted: () => true, switching: () => false,
     // the lock a move of this server's own runtime would take: an import takes herdr's
     lock: { path: moveLockPath(join(root, "own.sock")) },
-    importFrom: () => herdr ? herdrSocket : null,
-    stopDeps: { snapshot: async () => snapshot, processInfo: async () => ({ shell_pid: 10, foreground_process_group_id: 10 }) as PaneProcessInfo, sendKeys: async () => { did.push("sendKeys"); }, signalGroup: () => { did.push("signalGroup"); }, ownGroup: async () => null, terminalGroup: async () => null },
+    importFrom: { source: source ? source(root) : () => fixed, core: () => heldCore },
+    stopDeps: { snapshot: async () => snapshot, processInfo: async () => info, sendKeys: async () => { did.push("sendKeys"); }, signalGroup: () => { did.push("signalGroup"); }, ownGroup: async () => 5, terminalGroup: async () => 20 },
     previousCore: {
-      open: async () => earlier.length === 0 ? null : { moved: async () => earlier, get: async () => null, kill: async (address) => { did.push(`kill ${address}`); }, close: () => {} },
+      open: async (at) => {
+        looked.push(at);
+        return earlier.length === 0 ? null : { moved: async () => earlier, get: async () => null, kill: async (address) => { did.push(`kill ${address}`); }, close: () => {} };
+      },
     },
-    destination: async (_state, _id, at) => { built.push(at); did.push("build"); return destination; },
+    destination: build ?? (async (_state, _id, at) => { built.push(at); did.push("build"); return destination; }),
   });
   undo.push(() => { service.cancel(); service.stop(); });
   const read = async () => await service.read();
   const revision = async () => ((await read()) as Extract<MovePlanResponse, { available: true }>).plan.revision;
-  return { service, did, read, revision, closed, built, core, herdrSocket, state, root };
+  return { service, did, read, revision, closed, built, looked, heldCore, fixed, root };
 }
 
-it("answers herdr's own plan as an import, builds it on the core this server serves and holds, and switches nothing", async () => {
-  const { service, did, read, revision, closed, built, core } = setup();
-  // this server serves that core, so it holds the core's lock (core-lock.ts) for its whole life
-  const held = takeCoreLock(coreEndpoint(core));
-  if (held === null) throw new Error("the core's lock was taken already");
-  undo.push(held);
-  const shown = await read();
-  expect(shown).toMatchObject({ available: true, mode: "import", status: { state: "idle" } });
+it("answers herdr's own plan as an import, builds it on the core this server holds, and switches nothing", async () => {
+  const { service, did, read, revision, closed, built, looked, heldCore } = setup();
+  expect(await read()).toMatchObject({ available: true, mode: "import", status: { state: "idle" } });
   expect(await service.start(await revision())).toBeNull();
   await closed.promise;
-  expect(built).toEqual([coreEndpoint(core).path]);
+  expect(built).toEqual([heldCore]);
+  expect(looked.every((at) => at === heldCore)).toBe(true);
   expect(did).toContain("createWorkspace");
   expect(did).not.toContain("switchRuntime");
   expect((await read()).status).toEqual({ state: "done" });
 });
 
+it("builds on the core the server holds when hc's config names another one after startup", async () => {
+  const root = mkdtempSync("/tmp/ovis-move-import-config-");
+  undo.push(() => rmSync(root, { recursive: true, force: true }));
+  const { service, revision, closed, built, looked, heldCore } = setup({ root });
+  // the person points hc's config.toml at another core while the app serves the first
+  delete process.env["HC_SOCKET"];
+  process.env["XDG_CONFIG_HOME"] = join(root, "xdg");
+  mkdirSync(join(root, "xdg", "herdr-core"), { recursive: true });
+  writeFileSync(join(root, "xdg", "herdr-core", "config.toml"), `socket = "${join(root, "other-core.sock")}"\n`);
+  expect(await service.start(await revision())).toBeNull();
+  await closed.promise;
+  expect(built).toEqual([heldCore]);
+  expect(looked.length).toBeGreaterThan(0);
+  expect(looked.every((at) => at === heldCore)).toBe(true);
+});
+
+it("refuses an import while the server holds no core, before anything is read on a core or built", async () => {
+  const { service, did, revision, looked } = setup({ held: () => null });
+  expect(await service.start(await revision())).toBe("core_not_held");
+  expect(did).toEqual([]);
+  expect(looked).toEqual([]);
+});
+
 it("types nothing into herdr's agents: an idle one is the person's to close, and the import waits for it", async () => {
-  const { service, did, read, revision, herdrSocket } = setup({ agent: true });
+  const { service, did, read, revision, fixed } = setup({ agent: true });
   const answer = await read() as Extract<MovePlanResponse, { available: true }>;
   expect(answer.plan.panes.find((pane) => pane.pane_id === "p2")?.verdict).toEqual({ kind: "needs_you", agent: "claude" });
   expect(answer.plan.ready).toBe(false);
   expect(await service.start(await revision())).toBeNull();
   expect((await read()).status.state).toBe("waiting");
   // the wait holds the move's lock of herdr's own session: an Ovis serving that herdr cannot move it meanwhile
-  expect(await takeMoveLock(moveLockPath(herdrSocket))).toBeNull();
+  expect(await takeMoveLock(moveLockPath(fixed))).toBeNull();
   expect(did).toEqual([]);
 });
 
+it("refuses End, Force end and End all while an import waits on a command in herdr, and nothing reaches herdr", async () => {
+  const { service, did, read, revision } = setup({ command: true });
+  expect(await service.start(await revision())).toBeNull();
+  expect((await read()).status.state).toBe("waiting");
+  expect(await service.stopPane("p1", false, "sleep")).toBe("read_only");
+  expect(await service.stopPane("p1", true, "sleep")).toBe("read_only");
+  expect(await service.prepareStopAll()).toBe("read_only");
+  expect(await service.stopAll("any")).toBe("read_only");
+  expect(did).toEqual([]);
+  expect((await read()).status.state).toBe("waiting");
+});
+
 it("never offers to end an earlier import's terminals, which are the person's work in the app, and builds no second copy beside them", async () => {
-  const shell: MovedTerminal = { address: "t-1", argv: ["/bin/bash"], created_ms: 1, cwd: "/w", pid: 42, foreground: { pid: 42, name: "bash", argv: ["/bin/bash"], cwd: "/w" }, labels: { "ovis.move": "earlier" }, state: "live" } as MovedTerminal;
-  const { service, did, read, revision, state } = setup({ earlier: [shell] });
-  // the earlier import is this server's own: its journal names it
-  mkdirSync(state, { recursive: true });
-  writeFileSync(join(state, "runtime-move-0.json"), JSON.stringify({ id: "earlier", state: "done", ended: [], left: [] }));
+  const live: MovedTerminal = { address: "t-1", argv: ["/bin/bash"], created_ms: 1, cwd: "/w", pid: 42, foreground: { pid: 42, name: "bash", argv: ["/bin/bash"], cwd: "/w" }, labels: { "ovis.move": "earlier" }, state: "live" } as MovedTerminal;
+  const { service, did, read, revision, root } = setup({ earlier: [live] });
+  mkdirSync(join(root, "state"), { recursive: true });
+  writeFileSync(join(root, "state", "runtime-move-import.json"), JSON.stringify({ id: "earlier", state: "done", ended: [], left: [] }));
   const answer = await read();
   expect(answer).toMatchObject({ available: true, mode: "import" });
   expect("previous" in answer).toBe(false);
@@ -114,7 +171,67 @@ it("never offers to end an earlier import's terminals, which are the person's wo
 });
 
 it("is not offered while herdr's socket is not on this PC", async () => {
-  const { service, read } = setup({ herdr: false });
+  const { service, read } = setup({ source: () => () => null });
   expect(await read()).toEqual({ available: false, reason: "no_herdr_tui", mode: "import", status: { state: "idle" } });
   expect(await service.start("any")).toBe("unavailable");
+});
+
+/** herdr's sockets as discovery reads them: the fallback ~/.config/herdr first, then its config folder's, which wins */
+function twoSources(root: string) {
+  const env = { HOME: join(root, "home"), XDG_CONFIG_HOME: join(root, "xdg") };
+  const fallback = join(root, "home", ".config", "herdr", "herdr.sock");
+  const preferred = join(root, "xdg", "herdr", "herdr.sock");
+  listening(fallback);
+  return { discover: () => herdrImportSocket(env, "linux"), fallback, preferred };
+}
+
+it("drops a waiting import whose herdr discovery now finds elsewhere, and never follows it there", async () => {
+  const root = mkdtempSync("/tmp/ovis-move-import-src-");
+  undo.push(() => rmSync(root, { recursive: true, force: true }));
+  const sources = twoSources(root);
+  const { service, did, read, revision } = setup({ root, agent: true, source: () => sources.discover });
+  expect(await service.start(await revision())).toBeNull();
+  expect((await read()).status.state).toBe("waiting");
+  expect(await takeMoveLock(moveLockPath(sources.fallback))).toBeNull();
+  // herdr's config folder now has its socket: discovery would pick it
+  listening(sources.preferred);
+  expect((await read()).status).toMatchObject({ state: "rolled_back", reason: "source_changed" });
+  // the fallback's lock is let go of; the preferred folder's was never taken
+  const fallbackLock = await takeMoveLock(moveLockPath(sources.fallback));
+  expect(fallbackLock).not.toBeNull();
+  fallbackLock?.release();
+  const preferredLock = await takeMoveLock(moveLockPath(sources.preferred));
+  expect(preferredLock).not.toBeNull();
+  preferredLock?.release();
+  expect(did).toEqual([]);
+});
+
+it("refuses a start whose plan was read from the herdr discovery found before", async () => {
+  const root = mkdtempSync("/tmp/ovis-move-import-src2-");
+  undo.push(() => rmSync(root, { recursive: true, force: true }));
+  const sources = twoSources(root);
+  const { service, did, revision } = setup({ root, source: () => sources.discover });
+  const shown = await revision();
+  listening(sources.preferred);
+  expect(await service.start(shown)).toBe("plan_changed");
+  expect(did).toEqual([]);
+});
+
+it("keeps an interrupted import for the next server on another port, and shows it while herdr is closed", async () => {
+  const root = mkdtempSync("/tmp/ovis-move-import-rec-");
+  undo.push(() => rmSync(root, { recursive: true, force: true }));
+  // the first server stops while it builds: its build never answers
+  const building = Promise.withResolvers<void>();
+  const stuck: MoveDestination & { close: () => void } = {
+    appArranged: async () => false, createWorkspace: () => { building.resolve(); return new Promise<never>(() => {}); },
+    createTab: () => new Promise<never>(() => {}), renameTab: async () => {}, split: () => new Promise<never>(() => {}), setRatio: async () => {}, renamePane: async () => {},
+    start: async () => {}, confirmResumed: async () => true, endMove: async () => {}, close: () => {},
+  };
+  const first = setup({ root, port: 4100, build: async () => stuck });
+  expect(await first.service.start(await first.revision())).toBeNull();
+  await building.promise;
+  first.service.stop();
+  // the app comes back on another port, with herdr closed
+  const next = setup({ root, port: 4200, source: () => () => null });
+  expect(await next.read()).toMatchObject({ available: false, reason: "no_herdr_tui", mode: "import", status: { state: "interrupted", reason: "server_stopped" } });
 });
