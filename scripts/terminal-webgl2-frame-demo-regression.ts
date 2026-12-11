@@ -255,6 +255,23 @@ await withDemoBrowser({
     console.log(`PASS WebGL2 selection parity with DOM: blank ${gl.blankCell.join(",")}, red ${gl.redCell.join(",")}, outside ${gl.outside.join(",")}, ink ${gl.ink.join(",")} vs DOM ${dom.ink.join(",")}`);
   }
   {
+    // a pane that needs what the backdrop does not draw yet drops to DOM alone, and says why: a Kitty picture placed
+    // above the text (z 0) keeps WebGL2, one placed under the text (z -1) cannot sit under backdrop text
+    const page = await open(browser, port, prefix, "webgl2");
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+    const fallback = () => page.evaluate((pane) => document.querySelector(pane)?.getAttribute("data-renderer-fallback") ?? null, PANE);
+    await print(page, `\x1b[2J\x1b[HABOVE \x1b_Gf=100,a=T,i=31,c=2,r=1,z=0;${png}\x1b\\\r\n`, "PICTURE-ABOVE");
+    assert.equal(await kind(page), "webgl2", "fallback: a picture above the text keeps WebGL2");
+    assert.equal(await fallback(), null, "fallback: no reason while the pane draws with WebGL2");
+    await print(page, `BELOW \x1b_Gf=100,a=T,i=32,c=2,r=1,z=-1;${png}\x1b\\\r\n`, "PICTURE-BELOW");
+    await page.waitForFunction((pane) => document.querySelector(pane)?.getAttribute("data-renderer-kind") === "dom", PANE, { timeout: 5000 });
+    assert.equal(await fallback(), "pictures-below-text", "fallback: the pane names why it draws with DOM");
+    await page.locator(`${PANE} .ghostty-row`, { hasText: "PICTURE-BELOW" }).first().waitFor();
+    assert.equal(await page.locator("canvas.ghostty-backdrop").count(), 1, "fallback: the backdrop stays for the panes that still draw on it");
+    console.log("PASS WebGL2 per-pane fallback: a picture under the text drops this pane to DOM with data-renderer-fallback=pictures-below-text");
+    await page.context().close();
+  }
+  {
     const page = await open(browser, port, prefix, null);
     assert.equal(await kind(page), "dom", "unforced: the same software GPU draws with DOM");
     assert.equal(await page.locator("canvas.ghostty-backdrop, .pane-canvas.has-backdrop").count(), 0, "unforced: no backdrop");
