@@ -1,0 +1,109 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LAUNCHER, LAUNCHER_MANIFEST as LAUNCHER_MANIFEST_NAME, sha256 } from "./release-assets.ts";
+import { release } from "./server-release.test-helpers.ts";
+import { checkLauncherManifest, checkManifest, generateKeyPair, MANIFEST, signManifest, SIGNATURE } from "./server-manifest.ts";
+import { candidateVersion, mirrorDocuments, OLDEST_SUPPORTED, probeFrom, swapKey, upgraded } from "./upgrade-probe.ts";
+
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+describe("the release the probe starts from", () => {
+  it("is the oldest supported one unless another is named", () => {
+    expect(probeFrom(undefined)).toBe(OLDEST_SUPPORTED);
+    expect(probeFrom("0.5.16")).toBe("0.5.16");
+    expect(probeFrom("v0.6.0")).toBe("0.6.0");
+  });
+
+  it("refuses a release older than the oldest supported one, a beta and what is no version", () => {
+    expect(() => probeFrom("0.5.14")).toThrow("has no compiled updater");
+    expect(() => probeFrom("0.5.16-beta.1")).toThrow("is not a release version");
+    expect(() => probeFrom("latest")).toThrow("is not a release version");
+  });
+});
+
+describe("the candidate's version", () => {
+  it("is the checkout's, when it is newer than the release the probe starts from", () => {
+    expect(candidateVersion("0.5.16", "0.5.15")).toBe("0.5.16");
+  });
+
+  it("refuses one that is not newer: the old updater would offer nothing", () => {
+    expect(() => candidateVersion("0.5.15", "0.5.15")).toThrow("not newer than v0.5.15");
+    expect(() => candidateVersion("0.5.9", "0.5.15")).toThrow("not newer than v0.5.15");
+  });
+});
+
+describe("the key a downloaded binary trusts", () => {
+  const real = generateKeyPair().publicKey, test = generateKeyPair().publicKey;
+
+  it("is swapped wherever the binary holds it, as one-byte and as two-byte text", () => {
+    const binary = Buffer.concat([Buffer.from(`a${real}b${real}`, "latin1"), Buffer.from(real, "utf16le")]);
+    const swapped = swapKey(binary, real, test);
+    expect(swapped.count).toBe(3);
+    expect(swapped.bytes.length).toBe(binary.length);
+    expect(swapped.bytes.toString("latin1")).not.toContain(real);
+    expect(swapped.bytes.subarray(0, 2 + 2 * real.length).toString("latin1")).toBe(`a${test}b${test}`);
+    expect(swapped.bytes.subarray(2 + 2 * real.length).toString("utf16le")).toBe(test);
+  });
+
+  it("refuses a binary that holds no key to swap, and a key of another length", () => {
+    expect(() => swapKey(Buffer.from("nothing here"), real, test)).toThrow("does not hold the key");
+    expect(() => swapKey(Buffer.from(real), real, `${test}=`)).toThrow("same length");
+  });
+});
+
+describe("the release documents the probe re-signs", () => {
+  function signedRelease(withLauncher: boolean) {
+    const base = mkdtempSync(join(tmpdir(), "ovis-upgrade-probe-"));
+    dirs.push(base);
+    const dir = join(base, "v1.2.3");
+    mkdirSync(dir);
+    if (withLauncher) for (const build of LAUNCHER.builds) writeFileSync(join(dir, LAUNCHER.file(build)), `launcher ${build}\n`);
+    const key = generateKeyPair();
+    release(base, "1.2.3", key.privateKeyPem);
+    const read = (name: string) => readFileSync(join(dir, name));
+    return { dir, key, server: read(MANIFEST), launcher: withLauncher ? read(LAUNCHER_MANIFEST_NAME) : null };
+  }
+  const binary = Buffer.from("the swapped binary");
+
+  it("name the swapped binary for its platform, and verify by the probe's key once signed", () => {
+    const { dir, server, launcher } = signedRelease(true);
+    const documents = mirrorDocuments({ server, launcher }, "linux-x64", binary);
+    writeFileSync(join(dir, MANIFEST), documents.server);
+    writeFileSync(join(dir, LAUNCHER_MANIFEST_NAME), documents.launcher!);
+    const probe = generateKeyPair();
+    signManifest(dir, probe.privateKeyPem);
+    const manifest = checkManifest(documents.server, readFileSync(join(dir, SIGNATURE), "utf8"), probe.publicKey, { version: "1.2.3" });
+    if (typeof manifest === "string") throw new Error(manifest);
+    expect(manifest.assets["linux-x64"]).toEqual({ file: "ovis-server-linux-x64", sha256: sha256(binary), size: binary.length });
+    const before = JSON.parse(server.toString()) as typeof manifest;
+    expect({ ...manifest, assets: { ...manifest.assets, "linux-x64": before.assets["linux-x64"] } }).toEqual(before);
+    const launchers = checkLauncherManifest(documents.launcher!, readFileSync(join(dir, `${LAUNCHER_MANIFEST_NAME}.sig`), "utf8"), { publicKey: probe.publicKey, version: "1.2.3", serverBytes: documents.server });
+    expect(typeof launchers).toBe("object");
+    expect(launchers).toEqual(JSON.parse(launcher!.toString()).assets);
+  });
+
+  it("keep a release without a launcher without one", () => {
+    const { server } = signedRelease(false);
+    expect(mirrorDocuments({ server, launcher: null }, "linux-x64", binary).launcher).toBeNull();
+  });
+
+  it("refuse a manifest that is not in its canonical form", () => {
+    const { server } = signedRelease(false);
+    expect(() => mirrorDocuments({ server: Buffer.from(JSON.stringify(JSON.parse(server.toString()))), launcher: null }, "linux-x64", binary)).toThrow("canonical form");
+  });
+});
+
+describe("the build the server serves", () => {
+  const revision = "a".repeat(40);
+
+  it("counts as the upgrade only with the candidate's version and commit", () => {
+    expect(upgraded({ revision, dirty: false, version: "0.5.16" }, { version: "0.5.16", revision })).toBe(true);
+    expect(upgraded({ revision, version: "0.5.15" }, { version: "0.5.16", revision })).toBe(false);
+    expect(upgraded({ revision: "b".repeat(40), version: "0.5.16" }, { version: "0.5.16", revision })).toBe(false);
+    expect(upgraded({ version: "0.5.16" }, { version: "0.5.16", revision })).toBe(false);
+    expect(upgraded(null, { version: "0.5.16", revision })).toBe(false);
+  });
+});
