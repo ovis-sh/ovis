@@ -2984,6 +2984,20 @@ describe("the status hub's GJC turn at rest under its background job", () => {
     return g;
   }
 
+  it("shows a wait herdr reports now over GJC's tracked working status in a passive read, pane and agent row (A3-1)", async () => {
+    // Given GJC's own record says its turn is working.
+    const g = await gjcPane(prompt(0));
+    expect(g.last().status).toBe("working");
+    // When herdr now reports the pane waiting on an approval, before any event or refresh tells the tracker.
+    const blocked = { ...pane, agent_status: "blocked" as const, revision: 1 };
+    g.herdrSays(blocked);
+    g.herdrAgents({ pane_id: pane.pane_id, workspace_id: pane.workspace_id, tab_id: pane.tab_id, agent: "gjc", agent_status: "blocked" });
+    // Then a passive read shows the wait in both arrays.
+    const read = await g.status.passiveSnapshot();
+    expect(read.panes.find((row) => row.pane_id === pane.pane_id)?.agent_status).toBe("blocked");
+    expect(read.agents.find((row) => row.pane_id === pane.pane_id)?.agent_status).toBe("blocked");
+  });
+
   it("ends the wait when gjc leaves the pane, herdr telling it before discovery does", async () => {
     // Given a GJC pane at rest on a job.
     const h = await waiting();

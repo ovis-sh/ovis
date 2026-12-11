@@ -568,7 +568,7 @@ describe("jobs that hold a write permission, an environment or a secret", () => 
     ["refuses a secret in a step's condition, an expression without braces", one({ "runs-on": LIGHT, steps: [{ if: "secrets.T != ''", run: "true" }] }), [`x.yml job: runs-on ${JSON.stringify(LIGHT)} with secrets.T`]],
     ["refuses a matrix entry that names the runner axis in another case (GitHub fills os from OS)", one({ "runs-on": "${{ matrix.os }}", permissions: WRITE, strategy: { matrix: { os: ["ubuntu-24.04"], include: [{ OS: "self-hosted" }] } } }), [`x.yml job: runs-on ${JSON.stringify("${{ matrix.os }}")} with contents: write`]],
     ["refuses two matrix axes that differ only in case", one({ "runs-on": "${{ matrix.os }}", permissions: WRITE, strategy: { matrix: { os: ["ubuntu-24.04"], OS: ["ubuntu-24.04"] } } }), [`x.yml job: runs-on ${JSON.stringify("${{ matrix.os }}")} with contents: write`]],
-    ["refuses include written in another case", one({ "runs-on": "${{ matrix.os }}", permissions: WRITE, strategy: { matrix: { os: ["ubuntu-24.04"], Include: [{ os: "self-hosted" }] } } as unknown as AnyJob["strategy"] }), [`x.yml job: runs-on ${JSON.stringify("${{ matrix.os }}")} with contents: write`]],
+    ["refuses include written in another case", one({ "runs-on": "${{ matrix.os }}", permissions: WRITE, strategy: { matrix: { os: ["ubuntu-24.04"], Include: [{ os: "self-hosted" }] } } as unknown as NonNullable<AnyJob["strategy"]> }), [`x.yml job: runs-on ${JSON.stringify("${{ matrix.os }}")} with contents: write`]],
     ["refuses the matrix context in another case: only the exact form is read", one({ "runs-on": "${{ MATRIX.os }}", permissions: WRITE, strategy: { matrix: { os: ["ubuntu-24.04"] } } }), [`x.yml job: runs-on ${JSON.stringify("${{ MATRIX.os }}")} with contents: write`]],
     ["refuses a matrix include key with a character outside ASCII", one({ "runs-on": "${{ matrix.os }}", permissions: WRITE, strategy: { matrix: { os: ["ubuntu-24.04"], include: [{ "o\u017f": "self-hosted" }] } } }), [`x.yml job: runs-on ${JSON.stringify("${{ matrix.os }}")} with contents: write`]],
     ["counts the secrets context spelled with U+017F as a secret reference", one({ "runs-on": LIGHT, env: { T: "${{ \u017fecrets.T }}" } }), [`x.yml job: runs-on ${JSON.stringify(LIGHT)} with \u017fecrets.T, an expression with a character outside ASCII`]],
@@ -796,7 +796,7 @@ describe("a whole-run run (a Pages run, or one whose privileged job takes an art
   });
 
   test("does not throw on a null environment", () => {
-    expect(pagesRoots(withDeploy({ "runs-on": "ubuntu-24.04", environment: null as unknown as AnyJob["environment"] }))).toEqual([]);
+    expect(pagesRoots(withDeploy({ "runs-on": "ubuntu-24.04", environment: null as unknown as NonNullable<AnyJob["environment"]> }))).toEqual([]);
   });
 
   const DOWNLOAD = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333";

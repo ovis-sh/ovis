@@ -1,4 +1,4 @@
-import type { Delivered, FapError, Hello, Json, JsonObject, Link, Result, StopSignal, SubscribeParams } from "../../../../../packages/fap-link/link.ts";
+import type { Delivered, FapError, Json, JsonObject, Link, Result, StopSignal, SubscribeParams } from "../../../../../packages/fap-link/link.ts";
 import type { FapSocketPath, SocketErrorCode, SocketErrorData, SocketHello, Unavailable } from "../../../../../packages/fap-link/socket.ts";
 import type { WebSocketLike } from "../transport.ts";
 
@@ -55,11 +55,12 @@ const SUBSCRIBE_KEYS = ["thread", "from_seq", "from_turn", "replay", "until_idle
  * does). It opens on first use and serves one host until `close()` or until the socket ends; after that it answers
  * `closed` or `lost`, and a fresh link is made for a retry. `opened` tells whether the socket ever opened.
  */
-export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link & { readonly ended: Promise<LinkUnavailable>; opened(): boolean } {
+export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link & { readonly ended: Promise<LinkUnavailable>; opened(): boolean; hello(signal?: StopSignal): Promise<SocketHello> } {
   let socket: WebSocketLike | undefined;
   let wasOpen = false;
   let nextId = 1;
   let greeting: Promise<SocketHello> | undefined;
+  let greeted = false;
   let finished: LinkUnavailable | undefined;
   let markEnded: (why: LinkUnavailable) => void = () => undefined;
   const ended = new Promise<LinkUnavailable>((resolve) => { markEnded = resolve; });
@@ -129,13 +130,28 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
     return { id, answer };
   };
 
-  const hello = (): Promise<SocketHello> => {
+  const closeLink = (): void => {
+    if (finished?.reason === "closed") return;
+    const live = finished === undefined;
+    finished = undefined;
+    finish({ reason: "closed" });
+    if (live) socket?.close(1000, "Closed");
+  };
+
+  const hello = (signal?: StopSignal): Promise<SocketHello> => {
     if (finished?.reason === "closed") return Promise.reject(new LinkUnavailableError({ reason: "closed" }));
+    if (signal?.aborted) {
+      if (!greeted) closeLink();
+      return Promise.reject(new LinkUnavailableError({ reason: "closed" }));
+    }
     greeting ??= (async () => {
       const reply = await request("hello", { versions: [1] }).answer;
+      // a stop that came in the same turn as the reply has closed the link: its greeting is refused, not accepted
+      if (finished?.reason === "closed") throw new LinkUnavailableError({ reason: "closed" });
       if (reply?.result !== undefined) {
         const answered = reply.result as unknown as SocketHello;
         if (answered.wire > WIRE) throw new LinkUnavailableError({ reason: "app_outdated" });
+        greeted = true;
         return answered;
       }
       if (reply?.error?.code === 101 && reply.error.data?.reason !== undefined) {
@@ -144,7 +160,10 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
       if (reply?.error?.code === 3) throw new LinkUnavailableError({ reason: "app_outdated" });
       throw new LinkUnavailableError(finished ?? { reason: "lost" });
     })();
-    return greeting;
+    if (signal === undefined) return greeting;
+    const onAbort = () => { if (!greeted) closeLink(); };
+    signal.addEventListener("abort", onAbort, { once: true });
+    return greeting.finally(() => { signal.removeEventListener("abort", onAbort); });
   };
 
   const call = async (op: string, params: Json, limits?: { readonly signal?: StopSignal }): Promise<Result> => {
@@ -279,15 +298,11 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
   return {
     ended,
     opened: () => wasOpen,
-    hello: hello as () => Promise<Hello>,
+    hello,
     call,
     subscribe,
     async close() {
-      if (finished?.reason === "closed") return;
-      const live = finished === undefined;
-      finished = undefined;
-      finish({ reason: "closed" });
-      if (live) socket?.close(1000, "Closed");
+      closeLink();
     },
   };
 }
