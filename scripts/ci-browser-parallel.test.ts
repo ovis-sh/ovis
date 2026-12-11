@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { processStart } from "./check.ts";
 import { parseLaneLog } from "./ci-flakes.ts";
-import { givenDemoBuild, buildShell, demoOnlyScripts, programName, processName, failureSite, longestFirst, quarantineNote, quarantineStatus, scriptTimeoutSeconds, serialBrowserScripts, shardScripts, stopReport, stopRun } from "./ci-browser-parallel.ts";
+import { givenDemoBuild, prepareClient, buildShell, demoOnlyScripts, programName, processName, failureSite, longestFirst, quarantineNote, quarantineStatus, scriptTimeoutSeconds, serialBrowserScripts, shardScripts, stopReport, stopRun } from "./ci-browser-parallel.ts";
 import { QUARANTINE, QUARANTINE_MAX_DAYS } from "./ci-browser-quarantine.ts";
 import type { StopIo } from "./ci-browser-parallel.ts";
 
@@ -758,5 +758,21 @@ describe("the demo build a run copies", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("prepareClient", () => {
+  it("prepares the web client once for all the scripts that serve it, and hands every worker the same one as OVIS_ASSETS", async () => {
+    let prepared = 0;
+    const ensure = async (): Promise<string> => { prepared++; return "/tmp/ovis-client-run/dist"; };
+    const env = await prepareClient(["scripts/ui-contexts-layout-regression.ts", "scripts/workspace-rows-regression.ts", "scripts/alignment-demo-regression.ts"], ensure);
+    expect(prepared).toBe(1);
+    expect(env).toEqual({ OVIS_ASSETS: "/tmp/ovis-client-run" });
+  });
+
+  it("prepares nothing when no script serves the web client", async () => {
+    let prepared = 0;
+    expect(await prepareClient(["scripts/alignment-demo-regression.ts"], async () => { prepared++; return "/unused/dist"; })).toEqual({});
+    expect(prepared).toBe(0);
   });
 });
