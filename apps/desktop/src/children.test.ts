@@ -8,6 +8,7 @@ import { readSaved } from "../../../packages/protocol/desktop-command-listener.t
 import { processStart, processStartSync, runProcess, windowsProcessQuery, withoutInherited } from "../../../packages/protocol/desktop-process.ts";
 import { RENAMED } from "../../host/platform/legacy-env.ts";
 import { HC_POINTER, selectedHc } from "../../../packages/hc/app-hc.ts";
+import { sessionSocket } from "../../../packages/hc/core-socket.ts";
 import { choosePort, compareVersions, coreEnv, endLeftover, installCore, layout, openLog, portFree, processCommand, serverEnv, startAppCore, startCore, startServer, stopServer, writeSaved } from "./children.ts";
 
 const dirs: string[] = [];
@@ -368,7 +369,7 @@ describe.skipIf(!posix)("startAppCore", () => {
     prior(root);
     const log = openLog(join(root, "ovis.log"));
     await startAppCore(bundledHc(root, 0), join(root, "data"), removable(root, "work"), log);
-    expect(recorded(root)).toBe("work\n");
+    expect(recorded(root)).toBe(`work\n${sessionSocket("work", { env: removable(root, "work") })}\n`);
     await new Promise<void>((resolve) => log.end(resolve));
   });
 

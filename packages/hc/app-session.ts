@@ -20,7 +20,7 @@ export const APP_SESSION = "ovis";
 export const APP_SESSION_FILE = "hc-session";
 
 /** Records `session` as the app's in `file` (written whole, then renamed into place); a name hc would not take records none. */
-export function writeAppSession(file: string, session: string): void {
+export function writeAppSession(file: string, session: string, _endpoint?: string): void {
   const name = plainSession(session);
   if (name === null) {
     rmSync(file, { force: true });
@@ -38,6 +38,11 @@ export function readAppSession(file: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function readAppRecord(file: string): { session: string; endpoint: string | null } | null {
+  const session = readAppSession(file);
+  return session === null ? null : { session, endpoint: null };
 }
 
 /** whether a core on hc session `session` is the app's, given the session it recorded (`readAppSession`) */

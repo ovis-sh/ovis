@@ -466,7 +466,7 @@ async function appCoreServed(options: { noColor: boolean; next: string; gate?: b
     if (fakeCore !== null && fakeCore.exitCode === null) fakeCore.kill("SIGKILL");
     rmSync(dir, { recursive: true, force: true });
   };
-  for (const sub of ["home", "config", join("run", "herdr-core"), join("data", "bin", "hc-next")]) mkdirSync(join(dir, sub), { recursive: true, mode: 0o700 });
+  for (const sub of ["home", "config", join("run", "herdr-core"), join("data", "bin", "hc-0.1.24-0a1b2c3d")]) mkdirSync(join(dir, sub), { recursive: true, mode: 0o700 });
   const socket = join(dir, "run", "herdr-core", "ovis.sock");
   const place = { HOME: join(dir, "home"), HC_SESSION: "ovis", XDG_RUNTIME_DIR: join(dir, "run"), XDG_CONFIG_HOME: join(dir, "config") };
   const env = (options.noColor ? "PATH=/usr/bin:/bin\\0NO_COLOR=1\\0" : "PATH=/usr/bin:/bin\\0");
@@ -491,8 +491,8 @@ async function appCoreServed(options: { noColor: boolean; next: string; gate?: b
   const asked = join(dir, "asked.fifo");
   const gate = join(dir, "gate.fifo");
   if (options.gate) for (const fifo of [asked, gate]) expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
-  writeFileSync(join(dir, "data", "bin", "hc-next", "herdr-core"), `#!/bin/sh\n${options.gate ? `echo asked > '${asked}'; cat '${gate}' >/dev/null\n` : ""}echo 'hc ${options.next}'\n`, { mode: 0o755 });
-  writeFileSync(join(dir, "data", "bin", "hc-current"), "hc-next\n");
+  writeFileSync(join(dir, "data", "bin", "hc-0.1.24-0a1b2c3d", "herdr-core"), `#!/bin/sh\n${options.gate ? `echo asked > '${asked}'; cat '${gate}' >/dev/null\n` : ""}echo 'hc ${options.next}'\n`, { mode: 0o755 });
+  writeFileSync(join(dir, "data", "bin", "hc-current"), "hc-0.1.24-0a1b2c3d\n");
   writeFileSync(join(dir, "data", "hc-session"), "ovis\n");
   const askedRead = options.gate ? new Promise<void>((resolve) => { const stream = createReadStream(asked); stream.once("data", () => { stream.destroy(); resolve(); }); }) : null;
   process.env["OVIS_RUNTIME"] = "herdr-core";

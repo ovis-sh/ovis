@@ -19,9 +19,9 @@ afterEach(() => {
 async function app(next: string, redirect = false): Promise<{ server: Record<string, string>; hc: Record<string, string> }> {
   const root = mkdtempSync(join(tmpdir(), "ovis-newer-hc-"));
   dirs.push(root);
-  for (const sub of ["config/herdr-core", "run/herdr-core", "data/bin/hc-next"]) mkdirSync(join(root, sub), { recursive: true, mode: 0o700 });
-  writeFileSync(join(root, "data", "bin", "hc-next", "herdr-core"), `#!/bin/sh\necho 'hc ${next}'\n`, { mode: 0o755 });
-  writeFileSync(join(root, "data", "bin", "hc-current"), "hc-next\n");
+  for (const sub of ["config/herdr-core", "run/herdr-core", "data/bin/hc-0.1.24-0a1b2c3d"]) mkdirSync(join(root, sub), { recursive: true, mode: 0o700 });
+  writeFileSync(join(root, "data", "bin", "hc-0.1.24-0a1b2c3d", "herdr-core"), `#!/bin/sh\necho 'hc ${next}'\n`, { mode: 0o755 });
+  writeFileSync(join(root, "data", "bin", "hc-current"), "hc-0.1.24-0a1b2c3d\n");
   writeFileSync(join(root, "data", "hc-session"), "ovis\n");
   if (redirect) writeFileSync(join(root, "config", "herdr-core", "config.toml"), `socket = "${join(root, "run", "herdr-core", "ovis.sock")}"\n`);
   const socket = join(root, "run", "herdr-core", "ovis.sock");

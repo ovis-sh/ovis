@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { APP_SESSION, APP_SESSION_FILE, appCore, appOwnsSession, readAppSession, writeAppSession } from "./app-session.ts";
+import { APP_SESSION, APP_SESSION_FILE, appCore, appOwnsSession, readAppRecord, readAppSession, removableAddress, writeAppSession } from "./app-session.ts";
 import { sessionSocket } from "./core-socket.ts";
 import { HC_POINTER, HC_SET_NAME, selectedHc } from "./app-hc.ts";
 
@@ -24,7 +24,44 @@ const FILES: [string, string | null][] = [
   ["ov\nis", null], ["ov\0is", null], ["ovis\0", null], ["..", null], [".", null], ["a".repeat(64), "a".repeat(64)], ["a".repeat(65), null], ["ovis/x", null],
 ];
 
+/** hc-session texts with the endpoint the app's core listened at, and what each records (null: no record) */
+const RECORDS: [string, { session: string; endpoint: string | null } | null][] = [
+  ["ovis\n/run/user/1000/herdr-core/ovis.sock\n", { session: "ovis", endpoint: "/run/user/1000/herdr-core/ovis.sock" }],
+  ["ost\n/home/u/.local/state/herdr-core/ost/ost.sock", { session: "ost", endpoint: "/home/u/.local/state/herdr-core/ost/ost.sock" }],
+  ["ovis\n\\\\.\\pipe\\herdr-core-jane-ovis.sock\n", { session: "ovis", endpoint: "\\\\.\\pipe\\herdr-core-jane-ovis.sock" }],
+  ["ovis\n", { session: "ovis", endpoint: null }],
+  ["ovis\nrelative.sock\n", null], ["ovis\n/a\n/b\n", null], ["ovis\n\n/a\n", null], ["ov is\n/a\n", null],
+  [`ovis\n/${"a".repeat(5000)}\n`, null], ["ovis\n/a\0b\n", null],
+];
+
 describe("the app's own hc session", () => {
+  it.each(RECORDS)("reads the record in an hc-session file holding %p as %p", (text, record) => {
+    const file = join(tempDir(), APP_SESSION_FILE);
+    writeFileSync(file, text);
+    expect(readAppRecord(file)).toEqual(record);
+  });
+
+  it("writes the endpoint the app's core listened at beside its session, and reads both back", () => {
+    const file = join(tempDir(), APP_SESSION_FILE);
+    writeAppSession(file, "ost", "/run/user/1000/herdr-core/ost.sock");
+    expect({ text: readFileSync(file, "utf8"), record: readAppRecord(file) }).toEqual({ text: "ost\n/run/user/1000/herdr-core/ost.sock\n", record: { session: "ost", endpoint: "/run/user/1000/herdr-core/ost.sock" } });
+  });
+
+  it("gives a Windows launch the endpoint removal works out only under the account's own name, not one the launch was handed", () => {
+    const config = tempDir();
+    const before = process.env["USERNAME"];
+    process.env["USERNAME"] = "someone-else";
+    try {
+      const account = userInfo().username;
+      expect({
+        handed: removableAddress({ USERNAME: "someone-else", HC_SESSION: "ovis", XDG_CONFIG_HOME: config }, "win32"),
+        own: removableAddress({ USERNAME: account, HC_SESSION: "ovis", XDG_CONFIG_HOME: config }, "win32"),
+      }).toEqual({ handed: null, own: sessionSocket("ovis", { env: { USERNAME: account }, platform: "win32" }) });
+    } finally {
+      if (before === undefined) delete process.env["USERNAME"]; else process.env["USERNAME"] = before;
+    }
+  });
+
   it("is the one the app last started its core on, as it recorded, and never the shared default one", () => {
     expect({
       file: APP_SESSION_FILE,
@@ -106,6 +143,52 @@ describe("the uninstallers, which cannot import this, read the session and work 
       pointer: /Join-Path \$Data 'bin\\hc-current'/.test(ps1),
       pattern: /\$name -cmatch '([^']+)'/.exec(ps1)?.[1] ?? null,
     }).toEqual({ pointer: true, pattern: HC_SET_NAME.source });
+  });
+
+  it.skipIf(process.platform !== "linux")("before-remove.sh's app_session and app_endpoint read every record as readAppRecord does", () => {
+    const dir = tempDir();
+    const read = RECORDS.map(([text], at) => {
+      const file = join(dir, `r${at}`);
+      writeFileSync(file, text);
+      const session = shell("app_session", [file], {}) || null;
+      return { shell: session === null ? null : { session, endpoint: shell("app_endpoint", [file], {}) || null }, ts: readAppRecord(file) };
+    });
+    expect(read.map((pair) => pair.shell)).toEqual(read.map((pair) => pair.ts));
+  });
+
+  it.skipIf(process.platform !== "linux")("before-remove.sh's app_hc and selectedHc take only a set the app named, by the name it gives, and no link", () => {
+    const SET = "hc-0.1.23-0a1b2c3d";
+    const cases: [string, (bin: string) => void, "set" | "flat"][] = [
+      ["a set by its generated name", () => {}, "set"],
+      ["hc-.", (bin) => { mkdirSync(join(bin, "hc-.")); writeFileSync(join(bin, "hc-.", "herdr-core"), "", { mode: 0o755 }); writeFileSync(join(bin, HC_POINTER), "hc-.\n"); }, "flat"],
+      ["a name the app never gives", (bin) => { mkdirSync(join(bin, "hc-next")); writeFileSync(join(bin, "hc-next", "herdr-core"), "", { mode: 0o755 }); writeFileSync(join(bin, HC_POINTER), "hc-next\n"); }, "flat"],
+      ["a linked set folder", (bin) => { mkdirSync(join(bin, "elsewhere")); writeFileSync(join(bin, "elsewhere", "herdr-core"), "", { mode: 0o755 }); symlinkSync(join(bin, "elsewhere"), join(bin, "hc-0.1.24-0a1b2c3d")); writeFileSync(join(bin, HC_POINTER), "hc-0.1.24-0a1b2c3d\n"); }, "flat"],
+      ["a linked hc", (bin) => { mkdirSync(join(bin, "hc-0.1.24-0a1b2c3d")); writeFileSync(join(bin, "other"), "", { mode: 0o755 }); symlinkSync(join(bin, "other"), join(bin, "hc-0.1.24-0a1b2c3d", "herdr-core")); writeFileSync(join(bin, HC_POINTER), "hc-0.1.24-0a1b2c3d\n"); }, "flat"],
+    ];
+    const found = cases.map(([name, plant, want]) => {
+      const data = tempDir();
+      const bin = join(data, "bin");
+      mkdirSync(join(bin, SET), { recursive: true });
+      writeFileSync(join(bin, SET, "herdr-core"), "", { mode: 0o755 });
+      writeFileSync(join(bin, "herdr-core"), "", { mode: 0o755 });
+      writeFileSync(join(bin, HC_POINTER), `${SET}\n`);
+      plant(bin);
+      const expected = want === "set" ? join(bin, SET, "herdr-core") : join(bin, "herdr-core");
+      return { name, shell: shell("app_hc", [data], {}) === expected, ts: selectedHc(bin, "herdr-core") === expected };
+    });
+    expect(found.filter((one) => !one.shell || !one.ts)).toEqual([]);
+  });
+
+  it("before-remove.sh reads the app's files only as the user, inside the part runuser runs", () => {
+    const script = readFileSync(SCRIPT, "utf8");
+    const rootPart = script.slice(script.indexOf("\nwanted="));
+    expect({ readsAsRoot: /app_hc "\$data"|hc-current|hc-session/.test(rootPart.replace(/declare -f [^)]*\)/, "")), handsOn: /declare -f [^)]*\bapp_hc\b/.test(rootPart) }).toEqual({ readsAsRoot: false, handsOn: true });
+  });
+
+  it("stop-ovis-core.ps1 takes a set only by the generated name, and no link", () => {
+    const ps1 = readFileSync(join(DESKTOP, "windows", "stop-ovis-core.ps1"), "utf8");
+    expect({ pattern: /\$name -cmatch '([^']+)'/.exec(ps1)?.[1] ?? null, links: (ps1.match(/ReparsePoint/g) ?? []).length >= 2 })
+      .toEqual({ pattern: "^hc-([0-9]+\\.[0-9]+\\.[0-9]+|unknown)-[0-9a-f]{8}$", links: true });
   });
 
   it("before-remove.sh hands hc the session it read, never one of its own", () => {
