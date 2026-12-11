@@ -117,7 +117,7 @@ export interface PairRoomHost<S extends object> {
   keepaliveAt?(socket: S): number | null;
   now(): number;
   /** the relay pass policy; without it every host is let in, as before */
-  readonly pass?: PassPolicy;
+  readonly pass?: PassPolicy | undefined;
 }
 
 const toHex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");

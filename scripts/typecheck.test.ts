@@ -49,6 +49,8 @@ const PLANTS: Plant[] = [
     fails: "apps/push-relay/tsconfig.json", error: "TS2868" },
   { what: "the push relay Worker uses the DOM", file: "apps/push-relay/worker.ts", code: "export const planted = () => document.title;",
     fails: "apps/push-relay/tsconfig.json", error: "TS2584" },
+  { what: "the relay server uses the DOM", file: "apps/relay/core.ts", code: "export const planted = () => document.title;",
+    fails: "apps/relay/tsconfig.json", error: "TS2584" },
   { what: "server code uses the DOM", file: "apps/host/index.ts", code: "export const planted = () => document.title;",
     fails: "tsconfig.server.json", error: "TS2584" },
   { what: "browser code calls Bun", file: "apps/web/src/main.tsx", code: "export const planted = () => Bun.version;",

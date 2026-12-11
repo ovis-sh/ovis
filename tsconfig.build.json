@@ -47,6 +47,9 @@
       "path": "./apps/push-relay"
     },
     {
+      "path": "./apps/relay"
+    },
+    {
       "path": "./apps/web/tsconfig.web.json"
     },
     {
