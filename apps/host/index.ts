@@ -58,7 +58,8 @@ import { mergeSiblingState, recordedLegacyCredential, siblingStateDir } from "./
 import { mergeTailnetNodes, TailnetNodes } from "./services/access/tailnet-nodes.ts";
 import { sweepSshDirs } from "./services/machines/ssh.ts";
 import { noteHookCommand, OpenCodePromptState, readHeldApprovals } from "./panes/prompt.ts";
-import { readToldModes, readToldSessions } from "./panes/conversation.ts";
+import { readToldModes } from "./panes/conversation.ts";
+import { readToldSessions } from "./panes/transcript-paths.ts";
 import { publishConversationDelta } from "./agents/common/conversation-delta.ts";
 import { connectUpdater } from "./services/updates/update-api.ts";
 import { HerdrUpdater } from "./services/updates/herdr-update.ts";

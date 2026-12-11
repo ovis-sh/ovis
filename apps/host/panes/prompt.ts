@@ -3,7 +3,7 @@ import type { HerdrPane, InteractivePrompt, PanePromptResponse, PromptAnswer, Se
 import { labelledAgent } from "../../../packages/protocol/supported-agents.ts";
 import { builtinCommands, cachedPaneCommands } from "./commands.ts";
 import { piRecordText } from "../agents/pi/pi-delivery.ts";
-import { agentProcesses, ompTranscriptPath, paneRunsOmo, readCommandTranscript } from "./conversation.ts";
+import { agentProcesses, ompTranscriptPath, paneRunsOmo, readCommandTranscript } from "./transcript-paths.ts";
 import { ConversationNotStarted } from "../agents/common/conversation-shared.ts";
 import { agentProcessInFront } from "./agent-process.ts";
 import { resolveAgent } from "../agents/common/pane-context.ts";

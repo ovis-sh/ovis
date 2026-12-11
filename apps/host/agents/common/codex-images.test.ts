@@ -9,7 +9,9 @@ import { pickedTurn, searchPattern, searchTurns } from "../../../../packages/pro
 import type { ConversationPart } from "../../../../packages/protocol/protocol.ts";
 import { codexImageParts, codexOutputPicture, codexTranscriptImage, DataUrlPictureScan, imageType, inlineImageType, InlinePictureScan } from "./codex-images.ts";
 import { forgetHistoryChains, parseCodexTranscript } from "../codex/codex.ts";
-import { codexPromptImage, codexToolImage, forgetTranscriptState, transcriptPage } from "../../panes/conversation.ts";
+import { forgetTranscriptState } from "../../panes/transcript-state.ts";
+import { codexPromptImage, codexToolImage } from "../../panes/transcript-images.ts";
+import { transcriptPage } from "../../panes/transcript-pages.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH1sAAAAASUVORK5CYII=", "base64");

@@ -3,7 +3,7 @@ import { appendFileSync, readFileSync, unlinkSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import * as codex from "../agents/codex/codex.ts";
 import * as served from "../approvals/codex.ts";
-import * as conversation from "../panes/conversation.ts";
+import * as transcriptPaths from "../panes/transcript-paths.ts";
 import * as herdr from "../herdr/client.ts";
 import { useStatusFixtures, handlers } from "./status.fake.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
@@ -26,7 +26,7 @@ function codexHub(text: string) {
   const path = join(root, `rollout-${++rollouts}.jsonl`);
   writeFileSync(path, text);
   const h = hub();
-  const lookups = spyOn(conversation, "paneTranscript").mockResolvedValue({ source: "codex-transcript", path } as never);
+  const lookups = spyOn(transcriptPaths, "paneTranscript").mockResolvedValue({ source: "codex-transcript", path } as never);
   const original = codex.codexLastTurnEnd;
   let reads = Promise.withResolvers<void>();
   const read = spyOn(codex, "codexLastTurnEnd").mockImplementation(async (file, tail) => {

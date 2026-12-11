@@ -9,7 +9,7 @@ import { parsePrompt } from "../dialogs/live.ts";
 import { finishPrompt, type DialogReader } from "../dialogs/shared.ts";
 import { bindCommandProcess, commandSendFrom, handlePromptRequest, noteCommandEvidence, noteHookCommand, noteSubmitted } from "./prompt.ts";
 import { socketAddress } from "../herdr/legacy/socket.ts";
-import { readCommandTranscript } from "./conversation.ts";
+import { readCommandTranscript } from "./transcript-paths.ts";
 import * as processStart from "../platform/process-start.ts";
 import { registry } from "../dialogs/registry.ts";
 import { source as claudeSource } from "../skills/claude.ts";
