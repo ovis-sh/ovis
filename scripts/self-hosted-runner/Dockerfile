@@ -9,7 +9,7 @@ ARG GH_SHA256=bb766f710eef8ede859c18578c72c327597cd4c8a85b06001b1f3843c6019386
 # of them (scripts/self-hosted-runner.test.ts). A bump lists the old and the new version until every runner runs the
 # new image and the lockfile has moved (README "Playwright bump"), then drops the old one: each extra version is one
 # more Chromium.
-ARG PLAYWRIGHT_VERSIONS="1.63.0 1.65.2"
+ARG PLAYWRIGHT_VERSIONS="1.65.2"
 ARG BUN_VERSION=1.4.4
 ARG BUN_SHA256=bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c
 ARG NODE_VERSION=22.23.3
