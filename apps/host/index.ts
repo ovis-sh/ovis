@@ -14,6 +14,7 @@ import { OrderSequence } from "./platform/order-sequence.ts";
 import { readHerdrProfiles } from "./services/machines/herdr-profiles.ts";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { recordDesktopListener } from "./services/desktop-listener.ts";
+import { serverUrl } from "./herdr-core/core-lock.ts";
 import { appBuild } from "./services/updates/app-revision.ts";
 import { dirname, join } from "node:path";
 import type { PendingMessage, SessionSnapshot } from "../../packages/protocol/protocol.ts";
@@ -903,7 +904,7 @@ export async function serve(): Promise<void> {
   const markedSince = profile ? null : profileFolderRefusal(stateDir);
   if (markedSince !== null) {
     console.error(markedSince);
-    void herdrCore?.stop();
+    await herdrCore?.stop();
     process.exit(1);
   }
   // the folder this server writes to from here on (telemetry.json first), checked as it is now, whichever runtime it
@@ -913,7 +914,7 @@ export async function serve(): Promise<void> {
     try { claimStateFolder(stateDir, { heldHere: herdrCore !== null }); }
     catch (err) {
       console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
-      void herdrCore?.stop();
+      await herdrCore?.stop();
       process.exit(1);
     }
   }
@@ -948,7 +949,7 @@ export async function serve(): Promise<void> {
   } catch (err) {
     if (err instanceof ProfileFolderError) {
       console.error(err.message);
-      void herdrCore?.stop();
+      await herdrCore?.stop();
       process.exit(1);
     }
     const { code, syscall } = err as { code?: string; syscall?: string };
@@ -967,7 +968,7 @@ export async function serve(): Promise<void> {
         ? "this PC has no such address; try HOST=127.0.0.1"
         : "the port needs permission; try a PORT above 1024";
     console.error(`Ovis cannot listen on ${host}:${port}: ${reason}.`);
-    void herdrCore?.stop();
+    await herdrCore?.stop();
     process.exit(1);
   }
   let clearDesktopListener: (() => void) | undefined;
@@ -1002,13 +1003,8 @@ export async function serve(): Promise<void> {
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
   if (process.env["OVIS_MANAGED"] === "1") process.on("disconnect", shutdown);
-  // another Ovis took the core over (core-lease.ts): this one stops rather than serve it beside that one
-  void herdrCore?.lost.then((why) => {
-    console.error(`Ovis stops: ${why}.`);
-    shutdown();
-  });
   // where to open this server, named before it says it listens: a second server this core refuses names it
-  await herdrCore?.listening(`http://${instance.hostname === "0.0.0.0" || instance.hostname === "::" ? "127.0.0.1" : instance.hostname}:${instance.port}`);
+  await herdrCore?.listening(serverUrl(instance.hostname, instance.port));
   console.log(`Ovis listening on http://${instance.hostname}:${instance.port}`);
   if (instance.lanHttps) {
     const { port, addresses, sha256 } = instance.lanHttps;

@@ -1,6 +1,7 @@
 ### Fixed
 - A second Ovis server no longer serves a herdr-core another Ovis already serves (each on its own
   state folder), which sent approval cards to one of them only and every push alert twice. It
-  stops at startup and names the Ovis that serves the core and where to open it. A server that was
-  killed lets go of the core 15 s after its last heartbeat; one on the same state folder takes it
-  at once.
+  stops at startup, before it reaches the core, and names the Ovis that serves it and where to open
+  it. The first one holds the core for as long as it runs, so a server that was killed lets the
+  next one start at once. Both Ovis servers on a PC need this version: an older one does not take
+  the lock and still starts beside a newer one.

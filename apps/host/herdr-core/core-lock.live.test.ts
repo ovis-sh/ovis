@@ -130,12 +130,14 @@ describe.skipIf(!bin || process.platform === "win32")("one Ovis server per herdr
   }, TEST_MS);
 
   it("(d) leaves no record of itself on the core when it cannot listen", async () => {
-    await using taken = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-    const server = serve(folder("first"), { port: String(taken.port) });
-    expect(await server.listening).toBeNull();
-    expect(await server.exited).toBe(1);
-    expect(server.said()).toContain("cannot listen");
-    expect(await serverDoc()).toBeNull();
+    const taken = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    try {
+      const server = serve(folder("first"), { port: String(taken.port) });
+      expect(await server.listening).toBeNull();
+      expect(await server.exited).toBe(1);
+      expect(server.said()).toContain("cannot listen");
+      expect(await serverDoc()).toBeNull();
+    } finally { taken.stop(true); }
   }, TEST_MS);
 
   it("lets the next server start at once after the first one stopped, and clears its record", async () => {

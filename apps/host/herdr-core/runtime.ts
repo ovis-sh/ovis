@@ -19,7 +19,7 @@ import { adapterAddress } from "./pipe.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
 import { holdStateFolder, refuseStateFolderEntry, StateFolderRefusal, stateFolderEntry } from "../platform/state-folder.ts";
 import type { RuntimeName } from "../../../packages/protocol/machines.ts";
-import { type CoreLease, takeCoreLease } from "./core-lease.ts";
+import { CoreLockRefusal, coreLockPath, readServer, refusalText, ServerRecord, takeCoreLock } from "./core-lock.ts";
 
 export type Runtime = RuntimeName;
 
@@ -143,6 +143,17 @@ function coreAnswers(path: string): Promise<boolean> {
   });
 }
 
+/**
+ * The Ovis the core's record names (core-lock.ts), for a refused start's message, on a line of its own that is closed
+ * after: asked only of a core that answers, as `hc connect` starts one that does not.
+ */
+async function servingNow(bin: string, socket: string) {
+  if (!(await coreAnswers(socket))) return null;
+  const peek = new HcConnection(() => spawnHcConnect(bin, hcEnv() ?? process.env));
+  try { return await readServer(peek); }
+  finally { peek.close(); }
+}
+
 /** HERDR_SOCKET as this process had it before startRuntime pointed it at the adapter (null until then): a core `hc connect` starts hands its env to every pane */
 let herdrSocketBefore: { HERDR_SOCKET: string | undefined } | null = null;
 let adapterSocket: string | null = null;
@@ -197,10 +208,8 @@ export function coreHistoryBudget(): void {
 export interface ServedRuntime {
   socketPath: string;
   stop: (options?: { drain?: boolean }) => void | Promise<void>;
-  /** where this server opens, for a second server its core refuses (core-lease.ts); never fails */
+  /** where this server opens, named in the core's record for a second server it refuses (core-lock.ts); never fails */
   listening: (url: string) => Promise<void>;
-  /** told why once another Ovis took this server's core over (core-lease.ts): never, for a core this server holds no lease on */
-  lost: Promise<string>;
 }
 
 /**
@@ -275,6 +284,19 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     // which takes no such lock
     release = holdStateFolder(stateDir, platform);
     address = await refuseServedAddress();
+    // one Ovis serves a core (core-lock.ts): its lock is taken before this server reaches the core at all, and held
+    // until it ends. Another machine's core is that machine's own server's to hold
+    if (hcMachine() === null) {
+      const socket = coreSocketPath();
+      const lock = coreLockPath(socket, platform, hcEnv() ?? process.env);
+      const letGoOfCore = takeCoreLock(lock, platform);
+      if (letGoOfCore === null) throw new CoreLockRefusal(refusalText(await servingNow(core.bin, socket), socket, lock));
+      const letGoOfFolder = release;
+      release = () => {
+        try { letGoOfCore(); }
+        finally { letGoOfFolder(); }
+      };
+    }
   } catch (error) {
     // the hold this start took is let go of with its failure, so a later start in this process begins afresh
     const letGo = release;
@@ -289,7 +311,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   let presence: Presence | null = null;
   let resumes: ReturnType<RuntimeAgents["resumeReports"]> = null;
   let hc: HcConnection | null = null;
-  let lease: CoreLease | null = null;
+  let record: ServerRecord | null = null;
   let coreRuns = false;
   try {
     // a core this server's `hc connect` may start keeps the environment it is started in: wait for the read.
@@ -311,9 +333,11 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     } catch (error) {
       throw new CoreStartFailed(`herdr-core could not be reached: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
-    // one Ovis serves a core (core-lease.ts): taken before this server answers for it or changes it (its environment's
-    // restart, resume reports). Another machine's core is that machine's own server's to hold
-    if (hcMachine() === null) lease = await takeCoreLease(hc!, { pid: process.pid, state: stateDir, desktop: process.env["OVIS_DESKTOP_APP"] === "1" }, coreSocketPath());
+    // which Ovis holds the core's lock, for a second server's message: written in the background, and never waited for
+    if (hcMachine() === null) {
+      record = new ServerRecord(hc!, { pid: process.pid, state: realpathSync.native(stateDir), desktop: process.env["OVIS_DESKTOP_APP"] === "1" });
+      void record.publish(null);
+    }
     // A presence at the address (platform/presence.ts), which speaks nothing, is what an SSH peer checks and what keeps a
     // server of the previous version, which takes no folder lock, out: its probe (POSIX) or its bind (a Windows pipe)
     // finds it held
@@ -337,7 +361,8 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     unserve?.();
     if (presence !== null) await Promise.resolve().then(() => presence!.stop()).catch((stopError: unknown) => console.warn(`[herdr-core] a failed start's presence did not stop: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
     if (core !== null) await Promise.resolve().then(() => core!.stop()).catch((stopError: unknown) => console.warn(`[herdr-core] a failed start's answers did not stop: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
-    try { void finish(); }
+    // awaited, so the core's record is cleared before the caller exits on this failure
+    try { await finish(); }
     catch (cleanupError) { console.warn(`[herdr-core] a failed start did not let go of everything: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`); }
     throw error;
   }
@@ -360,11 +385,10 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   const answers = core!;
   const unserved = unserve!;
   const served = address!;
-  const holding = lease;
+  const publishing = record;
   return {
     socketPath: served,
-    listening: (url) => holding?.listening(url) ?? Promise.resolve(),
-    lost: holding?.lost ?? new Promise<string>(() => {}),
+    listening: (url) => publishing?.publish(url) ?? Promise.resolve(),
     stop: (options) => {
       resumes?.stop();
       let drained: void | Promise<void>;
@@ -380,15 +404,15 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     },
   };
 
-  /** Ends this start; what it answers is the core's lease being let go of, which the line to the core outlives. */
+  /** Ends this start; what it answers is the core's record being cleared, which the line to the core outlives. */
   function finish(): Promise<void> | undefined {
     // the hold is let go of last, whatever else fails: the folder is free only once nothing of this start is left
     const letGo = release;
     release = () => {};
     // the core's lease is let go of on the line it was taken on, so that line closes after it
     const line = hc;
-    const leaving = lease?.release().finally(() => line?.close());
-    lease = null;
+    const leaving = record?.clear().finally(() => line?.close());
+    record = null;
     try { if (!leaving) line?.close(); }
     finally {
       clearRun();
