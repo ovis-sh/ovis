@@ -5,7 +5,9 @@ TUI, has herdr-core, can switch its runtime (Linux and macOS, started by Ovis's 
 Herdr app installed (the app arranges a core in a document Ovis never writes). It opens "Move
 everything to herdr-core", which moves all of herdr's session or nothing. The plan there also offers
 "Switch the view only, without moving": the plain runtime switch, which leaves the work in herdr.
-Where no move is offered, the row offers that plain switch as "Use this".
+Where no move is offered but the runtime can still switch, the row offers that plain switch as "Use this".
+The row has no button when the runtime cannot switch (`OVIS_RUNTIME` in the server's environment, the
+desktop app, a server not started by the launcher) or when herdr-core is already in use.
 
 On such a PC without herdr-core (Linux and macOS, x64 and arm64), the herdr-core row's button reads
 "Install and move…" instead. It installs the herdr-core pinned in
