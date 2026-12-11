@@ -1,0 +1,1 @@
+Red before the fix (fallback built, no zsh guard): eamac swift test, testAnEmptyOldRegistryLetsAZshLoginShellGoOn failed: launcher none, not launchd.
