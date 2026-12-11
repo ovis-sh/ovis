@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createCodexTranscriptParser, parseCodexTranscript } from "../codex/codex.ts";
+import { createCodexTranscriptParser, parseCodexTranscript } from "../codex/codex-transcript-parser.ts";
 import { parseClaudeTranscript } from "../../panes/conversation.ts";
 import { parseOmpTranscript } from "./transcript-records.ts";
 import { codexReadCall, codexReadSkills, hermesSkillPrompt, selectedSkill, skillInvocationPrompt, skillPromptMessage } from "./skill-activity.ts";
