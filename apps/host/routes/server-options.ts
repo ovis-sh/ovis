@@ -24,7 +24,6 @@ import type { BackgroundAgentDeps } from "../panes/background-agent.ts";
 import type { ShellAgentLocator } from "../agents/shell-agents.ts";
 import type { AgentDetector } from "../panes/agent-catalog-detect.ts";
 import type { KeyPair } from "../../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
-import type { StateFolderHold } from "../platform/state-folder.ts";
 
 export type ServerOptions = {
   profile?: "machine";
@@ -42,8 +41,6 @@ export type ServerOptions = {
    * Unset (a bridge, a test), createServer checks the folder itself before it writes there.
    */
   stateFolderClaimed?: boolean | undefined;
-  /** the lease serve() holds on `stateDir` for this server's life (its own, or herdr-core's hold); none from a check let go of */
-  stateFolderHold?: StateFolderHold | undefined;
   siblingStateDir?: string | null;
   /** the built web client this server serves; unset, dist/ under OVIS_ASSETS or the checkout (static.ts). Tests pass a synthetic build. */
   distDir?: string;

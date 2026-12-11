@@ -195,7 +195,7 @@ describe("release gates", () => {
     const ssh1 = readGates(readFileSync(join(import.meta.dir, "..", GATES_FILE), "utf8")).find((gate) => gate.id === "SSH-1")!;
     const machines = (file: string) => `apps/host/services/machines/${file}`;
     expect(ssh1.requires).toEqual([
-      ...["\".ovis\", \"bridges\"", "writeLegacyRegistration(", "migrateLegacyRegistrations(", "SetAccessRuleProtection($true, $false)"].map((contains) => ({ path: machines("bridge.ts"), contains })),
+      ...["\".ovis\", \"bridges\"", "SetAccessRuleProtection($true, $false)"].map((contains) => ({ path: machines("bridge.ts"), contains })),
       ...["legacyRegistrations(", "ovis_fdstat", "ovis_absent", "new HomeUnsafe(", "RegistryUnsafe", "ls -led", "nfs4", "Test-OvisOwnerOnly", "ItemNotFoundException"].map((contains) => ({ path: machines("remote-host.ts"), contains })),
       ...["openSync(file, \"wx+\"", "flushFolders("].map((contains) => ({ path: machines("bridge-pins.ts"), contains })),
       { path: machines("bridge-channel.ts"), contains: "private dropPartial()" },
