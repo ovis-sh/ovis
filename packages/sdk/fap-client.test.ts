@@ -1,8 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import type { Delivered, EventVocabulary } from "../fap-link/link.ts";
 import type { SocketHello } from "../fap-link/socket.ts";
+import { AGENT_HELLO_MS } from "../fap-link/link.ts";
 import { OvisError } from "./errors.ts";
 import {
+  FAP_HELLO_TIMEOUT_MS,
   FAP_WIRE,
   LinkUnavailableError,
   StreamEndedError,
@@ -321,7 +323,7 @@ describe("createFapLink", () => {
     // the last three are objects a wait could otherwise hang on: a reply with neither result nor error, a frame with
     // neither id nor method, a reply with a non-numeric id
     // and the notifications a wait could hang on: an event without params, an unknown method, an end without a sub
-    for (const badPayload of ["{not-json", "null", "[]", "42", '"hello"', '{"jsonrpc":"2.0","id":2}', '{"jsonrpc":"2.0"}', '{"id":"2","result":{}}', '{"jsonrpc":"2.0","method":"event"}', '{"jsonrpc":"2.0","method":"bogus","params":{}}', '{"jsonrpc":"2.0","method":"end","params":{}}']) {
+    for (const badPayload of ["{not-json", "null", "[]", "42", '"hello"', '{"jsonrpc":"2.0","id":2}', '{"jsonrpc":"2.0"}', '{"id":"2","result":{}}', '{"jsonrpc":"2.0","method":"event"}', '{"jsonrpc":"2.0","method":"bogus","params":{}}', '{"jsonrpc":"2.0","method":"end","params":{}}', '{"jsonrpc":"2.0","method":"end","params":{"sub":0}}', '{"jsonrpc":"2.0","method":"event","params":{"sub":1.5,"event":{}}}']) {
       let ws!: FakeSocket;
       let markCallSent!: () => void;
       const callSent = new Promise<void>((resolve) => {
@@ -382,6 +384,8 @@ describe("createFapLink", () => {
       withoutOps,
       withoutLink,
       withoutCeiling,
+      { ...makeHello([1]), link: 2 },
+      { ...makeHello([1]), preset_ceiling: "everything" },
       { ...makeHello(), vocabularies: { 2: true } },
       { ...makeHello([1]), access: undefined },
       { ...makeHello([1]), access: "admin" },
@@ -403,6 +407,10 @@ describe("createFapLink", () => {
       await expect(stream).rejects.toBeInstanceOf(StreamEndedError);
       expect(ws.closedWith?.code).toBe(4002);
     }
+  });
+
+  it("waits for a greeting at least as long as the host waits for its agent's", () => {
+    expect(FAP_HELLO_TIMEOUT_MS).toBeGreaterThan(AGENT_HELLO_MS);
   });
 
   it("ends a link whose socket opens but never greets, settling the pending call", async () => {

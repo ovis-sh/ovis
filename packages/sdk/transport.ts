@@ -265,10 +265,11 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
           message: "A request carrying credentials may only go to the configured Ovis host.",
         });
       }
+      // an anonymous request off the configured host stays anonymous: no cookie the browser holds for that origin
       return fetchFn(target.toString(), {
         ...init,
         headers,
-        ...(isCredentialed ? { redirect: "error" as const } : {}),
+        ...(isCredentialed ? { redirect: "error" as const } : { credentials: "omit" as const }),
       });
     },
     openSocket,

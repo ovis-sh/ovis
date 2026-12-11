@@ -21,6 +21,9 @@ export interface StopSignal {
 /** The link version this contract states. A caller offers versions; the host answers the one it speaks. */
 export type LinkVersion = 1;
 
+/** How long a host waits for its agent's hello before it answers its own caller's: a caller waits at least this long. */
+export const AGENT_HELLO_MS = 30_000;
+
 export type AccessCeiling = "read" | "operate" | "full";
 export type PresetCeiling = "read-only" | "accept-edits" | "auto" | "full-access";
 

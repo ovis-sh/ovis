@@ -186,6 +186,9 @@ describe("createHttpTransport", () => {
     expect(seen.at(-1)?.init?.redirect).toBe("error");
     await bare.fetch("/api/machines", { credentials: "omit" });
     expect(seen.at(-1)?.init?.redirect).toBeUndefined();
+    // an anonymous request off the configured host (the page's own origin, say) sends no browser cookies
+    await bare.fetch("https://page.example/api/session");
+    expect(seen.at(-1)?.init?.credentials).toBe("omit");
   });
 
   it("reports a terminal refusal from the host through the safe output, never its own words", async () => {

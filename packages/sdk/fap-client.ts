@@ -1,13 +1,15 @@
-import type {
-  Delivered,
-  EventVocabulary,
-  FapError,
-  Json,
-  JsonObject,
-  Link,
-  Result,
-  StopSignal,
-  SubscribeParams,
+import {
+  AGENT_HELLO_MS,
+  type Delivered,
+  type EventVocabulary,
+  type FapError,
+  type Json,
+  type JsonObject,
+  type Link,
+  type PresetCeiling,
+  type Result,
+  type StopSignal,
+  type SubscribeParams,
 } from "../fap-link/link.ts";
 import type {
   SocketErrorCode,
@@ -83,11 +85,14 @@ export interface CreateFapLinkOptions {
   readonly machineId?: string | undefined;
   readonly mode?: FapLinkMode | undefined;
   readonly fapMode?: FapLinkMode | undefined;
-  /** How long the socket may take to open and greet before the link counts as lost (default 15 s). */
+  /** How long the socket may take to open and greet before the link counts as lost (default `FAP_HELLO_TIMEOUT_MS`). */
   readonly helloTimeoutMs?: number | undefined;
 }
 
-const HELLO_TIMEOUT_MS = 15_000;
+/** The host's whole wait for its agent's hello, plus time to open the socket and deliver the answer. */
+export const FAP_HELLO_TIMEOUT_MS = AGENT_HELLO_MS + 15_000;
+
+const PRESET_CEILINGS: ReadonlySet<PresetCeiling> = new Set(["read-only", "accept-edits", "auto", "full-access"]);
 
 export type FapLinkOptions = CreateFapLinkOptions;
 
@@ -129,8 +134,9 @@ function isReplyEnvelope(frame: Record<string, unknown>): boolean {
 /** The hello fields this client relies on, with their wire types; `access` must say which mode was granted. */
 function isSocketHello(value: unknown): value is SocketHello {
   if (!isRecord(value)) return false;
-  if (typeof value["wire"] !== "number" || typeof value["link"] !== "number") return false;
-  if (typeof value["preset_ceiling"] !== "string") return false;
+  // link version 1 is the only one this client speaks
+  if (typeof value["wire"] !== "number" || value["link"] !== 1) return false;
+  if (!PRESET_CEILINGS.has(value["preset_ceiling"] as PresetCeiling)) return false;
   if (value["access"] !== "read" && value["access"] !== "operate") return false;
   const ops = value["ops"];
   if (!Array.isArray(ops) || !ops.every((op) => typeof op === "string")) return false;
@@ -288,10 +294,12 @@ export function createFapLink(
         // the socket's only notifications: `event` (a stream's next event) and `end` (a stream's last word)
         const rawParams = frame["params"];
         const params = isRecord(rawParams) ? (rawParams as { sub?: unknown; event?: unknown; error?: FapError }) : undefined;
+        // a subscription is named by its request id, which counts from 1: any other value names none, now or late
         const sub = params?.sub;
-        if (frame["method"] === "event" && typeof sub === "number" && isRecord(params?.event)) {
+        const named = typeof sub === "number" && Number.isInteger(sub) && sub >= 1;
+        if (frame["method"] === "event" && named && isRecord(params?.event)) {
           streams.get(sub)?.push(params.event as unknown as Delivered);
-        } else if (frame["method"] === "end" && typeof sub === "number") {
+        } else if (frame["method"] === "end" && named) {
           const stream = streams.get(sub);
           streams.delete(sub);
           stream?.end(params?.error);
@@ -373,7 +381,7 @@ export function createFapLink(
         const answered = await Promise.race([
           request("hello", { versions: [1] }).answer,
           new Promise<"timeout">((resolve) => {
-            deadline = setTimeout(() => resolve("timeout"), options?.helloTimeoutMs ?? HELLO_TIMEOUT_MS);
+            deadline = setTimeout(() => resolve("timeout"), options?.helloTimeoutMs ?? FAP_HELLO_TIMEOUT_MS);
           }),
         ]);
         if (answered === "timeout") {
@@ -764,8 +772,7 @@ export function createFapSupport(
     return running;
   };
 
-  // A waiter's own stop ends only its wait: the shared probe runs on for the others. The verdict is kept by a connect
-  // that returns it, so a probe every waiter stopped waiting on decides nothing.
+  // A waiter's own stop ends only its wait: the shared probe runs on for the others.
   const whyNotOpened = async (bootId: string, signal?: StopSignal): Promise<LinkUnavailable> => {
     if (signal?.aborted) return { reason: "closed" };
     // another connect may have learned the verdict while this one waited for its own socket to be refused
@@ -785,7 +792,6 @@ export function createFapSupport(
     } finally {
       if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
     }
-    if (why.reason === "not_offered" && !signal?.aborted) notOffered.add(bootId);
     return why;
   };
 
@@ -824,7 +830,11 @@ export function createFapSupport(
         const said: LinkUnavailable = error instanceof LinkUnavailableError ? error.why : { reason: "lost" };
         const why = link.opened() ? said : await whyNotOpened(bootId, signal);
         await link.close();
-        return { unavailable: signal?.aborted ? { reason: "closed" } : why };
+        if (signal?.aborted) return { unavailable: { reason: "closed" } };
+        // the verdict is kept only by the connect that returns it, with no wait in between: a probe every waiter
+        // stopped waiting on decides nothing
+        if (why.reason === "not_offered") notOffered.add(bootId);
+        return { unavailable: why };
       }
     },
     reset(bootId?: string): void {
