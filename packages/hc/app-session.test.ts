@@ -20,7 +20,7 @@ function tempDir(): string {
 /** texts an hc-session file may hold, and the session each names (null: none) */
 const FILES: [string, string | null][] = [
   ["ovis\n", "ovis"], ["ost", "ost"], ["default\n", "default"], ["ovis\n\n", "ovis"], ["", null], ["  ovis", null], ["ov is", null],
-  ["ov\nis", null], ["..", null], [".", null], ["a".repeat(64), "a".repeat(64)], ["a".repeat(65), null], ["ovis/x", null],
+  ["ov\nis", null], ["ov\0is", null], ["ovis\0", null], ["..", null], [".", null], ["a".repeat(64), "a".repeat(64)], ["a".repeat(65), null], ["ovis/x", null],
 ];
 
 describe("the app's own hc session", () => {

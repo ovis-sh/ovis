@@ -191,6 +191,30 @@ describe.skipIf(!bin || process.platform !== "linux")("removing the .deb, agains
     expect({ exit: removed.exit, asked: askedOf(asked), socketLeft: existsSync(socket), listening }).toEqual({ exit: 0, asked: [], socketLeft: true, listening: false });
   }, TEST_MS);
 
+  it("asks hc nothing when more than one listener is bound at the app's session's address", async () => {
+    const asked = join(tmpFolder(), "asked");
+    const place = account("ovis", { asked });
+    roots.push(place.root);
+    const socket = place.socketOf("ovis");
+    // each holder would pass on its own: it names the session and that address
+    const listen = async (): Promise<void> => {
+      const child = Bun.spawn([process.execPath, "-e", `require("net").createServer().listen(process.argv[1], () => console.log("up"))`, socket], {
+        env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: join(place.root, "home"), HC_SESSION: "ovis", HC_SOCKET: socket },
+        stdin: "ignore", stdout: "pipe", stderr: "inherit",
+      });
+      children.push(child);
+      expect(new TextDecoder().decode((await child.stdout.getReader().read()).value)).toBe("up\n");
+    };
+    await listen();
+    // the first listener's name is unlinked and bound again: both listeners stay listed at that path
+    rmSync(socket);
+    await listen();
+
+    const removed = await removePackage(place);
+
+    expect({ exit: removed.exit, asked: askedOf(asked) }).toEqual({ exit: 0, asked: [] });
+  }, TEST_MS);
+
   it("asks hc nothing, so starts no core, when nothing is on the app's session", async () => {
     const asked = join(tmpFolder(), "asked");
     const place = account("ovis", { asked });
