@@ -8,6 +8,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { repo } from "../source-scan.ts";
+import { DECLARATIONS, tsc, tscEnv } from "../typecheck.ts";
 import { LINT_CORRECTNESS, codeIn, lintArguments, lintFolderList } from "./measure.ts";
 
 export type Diagnostic = { code: string; filename: string; message: string; severity: string; labels?: { span: { line: number; column: number } }[] };
@@ -87,7 +88,7 @@ function oxlint(args: readonly string[], cwd: string): OxlintRun {
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const ended = (run: OxlintRun): string => run.signalCode ? `signal ${run.signalCode}` : `exit ${run.exitCode}`;
+const ended = (run: Pick<OxlintRun, "exitCode" | "signalCode">): string => run.signalCode ? `signal ${run.signalCode}` : `exit ${run.exitCode}`;
 
 /** Every rule oxlint knows, with its category, from a `--rules --format json` run that exited 0 with a list of rules. */
 export function readRules(run: OxlintRun): Rule[] {
@@ -129,8 +130,28 @@ export function readReport(run: OxlintRun): Diagnostic[] {
   return found;
 }
 
-/** oxlint's diagnostics for `args` in the checkout at `root`, from a run that finished (readReport). */
-export const lintDiagnostics = (args: readonly string[], root: string = repo): Diagnostic[] => readReport(oxlint([...args, "--format", "json"], root));
+/**
+ * Builds the declarations of the checkout at `root` as `bun run typecheck` does (scripts/typecheck.ts), into .tsbuild/
+ * and the vendor's dist/: the type-aware rules read them, and without them see an error type wherever a file imports a
+ * built project, and report it. `tsc -b` rebuilds only what changed, so after a typecheck it does nothing. A build that
+ * fails throws, in one line: no type rule is judged over declarations that are not there.
+ */
+export function buildDeclarations(root: string = repo): void {
+  const build = Bun.spawnSync([...tsc, ...DECLARATIONS], { cwd: root, env: tscEnv, stdout: "pipe", stderr: "pipe" });
+  if (build.exitCode === 0) return;
+  const output = `${build.stdout.toString()}${build.stderr.toString()}`.split("\n").map((line) => line.trim()).filter(Boolean);
+  const first = output.find((line) => /\berror TS\d+:/.test(line)) ?? output[0] ?? "it printed nothing";
+  throw new LintSetupError(`the declarations the type-aware rules read did not build (tsc ${DECLARATIONS.join(" ")}, ${ended({ exitCode: build.exitCode, signalCode: build.signalCode ? String(build.signalCode) : null })}): ${first}`);
+}
+
+/**
+ * oxlint's diagnostics for `args` in the checkout at `root`, from a run that finished (readReport). A type-aware run
+ * builds the declarations first (buildDeclarations).
+ */
+export function lintDiagnostics(args: readonly string[], root: string = repo): Diagnostic[] {
+  if (args.includes("--type-aware")) buildDeclarations(root);
+  return readReport(oxlint([...args, "--format", "json"], root));
+}
 
 /**
  * A ceiling record's counts from its text: one JSON object whose every value is a non-negative safe integer and whose
@@ -229,7 +250,7 @@ export function report({ others, over, seed }: ReturnType<typeof judge>): string
       `${file}: ${count} diagnostics its ceiling in ${record} holds, ceiling ${ceiling}. Fix the one this change added (the file's list follows); never raise ${record}.`,
       ...diagnostics.map((found) => `  ${line(found)}`),
     ]),
-    ...seed.map(({ file, count, ceiling, record }) => `${file}: ${record}, which this change introduces, gives it ${ceiling} where it has ${count}. A new record is the measure itself: write it with \`bun scripts/ratchets/lint.ts --measure <category>\` after typecheck.`),
+    ...seed.map(({ file, count, ceiling, record }) => `${file}: ${record}, which this change introduces, gives it ${ceiling} where it has ${count}. A new record is the measure itself: write it with \`bun scripts/ratchets/lint.ts --measure <category>\`.`),
   ];
 }
 
@@ -239,12 +260,10 @@ export function lint(args: readonly string[], root: string = repo, base?: (recor
 }
 
 /**
- * Each file's count in `category` as the lint script reads the checkout at `root`, after typecheck: the type-aware rules
- * read the vendor declarations it builds, and give other counts without them.
+ * Each file's count in `category` as the lint script reads the checkout at `root`, through the same lintDiagnostics, so
+ * the declarations its type-aware rules read are built first.
  */
 export function lintCounts(category: string, root: string = repo): Record<string, number> {
-  const typecheck = Bun.spawnSync([process.execPath, join(root, "scripts", "typecheck.ts")], { cwd: root, stdout: "pipe", stderr: "pipe" });
-  if (typecheck.exitCode !== 0) throw new LintSetupError(`typecheck failed, so lint cannot be measured:\n${typecheck.stdout.toString()}${typecheck.stderr.toString()}`);
   const counts = countCodes(lintDiagnostics(lintArguments(readFileSync(join(root, "package.json"), "utf8")), root), ceilingCodes(oxlintRules(), category, configuredRules(root)));
   return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
 }
