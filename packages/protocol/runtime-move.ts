@@ -58,7 +58,7 @@ export interface MovePlan {
 /**
  * Why no move is offered: the server does not serve herdr, the PC has no herdr-core or the runtime
  * cannot be switched from here, or the Herdr app is installed and may arrange the core itself.
- * `no_herdr_tui`: the desktop app's import finds no herdr socket on this PC.
+ * `no_herdr_tui`: the desktop app's import finds no herdr on this PC, or none answering on the socket it found.
  */
 export type MoveUnavailable = "not_herdr" | "no_herdr_core" | "runtime_locked" | "herdr_app" | "no_herdr_tui";
 

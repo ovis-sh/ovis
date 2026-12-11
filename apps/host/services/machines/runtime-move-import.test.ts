@@ -58,8 +58,9 @@ function setup({ agent = false, command = false, earlier = [], source, held, bui
   // hc's own settings name another core than the one this server holds: the import never reads them
   process.env["HC_SOCKET"] = join(root, "settings-core.sock");
   delete process.env["OVIS_HC_ENV"];
+  // herdr's socket as discovery returns one: there, and listened on
   const fixed = join(root, "herdr", "herdr.sock");
-  mkdirSync(join(root, "herdr"), { recursive: true });
+  if (source === undefined) listening(fixed);
   const heldCore = held ? held(root) : join(root, "held.sock");
   const panes = [shell("p1", root), ...agent ? [{ pane_id: "p2", tab_id: "t1", workspace_id: "w1", cwd: root, agent: "claude", agent_status: "idle" }] : []];
   const snapshot = { workspaces: [{ workspace_id: "w1", label: "web" }], tabs: [{ tab_id: "t1", workspace_id: "w1", label: "1", number: 1 }], layouts: [], agents: [], panes } as unknown as SessionSnapshot;
@@ -68,7 +69,7 @@ function setup({ agent = false, command = false, earlier = [], source, held, bui
   const closed = Promise.withResolvers<void>();
   /** the core each build was given, and each look for an earlier import's terminals was asked of */
   const built: (string | null)[] = [];
-  const looked: (string | undefined)[] = [];
+  const looked: (string | null | undefined)[] = [];
   const destination: MoveDestination & { close: () => void } = {
     appArranged: async () => false,
     createWorkspace: async () => { did.push("createWorkspace"); return { workspaceId: "cw", tabId: "ct", paneId: "cp" }; },
