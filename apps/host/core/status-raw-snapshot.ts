@@ -22,141 +22,137 @@ import type { SessionPlans } from "../panes/session-plan.ts";
 import { notePaneFolders } from "../platform/windows-share.ts";
 import type { createStatusHub } from "./status.ts";
 
-export function createRawSnapshot(hub: RawSnapshotHub): (current?: () => boolean) => Promise<SessionSnapshot> {
-  const { options, lifetime, remoteHc, completions, lastPanes, agentRead, paneClosed, agentExited, agentChangedAt, agentLifetime, agentSession, agentNow, lettaTitled, lettaRests, eventAgent, heard, restedOnTranscript, stoppedOnHook, hookPrompts, copilotPrompted, droppedPrompts, lateClaudeFailure, toldClaudePrompts, toldFailures, codexAlertTurn, atRest, codexTurnOver, claudeLate, failedRests, handsChanged, sameLettaApproval, gjcChanged, hearClaude, restingClaude } = hub;
-  let titleReads = 0;
-  let titleApplied = 0;
-  return async (current = lifetime.capture()): Promise<SessionSnapshot> => {
-    const titleRead = ++titleReads;
-    const codexRead = hub.codex.beginRead();
-    const promptCheckpoint = options.openCodeState?.checkpoint();
-    const read = hub.opencodeAgents.beginRead();
-    const snapshot = remoteHc ? await sessionSnapshot() : await readOmoSnapshot(sessionSnapshot, hub.omo, current);
+export async function readRawSnapshot(hub: RawSnapshotHub, current = hub.lifetime.capture()): Promise<SessionSnapshot> {
+  const { options, remoteHc, completions, lastPanes, agentRead, paneClosed, agentExited, agentChangedAt, agentLifetime, agentSession, agentNow, lettaTitled, lettaRests, eventAgent, heard, restedOnTranscript, stoppedOnHook, hookPrompts, copilotPrompted, droppedPrompts, lateClaudeFailure, toldClaudePrompts, toldFailures, codexAlertTurn, atRest, codexTurnOver, claudeLate, failedRests, handsChanged, sameLettaApproval, gjcChanged, hearClaude, restingClaude } = hub;
+  const titleRead = hub.nextTitleRead();
+  const codexRead = hub.codex.beginRead();
+  const promptCheckpoint = options.openCodeState?.checkpoint();
+  const read = hub.opencodeAgents.beginRead();
+  const snapshot = remoteHc ? await sessionSnapshot() : await readOmoSnapshot(sessionSnapshot, hub.omo, current);
+  if (hub.stopped || !current()) return snapshot;
+  if (!remoteHc) {
+    await hub.gjc.refresh(snapshot.panes);
     if (hub.stopped || !current()) return snapshot;
-    if (!remoteHc) {
-      await hub.gjc.refresh(snapshot.panes);
-      if (hub.stopped || !current()) return snapshot;
-      for (const pane of snapshot.panes) if (hub.letta.runs(pane.pane_id) && (pane.agent !== "letta" || pane.agent_status !== "unknown")) hub.letta.ended(pane.pane_id);
-      await hub.letta.refresh(snapshot.panes);
-      if (hub.stopped || !current()) return snapshot;
-      for (const pane of snapshot.panes) {
-        if ((agentRead.get(pane.pane_id) ?? 0) > read || (paneClosed.get(pane.pane_id) ?? 0) >= read) continue;
-        if (pane.agent !== "codex") {
-          if (hub.codex.turnOf(pane.pane_id) !== undefined) hub.codex.working(pane.pane_id, false);
-          continue;
-        }
-        if (pane.agent_status === "working" && hub.codex.failedBefore(pane.pane_id, codexRead)) hub.codex.working(pane.pane_id, true);
-        hub.codex.noteSession(pane);
-        if (atRest(pane.agent_status) && (codexTurnOver(pane.agent_status) || hub.codex.failed(pane.pane_id)
-          || (hub.codex.unsettled(pane.pane_id) && completions.current(pane.pane_id) === "done"))
-          && !hub.ownStatus.wraps(pane.pane_id)) void hub.codex.rest(pane.pane_id, snapshot);
+    for (const pane of snapshot.panes) if (hub.letta.runs(pane.pane_id) && (pane.agent !== "letta" || pane.agent_status !== "unknown")) hub.letta.ended(pane.pane_id);
+    await hub.letta.refresh(snapshot.panes);
+    if (hub.stopped || !current()) return snapshot;
+    for (const pane of snapshot.panes) {
+      if ((agentRead.get(pane.pane_id) ?? 0) > read || (paneClosed.get(pane.pane_id) ?? 0) >= read) continue;
+      if (pane.agent !== "codex") {
+        if (hub.codex.turnOf(pane.pane_id) !== undefined) hub.codex.working(pane.pane_id, false);
+        continue;
       }
-      for (const pane of snapshot.panes) if (pane.agent === "claude" && atRest(pane.agent_status) && hub.claudeEnds.open(pane.pane_id)) claudeLate(pane.pane_id);
+      if (pane.agent_status === "working" && hub.codex.failedBefore(pane.pane_id, codexRead)) hub.codex.working(pane.pane_id, true);
+      hub.codex.noteSession(pane);
+      if (atRest(pane.agent_status) && (codexTurnOver(pane.agent_status) || hub.codex.failed(pane.pane_id)
+        || (hub.codex.unsettled(pane.pane_id) && completions.current(pane.pane_id) === "done"))
+        && !hub.ownStatus.wraps(pane.pane_id)) void hub.codex.rest(pane.pane_id, snapshot);
     }
-    const named = failedRests(hub.ownStatus.apply(snapshot));
-    const newest = titleRead > titleApplied;
-    if (newest) titleApplied = titleRead;
-    const ids = new Set(named.panes.map((pane) => pane.pane_id));
-    // the newest read also gives the card reads their panes, without a pane closed, or an agent whose exit was told,
-    // after this read began
-    if (newest) {
-      hub.knowRoster();
-      lastPanes.clear();
-      for (const pane of named.panes) {
-        const id = pane.pane_id;
-        if ((paneClosed.get(id) ?? 0) >= read) continue;
-        lastPanes.set(id, (agentExited.get(id) ?? 0) > read ? { ...pane, agent: null, agent_session: undefined }
-          : (agentChangedAt.get(id) ?? 0) > read ? { ...pane, agent_session: undefined } : pane);
-      }
-      for (const [paneId, closed] of paneClosed) {
-        if (closed > read) continue;
-        paneClosed.delete(paneId);
-        if (!ids.has(paneId)) {
-          agentLifetime.delete(paneId);
-          agentSession.delete(paneId);
-          agentChangedAt.delete(paneId);
-        }
-      }
-      for (const paneId of [...agentSession.keys()]) {
-        if (!ids.has(paneId) && (agentRead.get(paneId) ?? 0) <= read) {
-          agentSession.delete(paneId);
-          agentChangedAt.delete(paneId);
-        }
-      }
-      // Update each pane's remembered session and lifetime together from the newest snapshot alone, rejecting any read
-      // begun before a pane close, agent exit or agent change. A snapshot omitting `agent_session` retains the last
-      // reported session for that agent so a round trip through "none" still counts as a change of hands.
-      for (const pane of named.panes) {
-        const paneId = pane.pane_id;
-        if ((paneClosed.get(paneId) ?? 0) >= read || (agentExited.get(paneId) ?? 0) > read || (agentChangedAt.get(paneId) ?? 0) > read) continue;
-        const knownAgent = agentNow.get(paneId);
-        if ((agentRead.get(paneId) ?? 0) > read && knownAgent !== (pane.agent ?? null)) continue;
-        const previousSession = agentSession.get(paneId);
-        const reportedSession = pane.agent && pane.agent_session?.agent === pane.agent ? pane.agent_session : undefined;
-        if (changedHands({ agent: knownAgent, agent_session: previousSession }, { agent: pane.agent, agent_session: reportedSession })) {
-          handsChanged(paneId);
-        }
-        if (!pane.agent) agentSession.delete(paneId);
-        else if (reportedSession !== undefined) agentSession.set(paneId, reportedSession);
-        else if (previousSession?.agent !== pane.agent) agentSession.delete(paneId);
-      }
-    }
-    if (newest) notePaneFolders(named.panes.flatMap((pane) => [pane.cwd, pane.foreground_cwd]));
-    if (capabilities().agents === "reported") for (const { paneId, status } of lettaTitleStatus(named, (paneId) => hub.letta.tracks(paneId), lettaTitled, newest)) {
-      const saved = lettaRests.get(paneId);
-      const rest = status === "idle" && saved && sameLettaApproval(paneId, saved) ? saved.rest : undefined;
-      if (status !== "blocked") lettaRests.delete(paneId);
-      gjcChanged(paneId, status, true, rest, "letta");
-    }
-    if (newest) for (const [paneId, saved] of lettaRests) {
-      if (lettaTitled.get(paneId) !== "blocked" || !sameLettaApproval(paneId, saved)) lettaRests.delete(paneId);
-    }
-    for (const paneId of [...agentNow.keys()]) {
-      if (ids.has(paneId) || (agentRead.get(paneId) ?? 0) > read) continue;
-      if (hub.codex.turnOf(paneId) !== undefined) hub.codex.working(paneId, false);
-      agentNow.delete(paneId);
-      agentRead.delete(paneId);
-      agentExited.delete(paneId);
-      agentLifetime.delete(paneId);
-      agentSession.delete(paneId);
-      agentChangedAt.delete(paneId);
-      eventAgent.delete(paneId);
-      heard.delete(paneId);
-      restedOnTranscript.delete(paneId);
-      stoppedOnHook.delete(paneId);
-      hookPrompts.delete(paneId);
-      copilotPrompted.delete(paneId);
-      droppedPrompts.delete(paneId);
-      lateClaudeFailure.delete(paneId);
-      toldClaudePrompts.delete(paneId);
-      toldFailures.delete(paneId);
-      codexAlertTurn.delete(paneId);
-    }
+    for (const pane of snapshot.panes) if (pane.agent === "claude" && atRest(pane.agent_status) && hub.claudeEnds.open(pane.pane_id)) claudeLate(pane.pane_id);
+  }
+  const named = failedRests(hub.ownStatus.apply(snapshot));
+  const newest = titleRead > hub.titleApplied;
+  if (newest) hub.titleApplied = titleRead;
+  const ids = new Set(named.panes.map((pane) => pane.pane_id));
+  // the newest read also gives the card reads their panes, without a pane closed, or an agent whose exit was told,
+  // after this read began
+  if (newest) {
+    hub.knowRoster();
+    lastPanes.clear();
     for (const pane of named.panes) {
-      if ((agentRead.get(pane.pane_id) ?? 0) > read) continue;
-      options.observeHookAgent?.(pane.pane_id, pane.agent ?? null);
-      agentNow.set(pane.pane_id, pane.agent ?? null);
-      agentRead.set(pane.pane_id, read);
-      hearClaude(pane.pane_id, pane.agent, pane.agent_status, false);
+      const id = pane.pane_id;
+      if ((paneClosed.get(id) ?? 0) >= read) continue;
+      lastPanes.set(id, (agentExited.get(id) ?? 0) > read ? { ...pane, agent: null, agent_session: undefined }
+        : (agentChangedAt.get(id) ?? 0) > read ? { ...pane, agent_session: undefined } : pane);
     }
-    if (!remoteHc && !hub.stopped) {
-      void hub.claudeAgents.refresh(named.panes).catch(() => undefined).then(() => hub.stopped || !current() ? undefined : hub.plans.refresh(named.panes)).catch(() => undefined);
-      void hub.opencodeAgents.refresh(named.panes, read);
-      void hub.taskAgents.refresh(named.panes).catch(() => undefined);
+    for (const [paneId, closed] of paneClosed) {
+      if (closed > read) continue;
+      paneClosed.delete(paneId);
+      if (!ids.has(paneId)) {
+        agentLifetime.delete(paneId);
+        agentSession.delete(paneId);
+        agentChangedAt.delete(paneId);
+      }
     }
+    for (const paneId of [...agentSession.keys()]) {
+      if (!ids.has(paneId) && (agentRead.get(paneId) ?? 0) <= read) {
+        agentSession.delete(paneId);
+        agentChangedAt.delete(paneId);
+      }
+    }
+    // Update each pane's remembered session and lifetime together from the newest snapshot alone, rejecting any read
+    // begun before a pane close, agent exit or agent change. A snapshot omitting `agent_session` retains the last
+    // reported session for that agent so a round trip through "none" still counts as a change of hands.
     for (const pane of named.panes) {
-      pane.agent_status = launchedAgents.settle(pane.pane_id, pane.agent_status);
-      if (!remoteHc && !hub.stopped && pane.agent === "claude" && agentNow.get(pane.pane_id) === "claude") hub.claudeAgents.poll(pane.pane_id);
-      if (!remoteHc && agentRead.get(pane.pane_id) === read && pane.agent_status === "working" && restingClaude(pane.pane_id, pane.agent, "working") !== "working") restedOnTranscript.add(pane.pane_id);
+      const paneId = pane.pane_id;
+      if ((paneClosed.get(paneId) ?? 0) >= read || (agentExited.get(paneId) ?? 0) > read || (agentChangedAt.get(paneId) ?? 0) > read) continue;
+      const knownAgent = agentNow.get(paneId);
+      if ((agentRead.get(paneId) ?? 0) > read && knownAgent !== (pane.agent ?? null)) continue;
+      const previousSession = agentSession.get(paneId);
+      const reportedSession = pane.agent && pane.agent_session?.agent === pane.agent ? pane.agent_session : undefined;
+      if (changedHands({ agent: knownAgent, agent_session: previousSession }, { agent: pane.agent, agent_session: reportedSession })) {
+        handsChanged(paneId);
+      }
+      if (!pane.agent) agentSession.delete(paneId);
+      else if (reportedSession !== undefined) agentSession.set(paneId, reportedSession);
+      else if (previousSession?.agent !== pane.agent) agentSession.delete(paneId);
     }
-    options.openCodeState?.reconcile(named.panes, promptCheckpoint);
-    return named;
-  };
+  }
+  if (newest) notePaneFolders(named.panes.flatMap((pane) => [pane.cwd, pane.foreground_cwd]));
+  if (capabilities().agents === "reported") for (const { paneId, status } of lettaTitleStatus(named, (paneId) => hub.letta.tracks(paneId), lettaTitled, newest)) {
+    const saved = lettaRests.get(paneId);
+    const rest = status === "idle" && saved && sameLettaApproval(paneId, saved) ? saved.rest : undefined;
+    if (status !== "blocked") lettaRests.delete(paneId);
+    gjcChanged(paneId, status, true, rest, "letta");
+  }
+  if (newest) for (const [paneId, saved] of lettaRests) {
+    if (lettaTitled.get(paneId) !== "blocked" || !sameLettaApproval(paneId, saved)) lettaRests.delete(paneId);
+  }
+  for (const paneId of [...agentNow.keys()]) {
+    if (ids.has(paneId) || (agentRead.get(paneId) ?? 0) > read) continue;
+    if (hub.codex.turnOf(paneId) !== undefined) hub.codex.working(paneId, false);
+    agentNow.delete(paneId);
+    agentRead.delete(paneId);
+    agentExited.delete(paneId);
+    agentLifetime.delete(paneId);
+    agentSession.delete(paneId);
+    agentChangedAt.delete(paneId);
+    eventAgent.delete(paneId);
+    heard.delete(paneId);
+    restedOnTranscript.delete(paneId);
+    stoppedOnHook.delete(paneId);
+    hookPrompts.delete(paneId);
+    copilotPrompted.delete(paneId);
+    droppedPrompts.delete(paneId);
+    lateClaudeFailure.delete(paneId);
+    toldClaudePrompts.delete(paneId);
+    toldFailures.delete(paneId);
+    codexAlertTurn.delete(paneId);
+  }
+  for (const pane of named.panes) {
+    if ((agentRead.get(pane.pane_id) ?? 0) > read) continue;
+    options.observeHookAgent?.(pane.pane_id, pane.agent ?? null);
+    agentNow.set(pane.pane_id, pane.agent ?? null);
+    agentRead.set(pane.pane_id, read);
+    hearClaude(pane.pane_id, pane.agent, pane.agent_status, false);
+  }
+  if (!remoteHc && !hub.stopped) {
+    void hub.claudeAgents.refresh(named.panes).catch(() => undefined).then(() => hub.stopped || !current() ? undefined : hub.plans.refresh(named.panes)).catch(() => undefined);
+    void hub.opencodeAgents.refresh(named.panes, read);
+    void hub.taskAgents.refresh(named.panes).catch(() => undefined);
+  }
+  for (const pane of named.panes) {
+    pane.agent_status = launchedAgents.settle(pane.pane_id, pane.agent_status);
+    if (!remoteHc && !hub.stopped && pane.agent === "claude" && agentNow.get(pane.pane_id) === "claude") hub.claudeAgents.poll(pane.pane_id);
+    if (!remoteHc && agentRead.get(pane.pane_id) === read && pane.agent_status === "working" && restingClaude(pane.pane_id, pane.agent, "working") !== "working") restedOnTranscript.add(pane.pane_id);
+  }
+  options.openCodeState?.reconcile(named.panes, promptCheckpoint);
+  return named;
 }
 
 /**
  * What the read of herdr's snapshot reads and keeps of the hub that made it. The maps and functions are the hub's own,
- * handed over once. The trackers and `stopped` are read at each use, as the hub's closure read them: herdr's replacement
+ * handed over once. The trackers, `stopped` and the read counters are read at each use, as the hub's closure read them: herdr's replacement
  * installs new trackers, and the read must use the ones in place at that moment.
  */
 export type RawSnapshotHub = {
@@ -196,6 +192,10 @@ export type RawSnapshotHub = {
   readonly restingClaude: (paneId: string, agent: string | null | undefined, status: AgentStatus) => AgentStatus;
   /** the newest read has given the card reads their roster */
   readonly knowRoster: () => void;
+  /** the number of this read, counted across every read of the hub */
+  readonly nextTitleRead: () => number;
+  /** the number of the newest read whose titles were applied */
+  titleApplied: number;
   readonly stopped: boolean;
   readonly codex: CodexTurnEnds;
   readonly opencodeAgents: OpencodeSubagentStatus;
