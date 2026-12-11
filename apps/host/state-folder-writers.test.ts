@@ -5,9 +5,10 @@
  * writes anything in a folder that is a link, another account's, or one another Ovis serving herdr-core holds.
  */
 import { afterEach, expect, it, spyOn } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "./index.ts";
 import { startMachineBridge } from "./herdr-core/machine-bridge.ts";
 import { holdFolderForLife } from "./platform/owner-guard.ts";
@@ -84,3 +85,55 @@ it.skipIf(posixOnly)("a machine's bridge makes nothing through a link in the fol
   await expect(started).rejects.toThrow("the state directory is a link");
   expect(readdirSync(target)).toEqual([]);
 }, 60_000);
+
+it.skipIf(posixOnly)("keeps paired devices out, and says why, while the install's other folder that may hold their removal is held by another Ovis", async () => {
+  const root = folder();
+  const [active, sibling] = [join(root, "herdr-web-ui"), join(root, "ovis")];
+  for (const dir of [active, sibling]) mkdirSync(dir, { mode: 0o700 });
+  const past = new Date(Date.now() - 86_400_000).toISOString();
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey.export({ format: "der", type: "spki" }).toString("base64url");
+  const row = { id: "1".repeat(16), role: "drive", label: "Phone", token_hash: "c".repeat(64), relay_public_key: key, created_at: past, last_seen_at: null };
+  writeFileSync(join(active, "devices.json"), JSON.stringify({ gate_closed_at: past, devices: [row] }), { mode: 0o600 });
+  // the other folder removed that phone on this PC: a removal only it holds
+  writeFileSync(join(sibling, "account-tombstones.json"), JSON.stringify({ v: 1, tombstones: [{ key, account: "", removed_at: past, record_id: "local" }] }), { mode: 0o600 });
+  heldByCore(sibling);
+  const server = createServer({ port: 0, stateDir: active, siblingStateDir: sibling, hostname: "127.0.0.1", tailscaleOwner: null, machines: false, accountOpensAll: true });
+  cleanup.push(() => server.stop());
+  const devices = server.context.services.devices;
+  expect({ row: devices.sessionRow(row.id), why: devices.accountError ?? "" }).toEqual({ row: null, why: expect.stringContaining("other state folder") as unknown as string });
+});
+
+it.skipIf(posixOnly)("a machine's bridge makes nothing in its folder while another Ovis serving herdr-core holds that folder", async () => {
+  const state = join(folder(), "state");
+  const own = join(state, "hc-machines", "m1");
+  mkdirSync(own, { recursive: true, mode: 0o700 });
+  heldByCore(own);
+  await expect(startMachineBridge({ id: "m1", name: "m1" }, state)).rejects.toThrow("Another Ovis owns this state directory");
+  expect(readdirSync(own)).toEqual([]);
+}, 60_000);
+
+it.skipIf(posixOnly)("an SSH bridge writes nothing through a bridges folder that is a link, and says why", async () => {
+  const root = folder();
+  const home = join(root, "home");
+  const target = join(root, "target");
+  mkdirSync(join(home, ".config", "herdr-web-ui"), { recursive: true, mode: 0o700 });
+  mkdirSync(target, { mode: 0o700 });
+  symlinkSync(target, join(home, ".config", "herdr-web-ui", "bridges"));
+  const bridge = Bun.spawn([process.execPath, join(import.meta.dir, "remote-entry.ts")], {
+    env: { PATH: "/usr/bin:/bin", HOME: home, XDG_CONFIG_HOME: join(home, ".config"), HERDR_REMOTE_SESSION: "t1", OVIS_HERDR_BIN: join(root, "no-herdr") },
+    stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000,
+  });
+  cleanup.push(async () => { bridge.kill(); await bridge.exited; });
+  const [code, stderr] = await Promise.all([bridge.exited, new Response(bridge.stderr).text()]);
+  expect({ failed: code !== 0, written: readdirSync(target) }).toEqual({ failed: true, written: [] });
+  expect(stderr).toContain("is a link");
+}, 90_000);
+
+it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("createServer repairs an owner's state folder it may not read, as the server's start does, and serves from it", async () => {
+  const state = join(folder(), "state");
+  mkdirSync(state, { mode: 0o700 });
+  chmodSync(state, 0o300);
+  cleanup.push(() => chmodSync(state, 0o700));
+  const refused = await bridgeServer(state);
+  expect({ refused, mode: statSync(state).mode & 0o777 }).toEqual({ refused: null, mode: 0o700 });
+});
