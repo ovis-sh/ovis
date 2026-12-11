@@ -384,7 +384,7 @@ export class LayoutStore {
   }
 
   /** A shell hc keeps (a lost program comes back as a shell), labeled `labels`: its terminal's address, as hc answered the start. */
-  private async runShell(labels: Record<string, string>, { cwd, env }: { cwd?: string; env?: Record<string, string> } = {}): Promise<string> {
+  private async runShell(labels: Record<string, string>, { cwd, env }: { cwd?: string | undefined; env?: Record<string, string> | undefined } = {}): Promise<string> {
     const given = { ...await this.options.terminalEnv?.(), ...env };
     const used = Object.keys(given).length > 0 ? given : undefined;
     // a terminal a client starts has had nothing finish yet (herdr-app docs/labels.md)
