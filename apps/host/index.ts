@@ -68,8 +68,8 @@ import { AccountMailbox, accountServiceUrl, passAccountService } from "./account
 import { PcAccountState } from "./account/pc-binding.ts";
 import { savedServerId } from "./relay/identity.ts";
 import { snapshotPorts } from "./account/snapshot-ports.ts";
-import { mergeLocalRevokes, migrateAccountState, realStateDirectory } from "./account/legacy-state.ts";
-import { claimStateFolder, refuseDotSegments, stateFolderEntry } from "./platform/state-folder.ts";
+import { mergeLocalRevokes, migrateAccountState } from "./account/legacy-state.ts";
+import { claimStateFolder, realStateDirectory, refuseDotSegments, stateFolderEntry } from "./platform/state-folder.ts";
 import { deviceStoreRows } from "./account/device-store-rows.ts";
 import { mergeAccountState } from "./account/account-merge.ts";
 import { AccountMove } from "./account/account-move.ts";

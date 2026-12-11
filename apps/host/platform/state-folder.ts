@@ -1,10 +1,14 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { realStateDirectory } from "../account/legacy-state.ts";
 import { holdFolderForLife, holdForLife, OwnerGuardBusy } from "./owner-guard.ts";
 
 /** on Windows, the file whose lock says which server serves herdr-core from a state folder */
 const STATE_OWNER = "herdr-core.own";
+
+/** A directory of its own at `dir`: not a link, a Windows junction, or anything else that is no directory. */
+export function realStateDirectory(dir: string): boolean {
+  return lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() === true;
+}
 
 /** The state folder is not this server's to use: nothing may be written there. */
 export class StateFolderRefusal extends Error {
