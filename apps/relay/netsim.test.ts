@@ -307,7 +307,7 @@ describe("netsim mobile and WAN transport profiles", () => {
           directStarted.resolve();
           return socket;
         },
-        openChannel: (offer, options: RelayChannelOptions | undefined = {}) => {
+        openChannel: (offer, optionsGiven?: RelayChannelOptions) => { const options = optionsGiven ?? {};
           if (options.direct === undefined) relayStarts.push(clock.now());
           return openRelayChannel(offer, { ...options, store });
         },

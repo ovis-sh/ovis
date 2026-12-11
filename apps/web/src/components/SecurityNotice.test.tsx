@@ -39,7 +39,7 @@ async function relayWith(notice: SuiteNotice) {
   const connections: Awaited<ReturnType<typeof relayConnection>>[] = [];
   const transport = await openRelayTransport(offer, {
     clock,
-    openChannel: async (_offer, config: RelayChannelOptions | undefined = {}) => {
+    openChannel: async (_offer, configGiven?: RelayChannelOptions) => { const config = configGiven ?? {};
       const connection = await relayConnection(app, {});
       connections.push(connection);
       await connection.auth(device);
