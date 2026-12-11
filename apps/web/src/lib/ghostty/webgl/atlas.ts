@@ -36,7 +36,13 @@ export class GlyphAtlas {
   private lineBox = 0;
   private ascent = 0;
 
-  constructor(private readonly gl: WebGL2RenderingContext, readonly texture: WebGLTexture) {}
+  /** places the next `refused` glyphs are refused, as an atlas with no room left refuses them (browser scripts) */
+  private refused = 0;
+
+  /** `onFace` is told when a face this atlas asked for has arrived: glyphs drawn before it are drawn again (host.ts) */
+  constructor(private readonly gl: WebGL2RenderingContext, readonly texture: WebGLTexture, private readonly onFace: () => void) {}
+
+  refuseForTest(count: number): void { this.refused = count; }
 
   /** the font the glyphs are drawn in; a different one empties the atlas */
   use(font: AtlasFont): void {
@@ -87,13 +93,15 @@ export class GlyphAtlas {
     // is asked for here, and its arrival (loadingdone, host.ts) draws every glyph again
     const fonts = typeof document === "undefined" ? undefined : document.fonts;
     if (fonts && !fonts.check(css, text)) {
-      fonts.load(css, text).catch((error: unknown) => console.warn(`WebGL2 text layer: a font for ${JSON.stringify(text)} did not load; the browser's fallback draws it`, error));
+      fonts.load(css, text).then((faces) => { if (faces.length > 0) this.onFace(); }, (error: unknown) => console.warn(`WebGL2 text layer: a font for ${JSON.stringify(text)} did not load; the browser's fallback draws it`, error));
     }
     ctx.font = css;
     // the glyph is kept whole, wider than its cells where it is (a Nerd icon is 1em): the rows narrow it as DOM does
     const natural = ctx.measureText(text).width;
     const w = Math.max(1, Math.ceil(Math.max(this.advance * cells, natural))), h = Math.max(1, this.lineBox);
-    const placed = this.packer.place(w, h);
+    const refused = this.refused > 0;
+    if (refused) this.refused--;
+    const placed = refused ? null : this.packer.place(w, h);
     if (!placed) {
       this.clear();
       return null;

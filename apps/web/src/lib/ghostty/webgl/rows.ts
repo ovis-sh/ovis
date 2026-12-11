@@ -1,7 +1,7 @@
 import { cellPaint, keepsGlyphColor } from "../cellPaint.ts";
 import { isKittyPlaceholder } from "../domRows.ts";
 import { glyphBox, mayBePrivateUse } from "../glyphBox.ts";
-import type { DrawnRun, RendererStyle } from "../renderer.ts";
+import type { DrawnRun, RendererFallback, RendererStyle } from "../renderer.ts";
 import type { Grid, RowSelection, TextLayer } from "../textLayer.ts";
 import { STYLE_BOLD, STYLE_ITALIC, type GhosttyColors, type GhosttyRun } from "../vt.ts";
 import { isColourGlyph, type GlyphAtlas } from "./atlas.ts";
@@ -100,7 +100,9 @@ class RowScratch {
  * shaders.ts), and only new content is encoded. The mirror keeps one row element a text the same way and moves the
  * elements into order, so a scroll of k lines writes k rows of text, not the screen.
  */
-export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () => RendererStyle, palette: () => GhosttyColors): TextLayer {
+export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () => RendererStyle, palette: () => GhosttyColors, fallback: (reason: RendererFallback) => void): TextLayer {
+  /** asks for this pane alone to draw with DOM, after the call that found it returns (this layer is then disposed) */
+  const leave = (reason: RendererFallback): void => queueMicrotask(() => fallback(reason));
   text.classList.add("is-mirror");
   /** how far the view sits down into the row over the first, in CSS pixels (shift) */
   let shift = 0;
@@ -111,7 +113,12 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
   frame?.setAttribute("data-backdrop-pane", "");
   const backdropPane: BackdropPane = {
     drawn: null,
-    place: () => place.read(dprNow()),
+    place: () => {
+      // a peek over the chat lies on the chat's own surfaces, which cover the backdrop: seen whenever the pane is placed,
+      // output or not (the stack's class is watched, place.ts)
+      if (text.closest(".terminal-stack.is-peek")) { leave("chat-peek"); return null; }
+      return place.read(dprNow());
+    },
     forgetPlace: () => place.invalidate(),
     drawAt(at) {
       // an idle pane drawn again because another moved: its rows may point at glyphs the shared atlas has since replaced
@@ -233,7 +240,9 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
             const scale = fit?.kind === "icon" ? fit.fontSize / style.fontSize : 1;
             const clipped = Math.min(glyph.w, x1 - x0);
             const width = fit?.kind === "powerline" ? x1 - x0 : fit?.kind === "icon" ? Math.min(Math.round(glyph.w * scale), x1 - x0) : clipped;
-            const source = fit ? (fit.kind === "icon" ? Math.round(width / scale) : glyph.w) : clipped;
+            // the glyph's own advance, never past its slot (the packer's gutter is not cleared when it starts over)
+            const inked = Math.min(glyph.w, Math.ceil(glyph.natural));
+            const source = fit ? Math.min(inked, fit.kind === "icon" ? Math.round(width / scale) : inked) : clipped;
             glyphs.push4(x0, baseline - Math.round(atlas.baselinePx * scale), width, Math.round(glyph.h * scale));
             glyphs.push4(glyph.x, glyph.y, source, glyph.h);
             glyphs.push4(r, g, b, a);
@@ -296,7 +305,8 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       forgetGpu();
       atlas.clear();
     }
-    host.giveUp();
+    // its glyphs do not fit even an empty atlas: this pane draws with DOM, the others keep the backdrop
+    leave("atlas-full");
     return false;
   };
 

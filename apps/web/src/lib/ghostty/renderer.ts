@@ -7,7 +7,7 @@ import { createDomRows, isKittyPlaceholder, type DomRows } from "./domRows.ts";
 import { createNativeScroller, type NativeScrollSync } from "./nativeScroller.ts";
 import type { RendererKind } from "./rendererPick.ts";
 import type { RowSelection, TextLayer } from "./textLayer.ts";
-import { glHost, type GlHost } from "./webgl/host.ts";
+import { glHost, hostDropped, type GlHost } from "./webgl/host.ts";
 import { createGlRows } from "./webgl/rows.ts";
 import type { GhosttyColors, GhosttyImage, GhosttyRun, GhosttyVt } from "./vt.ts";
 import { NO_PREDICTION, type PredictedCell, type PredictionPatch } from "../terminalInput/predict.ts";
@@ -140,11 +140,12 @@ export interface RowsRenderer {
 
 /**
  * Why a terminal asked to draw with WebGL2 draws with DOM: it lies outside the pane grid the backdrop is under, the
- * page's context was lost for good, it asked for the native scroller, it shows a picture under its text, which the
- * backdrop (under the pane) cannot put between text and backgrounds, or it is peeked over the chat, whose surfaces cover
- * the backdrop. Each is that pane's alone, and one way.
+ * page's context was lost for good, the browser cannot draw WebGL2 this way, it asked for the native scroller, it shows
+ * a picture under its text, which the backdrop (under the pane) cannot put between text and backgrounds, it is peeked
+ * over the chat, whose surfaces cover the backdrop, or its glyphs overflow even an empty atlas. Each is that pane's
+ * alone, and one way.
  */
-export type RendererFallback = "outside-pane-grid" | "context-lost" | "native-scroll" | "pictures-below-text" | "chat-peek";
+export type RendererFallback = "outside-pane-grid" | "context-lost" | "unsupported" | "native-scroll" | "pictures-below-text" | "chat-peek" | "atlas-full";
 
 /**
  * `kind` is the text layer asked for: WebGL2 where the page's host can draw, else DOM. `onKind` is told the kind in use
@@ -238,7 +239,9 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   };
   const host = kind === "webgl2" ? backdropHost() : null;
   let dom: DomRows | null = host ? null : createDomRows(text, edge, currentStyle, () => cachedPalette);
-  let textLayer: TextLayer = dom ?? createGlRows(text, host!, currentStyle, () => cachedPalette);
+  // the WebGL2 layer drops this pane to DOM itself when it meets what it cannot draw (a peek over the chat, glyphs
+  // that overflow even an empty atlas), after the call that found it returns
+  let textLayer: TextLayer = dom ?? createGlRows(text, host!, currentStyle, () => cachedPalette, (reason) => domLayer(reason));
   /** the DOM layer, swapped in for good where WebGL2 was drawing: its rows are filled by the next draw's full paint */
   const domLayer = (fallback: RendererFallback): DomRows => {
     if (dom) return dom;
@@ -359,7 +362,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     layer.remove();
     throw error;
   }
-  onKind(textLayer.kind, kind === "webgl2" && !host ? (glHost() ? "outside-pane-grid" : "context-lost") : undefined);
+  onKind(textLayer.kind, kind === "webgl2" && !host ? (glHost() ? "outside-pane-grid" : hostDropped() ? "context-lost" : "unsupported") : undefined);
   return {
     layer,
     get nativeScrollActive() { return nativeScroller.active; },
@@ -404,8 +407,6 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       if (nativeScroller.active) nativeScroller.reset();
     },
     draw(selection, atBottom, announceNew) {
-      // a terminal peeked over the chat lies on the chat's own surfaces, which cover the backdrop under the grid
-      if (dom === null && screen.closest(".terminal-stack.is-peek")) domLayer("chat-peek");
       const { changed, dirty } = textLayer.paint((visit) => vt.frame((y, runs) => {
         ownRuns[y] = runs;
         visit(y, guessed(y, runs));
