@@ -15,7 +15,8 @@ import { agentGet, HerdrError, paneGet, paneProcessInfo, paneRead, sessionSnapsh
 import { kiroCodexProcess, kiroNested, kiroWrapper } from "./kiro-terminal.ts";
 import { resolveAgent } from "../common/pane-context.ts";
 import { codexStartScreenUnused } from "../common/start-screen.ts";
-import { launchFolder, servedConversations } from "../../approvals/codex.ts";
+import { servedConversations } from "../../approvals/codex.ts";
+import { launchFolder } from "../../approvals/codex-server-wire.ts";
 import { codexAppServerSocket, type CodexConversationMode, isCodexExecutable, optionValue } from "./codex-executable.ts";
 import { tmuxCodexProcess, tmuxWrapper } from "./tmux-terminal.ts";
 import { codexUnixPeer } from "./codex-unix-peer.ts";
