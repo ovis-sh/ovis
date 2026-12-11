@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ensureBuiltClient, runClientDir } from "./built-client.ts";
+import { assetsFor, ensureBuiltClient, runClientDir } from "./built-client.ts";
 
 const made: string[] = [];
 afterEach(() => { for (const path of made.splice(0)) rmSync(path, { recursive: true, force: true }); });
@@ -156,6 +156,30 @@ describe("ensureBuiltClient", () => {
     expect(readdirSync(tmp)).toEqual([]);
   }, 60_000);
 
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    it(`removes this run's folder when the process is ended by ${signal}, and still ends by it`, async () => {
+      const { root } = checkout();
+      const tmp = temp("ovis-built-client-tmp-");
+      // prepares its client, says so, then waits to be ended
+      const code = `import { ensureBuiltClient } from ${JSON.stringify(join(import.meta.dir, "built-client.ts"))}; console.log("READY " + await ensureBuiltClient("signalled", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} })); setInterval(() => {}, 60_000);`;
+      const child = Bun.spawn([process.execPath, "-e", code], { cwd: root, env: fixtureEnv(), stdout: "pipe", stderr: "pipe", timeout: 30_000 });
+      const reader = child.stdout.getReader();
+      const decoder = new TextDecoder();
+      let out = "";
+      while (!/^READY /m.test(out)) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        out += decoder.decode(value, { stream: true });
+      }
+      expect(out, await new Response(child.stderr).text()).toMatch(/^READY /m);
+      expect(readdirSync(tmp)).toHaveLength(1);
+      child.kill(signal);
+      await child.exited;
+      expect(child.signalCode).toBe(signal);
+      expect(readdirSync(tmp)).toEqual([]);
+    }, 60_000);
+  }
+
   it("refuses on a PC marked no-heavy-here before it builds anything", () => {
     const { root, runs } = checkout();
     const marker = join(temp("ovis-built-client-marker-"), "no-heavy-here");
@@ -168,5 +192,19 @@ describe("ensureBuiltClient", () => {
 
   it("names the run's client only once it is built: a server started before that is an error", () => {
     expect(() => runClientDir(temp("ovis-built-client-none-"))).toThrow("ensureBuiltClient");
+  });
+});
+
+describe("assetsFor", () => {
+  it("names a root whose dist/ is the very client given, whatever that folder is called", () => {
+    const custom = join(temp("ovis-built-client-custom-"), "custom-client");
+    mkdirSync(custom);
+    writeFileSync(join(custom, "index.html"), "this client");
+    const root = assetsFor(custom);
+    expect(realpathSync(join(root, "dist"))).toBe(realpathSync(custom));
+    expect(readFileSync(join(root, "dist", "index.html"), "utf8")).toBe("this client");
+    const named = join(temp("ovis-built-client-named-"), "dist");
+    mkdirSync(named);
+    expect(assetsFor(named)).toBe(join(named, ".."));
   });
 });
