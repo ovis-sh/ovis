@@ -71,7 +71,7 @@ export const RUNTIME_MOVE_ZH: Record<string, string> = {
   "Reopened in herdr:": "已在 herdr 中重新打开：",
   "Reopen 1 agent in herdr": "在 herdr 中重新打开 1 个代理",
   "Reopen {n} agents in herdr": "在 herdr 中重新打开 {n} 个代理",
-  "Ovis was reopening it in herdr when the server stopped.": "Ovis 正在 herdr 中重新打开它时，服务器停止了。",
+  "Ovis began reopening these in herdr and could not confirm it. Check each one's herdr pane before you start it yourself:": "Ovis 已开始在 herdr 中重新打开这些代理，但无法确认。请先查看各自的 herdr 窗格，再自己启动：",
   "Ovis could not check whether these still run on herdr-core.": "Ovis 无法确认这些是否仍在 herdr-core 上运行。",
   "The server was switching its runtime.": "服务器正在切换运行时。",
   "An agent did not reopen its conversation on herdr-core.": "有代理未能在 herdr-core 上重新打开同一对话。",

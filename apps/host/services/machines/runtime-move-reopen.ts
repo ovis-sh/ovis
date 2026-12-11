@@ -4,15 +4,15 @@
  * agent before its start (runMove), read straight over the core's socket, which never starts one: anything less is
  * unknown, never shown as fact, and never reopened.
  */
+import { basename } from "node:path";
 import { HcConnection } from "../../../../packages/hc/connection.ts";
 import { connectCoreSocket } from "../../../../packages/hc/socket-transport.ts";
 import type { PaneInfo } from "../../../../packages/protocol/runtime-api.ts";
 import type { MoveLeft, MoveReopenResponse, MoveStatus } from "../../../../packages/protocol/runtime-move.ts";
-import { writePrivateState } from "../../platform/private-state.ts";
 import { MOVE_LABEL, namesAgent } from "../../herdr-core/core-wire-parts.ts";
 import { sessionInUse } from "../../panes/session-resume.ts";
-import { plainShellInFront, type MovedTerminal } from "./runtime-move-previous.ts";
-import { journalPath, readJournal, touched, type MoveJournal, type MoveSource } from "./runtime-move-run.ts";
+import type { MovedTerminal } from "./runtime-move-previous.ts";
+import { readJournal, touched, writeHeldJournal, type MoveJournal, type MoveSource } from "./runtime-move-run.ts";
 
 /** The terminals of the core at a socket, or null when they could not be listed (none answers, a refusal, a failure). */
 export type CoreListing = (core: string) => Promise<MovedTerminal[] | null>;
@@ -26,25 +26,39 @@ export const listCore: CoreListing = async (core) => {
 
 export type CopyOnCore = "running_on_herdr_core" | "herdr_core_copy_ended" | "herdr_core_unknown";
 
+/** Programs that run an agent from the script they are given (`node …/claude-code/cli.js`). */
+const INTERPRETERS = new Set(["node", "bun", "deno", "python", "python3"]);
+
+/** The agent itself in front: its own program, or an interpreter running a script of its package. Never a file a program has open. */
+function agentInFront(front: NonNullable<MovedTerminal["foreground"]>, agent: string): boolean {
+  const program = basename(front.argv[0] ?? front.name);
+  if (namesAgent([front.name, program], agent)) return true;
+  const script = front.argv[1];
+  return INTERPRETERS.has(program) && script !== undefined && namesAgent(script.split("/"), agent);
+}
+
 /**
- * The copy of `agent` the move `move` started in its terminal `recorded`, as a listing of the core shows that terminal:
- * running with that agent in front of its shell; ended when the listing has no live terminal of this move there, or its
- * shell is back in front; unknown otherwise (no listing, no recorded terminal, nothing or something else in front). No
- * other terminal counts, whatever its arguments name.
+ * The copy of `agent` the move `move` started in its terminal `recorded`, as a listing of the core shows that address:
+ * ended only where the listing has no terminal there, or shows this move's terminal there finished; running with the agent
+ * itself in front of it (agentInFront); unknown otherwise: no listing, no recorded terminal, another move's label there,
+ * a state not known, nothing or something else in front. A shell in front is unknown too: an agent suspended in the
+ * background, or a start line the shell has not read yet, look the same. No other terminal counts.
  */
 export function copyOnCore(move: string, recorded: string | undefined, agent: string, listing: readonly MovedTerminal[] | null): CopyOnCore {
   if (listing === null || recorded === undefined) return "herdr_core_unknown";
-  const own = listing.find((terminal) => terminal.address === recorded && terminal.labels[MOVE_LABEL] === move && terminal.state === "live");
-  if (own === undefined || plainShellInFront(own)) return "herdr_core_copy_ended";
+  const own = listing.find((terminal) => terminal.address === recorded);
+  if (own === undefined) return "herdr_core_copy_ended";
+  if (own.labels[MOVE_LABEL] !== move) return "herdr_core_unknown";
+  if (own.state === "finished") return "herdr_core_copy_ended";
   const front = own.foreground;
-  if (front == null || front.pid === own.pid) return "herdr_core_unknown";
-  return namesAgent([front.name, ...front.argv.slice(0, 2)].flatMap((word) => word.split("/")), agent) ? "running_on_herdr_core" : "herdr_core_unknown";
+  if (own.state !== "live" || front == null || front.pid === own.pid) return "herdr_core_unknown";
+  return agentInFront(front, agent) ? "running_on_herdr_core" : "herdr_core_unknown";
 }
 
 /** What reopening reads of this server: whose herdr session it serves, the core's listing, its herdr panes, and the start. */
 export interface ReopenFacts {
-  /** the herdr session this server serves (its move lock's path), as runMove records it */
-  owner: string;
+  /** the herdr socket this server serves, the whole path as runMove records it; null while it does not serve herdr */
+  owner: () => string | null;
   listing: CoreListing;
   /** herdr's panes, or null when they could not be read */
   panes: () => Promise<readonly PaneInfo[] | null>;
@@ -56,12 +70,13 @@ const outcomeWhy = (reopen: Reopened): string => reopen === "started" ? "reopene
 
 /**
  * An interrupted move's agents each as it is now (copyOnCore, or what the person's reopen did), and the ones Ovis may
- * reopen in herdr: a copy ended, ended in herdr by this move, not asked for yet, from this server's herdr session, its
- * pane a plain shell, and no herdr pane naming its conversation, which agentLaunch would refuse (sessionInUse).
+ * reopen in herdr: a copy ended, ended in herdr by this move, not asked for yet, from the herdr socket this server
+ * serves, its pane a plain shell, and no herdr pane naming its conversation, which agentLaunch's live-pane check refuses
+ * (sessionInUse). A resume of it already under way in this process can still refuse the start.
  */
 export async function interruptedView(journal: MoveJournal, facts: ReopenFacts): Promise<{ left: MoveLeft[]; reopen: string[] }> {
   const listing = journal.core === undefined ? null : await facts.listing(journal.core);
-  const panes = journal.source === facts.owner ? await facts.panes().catch(() => null) : null;
+  const panes = ownedHere(journal, facts) ? await facts.panes().catch(() => null) : null;
   const left: MoveLeft[] = [];
   const reopen: string[] = [];
   for (const row of touched(journal)) {
@@ -80,6 +95,8 @@ export async function interruptedView(journal: MoveJournal, facts: ReopenFacts):
   return { left, reopen };
 }
 
+const ownedHere = (journal: MoveJournal, facts: ReopenFacts): boolean => journal.source !== undefined && journal.source === facts.owner();
+
 export async function interruptedStatus(stateDir: string, port: number, facts: ReopenFacts): Promise<Extract<MoveStatus, { state: "interrupted" }> | null> {
   const journal = readJournal(stateDir, port);
   if (journal === null || journal.state !== "interrupted") return null;
@@ -88,23 +105,25 @@ export async function interruptedStatus(stateDir: string, port: number, facts: R
 }
 
 /**
- * The person's ask to reopen the agents `shown` of the move `move`, which the caller holds the claim lock for: only those
- * of them still offered now (interruptedView), never one more; each claimed in the journal before its start, so none is
- * started twice. `changed` when the move is no longer that one or none shown is offered any more, and then nothing is
- * written; `not_owner` when the move came from another herdr session.
+ * The person's ask to reopen the agents `shown` of the move `move`, with the journal's lock (holdJournal) held by the
+ * caller throughout, so no other writer sets it aside or replaces it meanwhile: only those of them still offered now
+ * (interruptedView), never one more; each claimed in the journal before its start, so none is started twice, and each
+ * write made only over this move's own journal. `changed` when the move is no longer that one or none shown is offered
+ * any more, and then nothing is written; `not_owner` when the move came from another herdr socket, or this server does
+ * not serve herdr.
  */
 export async function reopenAgents(stateDir: string, port: number, move: string, shown: readonly string[], facts: ReopenFacts): Promise<"changed" | "not_owner" | MoveReopenResponse> {
   const journal = readJournal(stateDir, port);
   if (journal === null || journal.id !== move || journal.state !== "interrupted") return "changed";
-  if (journal.source !== facts.owner) return "not_owner";
+  if (!ownedHere(journal, facts)) return "not_owner";
   const offered = new Set((await interruptedView(journal, facts)).reopen);
   const chosen = journal.ended.filter((entry) => shown.includes(entry.pane_id) && offered.has(entry.pane_id));
   if (chosen.length === 0) return "changed";
-  const save = () => writePrivateState(journalPath(stateDir, port), journal);
+  const save = (): boolean => writeHeldJournal(stateDir, port, journal);
   const done = { reopened: 0, failed: 0 };
   for (const entry of chosen) {
     entry.reopen = "claimed";
-    save();
+    if (!save()) return done.reopened + done.failed === 0 ? "changed" : done;
     try {
       await facts.source.start(entry.pane_id, entry.argv);
       entry.reopen = "started";

@@ -78,9 +78,10 @@ export type MoveStatus =
 
 /**
  * An agent a move could not leave where it was. An interrupted move's `why` is what the herdr-core it went to lists of
- * the terminal recorded for it: `running_on_herdr_core` (that agent in front there), `herdr_core_copy_ended` (gone, or
- * its shell back in front), or `herdr_core_unknown`; `unchecked` where nothing was looked at; `reopened` or
- * `reopen_unconfirmed` (asked, the server stopped before it said) once the person reopened it; `start_failed: …`.
+ * the terminal recorded for it: `running_on_herdr_core` (that agent's own program in front there), `herdr_core_copy_ended`
+ * (no terminal at that address, or it finished), or `herdr_core_unknown` (a shell in front included); `unchecked` where
+ * nothing was looked at; once the person reopened it, `reopened`, `reopen_unconfirmed` (asked, and its start never
+ * confirmed: it may run in herdr) or `start_failed: …`.
  */
 export interface MoveLeft {
   pane_id: string;
@@ -90,8 +91,8 @@ export interface MoveLeft {
 
 /**
  * The agents of the interrupted move `move` (its journal's id) Ovis may reopen in their own herdr panes: each copy on
- * herdr-core ended, its pane a plain shell, and no herdr pane naming its conversation (what agentLaunch's resume check
- * refuses). POST /api/runtime/move/reopen names the move and the panes shown (MoveReopenRequest); the server reopens
+ * herdr-core ended, the move made from the herdr socket this server serves, its pane a plain shell, and no herdr pane
+ * naming its conversation (what agentLaunch's live-pane check refuses). POST /api/runtime/move/reopen names the move and the panes shown (MoveReopenRequest); the server reopens
  * only those still offered when it looks again under the move's lock, each once, and none of another move.
  */
 export interface MoveReopenOffer {

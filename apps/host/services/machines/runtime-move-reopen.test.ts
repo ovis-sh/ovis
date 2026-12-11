@@ -146,7 +146,7 @@ async function interrupted({ reason = "core_taken", listening = true }: { reason
   mkdirSync(state, { recursive: true });
   const write = (written: MoveJournal) => writeFileSync(journalPath(state, 0), JSON.stringify(written));
   write(journal);
-  const herdrPanes = [..."abcdefg"].map((id) => pane(id)).concat(pane("x", { agent: "claude", kind: "id", source: "herdr", value: "sess-cccc01" }));
+  const herdrPanes = ["a", "b", "c", "d", "e", "f", "g"].map((id) => pane(id)).concat(pane("x", { agent: "claude", kind: "id", source: "herdr", value: "sess-cccc01" }));
   const snapshot = { workspaces: [{ workspace_id: "w1", label: "w" }], tabs: [{ tab_id: "t1", workspace_id: "w1", label: "1", number: 1 }], layouts: [], agents: [], panes: herdrPanes } as unknown as SessionSnapshot;
   const started: string[] = [];
   interface Serve { socket?: string; lock?: string; serving?: RuntimeName; onStart?: (paneId: string) => void | Promise<void>; listing?: CoreListing; busy?: boolean }

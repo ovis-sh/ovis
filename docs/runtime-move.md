@@ -66,13 +66,17 @@ taken; a server that stops mid-move leaves the move `interrupted`, and nothing i
 
 Before it starts an agent on herdr-core, the move records the terminal it starts it in. An interrupted
 move's result lists each agent by what the core it went to lists of that terminal, read straight over
-the core's socket: still running there (that agent in front), ended (the terminal is gone or its shell
-is back in front), or unknown (no answer, no recorded terminal, or anything else in front). Another
+the core's socket: still running there (that agent's own program in front), ended (no terminal at that
+address, or it finished), or unknown (no answer, no recorded terminal, another move's label there, a
+shell or anything else in front: an agent suspended in the background looks like a shell). Another
 terminal naming the same conversation is not counted. An ended agent the move had ended in herdr can
 be reopened in its own pane once, with one click that names the move and the agents shown: only when
-its pane is a plain shell and no herdr pane names its conversation (what a launch would refuse), only
-from a server of the herdr session the move came from, and under that session's move lock and a claim
-lock beside the journal, written to the journal before the start (`apps/host/services/machines/runtime-move-reopen.ts`).
+its pane is a plain shell and no herdr pane names its conversation (what a launch's live-pane check
+refuses), only from a server that serves herdr on the very socket the move came from, under that
+session's move lock, and claimed in the journal before the start (`apps/host/services/machines/runtime-move-reopen.ts`).
+Every writer of the journal (a move, its settling, setting it aside, a reopen) holds a lock beside it
+and writes only over the same move, so none puts back a move set aside or overwrites another. A start
+that was never confirmed is listed apart, for the person to check that pane first.
 Settings > Runtime keeps the result reachable while an earlier move's terminals still run there.
 
 To go back after a move, switch the runtime to herdr in Settings: herdr's workspaces, tabs and

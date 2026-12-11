@@ -99,6 +99,5 @@ export function moveWhyText(t: Translate, why: string): string {
   if (why === "pane_gone") return t("Its pane is gone.");
   if (why === "conversation_open_elsewhere") return t("Its conversation is open in another pane.");
   if (why === "herdr_core_not_cleared") return t("What was started on herdr-core could not be ended.");
-  if (why === "reopen_unconfirmed") return t("Ovis was reopening it in herdr when the server stopped.");
   return t("It could not start: {detail}", { detail: why.replace(/^start_failed: /, "") });
 }

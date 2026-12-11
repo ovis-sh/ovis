@@ -71,7 +71,7 @@ export const RUNTIME_MOVE_JA: Record<string, string> = {
   "Reopened in herdr:": "herdr で開き直しました:",
   "Reopen 1 agent in herdr": "herdr でエージェントを 1 つ開き直す",
   "Reopen {n} agents in herdr": "herdr でエージェントを {n} 個開き直す",
-  "Ovis was reopening it in herdr when the server stopped.": "herdr で開き直している途中でサーバーが止まりました。",
+  "Ovis began reopening these in herdr and could not confirm it. Check each one's herdr pane before you start it yourself:": "Ovis は herdr で開き直しを始めましたが、確認できませんでした。ご自身で起動する前に、それぞれの herdr ペインを確認してください:",
   "Ovis could not check whether these still run on herdr-core.": "herdr-core でまだ動いているかを Ovis は確認できませんでした。",
   "The server was switching its runtime.": "サーバーがランタイムを切り替え中でした。",
   "An agent did not reopen its conversation on herdr-core.": "エージェントがherdr-coreで同じ会話を再開できませんでした。",

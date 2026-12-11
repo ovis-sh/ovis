@@ -71,7 +71,7 @@ export const RUNTIME_MOVE_KO: Record<string, string> = {
   "Reopened in herdr:": "herdr에서 다시 열었습니다:",
   "Reopen 1 agent in herdr": "herdr에서 에이전트 1개 다시 열기",
   "Reopen {n} agents in herdr": "herdr에서 에이전트 {n}개 다시 열기",
-  "Ovis was reopening it in herdr when the server stopped.": "herdr에서 다시 여는 중에 서버가 멈췄습니다.",
+  "Ovis began reopening these in herdr and could not confirm it. Check each one's herdr pane before you start it yourself:": "Ovis가 herdr에서 다시 열기를 시작했지만 확인하지 못했습니다. 직접 시작하기 전에 각 herdr 패널을 먼저 확인하세요:",
   "Ovis could not check whether these still run on herdr-core.": "herdr-core에서 아직 도는지 Ovis가 확인하지 못했습니다.",
   "The server was switching its runtime.": "서버가 런타임을 전환하는 중이었습니다.",
   "An agent did not reopen its conversation on herdr-core.": "에이전트가 herdr-core에서 같은 대화를 다시 열지 못했습니다.",

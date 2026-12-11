@@ -61,7 +61,7 @@ function setup({ duringBuild, build }: { duringBuild?: () => void; build?: MoveS
   const service: MoveService = moveService({
     stateDir: state, port: 0, serving: () => "herdr", facts: () => facts, stores: {}, holdsPending: () => false,
     lane: (_pane, task) => Promise.resolve(task()), settleAfterTyping: async () => {}, inputEmpty: async () => null,
-    switchRuntime: () => { did.push("switchRuntime"); switched.resolve(); return null; }, accepted: () => true, switching: () => false, lock: { path: moveLockPath(join(root, "herdr.sock")) },
+    switchRuntime: () => { did.push("switchRuntime"); switched.resolve(); return null; }, accepted: () => true, switching: () => false, lock: { path: moveLockPath(join(root, "herdr.sock")) }, herdrSocket: join(root, "herdr.sock"),
     // the shell is in front of its pane: nothing runs there, so the move is ready at once
     stopDeps: { snapshot: async () => snapshot, processInfo: async () => ({ shell_pid: 10, foreground_process_group_id: 10 }) as PaneProcessInfo, sendKeys: async () => { did.push("sendKeys"); }, signalGroup: () => { did.push("signalGroup"); }, ownGroup: async () => null, terminalGroup: async () => null },
     previousCore: {

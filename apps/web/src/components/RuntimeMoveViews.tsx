@@ -109,11 +109,12 @@ export function MovingView({ t, status, leadId }: { t: Translate; status: Extrac
 
 /**
  * What the server found of an interrupted move's agent (its `why`), the group it is listed in: an ended one it offers to
- * reopen apart from the other ended ones, anything it did not check as unknown, and a reopen that failed with its reason.
+ * reopen apart from the other ended ones, anything it did not check as unknown, a reopen whose start was never confirmed
+ * on its own (it may run in herdr now), and a reopen that failed with its reason.
  */
-const GROUPS = { herdr_core_copy_ended: "ended", running_on_herdr_core: "running", herdr_core_unknown: "unknown", unchecked: "unknown", reopened: "reopened" } as const;
+const GROUPS = { herdr_core_copy_ended: "ended", running_on_herdr_core: "running", herdr_core_unknown: "unknown", unchecked: "unknown", reopened: "reopened", reopen_unconfirmed: "unconfirmed" } as const;
 type Group = (typeof GROUPS)[keyof typeof GROUPS] | "reopenable" | "other";
-const ORDER: readonly Group[] = ["reopenable", "ended", "running", "unknown", "reopened", "other"];
+const ORDER: readonly Group[] = ["reopenable", "ended", "running", "unknown", "reopened", "unconfirmed", "other"];
 
 function PaneList({ t, items, byId, why }: { t: Translate; items: MoveLeft[]; byId: ReadonlyMap<string, MovePane>; why: boolean }) {
   return (
@@ -160,6 +161,7 @@ export function ResultView({ t, plan, status, leadId }: { t: Translate; plan: Mo
     running: status.reason === "core_taken" ? t("Still running on herdr-core, which another Ovis now serves:") : t("Still running on herdr-core:"),
     unknown: t("Ovis could not check whether these still run on herdr-core."),
     reopened: t("Reopened in herdr:"),
+    unconfirmed: t("Ovis began reopening these in herdr and could not confirm it. Check each one's herdr pane before you start it yourself:"),
     other: t("Not reopened in herdr:"),
   };
   return (
