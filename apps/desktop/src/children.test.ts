@@ -373,12 +373,12 @@ describe.skipIf(!posix)("startAppCore", () => {
     await new Promise<void>((resolve) => log.end(resolve));
   });
 
-  it("keeps the session recorded before where this launch's runtime folder is not the one removal works the socket out under", async () => {
+  it("records the socket under this launch's own runtime folder on Linux, where removal looks for it by the record, and keeps the one before elsewhere", async () => {
     const root = tempDir();
     prior(root);
     const log = openLog(join(root, "ovis.log"));
     await startAppCore(bundledHc(root, 0), join(root, "data"), { ...removable(root, "work"), XDG_RUNTIME_DIR: join(root, "run") }, log);
-    expect(recorded(root)).toBe("ovis\n");
+    expect(recorded(root)).toBe(process.platform === "linux" ? `work\n${join(root, "run", "herdr-core", "work.sock")}\n` : "ovis\n");
     await new Promise<void>((resolve) => log.end(resolve));
   });
 

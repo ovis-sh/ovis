@@ -193,9 +193,9 @@ export async function startCore(hc: string, env: Env, log: WriteStream, timeoutM
 /**
  * The app's core for this launch: its hc installed (installCore), its core started or found running (startCore), and
  * only then the session recorded as the app's in `<userData>/hc-session` (app-session.ts), which its uninstall and its
- * server read, and only where removal will find that very core: the launch's socket is the one before-remove.sh and
- * stop-ovis-core.ps1 work out (app-session.ts removableAddress), before the start and after it. A launch that fails,
- * reaches another address, or runs under another runtime folder keeps the record it had. Gives the app's hc.
+ * server read, and only where removal will look for that very core (app-session.ts removableAddress: on Linux the
+ * launch's own address, elsewhere the one stop-ovis-core.ps1 works out), the same before the start and after it. A
+ * launch that fails, or reaches another address, keeps the record it had. Gives the app's hc.
  */
 export async function startAppCore(bundled: string, userData: string, env: Env, log: WriteStream): Promise<string> {
   const hc = await installCore(bundled, join(userData, "bin"), env, log);

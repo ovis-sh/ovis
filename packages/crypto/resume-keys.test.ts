@@ -120,10 +120,10 @@ for (const suite of [1, 2] as const) describe(`the split's third output (suite $
   async function handshake(hooks: { client?: Hook; daemon?: Hook }) {
     const [clientPipe, daemonPipe] = pipePair();
     const keys = generateKeyPair();
-    const daemon = openDaemonSecureChannel(daemonPipe, { daemonKeyPair: keys, minimumMode: "protected", hybrid, onResumeKey: hooks.daemon });
+    const daemon = openDaemonSecureChannel(daemonPipe, { daemonKeyPair: keys, minimumMode: "protected", hybrid, ...(hooks.daemon && { onResumeKey: hooks.daemon }) });
     daemon.catch(() => {});
     const client = await openClientSecureChannel(clientPipe, { daemonPublicKeyB64: exportPublicKey(keys.publicKey), minimumMode: "protected", hybrid,
-      onResumeKey: hooks.client });
+      ...(hooks.client && { onResumeKey: hooks.client }) });
     return { client, daemon, clientPipe };
   }
 
@@ -930,7 +930,7 @@ describe("the PC's candidates and the client's step", () => {
     const sendKey = range(0xa0);
     const receiveKey = range(0xc0);
     expect(() => openKeyedSecureChannel(transport, { role: "client", sendKey, receiveKey, binaryCiphertext: true,
-      get events(): undefined { throw new Error("no events"); } })).toThrow("no events");
+      get events(): never { throw new Error("no events"); } })).toThrow("no events");
     expect([isZero(sendKey), isZero(receiveKey), transport.onmessage]).toEqual([false, false, null]);
   });
 

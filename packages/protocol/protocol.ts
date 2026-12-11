@@ -103,7 +103,7 @@ export type HerdrPane = PaneInfo & {
   core_status_time?: CoreStatusTime;
   /** Latest verified Copilot UI activity sample, for badges only. */
   copilot_processing?: boolean;
-  background_tasks?: number; background_wait?: true; turn_failed?: true; plan?: PlanSummary; context?: PaneContext;
+  background_tasks?: number; background_wait?: true | undefined; turn_failed?: true; plan?: PlanSummary; context?: PaneContext;
   parent_pane_id?: string;
   own_tab?: true;
   agent_kind?: string;
