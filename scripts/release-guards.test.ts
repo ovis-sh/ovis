@@ -154,13 +154,24 @@ describe("release gates", () => {
   });
 
   it("lets main hold a pending gate's first half before the rest lands, and still refuses it for a release", () => {
-    const pending = { ...gate, pending: "#1" };
+    const pending = { ...gate, pending: { issue: 1, until: "2026-12-20" } };
     const firstHalf = tree({ "host.ts": "SENDS_X" });
-    expect(treeGateProblems(firstHalf, [pending])).toEqual([]);
+    expect(treeGateProblems(firstHalf, [pending], "2026-12-11")).toEqual([]);
     expect(gateProblems(firstHalf, [pending]).join("\n")).toContain("Release gate G-1");
     // a gate without it is held on main as before
-    expect(treeGateProblems(firstHalf, [gate]).join("\n")).toContain("Release gate G-1");
-    expect(() => readGates(JSON.stringify({ gates: [{ ...gate, pending: "" }] }))).toThrow("pending");
+    expect(treeGateProblems(firstHalf, [gate], "2026-12-11").join("\n")).toContain("Release gate G-1");
+  });
+
+  it("ends a pending gate on its date, at most 30 days ahead, and takes only an issue and a date", () => {
+    const pending = (until: string) => ({ ...gate, pending: { issue: 1, until } });
+    const firstHalf = tree({ "host.ts": "SENDS_X" });
+    expect(treeGateProblems(firstHalf, [pending("2026-12-11")], "2026-12-11")).toEqual([]);
+    expect(treeGateProblems(firstHalf, [pending("2026-12-10")], "2026-12-11").join("\n")).toContain("ran out after 2026-12-10");
+    expect(treeGateProblems(firstHalf, [pending("2027-01-10")], "2026-12-11")).toEqual([]);
+    expect(treeGateProblems(firstHalf, [pending("2027-01-11")], "2026-12-11").join("\n")).toContain("more than 30 days ahead");
+    for (const mark of ["#1", "", { issue: 0, until: "2026-12-20" }, { issue: "1", until: "2026-12-20" }, { issue: 1, until: "2026-02-30" }, { issue: 1, until: "soon" }, { issue: 1, until: "2026-12-20", note: "x" }]) {
+      expect(() => readGates(JSON.stringify({ gates: [{ ...gate, pending: mark }] }))).toThrow("pending mark");
+    }
   });
 
   it("holds on this tree, and refuses a gate file without its halves", () => {
@@ -239,7 +250,7 @@ describe("check", () => {
 
   it("fails a release while a pending gate's rest is missing", () => {
     const dir = released({
-      [GATES_FILE]: JSON.stringify({ gates: [{ id: "G-1", what: "Host with web.", when: { path: "apps/host/index.ts", contains: "SENDS" }, requires: [{ path: "apps/web/src/App.tsx", contains: "handles" }], pending: "#1" }] }),
+      [GATES_FILE]: JSON.stringify({ gates: [{ id: "G-1", what: "Host with web.", when: { path: "apps/host/index.ts", contains: "SENDS" }, requires: [{ path: "apps/web/src/App.tsx", contains: "handles" }], pending: { issue: 1, until: "2099-01-01" } }] }),
       "apps/host/index.ts": "SENDS",
     });
     releasePr(dir);
