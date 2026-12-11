@@ -106,6 +106,11 @@ describe("a pull request's reach into the browser jobs", () => {
     "scripts/conventions.test.ts": ["scripts/demo-server.ts"],
   };
 
+  it("reads a path a script names relative to its own folder, `../` included", () => {
+    const named = namedPaths(["scripts/check/isolation.ts"]);
+    for (const path of ["scripts/disposable-config.ts", "scripts/test-shell.ts", "scripts/check/process-groups.ts"]) expect(named.get(path), path).toEqual(new Set(["scripts/check/isolation.ts"]));
+  });
+
   it("leaves out no path that a browser job's script names", () => {
     const lane = serialBrowserScripts();
     const sources = [...new Set([...lane, "apps/web/vite.config.ts", "scripts/build-cache.ts", "scripts/ci-browser-parallel.ts", "scripts/ci-browser.sh", "scripts/demo-server.ts", "scripts/test-herdr.ts", "scripts/test-shell.ts", "scripts/ci-chromium.sh", "scripts/ci-ffmpeg.sh", "scripts/check.ts", "scripts/check/isolation.ts",
