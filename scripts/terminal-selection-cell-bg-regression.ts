@@ -73,6 +73,12 @@ setInterval(() => {}, 1 << 30);
       // xterm's own renderer highlights coloured cells: measured after a fallback to it, the test would prove nothing
       assert.equal(await page.evaluate(() => document.querySelector<HTMLElement>(".pane-terminal")?.dataset["renderer"]), "ghostty",
         "libghostty draws the pane at every measurement");
+      // and with the text layer the run asked for (scripts/app-context.ts), at every measurement
+      const asked = process.env["OVIS_TEST_RENDERER"];
+      if (asked === "webgl2" || asked === "dom") {
+        assert.equal(await page.evaluate(() => document.querySelector<HTMLElement>(".pane-terminal")?.dataset["rendererKind"]), asked,
+          `the pane draws with the ${asked} this run asked for`);
+      }
       const shot = (await page.screenshot()).toString("base64");
       return decoder.evaluate(async ([data, at]) => {
         const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
@@ -122,11 +128,19 @@ setInterval(() => {}, 1 << 30);
       check(near(selected[index]!, plain), `the ${probe.name} shows the selection colour ${plain}, not ${selected[index]}`);
     });
     check(near(selected[PROBES.length]!, PROBES[truecolor]!.own!), `a coloured cell outside the selection keeps its colour (${selected[PROBES.length]})`);
-    // the selected letter's ink as drawn, whichever renderer drew it: the pixel of its cell farthest from the selection
+    // the selected letter's ink as drawn, whichever renderer drew it. A blank selected cell of the same light run shows
+    // the selection, not the run's own light background; the letter's cell then holds ink unlike that background, and
+    // its darkest pixels are the ink read against it
+    const [blankSelected] = await pixels([await cellCentre("DARK-ON-LIGHT-TEXT", 19)]);
+    check(near(blankSelected!, boxRgb), `a blank selected cell of the light run shows the selection ${boxRgb.join(",")}, not ${blankSelected!.join(",")}`);
     const letterCell = await cellCentre("DARK-ON-LIGHT-TEXT", 0);
     const letterPixels = await pixels(Array.from({ length: 49 }, (_, i) => ({ x: letterCell.x + ((i % 7) - 3) * letterCell.width / 8, y: letterCell.y + (Math.floor(i / 7) - 3) * letterCell.width / 5 })));
-    const far = (pixel: Rgb): number => pixel.reduce((sum, value, i) => sum + Math.abs(value - boxRgb[i]!), 0);
-    const inkRgb = letterPixels.reduce((best, pixel) => (far(pixel) > far(best) ? pixel : best));
+    const far = (pixel: Rgb): number => pixel.reduce((sum, value, i) => sum + Math.abs(value - blankSelected![i]!), 0);
+    const inked = letterPixels.filter((pixel) => far(pixel) >= 60);
+    check(inked.length >= 3, `the selected letter is drawn: ${inked.length} of its cell's samples are ink`);
+    check(!letterPixels.some((pixel) => near(pixel, [230, 230, 230])), "no light fill is left in the selected letter's cell");
+    const luminance = (pixel: Rgb): number => 0.2126 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2];
+    const inkRgb = inked.length > 0 ? inked.reduce((best, pixel) => (luminance(pixel) < luminance(best) ? pixel : best)) : blankSelected!;
     const dark = `rgb(${inkRgb.join(", ")})`;
     const hex = (rgb: string): string => `#${rgb.match(/\d+/g)!.slice(0, 3).map((n) => Number(n).toString(16).padStart(2, "0")).join("")}`;
     const darkContrast = contrastRatio(hex(dark), hex(box))!;

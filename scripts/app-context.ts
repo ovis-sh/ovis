@@ -25,7 +25,19 @@ const TEST_RENDERER = process.env["OVIS_TEST_RENDERER"];
 export async function appContext(browser: Browser, overrides: BrowserContextOptions = {}): Promise<BrowserContext> {
   const context = await browser.newContext({ ...APP_CONTEXT, ...overrides });
   if (TEST_RENDERER === "webgl2" || TEST_RENDERER === "dom") {
-    await context.addInitScript((choice) => { localStorage.setItem("ovis:renderer", JSON.stringify(choice)); }, TEST_RENDERER);
+    await context.addInitScript((choice) => {
+      localStorage.setItem("ovis:renderer", JSON.stringify(choice));
+      if (choice !== "webgl2") return;
+      // the choice is a request: a pane that draws with DOM without naming why (data-renderer-fallback, set with the kind)
+      // fails the run as a page error, so a run asked for WebGL2 never passes having drawn with DOM
+      new MutationObserver((changes) => {
+        for (const { target } of changes) {
+          const pane = target as Element;
+          if (pane.getAttribute("data-renderer-kind") !== "dom" || pane.hasAttribute("data-renderer-fallback")) continue;
+          queueMicrotask(() => { throw new Error("OVIS_TEST_RENDERER=webgl2: a pane draws with DOM and names no reason"); });
+        }
+      }).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-renderer-kind"] });
+    }, TEST_RENDERER);
   }
   context.on("page", (page) => {
     fresh.add(page);
