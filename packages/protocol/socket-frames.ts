@@ -249,9 +249,10 @@ export interface ClientConnectionTrace {
  * `account-opens-all/1` (ACCOUNT_OPENS_ALL_CAPABILITY): listed only while OVIS_ACCOUNT_OPENS_ALL is on at the PC (device
  * table P10, P15, T57). Only then may the server send `device-notice` and `device-notice-replay`, and only then does a
  * client send `notice-seen` and `notice-answer`.
- * `input-ledger`: each `pty-data` frame carries `writes` (input-ledger.ts WriteStamp), whose `foreign` says whether a
- * write that was not this connection's own typing went into the pane since its previous frame. Through another PC it
- * holds only when each forwarding PC marked its hop in `input_ledger_hops` (inputLedgerReaches).
+ * `input-ledger`: each `pty-data` frame read from the pane carries `writes` (input-ledger.ts WriteStamp): `foreign` is
+ * always true, alone when a write by someone other than this connection was recorded since its previous frame, with
+ * `unknown: true` when the PC can't tell. Through another PC it holds only when each forwarding PC marked its hop in
+ * `input_ledger_hops` (inputLedgerReaches).
  */
 export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "input-ledger" | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "keys-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3";
 

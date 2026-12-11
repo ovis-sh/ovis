@@ -86,7 +86,8 @@ export class InputLedger {
 
   /**
    * Bytes `writer` handed to an owner that may still hold them: recorded now, so output read while it holds them
-   * counts the write, and again when the returned function says the owner answered, so output read after counts it too.
+   * counts the write, and again when the returned function is called, so output read after counts it too. That call is
+   * the request settling here (a reply, a refusal, a timeout, a line that went), not the owner confirming delivery.
    */
   begin(paneId: string, writer: Writer): () => void {
     this.record(paneId, writer);

@@ -132,7 +132,8 @@ pane's write number at the PTY read the output came from.
   the connection's previous frame. That's known. A server-side write counts as foreign even for the connection that
   asked for it, because the composer types text that connection never saw as keystrokes. A held write (a
   `terminal.send` hc may hold behind a typed draft, a herdr request until it answers) is recorded where it's handed
-  and again when the owner answers, so output read either side of the hold sees it.
+  and again when the request settles here, so output read either side of the hold sees it. That second mark is local
+  settlement (a reply, a refusal, a timeout, a line that went), not the owner confirming the bytes went in.
 - `writes: { through, foreign: true, unknown: true }`: the server can't tell. No other writer's write was recorded
   in the range, or the frame is a replay or a first paint (those draw the terminal's history, written before this
   server ran, under another pane id, or by writers the ledger can't see), or the server has no record of the pane.
