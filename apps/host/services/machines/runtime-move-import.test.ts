@@ -1,5 +1,5 @@
 import { afterEach, expect, it, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MovedTerminal } from "./runtime-move-previous.ts";
 import type { HerdrRuntimeFacts } from "../../../../packages/protocol/machines.ts";
@@ -208,6 +208,17 @@ it("never offers to end an earlier import's terminals, which are the person's wo
   expect(await service.prepareEndPrevious()).toBe("unavailable");
   expect(await service.start(await revision())).toBe("previous_move_running");
   expect(did).toEqual([]);
+});
+
+it("starts a second import once every terminal of the first has ended, setting the finished one aside, never deleted", async () => {
+  const { service, read, revision, root, closed } = setup();
+  const state = join(root, "state");
+  mkdirSync(state, { recursive: true });
+  writeFileSync(join(state, "runtime-move-import.json"), JSON.stringify({ id: "earlier", state: "done", ended: [], left: [] }));
+  expect(await service.start(await revision())).toBeNull();
+  await closed.promise;
+  expect(readdirSync(state)).toContain("runtime-move-import.earlier.json");
+  expect((await read()).status.state).toBe("done");
 });
 
 it("is not offered while herdr's socket is not on this PC", async () => {

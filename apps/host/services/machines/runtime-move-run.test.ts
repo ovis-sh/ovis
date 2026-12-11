@@ -280,11 +280,17 @@ describe("settleJournal", () => {
     const dir = stateDir();
     const { source, destination, options } = fakes();
     const building = Promise.withResolvers<void>();
-    const stopping = { ...destination, createWorkspace: () => { building.resolve(); return new Promise<never>(() => undefined); } };
-    void runMove(dir, PORT, "m1", plan, source, stopping, options);
-    await building.promise;
-    expect(settleJournal(dir, PORT, "herdr")).toMatchObject({ kind: "pending", status: { state: "moving", step: "building" } });
-    expect(readJournal(dir, PORT)?.state).toBe("building");
+    const go = Promise.withResolvers<void>();
+    const held: MoveDestination = { ...destination, createWorkspace: async (...args) => { building.resolve(); await go.promise; return destination.createWorkspace(...args); } };
+    const moving = runMove(dir, PORT, "m1", plan, source, held, options);
+    try {
+      await building.promise;
+      expect(settleJournal(dir, PORT, "herdr")).toMatchObject({ kind: "pending", status: { state: "moving", step: "building" } });
+      expect(readJournal(dir, PORT)?.state).toBe("building");
+    } finally {
+      go.resolve();
+      await moving;
+    }
   });
 
   it("names every conversation the move started on herdr-core when the server stopped at the switch, one the person had ended in herdr included", async () => {

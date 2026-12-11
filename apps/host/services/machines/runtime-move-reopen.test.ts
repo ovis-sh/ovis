@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HerdrRuntimeFacts, RuntimeName } from "../../../../packages/protocol/machines.ts";
 import type { PaneInfo, PaneProcessInfo, SessionSnapshot } from "../../../../packages/protocol/runtime-api.ts";
@@ -55,6 +55,8 @@ describe("copyOnCore", () => {
     expect(copyOnCore(MOVE, "t1", "claude", [live("t1", { pid: 20, name: "vim", argv: ["vim", "claude.md"], cwd: "/w" })])).toBe("herdr_core_unknown");
     expect(copyOnCore(MOVE, "t1", "claude", [live("t1", { pid: 20, name: "node", argv: ["node", "/work/claude-notes/build.js"], cwd: "/w" })])).toBe("herdr_core_unknown");
     expect(copyOnCore(MOVE, "t1", "claude", [live("t1", { pid: 20, name: "claude-helper", argv: ["/usr/local/bin/claude-helper"], cwd: "/w" })])).toBe("herdr_core_unknown");
+    expect(copyOnCore(MOVE, "t1", "claude", [live("t1", { pid: 20, name: "node", argv: ["node", "/work/node_modules/@acme/claude-code/build.js"], cwd: "/w" })])).toBe("herdr_core_unknown");
+    expect(copyOnCore(MOVE, "t1", "claude", [live("t1", { pid: 20, name: "node", argv: ["node", "/usr/lib/node_modules/@anthropic-ai/claude-code/build.js"], cwd: "/w" })])).toBe("herdr_core_unknown");
     const viewer = live("t9", claudeFront, {});
     expect(copyOnCore(MOVE, "t1", "claude", [viewer, live("t1", { pid: 20, name: "vim", argv: ["vim"], cwd: "/w" })])).toBe("herdr_core_unknown");
   });
@@ -156,6 +158,8 @@ async function interrupted({ reason = "core_taken", listening = true }: { reason
   const herdrPanes = ["a", "b", "c", "d", "e", "f", "g"].map((id) => pane(id)).concat(pane("x", { agent: "claude", kind: "id", source: "herdr", value: "sess-cccc01" }));
   const snapshot = { workspaces: [{ workspace_id: "w1", label: "w" }], tabs: [{ tab_id: "t1", workspace_id: "w1", label: "1", number: 1 }], layouts: [], agents: [], panes: herdrPanes } as unknown as SessionSnapshot;
   const started: string[] = [];
+  /** the herdr endpoint each of a reopen's reads and starts was bound to */
+  const endpoints: string[] = [];
   interface Serve { socket?: string; lock?: string; serving?: RuntimeName; onStart?: (paneId: string) => void | Promise<void>; listing?: CoreListing; busy?: boolean }
   const serve = ({ socket: own = herdrSocket, lock = moveLockPath(own), serving = "herdr", onStart, listing, busy = false }: Serve = {}): MoveService => {
     const source: MoveSource = {
@@ -172,12 +176,13 @@ async function interrupted({ reason = "core_taken", listening = true }: { reason
       stopDeps: { snapshot: async () => snapshot, processInfo: async () => info, sendKeys: async () => {}, signalGroup: () => {}, ownGroup: async () => null, terminalGroup: async () => null },
       previousCore: { open: async () => null },
       source,
+      reopenAt: (endpoint: string) => { endpoints.push(endpoint); return { panes: async () => snapshot.panes, source }; },
       ...(listing ? { coreListing: listing } : {}),
     });
     undo.push(() => { service.cancel(); service.stop(); });
     return service;
   };
-  return { serve, root, state, started, snapshot, herdrSocket, journal, write };
+  return { serve, root, state, started, snapshot, herdrSocket, journal, write, endpoints };
 }
 
 type Interrupted = Extract<MoveStatus, { state: "interrupted" }>;
@@ -317,14 +322,14 @@ describe("reopening an interrupted move's agents", () => {
     const plan = ((await other.read()) as Extract<MovePlanResponse, { available: true }>).plan;
     const reopening = clicked.reopen(MOVE, ["b"]);
     await launching.promise;
-    other.cancel();
+    other.cancel(MOVE);
     expect(await other.start(plan.revision)).toBe("already_moving");
     expect(archived(state)).toEqual([]);
     go.resolve();
     expect(await reopening).toEqual({ reopened: 1, failed: 0, unconfirmed: 0 });
     expect(started).toEqual(["b codex"]);
     expect(readJournal(state, 0)?.ended.find((entry) => entry.pane_id === "b")?.reopen).toBe("started");
-    other.cancel();
+    other.cancel(MOVE);
     expect(archived(state)).toEqual([`runtime-move-0.${MOVE}.json`]);
     expect(existsSync(journalPath(state, 0))).toBe(false);
   });
@@ -338,7 +343,7 @@ describe("reopening an interrupted move's agents", () => {
     const service = serve({ lock, busy: true, listing: async () => { if (!deferred) return []; deferred = false; asked.resolve(); return answered.promise; } });
     const old = service.read();
     await asked.promise;
-    service.cancel();
+    service.cancel(MOVE);
     const plan = ((await service.read()) as Extract<MovePlanResponse, { available: true }>).plan;
     expect(await service.start(plan.revision)).toBeNull();
     answered.resolve([]);
@@ -385,11 +390,11 @@ describe("the journal of a live move", () => {
     await statusOf(stale);
     const mover = serve({ lock: moveLockPath(join(root, "lock-mover", "herdr.sock")) });
     await statusOf(mover);
-    mover.cancel();
+    mover.cancel(MOVE);
     expect(readJournal(state, 0)).toBeNull();
     const b = moveHeldInBuild(state, "/run/herdr/a.sock");
     await b.built;
-    stale.cancel();
+    stale.cancel(MOVE);
     expect(readJournal(state, 0)).toMatchObject({ id: "m-b", state: "building" });
     b.go();
     expect((await b.moving).state).toBe("committed");
@@ -399,7 +404,7 @@ describe("the journal of a live move", () => {
   it("is not settled by a server started while the move awaits the core, which shows a move in progress", async () => {
     const { serve, root, state } = await interrupted();
     const first = serve();
-    first.cancel();
+    first.cancel(MOVE);
     const b = moveHeldInBuild(state, "/run/herdr/a.sock");
     await b.built;
     const late = serve({ lock: moveLockPath(join(root, "lock-late", "herdr.sock")) });
@@ -432,5 +437,105 @@ describe("the journal of a live move", () => {
     expect(await service.start(plan.revision)).toBeNull();
     const kept = readdirSync(state).filter((name) => name.startsWith("runtime-move-0.unreadable-"));
     expect(kept.map((name) => readFileSync(join(state, name), "utf8"))).toEqual(["{ not a journal"]);
+  });
+});
+
+/** whether this machine lets a user make namespaces of its own (unshare -rmn), as the shared-lock test needs */
+const ownNamespaces = await Bun.spawn(["unshare", "-rmn", "true"], { env: process.env, stdout: "ignore", stderr: "ignore" }).exited.then((code) => code === 0, () => false);
+
+describe("the journal's lock", () => {
+  it.skipIf(!ownNamespaces)("is one lock for a server that reaches the journal's folder by another path, in another network namespace", async () => {
+    const state = mkdtempSync("/tmp/ovis-journal-lock-");
+    const elsewhere = mkdtempSync("/tmp/ovis-journal-mount-");
+    undo.push(() => { rmSync(state, { recursive: true, force: true }); rmSync(elsewhere, { recursive: true, force: true }); });
+    const held = takeJournalLock(state, 0);
+    expect(held).not.toBeNull();
+    try {
+      // the same folder bind-mounted at another path, in namespaces of its own, as a container sees a shared state folder
+      const take = `const { takeJournalLock } = await import(${JSON.stringify(join(import.meta.dir, "runtime-move-journal.ts"))}); console.log(takeJournalLock(${JSON.stringify(elsewhere)}, 0) === null ? "BUSY" : "TAKEN");`;
+      const child = Bun.spawn(["unshare", "-rmn", "bash", "-c", `mount --bind "$0" "$1" && exec "$2" -e "$3"`, state, elsewhere, process.execPath, take], { env: process.env, stdout: "pipe", stderr: "pipe" });
+      const [said] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+      expect(said.trim()).toBe("BUSY");
+    } finally { held?.release(); }
+  });
+});
+
+describe("a result and the move after it", () => {
+  it("never settles over a wait this server started after a competing reopen finished", async () => {
+    const { serve, root } = await interrupted();
+    const launching = Promise.withResolvers<void>();
+    const go = Promise.withResolvers<void>();
+    const clicked = serve({ onStart: async () => { launching.resolve(); await go.promise; } });
+    await statusOf(clicked);
+    const reopening = clicked.reopen(MOVE, ["b"]);
+    await launching.promise;
+    const lock = moveLockPath(join(root, "lock-waiter", "herdr.sock"));
+    const waiter = serve({ lock, busy: true });
+    const plan = ((await waiter.read()) as Extract<MovePlanResponse, { available: true }>).plan;
+    go.resolve();
+    await reopening;
+    expect(await waiter.start(plan.revision)).toBeNull();
+    expect((await waiter.read()).status.state).toBe("waiting");
+    waiter.cancel();
+    const taken = await takeMoveLock(lock);
+    expect(taken).not.toBeNull();
+    taken?.release();
+  });
+
+  it("keeps an interrupted result and its reopen offer when a start comes with a stale plan, or a cancel names another move", async () => {
+    const { serve, state } = await interrupted();
+    const service = serve();
+    expect((await statusOf(service)).reopen?.panes).toEqual(["b", "e"]);
+    expect(await service.start("stale-revision")).toBe("plan_changed");
+    service.cancel("m0");
+    expect((await statusOf(service)).reopen?.panes).toEqual(["b", "e"]);
+    expect(archived(state)).toEqual([]);
+  });
+
+  it("is settled by a server that was already up and idle when a writer that then died left it mid-move", async () => {
+    const { serve, write, journal } = await interrupted();
+    const b = serve();
+    await statusOf(b);
+    b.cancel(MOVE);
+    expect((await b.read()).status.state).toBe("idle");
+    write({ ...journal, id: "m-died", state: "building", reason: undefined as never });
+    expect((await b.read()).status).toMatchObject({ state: "interrupted", reason: "server_stopped" });
+  });
+
+  it("treats a journal missing a field it reads as unreadable, kept as it is, and never a crash", async () => {
+    const { serve, state } = await interrupted();
+    for (const bad of [{ id: "m-x", state: "interrupted", reason: "core_taken", ended: [] }, { id: "m-y", state: "building", ended: [null], left: [] }]) {
+      writeFileSync(journalPath(state, 0), JSON.stringify(bad));
+      const service = serve();
+      expect((await service.read()).status).toMatchObject({ state: "interrupted", reason: "journal_unreadable" });
+      expect(readFileSync(journalPath(state, 0), "utf8")).toBe(JSON.stringify(bad));
+    }
+  });
+
+  it("still says what may run on the core when it rebuilds a result that was left uncleared", async () => {
+    const { serve, write, journal } = await interrupted();
+    write({ ...journal, uncleared: true });
+    expect((await statusOf(serve())).uncleared).toBe(true);
+  });
+
+  it("reads and starts in the herdr it found the move came from, even when its socket's folder link changes meanwhile", async () => {
+    const { serve, root, write, journal, endpoints, started } = await interrupted();
+    for (const name of ["herdr-a", "herdr-b"]) { mkdirSync(join(root, name)); writeFileSync(join(root, name, "herdr.sock"), ""); }
+    const link = join(root, "config-link");
+    symlinkSync(join(root, "herdr-a"), link);
+    const first = realpathSync(join(root, "herdr-a", "herdr.sock"));
+    write({ ...journal, source: first });
+    let flip = false;
+    // the link moves to another herdr once the reopen has checked whose move it is
+    const service = serve({ socket: join(link, "herdr.sock"), listing: async () => {
+      if (flip) { unlinkSync(link); symlinkSync(join(root, "herdr-b"), link); flip = false; }
+      return [];
+    } });
+    expect((await statusOf(service)).reopen?.panes).toContain("b");
+    endpoints.length = 0;
+    flip = true;
+    expect(await service.reopen(MOVE, ["b"])).toMatchObject({ reopened: 1 });
+    expect(started).toEqual(["b codex"]);
+    expect(new Set(endpoints)).toEqual(new Set([first]));
   });
 });
