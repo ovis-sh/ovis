@@ -70,7 +70,7 @@ import { PortalService } from "./services/access/portal.ts";
 import { RelayService } from "./relay/service.ts";
 import { AccountMailbox, accountServiceUrl, passAccountService } from "./account/mailbox.ts";
 import { PcAccountState } from "./account/pc-binding.ts";
-import { loadRelayIdentity, savedServerId } from "./relay/identity.ts";
+import { savedServerId } from "./relay/identity.ts";
 import { snapshotPorts } from "./account/snapshot-ports.ts";
 import { mergeLocalRevokes, migrateAccountState } from "./account/legacy-state.ts";
 import { checkStateFolder, claimStateFolder, realStateDirectory, refuseStateSettings, StateFolderRefusal, stateFolderEntry, stateFolderRefusal } from "./platform/state-folder.ts";
@@ -93,8 +93,8 @@ import { PeerUsageSync } from "./services/usage/usage-peer.ts";
 import { VoiceService } from "./services/voice.ts";
 import { hostname as hostName } from "node:os";
 import { bridgeRegistry, loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
-import { cameThroughChannel, serveBridgeChannel } from "./services/machines/bridge-channel.ts";
-import { exportPublicKey, importPublicKey, importSecretKey, type KeyPair } from "../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
+import { cameThroughChannel, newBridgeKey, serveBridgeChannel } from "./services/machines/bridge-channel.ts";
+import { exportPublicKey, type KeyPair } from "../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
 import { PiSessionReader } from "./agents/pi/pi-session-metadata.ts";
 import { herdrConfigPath } from "../../packages/hc/config-file.ts";
 import { HerdrSidebarConfig, snapshotWithoutHiddenTokens } from "./herdr-host/herdr-sidebar.ts";
@@ -144,17 +144,6 @@ const SHUTDOWN_DRAIN_MS = 4_000;
  * more than this can still see Bun's own empty 413.
  */
 const BUN_BODY_CEILING = 64 * 1024 * 1024;
-
-/** This PC's relay identity as a channel key pair; undefined when it cannot be read, and this server then names no channel. */
-function relayKeyPair(stateDir: string): KeyPair | undefined {
-  try {
-    const identity = loadRelayIdentity(stateDir);
-    return { publicKey: importPublicKey(identity.public_key), secretKey: importSecretKey(identity.secret_key) };
-  } catch (error) {
-    console.error(`This PC's Ovis serves no protected channel over SSH: ${error instanceof Error ? error.message : String(error)}`);
-    return undefined;
-  }
-}
 
 export function herdrCoreInstaller(): HcInstaller {
   return {
@@ -613,8 +602,10 @@ export function createServer(
 
 
   // the key of the protected channel this server answers its connection server on (bridge-channel.ts): a bridge this
-  // app starts names one of its own (remote-entry.ts), this PC's own Ovis uses its relay identity. None, no channel
-  const channelKey: KeyPair | undefined = options.bridgeChannel ?? (options.registerBridge ? relayKeyPair(stateDir) : undefined);
+  // app starts names one of its own (remote-entry.ts), and this PC's own Ovis makes one for this process alone, as its
+  // registration names it at each start. Never the relay identity: a start makes none, and a reset of it leaves no
+  // channel on its old key. None, no channel
+  const channelKey: KeyPair | undefined = options.bridgeChannel ?? (options.registerBridge ? newBridgeKey().keyPair : undefined);
   const envPort = process.env["PORT"];
   const clientConnectionLog = new ClientConnectionLog();
   const socketContext = (bunServer: Bun.Server<SocketData>): ServerContext => ({

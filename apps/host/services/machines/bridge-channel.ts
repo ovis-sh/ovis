@@ -45,8 +45,8 @@ function charge(bytes: number): boolean {
 function refund(bytes: number): void { queuedTotal -= bytes; }
 const TEXT = 0, BINARY = 1;
 /**
- * The bridge channel's own Noise prologue: a PC's own Ovis keys its channel with the same static key its relay answers
- * with, and this binds each handshake to its use, so one end of either never completes the other's
+ * The bridge channel's own Noise prologue: it binds each handshake to this use, so a bridge channel's handshake never
+ * completes another Noise exchange of this app's (the relay's) nor one of those completes it
  */
 export const BRIDGE_PROLOGUE = new TextEncoder().encode("ovis-bridge-channel/1");
 /** the longest request head the adapter reads before it decides on a caller */
@@ -377,8 +377,10 @@ export function openBridgeChannel(port: number, bridgeKey: string, signal: Abort
   signal.addEventListener("abort", aborted, { once: true });
   void Bun.connect<ClientSide>({ hostname: "127.0.0.1", port, socket: {
     open(socket) {
-      outer = socket;
       socket.data = {};
+      // the deadline refused this attempt while its connect was still on its way: nothing will close what opens now
+      if (opened) { socket.terminate(); return; }
+      outer = socket;
       const transport = new FramedTransport(socket as Socket<unknown>);
       socket.data.transport = transport;
       // as on the bridge: the channel is handed out once its opener returned it and its handshake finished, in either order

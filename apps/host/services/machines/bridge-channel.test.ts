@@ -143,6 +143,19 @@ describe("the bridge's protected channel", () => {
     expect((refusal as BridgeChannelRefused).answered).toBe(true);
   });
 
+  it("closes a connection that opens only after its deadline refused it, so nothing is left open behind the refusal", async () => {
+    const [opened, closed] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const listener = kept(Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { open() { opened.resolve(); }, data() {}, close() { closed.resolve(); } } }));
+    const deadline = new AbortController();
+    const attempt = openBridgeChannel(listener.port, newBridgeKey().publicKey, deadline.signal).then(() => "opened", (error: unknown) => error instanceof BridgeChannelRefused ? "refused" : String(error));
+    // the deadline passes while the connect is still on its way: it lands after the refusal
+    deadline.abort();
+    expect(await attempt).toBe("refused");
+    await opened.promise;
+    const gone = await Promise.race([closed.promise.then(() => "closed"), new Promise<string>((resolve) => AbortSignal.timeout(5_000).addEventListener("abort", () => resolve("still open"), { once: true }))]);
+    expect(gone).toBe("closed");
+  });
+
   it("tells a listener that says nothing from one that answers wrong", async () => {
     const { descriptor } = bridge();
     const silent = kept(Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }));

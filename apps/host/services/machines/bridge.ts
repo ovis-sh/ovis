@@ -25,8 +25,9 @@ import { attachableIdentity, sidecarAvailable } from "../../herdr/terminal-selec
  */
 /**
  * `bridge_key` and `channel_port`: the protected channel (bridge-channel.ts) this bridge answers on the PC's 127.0.0.1, and
- * the public half of its key, base64. A bridge registered before it names neither and is never sent its token
- * (MachineManager.tunnel).
+ * the public half of its key, base64. A bridge registered before it names neither: a PC's bridge slot pinned to the
+ * channel refuses it and sends it no token, and an unpinned one this app cannot update is reached as before, with its
+ * token (bridge-proof.ts bridgeTransport).
  */
 export interface BridgeDescriptor { managed_remote?: boolean; port: number; token: string; pid: number; generation?: string; birth?: ProcessBirth; socket_path: string; bridge_protocol: number; bundle_version: string; recover_socket?: string; bridge_key?: string; channel_port?: number;
   /** set by the app, never by a bridge: read from the folder older releases used (remote-host.ts legacyDescriptors) */
