@@ -20,11 +20,11 @@ export function withoutInherited(command: string, args: string[], bash = "/bin/b
 }
 
 /**
- * Windows has no ps: a process's command line, program and start time come from CIM (Win32_Process), its
+ * Windows has no ps: a process's command line and start time come from CIM (Win32_Process), its
  * start as a UTC timestamp, which stays the same for one process and differs for a pid given out again.
  */
-export function windowsProcessQuery(pid: number, field: "command" | "program" | "started"): [string, string[]] {
-  const value = { command: "$p.CommandLine", program: "$p.ExecutablePath", started: "$p.CreationDate.ToUniversalTime().ToString('o')" }[field];
+export function windowsProcessQuery(pid: number, field: "command" | "started"): [string, string[]] {
+  const value = field === "command" ? "$p.CommandLine" : "$p.CreationDate.ToUniversalTime().ToString('o')";
   return ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `[Console]::OutputEncoding = [Text.Encoding]::UTF8; $p = Get-CimInstance Win32_Process -Filter 'ProcessId=${Math.trunc(pid)}'; if ($p) { ${value} }`]];
 }
 

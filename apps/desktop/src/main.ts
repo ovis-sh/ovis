@@ -8,7 +8,6 @@ import { randomBytes } from "node:crypto";
 import { readSaved } from "../../../packages/protocol/desktop-command-listener.ts";
 import { isFile, processStartSync } from "../../../packages/protocol/desktop-process.ts";
 import { choosePort, coreEnv, coreSession, endLeftover, installCore, layout, openLog, processCommand, serverEnv, startCore, startServer, stopServer, writeSaved, type RunningServer } from "./children.ts";
-import { CORE_OWNER_FILE } from "./coreOwner.ts";
 import { accountServiceOf, startLoopbackSignIn, type LoopbackSignIn } from "./accountSignIn.ts";
 import { awakeLabel, DESKTOP_ACTIVITY_FILE, holdAwake, readAwakeSettings, readWorking, writeAwakeSettings, type AwakeSettings } from "./awake.ts";
 import { readUpdateChannel, type UpdateChannel } from "../../../packages/protocol/update.ts";
@@ -259,7 +258,7 @@ async function launch(): Promise<void> {
     try {
       log = openLog(join(logs, "ovis.log"));
       hc = await installCore(programs.hc, join(app.getPath("userData"), "bin"), coreEnv(process.env), log);
-      await startCore(hc, coreEnv(process.env), log, { owner: join(app.getPath("userData"), CORE_OWNER_FILE) });
+      await startCore(hc, coreEnv(process.env), log);
       setStatus({ core: "ok" });
     } catch (error) {
       setStatus({ core: "failed", detail: message(error) });

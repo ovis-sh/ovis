@@ -176,7 +176,7 @@ describe.skipIf(!posix)("startCore", () => {
     writeFileSync(hc, `#!/bin/sh\npwd > "$(dirname "$0")/cwd"\n`);
     chmodSync(hc, 0o755);
     const log = openLog(join(root, "ovis.log"));
-    await startCore(hc, process.env, log, { owner: join(root, "core-owner.json") });
+    await startCore(hc, process.env, log);
     expect(realpathSync(readFileSync(join(root, "cwd"), "utf8").trim())).toBe(realpathSync(homedir()));
     await new Promise<void>((resolve) => log.end(resolve));
   });
@@ -187,7 +187,7 @@ describe.skipIf(!posix)("startCore", () => {
     writeFileSync(hc, `#!/bin/sh\npwd > "$(dirname "$0")/cwd"\n`);
     chmodSync(hc, 0o755);
     const log = openLog(join(root, "ovis.log"));
-    await startCore(hc, process.env, log, { owner: join(root, "core-owner.json"), home: join(root, "gone") });
+    await startCore(hc, process.env, log, 30_000, join(root, "gone"));
     expect(realpathSync(readFileSync(join(root, "cwd"), "utf8").trim())).toBe(realpathSync(process.cwd()));
     await new Promise<void>((resolve) => log.end(resolve));
   });

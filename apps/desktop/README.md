@@ -59,29 +59,6 @@ Stopping a core is a separate, deliberate step of your own, from hc, once you kn
 the session you mean: `server stop` stops whatever core that is, its terminals and agents with it,
 and `server status` starts one when none runs.
 
-### Which core is the app's
-
-The core the app's own `hc server start` created, and only while it is still that process. The
-app records it in `<userData>/core-owner.json` (`src/coreOwner.ts`, written in `src/children.ts`
-startCore), only when that start created the core: the core's uptime in what `hc server start`
-printed fits inside the call. A core that already answered is never recorded, even one run from the
-app's own copy of hc, and the record of an earlier start stays as it was. The record is one JSON
-object, written to a temporary file and renamed into place:
-
-| Field | Value |
-| --- | --- |
-| `version` | `1` |
-| `pid` | the core's process id, a positive integer |
-| `start` | when that process started: field 22 of `/proc/<pid>/stat` on Linux, its creation time in UTC (ISO 8601, from CIM) on Windows, `ps -o lstart=` on macOS |
-| `program` | the program it runs from, links resolved: the app's copy of hc |
-| `session` | its hc session (`ovis`) |
-| `socket` | the socket hc works out for that session (`packages/hc/core-socket.ts`) |
-
-A live core is the app's (`ownsCore`) only when the record parses, names the app's copy, session
-and socket, and the process with that pid has the same start time and program now (on Linux it
-also listens on that socket). Anything missing, unparsable, stale or different means the core is
-not the app's.
-
 On Windows the installer replaces Ovis for Windows (`apps/mobile/windows`) through
 `windows/replace-old-setup.ps1`. It never runs that app's own Remove, and herdr, the Ovis server it
 installed and their state stay.
