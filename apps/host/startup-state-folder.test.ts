@@ -1,0 +1,100 @@
+import { afterEach, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { saveRuntime } from "./herdr-core/runtime-file.ts";
+
+/** processes a test started, killed by the handle it recorded and awaited after it however it ended */
+const started: { kill: () => Promise<void> }[] = [];
+let cleanup = () => {};
+afterEach(async () => {
+  for (const child of started.splice(0)) await child.kill();
+  cleanup();
+  cleanup = () => {};
+});
+
+/**
+ * An isolated PC under /tmp: a home with no herdr and no Herdr app, no herdr on the PATH, and an hc stand-in named in
+ * OVIS_HC_BIN that is not there until a test writes one. /tmp, as discovery runs an hc only where every folder above it
+ * is safe, which a shared TMPDIR need not be.
+ */
+function pc() {
+  const dir = mkdtempSync("/tmp/ovis-startup-state-");
+  cleanup = () => rmSync(dir, { recursive: true, force: true });
+  const bin = join(dir, "bin");
+  const home = join(dir, "home");
+  for (const folder of [bin, home, join(dir, "run")]) mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const port = 20_000 + Math.floor(Math.random() * 40_000);
+  const env = {
+    PATH: `${bin}:${dirname(process.execPath)}`, HOME: home, SHELL: "/bin/sh", LANG: "C.UTF-8",
+    XDG_CONFIG_HOME: join(home, ".config"), XDG_STATE_HOME: join(home, ".local", "state"), XDG_RUNTIME_DIR: join(dir, "run"),
+    OVIS_STATE_DIR: join(dir, "state"), OVIS_HC_BIN: join(bin, "hc"), HOST: "127.0.0.1", PORT: String(port),
+  };
+  return { dir, bin, port, env, state: join(dir, "state") };
+}
+
+/** The real server, run until it exits or says it listens (then stopped by its own handle): whether it refused to start. */
+async function serve(env: Record<string, string>): Promise<{ code: number | null; listened: boolean; stderr: string }> {
+  const server = Bun.spawn([process.execPath, join(import.meta.dir, "index.ts")], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+  started.push({ kill: async () => { server.kill(); await server.exited; } });
+  const stderr = new Response(server.stderr).text();
+  let said = "";
+  const listening = (async () => {
+    for await (const chunk of server.stdout) {
+      said += new TextDecoder().decode(chunk);
+      if (said.includes("Ovis listening on ")) return true;
+    }
+    return false;
+  })();
+  const listened = await Promise.race([listening, server.exited.then(() => false)]);
+  if (listened) server.kill();
+  return { code: await server.exited, listened, stderr: await stderr };
+}
+
+/** another process holding the folder's lock, as a server serving herdr-core from it does, until it is killed */
+async function holding(folder: string): Promise<void> {
+  const holder = Bun.spawn([process.execPath, "-e", `const { holdFolderForLife } = await import(${JSON.stringify(join(import.meta.dir, "platform", "owner-guard.ts"))});\nholdFolderForLife(${JSON.stringify(folder)});\nconsole.log("held");\nfor await (const _ of Bun.stdin.stream()) {}`], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+  started.push({ kill: async () => { holder.kill("SIGKILL"); await holder.exited; } });
+  const reader = holder.stdout.getReader();
+  let text = "";
+  while (!text.includes("\n")) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    text += new TextDecoder().decode(value);
+  }
+  reader.releaseLock();
+  expect(text).toBe("held\n");
+}
+
+const savedCore = (state: string, port: number) => saveRuntime(state, port, { runtime: "herdr-core", previous: "herdr" });
+
+it.skipIf(process.platform === "win32")("exits, writing nothing, when another Ovis holds the state folder and the saved herdr-core is missing", async () => {
+  const { port, env, state } = pc();
+  mkdirSync(state, { mode: 0o700 });
+  savedCore(state, port);
+  await holding(state);
+  const before = readdirSync(state);
+  const run = await serve(env);
+  expect({ code: run.code, listened: run.listened, entries: readdirSync(state) }).toEqual({ code: 1, listened: false, entries: before });
+  expect(run.stderr).toContain("Another Ovis owns this state directory");
+}, 90_000);
+
+it.skipIf(process.platform === "win32")("exits, writing nothing through it, when the state folder is a link by the time the first writer runs", async () => {
+  const { dir, bin, port, env, state } = pc();
+  const target = join(dir, "target");
+  mkdirSync(state, { mode: 0o700 });
+  mkdirSync(target, { mode: 0o700 });
+  savedCore(state, port);
+  // asked for its version by the start, it swaps the real folder for a link, then answers as no hc does
+  writeFileSync(join(bin, "hc"), `#!/bin/sh\nif [ ! -L '${state}' ]; then /bin/mv '${state}' '${state}.real' && /bin/ln -s '${target}' '${state}'; fi\nexit 1\n`, { mode: 0o700 });
+  const run = await serve(env);
+  expect({ code: run.code, listened: run.listened, entries: readdirSync(target) }).toEqual({ code: 1, listened: false, entries: [] });
+}, 90_000);
+
+it.skipIf(process.platform === "win32")("exits, writing nothing through it, when herdr is chosen and the state folder is a link", async () => {
+  const { dir, env, state } = pc();
+  const target = join(dir, "target");
+  mkdirSync(target, { mode: 0o700 });
+  symlinkSync(target, state);
+  const run = await serve(env);
+  expect({ code: run.code, listened: run.listened, entries: readdirSync(target) }).toEqual({ code: 1, listened: false, entries: [] });
+}, 90_000);
