@@ -25,7 +25,9 @@ import type { AgentStatus, ClientMessage, HerdrPane, PendingMessage, PendingRemo
 import { typingGuards } from "../terminal/input-guard.ts";
 import { claudeForegroundSession, isClaudeProcess } from "../agents/claude/claude-sessions.ts";
 import { HerdrError, type HerdrFailureView, paneGet, paneProcessInfo, paneRead, type ProcessInfo } from "../herdr/client.ts";
-import { claudeHeldIsGrey, codexQuestionsCollapsed, isClaudeHeld, heldCandidate, noteSubmitted, parseInteractivePrompt, piRunsCommand, piListsTemplate, prepareCommandSend, shownInputBox, waitingKindOf } from "../panes/prompt.ts";
+import { claudeHeldIsGrey, isClaudeHeld, shownInputBox } from "../agents/claude/claude-input.ts";
+import { heldCandidate, noteSubmitted, piRunsCommand, piListsTemplate, prepareCommandSend } from "../panes/command-sends.ts";
+import { codexQuestionsCollapsed, parseInteractivePrompt, waitingKindOf } from "../panes/prompt-read.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { agentPickerWaits, registry } from "../dialogs/registry.ts";
 import { codexOwnScreenOpen } from "../dialogs/codex.ts";
@@ -1335,7 +1337,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
             const mark = pending.mark(message.pane_id);
             const acceptWaitingCard = capabilities().agents === "reported" || message.delivery === "hold" || cardWaiting(message.pane_id);
             const context = await pendingContext(client, message.pane_id, lease!, undefined, false, false, acceptWaitingCard);
-            // an older app's bare /resume (prompt.ts olderAppResume): answered as pane-only, never queued or typed
+            // an older app's bare /resume (command-sends.ts olderAppResume): answered as pane-only, never queued or typed
             const withheld = prepareCommandSend(context.pane, text, context.screen);
             if (withheld?.withheld) { noteSubmitted(message.pane_id, text, withheld); return { ok: true }; }
             const noPiSession = await pinPiSession(message.pane_id, context.identity);
