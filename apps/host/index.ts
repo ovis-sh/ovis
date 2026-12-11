@@ -178,6 +178,8 @@ export const herdrCoreAgents: RuntimeAgents = {
 export interface ServerInstance {
   /** the protected channel's port on 127.0.0.1, which a bridge's registration names (bridge-channel.ts); none without one */
   bridgeChannelPort?: number;
+  /** the 127.0.0.1 port the channel carries its requests to (channelListener); none without a channel */
+  bridgeChannelTarget?: number;
   readonly context: ServerContext;
   port: number;
   hostname: string;
@@ -778,6 +780,7 @@ export function createServer(
     context: socketContext(server),
     port: server.port ?? 0,
     ...(bridgeChannel ? { bridgeChannelPort: bridgeChannel.port } : {}),
+    ...(channelListener?.port ? { bridgeChannelTarget: channelListener.port } : {}),
     hostname,
     lanHttps,
     statusReady: Promise.all([collector.ready, collector.structureReady]).then(() => undefined),
