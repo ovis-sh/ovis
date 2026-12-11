@@ -42,10 +42,14 @@ GENERATION=$HOME/.ovis-ci/generation
 # main-verdict caches "commit verdict" of the last CI verdict read (ci_verdict); applied.tsv gets "time commit tree
 # generation" for every generation built; refresh-held is the last reason a refresh applied nothing, logged once
 MAIN_VERDICT=$HOME/.ovis-ci/main-verdict APPLIED=$HOME/.ovis-ci/applied.tsv REFRESH_HELD=$HOME/.ovis-ci/refresh-held
-# the public check-runs API of SOURCE's repository, read without credentials
-CHECKS_API=https://api.github.com/repos/ovis-sh/ovis/commits
-# the owner's pin: a commit sha, which every refresh applies instead of main; a file naming none pauses them all
-PIN=$HOME/.ovis-runner-pin
+# the public API of SOURCE's repository, read without credentials
+GH_API=https://api.github.com/repos/ovis-sh/ovis
+# the owner's pin: a commit sha, which every refresh applies instead of main; a file naming none pauses them all.
+# pin-script-kept names a pinned commit whose own vm-runner.sh does not follow the pin, so this copy stays.
+PIN=$HOME/.ovis-runner-pin PIN_KEPT=$HOME/.ovis-ci/pin-script-kept
+# The next line tells a refresh that a commit's copy of this script follows the pin: a pinned commit's copy without it
+# is never swapped in, so a pin cannot hand the VM to a script that would go back to main.
+# ovis-runner-pin-aware
 # held by the supervisor for its whole life: one supervisor per VM, and how `ensure` knows one runs
 SUPERVISOR_LOCK=$HOME/.ovis-ci/supervise.lock
 mkdir -p "$HOME/.ovis-ci"
@@ -133,32 +137,55 @@ read_commit() {
   fi
   rm -rf "$g"; printf '%s %s %s\n' "$1" "$M_TREE" "$M_BLOB" > "$MAIN_SEEN"
 }
-# Sets VERDICT to what the latest `CI verdict` check runs (ci.yml's verdict job) of commit $1 concluded, read without
-# credentials from the public check-runs API: success when there is one and every one completed with success, failed
-# when one concluded anything else, pending when one has not completed or none exists yet, unreadable when the call
-# failed (a rate limit's 403 among them). Cached in main-verdict, a success for good and any other answer for 5
-# minutes: one call per main commit, and at most 12 an hour while one waits, of the 60 an address gets unauthenticated.
+# Sets VERDICT to what ci.yml's own verdict job concluded for commit $1, read without credentials from the public API in
+# two calls: the commit's ci.yml push runs on main (the newest one's check suite), then that suite's latest `CI verdict`
+# check runs, each of which must come from GitHub Actions (app github-actions, id 15368), that suite and that commit.
+# success when there is one and every one completed with success; failed when one concluded anything else, or the run
+# completed without one; pending when one has not completed, or no run or verdict exists yet; unreadable when a call
+# failed (a rate limit's 403 among them), an answer is not JSON, lacks a field read here, names another workflow,
+# event, branch, commit, app or suite, or holds more than its one page of 100. Cached in main-verdict, a success for
+# good and any other answer for 10 minutes: two calls per main commit, and at most 12 an hour while one waits, of the
+# 60 an address gets unauthenticated.
 ci_verdict() {
-  local seen="" body states s
+  local seen="" runs checks suite
   read -r seen VERDICT 2>/dev/null < "$MAIN_VERDICT" || true
-  if [ "$seen" = "$1" ] && { [ "$VERDICT" = success ] || [ -n "$(find "$MAIN_VERDICT" -mmin -5)" ]; }; then return 0; fi
-  if ! body=$(timeout 60 curl -fsS -H 'Accept: application/vnd.github+json' "$CHECKS_API/$1/check-runs?check_name=CI%20verdict&filter=latest" 2>/dev/null) \
-      || ! grep -q '"total_count"' <<<"$body"; then
-    VERDICT=unreadable
-  else
-    # status and conclusion are fixed words: a quoted key in a run's own text is escaped there, so it is not read
-    states=$(grep -oE '"(status|conclusion)": *("[a-z_]+"|null)' <<<"$body" | tr -d ' "') || states=""
-    VERDICT=success
-    [ -n "$states" ] || VERDICT=pending
-    for s in $states; do
-      case $s in
-        status:completed | conclusion:success) ;;
-        status:* | conclusion:null) [ "$VERDICT" = failed ] || VERDICT=pending ;;
-        *) VERDICT=failed ;;
-      esac
-    done
+  if [ "$seen" = "$1" ] && { [ "$VERDICT" = success ] || [ -n "$(find "$MAIN_VERDICT" -mmin -10)" ]; }; then return 0; fi
+  VERDICT=unreadable
+  # "<suite> <status>" of the newest push run, pending when there is none
+  if runs=$(gh_api "actions/workflows/ci.yml/runs?head_sha=$1&event=push&branch=main&per_page=100") \
+      && suite=$(jq -er --arg sha "$1" '
+        if (.total_count | type) != "number" or (.workflow_runs | type) != "array" or (.workflow_runs | length) != .total_count then empty
+        elif any(.workflow_runs[]; .path != ".github/workflows/ci.yml" or .event != "push" or .head_branch != "main" or .head_sha != $sha
+          or (.id | type) != "number" or (.check_suite_id | type) != "number" or (.status | type) != "string") then empty
+        elif .total_count == 0 then "pending"
+        else .workflow_runs | max_by(.id) | "\(.check_suite_id) \(.status)" end' <<<"$runs" 2>/dev/null); then
+    if [ "$suite" = pending ]; then
+      VERDICT=pending
+    elif checks=$(gh_api "check-suites/${suite% *}/check-runs?check_name=CI%20verdict&filter=latest&per_page=100"); then
+      VERDICT=$(jq -er --arg sha "$1" --argjson suite "${suite% *}" --arg run "${suite#* }" '
+        if (.total_count | type) != "number" or (.check_runs | type) != "array" or (.check_runs | length) != .total_count then "unreadable"
+        elif any(.check_runs[]; .name != "CI verdict" or .head_sha != $sha or .app.slug != "github-actions" or .app.id != 15368
+          or .check_suite.id != $suite or (.status | type) != "string" or (has("conclusion") | not)
+          or ((.conclusion | type) != "string" and .conclusion != null)) then "unreadable"
+        elif .total_count == 0 then (if $run == "completed" then "failed" else "pending" end)
+        elif any(.check_runs[]; .status != "completed" or .conclusion == null) then "pending"
+        elif all(.check_runs[]; .conclusion == "success") then "success"
+        else "failed" end' <<<"$checks" 2>/dev/null) || VERDICT=unreadable
+    fi
   fi
   printf '%s %s\n' "$1" "$VERDICT" > "$MAIN_VERDICT"
+}
+# GETs $1 of GH_API without credentials, the body on stdout; fails on an error answer or after a minute
+gh_api() { timeout 60 curl -fsS -H 'Accept: application/vnd.github+json' "$GH_API/$1" 2>/dev/null; }
+# Sets pin to the sha the pin file holds: exactly 40 lowercase hex digits and at most one newline after them, nothing
+# else (no other line, space or carriage return); fails otherwise, an unreadable file included
+read_pin() {
+  local size content=""
+  size=$(wc -c < "$PIN" 2>/dev/null) || return 1
+  IFS= read -r -d '' content < "$PIN" 2>/dev/null || true
+  # every byte read (a NUL ends the read early), and the one form allowed
+  [ "${#content}" = "$size" ] && [[ $content =~ ^[0-9a-f]{40}$'\n'?$ ]] || return 1
+  pin=${content%$'\n'}
 }
 # Logs why a refresh applies nothing, once while that reason stays the same (a refresh runs every minute)
 hold() {
@@ -171,9 +198,11 @@ hold() {
 # herdr-ci-runner:gen-<id> labelled org.ovis.runner-tree=$2 (as run.sh's), and on a CI-only VM the hook test's image
 # ovis-hook-test:gen-<id> and the proxy and bun in HOOK_OPT/gen-<id>. Nothing a listener uses changes until the
 # generation file, renamed into place once every part is built, names the new id; until then the previous complete
-# generation keeps serving. A generation put in place gets its line in applied.tsv.
+# generation keeps serving. A generation gets its line in applied.tsv before it is put in place, and none is put in
+# place without one. With $3 = pinned, a copy of this script that does not follow the pin (no ovis-runner-pin-aware
+# line) is not swapped in: this copy stays, the commit is named in pin-script-kept, and the rest is built.
 build_from_main() {
-  local head=$1 tree=$2 g ctx t rc=0 id opt
+  local head=$1 tree=$2 pinned=${3:-} g ctx t rc=0 id opt
   id=$tree-$(date +%s%N) opt=$HOOK_OPT/gen-$id
   g=$(mktemp -d) ctx=$g/ctx
   if ! fetch_commit "$g/git" "$head"; then note "refresh: could not fetch commit ${head:0:9}; nothing built"; rm -rf "$g"; return 1; fi
@@ -181,7 +210,10 @@ build_from_main() {
       || ! { mkdir "$ctx" && git -C "$g/git" archive "$head:scripts/self-hosted-runner" | tar -x -C "$ctx"; }; then
     note "refresh: commit ${head:0:9} did not give tree $tree; nothing built"; rm -rf "$g"; return 1
   fi
-  if ! cmp -s "$ctx/vm-runner.sh" "$SELF"; then
+  if ! cmp -s "$ctx/vm-runner.sh" "$SELF" && [ -n "$pinned" ] && ! grep -qx '# ovis-runner-pin-aware' "$ctx/vm-runner.sh"; then
+    if ! printf '%s\n' "$head" > "$PIN_KEPT"; then note "refresh: could not record $PIN_KEPT; nothing built"; rm -rf "$g"; return 1; fi
+    note "refresh: pinned commit ${head:0:9}'s vm-runner.sh does not know the pin; keeping $SELF and building the rest of that commit"
+  elif ! cmp -s "$ctx/vm-runner.sh" "$SELF"; then
     if install -m 0755 "$ctx/vm-runner.sh" "$SELF.new" && mv -f "$SELF.new" "$SELF"; then
       note "replaced $SELF with the vm-runner.sh of commit ${head:0:9}"; rc=2
     else
@@ -202,10 +234,12 @@ build_from_main() {
         -c 'install -m 0755 -o 0 -g 0 "$(command -v bun)" /out/bun'; }; then
     note "refresh: the hook test's image, proxy or bun of tree $tree could not be built; the previous generation stays"; rm -rf "$g"; return 1
   fi
+  if ! printf '%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$head" "$tree" "$id" >> "$APPLIED"; then
+    note "refresh: generation $id could not be logged in $APPLIED; the previous one stays"; rm -rf "$g"; return 1
+  fi
   if ! { printf '%s\n' "$id" > "$GENERATION.new" && mv -f "$GENERATION.new" "$GENERATION"; }; then
     note "refresh: generation $id could not be recorded; the previous one stays"; rm -rf "$g"; return 1
   fi
-  printf '%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$head" "$tree" "$id" >> "$APPLIED" || note "refresh: could not add generation $id to $APPLIED"
   sudo -n docker tag "$RUNNER_REPO:gen-$id" "$IMAGE" || note "refresh: could not name generation $id $IMAGE (no listener uses that name)"
   note "built generation $id in $((SECONDS - t)) s from commit ${head:0:9}"
   rm -rf "$g"
@@ -257,10 +291,10 @@ refresh_runner() {
 refresh_locked() {
   local force=$1 have rc=0 pin="" src=main
   job_idle || return 0
+  # the pin is read first, before anything that could replace or re-run this script
   if [ -e "$PIN" ] || [ -L "$PIN" ]; then
-    pin=$(tr -d ' \t\r\n' < "$PIN" 2>/dev/null) || pin=""
-    if [[ ! $pin =~ ^[0-9a-f]{40}$ ]]; then
-      hold "$PIN holds no commit sha (empty, unreadable or not 40 hex digits): every refresh is paused until it names one or is removed"
+    if ! read_pin; then
+      hold "$PIN holds no commit sha (empty, unreadable, or anything but 40 hex digits and one newline): every refresh is paused until it names one or is removed"
       return 0
     fi
     M_HEAD=$pin src="pinned commit"
@@ -269,7 +303,9 @@ refresh_locked() {
     read_main || return 1
   fi
   have=$(cat "$GENERATION" 2>/dev/null)
-  if [ "$force" != force ] && [ "${have%-*}" = "$M_TREE" ] && [ "$(git hash-object "$SELF")" = "$M_BLOB" ] \
+  # this script is current when it is the commit's copy, or the pinned commit's copy was kept out (pin-script-kept)
+  if [ "$force" != force ] && [ "${have%-*}" = "$M_TREE" ] \
+      && { [ "$(git hash-object "$SELF")" = "$M_BLOB" ] || { [ -n "$pin" ] && [ "$(cat "$PIN_KEPT" 2>/dev/null)" = "$pin" ]; }; } \
       && [ "$(sudo -n docker image inspect -f '{{index .Config.Labels "org.ovis.runner-tree"}}' "$RUNNER_REPO:gen-$have" 2>/dev/null)" = "$M_TREE" ]; then
     rm -f "$REFRESH_HELD"; return 0
   fi
@@ -289,7 +325,7 @@ refresh_locked() {
   fi
   if job_idle; then
     note "refresh: $src ${M_HEAD:0:9}'s scripts/self-hosted-runner is $M_TREE, the generation ${have:-none}; updating for the next listener"
-    build_from_main "$M_HEAD" "$M_TREE" || rc=$?
+    build_from_main "$M_HEAD" "$M_TREE" ${pin:+pinned} || rc=$?
     case $rc in 0) rm -f "$REFRESH_FAILED" ;; 1) echo "$M_TREE" > "$REFRESH_FAILED" ;; esac
   fi
   [ ! -e "$HEAVY_SLOT" ] || exec 7<&-

@@ -2593,18 +2593,25 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     'fi',
     'exit $rc',
   ]);
-  // curl answers the public check-runs API's call for a commit's latest `CI verdict` runs, recording the URL: a passed
-  // verdict unless the file verdict says failure, pending, none (no such run yet) or anything else (an error answer)
+  // curl answers the public API, recording the URL: the commit's ci.yml push runs (workflow run 7, check suite 99) and
+  // that suite's `CI verdict` check runs. A passed verdict unless the file verdict says failure, pending, none (no run
+  // yet) or rate-limited (an error answer); runs.json or checks.json, when there, is the answer as written (@SHA@ is
+  // the commit asked about)
   const CURL = fake([
-    'echo "curl ${@: -1}" >> "$FAKE_DIR/calls"',
-    'run() { printf \'{"total_count":%s,"check_runs":[%s]}\\n\' "$@"; }',
-    'case $(cat "$FAKE_DIR/verdict" 2>/dev/null || echo success) in',
-    '  success) run 1 \'{"name":"CI verdict","status":"completed","conclusion":"success","output":{"summary":"\\"conclusion\\":\\"failure\\""}}\' ;;',
-    '  failure) run 1 \'{"name":"CI verdict","status":"completed","conclusion":"failure"}\' ;;',
-    '  pending) run 1 \'{"name":"CI verdict","status":"in_progress","conclusion":null}\' ;;',
-    '  none) run 0 "" ;;',
-    '  *) echo "curl: (22) The requested URL returned error: 403" >&2; exit 22 ;;',
-    'esac',
+    String.raw`url=${"$"}{@: -1}; echo "curl $url" >> "$FAKE_DIR/calls"`,
+    String.raw`case $url in *head_sha=*) sha=${"$"}{url##*head_sha=}; sha=${"$"}{sha%%&*}; echo "$sha" > "$FAKE_DIR/sha"; kind=runs ;; *) sha=$(cat "$FAKE_DIR/sha"); kind=checks ;; esac`,
+    String.raw`state=$(cat "$FAKE_DIR/verdict" 2>/dev/null || echo success)`,
+    String.raw`[ "$state" = rate-limited ] && { echo "curl: (22) The requested URL returned error: 403" >&2; exit 22; }`,
+    String.raw`[ -f "$FAKE_DIR/$kind.json" ] && exec sed "s/@SHA@/$sha/g" "$FAKE_DIR/$kind.json"`,
+    String.raw`if [ "$kind" = runs ]; then`,
+    String.raw`  [ "$state" = none ] && { echo '{"total_count":0,"workflow_runs":[]}'; exit 0; }`,
+    String.raw`  printf '{"total_count":1,"workflow_runs":[{"id":7,"path":".github/workflows/ci.yml","event":"push","head_branch":"main","head_sha":"%s","status":"%s","check_suite_id":99}]}
+' "$sha" "$([ "$state" = pending ] && echo in_progress || echo completed)"`,
+    String.raw`else`,
+    String.raw`  status=completed conclusion="\"$state\""; [ "$state" = pending ] && status=in_progress conclusion=null`,
+    String.raw`  printf '{"total_count":1,"check_runs":[{"name":"CI verdict","head_sha":"%s","status":"%s","conclusion":%s,"app":{"id":15368,"slug":"github-actions"},"check_suite":{"id":99}}]}
+' "$sha" "$status" "$conclusion"`,
+    String.raw`fi`,
   ]);
   const READLINK = fake(['[ -e "$FAKE_DIR/swap-on-readlink" ] && mv -f "$FAKE_DIR/swap-on-readlink" "$HOME/vm-runner.sh"', 'exec "$REAL_READLINK" "$@"']);
   const TIMEOUT = fake(['case "$*" in *" docker create "*) shift; set -- 2 "$@" ;; esac', 'exec "$REAL_TIMEOUT" "$@"']);
@@ -2694,11 +2701,35 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     const applied = () => text(join(home, ".ovis-ci/applied.tsv")).split("\n").filter(Boolean).map((row) => row.split("\t"));
     const pin = (content: string) => writeFileSync(join(home, ".ovis-runner-pin"), content);
     const verdict = (state: string) => writeFileSync(join(dir, "verdict"), state);
-    return { dir, home, tree, head, commit, publish, run, refresh, generation, image, label, idOf, marked, applied, pin, verdict, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+    // the API's answer as written, or the fake's own again (undefined); and the verdict the VM cached
+    const answer = (kind: "runs" | "checks", body?: string) => (body === undefined ? rmSync(join(dir, `${kind}.json`), { force: true }) : writeFileSync(join(dir, `${kind}.json`), body));
+    const cached = () => text(join(home, ".ovis-ci/main-verdict"));
+    return { dir, home, tree, head, commit, publish, run, refresh, generation, image, label, idOf, marked, applied, pin, verdict, answer, cached, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
   }
   const builds = (calls: string[]) => calls.filter((call) => call.startsWith("build "));
   const verdictCalls = (calls: string[]) => calls.filter((call) => call.startsWith("curl "));
-  const checkRuns = (sha: string) => `curl https://api.github.com/repos/ovis-sh/ovis/commits/${sha}/check-runs?check_name=CI%20verdict&filter=latest`;
+  // the two calls of a verdict: the commit's ci.yml push runs on main, then the CI verdict runs of the newest one's suite
+  const verdictLookup = (sha: string) => [
+    `curl https://api.github.com/repos/ovis-sh/ovis/actions/workflows/ci.yml/runs?head_sha=${sha}&event=push&branch=main&per_page=100`,
+    "curl https://api.github.com/repos/ovis-sh/ovis/check-suites/99/check-runs?check_name=CI%20verdict&filter=latest&per_page=100",
+  ];
+  // an answer like the fake's own passed one, with these fields changed (undefined drops one) or another total
+  const runsJson = (run: Record<string, unknown> = {}, total = 1) =>
+    JSON.stringify({ total_count: total, workflow_runs: [{ id: 7, path: ".github/workflows/ci.yml", event: "push", head_branch: "main", head_sha: "@SHA@", status: "completed", check_suite_id: 99, ...run }] });
+  const checksJson = (check: Record<string, unknown> = {}, total = 1) =>
+    JSON.stringify({ total_count: total, check_runs: [{ name: "CI verdict", head_sha: "@SHA@", status: "completed", conclusion: "success", app: { id: 15368, slug: "github-actions" }, check_suite: { id: 99 }, ...check }] });
+  // each answer leaves the VM on its old generation with the verdict cached as unreadable
+  const refusesEach = (v: ReturnType<typeof vm>, answers: ["runs" | "checks", string][]) => {
+    for (const [kind, body] of answers) {
+      rmSync(join(v.home, ".ovis-ci/main-verdict"), { force: true });
+      v.answer("runs");
+      v.answer("checks");
+      v.answer(kind, body);
+      const run = v.refresh();
+      expect({ body, status: run.status, builds: builds(run.calls), generation: run.generation, cached: v.cached() })
+        .toEqual({ body, status: 0, builds: [], generation: `${OLD}-1`, cached: `${v.head()} unreadable` });
+    }
+  };
   const treeOf = (generation: string) => generation.replace(/-\d+$/, "");
 
   it("builds nothing while a job holds the VM", () => {
@@ -2766,7 +2797,7 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     try {
       const run = v.refresh();
       expect(run.status).toBe(0);
-      expect(verdictCalls(run.calls)).toEqual([checkRuns(v.head())]);
+      expect(verdictCalls(run.calls)).toEqual(verdictLookup(v.head()));
       expect(treeOf(run.generation)).toBe(v.tree());
       expect(v.applied()).toEqual([[expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/), v.head(), v.tree(), run.generation]]);
       // up to date: no second call
@@ -2782,7 +2813,7 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       v.verdict("failure");
       const run = v.refresh();
       expect(run.status).toBe(0);
-      expect(verdictCalls(run.calls)).toEqual([checkRuns(v.head())]);
+      expect(verdictCalls(run.calls)).toEqual(verdictLookup(v.head()));
       expect(builds(run.calls)).toEqual([]);
       expect(run.generation).toBe(`${OLD}-1`);
       expect(run.log).toContain(`main ${v.head().slice(0, 9)}'s CI verdict is failed`);
@@ -2792,7 +2823,42 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     }
   });
 
-  it("waits for a pending or unreadable CI verdict, asking again only after five minutes, then applies it once green", () => {
+  it("refuses a CI verdict that another app or another workflow's run reported", () => {
+    const v = vm({ gen: "old" });
+    try {
+      refusesEach(v, [
+        ["checks", checksJson({ app: { id: 1, slug: "imitator" } })],
+        ["checks", checksJson({ app: { id: 15368, slug: "imitator" } })],
+        ["checks", checksJson({ check_suite: { id: 5 } })],
+        ["runs", runsJson({ path: ".github/workflows/other.yml" })],
+        ["runs", runsJson({ event: "merge_group" })],
+        ["runs", runsJson({ head_branch: "other" })],
+      ]);
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("treats a partial or malformed answer as unreadable, never as a pass", () => {
+    const v = vm({ gen: "old" });
+    try {
+      refusesEach(v, [
+        ["checks", checksJson({}, 2)],
+        ["runs", runsJson({}, 101)],
+        ["checks", checksJson({ conclusion: undefined })],
+        ["checks", checksJson({ status: undefined })],
+        ["checks", checksJson({ app: undefined })],
+        ["checks", checksJson({ head_sha: OLD })],
+        ["runs", runsJson({ head_sha: OLD })],
+        ["runs", runsJson({ check_suite_id: undefined })],
+        ["checks", '{"total_count":1,"check_runs":[{"name":"CI verdict","status":"completed","conclusion":"success"'],
+      ]);
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("waits for a pending or unreadable CI verdict, asking again only after ten minutes, then applies it once green", () => {
     const v = vm({ gen: "old" });
     try {
       for (const [state, said] of [["pending", "pending"], ["none", "pending"], ["rate-limited", "unreadable"]]) {
@@ -2804,17 +2870,17 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
         expect(run.generation).toBe(`${OLD}-1`);
         expect(run.log).toContain(`CI verdict is ${said}`);
       }
-      // the same answer within five minutes: no call, and nothing logged again
+      // the same answer within ten minutes: no call, and nothing logged again
       const before = readFileSync(join(v.home, ".ovis-ci/runner.log"), "utf8");
       v.verdict("success");
       const quiet = v.refresh();
       expect(verdictCalls(quiet.calls)).toEqual([]);
       expect(quiet.log).toBe(before.trim());
       expect(quiet.generation).toBe(`${OLD}-1`);
-      const past = new Date(Date.now() - 6 * 60_000);
+      const past = new Date(Date.now() - 11 * 60_000);
       utimesSync(join(v.home, ".ovis-ci/main-verdict"), past, past);
       const green = v.refresh();
-      expect(verdictCalls(green.calls)).toEqual([checkRuns(v.head())]);
+      expect(verdictCalls(green.calls)).toEqual(verdictLookup(v.head()));
       expect(treeOf(green.generation)).toBe(v.tree());
       expect(v.applied().map((row) => row[1])).toEqual([v.head()]);
     } finally {
@@ -2843,6 +2909,55 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     }
   });
 
+  it("keeps this script when the pinned commit's copy does not know the pin, and builds the rest of that commit", () => {
+    const v = vm({ gen: "old" });
+    try {
+      v.commit("vm-runner.sh", "#!/bin/bash\necho a copy that follows main\n");
+      const pinned = v.head(), pinnedTree = v.tree();
+      v.commit("Dockerfile", "moved\n");
+      v.pin(`${pinned}\n`);
+      const script = readFileSync(join(v.home, "vm-runner.sh"), "utf8");
+      const run = v.refresh();
+      expect(run.status).toBe(0);
+      expect(readFileSync(join(v.home, "vm-runner.sh"), "utf8")).toBe(script);
+      expect(treeOf(run.generation)).toBe(pinnedTree);
+      expect(run.log).toContain("does not know the pin");
+      expect(builds(v.refresh().calls)).toEqual([]);
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("pauses on a pin file that is anything but one sha with at most one newline", () => {
+    const v = vm({ gen: "old" });
+    try {
+      v.commit("Dockerfile", "pinned\n");
+      const pinned = v.head();
+      for (const content of [`${pinned.slice(0, 20)}\n${pinned.slice(20)}\n`, `${pinned} \n`, `${pinned}\n\n`, `\n${pinned}`, ` ${pinned}`, `${pinned}\r\n`]) {
+        v.pin(content);
+        const run = v.refresh();
+        expect({ content, status: run.status, builds: builds(run.calls), generation: run.generation }).toEqual({ content, status: 0, builds: [], generation: `${OLD}-1` });
+      }
+      v.pin(pinned);
+      expect(treeOf(v.refresh().generation)).toBe(v.tree(pinned));
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("publishes no generation whose applied.tsv line could not be written", () => {
+    const v = vm({ gen: "old" });
+    try {
+      mkdirSync(join(v.home, ".ovis-ci/applied.tsv"));
+      const run = v.refresh();
+      expect(run.status).toBe(1);
+      expect(run.generation).toBe(`${OLD}-1`);
+      expect(run.log).toContain("could not be logged");
+    } finally {
+      v.cleanup();
+    }
+  });
+
   it("pauses every refresh while the pin file holds no commit, logging why once", () => {
     const v = vm({ gen: "old" });
     try {
@@ -2866,7 +2981,7 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       rmSync(join(v.home, ".ovis-runner-pin"));
       const run = v.refresh();
       expect(run.status).toBe(0);
-      expect(verdictCalls(run.calls)).toEqual([checkRuns(v.head())]);
+      expect(verdictCalls(run.calls)).toEqual(verdictLookup(v.head()));
       expect(treeOf(run.generation)).toBe(v.tree());
     } finally {
       v.cleanup();
