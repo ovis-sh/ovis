@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { WINDOW_SECRET_HEADER, type Machine } from "../../../../packages/protocol/machines.ts";
+import { WINDOW_SECRET_HEADER, type Machine, type MachineEvent } from "../../../../packages/protocol/machines.ts";
 import type { ServerMessage } from "../../../../packages/protocol/protocol.ts";
 import { MUX_SETUP_MS } from "../../../../packages/mux/relay-mux-engine.ts";
 import { OUTPUT_LOW_BYTES } from "../../terminal/output-window.ts";
@@ -222,6 +222,10 @@ async function ownWindowNotices(source: ReturnType<typeof relayFixture>, base: s
     },
   };
 }
+
+/** the ids of a full roster frame (a subscription that asked for no notice), or null for any other message */
+const rosterIds = (message: ServerMessage): string[] | null => message.type === "machine-event" && (message.event as MachineEvent).type === "machines"
+  ? (message.event as Extract<MachineEvent, { type: "machines" }>).machines.map(row => row.id) : null;
 
 test("the desktop reads the target's links through its window tunnel, not the source's roster", async () => {
   const { opened, request, target } = await sourceWindow();
@@ -494,6 +498,46 @@ test("a paired device and another local program are never told of the window's P
   const notices = await ownWindowNotices(source, base);
   expect(await notices.after()).toBeGreaterThan(0);
   expect(await roster()).toContain(machine.id);
+});
+
+test("the socket's full roster names the window's PCs to the own window only, never to a paired device or another local program", async () => {
+  const { source, base, opened } = await sourceWindow();
+  const { machine } = await opened();
+  // a small, fixed roster: the local row carries no session, so the whole roster goes out as one frame
+  const manager = source.app.context.services.core.machines!;
+  const list = manager.list.bind(manager);
+  const small = spyOn(manager, "list").mockImplementation(() => list().map(row => row.id === "local" ? { ...row, snapshot: null } : row));
+  cleanup.push(() => small.mockRestore());
+  expect(JSON.stringify(manager.list()).length).toBeLessThan(OUTPUT_LOW_BYTES / 4);
+
+  const phone = await relayConnection(source, { websocket: source.app.context.services.core.socketHandlers });
+  await phone.auth(await relayDevice(source));
+  const socket = phone.openSocket("/ws");
+  await socket.opened;
+  socket.send({ type: "machine-events", enabled: true });
+  const toPhone = rosterIds(await socket.until(message => rosterIds(message) !== null || message.type === "machine-events-ended"));
+  expect(toPhone).toContain("local");
+  expect(toPhone).not.toContain(machine.id);
+
+  /** the full roster a socket on this PC's loopback is told: the window's own (with its secret), or another program's */
+  const loopbackRoster = async (own: boolean): Promise<string[] | null> => {
+    const client = new WebSocket(`ws://127.0.0.1:${source.app.port}/ws`, { headers: { origin: base, ...(own ? { [WINDOW_SECRET_HEADER]: SECRET } : {}) } } as unknown as string[]);
+    cleanup.push(() => client.close());
+    const told = deferred<string[] | null>();
+    client.addEventListener("message", (event) => {
+      const message = JSON.parse(String(event.data)) as ServerMessage;
+      const ids = rosterIds(message);
+      if (ids !== null) told.resolve(ids);
+      else if (message.type === "machine-events-ended") told.resolve(null);
+    });
+    await bounded(new Promise(resolve => client.addEventListener("open", resolve, { once: true })));
+    client.send(JSON.stringify({ type: "machine-events", enabled: true }));
+    return bounded(told.promise);
+  };
+  const toProgram = await loopbackRoster(false);
+  expect(toProgram).toContain("local");
+  expect(toProgram).not.toContain(machine.id);
+  expect(await loopbackRoster(true)).toContain(machine.id);
 });
 
 test("an open with another sign-in key closes what the previous key opened, and a challenge takes only its own key's signature", async () => {
