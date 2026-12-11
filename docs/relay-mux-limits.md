@@ -107,7 +107,7 @@ every counted frame it has sent until the peer acknowledges it, so it can send a
 didn't get. That buffer is the protected-wire flight above and nothing more: the engine submits a
 frame only while unacknowledged flight stays within 424 KiB, so the copies are at most 424 KiB of
 wire cost per direction. `RECEIVED` isn't counted or copied. If the resume adapter ever sees more
-than the flight allows, it turns resume off for that session, and a lost carrier then ends the
+than the flight allows (over 424 KiB, or over 8,190 frames), it turns resume off for that session, and a lost carrier then ends the
 session as it did before; it never drops a frame quietly.
 
 While a session is suspended, output keeps going into the queues that hold it for any slow client:
