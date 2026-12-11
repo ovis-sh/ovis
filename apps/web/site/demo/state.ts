@@ -15,10 +15,10 @@ import { error, json } from "./respond.ts";
 import type { DemoSocket } from "./socket.ts";
 
 export const STREAM_DEMO = new URLSearchParams(location.search).get("streamDemo") === "1";
-export const DEMO_RUNTIME_FACTS = new URLSearchParams(location.search).get("demo_runtime") === "both" ? {
-  herdr_runtime: { serving: "herdr" as const, source: "detected" as const, tui: { installed: true, running: true }, app_installed: true, switch_to: "herdr-core" as const, locked: null },
-  herdr_core: { version: "0.1.17", session: "default", running: true },
-} : {};
+const DEMO_RUNTIME = { serving: "herdr" as const, source: "detected" as const, tui: { installed: true, running: true }, locked: null, default_runtime: "herdr-core" as const };
+export const DEMO_RUNTIME_FACTS = new URLSearchParams(location.search).get("demo_runtime") === "both"
+  ? { herdr_runtime: { ...DEMO_RUNTIME, app_installed: true, switch_to: "herdr-core" as const }, herdr_core: { version: "0.1.17", session: "default", running: true } }
+  : { herdr_runtime: { ...DEMO_RUNTIME, app_installed: false, switch_to: null } };
 const DEMO_SECURITY_AT_LOAD = new URLSearchParams(location.search).get("demo_security") ?? "known";
 export const demoSecurity = (): string => {
   try { return sessionStorage.getItem("ovis:demo-security") ?? DEMO_SECURITY_AT_LOAD; } catch { return DEMO_SECURITY_AT_LOAD; }
