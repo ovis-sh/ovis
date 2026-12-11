@@ -11,8 +11,30 @@ final class RegistryCheck {
 
     static final String SCRIPT = "ovis_uid=$(id -u); ovis_gid=$(id -g); ovis_stop=; ovis_grp=; ovis_acl() { if command -v getfacl >/dev/null 2>&1; then o=$(getfacl -p -- \"$1\" 2>/dev/null) || return 0; printf '%s\\n' \"$o\" | grep -Eq '^(user|group):[^:]+:|^mask::'; return $?; fi; if command -v python3 >/dev/null 2>&1; then o=$(python3 -c 'import os,sys; a=os.listxattr(sys.argv[1]) if hasattr(os,\"listxattr\") else None; print(\"unknown\" if a is None else (\"acl\" if any(x.startswith(\"system.posix_acl\") for x in a) else \"none\"))' \"$1\" 2>/dev/null); test \"$o\" != none; return $?; fi; return 0; }; ovis_check() { if test -z \"$(find -L \"$1\" -maxdepth 0 \\( -user \"$ovis_uid\" -o -user 0 \\) -print 2>/dev/null)\" || test -n \"$(find -L \"$1\" -maxdepth 0 -perm -002 -print 2>/dev/null)\" || ls -ldL \"$1\" 2>/dev/null | cut -c11 | grep -q '+'; then printf 'UNSAFE %s\\n' \"$2\"; ovis_stop=1; return 1; fi; if test -n \"$(find -L \"$1\" -maxdepth 0 -perm -020 -print 2>/dev/null)\"; then if test \"$(stat -L -c %g \"$1\" 2>/dev/null || stat -L -f %g \"$1\")\" = \"$ovis_gid\" && ! ovis_acl \"$1\"; then printf 'GROUPWRITE %s\\n' \"$2\"; ovis_grp=1; else printf 'UNSAFE %s\\n' \"$2\"; ovis_stop=1; return 1; fi; fi; }; ovis_home=$(cd -P \"$HOME\" 2>/dev/null && pwd -P); ovis_chain() { p=$1; while :; do ovis_check \"$p\" \"$p\" || return 1; test \"$p\" = \"$ovis_home\" && return 0; test \"$p\" = / && return 0; p=$(dirname \"$p\"); done; }; ovis_read() { ovis_check /dev/fd/3 \"$1\" || return 1; if test \"$(stat -L -c %d:%i /dev/fd/3 2>/dev/null || stat -L -f %d:%i /dev/fd/3)\" != \"$(stat -c %d:%i \"$1\" 2>/dev/null || stat -f %d:%i \"$1\")\"; then printf 'UNSAFE %s\\n' \"$1\"; ovis_stop=1; return 1; fi; cat <&3; printf '\\n'; }; r=\"$HOME/.config/herdr-web-ui/bridges\"; if test -d \"$r\" && test -n \"$ovis_home\"; then if test -L \"$r\"; then printf 'UNSAFE %s\\n' \"$r\"; ovis_stop=1; else for d in \"$HOME\" \"$HOME/.config\" \"$HOME/.config/herdr-web-ui\" \"$r\"; do ovis_chain \"$(cd -P \"$d\" && pwd -P)\" || break; done; fi; if test -z \"$ovis_stop\"; then for f in \"$r/\"*.json; do test -e \"$f\" || test -L \"$f\" || continue; if test -L \"$f\" || ! test -f \"$f\"; then printf 'UNSAFE %s\\n' \"$f\"; ovis_stop=1; break; fi; ovis_read \"$f\" 3<\"$f\" || { test -n \"$ovis_stop\" || { printf 'UNSAFE %s\\n' \"$f\"; ovis_stop=1; }; break; }; done; fi; if test -n \"$ovis_grp\" && test -z \"$ovis_stop\"; then printf 'GROUPOWNER %s %s\\n' \"$(id -un)\" \"$ovis_gid\"; for e in group passwd nsswitch.conf; do printf 'ACCOUNTS %s %s\\n' \"$e\" \"$(head -c 1048577 \"/etc/$e\" 2>/dev/null | base64 | tr -d '\\n')\"; done; fi; fi";
 
-    /** The script's answer: each registration whose bridge is alive (its PID answers kill -0) as a `D <json>` line, every other line as the script printed it. */
-    static final String READ = "{ " + SCRIPT + "; } | while IFS= read -r l; do case \"$l\" in '{'*) pid=$(printf '%s' \"$l\" | sed -n 's/.*\"pid\":\\([0-9][0-9]*\\).*/\\1/p'); test -n \"$pid\" && kill -0 \"$pid\" 2>/dev/null && printf 'D %s\\n' \"$l\";; *) printf '%s\\n' \"$l\";; esac; done; ";
+    /** The phone's read of the PC's registrations: {@link #reading} with the PC's own script. */
+    static final String READ = reading(SCRIPT);
+
+    /**
+     * An old bridge's registrations read as the phones read them before the new folder: a file that is not a link, its
+     * bridge alive (kill -0), each as a `D <json>` line.
+     */
+    static final String LEGACY =
+        "for f in \"$HOME/.config/herdr-web-ui/bridges/\"*.json; do test -f \"$f\" && test ! -L \"$f\" || continue; " +
+        "c=$(head -c 16384 \"$f\" | tr -d '\\n'); pid=$(printf '%s' \"$c\" | sed -n 's/.*\"pid\":\\([0-9][0-9]*\\).*/\\1/p'); " +
+        "test -n \"$pid\" && kill -0 \"$pid\" 2>/dev/null && printf 'D %s\\n' \"$c\"; done";
+
+    /**
+     * `strict`'s answer (the PC's own read of the new folder), each registration whose bridge is alive as a `D <json>`
+     * line and every other line as printed; only when it printed no registration and refused nothing, an old bridge's
+     * registrations ({@link #LEGACY}). A refused new folder never falls back to the old path. A zsh login shell (a Mac's)
+     * keeps a glob that matches nothing as sh does, instead of ending the whole command.
+     */
+    static String reading(String strict) {
+        return "test -z \"${ZSH_VERSION:-}\" || setopt nonomatch; { " + strict + "; } | { ovis_seen=; while IFS= read -r l; do case \"$l\" in " +
+            "'{'*) ovis_seen=1; pid=$(printf '%s' \"$l\" | sed -n 's/.*\"pid\":\\([0-9][0-9]*\\).*/\\1/p'); test -n \"$pid\" && kill -0 \"$pid\" 2>/dev/null && printf 'D %s\\n' \"$l\";; " +
+            "'UNSAFE '*|'GROUPWRITE '*) ovis_seen=1; printf '%s\\n' \"$l\";; " +
+            "*) printf '%s\\n' \"$l\";; esac; done; test -n \"$ovis_seen\" || " + LEGACY + "; }; ";
+    }
 
     /** Refuses an answer that names a path another account could change (`UNSAFE`, then `GROUPWRITE`, which the phone does not prove private): `registry-unsafe` with that path. */
     static void require(String answer) throws SshFailure {
