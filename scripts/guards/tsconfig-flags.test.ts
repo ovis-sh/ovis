@@ -10,7 +10,8 @@ import { repo } from "../source-scan.ts";
  * Every project `bun run typecheck` checks has these four compiler flags on, through its own options or its `extends`
  * chain. A project still without one is listed in scripts/guards/tsconfig-flags.json: exactOptionalPropertyTypes by
  * name, any other flag with the reason it stays off. The list only shrinks: a listed project that has the flag fails
- * until its entry goes, and an unlisted project without it fails until the flag is on.
+ * until its entry goes, an unlisted project without it fails until the flag is on, and an exception the base commit
+ * did not list fails too, so a change cannot turn a flag off and list it in one go.
  */
 const FLAGS = ["strict", "noUncheckedIndexedAccess", "verbatimModuleSyntax", "exactOptionalPropertyTypes"] as const;
 const RECORD = "scripts/guards/tsconfig-flags.json";
@@ -118,7 +119,54 @@ function offenders(root: string, record: FlagRecord): string[] {
   return out;
 }
 
-const readRecord = (root: string): FlagRecord => JSON.parse(readFileSync(join(root, RECORD), "utf8")) as FlagRecord;
+const parseRecord = (text: string): FlagRecord => JSON.parse(text) as FlagRecord;
+const readRecord = (root: string): FlagRecord => parseRecord(readFileSync(join(root, RECORD), "utf8"));
+
+/** The record's exceptions, one `<project> <flag>` each. */
+const exceptions = (record: FlagRecord): string[] => [
+  ...record.withoutExactOptionalPropertyTypes.map((project) => `${project} exactOptionalPropertyTypes`),
+  ...Object.entries(record.withoutOtherFlags).flatMap(([project, { flags }]) => flags.map((flag) => `${project} ${flag}`)),
+];
+
+type Git = (...args: string[]) => { status: number | null; stdout: string; stderr: string };
+const realGit: Git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+
+// The exceptions the record was introduced with; a base commit without the record holds it to these.
+const INTRODUCED = [
+  "apps/tui/tsconfig.json exactOptionalPropertyTypes",
+  "apps/web/tsconfig.web.json exactOptionalPropertyTypes",
+  "packages/crypto/vendor/paseo-e2ee/tsconfig.json exactOptionalPropertyTypes",
+  "packages/tsconfig.bun.json exactOptionalPropertyTypes",
+  "packages/tsconfig.web.json exactOptionalPropertyTypes",
+  "tsconfig.json exactOptionalPropertyTypes",
+  "tsconfig.server.json exactOptionalPropertyTypes",
+  "tsconfig.tools.json exactOptionalPropertyTypes",
+  "packages/crypto/vendor/paseo-e2ee/tsconfig.json noUncheckedIndexedAccess",
+  "packages/crypto/vendor/paseo-e2ee/tsconfig.json verbatimModuleSyntax",
+];
+
+/** The exceptions of the base commit: RATCHET_BASE when set, else the merge base with origin/main. A base it cannot read fails. */
+function baseAccepted(env: Record<string, string | undefined> = process.env, git: Git = realGit): Set<string> {
+  const named = env["RATCHET_BASE"];
+  let at: string | null = null;
+  if (named) {
+    if (git("cat-file", "-e", `${named}^{commit}`).status !== 0) throw new Error(`RATCHET_BASE ${named} is not a commit in this checkout: fetch it first`);
+    at = named;
+  } else {
+    const found = git("merge-base", "HEAD", "origin/main");
+    if (found.status === 0) at = found.stdout.trim();
+  }
+  if (at === null) throw new Error("no base commit to compare with: set RATCHET_BASE or fetch origin/main");
+  const listed = git("ls-tree", "--name-only", at, "--", RECORD);
+  if (listed.status !== 0) throw new Error(`git ls-tree ${at} failed: ${listed.stderr}`);
+  if (listed.stdout.trim() === "") return new Set(INTRODUCED);
+  const shown = git("show", `${at}:${RECORD}`);
+  if (shown.status !== 0) throw new Error(`git show ${at}:${RECORD} failed: ${shown.stderr}`);
+  return new Set(exceptions(parseRecord(shown.stdout)));
+}
+
+/** The exceptions `record` lists that the base did not. */
+const grown = (record: FlagRecord, before: ReadonlySet<string>): string[] => exceptions(record).filter((entry) => !before.has(entry));
 
 describe("the typecheck projects' compiler flags", () => {
   it(`are on in every project, but for what ${RECORD} lists`, () => {
@@ -126,6 +174,30 @@ describe("the typecheck projects' compiler flags", () => {
     // the read found the projects the build and the two checks name, the leaves' own included
     for (const project of ["tsconfig.json", "tsconfig.tools.json", "tsconfig.server.json", "packages/fap-link/tsconfig.json"]) expect(projects).toContain(project);
     expect(offenders(repo, readRecord(repo))).toEqual([]);
+  });
+
+  it("list no exception the base commit did not, or the ones the record was introduced with", () => {
+    expect(grown(readRecord(repo), baseAccepted()), `${RECORD} lists exceptions the base did not: turn the flag on instead, the list only shrinks`).toEqual([]);
+  });
+
+  it("hold a base without the record to the introduced exceptions, and fail a base they cannot read", () => {
+    const answer = (over: Record<string, { status: number; stdout?: string }>): Git => (...args) => ({ stdout: "", stderr: "failed", ...over[args[0]!] ?? { status: 0 } });
+    const base = { RATCHET_BASE: "abc" };
+    const seen = { withoutExactOptionalPropertyTypes: ["a/tsconfig.json"], withoutOtherFlags: { "b/tsconfig.json": { flags: ["strict"], why: "r" } }, notRun: {} };
+    expect(() => baseAccepted({}, answer({ "merge-base": { status: 1 } }))).toThrow("no base commit");
+    expect(() => baseAccepted(base, answer({ "cat-file": { status: 1 } }))).toThrow("RATCHET_BASE abc is not a commit");
+    expect(baseAccepted(base, answer({ "ls-tree": { status: 0, stdout: "" } }))).toEqual(new Set(INTRODUCED));
+    expect(() => baseAccepted(base, answer({ "ls-tree": { status: 128 } }))).toThrow("git ls-tree abc failed");
+    expect(() => baseAccepted(base, answer({ "ls-tree": { status: 0, stdout: RECORD }, show: { status: 128 } }))).toThrow(`git show abc:${RECORD} failed`);
+    const readable = baseAccepted(base, answer({ "ls-tree": { status: 0, stdout: RECORD }, show: { status: 0, stdout: JSON.stringify(seen) } }));
+    expect(readable).toEqual(new Set(["a/tsconfig.json exactOptionalPropertyTypes", "b/tsconfig.json strict"]));
+    expect(grown(seen, readable)).toEqual([]);
+    // the round 1 hole: a flag turned off and listed in the same change
+    expect(grown({ ...seen, withoutExactOptionalPropertyTypes: ["a/tsconfig.json", "c/tsconfig.json"] }, readable)).toEqual(["c/tsconfig.json exactOptionalPropertyTypes"]);
+    expect(grown({ ...seen, withoutOtherFlags: { "b/tsconfig.json": { flags: ["strict", "verbatimModuleSyntax"], why: "r" } } }, readable)).toEqual(["b/tsconfig.json verbatimModuleSyntax"]);
+    // the root commit has no record: the introduction holds
+    const root = realGit("rev-list", "--max-parents=0", "HEAD").stdout.trim().split("\n")[0]!;
+    expect(baseAccepted({ RATCHET_BASE: root })).toEqual(new Set(INTRODUCED));
   });
 
   describe("on a planted checkout", () => {
