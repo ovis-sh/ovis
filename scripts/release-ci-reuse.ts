@@ -28,11 +28,13 @@ export const CI_JOBS = [
   "Native Windows install",
   "Native macOS session identity",
   "Rust PTY host",
-  // the fixed matrices' jobs by name: one per hc version, one per third of the integration files
+  // the fixed matrices' jobs by name: one per hc version, one per third of the unit files and of the integration files
   "herdr-core live contract (0.1.17)",
   "herdr-core live contract (0.1.18)",
   "herdr-core live contract (0.1.23)",
-  "Fast checks",
+  "Fast checks (1/3)",
+  "Fast checks (2/3)",
+  "Fast checks (3/3)",
   "Integration tests (1/3)",
   "Integration tests (2/3)",
   "Integration tests (3/3)",
@@ -257,6 +259,39 @@ export async function queueCovers(commit: Commit, read: (path: string) => Promis
   if (finding.answer !== "yes") return finding;
   const outside = await groupProblem(commit, queue.branch!, read);
   return outside ? no(`merge queue run ${queue.id}: ${outside}`) : { ...finding, base: QUEUE_BRANCH.exec(queue.branch!)![2]! };
+}
+
+/** The most main commits a chain may walk (each link costs a handful of API reads inside Detect changes' bounded step). */
+export const MAX_CHAIN = 10;
+
+/**
+ * Why main's commits after its last passed commit `lastGreen`, up to and with this one, do not each stand on a merge
+ * queue run of their own, or null: every one of them, in order, must be covered by queueCovers (its own passed merge queue
+ * run of exactly that commit, every job passed, its group this repository's pull requests merged into main). Each group
+ * tested its base plus its pull requests, so the chain checks every step from the last passed commit. Anything GitHub
+ * does not say plainly, a merge commit's side branch, or more than MAX_CHAIN commits is a no.
+ */
+export async function chainProblem(commit: Commit, lastGreen: string, read: (path: string) => Promise<unknown>): Promise<string | null> {
+  if (!/^[0-9a-f]{40}$/.test(lastGreen)) return "main has no passed commit to start from";
+  const compared = record(await read(comparePath(commit, lastGreen, commit.sha)));
+  const commits = compared?.["commits"];
+  if (!compared || compared["status"] !== "ahead" || !Array.isArray(commits) || commits.length === 0 || compared["total_commits"] !== commits.length) {
+    return `main's commits from its last passed commit ${lastGreen} cannot be read whole`;
+  }
+  if (commits.length > MAX_CHAIN) return `main has ${commits.length} commits after its last passed commit ${lastGreen}, more than ${MAX_CHAIN} to walk`;
+  let parent = lastGreen;
+  for (const entry of commits) {
+    const link = record(entry);
+    const sha = link?.["sha"];
+    const parents = link?.["parents"];
+    if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) return "a commit of main has no sha";
+    // one line of main: each commit's one parent is the one before it
+    if (!Array.isArray(parents) || parents.length !== 1 || record(parents[0])?.["sha"] !== parent) return `main's commit ${sha} does not follow ${parent} alone`;
+    parent = sha;
+    const finding = await queueCovers({ repository: commit.repository, sha }, read);
+    if (finding.answer !== "yes") return `main's commit ${sha} has no passed merge queue run of its own (${finding.answer === "wait" ? "it is not done" : finding.why})`;
+  }
+  return parent === commit.sha ? null : `main's commits from ${lastGreen} do not end with ${commit.sha}`;
 }
 
 /**

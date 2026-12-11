@@ -10,13 +10,13 @@ import { deriveServerId, proofKey, serverChallenge, verifyServerProof } from "..
 import { MuxEngine, MuxStreamError } from "../../../packages/mux/relay-mux-engine.ts";
 import { ResumeAdapter } from "../../../packages/mux/relay-resume.ts";
 import { ResumeCandidates } from "../../../packages/crypto/resume-keys.ts";
-import type { ResumeHost, ResumeRegistration, ResumeTable } from "./resume.ts";
+import type { ResumeHost, ResumeRegistration } from "./resume.ts";
 import type { HttpStream, MuxClock, SessionFrame, WsStream } from "../../../packages/mux/relay-mux-engine.ts";
-import { ACCOUNT_FEATURE, ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE, DIRECT_CARRIER, DIRECT_TAILNET, E2EE_REKEY, E2EE_RESUME, E2EE_SUITE, FrameType, KEY_PROOF_FEATURE, LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, PAIR_INTENT_ACCOUNT, PAIR_INTENT_PC, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, PAIR_SAS_FEATURE, RELAY_HINTS, RELAY_PROTOCOL, REQUEST_HEADERS, RESPONSE_HEADERS, SERVER_TIME_HEADER, WS_CONTINUATION_CAPACITY } from "../../../packages/mux/relay-mux.ts";
-import type { HeaderList, PairApprover, SessionError } from "../../../packages/mux/relay-mux.ts";
+import { ACCOUNT_FEATURE, ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE, DIRECT_CARRIER, DIRECT_TAILNET, E2EE_REKEY, E2EE_RESUME, E2EE_SUITE, FrameType, KEY_PROOF_FEATURE, LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, PAIR_INTENT_ACCOUNT, PAIR_INTENT_PC, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, PAIR_SAS_FEATURE, RELAY_HINTS, RELAY_PROTOCOL, RESPONSE_HEADERS, SERVER_TIME_HEADER, WS_CONTINUATION_CAPACITY } from "../../../packages/mux/relay-mux.ts";
+import type { SessionError } from "../../../packages/mux/relay-mux.ts";
 import { PC_CODE_ACCOUNT_ONLY } from "../../../packages/mux/relay-mux.ts";
 import type { BlockReceipt } from "../../../packages/protocol/account-devices-api.ts";
-import { PairingRateLimitedError, type DeviceMatch, type KeptOut, type PairingPath } from "../services/access/devices.ts";
+import { PairingRateLimitedError, type DeviceMatch, type PairingPath } from "../services/access/devices.ts";
 import { joinVerdict } from "./join-verdict.ts";
 import type { RemoteApprover } from "./pairing-approvals.ts";
 import { accountDeviceId } from "../../../packages/crypto/account-records.ts";
@@ -25,137 +25,13 @@ import type { ListingVerdict } from "../account/mailbox.ts";
 import { PENDING_MS } from "../account/pending.ts";
 import { pullForRefusedSignIn } from "./refused-signin.ts";
 import { accountSignInRefusal } from "../account/account-signin.ts";
-import { handleRequest } from "../routes/dispatch.ts";
-import type { RequestServices, ServerContext } from "../routes/dispatch.ts";
-import { jsonResponse } from "../platform/http.ts";
+import type { ServerContext } from "../routes/dispatch.ts";
 import type { EventStreamBudget } from "../routes/machine-api.ts";
-import { VirtualSocket, type RelaySocketHandlers } from "./virtual-socket.ts";
+import { VirtualSocket } from "./virtual-socket.ts";
 import { logAccess } from "../platform/connection-diagnostics.ts";
-
-/** The PC a first join waits on, as the phone names it (PAIR_CHALLENGE `approve_on`); any other system is a PC. */
-const APPROVER_OF: Partial<Record<NodeJS.Platform, PairApprover>> = { darwin: "mac", win32: "windows", linux: "linux" };
-
-export const RELAY_ORIGIN = "https://relay.ovis.invalid";
-/** How long a sign-in waits for the account service's word on this PC's listing: with a refused sign-in's pull before it, still inside the device's ADMISSION_MS. */
-export const LISTING_WAIT_MS = 4_000;
-/**
- * How long a join waits for the account service's word on its admission (accountJoin). Past it the service did not
- * answer in time, and the join hears that while the person still looks at it; the read goes on for the next try.
- */
-export const JOIN_ADMISSION_WAIT_MS = 8_000;
-/** Records per direction under one key, for a device that offered E2EE_REKEY. */
-export const REKEY_EVERY = 65_536;
-const SOURCE_LIMIT = 3 * 1024 * 1024;
-const SESSION_LIMIT = 32 * 1024 * 1024;
-export const relayClock: MuxClock = {
-  now: () => performance.now(),
-  setTimeout: (callback, milliseconds) => {
-    const timer = setTimeout(callback, milliseconds);
-    return () => clearTimeout(timer);
-  },
-};
-
-/** Shared by HTTP and the WebSocket adapter; client identity headers never become Request headers. */
-export function relayHeaders(list: HeaderList): Headers {
-  const headers = new Headers();
-  const allowed: readonly string[] = REQUEST_HEADERS;
-  for (const [name, value] of list) if (allowed.includes(name)) headers.append(name, value);
-  headers.set("origin", RELAY_ORIGIN);
-  headers.set("sec-fetch-site", "same-origin");
-  headers.set("accept-encoding", "identity");
-  return headers;
-}
-
-/**
- * The calls a device may make while it waits to link (it paired with a code made for a PC in no account and
- * has not linked; docs/account.md): reading its own account status and sending its link. This is the whole list.
- * Whatever is not one of the two is refused before any route runs, a path that exists nowhere included.
- */
-function linkStep(request: Request): boolean {
-  const { pathname } = new URL(request.url);
-  return (request.method === "GET" && pathname === "/api/account/status") || (request.method === "POST" && pathname === "/api/account/link");
-}
-
-/**
- * How long a session waits for the answers already on their way once its device went before it linked
- * (RelaySession.leave); after that it ends without them.
- */
-export const LEAVING_MS = 5_000;
-
-/** What a device that waits to link is answered for everything else. */
-function linkRequired(): Response {
-  return jsonResponse({ error: { code: "link_required", message: "This device paired with a code that adds this PC to an Ovis account. It gets nothing here until it has linked itself into an account: sign in on it, then scan the code again." } }, 403, { "cache-control": "no-store" });
-}
-
-/**
- * Why a join approved on both sides ends with nobody let in, as SESSION_ERROR `auth_failed` says it in its message, when
- * this PC itself keeps the key out (join-verdict.ts); an app that knows none of these says its general refusal, as
- * before.
- */
-const KEPT_OUT_CAUSES: Readonly<Record<KeptOut, string>> = {
-  closed: "kept_out_closed", untrusted: "kept_out_untrusted", account_hold: "kept_out_account_hold", revoked: "kept_out_revoked",
-};
-
-export interface RelaySessionOptions {
-  readonly channel: SecureChannel;
-  readonly services: RequestServices;
-  /** The server's listening port, resolved after binding (including port: 0). */
-  readonly port: number;
-  readonly serverId: string;
-  readonly serverVersion: string;
-  readonly minSupportedClient: string;
-  readonly routingOverhead: number;
-  readonly maxWireMessageBytes: number;
-  readonly clock?: MuxClock;
-  readonly dispatch?: typeof handleRequest;
-  /** The core's SocketLike handlers. Without either adapter, WS_OPEN is refused. */
-  readonly websocket?: RelaySocketHandlers;
-  /** Owns the upgrade and socket lifecycle, including stream disposal. Absent adapters refuse WS_OPEN. */
-  readonly onWs?: (stream: WsStream, exchange: RelayWebSocketRequest) => void;
-  readonly onClose?: (code: SessionError) => void;
-  readonly onAuthenticated?: (deviceId: string) => void;
-  readonly onChosen?: () => void;
-  readonly relayHints?: () => readonly string[];
-  /**
-   * This PC's direct carriers (server/relay/direct.ts), told in AUTH_OK to a phone that offered DIRECT_CARRIER;
-   * with `tailnet` (it also offered DIRECT_TAILNET) its Tailscale one too.
-   */
-  readonly directCarriers?: (tailnet: boolean) => readonly string[];
-  /**
-   * A carrier that came straight to this PC rather than through the relay: devices sign in on it, and
-   * nothing pairs (a code or a comparison), so pairing and its guesses stay on the relay.
-   */
-  readonly signInOnly?: boolean;
-  /** Refuse codeless SAS digit-comparison pairing while still allowing six-digit code pairing (direct carriers). */
-  readonly noSasPairing?: boolean;
-  /**
-   * Asked once a pairing on this carrier would make a device new to this PC (a code that holds, or a comparison both
-   * people confirmed), before the device is made: true when its relay refuses new client sessions to this PC now
-   * (server/relay/link.ts). The session then makes no device and says nothing more: the relay closes the client.
-   */
-  readonly refuseNewDevice?: () => boolean;
-  /** Records per direction under one key once the device's HELLO offered E2EE_REKEY; REKEY_EVERY by default. */
-  readonly rekeyEvery?: number;
-  /**
-   * This PC's signed suite record (suites.ts) over `suites`, the reading the channel took as its hello arrived
-   * (relay-e2ee.ts acceptedSuites): made once for a HELLO that offers E2EE_SUITE and sent in the final WELCOME beside
-   * `hello_sha256`. Without it, or when it has none to give, the digest still goes and the device stores no record.
-   */
-  readonly suiteRecord?: (suites: readonly number[]) => SuiteRecord | undefined;
-  /**
-   * The resumable sessions of this PC (resume.ts). With it and `resumeKey`, a device that offers E2EE_RESUME and signs
-   * in with AUTH keeps its session through a lost carrier for the table's window.
-   */
-  readonly resumeTable?: ResumeTable;
-  /** The split's resume key of `channel`'s handshake: the session owns it and zeroes it. */
-  readonly resumeKey?: Uint8Array;
-}
-
-export interface RelayWebSocketRequest {
-  readonly request: Request;
-  readonly context: ServerContext;
-  upgrade?: Parameters<ServerContext["upgrade"]>[1];
-}
+import { RELAY_ORIGIN, relayClock } from "./clock.ts";
+import type { RelaySessionOptions, RelayWebSocketRequest } from "./session-options.ts";
+import { APPROVER_OF, JOIN_ADMISSION_WAIT_MS, KEPT_OUT_CAUSES, LEAVING_MS, linkRequired, linkStep, LISTING_WAIT_MS, REKEY_EVERY, relayHeaders, SESSION_LIMIT, SOURCE_LIMIT } from "./session-policy.ts";
 
 /**
  * One immutable principal over at most one carrier at a time, no replay. The first carrier wires its plaintext
@@ -502,6 +378,10 @@ export class RelaySession implements ResumeHost {
       case FrameType.HELLO:
         if (this.state !== "hello") { this.close("protocol_error"); return; }
         if (!frame.payload.versions.includes(1)) { this.close("unsupported_version"); return; }
+        this.resumeSelected = this.candidates !== undefined && this.options.resumeTable !== undefined && frame.payload.features.includes(E2EE_RESUME);
+        // this HELLO is the device's only offer: without resume, no later AUTH can use the candidates, so they go now,
+        // before the device store (its account policy below) or the pairing service runs. The transport keys stay for the sign-in
+        if (!this.resumeSelected) this.forgetResume();
         // selected only where it can finish: a protected channel to bind the digits to
         if (frame.payload.features.includes(PAIR_SAS_FEATURE) && !this.options.signInOnly && !this.options.noSasPairing) this.sasBinding = channelBinding(this.options.channel);
         this.hinting = this.options.relayHints !== undefined && frame.payload.features.includes(RELAY_HINTS);
@@ -526,11 +406,7 @@ export class RelaySession implements ResumeHost {
         if (this.pcCodeAdd && this.options.services.devices.accountPolicyActive()) selected.push(PC_CODE_ACCOUNT_ONLY);
         const rekeyEvery = frame.payload.features.includes(E2EE_REKEY) ? this.options.rekeyEvery ?? REKEY_EVERY : undefined;
         if (rekeyEvery !== undefined) selected.push(E2EE_REKEY);
-        this.resumeSelected = this.candidates !== undefined && this.options.resumeTable !== undefined && frame.payload.features.includes(E2EE_RESUME);
-        // this HELLO is the device's only offer: without resume, no later AUTH can use the candidates, so they go now,
-        // before the device store or the pairing service runs. The transport keys stay for the sign-in
         if (this.resumeSelected) selected.push(E2EE_RESUME);
-        else this.forgetResume();
         // the strip check is selected whenever it is offered, whatever else this PC selects: a device reads a WELCOME
         // without the digest as a PC from before it. Every channel this PC opens kept its hello's bytes
         const helloSha256 = frame.payload.features.includes(E2EE_SUITE) ? helloDigest(this.options.channel) : undefined;
@@ -980,7 +856,7 @@ export class RelaySession implements ResumeHost {
 
   private async websocket(stream: WsStream, exchange: RelayWebSocketRequest): Promise<void> {
     try {
-      const response = await (this.options.dispatch ?? handleRequest)(exchange.request, exchange.context);
+      const response = await (this.options.dispatch ?? this.options.services.dispatch)(exchange.request, exchange.context);
       if (!stream.live || this.state !== "ready") {
         exchange.upgrade?.data.relay?.close();
         await response?.body?.cancel();
@@ -1063,7 +939,7 @@ export class RelaySession implements ResumeHost {
       const context = this.context(device, timeout, () => false, budget);
       if (stream.request.body === "stream") stream.accept();
       // a device that waits to link gets its two calls and nothing else: refused here, before any route runs
-      const response = device.provisional && !linkStep(request) ? linkRequired() : await (this.options.dispatch ?? handleRequest)(request, context);
+      const response = device.provisional && !linkStep(request) ? linkRequired() : await (this.options.dispatch ?? this.options.services.dispatch)(request, context);
       if (!stream.live || stream.final) { await response?.body?.cancel(); return; }
       if (!response) { stream.reset("internal_error"); return; }
       reader = response.body?.getReader();

@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { SUPPORTED_AGENT_KINDS } from "../../../packages/protocol/supported-agents.ts";
 import { ACTIVE_LATE_DAYS, COUNTS_LATE_DAYS, emptyUsage, harnessOf, TELEMETRY_COUNT_MAX, TELEMETRY_HARNESSES, type TelemetryActive, type TelemetryChange, type TelemetryCounts, type TelemetryEvent, type TelemetryRuntime, type TelemetrySettings, type TelemetryUsage } from "../../../packages/protocol/telemetry.ts";
 import { NOTICE_VERSION } from "../../../packages/protocol/telemetry-notice.ts";
-import { DEFAULT_SETTINGS, telemetrySettingsSnapshot, type Settings } from "../../web/src/lib/settings.ts";
-import { COUNTS_SETTLE_MS, handleTelemetryRequest, installMethod, Telemetry, telemetryBlocked, USAGE_RESEND_MS, visitSurface, type VisitPane } from "./telemetry.ts";
+import { telemetrySettingsSnapshot } from "../../web/src/lib/settings.ts";
+import { DEFAULT_SETTINGS, type Settings } from "../../web/src/lib/settings-model.ts";
+import { handleTelemetryRequest, Telemetry } from "./telemetry.ts";
+import { COUNTS_SETTLE_MS, installMethod, telemetryBlocked, USAGE_RESEND_MS, visitSurface, type VisitPane } from "./telemetry-records.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });

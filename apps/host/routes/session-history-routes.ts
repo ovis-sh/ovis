@@ -15,13 +15,15 @@
  * the environment a new tab inherits exports none either (claude-store.ts herdrLaunchSource).
  */
 import type { SessionHistoryResponse, SessionResumeResponse, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
-import { AmbiguousClaudeStore, claudeRecordOnlyIn, claudeStoreOf, herdrLaunchSource, hintedClaudeSource, isClaudeProcess, paneClaudeSource, processLaunchSource, windowsShellClaude, type ClaudeSource, type PaneProcess } from "../agents/claude/claude-store.ts";
+import { claudeRecordOnlyIn, claudeStoreOf, herdrLaunchSource, hintedClaudeSource, paneClaudeSource, processLaunchSource, windowsShellClaude, type PaneProcess } from "../agents/claude/claude-store.ts";
+import { AmbiguousClaudeStore, isClaudeProcess, type ClaudeSource } from "../agents/claude/claude-sessions.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { agentLaunch } from "../panes/agent-launch.ts";
 import { recentProcessTable } from "../agents/common/agent-processes.ts";
 import { herdrSocketPath, paneProcessInfo, sessionSnapshot, tabClose, tabCreate } from "../herdr/client.ts";
-import { badRequest, errorResponse, jsonResponse, readJsonObject } from "../platform/http.ts";
+import { badRequest, jsonResponse, readJsonObject } from "../platform/http.ts";
+import { errorResponse } from "../herdr/worded-errors.ts";
 import { isSessionHistoryAgent, listSessions, type SessionHistoryOptions } from "../panes/session-history.ts";
 import type { ProcessRow } from "../platform/windows-processes.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";

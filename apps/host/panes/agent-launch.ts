@@ -5,7 +5,7 @@ import { launchedAgents } from "./launched-agents.ts";
 import { isShellAgentKind, shellAgentExecutable, startShellAgent, type ShellAgentLocator } from "../agents/shell-agents.ts";
 import { cmdLauncher } from "../approvals/cmd.ts";
 import { agentStart, HerdrError, paneGet, sessionSnapshot } from "../herdr/client.ts";
-import { requestFault } from "../platform/http.ts";
+import { requestFault } from "../herdr/worded-errors.ts";
 import { agentStartArgs } from "../agents/claude/claude-settings-file.ts";
 import type { ApprovalHub } from "../approvals/hub.ts";
 import type { CodexServers } from "../approvals/codex.ts";
@@ -13,7 +13,7 @@ import { DSH_EFFORTS, launchArgsFault } from "../../../packages/protocol/launch-
 import { hcMachine } from "../herdr-core/runtime.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
-import { beginPersonResume, markLocalAgentLaunch, storedSessionOfLaunch, type ResumeLock } from "./session-resume.ts";
+import { beginPersonResume, storedSessionOfLaunch, type ResumeLock } from "./session-resume.ts";
 
 export type AgentPayload = { kind?: unknown; name?: unknown; args?: unknown };
 
@@ -139,7 +139,6 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
         program = cmdLauncher(args[1], cmdPath, plain ?? []);
       }
     }
-    await markLocalAgentLaunch(paneId, options.platform ?? process.platform);
     if (shell && !coreCmd) {
       const shellOptions = locator ? { locator } : {};
       const pid = kind === "dsh-tui" && args !== undefined

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { BridgeDescriptor } from "./bridge.ts";
 import type { CompletionTracker } from "../../panes/completion.ts";
 import { MachineManager } from "./machines.ts";
-import type { PushService } from "../notify/push.ts";
+import type { PushService } from "../notify/push-payload.ts";
 import { forwardSaysReady, refusalHint, SshConnection, sshClient, sshVerboseLine, stdioSocketForward, sweepSshDirs } from "./ssh.ts";
 import { posixHost, type HostInspection } from "./remote-host.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
@@ -340,8 +340,9 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
           socket.end("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}");
         } } });
         cleanups.push(() => squatter.stop(true));
-        const opened = forward(port, remotePort);
-        await writeFile(gate, "\n");
+        // ssh's refusal can come back before the gate's write does: the forward is awaited from the start, never left
+        // unobserved, or its rejection is an unhandled one
+        const [opened] = await Promise.all([forward(port, remotePort), writeFile(gate, "\n")]);
         return opened;
       };
       const manager = new MachineManager(join(root, "manager"), {} as PushService, {} as CompletionTracker);
