@@ -55,7 +55,7 @@ describe("when a soak run starts", () => {
 
   describe("a started job against the CI-only VMs", () => {
     const heartbeat = parseHeartbeat(`${NOW / 1000} 30 12 9`);
-    const started = (labels: string[], runner: string | null) => ({ status: "in_progress", labels, started_at: new Date(NOW - 5_000).toISOString(), runner_name: runner });
+    const started = (labels: string[], runner: string | null | undefined) => ({ status: "in_progress", labels, started_at: new Date(NOW - 5_000).toISOString(), runner_name: runner });
     const counted = (job: ReturnType<typeof started>) => ciJobs([job], heartbeat).ciStartedSince;
 
     it("holds none when a pool runner took it for the common label", () => {
