@@ -1267,6 +1267,14 @@ describe("the tools typecheck", () => {
   const TOOLS = [scripts, integrations, site];
   const NATIVE_SCRIPTS = `${native}/scripts`;
   const ROOTS = [...TOOLS.flatMap((role) => folders(role)), NATIVE_SCRIPTS];
+  /**
+   * What tsconfig.tools.json includes of each root: a root whose sources a project of the build checks (its own
+   * tsconfig.json in tsconfig.build.json, as apps/cli has) gives it its tests alone, which read those sources; every other
+   * root, whole.
+   */
+  const builtRoots = ((JSON.parse(read("tsconfig.build.json")) as { references?: { path: string }[] }).references ?? [])
+    .map(({ path }) => posix.normalize(path)).filter((path) => path.endsWith("/tsconfig.json")).map((path) => posix.dirname(path));
+  const INCLUDE = ROOTS.map((root) => builtRoots.includes(root) ? `${root}/**/*.test.ts` : root);
   /** The tracked .ts/.tsx files under the roots of the checkout at `cwd` that are hidden or in a hidden folder; `-z`, since git quotes a name with non-ASCII bytes. */
   const hiddenSources = (cwd: string): string[] =>
     gitIn(cwd, "ls-files", "-z", ...ROOTS).stdout.split("\0").filter((file) => /\.tsx?$/.test(file) && /(^|\/)\./.test(file));
@@ -1319,7 +1327,7 @@ describe("the tools typecheck", () => {
   });
 
   it("checks every root, with nothing beside the exclude list taking a file out", () => {
-    expect(sorted(config.include), `tsconfig.tools.json checks the folders ${ROOTS.join(", ")} whole: keep them all in "include".`).toEqual(sorted(ROOTS));
+    expect(sorted(config.include), `tsconfig.tools.json checks the folders ${ROOTS.join(", ")}, whole or, where a project of the build checks the sources, by their tests: keep "include" to ${INCLUDE.join(", ")}.`).toEqual(sorted(INCLUDE));
     expect(config.files, "tsconfig.tools.json names no files: a file under its roots is checked without being listed.").toBeUndefined();
     expect([config.extends, config.compilerOptions], "tsconfig.tools.json loosens nothing of tsconfig.json: it extends it and only adds noEmit.").toEqual(["./tsconfig.json", { noEmit: true }]);
     expect(Array.isArray(config.exclude), "Keep the exclude list in tsconfig.tools.json, empty when every file is fixed: the next change compares with it.").toBe(true);
