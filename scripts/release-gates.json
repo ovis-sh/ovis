@@ -26,10 +26,6 @@
     {
       "id": "SSH-1",
       "what": "The SSH bridge channel ships only with its hardening: a group-writable registry folder's group is proven the account's own (harmless-groups.ts), the opened registration is the object checked and read, each pin file is created exclusively, a partial frame is held within the process budget, and a Windows check error refuses with the path.",
-      "pending": {
-        "issue": 6336,
-        "until": "2027-01-08"
-      },
       "applies": [
         "host",
         "bridge",
