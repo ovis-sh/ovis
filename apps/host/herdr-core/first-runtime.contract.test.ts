@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readSavedRuntime } from "./runtime-file.ts";
+import { readSavedRuntime, type SavedRuntime } from "./runtime-file.ts";
 
 /**
  * The real server started with OVIS_FIRST_RUNTIME, as install.sh's own first start runs it: it saves Settings' choice
@@ -47,7 +47,7 @@ async function serve(env: Record<string, string>): Promise<void> {
   await Promise.race([listening, server.exited]);
 }
 
-const CHOICE = { runtime: "herdr-core", previous: null };
+const CHOICE: SavedRuntime = { runtime: "herdr-core", previous: null };
 
 it.skipIf(process.platform === "win32")("saves the choice in the server's own state folder, ~/.config/ovis on a fresh PC, for its port", async () => {
   const { home, port, env } = pc();
