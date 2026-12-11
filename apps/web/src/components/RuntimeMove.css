@@ -118,6 +118,12 @@
   font-size: var(--fs-sm);
 }
 
+.runtime-move-previous-lead {
+  margin: var(--space-1) 0 0;
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+
 .runtime-move-previous-list {
   margin: var(--space-1) 0 0;
   padding: 0;

@@ -26,9 +26,10 @@ export function RuntimeMovePrevious({ previous, onEnded }: { previous: MovePrevi
     finally { setPending(false); onEnded(); }
   };
   return (
+    // the row's whole point, so always in sight: a row's description is read only on a tap here
     <SettingsRow label={t("Move everything to herdr-core")}
-      description={left === 1 ? t("An earlier move left one terminal running on herdr-core. Move again once it is ended, so nothing is copied twice.") : t("An earlier move left {n} terminals running on herdr-core. Move again once they are ended, so nothing is copied twice.", { n: left })}
       condition={<>
+        <p className="runtime-move-previous-lead">{left === 1 ? t("An earlier move left one terminal running on herdr-core. Move again once it is ended, so nothing is copied twice.") : t("An earlier move left {n} terminals running on herdr-core. Move again once they are ended, so nothing is copied twice.", { n: left })}</p>
         {running.length > 0 && <>
           <p className="runtime-move-note">{t("A program runs in these, so Ovis leaves them alone. End them on herdr-core first, for example after switching the view to herdr-core:")}</p>
           <ul className="runtime-move-previous-list">{running.map((entry, index) => <li key={index}>{entry.command} · {entry.cwd}</li>)}</ul>
