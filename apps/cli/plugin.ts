@@ -45,7 +45,7 @@ import { desktopCommandRecord, ENV_FILES, fileSettings, LEGACY_PLUGIN_ID, ownDir
 import { adoptLegacyEnv, logRenamed } from "../host/platform/legacy-env.ts";
 import { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE } from "../host/routes/static.ts";
 import { herdrStateDir } from "./plugin-state.ts";
-import { followSavedPort, GIVEN_STATE_DIR_VARIABLE, LOG_FILE, movePort, origin, OWNER_FILE, PID_FILE, pidIn, port, runningStateDir, settleContext, settleStateDir, STATE_DIR, warnShadowed } from "./plugin-context.ts";
+import { followSavedPort, GIVEN_STATE_DIR_VARIABLE, LOG_FILE, movePort, origin, OWNER_FILE, PID_FILE, pidIn, port, runningStateDir, settleContext, settleRequestedStateDir, settleStateDir, STATE_DIR, warnShadowed } from "./plugin-context.ts";
 import { forgetServer, liveProcess, provedServer, recordedPid, recordedServer, takeTurn, writeRecord } from "./plugin-record.ts";
 import { type AppHealth, appHealth, bridgeHealth, health, healthError, profileRecord, serverDoor, serverFetch, serverOrigin, type ShownDevice, stateDirWayOut } from "./plugin-server.ts";
 import { stop, stopDependencies, stopSpawned } from "./plugin-stop.ts";
@@ -102,6 +102,7 @@ const MANAGED_STATE_DIR = [PLUGIN_ID, LEGACY_PLUGIN_ID].map((id) => join(HERDR_P
 // own dir while it runs; otherwise the dir herdr gives the plugin, where its startup hook wrote
 const REQUESTED_STATE_DIR = process.env["HERDR_PLUGIN_STATE_DIR"]
   ?? (pidIn(join(DEFAULT_STATE_DIR, "server.pid")) !== null || !existsSync(MANAGED_STATE_DIR) ? DEFAULT_STATE_DIR : MANAGED_STATE_DIR);
+settleRequestedStateDir(REQUESTED_STATE_DIR);
 /**
  * Without it a second start found the first one's server spawned but not on its port yet, spawned
  * another and overwrote its record, and `stop` then missed the server that kept running (#1611). It
@@ -157,7 +158,7 @@ const machineProfile = fleetPreview(env) && env["OVIS_PROFILE"] === "machine";
 
 
 settleContext({
-  early, desktopPort, desktopListenerIsCurrent, CONFIG_DIR, ROOT, REQUESTED_STATE_DIR, LIFECYCLE_LOCK, CONFIG_FILES, fileVars, shadowed, env,
+  early, desktopPort, desktopListenerIsCurrent, CONFIG_DIR, ROOT, LIFECYCLE_LOCK, CONFIG_FILES, fileVars, shadowed, env,
   GIVEN_STATE_DIR, configuredSocketValue, configuredSocket, PATH_KEY, APP_STATE_DIR, PORT_FILE, portSet, port: settledPort(env, PORT_FILE), host,
   ipv6Loopback, machineProfile, pluginFile: import.meta.filename,
 });

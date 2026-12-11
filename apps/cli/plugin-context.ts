@@ -25,7 +25,6 @@ export interface Settled {
   readonly desktopListenerIsCurrent: (() => Promise<boolean>) | undefined;
   readonly CONFIG_DIR: string;
   readonly ROOT: string;
-  readonly REQUESTED_STATE_DIR: string;
   readonly LIFECYCLE_LOCK: string;
   readonly CONFIG_FILES: string[];
   readonly fileVars: Record<string, string>[];
@@ -71,15 +70,22 @@ export let machineProfile: boolean;
 export let pluginFile: string;
 
 export function settleContext(settled: Settled): void {
-  ({ early, desktopPort, desktopListenerIsCurrent, CONFIG_DIR, ROOT, REQUESTED_STATE_DIR, LIFECYCLE_LOCK, CONFIG_FILES, fileVars, shadowed, env, GIVEN_STATE_DIR, configuredSocketValue, configuredSocket, PATH_KEY, APP_STATE_DIR, PORT_FILE, portSet, port, host, ipv6Loopback, machineProfile, pluginFile } = settled);
+  ({ early, desktopPort, desktopListenerIsCurrent, CONFIG_DIR, ROOT, LIFECYCLE_LOCK, CONFIG_FILES, fileVars, shadowed, env, GIVEN_STATE_DIR, configuredSocketValue, configuredSocket, PATH_KEY, APP_STATE_DIR, PORT_FILE, portSet, port, host, ipv6Loopback, machineProfile, pluginFile } = settled);
   origin = originOf(host, port);
-  settleStateDir();
 }
 
 export let STATE_DIR: string;
 export let PID_FILE: string;
 export let LOG_FILE: string;
 export let OWNER_FILE: string;
+/**
+ * The dir plugin.ts settled the state folder from, and the record's dir as it stands then: plugin.ts calls this where it
+ * finds that dir, before it reads its settings, so the first look at the pid files comes before every later file read.
+ */
+export function settleRequestedStateDir(requested: string): void {
+  REQUESTED_STATE_DIR = requested;
+  settleStateDir();
+}
 export function settleStateDir(): void {
   STATE_DIR = runningStateDir(REQUESTED_STATE_DIR);
   PID_FILE = join(STATE_DIR, "server.pid");
