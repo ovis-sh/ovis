@@ -59,13 +59,18 @@ export function staleInstall(root: string): string | null {
   return `check: node_modules was installed for another bun.lock or patches/: ${fix}`;
 }
 
-/** `bun run check`'s first step, on the checkout it runs on: the no-heavy-here refusal first, then a stale install's. */
-export function refuseCheckHere(root: string): void {
-  refuseHeavyHere("bun run check");
+/** Refuses root's stale install: at check's start, and again once check holds its slot, since the checkout can move while it waits for one. */
+export function refuseStaleInstall(root: string, exit: (code: number) => void = process.exit): void {
   const message = staleInstall(root);
   if (message === null) return;
   console.error(message);
-  process.exit(2);
+  exit(2);
+}
+
+/** `bun run check`'s first step, on the checkout it runs on: the no-heavy-here refusal first, then a stale install's. */
+export function refuseCheckHere(root: string): void {
+  refuseHeavyHere("bun run check");
+  refuseStaleInstall(root);
 }
 
 // package.json's postinstall: a stamp that cannot be written must not fail the install, so it warns instead

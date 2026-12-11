@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INSTALL_FIX, staleInstall, writeInstallStamp } from "./install-stamp.ts";
+import { INSTALL_FIX, refuseStaleInstall, staleInstall, writeInstallStamp } from "./install-stamp.ts";
 
 const made: string[] = [];
 afterEach(() => { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -53,6 +53,26 @@ describe("install stamp", () => {
     writeInstallStamp(root);
     writeFileSync(join(root, path), text);
     refusal(staleInstall(root));
+  });
+
+  it("refuses at the second check an install that went stale while check waited for a slot", () => {
+    const root = checkout();
+    writeInstallStamp(root);
+    const exits: number[] = [];
+    const said: string[] = [];
+    const error = spyOn(console, "error").mockImplementation((line: string) => { said.push(line); });
+    const waitForSlot = (): void => writeFileSync(join(root, "bun.lock"), "{ lockfileVersion: 2, moved: true }\n");
+    try {
+      refuseStaleInstall(root, (code) => exits.push(code));
+      expect(exits).toEqual([]);
+      waitForSlot();
+      refuseStaleInstall(root, (code) => exits.push(code));
+    } finally {
+      error.mockRestore();
+    }
+    expect(exits).toEqual([2]);
+    expect(said).toHaveLength(1);
+    refusal(said[0]!);
   });
 
   it("judges no folder without a lockfile", () => {
