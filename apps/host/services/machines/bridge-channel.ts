@@ -25,12 +25,13 @@ const HIGH_WATER = 1024 * 1024;
 /** where a paused feeder is let go again */
 const LOW_WATER = HIGH_WATER / 4;
 /**
- * What one connection may hold before its channel opens (adapter) or its bridge is reached (bridge). Neither reads on
- * meanwhile, so this is only ever a chunk or so; a connection past it is closed.
+ * The byte limits, read at each use (a test lowers them to reach them with little data):
+ * - `held`: what one connection may hold before its channel opens (adapter) or its bridge is reached (bridge). Neither
+ *   reads on meanwhile, so this is only ever a chunk or so; a connection past it is closed.
+ * - `total`: every byte this process's channels hold queued, all connections together: a connection that would go past it
+ *   is closed.
  */
-const HELD_BYTES = 1024 * 1024;
-/** every byte this process's channels hold queued, all connections together: a connection that would go past it is closed */
-const TOTAL_BYTES = 64 * 1024 * 1024;
+export const channelLimits = { held: 1024 * 1024, total: 64 * 1024 * 1024 };
 let queuedTotal = 0;
 /** what this process's channels hold queued right now, all connections together */
 export function channelQueuedBytes(): number { return queuedTotal; }
@@ -66,7 +67,7 @@ class Writer {
       if (written === bytes.byteLength) return;
       bytes = bytes.subarray(written);
     }
-    if (queuedTotal + bytes.byteLength > TOTAL_BYTES) { this.overflow(); return; }
+    if (queuedTotal + bytes.byteLength > channelLimits.total) { this.overflow(); return; }
     this.queue.push(bytes);
     this.queued += bytes.byteLength;
     queuedTotal += bytes.byteLength;
@@ -265,7 +266,7 @@ export function serveBridgeChannel(keyPair: KeyPair, target: number | (() => num
             onmessage: (data) => {
               const pipe = socket.data.pipe;
               if (pipe) { pipe.fromChannel(data); return; }
-              if (socket.data.heldBytes + byteLength(data) > HELD_BYTES) { socket.end(); return; }
+              if (socket.data.heldBytes + byteLength(data) > channelLimits.held) { socket.end(); return; }
               hold(socket.data, typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data));
             },
             // the transport ends the connection itself, once the frames still queued for a slow reader are out: a raw end here
@@ -411,8 +412,8 @@ export function bridgeAdapter(forwardPort: number, bridgeKey: string, token: str
         const side = local.data;
         if (side.pipe) { side.pipe.fromPeer(chunk); return; }
         if (side.admitted) {
-          // reading stops until the channel opens: only what was already on its way is held, to HELD_BYTES
-          if (side.heldBytes + chunk.byteLength > HELD_BYTES) { side.closed = true; local.end(); return; }
+          // reading stops until the channel opens: only what was already on its way is held, to channelLimits.held
+          if (side.heldBytes + chunk.byteLength > channelLimits.held) { side.closed = true; local.end(); return; }
           hold(side, new Uint8Array(chunk));
           return;
         }
