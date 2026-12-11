@@ -832,7 +832,7 @@ export function App() {
             <LazySurface mode="page" onClose={closeFapSurface} resetKey={fapLink?.threadId ?? "list"}>
               <FapThreadView
                 threadId={fapLink?.threadId}
-                bootId={health?.web_ui?.boot_id}
+                bootId={health?.web_ui?.boot_id ?? undefined}
                 harness={fapLink?.harness}
                 cwd={
                   fapLink?.cwd ??
