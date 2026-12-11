@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import { createServer, TYPED_SETTLE_MS } from "../index.ts";
 import * as herdrClient from "../herdr/client.ts";
 import { herdrRpc, paneRead, paneScrollInfo, sessionSnapshot } from "../herdr/client.ts";
-import { leftByEndedRuns, runLabel, testSocketPath } from "../../../scripts/test-herdr.ts";
+import { leftByEndedRuns, runLabel, testSocketPath, closeTestWorkspaces } from "../../../scripts/test-herdr.ts";
 import { noteSubmitted } from "./command-sends.ts";
 import { parseInteractivePrompt } from "./prompt-read.ts";
 import type { PendingMessage, ServerMessage } from "../../../packages/protocol/protocol.ts";
@@ -167,11 +167,11 @@ beforeAll(async () => {
   const shared = testSocketPath();
   if (process.env["HERDR_SOCKET"] !== shared) return;
   for (const workspace of leftByEndedRuns((await sessionSnapshot(shared)).workspaces, "ovis-test-pending")) {
-    await herdrRpc("workspace.close", { workspace_id: workspace }, shared).catch(() => undefined);
+    await closeTestWorkspaces([workspace], shared);
   }
 });
 afterEach(async () => {
-  for (const item of active.splice(0)) { for (const socket of item.sockets) socket.close(); await item.stop(); await herdrRpc("workspace.close", { workspace_id: item.workspace }).catch(() => undefined); }
+  for (const item of active.splice(0)) { for (const socket of item.sockets) socket.close(); await item.stop(); await closeTestWorkspaces([item.workspace]); }
   fakePiTranscripts.clear();
   fakeCodexTranscripts.clear();
   unavailablePiTranscripts.clear();

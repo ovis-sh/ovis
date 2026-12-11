@@ -3,9 +3,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MachineEvent } from "../../packages/protocol/machines.ts";
-import { herdrRpc, workspaceClose, workspaceCreate } from "./herdr/client.ts";
+import { herdrRpc, workspaceCreate } from "./herdr/client.ts";
 import { createServer } from "./index.ts";
 import { authenticatedWebSocket } from "./platform/remote-websocket.ts";
+import { closeTestWorkspaces } from "../../scripts/test-herdr.ts";
 
 // What a plugin reports on a pane (#1209) reaches the browsers' roster as herdr sends it, and
 // changes there when herdr's events say so: a token through pane.updated, the agent's line
@@ -65,7 +66,7 @@ it("carries a plugin's pane tokens and agent line to the browsers' roster, live,
   } finally {
     abort.abort();
     await server.stop();
-    await workspaceClose(workspace.workspace.workspace_id).catch(() => undefined);
+    await closeTestWorkspaces([workspace.workspace.workspace_id]);
     rmSync(stateDir, { recursive: true, force: true });
   }
 }, 60_000);
@@ -94,7 +95,7 @@ describe("a browser's own snapshots", () => {
   }, 60_000);
   afterAll(async () => {
     await server?.stop();
-    await workspaceClose(workspaceId).catch(() => undefined);
+    await closeTestWorkspaces([workspaceId]);
     rmSync(stateDir, { recursive: true, force: true });
   });
 

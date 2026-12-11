@@ -11,6 +11,7 @@ import { createServer } from "../../index.ts";
 import { MachineManager } from "./machines.ts";
 import { createPushService } from "../notify/push.ts";
 import { startFakePushService } from "../notify/push.fake.ts";
+import { closeTestWorkspaces } from "../../../../scripts/test-herdr.ts";
 
 describe("slow structural roster refreshes", () => {
   for (const remote of [false, true]) {
@@ -217,8 +218,7 @@ describe("workspace order evidence across a real bridge", () => {
       await manager.stop();
       await bridge.stop();
       if (managedBoot === undefined) delete process.env["OVIS_BOOT_ID"]; else process.env["OVIS_BOOT_ID"] = managedBoot;
-      await workspaceClose(first.workspace.workspace_id).catch(() => {});
-      await workspaceClose(second.workspace.workspace_id).catch(() => {});
+      await closeTestWorkspaces([first.workspace.workspace_id, second.workspace.workspace_id]);
       rmSync(root, { recursive: true, force: true });
     }
   }, 60_000);

@@ -7,6 +7,7 @@ import { herdrRpc } from "./herdr/client.ts";
 import * as herdr from "./herdr/client.ts";
 import { ConnectionDiagnostics } from "./platform/connection-diagnostics.ts";
 import { INSERT_MAX_UNITS } from "../../packages/protocol/terminal-insert.ts";
+import { closeTestWorkspaces } from "../../scripts/test-herdr.ts";
 
 const root = mkdtempSync(join(tmpdir(), "herdr-web-ui-insert-"));
 let server: { port: number; stop: () => void };
@@ -186,7 +187,7 @@ afterAll(async () => {
   server?.stop();
   other?.stop();
   mirror?.stop();
-  for (const workspace of workspaces) await herdrRpc("workspace.close", { workspace_id: workspace }).catch(() => undefined);
+  await closeTestWorkspaces(workspaces);
   rmSync(root, { recursive: true, force: true });
 });
 

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createServer } from "./index.ts";
 import { paneFocus, paneProcessInfo, paneSplit, sessionSnapshot, tabCreate, workspaceClose, workspaceCreate } from "./herdr/client.ts";
 import type { ApiError, PaneLayoutSnapshot, PaneMoved, PaneSwapped, ServerMessage } from "../../packages/protocol/protocol.ts";
+import { closeTestWorkspaces } from "../../scripts/test-herdr.ts";
 
 describe("pane canvas: focus, explicit swap and dragged split ratio", () => {
   const state = mkdtempSync(join(tmpdir(), "ovis-canvas-contract-"));
@@ -47,7 +48,7 @@ describe("pane canvas: focus, explicit swap and dragged split ratio", () => {
   });
   afterAll(async () => {
     await server?.stop();
-    if (workspaceId) await workspaceClose(workspaceId).catch(() => undefined);
+    await closeTestWorkspaces([workspaceId]);
     rmSync(state, { recursive: true, force: true });
   });
 
@@ -182,7 +183,7 @@ describe("pane canvas: a pane moved beside another, of its tab (#1819) or anothe
   });
   afterAll(async () => {
     await server?.stop();
-    for (const id of owned) await workspaceClose(id).catch(() => undefined);
+    await closeTestWorkspaces(owned);
     rmSync(state, { recursive: true, force: true });
   });
 

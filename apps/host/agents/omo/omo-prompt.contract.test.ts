@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../../index.ts";
 import { herdrRpc } from "../../herdr/client.ts";
+import { closeTestWorkspaces } from "../../../../scripts/test-herdr.ts";
 
 /**
  * The pane runs a
@@ -105,7 +106,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   server?.stop();
-  if (workspace) await herdrRpc("workspace.close", { workspace_id: workspace }).catch(() => undefined);
+  await closeTestWorkspaces([workspace]);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -140,7 +141,7 @@ describe("answers to omo's form of several questions", () => {
 describe("slash commands follow the pane's process", () => {
   const opened: string[] = [];
   afterAll(async () => {
-    for (const id of opened) await herdrRpc("workspace.close", { workspace_id: id }).catch(() => undefined);
+    await closeTestWorkspaces(opened);
   });
 
   /**

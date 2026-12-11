@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrRuntimeFacts } from "../../../../packages/protocol/machines.ts";
 import type { MovePlanResponse, MoveStatus } from "../../../../packages/protocol/runtime-move.ts";
-import { herdrRpc, sessionSnapshot, workspaceClose, workspaceCreate } from "../../herdr/client.ts";
+import { herdrRpc, sessionSnapshot, workspaceCreate } from "../../herdr/client.ts";
 import { findHc } from "../../herdr-core/discovery.ts";
 import type { RuntimeService } from "../../herdr-core/runtime-choice.ts";
 import { createServer } from "../../index.ts";
+import { closeTestWorkspaces } from "../../../../scripts/test-herdr.ts";
 
 const SECRET = "test-runtime-move-wait-secret";
 const WAIT_MS = 20_000;
@@ -47,7 +48,7 @@ beforeAll(() => {
 });
 afterAll(async () => {
   await server.stop();
-  for (const workspace of workspaces) await workspaceClose(workspace).catch(() => undefined);
+  await closeTestWorkspaces(workspaces);
   rmSync(root, { recursive: true, force: true });
 });
 

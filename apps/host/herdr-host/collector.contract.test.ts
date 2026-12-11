@@ -6,6 +6,7 @@ import type { ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { startStatusCollector } from "./collector.ts";
 import { createServer } from "../index.ts";
 import { herdrRpc, sessionSnapshot, subscribeEvents, workspaceClose, workspaceCreate } from "../herdr/client.ts";
+import { closeTestWorkspaces } from "../../../scripts/test-herdr.ts";
 
 describe("socket lifecycle changes reach WebSocket clients", () => {
   let app: ReturnType<typeof createServer>;
@@ -223,8 +224,7 @@ describe("a pane moved to another workspace outside this server (#1503)", () => 
     } finally {
       for (const ws of sockets) ws.close();
       await app?.stop();
-      if (target) await workspaceClose(target.workspace.workspace_id).catch(() => {});
-      if (source) await workspaceClose(source.workspace.workspace_id).catch(() => {});
+      await closeTestWorkspaces([target?.workspace.workspace_id, source?.workspace.workspace_id]);
       rmSync(stateDir, { recursive: true, force: true });
     }
   }, 20000);
