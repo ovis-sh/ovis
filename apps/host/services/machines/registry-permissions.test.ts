@@ -1,11 +1,11 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { homeUnsafe, registryUnsafe } from "./machine-setup.ts";
-import { detectHost, MACOS_ACL, posixHost } from "./remote-host.ts";
-import type { SshConnection } from "./ssh.ts";
+import { detectHost, MACOS_ACL, posixHost, windowsHost } from "./remote-host.ts";
+import { SshConnection } from "./ssh.ts";
 
 const homes: string[] = [];
 afterEach(async () => {
@@ -172,6 +172,17 @@ describe("a macOS ACL, read from ls -led as macOS prints it", () => {
   for (const [name, listing, verdict] of listings) it(`takes ${name} for ${verdict}`, async () => {
     const judged = await Bun.$`awk ${MACOS_ACL} < ${new Response(listing ? `${listing}\n` : "")}`.nothrow().quiet();
     expect(judged.exitCode === 0 ? "safe" : "refused").toBe(verdict);
+  });
+});
+
+describe("a Windows PC's inspect, as SshConnection sends it", () => {
+  it("fits on cmd.exe's command line (8191 characters), the account's shell on many Windows PCs", async () => {
+    const ssh = new SshConnection({ destination: "windows-pc" }, mkdtempSync(join(tmpdir(), "ovis-inspect-")));
+    let command = "";
+    spyOn(ssh as unknown as { exec(args: string[]): Promise<string> }, "exec").mockImplementation(async (args: string[]) => { command = args.at(-1)!; return ""; });
+    await windowsHost.inspect(ssh, undefined).catch(() => undefined);
+    expect(command.startsWith("powershell ")).toBe(true);
+    expect(command.length).toBeLessThan(8191);
   });
 });
 

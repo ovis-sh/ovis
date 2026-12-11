@@ -328,24 +328,20 @@ export const WINDOWS_REGISTRY = `$(
   if ($registryItem.LinkType -eq 'Junction') { $registryRoot = @($registryItem.Target)[0] }
   Join-Path $registryRoot 'bridges'
 )`;
-// a script's exit code follows its last statement: a listing of a registry not there yet must
-// not count as a failure, so the directory is checked first
-// -Encoding UTF8: the bridge writes these files as UTF-8 without a BOM, which Windows PowerShell 5.1
-// reads in the ANSI code page, so a profile such as C:\Users\홍길동 broke its socket_path (#3852)
-// the same rule on Windows. Every folder that could redirect the path is checked: from the registry (the migration
-// junction's target, when there is one) up to the profile folder, or up to below the drive's root for a target outside it, and
-// the folder holding the junction up to the profile folder. Each must be owned by this account, SYSTEM or Administrators,
-// be no link, and have no Allow entry giving Everyone, Users or Authenticated Users a right that writes (file or folder
-// data, attributes, deletion, permissions, ownership, or the generic write and all rights); SIDs, so any system language.
-// Each registration is opened once, without delete sharing so it cannot be swapped while open, and checked and read through
-// that handle. Any error reading an item, an ACL or the folder's list refuses that path: it is never taken for safe.
-const WINDOWS_DESCRIPTORS = `$ovisMe = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $ovisOwners = @($ovisMe, 'S-1-5-18', 'S-1-5-32-544'); $ovisBroad = @('S-1-1-0', 'S-1-5-32-545', 'S-1-5-11'); $ovisWrites = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000
-function Test-OvisAcl($acl) { if ($ovisOwners -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $true }; foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) { if ($rule.AccessControlType -eq 'Allow' -and $ovisBroad -contains $rule.IdentityReference.Value -and ([int64]$rule.FileSystemRights -band $ovisWrites)) { return $true } }; return $false }
-function Test-OvisUnsafe($path) { try { $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop; if ($item.LinkType) { return $true }; return (Test-OvisAcl (Get-Acl -LiteralPath $path -ErrorAction Stop)) } catch { return $true } }
-function Get-OvisUnsafeChain($start) { $ovisProfile = [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\\'); $p = [IO.Path]::GetFullPath($start); while ($p -and [IO.Path]::GetDirectoryName($p)) { if (Test-OvisUnsafe $p) { return $p }; if ($p.TrimEnd('\\') -ieq $ovisProfile) { return $null }; $p = [IO.Path]::GetDirectoryName($p) }; return $null }
-function Read-OvisRegistration($path) { $fs = $null; try { if ((Get-Item -LiteralPath $path -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }; $fs = [IO.File]::Open($path, 'Open', 'Read', 'Read'); if (Test-OvisAcl $fs.GetAccessControl()) { return $null }; if ((Get-Item -LiteralPath $path -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }; return (New-Object IO.StreamReader($fs, (New-Object Text.UTF8Encoding($false)))).ReadToEnd() } catch { return $null } finally { if ($fs) { $fs.Dispose() } } }
-$ovisDir = "${WINDOWS_BRIDGES}"
-if (Test-Path -LiteralPath $ovisDir) { $ovisBad = Get-OvisUnsafeChain $ovisDir; if ($ovisBad) { Write-Output "UNSAFE $ovisBad" } else { $ovisFiles = $null; try { $ovisFiles = @(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force -ErrorAction Stop) } catch { Write-Output "UNSAFE $ovisDir" }; foreach ($f in @($ovisFiles)) { if ($null -eq $f) { continue }; $text = Read-OvisRegistration $f.FullName; if ($null -eq $text) { Write-Output "UNSAFE $($f.FullName)"; break }; Write-Output ('BODY ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text))) } } }; Write-Output ''`;
+// the registrations in ~/.ovis/bridges on Windows (bridge.ts creates it with a DACL of this account, SYSTEM and
+// Administrators alone), under one strict rule. The profile folder, ~\.ovis, the bridges folder and each registration
+// must be no link (reparse point) and pass Test-OvisOwnerOnly: owned by this account, SYSTEM or Administrators, and no
+// allow entry for any other SID (SIDs, so any system language). A missing ~\.ovis or bridges folder is an empty registry
+// only when Get-Item says so (ItemNotFoundException) below a folder that passed; any other error reading an item, its ACL
+// or the folder's list refuses that path. Each registration is opened once, without delete sharing so it cannot be
+// swapped while open, its ACL checked and its bytes read through that handle, 16 KiB at most, sent as BODY <base64>. The
+// script stays short: it goes on cmd.exe's command line (8191 characters) when that is the account's shell.
+const WINDOWS_DESCRIPTORS = `$ovisMe=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$ovisO=@($ovisMe,'S-1-5-18','S-1-5-32-544')
+function Test-OvisOwnerOnly($a){if($ovisO -notcontains $a.GetOwner([Security.Principal.SecurityIdentifier]).Value){return $false};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $ovisO -notcontains $r.IdentityReference.Value){return $false}};$true}
+function Get-OvisState($p){try{$i=Get-Item -LiteralPath $p -Force -ErrorAction Stop}catch [Management.Automation.ItemNotFoundException]{return 'absent'}catch{return 'unsafe'};try{if($i.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'unsafe'};if(Test-OvisOwnerOnly (Get-Acl -LiteralPath $p -ErrorAction Stop)){'ok'}else{'unsafe'}}catch{'unsafe'}}
+$ovisP=$env:USERPROFILE;$ovisDir=$null
+foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c};$s=Get-OvisState $ovisP;if($s -eq 'absent' -and $c){break};if($s -ne 'ok'){Write-Output "UNSAFE $ovisP";break};if($c -eq 'bridges'){$ovisDir=$ovisP}}
+if($ovisDir){try{$fl=@(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force -ErrorAction Stop)}catch{$fl=@();Write-Output "UNSAFE $ovisDir"};foreach($f in $fl){$b=$null;$fs=$null;try{if(-not($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){$fs=[IO.File]::Open($f.FullName,'Open','Read','Read');if(Test-OvisOwnerOnly $fs.GetAccessControl()){$n=[Math]::Min($fs.Length,16385);$b=New-Object byte[] $n;[void]$fs.Read($b,0,$n)}}}catch{$b=$null}finally{if($fs){$fs.Dispose()}};if($null -eq $b){Write-Output "UNSAFE $($f.FullName)";break};Write-Output ('BODY '+[Convert]::ToBase64String($b))}};Write-Output ''`;
 
 /** the old folder's registrations with today's checks (a file), for the fallback alone */
 const WINDOWS_LEGACY = `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json | ForEach-Object { Write-Output ('BODY ' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))) } }; Write-Output ''`;
