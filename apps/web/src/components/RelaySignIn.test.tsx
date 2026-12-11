@@ -890,7 +890,7 @@ describe("the relay tab's Sign in in the desktop app", () => {
     const signedIn = Promise.withResolvers<void>();
     const account = { service: SERVICE, opensAll: () => true, onOpen: () => undefined, onSignedIn: () => signedIn.resolve() };
     /** what has the focus as the first signed-in draw commits: a parent's layout effect runs after the tab's own and before any passive effect */
-    let focusedAtCommit: Element | null | undefined;
+    let focusedAtCommit: typeof page.window.document.activeElement | undefined;
     const FocusProbe = ({ signedIn, children }: { readonly signedIn: boolean; readonly children: ReactNode }) => {
       useLayoutEffect(() => { if (signedIn && focusedAtCommit === undefined) focusedAtCommit = page.window.document.activeElement; });
       return children;
