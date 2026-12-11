@@ -1,0 +1,39 @@
+Red and green on winvm (recorded 2026-12-11; no commit rewritten). Red: the writer's check failed to build (psQuote refused the multi-line owner-only script: 'Invalid characters for a remote path', shown once the check ran through Bun.spawnSync), so every Windows writer test was refused at the bridges folder. Green: the proof script passed on the single-line script (run before the test-body fix, which does not touch it), then:
+
+winvm (real Windows ssh.exe and OpenSSH, recorded 2026-12-11; tests from the final change, product code of this round vs 8aa80b7319 restored for the red):
+INSTALL-EXIT 0
+PROOF-SKIPPED (it passed on this head)
+== GREEN windows tests: rule the app reads them with|only of the sockets asked for|junction, creating nothing|6427|replaces every entry|another account may read|own profile folder as Windows sets it
+
+(pass) reads this account's own profile folder as Windows sets it, read-only entries included, and refuses a write right for another SID [3469.98ms]
+(pass) reads the old folder's registrations only as regular files, 16 KiB and a byte at most each, and only of the sockets asked for [566.91ms]
+(pass) starts a bridge only into a bridges folder of the account's own, writing nothing into one that is not (#6427) [3312.13ms]
+(pass) holds the profile folder and ~\.ovis to the rule the app reads them with, creating nothing below one another account may change [3270.25ms]
+(pass) refuses a ~\.ovis that is a junction, creating nothing where it points [1096.05ms]
+(pass) replaces every entry of a bridges folder that was there before, an extra read entry another account would inherit included [2254.17ms]
+(pass) refuses a bridges folder or a registration another account may read [5375.54ms]
+ 7 pass
+ 0 fail
+== RED windows tests on the parent's product code (apply 0)
+(pass) reads this account's own profile folder as Windows sets it, read-only entries included, and refuses a write right for another SID [2501.02ms]
+error: expect(received).toEqual(expected)
+- Expected  - 0
++ Received  + 1
+(fail) reads the old folder's registrations only as regular files, 16 KiB and a byte at most each, and only of the sockets asked for [539.14ms]
+(pass) starts a bridge only into a bridges folder of the account's own, writing nothing into one that is not (#6427) [3147.01ms]
+error: expect(received).toThrow(expected)
+Expected substring: "This PC's bridge registration at C:\\Users\\devswha\\AppData\\Local\\Temp\\ovis-bridge-parents-skf8PX is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on C:\\Users\\devswha\\AppData\\Local\\Temp\\ovis-bridge-parents-skf8PX: owned by you, n…
+Received function did not throw
+Received value: undefined
+(fail) holds the profile folder and ~\.ovis to the rule the app reads them with, creating nothing below one another account may change [1420.80ms]
+error: expect(received).toThrow(expected)
+Expected substring: "This PC's bridge registration at C:\\Users\\devswha\\AppData\\Local\\Temp\\ovis-bridge-junction-oGIANi\\.ovis is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on C:\\Users\\devswha\\AppData\\Local\\Temp\\ovis-bridge-junction-oGIANi\\.ovis:…
+Received message: "C:\\Users\\devswha\\AppData\\Local\\Temp\\ovis-bridge-junction-oGIANi\\.ovis is a link or not a folder, so no bridge registers there"
+(fail) refuses a ~\.ovis that is a junction, creating nothing where it points [3.60ms]
+(pass) replaces every entry of a bridges folder that was there before, an extra read entry another account would inherit included [1384.07ms]
+(pass) refuses a bridges folder or a registration another account may read [4575.76ms]
+ 4 pass
+ 3 fail
+CLONE-REMOVED True C:\Users\devswha\AppData\Local\Temp\ovis-proof-7ffab7f4
+
+EXIT 1
