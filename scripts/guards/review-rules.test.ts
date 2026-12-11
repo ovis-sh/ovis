@@ -35,28 +35,57 @@ function inventoryProblems(rules: Rule[]): string[] {
   });
 }
 
-/** Why a call to `it`, `test` or `describe` registers nothing that runs (`it.skip`, `describe.todo`, `test.skipIf(c)`...), or "" when it runs. */
-function testCall(callee: ts.Expression): { kind: string; disabled: string } | undefined {
+/**
+ * Why a call to `it`, `test` or `describe` registers nothing that runs (`it.skip`, `describe.todo`, `test.skipIf(c)`,
+ * `it.each([])`...), or "" when it runs. `empty` tells whether an `.each` table holds no row.
+ */
+function testCall(callee: ts.Expression, empty: (table: ts.Expression | undefined) => boolean): { kind: string; disabled: string } | undefined {
   const modifiers: string[] = [];
   let node: ts.Expression = callee;
+  let rowless = false;
   for (;;) {
-    if (ts.isCallExpression(node)) node = node.expression;
+    if (ts.isCallExpression(node)) {
+      if (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "each" && empty(node.arguments[0])) rowless = true;
+      node = node.expression;
+    }
     else if (ts.isPropertyAccessExpression(node)) { modifiers.unshift(node.name.text); node = node.expression; }
     else break;
   }
   if (!ts.isIdentifier(node) || !["it", "test", "describe"].includes(node.text)) return undefined;
   const off = modifiers.filter((name) => name !== "each");
-  return { kind: node.text, disabled: off.length ? `${node.text}.${off.join(".")}` : "" };
+  return { kind: node.text, disabled: off.length ? `${node.text}.${off.join(".")}` : rowless ? `${node.text}.each over an empty table, which registers nothing` : "" };
 }
 
 /**
  * The tests of `source` that bun registers by a fixed name, each by its describe names then its own joined by " > ",
  * mapped to "" when it runs, else to what disables it. Only calls bun reaches when it loads the file count: those at the
  * top level and in the body of a describe, not in a helper, nor after a return or throw that may end the describe's body
- * first; a name built at run time is none.
+ * first; a name built at run time is none. An `.each` table is empty when it is `[]`, or a const of this file declared
+ * once as `[]` and read nowhere but as an `.each` table, so nothing can fill it.
  */
 function testNames(source: string, fileName: string): Map<string, string[]> {
   const names = new Map<string, string[]>();
+  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true);
+  const bare = (node: ts.Expression): ts.Expression =>
+    ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) ? bare(node.expression) : node;
+  const noRows = (node: ts.Expression | undefined): boolean => {
+    const table = node && bare(node);
+    return table !== undefined && ts.isArrayLiteralExpression(table) && table.elements.length === 0;
+  };
+  const asTable = (node: ts.Node): boolean =>
+    ts.isCallExpression(node.parent) && node.parent.arguments[0] === node && ts.isPropertyAccessExpression(node.parent.expression) && node.parent.expression.name.text === "each";
+  const emptyConsts = new Map<string, boolean>();
+  const scan = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      const name = node.name.text;
+      emptyConsts.set(name, !emptyConsts.has(name) && (node.parent.flags & ts.NodeFlags.Const) !== 0 && noRows(node.initializer));
+    } else if (ts.isIdentifier(node) && !(ts.isVariableDeclaration(node.parent) && node.parent.name === node) && !asTable(node)) {
+      emptyConsts.set(node.text, false);
+    }
+    ts.forEachChild(node, scan);
+  };
+  scan(file);
+  const empty = (table: ts.Expression | undefined): boolean => noRows(table) || (table !== undefined && ts.isIdentifier(table) && emptyConsts.get(table.text) === true);
   const statements = (body: ts.Node | undefined): readonly ts.Statement[] =>
     body && (ts.isArrowFunction(body) || ts.isFunctionExpression(body)) && ts.isBlock(body.body) ? body.body.statements : [];
   const exits = (node: ts.Node): boolean =>
@@ -70,7 +99,7 @@ function testNames(source: string, fileName: string): Map<string, string[]> {
       }
       if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) continue;
       const call = statement.expression;
-      const found = testCall(call.expression);
+      const found = testCall(call.expression, empty);
       const first = call.arguments[0];
       if (!found || !first || !(ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))) continue;
       const off = disabled || found.disabled;
@@ -81,7 +110,7 @@ function testNames(source: string, fileName: string): Map<string, string[]> {
       }
     }
   };
-  visit(ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true).statements, [], "");
+  visit(file.statements, [], "");
   return names;
 }
 
@@ -171,6 +200,10 @@ describe("planted", () => {
     `describe("helpers", () => { const done = () => { return 1; }; it("after a helper that returns", () => {}); });`,
     "const n = 2;",
     "test(`runs ${n} times`, () => {});",
+    `it.each([])("over no rows", () => {});`,
+    `const none: number[] = []; test.each(none)("over a const with no rows", () => {});`,
+    `describe.each([] as number[])("no tables", () => { it("under an empty table", () => {}); });`,
+    `const later: number[] = []; later.push(1); it.each(later)("over rows pushed later", () => {});`,
   ].join("\n");
   const tests = (file: string): Map<string, string[]> | undefined => (file === FILE ? testNames(SOURCE, file) : undefined);
   const config = yaml({ [WEB]: "Never queue input. Render with term.write. Keep panes read-only; ended ones too." });
@@ -254,6 +287,16 @@ describe("planted", () => {
       ["thrown > after the throw", 'a return or throw before it in "thrown"'],
     ]) expect(mapProblems(ruleSentences(config), at(`${FILE} > ${name}`), tests)).toEqual([off(name!, how!)]);
     for (const name of ["on Linux > before the exit", "helpers > after a helper that returns"]) expect(mapProblems(ruleSentences(config), at(`${FILE} > ${name}`), tests)).toEqual([]);
+  });
+
+  it("fails a check that names a test whose each table is empty, which registers nothing, and takes one with rows", () => {
+    const off = (name: string, how: string) => `${WEB}: "Never queue input.": its check names "${name}", which ${FILE} disables (${how}): a test that does not run holds nothing; map a test that runs, or run this one.`;
+    for (const [name, how] of [
+      ["over no rows", "it.each over an empty table, which registers nothing"],
+      ["over a const with no rows", "test.each over an empty table, which registers nothing"],
+      ["no tables > under an empty table", "describe.each over an empty table, which registers nothing"],
+    ]) expect(mapProblems(ruleSentences(config), at(`${FILE} > ${name}`), tests)).toEqual([off(name!, how!)]);
+    for (const name of ["the pane > takes no input", "over rows pushed later"]) expect(mapProblems(ruleSentences(config), at(`${FILE} > ${name}`), tests)).toEqual([]);
   });
 
   it("fails an entry with both a check and a reason, with neither, with an empty one, or with a key it does not read", () => {
