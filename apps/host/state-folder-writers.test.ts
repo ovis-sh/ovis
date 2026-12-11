@@ -200,3 +200,37 @@ it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("changes no 
   const refused = await bridgeServer(active, { siblingStateDir: sibling, bridgeOnly: false });
   expect({ refused, mode: statSync(sibling).mode & 0o777 }).toEqual({ refused: null, mode: 0o300 });
 });
+
+it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("neither repairs nor merges a sibling whose identity it may not read, and says what to do", async () => {
+  const root = folder();
+  const [active, sibling] = [join(root, "herdr-web-ui"), join(root, "ovis")];
+  for (const dir of [active, sibling]) mkdirSync(dir, { mode: 0o700 });
+  loadRelayIdentity(active);
+  loadRelayIdentity(sibling);
+  writeFileSync(join(sibling, "account-log.json"), "{}", { mode: 0o600 });
+  chmodSync(sibling, 0o200);
+  cleanup.push(() => chmodSync(sibling, 0o700));
+  const server = createServer({ port: 0, stateDir: active, siblingStateDir: sibling, hostname: "127.0.0.1", tailscaleOwner: null, machines: false, accountOpensAll: true });
+  cleanup.push(() => server.stop());
+  const mode = statSync(sibling).mode & 0o777;
+  chmodSync(sibling, 0o700);
+  expect({ mode, kept: readdirSync(sibling).includes("account-log.json"), why: server.context.services.devices.accountError ?? "" })
+    .toEqual({ mode: 0o200, kept: true, why: expect.stringContaining("other state folder") as unknown as string });
+});
+
+it.skipIf(posixOnly)("starts, and registers no bridge, when the legacy folder is a link that loops", async () => {
+  const root = folder();
+  const own = join(root, "own");
+  mkdirSync(own, { mode: 0o700 });
+  mkdirSync(join(root, "home", ".config"), { recursive: true, mode: 0o700 });
+  symlinkSync(join(root, "home", ".config", "herdr-web-ui"), join(root, "home", ".config", "herdr-web-ui"));
+  const script = `const { createServer } = await import(${JSON.stringify(join(import.meta.dir, "index.ts"))});
+const server = createServer({ port: 0, stateDir: process.argv[1], hostname: "127.0.0.1", tailscaleOwner: null, machines: false, registerBridge: true });
+console.log(server.port > 0 ? "listening" : "not listening");
+process.exit(0);`;
+  const run = Bun.spawn([process.execPath, "-e", script, own], { env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: join(root, "home"), XDG_CONFIG_HOME: join(root, "home", ".config") }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+  cleanup.push(async () => { run.kill(); await run.exited; });
+  const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+  expect(out.trim().split("\n").at(-1)).toBe("listening");
+  expect(err).toContain("not registered as a bridge");
+}, 90_000);
