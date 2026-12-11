@@ -17,7 +17,7 @@ import { herdrSocketPath } from "../herdr/client.ts";
 import { BUNDLED_PROBE_TIMEOUT_MS, findHc, type FoundHc } from "./discovery.ts";
 import { adapterAddress } from "./pipe.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
-import { holdFolderForLife, holdForLife, OwnerGuardBusy } from "../platform/owner-guard.ts";
+import { holdStateFolder, refuseStateFolderEntry, StateFolderRefusal, stateFolderEntry } from "../platform/state-folder.ts";
 import type { RuntimeName } from "../../../packages/protocol/machines.ts";
 
 export type Runtime = RuntimeName;
@@ -85,17 +85,6 @@ export class NoHerdrCoreError extends CoreStartFailed {
   constructor(message: string) {
     super(message);
     this.name = "NoHerdrCoreError";
-  }
-}
-
-/**
- * The state folder is not this server's to use: a link, another account's, or held by another Ovis. Nothing may be
- * written there, so no other runtime is served from it either.
- */
-export class StateFolderRefusal extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "StateFolderRefusal";
   }
 }
 
@@ -168,9 +157,6 @@ export function coreEnvironmentSettled(): Promise<void> {
 
 let connection: HcConnection | null = null;
 
-/** on Windows, the file whose lock says which server serves herdr-core from a state folder */
-const STATE_OWNER = "herdr-core.own";
-
 let marker: SeenMarker | null = null;
 
 export function coreSeenMarker(): SeenMarker {
@@ -237,18 +223,10 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   };
   const reading = hcMachine() === null ? terminalEnv().catch(failed) : Promise.resolve({});
   const unix = platform !== "win32";
-  // a trailing slash makes a path to a link name the folder it points to: it is checked, held and changed as written
-  // without one, and nothing else of the spelling is changed
-  const stateDir = unix ? stateDirGiven.replace(/\/+$/, "") || (stateDirGiven === "" ? "" : "/") : stateDirGiven;
+  const stateDir = stateFolderEntry(stateDirGiven, platform);
   // this start's hold on the state folder, let go of by its own failure or stop only
   let release: () => void = () => {};
   let address: string;
-  // Windows has no owner uid or mode bits to check: the folder is in the user's own profile. A folder that is a link
-  // is refused before anything is changed (its lock never follows one either), so that refusal changes nothing
-  const refuseFolderEntry = (): void => {
-    if (unix && lstatSync(stateDir).isSymbolicLink()) throw new StateFolderRefusal(`the herdr-core state directory is a link: ${stateDir}`);
-    if (unix && lstatSync(stateDir).uid !== process.geteuid?.()) throw new StateFolderRefusal("the herdr-core state directory is not owned by this user");
-  };
   // a server of the previous version takes no lock: its adapter's socket (or this version's presence) says it serves the
   // folder. Asked before this server reaches the core, so a refused start restarts nothing there
   const refuseServedAddress = async (): Promise<string> => {
@@ -262,7 +240,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     // server's choice included) skips a refusal: a server only ever falls back to herdr on a folder found safe. Read
     // only, so a start that finds no core makes nothing
     if (lstatSync(stateDir, { throwIfNoEntry: false }) !== undefined) {
-      refuseFolderEntry();
+      refuseStateFolderEntry(stateDir, platform);
       await refuseServedAddress();
     }
     // before the first `hc connect`: the plugin's or a service's PATH may not hold hc, or hold another one
@@ -282,20 +260,15 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     // the folder this start makes or keeps is checked again, then made the owner's alone before it is opened to be
     // held: an owner's folder it may not read is repaired, not refused
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-    refuseFolderEntry();
+    // a link, a junction or another account's folder is refused before anything is changed (its lock never follows one
+    // either), so that refusal changes nothing
+    refuseStateFolderEntry(stateDir, platform);
+    // made the owner's alone before it is opened to be held: an owner's folder it may not read is repaired, not refused
     if (unix) chmodSync(stateDir, 0o700);
     // one server serves herdr-core from a state folder: a second one's labels, resumes and moves would race the first's.
-    // A kernel lock (owner-guard.ts), taken before this server touches the core, which a killed holder lets go of, and
-    // which another spelling of the folder reaches as the same one: on the folder itself on POSIX, so a start that is
-    // refused afterwards (a machine profile marked the folder meanwhile) leaves nothing in it, and on a file in it on
-    // Windows (LockFileEx), where a folder cannot be locked. The adapter's socket still refuses a server of the
-    // previous version, which takes no such lock
-    const held = unix ? stateDir : join(stateDir, STATE_OWNER);
-    try { release = unix ? holdFolderForLife(stateDir) : holdForLife(held, "exclusive"); }
-    catch (error) {
-      if (error instanceof OwnerGuardBusy) throw new StateFolderRefusal(`Another Ovis owns this state directory: ${held} is held`);
-      throw error;
-    }
+    // Taken before this server touches the core; the adapter's socket still refuses a server of the previous version,
+    // which takes no such lock
+    release = holdStateFolder(stateDir, platform);
     address = await refuseServedAddress();
   } catch (error) {
     // the hold this start took is let go of with its failure, so a later start in this process begins afresh

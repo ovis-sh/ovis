@@ -2,7 +2,8 @@ import { afterEach, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { CoreStartFailed, NoHerdrCoreError, runtime, type RuntimeAgents, setRuntime, startRuntime, StateFolderRefusal } from "./runtime.ts";
+import { CoreStartFailed, NoHerdrCoreError, runtime, type RuntimeAgents, setRuntime, startRuntime } from "./runtime.ts";
+import { StateFolderRefusal } from "../platform/state-folder.ts";
 import type { RuntimeChoice } from "./runtime-choice.ts";
 import { startChosenRuntime } from "./runtime-start.ts";
 
@@ -13,7 +14,7 @@ afterEach(() => {
   setRuntime(null);
 });
 
-const core = (source: RuntimeChoice["source"]): RuntimeChoice => ({ runtime: "herdr-core", source, reason: "test" });
+const core = (source: RuntimeChoice["source"]): RuntimeChoice => ({ runtime: "herdr-core", source, reason: "test", detected: "herdr-core" });
 const failing = (error: Error) => () => Promise.reject(error);
 /** the real start, on a stand-in hc and no login shell, so nothing of the developer's own is read or run */
 const noAgents: RuntimeAgents = { adapter: { opencodeTitled: () => [], opencodeRoots: () => [] }, resumeReports: () => null };
