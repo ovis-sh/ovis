@@ -47,6 +47,23 @@ function withRootDev(input: Toolchain, name: string, spec: string): Toolchain {
   return copy;
 }
 
+// The manifests the other guards read come from this list: without it they would check the root and the .github tools only.
+const WORKSPACES_FIX = "List every workspace in the workspaces array of the root package.json, so that each workspace's manifest is read and checked.";
+export const rootWorkspaces: Guard<Toolchain> = {
+  name: "the root package.json lists its workspaces",
+  fix: WORKSPACES_FIX,
+  real,
+  plant: (input) => {
+    const copy = structuredClone(input);
+    delete copy.manifests[0]!.manifest.workspaces;
+    return copy;
+  },
+  check: ({ manifests }) => {
+    const workspaces: unknown = manifests[0]?.manifest.workspaces;
+    return Array.isArray(workspaces) && workspaces.length > 0 ? [] : [`package.json lists no workspaces (${JSON.stringify(workspaces)}). Fix: ${WORKSPACES_FIX}`];
+  },
+};
+
 const EXACT_FIX = "Pin the version bun.lock resolved, as X.Y.Z, an npm: alias of X.Y.Z or a workspace:* link, never a range.";
 export const exactVersions: Guard<Toolchain> = {
   name: "every manifest names exact versions",

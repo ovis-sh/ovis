@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Guard } from "./guard.ts";
 
 // Every scripts/guards/*.guard.ts, found by file: a new guard joins by being there, with no list to edit.
-const FILES = readdirSync(import.meta.dir).filter((name) => name.endsWith(".guard.ts")).sort();
+const FILES = readdirSync(import.meta.dir, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".guard.ts")).map((entry) => entry.name).sort();
 
 const isGuard = (value: unknown): value is Guard<unknown> => {
   if (typeof value !== "object" || value === null) return false;
@@ -20,10 +21,12 @@ function contractProblems(file: string, exports: Record<string, unknown>): strin
     const named = `${file} (${guard.name})`;
     if (guard.fix.trim() === "") return [`${named} states no fix sentence.`];
     const fix = `Fix: ${guard.fix}`;
-    const realProblems = guard.check(guard.real()).map((problem) => `${named} fails on the real tree: ${problem}`);
-    const planted = guard.check(guard.plant(guard.real()));
+    // spread, so that a hole in a sparse result is an undefined entry that fails below instead of one filter() skips
+    const realProblems = [...guard.check(guard.real())].map((problem) => `${named} fails on the real tree: ${String(problem)}`);
+    const planted: unknown[] = [...guard.check(guard.plant(guard.real()))];
     if (planted.length === 0) return [...realProblems, `${named} passes its planted violation: plant() must break the rule check() holds.`];
-    return [...realProblems, ...planted.filter((problem) => !problem.includes(fix)).map((problem) => `${named} reports a problem without "${fix}": ${problem}`)];
+    return [...realProblems, ...planted.filter((problem) => typeof problem !== "string" || !problem.includes(fix))
+      .map((problem) => `${named} reports ${typeof problem === "string" ? `a problem without "${fix}": ${problem}` : `${String(problem)} for a problem, not a line with "${fix}"`}`)];
   });
 }
 
@@ -34,7 +37,7 @@ describe("every scripts/guards/*.guard.ts passes on the real tree and fails on i
 
   for (const file of FILES) {
     test(file, async () => {
-      expect(contractProblems(`scripts/guards/${file}`, await import(join(import.meta.dir, file)))).toEqual([]);
+      expect(contractProblems(`scripts/guards/${file}`, await import(pathToFileURL(join(import.meta.dir, file)).href))).toEqual([]);
     });
   }
 });
@@ -68,6 +71,12 @@ describe("the contract check, on modules planted here", () => {
 
   test("fails a guard whose problem lacks its fix sentence", () => {
     namesTheFile(problemsOf({ guard: { ...keeps, check: (input: number[]) => input.filter((n) => n < 0).map((n) => `${n} is negative.`) } }));
+  });
+
+  test("fails a guard whose plant reports a hole or a non-string for a problem", () => {
+    const reporting = (problems: unknown[]) => ({ ...keeps, check: (input: number[]) => (input.some((n) => n < 0) ? problems : []) as string[] });
+    namesTheFile(problemsOf({ guard: reporting(new Array<string>(1)) }));
+    namesTheFile(problemsOf({ guard: reporting([42]) }));
   });
 
   test("fails a guard with an empty fix sentence", () => {
