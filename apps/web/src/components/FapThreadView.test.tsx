@@ -357,7 +357,7 @@ describe("FapThreadView", () => {
     const cancelCall = await fake.next();
     expect(cancelCall).toMatchObject({
       method: "call",
-      params: { op: "entity_cancel", params: { thread: "thr-ui", entity_id: "sub-worker-1", entity_kind: "subagent" } },
+      params: { op: "entity_cancel", params: { thread: "thr-ui", entity: "subagent", entity_id: "sub-worker-1" } },
     });
     await act(async () => {
       fake.answer({ jsonrpc: "2.0", id: cancelCall["id"], result: { kind: "ok" } });
@@ -539,7 +539,10 @@ describe("FapThreadView", () => {
     const calls = [firstCall, secondCall];
     const listCall = calls.find((frame) => (frame["params"] as { op?: string } | undefined)?.op === "thread_list");
     const harnessesCall = calls.find((frame) => (frame["params"] as { op?: string } | undefined)?.op === "harnesses");
-    expect(listCall).toBeDefined();
+    expect(listCall).toMatchObject({
+      method: "call",
+      params: { op: "thread_list", params: { all_scope: true } },
+    });
     expect(harnessesCall).toBeDefined();
 
     await act(async () => {

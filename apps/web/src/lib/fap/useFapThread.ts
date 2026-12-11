@@ -27,6 +27,7 @@ import {
   createWebOvisTransport,
   isOvisError,
   type AgentsApi,
+  type CancelEntityKind,
   type FapLink,
   type HandoffMode,
   type HandoffPlacement,
@@ -919,7 +920,7 @@ export interface UseFapThreadResult {
   readonly setModel: (model: string) => Promise<void>;
   readonly setReasoning: (level: string) => Promise<void>;
   readonly answerRequest: (requestId: string, answer: Json) => Promise<void>;
-  readonly cancelEntity: (entityId: string, entityKind?: string) => Promise<void>;
+  readonly cancelEntity: (entityId: string, entity?: CancelEntityKind) => Promise<void>;
   readonly openInTerminal: (
     mode?: HandoffMode,
     options?: Omit<OpenInTerminalOptions, "mode">,
@@ -1080,9 +1081,10 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
 
       if (cancelled) return;
 
-      if (offeredOps.includes("models")) {
+      const trimmedHarness = harness?.trim();
+      if (offeredOps.includes("models") && trimmedHarness !== undefined && trimmedHarness.length > 0) {
         void agentsApi
-          .models(harness !== undefined ? { harness } : undefined)
+          .models({ harness: trimmedHarness })
           .then((modelsResult) => {
             if (cancelled) return;
             const parsed = parseModelListResponse(modelsResult);
@@ -1202,17 +1204,14 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   );
 
   const cancelEntity = useCallback(
-    async (entityId: string, entityKind?: string): Promise<void> => {
+    async (entityId: string, entity: CancelEntityKind = "subagent"): Promise<void> => {
       const handle = threadRef.current;
       if (handle === undefined) return;
       const previousSubagent = stateRef.current.subagents.find((item) => item.id === entityId);
       setActionError(undefined);
       dispatch({ type: "mark_subagent_cancelling", entityId });
       try {
-        await handle.cancelEntity(
-          entityId,
-          entityKind !== undefined ? { entity_kind: entityKind } : undefined,
-        );
+        await handle.cancelEntity(entityId, entity);
       } catch (error) {
         if (previousSubagent !== undefined) {
           dispatch({

@@ -3,7 +3,20 @@ import type { PaneDirection, SplitPaneDirection } from "../protocol/pane-layout.
 import type { RepoBranchComparison, RepoDiffScope } from "../protocol/repo-diff.ts";
 import type { ReadFormat, ReadSource } from "../protocol/runtime-api.ts";
 import type { UsageProviderId } from "../protocol/usage.ts";
-import type { AgentsApi, HandoffDirection, HandoffMode, HandoffPlacement } from "./agents.ts";
+import type {
+  AgentsApi,
+  CancelEntityKind,
+  HandoffDirection,
+  HandoffMode,
+  HandoffPlacement,
+  PermissionPreset,
+  ReasoningLevel,
+  ReasoningScope,
+  ThreadConfigValue,
+  ThreadReadView,
+  ThreadSendDelivery,
+  ThreadState,
+} from "./agents.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
 import { type FilesApi, encodeBase64 } from "./files.ts";
 import type { MachineClient, MachinesApi } from "./machine-client.ts";
@@ -89,7 +102,12 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     description: "List available FAP agent harnesses.",
     inputSchema: {
       type: "object",
-      properties: { ...MACHINE_ID_PROP },
+      properties: {
+        ...MACHINE_ID_PROP,
+        account: { type: "boolean", description: "Include each harness's sign-in state." },
+        harness: { type: "string", description: "Optional harness id filter." },
+        refresh: { type: "boolean", description: "Re-query the harness past cached results." },
+      },
       additionalProperties: false,
     },
   },
@@ -97,13 +115,15 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "agents.models",
     category: "agents",
     access: "read",
-    description: "List available models across FAP agent harnesses.",
+    description: "List available models for a FAP agent harness.",
     inputSchema: {
       type: "object",
       properties: {
         ...MACHINE_ID_PROP,
-        harness: { type: "string", description: "Optional harness filter." },
+        harness: { type: "string", description: "Harness id (as listed by agents.harnesses)." },
+        refresh: { type: "boolean", description: "Re-query the harness past cached results." },
       },
+      required: ["harness"],
       additionalProperties: false,
     },
   },
@@ -116,11 +136,12 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
       type: "object",
       properties: {
         ...MACHINE_ID_PROP,
-        cwd: { type: "string" },
-        harness: { type: "string" },
-        all: { type: "boolean" },
-        limit: { type: "integer", minimum: 1 },
-        cursor: { type: "string" },
+        all_scope: { type: "boolean", description: "Reach every workspace's threads." },
+        state: {
+          type: "array",
+          items: { type: "string", enum: ["running", "idle", "archived"] },
+          description: "Filter by thread states (default: running and idle).",
+        },
       },
       additionalProperties: false,
     },
@@ -135,13 +156,34 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
       properties: {
         ...MACHINE_ID_PROP,
         harness: { type: "string" },
+        prompt: { type: "string" },
+        content: { type: "array", items: { type: "object" } },
+        name: { type: "string" },
+        alias: { type: "string" },
         cwd: { type: "string" },
         model: { type: "string" },
-        reasoning: { type: "string" },
-        name: { type: "string" },
-        prompt: { type: "string" },
-        preset: { type: "string" },
+        idempotency_key: { type: "string" },
+        fork_from: { type: "string" },
+        surface: { type: "string" },
+        reasoning: { type: "string", enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
+        permission_preset: { type: "string", enum: ["full-access", "auto", "accept-edits", "read-only"] },
+        skills: { type: "array", items: { type: "string" } },
+        add_dirs: { type: "array", items: { type: "string" } },
+        extra_args: { type: "array", items: { type: "string" } },
+        handover: { anyOf: [{ type: "string", enum: ["all", "none"] }, { type: "object" }] },
+        memory: { anyOf: [{ type: "string", enum: ["auto"] }, { type: "object" }] },
+        parent: { anyOf: [{ type: "string", enum: ["auto", "none"] }, { type: "object" }] },
+        origin: { type: "object" },
+        json_schema: { type: "object" },
+        writes: { type: "array", items: { type: "string" } },
+        checks: { type: "array", items: { type: "object" } },
+        requests: { anyOf: [{ type: "string", enum: ["preset", "wait"] }, { type: "object" }] },
         config: { type: "object" },
+        session: { type: "string" },
+        client: { type: "object" },
+        mcp_servers: { type: "array", items: { type: "object" } },
+        system_prompt: { anyOf: [{ type: "string" }, { type: "object" }] },
+        sender: { type: "string" },
       },
       additionalProperties: false,
     },
@@ -156,10 +198,12 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
       properties: {
         ...MACHINE_ID_PROP,
         threadId: { type: "string" },
-        from_seq: { type: "integer", minimum: 0 },
-        limit: { type: "integer", minimum: 1 },
-        tail: { type: "integer", minimum: 1 },
-        turns: { type: "integer", minimum: 1 },
+        all_scope: { type: "boolean" },
+        cursor: { type: "string" },
+        max_bytes: { type: "integer", minimum: 1 },
+        wait_ms: { type: "integer", minimum: 1 },
+        limit: { type: "integer", minimum: 1, maximum: 200 },
+        view: { type: "string", enum: ["messages", "full"] },
       },
       required: ["threadId"],
       additionalProperties: false,
@@ -169,20 +213,23 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "agents.send",
     category: "agents",
     access: "write",
-    description: "Send a prompt or message to a FAP agent thread.",
+    description: "Send a prompt or content blocks to a FAP agent thread.",
     inputSchema: {
       type: "object",
       properties: {
         ...MACHINE_ID_PROP,
         threadId: { type: "string" },
+        all_scope: { type: "boolean" },
         message: { type: "string" },
-        model: { type: "string" },
-        reasoning: { type: "string" },
-        steer: { type: "boolean" },
+        content: { type: "array", items: { type: "object" } },
+        delivery: { type: "string", enum: ["auto", "steer", "follow_up"] },
+        expected_turn_id: { type: "string" },
+        summary: { type: "string" },
+        sender: { type: "string" },
         idempotency_key: { type: "string" },
-        expected_turn: { type: "string" },
+        mcp_values: { type: "array", items: { type: "object" } },
       },
-      required: ["threadId", "message"],
+      required: ["threadId"],
       additionalProperties: false,
     },
   },
@@ -196,7 +243,8 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
       properties: {
         ...MACHINE_ID_PROP,
         threadId: { type: "string" },
-        paneId: { type: "string" },
+        all_scope: { type: "boolean" },
+        turn_id: { type: "string" },
       },
       required: ["threadId"],
       additionalProperties: false,
@@ -206,15 +254,17 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "agents.retract",
     category: "agents",
     access: "write",
-    description: "Retract a pending or last turn on a FAP agent thread.",
+    description: "Withdraw a queued turn on a FAP agent thread before it starts.",
     inputSchema: {
       type: "object",
       properties: {
         ...MACHINE_ID_PROP,
         threadId: { type: "string" },
         turn_id: { type: "string" },
+        all_scope: { type: "boolean" },
+        idempotency_key: { type: "string" },
       },
-      required: ["threadId"],
+      required: ["threadId", "turn_id"],
       additionalProperties: false,
     },
   },
@@ -222,14 +272,16 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "agents.set_model",
     category: "agents",
     access: "write",
-    description: "Set the model (and optional reasoning level) for a FAP agent thread.",
+    description: "Set the model (and optional provider) for a FAP agent thread.",
     inputSchema: {
       type: "object",
       properties: {
         ...MACHINE_ID_PROP,
         threadId: { type: "string" },
         model: { type: "string" },
-        reasoning: { type: "string" },
+        provider: { type: "string" },
+        all_scope: { type: "boolean" },
+        idempotency_key: { type: "string" },
       },
       required: ["threadId", "model"],
       additionalProperties: false,
@@ -245,9 +297,12 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
       properties: {
         ...MACHINE_ID_PROP,
         threadId: { type: "string" },
-        reasoning: { type: "string" },
+        level: { type: "string", enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
+        scope: { type: "string", enum: ["session", "turn"] },
+        all_scope: { type: "boolean" },
+        idempotency_key: { type: "string" },
       },
-      required: ["threadId", "reasoning"],
+      required: ["threadId", "level"],
       additionalProperties: false,
     },
   },
@@ -255,13 +310,13 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "agents.config_get",
     category: "agents",
     access: "read",
-    description: "Get configuration for a FAP agent thread.",
+    description: "Get configuration options for a FAP agent thread.",
     inputSchema: {
       type: "object",
       properties: {
         ...MACHINE_ID_PROP,
         threadId: { type: "string" },
-        paneId: { type: "string" },
+        all_scope: { type: "boolean" },
       },
       required: ["threadId"],
       additionalProperties: false,
@@ -271,15 +326,20 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "agents.config_set",
     category: "agents",
     access: "write",
-    description: "Update configuration for a FAP agent thread.",
+    description: "Set or release (value: null) a configuration option for a FAP agent thread.",
     inputSchema: {
       type: "object",
       properties: {
         ...MACHINE_ID_PROP,
         threadId: { type: "string" },
-        config: { type: "object" },
+        config_id: { type: "string" },
+        value: {
+          anyOf: [{ type: "string" }, { type: "boolean" }, { type: "null" }],
+          description: "A select option value id, boolean, or null to release a held value.",
+        },
+        all_scope: { type: "boolean" },
       },
-      required: ["threadId", "config"],
+      required: ["threadId", "config_id", "value"],
       additionalProperties: false,
     },
   },
@@ -287,15 +347,18 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "agents.rename",
     category: "agents",
     access: "write",
-    description: "Rename a FAP agent thread.",
+    description: "Rename or set an alias on a FAP agent thread.",
     inputSchema: {
       type: "object",
       properties: {
         ...MACHINE_ID_PROP,
         threadId: { type: "string" },
         name: { type: "string" },
+        alias: { type: "string" },
+        all_scope: { type: "boolean" },
+        idempotency_key: { type: "string" },
       },
-      required: ["threadId", "name"],
+      required: ["threadId"],
       additionalProperties: false,
     },
   },
@@ -309,7 +372,10 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
       properties: {
         ...MACHINE_ID_PROP,
         threadId: { type: "string" },
-        paneId: { type: "string" },
+        all_scope: { type: "boolean" },
+        force: { type: "boolean" },
+        graceful: { type: "boolean" },
+        wait_ms: { type: "integer", minimum: 1 },
       },
       required: ["threadId"],
       additionalProperties: false,
@@ -326,9 +392,13 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
         ...MACHINE_ID_PROP,
         threadId: { type: "string" },
         requestId: { type: "string" },
+        option_id: { type: "string" },
         answer: {},
+        comment: { type: "string" },
+        digest: { type: "string" },
+        all_scope: { type: "boolean" },
       },
-      required: ["threadId", "requestId", "answer"],
+      required: ["threadId", "requestId"],
       additionalProperties: false,
     },
   },
@@ -336,16 +406,17 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "agents.cancel_entity",
     category: "agents",
     access: "write",
-    description: "Cancel a running entity (tool call, terminal, or subagent) on a FAP agent thread.",
+    description: "Cancel a running entity (tool_call, terminal, or subagent) on a FAP agent thread.",
     inputSchema: {
       type: "object",
       properties: {
         ...MACHINE_ID_PROP,
         threadId: { type: "string" },
         entityId: { type: "string" },
-        entity_kind: { type: "string" },
+        entity: { type: "string", enum: ["tool_call", "terminal", "subagent"] },
+        all_scope: { type: "boolean" },
       },
-      required: ["threadId", "entityId"],
+      required: ["threadId", "entityId", "entity"],
       additionalProperties: false,
     },
   },
@@ -353,16 +424,17 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "agents.sessions",
     category: "agents",
     access: "read",
-    description: "List recorded FAP agent sessions.",
+    description: "List recorded sessions for a FAP agent harness.",
     inputSchema: {
       type: "object",
       properties: {
         ...MACHINE_ID_PROP,
-        cwd: { type: "string" },
         harness: { type: "string" },
-        limit: { type: "integer", minimum: 1 },
+        cwd: { type: "string" },
         cursor: { type: "string" },
+        surface: { type: "string" },
       },
+      required: ["harness"],
       additionalProperties: false,
     },
   },
@@ -957,6 +1029,38 @@ function readObject(obj: Record<string, unknown>, key: string, toolName: string,
   return value as Record<string, unknown>;
 }
 
+function readObjectArray(obj: Record<string, unknown>, key: string, toolName: string): JsonObject[] | undefined {
+  const value = obj[key];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "object" || item === null || Array.isArray(item))) {
+    throw new OvisError({
+      kind: "usage",
+      code: "invalid_arguments",
+      message: `${toolName} expects "${key}" to be an array of objects.`,
+    });
+  }
+  return value as JsonObject[];
+}
+
+function readConfigValue(obj: Record<string, unknown>, key: string, toolName: string): ThreadConfigValue {
+  if (!(key in obj) || obj[key] === undefined) {
+    throw new OvisError({
+      kind: "usage",
+      code: "missing_argument",
+      message: `${toolName} requires "${key}" (string, boolean, or null).`,
+    });
+  }
+  const value = obj[key];
+  if (typeof value !== "string" && typeof value !== "boolean" && value !== null) {
+    throw new OvisError({
+      kind: "usage",
+      code: "invalid_arguments",
+      message: `${toolName} expects "${key}" to be a string, boolean, or null.`,
+    });
+  }
+  return value;
+}
+
 function isTextContentType(contentType: string): boolean {
   const mime = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
   return (
@@ -1018,105 +1122,178 @@ export async function invokeSurface(
 
     // agents.*
     case "agents.harnesses":
-      return target.agents.harnesses({ signal });
+      return target.agents.harnesses({
+        account: readBoolean(args, "account", toolName),
+        harness: readString(args, "harness", toolName),
+        refresh: readBoolean(args, "refresh", toolName),
+        signal,
+      });
     case "agents.models":
-      return target.agents.models({ harness: readString(args, "harness", toolName), signal });
+      return target.agents.models({
+        harness: readString(args, "harness", toolName, true),
+        refresh: readBoolean(args, "refresh", toolName),
+        signal,
+      });
     case "agents.list":
       return target.agents.list({
-        cwd: readString(args, "cwd", toolName),
-        harness: readString(args, "harness", toolName),
-        all: readBoolean(args, "all", toolName),
-        limit: readNumber(args, "limit", toolName),
-        cursor: readString(args, "cursor", toolName),
+        all_scope: readBoolean(args, "all_scope", toolName),
+        state: readStringArray(args, "state", toolName) as ThreadState[] | undefined,
         signal,
       });
     case "agents.create": {
       const created = await target.agents.create({
         harness: readString(args, "harness", toolName),
+        prompt: readString(args, "prompt", toolName),
+        content: readObjectArray(args, "content", toolName),
+        name: readString(args, "name", toolName),
+        alias: readString(args, "alias", toolName),
         cwd: readString(args, "cwd", toolName),
         model: readString(args, "model", toolName),
-        reasoning: readString(args, "reasoning", toolName),
-        name: readString(args, "name", toolName),
-        prompt: readString(args, "prompt", toolName),
-        preset: readString(args, "preset", toolName),
+        idempotency_key: readString(args, "idempotency_key", toolName),
+        fork_from: readString(args, "fork_from", toolName),
+        surface: readString(args, "surface", toolName),
+        reasoning: readString(args, "reasoning", toolName) as ReasoningLevel | undefined,
+        permission_preset: readString(args, "permission_preset", toolName) as PermissionPreset | undefined,
+        skills: readStringArray(args, "skills", toolName),
+        add_dirs: readStringArray(args, "add_dirs", toolName),
+        extra_args: readStringArray(args, "extra_args", toolName),
+        handover: args["handover"] as Json | undefined,
+        memory: args["memory"] as Json | undefined,
+        parent: args["parent"] as Json | undefined,
+        origin: readObject(args, "origin", toolName) as JsonObject | undefined,
+        json_schema: readObject(args, "json_schema", toolName) as JsonObject | undefined,
+        writes: readStringArray(args, "writes", toolName),
+        checks: readObjectArray(args, "checks", toolName),
+        requests: args["requests"] as Json | undefined,
         config: readObject(args, "config", toolName) as JsonObject | undefined,
+        session: readString(args, "session", toolName),
+        client: readObject(args, "client", toolName) as JsonObject | undefined,
+        mcp_servers: readObjectArray(args, "mcp_servers", toolName),
+        system_prompt: args["system_prompt"] as Json | undefined,
+        sender: readString(args, "sender", toolName),
         signal,
       });
       return { threadId: created.thread.id, result: created.result };
     }
     case "agents.read":
       return target.agents.get(readString(args, "threadId", toolName, true)).read({
-        from_seq: readNumber(args, "from_seq", toolName),
+        all_scope: readBoolean(args, "all_scope", toolName),
+        cursor: readString(args, "cursor", toolName),
+        max_bytes: readNumber(args, "max_bytes", toolName),
+        wait_ms: readNumber(args, "wait_ms", toolName),
         limit: readNumber(args, "limit", toolName),
-        tail: readNumber(args, "tail", toolName),
-        turns: readNumber(args, "turns", toolName),
+        view: readString(args, "view", toolName) as ThreadReadView | undefined,
         signal,
       });
     case "agents.send":
       return target.agents.get(readString(args, "threadId", toolName, true)).send({
-        message: readString(args, "message", toolName, true),
-        model: readString(args, "model", toolName),
-        reasoning: readString(args, "reasoning", toolName),
-        steer: readBoolean(args, "steer", toolName),
+        all_scope: readBoolean(args, "all_scope", toolName),
+        message: readString(args, "message", toolName),
+        content: readObjectArray(args, "content", toolName),
+        delivery: readString(args, "delivery", toolName) as ThreadSendDelivery | undefined,
+        expected_turn_id: readString(args, "expected_turn_id", toolName),
+        summary: readString(args, "summary", toolName),
+        sender: readString(args, "sender", toolName),
         idempotency_key: readString(args, "idempotency_key", toolName),
-        expected_turn: readString(args, "expected_turn", toolName),
+        mcp_values: readObjectArray(args, "mcp_values", toolName),
         signal,
       });
     case "agents.interrupt":
-      return target.agents.get(readString(args, "threadId", toolName, true)).interrupt({ signal });
+      return target.agents.get(readString(args, "threadId", toolName, true)).interrupt({
+        all_scope: readBoolean(args, "all_scope", toolName),
+        turn_id: readString(args, "turn_id", toolName),
+        signal,
+      });
     case "agents.retract":
       return target.agents.get(readString(args, "threadId", toolName, true)).retract({
-        turn_id: readString(args, "turn_id", toolName),
+        turn_id: readString(args, "turn_id", toolName, true),
+        all_scope: readBoolean(args, "all_scope", toolName),
+        idempotency_key: readString(args, "idempotency_key", toolName),
         signal,
       });
     case "agents.set_model":
       return target.agents
         .get(readString(args, "threadId", toolName, true))
         .setModel(readString(args, "model", toolName, true), {
-          reasoning: readString(args, "reasoning", toolName),
+          provider: readString(args, "provider", toolName),
+          all_scope: readBoolean(args, "all_scope", toolName),
+          idempotency_key: readString(args, "idempotency_key", toolName),
           signal,
         });
     case "agents.set_reasoning":
       return target.agents
         .get(readString(args, "threadId", toolName, true))
-        .setReasoning(readString(args, "reasoning", toolName, true), { signal });
+        .setReasoning(readString(args, "level", toolName, true), {
+          scope: readString(args, "scope", toolName) as ReasoningScope | undefined,
+          all_scope: readBoolean(args, "all_scope", toolName),
+          idempotency_key: readString(args, "idempotency_key", toolName),
+          signal,
+        });
     case "agents.config_get":
-      return target.agents.get(readString(args, "threadId", toolName, true)).getConfig({ signal });
+      return target.agents.get(readString(args, "threadId", toolName, true)).getConfig({
+        all_scope: readBoolean(args, "all_scope", toolName),
+        signal,
+      });
     case "agents.config_set":
       return target.agents
         .get(readString(args, "threadId", toolName, true))
-        .setConfig(readObject(args, "config", toolName, true) as JsonObject, { signal });
+        .setConfig(
+          readString(args, "config_id", toolName, true),
+          readConfigValue(args, "value", toolName),
+          {
+            all_scope: readBoolean(args, "all_scope", toolName),
+            signal,
+          },
+        );
     case "agents.rename":
       return target.agents
         .get(readString(args, "threadId", toolName, true))
-        .rename(readString(args, "name", toolName, true), { signal });
-    case "agents.close":
-      return target.agents.get(readString(args, "threadId", toolName, true)).close({ signal });
-    case "agents.answer_request": {
-      if (!("answer" in args)) {
-        throw new OvisError({
-          kind: "usage",
-          code: "missing_argument",
-          message: `${toolName} requires "answer".`,
+        .rename({
+          name: readString(args, "name", toolName),
+          alias: readString(args, "alias", toolName),
+          all_scope: readBoolean(args, "all_scope", toolName),
+          idempotency_key: readString(args, "idempotency_key", toolName),
+          signal,
         });
-      }
+    case "agents.close":
+      return target.agents.get(readString(args, "threadId", toolName, true)).close({
+        all_scope: readBoolean(args, "all_scope", toolName),
+        force: readBoolean(args, "force", toolName),
+        graceful: readBoolean(args, "graceful", toolName),
+        wait_ms: readNumber(args, "wait_ms", toolName),
+        signal,
+      });
+    case "agents.answer_request":
       return target.agents
         .get(readString(args, "threadId", toolName, true))
-        .answerRequest(readString(args, "requestId", toolName, true), args["answer"] as Json, { signal });
-    }
+        .answerRequest(
+          readString(args, "requestId", toolName, true),
+          "answer" in args ? (args["answer"] as Json) : undefined,
+          {
+            all_scope: readBoolean(args, "all_scope", toolName),
+            option_id: readString(args, "option_id", toolName),
+            comment: readString(args, "comment", toolName),
+            digest: readString(args, "digest", toolName),
+            signal,
+          },
+        );
     case "agents.cancel_entity":
       return target.agents
         .get(readString(args, "threadId", toolName, true))
-        .cancelEntity(readString(args, "entityId", toolName, true), {
-          entity_kind: readString(args, "entity_kind", toolName),
-          signal,
-        });
+        .cancelEntity(
+          readString(args, "entityId", toolName, true),
+          readString(args, "entity", toolName, true) as CancelEntityKind,
+          {
+            all_scope: readBoolean(args, "all_scope", toolName),
+            signal,
+          },
+        );
     case "agents.sessions":
       return target.agents.sessions({
+        harness: readString(args, "harness", toolName, true),
         cwd: readString(args, "cwd", toolName),
-        harness: readString(args, "harness", toolName),
-        limit: readNumber(args, "limit", toolName),
         cursor: readString(args, "cursor", toolName),
+        surface: readString(args, "surface", toolName),
         signal,
       });
     case "agents.open_in_terminal":

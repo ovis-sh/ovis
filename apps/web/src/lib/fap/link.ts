@@ -10,6 +10,7 @@ import {
   fapSocketPath,
   isOvisError,
   type AgentsApi,
+  type CancelEntityKind,
   type CreateFapLinkOptions,
   type FapLink,
   type HandoffMode,
@@ -41,6 +42,7 @@ export {
 
 export type {
   AgentsApi,
+  CancelEntityKind,
   CreateFapLinkOptions,
   FapLink,
   FapSocketPath,

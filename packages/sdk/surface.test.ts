@@ -20,6 +20,8 @@ class StubFapSocket implements OvisWebSocketLike {
   onclose: ((event: { readonly code?: number; readonly reason?: string }) => void) | null = null;
   onerror: ((event: unknown) => void) | null = null;
 
+  constructor(private readonly onCall?: (op: string, params: Record<string, unknown>) => void) {}
+
   open(): void {
     this.readyState = this.OPEN;
     this.onopen?.({});
@@ -36,14 +38,33 @@ class StubFapSocket implements OvisWebSocketLike {
           result: {
             link: 1,
             wire: 1,
-            ops: ["harnesses", "models", "thread_list", "thread_create", "thread_read", "thread_send", "sessions"],
+            ops: [
+              "harnesses",
+              "models",
+              "thread_list",
+              "thread_create",
+              "thread_read",
+              "thread_send",
+              "thread_interrupt",
+              "thread_retract",
+              "thread_set_model",
+              "thread_set_reasoning",
+              "thread_config_get",
+              "thread_config_set",
+              "thread_rename",
+              "thread_close",
+              "request_answer",
+              "entity_cancel",
+              "sessions",
+            ],
             access: "operate",
             preset_ceiling: "auto",
           },
         }),
       });
     } else if (frame.method === "call") {
-      const op = frame.params?.op;
+      const op = frame.params?.op ?? "";
+      this.onCall?.(op, frame.params?.params ?? {});
       const result = op === "thread_create" ? { kind: "ok", thread: "th-9" } : { kind: "ok", op };
       this.onmessage?.({ data: JSON.stringify({ jsonrpc: "2.0", id: frame.id, result }) });
     }
@@ -186,6 +207,159 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
           machineId: "pc-2",
         },
       },
+    ]);
+  });
+
+  it("aligns all agents.* surface schemas and wire params with upstream FAP ops", async () => {
+    const calls: { op: string; params: Record<string, unknown> }[] = [];
+    const transport: OvisTransport = {
+      fetch: async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }),
+      openSocket() {
+        const ws = new StubFapSocket((op, params) => calls.push({ op, params }));
+        queueMicrotask(() => ws.open());
+        return ws;
+      },
+    };
+
+    await using client = createOvisClient({ transport });
+
+    // Schema assertions for the 9+ fixed ops
+    expect(getSurfaceEntry("agents.models")?.inputSchema.required).toEqual(["harness"]);
+    expect(getSurfaceEntry("agents.sessions")?.inputSchema.required).toEqual(["harness"]);
+    expect(getSurfaceEntry("agents.set_reasoning")?.inputSchema.required).toEqual(["threadId", "level"]);
+    expect(getSurfaceEntry("agents.config_set")?.inputSchema.required).toEqual(["threadId", "config_id", "value"]);
+    expect(getSurfaceEntry("agents.cancel_entity")?.inputSchema.required).toEqual(["threadId", "entityId", "entity"]);
+    expect(getSurfaceEntry("agents.retract")?.inputSchema.required).toEqual(["threadId", "turn_id"]);
+    expect("permission_preset" in (getSurfaceEntry("agents.create")?.inputSchema.properties ?? {})).toBe(true);
+    expect("preset" in (getSurfaceEntry("agents.create")?.inputSchema.properties ?? {})).toBe(false);
+
+    // Reject old/invalid field names & missing required fields via invokeSurface
+    await expect(invokeSurface(client, "agents.models", {})).rejects.toMatchObject({ kind: "usage", code: "missing_argument" });
+    await expect(invokeSurface(client, "agents.sessions", {})).rejects.toMatchObject({ kind: "usage", code: "missing_argument" });
+    await expect(invokeSurface(client, "agents.set_reasoning", { threadId: "th-1", reasoning: "high" })).rejects.toMatchObject({
+      kind: "usage",
+      code: "unknown_option",
+    });
+    await expect(invokeSurface(client, "agents.config_set", { threadId: "th-1", config: { a: 1 } })).rejects.toMatchObject({
+      kind: "usage",
+      code: "unknown_option",
+    });
+    await expect(invokeSurface(client, "agents.list", { all: true })).rejects.toMatchObject({
+      kind: "usage",
+      code: "unknown_option",
+    });
+    await expect(invokeSurface(client, "agents.read", { threadId: "th-1", tail: 5 })).rejects.toMatchObject({
+      kind: "usage",
+      code: "unknown_option",
+    });
+    await expect(invokeSurface(client, "agents.set_model", { threadId: "th-1", model: "m", reasoning: "high" })).rejects.toMatchObject({
+      kind: "usage",
+      code: "unknown_option",
+    });
+    await expect(invokeSurface(client, "agents.send", { threadId: "th-1", message: "hi", steer: true })).rejects.toMatchObject({
+      kind: "usage",
+      code: "unknown_option",
+    });
+    await expect(invokeSurface(client, "agents.create", { preset: "auto" })).rejects.toMatchObject({
+      kind: "usage",
+      code: "unknown_option",
+    });
+
+    // Dispatch all aligned agents.* FAP ops and assert exact wire params
+    await invokeSurface(client, "agents.harnesses", { account: true });
+    await invokeSurface(client, "agents.models", { harness: "codex", refresh: true });
+    await invokeSurface(client, "agents.list", { all_scope: true, state: ["running"] });
+    await invokeSurface(client, "agents.create", {
+      harness: "codex",
+      cwd: "/repo",
+      permission_preset: "read-only",
+      reasoning: "high",
+      requests: "wait",
+    });
+    await invokeSurface(client, "agents.read", {
+      threadId: "th-9",
+      cursor: "cur-1",
+      max_bytes: 4096,
+      wait_ms: 200,
+      limit: 10,
+      view: "messages",
+    });
+    await invokeSurface(client, "agents.send", {
+      threadId: "th-9",
+      message: "ping",
+      delivery: "follow_up",
+      expected_turn_id: "turn-1",
+      idempotency_key: "k-1",
+    });
+    await invokeSurface(client, "agents.set_model", {
+      threadId: "th-9",
+      model: "gpt-5",
+      provider: "openai",
+      idempotency_key: "k-2",
+    });
+    await invokeSurface(client, "agents.set_reasoning", {
+      threadId: "th-9",
+      level: "high",
+      scope: "session",
+      idempotency_key: "k-3",
+    });
+    await invokeSurface(client, "agents.config_set", {
+      threadId: "th-9",
+      config_id: "sandbox",
+      value: true,
+    });
+    await invokeSurface(client, "agents.config_set", {
+      threadId: "th-9",
+      config_id: "sandbox",
+      value: null,
+    });
+    await invokeSurface(client, "agents.sessions", {
+      harness: "codex",
+      cwd: "/repo",
+      cursor: "pg-1",
+      surface: "app-server",
+    });
+    await invokeSurface(client, "agents.cancel_entity", {
+      threadId: "th-9",
+      entityId: "tc-1",
+      entity: "tool_call",
+    });
+    await invokeSurface(client, "agents.answer_request", {
+      threadId: "th-9",
+      requestId: "req-1",
+      option_id: "allow_once",
+      comment: "looks good",
+    });
+
+    expect(calls).toEqual([
+      { op: "harnesses", params: { account: true } },
+      { op: "models", params: { harness: "codex", refresh: true } },
+      { op: "thread_list", params: { all_scope: true, state: ["running"] } },
+      {
+        op: "thread_create",
+        params: { harness: "codex", cwd: "/repo", permission_preset: "read-only", reasoning: "high", requests: "wait" },
+      },
+      {
+        op: "thread_read",
+        params: { thread: "th-9", cursor: "cur-1", max_bytes: 4096, wait_ms: 200, limit: 10, view: "messages" },
+      },
+      {
+        op: "thread_send",
+        params: { thread: "th-9", message: "ping", delivery: "follow_up", expected_turn_id: "turn-1", idempotency_key: "k-1" },
+      },
+      {
+        op: "thread_set_model",
+        params: { thread: "th-9", idempotency_key: "k-2", model: "gpt-5", provider: "openai" },
+      },
+      {
+        op: "thread_set_reasoning",
+        params: { thread: "th-9", idempotency_key: "k-3", level: "high", scope: "session" },
+      },
+      { op: "thread_config_set", params: { thread: "th-9", config_id: "sandbox", value: true } },
+      { op: "thread_config_set", params: { thread: "th-9", config_id: "sandbox", value: null } },
+      { op: "sessions", params: { harness: "codex", cwd: "/repo", cursor: "pg-1", surface: "app-server" } },
+      { op: "entity_cancel", params: { thread: "th-9", entity: "tool_call", entity_id: "tc-1" } },
+      { op: "request_answer", params: { thread: "th-9", request_id: "req-1", option_id: "allow_once", comment: "looks good" } },
     ]);
   });
 });

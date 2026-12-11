@@ -630,7 +630,7 @@ describe("useFapThread hook", () => {
     const cancelFrame = await fake.next();
     expect(cancelFrame).toMatchObject({
       method: "call",
-      params: { op: "entity_cancel", params: { thread: "thr-cancel", entity_id: "sub-1", entity_kind: "subagent" } },
+      params: { op: "entity_cancel", params: { thread: "thr-cancel", entity: "subagent", entity_id: "sub-1" } },
     });
 
     await act(async () => {
@@ -647,5 +647,51 @@ describe("useFapThread hook", () => {
 
     expect(latest().state.subagents[0]).toMatchObject({ id: "sub-1", state: "running", cancellable: true });
     expect(latest().actionError).toContain("Cancel rejected by host");
+  });
+
+  it("skips models prefetch when harness is omitted and sends level on setReasoning", async () => {
+    const fake = fakeSocket();
+    const support = linkSupport(
+      () => {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+
+    const { latest } = await mountHook({ threadId: "thr-rsn", bootId: "boot-1", support });
+    const helloFrame = await fake.next();
+    await act(async () => {
+      fake.answer({
+        jsonrpc: "2.0",
+        id: helloFrame["id"],
+        result: { ...FULL_HELLO, ops: [...FULL_HELLO.ops, "models"] },
+      });
+    });
+
+    // Without a harness, subscribe is sent immediately without calling models().
+    const subFrame = await fake.next();
+    expect(subFrame["method"]).toBe("subscribe");
+    const subId = subFrame["id"] as number;
+    await fake.next(); // credit
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: subId, result: { sub: subId } });
+    });
+
+    let reasoningPromise!: Promise<void>;
+    await act(async () => {
+      reasoningPromise = latest().setReasoning("high");
+    });
+    const rsnFrame = await fake.next();
+    expect(rsnFrame).toMatchObject({
+      method: "call",
+      params: { op: "thread_set_reasoning", params: { thread: "thr-rsn", level: "high" } },
+    });
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: rsnFrame["id"], result: { kind: "ok" } });
+      await reasoningPromise;
+    });
+    expect(latest().state.config.reasoning).toBe("high");
   });
 });

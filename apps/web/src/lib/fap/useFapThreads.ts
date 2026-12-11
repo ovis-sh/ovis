@@ -259,7 +259,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
       if (offeredOps.length === 0 || offeredOps.includes("thread_list")) {
         tasks.push(
           agentsApi
-            .list({ all: true })
+            .list({ all_scope: true })
             .then((listResult) => {
               if (cancelled) return;
               setThreads(parseFapThreadList(listResult));
@@ -302,7 +302,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
     setLoading(true);
     setError(undefined);
     try {
-      const result = await api.list({ all: true });
+      const result = await api.list({ all_scope: true });
       setThreads(parseFapThreadList(result));
     } catch (err) {
       setError(err instanceof Error && err.message.length > 0 ? err.message : "Failed to refresh threads.");
