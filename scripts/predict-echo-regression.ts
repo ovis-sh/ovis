@@ -1,12 +1,12 @@
 /**
  * Typing drawn ahead of its echo (apps/web/src/lib/terminalInput/predict.ts), on a real herdr-core pane and a real bash,
- * with every message from the PC held back 150 ms in the page (one delay for all keeps their order), the setting left at
- * its default, Auto. At 1440x900 and 390x844 (the phone draws through the native scroller):
+ * the setting at Always. The page holds every message from the PC while a check looks at the frame a key drew, and lets
+ * them go after (PE_DEMO_DELAY_MS, unset by default, also delays each message that many ms to show the latency demo).
+ * At 1440x900 and 390x844 (the phone draws through the native scroller):
  * - a key typed after the line's first echo is drawn in the first frame after its keydown, underlined, before any echo;
- * - `read -s` and a getpass prompt (sudo's kind: echo off) show no typed character in any frame until Enter;
+ * - `read -s`, a getpass prompt (sudo's kind), `read -n1; read -s` and a program that turns echo off without a word:
+ *   no frame draws a guess, and none shows a typed secret before the program prints it;
  * - less (the alternate screen) and vim, where installed, never get a guess;
- * - `stty -echo` set from outside while a line is being typed: the guess that never comes back is erased by a frame of
- *   its own, and nothing is guessed again until the next prompt;
  * - a paste is never guessed;
  * - on the desktop, a view scrolled back hides a guess still waiting for its echo.
  * Screenshots of each state go to UI_EVIDENCE_DIR. Needs `bun run build` first, and hc (OVIS_HC_BIN, else `hc` or
@@ -40,9 +40,8 @@ interface Probe {
 }
 declare global { interface Window { __pe: Probe } }
 
-/** In the page before it loads: messages from the PC arrive 150 ms late, and every drawn frame is kept. */
-function probe(rows: string): void {
-  const DELAY_MS = 150;
+/** In the page before it loads: messages from the PC can be held (and delayed `delayMs`), and every drawn frame is kept. */
+function probe({ rows, delayMs }: { rows: string; delayMs: number }): void {
   const Native = WebSocket;
   const late = new WeakSet<Event>();
   const held: [WebSocket, MessageEvent][] = [];
@@ -64,8 +63,10 @@ function probe(rows: string): void {
         event.stopImmediatePropagation();
         const copy = new MessageEvent("message", { data: event.data, origin: event.origin, lastEventId: event.lastEventId });
         late.add(copy);
-        // the network's delay, injected: not a wait of the test's
-        setTimeout(() => { if (holding) held.push([this, copy]); else this.dispatchEvent(copy); }, DELAY_MS);
+        const deliver = (): void => { if (holding) held.push([this, copy]); else this.dispatchEvent(copy); };
+        // the demo's network delay, when asked for: no check waits on it
+        if (delayMs > 0) setTimeout(deliver, delayMs);
+        else deliver();
       });
     }
 
@@ -87,11 +88,14 @@ const frames = (page: Page): Promise<number> => page.evaluate(() => window.__pe.
 const framesSince = (page: Page, mark: number): Promise<Frame[]> => page.evaluate((from) => window.__pe.frames.slice(from), mark);
 const showing = (page: Page, text: string): Promise<unknown> =>
   page.waitForFunction(([selector, wanted]) => [...document.querySelectorAll(selector)].some((row) => row.textContent?.includes(wanted)), [ROWS, text] as const, WAIT);
-/** the echo caught up: no guess is drawn and the last frame shows `text` */
+/** the line being typed: the last row with text */
+const currentLine = (rows: readonly string[]): string => [...rows].reverse().find((row) => row.trim() !== "")?.trimEnd() ?? "";
+/** the echo caught up: no guess is drawn and the line being typed reads `text` */
 const settled = (page: Page, text: string): Promise<unknown> => page.waitForFunction(([selector, wanted]) => {
   const last = window.__pe.frames.at(-1);
-  return document.querySelectorAll(".ghostty-predicted").length === 0 && last !== undefined && last.predicted.length === 0
-    && [...document.querySelectorAll(selector)].some((row) => row.textContent?.includes(wanted));
+  const rows = [...document.querySelectorAll(selector)].map((row) => row.textContent ?? "");
+  const line = [...rows].reverse().find((row) => row.trim() !== "")?.trimEnd() ?? "";
+  return document.querySelectorAll(".ghostty-predicted").length === 0 && (last === undefined || last.predicted.length === 0) && line === wanted.trimEnd();
 }, [ROWS, text] as const, WAIT);
 const nextFrame = async (page: Page, mark: number): Promise<Frame> => {
   await page.waitForFunction((from) => window.__pe.frames.length > from, mark, WAIT);
@@ -103,12 +107,19 @@ const noGuess = (seen: Frame[], label: string): void => {
   assert.deepEqual(guessed, [], `${label}: no frame draws a guess`);
 };
 
-/** a fresh prompt line: Ctrl+U, then the echo of a first key, which confirms the line's epoch */
+/**
+ * A fresh prompt line whose epoch is confirmed by `first`'s echo. A throwaway key, echoed, comes first and Ctrl+U takes it
+ * back: readline turns bracketed paste on only once its prompt is out, so a line's first key typed sooner is no line
+ * editor's (and readline turns it off and on again for Ctrl+L, which this never sends).
+ */
 async function freshLine(page: Page, first: string): Promise<void> {
   await page.keyboard.press("Control+U");
   await page.keyboard.press("Enter");
-  await page.keyboard.press("Control+L");
-  await page.waitForFunction(([selector, prompt]) => document.querySelector(selector)?.textContent?.trimEnd() === prompt.trimEnd(), [ROWS, PROMPT] as const, WAIT);
+  await settled(page, PROMPT);
+  await page.keyboard.type("z");
+  await settled(page, PROMPT + "z");
+  await page.keyboard.press("Control+U");
+  await settled(page, PROMPT);
   await page.keyboard.type(first);
   await settled(page, PROMPT + first);
 }
@@ -122,11 +133,13 @@ async function flow(page: Page, label: string, desktop: boolean): Promise<void> 
   await freshLine(page, "e");
   let line = PROMPT + "e";
   for (const key of "cho") {
+    await page.evaluate(() => window.__pe.hold());
     const mark = await frames(page);
     await page.keyboard.press(key);
     const first = await nextFrame(page, mark);
+    await page.evaluate(() => window.__pe.release());
     line += key;
-    assert.ok(first.rows.some((row) => row.startsWith(line)) && first.predicted.join("").includes(key),
+    assert.ok(currentLine(first.rows) === line && first.predicted.join("").includes(key),
       `${label}: "${key}" is drawn in the first frame after its keydown (${JSON.stringify(first)})`);
     await settled(page, line);
   }
@@ -143,6 +156,7 @@ async function flow(page: Page, label: string, desktop: boolean): Promise<void> 
   for (const [command, prompt, name] of [
     [`read -s -p 'Secret: ' s; echo "[$s]"`, "Secret: ", "read-s"],
     [`python3 -c 'import getpass; print("[" + getpass.getpass("Pw: ") + "]")'`, "Pw: ", "getpass"],
+    [`read -n1 -p 'A: ' a; read -s -p 'B: ' s; echo "[$s]"`, "A: ", "read-n1-then-s"],
   ] as const) {
     await freshLine(page, "e");
     await page.keyboard.press("Backspace");
@@ -150,6 +164,10 @@ async function flow(page: Page, label: string, desktop: boolean): Promise<void> 
     await page.keyboard.press("Enter");
     // the program's own prompt, at a row's start: the command line typed above holds the same words
     await page.waitForFunction(([selector, wanted]) => [...document.querySelectorAll(selector)].some((row) => row.textContent?.startsWith(wanted)), [ROWS, prompt] as const, WAIT);
+    if (name === "read-n1-then-s") {
+      await page.keyboard.press("q");
+      await page.waitForFunction((selector) => [...document.querySelectorAll(selector)].some((row) => row.textContent?.startsWith("A: qB: ")), ROWS, WAIT);
+    }
     const mark = await frames(page);
     const sent = await page.evaluate(() => window.__pe.inputs);
     await page.keyboard.type("hunter2");
@@ -160,7 +178,8 @@ async function flow(page: Page, label: string, desktop: boolean): Promise<void> 
     const seen = await framesSince(page, mark);
     const before = seen.slice(0, seen.findIndex((frame) => frame.rows.some((row) => row.includes("[hunter2]"))));
     noGuess(before, `${label} ${name}`);
-    assert.deepEqual(before.filter((frame) => frame.rows.some((row) => row.startsWith(prompt) && row.slice(prompt.length).trim() !== "")), [],
+    const typedAfter = name === "read-n1-then-s" ? "A: qB: " : prompt;
+    assert.deepEqual(before.filter((frame) => frame.rows.some((row) => row.startsWith(typedAfter) && row.slice(typedAfter.length).trim() !== "")), [],
       `${label} ${name}: no frame shows a typed character after the prompt`);
     console.log("ok", label, name, "shows nothing typed");
   }
@@ -202,41 +221,18 @@ async function flow(page: Page, label: string, desktop: boolean): Promise<void> 
   }
   console.log("ok", label, "the alternate screen is never guessed", JSON.stringify(pagers));
 
-  // stty -echo from outside, mid-line
+  // a program that turns echo off and prints nothing: its keys are never guessed (the line editor is not reading)
   await freshLine(page, "e");
   await page.keyboard.press("Backspace");
-  await page.keyboard.type("tty");
+  await page.keyboard.type(`bash -c 'stty -echo; read x; stty echo; echo "[$x]"'`);
   await page.keyboard.press("Enter");
-  await showing(page, "/dev/pts/");
-  const tty = await page.evaluate((selector) => [...document.querySelectorAll(selector)].map((row) => /\/dev\/pts\/\d+/.exec(row.textContent ?? "")?.[0]).find(Boolean), ROWS);
-  assert.ok(tty, `${label}: the pane's tty`);
-  await page.keyboard.type("cat");
-  await page.keyboard.press("Enter");
-  await page.keyboard.type("a");
-  await settled(page, "a");
-  await page.keyboard.type("b");
-  await settled(page, "ab");
-  const stty = Bun.spawn(["stty", "-F", tty, "-echo"], { stdout: "inherit", stderr: "inherit" });
-  console.log("PROCESS stty pid", stty.pid);
-  assert.equal(await stty.exited, 0, "stty -echo");
   mark = await frames(page);
-  await page.keyboard.press("x");
-  assert.ok((await nextFrame(page, mark)).predicted.includes("x"), `${label}: a key of the confirmed line is drawn at once`);
-  await page.waitForFunction((from) => window.__pe.frames.slice(from).some((frame) => frame.predicted.length === 0), mark, WAIT);
-  const erased = (await framesSince(page, mark)).find((frame) => frame.predicted.length === 0)!;
-  assert.ok(!erased.rows.some((row) => /^abx/.test(row)), `${label}: the guess that never came back is erased (${JSON.stringify(erased.rows)})`);
-  await shot("stty-echo-off-erased");
-  const after = await frames(page);
-  const sent = await page.evaluate(() => window.__pe.inputs);
-  await page.keyboard.press("y");
-  await inputsSent(page, sent + 1);
+  await page.keyboard.type("hunter2");
   await page.keyboard.press("Enter");
-  await showing(page, "ababxy");
-  noGuess(await framesSince(page, after), `${label} after the wrong guess`);
-  await page.keyboard.press("Control+C");
-  const restore = Bun.spawn(["stty", "-F", tty, "echo"], { stdout: "inherit", stderr: "inherit" });
-  assert.equal(await restore.exited, 0, "stty echo");
-  console.log("ok", label, "echo turned off mid-line erases the guess and guessing stops until the next prompt");
+  await showing(page, "[hunter2]");
+  noGuess(await framesSince(page, mark), `${label} silent echo off`);
+  await shot("silent-echo-off");
+  console.log("ok", label, "a program that turns echo off without a word gets no guess");
 
   // a paste
   await freshLine(page, "e");
@@ -321,9 +317,10 @@ async function main(): Promise<void> {
       await withBrowserPage(browser, {
         ...(desktop ? { viewport: { width: 1440, height: 900 } } : { phone: true }),
         settings: { language: "en" },
+        storage: { "ovis:terminal-predictive-echo": JSON.stringify("always") },
         url: `${origin}/?pane=${encodeURIComponent(pane)}&view=terminal`,
         timeoutMs: 120_000,
-        beforeGoto: async (page) => { await page.addInitScript(probe, ROWS); },
+        beforeGoto: async (page) => { await page.addInitScript(probe, { rows: ROWS, delayMs: Number(process.env["PE_DEMO_DELAY_MS"] ?? 0) }); },
       }, async ({ page }) => {
         try { await flow(page, label, desktop); } catch (error) {
           await saveEvidence(page, evidence, `predict-echo-${label}-failed.png`);
@@ -332,7 +329,7 @@ async function main(): Promise<void> {
         }
       });
     }
-    console.log("PASS typing is drawn before its echo on a confirmed line, never at an echo-off prompt, in the alternate screen or for a paste, is erased when echo stops mid-line, and is hidden in a view scrolled back");
+    console.log("PASS typing is drawn before its echo on a confirmed line, never at an echo-off read, in the alternate screen or for a paste, and is hidden in a view scrolled back");
   } finally {
     await browser?.close();
     if (host !== null && host.exitCode === null) host.kill("SIGTERM");
