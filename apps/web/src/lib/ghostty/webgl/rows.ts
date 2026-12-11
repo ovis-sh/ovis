@@ -66,7 +66,7 @@ export function rowKey(runs: readonly GhosttyRun[] | null): string {
   const field = (text: string): string => `${text.length}:${text}`;
   let key = "";
   for (const run of runs) {
-    key += `${run.x},${run.flags},${(run as DrawnRun).predicted ? 1 : 0},${run.cells.length}${field(run.fg ?? "")}${field(run.bg ?? "")}`;
+    key += `${run.x},${run.flags},${(run as DrawnRun).predicted ? 1 : 0},${run.cells.length},${field(run.fg ?? "")}${field(run.bg ?? "")}`;
     for (const cell of run.cells) key += field(cell.text) + (cell.wide ? "W" : "N");
   }
   return key;
