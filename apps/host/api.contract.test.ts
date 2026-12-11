@@ -2232,6 +2232,8 @@ describe("workspace and discovery endpoints", () => {
   }, 20_000);
 
   it("pushes session-changed when a tab, workspace or worktree create answers, not after the collector's debounce", async () => {
+    const counts = async () => { const { workspaces, panes } = await sessionSnapshot(); return { workspaces: workspaces.length, panes: panes.length }; };
+    const before = await counts();
     const repo = mkdtempSync(join(tmpdir(), "ovis-create-push-"));
     const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" });
     expect(git("init", "-q", "-b", "main").exitCode).toBe(0);
@@ -2278,6 +2280,8 @@ describe("workspace and discovery endpoints", () => {
       rmSync(`${repo}-checkouts`, { recursive: true, force: true });
       rmSync(repo, { recursive: true, force: true });
     }
+    // nothing it opened stays in the shared test session
+    expect(await counts()).toEqual(before);
   }, 30_000);
 
   it("says a repository has no commits yet instead of passing git's refusal on", async () => {
