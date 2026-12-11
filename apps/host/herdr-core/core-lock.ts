@@ -79,67 +79,55 @@ const filesystem: PathLookup = {
 /** as many links as a lookup follows before it gives up (Linux's MAXSYMLINKS) */
 const LINKS_FOLLOWED = 40;
 
-/** The name spelled in another case (all lower, or all upper where it is all lower already), or the name itself when it has no letter. */
-const otherCase = (name: string): string => name === name.toLowerCase() ? name.toUpperCase() : name.toLowerCase();
+/** A name as one key spells it in every case: one Unicode form (NFC), lower case. */
+const foldCase = (path: string): string => path.normalize("NFC").toLowerCase();
 
-/**
- * Whether the volume holding `folder` (a real folder, as the filesystem names it) finds names in any case: the first
- * name on its way to `/` that has letters, looked up in the other case, is that same entry. A volume where the other
- * case is not there, or is another entry, keeps cases apart; so does a path with no letter to tell by.
- */
-function caseInsensitive(folder: string, fs: PathLookup): boolean {
-  for (let at = folder; dirname(at) !== at; at = dirname(at)) {
-    const name = at.slice(dirname(at).length).replace(/^\//, "");
-    const other = otherCase(name);
-    if (other === name) continue;
-    const there = join(dirname(at), other);
-    if (fs.lstat(there) === undefined) return false;
-    try { return fs.realpath(there) === at; } catch { return false; }
-  }
-  return false;
-}
+/** a path's last name, as a socket's must be: not empty (a trailing slash), not "." or ".." */
+const namesAFile = (path: string): boolean => !/(?:^|\/)(?:\.\.?)?$/.test(path);
 
-/** A name as a case-insensitive volume compares it: one case, in one Unicode form. */
-const foldCase = (name: string): string => name.normalize("NFC").toLowerCase();
+const notAFile = (path: string): Error => Object.assign(new Error(`${path} names a folder (it ends with "/", "." or ".."), not a socket`), { code: "ENOTDIR" });
 
 /**
  * `socket` looked up as the kernel looks up a path, one name at a time: a link is replaced by its target where it
  * stands, so a `..` after a folder link is the parent of where that link points; a name after anything but a folder
- * (`file/..`, `file/x`) is refused, as a lookup fails there (ENOTDIR); every entry that is there is named as the
- * filesystem names it. Names past the last entry that is there (a core not started yet) stay as given in `path`, and a
- * `..` after one of those, which no lookup can follow, is refused. Nothing is made.
+ * (`file/..`, `file/x`) is refused, as a lookup fails there (ENOTDIR), and so is a socket named as a folder (a trailing
+ * `/`, `.` or `..`), in the path given or in a link's target; every entry that is there is named as the filesystem
+ * names it. Names past the last entry that is there (a core not started yet) stay as given in `path`, and a `..` after
+ * one of those, which no lookup can follow, is refused. Nothing is made.
  *
- * `key`: what the core's lock is named after. It is `path`, except that names past the last entry are folded to one
- * case where the folder they would be made in finds names in any case: two cold starts that spell a socket not made
- * yet in two cases name one lock there, and never on a case-sensitive volume.
+ * `key`: what the core's lock is named after, `path` in one case (foldCase). Making the socket or a missing folder on
+ * its way changes no key, whatever case the filesystem keeps it in, and two spellings of one socket that differ in case
+ * share one key on any volume. On a case-sensitive volume two sockets that differ only in case share it too: a second
+ * server there is refused, never let in.
  */
 function lookUpSocket(socket: string, fs: PathLookup, cwd: string): { path: string; key: string } {
+  if (!namesAFile(socket)) throw notAFile(socket);
   let at = socket.startsWith("/") ? "/" : fs.realpath(cwd);
   let folder = true;
   const names = socket.split("/").filter((name) => name !== "");
-  /** the real folder the names not made yet would go in, and those names */
-  let missing: { folder: string; names: string[] } | null = null;
+  let missing = false;
   let links = 0;
   for (let name = names.shift(); name !== undefined; name = names.shift()) {
-    if (missing === null && !folder) throw Object.assign(new Error(`${at} is not a folder, so nothing can be looked up past it`), { code: "ENOTDIR" });
+    if (!missing && !folder) throw Object.assign(new Error(`${at} is not a folder, so nothing can be looked up past it`), { code: "ENOTDIR" });
     if (name === ".") continue;
     if (name === "..") {
-      if (missing !== null) throw new Error(`a ".." after ${at}, which is not there, names nothing a lookup can reach`);
+      if (missing) throw new Error(`a ".." after ${at}, which is not there, names nothing a lookup can reach`);
       at = dirname(at);
       continue;
     }
     const next = join(at, name);
-    if (missing !== null) { missing.names.push(name); at = next; continue; }
+    if (missing) { at = next; continue; }
     const entry = fs.lstat(next);
-    if (entry === undefined) { missing = { folder: at, names: [name] }; at = next; continue; }
+    if (entry === undefined) { missing = true; at = next; continue; }
     if (!entry.isSymbolicLink()) { at = fs.realpath(next); folder = entry.isDirectory(); continue; }
     if (++links > LINKS_FOLLOWED) throw new Error(`more than ${LINKS_FOLLOWED} links`);
     const target = fs.readlink(next);
+    // the link is the socket's own name: its target must name a file too
+    if (names.length === 0 && !namesAFile(target)) throw notAFile(`${next} -> ${target}`);
     names.unshift(...target.split("/").filter((part) => part !== ""));
     if (target.startsWith("/")) at = "/";
   }
-  if (missing === null || !caseInsensitive(missing.folder, fs)) return { path: at, key: at };
-  return { path: at, key: join(missing.folder, ...missing.names.map(foldCase)) };
+  return { path: at, key: foldCase(at) };
 }
 
 /** The socket path every spelling of `socket` names (lookUpSocket). */
