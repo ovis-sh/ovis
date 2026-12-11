@@ -59,8 +59,9 @@ async function until(shown: () => boolean): Promise<void> {
 }
 const buttons = (): string[] => [...document.body.querySelectorAll<HTMLButtonElement>("button")].map((element) => element.textContent ?? "");
 const button = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((element) => element.textContent === label) ?? null;
-/** the names each group of the result lists */
-const group = (name: string): string[] => [...document.body.querySelectorAll(`.runtime-move-group[data-group="${name}"] .runtime-move-pane-name`)].map((element) => element.textContent ?? "");
+/** the agents the result lists, in order */
+const listed = (): string[] => [...document.body.querySelectorAll(".runtime-move-list .runtime-move-pane-name")].map((element) => element.textContent ?? "");
+const text = (): string => document.body.textContent ?? "";
 const result = () => document.body.querySelector('.runtime-move[data-view="result"]');
 
 async function render(): Promise<void> {
@@ -69,13 +70,18 @@ async function render(): Promise<void> {
   </SettingsProvider>);
 }
 
-test("lists each agent of an interrupted move by what the core showed of it, unknown as unknown, and offers nothing to reopen", async () => {
+test("lists every agent of an interrupted move under one heading that claims nothing about each, with what to do by hand", async () => {
   answer = interrupted;
   await render();
   await until(() => button("Move…") !== null);
   await act(async () => { button("Move…")!.click(); });
   await until(() => result() !== null);
-  expect({ running: group("running"), ended: group("ended"), unknown: group("unknown") }).toEqual({ running: ["Codex"], ended: ["Claude Code"], unknown: ["pi"] });
+  expect(listed()).toEqual(["Codex", "Claude Code", "pi"]);
+  expect(text()).toContain("Ovis could not check whether these still run on herdr-core.");
+  // no verdict for any one agent
+  expect(text()).not.toContain("Still running on herdr-core");
+  expect(text()).not.toContain("copy has ended");
+  expect(text()).toContain("reopen it from herdr yourself");
   expect(buttons().filter((label) => label.startsWith("Reopen"))).toEqual([]);
 });
 
@@ -85,5 +91,5 @@ test("opens an interrupted move's result from the herdr-core row while an earlie
   await until(() => button("See the last move…") !== null);
   await act(async () => { button("See the last move…")!.click(); });
   await until(() => result() !== null);
-  expect(group("running")).toEqual(["Codex"]);
+  expect(listed()).toEqual(["Codex", "Claude Code", "pi"]);
 });
