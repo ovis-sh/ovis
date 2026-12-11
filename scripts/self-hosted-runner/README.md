@@ -41,6 +41,8 @@ Self-hosted jobs never download a browser (`scripts/ci-chromium.sh`), so a job w
 2. Update every runner image, then run the check below on every host. Only when it passes everywhere, bump playwright-core in `package.json` and `bun.lock`.
 3. Once no queued or running job still uses the old lockfile (merge queue groups and pull requests built before the bump included: re-run or update those first), drop the old version from `PLAYWRIGHT_VERSIONS` and update the images again.
 
+The image keeps every Chromium that a supported release tag's lockfile uses (a manual CI dispatch from that tag, or a full re-run of an older main soak, runs browser jobs on these runners). chromium-1243 (playwright 1.63.0, used by v0.5.16) can go once v0.5.16 is no longer a supported line: after 0.5.17 plus one release.
+
 Which runners update their image by themselves:
 
 - `run.sh` launchers with the host caches on (the PC's, hosthatch, old-desktop) build the image of the default branch's `scripts/self-hosted-runner` within about a minute of the merge, and start no new runner until it is built ([The runner image follows the default branch](#the-runner-image-follows-the-default-branch)). A launcher with `--no-cache` does not: `--build` builds from the launcher's own copy of this directory (`~/.local/share/ovis-ci-runner` on the PC), so copy main's `scripts/self-hosted-runner` there first, then restart it with `--build`.
