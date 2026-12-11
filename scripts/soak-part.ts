@@ -72,14 +72,15 @@ const count = (value: string | undefined, fallback: number): number => {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 };
 
-/** This part's shard, SOAK_SHARD `<k>/<n>` (stepOf sets it); the whole when it is not set. */
-function shard(): { k: number; n: number } {
-  const match = /^([1-9])\/([1-9])$/.exec(process.env["SOAK_SHARD"] ?? "");
-  if (!match) return { k: 1, n: 1 };
-  const [k, n] = [Number(match[1]), Number(match[2])];
-  if (k > n) throw new Error(`SOAK_SHARD ${k}/${n} names no shard`);
+/** A part's shard, SOAK_SHARD `<k>/<n>` (stepOf sets it): the whole when it is not set, an error when it names no shard. */
+export function shardFrom(value: string | undefined): { k: number; n: number } {
+  if (value === undefined || value === "") return { k: 1, n: 1 };
+  const match = /^([1-9])\/([1-9])$/.exec(value);
+  const [k, n] = match ? [Number(match[1]), Number(match[2])] : [0, 0];
+  if (!match || k > n) throw new Error(`SOAK_SHARD ${JSON.stringify(value)} names no shard: <k>/<n>, 1 <= k <= n <= 9`);
   return { k, n };
 }
+const shard = (): { k: number; n: number } => shardFrom(process.env["SOAK_SHARD"]);
 
 /** A child's exit, its output passed straight through. */
 async function passThrough(command: readonly string[], env: Record<string, string | undefined>): Promise<number> {
