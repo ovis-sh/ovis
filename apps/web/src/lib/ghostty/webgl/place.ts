@@ -17,9 +17,12 @@ export class PanePlace {
   private readonly frame: Element | null;
   private readonly terminal: Element | null;
   private readonly moved: () => void;
+  private readonly scrolled: (event: Event) => void;
 
   constructor(private readonly layer: HTMLElement, private readonly host: GlHost) {
     this.moved = () => { this.stale = true; host.layoutChanged(); };
+    // only a scroll of something that holds the layer moves it (not the chat's transcript beside it)
+    this.scrolled = (event) => { if (event.target instanceof Node && event.target.contains(layer)) this.moved(); };
     this.frame = layer.closest(".pane-frame");
     this.terminal = layer.closest(".pane-terminal");
     this.sizes = typeof ResizeObserver === "function" ? new ResizeObserver(this.moved) : null;
@@ -30,7 +33,7 @@ export class PanePlace {
       if (element) this.changes?.observe(element, { attributes: true, attributeFilter: ATTRIBUTES });
     }
     // a scroll does not bubble: caught on its way down, whichever element inside the frame scrolled
-    (this.frame ?? this.terminal)?.addEventListener("scroll", this.moved, { capture: true, passive: true });
+    (this.frame ?? this.terminal)?.addEventListener("scroll", this.scrolled, { capture: true, passive: true });
   }
 
   /** where the layer is now, or null while it shows nothing (hidden, folded, outside the backdrop) */
@@ -43,9 +46,11 @@ export class PanePlace {
     let left = box.left, top = box.top, right = box.right, bottom = box.bottom;
     for (const clip of [this.terminal, this.frame]) {
       if (!clip) continue;
+      // its scrollport: inside the borders, and short of a scrollbar's track, as the DOM rows are clipped
       const edge = clip.getBoundingClientRect();
-      left = Math.max(left, edge.left); top = Math.max(top, edge.top);
-      right = Math.min(right, edge.right); bottom = Math.min(bottom, edge.bottom);
+      const x = edge.left + clip.clientLeft, y = edge.top + clip.clientTop;
+      left = Math.max(left, x); top = Math.max(top, y);
+      right = Math.min(right, x + clip.clientWidth); bottom = Math.min(bottom, y + clip.clientHeight);
     }
     const { width, height } = this.host.size;
     const px = (value: number, origin: number): number => Math.round((value - origin) * dpr);
@@ -61,6 +66,6 @@ export class PanePlace {
   dispose(): void {
     this.sizes?.disconnect();
     this.changes?.disconnect();
-    (this.frame ?? this.terminal)?.removeEventListener("scroll", this.moved, { capture: true });
+    (this.frame ?? this.terminal)?.removeEventListener("scroll", this.scrolled, { capture: true });
   }
 }

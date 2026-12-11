@@ -113,6 +113,8 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     place: () => place.read(dprNow()),
     forgetPlace: () => place.invalidate(),
     drawAt(at) {
+      // an idle pane drawn again because another moved: its rows may point at glyphs the shared atlas has since replaced
+      if (!fresh() && !prepare()) return;
       if (!host.current(pane, grid.rows, grid.cols)) return;
       const dpr = dprNow();
       const width = Math.round(grid.cols * grid.cellW * dpr), height = Math.round((grid.rows + 1) * grid.cellH * dpr);
@@ -238,17 +240,29 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     host.counts.encoded++;
   };
 
+  /** whether the rows on the GPU were written with the atlas generation and the scale in use now */
+  const fresh = (): boolean => host.atlas !== null && written.epoch === host.atlas.epoch && written.dpr === dprNow();
+
+  /** draws the pane on the backdrop: alone in its box, or composed with every pane when any of them moved */
   const render = (): void => {
+    if (prepare()) host.show(backdropPane);
+  };
+
+  /**
+   * brings the rows on the GPU up to date (the changed ones, or all of them when the atlas or the scale moved since they
+   * were written); false when there is nothing to draw
+   */
+  const prepare = (): boolean => {
     const atlas = host.atlas;
-    if (!atlas || grid.cols === 0 || grid.rows === 0) return;
-    const dpr = typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? devicePixelRatio : 1;
+    if (!atlas || grid.cols === 0 || grid.rows === 0) return false;
+    const dpr = dprNow();
     const style = currentStyle();
     atlas.use({ family: style.fontFamily, size: style.fontSize * dpr });
     if (!host.current(pane, grid.rows, grid.cols)) {
       pane = host.paneBuffers(grid.rows, grid.cols, pane);
       gpuSlots = new RowSlots(grid.rows);
       forgetGpu();
-      if (!pane) return;
+      if (!pane) return false;
     }
     // the slots hold glyph places of the atlas generation, and pixel boxes of the scale, they were written with: the
     // atlas is the page's, so another pane (a font of its own, a full atlas) can have started it over since
@@ -262,15 +276,14 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
         written.epoch = epoch;
         written.dpr = dpr;
         host.placeRows(pane, placed(dpr));
-        // drawn by the backdrop, alone in its box or composed with every pane when any of them moved
-        host.show(backdropPane);
-        return;
+        return true;
       }
       // rows encoded across the reset hold slots of both generations: none of them is kept, and the retry starts empty
       forgetGpu();
       atlas.clear();
     }
     host.giveUp();
+    return false;
   };
 
   const rowTop = (y: number, dpr: number): number => Math.round((y + 1) * grid.cellH * dpr);
@@ -390,10 +403,11 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       // the backdrop composes the panes left: nothing of this one stays on it
       forgetPane();
       place.dispose();
-      frame?.removeAttribute("data-backdrop-pane");
       host.freePane(pane);
       pane = null;
       text.classList.remove("is-mirror");
+      // the frame stays see-through while another layer in it still draws on the backdrop
+      if (!frame?.querySelector(".ghostty-text.is-mirror")) frame?.removeAttribute("data-backdrop-pane");
     },
   };
 }
