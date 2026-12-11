@@ -308,6 +308,16 @@ await withDemoBrowser({
       assert.ok(near(red, [255, 0, 0]) && near(blue, [0, 0, 255]), `two panes, ${when}: each pane's marker is drawn where the pane is (${red.join(",")} / ${blue.join(",")})`);
     };
     await showsBoth("split");
+    // the left pane stays idle while the shared atlas starts over and the right one fills it with other glyphs: once the
+    // panes move, the left one is drawn again with its own glyphs, not with what took their places in the atlas
+    const glyphLeft = await cellPixels(page, 4, 0, paneOf(left));
+    const blankLeft = await cellPixels(page, 40, 0, paneOf(left));
+    assert.ok(glyphLeft.filter((pixel, i) => differs(pixel, blankLeft[i]!)).length >= 3, "two panes: the left pane's glyph sample holds ink");
+    await page.evaluate(() => window.ovisRendererTest!.clearAtlas());
+    const fresh = Array.from({ length: 75 }, (_, i) => String.fromCharCode(48 + i)).join("");
+    await page.evaluate((text) => window.ghosttyFixture.print(text), `${fresh}\r\nATLAS-REFILLED\r\n`);
+    await page.locator(`${paneOf(right)} .ghostty-row`, { hasText: "ATLAS-REFILLED" }).first().waitFor();
+    await twoFrames(page);
     const leftAt = () => page.evaluate((id) => document.querySelector(`[data-layout-pane="${id}"]`)!.getBoundingClientRect().left, left);
     const before = await leftAt();
     assert.equal(await api("/api/pane/swap", { pane_id: left, target_pane_id: right }), 200, "two panes: the demo swaps them");
@@ -315,6 +325,8 @@ await withDemoBrowser({
     await twoFrames(page);
     await twoFrames(page);
     await showsBoth("swapped");
+    const glyphMoved = await cellPixels(page, 4, 0, paneOf(left));
+    assert.ok(glyphMoved.length === glyphLeft.length && glyphMoved.every((pixel, i) => pixel.every((value, j) => Math.abs(value - glyphLeft[i]![j]!) <= 2)), "two panes, swapped after the atlas started over: the idle pane shows its own glyph");
     // zoomed: the right-hand pane fills the grid, and the other's marker is nowhere
     const redSpot = await cellPoint(page, 1, 0);
     const redPlace = await page.evaluate((id) => { const box = document.querySelector(`[data-layout-pane="${id}"] .ghostty-layer`)!.getBoundingClientRect(); return { x: box.left, y: box.top }; }, left);
