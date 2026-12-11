@@ -204,11 +204,11 @@ const MAX_SOCKET_BYTES = 103;
 /**
  * A herdr server of a test file's own, at `dir`/herdr.sock (`dir` new: nothing may answer there), set up as the shared test
  * session is: for a test that reads a whole session (a runtime move plans every pane), which a pane another run left in
- * the shared one would change. It is this process's child from its start: a start that fails ends it, and `stop` asks it
- * to stop, then waits for it to exit (and kills it past 15 s), so its files can go once `stop` returns. The file points
+ * the shared one would change. It is this process's child from its spawn: a start that fails ends it, and `stop` asks it
+ * to stop, then waits for it to exit (and kills it past `waitMs`), so its files can go once `stop` returns. The file points
  * HERDR_SOCKET at `socket` itself, and back.
  */
-export async function privateTestHerdr(dir: string): Promise<{ socket: string; stop: () => Promise<void> }> {
+export async function privateTestHerdr(dir: string, waitMs = 15_000): Promise<{ socket: string; stop: () => Promise<void> }> {
   const herdr = herdrBinary();
   if (!herdr) throw new Error("no herdr to start a session of its own (OVIS_HERDR_BIN, or herdr on PATH)");
   const socket = join(dir, "herdr.sock");
@@ -220,15 +220,16 @@ export async function privateTestHerdr(dir: string): Promise<{ socket: string; s
     if (child === null) return;
     const exited = child.exited;
     const { clean, own } = serverEnv(socket);
-    const asked = Bun.spawnSync([herdr, "server", "stop"], { env: { ...clean, ...own }, timeout: 15_000 });
-    if (await Promise.race([exited.then(() => true), Bun.sleep(15_000).then(() => false)])) return;
+    const asked = Bun.spawnSync([herdr, "server", "stop"], { env: { ...clean, ...own }, timeout: waitMs });
+    if (await Promise.race([exited.then(() => true), Bun.sleep(waitMs).then(() => false)])) return;
     child.kill("SIGKILL");
     await exited;
     throw new Error(`The test herdr at ${socket} did not stop when asked (${asked.exitCode === null ? "the stop timed out" : `stop exited ${asked.exitCode}: ${asked.stderr.toString().trim()}`}), and was killed`);
   };
   try {
-    child = await serveTestHerdr(herdr, socket);
-    if (child === null) throw new Error(`a herdr started answering at ${socket} meanwhile`);
+    // owned from its spawn: a start that fails after it (no answer in time, no resident workspace) still ends it
+    const started = await serveTestHerdr(herdr, socket, (spawned) => { child = spawned; }, waitMs);
+    if (started === null) throw new Error(`a herdr started answering at ${socket} meanwhile`);
   } catch (error) {
     await end().catch(() => undefined);
     throw error;
@@ -240,7 +241,7 @@ export async function privateTestHerdr(dir: string): Promise<{ socket: string; s
  * Starts the test herdr at `socket` unless a server set up as this one answers there, and gives it a resident workspace;
  * the server it started, or null when one answered already.
  */
-async function serveTestHerdr(herdr: string, socket: string): Promise<Bun.Subprocess | null> {
+async function serveTestHerdr(herdr: string, socket: string, spawned: (child: Bun.Subprocess) => void = () => {}, waitMs = 15_000): Promise<Bun.Subprocess | null> {
   // herdr runs every plugin in its config folder's plugins.json (XDG_CONFIG_HOME/herdr), in each server it starts:
   // the user's installed Ovis would start the user's own Ovis from inside this session. The server reads a
   // config and state folder of its own instead (no plugins, nor the user's config.toml, nor writes to the user's
@@ -286,7 +287,8 @@ async function serveTestHerdr(herdr: string, socket: string): Promise<Bun.Subpro
       env: { ...clean, ...testShellEnv(dirname(socket)), ...path, ZDOTDIR: zdotdir, ...own },
     });
     started.unref();
-    const deadline = Date.now() + 15_000;
+    spawned(started);
+    const deadline = Date.now() + waitMs;
     while (!(existsSync(socket) && await answers(socket))) {
       if (Date.now() > deadline) throw new Error(`The test herdr at ${socket} did not start; see ${join(dirname(socket), "test-server.log")}`);
       await Bun.sleep(100);

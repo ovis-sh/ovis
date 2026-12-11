@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import { createServer, TYPED_SETTLE_MS } from "../index.ts";
 import * as herdrClient from "../herdr/client.ts";
 import { herdrRpc, paneRead, paneScrollInfo, sessionSnapshot } from "../herdr/client.ts";
-import { leftByEndedRuns, runLabel } from "../../../scripts/test-herdr.ts";
+import { leftByEndedRuns, runLabel, testSocketPath } from "../../../scripts/test-herdr.ts";
 import { noteSubmitted, parseInteractivePrompt } from "./prompt.ts";
 import type { PendingMessage, ServerMessage } from "../../../packages/protocol/protocol.ts";
 import * as processStart from "../platform/process-start.ts";
@@ -162,8 +162,11 @@ const RUN = runLabel("ovis-test-pending");
 // a run killed before its afterEach left its workspaces, stand-in agents running in them, in the shared test session:
 // a runtime move there would wait on them for good (runtime-move-service.contract.test.ts)
 beforeAll(async () => {
-  for (const workspace of leftByEndedRuns((await sessionSnapshot()).workspaces, "ovis-test-pending")) {
-    await herdrRpc("workspace.close", { workspace_id: workspace }).catch(() => undefined);
+  // only in the isolated test session: never in a live one a run opted into (HERDR_TEST_LIVE=1)
+  const shared = testSocketPath();
+  if (process.env["HERDR_SOCKET"] !== shared) return;
+  for (const workspace of leftByEndedRuns((await sessionSnapshot(shared)).workspaces, "ovis-test-pending")) {
+    await herdrRpc("workspace.close", { workspace_id: workspace }, shared).catch(() => undefined);
   }
 });
 afterEach(async () => {
