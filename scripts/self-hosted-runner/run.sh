@@ -34,9 +34,6 @@ OFFER=0
 # The gate's poll interval and its quiet time after a start, in seconds. The tests set them.
 OFFER_POLL="${OVIS_RUNNER_OFFER_POLL:-5}"
 OFFER_PAUSE="${OVIS_RUNNER_OFFER_PAUSE:-30}"
-# Seconds between taking an idle runner's labels away and stopping it (swap_idle_runners): a job GitHub routed to it
-# before then shows up as busy and as a Runner.Worker within them. The tests set it.
-SWAP_SETTLE="${OVIS_RUNNER_SWAP_SETTLE:-90}"
 
 usage() {
   # the header: every comment line after the shebang, up to the first line that is not one
@@ -202,7 +199,6 @@ OFFER_LOCK="$OFFER_STATE/offer-$HOST.lock"
 OFFER_STAMP="$OFFER_STATE/offer-$HOST.started"
 # /proc/pressure per resource, "some avg10" in percent. The tests point this elsewhere.
 PSI_DIR="${OVIS_RUNNER_PSI_DIR:-/proc/pressure}"
-case "$SWAP_SETTLE" in ''|*[!0-9]*) echo "OVIS_RUNNER_SWAP_SETTLE must be a whole number of seconds" >&2; exit 2 ;; esac
 if [ "$OFFER" = 1 ]; then
   case "$OFFER_POLL" in ''|*[!0-9]*|0) echo "OVIS_RUNNER_OFFER_POLL must be a whole number of seconds from 1" >&2; exit 2 ;; esac
   case "$OFFER_PAUSE" in ''|*[!0-9]*) echo "OVIS_RUNNER_OFFER_PAUSE must be a whole number of seconds" >&2; exit 2 ;; esac
@@ -974,16 +970,16 @@ runner_idle() {
 
 # A runner started before the image was built again waits for its next job on the old image, however long that takes
 # (a slot reserved for main can wait for hours), and the job it then takes misses what the new image has. No look from
-# outside proves that such a runner is not taking a job at that moment, so it is first made to take none: once it is
-# idle, its custom labels are taken away, which every self-hosted runs-on of this repository names, and GitHub's answer
-# to that is the acknowledgement that no new job routes to it. A job GitHub had routed to it before then shows up within
-# SWAP_SETTLE seconds (busy, then a Runner.Worker), so only a runner still idle after them is stopped, by the id of the
-# container looked at, never a later one of the slot's name; its slot then starts the next runner on the image
-# image_ready chose. One that took a job runs it to its end and leaves (--ephemeral), and its slot starts the next one
-# on that image too. One that could not be looked at keeps running: without labels it takes no job, and the next
-# refresh looks again.
+# outside proves that such a runner is not taking a job at that moment; GitHub's own answer does. Once the runner is
+# seen idle, its registration is removed: GitHub refuses that (422, "is still running a job") for a runner it has given
+# a job, and a runner without a registration is given none and ends its listener. So only after GitHub removed it, and
+# with no Runner.Worker in the container looked at, is that container stopped, by its id, never a later one of the
+# slot's name; its slot then starts the next runner on the image image_ready chose. A runner GitHub keeps, or one that
+# could not be looked at, keeps its registration and its labels and goes on taking jobs: the next refresh looks again.
+# The stop of a container whose registration is gone is retried by its slot (stop_deregistered), so a failed one leaves
+# no slot without a runner, with --once too.
 swap_idle_runners() {
-  local slot name id have entry retiring=()
+  local slot name id have
   image_ready || return 0
   for slot in $(seq 1 "$COUNT"); do
     name="${PREFIX}${slot}"
@@ -992,21 +988,28 @@ swap_idle_runners() {
     read -r id have < <(docker container inspect -f '{{.Id}} {{.Image}}' "$name" 2>/dev/null) || true
     [ -n "$id" ] && [ -n "$have" ] && [ "$have" != "$IMAGE_ID" ] || continue
     runner_idle "$name" "$id" || continue
-    timeout 120 gh api -X DELETE "repos/$REPO/actions/runners/$RUNNER_ID/labels" >/dev/null 2>&1 || continue
-    echo "[image] $name is idle on another image ($have): took its labels away, so that it takes no new job" >&2
-    retiring+=("$name $id")
-  done
-  [ "${#retiring[@]}" -gt 0 ] || return 0
-  sleep "$SWAP_SETTLE"
-  for entry in "${retiring[@]}"; do
-    read -r name id <<< "$entry"
-    if runner_idle "$name" "$id"; then
-      echo "[image] $name is still idle without its labels: stopping it, so that its slot starts the next runner on $IMAGE_ID" >&2
-      docker stop -t 30 "$id" >/dev/null 2>&1 || true
-    else
-      echo "[image] $name is not seen idle after its labels went: it keeps running (a job it took ends it; the next refresh looks again)" >&2
+    if ! timeout 120 gh api -X DELETE "repos/$REPO/actions/runners/$RUNNER_ID" >/dev/null 2>&1; then
+      echo "[image] $name: GitHub kept its registration (a job of its, or no answer): it keeps running, and the next refresh looks again" >&2
+      continue
     fi
+    : > "$STATE_DIR/deregistered.$id"
+    echo "[image] $name is idle on another image ($have): GitHub removed its registration, so that it takes no job" >&2
+    stop_deregistered "$name" || echo "[image] $name is not stopped yet: its slot stops it once no job runs in it" >&2
   done
+}
+
+# Stops the slot's container $1 when it is one whose registration swap_idle_runners removed and no Runner.Worker runs in
+# it; true only when it did. The swap calls it, and the slot while it waits for that container to end.
+stop_deregistered() {
+  local id have age
+  [ -n "$STATE_DIR" ] || return 1
+  read -r id have < <(docker container inspect -f '{{.Id}} {{.Image}}' "$1" 2>/dev/null) || return 1
+  [ -n "$id" ] && [ -e "$STATE_DIR/deregistered.$id" ] || return 1
+  age="$(worker_age "$id")" || return 1
+  [ -z "$age" ] || return 1
+  docker stop -t 30 "$id" >/dev/null 2>&1 || return 1
+  rm -f "$STATE_DIR/deregistered.$id"
+  echo "[image] $1 stopped: its slot starts the next runner on the image of the default branch's tree" >&2
 }
 
 slot_loop() {
@@ -1019,7 +1022,8 @@ slot_loop() {
     # register the same runner name (--replace) and take that job's registration, so wait for it to end.
     # One that is not running (created, or stopped without --rm's removal) would hold the name forever.
     while running="$(docker container inspect -f '{{.State.Running}}' "$name" 2>/dev/null)"; do
-      [ "$running" = true ] && { sleep 5; continue; }
+      # one whose registration the swap removed is stopped here if the swap's own stop failed
+      [ "$running" = true ] && { stop_deregistered "$name" || sleep 5; continue; }
       echo "[$name] removing a container left in this slot's name that is not running" >&2
       docker rm -f "$name" >/dev/null 2>&1 || true
       break
