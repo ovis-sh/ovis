@@ -8,7 +8,7 @@ import { isColourGlyph, type GlyphAtlas } from "./atlas.ts";
 import { shownCells } from "./cells.ts";
 import { cellLines } from "./lines.ts";
 import { orderMoves, RowSlots } from "./slots.ts";
-import { PASSES, PER_CELL, type Box, type GlHost, type Pass, type PaneBuffers } from "./host.ts";
+import { PASSES, PER_CELL, type BackdropPane, type GlHost, type Pass, type PaneBuffers } from "./host.ts";
 import { PanePlace } from "./place.ts";
 import { GLYPH_FLOATS, RECT_FLOATS } from "./shaders.ts";
 
@@ -102,17 +102,26 @@ class RowScratch {
  */
 export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () => RendererStyle, palette: () => GhosttyColors): TextLayer {
   text.classList.add("is-mirror");
-  /** the box this pane last drew on the backdrop: cleared when the pane moves, hides or goes */
-  let drawn: Box | null = null;
   /** how far the view sits down into the row over the first, in CSS pixels (shift) */
   let shift = 0;
-  let drawFrame = 0;
-  /** a pane that moved draws where it is now, in the next frame */
-  const drawSoon = (): void => {
-    if (drawFrame !== 0) return;
-    drawFrame = requestAnimationFrame(() => { drawFrame = 0; render(); });
+  const dprNow = (): number => (typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? devicePixelRatio : 1);
+  const place = new PanePlace(text.parentElement ?? text, host);
+  // the pane's frame lets the backdrop show through it; the attribute is the layer's, React writes the frame's class
+  const frame = text.closest(".pane-frame");
+  frame?.setAttribute("data-backdrop-pane", "");
+  const backdropPane: BackdropPane = {
+    drawn: null,
+    place: () => place.read(dprNow()),
+    forgetPlace: () => place.invalidate(),
+    drawAt(at) {
+      if (!host.current(pane, grid.rows, grid.cols)) return;
+      const dpr = dprNow();
+      const width = Math.round(grid.cols * grid.cellW * dpr), height = Math.round((grid.rows + 1) * grid.cellH * dpr);
+      const area = { x: at.x, y: at.y - rowTop(0, dpr) + Math.round(shift * dpr), width, height };
+      if (host.drawPane(pane, area, at.clip)) backdropPane.drawn = at.clip;
+    },
   };
-  const place = new PanePlace(text.parentElement ?? text, host, drawSoon);
+  const forgetPane = host.addPane(backdropPane);
   let grid: Grid = { cols: 0, rows: 0, cellW: 0, cellH: 0 };
   const rowRuns: (readonly GhosttyRun[] | undefined)[] = [];
   let pane: PaneBuffers | null = null;
@@ -258,7 +267,6 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     // the slots hold glyph places of the atlas generation, and pixel boxes of the scale, they were written with: the
     // atlas is the page's, so another pane (a font of its own, a full atlas) can have started it over since
     if (written.epoch !== atlas.epoch || written.dpr !== dpr) forgetGpu();
-    const width = Math.round(grid.cols * grid.cellW * dpr), height = Math.round((grid.rows + 1) * grid.cellH * dpr);
     // a frame samples one generation of the atlas: when it filled while rows were written, every row is written again
     // from an empty atlas, and a frame that fills an empty atlas cannot be drawn this way
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -268,15 +276,8 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
         written.epoch = epoch;
         written.dpr = dpr;
         host.placeRows(pane, placed(dpr));
-        const at = place.read(dpr);
-        if (!at) {
-          // hidden, folded or off the backdrop: nothing of this pane stays on it
-          if (drawn) host.clearBox(drawn);
-          drawn = null;
-          return;
-        }
-        const area = { x: at.x, y: at.y - rowTop(0, dpr) + Math.round(shift * dpr), width, height };
-        if (host.drawPane(pane, area, at.clip, drawn)) drawn = at.clip;
+        // drawn by the backdrop, alone in its box or composed with every pane when any of them moved
+        host.show(backdropPane);
         return;
       }
       // rows encoded across the reset hold slots of both generations: none of them is kept, and the retry starts empty
@@ -326,7 +327,6 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
 
   const stopRepaint = host.onRepaint(() => { forgetGpu(); render(); });
   // a resized backdrop is empty: every pane draws again, where it is now
-  const stopRedraw = host.onRedraw(() => { drawn = null; place.invalidate(); render(); });
 
   return {
     kind: "webgl2",
@@ -403,11 +403,10 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     },
     dispose() {
       stopRepaint();
-      stopRedraw();
+      // the backdrop composes the panes left: nothing of this one stays on it
+      forgetPane();
       place.dispose();
-      if (drawFrame !== 0) cancelAnimationFrame(drawFrame);
-      if (drawn) host.clearBox(drawn);
-      drawn = null;
+      frame?.removeAttribute("data-backdrop-pane");
       host.freePane(pane);
       pane = null;
       text.classList.remove("is-mirror");

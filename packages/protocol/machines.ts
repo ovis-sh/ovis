@@ -285,7 +285,7 @@ export function pcAlertKey(machine: Pick<Machine, "name" | "relay" | "server_id"
 export interface MachineRoster { machines: Machine[]; verified_source_boot?: { machine_id: string; boot_id: string } }
 
 /** POST /api/machines/:machine_id/forward: one TCP port on the SSH PC's localhost. */
-export interface MachineForwardRequest { readonly port: number; readonly bind?: string }
+export interface MachineForwardRequest { readonly port: number; readonly bind?: string | undefined }
 /** The listener on the requested local loopback address (default 127.0.0.1), not a public URL. */
 export interface MachineForwardResponse { readonly url: string }
 
@@ -588,18 +588,11 @@ export interface RemotePairingRequest {
   id: string;
   label: string;
   intent: PairingIntent;
+  /** empty only from an older PC, for another PC of the account, which no device approves any more: nothing to show */
   choices: [] | [string, string, string];
   expires_at: string;
   /** the new device's key (P-256 SPKI, base64url) from PAIR_REQUEST, bound by its commitment and the digits: what the approver signs an `add` for */
   key: string;
-  /**
-   * Another PC of the account vouched for by an admission (`pair-intent-pc-vouched`, docs/relay.md "Who gets
-   * in"): its intent stays `pc`, so nothing is signed for it, and the approver shows who is asking and checks
-   * the admission as for an account join. Absent from an older server, or when false.
-   */
-  vouched?: true;
-  /** Derived by the receiving PC only after the joining server answered its channel-bound challenge. */
-  proven_server_id?: string;
 }
 
 export type MachineEvent = { type: "machines"; machines: Machine[] } | { type: "machine-message"; machine_id: string; message: ServerMessage }
