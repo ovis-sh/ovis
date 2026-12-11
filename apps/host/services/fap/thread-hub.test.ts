@@ -446,9 +446,10 @@ describe("ThreadHub lazy active-only multiplexer", () => {
 
   it("annotates ok thread_read results with handed_off_to_pane while locked and omits it once unlocked", async () => {
     const upstream = fakeLink();
-    upstream.setCallHandler((op, params) => {
+    upstream.setCallHandler((op, params): Result => {
       if (op === "thread_read") {
-        const thread = typeof params === "object" && params !== null && !Array.isArray(params) ? params["thread"] : undefined;
+        const obj = typeof params === "object" && params !== null && !Array.isArray(params) ? (params as JsonObject) : undefined;
+        const thread = obj !== undefined ? obj["thread"] : undefined;
         return { kind: "ok", thread: typeof thread === "string" ? thread : "unknown", messages: [] };
       }
       return { kind: "ok", op };
