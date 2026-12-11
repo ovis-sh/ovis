@@ -103,11 +103,12 @@ describe("release-validate.yml", () => {
     expect(fast.if).toBe("${{ !inputs.revalidate }}");
     // never a runner variable: the self-hosted runner skips the tests this job is here for
     expect(fast["runs-on"]).toBe("ubuntu-24.04");
-    expect(fast.outputs).toEqual(Object.fromEntries([0, 1, 2].map((part) => ["passed_" + part, "${{ steps.passed.outputs.passed_" + part + " }}"])));
+    // one output per shard, named by the shard itself (passed_1 for 1/3), never by the job's place in the matrix
+    expect(fast.outputs).toEqual(Object.fromEntries([1, 2, 3].map((part) => ["passed_" + part, "${{ steps.passed.outputs.passed_" + part + " }}"])));
     const passed = step(fast, (candidate) => candidate.id === "passed");
     expect(passed.if).toBeUndefined();
-    expect(passed.env).toEqual({ PART: "${{ strategy.job-index }}" });
-    expect(passed.run).toBe('echo "passed_$PART=true" >> "$GITHUB_OUTPUT"');
+    expect(passed.env).toEqual({ SHARD: "${{ matrix.shard }}" });
+    expect(passed.run).toBe('echo "passed_${SHARD%%/*}=true" >> "$GITHUB_OUTPUT"');
     const ids = fast.steps!.map((candidate) => candidate.id ?? candidate.name ?? candidate.run ?? candidate.uses);
     expect(ids.indexOf("passed")).toBe(ids.indexOf("Release guards") + 1);
     // every step before it runs in every part, but the two the first part alone runs
@@ -133,8 +134,10 @@ describe("release-validate.yml", () => {
     expect(stepList(theirs)).toContain(RATCHET_STEP);
     const { EVENT_BASE: _base, ...ciEnv } = theirs.env!;
     const checks = ({ name: _name, needs: _needs, if: _if, "runs-on": _runner, "continue-on-error": _may, outputs: _outputs, env, ...rest }: CallJob): object =>
-      ({ ...rest, env: env && (({ EVENT_BASE: _eventBase, ...kept }) => kept)(env), steps: rest.steps!.filter((candidate) => candidate.id !== "passed" && candidate.name !== RATCHET_STEP).map(withoutCache).map((candidate) => (uploads(candidate) ? { ...candidate, with: { ...candidate.with, name: "" } } : candidate)) });
+      ({ ...rest, env: env && (({ EVENT_BASE: _eventBase, ...kept }) => kept)(env), steps: rest.steps!.filter((candidate) => candidate.name !== RATCHET_STEP).map(withoutCache).map((candidate) => (uploads(candidate) ? { ...candidate, with: { ...candidate.with, name: "" } } : candidate)) });
     expect(checks(fast), UPDATE).toEqual(checks(theirs));
+    // each part's own output, read by CI verdict there and by this workflow's verdict here
+    expect(fast.outputs, UPDATE).toEqual(theirs.outputs);
     expect(fast["timeout-minutes"], UPDATE).toBe(theirs["timeout-minutes"]!);
     expect(fast.env, UPDATE).toEqual(ciEnv);
     const fixtureStep = fast.steps!.findIndex(step => step.id === "upgrade-fixtures");
@@ -171,7 +174,7 @@ describe("release-validate.yml", () => {
     expect(verdict.steps![0]!.id).toBe("verdict");
     expect(verdict.steps![0]!.if).toBeUndefined();
     expect(verdict.steps![0]!.env).toEqual({
-      CI_RESULT: "${{ needs.ci.result }}", FAST_PASSED: "${{ needs.fast.outputs.passed_0 == 'true' && needs.fast.outputs.passed_1 == 'true' && needs.fast.outputs.passed_2 == 'true' }}", REUSE_RESULT: "${{ needs.reuse.result }}",
+      CI_RESULT: "${{ needs.ci.result }}", FAST_PASSED: "${{ needs.fast.outputs.passed_1 == 'true' && needs.fast.outputs.passed_2 == 'true' && needs.fast.outputs.passed_3 == 'true' }}", REUSE_RESULT: "${{ needs.reuse.result }}",
       REUSE_GREEN: "${{ needs.reuse.outputs.green }}", REUSE_RUN: "${{ needs.reuse.outputs.run }}", REVALIDATE: "${{ inputs.revalidate }}",
       RENDER_REGRESSED: "${{ needs.render.outputs.regressed }}", UPGRADE_RESULT: "${{ needs.upgrade.result }}",
     });
