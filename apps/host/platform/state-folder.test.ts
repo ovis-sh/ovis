@@ -110,7 +110,7 @@ it.skipIf(process.platform === "win32")("refuses a folder replaced between its c
   const state = join(scratch(), "state");
   mkdirSync(state, { mode: 0o700 });
   swappedAtLock(state);
-  expect(() => claimStateFolder(state, { heldHere: false })).toThrow(/changed while it was checked/);
+  expect(() => claimStateFolder(state, { heldHere: false })).toThrow(StateFolderRefusal);
   expect(readdirSync(state)).toEqual([]);
 });
 
@@ -118,7 +118,7 @@ it.skipIf(process.platform === "win32")("refuses herdr-core's hold on a folder r
   const state = join(scratch(), "state");
   mkdirSync(state, { mode: 0o700 });
   swappedAtLock(state);
-  expect(() => holdStateFolder(state)).toThrow(/changed while it was checked/);
+  expect(() => holdStateFolder(state)).toThrow(StateFolderRefusal);
 });
 
 it.skipIf(process.platform === "win32")("lets this server's own herdr-core hold pass only while the folder at that path is the one it holds", () => {
@@ -129,7 +129,7 @@ it.skipIf(process.platform === "win32")("lets this server's own herdr-core hold 
     claimStateFolder(state, { heldHere: held })();
     renameSync(state, `${state}.old`);
     mkdirSync(state, { mode: 0o700 });
-    expect(() => claimStateFolder(state, { heldHere: held })).toThrow(/changed while it was checked/);
+    expect(() => claimStateFolder(state, { heldHere: held })).toThrow(StateFolderRefusal);
   } finally { held(); }
 });
 
@@ -175,7 +175,7 @@ it.skipIf(process.platform === "win32")("makes no folder in the place of the one
   const held = holdStateFolder(state);
   try {
     renameSync(state, `${state}.old`);
-    expect(() => claimStateFolder(state, { heldHere: held })).toThrow(/changed while it was checked/);
+    expect(() => claimStateFolder(state, { heldHere: held })).toThrow(StateFolderRefusal);
     expect(existsSync(state)).toBe(false);
   } finally { held(); }
 });
