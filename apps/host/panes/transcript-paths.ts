@@ -67,7 +67,7 @@ export async function paneRunsOmo(paneId: string, known?: KnownProcesses): Promi
   // FOCUSED pane instead of erroring (live-verified 2026-09-21).
   // on Windows herdr names only the pane's shell, in a supplied list too: the OmO below it is added (withOmoDescendants)
   const supplied = known === undefined ? undefined : { process_info: known ?? undefined } as OmoProcessInfo;
-  const info: { process_info?: { foreground_processes?: { pid?: unknown; argv?: unknown; cwd?: unknown }[] } } | null = supplied === undefined ? await omoPaneProcessInfo(paneId)
+  const info: { process_info?: { foreground_processes?: { pid?: unknown; argv?: unknown; cwd?: unknown }[] } | undefined } | null = supplied === undefined ? await omoPaneProcessInfo(paneId)
     : process.platform === "win32" && typeof known?.shell_pid === "number" ? withOmoDescendants(supplied, await recentProcessTable(), processAlive) : supplied;
   const home = userHome();
   return (info?.process_info?.foreground_processes ?? []).some((process) =>
@@ -166,7 +166,7 @@ export async function paneProcessRoots(paneId: string, agent: string | null | un
   environ: string[] | null;
   pid: number | null;
   cwd: string | null;
-  processes?: ProcessInfo;
+  processes?: ProcessInfo | undefined;
 }> {
   const processes = await paneProcessInfo(paneId).catch(() => undefined);
   const home = userHome();
@@ -514,7 +514,7 @@ export async function copilotTranscriptPath(pane: HerdrPane, panes: readonly Her
 
 export type ResolvedTranscript =
   | ({ path: string; codexHome?: string; agy?: AgyStore; piAgentDir?: string | null; ompBlobs?: string | null;
-    ompFile?: string;
+    ompFile?: string | undefined;
     piFile?: string;
     gjcFile?: string;
     omoFile?: string;
@@ -750,7 +750,7 @@ export async function paneTranscript(paneId: string, codexHome?: string, snapsho
 }
 const REMEMBERED_BRANCHES = 8;
 
-export async function readCommandTranscript(paneId: string, codexHome?: string, look: { snapshot?: SessionSnapshot; processes?: KnownProcesses } = {}): Promise<CommandTranscript | null> {
+export async function readCommandTranscript(paneId: string, codexHome?: string, look: { snapshot?: SessionSnapshot | undefined; processes?: KnownProcesses | undefined } = {}): Promise<CommandTranscript | null> {
   const resolved = await paneTranscript(paneId, codexHome, look.snapshot, undefined, undefined, undefined, undefined, undefined, look.processes);
   const { source, path } = resolved;
   if (source !== "claude-transcript" && source !== "codex-transcript" && source !== "pi-transcript"
