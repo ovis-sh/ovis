@@ -374,12 +374,14 @@ export interface HerdrRuntimeFacts {
  * is there for `session`; nothing connects to it, since any hc command but `--version` starts a core.
  * `session` is null when HC_SESSION is not a plain name (hc refuses such names), so no path is told.
  * `bundled_unused`: the desktop app's own hc did not answer, and `version` is another hc's found in its place.
+ * `newer_waiting`: the desktop app has a newer hc than the core it serves runs, used the next time that core starts.
  */
 export interface HerdrCoreFacts {
   version: string | null;
   session: string | null;
   running: boolean;
   bundled_unused?: true;
+  newer_waiting?: true;
 }
 export interface FoundHerdrSession { socket_path: string; session?: string; label: string }
 /**

@@ -40,6 +40,7 @@ export const SETTINGS_LAYOUT_KO: Record<string, string> = {
   "In use": "사용 중",
   "herdr's TUI server is not running: start herdr after the switch.": "herdr의 TUI 서버가 실행 중이 아닙니다. 전환한 뒤 herdr를 시작하세요.",
   "herdr's TUI server is not running.": "herdr의 TUI 서버가 실행 중이 아닙니다.",
+  "A newer terminal engine is installed; it will be used the next time the engine starts.": "더 새로운 터미널 엔진이 설치되어 있습니다. 엔진이 다음에 시작될 때 쓰입니다.",
 
   "Enter {min}–{max}px": "{min}–{max}px 사이로 입력하세요.",
 };

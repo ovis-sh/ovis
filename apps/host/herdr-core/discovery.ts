@@ -492,6 +492,12 @@ export async function rediscoverHc(options: Omit<FindHcOptions, "loginShellPath"
   return discoverHc(options);
 }
 
+let newerWaiting = false;
+/** What the server running herdr-core found of the desktop app's next hc (newer-hc.ts), told with herdrCoreFacts. */
+export function setNewerHcWaiting(waiting: boolean): void {
+  newerWaiting = waiting;
+}
+
 /**
  * What this PC has of herdr-core, for Settings: never waits. Undefined until the first look for hc
  * has ended; a look older than FIND_TTL_MS starts another, and this answer stays meanwhile.
@@ -501,5 +507,5 @@ export function herdrCoreFacts(): HerdrCoreFacts | undefined {
   if (found === null) return undefined;
   const socket = coreSocket();
   // hc takes only a plain folder name for a session; anything else is not told, so no path can be
-  return { version: found.hc?.version ?? null, session: plainSession(socket.session), running: socket.running, ...(found.hc?.insteadOf ? { bundled_unused: true } : {}) };
+  return { version: found.hc?.version ?? null, session: plainSession(socket.session), running: socket.running, ...(found.hc?.insteadOf ? { bundled_unused: true } : {}), ...(newerWaiting ? { newer_waiting: true } : {}) };
 }

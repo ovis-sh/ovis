@@ -14,7 +14,8 @@ import { existsSync } from "node:fs";
 import { coreAnswers, coreSocket } from "../../../packages/hc/core-socket.ts";
 import { appCore, readAppSession } from "../../../packages/hc/app-session.ts";
 import { herdrSocketPath } from "../herdr/client.ts";
-import { BUNDLED_PROBE_TIMEOUT_MS, findHc, type FoundHc } from "./discovery.ts";
+import { BUNDLED_PROBE_TIMEOUT_MS, findHc, setNewerHcWaiting, type FoundHc } from "./discovery.ts";
+import { newerHcWaiting } from "./newer-hc.ts";
 import { adapterAddress } from "./pipe.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
 import { holdStateFolder, refuseStateFolderEntry, StateFolderRefusal, stateFolderEntry } from "../platform/state-folder.ts";
@@ -306,6 +307,8 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     // before the server reads its first snapshot: what it names the herdr by is fixed for the run
     reached = unix && hcMachine() === null ? await reachedCore(hc) : null;
     serveRuntime(HERDR_CORE);
+    // whether the desktop app has a newer hc than this core runs, for Settings: this PC's own core only
+    if (hcMachine() === null) void hc.hello().then((hello) => newerHcWaiting(hello.version, process.env)).then(setNewerHcWaiting, () => {});
     // its first call starts `hc connect`, which takes HERDR_SOCKET as it was before the adapter's (herdrSocketBefore)
     resumes?.start();
   } catch (error) {
@@ -396,6 +399,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     marker = null;
     terminalEnvironment = {};
     serveRuntime(null);
+    setNewerHcWaiting(false);
     reached = null;
     found = null;
     search = null;
