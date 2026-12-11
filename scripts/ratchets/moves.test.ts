@@ -150,6 +150,20 @@ describe.each(KINDS)("writing the moves of $name", ({ count, files: [a, b, c, d]
     });
   });
 
+  it("drops the entry an earlier run gave a file that is gone since, its item moved on to another file", () => {
+    inChanged(count, scope, { start: { [a]: items(0, 1) }, before: { [a]: 2 }, change: { [a]: items(0), [b]: items(1) } }, (repo) => {
+      repo.write();
+      expect(repo.record()).toEqual({ [a]: 1, [b]: 1 });
+      repo.next({ [b]: null, [c]: items(1) });
+      repo.write();
+      expect(repo.record()).toEqual({ [a]: 1, [c]: 1 });
+      expect(repo.check()).toEqual({ over: [], raised: [], copied: [] });
+      const written = repo.text();
+      expect(repo.write()).toEqual([]);
+      expect(repo.text()).toBe(written);
+    });
+  });
+
   it("writes the record again from the base after a move is partly taken back by hand, and the check passes each time", () => {
     inChanged(count, scope, { ...three, change: { [a]: items(0), [b]: items(1, 2) } }, (repo) => {
       repo.write();
