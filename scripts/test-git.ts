@@ -26,7 +26,7 @@ function config(): string {
   return (written = gitConfigIn(folder).GIT_CONFIG_GLOBAL);
 }
 
-/** Removes this process's git config folder; `bun test` runs no "exit" handler, so its preload calls this after the last file. */
+/** Removes this process's git config folder; `bun test` runs no "exit" handler, so scripts/test-git-cleanup.ts calls this after the last file. */
 export function removeGitConfig(): void {
   if (written) rmSync(dirname(written), { recursive: true, force: true });
 }

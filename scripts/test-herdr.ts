@@ -15,7 +15,7 @@ import { delimiter, dirname, join } from "node:path";
 import { HerdrError, herdrRpc, ping, sessionSnapshot, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
 import { testShellEnv } from "./test-shell.ts";
 import { refuseHeavyHere } from "./no-heavy-here.ts";
-import { gitConfigIn, isolateGit, removeGitConfig } from "./test-git.ts";
+import { gitConfigIn, isolateGit } from "./test-git.ts";
 import { DEFAULT_TEST_SESSION } from "../packages/hc/test-session.ts";
 
 // Scripts that import this (the UI regression scripts) are Ovis tests too: none runs on a PC marked no-heavy-here.
@@ -27,13 +27,6 @@ process.env["TMPDIR"] = realpathSync(tmpdir());
 
 // before the test herdr server below starts: it takes its environment from process.env
 isolateGit();
-// bun test runs no process "exit" handler, so its git config folder goes after the last test file; a process outside the
-// test runner (a script, or this file run alone, NODE_ENV=test inherited or not) removes it on exit instead
-try {
-  (await import("bun:test")).afterAll(removeGitConfig);
-} catch (error) {
-  if (!(error instanceof Error && error.message.includes("outside of the test runner"))) throw error;
-}
 
 // the config folder this run started with: the live-herdr guard (apps/host/herdr/client.ts) refuses its
 // herdr socket, in this process and the children tests spawn, whatever XDG_CONFIG_HOME a test sets later
