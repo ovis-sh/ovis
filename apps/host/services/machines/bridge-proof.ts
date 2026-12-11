@@ -10,7 +10,7 @@ import { isCoreAdapterSocket } from "../../herdr-core/pipe.ts";
 import { shellQuote } from "../access/machine-security.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { bridgeAdapter, BridgeChannelRefused, openBridgeChannel } from "./bridge-channel.ts";
-import { BRIDGE_ANSWER_MS, BRIDGE_CHANNEL_GONE, BridgePortTaken, bridgeUnreachable, MachineActionRequired, UPDATE_BRIDGE } from "./machine-setup.ts";
+import { BRIDGE_ANSWER_MS, BRIDGE_CHANNEL_GONE, BRIDGE_LEGACY_CHANNEL, BridgePortTaken, bridgeUnreachable, MachineActionRequired, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { freePort } from "./port-forward.ts";
 import { parseBirth, type ProcessBirth } from "../../platform/process-owner.ts";
 import { bornAs, posixRegistry, registeredAs, registeredIn, runs } from "./pc-install.ts";
@@ -48,7 +48,8 @@ const NO_PC: PcChannelState = { channelPinned: true, channelBundle: false };
  * - a bridge this app started, which this build can update with a bundle that answers the channel, is updated first, never
  *   reached without it (prepare-run.ts routes it there; here it is refused);
  * - a registration from the folder older releases used (legacy) is refused for a slot that has advertised the channel, and
- *   is otherwise reached as before the channel, never through a channel it names and never pinning anything;
+ *   refused when it names a channel itself (that folder is the fallback for bridges without one, so such an entry was not
+ *   written by one); otherwise it is reached as before the channel, never pinning anything;
  * - anything else, a bridge too old for the channel that this build cannot update, is reached as before the channel
  *   (plainTunnel): the fallback, which the caller records and the PC's row names, until remote-v61 replaces it.
  *
@@ -66,6 +67,7 @@ const NO_PC: PcChannelState = { channelPinned: true, channelBundle: false };
 export function bridgeTransport(descriptor: BridgeDescriptor, pc: PcChannelState): "channel" | "plain" {
   if (descriptor.legacy) {
     if (pc.channelPinned) throw new Error(BRIDGE_CHANNEL_GONE);
+    if (channelReady(descriptor)) throw new Error(BRIDGE_LEGACY_CHANNEL);
     return "plain";
   }
   if (channelReady(descriptor)) return "channel";

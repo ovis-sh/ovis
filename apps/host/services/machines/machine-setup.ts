@@ -78,6 +78,12 @@ export class BridgePortTaken extends Error {
  * a PC whose bridge advertised the protected channel before (bridge-pins.ts) and whose registration now names none: a
  * forged registration or a rolled-back bridge, never reached without the channel (bridge-proof.ts bridgeTransport)
  */
+/**
+ * A registration read only from the folder older releases used that names a protected channel: the old folder is the
+ * fallback for bridges too old for the channel, so one offering it there was not written by such a bridge. Refused, its
+ * token never sent.
+ */
+export const BRIDGE_LEGACY_CHANNEL = "This PC's bridge registration in the folder older releases used offers a protected connection, which only Ovis's own folder may do, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.";
 export const BRIDGE_CHANNEL_GONE = "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.";
 
 /**

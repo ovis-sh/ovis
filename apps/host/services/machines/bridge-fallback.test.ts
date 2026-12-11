@@ -7,7 +7,7 @@ import { CompletionTracker } from "../../panes/completion.ts";
 import type { PushService } from "../notify/push-payload.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { bridgeTransport, channelReady, leftoverStopCommand } from "./bridge-proof.ts";
-import { BRIDGE_CHANNEL_GONE, registryUnsafe } from "./machine-setup.ts";
+import { BRIDGE_CHANNEL_GONE, BRIDGE_LEGACY_CHANNEL, registryUnsafe } from "./machine-setup.ts";
 import { registryLine, channelInFront, fixtureChannel, tcpForward } from "./machine-tunnel.fixture.ts";
 import { MachineManager } from "./machines.ts";
 import { legacyRegistrations, posixHost, type RemoteHost } from "./remote-host.ts";
@@ -389,8 +389,8 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     for (const channelPinned of [true, false]) expect(bridgeTransport(capable, { channelPinned, channelBundle: false })).toBe("channel");
     // an old bridge on a PC that never advertised the channel keeps today's path
     expect(bridgeTransport(old, { channelPinned: false, channelBundle: false })).toBe("plain");
-    // and a registration only the old folder has never steers a channel or a pin
-    expect(bridgeTransport({ ...capable, legacy: true }, { channelPinned: false, channelBundle: false })).toBe("plain");
+    // and a registration only the old folder has that names a channel is refused, pinned or not: that folder is for bridges without one
+    for (const channelPinned of [true, false]) expect(() => bridgeTransport({ ...capable, legacy: true }, { channelPinned, channelBundle: false })).toThrow(channelPinned ? BRIDGE_CHANNEL_GONE : BRIDGE_LEGACY_CHANNEL);
     const dir = temporary("capable");
     const fixture = pcs();
     fixture.bridges.set("capable-pc", capable);
@@ -400,14 +400,15 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     expect(fixture.forwards.every((forward) => forward.endsWith(" channel"))).toBe(true);
   });
 
-  it("never pins from the old folder: a channel its entry names is not taken, and no pin is saved", async () => {
+  it("refuses an old-folder entry that names a channel on an unpinned PC: no forward, no token, no pin", async () => {
     const dir = temporary("legacy-key");
     const fixture = pcs();
     fixture.legacy.set("legacy-key-pc", bridge(31023, "d".repeat(64), true));
     const made = manager(dir);
-    const { machine_id: id } = made.setup({ destination: "legacy-key-pc" });
-    await until(made, (all) => pc(all, id)?.state === "connected");
-    expect(fixture.forwards).toEqual(["legacy-key-pc plain"]);
+    const job = made.setup({ destination: "legacy-key-pc" });
+    await until(made, () => ["failed", "connected"].includes(made.job(job.id)?.phase ?? ""));
+    expect(made.job(job.id)).toMatchObject({ phase: "failed", error: BRIDGE_LEGACY_CHANNEL });
+    expect([fixture.forwards, [...fixture.heard.values()].flat(), made.fallbackPcs()]).toEqual([[], [], []]);
     expect(existsSync(join(dir, "bridge-pins")) ? readdirSync(join(dir, "bridge-pins")) : []).toEqual([]);
   });
 
