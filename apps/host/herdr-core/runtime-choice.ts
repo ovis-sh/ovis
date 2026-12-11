@@ -105,11 +105,27 @@ export interface ChooseOptions extends TraceOptions {
   find?: () => Promise<FoundHc | null>;
 }
 
+/**
+ * OVIS_FIRST_RUNTIME: the runtime install.sh hands the first start it makes itself on a PC it set up on herdr-core. That
+ * start saves it as Settings' choice, in this server's own state folder for the port it serves on, where none is saved
+ * yet, so a service's later starts find it; every other start leaves the variable unread.
+ */
+export function firstRuntime(env: Env = process.env): Runtime | undefined {
+  const value = env["OVIS_FIRST_RUNTIME"];
+  if (value === undefined || value === "") return undefined;
+  if (value === "herdr" || value === "herdr-core") return value;
+  throw new Error(`OVIS_FIRST_RUNTIME=${value} is not a runtime Ovis knows: use herdr or herdr-core`);
+}
+
 export async function chooseRuntime(options: ChooseOptions): Promise<RuntimeChoice> {
-  const named = environmentRuntime(options.env ?? process.env);
+  const env = options.env ?? process.env;
+  const named = environmentRuntime(env);
   if (named !== undefined) return { runtime: named, source: "env", reason: `OVIS_RUNTIME=${named}`, detected: named };
   // an OS that does not serve herdr-core gets herdr whatever Settings saved
-  const saved = servesCore(options.platform ?? process.platform) ? readSavedRuntime(options.stateDir, options.port) : null;
+  const serves = servesCore(options.platform ?? process.platform);
+  const first = serves ? firstRuntime(env) : undefined;
+  if (first !== undefined && readSavedRuntime(options.stateDir, options.port) === null) saveRuntime(options.stateDir, options.port, { runtime: first, previous: null });
+  const saved = serves ? readSavedRuntime(options.stateDir, options.port) : null;
   if (saved !== null) {
     // the PC as it is before this start: a core socket the start makes is no trace of what the PC had
     const traces = runtimeTraces(options);
