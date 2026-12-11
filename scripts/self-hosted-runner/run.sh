@@ -607,6 +607,8 @@ refresh_caches() (
     echo "[image] could not record which tree the runner image follows: no runner starts until it can" >&2
   elif ! refresh_image; then
     echo "[image] could not build $IMAGE from the default branch's scripts/self-hosted-runner: no runner starts on the old image" >&2
+  else
+    swap_idle_runners
   fi
   if ! refresh_bun_cache; then
     echo "[cache] could not build the Bun cache in $BUN_CACHES for the default branch's bun.lock" >&2
@@ -794,8 +796,16 @@ psi_under() {
 }
 
 # Sets OFFER_HOLD to the reason to wait when this host has no room right now.
+# The seconds a Runner.Worker (a job) has run in the container $1, nothing while it has none; fails when its processes
+# cannot be read. docker top needs the pid column ("Couldn't find PID field in ps output" without it).
+worker_age() {
+  local procs
+  procs="$(docker top "$1" -eo pid,etimes,args 2>/dev/null)" || return 1
+  printf '%s\n' "$procs" | awk 'NR > 1 && $3 ~ /Runner\.Worker/ && $2 ~ /^[0-9]+$/ { print $2; exit }'
+}
+
 offer_room() {
-  local name slot pool procs youngest="" age value started claim
+  local name slot pool youngest="" age value started claim
   OFFER_HOLD=""
   # a slot that claimed room and has not started its container yet (token, network): an offer on its way.
   # Once that container runs, docker ps below counts it. Claims are removed only under the lock ($3), so
@@ -822,9 +832,7 @@ offer_room() {
     # has none, so the container counts as idle and an offer of this pool is already on its way. A
     # container whose processes cannot be read is neither: a broken docker top must not stop every
     # offer this host would make.
-    # docker top needs the pid column ("Couldn't find PID field in ps output" without it)
-    procs="$(docker top "$name" -eo pid,etimes,args 2>/dev/null)" || continue
-    age="$(printf '%s\n' "$procs" | awk 'NR > 1 && $3 ~ /Runner\.Worker/ && $2 ~ /^[0-9]+$/ { print $2; exit }')"
+    age="$(worker_age "$name")" || continue
     if [ -n "$age" ]; then
       if [ -z "$youngest" ] || [ "$age" -lt "$youngest" ]; then youngest="$age"; fi
       continue
@@ -944,6 +952,28 @@ image_still_chosen() {
   [ -n "$STATE_DIR" ] || return 0
   [ "$(cat "$STATE_DIR/runner-tree" 2>/dev/null)" = "$IMAGE_TREE" ] || return 1
   ! { [ "$IMAGE_TREE" = none ] && [ -e "$STATE_DIR/runner-tree-answered" ]; }
+}
+
+# A runner started before the image was built again waits for its next job on the old image, however long that takes
+# (a slot reserved for main can wait for hours), and the job it then takes misses what the new image has. Each refresh
+# stops such a runner while it is idle: GitHub says it is not busy, and then no Runner.Worker runs in it, both looked
+# at right before the stop. Its slot starts the next runner on the image image_ready chose. A runner that is busy, has
+# a job, or cannot be looked at keeps running.
+swap_idle_runners() {
+  local slot name have busy age
+  image_ready || return 0
+  for slot in $(seq 1 "$COUNT"); do
+    name="${PREFIX}${slot}"
+    have="$(docker container inspect -f '{{.Image}}' "$name" 2>/dev/null)" || continue
+    [ -n "$have" ] && [ "$have" != "$IMAGE_ID" ] || continue
+    busy="$(timeout 120 gh api "repos/$REPO/actions/runners" --paginate \
+      --jq ".runners[] | select(.name == \"$name\") | .busy" 2>/dev/null)" || continue
+    [ "$busy" = false ] || continue
+    age="$(worker_age "$name")" || continue
+    [ -z "$age" ] || continue
+    echo "[image] $name is idle on another image ($have): stopping it, so that its slot starts the next runner on $IMAGE_ID" >&2
+    docker stop -t 30 "$name" >/dev/null 2>&1 || true
+  done
 }
 
 slot_loop() {
