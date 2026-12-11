@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { act } from "react";
 import { viewRows } from "./terminalScreen.ts";
-import { dispatchTouch, terminalMountHarness, type LayoutBox } from "./useTerminalMount.fixture.ts";
+import { dispatchTouch, PANE, terminalMountHarness, type LayoutBox } from "./useTerminalMount.fixture.ts";
 
 describe("useTerminalMount follow-cursor typing re-engagement (#3329)", () => {
   const { mountTerminal, flushRaf } = terminalMountHarness();
