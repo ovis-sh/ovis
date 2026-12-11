@@ -46,7 +46,7 @@ describe("WebSocket clients the host opens", () => {
     const code = ofRoles([host], "**/*.{ts,mjs,js}").filter((file) => !isTestCode(file));
     expect(code.length).toBeGreaterThan(0);
     const offenders = code.flatMap((file) => unguardedHandlers(file, read(file)));
-    fail(offenders, "wrap the handler in socketHandler(handler, failed) from apps/host/platform/socket-handler.ts, with a `failed` that ends this connection (for another PC: marks it lost)");
+    fail(offenders, `wrap the handler in socketHandler(handler, failed) from ${host}/platform/socket-handler.ts, with a failed callback that ends this connection (for another PC: marks it lost)`);
   });
 
   it("finds an unguarded handler of each form, and leaves guarded ones, cleared ones and other files alone", () => {

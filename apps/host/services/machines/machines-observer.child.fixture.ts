@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { CompletionTracker } from "../../panes/completion.ts";
+import { jsonResponse } from "../../platform/http.ts";
 import type { PushService } from "../notify/push-payload.ts";
 import { MachineManager } from "./machines.ts";
 
@@ -25,7 +26,7 @@ const bridge = Bun.serve({
   fetch(request, server) {
     if (new URL(request.url).pathname === "/ws") return server.upgrade(request) ? undefined : new Response(null, { status: 400 });
     // the first read answers and later ones never do: what this server knows of the PC after it comes from the frames alone
-    if (reads++ === 0) return Response.json({ snapshot });
+    if (reads++ === 0) return jsonResponse({ snapshot });
     return new Promise<Response>(() => {});
   },
   websocket: {
