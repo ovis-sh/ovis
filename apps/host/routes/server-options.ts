@@ -98,7 +98,7 @@ export type ServerOptions = {
   pendingStartTimeoutMs?: number;
   piReceiptLimit?: number;
   alertTiming?: Partial<AlertTiming>;
-  /** accept plain-http loopback push endpoints (apps/host/services/notify/push.ts); only tests delivering to push.fake.ts set it */
+  /** accept plain-http loopback push endpoints (apps/host/services/notify/push-payload.ts); only tests delivering to push.fake.ts set it */
   pushLoopbackHttp?: boolean;
   desktopActivity?: boolean;
   /** Step 2 defaults to on unless OVIS_ACCOUNT_OPENS_ALL=0; screen proof (apps/host/account/local-confirm.ts) exists only with it. */

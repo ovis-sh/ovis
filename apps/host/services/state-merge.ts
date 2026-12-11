@@ -10,7 +10,7 @@
  * closed, empty one marked incomplete: its missing devices are never read as revoked.
  *
  * Push subscriptions go to the dir in use only, each taken over once, with the key pair it was made
- * for (push.ts PUSH_EXTRA_KEYS).
+ * for (push-payload.ts PUSH_EXTRA_KEYS).
  */
 import { createHash } from "node:crypto";
 import { lstatSync, copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";

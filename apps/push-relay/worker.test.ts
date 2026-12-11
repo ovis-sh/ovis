@@ -414,7 +414,7 @@ describe("push relay: pushes", () => {
     expect((await r.handle(request)).status).toBe(201);
   });
 
-  test("passes on a body of the size a PC counts on (apps/host/services/notify/push.ts RELAY_MAX_BODY_BYTES), and refuses one byte more", async () => {
+  test("passes on a body of the size a PC counts on (apps/host/services/notify/push-payload.ts RELAY_MAX_BODY_BYTES), and refuses one byte more", async () => {
     const endpoint = await register(r);
     const { headers } = pushRequest(endpoint);
     const send = (size: number) => r.handle(new Request(endpoint, { method: "POST", headers, body: new Uint8Array(size) }));
