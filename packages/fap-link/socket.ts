@@ -20,7 +20,8 @@ export type Unavailable = "bad_command" | "not_installed" | "runtime_missing" | 
 export type SocketErrorCode = 3 | 101 | 102 | 103 | 104;
 
 /** The child's hello as this socket offers it: `ops` cut to the offered ones, `access` at most "operate" ("read" or "operate"). */
-export interface SocketHello extends Hello {
+export interface SocketHello extends Omit<Hello, "access"> {
+  readonly access: "read" | "operate";
   readonly wire: FapWire;
   readonly secrets?: boolean;
 }

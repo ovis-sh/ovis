@@ -48,6 +48,7 @@ export interface FapSocketOptions {
   readonly hub?: Link;
   readonly machines?: FapMachineLookup | null;
   readonly windowCredential?: boolean;
+  readonly bridgeAuthorized?: boolean;
   readonly relayOptions?: Pick<FapRelayOptions, "openSocket" | "connectTimeoutMs">;
 }
 
@@ -72,6 +73,7 @@ export type HandoffLauncher = (request: HandoffLaunchRequest) => Promise<Handoff
 
 export interface FapHandoffOptions {
   readonly hub: ThreadHub;
+  readonly bridgeAuthorized?: boolean;
   readonly launchTerminal?: HandoffLauncher;
   readonly codexHome?: string;
   readonly resolveEndpoints?: (info: HandoffThreadInfo) => HandoffOptions | Promise<HandoffOptions>;
@@ -79,12 +81,14 @@ export interface FapHandoffOptions {
 
 /**
  * Who may reach this PC's agent link:
+ * - Authenticated SSH/bridge peer (`bridgeAuthorized`): allowed (`operate` by default, or `read` with `?mode=read`).
  * - Unauthenticated (`level === "none"`): refused `401 unauthorized`.
  * - Open LAN or Portal visitors (`via === "open" | "portal"`): refused `403 owner_only` even with drive.
  * - Owner (`ownerAccess(access)`): allowed (`operate` by default, or `read` with `?mode=read`).
  * - Paired watch device (`access.role === "watch"`, neither open nor Portal): allowed in strict `read` mode.
  */
-export function fapRefusal(access: Access): { status: 401 | 403; code: "unauthorized" | "owner_only"; message: string } | null {
+export function fapRefusal(access: Access, bridgeAuthorized = false): { status: 401 | 403; code: "unauthorized" | "owner_only"; message: string } | null {
+  if (bridgeAuthorized) return null;
   if (access.level === "none") return { status: 401, code: "unauthorized", message: "pair this device, or use the token" };
   if (access.via === "open" || access.via === "portal") {
     return { status: 403, code: "owner_only", message: "Only this PC's owner can use its agent link" };
@@ -95,9 +99,9 @@ export function fapRefusal(access: Access): { status: 401 | 403; code: "unauthor
 }
 
 /** Resolves the `/ws/fap` session mode for an authorized caller, or null if refused. */
-export function fapSessionMode(access: Access, url?: URL): SessionMode | null {
-  if (fapRefusal(access) !== null) return null;
-  if (ownerAccess(access)) return url?.searchParams.get("mode") === "read" ? "read" : "operate";
+export function fapSessionMode(access: Access, url?: URL, bridgeAuthorized = false): SessionMode | null {
+  if (fapRefusal(access, bridgeAuthorized) !== null) return null;
+  if (bridgeAuthorized || ownerAccess(access)) return url?.searchParams.get("mode") === "read" ? "read" : "operate";
   return "read";
 }
 
@@ -124,14 +128,16 @@ export function handleFapSocket(
   bridgeOrOptions?: Link | FapSocketOptions,
 ): Response | undefined | Promise<Response | undefined> {
   if (!sameOrigin(request)) return new Response("invalid origin", { status: 403 });
-  const refusal = fapRefusal(access);
+  const options: FapSocketOptions = isLink(bridgeOrOptions) ? { hub: bridgeOrOptions } : (bridgeOrOptions ?? {});
+  const bridgeAuthorized = options.bridgeAuthorized === true;
+  const refusal = fapRefusal(access, bridgeAuthorized);
   if (refusal !== null) return jsonResponse({ error: { code: refusal.code, message: refusal.message } }, refusal.status);
   const url = new URL(request.url);
-  const mode = fapSessionMode(access, url) ?? "read";
-  const options: FapSocketOptions = isLink(bridgeOrOptions) ? { hub: bridgeOrOptions } : (bridgeOrOptions ?? {});
+  const mode = fapSessionMode(access, url, bridgeAuthorized) ?? "read";
   const machineId = url.searchParams.get("machine_id");
 
   if (machineId !== null && machineId !== "local") {
+    if (access.level === "none") return jsonResponse({ error: { code: "unauthorized", message: "pair this device, or use the token" } }, 401);
     const machines = options.machines;
     if (machines === null || machines === undefined) {
       return jsonResponse({ error: { code: "unsupported", message: "The agent link is this PC's own" } }, 400);
@@ -342,6 +348,7 @@ async function defaultHandoffLauncher(request: HandoffLaunchRequest): Promise<Ha
       const pane = await paneSplit(request.paneId!, request.direction ?? "right", false, undefined, {
         cwd: plan.cwd,
         argv: plan.argv,
+        ...(plan.env === undefined ? {} : { env: plan.env }),
         labels: plan.labels,
       });
       return {
@@ -353,9 +360,10 @@ async function defaultHandoffLauncher(request: HandoffLaunchRequest): Promise<Ha
   }
 }
 
-function ownerMutationRefusal(request: Request, access: Access): Response | null {
+function ownerMutationRefusal(request: Request, access: Access, bridgeAuthorized = false): Response | null {
   if (request.method !== "POST") return jsonResponse({ error: { code: "method_not_allowed", message: "Use POST" } }, 405);
   if (!sameOrigin(request)) return jsonResponse({ error: { code: "invalid_origin", message: "Use controls from this app" } }, 403);
+  if (bridgeAuthorized) return null;
   if (access.level === "none") return jsonResponse({ error: { code: "unauthorized", message: "pair this device, or use the token" } }, 401);
   if (!ownerAccess(access)) return jsonResponse({ error: { code: "owner_only", message: "Only this PC's owner can manage FAP terminal handoffs" } }, 403);
   return null;
@@ -367,7 +375,7 @@ function ownerMutationRefusal(request: Request, access: Access): Response | null
  * takeover write-lock when `plan.requiresLock` is set.
  */
 export async function handleFapHandoffTerminal(request: Request, access: Access, options: FapHandoffOptions): Promise<Response> {
-  const denied = ownerMutationRefusal(request, access);
+  const denied = ownerMutationRefusal(request, access, options.bridgeAuthorized === true);
   if (denied !== null) return denied;
 
   let raw: unknown;
@@ -487,8 +495,8 @@ export async function handleFapHandoffTerminal(request: Request, access: Access,
 }
 
 /** `POST /api/fap/release-handoff`: unlocks a FAP thread write-lock by thread id and/or pane id. */
-export async function handleFapReleaseHandoff(request: Request, access: Access, hub: ThreadHub): Promise<Response> {
-  const denied = ownerMutationRefusal(request, access);
+export async function handleFapReleaseHandoff(request: Request, access: Access, hub: ThreadHub, bridgeAuthorized = false): Promise<Response> {
+  const denied = ownerMutationRefusal(request, access, bridgeAuthorized);
   if (denied !== null) return denied;
 
   let raw: unknown;

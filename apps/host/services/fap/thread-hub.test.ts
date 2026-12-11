@@ -272,11 +272,12 @@ describe("ThreadHub lazy active-only multiplexer", () => {
     const upstream = fakeLink();
     const hub = createThreadHub(upstream.link);
 
-    const sub1 = hub.subscribe({ thread: "t-fan", vocabulary: 2 })[Symbol.asyncIterator]();
-    const sub2 = hub.subscribe({ thread: "t-fan", vocabulary: 1 })[Symbol.asyncIterator]();
+    const sub1 = hub.subscribe({ thread: "t-fan", vocabulary: 2, until_idle: true })[Symbol.asyncIterator]();
+    const sub2 = hub.subscribe({ thread: "t-fan", vocabulary: 1, until_idle: true })[Symbol.asyncIterator]();
     await upstream.waitForStreams(1);
     expect(upstream.streams).toHaveLength(1);
     const stream = upstream.streams[0]!;
+    expect(stream.params.until_idle).toBe(true);
 
     stream.push({ kind: "cursor", seq: 0 });
     stream.push({ kind: "turn_started", seq: 1, turn_id: "turn-a", at: "2026-01-01T00:00:00Z", model: "codex" });
@@ -287,14 +288,14 @@ describe("ThreadHub lazy active-only multiplexer", () => {
     expect((await sub1.next()).value).toMatchObject({ kind: "message", v: 2, seq: 2 });
 
     // A mid-stream joiner with replay gets buffered events without opening a second upstream stream.
-    const sub3 = hub.subscribe({ thread: "t-fan", replay: true, vocabulary: 2 })[Symbol.asyncIterator]();
+    const sub3 = hub.subscribe({ thread: "t-fan", replay: true, vocabulary: 2, until_idle: true })[Symbol.asyncIterator]();
     expect(upstream.streams).toHaveLength(1);
     expect((await sub3.next()).value).toEqual({ kind: "cursor", seq: 0 });
     expect((await sub3.next()).value).toMatchObject({ kind: "turn_started", seq: 1 });
     expect((await sub3.next()).value).toMatchObject({ kind: "message", seq: 2 });
 
-    // Live joiner gets a cursor at lastSeq and then subsequent live events.
-    const sub4 = hub.subscribe({ thread: "t-fan", vocabulary: 2 })[Symbol.asyncIterator]();
+    // Live joiner with until_idle: true gets a cursor at lastSeq and then subsequent events until idle.
+    const sub4 = hub.subscribe({ thread: "t-fan", vocabulary: 2, until_idle: true })[Symbol.asyncIterator]();
     expect((await sub4.next()).value).toEqual({ kind: "cursor", seq: 2 });
 
     stream.push({ kind: "turn_ended", seq: 3, turn_id: "turn-a", at: "2026-01-01T00:00:02Z", status: "success", response: "ok" });
@@ -376,7 +377,7 @@ describe("ThreadHub lazy active-only multiplexer", () => {
     expect(children).toHaveLength(0);
 
     const seen: Delivered[] = [];
-    for await (const event of hub.subscribe({ thread: "00000000-0000-7000-8000-0000000000c1", replay: true })) {
+    for await (const event of hub.subscribe({ thread: "00000000-0000-7000-8000-0000000000c1", replay: true, until_idle: true })) {
       seen.push(event);
     }
     expect(seen.map((event) => event.kind)).toEqual(["cursor", "turn_started", "assistant", "turn_ended"]);
@@ -462,6 +463,126 @@ describe("ThreadHub lazy active-only multiplexer", () => {
     await expect(it2.next()).rejects.toThrow("lost");
     await stream.closed;
     expect(hub.activeCount()).toBe(0);
+    await hub.close();
+  });
+
+  it("keeps until_idle: false subscribers open across idle and delivers subsequent turns after thread_send", async () => {
+    const upstream = fakeLink();
+    const hub = createThreadHub(upstream.link);
+
+    const liveIt = hub.subscribe({ thread: "t-live", until_idle: false, replay: true })[Symbol.asyncIterator]();
+    await upstream.waitForStreams(1);
+    const stream = upstream.streams[0]!;
+    expect(stream.params).toMatchObject({ thread: "t-live", until_idle: false, vocabulary: 2, replay: true });
+
+    // Co-attached until_idle: true subscriber ends on idle while the live subscriber stays open.
+    const onceIt = hub.subscribe({ thread: "t-live", until_idle: true })[Symbol.asyncIterator]();
+    expect(upstream.streams).toHaveLength(1);
+
+    stream.push({ kind: "cursor", seq: 4 });
+    stream.push({ kind: "idle" });
+
+    expect((await liveIt.next()).value).toEqual({ kind: "cursor", seq: 4 });
+    expect((await liveIt.next()).value).toEqual({ kind: "idle" });
+
+    expect((await onceIt.next()).value).toEqual({ kind: "cursor", seq: 4 });
+    expect((await onceIt.next()).value).toEqual({ kind: "idle" });
+    expect((await onceIt.next()).done).toBe(true);
+    expect(stream.isClosed()).toBe(false);
+
+    // Subsequent thread_send reuses the open upstream and delivers the new turn to the live subscriber.
+    expect(await hub.call("thread_send", { thread: "t-live", message: "next turn" })).toEqual({
+      kind: "ok",
+      thread: "t-live",
+      turn_id: "turn-2",
+    });
+    expect(upstream.streams).toHaveLength(1);
+
+    stream.push({ kind: "turn_started", seq: 5, turn_id: "turn-2", at: "2026-01-01T00:00:05Z", model: "codex" });
+    stream.push({ kind: "assistant", seq: 6, turn_id: "turn-2", at: "2026-01-01T00:00:06Z", text: "answer" });
+    stream.push({ kind: "turn_ended", seq: 7, turn_id: "turn-2", at: "2026-01-01T00:00:07Z", status: "success", response: "answer" });
+
+    expect((await liveIt.next()).value).toMatchObject({ kind: "turn_started", seq: 5, turn_id: "turn-2" });
+    expect((await liveIt.next()).value).toMatchObject({ kind: "assistant", seq: 6, text: "answer" });
+    expect((await liveIt.next()).value).toMatchObject({ kind: "turn_ended", seq: 7, status: "success" });
+
+    // Closing the last live subscriber on an idle thread tears down upstream immediately (even without a second idle event).
+    await liveIt.return?.();
+    await stream.closed;
+    expect(stream.isClosed()).toBe(true);
+    await hub.close();
+  });
+
+  it("ends until_idle: true subscribers on idle and releases upstream when no live subscriber exists", async () => {
+    const upstream = fakeLink();
+    const hub = createThreadHub(upstream.link);
+
+    const sub = hub.subscribe({ thread: "t-once", until_idle: true })[Symbol.asyncIterator]();
+    await upstream.waitForStreams(1);
+    const stream = upstream.streams[0]!;
+    expect(stream.params.until_idle).toBe(true);
+
+    stream.push({ kind: "cursor", seq: 1 });
+    stream.push({ kind: "idle" });
+
+    expect((await sub.next()).value).toEqual({ kind: "cursor", seq: 1 });
+    expect((await sub.next()).value).toEqual({ kind: "idle" });
+    expect((await sub.next()).done).toBe(true);
+    await stream.closed;
+    expect(stream.isClosed()).toBe(true);
+    await hub.close();
+  });
+
+  it("seamlessly upgrades a host-tracked until_idle: true stream when a live subscriber joins before idle", async () => {
+    const upstream = fakeLink();
+    const hub = createThreadHub(upstream.link);
+
+    expect(await hub.call("thread_send", { thread: "t-upgrade", message: "first" })).toMatchObject({ kind: "ok" });
+    await upstream.waitForStreams(1);
+    const first = upstream.streams[0]!;
+    expect(first.params.until_idle).toBe(true);
+
+    let markStarted: () => void = () => undefined;
+    const turnStarted = new Promise<void>((resolve) => { markStarted = resolve; });
+    const unsub = hub.onNotice((notice) => {
+      if (notice.kind === "turn_started" && notice.thread === "t-upgrade") markStarted();
+    });
+
+    first.push({ kind: "cursor", seq: 10 });
+    first.push({ kind: "turn_started", seq: 11, turn_id: "turn-2", at: "2026-01-01T00:00:00Z", model: "codex" });
+    await turnStarted;
+    unsub();
+
+    // Live subscriber joins mid-turn while upstream was opened with until_idle: true.
+    const liveAbort = new AbortController();
+    const liveIt = hub.subscribe({ thread: "t-upgrade", until_idle: false, signal: liveAbort.signal })[Symbol.asyncIterator]();
+    expect((await liveIt.next()).value).toEqual({ kind: "cursor", seq: 11 });
+
+    first.push({ kind: "turn_ended", seq: 12, turn_id: "turn-2", at: "2026-01-01T00:00:01Z", status: "success", response: "first done" });
+    first.push({ kind: "idle" });
+
+    expect((await liveIt.next()).value).toMatchObject({ kind: "turn_ended", seq: 12 });
+    expect((await liveIt.next()).value).toEqual({ kind: "idle" });
+
+    // First upstream closes and ThreadHub seamlessly opens a live until_idle: false upstream resuming from seq 13.
+    await first.closed;
+    await upstream.waitForStreams(2);
+    const second = upstream.streams[1]!;
+    expect(second.params).toMatchObject({ thread: "t-upgrade", until_idle: false, from_seq: 13 });
+
+    // Initial cursor on the reopened upstream is suppressed so the live subscriber sees the next turn cleanly.
+    second.push({ kind: "cursor", seq: 12 });
+    second.push({ kind: "turn_started", seq: 13, turn_id: "turn-3", at: "2026-01-01T00:00:02Z", model: "codex" });
+    second.push({ kind: "turn_ended", seq: 14, turn_id: "turn-3", at: "2026-01-01T00:00:03Z", status: "success", response: "second done" });
+
+    expect((await liveIt.next()).value).toMatchObject({ kind: "turn_started", seq: 13, turn_id: "turn-3" });
+    expect((await liveIt.next()).value).toMatchObject({ kind: "turn_ended", seq: 14, turn_id: "turn-3" });
+
+    // Aborting the last live subscriber on an idle thread tears down upstream immediately.
+    liveAbort.abort();
+    expect((await liveIt.next()).done).toBe(true);
+    await second.closed;
+    expect(second.isClosed()).toBe(true);
     await hub.close();
   });
 });

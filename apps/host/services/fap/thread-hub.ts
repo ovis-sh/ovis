@@ -93,6 +93,7 @@ const DEFAULT_SUBSCRIBER_QUEUE = 1024;
 
 interface Subscriber {
   readonly vocabulary: EventVocabulary;
+  readonly untilIdle: boolean;
   readonly queue: Delivered[];
   wake: (() => void) | undefined;
   done: boolean;
@@ -107,6 +108,7 @@ interface ThreadEntry {
   readonly pendingRequests: Set<string>;
   upstream: Promise<void> | undefined;
   upstreamStop: AbortController | undefined;
+  upstreamUntilIdle: boolean;
   hostTracked: boolean;
   inTurn: boolean;
   active: boolean;
@@ -143,12 +145,13 @@ function eventSeq(event: Delivered): number | undefined {
 }
 
 /**
- * Lazy, active-only upstream `Link.subscribe` multiplexer.
+ * Lazy upstream `Link.subscribe` multiplexer.
  *
  * Starts nothing on construction (never spawns `link serve` at host boot). Tracks threads only when `thread_create`,
- * `thread_send`, or a client `subscribe` occurs, keeping at most one upstream `until_idle: true, vocabulary: 2`
- * subscription per active thread and releasing it immediately when `until_idle` ends and no subscribers remain so
- * `Bridge`'s quiet timer can retire `link serve` cleanly.
+ * `thread_send`, or a client `subscribe` occurs, keeping at most one upstream `vocabulary: 2` subscription per thread.
+ * Uses `until_idle: true` when only host tracking or `until_idle: true` subscribers are attached so upstream ends on
+ * idle; uses `until_idle: false` while any live subscriber (`until_idle !== true`) is attached and tears down upstream
+ * immediately once the last live subscriber disconnects on an idle thread so `Bridge`'s quiet timer retires `link serve`.
  */
 export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}): ThreadHub {
   const maxBufferEvents = options.maxBufferEvents ?? DEFAULT_BUFFER_EVENTS;
@@ -211,6 +214,7 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
       pendingRequests: new Set(),
       upstream: undefined,
       upstreamStop: undefined,
+      upstreamUntilIdle: true,
       hostTracked: false,
       inTurn: false,
       active: false,
@@ -271,6 +275,7 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
           ...(event.error === undefined ? {} : { error: event.error }),
         });
         syncActive(entry);
+        if (!entry.active && !entry.upstreamUntilIdle) entry.hostTracked = false;
         return;
       }
       case "request": {
@@ -306,6 +311,7 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
             outcome: typeof event.outcome === "string" ? event.outcome : "answered",
           });
           syncActive(entry);
+          if (!entry.active && !entry.upstreamUntilIdle) entry.hostTracked = false;
         }
         return;
       }
@@ -319,13 +325,26 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
     }
   };
 
-  const ensureUpstream = (entry: ThreadEntry, seed: Omit<SubscribeParams, "thread" | "signal" | "until_idle" | "vocabulary"> = {}): void => {
+  const hasLiveSubscribers = (entry: ThreadEntry): boolean => {
+    for (const sub of entry.subscribers) {
+      if (!sub.untilIdle) return true;
+    }
+    return false;
+  };
+
+  const ensureUpstream = (
+    entry: ThreadEntry,
+    seed: Omit<SubscribeParams, "thread" | "signal" | "until_idle" | "vocabulary"> = {},
+    suppressInitialCursor = false,
+  ): void => {
     if (closed || entry.upstream !== undefined) return;
     const stop = new AbortController();
+    const untilIdle = !hasLiveSubscribers(entry);
     entry.upstreamStop = stop;
+    entry.upstreamUntilIdle = untilIdle;
     const subParams: SubscribeParams = {
       thread: entry.thread,
-      until_idle: true,
+      until_idle: untilIdle,
       vocabulary: 2,
       signal: stop.signal,
       ...(seed.from_seq === undefined ? {} : { from_seq: seed.from_seq }),
@@ -338,20 +357,47 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
       const iterator = upstream.subscribe(subParams)[Symbol.asyncIterator]();
       let streamError: unknown;
       let hasStreamError = false;
+      let reopenAsLive = false;
+      let skipCursor = suppressInitialCursor;
       try {
         while (!stop.signal.aborted && !closed) {
           const next = await iterator.next();
-          if (next.done) break;
+          if (next.done || stop.signal.aborted || closed) break;
           const event = next.value;
           recordAndNotify(entry, event);
+          if (skipCursor && event.kind === "cursor") {
+            skipCursor = false;
+            continue;
+          }
+          skipCursor = false;
           for (const sub of [...entry.subscribers]) {
             pushToSubscriber(sub, event);
             if (sub.done && sub.hasError) entry.subscribers.delete(sub);
           }
           if (event.kind === "idle") {
-            // Reached idle under `until_idle: true`: release upstream immediately.
+            for (const sub of [...entry.subscribers]) {
+              if (sub.untilIdle) {
+                sub.done = true;
+                sub.wake?.();
+                entry.subscribers.delete(sub);
+              }
+            }
+            if (!hasLiveSubscribers(entry)) {
+              // Reached idle with no live subscriber remaining: release upstream immediately.
+              break;
+            }
+            if (entry.upstreamUntilIdle) {
+              // Upstream was opened with `until_idle: true` before a live subscriber joined: seamlessly reopen live.
+              reopenAsLive = true;
+              break;
+            }
+          } else if (!entry.upstreamUntilIdle && !entry.active && !entry.hostTracked && entry.subscribers.size === 0) {
+            // All subscribers disconnected from a live stream and the active turn has ended: release upstream.
             break;
           }
+        }
+        if (!reopenAsLive && entry.upstreamUntilIdle && !stop.signal.aborted && !closed && hasLiveSubscribers(entry)) {
+          reopenAsLive = true;
         }
       } catch (error) {
         if (!stop.signal.aborted && !closed) {
@@ -372,17 +418,21 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
           entry.pendingRequests.clear();
           syncActive(entry);
         }
-        for (const sub of entry.subscribers) {
-          if (hasStreamError && !sub.hasError) {
-            sub.hasError = true;
-            sub.error = streamError;
+        if (reopenAsLive && !closed && !hasStreamError && hasLiveSubscribers(entry)) {
+          ensureUpstream(entry, entry.lastSeq === undefined ? {} : { from_seq: entry.lastSeq + 1 }, true);
+        } else {
+          for (const sub of entry.subscribers) {
+            if (hasStreamError && !sub.hasError) {
+              sub.hasError = true;
+              sub.error = streamError;
+            }
+            sub.done = true;
+            sub.wake?.();
           }
-          sub.done = true;
-          sub.wake?.();
-        }
-        entry.subscribers.clear();
-        if (threads.get(entry.thread) === entry) {
-          threads.delete(entry.thread);
+          entry.subscribers.clear();
+          if (threads.get(entry.thread) === entry) {
+            threads.delete(entry.thread);
+          }
         }
       }
     })();
@@ -512,6 +562,7 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
           const entry = getOrCreateEntry(params.thread);
           const sub: Subscriber = {
             vocabulary: params.vocabulary ?? 2,
+            untilIdle: params.until_idle === true,
             queue: [],
             wake: undefined,
             done: false,

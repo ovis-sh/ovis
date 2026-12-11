@@ -1,13 +1,16 @@
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Delivered, Json, Link, Result, SubscribeParams } from "../../../packages/fap-link/link.ts";
+import * as herdrClient from "../herdr/client.ts";
 import { createServer, type ServerInstance } from "../index.ts";
+import * as runtimeCapabilities from "../runtime/capabilities.ts";
 import type { Access } from "../services/access/access.ts";
 import { hostBridge } from "../services/fap/bridge.ts";
 import { createThreadHub } from "../services/fap/thread-hub.ts";
+import type { MachineManager } from "../services/machines/machines.ts";
 import { dispatchMutationRegistered } from "./dispatch-routes.ts";
 import {
   FAP_HANDOFF_TERMINAL_PATH,
@@ -21,6 +24,7 @@ import {
   type HandoffLaunchRequest,
   MAX_SESSIONS,
 } from "./fap-routes.ts";
+import { handleMachineRequest, MACHINE_PROXY_PATH } from "./machine-api.ts";
 
 const fake = fileURLToPath(new URL("../services/fap/link-serve.fake.ts", import.meta.url));
 const stateDir = mkdtempSync(join(tmpdir(), "ovis-fap-route-"));
@@ -476,6 +480,218 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
     } finally {
       await handoffApp.stop();
       rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("authorizes SSH bridgeToken on /ws/fap and handoff routes, proxies /api/machines/:id/fap/* for owner only, and allows /api/machines/local/fap/*", async () => {
+    expect(MACHINE_PROXY_PATH.test("fap/handoff-terminal")).toBe(true);
+    expect(MACHINE_PROXY_PATH.test("fap/release-handoff")).toBe(true);
+    expect(MACHINE_PROXY_PATH.test("usage")).toBe(true);
+    expect(MACHINE_PROXY_PATH.test("pane/conversation/search")).toBe(true);
+
+    expect(fapRefusal({ level: "none", reason: "token_required" }, true)).toBeNull();
+    expect(fapSessionMode({ level: "none", reason: "token_required" }, new URL("http://127.0.0.1/ws/fap"), true)).toBe("operate");
+    expect(fapSessionMode({ level: "none", reason: "token_required" }, new URL("http://127.0.0.1/ws/fap?mode=read"), true)).toBe("read");
+
+    const tmp = mkdtempSync(join(tmpdir(), "ovis-fap-remote-"));
+    const { link } = fakeLink({
+      "t-remote": { thread: "t-remote", harness: "claude", session_id: "claude-r1", cwd: "/tmp/remote", status: "idle" },
+    });
+    const hub = createThreadHub(link);
+    const bridgeToken = "ssh-remote-bridge-token";
+    const remoteApp = createServer({
+      port: 0,
+      hostname: "127.0.0.1",
+      stateDir: join(tmp, "remote-state"),
+      token: "remote-owner-token",
+      bridgeToken,
+      tailscaleOwner: null,
+      machines: true,
+      sidecar: false,
+      fapHub: hub,
+      fapHandoffLauncher: async (req) => ({
+        workspaceId: req.workspaceId ?? "ws-remote",
+        tabId: req.tabId ?? "tab-remote",
+        paneId: "pane-remote-1",
+      }),
+    });
+
+    try {
+      // 1. Direct SSH bridgeToken connects to /ws/fap in operate and ?mode=read modes.
+      const Socket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket;
+      const openBridgeWs = async (path: string) => {
+        const ws = new Socket(`ws://127.0.0.1:${remoteApp.port}${path}`, { headers: { authorization: `Bearer ${bridgeToken}` } });
+        await new Promise<void>((resolve, reject) => {
+          const deadline = setTimeout(() => reject(new Error("bridge ws timeout")), 5_000);
+          ws.addEventListener("open", () => { clearTimeout(deadline); resolve(); }, { once: true });
+          ws.addEventListener("error", () => { clearTimeout(deadline); reject(new Error("bridge ws error")); }, { once: true });
+        });
+        return ws;
+      };
+
+      const opWs = await openBridgeWs("/ws/fap");
+      expect(await ask(opWs, { jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } }))
+        .toMatchObject({ id: 1, result: { access: "operate" } });
+      opWs.close();
+
+      const readWs = await openBridgeWs("/ws/fap?mode=read");
+      expect(await ask(readWs, { jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } }))
+        .toMatchObject({ id: 1, result: { access: "read" } });
+      readWs.close();
+
+      // 2. /api/machines/:id/fap/* via handleMachineRequest: non-owner drive visitor refused 403 owner_only; owner succeeds via SSH bridgeToken.
+      const fakeManager = {
+        endpoint: (id: string) => id === "pc-ssh" ? { url: `http://127.0.0.1:${remoteApp.port}`, token: bridgeToken } : undefined,
+        ownWindowDrives: () => false,
+        trackTerminal: () => () => {},
+        list: () => [{ id: "pc-ssh", kind: "ssh" }],
+        retryNow: () => {},
+      } as unknown as MachineManager;
+
+      const localOrigin = "http://127.0.0.1:7317";
+      const makeMachinePost = (path: string, body: unknown) =>
+        new Request(`${localOrigin}/api/machines/pc-ssh/${path}`, {
+          method: "POST",
+          headers: { origin: localOrigin, "content-type": "application/json", "x-herdr-machine": "1" },
+          body: JSON.stringify(body),
+        });
+
+      const nonOwnerRes = await handleMachineRequest(
+        makeMachinePost("fap/handoff-terminal", { thread: "t-remote", mode: "takeover" }),
+        fakeManager, undefined, undefined, false, undefined, undefined, undefined, undefined,
+        false, // non-owner drive visitor (e.g. open LAN or Portal)
+      );
+      expect(nonOwnerRes.status).toBe(403);
+      expect(await nonOwnerRes.json()).toMatchObject({ error: { code: "owner_only" } });
+      expect(hub.isWriteLocked("t-remote")).toBe(false);
+
+      const ownerHandoffRes = await handleMachineRequest(
+        makeMachinePost("fap/handoff-terminal", { thread: "t-remote", mode: "takeover" }),
+        fakeManager, undefined, undefined, false, undefined, undefined, undefined, undefined,
+        true,
+      );
+      expect(ownerHandoffRes.status).toBe(200);
+      expect(await ownerHandoffRes.json()).toMatchObject({
+        ok: true,
+        paneId: "pane-remote-1",
+        mode: "takeover",
+        requiresLock: true,
+      });
+      expect(hub.lockedPaneOf("t-remote")).toBe("pane-remote-1");
+
+      const nonOwnerReleaseRes = await handleMachineRequest(
+        makeMachinePost("fap/release-handoff", { thread: "t-remote" }),
+        fakeManager, undefined, undefined, false, undefined, undefined, undefined, undefined,
+        false,
+      );
+      expect(nonOwnerReleaseRes.status).toBe(403);
+      expect(await nonOwnerReleaseRes.json()).toMatchObject({ error: { code: "owner_only" } });
+      expect(hub.isWriteLocked("t-remote")).toBe(true);
+
+      const ownerReleaseRes = await handleMachineRequest(
+        makeMachinePost("fap/release-handoff", { thread: "t-remote" }),
+        fakeManager, undefined, undefined, false, undefined, undefined, undefined, undefined,
+        true,
+      );
+      expect(ownerReleaseRes.status).toBe(200);
+      expect(await ownerReleaseRes.json()).toEqual({ ok: true, released: true });
+      expect(hub.isWriteLocked("t-remote")).toBe(false);
+
+      // 3. /api/machines/local/fap/* rewrites to local FAP handoff routes for owner with x-herdr-machine: 1.
+      const remoteOrigin = `http://127.0.0.1:${remoteApp.port}`;
+      const localHandoff = await fetch(`${remoteOrigin}/api/machines/local/fap/handoff-terminal`, {
+        method: "POST",
+        headers: {
+          origin: remoteOrigin,
+          "content-type": "application/json",
+          "x-herdr-machine": "1",
+          authorization: "Bearer remote-owner-token",
+        },
+        body: JSON.stringify({ thread: "t-remote", mode: "takeover" }),
+      });
+      expect(localHandoff.status).toBe(200);
+      expect(hub.lockedPaneOf("t-remote")).toBe("pane-remote-1");
+
+      const localRelease = await fetch(`${remoteOrigin}/api/machines/local/fap/release-handoff`, {
+        method: "POST",
+        headers: {
+          origin: remoteOrigin,
+          "content-type": "application/json",
+          "x-herdr-machine": "1",
+          authorization: "Bearer remote-owner-token",
+        },
+        body: JSON.stringify({ thread: "t-remote" }),
+      });
+      expect(localRelease.status).toBe(200);
+      expect(await localRelease.json()).toEqual({ ok: true, released: true });
+      expect(hub.isWriteLocked("t-remote")).toBe(false);
+    } finally {
+      await remoteApp.stop();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("forwards plan.env and direction into paneSplit during default split handoff", async () => {
+    const { link } = fakeLink({
+      "t-split": { thread: "t-split", harness: "claude", session_id: "claude-split", cwd: "/tmp/split", status: "idle" },
+    });
+    const hub = createThreadHub(link);
+    const capSpy = spyOn(runtimeCapabilities, "capabilities").mockReturnValue(runtimeCapabilities.HERDR_CORE);
+    const splitCalls: Parameters<typeof herdrClient.paneSplit>[] = [];
+    const splitSpy = spyOn(herdrClient, "paneSplit").mockImplementation(async (...args) => {
+      splitCalls.push(args);
+      return { workspace_id: "ws-split", tab_id: "tab-split", pane_id: "pane-split-2" } as Awaited<ReturnType<typeof herdrClient.paneSplit>>;
+    });
+
+    try {
+      const origin = "http://127.0.0.1:7317";
+      const response = await handleFapHandoffTerminal(
+        new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
+          method: "POST",
+          headers: { origin, "content-type": "application/json" },
+          body: JSON.stringify({
+            thread: "t-split",
+            mode: "fork",
+            placement: "split",
+            paneId: "pane-root",
+            direction: "down",
+          }),
+        }),
+        { level: "full", via: "token", role: "drive" },
+        {
+          hub,
+          resolveEndpoints: () => ({ env: { FAP_HANDOFF_ENV: "preserved" } }),
+        },
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        ok: true,
+        workspaceId: "ws-split",
+        tabId: "tab-split",
+        paneId: "pane-split-2",
+        mode: "fork",
+      });
+      expect(splitCalls).toHaveLength(1);
+      expect(splitCalls[0]).toEqual([
+        "pane-root",
+        "down",
+        false,
+        undefined,
+        {
+          cwd: "/tmp/split",
+          argv: ["claude", "--resume", "claude-split", "--fork-session"],
+          env: { FAP_HANDOFF_ENV: "preserved" },
+          labels: {
+            "ovis.fap_thread": "t-split",
+            "ovis.fap_harness": "claude",
+            "ovis.handoff_mode": "fork",
+            "ovis.opener": "sdk",
+          },
+        },
+      ]);
+    } finally {
+      splitSpy.mockRestore();
+      capSpy.mockRestore();
     }
   });
 });

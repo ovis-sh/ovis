@@ -69,12 +69,12 @@ const socketPaths: readonly FapSocketPath[] = [
   "/ws/fap",
   "/ws/fap?machine_id=lab",
 ];
-const refusedSocketPaths: readonly FapSocketPath[] = [
-  // @ts-expect-error wrong websocket path
-  "/ws/other",
-  // @ts-expect-error unsupported query parameter
-  "/ws/fap?foo=bar",
+type RefusedSocketContracts = [
+  "/ws/other" extends FapSocketPath ? never : true,
+  "/ws/fap?foo=bar" extends FapSocketPath ? never : true,
+  "full" extends SocketHello["access"] ? never : true,
 ];
+const refusedSocketContracts: RefusedSocketContracts = [true, true, true];
 const socketHellos: readonly SocketHello[] = [
   { link: 1, wire: 1, ops: ["thread_list"], access: "read", preset_ceiling: "read-only" },
   { link: 1, wire: 1, ops: ["thread_send"], access: "operate", preset_ceiling: "accept-edits", secrets: true },
@@ -101,7 +101,7 @@ describe("packages/fap-link", () => {
     expect([...callerFrames, ...hostFrames].every((frame) => frame.jsonrpc === "2.0")).toBe(true);
     expect([...refused, ...refusedHost, noSeq]).toHaveLength(11);
     expect(socketPaths).toHaveLength(2);
-    expect(refusedSocketPaths).toHaveLength(2);
+    expect(refusedSocketContracts).toEqual([true, true, true]);
     expect(socketHellos).toHaveLength(3);
   });
 });

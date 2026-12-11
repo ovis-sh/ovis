@@ -617,7 +617,7 @@ export async function paneSplit(
   direction: SplitPaneDirection,
   focus: boolean,
   socketPath?: string,
-  options?: { cwd?: string; argv?: readonly string[]; labels?: Readonly<Record<string, string>> },
+  options?: { cwd?: string; argv?: readonly string[]; env?: Readonly<Record<string, string>>; labels?: Readonly<Record<string, string>> },
 ): Promise<PaneInfo> {
   const result = await queueHerdrFocus(socketPath, (socket) => herdrRpc<{ pane: PaneInfo }>("pane.split", {
     target_pane_id: paneId,
@@ -625,6 +625,7 @@ export async function paneSplit(
     focus,
     ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
     ...(options?.argv === undefined ? {} : { argv: [...options.argv] }),
+    ...(options?.env === undefined ? {} : { env: { ...options.env } }),
     ...(options?.labels === undefined ? {} : { labels: { ...options.labels } }),
   }, socket));
   return result.pane;

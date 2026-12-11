@@ -231,7 +231,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   // the same server runs the move to herdr-core here for the person on its side (docs/runtime-move.md,
   // "On another PC"); each move route still asks for the app's own header and no query (updateRequestAllowed)
   const bridgeMovePath = RUNTIME_MOVE_ROUTE.test(pathname);
-  const bridgePath = pathname === "/api/bridge" || pathname === "/api/session" || pathname === SESSION_HISTORY_PATH || pathname === SESSION_RESUME_PATH || pathname === "/api/agents" || pathname === "/api/agent-catalog" || pathname === INSTALL_PATH || pathname === SIGN_IN_PATH || pathname === "/api/agent/rename" || pathname === "/api/agent/commands" || pathname === "/api/integrations" || (pathname === "/api/system" && request.method === "GET") || (pathname === "/api/usage/peer" && request.method === "POST") || pathname === "/api/usage/statusline" || pathname === "/api/plugins/actions" || pathname === "/api/plugin/action" || pathname.startsWith("/api/pane/") || pathname.startsWith("/api/workspace/") || pathname.startsWith("/api/worktree/") || pathname.startsWith("/api/tab/") || pathname === "/api/layout/ratio" || pathname.startsWith("/api/fs/") || pathname === "/ws" || bridgeUpdatePath || bridgeMovePath;
+  const bridgePath = pathname === "/api/bridge" || pathname === "/api/session" || pathname === SESSION_HISTORY_PATH || pathname === SESSION_RESUME_PATH || pathname === "/api/agents" || pathname === "/api/agent-catalog" || pathname === INSTALL_PATH || pathname === SIGN_IN_PATH || pathname === "/api/agent/rename" || pathname === "/api/agent/commands" || pathname === "/api/integrations" || (pathname === "/api/system" && request.method === "GET") || (pathname === "/api/usage/peer" && request.method === "POST") || pathname === "/api/usage/statusline" || pathname === "/api/plugins/actions" || pathname === "/api/plugin/action" || pathname.startsWith("/api/pane/") || pathname.startsWith("/api/workspace/") || pathname.startsWith("/api/worktree/") || pathname.startsWith("/api/tab/") || pathname === "/api/layout/ratio" || pathname.startsWith("/api/fs/") || pathname === "/ws" || pathname === FAP_SOCKET_PATH || pathname === FAP_HANDOFF_TERMINAL_PATH || pathname === FAP_RELEASE_HANDOFF_PATH || bridgeUpdatePath || bridgeMovePath;
   const ip = relayPeer === undefined ? ctx.requestIP(request) : null;
   const loopback = ip !== null && isLoopbackAddress(ip.address);
   const forwarded = relayPeer === undefined && cameThroughProxy(request.headers);
@@ -601,7 +601,7 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
     if (pathname.startsWith("/api/machines/local/")) {
       if (!sameOrigin(request) || (request.method !== "GET" && request.headers.get("x-herdr-machine") !== "1")) return jsonResponse({ error: { code: "invalid_origin", message: "Use PC controls from this app" } }, 403);
       pathname = pathname.replace("/api/machines/local/", "/api/");
-      if (!/^\/api\/(session|agents|agent-catalog$|agent-catalog\/(?:install|sign-in)$|integrations|pane\/|workspace\/|worktree\/|tab\/|layout\/ratio$|agent\/(?:rename|commands)$|plugins\/actions$|plugin\/action$|sessions\/(?:history|resume)$)/.test(pathname)) return badRequest("invalid_route", "Unknown PC endpoint");
+      if (!/^\/api\/(session|agents|agent-catalog$|agent-catalog\/(?:install|sign-in)$|integrations|fap\/(?:handoff-terminal|release-handoff)$|pane\/|workspace\/|worktree\/|tab\/|layout\/ratio$|agent\/(?:rename|commands)$|plugins\/actions$|plugin\/action$|sessions\/(?:history|resume)$)/.test(pathname)) return badRequest("invalid_route", "Unknown PC endpoint");
       url.pathname = pathname;
       route.pathname = pathname;
     } else return (async () => {
@@ -682,20 +682,21 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
     setRequestRoute(pathname);
     const deviceId = access.level === "full" ? access.device?.id : undefined;
     return handleFapSocket(request, access, (owner, socketReadOnly = false) =>
-      ctx.upgrade(request, { headers, data: connectionData({ relay: owner, deviceId, readOnly: socketReadOnly, ...(untilRefused ? { untilLock: untilRefused } : {}) }) }),
-      { hub: ctx.services.core.fapHub, machines, windowCredential });
+      ctx.upgrade(request, { headers, data: connectionData({ relay: owner, deviceId, readOnly: socketReadOnly, bridge: bridgeAuthorized, ...(untilRefused ? { untilLock: untilRefused } : {}) }) }),
+      { hub: ctx.services.core.fapHub, machines, windowCredential, bridgeAuthorized });
   }
   if (pathname === FAP_HANDOFF_TERMINAL_PATH) {
     setRequestRoute(pathname);
     return handleFapHandoffTerminal(request, access, {
       hub: ctx.services.core.fapHub,
+      bridgeAuthorized,
       ...(options.fapHandoffLauncher === undefined ? {} : { launchTerminal: options.fapHandoffLauncher }),
       ...(options.codexHome === undefined ? {} : { codexHome: options.codexHome }),
     });
   }
   if (pathname === FAP_RELEASE_HANDOFF_PATH) {
     setRequestRoute(pathname);
-    return handleFapReleaseHandoff(request, access, ctx.services.core.fapHub);
+    return handleFapReleaseHandoff(request, access, ctx.services.core.fapHub, bridgeAuthorized);
   }
   return NO_ROUTE;
 }
