@@ -2235,8 +2235,6 @@ describe("workspace and discovery endpoints", () => {
   }, 20_000);
 
   it("pushes session-changed when a tab, workspace or worktree create answers, not after the collector's debounce", async () => {
-    const counts = async () => { const { workspaces, panes } = await sessionSnapshot(); return { workspaces: workspaces.length, panes: panes.length }; };
-    const before = await counts();
     const repo = mkdtempSync(join(tmpdir(), "ovis-create-push-"));
     const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" });
     expect(git("init", "-q", "-b", "main").exitCode).toBe(0);
@@ -2245,6 +2243,7 @@ describe("workspace and discovery endpoints", () => {
     expect(git("commit", "-q", "-m", "fixture").exitCode).toBe(0);
     const socket = await RecordingSocket.connect(`ws://localhost:${server.port}/ws`);
     const owned: string[] = [];
+    const ownPanes: string[] = [];
     // until no session-changed comes for 700 ms: the collector's debounced one (500 ms after herdr's event) is not the next create's
     const quiet = async (): Promise<void> => {
       const changes = () => socket.seen.filter((frame) => frame.type === "session-changed").length;
@@ -2279,14 +2278,21 @@ describe("workspace and discovery endpoints", () => {
       expect(await pushedOnAnswer("/api/worktree/open", { workspace_id: parent.workspace.workspace_id, path: checkout })).toBeLessThan(250);
     } finally {
       socket.close();
+      const opened = new Set(owned);
+      ownPanes.push(...(await sessionSnapshot()).panes.filter((pane) => opened.has(pane.workspace_id)).map((pane) => pane.pane_id));
       try { await closeTestWorkspaces(owned); }
       finally {
         rmSync(`${repo}-checkouts`, { recursive: true, force: true });
         rmSync(repo, { recursive: true, force: true });
       }
     }
-    // nothing it opened stays in the shared test session
-    expect(await counts()).toEqual(before);
+    // nothing it opened stays in the test session: its own workspaces and their panes, whatever else the session holds
+    const { workspaces, panes } = await sessionSnapshot();
+    expect(ownPanes.length).toBeGreaterThan(0);
+    expect({
+      workspaces: workspaces.filter((workspace) => owned.includes(workspace.workspace_id)).map((workspace) => workspace.workspace_id),
+      panes: panes.filter((pane) => ownPanes.includes(pane.pane_id)).map((pane) => pane.pane_id),
+    }).toEqual({ workspaces: [], panes: [] });
   }, 30_000);
 
   it("says a repository has no commits yet instead of passing git's refusal on", async () => {
