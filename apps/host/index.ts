@@ -41,7 +41,7 @@ import { agentCatalogFor } from "./routes/agent-catalog-routes.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-catalog.ts";
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
-import { coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
+import { coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, heldCoreEndpoint, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
 import { platformProcesses, ResumeReports } from "./agents/resume-report.ts";
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "./agents/opencode/opencode.ts";
 import { processEnvironment } from "./agents/letta/letta-store.ts";
@@ -49,6 +49,7 @@ import { capabilities } from "./runtime/capabilities.ts";
 import { chooseRuntime, runtimeService, type RuntimeChoice, type RuntimeService } from "./herdr-core/runtime-choice.ts";
 import { startChosenRuntime } from "./herdr-core/runtime-start.ts";
 import { moveService, type HcInstaller } from "./services/machines/runtime-move-service.ts";
+import { herdrImportSocket } from "./services/machines/runtime-move.ts";
 import { moveLockPath } from "./services/machines/runtime-move-lock.ts";
 import { bridgePins } from "./herdr-core/pin-label.ts";
 import { herdrCoreFacts, rediscoverHc } from "./herdr-core/discovery.ts";
@@ -713,6 +714,7 @@ export function createServer(
       switching: () => options.runtimeService?.switching?.() ?? false,
       switchRuntime: () => { const answer = options.runtimeService!.request("herdr-core"); return answer.ok ? null : answer.message; },
       ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
+      ...(options.herdrImport ? { importFrom: options.herdrImport } : {}),
     }) : null,
     options, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, windowSecret, bridgeToken, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, peerUsageSync, systemSampler, fontsDir: join(stateDir, "fonts"), voice, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, portalStartup,
     accountMove,
@@ -1002,6 +1004,8 @@ async function startServing(): Promise<void> {
   serverRuntime = profile ? undefined : runtimeService({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), serving: choice.runtime, source: choice.source, detected: choice.detected, ...(fallback ? { fallback } : {}), env: startEnv, core: herdrCoreFacts, accepted: () => launchAccepted, restart: (id) => process.send?.({ type: "runtime-restart", id }) });
   try {
     instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
+      // the desktop app's own server brings herdr's work into its core instead of moving to it
+      ...(process.env["OVIS_DESKTOP_APP"] === "1" ? { herdrImport: { source: () => herdrImportSocket(startEnv), core: heldCoreEndpoint } } : {}),
       launchAccepted: () => launchAccepted,
       ...(serverRuntime ? { runtimeService: serverRuntime } : {}) }),
       portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, siblingStateDir: siblingStateDir(stateDir),

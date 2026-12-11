@@ -407,7 +407,7 @@ await withDemoBrowser({
       // a Nerd icon (1em wide) fitted to its cell: ink in it, none spilt into the next one
       const icon = [inked(await cellPixels(page, 3, 2)), inked(await cellPixels(page, 4, 2))];
       const pictures = [centre(await cellPixels(page, 1, 4)), centre(await cellPixels(page, 11, 4)), centre(await cellPixels(page, 20, 4))];
-      await page.screenshot({ path: evidence ? join(evidence, `webgl2-r04-${name}-${renderer}.png`) : undefined });
+      await page.screenshot(evidence ? { path: join(evidence, `webgl2-r04-${name}-${renderer}.png`) } : {});
       // an IME composition at the cursor: drawn above the text and the hit target there
       await page.locator(`${PANE} .xterm-helper-textarea`).focus();
       const cdp = await page.context().newCDPSession(page);

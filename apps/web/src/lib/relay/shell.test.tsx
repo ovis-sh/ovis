@@ -210,7 +210,7 @@ describe("the hosted shell's front page", () => {
     setShellRoute({ handoff: await prepareHandoff(browser.accountStore, offer, { typed: true }) });
     await mountRelayShell(mountFor({
       entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]),
-      open: async (_offer, options = {}) => {
+      open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {};
         challenges.push(options);
         await options.compare?.(challenges.length === 1 ? "123456" : "654321");
         throw new MuxProtocolError("auth_failed", "fixture declined");
@@ -280,7 +280,7 @@ describe("the hosted shell's front page", () => {
     let listener: ((notice: "pc_suite_off") => void) | undefined;
     await mountRelayShell(mountFor({
       entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]), navigate() {},
-      open: async (_offer, options = {}) => { listener = options.onSecurityNotice; throw new SecurityOfferChangedError("relay"); },
+      open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {}; listener = options.onSecurityNotice; throw new SecurityOfferChangedError("relay"); },
     }));
     last().onPair();
     await until(() => last().state.kind === "offer-changed", "the open");
@@ -330,7 +330,7 @@ describe("the hosted shell's front page", () => {
       createRoot: () => { roots++; return { render(element: ReactElement) { rendered.push(element); }, unmount() {} }; },
       renderApp: () => { apps++; return { render() {}, unmount() {} }; },
       pendingPush: { get: async () => undefined, clear: async () => {} },
-      open: async (_offer, options = {}) => { fatal = options.onFatal; const transport = new Admitted(offer); opened.push(transport); return transport; },
+      open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {}; fatal = options.onFatal; const transport = new Admitted(offer); opened.push(transport); return transport; },
     }));
     expect(last().accountProviders).toEqual(["github"]);
     const link = new URL(encodeOffer(offer, "https://app.ovis.sh"));
@@ -382,7 +382,7 @@ describe("the hosted shell's front page", () => {
     await mountRelayShell(mountFor({
       entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]), navigate() {},
       accountStore, accountService: SERVICE, accountProviders: ["github"], accountFetch: async () => Response.json({ pcs: [] }),
-      open: async (_offer, options = {}) => { prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
+      open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {}; prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
     }));
     await until(() => last().state.kind === "confirm" && !("account" in last().state), "the signed-out confirm");
     await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
@@ -473,7 +473,7 @@ describe("the hosted shell's front page", () => {
       createRoot: () => ({ render(element: ReactElement) { rendered.push(element); if (shellProps(element).state.kind === "connecting") void accountStore.set("session", session); }, unmount() {} }),
       accountStore, accountService: SERVICE, accountProviders: ["github"], accountFetch: async () => { accountRequests++; return Response.json({ pcs: [] }); },
       renderApp: () => { apps++; return { render() {}, unmount() {} }; }, pendingPush: { get: async () => undefined, clear: async () => {} },
-      open: async (_offer, options = {}) => {
+      open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {};
         prepared.push(options);
         devices.push({ ...offer, device_id: "12".repeat(8), private_key: {} as CryptoKey, public_spki: "device-key", label: "Test phone" });
         return opened;
@@ -511,7 +511,7 @@ describe("the hosted shell's front page", () => {
       entryUrl, store, navigate() {}, shellVersion: "1.0.0", reload: async () => { reloads++; },
       accountStore, accountService: SERVICE, accountProviders: ["github"], accountFetch: async () => { accountRequests++; return Response.json({ pcs: [] }); },
       renderApp: () => { apps++; return { render() {}, unmount() {} }; }, pendingPush: { get: async () => undefined, clear: async () => {} },
-      open: async (_offer, options = {}) => {
+      open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {};
         prepared.push(options);
         if (devices.length === 0) await options.store!.update(offer.server_id, () => ({ ...offer, device_id: "12".repeat(8), private_key: {} as CryptoKey, public_spki: "device-key", label: "Test phone" }));
         const opened = new Newer(offer); transports.push(opened); return opened;
@@ -581,7 +581,7 @@ describe("the hosted shell's front page", () => {
       await mountRelayShell(mountFor({
         entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]), navigate() {},
         accountStore, accountService: SERVICE, accountProviders: ["github"], accountFetch: async (input, init) => { read.push(bearerOf(input, init)); return Response.json({ pcs: [] }); },
-        open: async (_offer, options = {}) => { prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
+        open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {}; prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
       }));
       await until(() => variant() === "unlisted", "the confirm for the first account");
       await accountStore.set("session", sessionOf("b"));
@@ -666,7 +666,7 @@ describe("the hosted shell's front page", () => {
         accountStore, accountService: SERVICE, accountProviders: ["github"],
         accountFetch: async (input, init) => { if ((init?.method ?? (input instanceof Request ? input.method : "GET")) === "PUT") putPcs.push(bearerOf(input, init)); return Response.json({ pcs: [] }); },
         renderApp: () => { apps++; return { render() {}, unmount() {} }; }, pendingPush: { get: async () => undefined, clear: async () => {} },
-        open: async (_offer, options = {}) => {
+        open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {};
           prepared.push(options);
           if (devices.length === 0) devices.push({ ...pc, device_id: "12".repeat(8), private_key: key.private_key, public_spki: key.public_spki, label: "Test phone" });
           const opened = new Admitted(pc); transports.push(opened); return opened;
@@ -699,7 +699,7 @@ describe("the hosted shell's front page", () => {
       await mountRelayShell(mountFor({
         entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]), navigate() {},
         accountStore, accountService: SERVICE, accountProviders: ["github"], accountFetch: () => new Promise<Response>(() => {}),
-        open: async (_offer, options = {}) => { prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
+        open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {}; prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
       }));
       await drain();
       expect(variant()).toBe("checking");
@@ -837,7 +837,7 @@ describe("the hosted shell's front page", () => {
             return Response.json({ pcs: [] });
           },
           renderApp: () => { apps++; return { render() {}, unmount() {} }; }, pendingPush: { get: async () => undefined, clear: async () => {} },
-          open: async (_offer, options = {}) => {
+          open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {};
             prepared.push(options);
             if (devices.length === 0) await options.store!.update(offer.server_id, () => ({ ...offer, device_id: "12".repeat(8), private_key: {} as CryptoKey, public_spki: "device-key", label: "Test phone" }));
             const opened = new Newer(offer); transports.push(opened); return opened;
@@ -911,7 +911,7 @@ describe("the hosted shell's front page", () => {
             return Response.json({ pcs: [] });
           },
           renderApp: () => { apps++; return { render() {}, unmount() {} }; }, pendingPush: { get: async () => undefined, clear: async () => {} },
-          open: async (_offer, options = {}) => {
+          open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {};
             if (hang) { hangs++; return new Promise<RelayTransport>(() => {}); }
             prepared.push(options);
             if (devices.length === 0) await options.store!.update(offer.server_id, () => ({ ...offer, device_id: "12".repeat(8), private_key: {} as CryptoKey, public_spki: "device-key", label: "Test phone" }));
@@ -1006,7 +1006,7 @@ describe("the hosted shell's front page", () => {
       await mountRelayShell(mountFor({
         entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]), navigate() {},
         accountStore, accountService: SERVICE, accountProviders: ["github"], accountFetch: async () => Response.json({ pcs: [] }),
-        open: async (_offer, options = {}) => { prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
+        open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {}; prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
       }));
       await drain();
       expect(variant()).toBe("checking");
@@ -1896,7 +1896,7 @@ describe("the hosted shell's front page", () => {
       const opened: RelayTransport[] = [];
       await mountRelayShell(mountFor({ entryUrl: `https://app.ovis.sh/s/${server_id}/`, store, shellVersion: "1.0.0", navigate() {},
         renderApp: () => { apps++; return { render() {}, unmount() {} }; }, pendingPush: { get: async () => undefined, clear: async () => {} },
-        open: async (offer, options = {}) => { fatal = options.onFatal; const transport = new Admitted(offer); opened.push(transport); return transport; } }));
+        open: async (offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {}; fatal = options.onFatal; const transport = new Admitted(offer); opened.push(transport); return transport; } }));
       await until(() => apps === 1, "the app");
       // the transport signed in again after the PC ended the session, and that sign-in was refused
       fatal!(new MuxProtocolError("account_readd_required", "the PC left its account"));

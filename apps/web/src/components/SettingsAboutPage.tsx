@@ -111,6 +111,8 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
   // whose plan still offers the plain switch
   // until the move's answer comes, a forward step to herdr-core waits on it: it may be the move, never the plain switch
   const moves = !onCore && move.action !== null && (!move.pending || target === "herdr-core");
+  // the desktop app on herdr-core: herdr TUI's row brings its work in, once the server says it is an import
+  const imports = onCore && move.importing && move.action !== null;
   return (
     <SettingsGroup title={title ?? t("Terminal runtime")} section="runtime">
       {(["herdr-core", "herdr"] as const).map((runtime) => {
@@ -122,8 +124,9 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
           <SettingsRow key={runtime} label={name(runtime)} icon={runtime === "herdr-core" ? Box : SquareTerminal}
             description={runtime === "herdr-core" ? t("The Herdr app's core: terminals run with no herdr window open.") : t("herdr's own terminal app: Ovis shows the terminals it runs.")}
             condition={runtime === "herdr-core" && moves ? move.condition
+              : runtime === "herdr" && imports ? move.condition
               : runtime === "herdr" && !onCore && facts?.tui.running === false ? <span className="settings-hint">{t("herdr's TUI server is not running.")}</span> : undefined}>
-            {runtime === "herdr-core" && moves
+            {(runtime === "herdr-core" && moves) || (runtime === "herdr" && imports)
               ? <>{said && fact}{move.action}</>
               : runtime === target
               ? <>{said && fact}<button type="button" className="btn" onClick={() => setConfirming(target)}>{t("Use this")}</button></>
