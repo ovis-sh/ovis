@@ -1,0 +1,24 @@
+Red run and green run (recorded 2026-12-11 via dori heavy, umask 0002; no commit rewritten): registry-permissions.test.ts on this commit's parent remote-host.ts (ebb121204, getent's member field, no ACL check), then on this commit (3 runs, plus the six suites that read registries through this command).
+
+umask 0002
+== RED #1: new tests on parent's remote-host.ts (ebb121204)
+(pass) reading a PC's bridge registrations only from paths no other account can change > reads a registration whose paths are the account's own and writable by it alone [15.51ms]
+(pass) reading a PC's bridge registrations only from paths no other account can change > refuses a registration another account could write: writable by a shared group, or by anyone [25.25ms]
+(pass) reading a PC's bridge registrations only from paths no other account can change > allows group write only where the account files prove the group the account's own (a umask 002's user private group) [18.92ms]
+(fail) reading a PC's bridge registrations only from paths no other account can change > refuses group write where the group is not proven the account's own: another member, another account's primary group, or accounts from a directory service [17.80ms]
+(fail) reading a PC's bridge registrations only from paths no other account can change > refuses a registration another account may write through a POSIX ACL, its group bits being the ACL's mask [17.65ms]
+(fail) reading a PC's bridge registrations only from paths no other account can change > refuses group write where no tool can prove the path has no POSIX ACL [17.86ms]
+(pass) reading a PC's bridge registrations only from paths no other account can change > refuses a registration that is a link, or in a bridges folder that is one [19.62ms]
+(pass) reading a PC's bridge registrations only from paths no other account can change > refuses a registration owned by another account [5.53ms]
+(pass) reading a PC's bridge registrations only from paths no other account can change > follows a ~/.config that is a link to a folder of the account's own [14.99ms]
+ 6 pass
+ 3 fail
+== GREEN #1
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 27 pass
+ 0 fail
+ 247 pass
