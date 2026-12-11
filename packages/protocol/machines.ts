@@ -94,6 +94,16 @@ export interface Machine {
    * from its /api/health. Absent where that server has none, or is older. What a device turns its alerts off by.
    */
   server_id?: string;
+  /**
+   * An SSH PC whose bridge has opened the protected channel (apps/host/services/machines/bridge-channel.ts): from then on it
+   * is reached through it alone, and a registration without one is refused. Saved with the PC.
+   */
+  bridge_channel?: true;
+  /**
+   * An SSH PC reached without the protected channel: its bridge is too old for it and this app cannot update it. Its row
+   * asks the person to update Ovis there. Saved with the PC until its bridge opens the channel.
+   */
+  bridge_fallback?: true;
   enabled: boolean;
   state: MachineState;
   error: string | null;

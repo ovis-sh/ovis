@@ -8,6 +8,8 @@ import { discard, readCappedJson, REMOTE_LIMITS } from "../../platform/remote-js
 export interface BundleManifest {
   version: string;
   assets: Record<string, { url: string; sha256: string }>;
+  /** the bundle's bridge answers the protected channel (bridge-channel.ts); written by scripts/build-remote-bundle.ts */
+  bridge_channel?: boolean;
 }
 interface BundleSourceOptions { manifest?: string; directory?: string }
 export async function bundleManifestSource(platform: string, options: BundleSourceOptions = {}): Promise<string> {
@@ -22,12 +24,17 @@ export async function bundleManifestSource(platform: string, options: BundleSour
   return `https://github.com/ovis-sh/ovis/releases/download/remote-v${REMOTE_BUNDLE_VERSION}/manifest.json`;
 }
 /**
- * Whether this app carries a bridge bundle of its own for `platform` (a local manifest: a build that ran
- * `bun run build:remote`, or OVIS_BUNDLE_MANIFEST), not only the published one. Such a bundle is this app's own code,
- * whatever version number it shares with the published bundle.
+ * Whether this app carries a bridge bundle of its own for `platform` whose bridge answers the protected channel: a local
+ * manifest (a build that ran `bun run build:remote`, or OVIS_BUNDLE_MANIFEST) of this app's bundle version that says so.
+ * A manifest from before the channel, whatever its files, does not; nor does the published one, which the release names.
  */
-export async function carriesOwnBundle(platform: string): Promise<boolean> {
-  try { return !(await bundleManifestSource(platform)).startsWith("https://"); } catch { return false; }
+export async function carriesChannelBundle(platform: string): Promise<boolean> {
+  try {
+    const source = await bundleManifestSource(platform);
+    if (/^https?:\/\//.test(source)) return false;
+    const manifest = JSON.parse(await readFile(source, "utf8")) as Partial<BundleManifest>;
+    return manifest.version === REMOTE_BUNDLE_VERSION && manifest.bridge_channel === true && manifest.assets?.[platform] !== undefined;
+  } catch { return false; }
 }
 export interface BundleFile { path: string; sha256: string; size: number }
 interface BundleFileOptions extends BundleSourceOptions {

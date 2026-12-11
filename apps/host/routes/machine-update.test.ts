@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRIDGE_PROTOCOL, REMOTE_BUNDLE_VERSION, type SetupJob } from "../../../packages/protocol/machines.ts";
@@ -10,11 +10,11 @@ import { SshConnection } from "../services/machines/ssh.ts";
 import { CompletionTracker } from "../panes/completion.ts";
 import type { PushService } from "../services/notify/push.ts";
 import { RemoteResponseTooLarge } from "../platform/remote-json.ts";
-import { channelInFront, fixtureChannel } from "../services/machines/machine-tunnel.fixture.ts";
-import { BRIDGE_TOO_OLD, BRIDGE_UNPINNED } from "../services/machines/machine-setup.ts";
+import { channelInFront, fixtureChannel, tcpForward } from "../services/machines/machine-tunnel.fixture.ts";
+import { BRIDGE_UNPINNED } from "../services/machines/machine-setup.ts";
 
 describe("approved bridge replacement", () => {
-  async function scenario(options: { identity?: Record<string, unknown>; unauthorized?: boolean; replacementProtocol?: number; initialBundle?: string; replacementBundle?: string; reconnect?: boolean; updateAgain?: boolean; repeatBundle?: string; repeatIdentity?: Record<string, unknown>; initialProtocol?: number; onlyFirst?: boolean; oversizedIdentity?: boolean; preProof?: boolean; registered?: boolean; birthless?: boolean; otherAtPid?: boolean; bundle?: string; ownBundle?: boolean; mac?: boolean } = {}) {
+  async function scenario(options: { identity?: Record<string, unknown>; unauthorized?: boolean; replacementProtocol?: number; initialBundle?: string; replacementBundle?: string; reconnect?: boolean; updateAgain?: boolean; repeatBundle?: string; repeatIdentity?: Record<string, unknown>; initialProtocol?: number; onlyFirst?: boolean; oversizedIdentity?: boolean; preProof?: boolean; registered?: boolean; birthless?: boolean; otherAtPid?: boolean; bundle?: string; ownBundle?: boolean | "pre-channel"; mac?: boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "herdr-bridge-replacement-"));
     const socket = "/home/fixture/.config/herdr/herdr.sock";
     const token = "a".repeat(64);
@@ -25,9 +25,13 @@ describe("approved bridge replacement", () => {
     let replacementChecks = 0;
     const operations: string[] = [];
     const relays: { stop(force?: boolean): unknown }[] = [];
-    // a build that carries a bridge bundle of its own (remote-bundle.ts carriesOwnBundle); installBundle is a stand-in here
+    // a build that carries a bridge bundle of its own (remote-bundle.ts carriesChannelBundle), whose manifest says its bridge
+    // answers the channel, or one from before the channel that does not; installBundle is a stand-in here
     const manifest = process.env["OVIS_BUNDLE_MANIFEST"];
-    if (options.ownBundle) process.env["OVIS_BUNDLE_MANIFEST"] = join(dir, "manifest.json");
+    if (options.ownBundle) {
+      process.env["OVIS_BUNDLE_MANIFEST"] = join(dir, "manifest.json");
+      writeFileSync(join(dir, "manifest.json"), JSON.stringify({ version: REMOTE_BUNDLE_VERSION, assets: { [options.mac ? "darwin-arm64" : "linux-x64"]: { url: "bundle.tgz", sha256: "0".repeat(64) } }, ...(options.ownBundle === true ? { bridge_channel: true } : {}) }));
+    }
     const real = { start: SshConnection.prototype.start, run: SshConnection.prototype.run, close: SshConnection.prototype.close, forward: SshConnection.prototype.forward };
     const install = spyOn(posixHost, "installBundle").mockImplementation(async () => { operations.push("install"); });
     const manager = new MachineManager(dir, { seed() {} } as unknown as PushService, new CompletionTracker(null));
@@ -88,18 +92,17 @@ describe("approved bridge replacement", () => {
             return new Response("not found", { status: 404 });
           }, websocket: { message() {} },
         });
-        const front = channelInFront(relay.port!, local);
+        // a bridge whose registration names no channel is reached as before it (bridge-proof.ts bridgeTransport's fallback)
+        const front = "bridge_key" in descriptor ? channelInFront(relay.port!, local) : tcpForward(local, relay.port!);
         relays.push(relay, front);
         return { listening: () => relay.port !== undefined, close: async () => { front.stop(); } };
       };
       const first = await request("", { destination: "fixture-only" });
       if (options.onlyFirst) {
         const result = await until(first.id, ["connected", "failed"]);
-        return { result, operations: [...operations], registered: manager.list().filter((machine) => machine.kind === "ssh").length, forwarded };
+        return { result, operations: [...operations], registered: manager.list().filter((machine) => machine.kind === "ssh").length, forwarded, fallback: manager.fallbackPcs(), pcs: manager.list().filter((machine) => machine.kind === "ssh") };
       }
       const answered = await until(first.id, ["failed"]);
-      // a v60 bridge with no channel on a build that carries no bundle of its own: nothing newer to install, nothing sent
-      if (options.bundle === REMOTE_BUNDLE_VERSION && options.preProof && !options.ownBundle) return { result: answered, operations: [...operations], registered: 0, forwarded };
       expect(answered).toMatchObject({ action_required: options.initialBundle ? "bridge_conflict" : "update_bridge" });
       expect(manager.list().map((machine) => machine.kind)).toEqual(["local"]);
       expect(operations).toEqual([]);
@@ -118,7 +121,7 @@ describe("approved bridge replacement", () => {
         const again = await request("", { destination: "fixture-only", machine_id: result.machine_id, ...(options.updateAgain ? { update_remote: true } : {}) });
         result = await until(again.id, ["connected", "failed"]);
       }
-      return { result, operations: [...operations], registered: manager.list().filter((machine) => machine.kind === "ssh").length, forwarded };
+      return { result, operations: [...operations], registered: manager.list().filter((machine) => machine.kind === "ssh").length, forwarded, fallback: manager.fallbackPcs(), pcs: manager.list().filter((machine) => machine.kind === "ssh") };
     } finally {
       if (manifest === undefined) delete process.env["OVIS_BUNDLE_MANIFEST"]; else process.env["OVIS_BUNDLE_MANIFEST"] = manifest;
       await manager.stop();
@@ -146,16 +149,33 @@ describe("approved bridge replacement", () => {
   // a v60 bridge (the published bundle of this version, with no protected channel) on a build of this app before
   // remote-v61 is published: replaced by the bundle this build carries, which then answers over the channel
   it("replaces a bridge of this version with no channel by the bundle this build carries, then reaches it over the channel", async () => {
-    const { result, operations, registered, forwarded } = await scenario({ preProof: true, bundle: REMOTE_BUNDLE_VERSION, initialProtocol: BRIDGE_PROTOCOL, ownBundle: true });
+    const { result, operations, registered, forwarded, fallback, pcs } = await scenario({ preProof: true, bundle: REMOTE_BUNDLE_VERSION, initialProtocol: BRIDGE_PROTOCOL, ownBundle: true });
     expect(result.phase).toBe("connected");
     expect(operations).toEqual(["install", "registered:4242", "stop:4242", "start", "verify:4243"]);
     expect(registered).toBe(1);
+    // never reached without the channel: the old bridge is never forwarded to, and the PC is no fallback PC
     expect(forwarded.length > 0 && forwarded.every((pid) => pid === 4243)).toBe(true);
+    expect(fallback).toEqual([]);
+    expect(pcs?.[0]).toMatchObject({ bridge_channel: true });
+    expect(pcs?.[0]?.bridge_fallback).toBeUndefined();
   });
-  it("refuses a bridge of this version with no channel when this build carries no bundle of its own, sending it nothing", async () => {
-    const { result, operations, forwarded } = await scenario({ preProof: true, bundle: REMOTE_BUNDLE_VERSION, initialProtocol: BRIDGE_PROTOCOL });
-    expect(result).toMatchObject({ phase: "failed", error: BRIDGE_TOO_OLD });
-    expect([operations, forwarded]).toEqual([[], []]);
+  // a manifest from before the channel, whatever its files, is no bundle this build can update a bridge to: no regression,
+  // the bridge is reached as before and the PC named as a fallback PC (bridge-proof.ts bridgeTransport)
+  for (const ownBundle of [false, "pre-channel"] as const) it(`reaches a bridge of this version with no channel as before when this build carries ${ownBundle ? "only a bundle from before the channel" : "no bundle of its own"}`, async () => {
+    const { result, operations, forwarded, fallback, pcs } = await scenario({ preProof: true, bundle: REMOTE_BUNDLE_VERSION, initialProtocol: BRIDGE_PROTOCOL, ownBundle, onlyFirst: true });
+    expect(result.phase).toBe("connected");
+    expect(operations).toEqual(["verify:4242"]);
+    expect(forwarded.every((pid) => pid === 4242)).toBe(true);
+    expect(fallback).toEqual([pcs![0]!.id]);
+    expect(pcs?.[0]).toMatchObject({ bridge_fallback: true });
+  });
+  // a bridge this build has a channel bundle for, but could not stop safely to replace it: it cannot update it by itself,
+  // so it is reached as before, never left stuck behind an update that would refuse (prepare-run.ts channelUpdate)
+  it("reaches a Mac's bridge of this version with no channel as before, even with a channel bundle this build cannot install there safely", async () => {
+    const { result, operations, fallback, pcs } = await scenario({ preProof: true, bundle: REMOTE_BUNDLE_VERSION, initialProtocol: BRIDGE_PROTOCOL, ownBundle: true, mac: true, onlyFirst: true });
+    expect(result.phase).toBe("connected");
+    expect(operations).toEqual(["verify:4242"]);
+    expect(fallback).toEqual([pcs![0]!.id]);
   });
   it("never stops, and installs nothing for, a Mac's older bridge, which no handle bound to it could stop", async () => {
     const { result, operations, registered, forwarded } = await scenario({ preProof: true, mac: true });

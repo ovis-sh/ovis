@@ -4,14 +4,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
-import type { CompletionTracker } from "../../panes/completion.ts";
 import { readProcessBirth } from "../../platform/process-owner.ts";
-import type { PushService } from "../notify/push.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
-import { registeredBridge, stopRegisteredBridge } from "./bridge-proof.ts";
+import { bridgeTransport, provenTunnel, registeredBridge, stopRegisteredBridge } from "./bridge-proof.ts";
 import { fixtureChannel } from "./machine-tunnel.fixture.ts";
-import { BRIDGE_TOO_OLD, MachineActionRequired } from "./machine-setup.ts";
-import { MachineManager } from "./machines.ts";
+import { BRIDGE_CHANNEL_GONE, MachineActionRequired } from "./machine-setup.ts";
 import type { SshConnection } from "./ssh.ts";
 
 const TOKEN = "c".repeat(64);
@@ -19,29 +16,38 @@ const TOKEN = "c".repeat(64);
 const stops: (() => unknown)[] = [];
 afterEach(async () => { while (stops.length) await stops.pop()!(); });
 
-describe("a bridge registered before its protected channel", () => {
-  async function opened(fields: Partial<BridgeDescriptor>): Promise<{ refusal: unknown; forwards: number }> {
-    const manager = new MachineManager(mkdtempSync(join(tmpdir(), "ovis-bridge-unproven-")), {} as PushService, {} as CompletionTracker);
-    stops.push(() => manager.stop());
+describe("the rule for how a PC's bridge is reached (bridgeTransport)", () => {
+  const older = String(Number(REMOTE_BUNDLE_VERSION) - 1);
+  const registration = (fields: Partial<BridgeDescriptor>): BridgeDescriptor => ({ port: 18472, token: TOKEN, pid: 4242, socket_path: "/s", bridge_protocol: 1, bundle_version: REMOTE_BUNDLE_VERSION, ...fields });
+  const decided = (fields: Partial<BridgeDescriptor>, channelPinned: boolean, channelBundle: boolean): string => {
+    try { return bridgeTransport(registration(fields), { channelPinned, channelBundle }); }
+    catch (error) { return error instanceof MachineActionRequired ? `refused:${error.action}` : (error as Error).message === BRIDGE_CHANNEL_GONE ? "refused:channel-gone" : `threw:${(error as Error).message}`; }
+  };
+
+  it("decides every case in one place: the channel when named, never a downgrade once pinned, an update where this build has one, else the fallback", () => {
+    const channel = fixtureChannel(18472);
+    expect([
+      // a registration that names the channel: always through it
+      decided({ managed_remote: true, ...channel }, false, false), decided({ managed_remote: false, ...channel }, true, true),
+      // pinned to the channel, a registration without it: refused, whatever it is
+      decided({ managed_remote: true }, true, false), decided({ managed_remote: true }, true, true), decided({ managed_remote: false }, true, false), decided({ managed_remote: true, bundle_version: older }, true, false),
+      // a bridge this app started that this build can update with a channel bundle: updated first
+      decided({ managed_remote: true }, false, true), decided({ managed_remote: true, bundle_version: older }, false, true),
+      // too old for the channel and not updatable by this build: the fallback
+      decided({ managed_remote: true }, false, false), decided({ managed_remote: false }, false, false), decided({ managed_remote: false, bundle_version: older }, false, true),
+    ]).toEqual([
+      "channel", "channel",
+      "refused:channel-gone", "refused:channel-gone", "refused:channel-gone", "refused:channel-gone",
+      "refused:update_bridge", "refused:update_bridge",
+      "plain", "plain", "plain",
+    ]);
+  });
+
+  it("requires the channel where no PC is known, so a registration without it is never forwarded to", async () => {
     let forwards = 0;
     const ssh = { forward: async () => { forwards++; return { listening: () => true, close: async () => {} }; } } as unknown as SshConnection;
-    const descriptor: BridgeDescriptor = { port: 18472, token: TOKEN, pid: 4242, socket_path: "/s", bridge_protocol: 1, bundle_version: REMOTE_BUNDLE_VERSION, ...fields };
-    const tunnel = (manager as unknown as { tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<unknown> }).tunnel.bind(manager);
-    const refusal = await tunnel(ssh, descriptor).then(() => null, (error: unknown) => error);
-    return { refusal, forwards };
-  }
-
-  it("is never forwarded to, so never sent its token: one this app started goes through its update, a PC's own Ovis is updated there", async () => {
-    const older = String(Number(REMOTE_BUNDLE_VERSION) - 1);
-    const managed = await opened({ managed_remote: true, bundle_version: older });
-    const own = await opened({ managed_remote: false, bundle_version: older });
-    const current = await opened({ managed_remote: true });
-    expect([managed.refusal instanceof MachineActionRequired && managed.refusal.action, own.refusal instanceof MachineActionRequired && own.refusal.action])
-      .toEqual(["update_bridge", "setup"]);
-    // its update would install this same bundle again: no update is asked for, so none repeats
-    expect([current.refusal instanceof MachineActionRequired, (current.refusal as Error).message]).toEqual([false, BRIDGE_TOO_OLD]);
-    expect([managed.forwards, own.forwards, current.forwards]).toEqual([0, 0, 0]);
-    expect((await opened({ managed_remote: true, bundle_version: older, ...fixtureChannel(18472) })).forwards).toBe(1);
+    const refusal = await provenTunnel(ssh, registration({ managed_remote: false })).then(() => null, (error: Error) => error.message);
+    expect([refusal, forwards]).toEqual([BRIDGE_CHANNEL_GONE, 0]);
   });
 });
 

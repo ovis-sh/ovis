@@ -13,7 +13,7 @@ import { BRIDGE_UNPINNED, BridgePortTaken, independentBridge, MachineActionRequi
 import { sameSshSession } from "./herdr-profiles.ts";
 import { shellQuote } from "../access/machine-security.ts";
 import { channelReady, coreSocketConfined, ownedRegistration, registeredBridge, stoppable, stopRegisteredBridge } from "./bridge-proof.ts";
-import { carriesOwnBundle } from "./remote-bundle.ts";
+import { carriesChannelBundle } from "./remote-bundle.ts";
 import { parseFoundHerdrSessions, throwawayPath, validHerdrSocket } from "../../herdr-host/herdr-discovery.ts";
 import { isCoreAdapterSocket } from "../../herdr-core/pipe.ts";
 import { installPlanFor } from "./pc-install.ts";
@@ -98,7 +98,7 @@ interface PrepareContext {
   currentBridge: VerifiedBridge | undefined;
   ownUpdate: RemoteOvis | undefined;
   hasBundle: boolean;
-  /** this app carries a bridge bundle of its own for the PC's platform (remote-bundle.ts carriesOwnBundle) */
+  /** this app carries a bridge bundle of its own that answers the channel, for the PC's platform (carriesChannelBundle) */
   ownBundle: boolean;
   installs: string[];
   verified: VerifiedBridge;
@@ -115,13 +115,22 @@ async function replaceable(c: PrepareContext, descriptor: BridgeDescriptor): Pro
 }
 
 /**
+ * Whether this app replaces this bridge by itself with one that answers the channel: a bridge it started with none, a
+ * channel bundle of its own for the PC's platform (carriesChannelBundle), and a stop bound to the process (stoppable). The
+ * tunnel's rule reads the same answer (bridge-proof.ts bridgeTransport), so a bridge this is false for falls back instead.
+ */
+function channelUpdate(c: PrepareContext, d: BridgeDescriptor): boolean {
+  return d.managed_remote !== false && !channelReady(d) && c.ownBundle && stoppable(d, c.host.kind, c.platform);
+}
+
+/**
  * Whether a registration is of this app's version and reachable as it is. A bridge of this app's with no protected channel
- * (bridge-channel.ts) is not, when this app carries a bundle of its own: that bundle, whatever version number it shares
- * with the published one, is installed in its place (a v60 bridge on a build before `remote-v61` is published). A build
- * that carries none has nothing newer to install, and such a bridge is refused when the tunnel opens (bridge-proof.ts).
+ * (bridge-channel.ts) is not, when this app can replace it by itself (channelUpdate): that bundle, whatever version number
+ * it shares with the published one, is installed in its place (a v60 bridge on a build before `remote-v61` is published).
+ * Otherwise it is current, and the tunnel reaches it as before the channel (bridge-proof.ts bridgeTransport's fallback).
  */
 function current(c: PrepareContext, d: BridgeDescriptor): boolean {
-  return d.bridge_protocol === BRIDGE_PROTOCOL && d.bundle_version === REMOTE_BUNDLE_VERSION && (d.managed_remote === false || channelReady(d) || !c.ownBundle);
+  return d.bridge_protocol === BRIDGE_PROTOCOL && d.bundle_version === REMOTE_BUNDLE_VERSION && !channelUpdate(c, d);
 }
 
 function learnServer(c: PrepareContext, seen: Pick<BridgeDescriptor, "managed_remote">, verified = false) {
@@ -308,7 +317,10 @@ async function findBridge(c: PrepareContext): Promise<void> {
       const match = /herdr (\d+)\.(\d+)\.(\d+)/.exec(version);
       if (!match || Number(match[1]) === 0 && Number(match[2]) < 9) throw new Error("The installed herdr is incompatible. Update it explicitly to 0.9+ before connecting; it was left unchanged.");
     }
-    c.ownBundle = await carriesOwnBundle(c.platform);
+    c.ownBundle = await carriesChannelBundle(c.platform);
+    // what the tunnel's rule reads for this PC (bridge-proof.ts bridgeTransport): a bridge this build can update is never
+    // reached without the channel
+    c.runtime.channelUpdate = (d) => channelUpdate(c, d);
     c.descriptors = c.inspection.descriptors.filter((d) => d.socket_path === c.expectedSocket);
     c.descriptor = c.descriptors.find((d) => current(c, d)) ?? c.descriptors[0];
     // a descriptor whose bridge is gone (a crash, a reboot, a Windows kill): the next bridge

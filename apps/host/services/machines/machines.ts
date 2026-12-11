@@ -9,7 +9,7 @@ import type { ServerMessage, SessionSnapshot, HerdrPane } from "../../../../pack
 import type { PushService } from "../notify/push.ts";
 import { alertStatus } from "../../../../packages/protocol/notify-policy.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
-import { provenTunnel } from "./bridge-proof.ts";
+import { reachBridge } from "./bridge-proof.ts";
 import { HerdrError, sessionSnapshot } from "../../herdr/client.ts";
 import { ConnectionDiagnostics, transportFailureCode } from "../../platform/connection-diagnostics.ts";
 import { FinishEpochLedger } from "../../panes/finish-epoch-ledger.ts";
@@ -80,7 +80,7 @@ interface WindowSigner { send(line: WindowChallenge | { ready: true; retained?: 
 type HeldAccountPc = { offer: RelayOffer; key: RelayPcKey; id: string; name: string; at: number; running?: { comparison: AbortController; done: Promise<void> } };
 
 type StoredMachine = { id: string; name: string; enabled: boolean; snapshot?: SessionSnapshot | null }
-  & ({ kind?: "ssh"; target: SshTarget; server_id?: string } | { kind: "relay"; relay: NonNullable<Machine["relay"]> } | { kind: "address"; address: string });
+  & ({ kind?: "ssh"; target: SshTarget; server_id?: string; bridge_channel?: true; bridge_fallback?: true } | { kind: "relay"; relay: NonNullable<Machine["relay"]> } | { kind: "address"; address: string });
 export interface Runtime {
   machine: Machine;
   ssh?: SshConnection;
@@ -122,6 +122,7 @@ export interface Runtime {
    * restarting one from a PC without a bridge. Another address, set up in the PC's dialog, is not told by it.
    */
   ownOvisAt?: SshTarget;
+  channelUpdate?: (descriptor: BridgeDescriptor) => boolean; // this app can replace that bridge with one answering the channel (prepare-run.ts)
   move?: { herdr?: Machine["herdr"]; snapshot?: SessionSnapshot; snapshotServer?: string; ownOvisAt?: SshTarget | null };
   finishes: FinishEpochLedger;
   ownOffer?: PcUpdateOffer | null;
@@ -308,6 +309,7 @@ export class MachineManager {
   private heardAgents = new AgentNews();
   private localTimer: ReturnType<typeof setInterval>;
   private saveTimer?: ReturnType<typeof setTimeout>;
+  private readonly sshRuntimes = new WeakMap<SshConnection, Runtime>(); // the PC each SSH connection reaches (tunnel)
   private profileState: HerdrProfileState;
   private readonly agentChanges: AgentChanges;
   private statePath: string;
@@ -443,7 +445,7 @@ export class MachineManager {
             if (item.kind !== "address" || !savedOrigin(item.address)) throw new Error("Invalid machine registration");
             machine = { ...common, kind: "address", address: item.address };
           } else if (item.kind === "relay" || item.kind === "address") throw new Error("Invalid machine registration");
-          else machine = { ...common, kind: "ssh", target: validateTarget(item.target), ...(typeof item.server_id === "string" && SERVER_ID_PATTERN.test(item.server_id) ? { server_id: item.server_id } : {}) };
+          else machine = { ...common, kind: "ssh", target: validateTarget(item.target), ...(typeof item.server_id === "string" && SERVER_ID_PATTERN.test(item.server_id) ? { server_id: item.server_id } : {}), ...(item.bridge_channel === true ? { bridge_channel: true as const } : {}), ...(item.bridge_fallback === true ? { bridge_fallback: true as const } : {}) };
           const runtime = this.runtime(machine);
           this.machines.set(item.id, runtime);
           if (item.enabled) queueMicrotask(() => void this.reconnect(runtime));
@@ -814,7 +816,7 @@ export class MachineManager {
   private persist(last?: "relay" | "address"): void {
     for (const kind of ["relay", "address"] as const) if (kind !== last) this.persistApart(kind);
     const owned = [...this.machines.values()].filter(({ machine }) => !machine.herdr_profile_id && machine.kind !== "hc").map(({ machine }) => machine);
-    const data: StoredMachine[] = owned.filter((m) => m.kind !== "relay" && m.kind !== "address").map((m) => ({ id: m.id, name: m.name, target: m.target!, ...(m.server_id ? { server_id: m.server_id } : {}), enabled: m.enabled, snapshot: m.snapshot }));
+    const data: StoredMachine[] = owned.filter((m) => m.kind !== "relay" && m.kind !== "address").map((m) => ({ id: m.id, name: m.name, target: m.target!, ...(m.server_id ? { server_id: m.server_id } : {}), ...(m.bridge_channel ? { bridge_channel: true as const } : {}), ...(m.bridge_fallback ? { bridge_fallback: true as const } : {}), enabled: m.enabled, snapshot: m.snapshot }));
     const text = JSON.stringify(data);
     // the PCs' registrations are written last: a save that fails before them leaves them as they were on disk, so a
     // PC moved to another address (setup) is saved there only when nothing else of its save can still fail (#2075)
@@ -1169,7 +1171,7 @@ export class MachineManager {
     const ssh = new SshConnection(target, this.sshDir, accountAdd ? undefined : join(this.sshDir, machineId));
     ssh.publicKeyOnly = accountAdd;
     job.ssh = ssh;
-    runtime.ssh = ssh;
+    runtime.ssh = ssh; this.sshRuntimes.set(ssh, runtime);
     runtime.abort = job.abort;
     const generation = ++runtime.generation;
     this.showUpdate(job);
@@ -1435,9 +1437,9 @@ export class MachineManager {
   private prepare(runtime: Runtime, job?: JobState): Promise<void> {
     return prepareRun(this.prepareManager, runtime, job);
   }
-  private tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> {
-    return provenTunnel(ssh, descriptor);
-  }
+  /** The bridge's endpoint for the PC this SSH connection reaches, by bridge-proof.ts bridgeTransport (reachBridge). */
+  private tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> { return reachBridge(ssh, descriptor, this.sshRuntimes.get(ssh), () => { this.persist(); this.emit(); }); }
+  fallbackPcs(): string[] { return [...this.machines.values()].flatMap(({ machine }) => machine.bridge_fallback ? [machine.id] : []); } // PCs reached without the channel, until remote-v61
   /** A browser's local TCP forward is separate from the bridge and belongs to this SSH connection (port-forward.ts). */
   forwardWebPort(id: string, remotePort: number, bind: string, ovisPort: number, signal: AbortSignal): Promise<number> {
     return openWebForward(this.machines.get(id), id, remotePort, bind, ovisPort, signal);
@@ -1784,7 +1786,7 @@ export class MachineManager {
       } catch (e) { this.lost(runtime, generation, e); }
       return;
     }
-    runtime.ssh = new SshConnection(runtime.machine.target!, this.sshDir, join(this.sshDir, runtime.machine.id));
+    runtime.ssh = new SshConnection(runtime.machine.target!, this.sshDir, join(this.sshDir, runtime.machine.id)); this.sshRuntimes.set(runtime.ssh, runtime);
     // Tailscale holding this login for an approval is said while ssh still waits, with its link: a try after the approval gets in
     runtime.ssh.onOutput = (text) => {
       if (generation !== runtime.generation || this.stopped || (runtime.machine.action_required === "tailscale_check" && runtime.machine.error === text) || !waitsOnApproval(runtime, text)) return;

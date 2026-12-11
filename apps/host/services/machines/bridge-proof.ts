@@ -5,18 +5,18 @@
  */
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
-import { REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
 import { importPublicKey } from "../../../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
 import { isCoreAdapterSocket } from "../../herdr-core/pipe.ts";
 import { shellQuote } from "../access/machine-security.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { bridgeAdapter, BridgeChannelRefused, openBridgeChannel } from "./bridge-channel.ts";
-import { BRIDGE_ANSWER_MS, BRIDGE_TOO_OLD, BridgePortTaken, bridgeUnreachable, independentBridge, MachineActionRequired, newerBundle, UPDATE_BRIDGE } from "./machine-setup.ts";
+import { BRIDGE_ANSWER_MS, BRIDGE_CHANNEL_GONE, BridgePortTaken, bridgeUnreachable, MachineActionRequired, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { freePort } from "./port-forward.ts";
 import { parseBirth, type ProcessBirth } from "../../platform/process-owner.ts";
 import { registeredAs, registeredIn, runs } from "./pc-install.ts";
 import { BUNDLE_DIR, type RemoteHost, WINDOWS_REGISTRY } from "./remote-host.ts";
 import type { SshConnection } from "./ssh.ts";
+import type { Machine } from "../../../../packages/protocol/machines.ts";
 
 /** Whether a registration names a protected channel the app can open: its port, and a key of the right shape. */
 export function channelReady(descriptor: Pick<BridgeDescriptor, "bridge_key" | "channel_port">): descriptor is { bridge_key: string; channel_port: number } {
@@ -25,21 +25,54 @@ export function channelReady(descriptor: Pick<BridgeDescriptor, "bridge_key" | "
   try { importPublicKey(key); return true; } catch { return false; }
 }
 
+/** What the app knows of a PC when it reaches its bridge (MachineManager.tunnel). */
+export interface PcChannelState {
+  /** this PC's bridge has opened the protected channel before (Machine.bridge_channel): it must from now on */
+  channelPinned: boolean;
+  /**
+   * this app can replace this bridge with one that answers the channel by itself: it carries a bundle of its own that does,
+   * for this PC's platform (carriesChannelBundle), and the bridge is one it can stop safely (stoppable)
+   */
+  channelBundle: boolean;
+}
+/** no PC is known: nothing may fall back, the channel is required */
+const NO_PC: PcChannelState = { channelPinned: true, channelBundle: false };
+
 /**
- * The bridge's endpoint (MachineManager.tunnel): an address in this process (bridge-channel.ts bridgeAdapter) whose every
- * connection is a protected channel, through the SSH forward, to the bridge whose key the registration names. One channel
- * is opened first, so that a forward something else answers is refused before the endpoint is handed out: whatever
- * answers it without that key (another program on this PC that took the port first, Windows' own OpenSSH saying nothing
- * of its forward) gets nothing to read. The endpoint's token is the adapter's own secret, never the bridge's: the bridge's
- * token stays in the adapter, which puts it into each request inside the channel, so it goes nowhere else even once the
- * adapter has stopped and another program has its port.
+ * THE rule for how the app reaches a PC's bridge, its one decision point (MachineManager.tunnel reads the PC's state and
+ * acts on the answer, persisting a pin before anything else is sent):
+ * - a registration naming a protected channel is reached through it, and pins the PC to it for good;
+ * - a PC pinned to the channel whose registration names none is refused, its token never sent: a forged registration and
+ *   a rolled-back bridge alike (no downgrade);
+ * - a bridge this app started, which this build can update with a bundle that answers the channel, is updated first, never
+ *   reached without it (prepare-run.ts routes it there; here it is refused);
+ * - anything else, a bridge too old for the channel that this build cannot update, is reached as before the channel
+ *   (plainTunnel): the fallback, which the caller records and the PC's row names, until remote-v61 replaces it.
  */
-export async function provenTunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> {
+export function bridgeTransport(descriptor: BridgeDescriptor, pc: PcChannelState): "channel" | "plain" {
+  if (channelReady(descriptor)) return "channel";
+  if (pc.channelPinned) throw new Error(BRIDGE_CHANNEL_GONE);
+  if (descriptor.managed_remote !== false && pc.channelBundle) throw new MachineActionRequired(UPDATE_BRIDGE, "update_bridge");
+  return "plain";
+}
+
+/**
+ * The bridge's endpoint (MachineManager.tunnel), as `bridgeTransport` decides for `pc` (none known: the channel is required).
+ * Through the channel: an address in this process (bridge-channel.ts bridgeAdapter) whose every connection is a protected
+ * channel, through the SSH forward, to the bridge whose key the registration names. One channel is opened first, so that a
+ * forward something else answers is refused before the endpoint is handed out: whatever answers it without that key
+ * (another program on this PC that took the port first, Windows' own OpenSSH saying nothing of its forward) gets nothing
+ * to read. Its token is the adapter's own secret, never the bridge's: the bridge's token stays in the adapter, which puts
+ * it into each request inside the channel, so it goes nowhere else even once the adapter has stopped and another program
+ * has its port.
+ */
+export async function provenTunnel(ssh: SshConnection, descriptor: BridgeDescriptor, pc: PcChannelState = NO_PC): Promise<{ url: string; token: string; transport: "channel" | "plain" }> {
   if (!Number.isInteger(descriptor.port) || descriptor.port < 1 || descriptor.port > 65535 || typeof descriptor.token !== "string" || !/^[a-f0-9]{64}$/.test(descriptor.token)) throw new Error("Invalid bridge credentials");
-  if (!channelReady(descriptor)) throw unprovenBridge(descriptor);
+  if (bridgeTransport(descriptor, pc) === "plain") return { ...await plainTunnel(ssh, descriptor), transport: "plain" };
+  const channel = descriptor as BridgeDescriptor & { bridge_key: string; channel_port: number };
   const port = await freePort();
-  const forward = await ssh.forward(port, descriptor.channel_port);
-  try { (await openBridgeChannel(port, descriptor.bridge_key, AbortSignal.timeout(BRIDGE_ANSWER_MS))).close(); }
+  const forward = await ssh.forward(port, channel.channel_port);
+  try { (await openBridgeChannel(port, channel.bridge_key, AbortSignal.timeout(BRIDGE_ANSWER_MS))).close(); }
   catch (error) {
     await forward.close().catch(() => {});
     // something answered, with no handshake for the bridge's key: what took the forward's port is not the bridge
@@ -47,21 +80,36 @@ export async function provenTunnel(ssh: SshConnection, descriptor: BridgeDescrip
     // a channel that did not open in time says so as the deadline it met (its cause)
     throw new Error(bridgeUnreachable(descriptor, (error as Error).cause ?? error), { cause: error });
   }
-  const adapter = bridgeAdapter(port, descriptor.bridge_key, descriptor.token, BRIDGE_ANSWER_MS);
+  const adapter = bridgeAdapter(port, channel.bridge_key, descriptor.token, BRIDGE_ANSWER_MS);
   ssh.whenClosed(() => adapter.stop());
-  return { url: `http://127.0.0.1:${adapter.port}`, token: adapter.secret };
+  return { url: `http://127.0.0.1:${adapter.port}`, token: adapter.secret, transport: "channel" };
 }
 
 /**
- * What refuses a bridge whose registration names no protected channel (one registered before bridge-channel.ts): its token
- * is never sent to it. One this app started is updated through the setup, whose new bundle answers the channel, when that
- * bundle is newer; a PC's own Ovis is updated on that PC.
+ * The bridge's endpoint for the PC `pc` names (none: no PC is known, the channel is required), acting on bridgeTransport's
+ * answer: a PC whose bridge opens the channel is pinned to it and `changed` saves that before the endpoint is used; one
+ * reached without it is recorded as a fallback PC (Machine.bridge_fallback), with a line in the log that names no secret.
  */
-export function unprovenBridge(descriptor: BridgeDescriptor): Error {
-  if (descriptor.managed_remote === false) return new MachineActionRequired(independentBridge(descriptor.bundle_version), "setup", newerBundle(descriptor.bundle_version));
-  if (descriptor.bundle_version !== REMOTE_BUNDLE_VERSION && !newerBundle(descriptor.bundle_version)) return new MachineActionRequired(UPDATE_BRIDGE, "update_bridge");
-  // updating would install this same bundle again: a build of this app that carries no bundle of its own (prepare-run.ts)
-  return new Error(BRIDGE_TOO_OLD);
+export async function reachBridge(ssh: SshConnection, descriptor: BridgeDescriptor, pc: { machine: Machine; channelUpdate?: (descriptor: BridgeDescriptor) => boolean } | undefined, changed: () => void): Promise<{ url: string; token: string }> {
+  const machine = pc?.machine;
+  const { transport, ...endpoint } = await provenTunnel(ssh, descriptor, machine ? { channelPinned: machine.bridge_channel === true, channelBundle: pc!.channelUpdate?.(descriptor) === true } : undefined);
+  if (!machine) return endpoint;
+  if (transport === "channel" && (!machine.bridge_channel || machine.bridge_fallback)) {
+    machine.bridge_channel = true;
+    delete machine.bridge_fallback;
+    changed();
+  } else if (transport === "plain") {
+    console.warn(`PC ${machine.id} is reached without the protected channel: its bridge (bundle ${descriptor.bundle_version || "unknown"}, ${descriptor.managed_remote === false ? "its own Ovis" : "started by this app"}) has none`);
+    if (!machine.bridge_fallback) { machine.bridge_fallback = true; changed(); }
+  }
+  return endpoint;
+}
+
+/** The bridge reached as before the channel, through the SSH forward to its plain port: bridgeTransport's fallback alone. */
+async function plainTunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> {
+  const port = await freePort();
+  await ssh.forward(port, descriptor.port);
+  return { url: `http://127.0.0.1:${port}`, token: descriptor.token };
 }
 
 /**

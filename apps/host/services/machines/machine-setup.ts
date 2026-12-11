@@ -57,8 +57,11 @@ export class BridgePortTaken extends Error {
   constructor() { super(BRIDGE_PORT_TAKEN); }
 }
 
-/** a bridge too old to prove itself whose update would install the same bundle again (a build before its bundle was published) */
-export const BRIDGE_TOO_OLD = "The bridge on this PC is too old to open a protected connection, and this app has no newer bridge to update it to. Its key was not sent.";
+/**
+ * a PC whose bridge opened the protected channel before (Machine.bridge_channel) and whose registration now names none: a
+ * forged registration or a rolled-back bridge, never reached without the channel (bridge-proof.ts bridgeTransport)
+ */
+export const BRIDGE_CHANNEL_GONE = "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.";
 
 /**
  * a bridge this app started that would have to be stopped to update it, but that is not stoppable (bridge-proof.ts): no

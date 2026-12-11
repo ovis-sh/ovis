@@ -215,7 +215,7 @@ const BASE: Record<string, string> = {
   "The Ovis chosen on this PC serves herdr-core from a socket that is not this SSH account's own, so it was not used. Choose again, or start a new herdr here.": "이 PC에서 선택한 Ovis가 이 SSH 계정의 것이 아닌 소켓으로 herdr-core를 제공하므로 사용하지 않았습니다. 다시 선택하거나, 여기에서 새 herdr를 시작하세요.",
   "Choosing this PC's Ovis server over SSH requires Linux or macOS": "SSH로 이 PC의 Ovis 서버를 선택하려면 Linux 또는 macOS가 필요합니다",
   "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.": "이 컴퓨터의 다른 프로그램이 Ovis가 이 PC와의 SSH 연결용으로 연 포트에서 응답해서, Ovis는 그 프로그램에 이 PC의 접속 키를 보내지 않았습니다. 다시 연결해 다른 포트로 시도하세요. 계속 이러면 그 프로그램을 닫으세요.",
-  "The bridge on this PC is too old to open a protected connection, and this app has no newer bridge to update it to. Its key was not sent.": "이 PC의 브리지는 너무 오래돼 보호된 연결을 열지 못하고, 이 앱에는 업데이트할 더 새로운 브리지가 없습니다. 키는 보내지 않았습니다.",
+  "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "이 PC의 브리지는 전에는 보호된 연결을 썼는데 지금은 제공하지 않아서, Ovis가 키를 보내지 않았습니다. 그 PC의 Ovis를 업데이트하고, 직접 바꾼 적이 없다면 그곳에서 무엇이 실행 중인지 확인하세요.",
   "Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.": "Ovis는 이 PC의 이전 브리지를 여기서 안전하게 멈출 수 없습니다. 멈추려는 프로그램이 그 브리지인지 확신할 수 없기 때문입니다. 그 PC에서 브리지를 멈춘 뒤 다시 연결하세요. herdr 세션은 계속 돕니다.",
   "Browse files": "파일 찾아보기",
   "Copy link": "링크 복사",
@@ -738,6 +738,7 @@ const BASE: Record<string, string> = {
   "This PC is locked: only devices approved on its own screen can open it.": "이 PC는 잠겨 있어요. 이 PC 화면에서 승인한 기기만 열 수 있어요.",
   "Last checked {when}": "마지막 확인: {when}",
   "Security downgraded. Update Ovis on {name}.": "보안 수준이 낮아졌어요. {name} PC의 Ovis를 업데이트하세요.",
+  "Update Ovis on {name} for a safer connection.": "더 안전한 연결을 위해 {name} PC의 Ovis를 업데이트하세요.",
   "Security downgraded: {name} turned its stronger encryption off.": "보안 수준이 낮아졌어요. {name} PC에서 더 강한 암호화를 껐어요.",
   "{name} turned off stronger encryption.": "{name}에서 강화 암호화를 껐습니다.",
 };

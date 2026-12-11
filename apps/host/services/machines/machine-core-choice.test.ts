@@ -13,7 +13,7 @@ import { SshConnection } from "./ssh.ts";
 import { readProcessBirth } from "../../platform/process-owner.ts";
 import { channelInFront, fixtureChannel, tunnelRelays } from "./machine-tunnel.fixture.ts";
 import * as portForward from "./port-forward.ts";
-import { BRIDGE_PORT_TAKEN, independentBridge, OWN_OVIS_UNANSWERED } from "./machine-setup.ts";
+import { BRIDGE_PORT_TAKEN, OWN_OVIS_UNANSWERED } from "./machine-setup.ts";
 
 const retired = new Set<string>();
 
@@ -439,15 +439,14 @@ it.each(["registration removed", "process stopped"])("retries a saved PC whose c
   expect(manager.list().find((pc) => pc.id === id)).toMatchObject({ error: "Start Ovis on that PC, or start a new herdr here", action_required: null, target: { own_ovis: socket } });
 });
 
-// a chosen Ovis whose tunnel got no proof is told as it is: another program answered its forward here, or it is too old to
-// prove itself; neither is "running but not answering", which would send the person to wait for it
-it.each(["port taken", "older than the proof"] as const)("keeps why a chosen Ovis gave no proof instead of calling it unanswered: %s", async (refusal) => {
+// a chosen Ovis whose forward another program answered is told as it is, never as "running but not answering", which would
+// send the person to wait for it
+it("keeps why a chosen Ovis gave no channel instead of calling it unanswered: another program took its port", async () => {
   const dir = mkdtempSync(join(tmpdir(), "machine-core-refusal-"));
   const id = "12345678-1234-1234-1234-123456789abf";
   const socket = "/home/fixture/.local/state/ovis/herdr-core.sock";
   writeFileSync(join(dir, "machines.json"), JSON.stringify([{ id, name: "fixture", enabled: false, target: { destination: "fixture-only", own_ovis: socket } }]));
-  const descriptor = { socket_path: socket, pid: 4242, port: 12345, token: "a".repeat(64), bridge_protocol: BRIDGE_PROTOCOL, managed_remote: false,
-    ...(refusal === "port taken" ? { bundle_version: REMOTE_BUNDLE_VERSION, ...fixtureChannel(12345) } : { bundle_version: String(Number(REMOTE_BUNDLE_VERSION) - 1) }) };
+  const descriptor = { socket_path: socket, pid: 4242, port: 12345, token: "a".repeat(64), bridge_protocol: BRIDGE_PROTOCOL, managed_remote: false, bundle_version: REMOTE_BUNDLE_VERSION, ...fixtureChannel(12345) };
   const squatters: ReturnType<typeof Bun.serve>[] = [];
   let starts = 0;
   const mocks = [
@@ -474,16 +473,10 @@ it.each(["port taken", "older than the proof"] as const)("keeps why a chosen Ovi
   try {
     manager.patch(id, { enabled: true });
     const pc = () => manager.list().find((machine) => machine.id === id);
-    if (refusal === "port taken") {
-      // another program may let go of the port: the PC is tried again, with why it was not reached
-      expect(await settled.promise).toBe("retry");
-      expect(pc()?.error).toBe(BRIDGE_PORT_TAKEN);
-      expect(squatters.length).toBe(1);
-    } else {
-      expect(await settled.promise).toBe("decision");
-      expect(pc()).toMatchObject({ state: "error", action_required: "setup", error: independentBridge(descriptor.bundle_version) });
-      expect(squatters.length).toBe(0);
-    }
+    // another program may let go of the port: the PC is tried again, with why it was not reached
+    expect(await settled.promise).toBe("retry");
+    expect(pc()?.error).toBe(BRIDGE_PORT_TAKEN);
+    expect(squatters.length).toBe(1);
     expect(pc()?.error).not.toBe(OWN_OVIS_UNANSWERED);
     expect(starts).toBe(0);
   } finally {

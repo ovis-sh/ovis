@@ -219,7 +219,7 @@ const BASE: Record<string, string> = {
   "The Ovis chosen on this PC serves herdr-core from a socket that is not this SSH account's own, so it was not used. Choose again, or start a new herdr here.": "此 PC 上选择的 Ovis 通过不属于此 SSH 账户的套接字提供 herdr-core，因此未使用。请重新选择，或在此启动新的 herdr。",
   "Choosing this PC's Ovis server over SSH requires Linux or macOS": "通过 SSH 选择此 PC 的 Ovis 服务器需要 Linux 或 macOS",
   "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.": "这台电脑上的另一个程序在 Ovis 为连接此 PC 的 SSH 打开的端口上作出了响应，因此 Ovis 没有向它发送此 PC 的访问密钥。请重新连接以换一个端口重试；如果反复出现，请关闭那个程序。",
-  "The bridge on this PC is too old to open a protected connection, and this app has no newer bridge to update it to. Its key was not sent.": "此 PC 上的 bridge 太旧，无法建立受保护的连接，而此应用也没有更新的 bridge 可供更新。密钥未发送。",
+  "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "此 PC 的 bridge 之前使用受保护的连接，现在却不再提供，因此 Ovis 没有向它发送密钥。请更新该 PC 上的 Ovis；如果你没有改动过它，请检查那里正在运行什么。",
   "Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.": "Ovis 无法从这里安全地停止此 PC 上的旧 bridge，因为无法确定要停止的程序就是那个 bridge。请在该 PC 上停止这个 bridge，然后重新连接；herdr 会话会继续运行。",
   "Browse files": "浏览文件",
   "Copy link": "复制链接",
@@ -745,6 +745,7 @@ const BASE: Record<string, string> = {
   "This PC is locked: only devices approved on its own screen can open it.": "这台电脑已锁定：只有在它自己的屏幕上批准过的设备才能打开它。",
   "Last checked {when}": "上次检查：{when}",
   "Security downgraded. Update Ovis on {name}.": "安全级别已降低。请更新 {name} 上的 Ovis。",
+  "Update Ovis on {name} for a safer connection.": "为了更安全的连接，请更新 {name} 上的 Ovis。",
   "Security downgraded: {name} turned its stronger encryption off.": "安全级别已降低：{name} 关闭了更强的加密。",
   "{name} turned off stronger encryption.": "{name} 关闭了增强加密。",
 };
