@@ -60,8 +60,8 @@ it("rejects a component wording a picked machine state while allowing an unrelat
   const file = `${web}/components/Screen.tsx`;
   try {
     mkdirSync(join(dir, `${web}/components`), { recursive: true });
-    const machines = join(repo, within(shared, "machines.ts")).replaceAll("\\", "/");
-    writeFileSync(join(dir, file), `import type { Machine } from "${machines}";
+    const machines = JSON.stringify(join(repo, within(shared, "machines.ts")).replaceAll("\\", "/"));
+    writeFileSync(join(dir, file), `import type { Machine } from ${machines};
 export const text = (pc: Pick<Machine, "state">) => pc.state === "connected" ? "Online" : "Offline";
 export const other = (job: {state: string}) => job.state;`);
     expect(pcRowOffenders([file], dir)).toEqual([`${file}:2: pc.state`]);
@@ -82,10 +82,10 @@ it.each(stateWordFixtures)("rejects a %s wording fixture even in a behaviour rea
   const file = `${web}/components/MachineSidebar.tsx`;
   try {
     mkdirSync(join(dir, `${web}/components`), { recursive: true });
-    const from = (name: string) => join(repo, name).replaceAll("\\", "/");
+    const from = (name: string) => JSON.stringify(join(repo, name).replaceAll("\\", "/"));
     const preamble = [
-      `import type { Machine, MachineState as State } from "${from(within(shared, "machines.ts"))}";`,
-      `import { machineOnline, pcSession } from "${from(`${web}/lib/relay/pcSession.ts`)}";`,
+      `import type { Machine, MachineState as State } from ${from(within(shared, "machines.ts"))};`,
+      `import { machineOnline, pcSession } from ${from(`${web}/lib/relay/pcSession.ts`)};`,
       "declare const m: Machine, t: (s: string) => string;",
       "const get = <T, K extends keyof T>(obj: T, k: K) => obj[k];",
       "const enabled = machineOnline(m);",
