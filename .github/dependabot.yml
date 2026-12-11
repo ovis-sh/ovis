@@ -7,8 +7,9 @@
 # the SHA pins, not by the wait. For an urgent fix, read the upstream advisory and fix, pin the patched version in a
 # normal PR that names the advisory, and let it pass the usual review and checks; the wait does not apply to that PR.
 #
-# The Bun tree gets one grouped PR a week for minor and patch versions, and security updates come grouped too, so
-# a lane reviews a few PRs a week at most. Major versions stay a normal PR by hand.
+# The Bun tree gets one grouped PR a week for minor and patch versions, so a lane reviews a few PRs a week at most.
+# Major versions stay a normal PR by hand. Dependabot does not open security updates for Bun (GitHub's supported
+# ecosystems table): known advisories in bun.lock are caught by scripts/deps-audit.ts instead.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -28,9 +29,6 @@ updates:
       default-days: 7
     open-pull-requests-limit: 2
     groups:
-      bun-security:
-        applies-to: security-updates
-        patterns: ["*"]
       bun:
         applies-to: version-updates
         patterns: ["*"]
