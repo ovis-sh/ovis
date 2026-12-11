@@ -3,19 +3,33 @@
 // createPendingDelivery, PendingInputs and interruptCodexSteering, with herdr's client faked as in
 // pending-turn-gate.test.ts. `on.keys` is what herdr and agy do as a key lands; `on.read` runs at each screen read.
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as herdr from "../herdr/client.ts";
 import * as processStart from "../platform/process-start.ts";
 import { connectionData } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 
-afterEach(() => { mock.restore(); });
+const tempDirs: string[] = [];
+function agySettingsDir(settings?: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-agy-send-now-"));
+  tempDirs.push(dir);
+  if (settings !== undefined) writeFileSync(join(dir, "settings.json"), settings);
+  return dir;
+}
+
+afterEach(() => {
+  mock.restore();
+  while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+});
 
 type Row = { id: string; state: string; text: string; error?: { code: string } };
 const BAR = "─".repeat(52);
 const agyScreen = (queued: string[]) => `● Running (sleep 15; echo two) (ctrl+o to expand)\n⣷  Running command...\n${queued.join("\n")}\n${BAR}\n>\n${BAR}\n  Press up to edit queued messages\n`;
 const queuedRow = (text: string) => `▸ ${text} (alt+m to send immediately)`;
 
-function pane() {
+function pane(agyAppDataDir = agySettingsDir()) {
   const typed: string[] = [];
   const now = { status: "working", screen: agyScreen([]) };
   const on: { keys?: (keys: string[]) => void; read?: (count: number) => void } = {};
@@ -31,7 +45,7 @@ function pane() {
   let tail: Promise<unknown> = Promise.resolve();
   const serialize = <T,>(_pane: string, run: () => T | Promise<T>): Promise<T> => { const next = tail.catch(() => {}).then(run); tail = next; return next; };
   const delivery = createPendingDelivery({
-    options: { submitDelayMs: 0 }, clients: new Set<unknown>([page]), attachments: new Map(), serialize, lastTyped: new Map(),
+    options: { submitDelayMs: 0, agyAppDataDir }, clients: new Set<unknown>([page]), attachments: new Map(), serialize, lastTyped: new Map(),
     sight: () => ({ facts: () => ({ attached: true, origin: true, sameAttachment: true, samePty: true, sameClaim: true, claimed: true, member: true,
       ready: true, held: false, currentHeld: false, mirror: false, cols: 52 }), write: () => {} }),
     submitText: async () => { typed.push("immediate"); },
@@ -193,5 +207,33 @@ describe("Send now on a working agy (#4325)", () => {
     d.now.status = "idle"; d.event("idle");
     await d.settled();
     expect(d.typed).toEqual(["paste:X", "Enter"]);
+  });
+
+  it("confirms immediately without waiting for a queued row or pressing alt+m when settings.json has queuedMessages send-immediately", async () => {
+    const dir = agySettingsDir(JSON.stringify({ queuedMessages: "send-immediately" }));
+    const d = pane(dir);
+    d.event("working");
+    await d.queue("X");
+    let readsAfterEnter = 0;
+    d.afterEnter(() => { readsAfterEnter++; });
+    await d.sendNow("X");
+    await d.settled();
+    expect(d.typed).toEqual(["paste:X", "Enter"]);
+    expect(readsAfterEnter).toBe(0);
+    expect(d.results.at(-1)).toEqual({ ok: true });
+    expect(d.rows()).toEqual([]);
+  });
+
+  it("keeps queue and alt+m handling when settings.json sets queuedMessages to queue or is invalid JSON", async () => {
+    for (const raw of [JSON.stringify({ queuedMessages: "queue" }), "{invalid"]) {
+      const d = pane(agySettingsDir(raw));
+      d.event("working");
+      await d.queue("X");
+      d.queuesOnEnter("X");
+      await d.sendNow("X");
+      await d.settled();
+      expect(d.typed).toEqual(["paste:X", "Enter", "alt+m"]);
+      expect(d.results.at(-1)).toEqual({ ok: true });
+    }
   });
 });

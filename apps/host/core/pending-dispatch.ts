@@ -21,6 +21,7 @@ import type { PiReceiptCapacity, PiDeliveryAnchor, PiReceiptReservation } from "
 import type { CodexDeliveries, CodexDeliveryAnchor } from "../agents/codex/codex-delivery.ts";
 import { WINDOWS_CTRL_ENTER } from "../../../packages/protocol/herdr-input.ts";
 import { interruptCodexSteering } from "../agents/codex/codex-steering.ts";
+import { antigravitySendsImmediately } from "../panes/agent-catalog-detect.ts";
 import { startOpenCodeWatch, openCodeSkillsToType, type OpenCodeWatch, skillsNotAttached } from "../panes/opencode-native.ts";
 import { herdrSkillAttachIo, type PromptPiece, type SkillAttachIo, typeWithSkills } from "../agents/opencode/opencode-skill-attach.ts";
 import type { createPendingDelivery, PendingItem, PendingLease, PendingOwner, SubmitReply } from "./pending.ts";
@@ -360,7 +361,11 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
         try { recordPiTyped(owner, paneId, requestId, receiptText, beforeEnter.identity, piAnchor, piReservation, piTemplate); } catch {}
       }
       let statusAtRead = pending.current(paneId);
-      const steeringOutcome = await interruptCodexSteering(interruptWorkingCodex, closeMention(text), { agent: beforeEnter.identity.agent, working: beforeEnter.working, screen: beforeEnter.screen }, {
+      // When agy's `queuedMessages` is `"send-immediately"`, Enter during a working turn already sends
+      // immediately (and `alt+m` queues instead), so no queued row will appear to press `alt+m` for.
+      const agySendImmediately = interruptWorkingCodex && beforeEnter.identity.agent === "agy"
+        && await antigravitySendsImmediately(undefined, options.agyAppDataDir ?? process.env["ANTIGRAVITY_APP_DATA_DIR"]);
+      const steeringOutcome = await interruptCodexSteering(interruptWorkingCodex && !agySendImmediately, closeMention(text), { agent: beforeEnter.identity.agent, working: beforeEnter.working, screen: beforeEnter.screen }, {
         read: async () => {
           const status = pending.current(paneId);
           const current = await pendingContext(owner, paneId, lease, identity, true);

@@ -30,13 +30,13 @@ const isExecutableFile = (path: string): boolean => {
   } catch { return false; }
 };
 
-export async function antigravityAuthMode(home: string, appDataDir: string | undefined): Promise<AgentInstallState["auth_mode"]> {
+async function readAntigravitySettings(home: string, appDataDir: string | undefined): Promise<Record<string, unknown> | null> {
   const path = join(appDataDir || join(home, ".gemini", "antigravity-cli"), "settings.json");
   try {
     const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
       const stat = await file.stat();
-      if (!stat.isFile() || stat.size > ANTIGRAVITY_SETTINGS_BYTES) return undefined;
+      if (!stat.isFile() || stat.size > ANTIGRAVITY_SETTINGS_BYTES) return null;
       const buffer = Buffer.alloc(ANTIGRAVITY_SETTINGS_BYTES + 1);
       let size = 0;
       while (size < buffer.length) {
@@ -44,15 +44,35 @@ export async function antigravityAuthMode(home: string, appDataDir: string | und
         if (bytesRead === 0) break;
         size += bytesRead;
       }
-      if (size > ANTIGRAVITY_SETTINGS_BYTES) return undefined;
-      const settings = JSON.parse(buffer.toString("utf8", 0, size)) as { modelProvider?: unknown } | null;
-      return settings?.modelProvider === "gemini" ? "gemini-api-key" : undefined;
+      if (size > ANTIGRAVITY_SETTINGS_BYTES) return null;
+      const parsed = JSON.parse(buffer.toString("utf8", 0, size)) as unknown;
+      return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed as Record<string, unknown>
+        : null;
     } finally {
       await file.close();
     }
   } catch {
-    return undefined;
+    return null;
   }
+}
+
+export async function antigravityAuthMode(home: string, appDataDir: string | undefined): Promise<AgentInstallState["auth_mode"]> {
+  const settings = await readAntigravitySettings(home, appDataDir);
+  return settings?.["modelProvider"] === "gemini" ? "gemini-api-key" : undefined;
+}
+
+/**
+ * Whether Antigravity CLI's `Queued Messages` setting (`settings.json` `queuedMessages`) is
+ * `"send-immediately"`: Enter during a running turn already sends into the active turn (and
+ * `alt+m` queues instead), so no `▸ ... (alt+m to send immediately)` row appears.
+ */
+export async function antigravitySendsImmediately(
+  home = homedir(),
+  appDataDir: string | undefined = process.env["ANTIGRAVITY_APP_DATA_DIR"],
+): Promise<boolean> {
+  const settings = await readAntigravitySettings(home, appDataDir);
+  return settings?.["queuedMessages"] === "send-immediately";
 }
 
 /**
