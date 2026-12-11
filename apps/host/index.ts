@@ -917,7 +917,7 @@ async function startServing(): Promise<void> {
   const markedSince = profile ? null : profileFolderRefusal(stateDir);
   if (markedSince !== null) {
     console.error(markedSince);
-    await herdrCore?.stop();
+    await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
     process.exit(1);
   }
   // the folder this server writes to from here on (telemetry.json first), checked as it is now, whichever runtime it
@@ -927,7 +927,7 @@ async function startServing(): Promise<void> {
     try { claimStateFolder(stateDir, { heldHere: herdrCore !== null }); }
     catch (err) {
       console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
-      await herdrCore?.stop();
+      await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
       process.exit(1);
     }
   }
@@ -962,7 +962,7 @@ async function startServing(): Promise<void> {
   } catch (err) {
     if (err instanceof ProfileFolderError) {
       console.error(err.message);
-      await herdrCore?.stop();
+      await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
       process.exit(1);
     }
     const { code, syscall } = err as { code?: string; syscall?: string };
@@ -981,7 +981,7 @@ async function startServing(): Promise<void> {
         ? "this PC has no such address; try HOST=127.0.0.1"
         : "the port needs permission; try a PORT above 1024";
     console.error(`Ovis cannot listen on ${host}:${port}: ${reason}.`);
-    await herdrCore?.stop();
+    await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
     process.exit(1);
   }
   let clearDesktopListener: (() => void) | undefined;
