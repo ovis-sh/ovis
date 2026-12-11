@@ -110,7 +110,7 @@ export async function uiOtherPart(m: UiShared, s: UiSetup) {
     await until(() => touchSent.slice(beforeGridPaste).some((message) => message.type === "input"), "the key bar's Paste reaches the terminal with the input line put away");
     const gridPaste = touchSent.slice(beforeGridPaste);
     assert.deepEqual(gridPaste.map((message) => [message.type, message.pane_id]), [["input", paneB]], "one input frame, for this pane, and no submit");
-    assert.match(String(gridPaste[0]!.text), /^(?:keybar-grid-paste|\u001b\[200~keybar-grid-paste\u001b\[201~)$/, "the clipboard pasted once, bracketed when the program asked for it");
+    assert.ok(["keybar-grid-paste", "\u001b[200~keybar-grid-paste\u001b[201~"].includes(String(gridPaste[0]!.text)), "the clipboard pasted once, bracketed when the program asked for it");
     assert.equal(await touchPage.locator(".terminal-input").count(), 0, "the paste leaves the input line put away");
     // the pasted word waits on the shell's prompt: Ctrl+U clears it for the checks after this one
     await touchPage.locator(".pane-frame.is-current .xterm-helper-textarea").press("Control+U");

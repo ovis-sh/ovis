@@ -584,7 +584,7 @@ export async function uiComposerFlow(m: UiShared, s: UiSetup, a: UiMainA) {
     await composer.fill("");
     await composer.focus();
     const compose = (phase: "start" | "commit") => composer.evaluate((element: HTMLTextAreaElement, phase) => {
-      const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.bind(element);
       if (phase === "start") {
         element.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
         setValue.call(element, "ㅎ");
