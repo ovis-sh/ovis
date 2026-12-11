@@ -12,6 +12,8 @@ const nothingLeft: MovePlanResponse = { available: true, plan, status: { state: 
 
 let page: Page;
 let answers: MovePlanResponse[];
+/** how many times the plan was read */
+let reads = 0;
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
 let intervalSpy: ReturnType<typeof spyOn<typeof globalThis, "setInterval">>;
 let clearSpy: ReturnType<typeof spyOn<typeof globalThis, "clearInterval">>;
@@ -22,11 +24,12 @@ const cleared: unknown[] = [];
 beforeEach(() => {
   page = openPage();
   answers = [];
+  reads = 0;
   polls = [];
   cleared.length = 0;
   fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
     const url = String(input instanceof Request ? input.url : input);
-    if (url.includes("/api/runtime/move")) return Response.json(answers.length > 1 ? answers.shift() : answers[0]);
+    if (url.includes("/api/runtime/move")) { reads++; return Response.json(answers.length > 1 ? answers.shift() : answers[0]); }
     return new Response(null, { status: 503 });
   }, { preconnect: () => {} }));
   intervalSpy = spyOn(globalThis, "setInterval").mockImplementation(((run: () => void, ms?: number) => {
@@ -73,7 +76,7 @@ test("keeps the move blocked while the plan read again still lists an earlier mo
   const poll = polls.find((entry) => entry.ms === 2000);
   expect(poll).toBeDefined();
   await act(async () => { poll!.run(); });
-  await until(() => fetchSpy.mock.calls.filter((call) => String(call[0]).includes("/api/runtime/move")).length >= 2);
+  await until(() => reads >= 2);
   expect(text()).toContain("An earlier move left one terminal running on herdr-core");
   expect(text()).not.toContain("Move…");
 });
