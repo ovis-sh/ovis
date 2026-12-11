@@ -1,0 +1,18 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): the new pc-install test on this commit's parent pc-install.ts (9eeb2c5925), then on this commit (typecheck, lint, the machines and routes suites, the new test 30 times).
+
+2026-12-11T19:43:49Z run=devswha-ThinkStation-P620-20261212044340-152348 session=ovis-test removed=0 ids= failed=0
+== RED on parent (9eeb2c592)
+- Expected  - 1
++ Received  + 3
+(fail) installing Ovis on a PC over SSH > never asks the launcher to restart when the server found only in the old folder runs at another pid than the plan's [4.75ms]
+ 0 pass
+ 1 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 1533 pass
+ 0 fail
+ 30 pass
