@@ -60,18 +60,28 @@ describe("what Settings offers", () => {
 
   it("offers the shared session to an install on the app's own session, and nothing where HC_SESSION names one", () => {
     const own = userData({ choice: "ovis\n" });
-    expect(sessionState(env(own), own, seen("present"))).toEqual({ session: "ovis", offer: "shared" });
-    expect(sessionState({ ...env(own), HC_SESSION: " ost " }, own, seen("present"))).toEqual({ session: "ost", offer: null });
+    expect(sessionState(env(own), own, seen("present"))).toEqual({ session: "ovis", offer: "shared", note: null });
+    expect(sessionState({ ...env(own), HC_SESSION: " ost " }, own, seen("present"))).toEqual({ session: "ost", offer: null, note: null });
   });
 
   it.each([
+    // on Linux, a core positively the app's: its terminals keep running there
+    ["a core positively the app's", "present", "running"],
+    // macOS's sockets and Windows' pipes cannot be told for the app's: switching back shows what still runs there
+    ["a listener that cannot be told for the app's", "unknown", "back"],
     ["no core there", "absent", null],
-    ["a core positively the app's", "present", "own"],
-    // a listener that cannot be told for the app's (Windows' pipes, macOS's sockets, another session's core): no claim the user's terminals are there
-    ["a listener that cannot be told for the app's", "unknown", null],
-  ] as const)("on the shared session, offers the way back only for %s", (_, said, offer) => {
+  ] as const)("offers the way back to an install that switched from its own session, whatever is seen there: %s", (_, said, note) => {
+    const dir = userData({ choice: "default\novis\n" });
+    expect(sessionState(env(dir), dir, seen(said))).toEqual({ session: "default", offer: "own", note });
+  });
+
+  it.each(["present", "unknown", "absent"] as const)("offers nothing to an install that took the shared session from its start, beside a core seen as %s", (said) => {
     const dir = userData({ choice: "default\n" });
-    expect(sessionState(env(dir), dir, seen(said))).toEqual({ session: "default", offer });
+    expect(sessionState(env(dir), dir, seen(said))).toEqual({ session: "default", offer: null, note: null });
+  });
+
+  it("keeps the session switched to as the choice, the one switched from beside it", () => {
+    expect(chosenSession(userData({ choice: "default\novis\n" }))).toBe("default");
   });
 });
 
@@ -99,7 +109,7 @@ describe("the switch between sessions", () => {
     const dir = userData({ choice: "ovis\n" });
     const { asked, given } = steps({ free: true });
     expect(await switchSession(dir, "ovis", "default", given)).toEqual({ switched: true });
-    expect({ asked, choice: choiceIn(dir) }).toEqual({ asked: ["probe default", "stop server", "launch default"], choice: "default\n" });
+    expect({ asked, choice: choiceIn(dir) }).toEqual({ asked: ["probe default", "stop server", "launch default"], choice: "default\novis\n" });
   });
 
   it("restores the session it had, its choice unchanged, where the target refuses after all", async () => {
@@ -117,8 +127,8 @@ describe("the switch between sessions", () => {
   });
 
   it.each([
-    ["is refused too, as where another Ovis took the session it left", async () => "Another Ovis already serves this herdr-core (/run/ovis.sock)", "Another Ovis already serves this herdr-core (/run/ovis.sock)"],
-    ["rejects", async () => { throw new Error("listen EADDRINUSE"); }, "listen EADDRINUSE"],
+    ["is refused too, as where another Ovis took the session it left", async (): Promise<string> => "Another Ovis already serves this herdr-core (/run/ovis.sock)", "Another Ovis already serves this herdr-core (/run/ovis.sock)"],
+    ["rejects", async (): Promise<string> => { throw new Error("listen EADDRINUSE"); }, "listen EADDRINUSE"],
   ] as const)("says the session it had is not served again where its restore %s, with both reasons", async (_, restore, down) => {
     const dir = userData({ choice: "ovis\n" });
     const { given } = steps({ free: true }, { launch: async () => "Another Ovis already serves this herdr-core (/run/default.sock)", restore });

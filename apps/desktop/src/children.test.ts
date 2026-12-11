@@ -9,7 +9,7 @@ import { processStart, processStartSync, runProcess, windowsProcessQuery, withou
 import { RENAMED } from "../../host/platform/legacy-env.ts";
 import { HC_POINTER, selectedHc } from "../../../packages/hc/app-hc.ts";
 import { sessionSocket } from "../../../packages/hc/core-socket.ts";
-import { choosePort, compareVersions, coreEnv, endLeftover, installCore, layout, openLog, portFree, processCommand, serverEnv, startAppCore, startCore, startServer, stopServer, writeSaved } from "./children.ts";
+import { choosePort, compareVersions, coreEnv, endLeftover, installCore, layout, openLog, portFree, processCommand, serverEnv, settleLaunch, startAppCore, startCore, startServer, stopServer, writeSaved } from "./children.ts";
 
 const dirs: string[] = [];
 const listeners: Server[] = [];
@@ -443,6 +443,26 @@ describe("openLog", () => {
     const closed = new Promise<null>((resolve) => log.once("close", () => resolve(null)));
     log.end("after the folder went\n");
     expect(await Promise.race([failed, closed])).toBeNull();
+  });
+});
+
+describe("settleLaunch", () => {
+  it("leaves no start on its way: a retry whose port cannot be chosen again fails with its reason, each time", async () => {
+    let status = { server: "pending", detail: "" };
+    const seen: { server: string; detail: string }[] = [];
+    // as the app's launch: the status set to pending first, then choosePort rejecting
+    const launch = async () => {
+      status = { server: "pending", detail: "" };
+      throw new Error("listen EACCES: permission denied 127.0.0.1:7317");
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await settleLaunch(launch, (detail) => { status = { server: "failed", detail }; });
+      seen.push(status);
+    }
+    expect(seen).toEqual([
+      { server: "failed", detail: "listen EACCES: permission denied 127.0.0.1:7317" },
+      { server: "failed", detail: "listen EACCES: permission denied 127.0.0.1:7317" },
+    ]);
   });
 });
 

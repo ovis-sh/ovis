@@ -33,7 +33,7 @@ const facts: HerdrRuntimeFacts = { serving: "herdr-core", source: "detected", tu
 const REFUSED = "Another Ovis already serves this herdr-core (/run/user/1000/herdr-core/default.sock): an Ovis server (pid 4242, state folder /home/me/.config/ovis), open at http://127.0.0.1:7317. Close it to serve the core from this one, or open that one";
 
 /** the desktop app's session bridge (apps/desktop/src/preload.ts ovisSession) answering `state` and `answer`, and the switches asked of it */
-async function shown(state: { offer: "shared" | "own" | null; refusal: string | null }, answer: { switched: boolean; refusal?: string } = { switched: true }) {
+async function shown(state: { offer: "shared" | "own" | null; note?: "running" | "back" | null; refusal: string | null }, answer: { switched: boolean; refusal?: string } = { switched: true }) {
   const asked: string[] = [];
   const read = Promise.resolve(state);
   Object.defineProperty(page.window, "ovisSession", { configurable: true, value: {
@@ -80,9 +80,21 @@ test("shows the refusal of an Ovis that already serves the shared session, now o
   expect(page.container.querySelector("[data-session-refused]")?.textContent).toContain(REFUSED);
 });
 
-test("on the shared session, says the terminals of the app's own session still run, and switches back at once", async () => {
-  const asked = await shown({ offer: "own", refusal: null });
-  expect(page.container.querySelector("[data-own-session-note]")).not.toBeNull();
+test("on the shared session, says the terminals of the app's own session still run where that core is the app's, and switches back at once", async () => {
+  const asked = await shown({ offer: "own", note: "running", refusal: null });
+  expect({ running: page.container.querySelector("[data-own-session-note]") !== null, back: page.container.querySelector("[data-own-session-back]") !== null }).toEqual({ running: true, back: false });
   await click(page.container.querySelector<HTMLElement>("button[data-own-session]"));
   expect({ dialog: dialog() !== null, asked }).toEqual({ dialog: false, asked: ["switch"] });
+});
+
+test("offers the way back where the app's own core cannot be told for its own, saying only that switching back shows its terminals", async () => {
+  const asked = await shown({ offer: "own", note: "back", refusal: null });
+  expect({ running: page.container.querySelector("[data-own-session-note]") !== null, back: page.container.querySelector("[data-own-session-back]") !== null }).toEqual({ running: false, back: true });
+  await click(page.container.querySelector<HTMLElement>("button[data-own-session]"));
+  expect(asked).toEqual(["switch"]);
+});
+
+test("offers the way back with no note where no core is there", async () => {
+  await shown({ offer: "own", note: null, refusal: null });
+  expect({ button: page.container.querySelector("button[data-own-session]") !== null, notes: page.container.querySelector("[data-own-session-note], [data-own-session-back]") }).toEqual({ button: true, notes: null });
 });

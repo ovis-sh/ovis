@@ -142,7 +142,7 @@ describe.skipIf(!bin || process.platform !== "linux")("the switch between sessio
 
     expect(await switchSession(data, "ovis", "default", given)).toEqual({ switched: true });
 
-    expect({ asked, connections, choice: readFileSync(join(data, CHOICE_FILE), "utf8") }).toEqual({ asked: ["stop server", "launch default"], connections: 0, choice: "default\n" });
+    expect({ asked, connections, choice: readFileSync(join(data, CHOICE_FILE), "utf8") }).toEqual({ asked: ["stop server", "launch default"], connections: 0, choice: "default\novis\n" });
   }, TEST_MS);
 
   /** steps that launch and restore by starting real servers, the target's on `target` and the left session's on `left`; the probe said the target was free, as it was a moment before */

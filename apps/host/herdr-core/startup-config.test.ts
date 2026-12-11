@@ -24,7 +24,7 @@ afterEach(async () => {
  * file before the start (null: none); `redirect` adds a `socket` line naming the core's socket, as a person's config
  * may. Gives the file as it was before the start and once the start's own writes are done (null: none).
  */
-async function afterStart(options: { session: string; recorded: string; at: "served" | "own"; config: string | null; redirect: boolean }): Promise<{ before: string | null; after: string | null }> {
+async function afterStart(options: { session: string; recorded: string; at: "served" | "own"; config: string | null; redirect: boolean; unredirect?: true }): Promise<{ before: string | null; after: string | null }> {
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-startup-config-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const socket = join(dir, "hc.sock");
@@ -52,9 +52,12 @@ async function afterStart(options: { session: string; recorded: string; at: "ser
   process.env["OVIS_APP_SESSION_FILE"] = join(dir, "data", "hc-session");
   const adapter = await startRuntime(join(dir, "state"), noAgents, async () => ({ bin, version: "0.1.23" }), noLogin);
   if (!adapter) throw new Error("runtime did not start");
+  // the redirect taken away once the server holds the core it sent it to, before the start's own writes: hc would now name another socket
+  if (options.unredirect) writeFileSync(file, options.config ?? "");
+  const atCheck = existsSync(file) ? readFileSync(file, "utf8") : null;
   try {
     await startCoreConfig(true);
-    return { before, after: existsSync(file) ? readFileSync(file, "utf8") : null };
+    return { before: options.unredirect ? atCheck : before, after: existsSync(file) ? readFileSync(file, "utf8") : null };
   } finally {
     await adapter.stop();
   }
@@ -69,6 +72,11 @@ it.skipIf(process.platform === "win32")("writes nothing into hc's settings file 
 it.skipIf(process.platform === "win32")("writes nothing where hc's config sends the app's session to another socket than the one the app recorded for it", async () => {
   const redirected = await afterStart({ session: "ovis", recorded: "ovis", at: "own", config: "restore_screen = false\n", redirect: true });
   expect(redirected.after).toBe(redirected.before);
+});
+
+it.skipIf(process.platform === "win32")("writes nothing where the redirect is gone by the check, the server still serving the core it locked and not the one the app recorded", async () => {
+  const moved = await afterStart({ session: "ovis", recorded: "ovis", at: "own", config: "restore_screen = false\n", redirect: true, unredirect: true });
+  expect(moved.after).toBe(moved.before);
 });
 
 it.skipIf(process.platform === "win32")("writes history_mb and the saved restore_screen on the app's own core, where the address it recorded is the one served", async () => {
