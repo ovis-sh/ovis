@@ -235,6 +235,9 @@ function runRunner(options: {
   takeover?: boolean;
   /** Each runner container runs a job until a signal reaches it. */
   runHold?: boolean;
+  /** docker top lists a peer's Runner.Worker before well over 64 KiB of other processes, or fails. */
+  topPadding?: boolean;
+  topFails?: boolean;
   /** GitHub lists the runners only once a runner container has been started. */
   runnersAfterRun?: boolean;
   /** The repository's runners the fake gh lists; "<host>" in a name stands for this host's short name. */
@@ -545,6 +548,8 @@ case "$1" in
     # as docker does: ps options without a pid column are refused; with -eo pid,etimes,args, a header and
     # one line per process
     case " $* " in *" -eo "*pid*) ;; *" -eo "*) echo "Error response from daemon: Couldn't find PID field in ps output" >&2; exit 1 ;; esac
+    # RUNNER_TEST_TOP_FAILS: docker cannot list the container's processes
+    [ -z "\${RUNNER_TEST_TOP_FAILS:-}" ] || { echo "Error response from daemon: Container $2 is restarting, wait until the container is running" >&2; exit 1; }
     printf 'PID                 ELAPSED             COMMAND\n'
     printf '4170136             600                 tini -- /entrypoint.sh\n'
     printf '4173958             600                 /home/runner/actions-runner/bin/Runner.Listener run\n'
@@ -564,6 +569,9 @@ case "$1" in
     if [ "$(awk -F'\t' -v n="$2" '$1 == n { print $3 }' "$RUNNER_TEST_PEERS")" = 1 ]; then
       age="$(awk -F'\t' -v n="$2" '$1 == n { print ($4 == "" ? 600 : $4) }' "$RUNNER_TEST_PEERS")"
       printf '4181708             %s                 /home/runner/actions-runner/bin/Runner.Worker spawnclient 151 154\n' "$age"
+      # RUNNER_TEST_TOP_PADDING: the job's own processes after it, about 1.6 MB: far more than a pipe's 64 KiB and awk's
+      # read buffer together hold, so a reader that stops at the first Runner.Worker line breaks the writer's pipe
+      [ -z "\${RUNNER_TEST_TOP_PADDING:-}" ] || awk 'BEGIN { for (i = 0; i < 20000; i++) printf "%-20d%-20d/usr/bin/job-process-%d --with some --arguments of a job\\n", 5000000 + i, 4, i }'
     fi ;;
   # removing slot 1's own container (the launcher's other docker rm calls name the Bun cache build's)
   # removing or stopping slot 1's own container (the launcher's other docker rm calls name the Bun cache build's);
@@ -844,6 +852,8 @@ for arg; do case "$arg" in /*) [ -z "$(find "$arg" -maxdepth "$depth" -name fore
       if (options.heldSlot.inspectOtherError) env.RUNNER_TEST_INSPECT_OTHER_ERROR = "1";
     }
     if (options.runHold) env.RUNNER_TEST_RUN_HOLD = "1";
+    if (options.topPadding) env.RUNNER_TEST_TOP_PADDING = "1";
+    if (options.topFails) env.RUNNER_TEST_TOP_FAILS = "1";
     if (options.runnersAfterRun) env.RUNNER_TEST_RUNNERS_AFTER_RUN = "1";
     if (options.takeover) {
       writeFileSync(join(tempDir, "slot-held"), "false\n");
@@ -2282,6 +2292,27 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
         writePeers(runner.peers, [peer(9, "self-hosted-ovis-main", true, 3600)]);
         expect(await runner.ended()).toBe(0);
         expect(runnerRuns(runner.calls())).toHaveLength(1);
+      } finally {
+        await runner.stop();
+      }
+    }, HUNG_RUN_MS);
+
+    it("holds a slot for a young job also when the container's process list is longer than a pipe holds", async () => {
+      const runner = launchRunner({ count: 1, offer: true, offerPause: "30", topPadding: true, peers: [peer(9, "self-hosted-ovis-main", true, 5)] });
+      try {
+        await runner.until(/waiting for room on this host: a job started on this host \d+s ago, less than 30s/, "saw the young job", runner.stderr);
+        expect(runnerRuns(runner.calls())).toEqual([]);
+      } finally {
+        await runner.stop();
+      }
+    }, HUNG_RUN_MS);
+
+    it("holds a slot while a container's processes cannot be read: it may run a job", async () => {
+      const runner = launchRunner({ count: 1, offer: true, offerPause: "30", topFails: true, peers: [peer(9, "self-hosted-ovis-main")] });
+      try {
+        await runner.until(/waiting for room on this host: the processes of herdr-ci-\S+-9 cannot be read, so it may run a job/, "held for the unreadable container", runner.stderr);
+        expect(runner.calls()).not.toContain("registration-token");
+        expect(runnerRuns(runner.calls())).toEqual([]);
       } finally {
         await runner.stop();
       }

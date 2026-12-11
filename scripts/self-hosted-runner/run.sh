@@ -803,7 +803,9 @@ psi_under() {
 worker_age() {
   local procs
   procs="$(docker top "$1" -eo pid,etimes,args 2>/dev/null)" || return 1
-  printf '%s\n' "$procs" | awk 'NR > 1 && $3 ~ /Runner\.Worker/ && $2 ~ /^[0-9]+$/ { print $2; exit }'
+  # awk reads the whole listing: one that ended at the first Runner.Worker would leave printf a SIGPIPE on a listing
+  # longer than a pipe holds (64 KiB), and with pipefail this look would fail while a job runs
+  printf '%s\n' "$procs" | awk 'NR > 1 && age == "" && $3 ~ /Runner\.Worker/ && $2 ~ /^[0-9]+$/ { age = $2 } END { if (age != "") print age }'
 }
 
 offer_room() {
@@ -832,9 +834,11 @@ offer_room() {
     case "$slot" in ''|*[!0-9]*) continue ;; esac
     # seconds since it started, and the command line: a Runner.Worker is a job; one still registering
     # has none, so the container counts as idle and an offer of this pool is already on its way. A
-    # container whose processes cannot be read is neither: a broken docker top must not stop every
-    # offer this host would make.
-    age="$(worker_age "$name")" || continue
+    # container whose processes cannot be read may run a job: no offer while that lasts.
+    if ! age="$(worker_age "$name")"; then
+      OFFER_HOLD="the processes of $name cannot be read, so it may run a job"
+      return 1
+    fi
     if [ -n "$age" ]; then
       if [ -z "$youngest" ] || [ "$age" -lt "$youngest" ]; then youngest="$age"; fi
       continue
