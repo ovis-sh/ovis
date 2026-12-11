@@ -739,6 +739,9 @@ test("a minimap row jump still waiting for the list to settle lands on its row a
     scroll();
   });
   await runFrames();
+  // what that large scroll left for later (the list drawing its full distance again, which recalculates the rows in
+  // view) is done before the answer grows: the jump below waits on the answer's rows alone
+  await act(async () => { jest.runOnlyPendingTimers(); });
   expect(scroller.scrollTop).toBe(642);
   // the browser applies the list's own scroll writes from here on
   Object.defineProperty(page.window.HTMLElement.prototype, "scrollTo", { configurable: true, value(this: HTMLElement, options: ScrollToOptions) {
