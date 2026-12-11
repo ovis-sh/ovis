@@ -151,7 +151,9 @@ it("tells Settings the runtime the PC's facts pick by themselves, whatever the s
   const { home, state, env, touch } = scratch();
   const facts = async (start: Record<string, string>, platform: NodeJS.Platform = "linux") => {
     const choice = await chooseRuntime({ stateDir: state, port: 7, env: start, home, platform, find: async () => core });
-    const service = runtimeService({ stateDir: state, port: 7, serving: choice.runtime, source: choice.source, detected: choice.detected, env: start, core: () => ({ version: core.version, session: "test", running: false }), restart: () => {}, platform, managed: true, systemAppDirs: [] });
+    // as the server does: a saved choice reads the PC's facts after start
+    const detected = choice.detected ?? (await detectRuntime({ env: start, home, platform, find: async () => core })).runtime;
+    const service = runtimeService({ stateDir: state, port: 7, serving: choice.runtime, source: choice.source, detected, env: start, core: () => ({ version: core.version, session: "test", running: false }), restart: () => {}, platform, managed: true, systemAppDirs: [] });
     return service.facts();
   };
   // nothing of herdr or the Herdr app on the PC
@@ -195,7 +197,8 @@ it("takes as the default the runtime OVIS_RUNTIME names, which that server never
   const facts = async (runtime: "herdr" | "herdr-core") => {
     const start = { ...env, OVIS_RUNTIME: runtime };
     const choice = await chooseRuntime({ stateDir: state, port: 7, env: start, home, platform: "linux", find: async () => core });
-    return runtimeService({ stateDir: state, port: 7, serving: choice.runtime, source: choice.source, detected: choice.detected, env: start, core: () => ({ version: core.version, session: "test", running: false }), restart: () => {}, platform: "linux", managed: true, systemAppDirs: [] }).facts();
+    const detected = choice.detected ?? (await detectRuntime({ env: start, home, platform: "linux", find: async () => core })).runtime;
+    return runtimeService({ stateDir: state, port: 7, serving: choice.runtime, source: choice.source, detected, env: start, core: () => ({ version: core.version, session: "test", running: false }), restart: () => {}, platform: "linux", managed: true, systemAppDirs: [] }).facts();
   };
   // the desktop app's herdr-core on a PC where herdr's TUI left a trace
   touch(join(home, ".config", "herdr", "config.toml"));
