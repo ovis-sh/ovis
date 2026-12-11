@@ -8,7 +8,7 @@ import { expect, it, spyOn } from "bun:test";
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { rm } from "node:fs/promises";
 
 import { forgetClaudeSessions } from "../../agents/claude/claude-store.ts";
@@ -444,11 +444,13 @@ it.skipIf(!onWindows)("refuses a bridges folder or a registration another accoun
     ensureBridgeRegistry(bridges);
     writeFileSync(file, JSON.stringify({ port: 1, token: "a".repeat(64), socket_path: "a" }));
     expect(await read()).toBe(1);
+    // the path as PowerShell lists it: a profile with a short (8.3) name, as a hosted runner's, comes back in its long form,
+    // so it is matched from the test's own folder down
     await Bun.$`icacls ${file} /grant ${`*${guest}:(R)`}`.quiet();
-    expect(await read()).toContain(`at ${file} `);
+    expect(await read()).toContain(`${join(basename(home), ".ovis", "bridges", "a1.json")} is a link`);
     await Bun.$`icacls ${file} /remove:g ${`*${guest}`}`.quiet();
     await Bun.$`icacls ${bridges} /grant ${`*${guest}:(R)`}`.quiet();
-    expect(await read()).toContain(`at ${bridges} `);
+    expect(await read()).toContain(`${join(basename(home), ".ovis", "bridges")} is a link`);
   } finally {
     await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
@@ -525,7 +527,10 @@ for (const migrated of [false, true]) {
     const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-registry-native-")));
     const legacy = join(home, ".config", "herdr-web-ui");
     const target = migrated ? join(home, "physical [%TEMP%] registry's folder") : legacy;
-    const registry = join(target, "bridges");
+    // a bridge registers, logs and reports in ~\.ovis\bridges; the folder older releases used (behind its migration
+    // junction or not) stays where it is, and nothing of the launcher goes through it
+    const oldRegistry = join(target, "bridges");
+    const registry = join(home, ".ovis", "bridges");
     const session = migrated ? "web-qa" : undefined;
     const files = windowsBridgeFiles(session);
     const runPowerShell = async (script: string) =>
@@ -533,13 +538,14 @@ for (const migrated of [false, true]) {
     const ssh = { runPowerShell } as unknown as SshConnection;
     const failures: unknown[] = [];
     try {
-      mkdirSync(registry, { recursive: true });
+      mkdirSync(oldRegistry, { recursive: true });
+      ensureBridgeRegistry(registry);
       if (migrated) {
         mkdirSync(join(home, ".config"));
         symlinkSync(target, legacy, "junction");
       }
       const inspection = await windowsHost.inspect(ssh, session);
-      expect(inspection.registryDir).toBe(join(legacy, "bridges"));
+      expect(inspection.registryDir).toBe(registry);
       const descriptor = { pid: 2147483647, port: 1, token: "fixture", socket_path: "C:\\Users\\홍길동\\herdr.sock", bridge_protocol: 1, bundle_version: REMOTE_BUNDLE_VERSION, birth: { platform: "win32", value: "1" } };
       // UTF-8 without a BOM, as the bridge writes it: a non-ASCII profile must read back unchanged (#3852)
       writeFileSync(join(registry, "fixture[1].json"), JSON.stringify(descriptor));
