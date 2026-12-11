@@ -68,18 +68,18 @@ it.skipIf(!posix)("refuses a socket named with a trailing slash, which only a fo
   }
 });
 
-it.skipIf(!posix)("refuses a `..` after a folder that is not there, which no lookup can follow", () => {
+it.skipIf(!posix)("makes a folder not there yet before a `..` after it, as a lookup then follows it", () => {
   const dir = folder();
   symlinkSync("gone/../hc.sock", join(dir, "linked.sock"));
-  for (const spelling of [`${dir}/gone/../hc.sock`, join(dir, "linked.sock")]) expect(() => coreEndpoint(spelling, "linux")).toThrow(CoreLockRefusal);
+  for (const spelling of [`${dir}/gone/../hc.sock`, join(dir, "linked.sock")]) expect({ spelling, path: coreEndpoint(spelling, "linux").path }).toEqual({ spelling, path: join(dir, "hc.sock") });
 });
 
-it.skipIf(!posix)("names the socket of a core not started yet through the folders that are there, and makes none", () => {
+it.skipIf(!posix)("names the socket of a core not started yet through the folders it makes for it", () => {
   const dir = folder();
   symlinkSync(dir, join(dir, "linked"));
   const socket = join(dir, "linked", "not-yet", "herdr-core", "s.sock");
   expect(coreEndpoint(socket, "linux").path).toBe(join(dir, "not-yet", "herdr-core", "s.sock"));
-  expect(existsSync(join(dir, "not-yet"))).toBe(false);
+  expect(existsSync(join(dir, "not-yet", "herdr-core"))).toBe(true);
 });
 
 it("names a Windows pipe as Windows opens it, one key for every case and spelling of its name", () => {
