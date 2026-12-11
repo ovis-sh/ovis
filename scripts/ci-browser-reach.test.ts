@@ -21,7 +21,9 @@ function namedPaths(sources: string[]): Map<string, Set<string>> {
   const named = new Map<string, Set<string>>();
   const name = (literal: string, file: string): void => {
     const path = literal.replace(/^(\.\.?\/)+/, "").replace(/^\//, "").replace(/\/$/, "");
-    for (const candidate of [path, `${dirname(file)}/${path}`].map((written) => posix.normalize(written))) {
+    // a literal that starts with ./ or ../ is also read from the naming file's own folder, as an import is
+    const relative = /^\.\.?\//.test(literal) ? [`${dirname(file)}/${literal.replace(/\/$/, "")}`] : [];
+    for (const candidate of [...new Set([path, `${dirname(file)}/${path}`, ...relative].map((written) => posix.normalize(written)))]) {
       if (path === "" || candidate === "." || candidate.startsWith("..") || !existsSync(join(root, candidate))) continue;
       const key = statSync(join(root, candidate)).isDirectory() ? `${candidate}/x` : candidate;
       (named.get(key) ?? named.set(key, new Set()).get(key)!).add(file);
