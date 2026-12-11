@@ -3,11 +3,34 @@
 // another file that gave them up in the same change. The conventions ratchets (suppressions, fixed sleeps and waits)
 // and the lint ceilings (lint.ts) judge moves with these same functions.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 import { repo, resolveSource } from "../source-scan.ts";
 
 export const gitIn = (cwd: string, ...args: string[]) => spawnSync("git", args, { cwd, encoding: "utf8" });
+
+/** A git listing a move is told from that git could not give: what moved cannot be known, so nothing is judged from it. */
+export class GitError extends Error {}
+
+/** The NUL-separated fields git prints for `args` in `cwd`, raw paths unquoted; a GitError with git's stderr when it fails. */
+function fields(cwd: string, ...args: string[]): string[] {
+  const run = gitIn(cwd, ...args);
+  if (run.status !== 0) throw new GitError(`git ${args.join(" ")} failed (exit ${run.status}): ${run.stderr.trim()}`);
+  return run.stdout.split("\0").filter(Boolean);
+}
+
+/**
+ * The text of the file at `path`, or null when there is no file there now: gone, or a folder in its place (a file that
+ * became one, or a folder on its path that is a file now). Any other failure to read throws.
+ */
+export function fileText(path: string): string | null {
+  try {
+    return statSync(path).isFile() ? readFileSync(path, "utf8") : null;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")) return null;
+    throw error;
+  }
+}
 
 /**
  * Whether the code file at `from` in the checkout at `cwd` loads `to` when it runs: a stub left at a moved file's old path.
@@ -25,7 +48,17 @@ const loads = (cwd: string, from: string, to: string): boolean =>
  * file and a copy of it.
  */
 export function renamesSince(base: string, cwd: string = repo): Map<string, string> {
-  const changes = (...args: string[]): string[][] => gitIn(cwd, "diff", "--name-status", ...args).stdout.split("\n").filter(Boolean).map((line) => line.split("\t"));
+  const changes = (...args: string[]): string[][] => {
+    const listed = fields(cwd, "diff", "--name-status", "-z", ...args);
+    const rows: string[][] = [];
+    // a rename or a copy names two paths after its status, any other change one
+    for (let at = 0; at < listed.length;) {
+      const width = /^[RC]/.test(listed[at]!) ? 3 : 2;
+      rows.push(listed.slice(at, at + width));
+      at += width;
+    }
+    return rows;
+  };
   const now = changes("-M", base);
   const moves = new Map(now.filter(([status]) => status!.startsWith("R")).map(([, from, to]) => [to!, from!]));
   const paths = (status: string): string[] => now.filter(([kind]) => kind === status).map(([, path]) => path!);
@@ -48,8 +81,7 @@ export const atBase = (base: string, file: string, cwd: string = repo): string |
  * when gone, at the base; with the files `renames` (renamesSince) names by their path now.
  */
 export function changedSince(base: string, cwd: string, renames: ReadonlyMap<string, string>): Set<string> {
-  const listed = (...args: string[]): string[] => gitIn(cwd, ...args).stdout.split("\0").filter(Boolean);
-  return new Set([...listed("diff", "-z", "--name-only", "--no-renames", base), ...listed("ls-files", "-z", "--others", "--exclude-standard"), ...renames.keys()]);
+  return new Set([...fields(cwd, "diff", "-z", "--name-only", "--no-renames", base), ...fields(cwd, "ls-files", "-z", "--others", "--exclude-standard"), ...renames.keys()]);
 }
 
 /**
@@ -189,15 +221,28 @@ export type MovedInto = (files: readonly string[]) => ReadonlyMap<string, number
 
 /**
  * The entries of `record` above the base's `before` (a renamed file's under its old path) by more than `movedInto`
- * says moved into them, and a total above the base's.
+ * says moved into them, and a total above the base's. Entries that take one base entry (a file and a copy of it git
+ * finds beside a stub or a runtime import, under the path it came from) share it: together they may rise above it only
+ * by what moved into them.
  */
 export function raisedAbove(record: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>, renames: ReadonlyMap<string, string>, movedInto?: MovedInto): string[] {
   const was = (file: string): number => before[file] ?? before[renames.get(file) ?? ""] ?? 0;
   const total = (counts: Readonly<Record<string, number>>) => Object.values(counts).reduce((sum, count) => sum + count, 0);
-  const raised = Object.entries(record).filter(([file, count]) => count > was(file));
-  const moved = raised.length > 0 && movedInto ? movedInto(raised.map(([file]) => file)) : new Map<string, number>();
+  const takers = new Map<string, string[]>();
+  for (const file of Object.keys(record)) {
+    const from = renames.get(file) ?? file;
+    if (from in before) takers.set(from, [...takers.get(from) ?? [], file]);
+  }
+  const shared = [...takers].filter(([, files]) => files.length > 1).map(([from, files]) => ({ from, files, count: files.reduce((sum, file) => sum + record[file]!, 0) }))
+    .filter(({ from, count }) => count > before[from]!);
+  const sharing = new Set([...takers].filter(([, files]) => files.length > 1).flatMap(([, files]) => files));
+  const raised = Object.entries(record).filter(([file, count]) => !sharing.has(file) && count > was(file));
+  const asked = [...raised.map(([file]) => file), ...shared.flatMap(({ files }) => files)];
+  const moved = asked.length > 0 && movedInto ? movedInto(asked) : new Map<string, number>();
   return [
     ...raised.filter(([file, count]) => count - was(file) > (moved.get(file) ?? 0)).map(([file, count]) => `${file}: ${count}, the base has ${was(file)}`),
+    ...shared.filter(({ from, files, count }) => count - before[from]! > files.reduce((sum, file) => sum + (moved.get(file) ?? 0), 0))
+      .map(({ from, files, count }) => `${files.join(" and ")}: ${count} together, the base has ${before[from]} for ${from}`),
     ...total(record) > total(before) ? [`total: ${total(record)}, the base has ${total(before)}`] : [],
   ];
 }

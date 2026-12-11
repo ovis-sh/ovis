@@ -231,9 +231,10 @@ describe("a violation moved to another file", () => {
    * `git mv` leaves a move, with `bun scripts/ratchets/lint.ts --moves` run first when `carry`. Gives what fails and the
    * record linted against.
    */
-  const judgeMove = (change: Record<string, string[] | null>, { carry = true, record, start = [kept, ...moved], also = {}, held = { "src/a.ts": 2 }, typed = false }: {
-    carry?: boolean; record?: Record<string, number>; start?: string[]; also?: Record<string, string[]>; held?: Record<string, number>; typed?: boolean;
-  } = {}) => {
+  const judgeMove = (change: Record<string, string[] | null>, { carry = true, carries = 1, record, start = [kept, ...moved], also = {}, held = { "src/a.ts": 2 }, typed = false, beforeCarry, scoped }: {
+    carry?: boolean; carries?: number; record?: Record<string, number>; start?: string[]; also?: Record<string, string[]>; held?: Record<string, number>; typed?: boolean;
+    beforeCarry?: (root: string) => void; scoped?: string[];
+  } = {}): { failures: string[]; record: Record<string, number>; error?: unknown } => {
     const args = typed ? ["--type-aware", "src"] : ["src"];
     const root = mkdtempSync(join(tmpdir(), "ovis-lint-moves-"));
     try {
@@ -273,9 +274,15 @@ describe("a violation moved to another file", () => {
       put(Object.fromEntries(Object.entries(change).map(([file, lines]) => [file, lines === null ? null : [...lines, ""].join("\n")])));
       if (record) put({ [LINT_CORRECTNESS]: JSON.stringify(record) });
       git("add", "-A");
-      if (carry) carryMoves(root, base, lintDiagnostics(args, root), args);
+      const recorded = (): Record<string, number> => JSON.parse(readFileSync(join(root, LINT_CORRECTNESS), "utf8")) as Record<string, number>;
+      beforeCarry?.(root);
+      try {
+        for (let run = 0; carry && run < carries; run += 1) carryMoves(root, base, lintDiagnostics(args, root), args);
+      } catch (error) {
+        return { failures: [], error, record: recorded() };
+      }
       commit();
-      return { failures: lint(args, root, undefined, base), record: JSON.parse(readFileSync(join(root, LINT_CORRECTNESS), "utf8")) as Record<string, number> };
+      return { failures: lint(scoped ?? args, root, undefined, base), record: recorded() };
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -299,6 +306,39 @@ describe("a violation moved to another file", () => {
     const start = [kept, ...steps, "export const use = steps;"];
     const change = { "src/a.ts": ['import { steps } from "./b.ts";', kept, "export const use = steps;"], "src/b.ts": [`export ${steps[0]}`, "    return 1;", "}"] };
     expect(judgeMove(change, { start })).toEqual({ failures: [], record: { "src/a.ts": 1, "src/b.ts": 1 } });
+  });
+
+  it("writes the same record when --moves runs again, a fresh violation still over its ceiling by one", () => {
+    const { failures, record } = judgeMove({ "src/a.ts": [kept], "src/b.ts": [...moved, fresh] }, { carries: 2 });
+    expect(record).toEqual({ "src/a.ts": 1, "src/b.ts": 1 });
+    expect(failures[0]).toStartWith(`src/b.ts: 2 diagnostics its ceiling in ${LINT_CORRECTNESS} holds, ceiling 1.`);
+  });
+
+  it("fails a copy that the old file loads and keeps, given the old file's entry while another file drops as many", () => {
+    const start = [kept, ...moved, ...filler];
+    const copied = { "src/a.ts": ['import "./b.ts";', ...start], "src/b.ts": start, "src/d.ts": ["export const d = 1;"] };
+    const { failures } = judgeMove(copied, { start, also: { "src/d.ts": ["export const d1 = /\\x05/;", "export const d2 = /\\x06/;"] }, held: { "src/a.ts": 2, "src/d.ts": 2 }, carry: false, record: { "src/a.ts": 2, "src/b.ts": 2 } });
+    expect(failures.map(raise)).toEqual([`${LINT_CORRECTNESS} may only fall: src/b.ts: 2, the base has 0`]);
+  });
+
+  it("moves a split's entry to the new file and takes it from the old one, left a stub that loads it", () => {
+    const start = [kept, ...moved, ...filler];
+    expect(judgeMove({ "src/a.ts": ['import "./b.ts";'], "src/b.ts": start }, { start })).toEqual({ failures: [], record: { "src/b.ts": 2 } });
+  });
+
+  it("fails --moves, and leaves the record as it was, when git cannot list the change", () => {
+    const broken = judgeMove({ "src/a.ts": [kept], "src/b.ts": moved }, { beforeCarry: (root) => writeFileSync(join(root, ".git", "index"), "x") });
+    expect(String(broken.error)).toContain("git diff");
+    expect(broken.record).toEqual({ "src/a.ts": 2 });
+  });
+
+  it("reads a tracked file that became a folder as gone, beside a move", () => {
+    const change = { "src/a.ts": [kept], "src/b.ts": moved, "src/legacy.ts": null, "src/legacy.ts/index.ts": ["export const legacy = 1;"] };
+    expect(judgeMove(change, { also: { "src/legacy.ts": ["export const legacy = 1;"] } })).toEqual({ failures: [], record: { "src/a.ts": 1, "src/b.ts": 1 } });
+  });
+
+  it("passes a lint of another folder after a move the record carries", () => {
+    expect(judgeMove({ "src/a.ts": [kept], "src/b.ts": moved }, { also: { "tools/t.ts": ["export const t = 1;"] }, scoped: ["tools"] }).failures).toEqual([]);
   });
 
   it("fails a move beside one fresh violation by exactly the one", () => {

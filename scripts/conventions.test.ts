@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, relative } from "node:path";
 import ts from "typescript-api";
@@ -8,7 +8,7 @@ import { demoLaunchCounts, demoLaunches, directContextCounts, directContexts } f
 import { fixedSleepCounts, fixedSleepKeys, fixedSleeps, isTurnWaitFile, markedWaitCounts, markedWaitKeys, markedWaits, sleepScopeOf, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
 import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
-import { type CountChanges, type MovedInto, atBase, changedSince, gitIn, movesInto, raisedAbove, renamesSince } from "./ratchets/count-moves.ts";
+import { type CountChanges, type MovedInto, atBase, changedSince, fileText, gitIn, movesInto, raisedAbove, renamesSince } from "./ratchets/count-moves.ts";
 import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, SUPPRESSIONS, VIOLATIONS, agentFolderCrossings, agentFolderImports, countByFile, cycleGraph, fileLengths, importCycles, specifiersIn, suppressionCounts, suppressionFiles, suppressionScope, suppressionScopeOf, suppressions, valueImports } from "./ratchets/measure.ts";
 import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, roleOf, staleEntries, stripComments, under, within } from "./source-scan.ts";
 
@@ -262,6 +262,25 @@ describe("the ratchets' base", () => {
       expect(gitIn(root, "diff", "--name-status", "-M", base).stdout.split("\n").filter(Boolean).sort())
         .toEqual(["A\tnew/entry.ts", "A\tnew/kept.ts", "A\tnew/named.ts", "A\tnew/typed.ts", "M\told/entry.ts", "M\told/kept.ts", "M\told/named.ts", "M\told/typed.ts", "R100\told/moved.ts\tnew/moved.ts"]);
       expect(renamesSince(base, root)).toEqual(new Map([["new/moved.ts", "old/moved.ts"], ["new/entry.ts", "old/entry.ts"]]));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("follows a rename between paths that are not ASCII, by their own names", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-ratchet-names-"));
+    try {
+      const git = (...args: string[]) => gitIn(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args);
+      git("init", "-q", "-b", "work");
+      mkdirSync(join(root, "old"));
+      mkdirSync(join(root, "new"));
+      writeFileSync(join(root, "old/café.ts"), Array.from({ length: 12 }, (_, at) => `export const café${at} = ${at};`).join("\n"));
+      git("add", "-A");
+      git("commit", "-q", "-m", "base");
+      const base = git("rev-parse", "HEAD").stdout.trim();
+      git("mv", "old/café.ts", "new/naïve.ts");
+      git("commit", "-q", "-m", "move");
+      expect(renamesSince(base, root)).toEqual(new Map([["new/naïve.ts", "old/café.ts"]]));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -875,16 +894,7 @@ function countChanges(base: string, rule: MoveRule, cwd: string = repo): CountCh
   const renames = renamesSince(base, cwd);
   const renamedFrom = new Set(renames.values());
   const keys = (code: string | null, file: string): string[] => code === null ? [] : rule.keys(code, file);
-  const now = (file: string): string | null => {
-    const path = join(cwd, file);
-    try {
-      return statSync(path).isFile() ? readFileSync(path, "utf8") : null;
-    } catch (error) {
-      // gone, or a folder on its path is a file now
-      if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")) return null;
-      throw error;
-    }
-  };
+  const now = (file: string): string | null => fileText(join(cwd, file));
   const readNow = rule.checkout?.(cwd) ?? rule.scopeOf(now) ?? (() => false);
   const readAtBase = rule.scopeOf((file) => atBase(base, file, cwd)) ?? (() => false);
   const changed = changedSince(base, cwd, renames);
@@ -1112,6 +1122,13 @@ describe("suppression comments", () => {
       expect(judge({ ...renamed, change: { "src/c.ts": [x], "src/d.ts": plain("d") } })).toEqual({ grown: [], raised: ["src/c.ts: 1, the base has 0"] });
       // the renamed file swaps its line for a fresh one: the line it gave away was never a drop
       expect(judge({ ...renamed, change: { "src/b.ts": [...plain("a"), fresh], "src/c.ts": [x], "src/d.ts": plain("d") } })).toEqual({ grown: [], raised: ["src/c.ts: 1, the base has 0"] });
+    });
+
+    it("fails a copy that the old file loads and keeps, given the old file's entry while another file drops as many", () => {
+      const body = [x, y, ...plain("a")];
+      const copied = { start: { "src/a.ts": body, "src/d.ts": [...other.slice(0, 2), ...plain("d")] }, before: { "src/a.ts": 2, "src/d.ts": 2 }, record: { "src/a.ts": 2, "src/b.ts": 2 } };
+      expect(judge({ ...copied, change: { "src/a.ts": ['import "./b.ts";', ...body], "src/b.ts": body, "src/d.ts": plain("d") } }))
+        .toEqual({ grown: [], raised: ["src/a.ts and src/b.ts: 4 together, the base has 2 for src/a.ts"] });
     });
 
     it("matches a block comment by every line it spans, so one whose directive changed fails and one moved whole passes", () => {
