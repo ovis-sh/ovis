@@ -64,7 +64,7 @@ const reason = (error: unknown): string => (error as NodeJS.ErrnoException)?.cod
 /** what a socket path is looked up through: the filesystem, or a stand-in in a test */
 export interface PathLookup {
   /** the entry itself, a link not followed; undefined where there is none */
-  lstat: (path: string) => { isSymbolicLink(): boolean } | undefined;
+  lstat: (path: string) => { isSymbolicLink(): boolean; isDirectory(): boolean } | undefined;
   readlink: (path: string) => string;
   /** an entry that is there, as the filesystem names it (on a case-insensitive volume, in the case it was made in) */
   realpath: (path: string) => string;
@@ -79,52 +79,86 @@ const filesystem: PathLookup = {
 /** as many links as a lookup follows before it gives up (Linux's MAXSYMLINKS) */
 const LINKS_FOLLOWED = 40;
 
+/** The name spelled in another case (all lower, or all upper where it is all lower already), or the name itself when it has no letter. */
+const otherCase = (name: string): string => name === name.toLowerCase() ? name.toUpperCase() : name.toLowerCase();
+
+/**
+ * Whether the volume holding `folder` (a real folder, as the filesystem names it) finds names in any case: the first
+ * name on its way to `/` that has letters, looked up in the other case, is that same entry. A volume where the other
+ * case is not there, or is another entry, keeps cases apart; so does a path with no letter to tell by.
+ */
+function caseInsensitive(folder: string, fs: PathLookup): boolean {
+  for (let at = folder; dirname(at) !== at; at = dirname(at)) {
+    const name = at.slice(dirname(at).length).replace(/^\//, "");
+    const other = otherCase(name);
+    if (other === name) continue;
+    const there = join(dirname(at), other);
+    if (fs.lstat(there) === undefined) return false;
+    try { return fs.realpath(there) === at; } catch { return false; }
+  }
+  return false;
+}
+
+/** A name as a case-insensitive volume compares it: one case, in one Unicode form. */
+const foldCase = (name: string): string => name.normalize("NFC").toLowerCase();
+
 /**
  * `socket` looked up as the kernel looks up a path, one name at a time: a link is replaced by its target where it
- * stands, so a `..` after a folder link is the parent of where that link points; every entry that is there is named as
- * the filesystem names it, so two case spellings of one socket on a case-insensitive volume are one (and stay two on a
- * case-sensitive one). Names past the last entry that is there (a core not started yet) stay as given, and a `..`
- * after one of those, which no lookup can follow, is refused. Nothing is made.
+ * stands, so a `..` after a folder link is the parent of where that link points; a name after anything but a folder
+ * (`file/..`, `file/x`) is refused, as a lookup fails there (ENOTDIR); every entry that is there is named as the
+ * filesystem names it. Names past the last entry that is there (a core not started yet) stay as given in `path`, and a
+ * `..` after one of those, which no lookup can follow, is refused. Nothing is made.
+ *
+ * `key`: what the core's lock is named after. It is `path`, except that names past the last entry are folded to one
+ * case where the folder they would be made in finds names in any case: two cold starts that spell a socket not made
+ * yet in two cases name one lock there, and never on a case-sensitive volume.
  */
-export function canonicalSocket(socket: string, fs: PathLookup = filesystem, cwd: () => string = () => process.cwd()): string {
-  let at = socket.startsWith("/") ? "/" : fs.realpath(cwd());
+function lookUpSocket(socket: string, fs: PathLookup, cwd: string): { path: string; key: string } {
+  let at = socket.startsWith("/") ? "/" : fs.realpath(cwd);
+  let folder = true;
   const names = socket.split("/").filter((name) => name !== "");
-  let missing = false;
+  /** the real folder the names not made yet would go in, and those names */
+  let missing: { folder: string; names: string[] } | null = null;
   let links = 0;
   for (let name = names.shift(); name !== undefined; name = names.shift()) {
+    if (missing === null && !folder) throw Object.assign(new Error(`${at} is not a folder, so nothing can be looked up past it`), { code: "ENOTDIR" });
     if (name === ".") continue;
     if (name === "..") {
-      if (missing) throw new Error(`a ".." after ${at}, which is not there, names nothing a lookup can reach`);
+      if (missing !== null) throw new Error(`a ".." after ${at}, which is not there, names nothing a lookup can reach`);
       at = dirname(at);
       continue;
     }
     const next = join(at, name);
-    if (missing) { at = next; continue; }
+    if (missing !== null) { missing.names.push(name); at = next; continue; }
     const entry = fs.lstat(next);
-    if (entry === undefined) { missing = true; at = next; continue; }
-    if (!entry.isSymbolicLink()) { at = fs.realpath(next); continue; }
+    if (entry === undefined) { missing = { folder: at, names: [name] }; at = next; continue; }
+    if (!entry.isSymbolicLink()) { at = fs.realpath(next); folder = entry.isDirectory(); continue; }
     if (++links > LINKS_FOLLOWED) throw new Error(`more than ${LINKS_FOLLOWED} links`);
     const target = fs.readlink(next);
     names.unshift(...target.split("/").filter((part) => part !== ""));
     if (target.startsWith("/")) at = "/";
   }
-  return at;
+  if (missing === null || !caseInsensitive(missing.folder, fs)) return { path: at, key: at };
+  return { path: at, key: join(missing.folder, ...missing.names.map(foldCase)) };
+}
+
+/** The socket path every spelling of `socket` names (lookUpSocket). */
+export function canonicalSocket(socket: string, fs: PathLookup = filesystem, cwd: () => string = () => process.cwd()): string {
+  return lookUpSocket(socket, fs, cwd()).path;
 }
 
 /**
  * The core at `socket` (as hc names it: HC_SOCKET, its settings, or its session's default) under the one name every
- * spelling of it resolves to (canonicalSocket on POSIX). A Windows pipe is its name as Windows opens it, compared in
- * one case.
+ * spelling of it resolves to (lookUpSocket on POSIX, looked up through `fs`). A Windows pipe is its name as Windows
+ * opens it, compared in one case.
  */
-export function coreEndpoint(socket: string, platform: NodeJS.Platform = process.platform): CoreEndpoint {
+export function coreEndpoint(socket: string, platform: NodeJS.Platform = process.platform, fs: PathLookup = filesystem): CoreEndpoint {
   if (platform === "win32") {
     const name = pipeName(socket);
     return { path: `\\\\.\\pipe\\${name}`, key: name.toLowerCase() };
   }
-  let path: string;
-  try { path = canonicalSocket(socket); }
+  try { return lookUpSocket(socket, fs, process.cwd()); }
   catch (error) { throw new CoreLockRefusal(`the herdr-core socket ${socket} could not be resolved (${reason(error)})`); }
-  return { path, key: path };
 }
 
 /** a lock's name for an endpoint: the same for every process of the user, and none other's */
