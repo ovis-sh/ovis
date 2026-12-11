@@ -18,6 +18,14 @@ const MACHINE_ID = "00000000-0000-4000-8000-000000000001";
 const SOCKET = "/home/fixture/.config/herdr/herdr.sock";
 const OFFERED = "f".repeat(40);
 const OLD_TOKEN = "a".repeat(64), NEW_TOKEN = "b".repeat(64);
+/**
+ * Whether the endpoint reaches the bridge registered now, by its current token: the endpoint carries its adapter's own
+ * secret, and the adapter puts in the token of the bridge its tunnel was opened to, which the stand-in lets in alone.
+ */
+async function reachedWith(endpoint: { url: string; token: string } | undefined): Promise<boolean> {
+  if (!endpoint || endpoint.token === OLD_TOKEN || endpoint.token === NEW_TOKEN) return false;
+  return (await fetch(`${endpoint.url}/api/bridge`, { headers: { authorization: `Bearer ${endpoint.token}` } })).status !== 401;
+}
 const REGISTERED_PORT = 29431, OWN_PORT = 7317;
 
 interface Remote {
@@ -228,7 +236,7 @@ describe("a PC whose own Ovis is away (#2047)", () => {
       ovis.start();
       clock += 10_000; manager.retryNow(MACHINE_ID);
       await until((machine) => machine.state === "connected");
-      expect(manager.endpoint(MACHINE_ID)?.token).toBe(NEW_TOKEN);
+      expect(await reachedWith(manager.endpoint(MACHINE_ID))).toBe(true);
       expect(shown.filter((machine) => machine.action_required)).toEqual([]);
       expect(operations).toEqual([]);
       expect(installs).toEqual([]);
@@ -500,7 +508,7 @@ describe("a PC whose own Ovis is older than this app", () => {
     expect(operations).toEqual([]);
     expect(connected.remote_ovis ?? null).toBeNull();
     expect(connected.action_required ?? null).toBeNull();
-    expect(manager.endpoint(MACHINE_ID)?.token).toBe(NEW_TOKEN);
+    expect(await reachedWith(manager.endpoint(MACHINE_ID))).toBe(true);
   });
 
   it("offers the update on the PC's card and waits when automatic updates are off", async () => {

@@ -163,7 +163,7 @@ async function connect(name: string): Promise<string[]> {
   const realFetch = globalThis.fetch;
   const answer = async (descriptor: BridgeDescriptor, request: Request): Promise<Response> => {
     const url = new URL(request.url);
-    if (url.pathname === "/fixture/who") return new Response(String(descriptor.pid));
+    if (url.pathname === "/fixture/who") return request.headers.get("authorization") === `Bearer ${descriptor.token}` ? new Response(String(descriptor.pid)) : new Response("", { status: 401 });
     const bearer = request.headers.get("authorization");
     // which bridge the request reached, and whether it carried that bridge's own token
     const reached = ` (bridge ${descriptor.pid}${bearer === `Bearer ${descriptor.token}` ? "" : ", another token"})`;
@@ -262,11 +262,12 @@ async function connect(name: string): Promise<string[]> {
   } finally {
     await manager.stop();
   }
-  const kept = runtime.endpoint && registered.find((d) => d.token === runtime.endpoint!.token);
-  // which bridge answers through the endpoint: the one whose token it holds, or the tunnel leads elsewhere
-  const through = runtime.endpoint ? await realFetch(`${runtime.endpoint.url}/fixture/who`).then((response) => response.text(), () => "") : "";
+  // which bridge answers through the endpoint, let in by the token of the bridge it reached: the endpoint holds its adapter's
+  // own secret, which the adapter swaps for the token of the bridge its tunnel was opened to
+  const through = runtime.endpoint ? await realFetch(`${runtime.endpoint.url}/fixture/who`, { headers: { authorization: `Bearer ${runtime.endpoint.token}` } }).then((response) => response.text(), () => "") : "";
+  const kept = registered.find((d) => String(d.pid) === through);
   for (const served of stand) await served.stop();
-  steps.push(`endpoint ${runtime.endpoint ? `of bridge ${kept?.pid ?? "unknown"} at ${new URL(runtime.endpoint.url).hostname}, ${through === String(kept?.pid) ? "on its tunnel" : "not on its tunnel"}` : "none"}`);
+  steps.push(`endpoint ${runtime.endpoint ? `of bridge ${kept?.pid ?? "unknown"} at ${new URL(runtime.endpoint.url).hostname}, ${kept && runtime.endpoint.token !== kept.token ? "on its tunnel" : "not on its tunnel"}` : "none"}`);
   if (scenario.moveTo) steps.push(`herdr ${runtime.move?.herdr ? "kept apart for the move" : "not kept for the move"}`);
   if (job?.accountAdd) steps.push(`account add through ${job.accountAdd.remoteSocket ?? "no socket"}`);
   return steps;

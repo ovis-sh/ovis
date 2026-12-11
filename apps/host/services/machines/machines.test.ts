@@ -1227,7 +1227,9 @@ describe("bridge verification failures", () => {
         const runtime = { generation: 0, ssh, machine: { target: { destination: "pc", session } }, endpoint: undefined };
         const prepare = (manager as unknown as { prepare(runtime: unknown): Promise<void> }).prepare.bind(manager);
         await prepare(runtime);
-        expect(runtime.endpoint).toMatchObject({ token: TOKEN });
+        // the adapter's own secret, through which the bridge is reached with its token
+        expect(runtime.endpoint).toMatchObject({ token: expect.stringMatching(/^[0-9a-f]{64}$/) });
+        expect((runtime.endpoint as unknown as { token: string }).token).not.toBe(TOKEN);
       });
     }
   }

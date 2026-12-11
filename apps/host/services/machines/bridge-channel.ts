@@ -6,14 +6,15 @@
  * program that took the port first among them, can at most carry records it cannot read; one that answers itself fails
  * the handshake. The records run over plain TCP, so Windows' own OpenSSH, which says nothing of its forwards, is enough.
  *
- * The bridge decrypts each connection onto its own HTTP listener on loopback; the app reaches the channel through a
- * listener of its own on 127.0.0.1 (bridgeAdapter), bound before anyone is told of it, so no other program can take it.
- * HTTP and WebSocket run through both ends unchanged.
+ * The bridge carries each connection to a listener its server binds for the channel alone (index.ts), whose requests
+ * only a bearer token admits. The app reaches the channel through a listener of its own on 127.0.0.1 (bridgeAdapter),
+ * bound before anyone is told of it; a caller gets in there only with that adapter's own secret, which the adapter
+ * replaces with the bridge's token inside the channel. HTTP and WebSocket run through both ends otherwise unchanged.
  */
 import type { Socket } from "bun";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { openClientSecureChannel, openDaemonSecureChannel } from "../../../../packages/mux/relay-e2ee.ts";
-import { exportPublicKey, generateKeyPair, importPublicKey, importSecretKey, type KeyPair, type SecureChannel, type Transport } from "../../../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
-import { loadRelayIdentity } from "../../relay/identity.ts";
+import { exportPublicKey, generateKeyPair, type KeyPair, type SecureChannel, type Transport } from "../../../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
 
 /** the plaintext one record carries: under the relay carrier's record cap (packages/mux/relay-e2ee.ts MAX_CARRIER_BINARY_BYTES) */
 const RECORD_BYTES = 16_000;
@@ -22,6 +23,8 @@ const MAX_FRAME_BYTES = 64 * 1024;
 /** bytes sent into the channel and not yet on the wire, past which the side feeding it is paused */
 const HIGH_WATER = 1024 * 1024;
 const TEXT = 0, BINARY = 1;
+/** the longest request head the adapter reads before it decides on a caller */
+const HEAD_BYTES = 32 * 1024;
 
 /** A bridge's channel key: its public half as its registration names it, the pair only the bridge holds. */
 export function newBridgeKey(): { keyPair: KeyPair; publicKey: string } {
@@ -228,22 +231,6 @@ export function serveBridgeChannel(keyPair: KeyPair, target: number | (() => num
 }
 
 /**
- * A PC's own Ovis's channel, keyed with its relay identity (apps/host/relay/identity.ts), the key its relay and direct
- * carriers already answer with. Null when that identity cannot be read: that Ovis then names no channel, and no app sends it
- * its token over SSH.
- */
-export function ownBridgeChannel(stateDir: string, target: number): { port: number; key: string; stop(): void } | null {
-  let identity: ReturnType<typeof loadRelayIdentity>;
-  try { identity = loadRelayIdentity(stateDir); }
-  catch (error) {
-    console.error(`This PC's Ovis serves no protected channel over SSH: ${error instanceof Error ? error.message : String(error)}`);
-    return null;
-  }
-  const served = serveBridgeChannel({ publicKey: importPublicKey(identity.public_key), secretKey: importSecretKey(identity.secret_key) }, target);
-  return { ...served, key: identity.public_key };
-}
-
-/**
  * Why a channel to the bridge did not open. `answered`: what took the connection sent something that was no handshake with
  * the bridge's key; otherwise nothing answered at all (no listener, a forward ssh could not carry, silence).
  */
@@ -302,38 +289,91 @@ export function openBridgeChannel(port: number, bridgeKey: string, signal: Abort
   return promise;
 }
 
-interface AdapterSide { pipe?: ChannelPipe; held: Uint8Array[]; closed: boolean }
+/**
+ * A caller's first request head, if it carries the adapter's `secret`: rewritten for the bridge, with the bridge's `token` in
+ * its place and, but for a WebSocket's upgrade, `connection: close`, so this connection carries that one request alone and
+ * no later one goes by unread. Null for any other head.
+ */
+function admitted(head: Uint8Array, secret: string, token: string): Uint8Array | null {
+  const lines = Buffer.from(head).toString("latin1").split("\r\n");
+  const expected = Buffer.from(`Bearer ${secret}`);
+  let allowed = false, upgrade = false;
+  const kept = [lines[0]!];
+  for (const line of lines.slice(1)) {
+    const colon = line.indexOf(":");
+    const name = colon < 0 ? "" : line.slice(0, colon).trim().toLowerCase();
+    const value = colon < 0 ? "" : line.slice(colon + 1).trim();
+    if (name === "authorization") {
+      const given = Buffer.from(value);
+      allowed = given.length === expected.length && timingSafeEqual(given, expected);
+      continue;
+    }
+    if (name === "upgrade") upgrade = true;
+    if (name === "connection" || name === "keep-alive") { if (upgrade || /upgrade/i.test(value)) kept.push(line); continue; }
+    kept.push(line);
+  }
+  if (!allowed) return null;
+  kept.push(`authorization: Bearer ${token}`);
+  if (!upgrade) kept.push("connection: close");
+  return Buffer.from(`${kept.join("\r\n")}\r\n\r\n`, "latin1");
+}
+
+/** where `\r\n\r\n` starts in `bytes`, or -1 */
+function headEnd(bytes: Uint8Array): number {
+  for (let at = 0; at + 3 < bytes.length; at++) if (bytes[at] === 13 && bytes[at + 1] === 10 && bytes[at + 2] === 13 && bytes[at + 3] === 10) return at;
+  return -1;
+}
+
+const refusal = (status: number, words: string) => Buffer.from(`HTTP/1.1 ${status} ${words}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n`, "latin1");
+
+interface AdapterSide { head: Uint8Array; pipe?: ChannelPipe; held: Uint8Array[]; admitted: boolean; closed: boolean }
 
 /**
  * The app's own way into the channel: a listener on 127.0.0.1 this process binds itself (so no other program can have taken
- * its port), each connection to it carried through a channel of its own to the bridge behind `forwardPort`.
+ * its port), each connection to it carried through a channel of its own to the bridge behind `forwardPort`. A connection
+ * whose first request does not carry `secret`, this adapter's own, is refused before any channel opens: another program
+ * here can neither use the bridge through it nor learn the bridge's `token`, which only the adapter holds.
  */
-export function bridgeAdapter(forwardPort: number, bridgeKey: string, openMs: number): { port: number; stop(): void } {
+export function bridgeAdapter(forwardPort: number, bridgeKey: string, token: string, openMs: number): { port: number; secret: string; stop(): void } {
+  const secret = randomBytes(32).toString("hex");
   const listener = Bun.listen<AdapterSide>({
     hostname: "127.0.0.1", port: 0,
     socket: {
-      open(local) {
-        local.data = { held: [], closed: false };
+      open(local) { local.data = { head: new Uint8Array(0), held: [], admitted: false, closed: false }; },
+      data(local, chunk) {
+        const side = local.data;
+        if (side.pipe) { side.pipe.fromPeer(chunk); return; }
+        if (side.admitted) { side.held.push(new Uint8Array(chunk)); return; }
+        const head = new Uint8Array(side.head.length + chunk.length);
+        head.set(side.head);
+        head.set(chunk, side.head.length);
+        side.head = head;
+        const end = headEnd(head);
+        if (end < 0) {
+          if (head.length > HEAD_BYTES) { local.end(refusal(431, "Request Header Fields Too Large")); side.closed = true; }
+          return;
+        }
+        const rewritten = admitted(head.subarray(0, end), secret, token);
+        if (!rewritten) { local.end(refusal(401, "Unauthorized")); side.closed = true; return; }
+        side.admitted = true;
+        side.held.push(rewritten, head.slice(end + 4));
+        side.head = new Uint8Array(0);
         let pipe: ChannelPipe | undefined;
         void openBridgeChannel(forwardPort, bridgeKey, AbortSignal.timeout(openMs), {
           onMessage: (data) => pipe?.fromChannel(data),
           onClose: () => pipe?.close(),
         }).then((channel) => {
-          if (local.data.closed) { channel.close(); return; }
+          if (side.closed) { channel.close(); return; }
           pipe = new ChannelPipe(channel, local as Socket<unknown>);
-          local.data.pipe = pipe;
-          for (const chunk of local.data.held) pipe.fromPeer(chunk);
-          local.data.held = [];
+          side.pipe = pipe;
+          for (const held of side.held) if (held.length) pipe.fromPeer(held);
+          side.held = [];
         }, () => local.end());
-      },
-      data(local, chunk) {
-        if (local.data.pipe) local.data.pipe.fromPeer(chunk);
-        else local.data.held.push(new Uint8Array(chunk));
       },
       drain(local) { local.data.pipe?.toPeer.drain(); },
       close(local) { local.data.closed = true; local.data.pipe?.peerEnded(); },
       error(local) { local.data.closed = true; local.data.pipe?.peerEnded(); },
     },
   });
-  return { port: listener.port, stop: () => listener.stop(true) };
+  return { port: listener.port, secret, stop: () => listener.stop(true) };
 }

@@ -593,7 +593,10 @@ it.each([
   } } as unknown as SshConnection;
   const tunnel = (manager as unknown as { tunnel(ssh: SshConnection, descriptor: unknown): Promise<{ url: string; token: string }> }).tunnel.bind(manager);
   try {
-    expect(await tunnel(ssh, valid)).toMatchObject({ url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/), token: valid.token });
+    const endpoint = await tunnel(ssh, valid);
+    // the adapter's own secret, never the bridge's token
+    expect(endpoint).toMatchObject({ url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/), token: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(endpoint.token).not.toBe(valid.token);
     expect(forwards).toEqual([valid.port]);
     await expect(tunnel(ssh, { ...valid, ...change })).rejects.toThrow("Invalid bridge credentials");
     expect(forwards).toEqual([valid.port]);

@@ -66,7 +66,7 @@ import { PortalService } from "./services/access/portal.ts";
 import { RelayService } from "./relay/service.ts";
 import { AccountMailbox, accountServiceUrl, passAccountService } from "./account/mailbox.ts";
 import { PcAccountState } from "./account/pc-binding.ts";
-import { savedServerId } from "./relay/identity.ts";
+import { loadRelayIdentity, savedServerId } from "./relay/identity.ts";
 import { snapshotPorts } from "./account/snapshot-ports.ts";
 import { mergeLocalRevokes, migrateAccountState, realStateDirectory } from "./account/legacy-state.ts";
 import { deviceStoreRows } from "./account/device-store-rows.ts";
@@ -88,7 +88,8 @@ import { PeerUsageSync } from "./services/usage/usage-peer.ts";
 import { VoiceService } from "./services/voice.ts";
 import { hostname as hostName } from "node:os";
 import { loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
-import { ownBridgeChannel } from "./services/machines/bridge-channel.ts";
+import { serveBridgeChannel } from "./services/machines/bridge-channel.ts";
+import { exportPublicKey, importPublicKey, importSecretKey, type KeyPair } from "../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
 import { PiSessionReader } from "./agents/pi/pi-session-metadata.ts";
 import { herdrConfigPath } from "../../packages/hc/config-file.ts";
 import { HerdrSidebarConfig, snapshotWithoutHiddenTokens } from "./herdr-host/herdr-sidebar.ts";
@@ -138,6 +139,17 @@ const SHUTDOWN_DRAIN_MS = 4_000;
  */
 const BUN_BODY_CEILING = 64 * 1024 * 1024;
 
+/** This PC's relay identity as a channel key pair; undefined when it cannot be read, and this server then names no channel. */
+function relayKeyPair(stateDir: string): KeyPair | undefined {
+  try {
+    const identity = loadRelayIdentity(stateDir);
+    return { publicKey: importPublicKey(identity.public_key), secretKey: importSecretKey(identity.secret_key) };
+  } catch (error) {
+    console.error(`This PC's Ovis serves no protected channel over SSH: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+}
+
 export function herdrCoreInstaller(): HcInstaller {
   return {
     offer: () => hcInstallTarget() !== null && herdrCoreFacts()?.version === null ? { version: HC_RELEASE.version } : null,
@@ -164,6 +176,8 @@ export const herdrCoreAgents: RuntimeAgents = {
 };
 
 export interface ServerInstance {
+  /** the protected channel's port on 127.0.0.1, which a bridge's registration names (bridge-channel.ts); none without one */
+  bridgeChannelPort?: number;
   readonly context: ServerContext;
   port: number;
   hostname: string;
@@ -533,6 +547,9 @@ export function createServer(
   });
 
 
+  // the key of the protected channel this server answers its connection server on (bridge-channel.ts): a bridge this
+  // app starts names one of its own (remote-entry.ts), this PC's own Ovis uses its relay identity. None, no channel
+  const channelKey: KeyPair | undefined = options.bridgeChannel ?? (options.registerBridge ? relayKeyPair(stateDir) : undefined);
   const envPort = process.env["PORT"];
   const clientConnectionLog = new ClientConnectionLog();
   const socketContext = (bunServer: Bun.Server<SocketData>): ServerContext => ({
@@ -657,6 +674,7 @@ export function createServer(
     }) : null,
     options, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, windowSecret, bridgeToken, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, peerUsageSync, systemSampler, fontsDir: join(stateDir, "fonts"), voice, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, portalStartup,
     accountMove,
+    bridgeChannel: channelKey !== undefined,
     get localConfirms() { return devices.accountPolicyActive() ? localConfirms : undefined; },
     get pendingRedemptions() { return devices.accountPolicyActive() ? pendingRedemptions : undefined; },
     get keyProofPairings() { return devices.accountPolicyActive() ? keyProofPairings : undefined; },
@@ -721,12 +739,17 @@ export function createServer(
   // the app's SSH tunnel reaches a bridge on the PC's 127.0.0.1 only (#1960)
   const target = options.registerBridge ? relayTarget(hostname) : null;
   const relay = target ? loopbackRelay(target, server.port ?? 0) : null;
-  // the app reaches this PC's own Ovis over SSH through its protected channel, keyed with this PC's relay identity
-  // (bridge-channel.ts): a key the app reads from this registration over the SSH session it authenticated
-  const bridgeChannel = options.registerBridge ? ownBridgeChannel(stateDir, relay?.port ?? server.port ?? 0) : null;
+  // the channel ends at a listener this server binds for it alone, so the address its requests go to can be no other
+  // program's, whatever HOST this server listens on; they are a `channel` peer there, which only a bearer token admits
+  const channelListener = channelKey ? Bun.serve<SocketData>({
+    hostname: "127.0.0.1", port: 0, maxRequestBodySize: BUN_BODY_CEILING,
+    fetch: (request, bunServer) => handleRequest(request, { ...socketContext(bunServer), get port() { return server.port; }, peer: { kind: "channel" } }),
+    websocket: core.websocket,
+  }) : null;
+  const bridgeChannel = channelKey && channelListener ? serveBridgeChannel(channelKey, channelListener.port ?? 0) : null;
   const registration = options.registerBridge ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, {
     ...(recoverySocket ? { recoverSocket: recoverySocket.path } : {}),
-    ...(bridgeChannel ? { channel: { port: bridgeChannel.port, key: bridgeChannel.key } } : {}),
+    ...(bridgeChannel && channelKey ? { channel: { port: bridgeChannel.port, key: exportPublicKey(channelKey.publicKey) } } : {}),
   }) : null;
 
   const releaseOpenCodeNative = holdOpenCodeNative();
@@ -751,6 +774,7 @@ export function createServer(
   return {
     context: socketContext(server),
     port: server.port ?? 0,
+    ...(bridgeChannel ? { bridgeChannelPort: bridgeChannel.port } : {}),
     hostname,
     lanHttps,
     statusReady: Promise.all([collector.ready, collector.structureReady]).then(() => undefined),
@@ -776,6 +800,7 @@ export function createServer(
         void options.portal?.shutdown();
         registration?.close();
         bridgeChannel?.stop();
+        void channelListener?.stop(true);
         relay?.stop();
         closeCodexDaemonSources();
         releaseOpenCodeNative();

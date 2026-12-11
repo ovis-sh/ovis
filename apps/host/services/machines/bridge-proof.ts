@@ -30,7 +30,9 @@ export function channelReady(descriptor: Pick<BridgeDescriptor, "bridge_key" | "
  * connection is a protected channel, through the SSH forward, to the bridge whose key the registration names. One channel
  * is opened first, so that a forward something else answers is refused before the endpoint is handed out: whatever
  * answers it without that key (another program on this PC that took the port first, Windows' own OpenSSH saying nothing
- * of its forward) gets nothing to read, and the token is never sent outside a channel.
+ * of its forward) gets nothing to read. The endpoint's token is the adapter's own secret, never the bridge's: the bridge's
+ * token stays in the adapter, which puts it into each request inside the channel, so it goes nowhere else even once the
+ * adapter has stopped and another program has its port.
  */
 export async function provenTunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> {
   if (!Number.isInteger(descriptor.port) || descriptor.port < 1 || descriptor.port > 65535 || typeof descriptor.token !== "string" || !/^[a-f0-9]{64}$/.test(descriptor.token)) throw new Error("Invalid bridge credentials");
@@ -45,9 +47,9 @@ export async function provenTunnel(ssh: SshConnection, descriptor: BridgeDescrip
     // a channel that did not open in time says so as the deadline it met (its cause)
     throw new Error(bridgeUnreachable(descriptor, (error as Error).cause ?? error), { cause: error });
   }
-  const adapter = bridgeAdapter(port, descriptor.bridge_key, BRIDGE_ANSWER_MS);
+  const adapter = bridgeAdapter(port, descriptor.bridge_key, descriptor.token, BRIDGE_ANSWER_MS);
   ssh.whenClosed(() => adapter.stop());
-  return { url: `http://127.0.0.1:${adapter.port}`, token: descriptor.token };
+  return { url: `http://127.0.0.1:${adapter.port}`, token: adapter.secret };
 }
 
 /**

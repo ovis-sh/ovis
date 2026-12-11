@@ -1,5 +1,5 @@
 import type { SystemReport } from "../../packages/protocol/system.ts";
-import { describe, expect, it, beforeAll, afterAll, spyOn } from "bun:test";
+import { describe, expect, it, beforeAll, afterAll, afterEach, spyOn } from "bun:test";
 import { DEVICE_COOKIE_CLEARED } from "./services/access/auth.ts";
 import { Database } from "bun:sqlite";
 import { appendFileSync, chmodSync, closeSync, constants as fsConstants, copyFileSync, mkdirSync, mkdtempSync, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, openSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
@@ -30,6 +30,9 @@ import { HerdrSocket } from "../web/src/lib/ws.ts";
 import { HerdrError, herdrRpc, paneRead, paneSplit, ping, sessionSnapshot, subscribeEvents, tabCreate, workspaceCreate, workspaceClose } from "./herdr/client.ts";
 import { startFakePushService, type FakePushService } from "./services/notify/push.fake.ts";
 import { descriptorPath, type BridgeDescriptor } from "./services/machines/bridge.ts";
+import { provenTunnel } from "./services/machines/bridge-proof.ts";
+import { tcpForward } from "./services/machines/machine-tunnel.fixture.ts";
+import type { SshConnection } from "./services/machines/ssh.ts";
 import { ownProcesses } from "../../scripts/own-processes.ts";
 import { handleMachineRequest } from "./routes/machine-api.ts";
 import type { MachineManager } from "./services/machines/machines.ts";
@@ -50,6 +53,23 @@ import { omoJobTasks } from "./agents/common/omo-jobs.ts";
 import { ClaudeSubagentStatus } from "./agents/claude/claude-subagents.ts";
 import { setFilePoolOptions } from "./platform/file-pool.ts";
 import { SLEEP } from "../../scripts/fixtures/sleep.ts";
+
+/** forwards and adapters of the tunnels a test opened (tunnelTo), ended after it */
+const tunnels: (() => void)[] = [];
+afterEach(() => { for (const stop of tunnels.splice(0)) stop(); });
+
+/** the app's tunnel to a bridge that registered itself here: through its protected channel, as MachineManager reaches it */
+async function tunnelTo(registered: BridgeDescriptor): Promise<{ endpoint: { url: string; token: string }; close(): void }> {
+  const stops: (() => void)[] = [];
+  const ssh = { whenClosed: (stop: () => void) => stops.push(stop), forward: async (local: number, remote: number) => {
+    const forward = tcpForward(local, remote);
+    stops.push(() => forward.stop());
+    return { listening: () => true, close: async () => { forward.stop(); } };
+  } } as unknown as SshConnection;
+  const close = () => { for (const stop of stops.splice(0)) stop(); };
+  tunnels.push(close);
+  return { endpoint: await provenTunnel(ssh, registered), close };
+}
 
 /**
  * Contract test for Ovis's HTTP + WS surface.
@@ -1640,8 +1660,9 @@ describe("agent rename", () => {
     // the other PC's bridge asks its browsers for a token of its own; the proxy holds only the bridge token it registered
     const bridge = createServer({ port: 0, hostname: "127.0.0.1", token: "test-browser-token", machines: false, registerBridge: true, stateDir: state, tailscaleOwner: null });
     const registered = JSON.parse(readFileSync(descriptorPath(), "utf8")) as BridgeDescriptor;
-    const endpoint = `http://127.0.0.1:${bridge.port}`;
-    const manager = { endpoint: (id: string) => id === "rename-remote" ? { url: endpoint, token: registered.token } : null, trackTerminal: () => () => {} } as unknown as MachineManager;
+    const tunnel = await tunnelTo(registered);
+    const endpoint = tunnel.endpoint.url;
+    const manager = { endpoint: (id: string) => id === "rename-remote" ? tunnel.endpoint : null, trackTerminal: () => () => {} } as unknown as MachineManager;
     try {
       expect(registered.token).not.toBe("test-browser-token");
       await herdrRpc("pane.report_agent", { pane_id: paneId, source: "ovis-test", agent: "claude", state: "idle" });
@@ -1655,6 +1676,7 @@ describe("agent rename", () => {
       expect(await res.json()).toEqual({ ok: true });
       expect(await nameOf(paneId)).toBe("webui-rename-b");
     } finally {
+      tunnel.close();
       await bridge.stop();
       await workspaceClose(owned.workspace.workspace_id);
       rmSync(state, { recursive: true, force: true });
@@ -1665,14 +1687,16 @@ describe("agent rename", () => {
     const state = mkdtempSync(join(tmpdir(), "ovis-agent-commands-bridge-"));
     const bridge = createServer({ port: 0, hostname: "127.0.0.1", token: "test-browser-token", machines: false, registerBridge: true, stateDir: state, tailscaleOwner: null });
     const registered = JSON.parse(readFileSync(descriptorPath(), "utf8")) as BridgeDescriptor;
-    const endpoint = `http://127.0.0.1:${bridge.port}`;
-    const manager = { endpoint: (id: string) => id === "commands-remote" ? { url: endpoint, token: registered.token } : null, trackTerminal: () => () => {} } as unknown as MachineManager;
+    const tunnel = await tunnelTo(registered);
+    const endpoint = tunnel.endpoint.url;
+    const manager = { endpoint: (id: string) => id === "commands-remote" ? tunnel.endpoint : null, trackTerminal: () => () => {} } as unknown as MachineManager;
     try {
       expect((await fetch(`${endpoint}/api/agent/commands?agent=claude`)).status).toBe(401);
       const res = await handleMachineRequest(new Request("http://127.0.0.1/api/machines/commands-remote/agent/commands?agent=claude", { headers: { origin: "http://127.0.0.1" } }), manager);
       expect(res.status).toBe(200);
       expect(Array.isArray(((await res.json()) as { commands: unknown[] }).commands)).toBeTrue();
     } finally {
+      tunnel.close();
       await bridge.stop();
       rmSync(state, { recursive: true, force: true });
     }
@@ -1798,8 +1822,9 @@ describe("tab creation", () => {
     const state = mkdtempSync(join(tmpdir(), "ovis-tab-bridge-"));
     const bridge = createServer({ port: 0, hostname: "127.0.0.1", token: "test-browser-token", machines: false, registerBridge: true, stateDir: state, tailscaleOwner: null });
     const registered = JSON.parse(readFileSync(descriptorPath(), "utf8")) as BridgeDescriptor;
-    const endpoint = `http://127.0.0.1:${bridge.port}`;
-    const manager = { endpoint: (id: string) => id === "tab-remote" ? { url: endpoint, token: registered.token } : null, trackTerminal: () => () => {} } as unknown as MachineManager;
+    const tunnel = await tunnelTo(registered);
+    const endpoint = tunnel.endpoint.url;
+    const manager = { endpoint: (id: string) => id === "tab-remote" ? tunnel.endpoint : null, trackTerminal: () => () => {} } as unknown as MachineManager;
     try {
       const request = () => new Request("http://127.0.0.1/api/machines/tab-remote/tab/create", {
         method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" },
@@ -1820,9 +1845,11 @@ describe("tab creation", () => {
       }), manager);
       expect(moved?.status).toBe(200);
       expect(((await moved!.json()) as TabMoved).tabs[0]?.tab_id).toBe(createdTab);
-      const management = await fetch(`${endpoint}/api/machines`, { headers: { authorization: `Bearer ${registered.token}` } });
+      // the bridge token, which the adapter puts in, opens none of that PC's management
+      const management = await fetch(`${endpoint}/api/machines`, { headers: { authorization: `Bearer ${tunnel.endpoint.token}` } });
       expect(management.status).toBe(401);
     } finally {
+      tunnel.close();
       await bridge.stop();
       await workspaceClose(owned.workspace.workspace_id);
       rmSync(state, { recursive: true, force: true });
@@ -5296,7 +5323,8 @@ describe("GET /api/sessions/history", () => {
       const bridge = createServer({ port: 0, hostname: "127.0.0.1", token: "test-browser-token", machines: false, registerBridge: true, stateDir: bridgeState, codexHome, tailscaleOwner: null });
       try {
         const registered = JSON.parse(readFileSync(descriptorPath(), "utf8")) as BridgeDescriptor;
-        const manager = { endpoint: (id: string) => id === "history-remote" ? { url: `http://127.0.0.1:${bridge.port}`, token: registered.token } : null, trackTerminal: () => () => {} } as unknown as MachineManager;
+        const tunnel = await tunnelTo(registered);
+        const manager = { endpoint: (id: string) => id === "history-remote" ? tunnel.endpoint : null, trackTerminal: () => () => {} } as unknown as MachineManager;
         const remote = await handleMachineRequest(new Request(`http://127.0.0.1/api/machines/history-remote/sessions/history?workspace_id=${encodeURIComponent(created.workspace.workspace_id)}&agent=codex`), manager);
         expect(remote.status).toBe(200);
         expect(((await remote.json()) as SessionHistoryResponse).sessions.map((row) => row.id)).toEqual([newer, older]);
@@ -5731,7 +5759,8 @@ setInterval(() => {}, 1 << 30);
     const bridge = createServer({ port: 0, hostname: "127.0.0.1", token: "test-browser-token", machines: false, registerBridge: true, stateDir: bridgeState, tailscaleOwner: null });
     try {
       const registered = JSON.parse(readFileSync(descriptorPath(), "utf8")) as BridgeDescriptor;
-      const manager = { endpoint: (id: string) => id === "resume-remote" ? { url: `http://127.0.0.1:${bridge.port}`, token: registered.token } : null, trackTerminal: () => () => {} } as unknown as MachineManager;
+      const tunnel = await tunnelTo(registered);
+      const manager = { endpoint: (id: string) => id === "resume-remote" ? tunnel.endpoint : null, trackTerminal: () => () => {} } as unknown as MachineManager;
       const listing = await handleMachineRequest(new Request(`http://127.0.0.1/api/machines/resume-remote/sessions/history?workspace_id=${encodeURIComponent(workspaceId)}&agent=claude&pane_id=${encodeURIComponent(source.pane)}`), manager);
       expect(listing.status).toBe(200);
       const key = ((await listing.json()) as SessionHistoryResponse).sessions.find((row) => row.id === REMOTE)!.resume!.source!.store_key;

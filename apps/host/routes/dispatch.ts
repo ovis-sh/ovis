@@ -83,6 +83,11 @@ export interface RequestServices {
   readonly hostname: string;
   readonly token: string;
   readonly bridgeToken: string;
+  /**
+   * This server answers its connection server through a protected channel (bridge-channel.ts): the token its registration
+   * names then opens nothing on any other listener, only through that channel's `channel` peer.
+   */
+  readonly bridgeChannel: boolean;
   readonly bootId: string;
   readonly devices: DeviceStore;
   /** the desktop app's per-launch secret for its own window (packages/protocol/machines.ts WINDOW_SECRET_ENV); empty when none */
@@ -153,7 +158,11 @@ export interface ServerContext {
   upgrade(request: Request, options: { headers?: Bun.HeadersInit; data: SocketData }): boolean;
   readonly port: number | undefined;
   /** `serverId`: the relay identity the device signed in to, which a `link` must name (docs/account.md). */
-  readonly peer: { kind: "socket" } | { kind: "relay"; device: DeviceMatch; sessionId: string; serverId: string; key: string };
+  /**
+   * `channel`: the request came through this server's protected channel (bridge-channel.ts), to the listener it binds for
+   * that alone. It is never a local connection, whatever address it comes from, and only a bearer token admits it.
+   */
+  readonly peer: { kind: "socket" } | { kind: "channel" } | { kind: "relay"; device: DeviceMatch; sessionId: string; serverId: string; key: string };
   readonly services: RequestServices;
   readonly relayBodyBudget?: EventStreamBudget;
   /**
@@ -189,6 +198,10 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   const url = new URL(request.url);
   const { pathname } = url;
   const relayPeer = ctx.peer.kind === "relay" ? ctx.peer.device : undefined;
+  const channelPeer = ctx.peer.kind === "channel";
+  // once this server has a protected channel, the token its registration names opens nothing outside it: the bridge token,
+  // and for a bridge this app started (bridgeOnly) its own token too, which is the one that bridge registers
+  const offChannel = ctx.services.bridgeChannel && !channelPeer;
   const windowPcAction = WINDOW_PC_PATH.exec(pathname)?.[1];
   const machineAsked = /^\/api\/machines\/([^/]+)(?:\/|$)/.exec(pathname)?.[1];
   const mutating = !["GET", "HEAD", "OPTIONS"].includes(request.method);
@@ -220,7 +233,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     setRequestRoute("/api/account/local-confirm");
     return jsonResponse({ error: { code: "local_required", message: "Confirm this on this PC's own screen." } }, 403);
   }
-  const bridgeAuthorized = options.profile !== "machine" && relayPeer === undefined && ctx.lanHttps !== true && isAuthenticated(request, bridgeToken);
+  const bridgeAuthorized = options.profile !== "machine" && relayPeer === undefined && ctx.lanHttps !== true && !offChannel && isAuthenticated(request, bridgeToken);
   // the connection server that reaches this one as its PC reads its update status and asks for the
   // update on offer: an Ovis run on this PC by itself is updated through its own updater, never
   // replaced (apps/host/services/machines/machines.ts ownOffer). An install still names the offered revision and the
@@ -231,7 +244,8 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   // "On another PC"); each move route still asks for the app's own header and no query (updateRequestAllowed)
   const bridgeMovePath = RUNTIME_MOVE_ROUTE.test(pathname);
   const bridgePath = pathname === "/api/bridge" || pathname === "/api/session" || pathname === SESSION_HISTORY_PATH || pathname === SESSION_RESUME_PATH || pathname === "/api/agents" || pathname === "/api/agent-catalog" || pathname === INSTALL_PATH || pathname === SIGN_IN_PATH || pathname === "/api/agent/rename" || pathname === "/api/agent/commands" || pathname === "/api/integrations" || (pathname === "/api/system" && request.method === "GET") || (pathname === "/api/usage/peer" && request.method === "POST") || pathname === "/api/usage/statusline" || pathname === "/api/plugins/actions" || pathname === "/api/plugin/action" || pathname.startsWith("/api/pane/") || pathname.startsWith("/api/workspace/") || pathname.startsWith("/api/worktree/") || pathname.startsWith("/api/tab/") || pathname === "/api/layout/ratio" || pathname.startsWith("/api/fs/") || pathname === "/ws" || bridgeUpdatePath || bridgeMovePath;
-  const ip = relayPeer === undefined ? ctx.requestIP(request) : null;
+  // a channel peer's address is this server's own channel end, never the person's: it is not a local connection
+  const ip = relayPeer === undefined && !channelPeer ? ctx.requestIP(request) : null;
   const loopback = ip !== null && isLoopbackAddress(ip.address);
   const forwarded = relayPeer === undefined && cameThroughProxy(request.headers);
   const funnel = relayPeer === undefined && request.headers.has("tailscale-funnel-request");
@@ -240,13 +254,18 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   const requestHost = request.headers.get("host");
   // the guessing budget of the address that asks (auth.ts): a token presented while it waits is not compared
   // on the LAN listener `via lan-https` puts every peer in one shared budget too (auth.ts sharedKey)
-  const client = relayPeer !== undefined ? `relay:${relayPeer.id}` : ctx.lanHttps === true && ip !== null ? `${ip.address} via lan-https` : authClient(ip?.address ?? null, request.headers);
-  const presented = relayPeer === undefined ? presentedToken(request, token, client) : null;
+  const client = relayPeer !== undefined ? `relay:${relayPeer.id}` : channelPeer ? "bridge-channel" : ctx.lanHttps === true && ip !== null ? `${ip.address} via lan-https` : authClient(ip?.address ?? null, request.headers);
+  const presented = relayPeer === undefined && !(offChannel && options.bridgeOnly === true) ? presentedToken(request, token, client) : null;
   // counted at once, before any await below lets a concurrent guess pass the same check. Every
   // wrong token counts, a paired watch device's too (a right one would upgrade it to drive);
   // the connection server's own bridge token does not
   if (presented === "wrong" && !bridgeAuthorized) recordPresentedTokenFailure(client);
   const tokenMatched = presented === "match";
+  // the channel lets in nobody by where they come from: only its connection server's token
+  if (channelPeer && !tokenMatched && !bridgeAuthorized) {
+    setRequestRoute("bridge-channel");
+    return unauthorizedJson();
+  }
   let pairedDevice: DeviceMatch | null;
   try {
     // a script's `Authorization: Device` header stands for the cookie a browser holds (#2744)

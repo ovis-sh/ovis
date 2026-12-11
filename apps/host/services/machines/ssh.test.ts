@@ -5,7 +5,7 @@ import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BridgeDescriptor } from "./bridge.ts";
-import { newBridgeKey, serveBridgeChannel } from "./bridge-channel.ts";
+import { newBridgeKey } from "./bridge-channel.ts";
 import { fixtureChannel } from "./machine-tunnel.fixture.ts";
 import { createServer } from "../../index.ts";
 import { BRIDGE_PORT_TAKEN } from "./machine-setup.ts";
@@ -405,16 +405,15 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       const token = "e".repeat(64);
       const stateDir = join(root, "bridge");
       // as remote-entry.ts starts it: reached with its own token, through a channel with a key of its own
-      const bridge = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token, machines: false, sidecar: false, tailscaleOwner: null });
       const key = newBridgeKey();
-      const channel = serveBridgeChannel(key.keyPair, bridge.port!);
-      cleanups.push(() => bridge.stop(), () => channel.stop());
+      const bridge = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token, bridgeChannel: key.keyPair, bridgeOnly: true, machines: false, sidecar: false, tailscaleOwner: null });
+      cleanups.push(() => bridge.stop());
       const manager = new MachineManager(join(root, "manager"), {} as PushService, {} as CompletionTracker);
       cleanups.push(() => manager.stop());
-      const descriptor = { port: bridge.port, token, pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "", bridge_key: key.publicKey, channel_port: channel.port } as BridgeDescriptor;
+      const descriptor = { port: bridge.port, token, pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "", bridge_key: key.publicKey, channel_port: bridge.bridgeChannelPort } as BridgeDescriptor;
       const tunnel = (manager as unknown as { tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> }).tunnel.bind(manager);
       const endpoint = await tunnel(ssh, descriptor);
-      expect(endpoint.token).toBe(token);
+      expect(endpoint.token).not.toBe(token);
       // the bridge's own answer, to its own token, through ssh's forward and the channel
       expect((await fetch(`${endpoint.url}/api/agents`, { headers: { authorization: `Bearer ${endpoint.token}` } })).status).toBe(200);
       expect((await fetch(`${endpoint.url}/api/agents`)).status).toBe(401);

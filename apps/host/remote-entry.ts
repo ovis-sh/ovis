@@ -2,7 +2,7 @@ import "./platform/adopt-legacy-env.ts";
 import { createServer } from "./index.ts";
 import { ROOT } from "./platform/entries.ts";
 import { bridgeIdentity, descriptorLive, descriptorPath, registerBridge } from "./services/machines/bridge.ts";
-import { newBridgeKey, serveBridgeChannel } from "./services/machines/bridge-channel.ts";
+import { newBridgeKey } from "./services/machines/bridge-channel.ts";
 import { acquireOwnerDirectory } from "./platform/owner-guard.ts";
 import { parseProcessLine, staleMarker } from "./herdr-host/herdr-marker.ts";
 import { refusedSocket } from "./herdr/runtime-select.ts";
@@ -149,16 +149,14 @@ try {
   const token = randomBytes(32).toString("hex");
   // a folder a machine profile marked is its own: createServer refuses it (apps/host/platform/profile-marker.ts)
   // started over SSH with a bare PATH: omo and gjc are often only on the login shell's
-  const server = createServer({ port: 0, hostname: "127.0.0.1", token, machines: false, bridgeOnly: true, stateDir: descriptor + ".state", shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }) });
   // the app reaches this bridge only through its protected channel, with a key of this process's alone that its
-  // registration names (bridge-channel.ts)
+  // registration names (bridge-channel.ts); its token opens nothing on its plain port
   const bridgeKey = newBridgeKey();
-  const channel = serveBridgeChannel(bridgeKey.keyPair, server.port);
-  const registration = registerBridge(server.port, token, { channel: { port: channel.port, key: bridgeKey.publicKey } });
+  const server = createServer({ port: 0, hostname: "127.0.0.1", token, bridgeChannel: bridgeKey.keyPair, machines: false, bridgeOnly: true, stateDir: descriptor + ".state", shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }) });
+  const registration = registerBridge(server.port, token, { channel: { port: server.bridgeChannelPort!, key: bridgeKey.publicKey } });
   if (!registration.registered) {
     // the app finds a bridge only through its descriptor: an unregistered one serves nobody, and
     // the app would start one more on every retry, so this one stops
-    channel.stop();
     await server.stop();
     throw new Error(`This bridge stopped because it was not registered (descriptor ${descriptor})`);
   }
@@ -173,7 +171,6 @@ try {
       console.error("SSH bridge shutdown timed out while saving read receipts");
       process.exit(1);
     }, DRAIN_MS);
-    channel.stop();
     void server.stop().then(() => {
       registration.close();
       clearTimeout(deadline);

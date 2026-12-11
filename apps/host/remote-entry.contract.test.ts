@@ -8,6 +8,16 @@ import type { BridgeDescriptor } from "./services/machines/bridge.ts";
 import { MachineManager } from "./services/machines/machines.ts";
 import type { SshConnection } from "./services/machines/ssh.ts";
 import { tcpForward } from "./services/machines/machine-tunnel.fixture.ts";
+import { provenTunnel } from "./services/machines/bridge-proof.ts";
+
+/** ssh as the app's tunnel sees it, each forward carried byte for byte (ssh's local forward) and ended with the test */
+function forwardingSsh(stops: (() => void)[]): SshConnection {
+  return { whenClosed: (stop: () => void) => stops.push(stop), forward: async (local: number, remote: number) => {
+    const forward = tcpForward(local, remote);
+    stops.push(() => forward.stop());
+    return { listening: () => true, close: async () => { forward.stop(); } };
+  } } as unknown as SshConnection;
+}
 
 /** a bridge as `ovis-server remote` starts it on a PC over SSH, in a fresh home, and the descriptor it registers */
 async function remoteBridge(root: string, session: string, env: Record<string, string>, use: (descriptor: BridgeDescriptor) => Promise<void>): Promise<void> {
@@ -52,14 +62,16 @@ describe("remote entry shell agents", () => {
     const shell = join(root, "login-shell");
     writeFileSync(shell, `#!/bin/sh\nif [ "$1" = "-l" ] && [ "$2" = "-c" ]; then PATH='${login}:/usr/bin:/bin'; export PATH; exec /bin/sh -c "$3"; fi\nexec /bin/sh "$@"\n`, { mode: 0o755 });
     expect(Bun.which("gjc", { PATH: "/usr/bin:/bin" })).toBeNull();
+    const stops: (() => void)[] = [];
     try {
-      await remoteBridge(root, "t51", { SHELL: shell }, async ({ port, token }) => {
-        const response = await fetch(`http://127.0.0.1:${port}/api/agents`, { headers: { authorization: `Bearer ${token}` } });
+      await remoteBridge(root, "t51", { SHELL: shell }, async (descriptor) => {
+        const endpoint = await provenTunnel(forwardingSsh(stops), descriptor);
+        const response = await fetch(`${endpoint.url}/api/agents`, { headers: { authorization: `Bearer ${endpoint.token}` } });
         expect(response.status).toBe(200);
         const { agents } = await response.json() as { agents: { kind: string; label: string; installed: boolean }[] };
         expect(agents).toContainEqual({ kind: "gjc", label: "Gajae Code", installed: true });
       });
-    } finally { rmSync(root, { recursive: true, force: true }); }
+    } finally { for (const stop of stops) stop(); rmSync(root, { recursive: true, force: true }); }
   }, 90_000);
 });
 
@@ -68,23 +80,20 @@ describe("remote entry bridge channel", () => {
   it.skipIf(process.platform === "win32")("answers the protected channel its own registration names, so the app's tunnel opens", async () => {
     const root = mkdtempSync("/tmp/hrp-");
     const manager = new MachineManager(join(root, "manager"), {} as PushService, {} as CompletionTracker);
-    const forwards: { stop(): void }[] = [];
-    const closers: (() => void)[] = [];
-    const ssh = { whenClosed: (stop: () => void) => closers.push(stop), forward: async (local: number, remote: number) => {
-      const forward = tcpForward(local, remote);
-      forwards.push(forward);
-      return { listening: () => true, close: async () => { forward.stop(); } };
-    } } as unknown as SshConnection;
+    const stops: (() => void)[] = [];
+    const ssh = forwardingSsh(stops);
     const tunnel = (manager as unknown as { tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> }).tunnel.bind(manager);
     try {
       await remoteBridge(root, "t52", {}, async (descriptor) => {
         const endpoint = await tunnel(ssh, descriptor);
-        expect(endpoint.token).toBe(descriptor.token);
+        // the app is handed its adapter's own secret: the bridge's token stays in the adapter
+        expect(endpoint.token).not.toBe(descriptor.token);
         expect((await fetch(`${endpoint.url}/api/agents`, { headers: { authorization: `Bearer ${endpoint.token}` } })).status).toBe(200);
+        // and the bridge's own plain port takes its token no more: only its channel does
+        expect((await fetch(`http://127.0.0.1:${descriptor.port}/api/agents`, { headers: { authorization: `Bearer ${descriptor.token}` } })).status).toBe(401);
       });
     } finally {
-      for (const stop of closers) stop();
-      for (const forward of forwards) forward.stop();
+      for (const stop of stops) stop();
       await manager.stop();
       rmSync(root, { recursive: true, force: true });
     }
