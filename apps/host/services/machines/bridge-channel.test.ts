@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
-import { BRIDGE_PROLOGUE, bridgeAdapter, BridgeChannelRefused, channelLimits, channelQueuedBytes, newBridgeKey, openBridgeChannel, serveBridgeChannel } from "./bridge-channel.ts";
+import { BRIDGE_PROLOGUE, bridgeAdapter, BridgeChannelRefused, channelLimits, channelQueuedBytes, HEAD_BYTES, hold, newBridgeKey, openBridgeChannel, readAnswer, release, serveBridgeChannel, Writer } from "./bridge-channel.ts";
 import { provenTunnel } from "./bridge-proof.ts";
 import { BRIDGE_PORT_TAKEN } from "./machine-setup.ts";
 import { tcpForward } from "./machine-tunnel.fixture.ts";
@@ -224,6 +224,67 @@ describe("the answer the adapter hands its caller", () => {
 
   it("hands on what it held when the bridge ends before the bytes could be an answer head", async () => {
     expect(await answeredThrough(async (bridge) => { bridge.write("HTT"); bridge.end(); })).toBe("HTT");
+  });
+});
+
+describe("what the channel holds is what it charges", () => {
+  // a view into a larger buffer would keep all of it alive while only the view's bytes are counted
+  it("holds a part of a larger buffer in one of its own", () => {
+    const before = channelQueuedBytes();
+    const side = { held: [] as Uint8Array[], heldBytes: 0 };
+    const tail = new Uint8Array(1000).subarray(990);
+    expect(hold(side, tail)).toBeNull();
+    expect(side.held.map((bytes) => bytes.buffer.byteLength)).toEqual([10]);
+    expect(channelQueuedBytes() - before).toBe(10);
+    release(side);
+    expect(channelQueuedBytes()).toBe(before);
+  });
+
+  it("queues the unwritten part of a write in a buffer of its own, and counts a chunk until all of it is written", () => {
+    const before = channelQueuedBytes();
+    let takes = 10;
+    const socket = { write: (bytes: Uint8Array) => Math.min(bytes.byteLength, takes), end() {} };
+    const writer = new Writer(socket as never, () => {});
+    writer.write(new Uint8Array(1000).subarray(900));
+    // the 90 bytes it could not write, in a buffer of their own: nothing of the 1000 behind them
+    expect(channelQueuedBytes() - before).toBe(90);
+    takes = 30;
+    writer.drain();
+    // 30 more written, but the chunk they were part of is still held whole, and counted whole
+    expect(writer.backlog).toBe(60);
+    expect(channelQueuedBytes() - before).toBe(90);
+    takes = 1000;
+    writer.drain();
+    expect(writer.backlog).toBe(0);
+    expect(channelQueuedBytes()).toBe(before);
+  });
+});
+
+describe("an answer head at the limit", () => {
+  /** an answer head of `size` bytes before its terminator, and its body */
+  const answer = (size: number) => {
+    const start = "HTTP/1.1 200 OK\r\nx-pad: ";
+    return Buffer.from(`${start}${"a".repeat(size - start.length)}\r\n\r\nok`, "latin1");
+  };
+  /** what the adapter does with `bytes` read in the parts `cuts` makes: the first judgement that is not to wait */
+  const judged = (bytes: Buffer, cuts: number[]) => {
+    for (const cut of [...cuts, bytes.byteLength]) {
+      const read = readAnswer(bytes.subarray(0, cut));
+      if (read.kind !== "wait") return read.kind;
+    }
+    return "wait";
+  };
+
+  it("judges a head that ends at the limit the same, whole or split inside its terminator", () => {
+    const bytes = answer(HEAD_BYTES);
+    expect(judged(bytes, [])).toBe("on");
+    for (const inside of [1, 2, 3]) expect(judged(bytes, [HEAD_BYTES + inside])).toBe("on");
+  });
+
+  it("refuses a head one byte past the limit, whole or split inside its terminator", () => {
+    const bytes = answer(HEAD_BYTES + 1);
+    expect(judged(bytes, [])).toBe("end");
+    for (const inside of [1, 2, 3]) expect(judged(bytes, [HEAD_BYTES + 1 + inside])).toBe("end");
   });
 });
 
