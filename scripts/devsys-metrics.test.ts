@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
-  classifyRunner, dequeueReasons, failuresByJob, fastChecksByRunner, greenToMerged, inWindow, jobDurations, mergeStats, options,
-  percentile, renderMarkdown, runDurationStats, sampleEvenly, stableStringify, waitStats, windowOf,
+  apiRange, Budget, classifyRunner, dayShards, dequeueReasons, failuresByJob, fastChecksByRunner, gap, greenToMerged, inWindow, jobDurations,
+  mergeStats, options, percentile, renderMarkdown, runDurationStats, sampleEvenly, stableStringify, waitStats, windowOf,
   type Job, type PullRequest, type Report, type Run, type Window,
 } from "./devsys-metrics.ts";
 
@@ -42,6 +42,38 @@ test("the window holds its start and not its end", () => {
   expect(inWindow("2026-11-30T23:59:59Z", w)).toBe(false);
   expect(inWindow("2026-12-08T00:00:00Z", w)).toBe(false);
   expect(windowOf(1, w.until)).toEqual({ since: new Date("2026-12-07T00:00:00Z"), until: w.until });
+});
+
+test("the window is cut to the whole second, and an API range ends one second before its end", () => {
+  const cut = windowOf(1, new Date("2026-12-10T06:17:00.400Z"));
+  expect(cut).toEqual({ since: new Date("2026-12-09T06:17:00Z"), until: new Date("2026-12-10T06:17:00Z") });
+  expect(inWindow("2026-12-10T06:17:00Z", cut)).toBe(false);
+  expect(apiRange(cut)).toBe("2026-12-09T06:17:00Z..2026-12-10T06:16:59Z");
+});
+
+test("day shards cover the window from its start without overlap, the last one shorter", () => {
+  const shards = dayShards({ since: new Date("2026-12-01T06:00:00Z"), until: new Date("2026-12-03T18:00:00Z") });
+  expect(shards.map(apiRange)).toEqual([
+    "2026-12-01T06:00:00Z..2026-12-02T05:59:59Z",
+    "2026-12-02T06:00:00Z..2026-12-03T05:59:59Z",
+    "2026-12-03T06:00:00Z..2026-12-03T17:59:59Z",
+  ]);
+  expect(dayShards(w)).toHaveLength(7);
+});
+
+test("a read shorter than the server's total is named, a whole one is not", () => {
+  expect(gap("closed pull requests", 1000, 1067)).toEqual(["closed pull requests: read 1000 of 1067"]);
+  expect(gap("closed pull requests", 1067, 1067)).toEqual([]);
+  expect(gap("runs", 0, 0)).toEqual([]);
+});
+
+test("the call budget allows exactly its limit and then throws before the next call", () => {
+  const budget = new Budget(2);
+  budget.spend("a");
+  budget.spend("b");
+  expect(budget.used).toBe(2);
+  expect(() => budget.spend("the third call")).toThrow("API call budget of 2 spent before the third call");
+  expect(budget.used).toBe(2);
 });
 
 test("run times count only successful completed runs of the event, run_started_at to updated_at", () => {
@@ -168,21 +200,36 @@ test("dequeues are counted by reason, a missing reason as unknown, and leaving t
     pr({ dequeues: [{ createdAt: at(1), reason: "failed_checks" }, { createdAt: at(2), reason: "FAILED_CHECKS" }, { createdAt: at(3), reason: "merged" }] }),
     pr({ mergedAt: null, dequeues: [{ createdAt: at(3), reason: "merge_conflict" }, { createdAt: at(4), reason: null }] }),
   ];
-  expect(dequeueReasons(prs)).toEqual({ failed_checks: 2, merge_conflict: 1, unknown: 1 });
-  expect(dequeueReasons([])).toEqual({});
+  expect(dequeueReasons(prs, w)).toEqual({ failed_checks: 2, merge_conflict: 1, unknown: 1 });
+  expect(dequeueReasons([], w)).toEqual({});
+});
+
+test("dequeues count removals made inside the window, by when they were made, not by the pull request's state", () => {
+  const prs = [
+    // merged in the window, removed the day before it began: not counted
+    pr({ mergedAt: at(30), dequeues: [{ createdAt: "2026-11-30T23:59:59Z", reason: "failed_checks" }] }),
+    // still open, removed in the window: counted
+    pr({ mergedAt: null, dequeues: [{ createdAt: at(5), reason: "merge_conflict" }] }),
+    // removed at the window's end, which is outside it
+    pr({ mergedAt: null, dequeues: [{ createdAt: "2026-12-08T00:00:00Z", reason: "manual" }] }),
+  ];
+  expect(dequeueReasons(prs, w)).toEqual({ merge_conflict: 1 });
 });
 
 describe("options", () => {
   test("--daily is one day of throughput, --weekly seven days of CI, neither both over seven days", () => {
     expect(options(["--daily"])).toMatchObject({ days: 1, daily: true, weekly: false, issue: null });
     expect(options(["--weekly", "--issue", "Weekly CI report"])).toMatchObject({ days: 7, daily: false, weekly: true, issue: "Weekly CI report" });
-    expect(options([])).toMatchObject({ days: 7, daily: true, weekly: true, repo: "ovis-sh/ovis", maxRuns: 300 });
+    expect(options([])).toMatchObject({ days: 7, daily: true, weekly: true, repo: "ovis-sh/ovis", maxRuns: 300, maxCalls: 800 });
     expect(options(["--daily", "--days", "3"]).days).toBe(3);
+    expect(options(["--days", "31", "--max-runs", "1000", "--max-calls", "5000"])).toMatchObject({ days: 31, maxRuns: 1000, maxCalls: 5000 });
   });
-  test("refuses both modes, a bad window and an empty title", () => {
+  test("refuses both modes, an empty title, and a count that is not a whole number within its bound", () => {
     expect(() => options(["--daily", "--weekly"])).toThrow("pick one");
-    expect(() => options(["--days", "0"])).toThrow("above 0");
     expect(() => options(["--issue", " "])).toThrow("needs a title");
+    for (const [flag, value] of [["--days", "0"], ["--days", "32"], ["--days", "1.5"], ["--days", "x"], ["--max-runs", "1001"], ["--max-runs", "0"], ["--max-calls", "5001"], ["--max-calls", "-1"]] as const) {
+      expect(() => options([flag, value])).toThrow(`${flag} must be a whole number from 1 to`);
+    }
   });
 });
 
@@ -193,8 +240,8 @@ test("stable JSON sorts keys at every level", () => {
 describe("markdown", () => {
   const empty = { n: 0, p50_min: null, p90_min: null };
   const report: Report = {
-    repo: "o/r", generated_at: "2026-12-08T00:00:00Z", window: { since: "2026-12-07T00:00:00Z", until: "2026-12-08T00:00:00Z", days: 1 }, api_calls: 3,
-    throughput: { merges: mergeStats([], w), opened: 2, green_to_merged: { ...empty, unreadable: 0 }, dequeues: {}, closed_prs_read: 0 },
+    repo: "o/r", generated_at: "2026-12-08T00:00:00Z", window: { since: "2026-12-07T00:00:00Z", until: "2026-12-08T00:00:00Z", days: 1 }, api_calls: 3, api_budget: 800,
+    throughput: { merges: mergeStats([], w), opened: 2, green_to_merged: { ...empty, unreadable: 0 }, dequeues: {}, prs_read: 0, incomplete: [] },
     ci: null,
   };
   test("renders a missing value as n/a and only the sections asked for, with the JSON below", () => {
@@ -202,12 +249,21 @@ describe("markdown", () => {
     expect(md).toContain("| Merge queue green to merged | p50 n/a / p90 n/a min, n=0;");
     expect(md).toContain("## Throughput");
     expect(md).not.toContain("## CI");
+    expect(md).not.toContain("Incomplete");
     expect(md.slice(md.indexOf("```json") + 8, md.lastIndexOf("```"))).toBe(stableStringify(report));
+  });
+  test("marks a section with a capped read as incomplete, in the markdown and in the JSON", () => {
+    const capped: Report = { ...report, throughput: { ...report.throughput!, incomplete: gap("closed pull requests", 1000, 1067) } };
+    const md = renderMarkdown(capped);
+    const head = md.slice(md.indexOf("## Throughput"), md.indexOf("| Measure |"));
+    expect(head).toContain("**Incomplete: a capped read, so the numbers it feeds undercount.**");
+    expect(head).toContain("- closed pull requests: read 1000 of 1067");
+    expect(JSON.parse(md.slice(md.indexOf("```json") + 8, md.lastIndexOf("```"))).throughput.incomplete).toEqual(["closed pull requests: read 1000 of 1067"]);
   });
   test("escapes a pipe in a job name and lists failures most first", () => {
     const md = renderMarkdown({ ...report, throughput: null, ci: {
       merge_queue_run: empty, pull_request_run: empty, jobs: { "a|b": { n: 1, p50_min: 1, p90_min: 1 } }, waits: waitStats([]),
-      failures: { Lint: 1, "Fast checks": 3 }, fast_checks: fastChecksByRunner([]), runs_in_window: 0, sampled_runs: 0, truncated: false, jobs_read: 0,
+      failures: { Lint: 1, "Fast checks": 3 }, fast_checks: fastChecksByRunner([]), runs_in_window: 0, sampled_runs: 0, truncated: false, jobs_read: 0, incomplete: [],
     } });
     expect(md).toContain("| a\\|b | 1 | 1 | 1 |");
     expect(md.indexOf("| Fast checks | 3 |")).toBeLessThan(md.indexOf("| Lint | 1 |"));
