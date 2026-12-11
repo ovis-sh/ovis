@@ -262,13 +262,15 @@ describe("the notice of a weaker security suite", () => {
 
   it("asks quietly to update Ovis on an SSH PC its server reaches without the protected channel, until OK", async () => {
     setTransport({ ...nativeTransport, security: { suite: 1 } });
-    await draw("Desk", "ssh-desk", { id: "ssh-desk", bridge_fallback: true });
+    // a PC of its own: an OK hides a row's note for the rest of the page's life
+    const id = `ssh-desk-${crypto.randomUUID()}`;
+    await draw("Desk", id, { id, bridge_fallback: true });
     expect(shown()).toBe("Update Ovis on Desk for a safer connection.");
     expect(browser.container.querySelector("[data-security-notice]")?.getAttribute("role")).toBe("status");
     await ok();
     expect(shown()).toBe("");
     await browser.render(null);
-    await draw("Desk", "ssh-desk", { id: "ssh-desk" });
+    await draw("Desk", id, { id, bridge_fallback: true });
     expect(shown()).toBe("");
   });
 
