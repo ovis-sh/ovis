@@ -1,5 +1,5 @@
 import { TERMINAL_REPLAY_LINES } from "../../../packages/protocol/terminal-flow.ts";
-import type { Channel, HcConnection } from "../../../packages/hc/connection.ts";
+import { type Channel, CREDIT_WINDOW_BYTES, type HcConnection } from "../../../packages/hc/connection.ts";
 import { encodeKey } from "./key-encoding.ts";
 import { KeyModeTracker } from "./key-modes.ts";
 
@@ -189,6 +189,8 @@ export class CoreAttachSession {
    * later: a key typed in between was encoded in the old modes.
    */
   private readonly keyModes = new KeyModeTracker();
+  /** a pause let hc's credit window fill: hc may have held output that changed the keyboard modes (modeCurrent) */
+  private outputHeld = false;
   /** where hc's stream stands, so a display query never lands inside a sequence a frame boundary cut */
   private sequence: SequenceState = "ground";
   /** an ask that came while hc's stream stood inside a sequence (whether it turns focus reports on), made once it ends */
@@ -223,7 +225,7 @@ export class CoreAttachSession {
         this.owed += payload.length;
         this.settle();
         let text = decoder.decode(payload, { stream: true });
-        this.keyModes.feed(text);
+        this.trackCursorMode(text);
         this.sequence = sequenceAfter(this.sequence, text);
         const painted = paintTail !== null && PAINT_ENDED.test(paintTail + text);
         if (paintTail !== null) paintTail = painted ? null : (paintTail + text).slice(-PAINT_END.length);
@@ -279,7 +281,7 @@ export class CoreAttachSession {
     if (!rest) return true;
     // a lone cursor key goes in the form the program reads now, whichever the viewer's terminal still believed in
     const key = automatic ? null : CURSOR_KEY.exec(rest);
-    const typed = key ? `${this.keyModes.modes.applicationCursor ? "\x1bO" : "\x1b["}${key[1]}` : rest;
+    const typed = key ? `${this.keyModes.applicationCursor ? "\x1bO" : "\x1b["}${key[1]}` : rest;
     if (this.channel) this.send(typed, automatic);
     else this.typed.push({ data: typed, automatic });
     return true;
@@ -287,13 +289,14 @@ export class CoreAttachSession {
 
   /**
    * What a person's named keys (`esc`, `ctrl+c`, `up`) type now, in the keyboard modes hc's stream last set, for
-   * write(): typed as the person's own keystrokes they go at once, where hc's `terminal.keys` holds a key until nobody
-   * has typed for ~3 s (#6311). null while those modes may be stale (modeCurrent), or for a key or mode encodeKey
-   * leaves to hc.
+   * typeKeys(): typed as the person's own keystrokes they go at once, where hc's `terminal.keys` holds a key until
+   * nobody has typed for ~3 s (#6311). null while those modes may be stale (modeCurrent) or are not known
+   * (KeyModeTracker.keyboard), or for a key or mode encodeKey leaves to hc.
    */
   encodeKeys(keys: readonly string[]): string | null {
     if (!this.modeCurrent) return null;
-    const modes = this.keyModes.modes;
+    const modes = this.keyModes.keyboard;
+    if (modes === null) return null;
     let bytes = "";
     for (const key of keys) {
       const encoded = encodeKey(key, modes);
@@ -301,6 +304,30 @@ export class CoreAttachSession {
       bytes += encoded;
     }
     return bytes;
+  }
+
+  /**
+   * Types what encodeKeys made as the person's keystrokes, as they are: not read for the viewer terminal's replies the
+   * way write() reads its input (a legacy Alt+[ then I is `ESC [ I`, which write() would take for a focus-in).
+   */
+  typeKeys(bytes: string): boolean {
+    if (this.closed) return false;
+    if (this.channel) this.send(bytes, false);
+    else this.typed.push({ data: bytes, automatic: false });
+    return true;
+  }
+
+  /**
+   * Follows the program's keyboard modes in hc's stream (KeyModeTracker), and whether a pause let hc hold output
+   * back. hc stops sending a stream once CREDIT_WINDOW_BYTES are unacknowledged and holds the rest; while paused this
+   * attach keeps reading every frame hc does send but credits none, so `owed` counts what hc sent since the last credit.
+   * Below the window hc held nothing: every byte it sent was read here. Once it fills, hc may hold output that changed
+   * the modes, and nothing in the stream says when the held bytes have all come: the modes stay stale for the rest of
+   * the attach (modeCurrent), and named keys go through hc's `terminal.keys`, which reads hc's own screen.
+   */
+  private trackCursorMode(text: string): void {
+    if (this.paused && this.owed >= CREDIT_WINDOW_BYTES) this.outputHeld = true;
+    this.keyModes.feed(text);
   }
 
   private send(data: string, automatic: boolean): void {
@@ -321,11 +348,12 @@ export class CoreAttachSession {
   winch(): void {}
 
   /**
-   * Whether the keyboard modes this attach parsed are hc's latest: while the stream is paused (a viewer behind on
-   * output holds hc's credit back), hc may hold output that changed them, and only hc's `terminal.keys` reads them.
+   * Whether the keyboard modes this attach parsed are hc's latest: once hc's first paint has set them, and not while
+   * the stream is paused (a viewer behind on output holds hc's credit back) or after a pause let hc hold output
+   * (trackCursorMode), when hc may hold output that changed them and only hc's `terminal.keys` reads them.
    */
   get modeCurrent(): boolean {
-    return !this.paused;
+    return this.keyModes.painted && !this.paused && !this.outputHeld;
   }
 
   pause(): void {

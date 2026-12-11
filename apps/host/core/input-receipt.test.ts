@@ -9,8 +9,14 @@ import * as paneAgent from "../panes/pane-agent.ts";
 
 afterEach(() => mock.restore());
 
-/** a herdr-core attach whose keys Ovis leaves to hc (a mode it does not encode), so a key takes herdr's turn as elsewhere */
-const heldKeysAttach = (): CoreAttachSession => Object.assign(Object.create(CoreAttachSession.prototype) as CoreAttachSession, { encodeKeys: () => null });
+/**
+ * A herdr-core attach whose keys Ovis leaves to hc (a mode it does not encode), so a key takes herdr's turn as elsewhere,
+ * and whose cursor mode is hc's latest (`modeCurrent`) or may be stale (a paused stream).
+ */
+const heldKeysAttach = (modeCurrent = true): CoreAttachSession => Object.create(CoreAttachSession.prototype, {
+  encodeKeys: { value: () => null },
+  modeCurrent: { value: modeCurrent },
+}) as CoreAttachSession;
 
 type Told = { type: string; id?: number; pane_id?: string; ok?: boolean; code?: string };
 
@@ -138,9 +144,9 @@ it("types a lone cursor key queued behind a key into a herdr-core attach, which 
 });
 
 it("sends a lone cursor key as hc's named key while the herdr-core attach is paused, in order with the typing after it", async () => {
-  for (const [paused, sent] of [[true, ["pty a", "keys up", "text b"]], [false, ["pty a", "pty \u001bOA", "pty b"]]] as const) {
-    const attach = heldKeysAttach();
-    if (paused) attach.pause();
+  // the typing behind the named key stays on the person's attach, in its turn
+  for (const [paused, sent] of [[true, ["pty a", "keys up", "pty b"]], [false, ["pty a", "pty \u001bOA", "pty b"]]] as const) {
+    const attach = heldKeysAttach(!paused);
     const { typed, results, phone, other, inputFrames, typedInto, answer } = lane(true, attach);
     inputFrames.input(phone, { type: "input", pane_id: "w:p1", text: "a" });
     inputFrames.input(phone, { type: "input", pane_id: "w:p1", text: "\u001bOA", id: 4 });

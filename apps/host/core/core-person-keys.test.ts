@@ -4,7 +4,7 @@ import { type Client, connectionData } from "./connections.ts";
 import { createInputLane } from "./input.ts";
 import { KEY_SETTLE_MS, TYPED_SETTLE_MS } from "../index.ts";
 import { CoreAttachSession } from "../herdr-core/attach-session.ts";
-import { HcConnection } from "../../../packages/hc/connection.ts";
+import { FRAME_AUTOMATIC_INPUT, FRAME_DATA, HcConnection } from "../../../packages/hc/connection.ts";
 import { FakeHcCore } from "../../../packages/hc/core.fake.ts";
 
 afterEach(() => mock.restore());
@@ -12,17 +12,28 @@ afterEach(() => mock.restore());
 /**
  * A person's named keys (the key bar's, a sticky Ctrl or Alt chord) on herdr-core, through a real attach on the fake
  * hc. hc's `terminal.keys` holds a key until nobody has typed for HC_QUIET_MS (3 s): the person's own key waited
- * behind their own typing (#6311). The fake does not model that hold, so this checks the path and the bytes: typed
- * through the person's attach in the program's current modes, never through `pane.send_keys`.
+ * behind their own typing (#6311). The fake does not model that hold, so these check the path, the frames and the
+ * order of what happened: the program's input, the settle timer (Bun.sleep, observed, never waited out) and herdr's
+ * RPCs, as `events` records them.
  */
 async function attachedLane() {
   const core = new FakeHcCore();
   const terminal = core.spawn({ argv: ["sh"] }).address;
+  // what hc 0.1.23's first paint says of a program that set no kitty flags (the fake supplies no screen of its own)
+  core.setPaint(terminal, { body: "\x1b[=0;1u\x1b[?1049l\x1b[=0;1u" });
   const program = core.program(terminal);
+  const events: string[] = [];
+  let eventWait: { match: (event: string) => boolean; done: () => void } | null = null;
+  const record = (event: string) => {
+    events.push(event);
+    if (eventWait?.match(event)) eventWait.done();
+  };
   let received = "";
   let reached: { want: string; done: () => void } | null = null;
   program.onInput = (bytes) => {
-    received += Buffer.from(bytes).toString("latin1");
+    const text = Buffer.from(bytes).toString("latin1");
+    received += text;
+    record(`program ${JSON.stringify(text)}`);
     if (reached && received.endsWith(reached.want)) reached.done();
   };
   let heard = "";
@@ -34,21 +45,34 @@ async function attachedLane() {
     onPaintEnd: () => painted.resolve(), onExit: () => {},
   });
   await painted.promise;
-  const sentKeys: string[][] = [];
-  spyOn(client, "paneSendKeys").mockImplementation(async (_pane, keys) => { sentKeys.push(keys); });
-  spyOn(client, "paneSendText").mockImplementation(async () => { throw new Error("no text goes through herdr here"); });
+  const viewer = core.viewers(terminal)[0]!;
+  spyOn(Bun, "sleep").mockImplementation(async (ms) => { record(`settle ${Number(ms) > 0 ? "wait" : "none"}`); });
+  spyOn(client, "paneSendKeys").mockImplementation(async (_pane, keys) => { record(`herdr keys ${keys.join(",")}`); });
+  spyOn(client, "paneSendText").mockImplementation(async (_pane, text) => { record(`herdr text ${JSON.stringify(text)}`); });
   const socket: Client = { data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN, send: () => 1, getBufferedAmount: () => 0, close: () => {} };
   const facts = { attached: true, origin: true, sameAttachment: true, samePty: true, sameClaim: true, claimed: true, member: true, ready: true, held: false, currentHeld: false, mirror: false, cols: 80 };
   const sighting = { origin: "attach", pty: session, claim: "claim", facts: () => facts, write: (data: string, automatic?: boolean) => session.write(data, automatic) };
-  const { inputFrames } = createInputLane({
+  const { inputFrames, serialize } = createInputLane({
     TYPED_SETTLE_MS, KEY_SETTLE_MS, clients: new Set([socket]), sight: () => sighting, poke: () => {},
     terminalAttach: async () => false, terminalAttachKnown: () => true, mayType: () => true, authorizeSocket: () => {},
   });
   return {
-    session, sentKeys,
+    session, events, serialize,
     received: () => received,
+    /** the input frames this attach's viewer sent hc, as `KIND@channel "bytes"` */
+    frames: () => core.log.flatMap((entry) => entry.what === "frame" && entry.from === "viewer" && entry.viewer === viewer.viewer
+      && (entry.kind === FRAME_DATA || entry.kind === FRAME_AUTOMATIC_INPUT)
+      ? [`${entry.kind === FRAME_DATA ? "DATA" : "AUTOMATIC"}@${entry.channel === viewer.channel ? "person" : entry.channel} ${JSON.stringify(Buffer.from(entry.payload).toString("latin1"))}`] : []),
     type: (text: string) => inputFrames.input(socket, { type: "input", pane_id: "w:p1", text }),
+    reply: (text: string) => inputFrames.input(socket, { type: "input", pane_id: "w:p1", text, automatic: true }),
     keys: (keys: string[]) => inputFrames.keys(socket, { type: "keys", pane_id: "w:p1", keys }),
+    /** an event `match` takes has happened */
+    happened: (match: (event: string) => boolean) => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      eventWait = { match, done: resolve };
+      if (events.some(match)) resolve();
+      return promise;
+    },
     /** the program prints `text`, and the attach has heard it */
     prints: (text: string) => {
       const { promise, resolve } = Promise.withResolvers<void>();
@@ -74,41 +98,75 @@ const MODES = [
 ] as const;
 
 for (const { mode, program, bytes } of MODES) {
-  it(`types a person's Esc, Ctrl+C and Up right after their typing through their attach in ${mode} mode, never through hc's held keys`, async () => {
+  it(`types a person's Esc, Ctrl+C and Up right after their typing as DATA on their attach in ${mode} mode, with no settle and no herdr RPC`, async () => {
     const lane = await attachedLane();
     if (program) await lane.prints(`${program}$ `);
     lane.type("abc");
     await lane.keys(["Escape"]);
     await lane.keys(["ctrl+c"]);
     await lane.keys(["up"]);
-    expect(lane.sentKeys).toEqual([]);
     await lane.reads(bytes.join(""));
-    expect(lane.received()).toBe(`abc${bytes.join("")}`);
+    expect(lane.events).toEqual([`program "abc"`, ...bytes.map((key) => `program ${JSON.stringify(key)}`)]);
+    expect(lane.frames()).toEqual([`DATA@person "abc"`, ...bytes.map((key) => `DATA@person ${JSON.stringify(key)}`)]);
     lane.session.kill();
   });
 }
 
-it("leaves a key to hc's terminal.keys while the attach is paused, when hc may hold output that changed the program's modes", async () => {
+it("types the person's Escape as DATA and the terminal's own reply as AUTOMATIC_INPUT, both on the person's attach", async () => {
+  const lane = await attachedLane();
+  await lane.keys(["Escape"]);
+  lane.reply("\x1b[12;40R");
+  await lane.reads("\x1b[12;40R");
+  expect(lane.frames()).toEqual([`DATA@person "\\u001b"`, `AUTOMATIC@person "\\u001b[12;40R"`]);
+  lane.session.kill();
+});
+
+it("types keys whose bytes look like a terminal's reply as they are, never read as one (legacy Alt+[ then I is ESC [ I, a focus-in)", async () => {
+  const lane = await attachedLane();
+  await lane.keys(["alt+[", "shift+i"]);
+  // typed straight into the attach behind them: once the program has it, it has everything before it
+  lane.type("z");
+  await lane.reads("z");
+  expect(lane.frames()).toEqual([`DATA@person "\\u001b[I"`, `DATA@person "z"`]);
+  lane.session.kill();
+});
+
+it("keeps a key and the typing that comes before its turn on the person's attach, in order", async () => {
+  const lane = await attachedLane();
+  const blocked = Promise.withResolvers<void>();
+  const before = lane.serialize("w:p1", () => blocked.promise);
+  const key = lane.keys(["left"]);
+  lane.type("b");
+  blocked.resolve();
+  await before;
+  await key;
+  // b reached the program, or herdr: whichever way it went, it went
+  await lane.happened((event) => event.endsWith(`"b"`));
+  expect(lane.events).toEqual([`program "\\u001b[D"`, `program "b"`]);
+  expect(lane.frames()).toEqual([`DATA@person "\\u001b[D"`, `DATA@person "b"`]);
+  lane.session.kill();
+});
+
+it("leaves a key to hc's terminal.keys while the attach is paused, after the settle that lets the typing before it land", async () => {
   const lane = await attachedLane();
   lane.type("abc");
   await lane.reads("abc");
   lane.session.pause();
   await lane.keys(["ctrl+c"]);
-  expect(lane.sentKeys).toEqual([["ctrl+c"]]);
+  expect(lane.events).toEqual([`program "abc"`, "settle wait", "herdr keys ctrl+c"]);
   lane.session.resume();
   await lane.keys(["ctrl+c"]);
-  expect(lane.sentKeys).toEqual([["ctrl+c"]]);
   await lane.reads("\x03");
-  expect(lane.received()).toBe("abc\x03");
+  expect(lane.events).toEqual([`program "abc"`, "settle wait", "herdr keys ctrl+c", `program "\\u0003"`]);
   lane.session.kill();
 });
 
-it("leaves a key Ovis cannot type in the program's modes to hc, in its turn after the typing before it", async () => {
+it("leaves a key Ovis cannot type in the program's modes to hc, after the settle, in its turn after the typing before it", async () => {
   const lane = await attachedLane();
   await lane.prints("\x1b[>15u$ ");
   lane.type("abc");
   await lane.keys(["ctrl+c"]);
-  expect(lane.sentKeys).toEqual([["ctrl+c"]]);
-  expect(lane.received()).toBe("abc");
+  expect(lane.events).toEqual([`program "abc"`, "settle wait", "herdr keys ctrl+c"]);
+  expect(lane.frames()).toEqual([`DATA@person "abc"`]);
   lane.session.kill();
 });
