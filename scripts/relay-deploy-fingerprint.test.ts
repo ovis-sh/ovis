@@ -72,7 +72,8 @@ describe("the deploy decision against the newest receipt", () => {
 
 describe("what production holds", () => {
   const step = (runId: number, attempt: number, startedAt: string | null, conclusion: string | null): DeployStep => ({ runId, attempt, jobId: runId * 10 + attempt, startedAt, conclusion });
-  const receipts: Record<number, string> = { 11: "a".repeat(64), 21: "b".repeat(64), 12: "a".repeat(64) };
+  // job 31 has a receipt, so only its conclusion can make it unknown
+  const receipts: Record<number, string> = { 11: "a".repeat(64), 21: "b".repeat(64), 12: "a".repeat(64), 31: "c".repeat(64) };
   const read = (steps: DeployStep[]) => production(steps, async (s) => receipts[s.jobId] ?? null);
 
   it("is the receipt of the newest deploy attempt", async () => {
