@@ -263,7 +263,7 @@ it("keeps a PC added on the account's word the account's: it shares usage, stays
   cleanup.push(() => aAgain.stop());
   const endpoint = await tunnelWhenConnected(aAgain, machine!.id);
   const usage = await fetch(`${endpoint.url}/api/usage/peer`, { method: "POST", headers: { authorization: `Bearer ${endpoint.token}`, "content-type": "application/json", "x-herdr-machine": "1" },
-    body: JSON.stringify({ pc: "A", boot_id: "item2", accounts: [] }) });
+    body: JSON.stringify({ pc: "A", accounts: [] }) });
   expect(usage.status).toBe(200);
   // on disk: a computer that watches, in the account that admitted it, approved by no device
   const rowOf = (dir: string) => { const registry = readDeviceRegistry(join(dir, "devices.json")); return registry.kind === "ok" ? registry.devices.find((device) => device.relay_public_key === started.body.key) : undefined; };
