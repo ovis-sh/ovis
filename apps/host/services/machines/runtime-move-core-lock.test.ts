@@ -91,10 +91,9 @@ it("refuses it again under the move's lock when another Ovis took the core since
   await look.asked.promise;
   served();
   look.held.resolve();
+  // the start hands the ready move to go(), which looks again before its first wait: by the start's answer it has refused
   expect(await starting).toBeNull();
-  let status = (await service.read()).status;
-  for (let reads = 0; reads < 50 && (status.state === "moving" || status.state === "waiting" || status.state === "idle"); reads++) status = (await service.read()).status;
-  expect(status).toMatchObject({ state: "rolled_back", reason: expect.stringContaining("Another Ovis already serves this herdr-core") });
+  expect((await service.read()).status).toMatchObject({ state: "rolled_back", reason: expect.stringContaining("Another Ovis already serves this herdr-core") });
   expect(did).toEqual([]);
   expect((existsSync(state) ? readdirSync(state) : []).filter((name) => name.startsWith("runtime-move-"))).toEqual([]);
 });
