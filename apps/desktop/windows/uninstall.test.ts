@@ -17,10 +17,9 @@ const STEPS = [
   { step: "refuses a pipe that differs from the session's only in case", at: /\$_ -ieq \$pipe -and \$_ -cne \$pipe/, refuses: true },
   { step: "returns early when the session's pipe is not there", at: /\$pipes -cnotcontains \$pipe/, refuses: true },
   { step: "refuses a pipe other than the one the app recorded", at: /\$endpoint -cne \$pipe/, refuses: true },
+  { step: "opens the pipe once, the connection it checks and stops on", at: /\[OvisPipePeer\]::Open\(\$pipe\)/, refuses: false },
   { step: "refuses a pipe whose server does not serve the session by its own settings", at: /if \(-not \$serves\)/, refuses: true },
-  { step: "takes the hc hc-current selects, else the one it was given", at: /'bin\\hc-current'/, refuses: false },
-  { step: "hands hc that pipe", at: /\$env:HC_SOCKET = \$pipe/, refuses: false },
-  { step: "asks for the stop", at: /& \$Hc server stop/, refuses: false },
+  { step: "asks for the stop on that connection", at: /\$connection\.Stop\(/, refuses: false },
   { step: "believes only a reply that says it stopped", at: /'"stopped":true'/, refuses: false },
 ] as const;
 
@@ -32,7 +31,14 @@ describe("removing the app on Windows", () => {
       shipped: lines.includes('File "/oname=$PLUGINSDIR\\stop-ovis-core.ps1" "${PROJECT_DIR}\\windows\\stop-ovis-core.ps1"'),
       exists: existsSync(SCRIPT),
     }).toEqual({
-      runs: [`nsExec::ExecToLog /TIMEOUT=15000 '"$SYSDIR\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\\stop-ovis-core.ps1" -Hc "$APPDATA\\\${PRODUCT_NAME}\\bin\\herdr-core.exe" -Data "$APPDATA\\\${PRODUCT_NAME}"'`],
+      runs: [`nsExec::ExecToLog /TIMEOUT=15000 '"$3" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\\stop-ovis-core.ps1" -Data "$APPDATA\\\${PRODUCT_NAME}"'`],
+      // the native PowerShell, as the reader of the core's memory must match its bitness: a 32-bit uninstaller's
+      // $SYSDIR is SysWOW64, and Sysnative names System32 for it (a 64-bit one sees no Sysnative)
+      native: lines.includes('${if} ${FileExists} "$WINDIR\\Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe"') && lines.includes('StrCpy $3 "$WINDIR\\Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe"'),
+      // the script runs with or without a record, so a removal with none says how to stop the core by hand
+      guarded: lines.some((line) => line.includes("hc-session") && line.startsWith("${if}")),
+      native: true,
+      guarded: false,
       shipped: true,
       exists: true,
     });
@@ -50,6 +56,6 @@ describe("removing the app on Windows", () => {
       ordered: at.every((position, index) => index === 0 || position > at[index - 1]!),
       ends: endsBeforeNext.filter((ends) => ends === false).length,
       hcCalls: script.split("\n").filter((line) => /&\s*\$Hc\b/.test(line)).length,
-    }).toEqual({ found: [], ordered: true, ends: 0, hcCalls: 1 });
+    }).toEqual({ found: [], ordered: true, ends: 0, hcCalls: 0 });
   });
 });

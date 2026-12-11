@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
- * stop-ovis-core.ps1 as the uninstaller runs it, on Windows, against a stand-in server on the app's recorded pipe: a
- * process listening there with an environment the test chooses, and a stand-in hc that logs what it is asked. Only a
- * server that serves the recorded session on that pipe by its own environment is asked to stop.
+ * stop-ovis-core.ps1 as the uninstaller runs it, on Windows, against a stand-in core on the app's recorded pipe: a
+ * process listening there with an environment the test chooses, answering hc's hello and server.stop on the connection
+ * it was checked on, and logging each method it is asked.
  */
 const SCRIPT = join(import.meta.dir, "stop-ovis-core.ps1");
 const POWERSHELL = join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -18,22 +18,46 @@ afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await st
 const session = `t${process.pid}`;
 const pipe = `\\\\.\\pipe\\herdr-core-${(process.env["USERNAME"] ?? "").replace(/[^A-Za-z0-9]/g, "")}-${session}.sock`;
 
-function install(): { data: string; hc: string; asked: string; config: string } {
+function install(record = true): { data: string; config: string; asked: string } {
   const root = mkdtempSync(join(tmpdir(), "ovis-uninstall-"));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const data = join(root, "data");
   const config = join(root, "config");
   for (const folder of [data, config]) mkdirSync(folder, { recursive: true });
-  const asked = join(root, "asked.txt");
-  const hc = join(root, "hc.cmd");
-  writeFileSync(hc, `@echo %* >> "${asked}"\r\n@echo {"stopped":true}\r\n`);
-  writeFileSync(join(data, "hc-session"), `${session}\n${pipe}\n`);
-  return { data, hc, asked, config };
+  if (record) writeFileSync(join(data, "hc-session"), `${session}\n${pipe}\n`);
+  return { data, config, asked: join(root, "asked.txt") };
 }
 
-/** a process listening on the app's pipe with `env` of its own, until the test ends */
-async function serving(env: Record<string, string>): Promise<void> {
-  const server = Bun.spawn([process.execPath, "-e", `require("net").createServer((socket) => socket.destroy()).listen(process.argv[1], () => console.log("up"))`, pipe], {
+/** hc's side of a connection: the hello answered in one plain line, then framed JSON-RPC; each method is logged */
+const CORE = `
+const [pipe, asked] = process.argv.slice(1);
+const fs = require("fs");
+const frame = (body) => { const data = Buffer.from(JSON.stringify(body)); const head = Buffer.alloc(9); head.writeUInt32LE(0, 0); head[4] = 0; head.writeUInt32LE(data.length, 5); return Buffer.concat([head, data]); };
+require("net").createServer((socket) => {
+  let buffer = Buffer.alloc(0), framed = false;
+  socket.on("data", (chunk) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    if (!framed) {
+      const end = buffer.indexOf(10);
+      if (end === -1) return;
+      framed = true;
+      buffer = buffer.subarray(end + 1);
+      socket.write(JSON.stringify({ jsonrpc: "2.0", id: 0, result: { generation: 1, framed: true, version: "0.1.23", core: { id: "c", name: "c" }, methods: ["server.stop"], features: [] } }) + "\\n");
+    }
+    while (buffer.length >= 9 && buffer.length >= 9 + buffer.readUInt32LE(5)) {
+      const message = JSON.parse(buffer.subarray(9, 9 + buffer.readUInt32LE(5)).toString());
+      buffer = buffer.subarray(9 + buffer.readUInt32LE(5));
+      fs.appendFileSync(asked, message.method + "\\n");
+      socket.write(frame({ jsonrpc: "2.0", id: message.id, result: { stopped: true } }));
+    }
+  });
+  socket.on("error", () => {});
+}).listen(pipe, () => console.log("up"));
+`;
+
+/** a stand-in core on the app's pipe with `env` of its own, until the test ends */
+async function serving(asked: string, env: Record<string, string>): Promise<void> {
+  const server = Bun.spawn([process.execPath, "-e", CORE, pipe, asked], {
     env: { SystemRoot: process.env["SystemRoot"] ?? "C:\\Windows", USERNAME: process.env["USERNAME"] ?? "", USERPROFILE: process.env["USERPROFILE"] ?? "", ...env },
     stdin: "ignore", stdout: "pipe", stderr: "inherit",
   });
@@ -41,8 +65,8 @@ async function serving(env: Record<string, string>): Promise<void> {
   expect(new TextDecoder().decode((await server.stdout.getReader().read()).value)).toBe("up\n");
 }
 
-async function uninstall({ data, hc, config }: ReturnType<typeof install>): Promise<{ exit: number; out: string }> {
-  const run = Bun.spawn([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", SCRIPT, "-Hc", hc, "-Data", data], {
+async function uninstall({ data, config }: ReturnType<typeof install>): Promise<{ exit: number; out: string }> {
+  const run = Bun.spawn([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", SCRIPT, "-Data", data], {
     env: { ...process.env, XDG_CONFIG_HOME: config }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000,
   });
   const [out, err, exit] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
@@ -52,9 +76,9 @@ async function uninstall({ data, hc, config }: ReturnType<typeof install>): Prom
 const askedOf = (path: string): string[] => (existsSync(path) ? readFileSync(path, "utf8").trim().split(/\r?\n/) : []);
 
 describe.skipIf(process.platform !== "win32")("removing the app on Windows, against a server on its recorded pipe", () => {
-  it("asks hc nothing when the server on the app's pipe serves another session by its own settings", async () => {
+  it("asks nothing of the server on the app's pipe when it serves another session by its own settings", async () => {
     const place = install();
-    await serving({ HC_SESSION: "work", HC_SOCKET: pipe });
+    await serving(place.asked, { HC_SESSION: "work", HC_SOCKET: pipe });
 
     const removed = await uninstall(place);
 
@@ -62,12 +86,22 @@ describe.skipIf(process.platform !== "win32")("removing the app on Windows, agai
     expect(removed.out).toContain("does not serve session");
   }, 90_000);
 
-  it("asks hc to stop the server that serves the app's session on that pipe by its own settings", async () => {
+  it("stops the server that serves the app's session on that pipe by its own settings, over the connection it checked", async () => {
     const place = install();
-    await serving({ HC_SESSION: session, HC_SOCKET: pipe });
+    await serving(place.asked, { HC_SESSION: session, HC_SOCKET: pipe });
 
     const removed = await uninstall(place);
 
-    expect({ exit: removed.exit, asked: askedOf(place.asked) }).toEqual({ exit: 0, asked: ["server stop"] });
+    expect({ exit: removed.exit, asked: askedOf(place.asked) }).toEqual({ exit: 0, asked: ["server.stop"] });
+    expect(removed.out).toContain("is stopped");
+  }, 90_000);
+
+  it("says how to stop the app's core by hand when the install records no session", async () => {
+    const place = install(false);
+
+    const removed = await uninstall(place);
+
+    expect(removed.exit).toBe(0);
+    expect(removed.out).toContain("nothing was stopped automatically");
   }, 90_000);
 });
