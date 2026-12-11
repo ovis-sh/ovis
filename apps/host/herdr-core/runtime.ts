@@ -17,7 +17,7 @@ import { herdrSocketPath } from "../herdr/client.ts";
 import { BUNDLED_PROBE_TIMEOUT_MS, findHc, type FoundHc } from "./discovery.ts";
 import { adapterAddress } from "./pipe.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
-import { holdStateFolder, refuseStateFolderEntry } from "../platform/state-folder.ts";
+import { holdStateFolder, refuseStateFolderEntry, stateFolderEntry } from "../platform/state-folder.ts";
 import type { RuntimeName } from "../../../packages/protocol/machines.ts";
 
 export type Runtime = RuntimeName;
@@ -212,9 +212,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   };
   const reading = hcMachine() === null ? terminalEnv().catch(failed) : Promise.resolve({});
   const unix = platform !== "win32";
-  // a trailing slash makes a path to a link name the folder it points to: it is checked, held and changed as written
-  // without one, and nothing else of the spelling is changed
-  const stateDir = unix ? stateDirGiven.replace(/\/+$/, "") || (stateDirGiven === "" ? "" : "/") : stateDirGiven;
+  const stateDir = stateFolderEntry(stateDirGiven, platform);
   // this start's hold on the state folder, let go of by its own failure or stop only
   let release: () => void = () => {};
   try {

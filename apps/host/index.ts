@@ -69,7 +69,7 @@ import { PcAccountState } from "./account/pc-binding.ts";
 import { savedServerId } from "./relay/identity.ts";
 import { snapshotPorts } from "./account/snapshot-ports.ts";
 import { mergeLocalRevokes, migrateAccountState, realStateDirectory } from "./account/legacy-state.ts";
-import { claimStateFolder } from "./platform/state-folder.ts";
+import { claimStateFolder, stateFolderEntry } from "./platform/state-folder.ts";
 import { deviceStoreRows } from "./account/device-store-rows.ts";
 import { mergeAccountState } from "./account/account-merge.ts";
 import { AccountMove } from "./account/account-move.ts";
@@ -832,8 +832,9 @@ export async function serve(): Promise<void> {
   }
   // SSH connection folders an earlier server left in /tmp; here, not in createServer, so tests never touch them
   if (!profile) void sweepSshDirs();
-  // resolved once, for the same reason as in createServer
-  const stateDir = ownership?.stateDir ?? defaultStateDir();
+  // resolved once, for the same reason as in createServer, and spelled once (stateFolderEntry) as every check and writer
+  // below names it: the runtime's start, the folder's claim, telemetry, recover/ and the account state
+  const stateDir = stateFolderEntry(ownership?.stateDir ?? defaultStateDir());
   if (!profile && fleetPreview() && process.platform !== "win32") {
     try {
       mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -892,7 +893,8 @@ export async function serve(): Promise<void> {
     process.exit(1);
   }
   // the folder this server writes to from here on (telemetry.json first), checked as it is now, whichever runtime it
-  // serves and after any fallback: a machine profile's own folder was claimed above (claimServerState)
+  // serves and after any fallback, and leased for this server's life (let go of as the process ends): a machine
+  // profile's own folder was claimed above (claimServerState)
   if (!profile) {
     try { claimStateFolder(stateDir, { heldHere: herdrCore !== null }); }
     catch (err) {

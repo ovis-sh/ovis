@@ -15,6 +15,15 @@ export class StateFolderRefusal extends Error {
 }
 
 /**
+ * The state folder's entry as every check and writer names it: on POSIX a trailing slash makes a path to a link name the
+ * folder it points to, so it is checked, held and written as written without one, and nothing else of the spelling is
+ * changed.
+ */
+export function stateFolderEntry(given: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === "win32" ? given : given.replace(/\/+$/, "") || (given === "" ? "" : "/");
+}
+
+/**
  * A real directory (createServer's check: a link, a Windows junction, or anything else that is no directory of its own
  * is refused) that this account owns. Windows has no owner uid to check: the folder is in the user's own profile.
  */
@@ -25,6 +34,9 @@ export function refuseStateFolderEntry(stateDir: string, platform: NodeJS.Platfo
   if (platform !== "win32" && entry.uid !== process.geteuid?.()) throw new StateFolderRefusal("the state directory is not owned by this user");
 }
 
+const busy = (held: string, error: unknown): unknown =>
+  error instanceof OwnerGuardBusy ? new StateFolderRefusal(`Another Ovis owns this state directory: ${held} is held`) : error;
+
 /**
  * The lock one server serving herdr-core from a state folder holds for its life: a kernel lock (owner-guard.ts), which a
  * killed holder lets go of, and which another spelling of the folder reaches as the same one: on the folder itself on
@@ -34,19 +46,21 @@ export function refuseStateFolderEntry(stateDir: string, platform: NodeJS.Platfo
 export function holdStateFolder(stateDir: string, platform: NodeJS.Platform = process.platform): () => void {
   const held = platform === "win32" ? join(stateDir, STATE_OWNER) : stateDir;
   try { return platform === "win32" ? holdForLife(held, "exclusive") : holdFolderForLife(stateDir); }
-  catch (error) {
-    if (error instanceof OwnerGuardBusy) throw new StateFolderRefusal(`Another Ovis owns this state directory: ${held} is held`);
-    throw error;
-  }
+  catch (error) { throw busy(held, error); }
 }
 
 /**
- * What every server checks of its state folder before its first write there (telemetry.json first of all), whichever
- * runtime it serves: the folder, made only when there is none, is a real directory of this account's that no other
- * Ovis holds. A server serving herdr-core holds the lock itself (startRuntime), so `heldHere` skips only that look.
+ * What every server checks of its state folder, named by stateFolderEntry, before its first write there (telemetry.json
+ * first of all), whichever runtime it serves: the folder, made only when there is none, is a real directory of this
+ * account's. On POSIX the server then holds a shared lease on it for its life, so herdr-core's hold and any other
+ * server's lease keep each other out for as long as either runs, whichever started first, while servers serving herdr
+ * share it. A server serving herdr-core already holds the folder (startRuntime): `heldHere` takes no second hold. On
+ * Windows no lease is taken, as there a shared hold would be exclusive. Returns the lease's release.
  */
-export function claimStateFolder(stateDir: string, { heldHere }: { heldHere: boolean }, platform: NodeJS.Platform = process.platform): void {
+export function claimStateFolder(stateDir: string, { heldHere }: { heldHere: boolean }, platform: NodeJS.Platform = process.platform): () => void {
   if (lstatSync(stateDir, { throwIfNoEntry: false }) === undefined) mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   refuseStateFolderEntry(stateDir, platform);
-  if (!heldHere) holdStateFolder(stateDir, platform)();
+  if (heldHere || platform === "win32") return () => {};
+  try { return holdFolderForLife(stateDir, "shared"); }
+  catch (error) { throw busy(stateDir, error); }
 }
