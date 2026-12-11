@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { privateStateFs } from "../../platform/private-state.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BridgePins, remoteIdentity, remotePin } from "./bridge-pins.ts";
@@ -30,6 +31,25 @@ describe("the pins of bridges that advertised the protected channel", () => {
     const pins = new BridgePins(store);
     const saved = said.filter((line) => line.startsWith("saved ")).map((line) => line.slice(6));
     expect({ saved: saved.length, failed: said.filter((line) => line.startsWith("failed ")).length, lost: saved.filter((pin) => !pins.has(pin)).length }).toEqual({ saved: 300, failed: 0, lost: 0 });
+  });
+
+  it("completes a pin file another writer left before writing it, and flushes it before counting it saved", () => {
+    const store = join(temp(), "bridge-pins");
+    const pin = "d".repeat(64);
+    mkdirSync(store, { mode: 0o700 });
+    writeFileSync(join(store, pin), "", { mode: 0o600 });
+    new BridgePins(store).add(pin);
+    expect(readFileSync(join(store, pin), "utf8")).toBe(pin);
+  });
+
+  it.skipIf(process.platform === "win32")("flushes the pins' folder and the folder above it, and fails when a flush fails", () => {
+    const parent = temp(), store = join(parent, "bridge-pins");
+    const opened: string[] = [];
+    const open = spyOn(privateStateFs, "openSync").mockImplementation(((path: string, flags: string) => { opened.push(path); return openSync(path, flags); }) as typeof privateStateFs.openSync);
+    try { new BridgePins(store).add("e".repeat(64)); } finally { open.mockRestore(); }
+    expect(opened).toEqual([store, parent]);
+    const failing = spyOn(privateStateFs, "fsyncSync").mockImplementation(() => { throw new Error("EIO"); });
+    try { expect(() => new BridgePins(store).add("f".repeat(64))).toThrow(`Could not save ${store} durably`); } finally { failing.mockRestore(); }
   });
 
   it("never takes a store it cannot read for none", () => {
