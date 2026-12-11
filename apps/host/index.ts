@@ -1002,6 +1002,13 @@ export async function serve(): Promise<void> {
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
   if (process.env["OVIS_MANAGED"] === "1") process.on("disconnect", shutdown);
+  // another Ovis took the core over (core-lease.ts): this one stops rather than serve it beside that one
+  void herdrCore?.lost.then((why) => {
+    console.error(`Ovis stops: ${why}.`);
+    shutdown();
+  });
+  // where to open this server, named before it says it listens: a second server this core refuses names it
+  await herdrCore?.listening(`http://${instance.hostname === "0.0.0.0" || instance.hostname === "::" ? "127.0.0.1" : instance.hostname}:${instance.port}`);
   console.log(`Ovis listening on http://${instance.hostname}:${instance.port}`);
   if (instance.lanHttps) {
     const { port, addresses, sha256 } = instance.lanHttps;
