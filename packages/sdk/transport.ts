@@ -254,8 +254,10 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
       const target = resolveTarget(path);
       const sameOrigin = target.origin === base.origin;
       const headers = buildHeaders(target, sameOrigin, init?.headers);
-      // judged on what is actually sent: a configured token, one the caller put in the request, or a cookie
-      const isCredentialed = headers.has("authorization") || headers.has("cookie") || init?.credentials === "include";
+      // judged on what is actually sent: a configured token, one the caller put in the request, or a cookie, and a
+      // browser sends its own cookies on any same-origin request unless told to omit them
+      const isCredentialed = headers.has("authorization") || headers.has("cookie") || init?.credentials === "include"
+        || (sameOrigin && init?.credentials !== "omit");
       if (isCredentialed && !sameOrigin) {
         throw new OvisError({
           kind: "usage",

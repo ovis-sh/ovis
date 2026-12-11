@@ -43,8 +43,9 @@ export interface OvisClient extends AsyncDisposable {
 
 const TRANSPORT_OPTION_KEYS = ["transport", "fapMode"] as const;
 
+/** An omitted id or `local` is this host; an explicit empty id is invalid, as everywhere else in the SDK. */
 function normalizeMachineKey(machineId?: string): string {
-  if (machineId === undefined || machineId === "" || machineId === "local") return "local";
+  if (machineId === undefined || machineId === "local") return "local";
   return assertValidMachineId(machineId);
 }
 

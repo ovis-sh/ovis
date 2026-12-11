@@ -63,6 +63,8 @@ const HOST_ERROR_CODES: ReadonlySet<string> = new Set([
   "read_only", "owner_only", "forbidden", "unauthorized", "token_required", "not_found", "machine_not_found",
   "machine_offline", "watch_roster_unsupported", "pc_update_required", "invalid_query", "invalid_arguments",
   "method_not_allowed", "stale_revision", "file_busy", "pane_not_found", "conflict",
+  // the SDK's own name for a terminal refusal that came without a code
+  "submit_refused",
 ]);
 
 /** An upstream code that is safe to show: one the protocol defines. A secret-shaped identifier never passes. */
@@ -354,6 +356,10 @@ export function fromFapError(error: FapError, fallbackKind?: OvisErrorKind): Ovi
       }
       break;
     }
+    default:
+      // a code the wire does not define: a protocol mismatch, reported as one
+      kind = "protocol";
+      retryable = false;
   }
 
   const safeCode = knownUpstreamCode(error.code, FAP_ERROR_CODES, "fap_error");

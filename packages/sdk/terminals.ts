@@ -177,11 +177,13 @@ function submitOverWebSocket(
             ...(frame.typed_now !== undefined ? { typed_now: frame.typed_now } : {}),
           });
         } else {
+          // the host's (or a peer PC's) words: reported through the safe output, never printed as they came
           fail(
             new OvisError({
               kind: frame.code === "read_only" ? "forbidden" : "conflict",
               code: frame.code ?? "submit_refused",
               message: frame.message ?? "Terminal submit was refused.",
+              upstream: true,
             }),
           );
         }
@@ -191,6 +193,7 @@ function submitOverWebSocket(
             kind: frame.code === "read_only" ? "forbidden" : frame.code === "not_found" ? "not_found" : "conflict",
             code: frame.code,
             message: frame.message,
+            upstream: true,
           }),
         );
       }

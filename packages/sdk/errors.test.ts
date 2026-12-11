@@ -199,6 +199,11 @@ describe("OvisError", () => {
     const relayed = new OvisError({ kind: "internal", code: "AKIASENTINEL0123456789", message: "x", upstream: true });
     expect(toSafeErrorPayload(relayed).code).toBe("upstream_error");
     for (const error of [http, fap, relayed]) expect(JSON.stringify(toSafeErrorPayload(error))).not.toContain("SENTINEL");
+    // a code the FAP wire does not define is a protocol mismatch with a defined kind and message
+    const unknownFap = fromFapError({ code: "brand_new_code" as never, message: "SENTINEL_FAP_TEXT" });
+    expect(unknownFap.kind).toBe("protocol");
+    expect(toSafeErrorPayload(unknownFap)).toMatchObject({ kind: "protocol", code: "fap_error", retryable: false });
+    expect(toSafeErrorPayload(unknownFap).message.length).toBeGreaterThan(0);
     // protocol codes still pass
     expect(fromHttpError(409, { error: { code: "watch_roster_unsupported" } }).code).toBe("watch_roster_unsupported");
     expect(toSafeErrorPayload(fromFapError({ code: "cursor_stale", message: "x" })).code).toBe("cursor_stale");

@@ -320,7 +320,8 @@ describe("createFapLink", () => {
   it("closes socket with protocol error and settles pending waits on malformed or non-object JSON frames", async () => {
     // the last three are objects a wait could otherwise hang on: a reply with neither result nor error, a frame with
     // neither id nor method, a reply with a non-numeric id
-    for (const badPayload of ["{not-json", "null", "[]", "42", '"hello"', '{"jsonrpc":"2.0","id":2}', '{"jsonrpc":"2.0"}', '{"id":"2","result":{}}']) {
+    // and the notifications a wait could hang on: an event without params, an unknown method, an end without a sub
+    for (const badPayload of ["{not-json", "null", "[]", "42", '"hello"', '{"jsonrpc":"2.0","id":2}', '{"jsonrpc":"2.0"}', '{"id":"2","result":{}}', '{"jsonrpc":"2.0","method":"event"}', '{"jsonrpc":"2.0","method":"bogus","params":{}}', '{"jsonrpc":"2.0","method":"end","params":{}}']) {
       let ws!: FakeSocket;
       let markCallSent!: () => void;
       const callSent = new Promise<void>((resolve) => {
@@ -375,8 +376,12 @@ describe("createFapLink", () => {
 
   it("fails the link on a hello whose fields have the wrong wire types, settling a pending call and subscription", async () => {
     const { ops: _ops, ...withoutOps } = makeHello([1]);
+    const { link: _link, ...withoutLink } = makeHello([1]);
+    const { preset_ceiling: _ceiling, ...withoutCeiling } = makeHello([1]);
     const badHellos: object[] = [
       withoutOps,
+      withoutLink,
+      withoutCeiling,
       { ...makeHello(), vocabularies: { 2: true } },
       { ...makeHello([1]), access: undefined },
       { ...makeHello([1]), access: "admin" },
@@ -398,6 +403,21 @@ describe("createFapLink", () => {
       await expect(stream).rejects.toBeInstanceOf(StreamEndedError);
       expect(ws.closedWith?.code).toBe(4002);
     }
+  });
+
+  it("ends a link whose socket opens but never greets, settling the pending call", async () => {
+    let ws!: FakeSocket;
+    // time is the behavior under test: the deadline itself
+    const link = createFapLink(() => {
+      ws = new FakeSocket();
+      queueMicrotask(() => ws.open());
+      return ws;
+    }, { helloTimeoutMs: 20 });
+    const call = link.call("thread_list", {});
+    await expect(link.hello()).rejects.toBeInstanceOf(LinkUnavailableError);
+    expect((await call).kind).toBe("error");
+    expect(ws.readyState).toBe(ws.CLOSED);
+    expect(await link.ended).toEqual({ reason: "lost" });
   });
 
   it("refuses a caller that stopped before asking, even after the greeting, without closing the shared link", async () => {
@@ -499,6 +519,34 @@ describe("createFapSupport", () => {
     expect(await first).toEqual({ unavailable: { reason: "closed" } });
     // the probe is still held open: the second waiter keeps waiting on the same one
     probeHeld.resolve(200);
+    expect(await second).toEqual({ unavailable: { reason: "not_offered" } });
+    expect(probes).toBe(1);
+  });
+
+  it("does not probe again for a connect refused after another connect cached the verdict", async () => {
+    let probes = 0;
+    const sockets: FakeSocket[] = [];
+    const opened = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const support = createFapSupport(
+      () => {
+        const ws = new FakeSocket();
+        opened[sockets.length]!.resolve();
+        sockets.push(ws);
+        return ws;
+      },
+      async () => {
+        probes += 1;
+        return 200;
+      },
+      () => true,
+    );
+    const first = support.connect("boot-old");
+    const second = support.connect("boot-old");
+    await opened[1]!.promise;
+    // the first refusal is probed and cached before the second socket is refused
+    sockets[0]!.serverClose(1006, "No upgrade");
+    expect(await first).toEqual({ unavailable: { reason: "not_offered" } });
+    sockets[1]!.serverClose(1006, "No upgrade");
     expect(await second).toEqual({ unavailable: { reason: "not_offered" } });
     expect(probes).toBe(1);
   });

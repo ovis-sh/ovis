@@ -10,6 +10,7 @@ import {
   fapSocketPath,
   machinePath,
   openOvisEvents,
+  toSafeErrorPayload,
   wsEventsPath,
 } from "./index.ts";
 import { connectLocalHc, fromHcError } from "./local.ts";
@@ -179,6 +180,36 @@ describe("createHttpTransport", () => {
     expect(() => bare.fetch("https://evil.example/api/machines", { headers: { authorization: "Device SENTINEL_PER_REQUEST" } }))
       .toThrow(expect.objectContaining({ code: "credential_cross_origin" }));
     expect(seen.length).toBe(before);
+
+    // a browser sends its cookies on a same-origin request by default: no redirect is followed with them
+    await bare.fetch("/api/machines");
+    expect(seen.at(-1)?.init?.redirect).toBe("error");
+    await bare.fetch("/api/machines", { credentials: "omit" });
+    expect(seen.at(-1)?.init?.redirect).toBeUndefined();
+  });
+
+  it("reports a terminal refusal from the host through the safe output, never its own words", async () => {
+    const transport: OvisTransport = {
+      fetch: async () => jsonResp({ ok: true }),
+      openSocket() {
+        const ws = new MockSocket((frame, s) => {
+          if (frame["type"] === "attach") {
+            s.receive({ type: "error", code: "ghp_SENTINELCODE0123456789", message: "SENTINEL_PEER_TEXT", pane_id: "w1:p1" });
+          }
+        });
+        queueMicrotask(() => {
+          ws.open();
+          ws.receive({ type: "features", features: ["submit", "pending-input"] });
+        });
+        return ws;
+      },
+    };
+    const client = createOvisClient({ transport });
+    const failed = await client.terminals.get("w1:p1").send("hi", { delivery: "queue" }).catch((caught: unknown) => caught);
+    expect(failed).toBeInstanceOf(OvisError);
+    const safe = JSON.stringify(toSafeErrorPayload(failed as OvisError));
+    expect(safe).not.toContain("SENTINEL");
+    expect(JSON.parse(safe)).toMatchObject({ code: "upstream_error", kind: "conflict" });
   });
 
   it("keeps operate and read FAP links isolated inside OvisClient", async () => {
@@ -237,6 +268,7 @@ describe("createHttpTransport", () => {
     const client = createOvisClient({ transport });
     for (const bad of ["", ".", "..", "a/b", "%2e%2e", "a b", "a\nb"]) {
       expect(() => client.machine(bad)).toThrow(OvisError);
+      expect(() => client.fapLink(bad)).toThrow(OvisError);
       expect(() => client.machines.list({ verifySourceBoot: bad })).toThrow(OvisError);
     }
   });

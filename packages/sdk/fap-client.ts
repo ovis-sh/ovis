@@ -83,7 +83,11 @@ export interface CreateFapLinkOptions {
   readonly machineId?: string | undefined;
   readonly mode?: FapLinkMode | undefined;
   readonly fapMode?: FapLinkMode | undefined;
+  /** How long the socket may take to open and greet before the link counts as lost (default 15 s). */
+  readonly helloTimeoutMs?: number | undefined;
 }
+
+const HELLO_TIMEOUT_MS = 15_000;
 
 export type FapLinkOptions = CreateFapLinkOptions;
 
@@ -125,7 +129,8 @@ function isReplyEnvelope(frame: Record<string, unknown>): boolean {
 /** The hello fields this client relies on, with their wire types; `access` must say which mode was granted. */
 function isSocketHello(value: unknown): value is SocketHello {
   if (!isRecord(value)) return false;
-  if (typeof value["wire"] !== "number") return false;
+  if (typeof value["wire"] !== "number" || typeof value["link"] !== "number") return false;
+  if (typeof value["preset_ceiling"] !== "string") return false;
   if (value["access"] !== "read" && value["access"] !== "operate") return false;
   const ops = value["ops"];
   if (!Array.isArray(ops) || !ops.every((op) => typeof op === "string")) return false;
@@ -280,16 +285,18 @@ export function createFapLink(
           failProtocol("Frame with neither an id nor a method received on FAP socket.");
           return;
         }
+        // the socket's only notifications: `event` (a stream's next event) and `end` (a stream's last word)
         const rawParams = frame["params"];
-        const params = typeof rawParams === "object" && rawParams !== null && !Array.isArray(rawParams)
-          ? (rawParams as { sub?: number; event?: Delivered; error?: FapError })
-          : undefined;
-        const stream = typeof params?.sub === "number" ? streams.get(params.sub) : undefined;
-        if (frame["method"] === "event" && params?.event !== undefined) {
-          stream?.push(params.event);
-        } else if (frame["method"] === "end" && typeof params?.sub === "number") {
-          streams.delete(params.sub);
-          stream?.end(params.error);
+        const params = isRecord(rawParams) ? (rawParams as { sub?: unknown; event?: unknown; error?: FapError }) : undefined;
+        const sub = params?.sub;
+        if (frame["method"] === "event" && typeof sub === "number" && isRecord(params?.event)) {
+          streams.get(sub)?.push(params.event as unknown as Delivered);
+        } else if (frame["method"] === "end" && typeof sub === "number") {
+          const stream = streams.get(sub);
+          streams.delete(sub);
+          stream?.end(params?.error);
+        } else {
+          failProtocol("Malformed notification received on FAP socket.");
         }
       };
       ws.onclose = () => {
@@ -360,8 +367,22 @@ export function createFapLink(
     }
     if (finished?.reason === "closed") return Promise.reject(new LinkUnavailableError({ reason: "closed" }));
     greeting ??= (async () => {
+      let deadline: ReturnType<typeof setTimeout> | undefined;
       try {
-        const reply = await request("hello", { versions: [1] }).answer;
+        // a socket that opens but never greets (or never opens) ends the link, settling every wait on it
+        const answered = await Promise.race([
+          request("hello", { versions: [1] }).answer,
+          new Promise<"timeout">((resolve) => {
+            deadline = setTimeout(() => resolve("timeout"), options?.helloTimeoutMs ?? HELLO_TIMEOUT_MS);
+          }),
+        ]);
+        if (answered === "timeout") {
+          const live = finished === undefined;
+          finish({ reason: "lost" });
+          if (live) socket?.close(PROTOCOL_ERROR_CLOSE, "No greeting");
+          throw new LinkUnavailableError({ reason: "lost" });
+        }
+        const reply = answered;
         if (finished?.reason === "closed") {
           throw new LinkUnavailableError({ reason: "closed" });
         }
@@ -404,6 +425,7 @@ export function createFapLink(
         if (reply?.error?.code === 3) throw new LinkUnavailableError({ reason: "app_outdated" });
         throw new LinkUnavailableError(finished ?? { reason: "lost" });
       } finally {
+        clearTimeout(deadline);
         helloSettled = true;
       }
     })();
@@ -736,32 +758,35 @@ export function createFapSupport(
           (status): LinkUnavailable => (status === 200 && isConnected() ? { reason: "not_offered" } : { reason: "lost" }),
           (): LinkUnavailable => ({ reason: "lost" }),
         )
-        .then((why) => {
-          if (why.reason === "not_offered") notOffered.add(bootId);
-          return why;
-        })
         .finally(() => probing.delete(bootId));
       probing.set(bootId, running);
     }
     return running;
   };
 
-  // A waiter's own stop ends only its wait: the shared probe runs on for the others.
+  // A waiter's own stop ends only its wait: the shared probe runs on for the others. The verdict is kept by a connect
+  // that returns it, so a probe every waiter stopped waiting on decides nothing.
   const whyNotOpened = async (bootId: string, signal?: StopSignal): Promise<LinkUnavailable> => {
     if (signal?.aborted) return { reason: "closed" };
-    if (signal === undefined) return sharedProbe(bootId);
+    // another connect may have learned the verdict while this one waited for its own socket to be refused
+    if (notOffered.has(bootId) && isConnected()) return { reason: "not_offered" };
     let onAbort: (() => void) | undefined;
+    let why: LinkUnavailable;
     try {
-      return await Promise.race<LinkUnavailable>([
-        sharedProbe(bootId),
-        new Promise<LinkUnavailable>((resolve) => {
-          onAbort = () => resolve({ reason: "closed" });
-          signal.addEventListener("abort", onAbort, { once: true });
-        }),
-      ]);
+      why = signal === undefined
+        ? await sharedProbe(bootId)
+        : await Promise.race<LinkUnavailable>([
+            sharedProbe(bootId),
+            new Promise<LinkUnavailable>((resolve) => {
+              onAbort = () => resolve({ reason: "closed" });
+              signal.addEventListener("abort", onAbort, { once: true });
+            }),
+          ]);
     } finally {
-      if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
+      if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
     }
+    if (why.reason === "not_offered" && !signal?.aborted) notOffered.add(bootId);
+    return why;
   };
 
   return {

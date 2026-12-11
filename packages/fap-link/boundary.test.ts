@@ -23,7 +23,7 @@ function reachesLink(sources: readonly { file: string; code: string }[]): string
   // the app's manifest lists the package as its dependency, and its browser project references the package's: that is
   // how the web may import it at all, and have the import checked
   const allowed = [`${dirname(WEB)}/package.json`, `${dirname(WEB)}/tsconfig.web.json`];
-  return sources.filter(({ file, code }) => !file.startsWith(LIB_FAP) && !allowed.includes(file) && /\/ws\/fap\b|fap-link|@ovis\/sdk|packages\/sdk\//.test(code)).map(({ file }) => file);
+  return sources.filter(({ file, code }) => !file.startsWith(LIB_FAP) && !allowed.includes(file) && /\/ws\/fap\b|fap-link|@ovis\/sdk|packages\/sdk(?:\/|["'`])/.test(code)).map(({ file }) => file);
 }
 
 describe("the web's way to the agent link", () => {
@@ -45,7 +45,9 @@ describe("the web's way to the agent link", () => {
       // the SDK reaches the link too: a direct import into the initial entry is reported, by package or path
       { file: `${WEB}/App.tsx`, code: "import { createOvisClient } from \"@ovis/sdk\";\n" },
       { file: `${WEB}/main.tsx`, code: "import { createFapLink } from \"../../../packages/sdk/fap-client.ts\";\n" },
-    ])).toEqual([`${WEB}/components/AgentPanel.tsx`, `${WEB}/lib/agents.ts`, `${WEB}/App.tsx`, `${WEB}/main.tsx`]);
+      // the package's folder itself resolves to its index.ts
+      { file: `${WEB}/lib/ws.ts`, code: "import { openOvisEvents } from \"../../../../packages/sdk\";\n" },
+    ])).toEqual([`${WEB}/components/AgentPanel.tsx`, `${WEB}/lib/agents.ts`, `${WEB}/App.tsx`, `${WEB}/main.tsx`, `${WEB}/lib/ws.ts`]);
   });
 
   it("is not re-exported by another package the web may import", () => {
