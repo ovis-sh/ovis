@@ -162,6 +162,11 @@ describe("verify-pending-lease enforcement", () => {
     expect(extractLeaseCallerSlice("apps/host/core/pending.ts", swapped, pendingCaller.pattern, pendingCaller.wholeDecls))
       .not.toBe(extractLeaseCallerSlice("apps/host/core/pending.ts", pendingCode, pendingCaller.pattern, pendingCaller.wholeDecls));
     // the factory returning frames whose submit does nothing, in place of pendingFrames
+    // a handler of the returned frames replaced before the return: the return itself stays as it is
+    const framesRewritten = framesCode.replace("  return pendingFrames;\n}", "  pendingFrames.submit = async () => {};\n  return pendingFrames;\n}");
+    expect(framesRewritten).not.toBe(framesCode);
+    expect(extractLeaseCallerSlice(FRAMES, framesRewritten, framesCaller.pattern, framesCaller.wholeDecls))
+      .not.toBe(extractLeaseCallerSlice(FRAMES, framesCode, framesCaller.pattern, framesCaller.wholeDecls));
     const framesReturned = framesCode.replace("  return pendingFrames;\n}", "  return { ...pendingFrames, submit: async () => {} };\n}");
     expect(framesReturned).not.toBe(framesCode);
     expect(extractLeaseCallerSlice(FRAMES, framesReturned, framesCaller.pattern, framesCaller.wholeDecls))

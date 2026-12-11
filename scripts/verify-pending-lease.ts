@@ -140,7 +140,7 @@ function isLogicalOperator(kind: ts.SyntaxKind): boolean {
 }
 
 /** The factories that hand a split-out part of createPendingDelivery its functions: what each returns is pinned whole,
- * so a wrapper returned in place of the part, passing other arguments, trips the pin. */
+ * so a wrapper returned in place of the part, passing other arguments, trips the pin, as does a write to it before. */
 const PIN_FACTORY_RETURNS: ReadonlySet<string> = new Set(["createPendingTextDispatch", "createPendingFrames"]);
 
 /** What `node` returns, when it is a return statement of one of those factories' own bodies (not of a function inside). */
@@ -149,6 +149,24 @@ function factoryReturn(node: ts.Node): ts.Expression | undefined {
   let up: ts.Node | undefined = node.parent;
   while (up && !ts.isFunctionLike(up)) up = up.parent;
   return up && ts.isFunctionDeclaration(up) && up.name && PIN_FACTORY_RETURNS.has(up.name.text) ? node.expression : undefined;
+}
+
+/** Whether `node` writes to what one of those factories returns by name (`pendingFrames.submit = …`, `delete
+ * pendingFrames.submit`, `Object.assign(pendingFrames, …)`), anywhere inside the factory: the return alone would not
+ * show a handler replaced before it. */
+function factoryWrite(node: ts.Node): boolean {
+  let factory: ts.Node | undefined = node.parent;
+  while (factory && !(ts.isFunctionDeclaration(factory) && factory.name && PIN_FACTORY_RETURNS.has(factory.name.text))) factory = factory.parent;
+  const returned = factory && ts.isFunctionDeclaration(factory) ? factory.body?.statements.find(ts.isReturnStatement)?.expression : undefined;
+  if (!returned || !ts.isIdentifier(returned)) return false;
+  const rootIs = (expression: ts.Expression): boolean => {
+    while (ts.isPropertyAccessExpression(expression) || ts.isElementAccessExpression(expression) || ts.isParenthesizedExpression(expression)) expression = expression.expression;
+    return ts.isIdentifier(expression) && expression.text === returned.text;
+  };
+  if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) return !ts.isIdentifier(node.left) && rootIs(node.left);
+  if (ts.isDeleteExpression(node)) return rootIs(node.expression);
+  return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression)
+    && node.expression.expression.text === "Object" && node.arguments[0] !== undefined && rootIs(node.arguments[0]);
 }
 
 function controlContextPath(node: ts.Node, sf: ts.SourceFile): string {
@@ -283,6 +301,7 @@ export function extractLeaseCallerSlice(
         return;
       }
     }
+    if (factoryWrite(node)) hits.push(`${controlContextPath(node, sf)} => write:${printer.printNode(ts.EmitHint.Unspecified, node, sf)}`);
     const returned = factoryReturn(node);
     if (returned) hits.push(`${controlContextPath(node, sf)} => return:${printer.printNode(ts.EmitHint.Unspecified, returned, sf)}`);
     if (ts.isCallExpression(node)) {
