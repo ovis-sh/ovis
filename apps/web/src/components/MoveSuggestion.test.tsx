@@ -3,7 +3,7 @@ import { act } from "react";
 
 import type { MovePlan, MovePlanResponse } from "../../../../packages/protocol/runtime-move.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
-import { SettingsProvider, useSettings } from "../lib/settings.ts";
+import { SettingsProvider } from "../lib/settings.ts";
 import { MoveSuggestion } from "./MoveSuggestion.tsx";
 
 const plan: MovePlan = {
@@ -21,13 +21,18 @@ const installOffered: MovePlanResponse = { available: false, reason: "no_herdr_c
 
 let page: Page;
 let answers: MovePlanResponse[];
-let tried: boolean;
+/** the serving PC: its answer marker, its move journals, and whether it takes the answer now */
+let server: { answered: boolean; tried: boolean; refuses: boolean };
 let reads = 0;
+let answerPosts = 0;
 let starts: unknown[] = [];
 let installs = 0;
 /** set by a test to hold the start's answer until it says so */
 let holdStart: Promise<void> | null = null;
+/** the repeating timers the page asked for: held here, and run by the test itself */
+let polls: { ms: number | undefined; run: () => void }[];
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
+let intervalSpy: ReturnType<typeof spyOn<typeof globalThis, "setInterval">>;
 const domGlobals = ["HTMLElement", "Element", "Node", "KeyboardEvent"] as const;
 const saved = new Map<string, PropertyDescriptor | undefined>();
 
@@ -38,18 +43,25 @@ beforeEach(() => {
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: page.window[key] });
   }
   answers = [offered];
-  tried = false;
+  server = { answered: false, tried: false, refuses: false };
   reads = 0;
+  answerPosts = 0;
   starts = [];
   installs = 0;
   holdStart = null;
   started = 0;
-  dismissed = null;
+  polls = [];
   fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input, "http://localhost");
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
     if (url.pathname === "/api/runtime/move" && method === "GET") { reads++; return Response.json(answers.length > 1 ? answers.shift() : answers[0]); }
-    if (url.pathname === "/api/runtime/move-suggestion" && method === "GET") return Response.json({ tried });
+    if (url.pathname === "/api/runtime/move-suggestion" && method === "GET") return Response.json({ answered: server.answered, tried: server.tried });
+    if (url.pathname === "/api/runtime/move-suggestion" && method === "POST") {
+      answerPosts++;
+      if (server.refuses) return Response.json({ error: { code: "unwritable", message: "the state folder refused the write" } }, { status: 500 });
+      server.answered = true;
+      return Response.json({ answered: true });
+    }
     if (url.pathname === "/api/runtime/move" && method === "POST") {
       starts.push(typeof init?.body === "string" ? JSON.parse(init.body) : null);
       if (holdStart !== null) await holdStart;
@@ -58,10 +70,15 @@ beforeEach(() => {
     if (url.pathname === "/api/runtime/move/install" && method === "POST") { installs++; return Response.json({ installed: true }); }
     return new Response(null, { status: 503 });
   }, { preconnect: () => {} }));
+  intervalSpy = spyOn(globalThis, "setInterval").mockImplementation(((run: () => void, ms?: number) => {
+    polls.push({ ms, run });
+    return 1000 + polls.length;
+  }) as unknown as typeof setInterval);
 });
 afterEach(async () => {
   await page.close();
   fetchSpy.mockRestore();
+  intervalSpy.mockRestore();
   for (const [key, descriptor] of saved) {
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
     else Reflect.deleteProperty(globalThis, key);
@@ -86,19 +103,16 @@ const click = async (target: HTMLButtonElement | null) => {
   await act(async () => { target!.click(); });
 };
 const escape = async () => { await act(async () => { page.window.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); }); };
+/** happy-dom lays nothing out: the next control gets a box, so it can take the focus */
+const boxed = (label: string): HTMLButtonElement => {
+  const target = button(page.container, label)!;
+  Object.defineProperty(target, "getClientRects", { configurable: true, value: () => [new page.window.DOMRect(0, 0, 80, 24)] });
+  return target;
+};
 
-let dismissed: boolean | null = null;
-let answer: (() => void) | null = null;
-function Probe() {
-  const { settings, update } = useSettings();
-  dismissed = settings.moveSuggestionDismissed;
-  answer = () => update({ moveSuggestionDismissed: true });
-  return null;
-}
 let started = 0;
-const render = (key = "a") => page.render(<SettingsProvider key={key}>
-  <Probe />
-  <MoveSuggestion enabled onStarted={() => { started++; }} />
+const render = (key = "a", pc = "pc-a") => page.render(<SettingsProvider key={key}>
+  <MoveSuggestion enabled pc={pc} onStarted={() => { started++; }} />
   <button type="button">Next control</button>
 </SettingsProvider>);
 const openConfirm = async () => {
@@ -114,34 +128,69 @@ test("suggests the move once where it is offered, with Move… and Not now", asy
   expect(doc().querySelectorAll("[data-testid=move-suggestion]").length).toBe(1);
   expect(button(line(), "Move…")).not.toBeNull();
   expect(button(line(), "Not now")).not.toBeNull();
-  expect(dismissed).toBe(false);
 });
 
-test.each([["Not now"], ["Dismiss"]])("%s records the dismissal and hides the line", async (label) => {
+test.each([["Not now"], ["Dismiss"]])("%s hides the line and marks the answer on the serving PC once", async (label) => {
   await render();
   await until(() => phase() === "shown");
   await click(button(line(), label));
   expect(line()).toBeNull();
-  expect(dismissed).toBe(true);
+  await until(() => server.answered);
+  expect(answerPosts).toBe(1);
+});
+
+test("an answer the PC refused, the page then reloaded in the same tab, is sent again, and the line never comes back", async () => {
+  server.refuses = true;
+  await render();
+  await until(() => phase() === "shown");
+  await click(button(line(), "Not now"));
+  await until(() => answerPosts === 1);
+  expect(server.answered).toBe(false);
+  server.refuses = false;
+  await render("reloaded");
+  expect(phase()).toBe("off");
+  await until(() => server.answered);
+  expect(answerPosts).toBe(2);
+  expect(line()).toBeNull();
+});
+
+test("a pending answer of PC A never hides the suggestion on PC B, which is not sent one", async () => {
+  server.refuses = true;
+  await render("a", "pc-a");
+  await until(() => phase() === "shown");
+  await click(button(line(), "Not now"));
+  await until(() => answerPosts === 1);
+  server.refuses = false;
+  await render("b", "pc-b");
+  await until(() => phase() === "shown");
+  expect(answerPosts).toBe(1);
+});
+
+test("an old moveSuggestionDismissed in this origin's settings is ignored", async () => {
+  page.window.localStorage.setItem("ovis:settings", JSON.stringify({ moveSuggestionDismissed: true }));
+  await render();
+  await until(() => phase() === "shown");
 });
 
 const refused = (reason: "not_herdr" | "no_herdr_core" | "runtime_locked" | "herdr_app"): MovePlanResponse => ({ available: false, reason, status: { state: "idle" } });
 test.each([
-  ["Windows or the desktop app's own server (the runtime is locked)", refused("runtime_locked"), false],
-  ["a PC already on herdr-core", refused("not_herdr"), false],
-  ["a PC with the Herdr app", refused("herdr_app"), false],
-  ["no herdr-core and no install offered", refused("no_herdr_core"), false],
-  ["a move already waiting", { available: true, plan, status: { state: "waiting", revision: "rev-1" } } satisfies MovePlanResponse, false],
-  ["an earlier move that was rolled back", { available: true, plan, status: { state: "rolled_back", reason: "agent_busy", left: [] } } satisfies MovePlanResponse, false],
-  ["an earlier move's terminals still on herdr-core", { available: true, plan, status: { state: "idle" }, previous: { checked: true, shells: 1, running: [], others: 0 } } satisfies MovePlanResponse, false],
-  ["a done move, switched back with its terminals closed (idle, nothing left, a journal kept)", offered, true],
-] as const)("never suggests it for %s", async (_case, given, journal) => {
+  ["Windows or the desktop app's own server (the runtime is locked)", refused("runtime_locked"), false, false],
+  ["a PC already on herdr-core", refused("not_herdr"), false, false],
+  ["a PC with the Herdr app", refused("herdr_app"), false, false],
+  ["no herdr-core and no install offered", refused("no_herdr_core"), false, false],
+  ["a move already waiting", { available: true, plan, status: { state: "waiting", revision: "rev-1" } } satisfies MovePlanResponse, false, false],
+  ["an earlier move that was rolled back", { available: true, plan, status: { state: "rolled_back", reason: "agent_busy", left: [] } } satisfies MovePlanResponse, false, false],
+  ["an earlier move's terminals still on herdr-core", { available: true, plan, status: { state: "idle" }, previous: { checked: true, shells: 1, running: [], others: 0 } } satisfies MovePlanResponse, false, false],
+  ["a done move, switched back with its terminals closed (idle, nothing left, a journal kept)", offered, true, false],
+  ["a PC that already answered, from any device", offered, false, true],
+] as const)("never suggests it for %s", async (_case, given, journal, answered) => {
   answers = [given];
-  tried = journal;
+  server.tried = journal;
+  server.answered = answered;
   await render();
   await until(() => phase() === "none");
   expect(line()).toBeNull();
-  expect(dismissed).toBe(false);
+  expect(answerPosts).toBe(0);
 });
 
 /** sets what the page is: its user agent, the hosted shell's marker, the desktop app's account bridge */
@@ -181,12 +230,11 @@ test("Move… asks once what moves and what does not, then starts the existing m
   expect(line()).toBeNull();
   expect(confirm()?.getAttribute("role")).toBe("dialog");
   expect(confirm()?.textContent).toContain("Claude Code");
-  expect(dismissed).toBe(false);
-  expect(starts).toEqual([]);
+  expect(answerPosts).toBe(0);
   await click(button(confirm(), "Move to herdr-core"));
   await until(() => started === 1);
   expect(starts).toEqual([{ revision: "rev-1" }]);
-  expect(dismissed).toBe(true);
+  await until(() => server.answered);
   expect(confirm()).toBeNull();
 });
 
@@ -206,23 +254,43 @@ test("presses on the confirm before its answer send one start, and nothing close
   expect(confirm()).toBeNull();
 });
 
-test("an answer another device gave closes the confirm open here, which then starts nothing", async () => {
+/** another device answers: the confirm open here reads the PC's answer again, as it does every two seconds */
+const answeredElsewhere = async () => {
+  server.answered = true;
+  const poll = polls.find((entry) => entry.ms === 2000);
+  expect(poll).toBeDefined();
+  await act(async () => { poll!.run(); });
+  await until(() => confirm() === null);
+};
+
+test("an answer another device gave closes the confirm open here, starts nothing, sends nothing, and moves the focus it held", async () => {
   await openConfirm();
-  await act(async () => { answer!(); });
-  expect(confirm()).toBeNull();
+  boxed("Next control");
+  expect(confirm()?.contains(doc().activeElement)).toBe(true);
+  await answeredElsewhere();
   expect(starts).toEqual([]);
-  expect(started).toBe(0);
+  expect(answerPosts).toBe(0);
+  expect(doc().activeElement?.textContent).toBe("Next control");
 });
 
-test("Escape closes the confirm from its first focus, starts nothing, records the answer and leaves the focus on the next control", async () => {
+test("an answer from another device leaves alone a focus the confirm did not hold", async () => {
   await openConfirm();
-  const next = button(page.container, "Next control");
-  Object.defineProperty(next, "getClientRects", { configurable: true, value: () => [new page.window.DOMRect(0, 0, 80, 24)] });
+  boxed("Next control");
+  const elsewhere = doc().createElement("input");
+  doc().body.append(elsewhere);
+  await act(async () => { elsewhere.focus(); });
+  await answeredElsewhere();
+  expect(doc().activeElement).toBe(elsewhere);
+});
+
+test("Escape closes the confirm from its first focus, starts nothing, marks the answer and leaves the focus on the next control", async () => {
+  await openConfirm();
+  boxed("Next control");
   expect(doc().activeElement?.textContent).toBe("Cancel");
   await escape();
   expect(confirm()).toBeNull();
   expect(starts).toEqual([]);
-  expect(dismissed).toBe(true);
+  await until(() => server.answered);
   expect(doc().activeElement?.textContent).toBe("Next control");
 });
 
