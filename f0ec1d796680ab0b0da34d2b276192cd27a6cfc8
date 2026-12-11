@@ -1,0 +1,12 @@
+Red on a VM before the fix, at this commit (dori heavy uictx17-red -- bun test scripts/built-client.test.ts):
+
+ 16 pass
+ 3 fail
+dori heavy: load 17 >= 0, running uictx17-red on pen-cc-42
+(fail) ensureBuiltClient > leaves the ending to a script that handles the signal itself, though its handler ran first, and still removes the folder [55.72ms]
+(fail) ensureBuiltClient > stops its build first when SIGINT ends the run mid-build, then removes the folder, and still ends by it [45.96ms]
+(fail) ensureBuiltClient > stops its build first when SIGTERM ends the run mid-build, then removes the folder, and still ends by it [46.39ms]
+Received: "SIGTERM"
+Received value: true
+
+Mid-build: the run ends by the signal, but its build (the fixture's vite, by its pid) is still alive, and writes on. A script with its own once handler registered first: the helper's re-raise ends it by SIGTERM before its own exit(7).
