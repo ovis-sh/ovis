@@ -179,14 +179,3 @@ it.skipIf(process.platform === "win32")("makes no folder in the place of the one
     expect(existsSync(state)).toBe(false);
   } finally { held(); }
 });
-
-it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("changes no mode of an owner's folder it may not read when another Ovis's hold refuses its start", async () => {
-  const state = join(scratch(), "state");
-  mkdirSync(state, { mode: 0o700 });
-  const other = holdStateFolder(state);
-  chmodSync(state, 0o300);
-  try {
-    await expect(startCore(state)).rejects.toThrow(/Another Ovis owns this state directory/);
-    expect(statSync(state).mode & 0o777).toBe(0o300);
-  } finally { chmodSync(state, 0o700); other(); }
-});

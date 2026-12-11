@@ -17,7 +17,7 @@ import { BUNDLED_PROBE_TIMEOUT_MS, findHc, runningCoreFacts, setRunningCoreFacts
 import { newerHcWaiting } from "./newer-hc.ts";
 import { adapterAddress } from "./pipe.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
-import { holdStateFolder, openForHold, refuseStateFolderEntry, type StateFolderHold, StateFolderRefusal, stateFolderEntry } from "../platform/state-folder.ts";
+import { holdStateFolder, refuseStateFolderEntry, repairForHold, type StateFolderHold, StateFolderRefusal, stateFolderEntry } from "../platform/state-folder.ts";
 import type { RuntimeName } from "../../../packages/protocol/machines.ts";
 import { type CoreEndpoint, coreEndpoint, CoreLockRefusal, readServer, refusalText, ServerRecord, takeCoreLock } from "./core-lock.ts";
 
@@ -294,15 +294,12 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     // either), so that refusal changes nothing
     refuseStateFolderEntry(stateDir, platform);
     // an owner's folder it may not read cannot be opened to be held: that one alone is made readable first, on that very
-    // folder (openForHold), and its mode put back if the hold is then refused, so a refused start changes nothing
-    const repaired = unix && !readable(stateDir) ? openForHold(stateDir, platform) : null;
+    // folder on Linux (repairForHold); a readable folder's mode is changed only once held
+    if (unix && !readable(stateDir)) repairForHold(stateDir, platform);
     // one server serves herdr-core from a state folder: a second one's labels, resumes and moves would race the first's.
     // Taken before this server touches the core; the adapter's socket still refuses a server of the previous version,
     // which takes no such lock
-    let folderHold: StateFolderHold;
-    try { folderHold = holdStateFolder(stateDir, platform); }
-    catch (error) { repaired?.undo(); throw error; }
-    repaired?.done();
+    const folderHold = holdStateFolder(stateDir, platform);
     folderHeld = folderHold;
     release = folderHold;
     // made the owner's alone once held, on the very folder held: a start another Ovis's hold refuses changes no mode

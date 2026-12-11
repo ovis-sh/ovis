@@ -85,9 +85,9 @@ export function holdStateFolder(stateDir: string, platform: NodeJS.Platform = pr
 export type StateFolderHold = (() => void) & Partial<HeldFolder>;
 
 /**
- * Refuses unless the folder a POSIX hold opened is this account's and is the one at `stateDir` now: every look by name
- * before the hold, and every write by name after it, reach the folder the lock is on. A folder put in its place since
- * (a link, another real folder, another account's) is refused, whichever moment it came in.
+ * Refuses unless the folder a POSIX hold opened is this account's and is the one at `stateDir` at the time of this
+ * check: the path and the lock name the same folder then. A folder put in its place before the check (a link, another
+ * real folder, another account's) is refused; writes by the path after it are not covered (#6445).
  */
 function refuseUnlessHeld(stateDir: string, held: Pick<HeldFolder, "dev" | "ino" | "uid">): void {
   if (held.uid !== process.geteuid?.()) throw new StateFolderRefusal(`the state directory is not owned by this user: ${stateDir}. Run Ovis as the account that owns it, or set OVIS_STATE_DIR to a folder of your own`);
@@ -157,26 +157,13 @@ const readable = (dir: string): boolean => {
 };
 
 /**
- * Makes an owner's folder it may not read readable for a hold, on that very folder (Linux: an O_PATH handle, checked to
- * be a folder of this account's, changed through /proc; elsewhere by path, as before), and returns how to put its mode
- * back, through the same handle, for a hold that is then refused; null when it could not be changed.
+ * Makes an owner's folder it may not read readable, so its hold can open it, as main's start did: on Linux on that very
+ * folder (repairOwnMode: an O_PATH handle, never through a link), elsewhere by path. Done before the hold, as a folder
+ * that cannot be opened cannot be locked, so a start that another Ovis's hold then refuses leaves such a folder 0700.
  */
-export function openForHold(stateDir: string, platform: NodeJS.Platform): { undo(): void; done(): void } | null {
-  if (platform === "win32") return null;
-  if (platform !== "linux") {
-    const before = lstatSync(stateDir).mode & 0o7777;
-    chmodSync(stateDir, 0o700);
-    return { undo: () => chmodSync(stateDir, before), done: () => {} };
-  }
-  let fd: number;
-  try { fd = openSync(stateDir, O_PATH | constants.O_DIRECTORY | constants.O_NOFOLLOW); } catch { return null; }
-  try {
-    const seen = fstatSync(fd);
-    if (!seen.isDirectory() || seen.uid !== process.geteuid?.()) { closeSync(fd); return null; }
-    chmodSync(`/proc/self/fd/${fd}`, 0o700);
-    const before = seen.mode & 0o7777;
-    return { undo: () => { try { chmodSync(`/proc/self/fd/${fd}`, before); } finally { closeSync(fd); } }, done: () => closeSync(fd) };
-  } catch { closeSync(fd); return null; }
+export function repairForHold(stateDir: string, platform: NodeJS.Platform): void {
+  if (platform === "linux") repairOwnMode(stateDir, platform);
+  else if (platform !== "win32") chmodSync(stateDir, 0o700);
 }
 
 /** Linux's O_PATH: a handle that names a file or folder without opening it for reading */
