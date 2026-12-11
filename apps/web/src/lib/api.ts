@@ -163,8 +163,8 @@ export async function fetchMoveSuggestion(signal?: AbortSignal): Promise<MoveSug
 }
 
 /** marks the suggestion answered on this PC; kept alive, so an answer given as the page goes still leaves */
-export async function answerMoveSuggestion(): Promise<void> {
-  const response = await apiFetch(MOVE_SUGGESTION_PATH, { method: "POST", keepalive: true });
+export async function answerMoveSuggestion(signal?: AbortSignal): Promise<void> {
+  const response = await apiFetch(MOVE_SUGGESTION_PATH, { method: "POST", keepalive: true, ...(signal ? { signal } : {}) });
   if (!response.ok) throw await errorFrom(MOVE_SUGGESTION_PATH, response);
 }
 

@@ -27,6 +27,8 @@ import { MoveConfirm } from "./MoveSuggestionConfirm.tsx";
 const POLL_MS = 2000;
 /** an answer the PC did not take is sent again after this */
 const RESEND_MS = 5000;
+/** one sending of the answer is given up after this, and sent again */
+const ATTEMPT_MS = 10_000;
 
 /** the page is the PC's own app in a browser, a phone's included: not the desktop app's window, nor the hosted shell's page of a PC */
 function surfaceOffersMove(): boolean {
@@ -49,8 +51,12 @@ type Phase = "off" | "asking" | "none" | "shown" | "confirming";
  */
 export function MoveSuggestion({ enabled, pc, onStarted }: { enabled: boolean; pc: string; onStarted: () => void }) {
   const t = useT();
-  const [answered, setAnswered] = useState(() => answerPending(pc));
+  // the answer this page owes its PC: the page's own state sends it; session storage is only a reload's copy
+  const [pending, setPending] = useState(() => answerPending(pc));
+  const [answered, setAnswered] = useState(pending);
   const [resend, setResend] = useState(0);
+  const pcNow = useRef(pc);
+  pcNow.current = pc;
   const [read, setRead] = useState<{ answer: MovePlanResponse | null; suggest: boolean } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [refocus, setRefocus] = useState(0);
@@ -72,19 +78,35 @@ export function MoveSuggestion({ enabled, pc, onStarted }: { enabled: boolean; p
     );
     return () => asked.abort();
   }, [asking]);
-  // the answer goes to the PC until it is taken: a refusal is sent again, and so is one a reload of this tab finds pending
+  // a relay id that arrives after the first render may find this tab's copy of an answer a reload left pending
   useEffect(() => {
-    if (!answered || !answerPending(pc)) return;
+    if (!answerPending(pc)) return;
+    setPending(true);
+    setAnswered(true);
+  }, [pc]);
+  // the answer goes to the PC until it is taken: each sending is given up after ATTEMPT_MS, and a refusal or a give-up
+  // is sent again after RESEND_MS; nothing more is sent once the page lets the line go
+  useEffect(() => {
+    if (!pending) return;
     let live = true;
-    let timer: number | undefined;
-    answerMoveSuggestion().then(() => holdAnswer(pc, false), () => { if (live) timer = window.setTimeout(() => setResend((count) => count + 1), RESEND_MS); });
-    return () => { live = false; window.clearTimeout(timer); };
-  }, [answered, pc, resend]);
+    let again: number | undefined;
+    const sending = new AbortController();
+    const limit = window.setTimeout(() => sending.abort(), ATTEMPT_MS);
+    answerMoveSuggestion(sending.signal).then(
+      () => { holdAnswer(pcNow.current, false); if (live) setPending(false); },
+      () => { if (live) again = window.setTimeout(() => setResend((count) => count + 1), RESEND_MS); },
+    ).finally(() => window.clearTimeout(limit));
+    return () => { live = false; sending.abort(); window.clearTimeout(limit); window.clearTimeout(again); };
+  }, [pending, resend]);
   useEffect(() => {
     if (!confirming) return;
     const asked = new AbortController();
+    // one read at a time: a slow one is waited for, not stacked on
+    let reading = false;
     const timer = setInterval(() => {
-      void fetchMoveSuggestion(asked.signal).then((facts) => {
+      if (reading) return;
+      reading = true;
+      void fetchMoveSuggestion(asked.signal).finally(() => { reading = false; }).then((facts) => {
         if (asked.signal.aborted || !facts.answered || answeredHere.current || sending.current) return;
         const held = dialog.current?.contains(document.activeElement) === true;
         // answered on the PC already: the line goes too, and nothing is sent from here
@@ -104,6 +126,7 @@ export function MoveSuggestion({ enabled, pc, onStarted }: { enabled: boolean; p
   const answer = (): void => {
     answeredHere.current = true;
     holdAnswer(pc, true);
+    setPending(true);
     setAnswered(true);
   };
   const leave = (): void => {
