@@ -1,0 +1,135 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ensureBuiltClient, runClientDir } from "./built-client.ts";
+
+const made: string[] = [];
+afterEach(() => { for (const path of made.splice(0)) rmSync(path, { recursive: true, force: true }); });
+const temp = (prefix: string): string => { const dir = mkdtempSync(join(tmpdir(), prefix)); made.push(dir); return dir; };
+
+const identity = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
+const git = (root: string, ...args: string[]): string => {
+  const result = spawnSync("git", args, { cwd: root, env: { ...process.env, ...identity }, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+  return result.stdout.trim();
+};
+
+const SHELL = '<!doctype html><script type="module" crossorigin src="/assets/index-1.js"></script>';
+
+/** A checkout whose `vite` writes a shell naming its entry bundle, and the bundle, into --outDir, and counts its runs. */
+function checkout(): { root: string; runs: () => number } {
+  const root = temp("ovis-built-client-repo-");
+  git(root, "init", "-q");
+  writeFileSync(join(root, ".gitignore"), "dist/\nnode_modules/\n");
+  writeFileSync(join(root, "main.ts"), "export const a = 1;\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "one");
+  const bin = join(root, "node_modules", ".bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "vite"), `#!/usr/bin/env node
+const fs = require("node:fs");
+fs.appendFileSync("node_modules/runs", "x");
+if (process.env.FIXTURE_BUILD_FAILS) { console.error("vite: Transform failed in main.tsx"); process.exit(1); }
+const out = process.argv[process.argv.indexOf("--outDir") + 1];
+fs.mkdirSync(out + "/assets", { recursive: true });
+fs.writeFileSync(out + "/index.html", ${JSON.stringify(SHELL)});
+fs.writeFileSync(out + "/assets/index-1.js", "export {};\\n");
+`);
+  chmodSync(join(bin, "vite"), 0o755);
+  const runs = join(root, "node_modules", "runs");
+  return { root, runs: () => existsSync(runs) ? readFileSync(runs, "utf8").length : 0 };
+}
+
+/** A complete client in `dist`, with the build.json vite writes for `revision`. */
+function client(dist: string, revision: string, dirty = false): void {
+  mkdirSync(join(dist, "assets"), { recursive: true });
+  writeFileSync(join(dist, "index.html"), SHELL);
+  writeFileSync(join(dist, "assets", "index-1.js"), "");
+  writeFileSync(join(dist, "build.json"), JSON.stringify({ revision, dirty, version: "0.0.0" }));
+}
+
+const fixtureEnv = (extra: Record<string, string> = {}): Record<string, string | undefined> => {
+  const env: Record<string, string | undefined> = { ...process.env, ...extra };
+  for (const name of ["OVIS_ASSETS", "OVIS_NO_HEAVY_MARKER", "OVIS_BUILD_CACHE_DIR", "GITHUB_ACTIONS"]) if (!(name in extra)) delete env[name];
+  return env;
+};
+
+describe("ensureBuiltClient", () => {
+  it("builds a missing client once, into a folder of this run's, and leaves the checkout's dist/ alone", async () => {
+    const { root, runs } = checkout();
+    const tmp = temp("ovis-built-client-tmp-");
+    const [one, two] = await Promise.all([ensureBuiltClient("a", { root, env: fixtureEnv(), tmp }), ensureBuiltClient("b", { root, env: fixtureEnv(), tmp })]);
+    expect(one).toBe(two);
+    expect(one.startsWith(tmp)).toBe(true);
+    expect(readFileSync(join(one, "index.html"), "utf8")).toBe(SHELL);
+    expect(await ensureBuiltClient("c", { root, env: fixtureEnv(), tmp })).toBe(one);
+    expect(runs()).toBe(1);
+    expect(existsSync(join(root, "dist"))).toBe(false);
+    expect(runClientDir(root)).toBe(one);
+  }, 60_000);
+
+  it("serves the checkout's dist/ as it is when it was built from HEAD on a clean tree, and builds nothing", async () => {
+    const { root, runs } = checkout();
+    client(join(root, "dist"), git(root, "rev-parse", "HEAD"));
+    expect(await ensureBuiltClient("fresh", { root, env: fixtureEnv(), tmp: temp("ovis-built-client-tmp-") })).toBe(join(root, "dist"));
+    expect(runs()).toBe(0);
+  }, 60_000);
+
+  it("builds its own when the checkout's dist/ is from another commit, a dirty tree, or the tree changed since", async () => {
+    for (const stale of ["other commit", "dirty build", "dirty tree"] as const) {
+      const { root, runs } = checkout();
+      const head = git(root, "rev-parse", "HEAD");
+      client(join(root, "dist"), stale === "other commit" ? "f".repeat(40) : head, stale === "dirty build");
+      if (stale === "dirty tree") writeFileSync(join(root, "main.ts"), "export const a = 2;\n");
+      const tmp = temp("ovis-built-client-tmp-");
+      expect((await ensureBuiltClient(stale, { root, env: fixtureEnv(), tmp })).startsWith(tmp), stale).toBe(true);
+      expect(runs(), stale).toBe(1);
+      expect(readFileSync(join(root, "dist", "build.json"), "utf8"), stale).toContain(stale === "other commit" ? "f".repeat(40) : head);
+    }
+  }, 60_000);
+
+  it("refuses a folder OVIS_ASSETS names that holds no complete client, and writes nothing there", async () => {
+    const { root, runs } = checkout();
+    const assets = temp("ovis-built-client-assets-");
+    mkdirSync(join(assets, "dist"));
+    writeFileSync(join(assets, "dist", "keep.txt"), "another install's");
+    await expect(ensureBuiltClient("named", { root, env: fixtureEnv({ OVIS_ASSETS: assets }), tmp: temp("ovis-built-client-tmp-") })).rejects.toThrow("OVIS_ASSETS");
+    expect(readdirSync(join(assets, "dist"))).toEqual(["keep.txt"]);
+    expect(runs()).toBe(0);
+    client(join(assets, "dist"), "0".repeat(40));
+    expect(await ensureBuiltClient("named", { root, env: fixtureEnv({ OVIS_ASSETS: assets }), tmp: temp("ovis-built-client-tmp-") })).toBe(join(assets, "dist"));
+  }, 60_000);
+
+  it("refuses with the build's own output when it fails, and leaves no folder behind", async () => {
+    const { root } = checkout();
+    const tmp = temp("ovis-built-client-tmp-");
+    await expect(ensureBuiltClient("failing", { root, env: fixtureEnv({ FIXTURE_BUILD_FAILS: "1" }), tmp })).rejects.toThrow("vite: Transform failed in main.tsx");
+    expect(readdirSync(tmp)).toEqual([]);
+  }, 60_000);
+
+  it("removes this run's folder when the process ends", () => {
+    const { root } = checkout();
+    const tmp = temp("ovis-built-client-tmp-");
+    const code = `import { ensureBuiltClient } from ${JSON.stringify(join(import.meta.dir, "built-client.ts"))}; console.log(await ensureBuiltClient("run", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} }));`;
+    const run = spawnSync(process.execPath, ["-e", code], { cwd: root, env: fixtureEnv(), encoding: "utf8" });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout.trim().startsWith(tmp)).toBe(true);
+    expect(readdirSync(tmp)).toEqual([]);
+  }, 60_000);
+
+  it("refuses on a PC marked no-heavy-here before it builds anything", () => {
+    const { root, runs } = checkout();
+    const marker = join(temp("ovis-built-client-marker-"), "no-heavy-here");
+    writeFileSync(marker, "");
+    const code = `import { ensureBuiltClient } from ${JSON.stringify(join(import.meta.dir, "built-client.ts"))}; await ensureBuiltClient("marked", { root: ${JSON.stringify(root)} });`;
+    const run = spawnSync(process.execPath, ["-e", code], { cwd: root, env: fixtureEnv({ OVIS_NO_HEAVY_MARKER: marker }), encoding: "utf8" });
+    expect(run.status).toBe(2);
+    expect(runs()).toBe(0);
+  });
+
+  it("names the run's client only once it is built: a server started before that is an error", () => {
+    expect(() => runClientDir(temp("ovis-built-client-none-"))).toThrow("ensureBuiltClient");
+  });
+});
