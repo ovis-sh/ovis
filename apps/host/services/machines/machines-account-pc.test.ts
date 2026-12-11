@@ -898,7 +898,8 @@ it("reads an account add's target only from an Ovis that names its socket, and k
   word = wordOf(pc, null);
   const job = jobWith("/r.sock");
   expect(await inside(manager).inspectForAccount(job, ssh, 3)).toEqual(wordOf(pc, null));
-  expect(job.accountAdd).toEqual({ remoteSocket: "/r.sock", channel, reached: { channel, ssh, generation: 3, serverId: pc.server_id } });
+  const forward = channel as unknown as AccountAddChannel;
+  expect(job.accountAdd).toEqual({ remoteSocket: "/r.sock", channel: forward, reached: { channel: forward, ssh, generation: 3, serverId: pc.server_id } });
 });
 
 it("makes a new key for a PC whose held key is older than ACCOUNT_PC_MS and not in a comparison, and drops that key's tickets", async () => {
