@@ -506,7 +506,9 @@ describe("a result and the move after it", () => {
     const { serve, state } = await interrupted();
     for (const bad of [{ id: "m-x", state: "interrupted", reason: "core_taken", ended: [] }, { id: "m-y", state: "building", ended: [null], left: [] }]) {
       writeFileSync(journalPath(state, 0), JSON.stringify(bad));
-      const service = serve();
+      let made: MoveService | null = null;
+      expect(() => { made = serve(); }).not.toThrow();
+      const service = made as unknown as MoveService;
       expect((await service.read()).status).toMatchObject({ state: "interrupted", reason: "journal_unreadable" });
       expect(readFileSync(journalPath(state, 0), "utf8")).toBe(JSON.stringify(bad));
     }
