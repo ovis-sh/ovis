@@ -186,7 +186,7 @@ describe("the hosted shell's front page", () => {
     return ids.map((server_id) => ({ server_id, server_public_key: "k", relay: AP, device_id: "paired", private_key: key.privateKey, public_spki: "fixture", label: "Phone" }));
   };
   // every saved PC answers its check, unless a test says which do not
-  const answering = (off: readonly string[] = []): RelayShellMount["checkPc"] => async (device) => off.includes(device.server_id) ? { kind: "offline", reason: "pc" } : { kind: "answered", route: "relay", relay: AP, rttMs: 20 };
+  const answering = (off: readonly string[] = []): NonNullable<RelayShellMount["checkPc"]> => async (device) => off.includes(device.server_id) ? { kind: "offline", reason: "pc" } : { kind: "answered", route: "relay", relay: AP, rttMs: 20 };
   // an account PC this device has no pairing for, by default one it may open by itself: confirmed, past its new window
   const accountRow = (over: Record<string, unknown> = {}) => {
     const pair = generateKeyPair();
@@ -2039,7 +2039,7 @@ describe("the hosted shell's front page", () => {
     });
 
     // the page a sign-in returns to (#code=…) opens the saved PC once its sign-in is read, as the launch it continues would
-    const returned = async (store: ShellDeviceStore, went: string[], listed: unknown[] = [], checkPc: RelayShellMount["checkPc"] = answering()): Promise<void> => {
+    const returned = async (store: ShellDeviceStore, went: string[], listed: unknown[] = [], checkPc: NonNullable<RelayShellMount["checkPc"]> = answering()): Promise<void> => {
       const accountStore = memoryAccountStore();
       const entryUrl = await signInReturnUrl(accountStore);
       let exchanged = 0;
@@ -2077,7 +2077,7 @@ describe("the hosted shell's front page", () => {
       const [saved] = await pcs(server_id);
       const store = deviceStore([{ ...saved!, server_public_key }]);
       const checking = Promise.withResolvers<void>();
-      const checkPc: RelayShellMount["checkPc"] = (device) => {
+      const checkPc: NonNullable<RelayShellMount["checkPc"]> = (device) => {
         asked.push(device.server_id);
         checking.resolve();
         return new Promise((resolve) => { answers.push(() => resolve({ kind: "answered", route: "relay", relay: AP, rttMs: 20 })); });
@@ -2563,7 +2563,7 @@ describe("the hosted shell's front page", () => {
       override async fetch() { return Response.json({ managed: false }); }
     }
     /** this PC's page with its app open, and the PCs saved beside it */
-    const opened = async (others: readonly string[], checkPc: RelayShellMount["checkPc"], { saved = (rows: RelayDevice[]) => rows, mount = {}, identity = keyFor() }: { saved?: (rows: RelayDevice[]) => RelayDevice[]; mount?: Partial<RelayShellMount>; identity?: ReturnType<typeof keyFor> } = {}) => {
+    const opened = async (others: readonly string[], checkPc: NonNullable<RelayShellMount["checkPc"]>, { saved = (rows: RelayDevice[]) => rows, mount = {}, identity = keyFor() }: { saved?: (rows: RelayDevice[]) => RelayDevice[]; mount?: Partial<RelayShellMount>; identity?: ReturnType<typeof keyFor> } = {}) => {
       const { server_id, server_public_key } = identity;
       const [mine, ...rest] = await pcs(server_id, ...others);
       const transport = new Admitted({ v: 1, server_id, server_public_key, relay: AP });

@@ -19,7 +19,8 @@ const NAMED: Record<string, "string" | "object"> = {
 };
 
 function kindOf(type: ts.TypeNode): FieldKind {
-  const members = ts.isUnionTypeNode(type) ? [...type.types] : [type];
+  // An optional field's `| undefined` adds no wire kind: JSON leaves an undefined field out.
+  const members = (ts.isUnionTypeNode(type) ? [...type.types] : [type]).filter((member) => member.kind !== ts.SyntaxKind.UndefinedKeyword);
   const nullable = members.some((member) => ts.isLiteralTypeNode(member) && member.literal.kind === ts.SyntaxKind.NullKeyword);
   const kinds = new Set(members.filter((member) => !(ts.isLiteralTypeNode(member) && member.literal.kind === ts.SyntaxKind.NullKeyword)).map((member) => {
     if (member.kind === ts.SyntaxKind.StringKeyword) return "string";
