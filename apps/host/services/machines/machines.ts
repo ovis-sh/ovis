@@ -410,12 +410,11 @@ export class MachineManager {
   }
   /** The fields the updates group (machines-updates.ts) shares with the rest of the manager, each read from its field at every use. */
   private get updatesState(): UpdateState {
-    const manager = this;
-    return {
-      get machines() { return manager.machines; }, get jobs() { return manager.jobs; }, get updateQueued() { return manager.updateQueued; }, get autoQueued() { return manager.autoQueued; },
-      get ownViaSetup() { return manager.ownViaSetup; }, get ownWaiting() { return manager.ownWaiting; }, get preferences() { return manager.preferences; },
-      get autoChain() { return manager.autoChain; }, set autoChain(chain) { manager.autoChain = chain; },
-    };
+    return Object.defineProperties({}, {
+      machines: { get: () => this.machines }, jobs: { get: () => this.jobs }, updateQueued: { get: () => this.updateQueued }, autoQueued: { get: () => this.autoQueued },
+      ownViaSetup: { get: () => this.ownViaSetup }, ownWaiting: { get: () => this.ownWaiting }, preferences: { get: () => this.preferences },
+      autoChain: { get: () => this.autoChain, set: (chain: Promise<void>) => { this.autoChain = chain; } },
+    }) as UpdateState;
   }
   private updateOffer(runtime: Runtime): PcUpdateOffer | null { return this.updates.updateOffer(runtime); }
   private watchOwnOffer(runtime: Runtime, generation: number): void { this.updates.watchOwnOffer(runtime, generation); }
