@@ -51,7 +51,7 @@ export type PendingLease = { sighting: TerminalSighting; authority: object; curr
 export type FirstMessageOwner = { readonly firstMessages: true };
 export const FIRST_MESSAGE_OWNER: FirstMessageOwner = { firstMessages: true };
 export type PendingOwner = Client | FirstMessageOwner;
-type Asked = FirstMessageAsk & { page: Client | undefined; paneId: string | null; left: boolean; fault: { code: string; message: string } | null;
+export type Asked = FirstMessageAsk & { page: Client | undefined; paneId: string | null; left: boolean; fault: { code: string; message: string } | null;
   /** what happened to a pane before the request knew which pane is its own (herdr may tell of the pane before it answers the create) */
   early: Map<string, { left: boolean; fault: { code: string; message: string } | null }> };
 const PANE_GONE = "pane_not_found";
