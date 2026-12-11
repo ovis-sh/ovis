@@ -96,23 +96,23 @@ export function recordHistory(): void {
     };
     Object.assign(window, { historyTrace: trace, historyPanelState: panelState, historyPanels: panels });
     for (const name of ["pushState", "replaceState"] as const) {
-      const original = history[name];
-      history[name] = function (this: History, ...args: Parameters<History["pushState"]>) {
-        const result = original.apply(this, args);
+      const original = history[name].bind(history);
+      history[name] = (...args: Parameters<History["pushState"]>) => {
+        const result = original(...args);
         safely(() => `${name} [${keys(args[0])}]`);
         return result;
       };
     }
-    const go = history.go;
-    history.go = function (this: History, ...args: Parameters<History["go"]>) {
+    const go = history.go.bind(history);
+    history.go = (...args: Parameters<History["go"]>) => {
       safely(() => `go(${args[0]})`);
-      return go.apply(this, args);
+      return go(...args);
     };
     if (navigation) {
-      const traverseTo = navigation.traverseTo;
-      navigation.traverseTo = function (this: unknown, ...args: unknown[]) {
+      const traverseTo = navigation.traverseTo.bind(navigation);
+      navigation.traverseTo = (...args: unknown[]) => {
         safely(() => "traverseTo");
-        return traverseTo.apply(this, args);
+        return traverseTo(...args);
       };
       navigation.addEventListener("navigatesuccess", () => safely(() => "navigatesuccess"));
       navigation.addEventListener("navigateerror", () => safely(() => "navigateerror"));
