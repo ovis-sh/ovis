@@ -7,8 +7,8 @@
 //   bun scripts/ratchets/lint.ts --measure <category>       prints each file's count in that category, as a record is written
 import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
+import { DECLARATION_BUILD, TSC, tscEnv } from "../declarations.ts";
 import { repo } from "../source-scan.ts";
-import { DECLARATIONS, tsc, tscEnv } from "../typecheck.ts";
 import { LINT_CORRECTNESS, codeIn, lintArguments, lintFolderList } from "./measure.ts";
 
 export type Diagnostic = { code: string; filename: string; message: string; severity: string; labels?: { span: { line: number; column: number } }[] };
@@ -131,17 +131,17 @@ export function readReport(run: OxlintRun): Diagnostic[] {
 }
 
 /**
- * Builds the declarations of the checkout at `root` as `bun run typecheck` does (scripts/typecheck.ts), into .tsbuild/
- * and the vendor's dist/: the type-aware rules read them, and without them see an error type wherever a file imports a
- * built project, and report it. `tsc -b` rebuilds only what changed, so after a typecheck it does nothing. A build that
- * fails throws, in one line: no type rule is judged over declarations that are not there.
+ * Builds the declarations of the checkout at `root` as `bun run typecheck` does (scripts/declarations.ts), into
+ * .tsbuild/ and the vendor's dist/: the type-aware rules read them, and without them see an error type wherever a file
+ * imports a built project, and report it. `tsc -b` rebuilds only what changed, so after a typecheck it does nothing. A
+ * build that fails throws, in one line: no type rule is judged over declarations that are not there.
  */
 export function buildDeclarations(root: string = repo): void {
-  const build = Bun.spawnSync([...tsc, ...DECLARATIONS], { cwd: root, env: tscEnv, stdout: "pipe", stderr: "pipe" });
+  const build = Bun.spawnSync([...TSC, ...DECLARATION_BUILD], { cwd: root, env: tscEnv(), stdout: "pipe", stderr: "pipe" });
   if (build.exitCode === 0) return;
   const output = `${build.stdout.toString()}${build.stderr.toString()}`.split("\n").map((line) => line.trim()).filter(Boolean);
   const first = output.find((line) => /\berror TS\d+:/.test(line)) ?? output[0] ?? "it printed nothing";
-  throw new LintSetupError(`the declarations the type-aware rules read did not build (tsc ${DECLARATIONS.join(" ")}, ${ended({ exitCode: build.exitCode, signalCode: build.signalCode ? String(build.signalCode) : null })}): ${first}`);
+  throw new LintSetupError(`the declarations the type-aware rules read did not build (tsc ${DECLARATION_BUILD.join(" ")}, ${ended({ exitCode: build.exitCode, signalCode: build.signalCode ? String(build.signalCode) : null })}): ${first}`);
 }
 
 /**
@@ -250,7 +250,7 @@ export function report({ others, over, seed }: ReturnType<typeof judge>): string
       `${file}: ${count} diagnostics its ceiling in ${record} holds, ceiling ${ceiling}. Fix the one this change added (the file's list follows); never raise ${record}.`,
       ...diagnostics.map((found) => `  ${line(found)}`),
     ]),
-    ...seed.map(({ file, count, ceiling, record }) => `${file}: ${record}, which this change introduces, gives it ${ceiling} where it has ${count}. A new record is the measure itself: write it with \`bun scripts/ratchets/lint.ts --measure <category>\`.`),
+    ...seed.map(({ file, count, ceiling, record }) => `${file}: ${record}, which this change introduces, gives it ${ceiling} where it has ${count}. A new record is the measure itself: write it with \`bun scripts/ratchets/lint.ts --measure <category>\` after typecheck.`),
   ];
 }
 
