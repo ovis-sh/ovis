@@ -1,0 +1,19 @@
+Red run and green run (recorded 2026-12-11 via dori heavy, umask 002 as CI; no commit rewritten): startup-state-folder and state-folder-writers with e195d5f295's bridge.ts and index.ts, then with both fixes (4b2202cb7d and 87ae2365b4), plus typecheck, lint and the machines, routes and remote-entry suites. The server's own stderr on e195d5f295: error: Executable not found in $PATH: "sh".
+
+== RED on parent (e195d5f29)
+ 29 pass
+ 4 fail
+(fail) exits, making nothing, when XDG_CONFIG_HOME names the state folder with a `..`, and takes it unused or without one [634.61ms]
+(fail) lets two servers that serve herdr share one state folder [450.69ms]
+(fail) registers no bridge in the bridges folder of a state folder another Ovis serving herdr-core holds, and serves on [241.42ms]
+(fail) starts, and registers no bridge, when the legacy folder is a link that loops [235.57ms]
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 33 pass
+ 0 fail
+ 1578 pass
+EXIT 0
