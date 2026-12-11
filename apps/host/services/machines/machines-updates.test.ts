@@ -29,7 +29,14 @@ type Inside = {
 };
 
 const cleanups: (() => void | Promise<void>)[] = [];
-afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+afterEach(async () => {
+  // every cleanup runs, so a fixture whose folder cannot be removed still has its shared mocks restored
+  const failures: unknown[] = [];
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    try { await cleanup(); } catch (error) { failures.push(error); }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, "a fixture's cleanup failed");
+});
 function restored<T extends { mockRestore(): void }>(spy: T): T { cleanups.push(() => spy.mockRestore()); return spy; }
 
 async function within<T>(event: Promise<T>, what: string): Promise<T> {
