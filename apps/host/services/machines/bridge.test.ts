@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Socket } from "bun";
@@ -213,6 +213,35 @@ describe("the bridges' folders", () => {
     expect(JSON.parse(readFileSync(strict, "utf8"))).toMatchObject({ port: 4242, token: "new-token", pid: process.pid });
     registration.close();
     expect([existsSync(strict), existsSync(legacyPath)]).toEqual([false, false]);
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a ~/.ovis or bridges folder that is a link, creating nothing where it points", () => {
+    const home = join(root, "home"), elsewhere = join(root, "elsewhere");
+    mkdirSync(home, { recursive: true });
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, join(home, ".ovis"));
+    expect(() => ensureBridgeRegistry(join(home, ".ovis", "bridges"))).toThrow("is a link or not a folder");
+    expect(readdirSync(elsewhere)).toEqual([]);
+    const other = join(root, "home2");
+    mkdirSync(join(other, ".ovis"), { recursive: true });
+    symlinkSync(elsewhere, join(other, ".ovis", "bridges"));
+    expect(() => ensureBridgeRegistry(join(other, ".ovis", "bridges"))).toThrow("is a link or not a folder");
+  });
+
+  it.skipIf(process.platform === "win32")("writes each registration through a file of its own, never through a link planted at a temporary name", () => {
+    const { path: strict, legacyPath } = paths();
+    mkdirSync(dirname(strict), { recursive: true });
+    mkdirSync(dirname(legacyPath), { recursive: true });
+    const victim = join(root, "victim");
+    writeFileSync(victim, "untouched");
+    // the temporary names an older writer used, each a link to another file
+    symlinkSync(victim, `${strict}.${process.pid}.tmp`);
+    symlinkSync(victim, `${legacyPath}.${process.pid}.tmp`);
+    const registration = registerBridge(4242, "new-token", { path: strict, legacyPath });
+    expect(readFileSync(victim, "utf8")).toBe("untouched");
+    expect([lstatSync(strict).isFile(), lstatSync(legacyPath).isFile()]).toEqual([true, true]);
+    expect(JSON.parse(readFileSync(strict, "utf8"))).toMatchObject({ token: "new-token" });
+    registration.close();
   });
 
   it("never registers over an older bridge still serving this socket from the old folder, and leaves its entry", () => {

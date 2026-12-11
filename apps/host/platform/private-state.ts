@@ -91,7 +91,12 @@ export interface PrivateStateWrite {
 }
 
 export function writePrivateState(path: string, value: unknown, platform: NodeJS.Platform = process.platform, preservePermissions = false): PrivateStateWrite {
-  const temporary = preparePrivateState(path, value, platform, preservePermissions);
+  return writePrivateBytes(path, privateStateBytes(value), platform, preservePermissions);
+}
+
+/** The same durable replacement of `path`, with these exact bytes (a record that keeps a wire format of its own). */
+export function writePrivateBytes(path: string, bytes: Uint8Array, platform: NodeJS.Platform = process.platform, preservePermissions = false): PrivateStateWrite {
+  const temporary = prepareBytes(path, bytes, platform, preservePermissions);
   try { privateStateFs.renameSync(temporary, path); }
   catch (error) {
     // Cleanup failures must not mask the write failure the caller has to see.
@@ -106,12 +111,17 @@ export function publishPrivateState(temporary: string, path: string, platform: N
   return syncDirectory(dirname(path), platform);
 }
 
+const privateStateBytes = (value: unknown): Uint8Array => Buffer.from(`${JSON.stringify(value, null, 2)}\n`, "utf8");
+
 /** The new bytes of `path`, flushed, in a private temporary file beside it; returns that file. */
 export function preparePrivateState(path: string, value: unknown, platform: NodeJS.Platform = process.platform, preservePermissions = false): string {
+  return prepareBytes(path, privateStateBytes(value), platform, preservePermissions);
+}
+
+function prepareBytes(path: string, bytes: Uint8Array, platform: NodeJS.Platform, preservePermissions: boolean): string {
   const fs = privateStateFs;
   const directory = dirname(path);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const bytes = Buffer.from(`${JSON.stringify(value, null, 2)}\n`, "utf8");
   const temporary = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   // Never wider than 0600, and never wider than the file it replaces. The descriptor stays
   // writable whatever the mode: O_CREAT applies it only to later opens. Windows modes carry no

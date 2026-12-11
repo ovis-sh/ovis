@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { BRIDGE_PROTOCOL, REMOTE_BUNDLE_VERSION, type BridgeIdentity } from "../../../../packages/protocol/machines.ts";
 import { HerdrError, herdrSocketPath, ping } from "../../herdr/client.ts";
 import { OwnerGuardUnavailable, withOwnerGuard } from "../../platform/owner-guard.ts";
+import { writePrivateBytes } from "../../platform/private-state.ts";
 import { newOwnerRecord, ownerGone, probeProcess, type ProcessBirth } from "../../platform/process-owner.ts";
 import type { Socket } from "bun";
 import { MAX_IMAGE_BODY_BYTES } from "../files/paste.ts";
@@ -56,16 +57,47 @@ export function descriptorPath(socket = socketPath()): string { return join(brid
 export function legacyDescriptorPath(socket = socketPath()): string { return join(legacyRegistry(), createHash("sha256").update(socket).digest("hex") + ".json"); }
 
 /**
- * Creates the bridges' folder for this account alone, and makes it so if it was there before: 0700 for it and ~/.ovis
- * on POSIX; on Windows a DACL of this account, SYSTEM and Administrators alone, inheritance removed, which what is put in
- * it inherits. The app refuses the folder unless it holds that (remote-host.ts).
+ * Creates the bridges' folder for this account alone, and makes it so if it was there before: ~/.ovis and the folder
+ * each made one level at a time and checked to be real folders of this account's own (never a link: on POSIX opened with
+ * O_NOFOLLOW, then 0700 set and read back through that descriptor); on Windows, neither may be a link, and the folder
+ * gets a DACL of this account, SYSTEM and Administrators alone, inheritance removed, which what is put in it inherits.
+ * Throws otherwise, before anything is written there. The app refuses the folder unless it holds that (remote-host.ts).
  */
 export function ensureBridgeRegistry(dir = bridgeRegistry()): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (process.platform !== "win32") { for (const folder of [dirname(dir), dir]) chmodSync(folder, 0o700); return; }
+  for (const folder of [dirname(dir), dir]) ownFolder(folder, true);
+  if (process.platform !== "win32") return;
   const sid = execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true }).trim().split(",").at(-1)!.replaceAll('"', "");
   if (!/^S-1-[0-9-]+$/.test(sid)) throw new Error(`Could not read this account's SID (${sid})`);
   execFileSync("icacls", [dir, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`, "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"], { stdio: "ignore", windowsHide: true });
+}
+
+/**
+ * Makes `folder` (one level, when `create`) and checks it is a real folder of this account's own, never a link. On
+ * POSIX it is opened with O_NOFOLLOW and O_DIRECTORY, its owner read and 0700 set and read back through that descriptor,
+ * so nothing is changed through a path another account could swap; on Windows a link (a junction too) is refused.
+ */
+function ownFolder(folder: string, create: boolean): void {
+  if (create) {
+    try { mkdirSync(folder, { mode: 0o700 }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  }
+  if (process.platform === "win32") {
+    const stats = lstatSync(folder);
+    if (stats.isSymbolicLink() || !stats.isDirectory()) throw new Error(`${folder} is a link or not a folder, so no bridge registers there`);
+    return;
+  }
+  let fd: number;
+  try { fd = openSync(folder, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ELOOP" || code === "ENOTDIR") throw new Error(`${folder} is a link or not a folder, so no bridge registers there`, { cause: error });
+    throw error;
+  }
+  try {
+    if (fstatSync(fd).uid !== process.getuid?.()) throw new Error(`${folder} is not this account's own, so no bridge registers there`);
+    fchmodSync(fd, 0o700);
+    if ((fstatSync(fd).mode & 0o777) !== 0o700) throw new Error(`${folder} could not be made this account's alone`);
+  } finally { closeSync(fd); }
 }
 
 /**
@@ -85,13 +117,13 @@ function migrateLegacyRegistrations(legacyPath: string): "live" | "replaceable" 
  */
 function writeLegacyRegistration(legacyPath: string, body: string): void {
   try {
-    mkdirSync(dirname(legacyPath), { recursive: true, mode: 0o700 });
+    // the folders above it are as older releases left them (a dotfiles link among them); the bridges folder itself must
+    // be a real one of this account's own
+    mkdirSync(dirname(dirname(legacyPath)), { recursive: true, mode: 0o700 });
+    ownFolder(dirname(legacyPath), true);
     withOwnerGuard(legacyPath, () => {
       if (liveIn(readDescriptor(legacyPath))) return;
-      const tmp = `${legacyPath}.${process.pid}.tmp`;
-      writeFileSync(tmp, body, { mode: 0o600 });
-      chmodSync(tmp, 0o600);
-      renameSync(tmp, legacyPath);
+      writeRegistration(legacyPath, body);
     });
   } catch (error) {
     console.error(`This bridge's entry for older apps was not written (${legacyPath}): ${error instanceof Error ? error.message : String(error)}`);
@@ -139,6 +171,15 @@ function liveIn(reading: { text: string } | null): boolean {
  * bridge holds the descriptor, when the descriptor changed while this one started, or when its
  * guard cannot be taken.
  */
+/**
+ * Writes a registration as this app's private records are written (private-state.ts): a temporary file of a random name
+ * created exclusively beside it (O_EXCL, so neither a file nor a link planted there is written through), 0600, every byte
+ * written and flushed through that one descriptor, then renamed over it. Compact JSON, as older apps and the phones read it.
+ */
+function writeRegistration(path: string, body: string): void {
+  writePrivateBytes(path, Buffer.from(body, "utf8"));
+}
+
 export function registerBridge(port: number, token = randomBytes(32).toString("hex"), options: { path?: string; legacyPath?: string; sampled?(): void; recoverSocket?: string; channel?: { port: number; key: string } } = {}): { token: string; registered: boolean; close(): void } {
   const path = options.path ?? descriptorPath();
   if (options.path) mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); else ensureBridgeRegistry();
@@ -156,12 +197,9 @@ export function registerBridge(port: number, token = randomBytes(32).toString("h
     const registered = withOwnerGuard(path, () => {
       const now = readDescriptor(path);
       if (now?.id !== seen?.id || now?.text !== seen?.text || liveIn(now)) return false;
-      const tmp = `${path}.${process.pid}.tmp`;
       const managed = process.env["OVIS_REMOTE"] === "1";
       body = JSON.stringify({ managed_remote: managed, port, token, pid: process.pid, generation: record.generation, ...(record.birth ? { birth: record.birth } : {}), socket_path: socketPath(), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, ...(!managed && options.recoverSocket ? { recover_socket: options.recoverSocket } : {}), ...(options.channel ? { bridge_key: options.channel.key, channel_port: options.channel.port } : {}) } satisfies BridgeDescriptor);
-      writeFileSync(tmp, body, { mode: 0o600 });
-      chmodSync(tmp, 0o600);
-      renameSync(tmp, path);
+      writeRegistration(path, body);
       return true;
     });
     if (!registered) return unregistered;
