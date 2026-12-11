@@ -623,6 +623,10 @@ test("only the own window may close a temporary PC; closing an open one drops it
   const notices = await ownWindowNotices(source, base);
   expect(await notices.after()).toBeGreaterThan(0);
   expect(await roster()).toContain(machine.id);
+  // the PC settles once its source proved its boot (MachineManager.proved), the last roster change of its open: from
+  // there the close is the next one, unless a busy PC's snapshot ended the window's events first
+  const proved = async () => ((await (await request("/api/machines")).json()) as { machines: Machine[] }).machines.find(row => row.id === machine.id)?.source_boot_id !== undefined;
+  for (let told: number | null = notices.latest(); told !== null && !await proved();) told = await notices.after(told);
 
   const gone = spyOn(source.app.context.services.core.push, "gone");
   cleanup.push(() => gone.mockRestore());
@@ -655,7 +659,8 @@ test("a window whose events the server ends, on a PC snapshot past the socket's 
   expect(first).toBeGreaterThan(0);
   const manager = source.app.context.services.core.machines!;
   manager.localMessage({ type: "snapshot", snapshot: manager.list().find(row => row.id === "local")!.snapshot! });
-  expect(await notices.after(first!)).toBeNull();
+  // the end, whatever notices of the PC's open came before it
+  for (let told = first; told !== null;) told = await notices.after(told);
   expect(await roster()).toContain(machine.id);
 });
 
