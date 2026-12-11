@@ -175,7 +175,6 @@
   "apps/host/services/machines/machine-tunnel.fixture.ts": 1,
   "apps/host/services/machines/machines-refresh.test.ts": 1,
   "apps/host/services/machines/machines.test.ts": 12,
-  "apps/host/services/machines/machines.ts": 2,
   "apps/host/services/machines/pc-install-routes.test.ts": 4,
   "apps/host/services/machines/pc-install.test.ts": 6,
   "apps/host/services/machines/relay-pc-window.contract.test.ts": 2,
