@@ -59,19 +59,20 @@ function legacyImports(file: string, code: string, known: ReadonlySet<string>, p
     .map((use) => `${file}:${use.line}: ${code.split("\n")[use.line - 1]!.trim().slice(0, 160)}`);
 }
 
-/** The names of LEGACY's files without their extension (`socket`): a runner or a string may load one by another spelling. */
-function legacyStems(known: Iterable<string>): string[] {
-  return [...known].filter((file) => file.startsWith(LEGACY)).map((file) => file.slice(LEGACY.length).replace(/\.[cm]?[jt]sx?$/, ""));
+/** The names of `folder`'s files without their extension (`socket`): a runner or a string may load one by another spelling. */
+function legacyStems(known: Iterable<string>, folder: string = LEGACY): string[] {
+  return [...known].filter((file) => file.startsWith(folder)).map((file) => file.slice(folder.length).replace(/\.[cm]?[jt]sx?$/, ""));
 }
 
 /**
- * Whether `text` names a path into LEGACY from whatever folder it is read in: `herdr/legacy/` (from the repository, the
- * host's folder or its package), or `legacy/<file>` from apps/host/herdr itself, in any module spelling (`.ts`, `.js`,
- * none), with Windows separators read as `/`.
+ * Whether `text` names a path into `folder` (LEGACY unless named) from whatever folder it is read in: its last two
+ * segments (`herdr/legacy/`, from the repository, the host's folder or its package), or `<last>/<file>` from its parent
+ * (`legacy/socket`), in any module spelling (`.ts`, `.js`, none), with Windows separators read as `/`.
  */
-function namesLegacy(text: string, stems: readonly string[]): boolean {
+function namesLegacy(text: string, stems: readonly string[], folder: string = LEGACY): boolean {
   const path = text.replaceAll("\\", "/");
-  return path.includes("herdr/legacy/") || stems.some((stem) => new RegExp(`(?:^|[^\\w.-])legacy/${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\.[cm]?[jt]sx?)?(?![\\w.-])`).test(path));
+  const [parent, leaf] = folder.split("/").filter(Boolean).slice(-2);
+  return path.includes(`${parent}/${leaf}/`) || stems.some((stem) => new RegExp(`(?:^|[^\\w.-])${leaf}/${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\.[cm]?[jt]sx?)?(?![\\w.-])`).test(path));
 }
 
 /** Each line of a runner's text that names a path into LEGACY, as `file:line: text`. */
@@ -84,14 +85,14 @@ function legacyMentions(file: string, text: string, stems: readonly string[]): s
  * scan can follow. A relative one is resolved from the file's folder as an import would be (`./legacy/socket.js` from
  * apps/host/herdr). Comments are not strings, so prose may name the folder.
  */
-function legacyStrings(file: string, code: string, stems: readonly string[], known: ReadonlySet<string>): string[] {
+function legacyStrings(file: string, code: string, stems: readonly string[], known: ReadonlySet<string>, folder: string = LEGACY): string[] {
   const source = sourceOf(file, code);
   const found = new Set<number>();
   const intoLegacy = (text: string): boolean => {
-    if (namesLegacy(text, stems)) return true;
+    if (namesLegacy(text, stems, folder)) return true;
     if (!text.startsWith(".")) return false;
     const target = posix.normalize(posix.join(posix.dirname(file), text.replaceAll("\\", "/")));
-    return (resolveSource(target, known) ?? target).startsWith(LEGACY);
+    return (resolveSource(target, known) ?? target).startsWith(folder);
   };
   const visit = (node: ts.Node): void => {
     const text = ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node) ? node.text : null;
@@ -149,10 +150,16 @@ describe("legacy herdr", () => {
     file.startsWith(PTY) || file.startsWith(LEGACY) || file in PTY_USERS || file.startsWith(`${folders(scripts)[0]}/`);
 
   it(`runs the PTY host (${PTY}) only for legacy herdr, the private sign-in and test tooling`, () => {
-    fail(code.filter((file) => !mayRunPty(file)).flatMap((file) => legacyImports(file, read(file), known, packages, PTY)),
+    const ptyStems = legacyStems(known, PTY);
+    const runners = code.filter((file) => !mayRunPty(file));
+    fail([...runners.flatMap((file) => legacyImports(file, read(file), known, packages, PTY)), ...runners.flatMap((file) => legacyStrings(file, read(file), ptyStems, known, PTY))],
       `Only legacy herdr's terminal attach (${LEGACY}, through ${SELECTOR}), the private sign-in and test tooling (${folders(scripts)[0]}/, test code) run on the PTY host: herdr-core streams its own terminals. A helper any child process needs goes in ${host}/platform/; a new use of a PTY of Ovis's own gets an entry in PTY_USERS with its reason.`);
     expect(code.filter((file) => file.startsWith(LEGACY)).flatMap((file) => legacyImports(file, read(file), known, packages, PTY)).length).toBeGreaterThan(0);
     for (const file of Object.keys(PTY_USERS)) expect(known.has(file), `${file} is gone: drop its entry`).toBe(true);
+    // a path to the PTY host kept in a constant and loaded later, from a caller the rule does not allow
+    const caller = `${host}/core/x.ts`;
+    expect(legacyStrings(caller, `const host = "../pty/session.ts";\nconst pty = await import(host);`, ptyStems, new Set([...known, caller]), PTY)).toHaveLength(1);
+    expect(legacyStrings(caller, `const note = "the PTY host runs herdr's attach";`, ptyStems, known, PTY)).toHaveLength(0);
   });
 
   it("finds an import of the folder however it is written", () => {
