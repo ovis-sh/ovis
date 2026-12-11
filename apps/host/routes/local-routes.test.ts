@@ -158,11 +158,13 @@ describe("GET /api/session passive roster projection (A3-1)", () => {
       clientSnapshot: () => h.status.clientSnapshot(),
       passiveSnapshot: () => h.status.passiveSnapshot(),
     };
-    return { h, delivery, dispatched, firstDispatched, lettaPane, core };
+    // the serialized delivery lane: a case that lets a delivery start awaits it before its mocks are restored
+    const settled = () => lane;
+    return { h, delivery, dispatched, firstDispatched, lettaPane, core, settled };
   }
 
   it("returns the SessionSnapshot roster on ?passive=1 and for watch callers without dispatching queued pane input on a Letta title ready transition", async () => {
-    const { h, delivery, dispatched, firstDispatched, lettaPane, core } = await lettaQueued(() => "herdr-letta-passive-test");
+    const { h, delivery, dispatched, firstDispatched, lettaPane, core, settled } = await lettaQueued(() => "herdr-letta-passive-test");
 
     // 3. Letta's title transitions from busy ("⠋ Tutor") to ready ("Tutor").
     h.herdrSays({ ...lettaPane, terminal_title: "Tutor" });
@@ -198,6 +200,8 @@ describe("GET /api/session passive roster projection (A3-1)", () => {
     expect((activeOwnerResponse as Response).status).toBe(200);
     expect(await firstDispatched.promise).toContain("queued letta prompt");
     expect(dispatched).toHaveLength(1);
+    // the paste is out; the rest of that delivery (its reads and Enter) finishes under this case's mocks
+    await settled();
   });
 
   it("leaves the queue to the active observer when a passive read is the first to see the runtime replaced", async () => {

@@ -146,6 +146,8 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
     }
     greeting ??= (async () => {
       const reply = await request("hello", { versions: [1] }).answer;
+      // a stop that came in the same turn as the reply has closed the link: its greeting is refused, not accepted
+      if (finished?.reason === "closed") throw new LinkUnavailableError({ reason: "closed" });
       if (reply?.result !== undefined) {
         const answered = reply.result as unknown as SocketHello;
         if (answered.wire > WIRE) throw new LinkUnavailableError({ reason: "app_outdated" });

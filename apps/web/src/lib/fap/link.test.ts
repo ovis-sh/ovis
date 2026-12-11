@@ -115,6 +115,20 @@ describe("the web's agent link", () => {
     expect(await fake.next()).toMatchObject({ id: 2, method: "call" });
   });
 
+  it("refuses a greeting whose caller stopped it in the same turn the reply came", async () => {
+    const fake = fakeSocket();
+    const link = socketLink(() => fake.socket);
+    const stop = new AbortController();
+    const ready = link.hello(stop.signal);
+    fake.open();
+    expect(await fake.next()).toMatchObject({ id: 1, method: "hello" });
+    // the reply arrives, and the view closes before its continuation runs
+    fake.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    stop.abort();
+    expect(((await ready.catch((caught: unknown) => caught)) as LinkUnavailableError).why).toEqual({ reason: "closed" });
+    expect(await link.call("thread_list", {})).toMatchObject({ kind: "error", error: { details: { reason: "link_closed" } } });
+  });
+
   it("refuses an op the host did not offer, or an empty one, without sending it", async () => {
     const fake = fakeSocket();
     const link = socketLink(() => fake.socket);
