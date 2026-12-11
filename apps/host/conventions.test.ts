@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript-api";
-import { HOME, SOURCE_EXTENSIONS, fail, folders, importClosure, isTestCode, lineOf, ofRoles, read, relativeImports, repo, stripComments, under, within } from "../../scripts/source-scan.ts";
+import { HOME, SOURCE_EXTENSIONS, fail, folders, importClosure, isTestCode, lineOf, ofRoles, read, relativeImports, repo, staleEntries, stripComments, under, within } from "../../scripts/source-scan.ts";
 
 // The top-level folders, by role (scripts/ratchets/roots.json), each named by its home: a move of a folder changes
 // roots.json and nothing here. A file of a role with several folders is found with within().
@@ -15,15 +15,27 @@ const everywhere = (role: string, path: string): string[] => folders(role).map((
 /** The server's code: the host's own files (the integrations nested in it are a role of their own), hc's and the CLI's entry. */
 const serverCode = (): string[] => [...ofRoles([host, hc], "**/*.{ts,mjs,js}"), within(scripts, "main.ts")].sort().filter((file) => !/\.test\.ts$|\.fake\.ts$/.test(file));
 
-function matches(fileList: string[], pattern: RegExp): { file: string; at: string; index: number; code: string }[] {
-  return fileList.flatMap((file) => {
-    const code = stripComments(read(file));
-    return [...code.matchAll(new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`))].map((match) => {
-      const line = lineOf(code, match.index);
-      return { file, index: match.index, code, at: `${file}:${line}: ${code.split("\n")[line - 1]!.trim().slice(0, 160)}` };
-    });
+/** Every match of `pattern` in `text` with its comments removed. */
+function matchesIn(file: string, text: string, pattern: RegExp): { file: string; at: string; index: number; code: string }[] {
+  const code = stripComments(text);
+  return [...code.matchAll(new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`))].map((match) => {
+    const line = lineOf(code, match.index);
+    return { file, index: match.index, code, at: `${file}:${line}: ${code.split("\n")[line - 1]!.trim().slice(0, 160)}` };
   });
 }
+
+const matches = (fileList: string[], pattern: RegExp) => fileList.flatMap((file) => matchesIn(file, read(file), pattern));
+
+// The patterns of the rules below that have no reader of their own, each run on the code and on the code planted in
+// the last describe.
+const SEND_NOTIFICATION = /\bsendNotification\b/;
+const FAKE_IMPORT = /(?:from|import)\s*\(?\s*["'][^"']*account-service-fake(?:\.ts)?["']/;
+const RAW_JSON = /\bResponse\.json\s*\(|new Response\s*\(\s*JSON\.stringify/;
+const HERDR_RPC = /\bherdrRpc\b/;
+const SUBSCRIBE = /\bsubscribeEvents\b/;
+const RAW_SUBSCRIBE = /["']events\.subscribe["']/;
+const FOCUS_SEND = /["']pane\.focus["']/;
+const FOCUS_CALL = /\bpaneFocus\s*\(/;
 
 describe("PTY sidecar boundary", () => {
   // node-pty panics Bun (oven-sh/bun#18546); terminals run on the Rust PTY host instead
@@ -55,7 +67,7 @@ describe("web push", () => {
   // web-push's sendNotification goes through node:https, which Bun does not carry the way it
   // needs; push.ts builds each request with generateRequestDetails and sends it with fetch.
   it("never calls sendNotification", () => {
-    fail(matches([...new Set(under([host, hc, web, shared, scripts, telemetry], "**/*.{ts,tsx,mjs,js}"))].filter((file) => !file.endsWith(".test.ts")), /\bsendNotification\b/).map((match) => match.at),
+    fail(matches([...new Set(under([host, hc, web, shared, scripts, telemetry], "**/*.{ts,tsx,mjs,js}"))].filter((file) => !file.endsWith(".test.ts")), SEND_NOTIFICATION).map((match) => match.at),
       `Web push requests are built with webpush.generateRequestDetails and sent with fetch (${host}/services/notify/push.ts); never call sendNotification.`);
   });
 });
@@ -80,7 +92,7 @@ describe("account service fake", () => {
   it("is imported by tests and their helpers only", () => {
     const fake = within(shared, "account-service-fake.ts");
     const shipped = [...ofRoles([host, hc, web, shared, native], "**/*.{ts,tsx,mjs,js}"), within(scripts, "main.ts")].sort().filter((file) => !/\.test\.tsx?$|\.test-helpers\.ts$/.test(file) && file !== fake && !file.includes("/node_modules/"));
-    fail(matches(shipped, /(?:from|import)\s*\(?\s*["'][^"']*account-service-fake(?:\.ts)?["']/).map((match) => match.at),
+    fail(matches(shipped, FAKE_IMPORT).map((match) => match.at),
       `${fake} is test support: import it from a test or a *.test-helpers.ts file only.`);
   });
 });
@@ -101,7 +113,7 @@ function braces(code: string, open: number): string {
 
 describe("error bodies", () => {
   it(`builds JSON answers only through ${host}/platform/http.ts`, () => {
-    fail(matches(serverCode().filter((file) => file !== `${host}/platform/http.ts`), /\bResponse\.json\s*\(|new Response\s*\(\s*JSON\.stringify/).map((match) => match.at),
+    fail(matches(serverCode().filter((file) => file !== `${host}/platform/http.ts`), RAW_JSON).map((match) => match.at),
       `Answer JSON with jsonResponse, errorResponse, badRequest or conflictResponse from ${host}/platform/http.ts, not Response.json or new Response(JSON.stringify(…)).`);
   });
 
@@ -324,17 +336,17 @@ describe("herdr socket", () => {
   });
 
   it(`calls herdrRpc only inside ${host}/herdr/`, () => {
-    const uses = matches(serverCode().filter((file) => !file.startsWith(`${host}/herdr/`)), /\bherdrRpc\b/);
+    const uses = matches(serverCode().filter((file) => !file.startsWith(`${host}/herdr/`)), HERDR_RPC);
     fail(uses.map((use) => use.at),
       `Do not call herdrRpc outside ${host}/herdr/: add a typed wrapper in ${host}/herdr/client.ts (its method in HerdrMethods, ${host}/herdr/methods.ts) and call that; for pane status use the ${host}/herdr-host/collector.ts listeners.`);
   });
 
   it(`subscribes to status only in ${host}/herdr-host/collector.ts`, () => {
-    const subscribers = matches(serverCode(), /\bsubscribeEvents\b/).filter((match) => match.file !== `${host}/herdr/client.ts` && match.file !== `${host}/herdr-host/collector.ts`);
+    const subscribers = matches(serverCode(), SUBSCRIBE).filter((match) => match.file !== `${host}/herdr/client.ts` && match.file !== `${host}/herdr-host/collector.ts`);
     // packages/hc/core.fake.ts is the tests' stand-in for hc, answering the method as hc does
     // packages/hc/event-stream.ts opens that hc stream for the adapter (and the terminal screen)
     const HC_STREAM_TYPES = [`${host}/herdr-core/core-wire.ts`, ...["event-stream.ts", "hc-api.generated.ts", "connection.ts", "core.fake.ts"].map((name) => within(hc, name)), `${scripts}/hc-types.ts`, `${host}/herdr-core/pin-label.ts`, `${host}/herdr-core/machine-scope.ts`];
-    const raw = matches(ofRoles([host, hc, web, shared, scripts], "**/*.{ts,tsx,mjs,js}").filter((file) => !file.endsWith(".test.ts")), /["']events\.subscribe["']/).filter((match) => match.file !== `${host}/herdr/client.ts` && !HC_STREAM_TYPES.includes(match.file));
+    const raw = matches(ofRoles([host, hc, web, shared, scripts], "**/*.{ts,tsx,mjs,js}").filter((file) => !file.endsWith(".test.ts")), RAW_SUBSCRIBE).filter((match) => match.file !== `${host}/herdr/client.ts` && !HC_STREAM_TYPES.includes(match.file));
     fail([...subscribers, ...raw].map((match) => match.at),
       `${host}/herdr-host/collector.ts is the only status subscription (startStatusCollector), and \`events.subscribe\` is sent only by subscribeEvents in ${host}/herdr/client.ts: take pane status from the collector's callbacks (onStatus, onPaneEnded, onBaseline) in ${host}/index.ts instead of subscribing again.`);
   });
@@ -361,7 +373,7 @@ describe("runtime gates", () => {
     fail(named.filter((use) => !(use.file in RUNTIME_NAMED)).map((use) => use.at),
       `Do not branch on the runtime's name: read the ability the code needs from capabilities() (${host}/runtime/capabilities.ts), adding a field to RuntimeCapabilities and to each runtime's record when none fits.`);
     const users = new Set(named.map((use) => use.file));
-    fail(Object.keys(RUNTIME_NAMED).filter((file) => !users.has(file)),
+    fail(staleEntries(RUNTIME_NAMED, (file) => users.has(file)),
       `These files no longer compare the runtime's name: remove them from RUNTIME_NAMED in ${host}/conventions.test.ts.`);
   });
 
@@ -388,8 +400,12 @@ describe("conversations told by their text", () => {
     const count = (file: string) => found.filter((use) => use.file === file).length;
     fail(found.filter((use) => count(use.file) > (NAMED[use.file] ?? 0)).map((use) => use.at),
       "Do not tie a pane to a conversation by its text: take what the agent or the pane's own process tells (served or held in codexTranscriptPath), or open the terminal.");
-    fail(Object.entries(NAMED).filter(([file, pinned]) => count(file) < pinned).map(([file]) => file),
+    fail(staleEntries(NAMED, (file, pinned) => count(file) >= pinned),
       `These files name the text matchers less often now: lower their count in NAMED in ${host}/conventions.test.ts.`);
+  });
+
+  it("finds a text matcher called, imported or read by its name", () => {
+    expect(matchesIn(`${host}/x.ts`, "import { matchCodexTranscript } from \"./codex.ts\";\nconst pick = agents[\"opencodeTitled\"];", TEXT_MATCHED)).toHaveLength(2);
   });
 });
 
@@ -437,7 +453,7 @@ describe("server entries", () => {
     fail(starts.filter((start) => !(start.file in ALLOWED)).map((start) => start.at),
       `Start the server's own code with entryCommand(name) from ${host}/platform/entries.ts (add the entry to ENTRIES), never with process.execPath and a .ts path: the compiled binary has no such file.`);
     const users = new Set(starts.map((start) => start.file));
-    fail(Object.keys(ALLOWED).filter((file) => !users.has(file)), `These files no longer start a file by path: remove them from ALLOWED in ${host}/conventions.test.ts.`);
+    fail(staleEntries(ALLOWED, (file) => users.has(file)), `These files no longer start a file by path: remove them from ALLOWED in ${host}/conventions.test.ts.`);
   });
 
   it("knows a start by path from other uses of process.execPath", () => {
@@ -521,7 +537,7 @@ describe("process.env writes", () => {
     });
     fail(writes.filter((write) => !(write.slice(0, write.indexOf(":")) in WRITERS)),
       `Read process.env, do not write it: pass the value to what needs it (an option, an argument, the env of the child you spawn: \`Bun.spawn(cmd, { env: { ...process.env, X: value } })\`). Only the starts in WRITERS (${host}/conventions.test.ts) write it.`);
-    fail(Object.keys(WRITERS).filter((file) => !writes.some((write) => write.startsWith(`${file}:`))),
+    fail(staleEntries(WRITERS, (file) => writes.some((write) => write.startsWith(`${file}:`))),
       `These files no longer write process.env: take them out of WRITERS in ${host}/conventions.test.ts.`);
   });
 
@@ -547,21 +563,21 @@ describe("herdr focus", () => {
 
   it("sends pane.focus only from the focus route and the two restores", () => {
     const code = [...ofRoles([host, hc, shared], "**/*.{ts,mjs,js}"), within(scripts, "main.ts")].sort().filter((file) => !/\.test\.ts$|\.fake\.ts$|\.generated\.ts$/.test(file));
-    const sends = matches(code, /["']pane\.focus["']/);
+    const sends = matches(code, FOCUS_SEND);
     const counts = new Map<string, number>();
     for (const send of sends) counts.set(send.file, (counts.get(send.file) ?? 0) + 1);
     fail(sends.filter((send) => counts.get(send.file) !== SENDS[send.file]).map((send) => send.at),
       `${RULE} A new sender is an explicit action that needs herdr to show the pane: route it through paneFocus, or raise the file's count in SENDS in ${host}/conventions.test.ts with that reason in the pull request.`);
-    fail(Object.keys(SENDS).filter((file) => counts.get(file) !== SENDS[file]),
+    fail(staleEntries(SENDS, (file, pinned) => counts.get(file) === pinned),
       `These files no longer send pane.focus that many times: set their count in SENDS in ${host}/conventions.test.ts.`);
   });
 
   it("calls paneFocus only from the focus route", () => {
-    const calls = matches(serverCode().filter((file) => file !== `${host}/herdr/client.ts`), /\bpaneFocus\s*\(/);
+    const calls = matches(serverCode().filter((file) => file !== `${host}/herdr/client.ts`), FOCUS_CALL);
     fail(calls.filter((call) => !(call.file in CALLERS)).map((call) => call.at),
       `${RULE} A new caller is an explicit action that needs herdr to show the pane: list its file in CALLERS in ${host}/conventions.test.ts with that action.`);
     const users = new Set(calls.map((call) => call.file));
-    fail(Object.keys(CALLERS).filter((file) => !users.has(file)),
+    fail(staleEntries(CALLERS, (file) => users.has(file)),
       `These files no longer call paneFocus: remove them from CALLERS in ${host}/conventions.test.ts.`);
   });
 });
@@ -636,7 +652,7 @@ describe("test servers", () => {
     for (const call of open) counts.set(call.file, (counts.get(call.file) ?? 0) + 1);
     fail(open.filter((call) => counts.get(call.file) !== OWN[call.file]?.calls).map((call) => call.at),
       `A test's createServer takes \`port: 0\` and a \`stateDir\` the test made (\`mkdtempSync(join(tmpdir(), "ovis-…"))\`), in the call or in the \`const\` object it passes or spreads: without them it binds the port and reads and writes the state folder of whoever runs the tests. A call that cannot is counted in OWN in ${host}/conventions.test.ts with its reason.`);
-    fail(Object.keys(OWN).filter((file) => counts.get(file) !== OWN[file]!.calls),
+    fail(staleEntries(OWN, (file, { calls }) => counts.get(file) === calls),
       `These files no longer hold that many createServer calls without port: 0 and a stateDir: set their count in OWN in ${host}/conventions.test.ts, or remove them.`);
   });
 
@@ -645,5 +661,36 @@ describe("test servers", () => {
     const isolated = (code: string): boolean[] => serverCalls("x.test.ts", from + code).map((call) => call.isolated);
     expect(isolated("createServer({ port: 0, stateDir: dir, token: \"\" });")).toEqual([true]);
     expect(isolated("createServer({ port: 7317, stateDir: dir });")).toEqual([false]);
+  });
+});
+
+describe("the rules above that read a pattern, on code planted here", () => {
+  const found = (code: string, pattern: RegExp) => matchesIn(`${host}/x.ts`, code, pattern).length;
+
+  it("find web push sent through node:https", () => {
+    expect(found("await webpush.sendNotification(subscription, body);", SEND_NOTIFICATION)).toBe(1);
+  });
+
+  it("find the account service fake imported, statically or not", () => {
+    expect(found("import { startFake } from \"../account/account-service-fake.ts\";\nconst fake = await import(\"./account-service-fake\");", FAKE_IMPORT)).toBe(2);
+  });
+
+  it("find a JSON answer built without the http helpers", () => {
+    expect(found("return Response.json({ ok: true });\nreturn new Response(JSON.stringify(body));", RAW_JSON)).toBe(2);
+  });
+
+  it("find herdrRpc called, and a status subscription made, outside their files", () => {
+    expect(found("const panes = await herdrRpc(\"pane.list\", {});", HERDR_RPC)).toBe(1);
+    expect(found("subscribeEvents(socket, onEvent);", SUBSCRIBE)).toBe(1);
+    expect(found("send({ method: \"events.subscribe\" });", RAW_SUBSCRIBE)).toBe(1);
+  });
+
+  it("find pane.focus sent and paneFocus called", () => {
+    expect(found("await call(\"pane.focus\", { pane_id });", FOCUS_SEND)).toBe(1);
+    expect(found("await paneFocus(paneId);", FOCUS_CALL)).toBe(1);
+  });
+
+  it("take out an allowance entry whose file no longer does what it allows", () => {
+    expect(staleEntries({ [`${host}/a.ts`]: 2, [`${host}/b.ts`]: 1 }, (file, pinned) => file === `${host}/a.ts` && pinned === 2)).toEqual([`${host}/b.ts`]);
   });
 });
