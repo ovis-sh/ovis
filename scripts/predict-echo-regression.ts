@@ -241,15 +241,22 @@ async function flow(page: Page, label: string, desktop: boolean): Promise<void> 
   // a program that turns echo off and prints nothing: its keys are never guessed (the line editor is not reading)
   await freshLine(page, "e");
   await page.keyboard.press("Backspace");
-  await page.keyboard.type(`bash -c 'stty -echo; read x; stty echo; echo "[R3${page_}:$x]"'`);
+  // it says when echo is off, so the keys typed after go to a read that echoes nothing
+  const ready = `RDY3${page_}`;
+  await page.keyboard.type(`bash -c 'stty -echo; echo ${ready}; read x; stty echo; echo "[R3${page_}:$x]"'`);
   await page.evaluate(() => window.__pe.hold());
   await page.keyboard.press("Enter");
   mark = await frames(page);
   await page.evaluate(() => window.__pe.release());
+  await page.waitForFunction(([selector, wanted]) => [...document.querySelectorAll(selector)].some((row) => row.textContent?.trimEnd() === wanted), [ROWS, ready] as const, WAIT);
   await page.keyboard.type(`silent${page_}`);
   await page.keyboard.press("Enter");
-  await showing(page, `[R3${page_}:silent${page_}]`);
-  noGuess(await framesSince(page, mark), `${label} silent echo off`);
+  const silentResult = `[R3${page_}:silent${page_}]`;
+  await showing(page, silentResult);
+  const silentFrames = await framesSince(page, mark);
+  noGuess(silentFrames, `${label} silent echo off`);
+  const beforeResult = silentFrames.slice(0, silentFrames.findIndex((frame) => frame.rows.some((row) => row.includes(silentResult))));
+  assert.deepEqual(beforeResult.filter((frame) => frame.rows.some((row) => row.includes(`silent${page_}`))), [], `${label}: no frame shows the silent read's keys before its result`);
   await shot("silent-echo-off");
   console.log("ok", label, "a program that turns echo off without a word gets no guess");
 
@@ -301,6 +308,7 @@ async function main(): Promise<void> {
   const core = new IsolatedCore(bin, coreFolder(scratch));
   let host: Child | null = null;
   let browser: Browser | null = null;
+  let failure: { error: unknown } | null = null;
   try {
     await core.start();
     const env = {
@@ -349,14 +357,41 @@ async function main(): Promise<void> {
       });
     }
     console.log("PASS typing is drawn before its echo on a confirmed line, never at an echo-off read, in the alternate screen or for a paste, and is hidden in a view scrolled back");
-  } finally {
-    await browser?.close();
-    if (host !== null && host.exitCode === null) host.kill("SIGTERM");
-    if (host !== null) console.log("CLEANUP host pid", host.pid, "exited", await host.exited);
+  } catch (error) {
+    failure = { error };
+  }
+  {
+    // each step is bounded and the core is always asked to stop; a cleanup failure is reported, and it fails the run only
+    // when nothing failed before it (the first failure is the one to read)
+    const cleanupFailures: unknown[] = [];
+    const bounded = async (work: Promise<unknown>, ms: number, what: string): Promise<void> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`${what} did not finish in ${ms} ms`)), ms); });
+      try { await Promise.race([work, deadline]); } finally { clearTimeout(timer); }
+    };
+    try { await bounded(browser?.close() ?? Promise.resolve(), 15_000, "closing the browser"); } catch (error) { cleanupFailures.push(error); }
+    if (host !== null) {
+      const owned = host;
+      if (owned.exitCode === null) owned.kill("SIGTERM");
+      try { await bounded(owned.exited, 10_000, `host pid ${owned.pid} exiting`); } catch (error) {
+        cleanupFailures.push(error);
+        owned.kill("SIGKILL");
+        await owned.exited;
+      }
+      console.log("CLEANUP host pid", owned.pid, "exited", owned.exitCode);
+    }
     const report = await core.stop();
     console.log("CLEANUP core", JSON.stringify(report));
-    rmSync(scratch, { recursive: true, force: true });
+    // the core lives under scratch: a root it could not prove gone is kept for a look, not deleted under a live process
+    if (report.rootGone) rmSync(scratch, { recursive: true, force: true });
+    else console.log("CLEANUP kept", scratch, "the core may still be running");
+    for (const cleanupFailure of cleanupFailures) console.error("CLEANUP failed:", cleanupFailure);
+    if (failure !== null) {
+      if (!stoppedCleanly(report)) console.error("CLEANUP the core did not stop cleanly", JSON.stringify(report));
+      throw failure.error;
+    }
     assert.ok(stoppedCleanly(report), "the core stopped cleanly");
+    if (cleanupFailures.length > 0) throw cleanupFailures[0];
   }
 }
 
