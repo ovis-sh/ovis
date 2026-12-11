@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
-import { SOURCE_EXTENSIONS, fail, isTestCode, read, relativeImports, repo, resolveSource } from "../../scripts/source-scan.ts";
+import { HOME, SOURCE_EXTENSIONS, fail, folders, isTestCode, read, relativeImports, repo, resolveSource } from "../../scripts/source-scan.ts";
 
 /**
  * Legacy herdr, the runtime herdr-core replaces, is one module: herdr's socket client in LEGACY, reached only through
@@ -11,8 +11,10 @@ import { SOURCE_EXTENSIONS, fail, isTestCode, read, relativeImports, repo, resol
  * (workflows, shell and PowerShell scripts, package.json). Test code (scripts/source-scan.ts isTestCode) is the one
  * exception: a test of the herdr runtime stands in for herdr's socket at the address the client dials.
  */
-const LEGACY = "apps/host/herdr/legacy/";
-const SELECTOR = "apps/host/herdr/runtime-select.ts";
+const { host, web, tui, shared, scripts, hc } = HOME;
+const LEGACY = `${host}/herdr/legacy/`;
+const SELECTOR = `${host}/herdr/runtime-select.ts`;
+const CLIENT = `${host}/herdr/client.ts`;
 const SOCKET_CLIENT = `${LEGACY}socket.ts`;
 
 /** Every file of the repository, tracked or new and not ignored, as git lists it. */
@@ -45,7 +47,7 @@ describe("legacy herdr", () => {
   const code = all.filter((file) => isCode(file) && !isTestCode(file));
 
   it("reads every root", () => {
-    for (const root of ["apps/host/", "apps/web/", "apps/tui/", "apps/cli/", "packages/", "scripts/", ".claude/skills/", "server/"]) {
+    for (const root of [...[host, web, tui, shared, ...folders(scripts), ...folders(hc)].map((folder) => `${folder}/`), ".claude/skills/"]) {
       expect(code.some((file) => file.startsWith(root)), `no code file under ${root}: the check would not read it`).toBe(true);
     }
     expect(all.some((file) => file.startsWith(".github/") && isRunner(file))).toBe(true);
@@ -60,12 +62,12 @@ describe("legacy herdr", () => {
     const imports = code.filter((file) => !mayImportLegacy(file)).flatMap((file) => legacyImports(file, read(file), known));
     const mentions = all.filter((file) => isRunner(file)).flatMap((file) => legacyMentions(file, read(file)));
     fail([...imports, ...mentions],
-      `Legacy herdr is reached only through the runtime selector, ${SELECTOR}, so ${LEGACY} can go with one edit there. Call the runtime through the wrappers in apps/host/herdr/client.ts, which reach herdr's socket or a runtime served in this process alike; what only herdr's socket can do belongs in ${LEGACY}, exported to the selector.`);
+      `Legacy herdr is reached only through the runtime selector, ${SELECTOR}, so ${LEGACY} can go with one edit there. Call the runtime through the wrappers in ${CLIENT}, which reach herdr's socket or a runtime served in this process alike; what only herdr's socket can do belongs in ${LEGACY}, exported to the selector.`);
   });
 
   it("finds an import of the folder however it is written", () => {
-    const from = "apps/host/core/x.ts";
-    const known = new Set([SOCKET_CLIENT, "apps/host/herdr/client.ts", from]);
+    const from = `${host}/core/x.ts`;
+    const known = new Set([SOCKET_CLIENT, CLIENT, from]);
     const to = posix.relative(posix.dirname(from), SOCKET_CLIENT);
     const found = (text: string) => legacyImports(from, text, known).length;
     expect(found(`import { socketCall } from "${to}";`)).toBe(1);
@@ -74,6 +76,6 @@ describe("legacy herdr", () => {
     expect(found(`const legacy = await import("${to}");`)).toBe(1);
     expect(found(`const legacy = require("${to.replace(/\.ts$/, ".js")}");`)).toBe(1);
     expect(found(`import { herdrRpc } from "../herdr/client.ts";\n// "${to}" was the dial`)).toBe(0);
-    expect(legacyMentions(".github/workflows/x.yml", `run: bun -e 'await import("./${SOCKET_CLIENT}")'`)).toHaveLength(1);
+    expect(legacyMentions(".github/workflows/x.yml", `run: bun ${SOCKET_CLIENT}`)).toHaveLength(1);
   });
 });

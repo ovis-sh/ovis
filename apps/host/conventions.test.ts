@@ -334,8 +334,8 @@ describe("herdr socket", () => {
     // packages/hc/core.fake.ts is the tests' stand-in for hc, answering the method as hc does
     // packages/hc/event-stream.ts opens that hc stream for the adapter (and the terminal screen)
     const HC_STREAM_TYPES = [`${host}/herdr-core/core-wire.ts`, ...["event-stream.ts", "hc-api.generated.ts", "connection.ts", "core.fake.ts"].map((name) => within(hc, name)), `${scripts}/hc-types.ts`, `${host}/herdr-core/pin-label.ts`, `${host}/herdr-core/machine-scope.ts`];
-    // subscribeEvents' two ways to the runtime: herdr's socket, and a runtime served in this process
-    const SENT_BY_SUBSCRIBE_EVENTS = [`${host}/herdr/legacy/socket.ts`, `${host}/herdr/wire.ts`];
+    // subscribeEvents, and its two ways to the runtime: herdr's socket, and a runtime served in this process
+    const SENT_BY_SUBSCRIBE_EVENTS = [`${host}/herdr/client.ts`, `${host}/herdr/legacy/socket.ts`, `${host}/herdr/wire.ts`];
     const raw = matches(ofRoles([host, hc, web, shared, scripts], "**/*.{ts,tsx,mjs,js}").filter((file) => !file.endsWith(".test.ts")), /["']events\.subscribe["']/).filter((match) => !SENT_BY_SUBSCRIBE_EVENTS.includes(match.file) && !HC_STREAM_TYPES.includes(match.file));
     fail([...subscribers, ...raw].map((match) => match.at),
       `${host}/herdr-host/collector.ts is the only status subscription (startStatusCollector), and \`events.subscribe\` is sent only by subscribeEvents in ${host}/herdr/client.ts: take pane status from the collector's callbacks (onStatus, onPaneEnded, onBaseline) in ${host}/index.ts instead of subscribing again.`);
