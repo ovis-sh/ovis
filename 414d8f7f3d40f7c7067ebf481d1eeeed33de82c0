@@ -1,0 +1,12 @@
+Red on a VM before the fix, at this commit (dori heavy uictx12-red -- bun test scripts/built-client.test.ts scripts/check.test.ts scripts/ci-browser-parallel.test.ts):
+
+ 49 pass
+ 6 fail
+dori heavy: load 19 >= 0, running uictx12-red on pen-cc-08
+(fail) ensureBuiltClient > serves the client a test run names in OVIS_TEST_CLIENT_DIR as it is, and refuses an incomplete one without writing it [71.05ms]
+(fail) importClosure past an import it cannot follow > still follows the file's other imports, and says the set is not whole [0.44ms]
+(fail) prepareClient > prepares it for a script whose imports include one it cannot follow, by the ones it can [0.41ms]
+(fail) prepareClient > prepares the web client once for all the scripts that serve it, and hands every worker the same one as OVIS_ASSETS [149.12ms]
+(fail) the lane's own folders when the client cannot be prepared > removes the demo build it made, and refuses [174.34ms]
+[ovis-remote] exit 1 after 18s
+SyntaxError: Export named 'withBuiltClient' not found in module 'scripts/check.ts'.
