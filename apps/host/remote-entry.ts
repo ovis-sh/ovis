@@ -1,7 +1,7 @@
 import "./platform/adopt-legacy-env.ts";
 import { createServer } from "./index.ts";
 import { ROOT } from "./platform/entries.ts";
-import { bridgeIdentity, descriptorLive, descriptorPath, registerBridge } from "./services/machines/bridge.ts";
+import { bridgeIdentity, descriptorLive, descriptorPath, ensureBridgeRegistry, registerBridge } from "./services/machines/bridge.ts";
 import { newBridgeKey } from "./services/machines/bridge-channel.ts";
 import { acquireOwnerDirectory } from "./platform/owner-guard.ts";
 import { parseProcessLine, staleMarker } from "./herdr-host/herdr-marker.ts";
@@ -9,7 +9,7 @@ import { refusedSocket } from "./herdr/runtime-select.ts";
 import { startHeadlessWindowsHerdr, startInteractiveWindowsHerdr, windowsStartupStatus } from "./herdr-host/windows-herdr-start.ts";
 import { ShellAgentLocator } from "./agents/shell-agents.ts";
 import { AgentDetector, catalogLocator, defaultLoginProbe } from "./panes/agent-catalog-detect.ts";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
@@ -71,7 +71,7 @@ function staleWindowsMarker(path: string): boolean {
 }
 
 const descriptor = descriptorPath();
-mkdirSync(dirname(descriptor), { recursive: true, mode: 0o700 });
+ensureBridgeRegistry(dirname(descriptor));
 async function startBridge(): Promise<void> {
 const resultDirectory = dirname(descriptor);
 const currentResult = process.env["HERDR_REMOTE_RESULT"];

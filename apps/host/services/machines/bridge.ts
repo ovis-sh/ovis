@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
@@ -27,11 +28,18 @@ import { attachableIdentity, sidecarAvailable } from "../../herdr/terminal-selec
  */
 export interface BridgeDescriptor { managed_remote?: boolean; port: number; token: string; pid: number; generation?: string; birth?: ProcessBirth; socket_path: string; bridge_protocol: number; bundle_version: string; recover_socket?: string; bridge_key?: string; channel_port?: number }
 /**
- * The bridges' folder. On Windows, Ovis's state migration leaves a junction at the legacy folder (to
- * `.config\\ovis`), and a process an SSH session started may not traverse it ("untrusted mount point"):
- * the junction's target is used, read without going through it (#3633).
+ * The bridges' folder, ~/.ovis/bridges: this app's own, which the bridge creates for its account alone
+ * (ensureBridgeRegistry), so the app holds it and every folder above it up to the home folder to one strict rule
+ * (remote-host.ts). The folder older releases used is legacyRegistry().
  */
-export function bridgeRegistry(): string {
+export function bridgeRegistry(): string { return join(homedir(), ".ovis", "bridges"); }
+/**
+ * The folder older releases register bridges in, still written in full (writeLegacyRegistration) and read by this app
+ * only as its fallback. On Windows, Ovis's state migration leaves a junction at it (to `.config\\ovis`), and a process
+ * an SSH session started may not traverse it ("untrusted mount point"): the junction's target is used, read without
+ * going through it (#3633).
+ */
+export function legacyRegistry(): string {
   const legacy = join(homedir(), ".config", "herdr-web-ui");
   if (process.platform !== "win32") return join(legacy, "bridges");
   let junction = false;
@@ -43,6 +51,50 @@ export function socketPath(): string {
   try { return realpathSync(path); } catch { return path; }
 }
 export function descriptorPath(socket = socketPath()): string { return join(bridgeRegistry(), createHash("sha256").update(socket).digest("hex") + ".json"); }
+export function legacyDescriptorPath(socket = socketPath()): string { return join(legacyRegistry(), createHash("sha256").update(socket).digest("hex") + ".json"); }
+
+/**
+ * Creates the bridges' folder for this account alone, and makes it so if it was there before: 0700 for it and ~/.ovis
+ * on POSIX; on Windows a DACL of this account, SYSTEM and Administrators alone, inheritance removed, which what is put in
+ * it inherits. The app refuses the folder unless it holds that (remote-host.ts).
+ */
+export function ensureBridgeRegistry(dir = bridgeRegistry()): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") { for (const folder of [dirname(dir), dir]) chmodSync(folder, 0o700); return; }
+  const sid = execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true }).trim().split(",").at(-1)!.replaceAll('"', "");
+  if (!/^S-1-[0-9-]+$/.test(sid)) throw new Error(`Could not read this account's SID (${sid})`);
+  execFileSync("icacls", [dir, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`, "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"], { stdio: "ignore", windowsHide: true });
+}
+
+/**
+ * This socket's entry in the folder older releases used, as this bridge registers: a live one is an older bridge still
+ * serving this socket, which this bridge does not register over (it is reached as before, by the app's fallback); a
+ * stale one is replaced by this bridge's own (writeLegacyRegistration). Other sockets' entries there belong to other
+ * bridges and stay where they are: one moved into the strict folder would pass checks it was never written under.
+ */
+function migrateLegacyRegistrations(legacyPath: string): "live" | "replaceable" {
+  return liveIn(readDescriptor(legacyPath)) ? "live" : "replaceable";
+}
+
+/**
+ * The same registration in the folder older releases read, in full and as they wrote it (0600), so an older app keeps
+ * reaching this bridge; this app reads it only as its fallback (remote-host.ts). Its removal is #6362. A live bridge's
+ * entry there is never overwritten; a failure is logged and leaves the bridge registered where this app reads it.
+ */
+function writeLegacyRegistration(legacyPath: string, body: string): void {
+  try {
+    mkdirSync(dirname(legacyPath), { recursive: true, mode: 0o700 });
+    withOwnerGuard(legacyPath, () => {
+      if (liveIn(readDescriptor(legacyPath))) return;
+      const tmp = `${legacyPath}.${process.pid}.tmp`;
+      writeFileSync(tmp, body, { mode: 0o600 });
+      chmodSync(tmp, 0o600);
+      renameSync(tmp, legacyPath);
+    });
+  } catch (error) {
+    console.error(`This bridge's entry for older apps was not written (${legacyPath}): ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
 export async function bridgeIdentity(sidecar = sidecarAvailable()): Promise<BridgeIdentity> {
   const socket = socketPath();
   let stat;
@@ -85,27 +137,33 @@ function liveIn(reading: { text: string } | null): boolean {
  * bridge holds the descriptor, when the descriptor changed while this one started, or when its
  * guard cannot be taken.
  */
-export function registerBridge(port: number, token = randomBytes(32).toString("hex"), options: { path?: string; sampled?(): void; recoverSocket?: string; channel?: { port: number; key: string } } = {}): { token: string; registered: boolean; close(): void } {
+export function registerBridge(port: number, token = randomBytes(32).toString("hex"), options: { path?: string; legacyPath?: string; sampled?(): void; recoverSocket?: string; channel?: { port: number; key: string } } = {}): { token: string; registered: boolean; close(): void } {
   const path = options.path ?? descriptorPath();
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  if (options.path) mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); else ensureBridgeRegistry();
+  // the entry older apps read, beside this app's: by default where this app registers, never for a path a caller chose alone
+  const legacyPath = options.legacyPath ?? (options.path ? undefined : legacyDescriptorPath());
   const unregistered = { token, registered: false, close() {} };
   // Registration never overwrites a live bridge. Its credential remains reusable.
   const seen = readDescriptor(path);
   if (liveIn(seen)) return unregistered;
+  if (legacyPath && migrateLegacyRegistrations(legacyPath) === "live") return unregistered;
   options.sampled?.();
   const record = newOwnerRecord();
+  let body = "";
   try {
     const registered = withOwnerGuard(path, () => {
       const now = readDescriptor(path);
       if (now?.id !== seen?.id || now?.text !== seen?.text || liveIn(now)) return false;
       const tmp = `${path}.${process.pid}.tmp`;
       const managed = process.env["OVIS_REMOTE"] === "1";
-      writeFileSync(tmp, JSON.stringify({ managed_remote: managed, port, token, pid: process.pid, generation: record.generation, ...(record.birth ? { birth: record.birth } : {}), socket_path: socketPath(), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, ...(!managed && options.recoverSocket ? { recover_socket: options.recoverSocket } : {}), ...(options.channel ? { bridge_key: options.channel.key, channel_port: options.channel.port } : {}) } satisfies BridgeDescriptor), { mode: 0o600 });
+      body = JSON.stringify({ managed_remote: managed, port, token, pid: process.pid, generation: record.generation, ...(record.birth ? { birth: record.birth } : {}), socket_path: socketPath(), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, ...(!managed && options.recoverSocket ? { recover_socket: options.recoverSocket } : {}), ...(options.channel ? { bridge_key: options.channel.key, channel_port: options.channel.port } : {}) } satisfies BridgeDescriptor);
+      writeFileSync(tmp, body, { mode: 0o600 });
       chmodSync(tmp, 0o600);
       renameSync(tmp, path);
       return true;
     });
     if (!registered) return unregistered;
+    if (legacyPath) writeLegacyRegistration(legacyPath, body);
   } catch (error) {
     // a guard that could not be released (OwnerGuardReleaseFailed) fails the start: this process
     // must not keep serving on a guard it may still hold
@@ -118,15 +176,17 @@ export function registerBridge(port: number, token = randomBytes(32).toString("h
     token,
     registered: true,
     close() {
-      try {
-        withOwnerGuard(path, () => {
-          let current: Partial<BridgeDescriptor> | null;
-          try { current = JSON.parse(readFileSync(path, "utf8")) as Partial<BridgeDescriptor> | null; }
-          catch { return; }
-          if (current?.pid === process.pid && current.generation === record.generation) unlinkSync(path);
-        });
-      } catch (error) {
-        console.error(`The bridge descriptor ${path} may have been left in place: ${error instanceof Error ? error.message : error}`);
+      for (const own of legacyPath ? [path, legacyPath] : [path]) {
+        try {
+          withOwnerGuard(own, () => {
+            let current: Partial<BridgeDescriptor> | null;
+            try { current = JSON.parse(readFileSync(own, "utf8")) as Partial<BridgeDescriptor> | null; }
+            catch { return; }
+            if (current?.pid === process.pid && current.generation === record.generation) unlinkSync(own);
+          });
+        } catch (error) {
+          console.error(`The bridge descriptor ${own} may have been left in place: ${error instanceof Error ? error.message : error}`);
+        }
       }
     },
   };

@@ -56,9 +56,9 @@ describe("remote entry startup lock", () => {
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "remote-entry-"));
     const socket = resolve(join(home, "config", "herdr", "herdr.sock"));
-    descriptor = join(home, ".config/herdr-web-ui/bridges", createHash("sha256").update(socket).digest("hex") + ".json");
+    descriptor = join(home, ".ovis/bridges", createHash("sha256").update(socket).digest("hex") + ".json");
     lock = descriptor + ".lock";
-    mkdirSync(join(home, ".config/herdr-web-ui/bridges"), { recursive: true });
+    mkdirSync(join(home, ".ovis/bridges"), { recursive: true });
   });
   afterEach(async () => {
     for (const other of others.splice(0)) { await other.stdin.end(); await other.exited; }
@@ -272,7 +272,7 @@ describe("remote entry startup lock", () => {
   it.skipIf(process.platform === "win32")("stops a bridge it could not register", async () => {
     const herdr = fakeHerdr();
     try {
-      const registered = join(home, ".config/herdr-web-ui/bridges", createHash("sha256").update(herdr.socket).digest("hex") + ".json");
+      const registered = join(home, ".ovis/bridges", createHash("sha256").update(herdr.socket).digest("hex") + ".json");
       // a guard this start cannot open stands for one left by another account
       mkdirSync(guardPath(registered));
       const run = await start();

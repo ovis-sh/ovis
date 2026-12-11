@@ -204,7 +204,7 @@ async function fetchBundle(platform: string, signal: AbortSignal, options: Insta
 export const posixHost: RemoteHost = {
   kind: "posix",
   bundleDescription: "Private web bridge bundle (the Ovis server and its PTY host; no build tools needed)",
-  logHint: "~/.config/herdr-web-ui/bridges/bridge.log",
+  logHint: "~/.ovis/bridges/bridge.log",
   async inspect(ssh, session, socket) {
     const inspection = await ssh.run(REMOTE_PATH + `printf '%s\\n' "$(uname -s)" "$(uname -m)" "$(cd -P "$HOME" && pwd -P)" "\${XDG_CONFIG_HOME:-$HOME/.config}" "$(command -v herdr || true)"; test -x "$HOME/${BUNDLE_DIR}/ovis-server" && printf 'bundle-ready\\n' || true; for d in "$HOME/.local/share/herdr-web-ui/remote-v"*; do if test -x "$d/ovis-server" || test -x "$d/bin/bun"; then printf 'bundle-older\\n'; break; fi; done; for k in /etc/ssh/ssh_host_*_key.pub; do test -r "$k" && printf 'hostkey %s\\n' "$(cut -d ' ' -f 1-2 "$k")"; done; printf 'login %s\\n' "$(id -un)"; ${POSIX_REGISTRATIONS}`);
     const [os, arch, home, xdgConfig, herdrPath, ...lines] = inspection.split("\n");
@@ -222,7 +222,7 @@ export const posixHost: RemoteHost = {
       home, herdrPath: herdrPath ?? "", expectedSocket, defaultSocket,
       bundleReady: lines.includes("bundle-ready"), bundleOlder: lines.includes("bundle-older"),
       descriptors: parseDescriptors(lines), ...identityLines(lines),
-      runtimeDir: `${home}/${BUNDLE_DIR}`, registryDir: `${home}/.config/herdr-web-ui/bridges`,
+      runtimeDir: `${home}/${BUNDLE_DIR}`, registryDir: `${home}/.ovis/bridges`,
     };
   },
   herdrVersion: (ssh, herdrPath) => ssh.run(`${shellQuote(herdrPath)} --version`),
@@ -240,7 +240,7 @@ export const posixHost: RemoteHost = {
     const remoteHerdr = shellQuote(herdrPath || `${inspection.home}/${BUNDLE_DIR}/bin/herdr`);
     if (herdr_socket !== undefined && !validHerdrSocket(herdr_socket)) throw new Error("Invalid herdr socket path");
     inspection.startupResult = `${inspection.registryDir}/startup-${randomUUID()}.result`;
-    await ssh.run(REMOTE_PATH + `umask 077; mkdir -p "$HOME/.config/herdr-web-ui/bridges"; HERDR_REMOTE_SESSION=${shellQuote(session ?? "")} HERDR_REMOTE_SOCKET=${shellQuote(herdr_socket ?? "")} HERDR_REMOTE_START_NEW=${shellQuote(start_new_herdr ? "1" : "")} HERDR_REMOTE_RESULT=${shellQuote(inspection.startupResult)} OVIS_HERDR_BIN=${remoteHerdr} nohup "$HOME/${BUNDLE_DIR}/ovis-server" remote </dev/null >>"$HOME/.config/herdr-web-ui/bridges/bridge.log" 2>&1 &`);
+    await ssh.run(REMOTE_PATH + `umask 077; mkdir -p "$HOME/.ovis/bridges"; HERDR_REMOTE_SESSION=${shellQuote(session ?? "")} HERDR_REMOTE_SOCKET=${shellQuote(herdr_socket ?? "")} HERDR_REMOTE_START_NEW=${shellQuote(start_new_herdr ? "1" : "")} HERDR_REMOTE_RESULT=${shellQuote(inspection.startupResult)} OVIS_HERDR_BIN=${remoteHerdr} nohup "$HOME/${BUNDLE_DIR}/ovis-server" remote </dev/null >>"$HOME/.ovis/bridges/bridge.log" 2>&1 &`);
   },
   async foundSessions(ssh, inspection) {
     if (!inspection.startupResult) return null;
@@ -289,6 +289,9 @@ export function windowsBridgeFiles(session?: string): { log: string; launcher: s
 
 const WINDOWS_BUNDLE = `${WINDOWS_BUNDLE_BASE}\\remote-v${REMOTE_BUNDLE_VERSION}`;
 // Windows PowerShell's .NET file APIs can reject the migration junction as an untrusted mount point.
+/** the bridges' folder on Windows (bridge.ts bridgeRegistry), a PowerShell string: where a bridge registers, logs and reports */
+export const WINDOWS_BRIDGES = "$env:USERPROFILE\\.ovis\\bridges";
+/** the folder older releases register bridges in on Windows (bridge.ts legacyRegistry), read only as the fallback */
 export const WINDOWS_REGISTRY = `$(
   $registryRoot = "$env:USERPROFILE\\.config\\herdr-web-ui"
   $registryItem = Get-Item -LiteralPath $registryRoot -Force -ErrorAction SilentlyContinue
@@ -317,7 +320,7 @@ if (Test-Path -LiteralPath $ovisDir) { $ovisBad = Get-OvisUnsafeChain $ovisDir; 
 export const windowsHost: RemoteHost = {
   kind: "windows",
   bundleDescription: "Private web bridge bundle (the Ovis server only: herdr owns every terminal on Windows)",
-  logHint: "%USERPROFILE%\\.config\\herdr-web-ui\\bridges\\bridge.log (bridge-<session>.log for a named session)",
+  logHint: "%USERPROFILE%\\.ovis\\bridges\\bridge.log (bridge-<session>.log for a named session)",
   async inspect(ssh, session) {
     const inspection = await ssh.runPowerShell([
       "$ErrorActionPreference = 'Continue'",
@@ -346,7 +349,7 @@ export const windowsHost: RemoteHost = {
       expectedSocket: session ? win32.join(herdrDir, "sessions", session, "herdr.sock") : win32.join(herdrDir, "herdr.sock"),
       bundleReady: lines.includes("bundle-ready"), bundleOlder: lines.includes("bundle-older"),
       descriptors: parseDescriptors(lines), ...identityLines(lines),
-      runtimeDir: `${localAppData}\\herdr-web-ui\\remote-v${REMOTE_BUNDLE_VERSION}`, registryDir: `${home}\\.config\\herdr-web-ui\\bridges`,
+      runtimeDir: `${localAppData}\\herdr-web-ui\\remote-v${REMOTE_BUNDLE_VERSION}`, registryDir: `${home}\\.ovis\\bridges`,
     };
   },
   herdrVersion: (ssh, herdrPath) => ssh.runPowerShell(`& ${psQuote(herdrPath)} --version`),
@@ -449,13 +452,13 @@ export const windowsHost: RemoteHost = {
       `set "OVIS_WINDOWS_HEADLESS_START=${headless ? "1" : ""}"`,
       `set "OVIS_HERDR_BIN=${cmdValue(herdrPath)}"`,
       `cd /d "${cmdValue(inspection.home)}" || exit /b 1`,
-      // the log beside this launcher (%~dp0, the folder it was started in): the registry's resolved folder, never the
-      // legacy path, whose migration junction cmd.exe refuses to traverse when an SSH session started it
+      // the log beside this launcher (%~dp0, the folder it was started in): the bridges' folder (~\\.ovis\\bridges), never
+      // the legacy path, whose migration junction cmd.exe refuses to traverse when an SSH session started it
       `"${cmdValue(`${inspection.runtimeDir}\\ovis-server.exe`)}" remote >> "%~dp0${cmdValue(files.log)}" 2>&1`,
     ];
     await ssh.runPowerShell([
       "$ErrorActionPreference = 'Stop'",
-      `$dir = "${WINDOWS_REGISTRY}"; New-Item -ItemType Directory -Force $dir | Out-Null`,
+      `$dir = "${WINDOWS_BRIDGES}"; New-Item -ItemType Directory -Force $dir | Out-Null`,
       // one literal per line: WriteAllLines ends each with the CRLF cmd expects
       `[IO.File]::WriteAllLines("$dir\\${files.launcher}", [string[]]@(${launcher.map(psQuote).join(", ")}), (New-Object Text.UTF8Encoding $false))`,
       // the previous attempt's startup status must not answer for this one: the new bridge
@@ -470,7 +473,7 @@ export const windowsHost: RemoteHost = {
   async startupNotice(ssh, session) {
     const suffix = session ? `-${session}` : "";
     const name = psQuote(`bridge${suffix}.startup`);
-    const result = await ssh.runPowerShell(`$status = Join-Path "${WINDOWS_REGISTRY}" ${name}; if (Test-Path -LiteralPath $status) { [IO.File]::ReadAllText($status) }`);
+    const result = await ssh.runPowerShell(`$status = Join-Path "${WINDOWS_BRIDGES}" ${name}; if (Test-Path -LiteralPath $status) { [IO.File]::ReadAllText($status) }`);
     const status = result.trim();
     if (status === "waiting_login") return WAITING_FOR_WINDOWS_LOGIN;
     if (status.startsWith("interactive_failed: ")) return status.slice("interactive_failed: ".length);

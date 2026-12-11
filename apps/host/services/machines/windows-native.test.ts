@@ -20,7 +20,7 @@ import { directoryKey, sameDirectory } from "../../platform/directory-key.ts";
 import { gjcSessionFile, storeRelative } from "../../agents/common/held-transcript.ts";
 import { descendantArgv, windowsProcessTable } from "../../platform/windows-processes.ts";
 import { windowsBridgeFiles, windowsHost } from "./remote-host.ts";
-import { bridgeRegistry } from "./bridge.ts";
+import { bridgeRegistry, ensureBridgeRegistry, legacyRegistry } from "./bridge.ts";
 import { stopRegisteredBridge } from "./bridge-proof.ts";
 import type { SshConnection } from "./ssh.ts";
 import { psQuote } from "../../platform/powershell.ts";
@@ -309,17 +309,33 @@ it.skipIf(!onWindows)("recognizes Windows Agy executable names and full paths re
   expect(isAgyProcessName("C:\\Programs\\agyx.exe")).toBe(false);
 }, 30_000);
 
-it.skipIf(!onWindows)("keeps the bridges in the migration junction's target, read without going through it (release QA 7c)", async () => {
+it.skipIf(!onWindows)("creates the bridges' folder with a DACL of this account, SYSTEM and Administrators alone, inheritance removed", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-dacl-")));
+  try {
+    const dir = join(home, ".ovis", "bridges");
+    ensureBridgeRegistry(dir);
+    const me = (await Bun.$`powershell -NoProfile -Command ${"[Security.Principal.WindowsIdentity]::GetCurrent().User.Value"}`.text()).trim();
+    const read = `$a = Get-Acl -LiteralPath '${dir}'; Write-Output ('protected=' + $a.AreAccessRulesProtected); $a.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { Write-Output ($_.IdentityReference.Value + ' ' + $_.AccessControlType + ' ' + $_.IsInherited) }`;
+    const lines = (await Bun.$`powershell -NoProfile -Command ${read}`.text()).trim().split(/\r?\n/).map((line) => line.trim());
+    expect(lines[0]).toBe("protected=True");
+    expect(lines.slice(1).sort()).toEqual([`${me} Allow False`, "S-1-5-18 Allow False", "S-1-5-32-544 Allow False"].sort());
+  } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+}, 30_000);
+
+it.skipIf(!onWindows)("keeps the older releases' bridges in the migration junction's target, read without going through it (release QA 7c)", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-registry-")));
   const before = process.env["USERPROFILE"];
   const legacy = join(home, ".config", "herdr-web-ui");
   try {
     process.env["USERPROFILE"] = home;
-    expect(bridgeRegistry()).toBe(join(legacy, "bridges"));
+    expect(legacyRegistry()).toBe(join(legacy, "bridges"));
     const target = join(home, ".config", "ovis");
     mkdirSync(target, { recursive: true });
     symlinkSync(target, legacy, "junction");
-    expect(bridgeRegistry()).toBe(join(target, "bridges"));
+    expect(legacyRegistry()).toBe(join(target, "bridges"));
+    expect(bridgeRegistry()).toBe(join(home, ".ovis", "bridges"));
   } finally {
     if (before === undefined) delete process.env["USERPROFILE"]; else process.env["USERPROFILE"] = before;
     if (existsSync(legacy)) rmSync(legacy);
