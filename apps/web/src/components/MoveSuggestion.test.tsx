@@ -122,8 +122,8 @@ const openConfirm = async () => {
   expect(phase()).toBe("confirming");
 };
 
-test("suggests the move once where it is offered, with Move… and Not now", async () => {
-  await render();
+test.each([["a PC with a relay id", "pc-a"], ["a PC with no relay identity, scoped by its own origin", ""]])("suggests the move once where it is offered, with Move… and Not now, on %s", async (_case, pc) => {
+  await render("a", pc);
   await until(() => phase() === "shown");
   expect(doc().querySelectorAll("[data-testid=move-suggestion]").length).toBe(1);
   expect(button(line(), "Move…")).not.toBeNull();

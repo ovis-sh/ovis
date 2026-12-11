@@ -42,7 +42,11 @@ function suggested(answer: MovePlanResponse, facts: MoveSuggestionFacts): boolea
 /** what the suggestion made of the server's answers, on its anchor for the tests: off (not asked), asking, none, shown, confirming */
 type Phase = "off" | "asking" | "none" | "shown" | "confirming";
 
-/** `enabled`: this page drives the PC that served it, that PC is the one in view, and nothing more pressing is on screen; `pc`: that PC's id */
+/**
+ * `enabled`: this page drives the PC that served it, that PC is the one in view, and nothing more pressing is on screen.
+ * `pc`: that PC's relay id, or "" on one with none, whose own origin is then the scope (the hosted shell, the one origin
+ * serving several PCs, never asks).
+ */
 export function MoveSuggestion({ enabled, pc, onStarted }: { enabled: boolean; pc: string; onStarted: () => void }) {
   const t = useT();
   const [answered, setAnswered] = useState(() => answerPending(pc));
