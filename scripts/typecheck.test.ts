@@ -65,6 +65,8 @@ const PLANTS: Plant[] = [
     fails: "apps/web/tsconfig.web.json", error: "TS2868" },
   { what: "browser code imports a package file that needs Node", file: "apps/web/src/main.tsx", code: 'import "../../../packages/protocol/user-home.ts";',
     fails: "apps/web/tsconfig.web.json", error: "TS6307" },
+  { what: "browser code sets an optional property to undefined", file: "apps/web/src/main.tsx", code: "export const planted: { optional?: string } = { optional: undefined };",
+    fails: "apps/web/tsconfig.web.json", error: "TS2375" },
   { what: "a browser file the terminal screen imports uses the DOM", file: "apps/web/src/lib/status.ts", code: "export const planted = () => document.title;",
     fails: "apps/tui/tsconfig.json", error: "TS2584" },
 ];
