@@ -9,6 +9,7 @@ import type { Terminal } from "../../../../packages/hc/hc-api.generated.ts";
 import { connectCoreSocket } from "../../../../packages/hc/socket-transport.ts";
 import type { MoveLeftOnCore } from "../../../../packages/protocol/runtime-move.ts";
 import { MOVE_LABEL } from "../../herdr-core/core-wire.ts";
+import { findHc } from "../../herdr-core/discovery.ts";
 import { hcEnv } from "../../herdr-core/runtime.ts";
 import { plainPosixShell } from "../../platform/shell-quote.ts";
 
@@ -118,17 +119,20 @@ export async function endShells(core: PreviousMoveCore, targets: readonly ShellT
 }
 
 /**
- * herdr-core as a move finds it (coreDestination in runtime-move-service.ts: this runtime's hc environment), reached
- * straight over its socket, which never starts a core as `hc connect` does: no socket, or nobody listening on it,
- * is no core and so no terminals; any other failure is a core that could not be asked.
+ * herdr-core as a move finds it (coreDestination in runtime-move-service.ts: findHc, and this runtime's hc
+ * environment), reached straight over its socket, which never starts a core as `hc connect` does. No hc program found
+ * is no core: none was there to build a move's terminals, and a move could not build there either. So is the user's
+ * own core in a test session (HERDR_TEST_SESSION), which `hc connect` refuses a move's build in the same way. No
+ * socket, or nobody listening on it, is no core and so no terminals; any other failure is a core that could not be asked.
  */
 export function hcPreviousMoveCore(): PreviousMoveCore {
   return {
     open: async () => {
+      if (await findHc() === null) return null;
       const path = coreSocket({ env: hcEnv() ?? process.env }).path;
       let transport: Awaited<ReturnType<typeof connectCoreSocket>>;
       try { transport = await connectCoreSocket(path); } catch (error) {
-        if (error instanceof HcError && error.kind === "no_core") return null;
+        if (error instanceof HcError && (error.kind === "no_core" || error.kind === "live_core_refused")) return null;
         throw error;
       }
       const hc = new HcConnection(() => transport);
