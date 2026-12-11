@@ -1368,18 +1368,25 @@ install_hc() {
     fail "the herdr-core download does not match its pinned checksum, so nothing was installed"
   fi
   # the member named, nothing else: the archive's other files are its license and notices
-  if ! (cd "$hc_work" && tar -xzf hc.tar.gz herdr-core) </dev/null >/dev/null 2>&1 || ! hc_is "$hc_work/herdr-core"; then
+  if ! (cd "$hc_work" && tar -xzf hc.tar.gz herdr-core) </dev/null >/dev/null 2>&1; then
     rm -rf "$hc_work"
-    fail "the downloaded herdr-core is not herdr-core $HC_VERSION that runs on this PC, so nothing was installed"
+    fail "the herdr-core download could not be unpacked, so nothing was installed"
   fi
+  [ -d "$BIN_DIR" ] && hc_bin_was=1 || hc_bin_was=0
   mkdir -p "$BIN_DIR"
-  # copied in beside its place and asked again there (a home mounted noexec runs nothing), then linked: never over one
+  # asked only where it will run, beside its place (a temporary folder mounted noexec runs nothing), then linked: never
+  # over one; a folder made for it goes again with a refusal
   hc_staged="$BIN_DIR/.herdr-core.ovis-$$"
   cp "$hc_work/herdr-core" "$hc_staged" && chmod 755 "$hc_staged" || { rm -rf "$hc_work" "$hc_staged"; fail "could not copy herdr-core into $BIN_DIR"; }
   rm -rf "$hc_work"
-  if ! hc_is "$hc_staged" || ! ln "$hc_staged" "$hc_dest" 2>/dev/null; then
+  if ! hc_is "$hc_staged"; then
     rm -f "$hc_staged"
-    fail "herdr-core does not run from $BIN_DIR, or another one appeared there, so nothing was installed"
+    [ "$hc_bin_was" = 1 ] || rmdir "$BIN_DIR" 2>/dev/null || true
+    fail "the downloaded herdr-core is not herdr-core $HC_VERSION that runs from $BIN_DIR on this PC, so nothing was installed"
+  fi
+  if ! ln "$hc_staged" "$hc_dest" 2>/dev/null; then
+    rm -f "$hc_staged"
+    fail "another herdr-core appeared in $BIN_DIR, so nothing was installed"
   fi
   rm -f "$hc_staged"
   if [ ! -e "$BIN_DIR/hc" ] && [ ! -L "$BIN_DIR/hc" ] && ! command -v hc >/dev/null 2>&1; then
