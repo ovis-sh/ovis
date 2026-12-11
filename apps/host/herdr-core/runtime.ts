@@ -11,8 +11,8 @@ import { editHcConfig, hcConfigPath, withHistoryMb } from "./hc-config.ts";
 import { restoreScreenSupported, writeRestoreScreen } from "./restore-screen.ts";
 import { answeredTerminalEnv, coreEnvironment, coreStartEnv, fixCoreEnvironment, terminalEnvFor, userTerminalEnv } from "./terminal-env.ts";
 import { existsSync } from "node:fs";
-import { createConnection } from "node:net";
-import { coreSocket } from "../../../packages/hc/core-socket.ts";
+import { coreAnswers, coreSocket } from "../../../packages/hc/core-socket.ts";
+import { runsProgram } from "../../../packages/protocol/desktop-process.ts";
 import { herdrSocketPath } from "../herdr/client.ts";
 import { BUNDLED_PROBE_TIMEOUT_MS, findHc, type FoundHc } from "./discovery.ts";
 import { adapterAddress } from "./pipe.ts";
@@ -128,20 +128,6 @@ async function reachedCore(hc: HcConnection): Promise<{ socket: string; pid: num
   }
 }
 
-/**
- * Whether a core answers on `path`: a connect, not the file, decides, as a core that crashed or was
- * killed leaves its socket file (on macOS in the state folder, also across a reboot).
- */
-function coreAnswers(path: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const probe = createConnection(path);
-    const done = (answers: boolean) => { probe.destroy(); resolve(answers); };
-    probe.setTimeout(1000, () => done(false));
-    probe.once("connect", () => done(true));
-    probe.once("error", () => done(false));
-  });
-}
-
 /** HERDR_SOCKET as this process had it before startRuntime pointed it at the adapter (null until then): a core `hc connect` starts hands its env to every pane */
 let herdrSocketBefore: { HERDR_SOCKET: string | undefined } | null = null;
 let adapterSocket: string | null = null;
@@ -150,9 +136,21 @@ let reached: { socket: string; pid: number } | null = null;
 let terminalEnvironment: Record<string, string> = {};
 /** a running core's environment is fixed once per server (fixCoreEnvironment), never again after its restart */
 let coreEnvironmentFixed = false;
-let coreFix: Promise<void> = Promise.resolve();
-export function coreEnvironmentSettled(): Promise<void> {
+/** what the server's fix of a running core's environment came to: `not-own` where the core is not the desktop app's own (ownCore) */
+export type CoreEnvironmentFix = "restarted" | "not-own" | "unchanged";
+let coreFix: Promise<CoreEnvironmentFix> = Promise.resolve("unchanged");
+export function coreEnvironmentSettled(): Promise<CoreEnvironmentFix> {
   return coreFix;
+}
+
+/**
+ * Whether the core `pid` names is the desktop app's own: the one it starts from its copy of hc (OVIS_HC_BIN with
+ * OVIS_HC_BIN_BUNDLED=1), which the program the core runs tells (runsProgram). Any other core, one the CLI, the Herdr
+ * app, another Ovis or another hc build started, is not this server's to restart.
+ */
+async function ownCore(pid: number | null): Promise<boolean> {
+  const own = process.env["OVIS_HC_BIN_BUNDLED"] === "1" ? process.env["OVIS_HC_BIN"] : undefined;
+  return pid !== null && own !== undefined && own !== "" && await runsProgram(pid, own);
 }
 
 let connection: HcConnection | null = null;
@@ -334,18 +332,30 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   }
   const won = hc!;
   // only a start that won the folder and its address reaches the core to fix its environment
-  // a core someone else started (an agent's `hc server start`) hands its own NO_COLOR or short PATH to the terminals hc
-  // starts by itself: restarted once with the login's, its programs running on, where the login shell was read
+  // the desktop app's own core, started with the app's environment, hands its own NO_COLOR or short PATH to the
+  // terminals hc starts by itself: restarted once with the login's, its programs running on, where the login shell was
+  // read. A core another client started is used as it runs: a restart would move it, and its programs, under this server
   if (coreRuns && unix && hcMachine() === null && !coreEnvironmentFixed) {
-    coreEnvironmentFixed = true;
-    coreFix = reading.then(async () => {
+    const pid = reached?.pid ?? null;
+    coreFix = reading.then(async (): Promise<CoreEnvironmentFix> => {
+      if (!(await ownCore(pid))) {
+        console.log(`[herdr-core] left the running core (pid ${pid ?? "unknown"}) as it runs: it is not the desktop app's own, run from its hc`);
+        return "not-own";
+      }
+      if (coreEnvironmentFixed) return "unchanged";
+      coreEnvironmentFixed = true;
       const source = hcEnv() ?? process.env;
       const read = answeredTerminalEnv(source);
-      if (read === null || connection !== won) return;
+      if (read === null || connection !== won) return "unchanged";
       // the read keeps only what differs from this server's own: a PATH it left out is this server's
       const login = { ...(source["PATH"] ? { PATH: source["PATH"] } : {}), ...read };
-      if (await fixCoreEnvironment(won, login)) console.log("[herdr-core] restarted the running core with the login shell's PATH and colour; its programs kept running");
-    }).catch((error: unknown) => console.warn(`[herdr-core] the running core's environment could not be fixed: ${error instanceof Error ? error.message : String(error)}`));
+      if (!(await fixCoreEnvironment(won, login))) return "unchanged";
+      console.log("[herdr-core] restarted the running core with the login shell's PATH and colour; its programs kept running");
+      return "restarted";
+    }).catch((error: unknown) => {
+      console.warn(`[herdr-core] the running core's environment could not be fixed: ${error instanceof Error ? error.message : String(error)}`);
+      return "unchanged";
+    });
   }
   const held = presence;
   const answers = core!;

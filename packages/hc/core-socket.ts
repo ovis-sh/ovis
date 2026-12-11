@@ -5,6 +5,7 @@
  */
 
 import { statSync } from "node:fs";
+import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readHerdrConfig } from "./config-file.ts";
@@ -49,6 +50,20 @@ export function coreSocket(options: CoreSocketOptions = {}): CoreSocket {
     const run = runtimeDir(env, options);
     return run === null ? join(state, `${session}.sock`) : join(run, "herdr-core", `${session}.sock`);
   }
+}
+
+/**
+ * Whether a core answers on `path`: a connect, not the file, decides, as a core that crashed or was
+ * killed leaves its socket file (on macOS in the state folder, also across a reboot).
+ */
+export function coreAnswers(path: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = createConnection(path);
+    const done = (answers: boolean) => { probe.destroy(); resolve(answers); };
+    probe.setTimeout(1000, () => done(false));
+    probe.once("connect", () => done(true));
+    probe.once("error", () => done(false));
+  });
 }
 
 /** Whether hc in `env` would reach the user's default core: the one this process's environment, or its owner's home, names when no HC_SOCKET or HC_SESSION does. */

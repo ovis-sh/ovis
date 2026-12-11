@@ -20,7 +20,7 @@ it("ends the keepers this state folder started, leaves every other terminal, and
     { address: "t3", argv: ["bash"], labels: { "ovis.acp": "0123456789ab" } },
     { address: "t4", argv: ["claude"], labels: {} },
   ];
-  const settled = spyOn(runtime, "coreEnvironmentSettled").mockResolvedValue(undefined);
+  const settled = spyOn(runtime, "coreEnvironmentSettled").mockResolvedValue("unchanged");
   const core = spyOn(runtime, "coreConnection").mockReturnValue({ call: async (method: string, params: { terminal?: string }) => {
     if (method === "terminal.list") return { terminals };
     if (method === "terminal.kill") { killed.push(params.terminal); return {}; }
