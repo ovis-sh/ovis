@@ -113,9 +113,9 @@ const ANSWER_READ_WAIT_MS = 2_000;
 const LOAD_OLDER_PX = 400;
 
 export interface ChatViewProps {
-  presentationKey?: string;
-  finishEpoch?: string;
-  finishId?: number;
+  presentationKey?: string | undefined;
+  finishEpoch?: string | undefined;
+  finishId?: number | undefined;
   paneId: string;
   active?: boolean;
   visible?: boolean;
@@ -134,7 +134,7 @@ export interface ChatViewProps {
   connected: boolean;
   ended: boolean;
   agent: string | null;
-  agentStatus?: AgentStatus;
+  agentStatus?: AgentStatus | undefined;
   backgroundWait?: boolean;
   /** no composer stands under this chat (an observer's view, a secret prompt): its tasks chip cannot say that the turn waits on background work, so the transcript's last line does */
   backgroundWaitLine?: boolean;
@@ -149,7 +149,7 @@ export interface ChatViewProps {
   onRestored?: (paneId: string, restored: string | null) => void;
   promptRefreshKey?: number;
   approvalReflowRevision?: number;
-  approvalReflowPromptId?: string;
+  approvalReflowPromptId?: string | undefined;
   refreshingApproval?: boolean;
   onApprovalReflowRead?: (paneId: string, revision: number) => void;
   pendingAnswer?: { promptId: string; answer: TypedAnswer } | null;
@@ -157,7 +157,7 @@ export interface ChatViewProps {
   promptDock?: HTMLElement | null;
   onPromptAnswered?: (toMessageBox: boolean) => void;
   title?: string | null;
-  onOpenTerminal?: (text: string) => void;
+  onOpenTerminal?: ((text: string) => void) | undefined;
   covered?: boolean;
   peek?: TerminalPeek | null;
   onCommandScreenClosed?: (peek: TerminalPeek) => void;

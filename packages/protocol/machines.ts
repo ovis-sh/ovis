@@ -31,11 +31,11 @@ export interface SshTarget {
   port?: number;
   identity_file?: string;
   session?: string | undefined;
-  herdr_socket?: string;
+  herdr_socket?: string | undefined;
   /** Socket identity of this account's own Ovis registration; reverified over SSH on every connection. */
-  own_ovis?: string;
+  own_ovis?: string | undefined;
   /** Explicitly chosen on this PC; permits starting its configured session when absent. */
-  start_new_herdr?: boolean;
+  start_new_herdr?: boolean | undefined;
 }
 /** Why POST /api/machines/address added no PC, answered as `address_pc_<failure>`: the app words each one. */
 export const ADDRESS_PC_FAILURES = ["address", "target", "code", "wrong_code", "waiting", "unreachable", "not_ovis", "added", "self"] as const;
@@ -438,7 +438,7 @@ export interface MachineSettings {
  * `account_add`: the setup also adds that PC to this PC's account (docs/account.md, "Adding a PC over SSH"): public-key SSH
  * only, a host key known or confirmed here, and that PC's own Ovis only, never a bridge this app starts.
  */
-export interface SetupRequest extends SshTarget { name?: string; machine_id?: string; update_remote?: boolean; start_new_herdr?: boolean; account_add?: boolean }
+export interface SetupRequest extends SshTarget { name?: string; machine_id?: string; update_remote?: boolean; start_new_herdr?: boolean | undefined; account_add?: boolean }
 /** What a PC's own Ovis told an account add over SSH of itself: its public relay fields, and the account it is in. */
 export interface AccountAddTarget { server_id: string; public_key: string; relay: string; label: string; account: string | null }
 /**
@@ -464,7 +464,7 @@ export function accountAddRelay(value: unknown): AccountAddRelay | null {
 export type SetupPhase = "connecting" | "authentication" | "checking" | "approval" | "installing" | "starting" | "connected" | "failed" | "cancelled";
 export interface SetupChallenge { id: string; kind: "host_key" | "secret"; prompt: string }
 export interface SetupJob {
-  found_herdr_sessions?: FoundHerdrSession[];
+  found_herdr_sessions?: FoundHerdrSession[] | undefined;
   found_ovis?: FoundOvis[];
   runtime?: "herdr" | "herdr-core";
   id: string;
