@@ -14,6 +14,7 @@ import { sheetEntryLeft, sheetsSettled } from "./sheets-settled.ts";
 import { chromePath } from "./chrome-path.ts";
 import { recordHistory, tracedWait } from "./history-trace.ts";
 import type { FileViewerShared } from "./file-viewer-regression.ts";
+import { runClientDir } from "./built-client.ts";
 
 export async function fileViewerReader(m: FileViewerShared) {
   const { root, standIn, thread, transcript, side, sideThread, sideTranscript, codexHome, withoutWorker,
@@ -46,7 +47,7 @@ export async function fileViewerReader(m: FileViewerShared) {
     await Bun.sleep(50);
   }
   await herdrRpc("pane.report_agent", { pane_id: sidePane, source: "manual", agent: "codex", state: "idle", agent_session_path: sideTranscript });
-  m.server = createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: join(root, "state"), codexHome, tailnetPcs: { readStatus: async () => null }, sshCandidates: { sshDir: join(root, "no-ssh"), readStatus: async () => null } });
+  m.server = createServer({ distDir: runClientDir(), port: 0, hostname: "127.0.0.1", token: "", stateDir: join(root, "state"), codexHome, tailnetPcs: { readStatus: async () => null }, sshCandidates: { sshDir: join(root, "no-ssh"), readStatus: async () => null } });
   const origin = `http://127.0.0.1:${m.server.port}`;
   m.browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
   // the launched browser itself, which this part and the later ones read: `m.browser` stays possibly undefined for the cleanup

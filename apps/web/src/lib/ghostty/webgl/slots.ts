@@ -1,58 +1,95 @@
 /**
  * Which GPU slot draws each grid row. A slot holds one row's instance data, written once; the screen row it shows is
  * looked up when the frame is drawn. A scroll hands the engine's rows to the renderer as changed, every one of them, but
- * most are rows already on the GPU one place up or down: a changed row whose content (its key) another changed row's
- * slot already holds takes that slot over, and only rows whose content is nowhere are encoded again.
+ * most are rows already on the GPU one place up or down: a changed row whose content another changed row's slot already
+ * holds takes that slot over, and only rows whose content is nowhere are encoded again.
+ *
+ * A row's content is looked up by a number (its hash) and confirmed with `same`: a hash alone never decides, so two rows
+ * that hash alike but differ are never drawn from one slot. Nothing is allocated per row: a scroll runs every frame.
  */
-export class RowSlots {
+export class RowSlots<T> {
   /** the slot drawing each grid row; always a permutation of 0..rows-1 */
   private readonly slots: number[];
-  /** the key each slot was last written from; null when it holds nothing a row can take over */
-  private readonly written: (string | null)[];
+  /** what each slot was last written from, undefined when it holds nothing a row can take over, and its hash */
+  private readonly held: (T | undefined)[];
+  private readonly hashes: Int32Array;
+  /** per call: slots given up, by hash, in the order they were given up (a chain through `next`) */
+  private readonly first = new Map<number, number>();
+  private readonly last = new Map<number, number>();
+  private readonly next: Int32Array;
+  private readonly taken: Uint8Array;
+  /** per call: the rows already looked at, so a row handed over twice is looked at once */
+  private readonly looked: Uint8Array;
+  private readonly pending: number[] = [];
+  private readonly wanted: number[] = [];
+  private readonly free: number[] = [];
 
-  constructor(readonly rows: number) {
+  constructor(readonly rows: number, private readonly same: (a: T, b: T) => boolean) {
     this.slots = Array.from({ length: rows }, (_, y) => y);
-    this.written = Array.from({ length: rows }, () => null);
+    this.held = Array.from({ length: rows }, () => undefined);
+    this.hashes = new Int32Array(rows);
+    this.next = new Int32Array(rows);
+    this.taken = new Uint8Array(rows);
+    this.looked = new Uint8Array(rows);
   }
 
   slotOf(y: number): number { return this.slots[y]!; }
 
   /**
-   * Gives each changed row (`changed`: row to key) a slot: the slot it has when that slot already holds its key, else
-   * a slot another changed row gave up that holds the key, else one that must be written. Answers the rows to encode,
-   * each with the slot to write, in row order.
+   * Gives each changed row (`changed`; `hash` and `value` read its content) a slot: the slot it has when
+   * that slot already holds its content, else a slot another changed row gave up that holds it, else one that must be
+   * written. Answers the rows to encode, each with the slot to write, in row order. `kept` is told each row drawn from a
+   * slot that holds its content, with what the slot holds, right after the `same` call that matched it: a caller can keep
+   * that one object for the row, so the next comparison of the same content is one of identity.
    */
-  assign(changed: ReadonlyMap<number, string>): [y: number, slot: number][] {
-    const pending: number[] = [];
-    const free: number[] = [];
-    const byKey = new Map<string, number[]>();
-    for (const [y, key] of changed) {
-      const slot = this.slots[y]!;
-      const held = this.written[slot] ?? null;
-      if (held === key) continue;
+  assign(changed: readonly number[], hash: (y: number) => number, value: (y: number) => T, kept?: (y: number, held: T) => void): [y: number, slot: number][] {
+    const { pending, wanted, free, first, last, next, taken, held, hashes, looked } = this;
+    pending.length = 0; wanted.length = 0; free.length = 0;
+    first.clear(); last.clear();
+    looked.fill(0);
+    for (const y of changed) {
+      if (looked[y] === 1) continue;
+      looked[y] = 1;
+      const slot = this.slots[y]!, h = hash(y) | 0, had = held[slot];
+      if (had !== undefined && hashes[slot] === h && this.same(had, value(y))) { kept?.(y, had); continue; }
       pending.push(y);
+      wanted.push(h);
       free.push(slot);
-      if (held !== null) (byKey.get(held) ?? byKey.set(held, []).get(held)!).push(slot);
+      taken[slot] = 0;
+      if (had === undefined) continue;
+      // given-up slots of one hash are tried in the order they were given up, so equal rows keep their order
+      next[slot] = -1;
+      const tail = last.get(hashes[slot]!);
+      if (tail === undefined) first.set(hashes[slot]!, slot);
+      else next[tail] = slot;
+      last.set(hashes[slot]!, slot);
     }
-    const taken = new Set<number>();
-    const encode: number[] = [];
-    for (const y of pending) {
-      const slot = byKey.get(changed.get(y)!)?.find((candidate) => !taken.has(candidate));
-      if (slot === undefined) { encode.push(y); continue; }
-      taken.add(slot);
+    const plan: [number, number][] = [];
+    for (let i = 0; i < pending.length; i++) {
+      const y = pending[i]!, mine = value(y);
+      let slot = first.get(wanted[i]!) ?? -1;
+      while (slot !== -1 && (taken[slot] === 1 || !this.same(held[slot]!, mine))) slot = next[slot]!;
+      // encoded: the second field holds its place in `pending` until a slot is picked for it
+      if (slot === -1) { plan.push([y, i]); continue; }
+      taken[slot] = 1;
       this.slots[y] = slot;
+      kept?.(y, held[slot]!);
     }
-    const left = free.filter((slot) => !taken.has(slot));
-    const plan: [number, number][] = encode.sort((a, b) => a - b).map((y, i) => [y, left[i]!]);
-    for (const [y, slot] of plan) {
+    plan.sort((a, b) => a[0] - b[0]);
+    let k = 0;
+    for (const entry of plan) {
+      while (taken[free[k]!] === 1) k++;
+      const slot = free[k++]!, [y, at] = entry;
+      entry[1] = slot;
       this.slots[y] = slot;
-      this.written[slot] = changed.get(y)!;
+      held[slot] = value(y);
+      hashes[slot] = wanted[at]!;
     }
     return plan;
   }
 
   /** nothing any slot holds can be taken over: the atlas or the buffers started over */
-  reset(): void { this.written.fill(null); }
+  reset(): void { this.held.fill(undefined); }
 }
 
 /**

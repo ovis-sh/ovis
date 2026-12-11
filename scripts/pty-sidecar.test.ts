@@ -8,6 +8,7 @@ import { architectures, assetFile, crateTree, expectedArchitectures, install, OV
 import { parseWorkflow, runScript } from "./shell-workflow-rules.ts";
 import { tagTree } from "./tag-tree.ts";
 import { generateKeyPair, PTY_ASSETS, SERVER_PLATFORMS, releaseFile, DIST_ARCHIVE, signManifest, writeManifest, RELEASE_PUBLIC_KEY } from "./server-manifest.ts";
+import { testGitEnv } from "./test-git.ts";
 
 const version = (JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as { version: string }).version;
 const HOST = "#!/bin/sh\nprintf 'pty-sidecar: usage: fixture\\n' >&2\nexit 2\n";
@@ -491,7 +492,7 @@ describe("crateTree", () => {
   it("refuses crate sources that differ from HEAD", () => {
     const repo = mkdtempSync(join(tmpdir(), "ovis-pty-sidecar-git-"));
     try {
-      const git = (...args: string[]) => expect(Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo }).exitCode).toBe(0);
+      const git = (...args: string[]) => expect(Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, env: testGitEnv() }).exitCode).toBe(0);
       git("init", "-q");
       mkdirSync(join(repo, "crates/pty-sidecar/src"), { recursive: true });
       writeFileSync(join(repo, "crates/pty-sidecar/src/main.rs"), "fn main() {}\n");

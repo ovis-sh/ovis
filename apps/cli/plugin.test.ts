@@ -18,6 +18,7 @@ import { profileGroups } from "../host/herdr-host/herdr-discovery.ts";
 import { decodeOffer, encodeOffer } from "../../packages/mux/relay-offer.ts";
 import { writeSaved } from "../desktop/src/children.ts";
 import { processStartSync } from "../../packages/protocol/desktop-process.ts";
+import { testGitEnv } from "../../scripts/test-git.ts";
 import { recordDesktopListener } from "../host/services/desktop-listener.ts";
 
 const ROOT = join(import.meta.dir, "../..");
@@ -225,8 +226,8 @@ describe("the version status names", () => {
     const root = join(scratch, "checkout");
     mkdirSync(root);
     writeFileSync(join(root, "package.json"), JSON.stringify({ version }));
-    Bun.spawnSync(["git", "init", "-q", root]);
-    Bun.spawnSync(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: root });
+    Bun.spawnSync(["git", "init", "-q", root], { env: testGitEnv() });
+    Bun.spawnSync(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: root, env: testGitEnv() });
     return root;
   }
 

@@ -4,6 +4,7 @@ import { unitHerdrOnly } from "../../../../scripts/test-herdr.ts";
 import { bounded, relayConnection, relayDevice, relayFixture, TestClock } from "../../../host/relay/test-helpers.ts";
 import type { SuiteNotice } from "../../../../packages/crypto/suite-record.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
+import type { RelayChannelOptions } from "../lib/relay/channel.ts";
 import { openRelayTransport, type RelayTransport } from "../lib/relay/transport.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { installOtherPcs, OtherPcs, otherPcId, type OtherPcTransport } from "../lib/relay/otherPcs.ts";
@@ -38,7 +39,7 @@ async function relayWith(notice: SuiteNotice) {
   const connections: Awaited<ReturnType<typeof relayConnection>>[] = [];
   const transport = await openRelayTransport(offer, {
     clock,
-    openChannel: async (_offer, config = {}) => {
+    openChannel: async (_offer, configGiven?: RelayChannelOptions) => { const config = configGiven ?? {};
       const connection = await relayConnection(app, {});
       connections.push(connection);
       await connection.auth(device);

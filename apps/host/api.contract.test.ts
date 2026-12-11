@@ -54,6 +54,24 @@ import { setFilePoolOptions } from "./platform/file-pool.ts";
 import { SLEEP } from "../../scripts/fixtures/sleep.ts";
 import { ClaudeSubagentStatus } from "./agents/claude/claude-subagent-status.ts";
 import { closeTestWorkspaces } from "../../scripts/test-herdr.ts";
+import { committedRepo } from "../../scripts/test-git.ts";
+
+/** forwards and adapters of the tunnels a test opened (tunnelTo), ended after it */
+const tunnels: (() => void)[] = [];
+afterEach(() => { for (const stop of tunnels.splice(0)) stop(); });
+
+/** the app's tunnel to a bridge that registered itself here: through its protected channel, as MachineManager reaches it */
+async function tunnelTo(registered: BridgeDescriptor): Promise<{ endpoint: { url: string; token: string }; close(): void }> {
+  const stops: (() => void)[] = [];
+  const ssh = { whenClosed: (stop: () => void) => stops.push(stop), forward: async (local: number, remote: number) => {
+    const forward = tcpForward(local, remote);
+    stops.push(() => forward.stop());
+    return { listening: () => true, close: async () => { forward.stop(); } };
+  } } as unknown as SshConnection;
+  const close = () => { for (const stop of stops.splice(0)) stop(); };
+  tunnels.push(close);
+  return { endpoint: await provenTunnel(ssh, registered), close };
+}
 
 /** forwards and adapters of the tunnels a test opened (tunnelTo), ended after it */
 const tunnels: (() => void)[] = [];
@@ -2262,12 +2280,7 @@ describe("workspace and discovery endpoints", () => {
   }, 20_000);
 
   it("pushes session-changed when a tab, workspace or worktree create answers, not after the collector's debounce", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "ovis-create-push-"));
-    const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" });
-    expect(git("init", "-q", "-b", "main").exitCode).toBe(0);
-    writeFileSync(join(repo, "README.md"), "create push fixture\n");
-    expect(git("add", "README.md").exitCode).toBe(0);
-    expect(git("commit", "-q", "-m", "fixture").exitCode).toBe(0);
+    const { repo } = committedRepo("ovis-create-push-");
     const socket = await RecordingSocket.connect(`ws://localhost:${server.port}/ws`);
     const owned: string[] = [];
     const ownPanes: string[] = [];
@@ -2347,12 +2360,7 @@ describe("workspace and discovery endpoints", () => {
 
   it("creates a worktree of an owned repository as a grouped workspace, lists it, and opens it again", async () => {
     // a repository with one commit: a worktree needs a branch to start from
-    const repo = mkdtempSync(join(tmpdir(), "ovis-worktree-"));
-    const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" });
-    expect(git("init", "-q", "-b", "main").exitCode).toBe(0);
-    writeFileSync(join(repo, "README.md"), "worktree fixture\n");
-    expect(git("add", "README.md").exitCode).toBe(0);
-    expect(git("commit", "-q", "-m", "fixture").exitCode).toBe(0);
+    const { repo } = committedRepo("ovis-worktree-");
     const parent = await workspaceCreate({ cwd: repo, label: "ovis-test-worktree-parent" });
     const owned = [parent.workspace.workspace_id];
     const checkouts = `${repo}-checkouts`;
@@ -2458,12 +2466,7 @@ describe("workspace and discovery endpoints", () => {
   });
 
   it("starts a worktree asked from a workspace on a linked checkout at the repository's own workspace", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "ovis-worktree-linked-"));
-    const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" });
-    expect(git("init", "-q", "-b", "main").exitCode).toBe(0);
-    writeFileSync(join(repo, "README.md"), "worktree fixture\n");
-    expect(git("add", "README.md").exitCode).toBe(0);
-    expect(git("commit", "-q", "-m", "fixture").exitCode).toBe(0);
+    const { repo, git } = committedRepo("ovis-worktree-linked-");
     const checkouts = `${repo}-checkouts`;
     // a checkout git made, opened as a plain workspace: herdr does not mark it as a worktree
     expect(git("worktree", "add", "-q", "-b", "ovis-test-linked", join(checkouts, "linked")).exitCode).toBe(0);
