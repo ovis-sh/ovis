@@ -7,7 +7,8 @@ import { GLYPH_FLOATS, GLYPH_FRAGMENT, GLYPH_VERTEX, RECT_FLOATS, RECT_FRAGMENT,
 export const PASSES = ["under", "glyphs", "over"] as const;
 export type Pass = (typeof PASSES)[number];
 /** instances one grid row may hold in each pass: a background and a glyph a cell, an underline and a strike a cell */
-export const PER_CELL: Readonly<Record<Pass, number>> = { under: 1, glyphs: 1, over: LINES_PER_CELL };
+/** a row's background pass holds a background a cell and the selection's one rectangle: two a column is room for both */
+export const PER_CELL: Readonly<Record<Pass, number>> = { under: 2, glyphs: 1, over: LINES_PER_CELL };
 const FLOATS: Readonly<Record<Pass, number>> = { under: RECT_FLOATS, glyphs: GLYPH_FLOATS, over: RECT_FLOATS };
 
 /**

@@ -225,6 +225,36 @@ await withDemoBrowser({
     await page.context().close();
   }
   {
+    // a selection looks the same drawn by WebGL2 as by DOM: the same cells take the selection's colour (a cell's own
+    // background gives way to it), and the selected text keeps the same readable ink
+    const selectionLook = async (renderer: string): Promise<{ redCell: number[]; blankCell: number[]; outside: number[]; ink: number[] }> => {
+      const page = await open(browser, port, prefix, renderer);
+      assert.equal(await kind(page), renderer, `selection parity: the pane draws with ${renderer}`);
+      await print(page, "\x1b[2J\x1b[H\x1b[48;2;255;0;0mRR\x1b[0m sel EEEE here\r\n", "PARITY");
+      const from = await cellPoint(page, 0, 0, 0.25), to = await cellPoint(page, 21, 0);
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 6 });
+      await page.mouse.up();
+      await twoFrames(page);
+      const blankCell = centre(await cellPixels(page, 19, 0));
+      // the ink of a selected letter: its pixel farthest from the selection's colour
+      const letter = await cellPixels(page, 8, 0);
+      const distance = (pixel: number[]): number => pixel.reduce((sum, value, i) => sum + Math.abs(value - blankCell[i]!), 0);
+      const ink = letter.reduce((best, pixel) => (distance(pixel) > distance(best) ? pixel : best), letter[0]!);
+      const look = { redCell: centre(await cellPixels(page, 0, 0)), blankCell, outside: centre(await cellPixels(page, 30, 0)), ink };
+      await page.context().close();
+      return look;
+    };
+    const dom = await selectionLook("dom"), gl = await selectionLook("webgl2");
+    const near = (a: number[], b: number[], tolerance: number): boolean => a.every((value, i) => Math.abs(value - b[i]!) <= tolerance);
+    assert.ok(near(gl.blankCell, dom.blankCell, 3), `selection parity: a selected blank cell (${gl.blankCell.join(",")} vs DOM ${dom.blankCell.join(",")})`);
+    assert.ok(near(gl.redCell, dom.redCell, 3), `selection parity: a selected red cell takes the selection's colour (${gl.redCell.join(",")} vs DOM ${dom.redCell.join(",")})`);
+    assert.ok(near(gl.outside, dom.outside, 3), `selection parity: a cell outside the selection (${gl.outside.join(",")} vs DOM ${dom.outside.join(",")})`);
+    assert.ok(near(gl.ink, dom.ink, 48), `selection parity: selected text keeps its readable ink over the selection (${gl.ink.join(",")} vs DOM ${dom.ink.join(",")})`);
+    console.log(`PASS WebGL2 selection parity with DOM: blank ${gl.blankCell.join(",")}, red ${gl.redCell.join(",")}, outside ${gl.outside.join(",")}, ink ${gl.ink.join(",")} vs DOM ${dom.ink.join(",")}`);
+  }
+  {
     const page = await open(browser, port, prefix, null);
     assert.equal(await kind(page), "dom", "unforced: the same software GPU draws with DOM");
     assert.equal(await page.locator("canvas.ghostty-backdrop, .pane-canvas.has-backdrop").count(), 0, "unforced: no backdrop");

@@ -117,7 +117,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
   let gpuSlots = new RowSlots(0);
   /** the runs and selection each row was last given a slot for: a row that still has both is not looked at again */
   const seen: ({ readonly runs: readonly GhosttyRun[] | null; readonly sel: string } | undefined)[] = [];
-  let edgeWritten: { readonly runs: readonly GhosttyRun[] | null; readonly epoch: number; readonly pane: PaneBuffers } | null = null;
+  let edgeWritten: { readonly runs: readonly GhosttyRun[] | null; readonly sel: string; readonly epoch: number; readonly pane: PaneBuffers } | null = null;
   let places = new Float32Array(0);
   /** grid row to mirror row element, by the row's text */
   let textSlots = new RowSlots(0);
@@ -182,6 +182,13 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     const colors = palette();
     const left = (x: number): number => Math.round(x * grid.cellW * dpr);
     const line = Math.max(1, Math.round(dpr));
+    // the selection under the row's text, one rectangle over its columns in the selection's colour, as the DOM selection
+    // layer draws it (layers.ts paintSelection); a selected cell leaves its own background out (cellPaint)
+    if (selected !== null && selected[1] > selected[0]) {
+      const [r, g, b, a] = rgba(style.theme?.selectionBackground ?? colors.foreground);
+      const x0 = left(selected[0]), x1 = left(Math.min(selected[1], cols));
+      if (x1 > x0) { under.push4(x0, 0, x1 - x0, -1); under.push4(r, g, b, a); }
+    }
     for (const run of runs ?? []) {
       let x = run.x;
       for (const cell of run.cells) {
@@ -284,9 +291,11 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     const height = Math.round(grid.cellH * dpr);
     // the row's baseline as its line box puts it: the font's line box centred in the cell's height
     const baseline = Math.round((grid.cellH * dpr - atlas.glyphHeight) / 2) + atlas.baselinePx;
-    if (!edgeWritten || edgeWritten.runs !== edgeRuns || edgeWritten.epoch !== atlas.epoch || edgeWritten.pane !== target) {
-      writeRow(target, grid.rows, edgeRuns, null, height, atlas, dpr, baseline);
-      edgeWritten = { runs: edgeRuns, epoch: atlas.epoch, pane: target };
+    // the row over the first shows its strip of the selection too while the view sits between rows (paintSelection)
+    const edgeSel = showEdge ? selKey(-1) : "";
+    if (!edgeWritten || edgeWritten.runs !== edgeRuns || edgeWritten.sel !== edgeSel || edgeWritten.epoch !== atlas.epoch || edgeWritten.pane !== target) {
+      writeRow(target, grid.rows, edgeRuns, showEdge ? lastSelection(-1) : null, height, atlas, dpr, baseline);
+      edgeWritten = { runs: edgeRuns, sel: edgeSel, epoch: atlas.epoch, pane: target };
     }
     const changed = new Map<number, string>();
     for (let y = 0; y < grid.rows; y++) {
