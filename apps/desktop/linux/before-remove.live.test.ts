@@ -6,8 +6,9 @@ import { coreFolder, IsolatedCore, isolatedHcEnv, pidAlive, stoppedCleanly } fro
 /**
  * The .deb's prerm (before-remove.sh) against a real hc, as root runs it for the user who removed the package with
  * pkexec: getent and runuser are stand-ins that name a scratch account whose home is the test's own and run the user's
- * part in place, with the runtime folder of the test's core (the account's /run/user is never reached). The core
- * listens where the app's own does for that account: session `ovis`, no HC_SOCKET. Runs where OVIS_TEST_HC_BIN names an hc.
+ * part in place, with the runtime folder of the test's cores (the account's /run/user is never reached). The app's data
+ * folder is `~/.config/Ovis` of that home: its copy of hc, and the hc-session file naming the session it runs on.
+ * Runs where OVIS_TEST_HC_BIN names an hc.
  */
 const bin = process.env["OVIS_TEST_HC_BIN"];
 
@@ -17,29 +18,32 @@ const UID = "4000000";
 const WAIT_MS = 10_000;
 const TEST_MS = 60_000;
 
-interface Folder {
+interface Account {
   root: string;
-  env: Record<string, string>;
-  /** where the app keeps its copy of hc for this account (`<userData>/bin`) */
+  /** the app's data folder (`<userData>`) */
+  data: string;
+  /** the app's copy of hc there */
   copy: string;
+  /** a core's environment on hc session `session` of this account, listening at `socket` (by default that session's own) */
+  core(session: string, socket?: string): { root: string; env: Record<string, string> };
+  /** where hc puts session `session`'s socket for this account */
+  socketOf(session: string): string;
 }
 
-/** a core folder of the test's own whose core is the app's session for the scratch account */
-function folder(): Folder {
+/** a scratch account whose app recorded `recorded` as its session (null: no hc-session file), with the app's copy of hc */
+function account(recorded: string | null, copy: "real" | { asked: string } = "real"): Account {
   const { root } = coreFolder();
-  const env = isolatedHcEnv(root, { HC_SESSION: "ovis", HC_SOCKET: join(root, "run", "herdr-core", "ovis.sock") });
-  mkdirSync(dirname(env.HC_SOCKET), { recursive: true, mode: 0o700 });
-  const copy = join(root, "home", ".config", "Ovis", "bin", "herdr-core");
-  mkdirSync(dirname(copy), { recursive: true });
-  return { root, env, copy };
-}
-
-/** a core folder of its own for a core on another session, listening at `socket` under it */
-function otherFolder(session: string, socket: (root: string) => string): { root: string; env: Record<string, string> } {
-  const { root } = coreFolder();
-  const env = isolatedHcEnv(root, { HC_SESSION: session, HC_SOCKET: socket(root) });
-  mkdirSync(dirname(env.HC_SOCKET), { recursive: true, mode: 0o700 });
-  return { root, env };
+  const data = join(root, "home", ".config", "Ovis");
+  const app = join(data, "bin", "herdr-core");
+  mkdirSync(dirname(app), { recursive: true });
+  mkdirSync(join(root, "run", "herdr-core"), { recursive: true, mode: 0o700 });
+  if (copy === "real") {
+    copyFileSync(bin!, app);
+    chmodSync(app, 0o755);
+  } else executable(app, `#!/bin/sh\necho "$*" >> '${copy.asked}'\nexec '${bin}' "$@"\n`);
+  if (recorded !== null) writeFileSync(join(data, "hc-session"), `${recorded}\n`);
+  const socketOf = (session: string) => join(root, "run", "herdr-core", `${session}.sock`);
+  return { root, data, copy: app, socketOf, core: (session, socket = socketOf(session)) => ({ root, env: isolatedHcEnv(root, { HC_SESSION: session, HC_SOCKET: socket }) }) };
 }
 
 function executable(path: string, text: string): void {
@@ -47,15 +51,10 @@ function executable(path: string, text: string): void {
   chmodSync(path, 0o755);
 }
 
-/** an hc at `path` that writes each command it is asked to `asked`, then runs the real one at `real` */
-function loggingHc(path: string, real: string, asked: string): void {
-  executable(path, `#!/bin/sh\necho "$*" >> '${asked}'\nexec '${real}' "$@"\n`);
-}
-
 const askedOf = (path: string): string[] => (existsSync(path) ? readFileSync(path, "utf8").trim().split("\n") : []);
 
 /** `before-remove.sh remove` as dpkg runs it, with the scratch account's stand-ins first on PATH and `extra` in root's environment */
-async function removePackage({ root }: Folder, extra: Record<string, string> = {}): Promise<{ exit: number; out: string }> {
+async function removePackage({ root }: Account, extra: Record<string, string> = {}): Promise<{ exit: number; out: string }> {
   const stubs = join(root, "stubs");
   mkdirSync(stubs);
   executable(join(stubs, "getent"), `#!/bin/sh\n[ "$1 $2" = "passwd ${UID}" ] && echo 'ovis-test:x:${UID}:${UID}::${root}/home:/bin/sh'\n`);
@@ -80,7 +79,7 @@ function next(emitter: NodeJS.EventEmitter, event: string, what: string): Promis
  * end comes when the terminal's programs have all ended, as nothing else writes there.
  */
 async function terminalOf(core: IsolatedCore, root: string): Promise<{ ended: Promise<void> }> {
-  const fifo = join(root, "terminal.fifo");
+  const fifo = join(root, `terminal-${core.pids[0]}.fifo`);
   expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
   const reader = createReadStream(fifo);
   reader.resume();
@@ -93,6 +92,11 @@ async function terminalOf(core: IsolatedCore, root: string): Promise<{ ended: Pr
   return { ended };
 }
 
+/** the pid that answers on `core`'s socket now: a stopped core would leave status to start a new one, with another pid */
+async function answering(core: IsolatedCore): Promise<number> {
+  return (JSON.parse((await core.hc(["server", "status", "--json"])).out) as { pid: number }).pid;
+}
+
 describe.skipIf(!bin || process.platform !== "linux")("removing the .deb, against a real hc", () => {
   const cores: IsolatedCore[] = [];
   const roots: string[] = [];
@@ -100,18 +104,23 @@ describe.skipIf(!bin || process.platform !== "linux")("removing the .deb, agains
 
   afterEach(async () => {
     for (const child of children.splice(0)) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    const reports = await Promise.all(cores.splice(0).map((core) => core.stop()));
+    const reports = [];
+    for (const core of cores.splice(0)) reports.push(await core.stop());
     for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
     expect(reports.filter((report) => !stoppedCleanly(report))).toEqual([]);
   });
 
-  it("stops the core on the app's session, and the terminals in it end", async () => {
-    const place = folder();
-    copyFileSync(bin!, place.copy);
-    chmodSync(place.copy, 0o755);
-    const core = new IsolatedCore(place.copy, place);
+  async function started(at: { root: string; env: Record<string, string> }, program = bin!): Promise<IsolatedCore> {
+    const core = new IsolatedCore(program, at);
     cores.push(core);
     await core.start();
+    return core;
+  }
+
+  it.each(["ovis", "ost"])("stops the core of the session the app recorded (%s), and the terminals in it end", async (session) => {
+    const place = account(session);
+    roots.push(place.root);
+    const core = await started(place.core(session), place.copy);
     const terminal = await terminalOf(core, place.root);
 
     const removed = await removePackage(place);
@@ -120,70 +129,89 @@ describe.skipIf(!bin || process.platform !== "linux")("removing the .deb, agains
     await terminal.ended;
   }, TEST_MS);
 
-  it("leaves cores on other sessions running: a custom one, the default one, and one a configured or inherited socket names", async () => {
-    const place = folder();
+  it("stops nothing while hc's config names a socket of its own, the app's core and that socket's core alike", async () => {
+    const place = account("ovis");
     roots.push(place.root);
-    copyFileSync(bin!, place.copy);
-    chmodSync(place.copy, 0o755);
-    const others = [
-      otherFolder("work", (root) => join(root, "run", "herdr-core", "work.sock")),
-      otherFolder("dflt", (root) => join(root, "run", "herdr-core", "default.sock")),
-      otherFolder("named", (root) => join(root, "run", "named.sock")),
-    ].map((at) => new IsolatedCore(bin!, at));
-    cores.push(...others);
-    for (const core of others) await core.start();
-    const named = others[2]!;
-    // hc's own config for the account names that core's socket, and so does an HC_SOCKET in root's environment
+    const own = await started(place.core("ovis"), place.copy);
+    // in a folder of its own: each core's stop removes its folder
+    const { root: elsewhere } = coreFolder();
+    const named = await started({ root: elsewhere, env: isolatedHcEnv(elsewhere, { HC_SESSION: "work", HC_SOCKET: join(elsewhere, "run", "named.sock") }) });
     mkdirSync(join(place.root, "home", ".config", "herdr-core"), { recursive: true });
     writeFileSync(join(place.root, "home", ".config", "herdr-core", "config.toml"), `socket = "${named.socket}"\n`);
-    const pids = others.map((core) => core.pids[0]!);
+    const pids = [own.pids[0], named.pids[0]];
 
     const removed = await removePackage(place, { HC_SOCKET: named.socket });
 
-    const answering = await Promise.all(others.map(async (core) => (JSON.parse((await core.hc(["server", "status", "--json"])).out) as { pid: number }).pid));
-    expect({ exit: removed.exit, alive: pids.map(pidAlive), answering }).toEqual({ exit: 0, alive: [true, true, true], answering: pids });
+    expect({ exit: removed.exit, alive: pids.map((pid) => pidAlive(pid!)), answering: [await answering(own), await answering(named)] }).toEqual({ exit: 0, alive: [true, true], answering: pids });
+  }, TEST_MS);
+
+  it("stops nothing when the core listening at the app's session's address serves another session", async () => {
+    const place = account("ovis");
+    roots.push(place.root);
+    // a core of session `work` that was told to listen where `ovis` would
+    const foreign = await started(place.core("work", place.socketOf("ovis")));
+    const pid = foreign.pids[0];
+
+    const removed = await removePackage(place);
+
+    expect({ exit: removed.exit, alive: pidAlive(pid!), answering: await answering(foreign) }).toEqual({ exit: 0, alive: true, answering: pid });
+  }, TEST_MS);
+
+  it.each([["default", "default"], ["no hc-session file", null]] as const)("stops nothing for an install on %s, even with an ovis core running", async (_, recorded) => {
+    const place = account(recorded);
+    roots.push(place.root);
+    const core = await started(place.core("ovis"), place.copy);
+    const pid = core.pids[0];
+
+    const removed = await removePackage(place);
+
+    expect({ exit: removed.exit, alive: pidAlive(pid!), answering: await answering(core) }).toEqual({ exit: 0, alive: true, answering: pid });
   }, TEST_MS);
 
   it("asks hc nothing, so starts and stops no core, when the app's session has only a stale socket", async () => {
-    const place = folder();
+    const asked = join(tmpFolder(), "asked");
+    const place = account("ovis", { asked });
     roots.push(place.root);
-    const asked = join(place.root, "asked");
-    loggingHc(place.copy, bin!, asked);
+    const socket = place.socketOf("ovis");
     // a listener on the session's socket, killed so that its socket file stays behind
-    const listener = Bun.spawn([process.execPath, "-e", `require("net").createServer().listen(process.argv[1], () => console.log("up"))`, place.env.HC_SOCKET], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+    const listener = Bun.spawn([process.execPath, "-e", `require("net").createServer().listen(process.argv[1], () => console.log("up"))`, socket], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
     children.push(listener);
-    const reader = listener.stdout.getReader();
-    expect(new TextDecoder().decode((await reader.read()).value)).toBe("up\n");
+    expect(new TextDecoder().decode((await listener.stdout.getReader().read()).value)).toBe("up\n");
     listener.kill("SIGKILL");
     await listener.exited;
 
     const removed = await removePackage(place);
 
-    const socketLeft = existsSync(place.env.HC_SOCKET);
-    const listening = readFileSync("/proc/net/unix", "latin1").split("\n").some((line) => line.endsWith(` ${place.env.HC_SOCKET}`));
+    const listening = readFileSync("/proc/net/unix", "latin1").split("\n").some((line) => line.endsWith(` ${socket}`));
     if (listening) {
-      const left = new IsolatedCore(bin!, place);
+      const left = new IsolatedCore(bin!, place.core("ovis"));
       await left.adopt();
       cores.push(left);
     }
-    expect({ exit: removed.exit, asked: askedOf(asked), socketLeft, listening }).toEqual({ exit: 0, asked: [], socketLeft: true, listening: false });
+    expect({ exit: removed.exit, asked: askedOf(asked), socketLeft: existsSync(socket), listening }).toEqual({ exit: 0, asked: [], socketLeft: true, listening: false });
   }, TEST_MS);
 
   it("asks hc nothing, so starts no core, when nothing is on the app's session", async () => {
-    const place = folder();
+    const asked = join(tmpFolder(), "asked");
+    const place = account("ovis", { asked });
     roots.push(place.root);
-    const asked = join(place.root, "asked");
-    loggingHc(place.copy, bin!, asked);
 
     const removed = await removePackage(place);
 
-    const socketLeft = existsSync(place.env.HC_SOCKET);
+    const socketLeft = existsSync(place.socketOf("ovis"));
     // a core the removal started is stopped here, through the helper that proves each pid before it ends it
     if (socketLeft) {
-      const left = new IsolatedCore(bin!, place);
+      const left = new IsolatedCore(bin!, place.core("ovis"));
       await left.adopt();
       cores.push(left);
     }
     expect({ exit: removed.exit, asked: askedOf(asked), socketLeft }).toEqual({ exit: 0, asked: [], socketLeft: false });
   }, TEST_MS);
+
+  /** a folder of the test's own outside the account's, for what the logging copy writes */
+  function tmpFolder(): string {
+    const { root } = coreFolder();
+    roots.push(root);
+    return root;
+  }
 });
