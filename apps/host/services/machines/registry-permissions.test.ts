@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -121,6 +122,27 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     const empty = pc();
     writeFileSync(empty.file, "", { mode: 0o600 });
     expect(await read(empty.home)).toBe(registryUnsafe(empty.file));
+  });
+
+  it("refuses a registration that names no slot (no socket_path), naming it, so it shadows nothing as an empty one", async () => {
+    for (const body of ["{}", JSON.stringify({ port: 31030, token: "a".repeat(64) }), JSON.stringify({ socket_path: "" })]) {
+      const { home, file } = pc();
+      writeFileSync(file, body, { mode: 0o600 });
+      expect(await read(home)).toBe(registryUnsafe(file));
+    }
+  });
+
+  it("reads from the folder older releases used only the files of the sockets it is asked for", async () => {
+    const { home } = pc();
+    const old = join(home, ".config", "herdr-web-ui", "bridges");
+    mkdirSync(old, { recursive: true });
+    const name = (socket: string) => `${createHash("sha256").update(socket).digest("hex")}.json`;
+    for (const socket of ["/a", "/b"]) writeFileSync(join(old, name(socket)), JSON.stringify({ port: 1, token: "a".repeat(64), socket_path: socket }));
+    let said = "";
+    const at = { run: async (script: string) => (said = await Bun.$`sh -c ${script}`.env({ ...process.env, HOME: home }).nothrow().text()) } as unknown as SshConnection;
+    const found = await posixHost.legacyDescriptors(at, ["/a"]);
+    expect(found.map((descriptor) => descriptor.socket_path)).toEqual(["/a"]);
+    expect(said.split("\n").filter((line) => line.startsWith("BODY ")).map((line) => line.split(" ")[1])).toEqual([join(old, name("/a"))]);
   });
 
   it("takes a readable, empty bridges folder for an empty registry", async () => {

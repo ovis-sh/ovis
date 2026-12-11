@@ -337,19 +337,23 @@ function asSshSession(home: string): Record<string, string | undefined> {
   return { ...rest, USERPROFILE: home };
 }
 
-it.skipIf(!onWindows)("reads the old folder's registrations only as regular files, 16 KiB and a byte at most each", async () => {
+it.skipIf(!onWindows)("reads the old folder's registrations only as regular files, 16 KiB and a byte at most each, and only of the sockets asked for", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-legacy-")));
   let said = "";
   const run = async (script: string) => (said = await Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env(asSshSession(home)).nothrow().text());
   try {
     const legacy = join(home, ".config", "herdr-web-ui", "bridges");
     mkdirSync(legacy, { recursive: true });
-    writeFileSync(join(legacy, "a1.json"), JSON.stringify({ port: 1, token: "a".repeat(64), socket_path: "a" }));
-    writeFileSync(join(legacy, "big.json"), "x".repeat(20_000));
-    writeFileSync(join(home, "elsewhere.json"), JSON.stringify({ port: 2, token: "b".repeat(64), socket_path: "b" }));
-    symlinkSync(join(home, "elsewhere.json"), join(legacy, "linked.json"), "file");
-    const found = await windowsHost.legacyDescriptors({ runPowerShell: run } as unknown as SshConnection);
+    const name = (socket: string) => `${createHash("sha256").update(socket).digest("hex")}.json`;
+    writeFileSync(join(legacy, name("a")), JSON.stringify({ port: 1, token: "a".repeat(64), socket_path: "a" }));
+    writeFileSync(join(legacy, name("big")), "x".repeat(20_000));
+    writeFileSync(join(home, "elsewhere.json"), JSON.stringify({ port: 2, token: "b".repeat(64), socket_path: "linked" }));
+    symlinkSync(join(home, "elsewhere.json"), join(legacy, name("linked")), "file");
+    // one of a socket not asked for is never read
+    writeFileSync(join(legacy, name("other")), JSON.stringify({ port: 3, token: "c".repeat(64), socket_path: "other" }));
+    const found = await windowsHost.legacyDescriptors({ runPowerShell: run } as unknown as SshConnection, ["a", "big", "linked"]);
     expect(found.map((descriptor) => descriptor.socket_path)).toEqual(["a"]);
+    expect(said.includes(name("other"))).toBe(false);
     const sizes = said.split(/\r?\n/).filter((line) => line.startsWith("BODY ")).map((line) => Buffer.from(line.slice(line.lastIndexOf(" ") + 1), "base64").byteLength);
     expect(Math.max(...sizes)).toBeLessThanOrEqual(16 * 1024 + 1);
   } finally {

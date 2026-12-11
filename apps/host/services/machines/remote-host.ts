@@ -133,10 +133,11 @@ export interface RemoteHost {
   discoverSessions?(ssh: SshConnection, inspection: HostInspection): Promise<FoundHerdrSession[]>;
   descriptors(ssh: SshConnection): Promise<BridgeDescriptor[]>;
   /**
-   * The registrations in the folder older releases used (bridge.ts legacyRegistry), with no more checks than they had (a
-   * file, not a link): read only as the fallback (bridge-proof.ts legacyRegistrations), each marked `legacy`.
+   * The registrations in the folder older releases used (bridge.ts legacyRegistry) for `sockets` alone, each read from the
+   * one file its socket names there (legacyName), with no more checks than they had (a file, not a link): read only as the
+   * fallback (legacyRegistrations), each marked `legacy`. No other file there is read.
    */
-  legacyDescriptors(ssh: SshConnection): Promise<BridgeDescriptor[]>;
+  legacyDescriptors(ssh: SshConnection, sockets: readonly string[]): Promise<BridgeDescriptor[]>;
 }
 
 /**
@@ -206,8 +207,12 @@ ovis_os=${platform.startsWith("darwin") ? "Darwin" : "Linux"}
 if ovis_home_ok; then ovis_p=$ovis_home; for ovis_c in .ovis bridges; do ovis_q="$ovis_p/$ovis_c"; if test -L "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; test -e "$ovis_q" || mkdir "$ovis_q" 2>/dev/null; if test -L "$ovis_q" || ! test -d "$ovis_q" || ! ovis_ok "$(ovis_pathstat "$ovis_q")" "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; ovis_p=$ovis_q; done; fi
 test -z "$ovis_stop"`;
 
-/** the old folder's registrations with today's checks (a file, not a link), for the fallback alone */
-const POSIX_LEGACY = String.raw`for f in "$HOME/.config/herdr-web-ui/bridges/"*.json; do test -f "$f" && test ! -L "$f" || continue; printf 'BODY %s %s\n' "$f" "$(head -c 16385 "$f" | base64 | tr -d '\n')"; done`;
+/** The file a socket's registration has in the folder older releases used, as bridge.ts legacyDescriptorPath names it. */
+const legacyName = (socket: string): string => `${createHash("sha256").update(socket).digest("hex")}.json`;
+
+/** the old folder's registrations of these sockets alone, with today's checks (a file, not a link), for the fallback alone */
+const posixLegacy = (sockets: readonly string[]): string =>
+  `for n in ${sockets.map(legacyName).join(" ")}; do f="$HOME/.config/herdr-web-ui/bridges/$n"; test -f "$f" && test ! -L "$f" || continue; printf 'BODY %s %s\\n' "$f" "$(head -c 16385 "$f" | base64 | tr -d '\\n')"; done`;
 
 const DISCOVERY_OUTPUT_BYTES = 256 * 1024;
 
@@ -238,7 +243,8 @@ function parseDescriptors(lines: string[]): BridgeDescriptor[] {
   // one there that is too big or not a registration is refused with its path: an older one must never stand in for it.
   // A registration in the strict folder never passes for one of the old folder's.
   return bodies(lines).map(({ path, descriptor }) => {
-    if (!descriptor) throw new RegistryUnsafe(path);
+    // and one that names no slot (no socket_path) would shadow nothing while passing for a registration
+    if (!descriptor || typeof descriptor.socket_path !== "string" || descriptor.socket_path === "") throw new RegistryUnsafe(path);
     delete descriptor.legacy;
     return descriptor;
   });
@@ -338,8 +344,8 @@ export const posixHost: RemoteHost = {
   async descriptors(ssh) {
     return parseDescriptors((await ssh.run(POSIX_REGISTRATIONS)).split("\n"));
   },
-  async legacyDescriptors(ssh) {
-    return parseLegacy((await ssh.run(POSIX_LEGACY)).split("\n"));
+  async legacyDescriptors(ssh, sockets) {
+    return sockets.length ? parseLegacy((await ssh.run(posixLegacy(sockets))).split("\n")) : [];
   },
 };
 
@@ -395,10 +401,11 @@ foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c};$s=Get
 if($ovisDir){try{$fl=@(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force -ea Stop)}catch{$fl=@();Write-Output "UNSAFE $ovisDir"};foreach($f in $fl){$b=$null;$fs=$null;try{if(-not($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){$fs=[IO.File]::Open($f.FullName,'Open','Read','Read');if(Test-OvisOwnerOnly $fs.GetAccessControl() 1){$n=[Math]::Min($fs.Length,16385);$b=New-Object byte[] $n;[void]$fs.Read($b,0,$n)}}}catch{$b=$null}finally{if($fs){$fs.Dispose()}};if($null -eq $b){Write-Output "UNSAFE $($f.FullName)";break};Write-Output ('BODY '+$f.FullName+' '+[Convert]::ToBase64String($b))}};Write-Output ''`;
 
 /**
- * The old folder's registrations with today's checks, for the fallback alone: regular files only (no reparse point), each
- * read through one handle, 16 KiB and a byte at most, so the app tells one too big without the PC reading all of it.
+ * The old folder's registrations of these sockets alone (legacyName), with today's checks, for the fallback alone: regular
+ * files only (no reparse point), each read through one handle, 16 KiB and a byte at most, so the app tells one too big
+ * without the PC reading all of it.
  */
-const WINDOWS_LEGACY = `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json -File -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { $fs = $null; try { $fs = [IO.File]::OpenRead($_.FullName); $n = [Math]::Min($fs.Length, 16385); $b = New-Object byte[] $n; [void]$fs.Read($b, 0, $n); Write-Output ('BODY ' + $_.FullName + ' ' + [Convert]::ToBase64String($b)) } catch {} finally { if ($fs) { $fs.Dispose() } } } }; Write-Output ''`;
+const windowsLegacy = (sockets: readonly string[]): string => `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { $ovisR = "${WINDOWS_REGISTRY}"; @(${sockets.map((socket) => `'${legacyName(socket)}'`).join(", ")}) | ForEach-Object { Get-Item -LiteralPath (Join-Path $ovisR $_) -Force -ErrorAction SilentlyContinue } | Where-Object { -not $_.PSIsContainer -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { $fs = $null; try { $fs = [IO.File]::OpenRead($_.FullName); $n = [Math]::Min($fs.Length, 16385); $b = New-Object byte[] $n; [void]$fs.Read($b, 0, $n); Write-Output ('BODY ' + $_.FullName + ' ' + [Convert]::ToBase64String($b)) } catch {} finally { if ($fs) { $fs.Dispose() } } } }; Write-Output ''`;
 
 /**
  * The registrations read from the folder older releases used, for the herdr sockets this connect is for (`targets`): the
@@ -412,7 +419,7 @@ export async function legacyRegistrations(ssh: SshConnection, host: Pick<RemoteH
   const known = new Set(strict.map((descriptor) => descriptor.socket_path));
   const open = new Set(targets.filter((socket) => !known.has(socket) && !pinned(socket)));
   if (open.size === 0) return [];
-  return (await host.legacyDescriptors(ssh)).filter((descriptor) => open.has(descriptor.socket_path));
+  return (await host.legacyDescriptors(ssh, [...open])).filter((descriptor) => open.has(descriptor.socket_path));
 }
 
 export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice">> = {
@@ -585,8 +592,8 @@ export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice"
   async descriptors(ssh) {
     return parseDescriptors((await ssh.runPowerShell(WINDOWS_DESCRIPTORS)).split("\n"));
   },
-  async legacyDescriptors(ssh) {
-    return parseLegacy((await ssh.runPowerShell(WINDOWS_LEGACY)).split("\n"));
+  async legacyDescriptors(ssh, sockets) {
+    return sockets.length ? parseLegacy((await ssh.runPowerShell(windowsLegacy(sockets))).split("\n")) : [];
   },
 };
 
