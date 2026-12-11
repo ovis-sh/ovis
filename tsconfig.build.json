@@ -23,7 +23,7 @@
       "path": "./packages/mux/tsconfig.bun.json"
     },
     {
-      "path": "./packages/tsconfig.web.json"
+      "path": "./packages/account/tsconfig.web.json"
     },
     {
       "path": "./packages/hc/tsconfig.bun.json"
@@ -39,6 +39,18 @@
     },
     {
       "path": "./packages/ghostty-wasm/tsconfig.bun.json"
+    },
+    {
+      "path": "./apps/telemetry"
+    },
+    {
+      "path": "./apps/push-relay"
+    },
+    {
+      "path": "./apps/relay/tsconfig.worker.json"
+    },
+    {
+      "path": "./apps/relay/tsconfig.bun.json"
     },
     {
       "path": "./apps/web/tsconfig.web.json"

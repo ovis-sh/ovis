@@ -53,6 +53,7 @@ import { omoJobTasks } from "./agents/common/omo-jobs.ts";
 import { setFilePoolOptions } from "./platform/file-pool.ts";
 import { SLEEP } from "../../scripts/fixtures/sleep.ts";
 import { ClaudeSubagentStatus } from "./agents/claude/claude-subagent-status.ts";
+import { closeTestWorkspaces } from "../../scripts/test-herdr.ts";
 
 /** forwards and adapters of the tunnels a test opened (tunnelTo), ended after it */
 const tunnels: (() => void)[] = [];
@@ -1580,7 +1581,7 @@ describe("tab to another workspace", () => {
       expect(snapshot.tabs.find((tab) => tab.tab_id === moved.tab_id)?.label).toBe("build");
       expect(snapshot.tabs.some((tab) => tab.tab_id === named.tab.tab_id)).toBe(false);
       expect(snapshot.panes.some((candidate) => candidate.pane_id === named.root_pane.pane_id)).toBe(false);
-    } finally { for (const id of open) await workspaceClose(id).catch(() => {}); }
+    } finally { await closeTestWorkspaces(open); }
   });
   it("leaves the name herdr gave a tab by its place behind, though the tab's number differs", async () => {
     const source = await workspaceCreate({ cwd: tmpdir(), label: "ovis-test-tab-place-out" });
@@ -1602,7 +1603,7 @@ describe("tab to another workspace", () => {
       // third in its new row, and unnamed there: herdr names it by that place, not by the "2" it had
       expect(row.map((tab) => tab.tab_id).indexOf(moved.tab_id)).toBe(2);
       expect(row.find((tab) => tab.tab_id === moved.tab_id)?.label).toBe("3");
-    } finally { for (const id of open) await workspaceClose(id).catch(() => {}); }
+    } finally { await closeTestWorkspaces(open); }
   });
 });
 
@@ -1981,8 +1982,10 @@ describe("workspace and discovery endpoints", () => {
   const filePath = join(workspaceDir, fileName);
 
   afterAll(async () => {
-    if (workspaceId) await herdrRpc("workspace.close", { workspace_id: workspaceId }).catch(() => undefined);
-    rmSync(workspaceDir, { recursive: true, force: true });
+    try { await closeTestWorkspaces([workspaceId]); }
+    finally {
+      rmSync(workspaceDir, { recursive: true, force: true });
+    }
   });
 
   it("lists agent kinds with required fallbacks sorted by display label", async () => {
@@ -2254,7 +2257,7 @@ describe("workspace and discovery endpoints", () => {
       expect(await changed - answered).toBeLessThan(250);
     } finally {
       socket.close();
-      if (closing) await herdrRpc("workspace.close", { workspace_id: closing.workspace.workspace_id }).catch(() => undefined);
+      if (closing) await closeTestWorkspaces([closing.workspace.workspace_id]);
     }
   }, 20_000);
 
@@ -2267,6 +2270,7 @@ describe("workspace and discovery endpoints", () => {
     expect(git("commit", "-q", "-m", "fixture").exitCode).toBe(0);
     const socket = await RecordingSocket.connect(`ws://localhost:${server.port}/ws`);
     const owned: string[] = [];
+    const ownPanes: string[] = [];
     // until no session-changed comes for 700 ms: the collector's debounced one (500 ms after herdr's event) is not the next create's
     const quiet = async (): Promise<void> => {
       const changes = () => socket.seen.filter((frame) => frame.type === "session-changed").length;
@@ -2284,7 +2288,9 @@ describe("workspace and discovery endpoints", () => {
       const response = await fetch(`${base()}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       const answered = performance.now();
       expect(response.status).toBe(200);
-      owned.push(((await response.json()) as WorkspaceCreated).workspace_id);
+      const created = (await response.json()) as WorkspaceCreated;
+      owned.push(created.workspace_id);
+      ownPanes.push(created.pane_id);
       const pushed = await changed - answered;
       await quiet();
       return pushed;
@@ -2292,6 +2298,7 @@ describe("workspace and discovery endpoints", () => {
     try {
       const parent = await workspaceCreate({ cwd: repo, label: "ovis-test-create-push" });
       owned.push(parent.workspace.workspace_id);
+      ownPanes.push(parent.root_pane.pane_id);
       await socket.waitFor((frame) => frame.type === "session-changed", "session-changed after setup", 5_000);
       await quiet();
       expect(await pushedOnAnswer("/api/tab/create", { workspace_id: parent.workspace.workspace_id })).toBeLessThan(250);
@@ -2300,11 +2307,20 @@ describe("workspace and discovery endpoints", () => {
       expect(await pushedOnAnswer("/api/worktree/create", { workspace_id: parent.workspace.workspace_id, branch: "ovis-test-create-push", path: checkout })).toBeLessThan(250);
       expect(await pushedOnAnswer("/api/worktree/open", { workspace_id: parent.workspace.workspace_id, path: checkout })).toBeLessThan(250);
     } finally {
-      socket.close();
-      for (const id of new Set(owned)) await herdrRpc("workspace.close", { workspace_id: id }).catch(() => undefined);
-      rmSync(`${repo}-checkouts`, { recursive: true, force: true });
-      rmSync(repo, { recursive: true, force: true });
+      try { await closeTestWorkspaces(owned); }
+      finally {
+        socket.close();
+        rmSync(`${repo}-checkouts`, { recursive: true, force: true });
+        rmSync(repo, { recursive: true, force: true });
+      }
     }
+    // nothing it opened stays in the test session: its own workspaces and their panes, whatever else the session holds
+    const { workspaces, panes } = await sessionSnapshot();
+    expect(ownPanes.length).toBeGreaterThan(0);
+    expect({
+      workspaces: workspaces.filter((workspace) => owned.includes(workspace.workspace_id)).map((workspace) => workspace.workspace_id),
+      panes: panes.filter((pane) => ownPanes.includes(pane.pane_id)).map((pane) => pane.pane_id),
+    }).toEqual({ workspaces: [], panes: [] });
   }, 30_000);
 
   it("says a repository has no commits yet instead of passing git's refusal on", async () => {
@@ -2321,9 +2337,11 @@ describe("workspace and discovery endpoints", () => {
       expect(((await create.json()) as ApiError).error.code).toBe("repository_without_commits");
       expect(existsSync(checkout)).toBeFalse();
     } finally {
-      await herdrRpc("workspace.close", { workspace_id: parent.workspace.workspace_id }).catch(() => undefined);
-      rmSync(repo, { recursive: true, force: true });
-      rmSync(`${repo}-checkouts`, { recursive: true, force: true });
+      try { await closeTestWorkspaces([parent.workspace.workspace_id]); }
+      finally {
+        rmSync(repo, { recursive: true, force: true });
+        rmSync(`${repo}-checkouts`, { recursive: true, force: true });
+      }
     }
   }, 20_000);
 
@@ -2403,9 +2421,11 @@ describe("workspace and discovery endpoints", () => {
         if (workspace.worktree?.is_linked_worktree && workspace.worktree.repo_root === repoRoot) children.add(workspace.workspace_id);
       }
       for (const id of children) await herdrRpc("worktree.remove", { workspace_id: id, force: true }).catch(() => undefined);
-      for (const id of owned) await herdrRpc("workspace.close", { workspace_id: id }).catch(() => undefined);
-      rmSync(checkouts, { recursive: true, force: true });
-      rmSync(repo, { recursive: true, force: true });
+      try { await closeTestWorkspaces(owned); }
+      finally {
+        rmSync(checkouts, { recursive: true, force: true });
+        rmSync(repo, { recursive: true, force: true });
+      }
     }
   }, 30_000);
 
@@ -2476,9 +2496,11 @@ describe("workspace and discovery endpoints", () => {
       for (const workspace of snapshot?.workspaces ?? []) {
         if (workspace.worktree?.is_linked_worktree && workspace.worktree.repo_root === repoRoot) await herdrRpc("worktree.remove", { workspace_id: workspace.workspace_id, force: true }).catch(() => undefined);
       }
-      for (const id of owned) await herdrRpc("workspace.close", { workspace_id: id }).catch(() => undefined);
-      rmSync(checkouts, { recursive: true, force: true });
-      rmSync(repo, { recursive: true, force: true });
+      try { await closeTestWorkspaces(owned); }
+      finally {
+        rmSync(checkouts, { recursive: true, force: true });
+        rmSync(repo, { recursive: true, force: true });
+      }
     }
   }, 30_000);
 
@@ -2509,7 +2531,7 @@ describe("workspace and discovery endpoints", () => {
       expect(second).not.toBe(first);
       expect(await start({ kind, name: explicit })).toBe(explicit);
     } finally {
-      for (const id of owned) await herdrRpc("workspace.close", { workspace_id: id }).catch(() => undefined);
+      await closeTestWorkspaces(owned);
     }
   }, 20_000);
 
@@ -2828,7 +2850,7 @@ describe("POST /api/pane/close", () => {
   });
 
   afterAll(async () => {
-    if (workspaceId) await herdrRpc("workspace.close", { workspace_id: workspaceId }).catch(() => undefined);
+    await closeTestWorkspaces([workspaceId]);
   });
 
   it("closes the named pane and it leaves the snapshot", async () => {
@@ -3358,8 +3380,7 @@ describe("WebSocket roles and status push", () => {
   });
 
   afterAll(async () => {
-    if (exitWorkspaceId) await herdrRpc("workspace.close", { workspace_id: exitWorkspaceId }).catch(() => undefined);
-    if (qaWorkspaceId) await herdrRpc("workspace.close", { workspace_id: qaWorkspaceId }).catch(() => undefined);
+    await closeTestWorkspaces([exitWorkspaceId, qaWorkspaceId]);
   });
 
   it("rejects input from a non-attached client and signals readiness to the owner", async () => {
@@ -3527,7 +3548,7 @@ describe("WebSocket roles and status push", () => {
       expect(await grid()).toMatchObject({ cols: 100, rows: 30 });
     } finally {
       for (const socket of [chat, otherChat, observer, operator]) socket.close();
-      await workspaceClose(created.workspace.workspace_id).catch(() => undefined);
+      await closeTestWorkspaces([created.workspace.workspace_id]);
     }
   }, 60_000);
 
@@ -3556,7 +3577,7 @@ describe("WebSocket roles and status push", () => {
       expect(screen, `the shell sees the terminal lens's grid (last pane.read error: ${String(lastError)})`).toContain("size=27x91");
     } finally {
       phone.close();
-      await workspaceClose(created.workspace.workspace_id).catch(() => undefined);
+      await closeTestWorkspaces([created.workspace.workspace_id]);
     }
   }, 60_000);
 
@@ -3604,7 +3625,7 @@ describe("WebSocket roles and status push", () => {
       } finally {
         desktop.close();
         phone.close();
-        await workspaceClose(created.workspace.workspace_id).catch(() => undefined);
+        await closeTestWorkspaces([created.workspace.workspace_id]);
       }
     }, 60_000);
 
@@ -3711,7 +3732,7 @@ describe("WebSocket roles and status push", () => {
         expect(grids.at(-1)).toMatchObject({ cols: 100, rows: 30 });
       } finally {
         for (const socket of [desktop, phone, third]) socket.close();
-        await workspaceClose(created.workspace.workspace_id).catch(() => undefined);
+        await closeTestWorkspaces([created.workspace.workspace_id]);
       }
     }, 60_000);
 
@@ -3736,7 +3757,7 @@ describe("WebSocket roles and status push", () => {
       } finally {
         desktop.close();
         chat.close();
-        await workspaceClose(created.workspace.workspace_id).catch(() => undefined);
+        await closeTestWorkspaces([created.workspace.workspace_id]);
       }
     }, 60_000);
   });
@@ -3827,7 +3848,7 @@ describe("WebSocket observer-first attach", () => {
   });
 
   afterAll(async () => {
-    if (observeWorkspaceId) await herdrRpc("workspace.close", { workspace_id: observeWorkspaceId }).catch(() => undefined);
+    await closeTestWorkspaces([observeWorkspaceId]);
   });
 
   it("sizes a PTY an observe connection creates from the pane, never from the observer's grid", async () => {
@@ -3875,7 +3896,7 @@ describe("WebSocket concurrent attach", () => {
   });
 
   afterAll(async () => {
-    if (raceWorkspaceId) await herdrRpc("workspace.close", { workspace_id: raceWorkspaceId }).catch(() => undefined);
+    await closeTestWorkspaces([raceWorkspaceId]);
   });
 
   it("shares one pty between clients whose attaches to the same pane race", async () => {
@@ -3929,9 +3950,7 @@ describe("WebSocket client leaving mid-attach", () => {
   }
 
   afterAll(async () => {
-    for (const workspaceId of leaveWorkspaceIds) {
-      await herdrRpc("workspace.close", { workspace_id: workspaceId }).catch(() => undefined);
-    }
+    await closeTestWorkspaces(leaveWorkspaceIds);
   });
 
   it("never pins the pty for a client that disconnects before its attach is ready", async () => {
@@ -4010,7 +4029,7 @@ describe("web push", () => {
   afterAll(async () => {
     await postJson("/api/push/subscribe", { endpoint: fake.subscription.endpoint }, "DELETE").catch(() => undefined);
     await fake.stop();
-    if (pushWorkspaceId) await herdrRpc("workspace.close", { workspace_id: pushWorkspaceId }).catch(() => undefined);
+    await closeTestWorkspaces([pushWorkspaceId]);
   });
 
   it("hands out its VAPID key and refuses what is not a subscription", async () => {
@@ -4147,8 +4166,10 @@ describe("web push", () => {
       page?.close();
       await bridge?.stop();
       await device?.stop();
-      if (created) await workspaceClose(created.workspace.workspace_id).catch(() => undefined);
-      if (dir) rmSync(dir, { recursive: true, force: true });
+      try { if (created) await closeTestWorkspaces([created.workspace.workspace_id]); }
+      finally {
+        if (dir) rmSync(dir, { recursive: true, force: true });
+      }
     }
   }, 60_000);
 
@@ -4239,8 +4260,7 @@ describe("web push", () => {
       await bridge?.stop();
       await cleanupDevice?.stop();
       if (dir) rmSync(dir, { recursive: true, force: true });
-      if (created) await workspaceClose(created.workspace.workspace_id).catch(() => undefined);
-      if (probe) await workspaceClose(probe.workspace.workspace_id).catch(() => undefined);
+      await closeTestWorkspaces([created?.workspace.workspace_id, probe?.workspace.workspace_id]);
     }
   }, 40_000);
 
@@ -4293,9 +4313,7 @@ describe("web push", () => {
       await restarted?.stop();
       await device.stop();
       rmSync(restartDir, { recursive: true, force: true });
-      for (const created of [watched, probe]) {
-        await herdrRpc("workspace.close", { workspace_id: created.workspace.workspace_id }).catch(() => undefined);
-      }
+      await closeTestWorkspaces([watched.workspace.workspace_id, probe.workspace.workspace_id]);
     }
   }, 60_000);
 });
@@ -4987,8 +5005,10 @@ describe("repository diff of a pane's folder", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "ovis-test-repo-diff-")));
   let workspaceId: string | null = null;
   afterAll(async () => {
-    if (workspaceId) await workspaceClose(workspaceId).catch(() => undefined);
-    rmSync(root, { recursive: true, force: true });
+    try { await closeTestWorkspaces([workspaceId]); }
+    finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("reads the repository the pane sits in, a folder named from it, and a named folder once the pane is gone", async () => {
@@ -5420,9 +5440,10 @@ describe("workspace order evidence", () => {
     } finally {
       await app.stop();
       if (managedBoot === undefined) delete process.env["OVIS_BOOT_ID"]; else process.env["OVIS_BOOT_ID"] = managedBoot;
-      await workspaceClose(first.workspace.workspace_id).catch(() => {});
-      await workspaceClose(second.workspace.workspace_id).catch(() => {});
-      rmSync(root, { recursive: true, force: true });
+      try { await closeTestWorkspaces([first.workspace.workspace_id, second.workspace.workspace_id]); }
+      finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     }
   }, 60_000);
 });
