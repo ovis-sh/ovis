@@ -1,13 +1,16 @@
 ### Fixed
-- The desktop app no longer updates or restarts a herdr-core it cannot prove is its own. It runs
-  `hc update --from`, and its server restarts a core to fix its environment, only for the one
-  listener at the exact address of the app's own session (`ovis`, or the one `HC_SESSION` named, as
-  staging's `ost`) whose process serves that session by its own environment, read on Linux. A core
-  serving another session at that address, one `HC_SOCKET` or hc's config points elsewhere, any core
-  on Windows or macOS, and `default` keep their process, uptime and the hc they run from; the app
-  then replaces its copy of hc as a file, asking hc nothing, and the log says why.
-- The app records its session in `hc-session` only once its core has started, so a launch that
-  fails no longer points the app's removal at another session's core.
+- The desktop app no longer updates a running herdr-core in place. A newer bundled hc is set aside
+  whole (with Windows' ConPTY files) and takes over only at a start no core is running at; a core
+  that keeps running keeps its hc until it stops, and a set that cannot be switched (a file in
+  use) stays as it was. Settings > Runtime says when a newer engine waits for its next start.
+- The desktop app's server restarts a core to fix its environment only over the line it checked
+  that core on, and only for the one process listening at the exact address of the app's own
+  session (`ovis`, or the one `HC_SESSION` named, as staging's `ost`) that serves that session by its
+  own environment, read on Linux. A core serving another session there, one `HC_SOCKET` or hc's
+  config points elsewhere, any core on Windows or macOS, and `default` are left as they run.
+- The app records its session in `hc-session` only once its core has started at that session's own
+  address, so a launch that fails, or reaches a core through `HC_SOCKET` or hc's config, no longer
+  points the app's removal at another session's core.
 
 ### Changed
 - A server started by the herdr plugin or the `ovis` command no longer restarts the herdr-core it
