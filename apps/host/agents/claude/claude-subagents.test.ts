@@ -2507,6 +2507,22 @@ describe("ClaudeSubagentStatus deps and sequence", () => {
       expect(status.holdsQueue("p1")).toBe(false);
     } finally { status.stop(); }
   });
+
+  it("takes no bash-mode command written after a herdr signal for that signal's turn", async () => {
+    const s = session();
+    s.prompt(1);
+    s.parent({ type: "system", subtype: "turn_duration", isSidechain: false, timestamp: at(2) });
+    let now = NOW;
+    const status = new ClaudeSubagentStatus({ resolve: async () => ({ path: s.path, startedAt: null }), onChange: () => undefined, now: () => now });
+    await status.refresh([pane("p1")]);
+    try {
+      status.busy("p1", "herdr");
+      s.parent({ type: "user", timestamp: at(3), message: { role: "user", content: "<bash-input>ls</bash-input>" } });
+      now += 6000;
+      status.poll();
+      expect(status.holdsQueue("p1")).toBe(true);
+    } finally { status.stop(); }
+  });
 });
 
 describe("readLines", () => {
