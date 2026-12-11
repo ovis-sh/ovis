@@ -10,13 +10,14 @@ import { RuntimeFacts } from "./SettingsAboutPage.tsx";
 const facts: HerdrRuntimeFacts = { serving: "herdr", source: "detected", tui: { installed: true, running: true }, app_installed: false, switch_to: "herdr-core", locked: null };
 const CORE: HerdrCoreFacts = { version: "0.1.23", session: "default", running: false };
 const plan = { workspaces: [], panes: [], ready: true, revision: "r" };
-const left = [{ pane_id: "p1", agent: "claude", why: "running_on_herdr_core" }, { pane_id: "p2", agent: "codex", why: "running_on_herdr_core" }];
-const taken: MovePlanResponse = { available: true, plan, status: { state: "interrupted", reason: "core_taken", left, reopen: true } };
-const reopened: MovePlanResponse = { available: true, plan, status: { state: "interrupted", reason: "reopened", left: [left[1]!] } };
+const reopenable = { pane_id: "p1", agent: "claude", why: "reopenable" };
+const running = { pane_id: "p2", agent: "codex", why: "running_on_herdr_core" };
+const mixed: MovePlanResponse = { available: true, plan, status: { state: "interrupted", reason: "core_taken", left: [reopenable, running], reopen: true } };
+const allRunning: MovePlanResponse = { available: true, plan, status: { state: "interrupted", reason: "core_taken", left: [running, { ...running, pane_id: "p3" }] } };
+const reopened: MovePlanResponse = { available: true, plan, status: { state: "interrupted", reason: "reopened", left: [running] } };
 
 let page: Page;
 let answer: MovePlanResponse;
-/** every POST to the reopen route */
 let reopens = 0;
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
 let intervalSpy: ReturnType<typeof spyOn<typeof globalThis, "setInterval">>;
@@ -30,7 +31,6 @@ beforeEach(() => {
     Object.defineProperty(globalThis, key, { configurable: true, value });
   }
   Object.defineProperty(page.window.HTMLElement.prototype, "getAnimations", { configurable: true, value: () => [] });
-  answer = taken;
   reopens = 0;
   fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input, "http://localhost");
@@ -57,20 +57,34 @@ async function until(shown: () => boolean): Promise<void> {
   for (let turn = 0; turn < 100 && !shown(); turn++) await act(async () => { await Promise.resolve(); });
   expect(shown()).toBe(true);
 }
-const text = (): string => document.body.textContent ?? "";
+const buttons = (): string[] => [...document.body.querySelectorAll<HTMLButtonElement>("button")].map((element) => element.textContent ?? "");
 const button = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((element) => element.textContent === label) ?? null;
+/** the names each group of the result lists, by its class */
+const group = (name: string): string[] => [...document.body.querySelectorAll(`.runtime-move-group[data-group="${name}"] .runtime-move-pane-name`)].map((element) => element.textContent ?? "");
 
-test("says another Ovis took the core, and reopens the listed agents once, on request", async () => {
+async function openResult(): Promise<void> {
   await page.render(<SettingsProvider>
     <RuntimeFacts version="0.48.0" runtime="herdr" core={CORE} facts={facts} bootId="boot-1" onOpenPane={() => {}} />
   </SettingsProvider>);
   await until(() => button("Move…") !== null);
   await act(async () => { button("Move…")!.click(); });
-  await until(() => button("Reopen these agents") !== null);
-  expect(text()).toContain("another Ovis took that core");
+  await until(() => document.body.querySelector('.runtime-move[data-view="result"]') !== null);
+}
+
+test("lists each agent by what is true of it, and offers to reopen only those that can be, by count, once", async () => {
+  answer = mixed;
+  await openResult();
+  expect({ reopenable: group("reopenable"), running: group("running") }).toEqual({ reopenable: ["Claude Code"], running: ["Codex"] });
   // pressed twice before the answer comes: one request
-  await act(async () => { button("Reopen these agents")!.click(); button("Reopen these agents")!.click(); });
-  await until(() => button("Reopen these agents") === null);
+  await act(async () => { button("Reopen 1 agent")!.click(); button("Reopen 1 agent")!.click(); });
+  await until(() => !buttons().some((label) => label.startsWith("Reopen")));
   expect(reopens).toBe(1);
-  expect(text()).toContain("Ovis reopened in herdr the agents whose conversation was not open anywhere");
+  expect(group("running")).toEqual(["Codex"]);
+});
+
+test("offers no reopen while every listed agent still runs on herdr-core", async () => {
+  answer = allRunning;
+  await openResult();
+  expect(group("running")).toEqual(["Codex", "Codex"]);
+  expect(buttons().filter((label) => label.startsWith("Reopen"))).toEqual([]);
 });

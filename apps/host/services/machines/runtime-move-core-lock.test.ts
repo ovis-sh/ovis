@@ -161,13 +161,14 @@ const stranded = (socket: string): MoveJournal => ({
   ],
 });
 
-it("leaves a move whose switch never came up interrupted, its agents listed, and starts nothing on its own", async () => {
+it("leaves a move whose switch never came up interrupted, its agents listed as they are, and starts nothing on its own", async () => {
   const { source, started } = herdrPanes();
   const root = mkdtempSync("/tmp/ovis-move-core-");
   undo.push(() => rmSync(root, { recursive: true, force: true }));
   const { service, did } = setup({ journal: stranded(join(root, "hc.sock")), source });
+  // no core runs where the move went: no copy of theirs runs there, so each may be reopened, on request only
   const { status } = await service.read();
-  expect(status).toMatchObject({ state: "interrupted", left: [{ pane_id: "p1", why: "running_on_herdr_core" }, { pane_id: "p2", why: "running_on_herdr_core" }, { pane_id: "p3", why: "running_on_herdr_core" }] });
+  expect(status).toMatchObject({ state: "interrupted", reopen: true, left: [{ pane_id: "p1", why: "reopenable" }, { pane_id: "p2", why: "reopenable" }, { pane_id: "p3", why: "reopenable" }] });
   expect({ did, started }).toEqual({ did: [], started: [] });
 });
 
@@ -180,7 +181,9 @@ it("says another Ovis took the core, and reopens in herdr, once and on request, 
   rmSync(socket, { force: true });
   const listening = await core.listen(socket);
   undo.push(() => { void listening.close(); });
-  expect((await service.read()).status).toMatchObject({ state: "interrupted", reason: "core_taken", reopen: true });
+  // each listed as it is: s1 runs nowhere, s2 on the core, s3 in another herdr pane
+  expect((await service.read()).status).toMatchObject({ state: "interrupted", reason: "core_taken", reopen: true,
+    left: [{ pane_id: "p1", why: "reopenable" }, { pane_id: "p2", why: "running_on_herdr_core" }, { pane_id: "p3", why: "conversation_open_elsewhere" }] });
   expect(await service.reopen()).toBeNull();
   // s1 runs nowhere: reopened in its herdr pane. s2 runs on the core, s3 in another herdr pane: neither is
   expect(started).toEqual(["p1 claude --resume s1"]);
@@ -191,4 +194,21 @@ it("says another Ovis took the core, and reopens in herdr, once and on request, 
   expect(await service.reopen()).toBe("no_offer");
   expect(started).toEqual(["p1 claude --resume s1"]);
   expect(did).toEqual([]);
+});
+
+it("offers no reopen while every listed agent still runs on the core another Ovis took, and reopens nothing when asked", async () => {
+  const { source, started } = herdrPanes();
+  const both = (path: string): MoveJournal => ({ ...stranded(path), ended: stranded(path).ended.slice(0, 2) });
+  const { service, socket, did } = setup({ journalAt: both, source, taken: true });
+  const core = new FakeHcCore();
+  core.spawn({ argv: ["claude", "--resume", "s1"], keep: true });
+  core.spawn({ argv: ["codex", "resume", "s2"], keep: true });
+  rmSync(socket, { force: true });
+  const listening = await core.listen(socket);
+  undo.push(() => { void listening.close(); });
+  const { status } = await service.read();
+  expect(status).toMatchObject({ state: "interrupted", reason: "core_taken", left: [{ pane_id: "p1", why: "running_on_herdr_core" }, { pane_id: "p2", why: "running_on_herdr_core" }] });
+  expect(status.state === "interrupted" && status.reopen).toBeFalsy();
+  expect(await service.reopen()).toBe("no_offer");
+  expect({ did, started }).toEqual({ did: [], started: [] });
 });
