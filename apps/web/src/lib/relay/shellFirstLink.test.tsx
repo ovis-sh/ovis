@@ -272,7 +272,7 @@ describe("the admission before a first link", () => {
       pendingPush: { get: async () => undefined, clear: async () => {} }, navigate() {}, checkPc: async () => ({ kind: "offline", reason: "relay" }),
       // a pairing (by code or a local comparison with no saved row) saves the new row's record, as PAIR does;
       // a sign-in with what is saved is refused once the PC ended the row
-      open: async (opening, transportOptions: RelayTransportOptions = {}) => {
+      open: async (opening, transportOptions: RelayTransportOptions | undefined = {}) => {
         opens++;
         // as a transport does, an attempt that ended opens nothing
         transportOptions.signal?.throwIfAborted();

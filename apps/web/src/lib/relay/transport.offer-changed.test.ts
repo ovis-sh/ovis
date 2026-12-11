@@ -89,7 +89,7 @@ async function harness(plan: Record<Lane, Step[]> & { readonly learns?: true; re
     clock, store: new MemoryStore(), relayWinners: new Set(),
     ...(plan.browserPage ? {} : { directSocket: () => { throw new Error("the plan opens no socket"); } }),
     onFatal: (error) => { fatal.push(error); fatalSeen.resolve(); },
-    openChannel: (_offer, config = {}) => {
+    openChannel: (_offer, config: RelayChannelOptions | undefined = {}) => {
       const lane: Lane = config.direct === undefined ? "relay" : "direct";
       opens.push(lane);
       if (lane === "direct") directAsked.resolve();
