@@ -234,3 +234,24 @@ process.exit(0);`;
   expect(out.trim().split("\n").at(-1)).toBe("listening");
   expect(err).toContain("not registered as a bridge");
 }, 90_000);
+
+it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("serves paired devices beside a sibling another account owns, though it may not look inside it", async () => {
+  const root = folder();
+  const [active, sibling] = [join(root, "herdr-web-ui"), join(root, "ovis")];
+  for (const dir of [active, sibling]) mkdirSync(dir, { mode: 0o700 });
+  const past = new Date(Date.now() - 86_400_000).toISOString();
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey.export({ format: "der", type: "spki" }).toString("base64url");
+  const row = { id: "3".repeat(16), role: "drive", label: "Phone", token_hash: "e".repeat(64), relay_public_key: key, created_at: past, last_seen_at: null };
+  writeFileSync(join(active, "devices.json"), JSON.stringify({ gate_closed_at: past, devices: [row] }), { mode: 0o600 });
+  chmodSync(sibling, 0o200);
+  cleanup.push(() => chmodSync(sibling, 0o700));
+  // both folders are this test's: the server is told it runs as another account, so the sibling is not its own
+  const uid = process.geteuid!();
+  const other = spyOn(process, "geteuid").mockReturnValue(uid + 1);
+  cleanup.push(() => other.mockRestore());
+  const server = createServer({ port: 0, stateDir: active, stateFolderClaimed: true, siblingStateDir: sibling, hostname: "127.0.0.1", tailscaleOwner: null, machines: false, accountOpensAll: true });
+  other.mockRestore();
+  cleanup.push(() => server.stop());
+  const devices = server.context.services.devices;
+  expect({ served: devices.sessionRow(row.id) !== null, why: devices.accountError }).toEqual({ served: true, why: null });
+});
