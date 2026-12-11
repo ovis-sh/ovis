@@ -26,7 +26,8 @@ function places(setup: Fixture) {
   const run = { ...at.env, ...env };
   const files = Object.fromEntries(settings.split("\n").filter((line) => line.includes("=")).map((line) => line.split("=", 2) as [string, string]));
   // apps/cli/plugin.ts: the settings files over the environment; homedir() is this HOME's
-  const server = { XDG_CONFIG_HOME: join(at.home, ".config"), ...run, ...files };
+  const merged: Record<string, string> = { ...run, ...files };
+  const server = { ...merged, XDG_CONFIG_HOME: merged["XDG_CONFIG_HOME"] || join(at.home, ".config") };
   const dir = defaultStateDir(server);
   state?.(dir);
   const shell = sh(`choice_place; echo "PLACE $choice_dir $choice_port"`, run).out;

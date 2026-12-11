@@ -1429,39 +1429,26 @@ pick_runtime() {
   fi
 }
 
-# Whether the Ovis installed reads OVIS_DEFAULT_RUNTIME: one from before would pick herdr by itself on a PC with
-# herdr-core alone. Asked of what runs, as add_takes_account asks it: the release's server, or the checkout's source.
-reads_default_runtime() {
-  if [ "${binary:-0}" = 1 ]; then
-    grep -qa OVIS_DEFAULT_RUNTIME "$OVIS_HOME/bin/ovis-server" 2>/dev/null
-  else
-    grep -qs OVIS_DEFAULT_RUNTIME "${root:-$APP_DIR}/apps/host/herdr-core/runtime-choice.ts"
-  fi
-}
-
 # The settings file of Ovis on herdr-core (core_dirs), which its service hands apps/cli/plugin.ts as
 # HERDR_PLUGIN_CONFIG_DIR, so a herdr plugin's settings found later are not read in its place; owner-only,
-# as the token in it needs.
+# as the token in it needs. It names the hc found; the runtime is Settings' saved choice (save_core_choice), and an
+# OVIS_RUNTIME an earlier install wrote here is left as it is.
 core_settings() {
   core_dirs
   mkdir -p "$settings_dir"
+  [ -e "$settings_dir/env" ] || (umask 077 && : >"$settings_dir/env")
   for settings_file in "$settings_dir/env" "$settings_dir/.env"; do
-    grep -Eqs '^[[:space:]]*(OVIS_RUNTIME|OVIS_DEFAULT_RUNTIME|OVIS_HC_BIN|HERDR_WEB_RUNTIME|HERDR_WEB_HC_BIN)[[:space:]]*=' "$settings_file" || continue
-    if grep -Es '^[[:space:]]*(OVIS_RUNTIME|OVIS_DEFAULT_RUNTIME|HERDR_WEB_RUNTIME)[[:space:]]*=' "$settings_file" | grep -qv '=[[:space:]]*["'\'']*herdr-core["'\'']*[[:space:]]*$'; then
-      say "$settings_file named another runtime; Ovis runs on herdr-core now"
+    if grep -Eqs '^[[:space:]]*(OVIS_RUNTIME|HERDR_WEB_RUNTIME)[[:space:]]*=' "$settings_file"; then
+      say "$settings_file names OVIS_RUNTIME, which decides the runtime, so Settings > Runtime cannot change it while it is there"
     fi
+    grep -Eqs '^[[:space:]]*(OVIS_HC_BIN|HERDR_WEB_HC_BIN)[[:space:]]*=' "$settings_file" || continue
     # a copy with the file's own mode, then moved over it: an interrupted run leaves the file whole
     cp -p "$settings_file" "$settings_file.new" || fail "could not write $settings_file"
-    grep -Ev '^[[:space:]]*(OVIS_RUNTIME|OVIS_DEFAULT_RUNTIME|OVIS_HC_BIN|HERDR_WEB_RUNTIME|HERDR_WEB_HC_BIN)[[:space:]]*=' "$settings_file" >"$settings_file.new" || true
+    grep -Ev '^[[:space:]]*(OVIS_HC_BIN|HERDR_WEB_HC_BIN)[[:space:]]*=' "$settings_file" >"$settings_file.new" || true
     mv -f "$settings_file.new" "$settings_file" || fail "could not write $settings_file"
   done
   # a last line without its newline would run into the new one
   if [ -s "$settings_dir/env" ] && [ -n "$(tail -c 1 "$settings_dir/env")" ]; then echo >>"$settings_dir/env"; fi
-  # OVIS_RUNTIME only where this run was told it, or the Ovis installed reads no default: it locks Settings > Runtime.
-  # The installer's own pick is a default Settings changes (runtime-choice.ts recordedRuntime)
-  runtime_setting=OVIS_RUNTIME
-  if [ "${OVIS_RUNTIME:-}" != herdr-core ] && reads_default_runtime; then runtime_setting=OVIS_DEFAULT_RUNTIME; fi
-  (umask 077 && printf '%s\n' "$runtime_setting=herdr-core" >>"$settings_dir/env")
   [ -z "${core:-}" ] || printf '%s\n' "OVIS_HC_BIN=$core" >>"$settings_dir/env"
   for settings_name in HC_SESSION HC_SOCKET; do
     eval "settings_value=\${${settings_name}:-}"
@@ -1469,6 +1456,87 @@ core_settings() {
     ! grep -qs "^[[:space:]]*${settings_name}[[:space:]]*=" "$settings_dir/env" "$settings_dir/.env" || continue
     printf '%s=%s\n' "$settings_name" "$settings_value" >>"$settings_dir/env"
   done
+}
+
+# Where the server reads the runtime Settings saved (apps/host/platform/update-state.ts defaultStateDir,
+# apps/cli/plugin-port.ts settledPort), as apps/cli/plugin.ts settles both for the start that follows: a settings file's
+# value over the environment's, then the port an earlier start kept, then 7317; the state folder from before the
+# rename only where it alone is there. A start that reads another (a port another program held) is check_core_choice's.
+choice_place() {
+  core_dirs
+  choice_dir=$(saved_setting OVIS_STATE_DIR)
+  [ -n "$choice_dir" ] || choice_dir=${OVIS_STATE_DIR:-}
+  if [ -z "$choice_dir" ]; then
+    choice_config=${XDG_CONFIG_HOME:-$HOME/.config}
+    choice_dir="$choice_config/ovis"
+    [ -d "$choice_dir" ] || [ ! -d "$choice_config/herdr-web-ui" ] || choice_dir="$choice_config/herdr-web-ui"
+  fi
+  choice_port=$(saved_setting PORT)
+  [ -n "$choice_port" ] || choice_port=${PORT:-}
+  [ -n "$choice_port" ] || choice_port=$(sed -n '1s/^[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' "$choice_dir/plugin-port" 2>/dev/null || true)
+  [ -n "$choice_port" ] || choice_port=7317
+}
+
+# Saves herdr-core for port $1 as apps/host/herdr-core/runtime-file.ts saveRuntime does, owner-only: a temporary file of
+# its own written whole first, then linked into place, which a choice already there (Settings', or an earlier one)
+# refuses, so none is ever written over. Fails where one is.
+save_choice_file() {
+  choice_file="$choice_dir/runtime-$1.json"
+  [ ! -e "$choice_file" ] && [ ! -L "$choice_file" ] || return 1
+  (umask 077 && mkdir -p "$choice_dir") || return 1
+  choice_tmp=$(mktemp "$choice_dir/.runtime-$1.XXXXXX") || return 1
+  if printf '%s\n' '{"runtime":"herdr-core","previous":null}' >"$choice_tmp" && chmod 600 "$choice_tmp" && ln "$choice_tmp" "$choice_file" 2>/dev/null; then
+    rm -f "$choice_tmp"
+    return 0
+  fi
+  rm -f "$choice_tmp"
+  return 1
+}
+
+# On a PC this install set up on herdr-core, Settings' saved choice of it: every Ovis, 0.5.16 among them, reads it
+# before it picks by itself, it never locks the runtime, and it keeps the PC on herdr-core when a herdr trace appears
+# later (only a fresh PC goes by the traces). Not where a settings file names OVIS_RUNTIME, which decides instead.
+# Sets choice_written; fails where it saved nothing.
+save_core_choice() {
+  choice_written=0
+  core_dirs
+  ! grep -Eqs '^[[:space:]]*(OVIS_RUNTIME|HERDR_WEB_RUNTIME)[[:space:]]*=' "$settings_dir/env" "$settings_dir/.env" || return 1
+  choice_place
+  save_choice_file "$choice_port" || return 1
+  choice_written=1
+}
+
+# The Ovis this install runs on herdr-core, by the release's binary or the checkout's script.
+core_cli() {
+  if [ "${binary:-0}" = 1 ]; then ovis_cli "$@"; else bun "$root/scripts/plugin.ts" "$@"; fi
+}
+
+# Whether the Ovis that runs read its runtime from the saved choice: its health says "source":"saved". Sets choice_origin.
+core_choice_read() {
+  choice_origin=$(core_cli status </dev/null 2>/dev/null | awk '$1 == "running" { print $2 }')
+  [ -n "$choice_origin" ] || return 1
+  case "$(curl -fsS --max-time 10 "$choice_origin/api/health?scope=bridge" 2>/dev/null || true)" in *'"source":"saved"'*) return 0 ;; esac
+  return 1
+}
+
+# After the start: the choice save_core_choice saved was read, or the start moved off its port (another program held
+# it) and read none. Then the choice moves to the port Ovis serves on and Ovis restarts once; one that still reads none
+# gets back nothing of this install's and picks its runtime by itself. An Ovis that did not start is left to its start.
+check_core_choice() {
+  [ "${choice_written:-0}" = 1 ] || return 0
+  core_choice_read && return 0
+  [ -n "$choice_origin" ] || return 0
+  choice_served=${choice_origin##*:}
+  choice_served=${choice_served%%/*}
+  if [ "$choice_served" != "$choice_port" ] && save_choice_file "$choice_served"; then
+    rm -f "$choice_dir/runtime-$choice_port.json"
+    choice_port=$choice_served
+    core_cli stop </dev/null >/dev/null 2>&1 || true
+    core_cli start </dev/null >/dev/null 2>&1 || true
+    core_choice_read && return 0
+  fi
+  rm -f "$choice_dir/runtime-$choice_port.json"
+  say "Ovis did not read the herdr-core choice saved in $choice_dir, so it picks its runtime by itself; Settings > Runtime changes it"
 }
 
 # A value for a plist <string>, with &, < and > as XML entities.
@@ -1885,8 +1953,10 @@ install_core() {
   code=$(running_code "$root")
   install_native_helpers "$code"
   core_service
+  save_core_choice || true
   bun "$root/scripts/plugin.ts" start </dev/null \
     || say "Ovis did not start; what it said is above. Start it again with: $start_line"
+  check_core_choice
 }
 
 install_plugin() {
@@ -2120,7 +2190,9 @@ install_core_binary() {
   if [ "$binary_changed" = 1 ]; then ovis_cli stop </dev/null >/dev/null 2>&1 || true; fi
   core_service "$OVIS_HOME/bin/ovis-server" plugin
   [ "$binary_changed" = 0 ] || new_install=1
+  save_core_choice || true
   ovis_cli start </dev/null || say "Ovis did not start; what it said is above. Start it again with: $start_line"
+  check_core_choice
 }
 
 # How to put BIN_DIR on the PATH where the shell that ran this has none of it: on herdr for what this run installed

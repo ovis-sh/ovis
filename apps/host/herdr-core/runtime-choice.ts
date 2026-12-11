@@ -78,13 +78,6 @@ export function runtimeTraces(options: TraceOptions = {}): RuntimeTraces {
   return { tuiInstalled, tuiRunning, appInstalled, pluginInstalled };
 }
 
-/** OVIS_DEFAULT_RUNTIME: the runtime install.sh picked for this PC, a default that Settings > Runtime changes */
-export function recordedRuntime(env: Env = process.env): Runtime | undefined {
-  const value = env["OVIS_DEFAULT_RUNTIME"];
-  if (value === undefined || value === "") return undefined;
-  if (value === "herdr" || value === "herdr-core") return value;
-  throw new Error(`OVIS_DEFAULT_RUNTIME=${value} is not a runtime Ovis knows: use herdr or herdr-core`);
-}
 
 /**
  * `detected`: what this server picks by itself, which Settings calls the default: the runtime OVIS_RUNTIME names (the
@@ -137,13 +130,15 @@ export interface DetectOptions extends Omit<ChooseOptions, "stateDir" | "port"> 
   traces: RuntimeTraces;
 }
 
-/** the runtime the PC picks by itself: the installer's recorded pick, else its facts; OVIS_RUNTIME and the saved choice left out */
+/**
+ * the runtime the PC's facts pick, OVIS_RUNTIME and the saved choice left out. The traces decide on a PC with no saved
+ * choice only: one that install.sh set up on herdr-core has its saved choice (install.sh save_core_choice), which keeps it
+ * there when a herdr trace appears later, until Settings switches it
+ */
 export async function detectRuntime(options: DetectOptions): Promise<{ runtime: Runtime; reason: string }> {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   if (!servesCore(platform)) return { runtime: "herdr", reason: `herdr-core is not served on ${platform}` };
-  const recorded = recordedRuntime(env);
-  if (recorded !== undefined) return { runtime: recorded, reason: `OVIS_DEFAULT_RUNTIME=${recorded}, the installer's pick, which Settings changes` };
   if (platform === "win32") return { runtime: "herdr", reason: "herdr is the default on Windows; Settings switches to herdr-core" };
   const { traces } = options;
   if (traces.tuiInstalled || traces.tuiRunning) return { runtime: "herdr", reason: "herdr's TUI is on this PC" };
