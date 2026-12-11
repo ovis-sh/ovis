@@ -96,6 +96,11 @@ describe("verify-turn-gate enforcement", () => {
     const swappedGate = statusCode.replace(/(statusCollectorArgs\(\{[\s\S]*?)\bgate,/, "$1gate: { status() {}, baseline() {}, drain() {} },");
     expect(swappedGate).not.toBe(statusCode);
     expect(extractCallerGateSlice("apps/host/core/status.ts", swappedGate)).not.toBe(extractCallerGateSlice("apps/host/core/status.ts", statusCode));
+    // the gate's baseline waiting a turn before it reaches the queue: the collector's drain then comes first
+    const lateBaseline = statusCode.replace("baseline: (paneId: string, status: AgentStatus, askedAt: number): void => { pending.baseline(",
+      "baseline: async (paneId: string, status: AgentStatus, askedAt: number): Promise<void> => { await Promise.resolve(); pending.baseline(");
+    expect(lateBaseline).not.toBe(statusCode);
+    expect(extractCallerGateSlice("apps/host/core/status.ts", lateBaseline)).not.toBe(extractCallerGateSlice("apps/host/core/status.ts", statusCode));
 
     const serverCore = read("apps/host/core/server-core.ts");
     expect(extractCallerGateSlice("apps/host/core/server-core.ts", serverCore.replace("for (const paneId of pending.expire())", "for (const paneId of ([] as string[]))")))

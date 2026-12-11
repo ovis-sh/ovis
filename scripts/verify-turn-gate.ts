@@ -213,6 +213,10 @@ export function extractCallerGateSlice(file: string, code: string): string {
       hits.push(`${controlContextPath(node, sf)} => decl:${node.name.text} = ${elideBlockBodies(node.initializer, sf)}`);
     } else if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === "onBaseline") {
       hits.push(`${controlContextPath(node, sf)} => prop:${elideBlockBodies(node, sf)}`);
+    } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "gate" && node.initializer) {
+      // the hub's gate the collector's handlers call through (status.ts), whole: an await or async added inside it would
+      // split a baseline from the drain after it while every call stayed where it was
+      hits.push(`${controlContextPath(node, sf)} => gate:${printer.printNode(ts.EmitHint.Unspecified, node.initializer, sf)}`);
     }
     ts.forEachChild(node, visit);
   }
