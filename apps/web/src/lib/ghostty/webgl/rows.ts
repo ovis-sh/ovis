@@ -95,6 +95,37 @@ export function sameRuns(a: readonly GhosttyRun[] | null, b: readonly GhosttyRun
   return true;
 }
 
+/** each UTF-16 unit of a row's plain text (rowText), in order, without making the text */
+function eachTextUnit(runs: readonly GhosttyRun[] | null, visit: (unit: number) => boolean): boolean {
+  if (!runs) return true;
+  let column = 0;
+  for (const run of runs) {
+    for (; column < run.x; column++) if (!visit(32)) return false;
+    for (const cell of run.cells) {
+      const shown = isKittyPlaceholder(cell.text) || cell.text === "" ? " " : cell.text;
+      for (let i = 0; i < shown.length; i++) if (!visit(shown.charCodeAt(i))) return false;
+      column += cell.wide ? 2 : 1;
+    }
+  }
+  return true;
+}
+
+/** a hash of a row's plain text, whatever its colours or how its cells split it: what the mirror shows */
+export function textHash(runs: readonly GhosttyRun[] | null): number {
+  let h = FNV_OFFSET;
+  eachTextUnit(runs, (unit) => { h = mixNumber(h, unit); return true; });
+  return h | 0;
+}
+
+/** whether two rows read alike (rowText of each is the same), compared unit by unit without making either text */
+export function sameText(a: readonly GhosttyRun[] | null, b: readonly GhosttyRun[] | null): boolean {
+  if (a === b) return true;
+  const units: number[] = [];
+  eachTextUnit(a, (unit) => { units.push(unit); return true; });
+  let i = 0;
+  return eachTextUnit(b, (unit) => units[i++] === unit) && i === units.length;
+}
+
 const FNV_OFFSET = 0x811c9dc5 | 0;
 const mixNumber = (h: number, value: number): number => Math.imul(h ^ value, 0x01000193);
 const mixText = (h: number, text: string): number => {
@@ -174,8 +205,18 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
   let places = new Float32Array(0);
   /** each grid row's hash (rowHash), made once when the row is given: the GPU slots and the mirror both look rows up by it */
   const rowHashes: number[] = [];
-  /** grid row to mirror row element, by the row's content */
-  const sameMirrored = (a: readonly GhosttyRun[] | null, b: readonly GhosttyRun[] | null): boolean => sameRuns(a, b);
+  /** each grid row's text hash (textHash): the mirror holds text only, so a row recoloured keeps its mirror row */
+  const textHashes: number[] = [];
+  /**
+   * grid row to mirror row element, by the row's text. A row whose runs are the same as the held ones (the usual case, a
+   * scroll) is told so first, cheaply; `byRuns` records which way the comparison that matched went (RowSlots calls
+   * `kept` right after it)
+   */
+  let byRuns = false;
+  const sameMirrored = (a: readonly GhosttyRun[] | null, b: readonly GhosttyRun[] | null): boolean => {
+    byRuns = sameRuns(a, b);
+    return byRuns || sameText(a, b);
+  };
   let textSlots = new RowSlots(0, sameMirrored);
   let mirrorRows: HTMLDivElement[] = [];
   let mirrorSpans: HTMLSpanElement[] = [];
@@ -191,6 +232,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
   const setRow = (y: number, runs: readonly GhosttyRun[] | null | undefined): void => {
     rowRuns[y] = runs ?? undefined;
     rowHashes[y] = rowHash(runs ?? null);
+    textHashes[y] = textHash(runs ?? null);
   };
 
   /** everything on the GPU is stale (new buffers, an atlas or a style started over): every row is encoded again */
@@ -208,10 +250,10 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
    * the rest have their text made and written */
   const mirror = (changed: readonly number[]): void => {
     if (changed.length === 0) return;
-    // a row the mirror already shows keeps the runs the mirror holds (equal content): the GPU slots, written from the
+    // a row the mirror already shows with the same runs keeps the runs the mirror holds: the GPU slots, written from the
     // same object, then compare it by identity
-    const keep = (row: number, held: readonly GhosttyRun[] | null): void => { rowRuns[row] = held ?? undefined; };
-    for (const [y, slot] of textSlots.assign(changed, (row) => rowHashes[row] ?? 0, (row) => rowRuns[row] ?? null, keep)) {
+    const keep = (row: number, held: readonly GhosttyRun[] | null): void => { if (byRuns) rowRuns[row] = held ?? undefined; };
+    for (const [y, slot] of textSlots.assign(changed, (row) => textHashes[row] ?? 0, (row) => rowRuns[row] ?? null, keep)) {
       const runs = rowRuns[y];
       mirrorSpans[slot]!.textContent = runs ? rowText(runs) : "";
       host.counts.mirrorWrites++;
@@ -389,7 +431,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     }
     changedRows.length = 0;
     for (let y = 0; y < grid.rows; y++) {
-      const runs = rowRuns[y] ?? null, from = selFrom(y), to = selTo(y), was = seen[y];
+      const selected = lastSelection(y), runs = rowRuns[y] ?? null, from = selected?.[0] ?? -1, to = selected?.[1] ?? -1, was = seen[y];
       if (was && was.runs === runs && was.from === from && was.to === to) continue;
       seen[y] = { runs, from, to, hash: mixNumber(mixNumber(rowHashes[y] ?? 0, from), to) | 0 };
       changedRows.push(y);
@@ -407,6 +449,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       grid = next;
       rowRuns.length = Math.min(rowRuns.length, grid.rows);
       rowHashes.length = rowRuns.length;
+      textHashes.length = rowRuns.length;
       // the cells' size moved every instance: nothing on the GPU holds
       forgetGpu();
       place.invalidate();

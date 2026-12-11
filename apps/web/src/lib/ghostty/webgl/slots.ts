@@ -18,6 +18,8 @@ export class RowSlots<T> {
   private readonly last = new Map<number, number>();
   private readonly next: Int32Array;
   private readonly taken: Uint8Array;
+  /** per call: the rows already looked at, so a row handed over twice is looked at once */
+  private readonly looked: Uint8Array;
   private readonly pending: number[] = [];
   private readonly wanted: number[] = [];
   private readonly free: number[] = [];
@@ -28,6 +30,7 @@ export class RowSlots<T> {
     this.hashes = new Int32Array(rows);
     this.next = new Int32Array(rows);
     this.taken = new Uint8Array(rows);
+    this.looked = new Uint8Array(rows);
   }
 
   slotOf(y: number): number { return this.slots[y]!; }
@@ -36,14 +39,17 @@ export class RowSlots<T> {
    * Gives each changed row (`changed`; `hash` and `value` read its content) a slot: the slot it has when
    * that slot already holds its content, else a slot another changed row gave up that holds it, else one that must be
    * written. Answers the rows to encode, each with the slot to write, in row order. `kept` is told each row drawn from a
-   * slot that holds its content, with what the slot holds: a caller can keep that one object for the row, so the next
-   * comparison of the same content is one of identity.
+   * slot that holds its content, with what the slot holds, right after the `same` call that matched it: a caller can keep
+   * that one object for the row, so the next comparison of the same content is one of identity.
    */
   assign(changed: readonly number[], hash: (y: number) => number, value: (y: number) => T, kept?: (y: number, held: T) => void): [y: number, slot: number][] {
-    const { pending, wanted, free, first, last, next, taken, held, hashes } = this;
+    const { pending, wanted, free, first, last, next, taken, held, hashes, looked } = this;
     pending.length = 0; wanted.length = 0; free.length = 0;
     first.clear(); last.clear();
+    looked.fill(0);
     for (const y of changed) {
+      if (looked[y] === 1) continue;
+      looked[y] = 1;
       const slot = this.slots[y]!, h = hash(y) | 0, had = held[slot];
       if (had !== undefined && hashes[slot] === h && this.same(had, value(y))) { kept?.(y, had); continue; }
       pending.push(y);
