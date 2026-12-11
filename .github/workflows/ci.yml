@@ -968,20 +968,18 @@ jobs:
           fi
           if [ -n "$failed" ]; then echo "::error title=CI verdict::not passed:$failed"; exit 1; fi
           echo "Detect changes, Fast checks, Integration and browser, Native Windows install and Hook kill tests passed (or skipped where no code changed)"
-      # the title and description: a pull request's run reads its event's payload (no API call; an edit reruns
-      # pr-title.yml), a merge queue run the queued pull request's as they are now, so one edited after the pull request's
-      # CI still counts there (a push or a manual run has no pull request)
-      - if: needs.changes.outputs.pull != '' || github.event_name == 'pull_request'
+      # the title and description: a pull request's run reads them from its event's payload (the script does, no API call;
+      # an edit reruns pr-title.yml), a merge queue run as they are now, so one edited after the pull request's CI still
+      # counts there (a push or a manual run has no pull request)
+      - if: needs.changes.outputs.pull != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: scripts/pr-title-check.mjs
           sparse-checkout-cone-mode: false
       - name: Check the pull request's current title and description
-        # a pull request's run always checks its payload, a merge queue run the pull request Detect changes named
-        if: needs.changes.outputs.pull != '' || github.event_name == 'pull_request'
+        if: needs.changes.outputs.pull != ''
         env:
           PULL: ${{ needs.changes.outputs.pull }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then node scripts/pr-title-check.mjs; else node scripts/pr-title-check.mjs --pull "$PULL"; fi
+        run: node scripts/pr-title-check.mjs --pull "$PULL"

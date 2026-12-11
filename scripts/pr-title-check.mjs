@@ -3,7 +3,8 @@
 // from the API when the run decides (a title edited after the pull request's CI still counts in the merge queue run).
 // node scripts/pr-title-check.mjs [file]: the file holds {"pull_request": {"title", "body"}}; without one the event's
 // payload (GITHUB_EVENT_PATH) is read, and an event other than a pull request has no title to check.
-// node scripts/pr-title-check.mjs --pull N reads pull request N's current title and description instead, with one GraphQL
+// node scripts/pr-title-check.mjs --pull N checks pull request N: from the event's payload when this is that pull request's own
+// run (GITHUB_EVENT_NAME pull_request, payload number N; no API call), else its current title and description with one GraphQL
 // query (GITHUB_GRAPHQL_URL, else GITHUB_API_URL's /graphql; GITHUB_REPOSITORY; GH_TOKEN or GITHUB_TOKEN when set). A rate
 // limit, a server error or no answer is asked again after a pause (Retry-After when given, else 10, 20 then 40 s;
 // PR_TITLE_RETRY_MS scales them; each try is bounded by PR_TITLE_TRY_MS, 20 s), each try logging the answer's rate-limit headers; still no answer after the last try
@@ -17,6 +18,14 @@ if (pullArg !== undefined) {
     console.log("::error title=Pull request title::--pull takes a pull request number.");
     process.exit(1);
   }
+  // a pull request's own run: its event's payload is that pull request, read without asking the API
+  let payload;
+  try { payload = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH ?? "", "utf8")).pull_request; } catch { payload = undefined; }
+  if (process.env.GITHUB_EVENT_NAME === "pull_request" && String(payload?.number) === pullArg) {
+    current = { title: payload.title, body: payload.body };
+  }
+}
+if (pullArg !== undefined && current === undefined) {
   const [owner, name] = (process.env.GITHUB_REPOSITORY ?? "").split("/");
   const endpoint = process.env.GITHUB_GRAPHQL_URL ?? `${process.env.GITHUB_API_URL ?? "https://api.github.com"}/graphql`;
   const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;

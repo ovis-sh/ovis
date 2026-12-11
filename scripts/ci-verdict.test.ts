@@ -118,8 +118,8 @@ describe.skipIf(process.platform === "win32")("CI verdict", () => {
   });
 
   it("checks the title whenever the run has a pull request: a pull request's from its payload, the merge queue's from the API", () => {
-    expect(titleStep.if).toBe("needs.changes.outputs.pull != '' || github.event_name == 'pull_request'");
-    expect(titleStep.run).toBe('if [ "$GITHUB_EVENT_NAME" = pull_request ]; then node scripts/pr-title-check.mjs; else node scripts/pr-title-check.mjs --pull "$PULL"; fi\n');
+    expect(titleStep.if).toBe("needs.changes.outputs.pull != ''");
+    expect(titleStep.run).toBe('node scripts/pr-title-check.mjs --pull "$PULL"');
     expect(titleStep.env).toEqual({ PULL: "${{ needs.changes.outputs.pull }}", GH_TOKEN: "${{ github.token }}" });
     expect(verdict.permissions).toEqual({ contents: "read", "pull-requests": "read" });
     const pullStep = ci.jobs["changes"]!.steps!.find((step) => step.run?.includes("gh-readonly-queue"))!;
@@ -242,16 +242,22 @@ describe.skipIf(process.platform === "win32")("CI verdict", () => {
     const dir = mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/verdict-title-`);
     try {
       const event = `${dir}/event.json`;
-      const check = (title: string) => {
-        writeFileSync(event, JSON.stringify({ pull_request: { title, body: "Opened by Dori lane test." } }));
-        // no GITHUB_GRAPHQL_URL or token: an API call would have nowhere to go
-        return spawnSync("bash", ["-e", "-c", titleStep.run!], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH ?? "", GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event, PULL: "7", GITHUB_API_URL: "http://127.0.0.1:9" } }).status;
+      const check = (title: string, number = 7, eventName = "pull_request") => {
+        writeFileSync(event, JSON.stringify({ pull_request: { number, title, body: "Opened by Dori lane test." } }));
+        // the GraphQL endpoint points nowhere: an API call would fail the check
+        return spawnSync("node", [`${root}scripts/pr-title-check.mjs`, "--pull", "7"], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", GITHUB_EVENT_NAME: eventName, GITHUB_EVENT_PATH: event, GITHUB_REPOSITORY: "ovis-sh/ovis", GITHUB_GRAPHQL_URL: "http://127.0.0.1:9/graphql", PR_TITLE_RETRY_MS: "1", PR_TITLE_TRY_MS: "200" } });
       };
-      expect(check("fix(chat): keep the finished turn finished after Send")).toBe(0);
-      expect(check("Fix the chat")).toBe(1);
+      expect(check("fix(chat): keep the finished turn finished after Send").status).toBe(0);
+      expect(check("Fix the chat").status).toBe(1);
+      // another pull request's payload, or a merge queue run, asks the API, which here cannot answer: closed
+      const other = check("fix(chat): keep the finished turn finished after Send", 8);
+      expect([other.status, other.stdout.includes("could not be read")]).toEqual([1, true]);
+      const queued = check("fix(chat): keep the finished turn finished after Send", 7, "merge_group");
+      expect([queued.status, queued.stdout.includes("could not be read")]).toEqual([1, true]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
 
 });
