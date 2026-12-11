@@ -8,7 +8,7 @@ import { startBunRelay } from "../../../relay/bun.ts";
 import { FakeAccountService } from "../../../../packages/mux/account-service-fake.ts";
 import { AccountService } from "../../../../packages/account/service.ts";
 import { memoryAccountStore } from "../../../../packages/account/store.ts";
-import type { Machine, RemotePairingRequest } from "../../../../packages/protocol/machines.ts";
+import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { importPublicKey } from "../../../../packages/mux/relay-e2ee.ts";
 import { FrameType, PAIR_INTENT_VOUCHED } from "../../../../packages/mux/relay-mux.ts";
 import { decodeOffer } from "../../../../packages/mux/relay-offer.ts";
@@ -20,11 +20,11 @@ import { RelayService } from "../../relay/service.ts";
 import { RelaySession } from "../../relay/session.ts";
 import { rotateRelayIdentity } from "../../relay/identity.ts";
 import type { RelayPcKey } from "./relay-pc.ts";
-import { bounded, deferred, relayConnection } from "../../relay/test-helpers.ts";
+import { bounded, deferred } from "../../relay/test-helpers.ts";
 
 // Add a connection → Ovis relay → Add, between two real servers on a local relay (docs/account.md, "Adding a PC of
 // your account"): PC A's server pairs with PC B of the same account, vouched for by an admission its page posted, and
-// B lets it in only once a drive member verifies the source PC and allows this request.
+// B lets it in on that admission alone, with nothing to approve, as it lets in a device of the account.
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
@@ -88,26 +88,12 @@ async function accountPcs(options: { clock?: () => number; accountOpensAll?: boo
   const a = createServer({ port: 0, hostname: "127.0.0.1", stateDir: aState, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false, relayPcSocket: local, accountOpensAll, platform: "linux", accountService: { url: "https://account.test", fetch: service.fetch } });
   cleanup.push(() => a.stop());
   const aBase = `http://127.0.0.1:${a.port}`;
-  /** the member, signed in to B over a session of B's own, that may approve through the relay */
-  const approver = async () => {
-    const holder = { app: b, closes: [] as (() => void)[], stateDir: bState, close() {} };
-    cleanup.push(() => { for (const close of holder.closes) close(); });
-    const link = await relayConnection(holder as never, { serverId: offer.server_id });
-    await link.auth({ keys, publicKey: memberKey, id: member.id });
-    return {
-      async decide(id: string, decision: "approve" | "decline", digits?: string): Promise<number> {
-        const request = link.open("/api/relay/pairing", { method: "POST", headers: [["content-type", "application/json"], ["x-herdr-machine", "1"]], body: "stream" });
-        void request.stream.sendBody(new Response(JSON.stringify({ id, decision, ...(digits === undefined ? { proven_server_id: aRelayIdentity.server_id, pc_label: "Source PC" } : { digits }) })).body!).catch(() => {});
-        return (await request.response).status;
-      },
-    };
-  };
   /** what A's page would post: an admission naming `key` at B, under this account's sign-in */
   const admit = (key: string, serverId = offer.server_id) => service.fetch(new Request("https://account.test/v1/admissions", {
     method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ server_id: serverId, label: "Ovis on A", key }),
   }));
   const pc = { server_id: offer.server_id, server_public_key: offer.server_public_key, relay: offer.relay, name: "Desk" };
-  return { a, aBase, aState, aRelayIdentity, b, bState, member, keys, service, pc, approver, admit };
+  return { a, aBase, aState, aRelayIdentity, b, bState, member, service, pc, admit };
 }
 
 const machineHeaders = (base: string) => ({ origin: base, "x-herdr-machine": "1", "x-herdr-update": "1", "content-type": "application/json" });
@@ -130,10 +116,30 @@ function lines(response: Response) {
   };
 }
 
-function remotePrompt(b: ReturnType<typeof createServer>, check: (list: RemotePairingRequest[]) => boolean = (list) => list.length > 0): Promise<RemotePairingRequest[]> {
-  const found = deferred<RemotePairingRequest[]>();
-  const stop = b.context.services.relay.approvals.subscribeRemote((list) => { if (check(list)) found.resolve(list); });
-  return bounded(found.promise, 30_000).finally(stop);
+/**
+ * Holds B's first check of an admission until `refuse`: an Add stays under way there, at a point the test knows it
+ * reached, and the account then answers that it holds none, so that join takes no slot on B. Later checks are real.
+ */
+function holdAdmission(b: ReturnType<typeof createServer>) {
+  const mailbox = b.context.services.accountMailbox;
+  const real = mailbox.admitted.bind(mailbox);
+  const reached = deferred<void>();
+  const answer = deferred<boolean>();
+  let checks = 0;
+  mailbox.admitted = (key: string) => {
+    checks += 1;
+    if (checks > 1) return real(key);
+    reached.resolve();
+    return answer.promise;
+  };
+  cleanup.push(() => answer.resolve(false));
+  return { reached: () => bounded(reached.promise, 30_000), refuse: () => answer.resolve(false), checks: () => checks };
+}
+
+/** The Add of `serverId` under way on A ends: its comparison is over, whatever it came to. */
+function addEnded(a: ReturnType<typeof createServer>, serverId: string): Promise<void> {
+  const held = (a.context.services.core.machines as unknown as { accountPcs: Map<string, { running?: { done: Promise<void> } }> }).accountPcs.get(serverId);
+  return bounded(held?.running?.done ?? Promise.resolve(), 30_000);
 }
 
 const relayKeys = (aState: string): string[] => existsSync(join(aState, "relay-pcs")) ? readdirSync(join(aState, "relay-pcs")) : [];
@@ -205,15 +211,11 @@ it("adds a PC of the account with nothing to approve, announces its watch row no
 }, 60_000);
 
 it("admits the PC's server there as a device that only watches: reads pass through it, writes and adding PCs there are refused", async () => {
-  const { aBase, b, bState, pc, approver, admit } = await accountPcs();
+  const { aBase, bState, pc, admit } = await accountPcs();
   const started = await start(aBase, pc);
   await admit(started.body.key);
-  const member = await approver();
-  const prompted = remotePrompt(b);
   const next = lines(await post(aBase, "pair", { ticket: started.body.ticket }));
   expect(await next()).toEqual({ waiting: true });
-  const [request] = await prompted;
-  expect(await member.decide(request!.id, "approve")).toBe(200);
   const { machine } = await next();
   // one row there for every device of A: a Revoke or block of one of them on B could not reach it through A
   const registry = readDeviceRegistry(join(bState, "devices.json"));
@@ -233,27 +235,7 @@ it("admits the PC's server there as a device that only watches: reads pass throu
   }
 }, 60_000);
 
-it("adds nothing on Deny or a legacy digit answer", async () => {
-  for (const answer of ["decline", "wrong"] as const) {
-    const { aBase, aState, b, bState, pc, approver, admit } = await accountPcs();
-    const started = await start(aBase, pc);
-    await admit(started.body.key);
-    const member = await approver();
-    const prompted = remotePrompt(b);
-    const next = lines(await post(aBase, "pair", { ticket: started.body.ticket }));
-    expect(await next()).toEqual({ waiting: true });
-    const [request] = await prompted;
-    const decoy = "123456";
-    await member.decide(request!.id, answer === "decline" ? "decline" : "approve", answer === "decline" ? undefined : decoy);
-    expect((await next()).error?.code).toBe("account_pc_declined");
-    const registry = readDeviceRegistry(join(bState, "devices.json"));
-    expect(registry.kind === "ok" && registry.devices.some((device) => device.relay_public_key === started.body.key)).toBe(false);
-    expect(relayKeys(aState)).toEqual([]);
-    expect(existsSync(join(aState, "relay-pcs.json"))).toBe(false);
-  }
-}, 120_000);
-
-it("is refused before any prompt without an admission, with a stale one, or with one for another key", async () => {
+it("is refused without an admission, with a stale one, or with one for another key, and nothing is added on either PC", async () => {
   for (const kind of ["none", "stale", "other key"] as const) {
     const late = kind === "stale";
     const { aBase, aState, b, pc, admit } = await accountPcs(late ? { clock: () => Date.now() - 11 * 60_000 } : {});
@@ -270,23 +252,27 @@ it("is refused before any prompt without an admission, with a stale one, or with
     expect([kind, answer.error?.code, answer.digits]).toEqual([kind, "account_pc_refused", undefined]);
     expect(prompted).toBe(false);
     expect(relayKeys(aState)).toEqual([]);
+    expect(existsSync(join(aState, "relay-pcs.json"))).toBe(false);
+    expect(b.context.services.devices.hasKey(started.body.key)).toBe(false);
     // no person was asked: nothing counted against B's pairings by these PCs
     expect(() => b.context.services.devices.assertRelayPairing("vouched")).not.toThrow();
   }
 }, 120_000);
 
-it("cancelling while it waits ends the comparison on B and keeps nothing on A", async () => {
-  const { aBase, aState, b, pc, admit } = await accountPcs();
+it("cancelling while it is under way ends the comparison and keeps nothing on either PC", async () => {
+  const { a, aBase, aState, b, pc, admit } = await accountPcs();
   const started = await start(aBase, pc);
   await admit(started.body.key);
-  const prompted = remotePrompt(b);
+  const held = holdAdmission(b);
   const abort = new AbortController();
-  const next = lines(await post(aBase, "pair", { ticket: started.body.ticket }, abort.signal));
-  await next();
-  await prompted;
-  const withdrawn = remotePrompt(b, (list) => list.length === 0);
+  const pairing = post(aBase, "pair", { ticket: started.body.ticket }, abort.signal).catch(() => {});
+  await held.reached();
+  const ended = addEnded(a, pc.server_id);
   abort.abort();
-  await withdrawn;
+  await ended;
+  await pairing;
+  held.refuse();
+  expect(b.context.services.devices.hasKey(started.body.key)).toBe(false);
   const listed = await (await fetch(`${aBase}/api/machines`, { headers: { origin: aBase } })).json() as { machines: Machine[] };
   expect(listed.machines.some((machine) => machine.kind === "relay")).toBe(false);
   expect(relayKeys(aState)).toEqual([]);
@@ -295,27 +281,24 @@ it("cancelling while it waits ends the comparison on B and keeps nothing on A", 
 }, 60_000);
 
 it("adds a PC on an Add right after a cancelled one: the key that PC was asked for, still admitted there, is asked for again", async () => {
-  const { aBase, aState, b, pc, approver, admit } = await accountPcs();
+  const { a, aBase, aState, b, pc, admit } = await accountPcs();
   const first = await start(aBase, pc);
   await admit(first.body.key);
-  const prompted = remotePrompt(b);
+  const held = holdAdmission(b);
   const abort = new AbortController();
-  const cancelled = lines(await post(aBase, "pair", { ticket: first.body.ticket }, abort.signal));
-  await cancelled();
-  await prompted;
-  const withdrawn = remotePrompt(b, (list) => list.length === 0);
+  const cancelled = post(aBase, "pair", { ticket: first.body.ticket }, abort.signal).catch(() => {});
+  await held.reached();
+  const ended = addEnded(a, pc.server_id);
   abort.abort();
-  await withdrawn;
+  await ended;
+  await cancelled;
+  held.refuse();
   // at once: well within the 10 s that PC waits between two reads of the account's admissions
   const again = await start(aBase, pc);
   expect(again.status).toBe(200);
   expect((await admit(again.body.key)).status).toBe(200);
-  const member = await approver();
-  const promptedAgain = remotePrompt(b);
   const next = lines(await post(aBase, "pair", { ticket: again.body.ticket }));
   expect(await next()).toEqual({ waiting: true });
-  const [request] = await promptedAgain;
-  expect(await member.decide(request!.id, "approve")).toBe(200);
   const { machine } = await next();
   expect(machine).toMatchObject({ kind: "relay", relay: { server_id: pc.server_id } });
   // the same key, under a ticket of its own: the first ticket was spent on the cancelled comparison
@@ -330,12 +313,13 @@ it("asks a PC once when two windows add it together: the second is told it is be
   const two = await start(aBase, pc);
   await admit(one.body.key);
   await admit(two.body.key);
-  const prompted = remotePrompt(b);
-  const first = lines(await post(aBase, "pair", { ticket: one.body.ticket }));
-  expect(await first()).toEqual({ waiting: true });
-  await prompted;
+  const held = holdAdmission(b);
+  const first = post(aBase, "pair", { ticket: one.body.ticket }).catch(() => {});
+  await held.reached();
   expect((await lines(await post(aBase, "pair", { ticket: two.body.ticket }))()).error?.code).toBe("account_pc_busy");
-  expect(b.context.services.relay.approvals.remoteList()).toHaveLength(1);
+  expect(held.checks()).toBe(1);
+  held.refuse();
+  await first;
 }, 60_000);
 
 function olderB(): number[] {

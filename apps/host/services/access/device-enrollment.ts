@@ -281,7 +281,8 @@ export class DeviceEnrollment {
    * a key new to this PC, false makes no device and counts no failure.
    */
   pairRelayApproved(label: string, publicKey: string, approval: { path: PairingPath; addedBy?: string; id?: string; kind?: DeviceKind }, now = Date.now(), admit?: () => boolean): { device: DeviceMatch } | null {
-    const pairingHere = approval.addedBy === undefined;
+    // another PC of the account is let in on the account's word, never as a pairing approved on this PC itself
+    const pairingHere = approval.addedBy === undefined && approval.path !== "vouched";
     if (!this.ports.admits(publicKey, undefined, { pairingHere })) return null;
     this.ports.assertRelayPairing(approval.path, now);
     if (!isRelayPublicKey(publicKey)) { this.ports.noteRelayFailure(approval.path, now); return null; }
@@ -289,7 +290,7 @@ export class DeviceEnrollment {
     const pcApproval = approval.addedBy !== undefined && approval.path === "code" && this.ports.isPcPairingApprover(approval.addedBy);
     if (approval.addedBy !== undefined && !pcApproval && !this.ports.isAccountApprover(approval.addedBy)) { this.ports.noteRelayFailure(approval.path, now); return null; }
     // Approvals from afar never take a tombstoned key.
-    if (approval.addedBy !== undefined && (this.ports.accountError() !== null || this.ports.isTombstoned(publicKey))) { this.ports.noteRelayFailure(approval.path, now); return null; }
+    if (!pairingHere && (this.ports.accountError() !== null || this.ports.isTombstoned(publicKey))) { this.ports.noteRelayFailure(approval.path, now); return null; }
     const listed = approval.addedBy === undefined ? undefined : this.ports.joinedRows()?.rowsByKey(publicKey)[0];
     if (approval.addedBy !== undefined && !pcApproval && approval.path !== "vouched" && !this.ports.listedKey(publicKey)) return null;
     const id = approval.id ?? listed?.id;
@@ -309,7 +310,7 @@ export class DeviceEnrollment {
     if (paired === null) return null;
     // written after the row, so a stop between the two leaves a row newer than its tombstone: the next start ends that
     // Revoke (finishInterruptedWrites)
-    if (approval.addedBy === undefined) this.ports.clearTombstone(publicKey);
+    if (pairingHere) this.ports.clearTombstone(publicKey);
     return paired;
   }
 

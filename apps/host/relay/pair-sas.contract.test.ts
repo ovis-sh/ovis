@@ -747,12 +747,6 @@ async function askToJoin(f: Fixture, admitKey?: (key: string) => Promise<unknown
   return { p, proof, digits };
 }
 
-function remotePrompt(f: Fixture): Promise<RemotePairingRequest> {
-  const found = deferred<RemotePairingRequest>();
-  const stop = f.app.context.services.relay.approvals.subscribeRemote((list) => { if (list[0]) found.resolve(list[0]); });
-  return bounded(found.promise).finally(stop);
-}
-
 test("an account join outside the pairing window is refused without an admission, before any prompt and uncounted", async () => {
   const { f } = await joinFixture();
   expect((await askToJoin(f)).refused).toBe("auth_failed");
@@ -796,7 +790,7 @@ test("refused requests do not spend the PC's account joins", async () => {
 });
 
 // Another PC of the account vouched for (docs/account.md, "Adding a PC of your account"): the account join's gates,
-// window or not, shown to members as "pair this PC", a plain row once approved, and its own failure count.
+// window or not, then a watch row with nothing to approve, once the account still lists this PC.
 
 const vouched = (f: Fixture, admitKey?: (key: string) => Promise<unknown>) => askToJoin(f, admitKey, PAIR_INTENT_VOUCHED, { keys: generateKeyPair() });
 
@@ -808,11 +802,10 @@ test("a legacy vouched PC without server proof is not given the intent, so it re
   expect(f.app.context.services.relay.approvals.remoteList()).toEqual([]);
 });
 
-test("a second vouched session cannot open while the first waits", async () => {
+test("a second vouched session cannot open while the first has yet to confirm", async () => {
   const { f, admit } = await joinFixture(Date.now, true);
-  const pending = remotePrompt(f);
   const first = await vouched(f, key => admit(key));
-  await pending;
+  expect(first.refused).toBeUndefined();
   // Both sessions have an invitation; a missing admission must not stand in for the concurrency gate.
   const second = await vouched(f, async key => { await admit(key); await f.app.context.services.accountMailbox.pull(); });
   expect(second.refused).toBe("auth_failed");
@@ -835,10 +828,8 @@ test("a vouched request whose admission is still being checked holds no slot: a 
   // a stranger with no admission asks first, and its check is still out
   const stranger = vouched(f);
   await bounded(reached.promise);
-  const pending = remotePrompt(f);
   const member = await vouched(f, async (key) => { await admit(key); await mailbox.pull(); });
   expect(member.refused).toBeUndefined();
-  await pending;
   held.resolve(false);
   expect((await stranger).refused).toBe("auth_failed");
   member.p.channel.close();
@@ -847,9 +838,8 @@ test("a vouched request whose admission is still being checked holds no slot: a 
 test("a server proof accepted in one vouched session cannot be replayed in another", async () => {
   const { f, admit } = await joinFixture(Date.now, true);
   const keys = generateKeyPair();
-  const pending = remotePrompt(f);
   const first = await askToJoin(f, key => admit(key), PAIR_INTENT_VOUCHED, { keys });
-  await pending;
+  expect(first.refused).toBeUndefined();
   expect(typeof first.proof).toBe("string");
   if (!first.proof) throw new Error("Missing first server proof");
   first.p.channel.close();
@@ -936,22 +926,6 @@ test("a PC vouched for is refused once the account no longer confirms this PC's 
   await confirm(p);
   expect(await bounded(sessionError(p))).toBe("auth_failed");
   expect(f.app.context.services.devices.hasKey(p.publicKey)).toBe(false);
-});
-
-test("a legacy digit answer for a proven PC counts on its own path only", async () => {
-  const { f, member, admit } = await joinFixture(Date.now, true);
-  const link = await signedIn(f, member);
-  for (let failure = 0; failure < 19; failure++) f.app.context.services.devices.noteRelayFailure("vouched");
-  const prompt = remotePrompt(f);
-  const { p, digits } = await vouched(f, (key) => admit(key));
-  const request = await prompt;
-  expect(request.choices).toEqual([]);
-  expect((await post(link, "/api/relay/pairing", { id: request.id, decision: "approve", digits })).body.error?.code).toBe("wrong_digits");
-  expect(await sessionError(p)).toBe("auth_failed");
-  expect(f.app.context.services.devices.hasKey(p.publicKey)).toBe(false);
-  expect(() => f.app.context.services.devices.assertRelayPairing("vouched")).toThrow();
-  expect(() => f.app.context.services.devices.assertRelayPairing("account")).not.toThrow();
-  expect(() => f.app.context.services.devices.assertRelayPairing("code")).not.toThrow();
 });
 
 test("PCs vouched for share the account joins' five a minute", async () => {
