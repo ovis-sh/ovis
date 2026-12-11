@@ -162,6 +162,31 @@ it("sends a lone cursor key as hc's named key while the herdr-core attach is pau
   }
 });
 
+it("answers keys with an id once herdr took them, in their turn with typing's receipts, and keys joined to a waiting batch each with their own", async () => {
+  const { typed, results, phone, inputFrames, keyStarted, answer } = lane();
+  const first = inputFrames.keys(phone, { type: "keys", pane_id: "w:p1", keys: ["left"], id: 5 });
+  await keyStarted;
+  inputFrames.input(phone, { type: "input", pane_id: "w:p1", text: "echo hi", id: 6 });
+  const second = inputFrames.keys(phone, { type: "keys", pane_id: "w:p1", keys: ["up"], id: 7 });
+  const joined = inputFrames.keys(phone, { type: "keys", pane_id: "w:p1", keys: ["down"], id: 8 });
+  expect(results()).toEqual([]);
+  answer();
+  await Promise.all([first, second, joined]);
+  expect(typed).toEqual(["keys left", "text echo hi", "keys up,down"]);
+  expect(results()).toEqual([5, 6, 7, 8].map((id) => ({ type: "input-result", id, pane_id: "w:p1", ok: true })));
+});
+
+it("answers keys with an id that are refused with the refusal's code, keys herdr cancelled as failed, and keys without an id not at all", async () => {
+  const notReady = lane(false);
+  await notReady.inputFrames.keys(notReady.phone, { type: "keys", pane_id: "w:p1", keys: ["left"], id: 1 });
+  await notReady.inputFrames.keys(notReady.phone, { type: "keys", pane_id: "w:p1", keys: ["left"] });
+  expect(notReady.results()).toEqual([{ type: "input-result", id: 1, pane_id: "w:p1", ok: false, code: "input_not_ready" }]);
+  const cancelled = lane();
+  spyOn(client, "paneSendKeys").mockRejectedValue(new client.HerdrError("cancelled", "the pane changed"));
+  await cancelled.inputFrames.keys(cancelled.phone, { type: "keys", pane_id: "w:p1", keys: ["left"], id: 2 });
+  expect(cancelled.results()).toEqual([{ type: "input-result", id: 2, pane_id: "w:p1", ok: false, code: "input_failed" }]);
+});
+
 it("answers typing written straight to the pty at once, a refusal with its code, and an input without an id not at all", () => {
   const live = lane();
   live.inputFrames.input(live.phone, { type: "input", pane_id: "w:p1", text: "a", id: 1 });
