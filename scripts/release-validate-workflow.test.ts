@@ -142,7 +142,9 @@ describe("release-validate.yml", () => {
     expect(stepList({ ...fast, steps: fast.steps!.filter(step => step.id !== "upgrade-fixtures") })).toEqual(["actions/checkout", "./.github/actions/setup-ci", "bun install --frozen-lockfile", "Pinned actionlint", "bun run check fast", "Release guards", "Say that Fast checks passed", "Preserve check report and verification logs"]);
     // both run in the same parts: the part (matrix.shard) is the one matrix or strategy value either may read
     expect(theirs.strategy, UPDATE).toEqual({ "fail-fast": false, matrix: { shard: ["1/3", "2/3", "3/3"] } });
-    expect(JSON.stringify(checks(theirs)).replaceAll("matrix.shard", ""), UPDATE).not.toMatch(/\b(?:needs|matrix|strategy)\./);
+    // only these two expressions, nothing else of needs, matrix or strategy in dot or bracket form
+    const allowed = JSON.stringify(checks(theirs)).replaceAll("${{ matrix.shard }}", "").replaceAll("matrix.shard == '1/3'", "");
+    expect(allowed, UPDATE).not.toMatch(/\b(?:needs|matrix|strategy)\s*[.[]/);
     expect([ciYml.env, (ciYml as { defaults?: unknown }).defaults], UPDATE).toEqual([wrapper.env, (wrapper as { defaults?: unknown }).defaults]);
     const names = (candidate: Job): string[] => (candidate.steps ?? []).filter(uploads).map((upload) => upload.with!["name"]!);
     expect(names(theirs)).toEqual(["check-fast-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}"]);
