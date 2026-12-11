@@ -269,13 +269,13 @@ describe("saved theme migration", () => {
   });
 
   it("keeps typing shown before its echo, and its underline, in their own keys, out of an old tab's whole-record save", () => {
-    expect([loadSettings().predictiveEcho, loadSettings().predictiveEchoUnderline]).toEqual(["auto", true]);
+    expect([loadSettings().predictiveEcho, loadSettings().predictiveEchoUnderline]).toEqual(["off", true]);
     saveSettings(sanitizeSettings({ predictiveEcho: "always", predictiveEchoUnderline: false }));
     expect(Object.keys(JSON.parse(records.get(main) ?? "{}")).filter((key) => key.startsWith("predictiveEcho"))).toEqual([]);
     oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
     expect([loadSettings().predictiveEcho, loadSettings().predictiveEchoUnderline, loadSettings().terminalFontSize]).toEqual(["always", false, 18]);
-    saveSettings({ ...loadSettings(), predictiveEcho: "off", predictiveEchoUnderline: true });
-    expect([loadSettings().predictiveEcho, loadSettings().predictiveEchoUnderline]).toEqual(["off", true]);
+    saveSettings({ ...loadSettings(), predictiveEcho: "auto", predictiveEchoUnderline: true });
+    expect([loadSettings().predictiveEcho, loadSettings().predictiveEchoUnderline]).toEqual(["auto", true]);
   });
 
   it("keeps Tabs on a phone in its own key, out of an old tab's whole-record save", () => {
@@ -846,9 +846,9 @@ it("keeps a terminal's scrollback at one of the offered sizes, and gives a new t
   expect([null, 2, 20].map((terminalScrollbackMb) => terminalScrollbackBytes({ terminalScrollbackMb }))).toEqual([10_000_000, 2_000_000, 20_000_000]);
 });
 
-it("keeps typing shown before its echo at Auto unless Always or Off was chosen, with its underline on unless turned off", () => {
+it("keeps predictive echo Off, an experiment nobody gets unless they turn it on, with its underline on unless turned off", () => {
   const kept = (value: unknown) => sanitizeSettings({ predictiveEcho: value }).predictiveEcho;
-  expect([kept(undefined), kept("auto"), kept("always"), kept("off"), kept("on"), kept(true), kept(0)]).toEqual(["auto", "auto", "always", "off", "auto", "auto", "auto"]);
+  expect([kept(undefined), kept("auto"), kept("always"), kept("off"), kept("on"), kept(true), kept(0)]).toEqual(["off", "auto", "always", "off", "off", "off", "off"]);
   const underline = (value: unknown) => sanitizeSettings({ predictiveEchoUnderline: value }).predictiveEchoUnderline;
   expect([underline(undefined), underline(true), underline(false), underline("false")]).toEqual([true, true, false, true]);
   expect([SETTING_SCOPE.predictiveEcho, SETTING_SCOPE.predictiveEchoUnderline]).toEqual(["device", "device"]);

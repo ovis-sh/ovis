@@ -121,7 +121,8 @@ export interface Settings {
   /** the history a herdr-core terminal pane keeps on this device, in MB (one of TERMINAL_SCROLLBACK_MB_CHOICES); a
    *  terminal takes it as it opens. null: TERMINAL_SCROLLBACK_BYTES, Ghostty's 10 MB */
   terminalScrollbackMb: number | null;
-  /** typing drawn in a terminal pane before the PC echoes it (lib/terminalInput/predict.ts): Auto only while the echo is slow */
+  /** typing drawn in a terminal pane before the PC echoes it (lib/terminalInput/predict.ts), an experiment: Off unless
+   *  chosen; Auto draws only while the echo is slow */
   predictiveEcho: PredictiveEcho;
   /** the faint underline under typing not yet echoed */
   predictiveEchoUnderline: boolean;
@@ -295,7 +296,7 @@ export const DEFAULT_SETTINGS: Settings = {
   paneClipboard: true,
   terminalImages: null,
   terminalScrollbackMb: null,
-  predictiveEcho: "auto",
+  predictiveEcho: "off",
   predictiveEchoUnderline: true,
   terminalAttachButton: false,
   terminalKeyboardOnRequest: false,
