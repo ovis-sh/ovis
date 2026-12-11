@@ -1099,9 +1099,12 @@ describe("useFapThread hook", () => {
         // a live stream: open until the view stops it
         subscribe(params: Parameters<import("./link.ts").FapLink["subscribe"]>[0]) {
           return {
-            async *[Symbol.asyncIterator]() {
-              await new Promise<void>((resolve) => params.signal?.addEventListener("abort", () => resolve(), { once: true }));
-            },
+            [Symbol.asyncIterator]: () => ({
+              next: () =>
+                new Promise<IteratorResult<never>>((resolve) =>
+                  params.signal?.addEventListener("abort", () => resolve({ done: true, value: undefined }), { once: true }),
+                ),
+            }),
           };
         },
         async close() {},
