@@ -204,9 +204,9 @@ describe("relay-deploy.yml", () => {
 
   it("asks production only when the comparison finished and said false is the one case it skips", () => {
     const gate = jobs[DEPLOY_JOB]!.if!;
-    const run = (over: { ref?: string; event?: string; validate?: string; changes?: string; deploy?: string }) => evaluate(gate, {
+    const run = (over: { ref?: string; event?: string; validate?: string; gates?: string; changes?: string; deploy?: string }) => evaluate(gate, {
       github: { ref: over.ref ?? "refs/heads/main", event_name: over.event ?? "push" },
-      needs: { validate: { result: over.validate ?? "success" }, changes: { result: over.changes ?? "success", outputs: over.deploy === undefined ? {} : { deploy: over.deploy } } },
+      needs: { validate: { result: over.validate ?? "success" }, gates: { result: over.gates ?? "success" }, changes: { result: over.changes ?? "success", outputs: over.deploy === undefined ? {} : { deploy: over.deploy } } },
     });
     expect(run({ deploy: "false" })).toBe(false);
     expect(run({ deploy: "true" })).toBe(true);
@@ -219,7 +219,9 @@ describe("relay-deploy.yml", () => {
     expect(run({ event: "workflow_dispatch", deploy: "false" })).toBe(true);
     expect(run({ validate: "failure", deploy: "true" })).toBe(false);
     expect(run({ ref: "refs/heads/topic", event: "workflow_dispatch" })).toBe(false);
-    expect(jobs[DEPLOY_JOB]!.needs).toEqual(["validate", "changes"]);
+    // the release gates on this commit (scripts/release-gates-workflow.test.ts), whatever the comparison said
+    for (const gates of ["failure", "skipped", "cancelled"]) expect([gates, run({ gates, event: "workflow_dispatch" })]).toEqual([gates, false]);
+    expect(jobs[DEPLOY_JOB]!.needs).toEqual(["validate", "gates", "changes"]);
   });
 
   it("keeps production to the deploy job, and writes the receipt right after the upload", () => {

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { BUNDLE_PLATFORMS, BUNDLE_WORKFLOW, bundleInput, bunPins, bundleProblems, check, DEPLOYED_FILE, gateProblems, GATES_FILE, type Get, manifestUrl, publishedProblems, readGates, releaseCheck, treeGateProblems, WORKER_SOURCES, workerFingerprint, workerProblems } from "./release-guards.ts";
+import { BUNDLE_PLATFORMS, BUNDLE_WORKFLOW, bundleInput, bunPins, bundleProblems, check, DEPLOYED_FILE, gateProblems, GATES_FILE, gatesAt, type Get, manifestUrl, publishedProblems, readGates, releaseCheck, treeGateProblems, WORKER_SOURCES, workerFingerprint, workerProblems } from "./release-guards.ts";
 import { bundleManifestSource } from "../apps/host/services/machines/remote-bundle.ts";
 import { REMOTE_BUNDLE_VERSION } from "../packages/protocol/machines.ts";
 
@@ -198,6 +198,58 @@ describe("release gates", () => {
   });
 });
 
+describe("gatesAt", () => {
+  const until = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+  const gates = JSON.stringify({ gates: [{ id: "G-1", what: "Host with web.", when: { path: "host.ts", contains: "SENDS" }, requires: [{ path: "web.ts", contains: "handles" }], pending: { issue: 1, until } }] });
+  const MISSING = 'Release gate G-1: Host with web. host.ts holds "SENDS", but web.ts lacks "handles".';
+  /** A repository whose commits are: the first half alone, both halves, and both halves without the gate file. */
+  function history(): { dir: string; firstHalf: string; both: string; noGates: string } {
+    const dir = mkdtempSync(join(tmpdir(), "hwc-gates-at-"));
+    made.push(dir);
+    const commit = (files: Record<string, string | null>): string => {
+      for (const [path, text] of Object.entries(files)) {
+        if (text === null) rmSync(join(dir, path));
+        else { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), text); }
+      }
+      run(dir, "add", "-A");
+      run(dir, "commit", "-qm", "next");
+      return spawnSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
+    };
+    run(dir, "init", "-q");
+    const firstHalf = commit({ [GATES_FILE]: gates, "host.ts": "SENDS", "web.ts": "nothing" });
+    const both = commit({ "web.ts": "handles" });
+    const noGates = commit({ [GATES_FILE]: null });
+    return { dir, firstHalf, both, noGates };
+  }
+
+  it("refuses a commit holding a pending gate's first half without its rest, reading every file from that commit", () => {
+    const { dir, firstHalf, both } = history();
+    expect(gatesAt(dir, firstHalf)).toEqual([MISSING]);
+    expect(gatesAt(dir, both)).toEqual([]);
+  });
+
+  it("refuses a commit without the gate file, and a commit this repository does not have", () => {
+    const { dir, noGates } = history();
+    expect(() => gatesAt(dir, noGates)).toThrow(`${GATES_FILE} is missing`);
+    expect(() => gatesAt(dir, "0123456789abcdef0123456789abcdef01234567")).toThrow("0123456789abcdef0123456789abcdef01234567");
+  });
+
+  it("exits 1 with each problem as an error annotation, and 0 with one line when the gates hold", () => {
+    const { dir, firstHalf, both, noGates } = history();
+    const cli = (...args: string[]) => {
+      // the script reads the repository it sits in; GIT_DIR points its git at the fixture's instead
+      const result = spawnSync(process.execPath, [join(import.meta.dir, "release-guards.ts"), ...args], { encoding: "utf8", env: { ...process.env, GIT_DIR: join(dir, ".git") } });
+      return { code: result.status, out: result.stdout, err: result.stderr };
+    };
+    expect(cli("--gates-at", firstHalf)).toMatchObject({ code: 1, err: expect.stringContaining(`::error::${MISSING}`) });
+    expect(cli("--gates-at", noGates)).toMatchObject({ code: 1, err: expect.stringContaining(`::error::${GATES_FILE} is missing`) });
+    expect(cli("--gates-at")).toMatchObject({ code: 1, err: expect.stringContaining("::error::") });
+    const passed = cli("--gates-at", both);
+    expect(passed).toMatchObject({ code: 0, err: "" });
+    expect(passed.out.trim().split("\n")).toEqual([expect.stringContaining(both)]);
+  });
+});
+
 describe("check", () => {
   function released(edit: Record<string, string>): string {
     const dir = mkdtempSync(join(tmpdir(), "hwc-release-"));
@@ -249,12 +301,15 @@ describe("check", () => {
   });
 
   it("fails a release while a pending gate's rest is missing", () => {
+    // a date main's tree check accepts, so only the strict check can refuse the gate
+    const until = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
     const dir = released({
-      [GATES_FILE]: JSON.stringify({ gates: [{ id: "G-1", what: "Host with web.", when: { path: "apps/host/index.ts", contains: "SENDS" }, requires: [{ path: "apps/web/src/App.tsx", contains: "handles" }], pending: { issue: 1, until: "2099-01-01" } }] }),
+      [GATES_FILE]: JSON.stringify({ gates: [{ id: "G-1", what: "Host with web.", when: { path: "apps/host/index.ts", contains: "SENDS" }, requires: [{ path: "apps/web/src/App.tsx", contains: "handles" }], pending: { issue: 1, until } }] }),
       "apps/host/index.ts": "SENDS",
     });
     releasePr(dir);
-    expect(check(dir, false).problems.join("\n")).toContain("Release gate G-1");
+    const missing = 'Release gate G-1: Host with web. apps/host/index.ts holds "SENDS", but apps/web/src/App.tsx lacks "handles".';
+    for (const publishing of [true, false]) expect([publishing, check(dir, publishing).problems.join("\n")]).toEqual([publishing, expect.stringContaining(missing)]);
   });
 
   it("fails a release candidate without the gate file, and checks a release's gates", async () => {
