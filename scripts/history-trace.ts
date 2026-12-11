@@ -44,10 +44,15 @@ export function recordHistory(): void {
       return `${web}, ${where} ${state} named ${file.getAttribute("aria-label") ?? "(none)"} shows ${shows}${drawn}`;
     };
     // the panels' parents only, for a panel coming or going, and each panel's own subtree: never the chat or the terminal
+    // and the way up to the React root (#root, which main.tsx never replaces), so a shell the app swaps for another as it
+    // starts (AppStarting, then App) is followed onto the new one
     const target = (watch: MutationObserver): void => {
       watch.disconnect();
+      const root = document.getElementById("root");
+      if (root !== null) watch.observe(root, { childList: true });
       const body = document.querySelector(".app-body");
       if (body === null) return;
+      for (let above = body.parentElement; above !== null && above !== root; above = above.parentElement) watch.observe(above, { childList: true });
       const parents = body.parentElement === null ? [body] : [body, body.parentElement];
       for (const parent of parents) {
         watch.observe(parent, { childList: true });
@@ -57,7 +62,8 @@ export function recordHistory(): void {
       }
     };
     // one step's watch at a time: a new step's start ends any earlier one whose stop never came, and each ends by itself
-    // after longer than a step's waits, so none is left behind when a stop is lost
+    // once its budget is spent (the action's, then the wait's, as tracedWait arms them), so none is left behind when a
+    // stop is lost
     let step: { token: string; watch: MutationObserver; cap: ReturnType<typeof setTimeout>; shown: string } | null = null;
     const end = (): void => {
       if (step === null) return;
@@ -65,8 +71,9 @@ export function recordHistory(): void {
       clearTimeout(step.cap);
       step = null;
     };
+    const expiry = (token: string, budget: number) => setTimeout(() => { if (step?.token === token) end(); }, budget);
     const panels = {
-      start: (token: string) => safely(() => {
+      start: (token: string, budget: number) => safely(() => {
         end();
         const watch = new MutationObserver(() => safely(() => {
           if (step?.watch !== watch) return null;
@@ -76,10 +83,15 @@ export function recordHistory(): void {
           step.shown = now;
           return `panel ${now}`;
         }));
-        step = { token, watch, cap: setTimeout(() => { if (step?.token === token) end(); }, 30_000), shown: panelState() };
+        step = { token, watch, cap: expiry(token, budget), shown: panelState() };
         target(watch);
         return `panel at step start ${step.shown}`;
       }),
+      waiting: (token: string, budget: number) => {
+        if (step?.token !== token) return;
+        clearTimeout(step.cap);
+        step.cap = expiry(token, budget);
+      },
       stop: (token: string) => { if (step?.token === token) end(); },
     };
     Object.assign(window, { historyTrace: trace, historyPanelState: panelState, historyPanels: panels });
@@ -113,6 +125,10 @@ export function recordHistory(): void {
 }
 
 let tracedSteps = 0;
+// how long a step's watch outlives a stop that never reaches the page: an action of several 10 s waits (the diff step
+// clicks through Files), then one wait of 10 s
+const ACTION_BUDGET_MS = 60_000;
+const WAIT_BUDGET_MS = 30_000;
 
 async function bounded<T>(read: Promise<T>, otherwise: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -129,10 +145,11 @@ async function bounded<T>(read: Promise<T>, otherwise: T): Promise<T> {
  */
 export const tracedWait = (page: Page) => async (step: string, act: () => Promise<unknown>, wait: () => Promise<unknown>): Promise<void> => {
   const token = `${step} ${++tracedSteps}`;
-  await bounded(page.evaluate((token) => (window as unknown as { historyPanels?: { start(token: string): void } }).historyPanels?.start(token), token), undefined);
+  await bounded(page.evaluate(([token, budget]) => (window as unknown as { historyPanels?: { start(token: string, budget: number): void } }).historyPanels?.start(token, budget), [token, ACTION_BUDGET_MS] as const), undefined);
   let failed: { error: unknown } | null = null;
   try {
     await act();
+    void page.evaluate(([token, budget]) => (window as unknown as { historyPanels?: { waiting(token: string, budget: number): void } }).historyPanels?.waiting(token, budget), [token, WAIT_BUDGET_MS] as const).catch(() => undefined);
     await wait();
   } catch (error) {
     failed = { error };
