@@ -66,10 +66,29 @@ export function legacyDescriptorPath(socket = socketPath()): string { return joi
 export function ensureBridgeRegistry(dir = bridgeRegistry()): void {
   for (const folder of [dirname(dir), dir]) ownFolder(folder, true);
   if (process.platform !== "win32") return;
-  const sid = execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true }).trim().split(",").at(-1)!.replaceAll('"', "");
-  if (!/^S-1-[0-9-]+$/.test(sid)) throw new Error(`Could not read this account's SID (${sid})`);
-  execFileSync("icacls", [dir, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`, "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"], { stdio: "ignore", windowsHide: true });
+  // The whole DACL is replaced, not edited (removing inheritance and replacing grants with icacls keeps other SIDs' explicit entries), and
+  // read back: exactly the three, protected. Windows PowerShell's .NET only, no module, so nothing of the caller's
+  // PSModulePath can stand in the way; the path goes in the environment, never in the script.
+  const answer = execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_OWNER_ONLY], { encoding: "utf8", windowsHide: true, env: { ...process.env, OVIS_BRIDGES: dir } }).trim();
+  if (answer !== "owner-only") throw new Error(`${dir} could not be made this account's alone (${answer.slice(0, 200)})`);
 }
+
+/**
+ * Sets the protected DACL of this account, SYSTEM and Administrators (full control, inherited by what is put in the folder)
+ * on $env:OVIS_BRIDGES, replacing every entry it had and the inheritance from above, then prints owner-only only when it
+ * reads back exactly that.
+ */
+const WINDOWS_OWNER_ONLY = [
+  "$ErrorActionPreference = 'Stop'",
+  "$p = $env:OVIS_BRIDGES; $t = [Security.Principal.SecurityIdentifier]",
+  "$sids = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')",
+  "$acl = New-Object Security.AccessControl.DirectorySecurity; $acl.SetAccessRuleProtection($true, $false)",
+  "foreach ($s in $sids) { $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $s), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))) }",
+  "[IO.Directory]::SetAccessControl($p, $acl)",
+  "$now = [IO.Directory]::GetAccessControl($p); $rules = @($now.GetAccessRules($true, $true, $t))",
+  "$extra = @($rules | Where-Object { $_.AccessControlType -ne 'Allow' -or $sids -notcontains $_.IdentityReference.Value -or $_.IsInherited })",
+  "if ($now.AreAccessRulesProtected -and $rules.Count -eq 3 -and $extra.Count -eq 0) { 'owner-only' } else { 'other entries: ' + (($rules | ForEach-Object { $_.IdentityReference.Value }) -join ',') }",
+].join("\n");
 
 /**
  * Makes `folder` (one level, when `create`) and checks it is a real folder of this account's own, never a link. On

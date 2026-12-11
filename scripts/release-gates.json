@@ -50,7 +50,7 @@
         },
         {
           "path": "apps/host/services/machines/bridge.ts",
-          "contains": "/inheritance:r"
+          "contains": "SetAccessRuleProtection($true, $false)"
         },
         {
           "path": "apps/host/services/machines/bridge-proof.ts",

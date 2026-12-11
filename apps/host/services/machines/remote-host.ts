@@ -330,20 +330,24 @@ export const WINDOWS_REGISTRY = `$(
 )`;
 // the registrations in ~/.ovis/bridges on Windows (bridge.ts creates it with a DACL of this account, SYSTEM and
 // Administrators alone), under one strict rule. The profile folder, ~\.ovis, the bridges folder and each registration
-// must be no link (reparse point) and pass Test-OvisOwnerOnly: owned by this account, SYSTEM or Administrators, and no
-// allow entry giving any other SID a right that changes it (0x500D0156: write data, append, extended attributes, delete
-// child, attributes, delete, permissions, owner, generic all and write). SIDs, so any system language. Read-only entries
-// pass: Windows gives every profile folder one, to an AppContainer capability, with traverse and synchronize alone. A missing ~\.ovis or bridges folder is an empty registry
+// must be no link (reparse point) and pass Test-OvisOwnerOnly: owned by this account, SYSTEM or Administrators. The
+// profile folder and ~\.ovis may hold no allow entry giving any other SID a right that changes them (0x500D0156: write
+// data, append, extended attributes, delete child, attributes, delete, permissions, owner, generic all and write); a
+// read-only one passes, as Windows gives every profile folder one, to an AppContainer capability, with traverse and
+// synchronize alone. The bridges folder and each registration hold tokens, so there ($x) no other SID may have any allow
+// entry at all, explicit or inherited: exactly the DACL the bridge sets (bridge.ts ensureBridgeRegistry). SIDs, so any
+// system language. A missing ~\.ovis or bridges folder is an empty registry
 // only when Get-Item says so (ItemNotFoundException) below a folder that passed; any other error reading an item, its ACL
 // or the folder's list refuses that path. Each registration is opened once, without delete sharing so it cannot be
 // swapped while open, its ACL checked and its bytes read through that handle, 16 KiB at most, sent as BODY <base64>. The
 // script stays short: it goes on cmd.exe's command line (8191 characters) when that is the account's shell.
 const WINDOWS_DESCRIPTORS = `$ovisMe=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$ovisO=@($ovisMe,'S-1-5-18','S-1-5-32-544')
-function Test-OvisOwnerOnly($a){if($ovisO -notcontains $a.GetOwner([Security.Principal.SecurityIdentifier]).Value){return $false};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $ovisO -notcontains $r.IdentityReference.Value -and ([int64]$r.FileSystemRights -band 0x500D0156)){return $false}};$true}
-function Get-OvisState($p){try{$i=Get-Item -LiteralPath $p -Force -ErrorAction Stop}catch [Management.Automation.ItemNotFoundException]{return 'absent'}catch{return 'unsafe'};try{if($i.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'unsafe'};if(Test-OvisOwnerOnly (Get-Acl -LiteralPath $p -ErrorAction Stop)){'ok'}else{'unsafe'}}catch{'unsafe'}}
+$ovisT=[Security.Principal.SecurityIdentifier]
+function Test-OvisOwnerOnly($a,$x){if($ovisO -notcontains $a.GetOwner($ovisT).Value){return $false};foreach($r in $a.GetAccessRules($true,$true,$ovisT)){if($r.AccessControlType -eq 'Allow' -and $ovisO -notcontains $r.IdentityReference.Value -and ($x -or ([int64]$r.FileSystemRights -band 0x500D0156))){return $false}};$true}
+function Get-OvisState($p,$x){try{$i=Get-Item -LiteralPath $p -Force -ea Stop}catch [Management.Automation.ItemNotFoundException]{return 'absent'}catch{return 'unsafe'};try{if($i.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'unsafe'};if(Test-OvisOwnerOnly (Get-Acl -LiteralPath $p -ea Stop) $x){'ok'}else{'unsafe'}}catch{'unsafe'}}
 $ovisP=$env:USERPROFILE;$ovisDir=$null
-foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c};$s=Get-OvisState $ovisP;if($s -eq 'absent' -and $c){break};if($s -ne 'ok'){Write-Output "UNSAFE $ovisP";break};if($c -eq 'bridges'){$ovisDir=$ovisP}}
-if($ovisDir){try{$fl=@(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force -ErrorAction Stop)}catch{$fl=@();Write-Output "UNSAFE $ovisDir"};foreach($f in $fl){$b=$null;$fs=$null;try{if(-not($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){$fs=[IO.File]::Open($f.FullName,'Open','Read','Read');if(Test-OvisOwnerOnly $fs.GetAccessControl()){$n=[Math]::Min($fs.Length,16385);$b=New-Object byte[] $n;[void]$fs.Read($b,0,$n)}}}catch{$b=$null}finally{if($fs){$fs.Dispose()}};if($null -eq $b){Write-Output "UNSAFE $($f.FullName)";break};Write-Output ('BODY '+[Convert]::ToBase64String($b))}};Write-Output ''`;
+foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c};$s=Get-OvisState $ovisP ($c -eq 'bridges');if($s -eq 'absent' -and $c){break};if($s -ne 'ok'){Write-Output "UNSAFE $ovisP";break};if($c -eq 'bridges'){$ovisDir=$ovisP}}
+if($ovisDir){try{$fl=@(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force -ea Stop)}catch{$fl=@();Write-Output "UNSAFE $ovisDir"};foreach($f in $fl){$b=$null;$fs=$null;try{if(-not($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){$fs=[IO.File]::Open($f.FullName,'Open','Read','Read');if(Test-OvisOwnerOnly $fs.GetAccessControl() 1){$n=[Math]::Min($fs.Length,16385);$b=New-Object byte[] $n;[void]$fs.Read($b,0,$n)}}}catch{$b=$null}finally{if($fs){$fs.Dispose()}};if($null -eq $b){Write-Output "UNSAFE $($f.FullName)";break};Write-Output ('BODY '+[Convert]::ToBase64String($b))}};Write-Output ''`;
 
 /** the old folder's registrations with today's checks (a file), for the fallback alone */
 const WINDOWS_LEGACY = `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json | ForEach-Object { Write-Output ('BODY ' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))) } }; Write-Output ''`;

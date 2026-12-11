@@ -328,6 +328,57 @@ it.skipIf(!onWindows)("reads this account's own profile folder as Windows sets i
   }
 }, 30_000);
 
+it.skipIf(!onWindows)("refuses a ~\\.ovis that is a junction, creating nothing where it points", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-junction-")));
+  try {
+    const elsewhere = join(home, "elsewhere");
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, join(home, ".ovis"), "junction");
+    expect(() => ensureBridgeRegistry(join(home, ".ovis", "bridges"))).toThrow("is a link or not a folder");
+    expect(readdirSync(elsewhere)).toEqual([]);
+  } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+}, 30_000);
+
+it.skipIf(!onWindows)("replaces every entry of a bridges folder that was there before, an extra read entry another account would inherit included", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-existing-")));
+  const ps = (script: string) => Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.nothrow().text();
+  const rules = async (path: string) => (await ps(`[IO.Directory]::GetAccessControl('${path}').GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value }`)).trim().split(/\r?\n/).filter(Boolean).sort();
+  try {
+    const bridges = join(home, ".ovis", "bridges");
+    mkdirSync(bridges, { recursive: true });
+    // the built-in Guest account may read it, and what is put in it
+    const guest = (await ps("(Get-LocalUser | Where-Object { $_.SID.Value -like '*-501' }).SID.Value")).trim();
+    await Bun.$`icacls ${bridges} /grant ${`*${guest}:(OI)(CI)R`}`.quiet();
+    ensureBridgeRegistry(bridges);
+    const me = (await ps("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value")).trim();
+    expect(await rules(bridges)).toEqual([me, "S-1-5-18", "S-1-5-32-544"].sort());
+  } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+}, 30_000);
+
+it.skipIf(!onWindows)("refuses a bridges folder or a registration another account may read", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-readable-")));
+  const run = (script: string) => Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env({ ...process.env, USERPROFILE: home }).nothrow().text();
+  const read = () => windowsHost.descriptors({ runPowerShell: run } as unknown as SshConnection).then((found) => found.length, (error: Error) => error.message);
+  const guest = (await run("(Get-LocalUser | Where-Object { $_.SID.Value -like '*-501' }).SID.Value")).trim();
+  try {
+    const bridges = join(home, ".ovis", "bridges"), file = join(bridges, "a1.json");
+    ensureBridgeRegistry(bridges);
+    writeFileSync(file, JSON.stringify({ port: 1, token: "a".repeat(64) }));
+    expect(await read()).toBe(1);
+    await Bun.$`icacls ${file} /grant ${`*${guest}:(R)`}`.quiet();
+    expect(await read()).toContain(`at ${file} `);
+    await Bun.$`icacls ${file} /remove:g ${`*${guest}`}`.quiet();
+    await Bun.$`icacls ${bridges} /grant ${`*${guest}:(R)`}`.quiet();
+    expect(await read()).toContain(`at ${bridges} `);
+  } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+}, 30_000);
+
 it.skipIf(!onWindows)("creates the bridges' folder with a DACL of this account, SYSTEM and Administrators alone, inheritance removed", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-dacl-")));
   try {
