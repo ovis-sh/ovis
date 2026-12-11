@@ -141,6 +141,7 @@
       "name": "@ovis/account",
       "version": "0.0.0",
       "dependencies": {
+        "@noble/hashes": "2.4.0",
         "@ovis/crypto": "workspace:*",
         "@ovis/mux": "workspace:*",
         "@ovis/protocol": "workspace:*",
