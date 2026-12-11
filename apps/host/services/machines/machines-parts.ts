@@ -45,7 +45,7 @@ export interface WindowSigner { send(line: WindowChallenge | { ready: true; reta
 
 
 /** A key this PC made for another PC of the account (startAccountPc), in memory only, and its comparison while one runs. */
-export type HeldAccountPc = { offer: RelayOffer; key: RelayPcKey; id: string; name: string; at: number; running?: { comparison: AbortController; done: Promise<void> } };
+export type HeldAccountPc = { offer: RelayOffer; key: RelayPcKey; id: string; name: string; at: number; running?: { comparison: AbortController; done: Promise<void> } | undefined };
 
 export type StoredMachine = { id: string; name: string; enabled: boolean; snapshot?: SessionSnapshot | null }
   & ({ kind?: "ssh"; target: SshTarget; server_id?: string } | { kind: "relay"; relay: NonNullable<Machine["relay"]> } | { kind: "address"; address: string });
@@ -53,12 +53,12 @@ export interface Runtime {
   machine: Machine;
   ssh?: SshConnection;
   webForwards?: WebForwards;
-  tunnel?: RelayPcTunnel;
+  tunnel?: RelayPcTunnel | undefined;
   windowKey?: WindowRelayPcKey;
   forward?: AddressPcForward;
   routeProbes?: RouteProbes;
   hc?: { id: string; name: string; bridge?: MachineBridge };
-  endpoint?: { url: string; token: string };
+  endpoint?: { url: string; token: string } | undefined;
   observer?: WebSocket;
   retry?: ReturnType<typeof setTimeout>;
   /** when `retry` runs, by `now` (Machine.retry_in_ms) */

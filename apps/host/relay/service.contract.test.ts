@@ -112,8 +112,8 @@ async function fixture(serveOnly?: boolean, options: Partial<RelayServiceOptions
     },
     /** A call from this PC itself. The machine profile's local owner is the caller on its socket in the state folder. */
     local(path: string, init: { method?: string; headers?: Record<string, string> } = {}) {
-      if (appOptions.profile === "machine") return fetch("http://localhost" + path, { method: init.method, unix: join(stateDir, "serve.sock"), headers: { origin: "http://localhost", ...init.headers } });
-      return fetch(this.base + path, { method: init.method, headers: { origin: this.base, ...init.headers } });
+      if (appOptions.profile === "machine") return fetch("http://localhost" + path, { ...(init.method === undefined ? {} : { method: init.method }), unix: join(stateDir, "serve.sock"), headers: { origin: "http://localhost", ...init.headers } });
+      return fetch(this.base + path, { ...(init.method === undefined ? {} : { method: init.method }), headers: { origin: this.base, ...init.headers } });
     },
     async start() {
       const response = await this.request("/start", "POST");
@@ -1163,7 +1163,7 @@ it("advertises a regional relay that answers much faster, stays on the global on
   const offer = await f.offer();
   expect(offer.relay).toBe("wss://regional.test");
   for (const port of [f.relays.regional.port, f.relays.global.port]) {
-    const phone = await client({ localRelay: { port } } as Awaited<ReturnType<typeof fixture>>, { ...offer, code: (await f.offer()).code });
+    const phone = await client({ localRelay: { port } } as Awaited<ReturnType<typeof fixture>>, { ...offer, code: (await f.offer()).code! });
     expect((await phone.http("/api/health")).status).toBe(200);
     phone.close();
   }
