@@ -61,11 +61,13 @@ adoptLegacyEnv(process.env);
 const words = process.argv.slice(2);
 const cliContext: CliContext = { tui: platform() !== "win32" };
 const early = parseCommand(words, cliContext);
-if (early.kind === "help" && (words[0] === "tui" || words[1] === "tui")) {
+if (early.kind === "help" && (words[0] === "tui" || words[1] === "tui" || words[0] === "sdk" || words[1] === "sdk" || words[0] === "mcp" || words[1] === "mcp")) {
   process.stdout.write(early.text);
   process.exit(0);
 }
 if (early.kind === "run" && early.command === "tui") process.exit(await runTui(early.args));
+if (early.kind === "run" && early.command === "sdk") process.exit(await (await import("./sdk-cmd.ts")).runSdkCommand(early.args));
+if (early.kind === "run" && early.command === "mcp") process.exit(await (await import("./mcp-server.ts")).runMcpCommand(early.args));
 if (import.meta.main) await dispatchBareCommand(words);
 
 let desktopPort: number | null = null;
@@ -878,6 +880,8 @@ export async function runPlugin(): Promise<void> {
     case "phone": process.exit(await phone());
     case "phone-setup": process.exit(await phoneSetup());
     case "tui": process.exit(await runTui(args));
+    case "sdk": process.exit(await (await import("./sdk-cmd.ts")).runSdkCommand(args));
+    case "mcp": process.exit(await (await import("./mcp-server.ts")).runMcpCommand(args));
   }
 }
 

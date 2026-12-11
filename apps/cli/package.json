@@ -12,6 +12,7 @@
     "@ovis/mux": "workspace:*",
     "@ovis/host": "workspace:*",
     "@ovis/tui": "workspace:*",
-    "@ovis/account": "workspace:*"
+    "@ovis/account": "workspace:*",
+    "@ovis/sdk": "workspace:*"
   }
 }

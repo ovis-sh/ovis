@@ -1,0 +1,304 @@
+import { describe, expect, it } from "bun:test";
+import {
+  OVIS_SDK_SURFACE,
+  createOvisClient,
+  listSurfaceEntries,
+  type HttpTransportOptions,
+  type OvisClient,
+  type OvisWebSocketLike,
+} from "../../packages/sdk/index.ts";
+import { DEFAULT_OVIS_URL, resolveOvisConnection, runSdkCommand } from "./sdk-cmd.ts";
+
+interface CapturedRun {
+  readonly code: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+async function runCaptured(
+  argv: readonly string[],
+  options: {
+    readonly env?: Readonly<Record<string, string | undefined>>;
+    readonly createClient?: (opts: HttpTransportOptions) => OvisClient;
+  } = {},
+): Promise<CapturedRun> {
+  let stdout = "";
+  let stderr = "";
+  const code = await runSdkCommand(argv, {
+    env: options.env ?? {},
+    stdout: (chunk) => { stdout += chunk; },
+    stderr: (chunk) => { stderr += chunk; },
+    ...(options.createClient !== undefined ? { createClient: options.createClient } : {}),
+  });
+  return { code, stdout, stderr };
+}
+
+function makeFakeFetchClient(
+  handler: (url: string, init?: RequestInit) => Response | Promise<Response>,
+  onClose?: () => void,
+  onOptions?: (opts: HttpTransportOptions) => void,
+): (opts: HttpTransportOptions) => OvisClient {
+  return (opts: HttpTransportOptions) => {
+    onOptions?.(opts);
+    const client = createOvisClient({
+      ...opts,
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        return handler(url, init);
+      }) as typeof fetch,
+      WebSocketImpl: class FakeWs {
+        readonly CONNECTING = 0 as const;
+        readonly OPEN = 1 as const;
+        readonly CLOSING = 2 as const;
+        readonly CLOSED = 3 as const;
+        readyState = 3;
+        onopen = null;
+        onmessage = null;
+        onclose = null;
+        onerror = null;
+        send(): void {}
+        close(): void {}
+      } as unknown as new (url: string, options?: unknown) => OvisWebSocketLike,
+    });
+    const originalClose = client.close.bind(client);
+    return {
+      ...client,
+      async close() {
+        onClose?.();
+        await originalClose();
+      },
+    };
+  };
+}
+
+describe("resolveOvisConnection", () => {
+  it("falls back to loopback default URL and no auth when env and flags are empty", () => {
+    expect(resolveOvisConnection({}, {})).toEqual({ url: DEFAULT_OVIS_URL });
+  });
+
+  it("reads OVIS_URL, OVIS_TOKEN, and OVIS_DEVICE_TOKEN from env with OVIS_TOKEN taking precedence", () => {
+    expect(
+      resolveOvisConnection({}, {
+        OVIS_URL: "http://127.0.0.1:4190",
+        OVIS_TOKEN: "env-bearer",
+        OVIS_DEVICE_TOKEN: "env-device",
+      }),
+    ).toEqual({
+      url: "http://127.0.0.1:4190",
+      token: "env-bearer",
+    });
+
+    expect(
+      resolveOvisConnection({}, {
+        OVIS_DEVICE_TOKEN: "env-device",
+      }),
+    ).toEqual({
+      url: DEFAULT_OVIS_URL,
+      deviceToken: "env-device",
+    });
+  });
+
+  it("prefers explicit flags over env variables", () => {
+    expect(
+      resolveOvisConnection(
+        { url: "https://ovis.local:8443", tokenEnv: "CUSTOM_TOK" },
+        { OVIS_URL: "http://127.0.0.1:9999", OVIS_TOKEN: "ignored", CUSTOM_TOK: "flag-bearer" },
+      ),
+    ).toEqual({
+      url: "https://ovis.local:8443",
+      token: "flag-bearer",
+    });
+  });
+
+  it("rejects missing --token-env variables and conflicting auth flags", () => {
+    expect(() => resolveOvisConnection({ tokenEnv: "MISSING_VAR" }, {})).toThrow(/unset or empty/);
+    expect(() => resolveOvisConnection({ token: "a", tokenEnv: "B" }, { B: "b" })).toThrow(/at most one/);
+    expect(() => resolveOvisConnection({ token: "a", deviceToken: "d" }, {})).toThrow(/at most one/);
+  });
+});
+
+describe("ovis sdk CLI", () => {
+  it("prints help for top-level and subcommands", async () => {
+    const root = await runCaptured(["--help"]);
+    expect(root.code).toBe(0);
+    expect(root.stdout).toContain("Usage: ovis sdk <command>");
+    expect(root.stdout).toContain("OVIS_URL");
+
+    const listHelp = await runCaptured(["list", "--help"]);
+    expect(listHelp.code).toBe(0);
+    expect(listHelp.stdout).toContain("ovis sdk list [--read-only] [--json]");
+
+    const callHelp = await runCaptured(["call", "--help"]);
+    expect(callHelp.code).toBe(0);
+    expect(callHelp.stdout).toContain("--read-only");
+  });
+
+  it("lists all tools and filters read-only tools in table and JSON formats", async () => {
+    const allJson = await runCaptured(["list", "--json"]);
+    expect(allJson.code).toBe(0);
+    const parsedAll = JSON.parse(allJson.stdout) as Array<{ name: string; access: string }>;
+    expect(parsedAll.length).toBe(OVIS_SDK_SURFACE.length);
+
+    const readJson = await runCaptured(["list", "--read-only", "--json"]);
+    expect(readJson.code).toBe(0);
+    const parsedRead = JSON.parse(readJson.stdout) as Array<{ name: string; access: string }>;
+    expect(parsedRead.length).toBe(listSurfaceEntries({ access: "read" }).length);
+    expect(parsedRead.every((entry) => entry.access === "read")).toBe(true);
+
+    const table = await runCaptured(["list", "--read-only"]);
+    expect(table.code).toBe(0);
+    expect(table.stdout).toContain("machines.list");
+    expect(table.stdout).not.toContain("terminals.send");
+  });
+
+  it("describes an existing tool and reports structured OvisError for unknown tools", async () => {
+    const desc = await runCaptured(["describe", "terminals.read"]);
+    expect(desc.code).toBe(0);
+    expect(desc.stdout).toContain("Name:        terminals.read");
+    expect(desc.stdout).toContain("Read-only:   true");
+    expect(desc.stdout).toContain('"paneId"');
+
+    const descJson = await runCaptured(["describe", "terminals.send", "--json"]);
+    expect(descJson.code).toBe(0);
+    const entry = JSON.parse(descJson.stdout) as { name: string; access: string };
+    expect(entry.name).toBe("terminals.send");
+    expect(entry.access).toBe("write");
+
+    const unknown = await runCaptured(["describe", "does.not_exist"]);
+    expect(unknown.code).toBe(1);
+    const err = JSON.parse(unknown.stderr) as { error: { kind: string; code: string } };
+    expect(err.error.kind).toBe("not_found");
+    expect(err.error.code).toBe("unknown_tool");
+  });
+
+  it("calls tools with --input JSON and --key value flags, forwarding auth headers and closing client", async () => {
+    let closed = 0;
+    const captured: { url: string; auth: string | null; body: string } = { url: "", auth: null, body: "" };
+
+    const createClient = makeFakeFetchClient(
+      async (url, init) => {
+        captured.url = url;
+        captured.auth = new Headers(init?.headers).get("authorization");
+        captured.body = typeof init?.body === "string" ? init.body : "";
+        if (url.includes("/api/machines")) {
+          return Response.json({ machines: [{ id: "local", name: "dev-box" }] });
+        }
+        return Response.json({ ok: true, paneId: "w1:p1", text: "hello" });
+      },
+      () => { closed++; },
+    );
+
+    const readResult = await runCaptured(
+      [
+        "call",
+        "machines.list",
+        "--url",
+        "http://127.0.0.1:4190",
+        "--token-env",
+        "MY_OVIS_TOKEN",
+        "--compact",
+        "--verify-source-boot",
+        "pc-1",
+      ],
+      { env: { MY_OVIS_TOKEN: "secret-123" }, createClient },
+    );
+    expect(readResult.code).toBe(0);
+    expect(closed).toBe(1);
+    expect(captured.auth).toBe("Bearer secret-123");
+    expect(captured.url).toContain("http://127.0.0.1:4190/api/machines");
+    expect(captured.url).toContain("compact=1");
+    expect(captured.url).toContain("verify_source_boot=pc-1");
+    expect(JSON.parse(readResult.stdout)).toEqual({ machines: [{ id: "local", name: "dev-box" }] });
+
+    const writeResult = await runCaptured(
+      [
+        "call",
+        "terminals.send",
+        "--input",
+        '{"paneId":"w1:p1","text":"ls -la","expect":"MISSING_PROMPT"}',
+        "--force",
+        "--device-token",
+        "dev-tok-9",
+      ],
+      { createClient },
+    );
+    expect(writeResult.code).toBe(0);
+    expect(closed).toBe(2);
+    expect(captured.auth).toBe("Device dev-tok-9");
+    expect(captured.url).toContain("/api/pane/input");
+    expect(JSON.parse(captured.body)).toEqual({ pane_id: "w1:p1", text: "ls -la" });
+  });
+
+  it("coerces integer and array flags and rejects invalid arguments", async () => {
+    let seenUrl = "";
+    let seenBody = "";
+    const createClient = makeFakeFetchClient(async (url, init) => {
+      seenUrl = url;
+      seenBody = typeof init?.body === "string" ? init.body : "";
+      return Response.json({ ok: true });
+    });
+
+    const readPane = await runCaptured(
+      ["call", "terminals.read", "--pane-id", "w1:p2", "--lines", "40", "--source=recent"],
+      { createClient },
+    );
+    expect(readPane.code).toBe(0);
+    expect(seenUrl).toContain("lines=40");
+    expect(seenUrl).toContain("source=recent");
+
+    const sendKeys = await runCaptured(
+      ["call", "terminals.keys", "--paneId", "w1:p2", "--keys", "enter,ctrl+c"],
+      { createClient },
+    );
+    expect(sendKeys.code).toBe(0);
+    expect(JSON.parse(seenBody)).toMatchObject({ pane_id: "w1:p2", keys: ["enter", "ctrl+c"] });
+
+    const badInt = await runCaptured(["call", "terminals.read", "--paneId", "w1:p2", "--lines", "not-a-number"], { createClient });
+    expect(badInt.code).toBe(2);
+    expect((JSON.parse(badInt.stderr) as { error: { kind: string } }).error.kind).toBe("usage");
+  });
+
+  it("enforces --read-only without calling the host and still closes client", async () => {
+    let fetched = 0;
+    let closed = 0;
+    const createClient = makeFakeFetchClient(
+      () => {
+        fetched++;
+        return Response.json({ ok: true });
+      },
+      () => { closed++; },
+    );
+
+    const blocked = await runCaptured(
+      ["call", "terminals.send", "--paneId", "w1:p1", "--text", "rm -rf /", "--read-only"],
+      { createClient },
+    );
+    expect(blocked.code).toBe(1);
+    expect(fetched).toBe(0);
+    expect(closed).toBe(1);
+    const err = JSON.parse(blocked.stderr) as { error: { kind: string; code: string } };
+    expect(err.error.kind).toBe("forbidden");
+    expect(err.error.code).toBe("read_only");
+  });
+
+  it("dispatches through apps/cli/main.ts for sdk list and mcp --help", async () => {
+    const sdkProc = Bun.spawn([process.execPath, "apps/cli/main.ts", "sdk", "list", "--read-only", "--json"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [sdkExit, sdkOut] = await Promise.all([sdkProc.exited, new Response(sdkProc.stdout).text()]);
+    expect(sdkExit).toBe(0);
+    const tools = JSON.parse(sdkOut) as Array<{ name: string; access: string }>;
+    expect(tools.length).toBe(listSurfaceEntries({ access: "read" }).length);
+    expect(tools.every((tool) => tool.access === "read")).toBe(true);
+
+    const mcpProc = Bun.spawn([process.execPath, "apps/cli/main.ts", "mcp", "--help"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [mcpExit, mcpOut] = await Promise.all([mcpProc.exited, new Response(mcpProc.stdout).text()]);
+    expect(mcpExit).toBe(0);
+    expect(mcpOut).toContain("Usage: ovis mcp");
+    expect(mcpOut).toContain("--token-env");
+  });
+});

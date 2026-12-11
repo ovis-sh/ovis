@@ -6,7 +6,7 @@
  * internal names. Nothing here reads a file or the network.
  */
 
-export type Command = "start" | "stop" | "status" | "pair" | "link" | "logout" | "phone" | "phone-setup" | "tui";
+export type Command = "start" | "stop" | "status" | "pair" | "link" | "logout" | "phone" | "phone-setup" | "tui" | "sdk" | "mcp";
 
 export type Parsed =
   | { readonly kind: "help"; readonly text: string }
@@ -93,6 +93,16 @@ const SPECS: Readonly<Record<string, Spec>> = {
     flags: [["--session <name>", "Another herdr-core session"]],
     more: "Ovis's own screen, with herdr's keys from your herdr config. With no herdr-core running it asks before it\nstarts one.",
   },
+  sdk: {
+    command: "sdk", passThrough: true,
+    summary: "List, describe, and call Ovis SDK surface tools",
+    usage: "ovis sdk <list|describe|call> [arguments]",
+  },
+  mcp: {
+    command: "mcp", passThrough: true,
+    summary: "Run the Ovis MCP server over stdio or loopback HTTP",
+    usage: "ovis mcp [--stdio | --http --port <n> --token-env <ENV>] [options]",
+  },
   // herdr's Phone setup pane runs this; it is not typed
   "phone-setup": { command: "phone-setup", summary: "", usage: "ovis phone-setup" },
 };
@@ -100,6 +110,7 @@ const SPECS: Readonly<Record<string, Spec>> = {
 const GROUPS: readonly (readonly [string, readonly string[]])[] = [
   ["Connect", ["login", "logout", "pair", "approve", "phone"]],
   ["Run", ["status", "start", "stop", "tui"]],
+  ["Tools", ["sdk", "mcp"]],
 ];
 
 export const GUIDE = "https://github.com/ovis-sh/ovis/blob/main/docs/guide.md";
@@ -152,6 +163,10 @@ export function parseCommand(words: readonly string[], context: CliContext): Par
   }
   if (!Object.hasOwn(SPECS, word)) return { kind: "unknown", word };
   const spec = SPECS[word]!;
+  if (spec.command === "sdk" || spec.command === "mcp") {
+    if (rest.length === 1 && HELP.has(rest[0]!)) return { kind: "help", text: commandHelp(word, spec) };
+    return { kind: "run", command: spec.command, args: rest };
+  }
   if (rest.some((arg) => HELP.has(arg))) return { kind: "help", text: commandHelp(word, spec) };
   if (spec.passThrough) return { kind: "run", command: spec.command, args: rest };
   const known = new Set([...(spec.flags ?? []).flatMap(([flag]) => flag.split(", ").map((one) => one.split(" ")[0]!)), ...spec.hidden ?? []]);
