@@ -1,5 +1,8 @@
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
+import * as claudeStore from "../agents/claude/claude-store.ts";
+import * as codexAgent from "../agents/codex/codex.ts";
 import * as herdr from "../herdr/client.ts";
+import * as prompt from "../panes/prompt.ts";
 import * as processStart from "../platform/process-start.ts";
 import { connectionData } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
@@ -12,7 +15,14 @@ import { createPendingDelivery } from "./pending.ts";
  */
 afterEach(() => { mock.restore(); });
 
-type Knobs = { agent: string; status: string; screen?: string; held?: boolean; card?: boolean; leaveOnPaste?: boolean; leaveBefore?: "text" | "keys" };
+type Knobs = {
+  agent: string; status: string; screen?: string; held?: boolean; card?: boolean; leaveOnPaste?: boolean; leaveBefore?: "text" | "keys";
+  /** the queue is held, or a card comes up, at that write: the one before the Enter, or the paste */
+  holdAtEnter?: boolean; cardAfterPaste?: boolean;
+  /** the user typed into the pane 100 ms before, with the real settle and submit gaps and a clock that stands still */
+  typedJustBefore?: boolean;
+};
+const NOW = 1_800_000_000_000;
 
 function pane(knobs: Knobs) {
   const trace: string[] = [];
@@ -33,6 +43,15 @@ function pane(knobs: Knobs) {
   };
   const now = { status: knobs.status, member: true, held: knobs.held ?? false, card: knobs.card ?? false };
   spyOn(processStart, "processStartedAtAsync").mockImplementation(async () => 1000);
+  // what the host would read of a real process with this PID: no Claude session record, no dialog, no Codex home of its own
+  spyOn(claudeStore, "claudeForegroundSession").mockResolvedValue(null);
+  spyOn(claudeStore, "claudeForegroundWaiting").mockResolvedValue(null);
+  spyOn(codexAgent, "paneCodexHomePlaced").mockResolvedValue({ home: "/nonexistent", placed: false });
+  spyOn(prompt, "noteSubmitted").mockImplementation(() => {});
+  if (knobs.typedJustBefore) {
+    spyOn(Date, "now").mockReturnValue(NOW);
+    spyOn(Bun, "sleep").mockImplementation(async (ms) => { note(`sleep ${Number(ms)}`); });
+  }
   spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: knobs.agent, argv: [knobs.agent] }] }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
   spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: knobs.screen ?? "" }) as Awaited<ReturnType<typeof herdr.paneRead>>);
   // as herdrRpc writes: a guard that refuses before anything was written sends nothing and rejects as `cancelled`
@@ -45,8 +64,10 @@ function pane(knobs: Knobs) {
   spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _socket, guard) => {
     write(`text ${JSON.stringify(text)}`, guard, knobs.leaveBefore === "text");
     if (knobs.leaveOnPaste) leaves();
+    if (knobs.cardAfterPaste) now.card = true;
   });
   spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard) => {
+    if (knobs.holdAtEnter) now.held = true;
     write(`keys ${keys.join(",")}`, guard, knobs.leaveBefore === "keys");
   });
   const page = { data: connectionData({ deviceId: undefined, readOnly: false }), getBufferedAmount: () => 0,
@@ -59,7 +80,8 @@ function pane(knobs: Knobs) {
   let tail: Promise<unknown> = Promise.resolve();
   const serialize = <T,>(_pane: string, run: () => T | Promise<T>): Promise<T> => { const next = tail.catch(() => {}).then(run); tail = next; return next; };
   const delivery = createPendingDelivery({
-    options: { submitDelayMs: 0 }, clients: new Set<unknown>([page]), attachments: new Map(), serialize, lastTyped: new Map(),
+    options: knobs.typedJustBefore ? {} : { submitDelayMs: 0 }, clients: new Set<unknown>([page]), attachments: new Map(), serialize,
+    lastTyped: new Map(knobs.typedJustBefore ? [["p", NOW - 100]] : []),
     sight: () => ({ facts: () => ({ attached: true, origin: now.member, sameAttachment: true, samePty: true, sameClaim: true, claimed: now.member, member: now.member,
       ready: true, held: false, currentHeld: false, mirror: false, cols: 80 }), write: () => {} }),
     submitText: async (_pane: string, text: string) => { note(`immediate ${JSON.stringify(text)}`); },
@@ -67,7 +89,8 @@ function pane(knobs: Knobs) {
     clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: knobs.agent, agent_status: now.status, focused: false, revision: 0 }] }),
     queueHeld: (_pane: string, fresh: boolean) => { note(`asked held ${fresh ? "fresh" : "last"}`); return now.held; },
     cardWaiting: () => { note("asked card"); return now.card; },
-    omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
+    omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45_000,
+    ...(knobs.typedJustBefore ? { SUBMIT_DELAY_MS: 120, TYPED_SETTLE_MS: 300 } : { SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0 }),
   } as unknown as Parameters<typeof createPendingDelivery>[0]);
   function leaves() { page.data.attached.delete("p"); delivery.holdPending(page as never, "p"); now.member = false; }
   page.data.attached.set("p", { keepSize: false });
@@ -162,4 +185,25 @@ it("presses no Enter once the page left before the Enter's own write, and calls 
   await d.queue("gone");
   await d.drained();
   expect(d.trace).toEqual(["asked card", "asked held last", "asked card", "asked card", "asked held fresh", paste("gone"), "asked card", "asked held fresh", "keys Enter refused", "submit-result submit_changed"]);
+});
+
+it("waits out the settle gap after the user's last key before the paste, and the submit gap before the Enter", async () => {
+  const d = pane({ agent: "codex", status: "idle", typedJustBefore: true });
+  await d.queue("settled");
+  await d.until("submit-result ok");
+  expect(d.trace).toEqual(["asked card", "asked held last", "asked card", "sleep 200", "asked card", "asked held fresh", paste("settled"), "sleep 120", "asked card", "asked held fresh", "asked held fresh", "keys Enter went", "submit-result ok"]);
+});
+
+it("presses no Enter when the queue's fresh hold answers yes at the Enter's own write, and calls the paste unconfirmed", async () => {
+  const d = pane({ agent: "codex", status: "idle", holdAtEnter: true });
+  await d.queue("held late");
+  await d.drained();
+  expect(d.trace).toEqual(["asked card", "asked held last", "asked card", "asked card", "asked held fresh", paste("held late"), "asked card", "asked held fresh", "asked held fresh", "keys Enter refused", "submit-result submit_changed"]);
+});
+
+it("presses no Enter when a card came up after the paste, and calls the paste unconfirmed", async () => {
+  const d = pane({ agent: "codex", status: "idle", cardAfterPaste: true });
+  await d.queue("carded");
+  await d.drained();
+  expect(d.trace).toEqual(["asked card", "asked held last", "asked card", "asked card", "asked held fresh", paste("carded"), "asked card", "submit-result submit_changed"]);
 });
