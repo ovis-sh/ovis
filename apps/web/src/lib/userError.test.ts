@@ -86,6 +86,13 @@ describe("saysHerdrAway", () => {
 describe("machineErrorText", () => {
   const inKorean = (key: string) => translate("ko", key);
 
+  it("shows a registration path Ovis did not trust in the UI language, the path as it is", () => {
+    const path = "/home/u/.config/herdr-web-ui/bridges/a1.json";
+    const shown = machineErrorText(`This PC's bridge registration at ${path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on ${path}: owned by you, not writable by group or others, and not a link.`, (key, vars) => translate("ko", key, vars));
+    expect(shown).toBe(translate("ko", "This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.", { path }));
+    expect(shown).toContain(path);
+  });
+
   it("shows the server's sentences for an unusable PC answer in the UI language", () => {
     for (const sentence of [new RemoteResponseTooLarge().message, new RemoteResponseInvalid().message, "Start Ovis on that PC, or start a new herdr here", "Ovis on this PC is running but not answering right now. Try it again in a moment, or start a new herdr here.",
       "The Ovis chosen on this PC serves herdr-core from a socket that is not this SSH account's own, so it was not used. Choose again, or start a new herdr here.",

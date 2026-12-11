@@ -22,6 +22,7 @@ import { bundleFile, type InstallStage } from "./remote-bundle.ts";
 import type { SshConnection } from "./ssh.ts";
 import { psQuote } from "../../platform/powershell.ts";
 import { WAITING_FOR_WINDOWS_LOGIN } from "../../herdr-host/windows-herdr-start.ts";
+import { registryUnsafe } from "./machine-setup.ts";
 
 export const REMOTE_PATH = 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; ';
 export const BUNDLE_DIR = `.local/share/herdr-web-ui/remote-v${REMOTE_BUNDLE_VERSION}`;
@@ -133,6 +134,14 @@ export interface RemoteHost {
   descriptors(ssh: SshConnection): Promise<BridgeDescriptor[]>;
 }
 
+/**
+ * The PC's bridge registrations, each read only once the paths to it are the SSH account's own (or root's) and writable by
+ * no group or other account, in the same command that reads them: ~/.config and ~/.config/herdr-web-ui (links to such a
+ * folder allowed), the bridges folder and each registration (no link). The first path that is not printed as
+ * \`UNSAFE <path>\`, and nothing after it is read (parseDescriptors refuses it).
+ */
+const POSIX_REGISTRATIONS = `ovis_unsafe() { m=$1; shift; for p in "$@"; do if test "$m" = strict && test -L "$p"; then printf '%s' "$p"; return; fi; test -e "$p" || continue; if test -n "$(find -L "$p" -maxdepth 0 \\( -perm -020 -o -perm -002 \\) -print 2>/dev/null)" || test -z "$(find -L "$p" -maxdepth 0 \\( -user "$(id -u)" -o -user 0 \\) -print 2>/dev/null)"; then printf '%s' "$p"; return; fi; done; }; r="$HOME/.config/herdr-web-ui/bridges"; bad=$(ovis_unsafe follow "$HOME/.config" "$HOME/.config/herdr-web-ui"); test -n "$bad" || bad=$(ovis_unsafe strict "$r"); if test -n "$bad"; then printf 'UNSAFE %s\\n' "$bad"; else for f in "$r/"*.json; do test -e "$f" || test -L "$f" || continue; bad=$(ovis_unsafe strict "$f"); if test -n "$bad"; then printf 'UNSAFE %s\\n' "$bad"; break; fi; test -f "$f" && cat "$f"; printf '\\n'; done; fi`;
+
 const DISCOVERY_OUTPUT_BYTES = 256 * 1024;
 
 /** the host keys and login an inspection printed (`hostkey <type> <key>`, `login <name>`) */
@@ -142,6 +151,9 @@ function identityLines(lines: string[]): Pick<HostInspection, "hostKeys" | "logi
 }
 
 function parseDescriptors(lines: string[]): BridgeDescriptor[] {
+  // a path the registrations may not be trusted from: none of them is read, and the PC is refused
+  const unsafe = lines.find((line) => line.startsWith("UNSAFE "))?.slice(7).trim();
+  if (unsafe) throw new Error(registryUnsafe(unsafe));
   return lines.flatMap((line) => { try { return [JSON.parse(line) as BridgeDescriptor]; } catch { return []; } });
 }
 
@@ -158,7 +170,7 @@ export const posixHost: RemoteHost = {
   bundleDescription: "Private web bridge bundle (the Ovis server and its PTY host; no build tools needed)",
   logHint: "~/.config/herdr-web-ui/bridges/bridge.log",
   async inspect(ssh, session, socket) {
-    const inspection = await ssh.run(REMOTE_PATH + `printf '%s\\n' "$(uname -s)" "$(uname -m)" "$(cd -P "$HOME" && pwd -P)" "\${XDG_CONFIG_HOME:-$HOME/.config}" "$(command -v herdr || true)"; test -x "$HOME/${BUNDLE_DIR}/ovis-server" && printf 'bundle-ready\\n' || true; for d in "$HOME/.local/share/herdr-web-ui/remote-v"*; do if test -x "$d/ovis-server" || test -x "$d/bin/bun"; then printf 'bundle-older\\n'; break; fi; done; for k in /etc/ssh/ssh_host_*_key.pub; do test -r "$k" && printf 'hostkey %s\\n' "$(cut -d ' ' -f 1-2 "$k")"; done; printf 'login %s\\n' "$(id -un)"; for f in "$HOME/.config/herdr-web-ui/bridges/"*.json; do test ! -f "$f" || cat "$f"; printf '\\n'; done`);
+    const inspection = await ssh.run(REMOTE_PATH + `printf '%s\\n' "$(uname -s)" "$(uname -m)" "$(cd -P "$HOME" && pwd -P)" "\${XDG_CONFIG_HOME:-$HOME/.config}" "$(command -v herdr || true)"; test -x "$HOME/${BUNDLE_DIR}/ovis-server" && printf 'bundle-ready\\n' || true; for d in "$HOME/.local/share/herdr-web-ui/remote-v"*; do if test -x "$d/ovis-server" || test -x "$d/bin/bun"; then printf 'bundle-older\\n'; break; fi; done; for k in /etc/ssh/ssh_host_*_key.pub; do test -r "$k" && printf 'hostkey %s\\n' "$(cut -d ' ' -f 1-2 "$k")"; done; printf 'login %s\\n' "$(id -un)"; ${POSIX_REGISTRATIONS}`);
     const [os, arch, home, xdgConfig, herdrPath, ...lines] = inspection.split("\n");
     if (!["Linux", "Darwin"].includes(os ?? "") || !["x86_64", "aarch64", "arm64"].includes(arch ?? "")) throw new Error(UNSUPPORTED_HOST);
     if (!home?.startsWith("/")) throw new Error("The SSH account's home directory ($HOME) could not be read on this PC");
@@ -218,7 +230,7 @@ export const posixHost: RemoteHost = {
     return status === "usable" || status === "gone" || status === "refused" ? status : null;
   },
   async descriptors(ssh) {
-    return parseDescriptors((await ssh.run(`for f in "$HOME/.config/herdr-web-ui/bridges/"*.json; do test ! -f "$f" || cat "$f"; printf '\\n'; done`)).split("\n"));
+    return parseDescriptors((await ssh.run(POSIX_REGISTRATIONS)).split("\n"));
   },
 };
 
@@ -251,7 +263,13 @@ export const WINDOWS_REGISTRY = `$(
 // not count as a failure, so the directory is checked first
 // -Encoding UTF8: the bridge writes these files as UTF-8 without a BOM, which Windows PowerShell 5.1
 // reads in the ANSI code page, so a profile such as C:\Users\홍길동 broke its socket_path (#3852)
-const WINDOWS_DESCRIPTORS = `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json | ForEach-Object { Write-Output (Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8) } }; Write-Output ''`;
+// the same rule on Windows: the bridges folder and each registration owned by this account, SYSTEM or Administrators,
+// neither a link, and no Allow entry giving Everyone, Users or Authenticated Users a right that writes (file or folder
+// data, attributes, deletion, permissions, ownership, or the generic write and all rights); SIDs, so any system language
+const WINDOWS_DESCRIPTORS = `$ovisMe = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $ovisOwners = @($ovisMe, 'S-1-5-18', 'S-1-5-32-544'); $ovisBroad = @('S-1-1-0', 'S-1-5-32-545', 'S-1-5-11'); $ovisWrites = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000
+function Test-OvisUnsafe($path) { $item = Get-Item -LiteralPath $path -Force; if ($item.LinkType) { return $true }; $acl = Get-Acl -LiteralPath $path; if ($ovisOwners -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $true }; foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) { if ($rule.AccessControlType -eq 'Allow' -and $ovisBroad -contains $rule.IdentityReference.Value -and ([int64]$rule.FileSystemRights -band $ovisWrites)) { return $true } }; return $false }
+$ovisDir = "${WINDOWS_REGISTRY}"
+if (Test-Path -LiteralPath $ovisDir) { if (Test-OvisUnsafe $ovisDir) { Write-Output "UNSAFE $ovisDir" } else { $ovisBad = $null; foreach ($f in @(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force)) { if (Test-OvisUnsafe $f.FullName) { $ovisBad = $f.FullName; break } }; if ($ovisBad) { Write-Output "UNSAFE $ovisBad" } else { Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force | ForEach-Object { Write-Output (Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8) } } } }; Write-Output ''`;
 
 export const windowsHost: RemoteHost = {
   kind: "windows",

@@ -7,7 +7,7 @@ import { CompletionTracker } from "../../panes/completion.ts";
 import type { PushService } from "../notify/push-payload.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { channelReady } from "./bridge-proof.ts";
-import { BRIDGE_CHANNEL_GONE } from "./machine-setup.ts";
+import { BRIDGE_CHANNEL_GONE, registryUnsafe } from "./machine-setup.ts";
 import { channelInFront, fixtureChannel, tcpForward } from "./machine-tunnel.fixture.ts";
 import { MachineManager } from "./machines.ts";
 import { posixHost } from "./remote-host.ts";
@@ -30,6 +30,8 @@ function pcs() {
   const hostKeys = new Map<string, string>();
   /** destinations whose forward something else answers with bytes no channel speaks */
   const junk = new Set<string>();
+  /** destinations whose registry path the PC says is not safe to read (remote-host.ts POSIX_REGISTRATIONS) */
+  const unsafe = new Map<string, string>();
   /** what bridge-pins.json held when each PC's bridge was first asked something */
   const pinsAtFirstAsk = new Map<string, string>();
   let pinsFile = "";
@@ -42,7 +44,8 @@ function pcs() {
   mocks.push(spyOn(SshConnection.prototype, "run").mockImplementation(async function (this: SshConnection, script: string) {
     const descriptor = bridges.get(this.target.destination)!;
     const key = hostKeys.get(this.target.destination) ?? `ssh-ed25519 AAAA${this.target.destination}`;
-    if (script.includes("uname")) return `Linux\nx86_64\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\nbundle-ready\nhostkey ${key}\nlogin fixture\n${JSON.stringify(descriptor)}\n`;
+    const registrations = unsafe.has(this.target.destination) ? `UNSAFE ${unsafe.get(this.target.destination)}` : JSON.stringify(descriptor);
+    if (script.includes("uname")) return `Linux\nx86_64\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\nbundle-ready\nhostkey ${key}\nlogin fixture\n${registrations}\n`;
     if (script.includes("socket=")) return SOCKET;
     if (script.includes("--version")) return "herdr 0.9.3";
     if (script.includes("kill -0")) return "live";
@@ -73,7 +76,7 @@ function pcs() {
     cleanups.push(() => http.stop(true), () => front.stop());
     return { listening: () => true, close: async () => { front.stop(); } };
   }));
-  return { bridges, heard, forwards, hostKeys, junk, pinsAtFirstAsk, watchPins: (dir: string) => { pinsFile = join(dir, "bridge-pins.json"); } };
+  return { bridges, heard, forwards, hostKeys, junk, unsafe, pinsAtFirstAsk, watchPins: (dir: string) => { pinsFile = join(dir, "bridge-pins.json"); } };
 }
 
 /** a bridge this app started, of this app's version, with or without a protected channel */
@@ -281,5 +284,19 @@ describe("the protected channel's fallback for bridges too old for it", () => {
       expect(again.job(retry.id)).toMatchObject({ phase: "failed", error: BRIDGE_CHANNEL_GONE });
     }
     expect(fixture.heard.get("rewritten-pc") ?? []).toEqual([]);
+  });
+
+  it("refuses a PC whose registrations another account could change, with the path, taking no fallback and sending no token", async () => {
+    const dir = temporary("registry-unsafe");
+    const fixture = pcs();
+    const path = "/home/fixture/.config/herdr-web-ui/bridges/a1.json";
+    fixture.bridges.set("unsafe-pc", bridge(31014, "6".repeat(64), false));
+    fixture.unsafe.set("unsafe-pc", path);
+    const made = manager(dir);
+    const job = made.setup({ destination: "unsafe-pc" });
+    await until(made, () => ["failed", "connected"].includes(made.job(job.id)?.phase ?? ""));
+    expect(made.job(job.id)).toMatchObject({ phase: "failed", error: registryUnsafe(path) });
+    expect(made.fallbackPcs()).toEqual([]);
+    expect([fixture.forwards, [...fixture.heard.values()].flat()]).toEqual([[], []]);
   });
 });

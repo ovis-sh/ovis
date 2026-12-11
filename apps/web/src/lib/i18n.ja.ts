@@ -218,6 +218,7 @@ const BASE: Record<string, string> = {
   "Choosing this PC's Ovis server over SSH requires Linux or macOS": "SSH でこの PC の Ovis サーバーを選ぶには Linux または macOS が必要です",
   "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.": "このコンピューターの別のプログラムが、Ovis がこの PC への SSH 接続用に開いたポートで応答したため、Ovis はそのプログラムにこの PC のアクセスキーを送りませんでした。再接続して別のポートで試してください。繰り返し起きる場合は、そのプログラムを終了してください。",
   "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "この PC のブリッジは以前は保護された接続を使っていましたが、今は提供していないため、Ovis はキーを送りませんでした。その PC の Ovis を更新し、変更した覚えがなければそこで何が動いているか確認してください。",
+  "This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.": "この PC のブリッジ登録 {path} はリンクか、ほかのユーザーが変更できるため、Ovis は信頼しませんでした。{path} の権限を直してください: 自分の所有で、グループやほかのユーザーが書き込めず、リンクではないこと。",
   "Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.": "Ovis はこの PC の古いブリッジをここから安全に停止できません。停止しようとするプログラムがそのブリッジだと確かめられないためです。その PC でブリッジを停止してから再接続してください。herdr のセッションは実行されたままです。",
   "Browse files": "ファイルを参照",
   "Copy link": "リンクをコピー",

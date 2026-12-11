@@ -112,7 +112,10 @@ export function machineErrorText(words: string, translateIn: Translate): string 
     ["Adding a PC to your account over SSH from Windows needs OpenSSH 9.4 or newer on this PC. Update Git for Windows (or OpenSSH), then try again.", t("Adding a PC to your account over SSH from Windows needs OpenSSH 9.4 or newer on this PC. Update Git for Windows (or OpenSSH), then try again.")],
     ["That PC's Ovis is too old to be added over SSH. Update it there, then try again.", t("That PC's Ovis is too old to be added over SSH. Update it there, then try again.")],
   ];
-  return known.reduce((text, [english, local]) => text.replaceAll(english, local), words);
+  // a registration path Ovis did not trust (the server's registryUnsafe): its words translated, the path kept as it is
+  const named = words.replace(/This PC's bridge registration at (.+?) is a link, or other users could change it, so Ovis did not trust it\. Fix the permissions on \1: owned by you, not writable by group or others, and not a link\./g,
+    (_sentence, path: string) => t("This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.", { path }));
+  return known.reduce((text, [english, local]) => text.replaceAll(english, local), named);
 }
 
 /** a prerelease (-beta, -preview): offered only as a preview, never as a plain update */

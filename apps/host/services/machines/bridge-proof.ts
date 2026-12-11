@@ -49,6 +49,13 @@ const NO_PC: PcChannelState = { channelPinned: true, channelBundle: false };
  *   reached without it (prepare-run.ts routes it there; here it is refused);
  * - anything else, a bridge too old for the channel that this build cannot update, is reached as before the channel
  *   (plainTunnel): the fallback, which the caller records and the PC's row names, until remote-v61 replaces it.
+ *
+ * The registration is trusted: it is read only from paths the SSH account (or root) alone can change, checked in the same
+ * command (remote-host.ts POSIX_REGISTRATIONS, WINDOWS_DESCRIPTORS). So its say steers the first contact (no channel named,
+ * or unmanaged or unstoppable: the fallback), the pin is a flag while the key comes from the registration each time, and a
+ * stop trusts its pid and start time: whoever can write that file is that account already, and owns the bridge and its
+ * token, so none of these is worse than before the channel for any PC. What the channel closes is another account on this
+ * computer squatting on the forwarded port.
  */
 export function bridgeTransport(descriptor: BridgeDescriptor, pc: PcChannelState): "channel" | "plain" {
   if (channelReady(descriptor)) return "channel";
