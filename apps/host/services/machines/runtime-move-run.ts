@@ -228,6 +228,23 @@ export async function runMove(stateDir: string, port: number, id: string, plan: 
   return journal;
 }
 
+/**
+ * A move whose switch was asked for, put back by the herdr server that came up instead of the herdr-core one (another
+ * server took the core between this server's end and the next one's start, or the next one failed): what it built on
+ * herdr-core is ended and the agents it ended start again in their herdr panes, as a rollback does. Never left
+ * interrupted with the agents on a core no server here serves.
+ */
+export async function restoreMove(stateDir: string, port: number, journal: MoveJournal, source: MoveSource, destination: MoveDestination): Promise<MoveJournal> {
+  const save = () => writePrivateState(journalPath(stateDir, port), journal);
+  journal.state = "rolling_back";
+  journal.reason = "failed: the switch to herdr-core did not come up, so the agents were put back in herdr";
+  try { save(); } catch {}
+  await rollBack(journal, source, destination, journal.id, Bun.sleep, Date.now, 5_000);
+  journal.state = "rolled_back";
+  try { save(); } catch {}
+  return journal;
+}
+
 async function rollBack(journal: MoveJournal, source: MoveSource, destination: MoveDestination, id: string, pause: (ms: number) => Promise<unknown>, clock: () => number, settleMs: number): Promise<void> {
   let destinationClear = true;
   try { await destination.endMove(id); } catch { destinationClear = false; }

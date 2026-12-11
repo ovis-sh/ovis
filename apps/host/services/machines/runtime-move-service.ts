@@ -20,7 +20,7 @@ import { coreSocket } from "../../../../packages/hc/core-socket.ts";
 import { LAYOUT_DOC } from "../../../../packages/hc/snapshot.ts";
 import { moveUnavailable, planMove, storeResume, type MoveFacts } from "./runtime-move.ts";
 import { MoveLockUnsafe, takeMoveLock, type MoveLockHandle } from "./runtime-move-lock.ts";
-import { journalStatus, ownMoveIds, runMove, setAsideJournal, settleJournal, switchedMove, type MoveDestination, type MoveSource } from "./runtime-move-run.ts";
+import { journalStatus, type MoveJournal, ownMoveIds, readJournal, restoreMove, runMove, setAsideJournal, settleJournal, switchedMove, type MoveDestination, type MoveSource } from "./runtime-move-run.ts";
 import { endableShells, endShells, hcPreviousMoveCore, lookAtCore, previousMove, type CoreLook, type PreviousMoveCore, type ShellTarget } from "./runtime-move-previous.ts";
 import type { SessionHistoryOptions } from "../../panes/session-history.ts";
 import { MOVE_LABEL } from "../../herdr-core/core-wire-parts.ts";
@@ -47,6 +47,8 @@ export interface MoveServiceOptions {
   previousCore?: PreviousMoveCore;
   /** where a move builds: herdr-core (coreDestination) unless a test gives another */
   destination?: (stateDir: string, id: string) => Promise<MoveDestination & { close: () => void }>;
+  /** this server's herdr, as a move ends and starts its agents (herdrSource) unless a test gives another */
+  source?: MoveSource;
 }
 
 export type StopRefusal = "not_waiting" | "not_running" | "changed" | "not_tried" | "own_server" | "own_group_unknown" | "not_local";
@@ -230,23 +232,23 @@ export async function coreDestination(stateDir: string, id: string): Promise<Mov
 
 /** This server's own process group where the system tells it (Linux /proc), else null. */
 /**
- * Why a move may not go to the herdr-core it would build on and switch to: another Ovis serves it (its lock, core-lock.ts,
- * is held), or its lock cannot be taken at all. The new server would be refused there after this server had ended its
- * agents, so the move is refused before anything is touched. The lock is taken and let go of at once.
+ * The herdr-core a move builds on and switches to, held for this server (its lock, core-lock.ts): its release, or why it
+ * cannot be held (another Ovis serves it, or its lock cannot be taken at all). Held from go() on, no other server can
+ * start on that core while the move ends agents here and builds there, nor before the server the switch starts takes
+ * it as this one ends.
  */
-function coreServedElsewhere(): string | null {
+function reserveCore(): { release: () => void } | { refused: string } {
   let endpoint: ReturnType<typeof coreEndpoint>;
   let release: (() => void) | null;
   try {
     endpoint = coreEndpoint(coreSocket({ env: hcEnv() ?? process.env }).path);
     release = takeCoreLock(endpoint);
   } catch (error) {
-    if (error instanceof CoreLockRefusal) return error.message;
+    if (error instanceof CoreLockRefusal) return { refused: error.message };
     throw error;
   }
-  if (release === null) return `Another Ovis already serves this herdr-core (${endpoint.path}): close it, or open that one, then move`;
-  release();
-  return null;
+  if (release === null) return { refused: `Another Ovis already serves this herdr-core (${endpoint.path}): close it, or open that one, then move` };
+  return { release };
 }
 
 function procGroup(): number | null {
@@ -315,7 +317,14 @@ export function moveService(options: MoveServiceOptions): MoveService {
   const settle = (): MoveStatus => options.serving() === "herdr-core" && !options.accepted() && switchedMove(options.stateDir, options.port)
     ? { state: "moving", step: "switching", done: 0, total: 1 }
     : journalStatus(settleJournal(options.stateDir, options.port, options.serving())) ?? { state: "idle" };
-  let status: MoveStatus = settle();
+  const source = options.source ?? herdrSource(options.holdsPending, options.inputEmpty, options.lane);
+  // a move this herdr server asked to switch, whose server never came up on herdr-core (the supervisor went back to herdr):
+  // put back below, not left interrupted
+  const stranded = options.serving() === "herdr" ? readJournal(options.stateDir, options.port) : null;
+  const restoring = stranded !== null && (stranded.state === "switching" || stranded.state === "committed");
+  let status: MoveStatus = restoring ? { state: "moving", step: "starting_agents", done: 0, total: stranded.ended.length } : settle();
+  /** the core a move that asked to switch holds until this process ends: the server the switch starts takes it then */
+  let keptCore: (() => void) | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running = false;
   let starting = false;
@@ -357,11 +366,13 @@ export function moveService(options: MoveServiceOptions): MoveService {
     const lock = held;
     const abandoned = (): boolean => stopped || attempt !== generation || lock === null || held !== lock;
     let destination: Awaited<ReturnType<typeof build>> | null = null;
+    let reserved: (() => void) | null = null;
     try {
-      // under the move's lock, before its first wait, any agent ended or anything built: another Ovis may have taken the
-      // core since the move was asked for
-      const served = coreServedElsewhere();
-      if (served !== null) { status = { state: "rolled_back", reason: `failed: ${served}`, left: [] }; return; }
+      // under the move's lock, before its first wait, any agent ended or anything built: the core is held from here on,
+      // and refused when another Ovis took it since the move was asked for
+      const reservation = reserveCore();
+      if ("refused" in reservation) { status = { state: "rolled_back", reason: `failed: ${reservation.refused}`, left: [] }; return; }
+      reserved = reservation.release;
       if (!(await lock?.holds())) { if (!abandoned()) status = { state: "rolled_back", reason: "locked", left: [] }; return; }
       if (abandoned()) return;
       // under the lock, before any agent is ended or anything built: the start's look may be old, a wait's older,
@@ -376,20 +387,39 @@ export function moveService(options: MoveServiceOptions): MoveService {
       const now = await plan();
       if (abandoned()) return;
       if (now.revision !== current.revision) { status = { state: "rolled_back", reason: "plan_changed", left: [] }; return; }
-      const journal = await runMove(options.stateDir, options.port, id, current, herdrSource(options.holdsPending, options.inputEmpty, options.lane), destination, {
+      const journal = await runMove(options.stateDir, options.port, id, current, source, destination, {
         switchRuntime: options.switchRuntime,
         onStep: (step) => { status = step; },
       });
+      // the switch was asked for: the core stays this server's until it ends and the next server takes it
+      if (journal.state === "committed") { keptCore = reserved; reserved = null; }
       status = journalStatus(journal) ?? { state: "idle" };
     } catch (error) {
       if (!abandoned()) status = { state: "rolled_back", reason: `failed: ${error instanceof Error ? error.message : String(error)}`, left: [] };
     } finally {
+      reserved?.();
       destination?.close();
       running = false;
       // a cancel let go of this attempt's lock already, and another attempt may hold one since
       if (held === lock) release();
     }
   };
+  /** the stranded move put back (restoreMove), or, where that cannot run, left interrupted as before */
+  const restore = async (journal: MoveJournal): Promise<void> => {
+    running = true;
+    let destination: Awaited<ReturnType<typeof build>> | null = null;
+    try {
+      destination = await build(options.stateDir, journal.id);
+      status = journalStatus(await restoreMove(options.stateDir, options.port, journal, source, destination)) ?? { state: "idle" };
+    } catch (error) {
+      console.warn(`Ovis: a move whose switch never came up could not be put back: ${error instanceof Error ? error.message : String(error)}`);
+      status = settle();
+    } finally {
+      destination?.close();
+      running = false;
+    }
+  };
+  if (restoring && stranded !== null) void restore(stranded);
   const look = async (wait: number): Promise<void> => {
     timer = null;
     if (wait !== generation || status.state !== "waiting") return;
@@ -540,8 +570,10 @@ export function moveService(options: MoveServiceOptions): MoveService {
       if (starting || ending || running || status.state === "moving" || status.state === "waiting") return "already_moving";
       starting = true;
       try {
-        // a core another Ovis serves: this server could not switch to it. Looked at again under the lock (go)
-        if (coreServedElsewhere() !== null) return "core_served";
+        // a core another Ovis serves: this server could not switch to it. Held under the lock from go() on
+        const probe = reserveCore();
+        if ("refused" in probe) return "core_served";
+        probe.release();
         // a second copy beside what an earlier move left running there: the person ends that first. Looked at again under the lock (go)
         const refused = refusalOf(await lookAtEarlier());
         if (refused !== null) return refused;
@@ -628,7 +660,16 @@ export function moveService(options: MoveServiceOptions): MoveService {
       release();
     },
     busy: () => starting || ending || running || status.state === "waiting" || status.state === "moving",
-    stop: () => { if (timer) clearTimeout(timer); timer = null; stopped = true; generation++; offer = null; if (!running) release(); },
+    stop: () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      stopped = true;
+      generation++;
+      offer = null;
+      if (!running) release();
+      keptCore?.();
+      keptCore = null;
+    },
   };
 }
 
