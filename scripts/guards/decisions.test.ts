@@ -11,6 +11,9 @@ import { join } from "node:path";
 const repo = join(import.meta.dir, "../..");
 const FOLDER = "docs/decisions";
 const FIELDS = ["Date", "Choice", "Alternatives", "Reason", "Link"] as const;
+/** The optional last field: the one tsconfig this decision lets stay without a compiler flag (scripts/guards/tsconfig-flags.ts). */
+const FLAG_EXCEPTION = "FlagException";
+const TSCONFIG = /(?:^|\/)tsconfig(?:\.[\w-]+)?\.json$/;
 const MAX_LINES = 10;
 const NAME = /^(\d{4})-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
 const LINK = /^https:\/\/github\.com\/ovis-sh\/ovis\/(?:pull|issues)\/\d+$/;
@@ -31,9 +34,14 @@ function decisionProblems(name: string, text: string, exists: (path: string) => 
   else if (title[1] !== number) bad(`the title says D-${title[1]} but the file name says ${number}`, "make the two numbers the same");
   const fields = lines.slice(1).filter((line) => line.trim() !== "").map((line) => /^- (\w+): (\S.*)$/.exec(line));
   const names = fields.map((field) => field?.[1]);
-  if (fields.some((field) => field === null) || names.join() !== FIELDS.join()) {
-    bad(`the fields are ${JSON.stringify(names.map((field) => field ?? "(not a field)"))}`, `write one "- Field: value" line each for ${FIELDS.join(", ")}, in that order, and nothing else`);
+  const excepts = names.at(-1) === FLAG_EXCEPTION;
+  if (fields.some((field) => field === null) || names.slice(0, excepts ? -1 : undefined).join() !== FIELDS.join()) {
+    bad(`the fields are ${JSON.stringify(names.map((field) => field ?? "(not a field)"))}`, `write one "- Field: value" line each for ${FIELDS.join(", ")}, in that order, then at most one ${FLAG_EXCEPTION}, and nothing else`);
     return problems;
+  }
+  if (excepts) {
+    const project = fields.at(-1)![2]!;
+    if (!TSCONFIG.test(project) || !exists(project)) bad(`the ${FLAG_EXCEPTION} ${JSON.stringify(project)} is not a tsconfig file git tracks here`, "name the one tsconfig the decision lets stay without a flag, as its path from the repository root");
   }
   const value = (field: (typeof FIELDS)[number]) => fields[FIELDS.indexOf(field)]![2]!;
   const date = value("Date");

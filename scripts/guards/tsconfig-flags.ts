@@ -199,16 +199,20 @@ function checkedBy(root: string, file: string, why: string): boolean {
 /** A reason the record keeps: something said, on one line. */
 const oneLine = (reason: string): boolean => typeof reason === "string" && reason.trim() !== "" && !/[\r\n]/.test(reason);
 
-/** Whether `decision` is a file under docs/decisions/ in the checkout that names `project` as a whole path, not inside a longer one. */
+/**
+ * Whether `decision` is a file under docs/decisions/ in the checkout whose FlagException field (docs/decisions/README.md)
+ * is exactly `project`: the field grants the exception, and a mention anywhere else in the record grants nothing.
+ */
 function decides(root: string, decision: string, project: string): boolean {
   if (typeof decision !== "string" || !decision.startsWith(DECISIONS) || !decision.endsWith(".md") || decision.split("/").includes("..")) return false;
   const path = join(root, decision);
-  const named = new RegExp(`(?<![\\w./-])${project.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w/-])`);
-  return existsSync(path) && named.test(readFileSync(path, "utf8"));
+  if (!existsSync(path)) return false;
+  const granted = readFileSync(path, "utf8").split("\n").flatMap((line) => /^- FlagException: (\S+)$/.exec(line)?.[1] ?? []);
+  return granted.length === 1 && granted[0] === project;
 }
 
 const undecided = (project: string, decision: string): string =>
-  `${project}'s exception in ${RECORD} names ${decision}, which is not a decision file under ${DECISIONS} that names ${project}: record the decision there (docs/decisions/README.md).`;
+  `${project}'s exception in ${RECORD} names ${decision}, which is not a decision file under ${DECISIONS} whose FlagException field is ${project}: record the decision there with that field (docs/decisions/README.md).`;
 
 /** The record in `text`; one written before exceptions existed has none. */
 export const parseRecord = (text: string): FlagRecord => {

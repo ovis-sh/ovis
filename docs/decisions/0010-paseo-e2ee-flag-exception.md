@@ -5,3 +5,4 @@
 - Alternatives: Turn the flag on in the fork and edit its sources away from upstream's.
 - Reason: The fork is kept as upstream writes it so its updates apply as they are; its sources are checked by its own config.
 - Link: scripts/guards/tsconfig-flags.json
+- FlagException: packages/crypto/vendor/paseo-e2ee/tsconfig.json
