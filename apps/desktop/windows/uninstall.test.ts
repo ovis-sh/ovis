@@ -19,24 +19,24 @@ const STEPS = [
   { step: "refuses a pipe other than the one the app recorded", at: /\$endpoint -cne \$pipe/, refuses: true },
   { step: "opens the pipe once, the connection it checks and stops on", at: /\[OvisPipePeer\]::Open\(\$pipe\)/, refuses: false },
   { step: "refuses a pipe whose server does not serve the session by its own settings", at: /if \(-not \$serves\)/, refuses: true },
-  { step: "asks for the stop on that connection", at: /\$connection\.Stop\(/, refuses: false },
+  { step: "asks for the stop on that connection", at: /\$connection\.Call\('server\.stop'/, refuses: false },
   { step: "believes only a reply that says it stopped", at: /'"stopped":true'/, refuses: false },
 ] as const;
 
 describe("removing the app on Windows", () => {
-  it("runs one program: stop-ovis-core.ps1, shipped with the uninstaller, with the app's copy of hc and its data folder", () => {
+  it("runs one program: stop-ovis-core.ps1, shipped with the uninstaller, with the native PowerShell and the app's data folder", () => {
     const lines = uninstall.split("\n").map((line) => line.trim());
     expect({
       runs: lines.filter((line) => /^(nsExec::|Exec|ExecWait|ExecShell)/.test(line)),
       shipped: lines.includes('File "/oname=$PLUGINSDIR\\stop-ovis-core.ps1" "${PROJECT_DIR}\\windows\\stop-ovis-core.ps1"'),
       exists: existsSync(SCRIPT),
-    }).toEqual({
-      runs: [`nsExec::ExecToLog /TIMEOUT=15000 '"$3" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\\stop-ovis-core.ps1" -Data "$APPDATA\\\${PRODUCT_NAME}"'`],
       // the native PowerShell, as the reader of the core's memory must match its bitness: a 32-bit uninstaller's
       // $SYSDIR is SysWOW64, and Sysnative names System32 for it (a 64-bit one sees no Sysnative)
       native: lines.includes('${if} ${FileExists} "$WINDIR\\Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe"') && lines.includes('StrCpy $3 "$WINDIR\\Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe"'),
       // the script runs with or without a record, so a removal with none says how to stop the core by hand
       guarded: lines.some((line) => line.includes("hc-session") && line.startsWith("${if}")),
+    }).toEqual({
+      runs: [`nsExec::ExecToLog /TIMEOUT=15000 '"$3" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\\stop-ovis-core.ps1" -Data "$APPDATA\\\${PRODUCT_NAME}"'`],
       native: true,
       guarded: false,
       shipped: true,
@@ -44,7 +44,7 @@ describe("removing the app on Windows", () => {
     });
   });
 
-  it("takes each step in order, ends at every refusal, and asks hc only for that one stop", () => {
+  it("takes each step in order, ends at every refusal, and runs no hc", () => {
     const at = STEPS.map(({ at: pattern }) => script.search(pattern));
     const endsBeforeNext = STEPS.map(({ refuses }, index) => {
       if (!refuses || at[index]! < 0) return null;

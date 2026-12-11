@@ -153,25 +153,27 @@ describe.skipIf(!bin || process.platform !== "linux")("removing the .deb, agains
 
   it("stops nothing where the recorded address goes through a link now, though the app's core was bound there before", async () => {
     const place = account("ovis", "real", null);
-    roots.push(place.root);
-    const [first, moved, second] = [join(place.root, "a"), join(place.root, "a-moved"), join(place.root, "b")];
+    // the other core in a folder of its own: each core's stop removes its folder
+    const { root: elsewhere } = coreFolder();
+    roots.push(place.root, elsewhere);
+    const [first, moved, second] = [join(place.root, "a"), join(place.root, "a-moved"), join(elsewhere, "run", "b")];
     for (const dir of [first, second]) mkdirSync(dir, { recursive: true, mode: 0o700 });
     const recorded = join(first, "ovis.sock");
     const own = await started(place.core("ovis", recorded), place.copy);
     writeFileSync(join(place.data, "hc-session"), `ovis\n${recorded}\n`);
     // another session's core elsewhere, then the recorded folder made a link to it: the listener the checks read is
     // still listed at the recorded path, while hc would reach the other core there
-    const other = await started({ root: place.root, env: isolatedHcEnv(place.root, { HC_SESSION: "work", HC_SOCKET: join(second, "ovis.sock") }) });
+    const other = await started({ root: elsewhere, env: isolatedHcEnv(elsewhere, { HC_SESSION: "work", HC_SOCKET: join(second, "ovis.sock") }) });
     renameSync(first, moved);
     symlinkSync(second, first);
     const pids = [own.pids[0], other.pids[0]];
 
-    const removed = await removePackage(place);
+    let removed: { exit: number; out: string };
+    // the app's core is stopped by its own path again after
+    try { removed = await removePackage(place); } finally { rmSync(first); renameSync(moved, first); }
 
     expect({ exit: removed.exit, alive: pids.map((pid) => pidAlive(pid!)) }).toEqual({ exit: 0, alive: [true, true] });
     expect(removed.out).toContain("link");
-    rmSync(first);
-    renameSync(moved, first);
   }, TEST_MS);
 
   it("stops nothing while hc's config names a socket of its own, the app's core and that socket's core alike", async () => {
