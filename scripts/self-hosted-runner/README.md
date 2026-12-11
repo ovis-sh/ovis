@@ -39,9 +39,9 @@ Self-hosted jobs never download a browser (`scripts/ci-chromium.sh`), so a job w
 
 1. Add the new version to `PLAYWRIGHT_VERSIONS` and merge it.
 2. Update every runner image, then run the check below on every host. Only when it passes everywhere, bump playwright-core in `package.json` and `bun.lock`.
-3. Once no queued or running job still uses the old lockfile (merge queue groups and pull requests built before the bump included: re-run or update those first), drop the old version from `PLAYWRIGHT_VERSIONS` and update the images again.
+3. Drop the old version from `PLAYWRIGHT_VERSIONS` and update the images again only when no queued or running job still uses the old lockfile (merge queue groups and pull requests built before the bump included: re-run or update those first) and no supported release tag's lockfile uses it.
 
-The image keeps every Chromium that a supported release tag's lockfile uses (a manual CI dispatch from that tag, or a full re-run of an older main soak, runs browser jobs on these runners). chromium-1243 (playwright 1.63.0, used by v0.5.16) can go once v0.5.16 is no longer a supported line: after 0.5.17 plus one release.
+A supported tag still counts because a manual CI dispatch from that tag, or a full re-run of an older main soak, runs browser jobs on these runners. For example, chromium-1243 (playwright 1.63.0, used by v0.5.16) can go once v0.5.16 is no longer a supported line: after 0.5.17 plus one release.
 
 Which runners update their image by themselves:
 
