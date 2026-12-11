@@ -215,13 +215,13 @@ describe("bun run typecheck's environments", () => {
       const built = buildAll(root);
       const targets = buildTargets(root);
       expect(built.outcome, built.output).toEqual({ exit: { error: undefined, signal: null, status: 0 }, started: targets, finished: targets, failing: [], unattributed: [] });
-      // every checked project ran to its end: the planted one exits 2 with the plant's error, every other one exits 0 with none
-      // (a tsc that crashed, or that a signal ended, answers neither)
+      // every checked project ran to its end: the planted one exits non-zero (tsc -p --noEmit answers 1 for diagnostics) with
+      // the plant's error and nothing else, every other one exits 0 with none (a tsc a signal ended, or that never started, answers neither)
       for (const [project] of TYPECHECK_PROJECTS) {
         const checked = run(root, ["--bun", "tsc", "-p", project, "--noEmit", "--pretty", "false"]);
         const errors = checked.output.split("\n").filter((line) => /\berror TS\d+:/.test(line));
         if (project === plant.fails) {
-          expect(checked.exit, checked.output).toEqual({ error: undefined, signal: null, status: 2 });
+          expect([checked.exit.error, checked.exit.signal, (checked.exit.status ?? 0) > 0], checked.output).toEqual([undefined, null, true]);
           expect(errors.length > 0 && errors.every((line) => line.startsWith(`${plant.file}(`) && line.includes(`error ${plant.error}:`)), checked.output).toBe(true);
         } else {
           expect([checked.exit, errors], checked.output).toEqual([{ error: undefined, signal: null, status: 0 }, []]);
