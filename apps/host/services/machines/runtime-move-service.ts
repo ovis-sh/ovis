@@ -328,28 +328,39 @@ export function moveService(options: MoveServiceOptions): MoveService {
   const go = async (current: MovePlan): Promise<void> => {
     running = true;
     const id = randomUUID();
+    // this attempt: the wait it came from and the lock it holds. A cancel or a stop while it awaits moves the generation
+    // on and lets go of that lock; then it says and does nothing more, and never works without the lock it checked
+    const attempt = generation;
+    const lock = held;
+    const abandoned = (): boolean => stopped || attempt !== generation || lock === null || held !== lock;
     let destination: Awaited<ReturnType<typeof build>> | null = null;
     try {
-      if (!(await held?.holds())) { status = { state: "rolled_back", reason: "locked", left: [] }; return; }
+      if (!(await lock?.holds())) { if (!abandoned()) status = { state: "rolled_back", reason: "locked", left: [] }; return; }
+      if (abandoned()) return;
       // under the lock, before any agent is ended or anything built: the start's look may be old, a wait's older,
       // and another server may have built its copy there since
       const refused = refusalOf(await lookAtEarlier());
+      if (abandoned()) return;
       if (refused !== null) { status = { state: "rolled_back", reason: refused, left: [] }; return; }
       status = { state: "moving", step: "ending_agents", done: 0, total: 0 };
       destination = await build(options.stateDir, id);
+      if (abandoned()) return;
       if (options.switching()) { status = { state: "rolled_back", reason: "runtime_switching", left: [] }; return; }
-      if ((await plan()).revision !== current.revision) { status = { state: "rolled_back", reason: "plan_changed", left: [] }; return; }
+      const now = await plan();
+      if (abandoned()) return;
+      if (now.revision !== current.revision) { status = { state: "rolled_back", reason: "plan_changed", left: [] }; return; }
       const journal = await runMove(options.stateDir, options.port, id, current, herdrSource(options.holdsPending, options.inputEmpty, options.lane), destination, {
         switchRuntime: options.switchRuntime,
         onStep: (step) => { status = step; },
       });
       status = journalStatus(journal) ?? { state: "idle" };
     } catch (error) {
-      status = { state: "rolled_back", reason: `failed: ${error instanceof Error ? error.message : String(error)}`, left: [] };
+      if (!abandoned()) status = { state: "rolled_back", reason: `failed: ${error instanceof Error ? error.message : String(error)}`, left: [] };
     } finally {
       destination?.close();
       running = false;
-      release();
+      // a cancel let go of this attempt's lock already, and another attempt may hold one since
+      if (held === lock) release();
     }
   };
   const look = async (wait: number): Promise<void> => {
