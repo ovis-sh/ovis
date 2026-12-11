@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { QUARANTINE, QUARANTINE_MAX_DAYS, type QuarantineEntry } from "./ci-browser-quarantine.ts";
 import { flakeRecord, passesOnRetry, recordLines, recordsFlakes, reportFlakes, soakRun, workflowData } from "./queue-flakes.ts";
 import { refuseHeavyHere } from "./no-heavy-here.ts";
+import { ensureBuiltClient } from "./built-client.ts";
 import { reportResources, resourceClock, type Resources } from "./runner-resources.ts";
 
 const repo = join(import.meta.dir, "..");
@@ -268,6 +269,17 @@ export async function buildShell(command = [process.execPath, "run", "build:shel
  * (several lanes at once share one, so that their builds do not meet: scripts/soak-part.ts's zoom card), else one built
  * here for this run, which it removes when done.
  */
+/**
+ * The web client the lane's scripts serve, prepared once before any worker starts (scripts/built-client.ts) and handed
+ * to every one as OVIS_ASSETS, so no worker builds its own: Vite builds one project at a time. None when no script
+ * serves it. A folder the run made goes when this process ends, after every worker has.
+ */
+export async function prepareClient(scripts: readonly string[], ensure: () => Promise<string> = () => ensureBuiltClient("the browser lane"), root = repo): Promise<Record<string, string>> {
+  const cache = new Map<string, string[] | null>();
+  const serves = scripts.some((script) => importClosure(root, script, cache).files.has("scripts/built-client.ts"));
+  return serves ? { OVIS_ASSETS: dirname(await ensure()) } : {};
+}
+
 export function givenDemoBuild(env: Record<string, string | undefined>): string | null {
   // absolute, as the scripts read it from the repository, not from where this run was started
   const given = env["HERDR_DEMO_BUILD"] ? resolve(env["HERDR_DEMO_BUILD"]) : null;
@@ -541,6 +553,7 @@ async function main(): Promise<void> {
   const givenDemo = givenDemoBuild(process.env);
   const demoBuild = givenDemo ?? mkdtempSync(join(tmpdir(), "herdr-demo-parallel-"));
   if (givenDemo === null) await buildDemo(demoBuild);
+  const client = await prepareClient(scripts);
 
   const checkDir = process.env.CHECK_DIR;
   const baseEvidenceDir = checkDir ? join(checkDir, "browser-evidence") : process.env.CI ? ".ci/browser-evidence" : undefined;
@@ -584,6 +597,7 @@ async function main(): Promise<void> {
       const env = {
         CHROME_PATH: chromePath,
         HERDR_DEMO_BUILD: demoBuild,
+        ...client,
         UI_EVIDENCE_DIR: shouldDisableEvidence ? "" : (evidenceDir ?? ""),
         CHECK_BROWSER_EVIDENCE_DIR: evidenceDir ?? "",
       };

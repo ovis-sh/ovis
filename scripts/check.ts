@@ -1305,11 +1305,14 @@ export async function main(groupSeams: GroupSeams & {
       console.log(`\ncheck: herdr session ${env["HERDR_TEST_SESSION"]}, config and state in ${isolation.dir}`);
       if (todo.command) {
         if (todo.build) code = await build(env);
+        // the command's browser scripts serve the dist/ just built (scripts/built-client.ts), not one of their own
+        if (todo.build && code === 0) env["OVIS_ASSETS"] ??= cwd;
         if (code === 0 && !ending) code = await run("run", todo.command, env);
       }
       else {
         // the browser scripts serve dist/, and the fast steps have built it already
         if (!todo.fast) code = await build(env);
+        if (code === 0) env["OVIS_ASSETS"] ??= cwd;
         if (code === 0) code = await run("lanes", [bun, "scripts/ci-lanes.ts", ...todo.lanes.map((lane) => `${lane}=${LANES[lane]}`)], env);
       }
     }
