@@ -1,8 +1,11 @@
-import { createCSSVariablesTheme, registerCustomTheme } from "@pierre/diffs";
+import { registerCustomTheme } from "@pierre/diffs";
+import { createCssVariablesTheme } from "shiki/core";
 
 export const SOURCE_THEME = "herdr-source";
+// A TextMate theme for Shiki: Pierre's own createCSSVariablesTheme builds its TextMate rules when the
+// theme resolves, from options alone, so the heading rule below could not ride along.
 registerCustomTheme(SOURCE_THEME, async () => {
-  const theme = createCSSVariablesTheme({
+  const theme = createCssVariablesTheme({
     name: SOURCE_THEME,
     variablePrefix: "--herdr-code-",
     fontStyle: false,
