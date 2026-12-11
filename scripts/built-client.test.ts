@@ -255,6 +255,27 @@ describe("ensureBuiltClient", () => {
     expect(readdirSync(tmp)).toEqual([]);
   }, 60_000);
 
+  it("leaves a signal mid-build to a script's own handler: its build and folder untouched until the script ends itself, then gone", async () => {
+    const { root } = checkout();
+    const tmp = temp("ovis-built-client-tmp-");
+    const pidFile = join(temp("ovis-built-client-pid-"), "vite.pid");
+    const code = `import { readdirSync } from "node:fs"; process.once("SIGTERM", () => { setTimeout(() => { console.log("DURING " + readdirSync(${JSON.stringify(tmp)}).length); process.exit(7); }, 300); }); const { ensureBuiltClient } = await import(${helper}); await ensureBuiltClient("mid-build shutdown", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} });`;
+    const { child, output } = await startedUntil(code, root, fixtureEnv({ FIXTURE_BUILD_HANGS: pidFile }), /building the web client/);
+    const pidDir = join(pidFile, "..");
+    await new Promise<void>((resolve) => {
+      const watcher = watch(pidDir, () => { if (existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "") { watcher.close(); resolve(); } });
+      if (existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "") { watcher.close(); resolve(); }
+    });
+    const vite = Number(readFileSync(pidFile, "utf8"));
+    child.kill("SIGTERM");
+    await child.exited;
+    // its own ending, not a rejected build that ended it first
+    expect(child.exitCode).toBe(7);
+    expect(await output()).toContain("DURING 1");
+    expect(() => process.kill(vite, 0)).toThrow();
+    expect(readdirSync(tmp)).toEqual([]);
+  }, 60_000);
+
   it("leaves the client in place while a script's own handler shuts down, and removes it once the process has ended", async () => {
     const { root } = checkout();
     const tmp = temp("ovis-built-client-tmp-");
