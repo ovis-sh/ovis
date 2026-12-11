@@ -185,15 +185,14 @@ const searchable = (dir: string): boolean => {
 };
 
 /**
- * What this server may do with the install's other state folder `dir`, a real folder: merge from it and write to it
- * (`use`) when it passes a server's own check (checkStateFolder, which repairs one of the owner's it may not read as the
- * server's own folder is repaired); leave it alone when it is another account's, as no folder of this install is. One of
- * this account's that another Ovis serving herdr-core holds, or whose hold cannot be checked, is left alone too, but a
+ * What this server may do with the install's other state folder `dir`, a real folder of this account's (another
+ * account's is no folder of this install, and the caller leaves it alone first): merge from it and write to it (`use`)
+ * when it passes a server's own check (checkStateFolder, which repairs one of the owner's it may not read as the server's
+ * own folder is repaired). One that another Ovis serving herdr-core holds, or whose hold cannot be checked, is left alone, but a
  * removal of a device recorded there alone cannot be read: `refused` says why and what to do, and the caller keeps
  * paired devices and tailnet sign-ins out where the folder is this install's own.
  */
 function siblingStatus(dir: string): { use: boolean; refused: string | null } {
-  if (process.platform !== "win32" && lstatSync(dir).uid !== process.geteuid?.()) return { use: false, refused: null };
   try { checkStateFolder(dir); return { use: true, refused: null }; }
   catch (error) {
     if (!(error instanceof StateFolderRefusal)) throw error;
@@ -270,6 +269,7 @@ export function createServer(
   // whose identity this account may not even look up (no search permission) is neither repaired nor merged from, and,
   // as it may be this install's, keeps paired devices and tailnet sign-ins out as a held one does
   const siblingSeen = !candidate || !realStateDirectory(candidate) ? null
+    : process.platform !== "win32" && lstatSync(candidate).uid !== process.geteuid?.() ? null
     : !searchable(candidate) ? { use: false, refused: `its identity cannot be read (no permission to look inside it). Give your account access to it (chmod u+rwx ${candidate}), or remove it if it is not this install's` }
     : sameIdentity(candidate) ? siblingStatus(candidate) : null;
   const sibling = candidate && siblingSeen?.use === true ? candidate : null;
