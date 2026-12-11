@@ -175,6 +175,64 @@ process.exit(0);`;
   expect(err).toContain("entry for older apps is not written");
 }, 90_000);
 
+/**
+ * registerBridge as a process of its own with the test's home (os.homedir, read once), called as `call` says: the SSH
+ * bridge's call (remote-entry.ts: no state folder of its own named), or the local server's (index.ts: its state folder).
+ * `between` runs in that process after the registry is checked and before anything is written (registerBridge sampled).
+ * Prints what it saw, then closes the registration, as the bridge does when it stops.
+ */
+async function registered(home: string, call: string, between = ""): Promise<{ out: { registered: boolean; between: unknown }; err: string }> {
+  const script = `const { registerBridge } = await import(${JSON.stringify(join(import.meta.dir, "services", "machines", "bridge.ts"))});
+const owner = await import(${JSON.stringify(join(import.meta.dir, "platform", "owner-guard.ts"))});
+let between = null;
+const registration = registerBridge(1, "a".repeat(64), { ...${call}, sampled() { ${between} } });
+console.log(JSON.stringify({ registered: registration.registered, between }));
+registration.close();
+process.exit(0);`;
+  const run = Bun.spawn([process.execPath, "-e", script], { env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: home, XDG_CONFIG_HOME: join(home, "xdg") }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+  cleanup.push(async () => { run.kill(); await run.exited; });
+  const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+  return { out: JSON.parse(out.trim().split("\n").at(-1) ?? "null") as { registered: boolean; between: unknown }, err };
+}
+
+it.skipIf(posixOnly)("an SSH bridge writes, and cleans up, nothing in the legacy state folder another Ovis serving herdr-core holds, and registers", async () => {
+  const home = join(folder(), "home");
+  const legacy = join(home, ".config", "herdr-web-ui");
+  mkdirSync(legacy, { recursive: true, mode: 0o700 });
+  heldByCore(legacy);
+  const { out, err } = await registered(home, "{}");
+  expect({ registered: out.registered, legacy: readdirSync(legacy), own: readdirSync(join(home, ".ovis", "bridges")).filter((name) => name.endsWith(".json")).length }).toEqual({ registered: true, legacy: [], own: 0 });
+  expect(err).toContain("entry for older apps is not written");
+}, 90_000);
+
+it.skipIf(posixOnly)("keeps the legacy state folder held from its check until the entry for older apps is removed, so no Ovis takes it between", async () => {
+  const root = folder();
+  const home = join(root, "home"), own = join(root, "own");
+  const legacy = join(home, ".config", "herdr-web-ui");
+  for (const dir of [legacy, own]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // another Ovis serving herdr-core tries to take the folder after the check, before the write: refused while it is held
+  const { out } = await registered(home, `{ stateDir: ${JSON.stringify(own)} }`, `try { owner.holdFolderForLife(${JSON.stringify(legacy)}); between = "taken"; } catch { between = "kept out"; }`);
+  expect({ registered: out.registered, between: out.between }).toEqual({ registered: true, between: "kept out" });
+}, 90_000);
+
+it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("starts and registers in ~/.ovis/bridges when the legacy state folder cannot be looked at, skipping only the entry for older apps", async () => {
+  const root = folder();
+  const home = join(root, "home"), own = join(root, "own");
+  for (const dir of [join(home, ".config", "herdr-web-ui"), own]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // ~/.config may not be searched: the legacy folder's lstat is refused (EACCES)
+  chmodSync(join(home, ".config"), 0o000);
+  cleanup.push(() => chmodSync(join(home, ".config"), 0o700));
+  const script = `const { createServer } = await import(${JSON.stringify(join(import.meta.dir, "index.ts"))});
+const server = createServer({ port: 0, stateDir: process.argv[1], hostname: "127.0.0.1", tailscaleOwner: null, machines: false, registerBridge: true });
+console.log(server.port > 0 ? "listening" : "not listening");
+process.exit(0);`;
+  const run = Bun.spawn([process.execPath, "-e", script, own], { env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: home, XDG_CONFIG_HOME: join(root, "xdg") }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+  cleanup.push(async () => { run.kill(); await run.exited; });
+  const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+  expect({ out: out.trim().split("\n").at(-1), own: readdirSync(join(home, ".ovis", "bridges")).filter((name) => name.endsWith(".json")).length }).toEqual({ out: "listening", own: 1 });
+  expect(err).toContain("entry for older apps is not written");
+}, 90_000);
+
 it.skipIf(posixOnly)("registers its bridge where the legacy folder is a link to this server's own state folder", async () => {
   const root = folder();
   const own = join(root, "home", ".config", "ovis");
