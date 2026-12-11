@@ -234,7 +234,8 @@ describe("pair: a cookie by a code", () => {
     const { dir, store } = flagOn();
     const code = store.pairingForNoAccount(null, T).code;
     const { log } = watch(store, dir);
-    for (let i = 0; i < 6; i++) expect(store.pair(code, "C", "drive", T)).toBeNull();
+    for (let i = 0; i < 5; i++) expect(store.pair(wrong(code), "C", "drive", T)).toBeNull();
+    expect(store.pair(code, "C", "drive", T)).toBeNull();
     expect(log).toEqual([]);
     expect(store.activePairing(T)?.code).toBe(code);
   });
@@ -444,6 +445,7 @@ describe("pairRelay: a relay key by a code", () => {
     oneShort(store);
     expect(store.pairRelay(code, "C", (await key()).spki, T)).toBeNull();
     expect(log).toEqual([]);
+    expect(blocked(store)).toBe(false);
     const bad = folder();
     writeFileSync(join(bad, "devices.json"), "{", { mode: 0o600 });
     expect(() => new DeviceStore(bad).pairRelay("123456", "C", "x", T)).toThrow("Cannot read");
