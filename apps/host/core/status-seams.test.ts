@@ -5,8 +5,10 @@ import { claude, collectorSnapshot, handlers, useStatusFixtures } from "./status
 
 /**
  * What the status hub does at the two places it is cut along (CUTS 8.3 unit 3): the read of herdr's snapshot
- * (rawSnapshot, behind the client, delivery and collector snapshots) and the collector's handlers. Each case keeps the
- * whole trace of one run in order, so a step that moves, drops out or reads stale state shows as a changed line.
+ * (rawSnapshot, behind the client, delivery and collector snapshots) and the collector's handlers. A case keeps one run's
+ * steps in a single trace, in order, so a step that moves, drops out or reads stale state shows as a changed line. Steps
+ * that work started by a read may add later (a tracker's refresh) are not part of a read's trace: only what the read or
+ * the event does before it returns is.
  */
 const { hub } = useStatusFixtures();
 
@@ -15,7 +17,7 @@ function traced() {
   const pending = new PendingInputs<unknown, unknown>(() => {});
   for (const method of ["baseline", "status", "forget"] as const) {
     const original = (pending[method] as (...args: unknown[]) => unknown).bind(pending);
-    spyOn(pending, method).mockImplementation(((...args: unknown[]) => { trace.push(`pending.${method} ${args.slice(0, 2).join(" ")}`); return original(...args); }) as never);
+    spyOn(pending, method).mockImplementation(((...args: unknown[]) => { trace.push(`pending.${method} ${args.slice(0, 3).join(" ")}`); return original(...args); }) as never);
   }
   const h = hub(undefined, pending, (paneId) => { trace.push(`drain ${paneId}`); }, undefined, undefined, {
     observeHookAgent: (paneId, agent) => { trace.push(`hook-agent ${paneId} ${agent}`); },
@@ -27,7 +29,13 @@ function traced() {
     trace.push(["frame", frame.type, frame.pane_id ?? frame.from, frame.to, frame.agent_status].filter(Boolean).join(" "));
     return send(encoded);
   });
-  return { h, trace };
+  // the hub's holds and alerts land in the fixture's lists: each is noted in the trace as it comes
+  const held = h.held.push.bind(h.held);
+  h.held.push = (...items) => { for (const item of items) trace.push(`held ${item.paneId} ${item.code}`); return held(...items); };
+  const alerted = h.alerts.push.bind(h.alerts);
+  h.alerts.push = (...items) => { for (const item of items) trace.push(`alert ${item}`); return alerted(...items); };
+  const during = (step: () => unknown): string[] => { const from = trace.length; step(); return trace.slice(from); };
+  return { h, trace, during };
 }
 
 const pane = (id: string, agent: string | null, agent_status: string, terminal = id) =>
@@ -35,119 +43,60 @@ const pane = (id: string, agent: string | null, agent_status: string, terminal =
 const shown = (panes: readonly { pane_id: string; agent?: string | null; agent_status: string }[]) => panes.map((read) => [read.pane_id, read.agent, read.agent_status]);
 
 it("learns each pane's agent from every read, client, delivery or collector, and forgets a pane a read no longer shows", async () => {
-  const { h, trace } = traced();
-  h.herdrSays(pane("w1:p1", "claude", "idle"));
-  expect(shown((await h.status.clientSnapshot()).panes)).toEqual([["w1:p1", "claude", "idle"]]);
-  trace.push("-- client read");
+  const { h, trace, during } = traced();
+  h.herdrSays(pane("w1:p1", "codex", "idle"));
+  expect(shown((await h.status.clientSnapshot()).panes)).toEqual([["w1:p1", "codex", "idle"]]);
+  h.herdrSays(pane("w1:p1", "cmd", "idle"));
+  expect(shown((await h.status.deliverySnapshot()).panes)).toEqual([["w1:p1", "cmd", "idle"]]);
+  // a known cmd pane hears its mod's turn
+  expect(during(() => h.status.hookTurn("w1:p1", "cmd", { turn: "began", prompt: null }))).toEqual(["frame pane-status w1:p1 working", "alert working"]);
   h.herdrSays();
   expect((await h.status.clientSnapshot()).panes).toEqual([]);
-  trace.push("-- client read of none");
-  h.herdrSays(pane("w1:p1", "codex", "idle"));
-  expect(shown((await h.status.deliverySnapshot()).panes)).toEqual([["w1:p1", "codex", "idle"]]);
-  trace.push("-- delivery read");
-  h.herdrSays(pane("w1:p2", "claude", "working"));
-  expect(shown((await collectorSnapshot()).panes as HerdrPane[])).toEqual([["w1:p2", "claude", "working"]]);
-  trace.push("-- collector read");
-  expect(trace).toEqual([
-    "hook-agent w1:p1 claude",
-    "frame pane-status w1:p1 idle",
-    "pending.status w1:p1 idle",
-    "drain w1:p1",
-    "-- client read",
-    "-- client read of none",
-    "hook-agent w1:p1 codex",
-    "-- delivery read",
-    "hook-agent w1:p2 claude",
-    "pending.status w1:p2 working",
-    "drain w1:p2",
-    "frame pane-status w1:p2 working",
-    "-- collector read",
-  ]);
+  // the read that no longer showed the pane forgot its agent: the mod's next report for that ID is nobody's
+  expect(during(() => h.status.hookTurn("w1:p1", "cmd", { turn: "ended", prompt: null }))).toEqual([]);
+  h.herdrSays(pane("w1:p2", "codex", "working"));
+  expect(shown((await collectorSnapshot()).panes as HerdrPane[])).toEqual([["w1:p2", "codex", "working"]]);
+  expect(trace.filter((step) => step.startsWith("hook-agent"))).toEqual(["hook-agent w1:p1 codex", "hook-agent w1:p1 cmd", "hook-agent w1:p2 codex"]);
 });
 
-it("learns nothing from a read a pane closed under, nor from one the hub stopped under, and learns the pane again from the next read", async () => {
+it("learns nothing from a read a pane closed under, nor goes on with a read the hub stopped under, and learns the pane again from the next read", async () => {
   const { h, trace } = traced();
-  h.herdrSays(pane("w1:p2", "claude", "working"));
+  const refreshes = spyOn(h.status.gjc, "refresh");
+  h.herdrSays(pane("w1:p2", "codex", "working"));
   const answerClosed = await h.heldSnapshot();
+  expect(trace).toEqual([]);
   handlers.onPaneClosed("w1:p2");
   await answerClosed();
-  trace.push("-- read a pane closed under");
+  expect(trace).toEqual(["held w1:p2 pane_not_found", "pending.forget w1:p2", "vacated w1:p2"]);
   await collectorSnapshot();
-  trace.push("-- next read");
+  expect(trace.at(-1)).toBe("hook-agent w1:p2 codex");
   const answerStopped = await h.heldSnapshot();
+  const before = { steps: trace.length, refreshes: refreshes.mock.calls.length };
   h.status.collector.stop();
   await answerStopped();
-  trace.push("-- read the hub stopped under");
-  expect(trace).toEqual([
-    "pending.forget w1:p2",
-    "vacated w1:p2",
-    "-- read a pane closed under",
-    "hook-agent w1:p2 claude",
-    "-- next read",
-    "-- read the hub stopped under",
-  ]);
+  // the read under way when the hub stopped returns herdr's answer as it is: no tracker is refreshed for it, nothing learned
+  expect({ steps: trace.length, refreshes: refreshes.mock.calls.length }).toEqual(before);
 });
 
-it("answers each collector event with the queue's gate before its drain, in the order the events came", async () => {
-  const { h, trace } = traced();
+it("answers each collector event with the queue's gate, at the snapshot's own time, before its drain, in the order the events came", async () => {
+  const { h, during } = traced();
   const [p1, p2] = [pane("w1:p1", "claude", "idle", "t1"), pane("w1:p2", "codex", "working", "t2")];
   h.herdrSays(p1, p2);
-  // the second pane's status came after this snapshot was read: the queue has the newer reading, and nothing is drained
-  handlers.onBaseline([p1, p2], new Set(["w1:p2"]));
-  trace.push("-- baseline");
-  handlers.onStatus("w1:p1", "working", "claude");
-  trace.push("-- status");
-  handlers.onResync([{ ...p1, agent_status: "idle" }, { ...p2, agent_status: "idle" }] as never, new Set(), Date.now());
-  trace.push("-- resync");
-  handlers.onPaneMoved("w1:p2", "w1:p3", "idle");
-  trace.push("-- moved");
+  // a pane whose status came after the snapshot was read: the queue has the newer reading, and nothing is drained
+  expect(during(() => handlers.onBaseline([p1, p2], new Set(["w1:p2"]), 1111))).toEqual(["pending.baseline w1:p1 idle 1111", "drain w1:p1"]);
+  // the collector tells newly found agents once
+  expect([handlers.onReconciled([p1, p2] as never, true), handlers.onReconciled([p1, p2] as never, true)]).toEqual([true, false]);
+  expect(during(() => handlers.onStatus("w1:p1", "working", "claude"))).toEqual(["hook-agent w1:p1 claude", "pending.status w1:p1 working", "drain w1:p1", "frame pane-status w1:p1 working", "alert working"]);
+  // a resync drains a pane with a newer event too, and gives its gate only the panes without one
+  expect(during(() => handlers.onResync([{ ...p1, agent_status: "idle" }, { ...p2, agent_status: "idle" }] as never, new Set(["w1:p2"]), 2222)))
+    .toEqual(["pending.baseline w1:p1 done 2222", "drain w1:p1", "drain w1:p2"]);
+  expect(during(() => handlers.onPaneMoved("w1:p2", "w1:p3", "idle"))).toEqual(["vacated w1:p2", "frame pane-moved w1:p2 w1:p3"]);
   // one lost holder is told once, however many of its terminals report it
-  handlers.onHolderLost();
-  handlers.onHolderLost();
-  trace.push("-- holder lost twice");
-  handlers.onStructureChange();
-  trace.push("-- structure");
-  (handlers as unknown as { onFocus: (paneId: string, passing: boolean) => void }).onFocus("w1:p1", false);
-  trace.push("-- focus");
-  handlers.onPaneClosed("w1:p1");
-  trace.push("-- closed");
-  handlers.onPaneEnded("w1:p3");
-  trace.push("-- ended");
-  expect(trace).toEqual([
-    "pending.baseline w1:p1 idle",
-    "drain w1:p1",
-    "-- baseline",
-    "hook-agent w1:p1 claude",
-    "pending.status w1:p1 working",
-    "drain w1:p1",
-    "frame pane-status w1:p1 working",
-    "-- status",
-    "pending.baseline w1:p1 done",
-    "drain w1:p1",
-    "pending.baseline w1:p2 idle",
-    "drain w1:p2",
-    "-- resync",
-    "vacated w1:p2",
-    "frame pane-moved w1:p2 w1:p3",
-    "-- moved",
-    "frame terminals-lost",
-    "-- holder lost twice",
-    "frame session-changed",
-    "-- structure",
-    "frame session-changed",
-    "frame pane-focused w1:p1",
-    "pending.status w1:p1 idle",
-    "drain w1:p1",
-    "frame pane-status w1:p1 idle",
-    "-- focus",
-    "pending.forget w1:p1",
-    "vacated w1:p1",
-    "-- closed",
-    "pending.forget w1:p3",
-    "vacated w1:p3",
-    "frame pane-exited w1:p3",
-    "-- ended",
-  ]);
-  expect(h.held).toEqual([{ paneId: "w1:p1", code: "pane_not_found" }, { paneId: "w1:p3", code: "pane_not_found" }]);
-  expect(h.alerts).toEqual(["working", "idle"]);
+  expect(during(() => { handlers.onHolderLost(); handlers.onHolderLost(); })).toEqual(["frame terminals-lost"]);
+  expect(during(() => handlers.onStructureChange())).toEqual(["frame session-changed"]);
+  const focus = (handlers as unknown as { onFocus: (paneId: string, passing: boolean) => void }).onFocus;
+  expect(during(() => focus("w1:p1", true))).toEqual(["frame session-changed"]);
+  expect(during(() => focus("w1:p1", false))).toEqual(["frame session-changed", "frame pane-focused w1:p1", "pending.status w1:p1 idle", "drain w1:p1", "frame pane-status w1:p1 idle", "alert idle"]);
+  expect(during(() => handlers.onPaneClosed("w1:p1"))).toEqual(["held w1:p1 pane_not_found", "pending.forget w1:p1", "vacated w1:p1"]);
+  expect(during(() => handlers.onPaneEnded("w1:p3"))).toEqual(["held w1:p3 pane_not_found", "pending.forget w1:p3", "vacated w1:p3", "frame pane-exited w1:p3"]);
 });
