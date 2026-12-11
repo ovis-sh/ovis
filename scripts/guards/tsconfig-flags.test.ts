@@ -127,8 +127,8 @@ describe("the typecheck projects' compiler flags", () => {
 
   describe("on a planted checkout", () => {
     const FILES: Record<string, string> = {
-      "scripts/declarations.ts": 'export const DECLARATION_BUILD = ["-b", "tsconfig.build.json"];\n',
-      "scripts/typecheck.ts": 'await run(DECLARATION_BUILD);\nfor (const [project] of [["tsconfig.json", "base"]]) await run(["-p", project!]);\n',
+      "scripts/declarations.ts": 'export const DECLARATION_BUILD = ["-b", "tsconfig.build.json"];\nexport const TYPECHECK_PROJECTS = [["tsconfig.json", "base"]];\n',
+      "scripts/typecheck.ts": 'await run(DECLARATION_BUILD);\nfor (const [project] of TYPECHECK_PROJECTS) await run(["-p", project]);\n',
       // JSONC, as tsc reads it: a comment and a trailing comma
       "tsconfig.json": '// the base\n{ "compilerOptions": { "strict": true, "noUncheckedIndexedAccess": true, "verbatimModuleSyntax": true, }, "include": ["a", "b"] }\n',
       "tsconfig.build.json": '{ "files": [], "references": [{ "path": "./a" }, { "path": "./b/tsconfig.b.json" }] }\n',
@@ -211,6 +211,37 @@ describe("the typecheck projects' compiler flags", () => {
         expect(readFileSync(join(root, RECORD), "utf8")).toBe(once);
       });
       expect(afterWrite(FILES, CLEAN)).toEqual({ changed: false, record: CLEAN, problems: [] });
+    });
+
+    it("reads the projects typecheck runs from its own lists, however they are quoted, and keeps their entries", () => {
+      // the review's case: a text scan for double-quoted paths missed the root project and dropped its exception
+      const quoted = { ...FILES, "scripts/declarations.ts": "export const DECLARATION_BUILD = ['-b', 'tsconfig.build.json'];\nexport const TYPECHECK_PROJECTS = [['tsconfig.json', 'base']];\n" };
+      expect(planted(quoted, CLEAN)).toEqual([]);
+      expect(afterWrite(quoted, CLEAN)).toEqual({ changed: false, record: CLEAN, problems: [] });
+    });
+
+    it("refuses to write while a listed project exists but typecheck does not check it, and leaves the record", () => {
+      const unchecked = `stray/tsconfig.json is listed in ${RECORD} and exists, but bun run typecheck does not check it as a project: check it from scripts/declarations.ts or tsconfig.build.json, or delete it; the writer drops no entry it cannot see checked.`;
+      const listed = { ...CLEAN, withoutExactOptionalPropertyTypes: [...CLEAN.withoutExactOptionalPropertyTypes, "stray/tsconfig.json"] };
+      expect(planted(FILES, listed)).toEqual([unchecked]);
+      inCheckout(FILES, listed, (root) => {
+        expect(() => writeRecord(root)).toThrow(unchecked);
+        expect(readRecord(root)).toEqual(listed);
+      });
+    });
+
+    it("refuses to write when a config typecheck runs is missing or is not a tsconfig, and leaves the record", () => {
+      const named = (project: string): Record<string, string> => ({ ...FILES, "scripts/declarations.ts": `export const DECLARATION_BUILD = ["-b", "tsconfig.build.json"];\nexport const TYPECHECK_PROJECTS = [["tsconfig.json", "base"], ["${project}", "more"]];\n` });
+      for (const [files, thrown] of [
+        [named("missing/tsconfig.json"), "ENOENT"],
+        [{ ...named("odd/tsconfig.json"), "odd/tsconfig.json": '{ "references": ["./a"] }\n' }, "odd/tsconfig.json: references is not a list of { path }"],
+        [{ ...FILES, "scripts/declarations.ts": 'export const DECLARATION_BUILD = ["-b", "tsconfig.build.json"];\n' }, "exports no DECLARATION_BUILD and TYPECHECK_PROJECTS"],
+      ] as const) {
+        inCheckout(files, CLEAN, (root) => {
+          expect(() => writeRecord(root)).toThrow(thrown);
+          expect(readRecord(root)).toEqual(CLEAN);
+        });
+      }
     });
 
     it("refuses a hand-removed entry that still lacks the flag, which the writer does not add back", () => {
