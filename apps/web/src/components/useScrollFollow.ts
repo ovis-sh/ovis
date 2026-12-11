@@ -17,8 +17,8 @@ export function useScrollFollow({
   ChatTimeline, active, agentStatus, connected, ended, fallbackWaitVisible, followed, lastScrollTop, liveStreamActive,
   manualLayout, markScrollInput, measureEndRef, navigated, onScrollRef, pagingAway, pointerDragAt, prompt, restoring,
   scrollEventHeight, scrollGesture, scrollUpInputAt, scrollbarInputAt, scrollbarPress, scroller, selecting, state, stickToBottom,
-  strokeHold, timeline, tookPlace, visible
-}: Pick<ChatViewScope, "ChatTimeline" | "active" | "agentStatus" | "connected" | "ended" | "fallbackWaitVisible" | "followed" | "lastScrollTop" | "liveStreamActive" | "manualLayout" | "markScrollInput" | "measureEndRef" | "navigated" | "onScrollRef" | "pagingAway" | "pointerDragAt" | "prompt" | "restoring" | "scrollEventHeight" | "scrollGesture" | "scrollUpInputAt" | "scrollbarInputAt" | "scrollbarPress" | "scroller" | "selecting" | "state" | "stickToBottom" | "strokeHold" | "timeline" | "tookPlace" | "visible">): void {
+  scrollEndUnheard, strokeHold, timeline, tookPlace, visible
+}: Pick<ChatViewScope, "ChatTimeline" | "active" | "agentStatus" | "connected" | "ended" | "fallbackWaitVisible" | "followed" | "lastScrollTop" | "liveStreamActive" | "manualLayout" | "markScrollInput" | "measureEndRef" | "navigated" | "onScrollRef" | "pagingAway" | "pointerDragAt" | "prompt" | "restoring" | "scrollEndUnheard" | "scrollEventHeight" | "scrollGesture" | "scrollUpInputAt" | "scrollbarInputAt" | "scrollbarPress" | "scroller" | "selecting" | "state" | "stickToBottom" | "strokeHold" | "timeline" | "tookPlace" | "visible">): void {
   useLayoutEffect(() => {
     const node = scroller.current;
     // a stroke under way keeps its place (a key's or the scrollbar's input window does not: nothing would
@@ -100,6 +100,7 @@ export function useScrollFollow({
     // last finger's end, and a scroll hold that has seen no scroll for a while lets go too; a view either
     // left at the end gets the end that grew under it.
     const release = (follow = false): void => {
+      scrollEndUnheard.current = false;
       if (strokeHold.current === null) return;
       strokeHold.current = null;
       if (settle !== null) { clearTimeout(settle); settle = null; }
@@ -219,7 +220,15 @@ export function useScrollFollow({
       }
       stroke = null;
     };
-    const ended = (event: Event): void => { if (event.target === scroller.current && strokeHold.current === "scroll") release(); };
+    // The list hands a scroll to the chat in a frame callback, after its scrollend: a scroll that ended where the chat
+    // has not heard it yet keeps the stroke held until the chat has judged that last move (ChatView's onScroll lets it
+    // go; with no scroll heard at all, the no-scroll settle does).
+    const ended = (event: Event): void => {
+      const node = scroller.current;
+      if (node === null || event.target !== node || strokeHold.current !== "scroll") return;
+      if (node.scrollTop === lastScrollTop.current) release();
+      else scrollEndUnheard.current = true;
+    };
     const moved = (event: Event): void => {
       const node = scroller.current;
       if (node === null || event.target !== node) return;
@@ -249,6 +258,7 @@ export function useScrollFollow({
       if (settle !== null) clearTimeout(settle);
       for (const target of touched) { target.removeEventListener("touchend", lifted); target.removeEventListener("touchcancel", lifted); }
       strokeHold.current = null;
+      scrollEndUnheard.current = false;
       window.removeEventListener("blur", letGo);
       document.removeEventListener("visibilitychange", hidden);
       letGo();

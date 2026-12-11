@@ -65,6 +65,8 @@ export interface ChatViewScope {
   lastAnnounced: RefObject<{ scope: string; key: string | null } | null>;
   lastAnswer: RefObject<ConversationResponse | null>;
   lastScrollTop: RefObject<number>;
+  /** a held scroll stroke's scrollend came before the chat heard where it ended: onScroll lets the stroke go once it has */
+  scrollEndUnheard: RefObject<boolean>;
   /** the scroller's scrollHeight when its last scroll event fired, before the list handled it; null once onScroll read it */
   scrollEventHeight: RefObject<number | null>;
   lastStopped: RefObject<TurnIdentity | null>;

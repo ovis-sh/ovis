@@ -464,6 +464,30 @@ test("an upward wheel still scrolling past its input window leaves the end thoug
   expect(jumps()).toHaveLength(1);
 });
 
+test("an upward wheel whose scrollend comes before the list hands over its last scroll still leaves the end", async () => {
+  scroller.scrollTop = scroller.scrollHeight;
+  await mountVirtualChat("wheel-scrollend-first");
+  await act(async () => { scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1242);
+
+  await act(async () => { box().dispatchEvent(new page.window.WheelEvent("wheel", { deltaY: -120, bubbles: true }) as unknown as Event); });
+  // a slow renderer: the wheel's last pixel comes a second later with growth below, and its scrollend at once,
+  // before the list hands that scroll to the chat in its next frame
+  const later = performance.now() + 1_000;
+  const clock = spyOn(performance, "now").mockImplementation(() => later);
+  try {
+    await act(async () => {
+      scroller.scrollTop -= 1;
+      scroller.scrollHeight += 52;
+      scroll();
+    });
+    await runFrames();
+  } finally { clock.mockRestore(); }
+  expect(scroller.scrollTop).toBe(1241);
+  expect(jumps()).toHaveLength(1);
+});
+
 test("a scroll up in the plain view after it followed new output to the end is measured from that end", async () => {
   const render = (agentStatus: "idle" | "working") => page.render(createElement(SettingsProvider, null, createElement(ChatView, {
     paneId: "plain-follow-then-up", refreshKey: 0, connected: true, ended: false, agent: null, agentStatus,

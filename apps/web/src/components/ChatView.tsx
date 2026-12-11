@@ -355,6 +355,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   // scroll has ended: a slow renderer can deliver the scroll long after the input, past any input window (CI).
   // Keys and the scrollbar keep the input window.
   const strokeHold = useRef<"touch" | "scroll" | null>(null);
+  const scrollEndUnheard = useRef(false);
   const followHeld = useCallback(() => strokeHold.current !== null || performance.now() - scrollUpInputAt.current < SCROLL_INPUT_MS, []);
   const pointerDragAt = useRef(-Infinity);
   const scrollInputRead = useRef(-Infinity);
@@ -517,8 +518,8 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   useScrollFollow({
     ChatTimeline, active, agentStatus, connected, ended, fallbackWaitVisible, followed, lastScrollTop, liveStreamActive,
     manualLayout, markScrollInput, measureEndRef, navigated, onScrollRef, pagingAway, pointerDragAt, prompt, restoring,
-    scrollEventHeight, scrollGesture, scrollUpInputAt, scrollbarInputAt, scrollbarPress, scroller, selecting, state, stickToBottom,
-    strokeHold, timeline, tookPlace, visible
+    scrollEndUnheard, scrollEventHeight, scrollGesture, scrollUpInputAt, scrollbarInputAt, scrollbarPress, scroller, selecting, state,
+    stickToBottom, strokeHold, timeline, tookPlace, visible
   });
   const onScroll = (listCorrected = false): void => {
     const node = scroller.current;
@@ -579,6 +580,11 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       const following = !pagingAway.current && distanceFromBottom <= allowance;
       if (following && !stickToBottom.current) manualLayout.current = false;
       stickToBottom.current = following;
+    }
+    // the last move of a scroll stroke whose scrollend came first has been judged with the stroke held: it lets go
+    if (scrollEndUnheard.current) {
+      scrollEndUnheard.current = false;
+      if (strokeHold.current === "scroll") strokeHold.current = null;
     }
     setAway(!stickToBottom.current);
     measureEnd();
