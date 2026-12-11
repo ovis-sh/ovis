@@ -68,6 +68,11 @@ test("the moves that put row elements in a new order: a rotation by k moves k el
   const rows = "abcdefghij".split("");
   const rotated = [...rows.slice(3), ...rows.slice(0, 3)];
   expect(apply(rows, rotated)).toEqual({ order: rotated, moved: 3 });
+  // the other way round (a scroll down on screen): the last element moves to the front, alone
+  const back = [...rows.slice(-1), ...rows.slice(0, -1)];
+  expect(apply(rows, back)).toEqual({ order: back, moved: 1 });
+  const backThree = [...rows.slice(-3), ...rows.slice(0, -3)];
+  expect(apply(rows, backThree)).toEqual({ order: backThree, moved: 3 });
   expect(apply(rows, rows)).toEqual({ order: rows, moved: 0 });
   const shuffled = "jbhadgcfie".split("");
   expect(apply(rows, shuffled).order).toEqual(shuffled);
