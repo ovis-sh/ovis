@@ -10,7 +10,7 @@ import { join } from "node:path";
  */
 const repo = join(import.meta.dir, "../..");
 const NOT_DOCS = /^(?:CHANGELOG\.md|changelog\.d\/|release-summaries\.json|THIRD_PARTY_NOTICES\.md)$|^changelog\.d\/|(?:^|\/)fixtures(?:-[\w-]+)?\//;
-const CITATION = /(?<![\w./-])((?:\.github|[A-Za-z0-9_][\w.-]*)(?:\/[\w.-]+)*):(\d+)(?:-(\d+))?(?![\w-])/g;
+const CITATION = /(?<![\w./@-])(\.?[A-Za-z0-9_][\w.@-]*(?:\/[\w.@-]+)*):(\d+)(?:-(\d+))?(?![\w-])/g;
 
 function git(...args: string[]): string[] {
   const listed = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
@@ -57,9 +57,9 @@ describe("citations in the repository's Markdown", () => {
   });
 
   it("fail a missing file, a line past the end and a backwards range, and leave other text alone", () => {
-    const fake: Tree = { tops: new Set(["apps", "README.md", ".github", "LICENSE", "empty.txt"]), lines: (path) => ({ "apps/a.ts": 10, "README.md": 3, ".github/w.yml": 5, LICENSE: 21, "empty.txt": 0 } as Record<string, number>)[path] ?? null };
-    expect(citationProblems("d.md", "see `apps/a.ts:10`, apps/a.ts:2-4, README.md:3, LICENSE:21 and .github/w.yml:1-5", fake)).toEqual([]);
-    const problems = citationProblems("d.md", "a\n`apps/gone.ts:1` apps/a.ts:11 apps/a.ts:4-2 apps/a.ts:0 README.md:9 LICENSE:999999 empty.txt:1 .github/w.yml:6", fake);
+    const fake: Tree = { tops: new Set(["apps", "README.md", ".github", ".claude", "LICENSE", "empty.txt"]), lines: (path) => ({ "apps/a.ts": 10, "README.md": 3, ".github/w.yml": 5, ".claude/c.md": 4, "apps/@scope/x.ts": 2, LICENSE: 21, "empty.txt": 0 } as Record<string, number>)[path] ?? null };
+    expect(citationProblems("d.md", "see `apps/a.ts:10`, apps/a.ts:2-4, README.md:3, LICENSE:21, .claude/c.md:4, apps/@scope/x.ts:2 and .github/w.yml:1-5", fake)).toEqual([]);
+    const problems = citationProblems("d.md", "a\n`apps/gone.ts:1` apps/a.ts:11 apps/a.ts:4-2 apps/a.ts:0 README.md:9 LICENSE:999999 empty.txt:1 .github/w.yml:6 .claude/missing.ts:1 apps/@scope/x.ts:3", fake);
     expect(problems.map((problem) => problem.split(", ")[0])).toEqual([
       "d.md:2 cites apps/gone.ts:1",
       "d.md:2 cites apps/a.ts:11",
@@ -69,6 +69,8 @@ describe("citations in the repository's Markdown", () => {
       "d.md:2 cites LICENSE:999999",
       "d.md:2 cites empty.txt:1",
       "d.md:2 cites .github/w.yml:6",
+      "d.md:2 cites .claude/missing.ts:1",
+      "d.md:2 cites apps/@scope/x.ts:3",
     ]);
     expect(problems.every((problem) => problem.includes("Fix: "))).toBe(true);
     expect(citationProblems("d.md", "localhost:7421, 10:30, other/a.ts:1, https://x.io/apps/a.ts:99, v0.5.16:3", fake)).toEqual([]);
