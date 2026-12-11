@@ -351,8 +351,9 @@ export type RuntimeLock = "desktop" | "env" | "unmanaged" | "platform";
  * owner only). `switch_to`: the other runtime when this PC has it and nothing locks the choice.
  * `fallback`: the saved choice was herdr-core, but no herdr-core answered (`no_herdr_core`), so herdr
  * is served. `default_runtime`: the runtime this server picks by itself: the one OVIS_RUNTIME names, else what this
- * PC's facts pick with the saved choice left out (apps/host/herdr-core/runtime-choice.ts chooseRuntime); absent while a
- * server started on a saved choice is still reading those facts, and from older servers.
+ * PC's facts pick with the saved choice left out (apps/host/herdr-core/runtime-choice.ts chooseRuntime); a server started on
+ * a saved choice reads those facts as they were before its start, once it is up, and leaves this out until then; absent
+ * from older servers.
  */
 export interface HerdrRuntimeFacts {
   serving: RuntimeName;
