@@ -65,6 +65,12 @@ it("folds a key until it no longer changes: capital sharp s, sharp s and ss shar
   expect(new Set(["ς.sock", "σ.sock", "Σ.sock"].map(key)).size).toBe(1);
 });
 
+it("drops the code points a case-folding volume ignores (soft hyphen, zero-width joiners) from the key, as ext4's casefold does", () => {
+  const key = (name: string) => coreEndpoint(`/nonexistent-${process.pid}/${name}`, "linux").key;
+  expect(new Set(["ab.sock", "a\u00ADb.sock", "a\u200Db.sock", "a\u200Cb.sock", "A\u00ADB.SOCK"].map(key)).size).toBe(1);
+  expect(key("ab.sock")).not.toBe(key("a-b.sock"));
+});
+
 it("names a Windows pipe's lock in the machine-wide namespace the pipe lives in, one name for every spelling of the pipe", () => {
   const names = ["\\\\.\\pipe\\herdr-core-u-default.sock", "\\\\.\\PIPE\\Herdr-Core-U-Default.sock", "\\\\.\\pipe\\x\\..\\herdr-core-u-default.sock"].map((pipe) => coreLockName(coreEndpoint(pipe, "win32"), "win32"));
   expect(new Set(names).size).toBe(1);

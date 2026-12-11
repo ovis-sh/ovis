@@ -85,6 +85,16 @@ test("lists every agent of an interrupted move under one heading that claims not
   expect(buttons().filter((label) => label.startsWith("Reopen"))).toEqual([]);
 });
 
+test("says what to do by hand for an interrupted move even when it lists no agent", async () => {
+  answer = { ...interrupted, status: { state: "interrupted", reason: "switch_not_started", left: [] } };
+  await render();
+  await until(() => button("Move…") !== null);
+  await act(async () => { button("Move…")!.click(); });
+  await until(() => result() !== null);
+  expect(listed()).toEqual([]);
+  expect(text()).toContain("reopen it from herdr yourself");
+});
+
 test("opens an interrupted move's result from the herdr-core row while an earlier move's terminals still hold a new move back", async () => {
   answer = withEarlier;
   await render();
