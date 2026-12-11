@@ -4,8 +4,9 @@
  * Windows branches is tested with rows and paths handed in (gjc-runtime.test.ts); these run
  * on the Windows runners of reusable CI and the remote-bundle workflow (#271).
  */
-import { expect, it, spyOn } from "bun:test";
-import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
+import { afterEach, expect, it, mock, spyOn } from "bun:test";
+import * as nodeFs from "node:fs";
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -20,7 +21,7 @@ import { directoryKey, sameDirectory } from "../../platform/directory-key.ts";
 import { gjcSessionFile, storeRelative } from "../../agents/common/held-transcript.ts";
 import { descendantArgv, windowsProcessTable } from "../../platform/windows-processes.ts";
 import { windowsBridgeFiles, windowsHost } from "./remote-host.ts";
-import { bridgeRegistry, ensureBridgeRegistry, legacyRegistry } from "./bridge.ts";
+import { bridgeRegistry, descriptorPath, ensureBridgeRegistry, legacyRegistry, registerBridge } from "./bridge.ts";
 import { stopRegisteredBridge } from "./bridge-proof.ts";
 import { registryUnsafe } from "./machine-setup.ts";
 import type { SshConnection } from "./ssh.ts";
@@ -452,6 +453,44 @@ it.skipIf(!onWindows)("reads a registry whose Windows PowerShell cannot load the
     const found = await windowsHost.descriptors({ runPowerShell: run } as unknown as SshConnection).then((list) => list.length, (error: Error) => error.message);
     expect(found).toBe(1);
   } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+}, 30_000);
+
+/**
+ * node:fs as it was before any test here replaced it (mock.module changes the module in place, and mock.restore leaves
+ * a module mock as it is): what a test that makes one of its calls fail puts back.
+ */
+const realFs = { ...nodeFs };
+afterEach(async () => { await mock.module("node:fs", () => realFs); });
+
+it.skipIf(!onWindows)("registers in ~\\.ovis\\bridges when the legacy folder's lookup is refused, skipping only the entry for older apps", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-nolegacy-")));
+  const legacy = join(home, ".config", "herdr-web-ui");
+  mkdirSync(legacy, { recursive: true });
+  const saved = { USERPROFILE: process.env["USERPROFILE"], HERDR_SOCKET: process.env["HERDR_SOCKET"] };
+  process.env["USERPROFILE"] = home;
+  process.env["HERDR_SOCKET"] = join(home, "herdr.sock");
+  // the legacy folder's junction check (lstat) is refused, as for an account that may not read it; nothing else is
+  const refused = (path: unknown) => typeof path === "string" && path.toLowerCase() === legacy.toLowerCase();
+  await mock.module("node:fs", () => ({ ...realFs, lstatSync: (...args: Parameters<typeof realFs.lstatSync>) => {
+    if (refused(args[0])) throw Object.assign(new Error(`EACCES: permission denied, lstat '${legacy}'`), { code: "EACCES" });
+    return realFs.lstatSync(...args);
+  } }));
+  const warned = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    // the lookup does fail here, or this proves nothing
+    expect(() => legacyRegistry()).toThrow("EACCES");
+    const registration = registerBridge(4242, "f".repeat(64));
+    const said = { registered: registration.registered, strict: existsSync(descriptorPath()), copy: existsSync(join(legacy, "bridges")), skipped: warned.mock.calls.some((call) => String(call[0]).includes("entry for older apps is not written")) };
+    registration.close();
+    expect(said).toEqual({ registered: true, strict: true, copy: false, skipped: true });
+  } finally {
+    warned.mockRestore();
+    await mock.module("node:fs", () => realFs);
+    expect(lstatSync(legacy).isDirectory()).toBe(true);
+    process.env["USERPROFILE"] = saved.USERPROFILE;
+    if (saved.HERDR_SOCKET === undefined) delete process.env["HERDR_SOCKET"]; else process.env["HERDR_SOCKET"] = saved.HERDR_SOCKET;
     await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 }, 30_000);
