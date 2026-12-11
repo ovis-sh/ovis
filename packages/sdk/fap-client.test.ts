@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { Delivered, EventVocabulary } from "../fap-link/link.ts";
 import type { SocketHello } from "../fap-link/socket.ts";
-import { AGENT_HELLO_MS } from "../fap-link/link.ts";
+import { AGENT_HELLO_MS } from "../protocol/agent-link.ts";
 import { OvisError } from "./errors.ts";
 import {
   FAP_HELLO_TIMEOUT_MS,

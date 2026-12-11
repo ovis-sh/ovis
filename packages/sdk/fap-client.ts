@@ -1,16 +1,16 @@
-import {
-  AGENT_HELLO_MS,
-  type Delivered,
-  type EventVocabulary,
-  type FapError,
-  type Json,
-  type JsonObject,
-  type Link,
-  type PresetCeiling,
-  type Result,
-  type StopSignal,
-  type SubscribeParams,
+import type {
+  Delivered,
+  EventVocabulary,
+  FapError,
+  Json,
+  JsonObject,
+  Link,
+  PresetCeiling,
+  Result,
+  StopSignal,
+  SubscribeParams,
 } from "../fap-link/link.ts";
+import { AGENT_HELLO_MS } from "../protocol/agent-link.ts";
 import type {
   SocketErrorCode,
   SocketErrorData,

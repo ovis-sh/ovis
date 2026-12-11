@@ -1,4 +1,5 @@
-import { AGENT_HELLO_MS, type CallParams, type CallerFrame, type Delivered, type FapError, type Hello, type Json, type JsonObject, type Link, type LinkRequest, type Result, type StopSignal, type SubscribeParams } from "../../../../packages/fap-link/link.ts";
+import type { CallParams, CallerFrame, Delivered, FapError, Hello, Json, JsonObject, Link, LinkRequest, Result, StopSignal, SubscribeParams } from "../../../../packages/fap-link/link.ts";
+import { AGENT_HELLO_MS } from "../../../../packages/protocol/agent-link.ts";
 import { ENV_GIVEN_OPS, RETRY } from "./ops.ts";
 
 /** One line pipe to `link serve`: what is written is one frame per line, `lines` is each line it sends back. */
