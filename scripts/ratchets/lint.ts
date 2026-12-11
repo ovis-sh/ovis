@@ -7,9 +7,9 @@
 //   bun scripts/ratchets/lint.ts <oxlint flags> <folders>   what package.json's lint script runs
 //   bun scripts/ratchets/lint.ts --measure <category>       prints each file's count in that category, as a record is written
 //   bun scripts/ratchets/lint.ts --moves                    writes into each record the violations moved since the ratchets' base
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { isAbsolute, join, posix, relative, sep } from "node:path";
 import { DECLARATION_BUILD, TSC, tscEnv } from "../declarations.ts";
 import { repo } from "../source-scan.ts";
 import { type CountChanges, atBase, changedSince, movesInto, raisedAbove } from "./count-moves.ts";
@@ -126,11 +126,68 @@ function mustRun(command: readonly string[], cwd: string, what: string): void {
   if (run.exitCode !== 0) throw new LintSetupError(`${what} failed (exit ${run.exitCode}):\n${run.stderr.toString()}`);
 }
 
+/** Whether the real path `path` lies in the folder whose real path is `folder`. */
+const inFolder = (folder: string, path: string): boolean => {
+  const rest = relative(folder, path);
+  return rest === "" || (rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest));
+};
+
+/**
+ * A node_modules of its own for the base's checkout at `at`, from `root`'s: a real folder whose every package links to
+ * `root`'s installed one, but a workspace package (a name the root package.json's `workspaces` give, or an entry whose
+ * real path lies in `root` outside its node_modules) links to the base's own copy of that package in `at`, so an import
+ * by package name reads the base's sources. Throws when any entry still leads into `root` outside its node_modules.
+ */
+function baseModules(root: string, at: string): void {
+  const shared = join(root, "node_modules");
+  if (!existsSync(shared)) return;
+  const [realRoot, realShared] = [realpathSync(root), realpathSync(shared)];
+  const workspaces = new Map<string, string>();
+  const manifest = JSON.parse(text(root, "package.json")) as { workspaces?: unknown };
+  for (const folder of Array.isArray(manifest.workspaces) ? manifest.workspaces.filter((one): one is string => typeof one === "string") : []) {
+    const own = join(root, folder, "package.json");
+    const name = existsSync(own) ? (JSON.parse(readFileSync(own, "utf8")) as { name?: unknown }).name : undefined;
+    if (typeof name === "string") workspaces.set(name, folder);
+  }
+  const ownCopy = (name: string): string | undefined => {
+    const folder = workspaces.get(name);
+    if (folder !== undefined) return join(at, folder);
+    let real: string;
+    try {
+      real = realpathSync(join(shared, name));
+    } catch {
+      return undefined;
+    }
+    return inFolder(realRoot, real) && !inFolder(realShared, real) ? join(at, relative(realRoot, real)) : undefined;
+  };
+  const modules = join(at, "node_modules");
+  const link = (name: string): void => {
+    const target = ownCopy(name) ?? join(shared, name);
+    const folder = existsSync(target) ? statSync(target).isDirectory() : true;
+    symlinkSync(target, join(modules, name), folder ? "junction" : "file");
+  };
+  mkdirSync(modules);
+  const names = readdirSync(shared).flatMap((name) => name.startsWith("@") && lstatSync(join(shared, name)).isDirectory()
+    ? (mkdirSync(join(modules, name)), readdirSync(join(shared, name)).map((inner) => `${name}/${inner}`)) : [name]);
+  for (const name of names) link(name);
+  const leaks = names.filter((name) => {
+    try {
+      const real = realpathSync(join(modules, name));
+      return inFolder(realRoot, real) && !inFolder(realShared, real);
+    } catch {
+      // a workspace package the base has not: nothing to read there
+      return false;
+    }
+  });
+  if (leaks.length > 0) throw new LintSetupError(`the base's node_modules still leads into this checkout's sources: ${leaks.join(", ")}`);
+}
+
 /**
  * oxlint with `flags` on each of `files` that the commit `base` has, in a checkout of that commit of its own: a fresh
  * folder in `parent` that `git archive` fills from the checkout at `root`, taken out again whether the run passes or
  * throws. Its imports and its project's settings are the base's. A type-aware rule reads the base's packages and
- * declarations: the base shares `root`'s node_modules only when its bun.lock is the same, and builds its declarations as
+ * declarations: the base shares `root`'s installed packages only when its bun.lock is the same, its workspace packages
+ * its own (baseModules), and builds its declarations as
  * typecheck.ts does; when either cannot be had, the run leaves --type-aware out and says why in `note`, so no violation
  * of a type-aware rule is found there to be moved.
  */
@@ -147,7 +204,7 @@ export function lintAtBase(base: string, root: string, flags: readonly string[],
       const lock = (folder: string): string | null => existsSync(join(folder, "bun.lock")) ? readFileSync(join(folder, "bun.lock"), "utf8") : null;
       if (lock(at) !== lock(root)) note = "bun.lock changed since the ratchets' base, so the base's packages are not these";
       else {
-        if (existsSync(join(root, "node_modules"))) symlinkSync(join(root, "node_modules"), join(at, "node_modules"), "junction");
+        baseModules(root, at);
         if (existsSync(join(at, "tsconfig.build.json"))) {
           const built = Bun.spawnSync([...TSC, ...DECLARATION_BUILD], { cwd: at, env: tscEnv(), stdout: "pipe", stderr: "pipe" });
           if (built.exitCode !== 0) note = `the base's declarations did not build (tsc ${DECLARATION_BUILD.join(" ")}: exit ${built.exitCode})`;

@@ -252,15 +252,18 @@ describe("a violation moved to another file", () => {
       };
       git("init", "-q");
       if (typed) {
-        // the type-aware rules read the project through this repository's installed packages, at the base as now
-        symlinkSync(join(repo, "node_modules"), join(root, "node_modules"));
+        // the type-aware rules read the project through this repository's installed packages, at the base as now, and
+        // the workspace package @fx/lib through its link, as bun installs one
+        mkdirSync(join(root, "node_modules", "@fx"), { recursive: true });
+        for (const name of readdirSync(join(repo, "node_modules"))) symlinkSync(join(repo, "node_modules", name), join(root, "node_modules", name));
+        symlinkSync(join(root, "packages", "lib"), join(root, "node_modules", "@fx", "lib"));
         put({
-          ".gitignore": "node_modules\n", "bun.lock": "the same lock at the base and now\n",
-          "tsconfig.json": JSON.stringify({ compilerOptions: { strict: true, target: "ESNext", module: "ESNext", moduleResolution: "bundler", allowImportingTsExtensions: true, noEmit: true, skipLibCheck: true }, include: ["src"] }),
+          ".gitignore": "node_modules\n", "bun.lock": "the same lock at the base and now\n", "packages/lib/package.json": JSON.stringify({ name: "@fx/lib" }),
+          "tsconfig.json": JSON.stringify({ compilerOptions: { strict: true, target: "ESNext", module: "ESNext", moduleResolution: "bundler", allowImportingTsExtensions: true, noEmit: true, skipLibCheck: true }, include: ["src", "packages"] }),
         });
       }
       put({
-        "package.json": JSON.stringify({ scripts: { lint: `bun scripts/ratchets/lint.ts ${args.join(" ")}` } }),
+        "package.json": JSON.stringify({ scripts: { lint: `bun scripts/ratchets/lint.ts ${args.join(" ")}` }, ...typed ? { workspaces: ["packages/lib"] } : {} }),
         ".oxlintrc.json": JSON.stringify({ plugins: ["typescript"], categories: { correctness: "error" } }),
         [LINT_CORRECTNESS]: JSON.stringify(held), "src/a.ts": [...start, ""].join("\n"),
         ...Object.fromEntries(Object.entries(also).map(([file, lines]) => [file, [...lines, ""].join("\n")])),
@@ -354,6 +357,14 @@ describe("a violation moved to another file", () => {
     it("fails a violation only a type changed since the base makes, though its lines left a donor whose count fell", () => {
       const change = { "src/types.ts": ["export type Id = { n: number };"], "src/a.ts": filler, "src/b.ts": show };
       const { failures, record } = judgeMove(change, { typed: true, start: [...show, old, ...filler], also: { "src/types.ts": ["export type Id = string;"] }, held: { "src/a.ts": 1 } });
+      expect(record).toEqual({});
+      expect(failures[0]).toStartWith("src/b.ts: 1 diagnostics its ceiling");
+    });
+
+    it("fails a violation only a workspace package's type changed since the base makes, the package imported by its name", () => {
+      const byName = ['import type { Id } from "@fx/lib/id.ts";', show[1]!];
+      const change = { "packages/lib/id.ts": ["export type Id = { n: number };"], "src/a.ts": filler, "src/b.ts": byName };
+      const { failures, record } = judgeMove(change, { typed: true, start: [...byName, old, ...filler], also: { "packages/lib/id.ts": ["export type Id = string;"] }, held: { "src/a.ts": 1 } });
       expect(record).toEqual({});
       expect(failures[0]).toStartWith("src/b.ts: 1 diagnostics its ceiling");
     });
