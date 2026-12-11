@@ -57,7 +57,9 @@ function PluginsGroup() {
 export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts, bootId, onServerRestarted, onOpenPane, restoreScreen = false }: { title?: string; version: string | null; runtime: "herdr" | "herdr-core" | null; core: HerdrCoreFacts | null; facts: HerdrRuntimeFacts | null; bootId: string | null; onServerRestarted?: () => void; onOpenPane: (machineId: string, paneId: string) => void; restoreScreen?: boolean }) {
   const t = useT();
   const { settings, update } = useSettings();
-  const [confirming, setConfirming] = useState(false);
+  // the runtime the switch confirm asks about: the row's target, or herdr-core from the move's plan, whose page facts
+  // can still predate a herdr-core the move just installed
+  const [confirming, setConfirming] = useState<RuntimeName | null>(null);
   const restarting = useSyncExternalStore(subscribeRestart, restartState);
   const [bridgeFacts, setBridgeFacts] = useState<HerdrRuntimeFacts | null>(null);
   useEffect(() => {
@@ -71,7 +73,7 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
   const facts = bridgeFacts ?? healthFacts;
   const served = facts?.serving ?? runtime;
   const known = served === runtime ? version : null;
-  const move = useRuntimeMove({ bootId, onServerRestarted, onOpenPane, onSwitchOnly: () => setConfirming(true) });
+  const move = useRuntimeMove({ bootId, onServerRestarted, onOpenPane, onSwitchOnly: () => setConfirming("herdr-core") });
   if (restarting !== null) {
     return (
       <SettingsGroup title={title ?? t("Terminal runtime")} section="runtime">
@@ -86,14 +88,14 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
   const onCore = served === "herdr-core";
   const target = facts?.switch_to ?? null;
   const hint = facts?.fallback === "no_herdr_core" ? t("The Herdr app was chosen here, but no herdr-core answered, so herdr TUI is shown.")
-    : facts?.locked === "desktop" ? (facts.tui.installed || facts.tui.running
-      ? t("herdr TUI's terminals keep running on this PC. To see them, open Ovis in your browser (the herdr plugin).")
+    : facts?.locked === "desktop" ? (facts.tui.running ? t("herdr TUI's terminals keep running on this PC. To see them, open Ovis in your browser (the herdr plugin).")
+      : facts.tui.installed ? t("herdr TUI is installed on this PC but not running. To see its terminals, start herdr and run Ovis as a herdr plugin.")
       : t("The Ovis desktop app always shows its own Herdr app's terminals. To show herdr TUI's terminals, run Ovis as a herdr plugin instead."))
     : facts?.locked === "env" ? t("OVIS_RUNTIME in Ovis's environment decides which terminals this PC shows; change it there to switch.")
     // where the OS does not serve herdr-core, setting OVIS_RUNTIME=herdr-core would stop Ovis: no how-to
     : target !== null || onCore || !core?.version || facts?.locked === "platform" || move.offered ? null
     : <span>{t("The Herdr app's core (hc {version}) is on this PC too. Ovis can show its terminals instead of herdr's.", { version: core.version })} <ExternalLink kind="link" className="settings-link" href={RUNTIME_HELP}>{t("How to switch")}</ExternalLink></span>;
-  const toCore = target === "herdr-core";
+  const toCore = confirming === "herdr-core";
   const coreInstalled = core?.version != null;
   const tuiInstalled = facts?.tui.installed ?? !onCore;
   // herdr's own runtime is its TUI, as Settings → Runtime names it
@@ -103,7 +105,8 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
   // one row per runtime, herdr-core (the default) first: the one in use says so, the other offers the switch where it can;
   // while herdr is served and the move (or the install before it) is offered, herdr-core's row offers the move instead,
   // whose plan still offers the plain switch
-  const moves = !onCore && move.action !== null;
+  // until the move's answer comes, a forward step to herdr-core waits on it: it may be the move, never the plain switch
+  const moves = !onCore && move.action !== null && (!move.pending || target === "herdr-core");
   return (
     <SettingsGroup title={title ?? t("Terminal runtime")} section="runtime">
       {(["herdr-core", "herdr"] as const).map((runtime) => {
@@ -116,7 +119,7 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
             {runtime === "herdr-core" && moves
               ? <>{said && <span className="settings-fact">{said}</span>}{move.action}</>
               : runtime === target
-              ? <>{said && <span className="settings-fact">{said}</span>}<button type="button" className="btn" onClick={() => setConfirming(true)}>{t("Use this")}</button></>
+              ? <>{said && <span className="settings-fact">{said}</span>}<button type="button" className="btn" onClick={() => setConfirming(target)}>{t("Use this")}</button></>
               : <span className="settings-fact">{said}</span>}
           </SettingsRow>
         );
@@ -126,7 +129,7 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
       </SettingsRow>}
       {hint && <p className="settings-item settings-hint">{hint}</p>}
       {move.dialog}
-      {confirming && target !== null && (
+      {confirming !== null && (
         <ConfirmDialog
           title={toCore ? t("Show the Herdr app's terminals?") : t("Show herdr TUI's terminals?")}
           body={toCore
@@ -135,16 +138,16 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
           confirmLabel={t("Switch and restart")}
           onConfirm={async () => {
             const from = await fetchBridgeHealth().then((health) => health.web_ui?.boot_id ?? bootId, () => bootId);
-            await switchRuntime(target);
+            await switchRuntime(confirming);
             paneLifetimes.runtimeSwitched(LOCAL_MACHINE);
-            setConfirming(false);
-            awaitRestart(target, {
+            setConfirming(null);
+            awaitRestart(confirming, {
               from,
               boot: () => fetchBridgeHealth().then((health) => ({ id: health.web_ui?.boot_id ?? null, accepted: health.accepted === true })),
               onBack: () => { paneLifetimes.runtimeSwitched(LOCAL_MACHINE); onServerRestarted?.(); },
             });
           }}
-          onClose={() => setConfirming(false)}
+          onClose={() => setConfirming(null)}
         />
       )}
     </SettingsGroup>

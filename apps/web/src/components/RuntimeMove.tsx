@@ -36,10 +36,12 @@ interface Options {
 }
 
 /**
- * `offered`: a move, or the install before one, is offered. `action` and `condition` go on the herdr-core row
- * while it is; `dialog` is drawn wherever the page is, a restart's notice included.
+ * `pending`: the server has not answered yet, so whether a move is offered is not known; `action` is then the move's
+ * button, disabled until the answer comes. `offered`: a move, or the install before one, is offered. `action` and `condition` go on the herdr-core row while it is; `dialog` is drawn
+ * wherever the page is, a restart's notice included.
  */
 export interface RuntimeMoveOffer {
+  pending: boolean;
   offered: boolean;
   action: ReactNode;
   condition: ReactNode;
@@ -52,16 +54,20 @@ export function useRuntimeMove({ bootId, onServerRestarted, onOpenPane, onSwitch
   const [open, setOpen] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
+  const [unread, setUnread] = useState(false);
   const from = useRef<string | null>(bootId);
   const followed = useRef(false);
 
   useEffect(() => {
     let live = true;
-    void fetchMovePlan().then((next) => { if (live) setAnswer(next); }, () => { if (live) setAnswer(null); });
+    void fetchMovePlan().then((next) => { if (live) { setAnswer(next); setUnread(false); } }, () => { if (live) { setAnswer(null); setUnread(true); } });
     return () => { live = false; };
   }, [bootId]);
 
-  if (answer === null) return { offered: false, action: null, condition: null, dialog: null };
+  if (answer === null) {
+    return unread ? { pending: false, offered: false, action: null, condition: null, dialog: null }
+      : { pending: true, offered: false, action: <button type="button" className="btn" disabled aria-busy="true">{t("Move…")}</button>, condition: null, dialog: null };
+  }
   const offered = answer.available || answer.install !== undefined;
   const { state } = answer.status;
   const openDialog = (): void => {
@@ -97,6 +103,7 @@ export function useRuntimeMove({ bootId, onServerRestarted, onOpenPane, onSwitch
       }
     };
     return {
+      pending: false,
       offered,
       action: <button type="button" className="btn" disabled={installing} onClick={() => void install()}>{installing ? t("Installing…") : t("Install and move…")}</button>,
       condition: installError === null
@@ -108,7 +115,7 @@ export function useRuntimeMove({ bootId, onServerRestarted, onOpenPane, onSwitch
   const action = answer.available
     ? <button type="button" className="btn" onClick={openDialog}>{state === "waiting" ? t("Waiting…") : state === "moving" ? t("Moving…") : t("Move…")}</button>
     : null;
-  return { offered, action, condition: null, dialog };
+  return { pending: false, offered, action, condition: null, dialog };
 }
 
 type View = "plan" | "waiting" | "moving" | "done" | "result";
