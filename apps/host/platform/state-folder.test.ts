@@ -186,3 +186,43 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a parent re
   expect(statSync(shared).mode & 0o777).toBe(0o750);
   expect(refused).toContain("Ovis cannot start");
 });
+
+it.skipIf(process.platform !== "win32")("on Windows a hold is refused when the folder has no identity that tells it apart", () => {
+  const state = join(scratch(), "state");
+  mkdirSync(state);
+  // a file system that names every folder alike (no file id, an index of all zeros) proves nothing
+  guardLibrary.windows = (calls) => ({
+    ...calls,
+    GetFileInformationByHandleEx: () => 0,
+    GetFileInformationByHandle: (handle, information) => {
+      const read = calls.GetFileInformationByHandle(handle, information);
+      new DataView(information.buffer).setUint32(44, 0, true);
+      new DataView(information.buffer).setUint32(48, 0, true);
+      return read;
+    },
+  });
+  const restore = cleanup;
+  cleanup = () => { delete guardLibrary.windows; restore(); };
+  expect(() => holdStateFolder(state)).toThrow(StateFolderRefusal);
+  delete guardLibrary.windows;
+  expect(readdirSync(state)).toEqual([]);
+});
+
+it.skipIf(process.platform !== "win32")("on Windows a hold is refused when a junction above the folder is pointed elsewhere as its lock is taken", () => {
+  const dir = scratch();
+  const [first, second] = [join(dir, "first"), join(dir, "second")];
+  for (const folder of [first, second]) mkdirSync(join(folder, "state"), { recursive: true });
+  const above = join(dir, "above");
+  symlinkSync(first, above, "junction");
+  // the pin and its look by path pass on first\state; then, as the lock is taken, `above` names second instead
+  let moved = false;
+  guardLibrary.windows = (calls) => ({ ...calls, LockFileEx: (...args) => {
+    if (!moved) { moved = true; rmSync(above); symlinkSync(second, above, "junction"); }
+    return calls.LockFileEx(...args);
+  } });
+  const restore = cleanup;
+  cleanup = () => { delete guardLibrary.windows; restore(); };
+  expect(() => holdStateFolder(join(above, "state"))).toThrow(StateFolderRefusal);
+  delete guardLibrary.windows;
+  expect(readdirSync(join(second, "state"))).toEqual([]);
+});
