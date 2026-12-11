@@ -12,6 +12,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "./index.ts";
 import { startMachineBridge } from "./herdr-core/machine-bridge.ts";
 import { holdFolderForLife } from "./platform/owner-guard.ts";
+import { loadRelayIdentity } from "./relay/identity.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await step(); });
@@ -172,3 +173,30 @@ process.exit(0);`;
   expect({ out: out.trim().split("\n").at(-1), written: readdirSync(legacy) }).toEqual({ out: "listening", written: [] });
   expect(err).toContain("not registered as a bridge");
 }, 90_000);
+
+it.skipIf(posixOnly)("registers its bridge where the legacy folder is a link to this server's own state folder", async () => {
+  const root = folder();
+  const own = join(root, "home", ".config", "ovis");
+  mkdirSync(own, { recursive: true, mode: 0o700 });
+  symlinkSync(own, join(root, "home", ".config", "herdr-web-ui"));
+  const script = `const { createServer } = await import(${JSON.stringify(join(import.meta.dir, "index.ts"))});
+const server = createServer({ port: 0, stateDir: process.argv[1], hostname: "127.0.0.1", tailscaleOwner: null, machines: false, registerBridge: true });
+console.log(server.port > 0 ? "listening" : "not listening");
+process.exit(0);`;
+  const run = Bun.spawn([process.execPath, "-e", script, own], { env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: join(root, "home"), XDG_CONFIG_HOME: join(root, "home", ".config") }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+  cleanup.push(async () => { run.kill(); await run.exited; });
+  const [out] = await Promise.all([new Response(run.stdout).text(), run.exited]);
+  expect({ out: out.trim().split("\n").at(-1), registered: existsSync(join(own, "bridges")) && readdirSync(join(own, "bridges")).some((name) => name.endsWith(".json")) }).toEqual({ out: "listening", registered: true });
+}, 90_000);
+
+it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("changes no mode of a sibling another install's identity names, and takes nothing from it", async () => {
+  const root = folder();
+  const [active, sibling] = [join(root, "herdr-web-ui"), join(root, "ovis")];
+  for (const dir of [active, sibling]) mkdirSync(dir, { mode: 0o700 });
+  // two PCs' identities: the sibling is another install's folder
+  expect(loadRelayIdentity(active).server_id).not.toBe(loadRelayIdentity(sibling).server_id);
+  chmodSync(sibling, 0o300);
+  cleanup.push(() => chmodSync(sibling, 0o700));
+  const refused = await bridgeServer(active, { siblingStateDir: sibling, bridgeOnly: false });
+  expect({ refused, mode: statSync(sibling).mode & 0o777 }).toEqual({ refused: null, mode: 0o300 });
+});
