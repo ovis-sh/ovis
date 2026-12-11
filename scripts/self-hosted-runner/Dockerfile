@@ -6,8 +6,9 @@ ARG RUNNER_SHA256=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c
 ARG GH_VERSION=2.102.0
 ARG GH_SHA256=bb766f710eef8ede859c18578c72c327597cd4c8a85b06001b1f3843c6019386
 # The image carries the Chromium of every playwright-core version listed here; playwright-core in bun.lock must be one
-# of them (scripts/self-hosted-runner.test.ts). A bump lists the old and the new version until runners on the new
-# image are up and the lockfile has moved, then drops the old one: each extra version is one more Chromium.
+# of them (scripts/self-hosted-runner.test.ts). A bump lists the old and the new version until every runner runs the
+# new image and the lockfile has moved (README "Playwright bump"), then drops the old one: each extra version is one
+# more Chromium.
 ARG PLAYWRIGHT_VERSIONS="1.63.0 1.65.2"
 ARG BUN_VERSION=1.4.4
 ARG BUN_SHA256=bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c

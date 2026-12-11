@@ -31,7 +31,31 @@ The image `herdr-ci-runner:local` is built when missing or with `--build`. Ctrl+
 
 ## Prepared tools and caches
 
-Self-hosted jobs use the image's tools instead of downloading them. Rebuild with `--build` after changing a tool pin or Playwright in `bun.lock`. The image's pins must match CI: `BUN_VERSION` the default in `.github/actions/setup-ci/action.yml`, `RUST_VERSION` `EXPECTED_RUST_VERSION` in `scripts/ci-preinstalled-tools.sh`, and `PLAYWRIGHT_VERSIONS` must include the lockfile's playwright-core. To bump playwright-core, first add the new version to `PLAYWRIGHT_VERSIONS` and merge that, so the runners rebuild with both Chromiums while main still pins the old one; then bump the lockfile; then drop the old version.
+Self-hosted jobs use the image's tools instead of downloading them. Rebuild with `--build` after changing a tool pin or Playwright in `bun.lock`. The image's pins must match CI: `BUN_VERSION` the default in `.github/actions/setup-ci/action.yml`, `RUST_VERSION` `EXPECTED_RUST_VERSION` in `scripts/ci-preinstalled-tools.sh`, and `PLAYWRIGHT_VERSIONS` must include the lockfile's playwright-core ([Playwright bump](#playwright-bump)).
+
+### Playwright bump
+
+Self-hosted jobs never download a browser (`scripts/ci-chromium.sh`), so a job whose lockfile names a playwright-core its runner's image lacks fails. The image installs the Chromium of every version in `PLAYWRIGHT_VERSIONS`. A bump goes in three merges, and the lockfile moves only once every runner that takes browser jobs runs an image with the new Chromium:
+
+1. Add the new version to `PLAYWRIGHT_VERSIONS` and merge it.
+2. Update every runner image, then run the check below on every host. Only when it passes everywhere, bump playwright-core in `package.json` and `bun.lock`.
+3. Drop the old version from `PLAYWRIGHT_VERSIONS` and update the images again.
+
+Which runners update their image by themselves:
+
+- `run.sh` launchers with the host caches on (the PC's, hosthatch, old-desktop) build the image of the default branch's `scripts/self-hosted-runner` within about a minute of the merge, and start no new runner until it is built ([The runner image follows the default branch](#the-runner-image-follows-the-default-branch)). A launcher with `--no-cache` does not: restart it with `--build`.
+- Cloud VM runners (`vm-runner.sh`) never do. Only `setup` builds their image, from public main, and running it again rebuilds the image in place. On each VM: `~/vm-runner.sh setup`. A copy of `vm-runner.sh` older than this folder's must be replaced first.
+
+Either way a runner that is already listening for a job keeps the container, and so the image, it started with, until it takes a job and ends. Replace one that holds no job: on a VM, when `~/.ovis-ci/busy` is absent, `~/vm-runner.sh stop && ~/vm-runner.sh ensure`. On a `run.sh` host, `docker rm -f <container>` for an idle slot's runner, and the slot starts a fresh one from the new image. A job handed to it in the moment between fails and needs a re-run.
+
+The check lists the browsers inside every running runner container of a host, so it covers the image and the listeners alike. Each line must show the new `chromium-<revision>` (the `browsers.json` of the new playwright-core names it):
+
+```sh
+# a run.sh host (herdr-ci-<host>-* also names its check-slot keeper and cache container: only the slots' lines count)
+for c in $(docker ps -q --filter name=herdr-ci-); do docker exec "$c" sh -c 'echo "$(hostname): $(ls /opt/playwright-browsers | tr "\n" " ")"'; done
+# a cloud VM: its image, and its runner container when one runs
+ssh pen-cc-01 'sudo -n docker run --rm --entrypoint ls herdr-ci-runner:local /opt/playwright-browsers; sudo -n docker exec ovis-vm-job ls /opt/playwright-browsers'
+```
 
 ### Runner version
 
