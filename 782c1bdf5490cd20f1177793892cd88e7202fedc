@@ -1,0 +1,18 @@
+Red run (recorded 2026-12-11 on pen-cc-15 via dori heavy; no commit rewritten):
+apps/host/routes/machine-update.test.ts "of this version with no channel", on this commit's parent product code
+3e6e251d8 (prepare-run.ts, remote-bundle.ts), then on this commit.
+
+== RED 782c1bdf5: v60 test on the parent's product code (3e6e251d8)
+error: expect(received).toMatchObject(expected)
+- Expected  - 1
++ Received  + 17
+(fail) approved bridge replacement > replaces a bridge of this version with no channel by the bundle this build carries, then reaches it over the channel [20.93ms]
+(pass) approved bridge replacement > refuses a bridge of this version with no channel when this build carries no bundle of its own, sending it nothing [10.81ms]
+ 1 pass
+ 1 fail
+== GREEN 782c1bdf5: v60 test on HEAD
+(pass) approved bridge replacement > replaces a bridge of this version with no channel by the bundle this build carries, then reaches it over the channel [70.62ms]
+(pass) approved bridge replacement > refuses a bridge of this version with no channel when this build carries no bundle of its own, sending it nothing [10.79ms]
+ 2 pass
+ 0 fail
+EXIT 0
