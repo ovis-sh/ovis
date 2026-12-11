@@ -111,26 +111,20 @@ export function appCore(env: Env, recorded: string | null, platform: NodeJS.Plat
 
 /**
  * Where the core hc in `env` reaches listens, when that is where the app's removal will look for the session it names,
- * for the record (writeAppSession), with a config that names no socket for certain (configMayNameSocket). On Linux
- * that is the launch's own address, HC_SOCKET or the session's socket under the launch's runtime folder, whichever it
- * is: before-remove.sh stops a core there only when the process holding it serves the recorded session at that very
- * address by its own environment (peer_serves). Elsewhere no HC_SOCKET, and that session's own socket the very one
- * stop-ovis-core.ps1 works out under the account's own home and name, never a name the launch was handed. Null
- * otherwise.
+ * for the record (writeAppSession): no HC_SOCKET, and a config that names no socket for certain (configMayNameSocket).
+ * On Linux that is the session's socket under the launch's own runtime folder, whichever it is: before-remove.sh stops
+ * a core there only when every process holding it serves the recorded session at that very address by its own
+ * environment (peer_serves). Elsewhere that session's own socket must be the very one stop-ovis-core.ps1 works out,
+ * under the account's own home and name, never a name the launch was handed. Null otherwise.
  */
 export function removableAddress(env: Env, platform: NodeJS.Platform = process.platform): string | null {
-  if (configMayNameSocket(configFile(env, platform))) return null;
+  if (env["HC_SOCKET"] || configMayNameSocket(configFile(env, platform))) return null;
   const session = env["HC_SESSION"]?.trim() || APP_SESSION;
-  if (platform === "linux") {
-    const address = env["HC_SOCKET"] || sessionSocket(session, { env, platform });
-    return isAbsolute(address) ? address : null;
-  }
-  if (env["HC_SOCKET"]) return null;
-  const user = userInfo();
-  const run = platform === "linux" && existsSync(`/run/user/${user.uid}`) ? `/run/user/${user.uid}` : null;
-  const remover = platform === "linux" ? { HOME: user.homedir, ...(run === null ? {} : { XDG_RUNTIME_DIR: run }) } : { HOME: user.homedir, USERNAME: user.username };
   const launch = sessionSocket(session, { env, platform });
-  return sameSocket(launch) === sameSocket(sessionSocket(session, { env: remover, home: user.homedir, platform, userRuntimeDir: run })) ? launch : null;
+  if (platform === "linux") return isAbsolute(launch) ? launch : null;
+  const user = userInfo();
+  const remover = { HOME: user.homedir, USERNAME: user.username };
+  return sameSocket(launch) === sameSocket(sessionSocket(session, { env: remover, home: user.homedir, platform })) ? launch : null;
 }
 
 /** Windows lists pipes but cannot say which session the server behind one serves: listed (or a case-only twin), never the app's for certain */

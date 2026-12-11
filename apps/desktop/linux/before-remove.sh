@@ -6,7 +6,7 @@
 # each launch; packages/hc/app-session.ts), with the terminals in it, and nothing else (README.md "Removing the app").
 # No record, an unusable one, one with no address, or the shared `default` session: nothing. A socket named in hc's
 # config: nothing, as the address then no longer tells the session. Otherwise hc is asked only while a process listens
-# on exactly the address the app recorded its core at (under the launch's own runtime folder, or its HC_SOCKET, too)
+# on exactly the address the app recorded its core at (under the launch's own runtime folder too)
 # and every process holding that listener serves the session there by its own environment (HC_SESSION, and HC_SOCKET
 # or the socket hc derives from it, as core-socket.ts sessionSocket does: app-session.test.ts runs session_socket
 # against the TypeScript); a stale socket file, or anything unreadable, is nothing to stop. hc gets that socket as
@@ -137,7 +137,7 @@ stop_app_core() {
   local user="$1" data="$2" hc session endpoint socket inodes holders pid out code
   session="$(app_session "$data/hc-session")"
   if [ -z "$session" ]; then
-    echo "Ovis: this install records no hc session of its own ($data/hc-session), so no herdr-core server is stopped for $user. If the app's own core still runs (session ovis), stop it yourself with: HC_SESSION=ovis hc server stop (it ends that session's terminals too)."
+    echo "Ovis: this install records no hc session of its own ($data/hc-session), so no herdr-core server is stopped for $user. If the app's own core still runs, stop it yourself: run hc server stop with HC_SESSION set to the app's session, ovis (that also ends its terminals)."
     return 0
   fi
   if [ "$session" = default ]; then
@@ -148,7 +148,7 @@ stop_app_core() {
     echo "Ovis: hc's config names a socket of its own, so the address no longer tells the session: the herdr-core server of session $session for $user is not stopped. $HAND"
     return 0
   fi
-  # the app recorded where its core listened (its own runtime folder or HC_SOCKET included): only a core there is looked
+  # the app recorded where its core listened (under its launch's own runtime folder too): only a core there is looked
   # at, and only one whose every holder serves the session at that very address by its own environment (peer_serves)
   endpoint="$(app_endpoint "$data/hc-session")"
   case "$endpoint" in

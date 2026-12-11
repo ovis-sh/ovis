@@ -135,8 +135,8 @@ describe.skipIf(!bin || process.platform !== "linux")("removing the .deb, agains
   }, TEST_MS);
 
   it("stops the app's core where its launch recorded it, under a runtime place of the launch's own, and the terminals in it end", async () => {
-    // the launch's hc reached its core somewhere removal would not work the session's socket out (another runtime
-    // folder, or HC_SOCKET): the record names that place, and the core there serves the session by its own environment
+    // the launch's hc reached its core somewhere removal would not work the session's socket out (a runtime folder of
+    // the launch's own): the record names that place, and the core there serves the session by its own environment
     const place = account("ovis", "real", null);
     roots.push(place.root);
     const at = join(place.root, "own", "ovis.sock");

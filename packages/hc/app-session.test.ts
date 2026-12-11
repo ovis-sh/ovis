@@ -47,7 +47,7 @@ describe("the app's own hc session", () => {
     expect({ text: readFileSync(file, "utf8"), record: readAppRecord(file) }).toEqual({ text: "ost\n/run/user/1000/herdr-core/ost.sock\n", record: { session: "ost", endpoint: "/run/user/1000/herdr-core/ost.sock" } });
   });
 
-  it("gives a Linux launch the address its hc reaches, under a runtime folder or HC_SOCKET of its own, and none a config may move", () => {
+  it("gives a Linux launch the address its hc reaches under a runtime folder of its own, and none HC_SOCKET or a config may move", () => {
     const config = tempDir();
     const named = tempDir();
     writeFileSync(join(named, "config.toml"), 'socket = "/elsewhere.sock"\n');
@@ -56,7 +56,7 @@ describe("the app's own hc session", () => {
       socket: removableAddress({ HOME: "/home/u", HC_SESSION: "ovis", HC_SOCKET: "/custom/ovis.sock", XDG_CONFIG_HOME: config }, "linux"),
       relative: removableAddress({ HOME: "/home/u", HC_SESSION: "ovis", HC_SOCKET: "ovis.sock", XDG_CONFIG_HOME: config }, "linux"),
       configured: removableAddress({ HOME: "/home/u", HC_SESSION: "ovis", XDG_RUNTIME_DIR: "/custom/run", XDG_CONFIG_HOME: named }, "linux"),
-    }).toEqual({ runtime: "/custom/run/herdr-core/ovis.sock", socket: "/custom/ovis.sock", relative: null, configured: null });
+    }).toEqual({ runtime: "/custom/run/herdr-core/ovis.sock", socket: null, relative: null, configured: null });
   });
 
   it("gives a Windows launch the endpoint removal works out only under the account's own name, not one the launch was handed", () => {
