@@ -11,6 +11,7 @@ import { type SshConnection, waitsOnTailscale } from "./ssh.ts";
 import { isWssOrigin, type RelayOffer, SERVER_ID_PATTERN } from "../../../../packages/mux/relay-offer.ts";
 import type { InstallPlan } from "./pc-install.ts";
 import type { WebForwards } from "./port-forward.ts";
+import type { BridgeDescriptor } from "./bridge.ts";
 import { AccountPcError } from "./account-pc-offer.ts";
 import { MuxProtocolError } from "../../../../packages/mux/relay-mux.ts";
 import { type RelayPcKey, RelayPcOutdated, RelayPcRefused, type RelayPcTunnel, type RouteProbes, type WindowRelayPcKey } from "./relay-pc.ts";
@@ -48,7 +49,7 @@ export interface WindowSigner { send(line: WindowChallenge | { ready: true; reta
 export type HeldAccountPc = { offer: RelayOffer; key: RelayPcKey; id: string; name: string; at: number; running?: { comparison: AbortController; done: Promise<void> } | undefined };
 
 export type StoredMachine = { id: string; name: string; enabled: boolean; snapshot?: SessionSnapshot | null }
-  & ({ kind?: "ssh"; target: SshTarget; server_id?: string } | { kind: "relay"; relay: NonNullable<Machine["relay"]> } | { kind: "address"; address: string });
+  & ({ kind?: "ssh"; target: SshTarget; server_id?: string; bridge_fallback?: true } | { kind: "relay"; relay: NonNullable<Machine["relay"]> } | { kind: "address"; address: string });
 export interface Runtime {
   machine: Machine;
   ssh?: SshConnection | undefined;
@@ -90,6 +91,8 @@ export interface Runtime {
    * restarting one from a PC without a bridge. Another address, set up in the PC's dialog, is not told by it.
    */
   ownOvisAt?: SshTarget;
+  channelUpdate?: ((descriptor: BridgeDescriptor) => boolean) | undefined; // this app can replace that bridge with one answering the channel (prepare-run.ts)
+  remoteIdentity?: string | undefined; // who the PC is, for its bridges' pins (bridge-pins.ts), as its last setup read it
   move?: { herdr?: Machine["herdr"]; snapshot?: SessionSnapshot; snapshotServer?: string | undefined; ownOvisAt?: SshTarget | null } | undefined;
   finishes: FinishEpochLedger;
   ownOffer?: PcUpdateOffer | null | undefined;

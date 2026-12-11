@@ -48,6 +48,37 @@ export function bridgeUnreachable(descriptor: BridgeDescriptor, error: unknown):
   return `This PC's Ovis does not answer at ${at} through SSH. If it runs with HOST set to another address, update it or set HOST=127.0.0.1 there, restart it, then add the PC again.`;
 }
 
+/**
+ * What answered the app's SSH forward on this PC gave no handshake with the bridge's key (bridge-channel.ts), so the token
+ * was not sent: another program here took the forward's port, before ssh could bind it.
+ */
+/**
+ * A path the PC's bridge registrations are read from that is a link, or that another account could write (remote-host.ts):
+ * nothing there is trusted, no token goes to the bridge it names and no fallback is taken.
+ */
+export const registryUnsafe = (path: string): string => `This PC's bridge registration at ${path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on ${path}: owned by you, not writable by group or others, and not a link.`;
+
+export const BRIDGE_PORT_TAKEN = "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.";
+export class BridgePortTaken extends Error {
+  constructor() { super(BRIDGE_PORT_TAKEN); }
+}
+
+/**
+ * a PC whose bridge advertised the protected channel before (bridge-pins.ts) and whose registration now names none: a
+ * forged registration or a rolled-back bridge, never reached without the channel (bridge-proof.ts bridgeTransport)
+ */
+export const BRIDGE_CHANNEL_GONE = "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.";
+
+/**
+ * a bridge this app started that would have to be stopped to update it, but that is not stoppable (bridge-proof.ts): no
+ * start time this PC can read back tells it from a process that took its pid, or the PC has no handle to stop it through
+ * (a Mac), so it is not stopped
+ */
+export const BRIDGE_UNPINNED = "Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.";
+
+/** the words for a bridge this app started that runs another version: it is updated through the setup */
+export const UPDATE_BRIDGE = "This PC runs a bridge from a different version. Update the bridge to reconnect; herdr sessions keep running.";
+
 /** A bundle newer than this app's: never this app's to replace, whichever app started it. */
 export function newerBundle(version: unknown): boolean {
   return typeof version === "string" && /^\d+$/.test(version) && Number(version) > Number(REMOTE_BUNDLE_VERSION);

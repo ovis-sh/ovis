@@ -24,9 +24,10 @@ const RUN: Record<CliEntryName, () => Promise<unknown>> = {
     const code = await runMcpCommand(process.argv.slice(2));
     if (code !== 0) process.exit(code);
   },
+  "core-free": () => import("../host/herdr-core/core-free.ts").then(async (entry) => process.exit(await entry.coreFree())),
 };
 
-const USAGE = `usage: ovis-server <${[...Object.keys(ENTRIES), "sdk", "mcp"].join("|")}> [arguments]`;
+const USAGE = `usage: ovis-server <${Object.keys(ENTRIES).join("|")}> [arguments]`;
 // these answer -h and --help themselves, each with its own usage; askpass's argument is the prompt ssh asks, never a flag
 const OWN_HELP: ReadonlySet<string> = new Set<CliEntryName>(["askpass", "plugin", "remote", "tui", "sdk", "mcp"]);
 const isHelp = (argument: string | undefined) => argument === "-h" || argument === "--help";

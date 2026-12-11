@@ -217,6 +217,10 @@ const BASE: Record<string, string> = {
   "Ovis on this PC is running but not answering right now. Try it again in a moment, or start a new herdr here.": "この PC の Ovis は動作していますが、今は応答していません。少し待ってからもう一度試すか、ここで新しい herdr を起動してください。",
   "The Ovis chosen on this PC serves herdr-core from a socket that is not this SSH account's own, so it was not used. Choose again, or start a new herdr here.": "この PC で選んだ Ovis は、この SSH アカウントのものではないソケットで herdr-core を提供しているため、使いませんでした。選び直すか、ここで新しい herdr を起動してください。",
   "Choosing this PC's Ovis server over SSH requires Linux or macOS": "SSH でこの PC の Ovis サーバーを選ぶには Linux または macOS が必要です",
+  "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.": "このコンピューターの別のプログラムが、Ovis がこの PC への SSH 接続用に開いたポートで応答したため、Ovis はそのプログラムにこの PC のアクセスキーを送りませんでした。再接続して別のポートで試してください。繰り返し起きる場合は、そのプログラムを終了してください。",
+  "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "この PC のブリッジは以前は保護された接続を使っていましたが、今は提供していないため、Ovis はキーを送りませんでした。その PC の Ovis を更新し、変更した覚えがなければそこで何が動いているか確認してください。",
+  "This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.": "この PC のブリッジ登録 {path} はリンクか、ほかのユーザーが変更できるため、Ovis は信頼しませんでした。{path} の権限を直してください: 自分の所有で、グループやほかのユーザーが書き込めず、リンクではないこと。",
+  "Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.": "Ovis はこの PC の古いブリッジをここから安全に停止できません。停止しようとするプログラムがそのブリッジだと確かめられないためです。その PC でブリッジを停止してから再接続してください。herdr のセッションは実行されたままです。",
   "Browse files": "ファイルを参照",
   "Copy link": "リンクをコピー",
   "Find…": "検索…",
@@ -739,6 +743,7 @@ const BASE: Record<string, string> = {
   "This PC is locked: only devices approved on its own screen can open it.": "このPCはロックされています。このPCの画面で承認したデバイスだけが開けます。",
   "Last checked {when}": "最終確認: {when}",
   "Security downgraded. Update Ovis on {name}.": "セキュリティが低下しています。{name} の Ovis を更新してください。",
+  "Update Ovis on {name} for a safer connection.": "より安全な接続のため、{name} の Ovis を更新してください。",
   "Security downgraded: {name} turned its stronger encryption off.": "セキュリティが低下しました: {name} でより強力な暗号化がオフにされました。",
   "{name} turned off stronger encryption.": "{name} が強化暗号化をオフにしました。",
 };

@@ -22,6 +22,7 @@ import { bundleFile, type InstallStage } from "./remote-bundle.ts";
 import type { SshConnection } from "./ssh.ts";
 import { psQuote } from "../../platform/powershell.ts";
 import { WAITING_FOR_WINDOWS_LOGIN } from "../../herdr-host/windows-herdr-start.ts";
+import { registryUnsafe } from "./machine-setup.ts";
 
 export const REMOTE_PATH = 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; ';
 export const BUNDLE_DIR = `.local/share/herdr-web-ui/remote-v${REMOTE_BUNDLE_VERSION}`;
@@ -87,6 +88,9 @@ export interface HostInspection {
   runtimeDir: string;
   registryDir: string;
   startupResult?: string;
+  /** the public host keys the PC's sshd answers with and the login, read over the authenticated session (bridge-pins.ts remoteIdentity) */
+  hostKeys?: string[];
+  login?: string;
 }
 export interface StartOptions { session?: string | undefined; herdrPath: string; inspection: HostInspection; headless?: boolean; herdr_socket?: string; start_new_herdr?: boolean }
 export function installLockOwner(stateDir: string, target: Pick<SshTarget, "destination" | "port"> = { destination: "" }): string {
@@ -120,7 +124,6 @@ export interface RemoteHost {
   installBundle(ssh: SshConnection, platform: string, signal: AbortSignal, options?: InstallOptions): Promise<void>;
   /** Windows only: herdr's own installer, when the host has none (a bundle carries none there) */
   installHerdr?(ssh: SshConnection): Promise<string>;
-  stop(ssh: SshConnection, pid: number): Promise<void>;
   start(ssh: SshConnection, options: StartOptions): Promise<void>;
   /** A cold start needing desktop sign-in or consent after an interactive-launch failure. */
   startupNotice?(ssh: SshConnection, session?: string): Promise<string | null>;
@@ -131,9 +134,28 @@ export interface RemoteHost {
   descriptors(ssh: SshConnection): Promise<BridgeDescriptor[]>;
 }
 
+/**
+ * The PC's bridge registrations, each read only once the paths to it are the SSH account's own (or root's) and writable by
+ * no other account, in the same command that reads them: ~/.config and ~/.config/herdr-web-ui (links to such a folder
+ * allowed), the bridges folder and each registration (no link). Write for others is never allowed; write for the group
+ * only where the group is the account's own (its primary group, named after it, with no other member: the user private
+ * groups of a umask 002, as OpenSSH's own path checks allow them on Debian and Ubuntu). The first path that is not is
+ * printed as \`UNSAFE <path>\`, and nothing after it is read (parseDescriptors refuses it).
+ */
+const POSIX_REGISTRATIONS = `ovis_uid=$(id -u); ovis_gid=$(id -g); ovis_login=$(id -un); ovis_private() { test "$1" = "$ovis_gid" || return 1; g=$(getent group "$1" 2>/dev/null) || return 1; test "\${g%%:*}" = "$ovis_login" || return 1; m=\${g##*:}; test -z "$m" || test "$m" = "$ovis_login"; }; ovis_unsafe() { m=$1; shift; for p in "$@"; do if test "$m" = strict && test -L "$p"; then printf '%s' "$p"; return; fi; test -e "$p" || continue; if test -n "$(find -L "$p" -maxdepth 0 -perm -002 -print 2>/dev/null)" || test -z "$(find -L "$p" -maxdepth 0 \\( -user "$ovis_uid" -o -user 0 \\) -print 2>/dev/null)"; then printf '%s' "$p"; return; fi; if test -n "$(find -L "$p" -maxdepth 0 -perm -020 -print 2>/dev/null)" && ! ovis_private "$(stat -L -c %g "$p" 2>/dev/null || stat -L -f %g "$p")"; then printf '%s' "$p"; return; fi; done; }; r="$HOME/.config/herdr-web-ui/bridges"; bad=$(ovis_unsafe follow "$HOME/.config" "$HOME/.config/herdr-web-ui"); test -n "$bad" || bad=$(ovis_unsafe strict "$r"); if test -n "$bad"; then printf 'UNSAFE %s\\n' "$bad"; else for f in "$r/"*.json; do test -e "$f" || test -L "$f" || continue; bad=$(ovis_unsafe strict "$f"); if test -n "$bad"; then printf 'UNSAFE %s\\n' "$bad"; break; fi; test -f "$f" && cat "$f"; printf '\\n'; done; fi`;
+
 const DISCOVERY_OUTPUT_BYTES = 256 * 1024;
 
+/** the host keys and login an inspection printed (`hostkey <type> <key>`, `login <name>`) */
+function identityLines(lines: string[]): Pick<HostInspection, "hostKeys" | "login"> {
+  const login = lines.find((line) => line.startsWith("login "))?.slice(6).trim();
+  return { hostKeys: lines.filter((line) => line.startsWith("hostkey ")).map((line) => line.slice(8).trim()), ...(login ? { login } : {}) };
+}
+
 function parseDescriptors(lines: string[]): BridgeDescriptor[] {
+  // a path the registrations may not be trusted from: none of them is read, and the PC is refused
+  const unsafe = lines.find((line) => line.startsWith("UNSAFE "))?.slice(7).trim();
+  if (unsafe) throw new Error(registryUnsafe(unsafe));
   return lines.flatMap((line) => { try { return [JSON.parse(line) as BridgeDescriptor]; } catch { return []; } });
 }
 
@@ -150,7 +172,7 @@ export const posixHost: RemoteHost = {
   bundleDescription: "Private web bridge bundle (the Ovis server and its PTY host; no build tools needed)",
   logHint: "~/.config/herdr-web-ui/bridges/bridge.log",
   async inspect(ssh, session, socket) {
-    const inspection = await ssh.run(REMOTE_PATH + `printf '%s\\n' "$(uname -s)" "$(uname -m)" "$(cd -P "$HOME" && pwd -P)" "\${XDG_CONFIG_HOME:-$HOME/.config}" "$(command -v herdr || true)"; test -x "$HOME/${BUNDLE_DIR}/ovis-server" && printf 'bundle-ready\\n' || true; for d in "$HOME/.local/share/herdr-web-ui/remote-v"*; do if test -x "$d/ovis-server" || test -x "$d/bin/bun"; then printf 'bundle-older\\n'; break; fi; done; for f in "$HOME/.config/herdr-web-ui/bridges/"*.json; do test ! -f "$f" || cat "$f"; printf '\\n'; done`);
+    const inspection = await ssh.run(REMOTE_PATH + `printf '%s\\n' "$(uname -s)" "$(uname -m)" "$(cd -P "$HOME" && pwd -P)" "\${XDG_CONFIG_HOME:-$HOME/.config}" "$(command -v herdr || true)"; test -x "$HOME/${BUNDLE_DIR}/ovis-server" && printf 'bundle-ready\\n' || true; for d in "$HOME/.local/share/herdr-web-ui/remote-v"*; do if test -x "$d/ovis-server" || test -x "$d/bin/bun"; then printf 'bundle-older\\n'; break; fi; done; for k in /etc/ssh/ssh_host_*_key.pub; do test -r "$k" && printf 'hostkey %s\\n' "$(cut -d ' ' -f 1-2 "$k")"; done; printf 'login %s\\n' "$(id -un)"; ${POSIX_REGISTRATIONS}`);
     const [os, arch, home, xdgConfig, herdrPath, ...lines] = inspection.split("\n");
     if (!["Linux", "Darwin"].includes(os ?? "") || !["x86_64", "aarch64", "arm64"].includes(arch ?? "")) throw new Error(UNSUPPORTED_HOST);
     if (!home?.startsWith("/")) throw new Error("The SSH account's home directory ($HOME) could not be read on this PC");
@@ -165,7 +187,7 @@ export const posixHost: RemoteHost = {
       platform: `${os === "Darwin" ? "darwin" : "linux"}-${arch === "x86_64" ? "x64" : "arm64"}`,
       home, herdrPath: herdrPath ?? "", expectedSocket, defaultSocket,
       bundleReady: lines.includes("bundle-ready"), bundleOlder: lines.includes("bundle-older"),
-      descriptors: parseDescriptors(lines),
+      descriptors: parseDescriptors(lines), ...identityLines(lines),
       runtimeDir: `${home}/${BUNDLE_DIR}`, registryDir: `${home}/.config/herdr-web-ui/bridges`,
     };
   },
@@ -180,7 +202,6 @@ export const posixHost: RemoteHost = {
     // Bun/herdr installation is changed; the complete runtime lives in this dir.
     await ssh.run(`set -eu; umask 077; base="$HOME/.local/share/herdr-web-ui"; mkdir -p "$base"; ${POSIX_INSTALL_LOCK} tmp=$(mktemp -d "$base/install.XXXXXX"); trap 'rm -rf "$tmp"; ${POSIX_INSTALL_RELEASE}' EXIT HUP INT TERM; if command -v timeout >/dev/null; then timeout ${INSTALL_UPLOAD_TIMEOUT_S} cat > "$tmp/bundle.tgz"; else cat > "$tmp/bundle.tgz"; fi; if command -v sha256sum >/dev/null; then actual=$(sha256sum "$tmp/bundle.tgz" | cut -d ' ' -f 1); else actual=$(shasum -a 256 "$tmp/bundle.tgz" | cut -d ' ' -f 1); fi; test "$actual" = ${shellQuote(asset.sha256)}; mkdir "$tmp/runtime"; tar xzf "$tmp/bundle.tgz" -C "$tmp/runtime"; test -x "$tmp/runtime/ovis-server"; h="$tmp/runtime/bin/ovis-pty-sidecar"; test -x "$h"; { "$h" 2>&1 >/dev/null || true; } | grep -q "^pty-sidecar: usage:"; test -x "$tmp/runtime/bin/herdr"; "$tmp/runtime/ovis-server" remote --help >/dev/null; "$tmp/runtime/bin/herdr" --version; "$h" 1 1 /bin/sh -c : </dev/null >/dev/null; release="$HOME/${BUNDLE_DIR}-${asset.sha256.slice(0, 16)}"; if test ! -d "$release"; then mv "$tmp/runtime" "$release"; fi; ln -s "$release" "$tmp/current"; if test -d "$HOME/${BUNDLE_DIR}" && test ! -L "$HOME/${BUNDLE_DIR}"; then mv "$HOME/${BUNDLE_DIR}" "$HOME/${BUNDLE_DIR}-legacy-$(date +%s)"; fi; BUN_BE_BUN=1 "$release/ovis-server" -e 'require("node:fs").renameSync(process.argv[1], process.argv[2])' "$tmp/current" "$HOME/${BUNDLE_DIR}"`, input, 30 * 60_000);
   },
-  stop: async (ssh, pid) => { await ssh.run(`kill -TERM ${pid}`); },
   async start(ssh, { session, herdrPath, inspection, herdr_socket, start_new_herdr }) {
     const remoteHerdr = shellQuote(herdrPath || `${inspection.home}/${BUNDLE_DIR}/bin/herdr`);
     if (herdr_socket !== undefined && !validHerdrSocket(herdr_socket)) throw new Error("Invalid herdr socket path");
@@ -211,7 +232,7 @@ export const posixHost: RemoteHost = {
     return status === "usable" || status === "gone" || status === "refused" ? status : null;
   },
   async descriptors(ssh) {
-    return parseDescriptors((await ssh.run(`for f in "$HOME/.config/herdr-web-ui/bridges/"*.json; do test ! -f "$f" || cat "$f"; printf '\\n'; done`)).split("\n"));
+    return parseDescriptors((await ssh.run(POSIX_REGISTRATIONS)).split("\n"));
   },
 };
 
@@ -234,7 +255,7 @@ export function windowsBridgeFiles(session?: string): { log: string; launcher: s
 
 const WINDOWS_BUNDLE = `${WINDOWS_BUNDLE_BASE}\\remote-v${REMOTE_BUNDLE_VERSION}`;
 // Windows PowerShell's .NET file APIs can reject the migration junction as an untrusted mount point.
-const WINDOWS_REGISTRY = `$(
+export const WINDOWS_REGISTRY = `$(
   $registryRoot = "$env:USERPROFILE\\.config\\herdr-web-ui"
   $registryItem = Get-Item -LiteralPath $registryRoot -Force -ErrorAction SilentlyContinue
   if ($registryItem.LinkType -eq 'Junction') { $registryRoot = @($registryItem.Target)[0] }
@@ -244,7 +265,13 @@ const WINDOWS_REGISTRY = `$(
 // not count as a failure, so the directory is checked first
 // -Encoding UTF8: the bridge writes these files as UTF-8 without a BOM, which Windows PowerShell 5.1
 // reads in the ANSI code page, so a profile such as C:\Users\홍길동 broke its socket_path (#3852)
-const WINDOWS_DESCRIPTORS = `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json | ForEach-Object { Write-Output (Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8) } }; Write-Output ''`;
+// the same rule on Windows: the bridges folder and each registration owned by this account, SYSTEM or Administrators,
+// neither a link, and no Allow entry giving Everyone, Users or Authenticated Users a right that writes (file or folder
+// data, attributes, deletion, permissions, ownership, or the generic write and all rights); SIDs, so any system language
+const WINDOWS_DESCRIPTORS = `$ovisMe = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $ovisOwners = @($ovisMe, 'S-1-5-18', 'S-1-5-32-544'); $ovisBroad = @('S-1-1-0', 'S-1-5-32-545', 'S-1-5-11'); $ovisWrites = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000
+function Test-OvisUnsafe($path) { $item = Get-Item -LiteralPath $path -Force; if ($item.LinkType) { return $true }; $acl = Get-Acl -LiteralPath $path; if ($ovisOwners -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $true }; foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) { if ($rule.AccessControlType -eq 'Allow' -and $ovisBroad -contains $rule.IdentityReference.Value -and ([int64]$rule.FileSystemRights -band $ovisWrites)) { return $true } }; return $false }
+$ovisDir = "${WINDOWS_REGISTRY}"
+if (Test-Path -LiteralPath $ovisDir) { if (Test-OvisUnsafe $ovisDir) { Write-Output "UNSAFE $ovisDir" } else { $ovisBad = $null; foreach ($f in @(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force)) { if (Test-OvisUnsafe $f.FullName) { $ovisBad = $f.FullName; break } }; if ($ovisBad) { Write-Output "UNSAFE $ovisBad" } else { Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force | ForEach-Object { Write-Output (Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8) } } } }; Write-Output ''`;
 
 export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice">> = {
   kind: "windows",
@@ -260,6 +287,8 @@ export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice"
       "Write-Output 'Windows'; Write-Output $env:PROCESSOR_ARCHITECTURE; Write-Output $env:USERPROFILE; Write-Output $env:APPDATA; if ($env:XDG_CONFIG_HOME) { Write-Output $env:XDG_CONFIG_HOME } else { Write-Output '' }; Write-Output $env:LOCALAPPDATA; Write-Output \"$herdr\"",
       `if (Test-Path "${WINDOWS_BUNDLE}\\ovis-server.exe") { Write-Output 'bundle-ready' }`,
       `if (Get-ChildItem "${WINDOWS_BUNDLE_BASE}" -Directory -Filter 'remote-v*' -ErrorAction SilentlyContinue | Where-Object { (Test-Path "$($_.FullName)\\ovis-server.exe") -or (Test-Path "$($_.FullName)\\bin\\bun.exe") }) { Write-Output 'bundle-older' }`,
+      "Get-ChildItem -LiteralPath \"$env:ProgramData\\ssh\" -Filter 'ssh_host_*_key.pub' -ErrorAction SilentlyContinue | ForEach-Object { $key = ((Get-Content -LiteralPath $_.FullName -Raw).Trim() -split '\\s+'); Write-Output ('hostkey ' + $key[0] + ' ' + $key[1]) }",
+      "Write-Output ('login ' + $env:USERDOMAIN + '\\' + $env:USERNAME)",
       WINDOWS_DESCRIPTORS,
     ].join("\n"));
     const [os, arch, home, appData, xdgConfigHome, localAppData, herdrPath, ...lines] = inspection.split("\n");
@@ -275,7 +304,7 @@ export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice"
       // the marker file's own path: the bridge's realpath of it is the same string (live-verified)
       expectedSocket: session ? win32.join(herdrDir, "sessions", session, "herdr.sock") : win32.join(herdrDir, "herdr.sock"),
       bundleReady: lines.includes("bundle-ready"), bundleOlder: lines.includes("bundle-older"),
-      descriptors: parseDescriptors(lines),
+      descriptors: parseDescriptors(lines), ...identityLines(lines),
       runtimeDir: `${localAppData}\\herdr-web-ui\\remote-v${REMOTE_BUNDLE_VERSION}`, registryDir: `${home}\\.config\\herdr-web-ui\\bridges`,
     };
   },
@@ -365,15 +394,6 @@ export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice"
     const herdr = (await ssh.runPowerShell("Write-Output \"$env:LOCALAPPDATA\\Programs\\Herdr\\bin\\herdr.exe\"")).trim();
     if (!/^[A-Za-z]:\\/.test(herdr)) throw new Error("herdr's installer left no herdr.exe behind");
     return herdr;
-  },
-  // no SIGTERM on Windows, so the bridge cannot withdraw its descriptor itself; a stale one
-  // left here would be found before the next bridge writes its own
-  stop: async (ssh, pid) => {
-    await ssh.runPowerShell([
-      `Stop-Process -Id ${pid} -Force -ErrorAction SilentlyContinue`,
-      `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json | ForEach-Object { try { if ((Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).pid -eq ${pid}) { Remove-Item -LiteralPath $_.FullName -Force } } catch {} } }`,
-      "Write-Output ''",
-    ].join("\n"));
   },
   async start(ssh, { session, herdrPath, inspection, headless }) {
     if (!herdrPath) throw new Error("herdr is not installed on this PC");

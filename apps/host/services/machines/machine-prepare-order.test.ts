@@ -17,6 +17,7 @@ import { CompletionTracker } from "../../panes/completion.ts";
 import type { PushService } from "../notify/push-payload.ts";
 import { WAITING_FOR_WINDOWS_LOGIN } from "../../herdr-host/windows-herdr-start.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
+import { channelInFront, FIXTURE_BRIDGE } from "./machine-tunnel.fixture.ts";
 import { MachineManager } from "./machines.ts";
 import * as remoteHost from "./remote-host.ts";
 import type { HostInspection, RemoteHost } from "./remote-host.ts";
@@ -26,9 +27,11 @@ const DEFAULT_SOCKET = `${HOME}/.config/herdr/herdr.sock`;
 const CORE_SOCKET = `${HOME}/.local/state/ovis/herdr-core.sock`;
 const SOCKET_ID = "64769:1234";
 const token = (n: number) => String(n).repeat(64).slice(0, 64);
-const bridge = (fields: Partial<BridgeDescriptor> = {}): BridgeDescriptor => ({
-  socket_path: DEFAULT_SOCKET, pid: 4100, port: 41000, token: token(1), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, managed_remote: true, ...fields,
-});
+const bridge = (fields: Partial<BridgeDescriptor> = {}): BridgeDescriptor => {
+  const made = { socket_path: DEFAULT_SOCKET, pid: 4100, port: 41000, token: token(1), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, managed_remote: true, birth: { platform: "linux", value: "00000000-0000-4000-8000-000000000000:4100" }, ...fields };
+  // its protected channel answers on the port its forward names, with the stand-ins' one key
+  return { ...made, bridge_key: FIXTURE_BRIDGE.publicKey, channel_port: made.port };
+};
 const olderBundle = String(Number(REMOTE_BUNDLE_VERSION) - 1);
 
 interface Scenario {
@@ -112,7 +115,7 @@ afterEach(() => { mock.restore(); rmSync(dir, { recursive: true, force: true });
 afterAll(() => mock.restore());
 
 /** one SSH command by what it asks, never its text: a command reworded keeps its row */
-const asked = (command: string) => command.includes("herdr-web-ui/bridges") ? "registration" : command.includes("confined()") ? "confined socket" : command.includes("test -S") ? "served socket" : "other";
+const asked = (command: string) => command.includes(" remote --stop-pinned ") ? "pinned stop" : command.includes("herdr-web-ui/bridges") ? "registration" : command.includes("confined()") ? "confined socket" : command.includes("test -S") ? "served socket" : "other";
 /**
  * A remote step that is still under way when its call returns, as an SSH command is: it ends once the caller's own code
  * has run on, so a caller that does not wait for it shows its next step before the step's "done".
@@ -143,7 +146,6 @@ async function connect(name: string): Promise<string[]> {
       if (scenario.during?.step === "host.installBundle") during();
       await underWay("host.installBundle");
     },
-    stop: async (_ssh, pid) => { steps.push(`host.stop ${pid}`); await underWay("host.stop"); alive.delete(pid); },
     start: async (_ssh, options) => {
       steps.push(`host.start ${options.herdrPath || "(no herdr)"} session=${options.session ?? "-"} ${Object.keys(options).filter((key) => !["inspection", "herdrPath", "session"].includes(key)).sort().join(",")}`);
       await underWay("host.start");
@@ -157,48 +159,62 @@ async function connect(name: string): Promise<string[]> {
     descriptors: async () => { steps.push("host.descriptors"); return registered; },
   };
   spyOn(remoteHost, "detectHost").mockImplementation(async (_ssh, session, socket) => { steps.push(`detectHost session=${session ?? "-"} socket=${socket ?? "-"}`); return { host, inspection }; });
-  const byPort = new Map<number, BridgeDescriptor>();
+  const stand: { stop(): unknown }[] = [];
+  const realFetch = globalThis.fetch;
+  const answer = async (descriptor: BridgeDescriptor, request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    if (url.pathname === "/fixture/who") return request.headers.get("authorization") === `Bearer ${descriptor.token}` ? new Response(String(descriptor.pid)) : new Response("", { status: 401 });
+    const bearer = request.headers.get("authorization");
+    // which bridge the request reached, and whether it carried that bridge's own token
+    const reached = ` (bridge ${descriptor.pid}${bearer === `Bearer ${descriptor.token}` ? "" : ", another token"})`;
+    steps.push(`fetch ${request.method} ${url.pathname}${url.search}${reached}${request.headers.get("x-fixture-how") ?? ""}`);
+    if (scenario.during?.step === "fetch /api/bridge" && url.pathname === "/api/bridge") during();
+    if (url.pathname === "/api/bridge") return Response.json((scenario.identity ?? managedIdentity)(descriptor));
+    if (url.pathname === "/api/updates/install" && request.method === "POST") {
+      // the PC's own Ovis installs only the release it was asked for, asked with its own token
+      const revision = (JSON.parse(await request.text() || "{}") as { expected_revision?: string }).expected_revision;
+      steps.push(`asked to install ${revision === REV ? "the release shown" : revision ?? "no release"}`);
+      if (revision !== REV || bearer !== `Bearer ${descriptor.token}`) return Response.json({ error: { code: "refused", message: "not that release" } }, { status: 409 });
+      if (scenario.updated) register(scenario.updated);
+      return Response.json({}, { status: 202 });
+    }
+    if (url.pathname === "/api/updates") return Response.json(scenario.updates ?? {});
+    return new Response(null, { status: 404 });
+  };
   const ssh = {
     usedSecret: false,
     connected: () => true,
     close() {},
     run: async (command: string) => {
       const what = asked(command);
-      const descriptor = registered.find((d) => command.includes(`-p ${d.pid} `));
+      const descriptor = registered.find((d) => command.includes(`-p ${d.pid} `) || command.includes(`--stop-pinned ${d.pid} `));
       steps.push(`ssh.run ${what}${descriptor ? ` of bridge ${descriptor.pid}` : ""}`);
       if (what === "registration") return JSON.stringify(descriptor ?? {});
       if (what === "confined socket") return `${SOCKET_ID}\n`;
+      if (what === "pinned stop" && descriptor) { alive.delete(descriptor.pid); return "stopped"; }
       return "";
     },
     forward: async (local: number, remote: number) => {
       steps.push(`ssh.forward ${remote}`);
-      const descriptor = registered.find((d) => d.port === remote);
-      if (descriptor) byPort.set(local, descriptor);
+      const descriptor = registered.find((d) => d.channel_port === remote);
+      if (descriptor) {
+        // the bridge as the PC runs it: its protected channel in front of its HTTP side, which says what it was asked
+        const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => answer(descriptor, request) });
+        stand.push({ stop: () => http.stop(true) }, channelInFront(http.port!, local));
+      }
+      return { listening: () => true, close: async () => {} };
     },
+    whenClosed: (stop: () => void) => { stand.push({ stop }); },
   };
   // the local end of each tunnel: taken before its forward, so a step not waited for shows before it
   const tcpServer = net.createServer;
   spyOn(net, "createServer").mockImplementation(((...args: Parameters<typeof net.createServer>) => { steps.push("local port taken"); return tcpServer(...args); }) as typeof net.createServer);
+  // what only the asking side knows goes along to the bridge's side, which says it with the step
   spyOn(globalThis, "fetch").mockImplementation((async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-    const descriptor = byPort.get(Number(url.port));
-    const bearer = new Headers(init?.headers).get("authorization");
-    // which bridge the request reached, and whether it carried that bridge's own token
-    const reached = descriptor ? ` (bridge ${descriptor.pid}${bearer === `Bearer ${descriptor.token}` ? "" : ", another token"})` : " (no bridge)";
-    const how = `${url.hostname === "127.0.0.1" ? "" : ` at ${url.hostname}`}${init?.redirect === "manual" ? "" : ", redirects followed"}`;
-    steps.push(`fetch ${init?.method ?? "GET"} ${url.pathname}${url.search}${reached}${how}`);
-    if (scenario.during?.step === "fetch /api/bridge" && url.pathname === "/api/bridge") during();
-    if (url.pathname === "/api/bridge" && descriptor) return Response.json((scenario.identity ?? managedIdentity)(descriptor));
-    if (url.pathname === "/api/updates/install" && init?.method === "POST") {
-      // the PC's own Ovis installs only the release it was asked for, asked with its own token
-      const revision = (JSON.parse(String(init.body ?? "{}")) as { expected_revision?: string }).expected_revision;
-      steps.push(`asked to install ${revision === REV ? "the release shown" : revision ?? "no release"}`);
-      if (revision !== REV || bearer !== `Bearer ${descriptor?.token}`) return Response.json({ error: { code: "refused", message: "not that release" } }, { status: 409 });
-      if (scenario.updated) register(scenario.updated);
-      return Response.json({}, { status: 202 });
-    }
-    if (url.pathname === "/api/updates") return Response.json(scenario.updates ?? {});
-    return new Response(null, { status: 404 });
+    const headers = new Headers(init?.headers);
+    headers.set("x-fixture-how", `${url.hostname === "127.0.0.1" ? "" : ` at ${url.hostname}`}${init?.redirect === "manual" ? "" : ", redirects followed"}`);
+    return realFetch(input, { ...init, headers });
   }) as unknown as typeof fetch);
 
   const manager = new MachineManager(dir, { seed() {} } as unknown as PushService, new CompletionTracker(null), async () => { throw new Error("isolated"); });
@@ -246,9 +262,12 @@ async function connect(name: string): Promise<string[]> {
   } finally {
     await manager.stop();
   }
-  const kept = runtime.endpoint && registered.find((d) => d.token === runtime.endpoint!.token);
-  const through = runtime.endpoint && byPort.get(Number(new URL(runtime.endpoint.url).port));
-  steps.push(`endpoint ${runtime.endpoint ? `of bridge ${kept?.pid ?? "unknown"} at ${new URL(runtime.endpoint.url).hostname}, ${through && through.pid === kept?.pid ? "on its tunnel" : "not on its tunnel"}` : "none"}`);
+  // which bridge answers through the endpoint, let in by the token of the bridge it reached: the endpoint holds its adapter's
+  // own secret, which the adapter swaps for the token of the bridge its tunnel was opened to
+  const through = runtime.endpoint ? await realFetch(`${runtime.endpoint.url}/fixture/who`, { headers: { authorization: `Bearer ${runtime.endpoint.token}` } }).then((response) => response.text(), () => "") : "";
+  const kept = registered.find((d) => String(d.pid) === through);
+  for (const served of stand) await served.stop();
+  steps.push(`endpoint ${runtime.endpoint ? `of bridge ${kept?.pid ?? "unknown"} at ${new URL(runtime.endpoint.url).hostname}, ${kept && runtime.endpoint.token !== kept.token ? "on its tunnel" : "not on its tunnel"}` : "none"}`);
   if (scenario.moveTo) steps.push(`herdr ${runtime.move?.herdr ? "kept apart for the move" : "not kept for the move"}`);
   if (job?.accountAdd) steps.push(`account add through ${job.accountAdd.remoteSocket ?? "no socket"}`);
   return steps;
@@ -372,8 +391,7 @@ const EXPECTED: Record<string, string[]> = {
     "ssh.forward 41000",
     "fetch GET /api/bridge (bridge 4100)",
     "stage starting restart_bridge",
-    "host.stop 4100",
-    "host.stop done",
+    "ssh.run pinned stop of bridge 4100",
     "host.alive 4100",
     "stage starting start_bridge",
     "host.start /usr/local/bin/herdr session=- ",

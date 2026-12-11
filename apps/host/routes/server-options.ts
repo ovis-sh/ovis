@@ -23,6 +23,7 @@ import type { AlertTiming } from "../services/notify/push-payload.ts";
 import type { BackgroundAgentDeps } from "../panes/background-agent.ts";
 import type { ShellAgentLocator } from "../agents/shell-agents.ts";
 import type { AgentDetector } from "../panes/agent-catalog-detect.ts";
+import type { KeyPair } from "../../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
 
 export type ServerOptions = {
   profile?: "machine";
@@ -101,6 +102,11 @@ export type ServerOptions = {
   herdrProfiles?: () => Promise<HerdrMachineProfile[]>;
   herdrConfigPath?: string;
   registerBridge?: boolean;
+  /**
+   * The key of the protected channel a bridge this app starts answers on (apps/host/remote-entry.ts, bridge-channel.ts);
+   * with `registerBridge` the channel uses this PC's relay identity instead
+   */
+  bridgeChannel?: KeyPair;
   /** the token a connection server presents as this PC's bridge; random unless a test names it */
   bridgeToken?: string;
   pluginActionWaitMs?: number;

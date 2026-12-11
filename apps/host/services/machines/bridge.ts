@@ -20,7 +20,13 @@ import { attachableIdentity, sidecarAvailable } from "../../herdr/terminal-selec
  * independent server: another PC of its user reaches it over SSH to add it to an account (docs/account.md, "Adding a PC
  * over SSH"). Older servers and bridges this app started name none.
  */
-export interface BridgeDescriptor { managed_remote?: boolean; port: number; token: string; pid: number; generation?: string; birth?: ProcessBirth; socket_path: string; bridge_protocol: number; bundle_version: string; recover_socket?: string }
+/**
+ * `bridge_key` and `channel_port`: the protected channel (bridge-channel.ts) this bridge answers on the PC's 127.0.0.1, and
+ * the public half of its key, base64. A bridge registered before it names neither: a PC's bridge slot pinned to the
+ * channel refuses it and sends it no token, and an unpinned one this app cannot update is reached as before, with its
+ * token (bridge-proof.ts bridgeTransport).
+ */
+export interface BridgeDescriptor { managed_remote?: boolean; port: number; token: string; pid: number; generation?: string; birth?: ProcessBirth; socket_path: string; bridge_protocol: number; bundle_version: string; recover_socket?: string; bridge_key?: string; channel_port?: number }
 /**
  * The bridges' folder. On Windows, Ovis's state migration leaves a junction at the legacy folder (to
  * `.config\\ovis`), and a process an SSH session started may not traverse it ("untrusted mount point"):
@@ -80,7 +86,7 @@ function liveIn(reading: { text: string } | null): boolean {
  * bridge holds the descriptor, when the descriptor changed while this one started, or when its
  * guard cannot be taken.
  */
-export function registerBridge(port: number, token = randomBytes(32).toString("hex"), options: { path?: string; sampled?(): void; recoverSocket?: string } = {}): { token: string; registered: boolean; close(): void } {
+export function registerBridge(port: number, token = randomBytes(32).toString("hex"), options: { path?: string; sampled?(): void; recoverSocket?: string; channel?: { port: number; key: string } } = {}): { token: string; registered: boolean; close(): void } {
   const path = options.path ?? descriptorPath();
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const unregistered = { token, registered: false, close() {} };
@@ -95,7 +101,7 @@ export function registerBridge(port: number, token = randomBytes(32).toString("h
       if (now?.id !== seen?.id || now?.text !== seen?.text || liveIn(now)) return false;
       const tmp = `${path}.${process.pid}.tmp`;
       const managed = process.env["OVIS_REMOTE"] === "1";
-      writeFileSync(tmp, JSON.stringify({ managed_remote: managed, port, token, pid: process.pid, generation: record.generation, ...(record.birth ? { birth: record.birth } : {}), socket_path: socketPath(), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, ...(!managed && options.recoverSocket ? { recover_socket: options.recoverSocket } : {}) } satisfies BridgeDescriptor), { mode: 0o600 });
+      writeFileSync(tmp, JSON.stringify({ managed_remote: managed, port, token, pid: process.pid, generation: record.generation, ...(record.birth ? { birth: record.birth } : {}), socket_path: socketPath(), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, ...(!managed && options.recoverSocket ? { recover_socket: options.recoverSocket } : {}), ...(options.channel ? { bridge_key: options.channel.key, channel_port: options.channel.port } : {}) } satisfies BridgeDescriptor), { mode: 0o600 });
       chmodSync(tmp, 0o600);
       renameSync(tmp, path);
       return true;
