@@ -9,7 +9,8 @@ import { paneClose, paneProcessInfo, paneSendKeys, paneSendText, sessionSnapshot
 import { loginPrompt, screenText, type PromptProvider } from "./usage-login-prompt.ts";
 import { homeBefore, loginAccount, type LoginAccount, type LoginTarget } from "./usage-login-account.ts";
 import { isSecureRequest, parseCookies } from "../access/auth.ts";
-import { badRequest, conflictResponse, errorResponse, isJsonObject, jsonResponse } from "../../platform/http.ts";
+import { badRequest, conflictResponse, isJsonObject, jsonResponse } from "../../platform/http.ts";
+import { errorResponse } from "../../herdr/worded-errors.ts";
 import { psQuote } from "../../platform/powershell.ts";
 import { withOwnerGuard } from "../../platform/owner-guard.ts";
 import { writePrivateState } from "../../platform/private-state.ts";
@@ -18,8 +19,9 @@ import { newOwnerRecord, ownerGone, parseBirth, type ProcessBirth } from "../../
 import { processAlive } from "../../platform/process-start.ts";
 import { paneShell } from "../../agents/common/shell-agent.ts";
 import { shellCommandLine, type PaneShell } from "../../platform/shell-quote.ts";
-import { localSignInPlace, systemUsageContext, USAGE_PROVIDERS } from "./usage.ts";
+import { localSignInPlace, USAGE_PROVIDERS } from "./usage.ts";
 import type { UsageContext } from "./usage-read.ts";
+import { systemUsageContext } from "./usage-system.ts";
 
 const LOGIN = {
   claude: { cli: "claude", binaries: ["claude"], args: ["auth", "login"] },
