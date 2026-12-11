@@ -117,7 +117,8 @@ function buildAgents(snapshot: ReturnType<typeof buildSnapshot>, panes: Readonly
     ...snapshot,
     panes: snapshot.panes.map((pane) => {
       const summary = panes.get(pane.pane_id);
-      return summary ? { ...pane, agent_status: summary.status, agent: summary.agent ?? undefined } : pane;
+      // null, as herdr's PaneInfo writes an unknown agent (packages/protocol/runtime-api.ts is held to it); sidebarAgents reads both as none
+      return summary ? { ...pane, agent_status: summary.status, agent: summary.agent ?? null } : pane;
     }),
   };
   const rows = nestHelpers(sidebarAgents(shown)).flatMap((entry) => {
