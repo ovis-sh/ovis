@@ -1252,6 +1252,23 @@ describe("the thread id a Codex pane's terminal title shows, from another folder
       expect(await resolve()).toBeNull();
     }
   });
+
+  it("offers no thread for a shortened id two unarchived threads start with, and the one left once the other is archived", async () => {
+    const rollout = otherFolderThread();
+    const twin = `${other.slice(0, 29)}fffffff`;
+    const db = new Database(join(home, "state_5.sqlite"));
+    db.query("INSERT INTO threads (id, rollout_path, cwd, archived, agent_role, created_at, updated_at, source) VALUES (?, ?, ?, 0, NULL, 2, 2, 'cli')")
+      .run(twin, join(home, "sessions", `rollout-${twin}.jsonl`), join(root, "elsewhere"));
+    db.close();
+    foreground = picker;
+    title = shortened;
+    screen = otherAnswer;
+    expect(await resolve()).toBeNull();
+    const archive = new Database(join(home, "state_5.sqlite"));
+    archive.query("UPDATE threads SET archived = 1 WHERE id = ?").run(twin);
+    archive.close();
+    expect(await resolve()).toBe(rollout);
+  });
 });
 
 /**

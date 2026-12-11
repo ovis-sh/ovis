@@ -1613,6 +1613,12 @@ describe("a Codex pane whose last answer is shorter than 64 letters and digits (
     expect(footedShortTranscript(shortAnswerScreen(prompt, "ok"), asked, owners)).toBeNull();
   });
 
+  it("takes none while another conversation's answer ends on a turn footer, as a screen pasted into it would", () => {
+    const pasted = { path: other, text: shortTurn("t9", "Paste the last screen.", "Here it is:\n\n  Worked for 2s") };
+    expect(footedShortTranscript(shortAnswerScreen(prompt, "ok"), [...candidates, { path: other, text: shortTurn("t9", "Paste the last screen.", "Here it is.") }], both)).toBe(path);
+    expect(footedShortTranscript(shortAnswerScreen(prompt, "ok"), [...candidates, pasted], both)).toBeNull();
+  });
+
   it("reads nothing from a screen whose turn has not finished, nor from an earlier Codex above the header", () => {
     const screen = shortAnswerScreen(prompt, "ok").replace("  Worked for 1s • 7:05 PM", "");
     expect(footedShortTranscript(screen, candidates, owners)).toBeNull();
