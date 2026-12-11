@@ -1,0 +1,114 @@
+Red and green (recorded 2026-12-11 via dori heavy; no commit rewritten): the new POSIX tests on eab24b2b4e's bridge.ts, index.ts and server-options.ts, then on this change.
+== RED on parent (eab24b2b4)
+-   "between": "kept out",
++   "between": "taken",
+- Expected  - 1
++ Received  + 1
+(fail) holds the legacy state folder while its entry for older apps is there, though it is the server's own, when no lease of it is handed over [271.42ms]
+-   "after": 0,
+-   "keptOut": true,
++   "after": 1,
++   "keptOut": false,
+- Expected  - 2
++ Received  + 2
+(fail) keeps an entry for older apps it published, and removes it, when its guard is not let go of cleanly [45.50ms]
+-   "taken": true,
++   "taken": false,
+- Expected  - 1
++ Received  + 1
+(fail) lets go of the legacy state folder when its registration fails after the hold was taken [41.56ms]
+(pass) registers its bridge where the legacy folder is a link to this server's own state folder, which it holds [249.14ms]
+ 1 pass
+ 3 fail
+== GREEN
+ 39 pass
+ 0 fail
+EXIT 0
+
+On this commit: typecheck, lint, machines, routes, #6423's two files, the gate tests, the new tests 30 times:
+HEAD 152f10e29 fix(machines): skip the legacy folder's lease only
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+TESTS-EXIT 0
+ 1596 pass
+ 43 skip
+ 0 fail
+ 0 fail
+ 60 pass
+Release gates hold at 152f10e297662108545120c1cec35649598208ec.
+GATES-RC 0
+== new tests 30x
+ 0 fail
+ 210 pass
+EXIT 0
+
+winvm (the proof script and the Windows tests, this change and its parent): the Windows test of a failing lookup asserted its own premise and failed on both, as the lookup never fails there (removed in f59b91e646):
+INSTALL-EXIT 0
+sshd {"pid":6104,"port":59736}
+client {"client":{"ssh":"C:\\Windows\\System32\\OpenSSH\\ssh.exe","sftp":"C:\\Windows\\System32\\OpenSSH\\sftp.exe","keygen":"C:\\Windows\\System32\\OpenSSH\\ssh-keygen.exe"},"saysReady":false}
+CHANNEL {"plainPort":401,"openMs":289,"withToken":200,"withoutToken":401,"perRequestMs":82}
+SQUATTER [{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true}]
+CARRIER {"status":200,"sawHello":true,"sawToken":false,"sawBearer":false}
+REGISTRY-STRICT {"dacl":"protected=True S-1-5-18,S-1-5-32-544,S-1-5-21-1984017245-3788309751-3046433628-1000","safe":"read 1","userAce":"This PC's bridge registration at C:\\Users\\devswha\\AppData\\Local\\Temp\\ovis-profile-SBzUsb\\.ovis\\bridges is a link, or other users could change it, so Ovis d…
+MIGRATION {"registered":true,"strictInNewFolder":true,"oldEntryReplaced":true,"sameContent":true,"readByApp":"read 1"}
+cleanup "profile removed"
+REAL-PROFILE {"inspected":"win32-x64"}
+CMD-SHELL {"defaultShell":"cmd.exe","shell":"C:WINDOWSsystem32cmd.exe","inspected":"win32-x64","overLimit":"failed: �������� �ʹ� ��ϴ�?"}
+cleanup {"defaultShellRestored":"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"}
+sshd-stopped 6104
+WINVM-PROOF PASS
+SCRIPT-EXIT 0
+== GREEN windows tests: cannot be looked up|Security module|another account may read|creates the bridges' folder with a DACL|writes the Windows bridge launcher|own profile folder|replaces every entry|junction, creating nothing|6427|rule the app reads them with|only of the sockets asked for|migration…
+
+(pass) reads this account's own profile folder as Windows sets it, read-only entries included, and refuses a write right for another SID [2486.85ms]
+(pass) reads the old folder's registrations only as regular files, 16 KiB and a byte at most each, and only of the sockets asked for [645.28ms]
+(pass) starts a bridge only into a bridges folder of the account's own, writing nothing into one that is not (#6427) [3885.25ms]
+(pass) holds the profile folder and ~\.ovis to the rule the app reads them with, creating nothing below one another account may change [2118.73ms]
+(pass) refuses a ~\.ovis that is a junction, creating nothing where it points [641.02ms]
+(pass) replaces every entry of a bridges folder that was there before, an extra read entry another account would inherit included [2039.23ms]
+(pass) reads a registry whose Windows PowerShell cannot load the Security module (a PowerShell 7 module path first) [2103.88ms]
+error: expect(received).not.toBe(expected)
+Expected: not "looked up"
+(fail) registers in ~\.ovis\bridges when the legacy folder cannot be looked up, skipping only the entry for older apps [2359.75ms]
+(pass) refuses a bridges folder or a registration another account may read [3735.39ms]
+(pass) creates the bridges' folder with a DACL of this account, SYSTEM and Administrators alone, inheritance removed [1370.71ms]
+(pass) keeps the older releases' bridges in the migration junction's target, read without going through it (release QA 7c) [22.34ms]
+(pass) writes the Windows bridge launcher and reads startup status with migration junction=false [6800.54ms]
+(pass) writes the Windows bridge launcher and reads startup status with migration junction=true [6302.08ms]
+ 12 pass
+ 1 fail
+== GREEN again with PowerShell 7's modules first on PSModulePath (a hosted runner's condition)
+error: expect(received).not.toBe(expected)
+Expected: not "looked up"
+(fail) registers in ~\.ovis\bridges when the legacy folder cannot be looked up, skipping only the entry for older apps [1860.95ms]
+(fail) registers in ~\.ovis\bridges when the legacy folder cannot be looked up, skipping only the entry for older apps [1860.95ms]
+ 27 pass
+ 1 fail
+== RED windows tests on the parent's product code (apply 0)
+(pass) reads this account's own profile folder as Windows sets it, read-only entries included, and refuses a write right for another SID [1710.76ms]
+(pass) reads the old folder's registrations only as regular files, 16 KiB and a byte at most each, and only of the sockets asked for [858.36ms]
+(pass) starts a bridge only into a bridges folder of the account's own, writing nothing into one that is not (#6427) [2135.76ms]
+(pass) holds the profile folder and ~\.ovis to the rule the app reads them with, creating nothing below one another account may change [2537.16ms]
+(pass) refuses a ~\.ovis that is a junction, creating nothing where it points [630.42ms]
+(pass) replaces every entry of a bridges folder that was there before, an extra read entry another account would inherit included [1829.77ms]
+(pass) reads a registry whose Windows PowerShell cannot load the Security module (a PowerShell 7 module path first) [1734.79ms]
+error: expect(received).not.toBe(expected)
+Expected: not "looked up"
+(fail) registers in ~\.ovis\bridges when the legacy folder cannot be looked up, skipping only the entry for older apps [1673.83ms]
+(pass) refuses a bridges folder or a registration another account may read [3192.81ms]
+(pass) creates the bridges' folder with a DACL of this account, SYSTEM and Administrators alone, inheritance removed [1101.61ms]
+(pass) keeps the older releases' bridges in the migration junction's target, read without going through it (release QA 7c) [4.73ms]
+(pass) writes the Windows bridge launcher and reads startup status with migration junction=false [4488.68ms]
+(pass) writes the Windows bridge launcher and reads startup status with migration junction=true [4908.23ms]
+ 12 pass
+ 1 fail
+== RED again with PowerShell 7's modules first on PSModulePath
+(fail) registers in ~\.ovis\bridges when the legacy folder cannot be looked up, skipping only the entry for older apps [1724.21ms]
+(fail) registers in ~\.ovis\bridges when the legacy folder cannot be looked up, skipping only the entry for older apps [1724.21ms]
+ 27 pass
+ 1 fail
+CLONE-REMOVED True C:\Users\devswha\AppData\Local\Temp\ovis-proof-65247c36
+
+EXIT 1
