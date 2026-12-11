@@ -105,4 +105,4 @@ export function tunnelRelays(relays: Relay[], serve: (remotePort: number) => Rel
 }
 
 /** a registration as the PC's registry read sends it (remote-host.ts parseDescriptors): BODY and its JSON in base64 */
-export const registryLine = (descriptor: object): string => `BODY ${Buffer.from(JSON.stringify(descriptor)).toString("base64")}`;
+export const registryLine = (descriptor: object, path = "/home/fixture/.ovis/bridges/a1.json"): string => `BODY ${path} ${Buffer.from(JSON.stringify(descriptor)).toString("base64")}`;

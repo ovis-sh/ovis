@@ -146,11 +146,12 @@ export interface RemoteHost {
  * group or other account. On Linux that mode rule is the whole proof, since a POSIX ACL grants named accounts no more than
  * its mask, the group bits; an NFSv4 mount, whose ACLs follow no mode bits, is refused. On macOS, whose ACLs grant rights
  * whatever the mode, ls -led must answer and its ACL give no one but the owner a right that changes the path (MACOS_ACL;
- * an @ is extended attributes, not rights). A missing ~/.ovis or bridges folder is an
- * empty registry only where its checked folder can be read (ovis_absent); anything that cannot be checked is refused. Each
+ * an @ is extended attributes, not rights). A missing ~/.ovis or bridges folder is an empty registry only where the folder
+ * above it can be listed and its listing has no such name (ovis_absent); a bridges folder that cannot be listed, a home
+ * folder that is itself a link, and anything else that cannot be checked are refused. Each
  * registration is opened once (fd 3) under the resolved path, its open file's device, inode, mode and owner read the way
  * each platform reads an open file (ovis_fdstat), and read from it only while its path names that same file, its body
- * sent as BODY <base64>, 16 KiB at most. The first path refused is printed as \`UNSAFE <path>\` (\`HOMEUNSAFE <path>\` for
+ * sent as BODY <path> <base64>, 16 KiB at most (one larger, or not a registration, is refused with its path). The first path refused is printed as \`UNSAFE <path>\` (\`HOMEUNSAFE <path>\` for
  * the home folder), and nothing after it is read.
  */
 /**
@@ -167,18 +168,19 @@ ovis_pathstat() { if test "$ovis_os" = Darwin; then stat -f '%d:%i %Lp %u' "$1" 
 ovis_fdstat() { if test "$ovis_os" = Darwin; then stat -f '%d:%i %Lp %u' <&3 2>/dev/null; else stat -L -c '%d:%i %a %u' /dev/fd/3 2>/dev/null; fi; }
 ovis_acl() { if test "$ovis_os" = Darwin; then ls -led "$1" 2>/dev/null | awk '${MACOS_ACL}'; return $?; fi; ovis_t=$(awk -v p="$1" '{ for (i = 7; i <= NF; i++) if ($i == "-") { t = $(i + 1); break } m = $5; if ((p == m || index(p, (m == "/" ? "/" : m "/")) == 1) && length(m) >= best) { best = length(m); ty = t } } END { print ty }' /proc/self/mountinfo 2>/dev/null); test -n "$ovis_t" && test "$ovis_t" != nfs4; }
 ovis_ok() { set -- $1 "$2"; test $# = 4 || return 1; case "$1" in [0-9]*:[0-9]*) ;; *) return 1;; esac; case "$1$2$3" in *[!0-9:]*) return 1;; esac; test "$3" = "$ovis_uid" || test "$3" = 0 || return 1; case "$2" in *[2367][0-7]|*[2367]) return 1;; esac; ovis_acl "$4"; }
-ovis_absent() { test -r "$1" && test -x "$1"; }
+ovis_absent() { ovis_l=$(ls -A "$1" 2>/dev/null) || return 1; ! printf '%s\n' "$ovis_l" | grep -qxF "$2"; }
 ovis_unsafe() { printf 'UNSAFE %s\n' "$1"; ovis_stop=1; }
-ovis_read() { ovis_b=$(ovis_fdstat); ovis_a=$(ovis_pathstat "$1"); test -n "$ovis_a" && test "$(printf '%s' "$ovis_a" | cut -d ' ' -f 1)" = "$(printf '%s' "$ovis_b" | cut -d ' ' -f 1)" || return 1; ovis_ok "$ovis_b" "$1" || return 1; printf 'BODY %s\n' "$(head -c 16385 <&3 | base64 | tr -d '\n')"; }
+ovis_read() { ovis_b=$(ovis_fdstat); ovis_a=$(ovis_pathstat "$1"); test -n "$ovis_a" && test "$(printf '%s' "$ovis_a" | cut -d ' ' -f 1)" = "$(printf '%s' "$ovis_b" | cut -d ' ' -f 1)" || return 1; ovis_ok "$ovis_b" "$1" || return 1; printf 'BODY %s %s\n' "$1" "$(head -c 16385 <&3 | base64 | tr -d '\n')"; }
 ovis_home=$(cd -P "$HOME" 2>/dev/null && pwd -P)
-if test -z "$ovis_home"; then ovis_unsafe "$HOME"
+if test -L "\${HOME%/}" || test -z "$ovis_home"; then ovis_unsafe "$HOME"
 elif ! ovis_ok "$(ovis_pathstat "$ovis_home")" "$ovis_home"; then printf 'HOMEUNSAFE %s\n' "$ovis_home"; ovis_stop=1
-else ovis_p=$ovis_home; for ovis_c in .ovis bridges; do ovis_q="$ovis_p/$ovis_c"; if test -L "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; if ! test -e "$ovis_q"; then ovis_absent "$ovis_p" || ovis_unsafe "$ovis_q"; ovis_stop=1; break; fi; if ! test -d "$ovis_q" || ! ovis_ok "$(ovis_pathstat "$ovis_q")" "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; ovis_p=$ovis_q; done
+else ovis_p=$ovis_home; for ovis_c in .ovis bridges; do ovis_q="$ovis_p/$ovis_c"; if test -L "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; if ! test -e "$ovis_q"; then ovis_absent "$ovis_p" "$ovis_c" || ovis_unsafe "$ovis_q"; ovis_stop=1; break; fi; if ! test -d "$ovis_q" || ! ovis_ok "$(ovis_pathstat "$ovis_q")" "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; ovis_p=$ovis_q; done
+  if test -z "$ovis_stop" && ! ls -A "$ovis_p" >/dev/null 2>&1; then ovis_unsafe "$ovis_p"; fi
   if test -z "$ovis_stop"; then for ovis_f in "$ovis_p/"*.json; do test -e "$ovis_f" || test -L "$ovis_f" || continue; if test -L "$ovis_f" || ! test -f "$ovis_f"; then ovis_unsafe "$ovis_f"; break; fi; ovis_read "$ovis_f" 3<"$ovis_f" || { ovis_unsafe "$ovis_f"; break; }; done; fi
 fi`;
 
 /** the old folder's registrations with today's checks (a file, not a link), for the fallback alone */
-const POSIX_LEGACY = String.raw`for f in "$HOME/.config/herdr-web-ui/bridges/"*.json; do test -f "$f" && test ! -L "$f" || continue; printf 'BODY %s\n' "$(head -c 16385 "$f" | base64 | tr -d '\n')"; done`;
+const POSIX_LEGACY = String.raw`for f in "$HOME/.config/herdr-web-ui/bridges/"*.json; do test -f "$f" && test ! -L "$f" || continue; printf 'BODY %s %s\n' "$f" "$(head -c 16385 "$f" | base64 | tr -d '\n')"; done`;
 
 const DISCOVERY_OUTPUT_BYTES = 256 * 1024;
 
@@ -192,7 +194,7 @@ function identityLines(lines: string[]): Pick<HostInspection, "hostKeys" | "logi
 const REGISTRATION_BYTES = 16 * 1024;
 
 /**
- * The registrations a registry read sent (BODY <base64>), or the refusal it printed: a home folder others may change
+ * The registrations a registry read sent (BODY <path> <base64>), or the refusal it printed: a home folder others may change
  * (HomeUnsafe), or a path that is a link, another account's or writable by one (RegistryUnsafe). Bodies only ever come
  * base64-encoded, so no line of one can pass for a status line.
  */
@@ -201,22 +203,31 @@ function parseDescriptors(lines: string[]): BridgeDescriptor[] {
   if (home) throw new HomeUnsafe(home);
   const unsafe = lines.find((line) => line.startsWith("UNSAFE "))?.slice(7).trim();
   if (unsafe) throw new RegistryUnsafe(unsafe);
-  // a registration in the strict folder never passes for one of the old folder's
-  return bodies(lines).map((descriptor) => { delete descriptor.legacy; return descriptor; });
+  // one there that is too big or not a registration is refused with its path: an older one must never stand in for it.
+  // A registration in the strict folder never passes for one of the old folder's.
+  return bodies(lines).map(({ path, descriptor }) => {
+    if (!descriptor) throw new RegistryUnsafe(path);
+    delete descriptor.legacy;
+    return descriptor;
+  });
 }
-/** The registrations of the old folder (legacyDescriptors), each marked as read from there. */
+/** The registrations of the old folder (legacyDescriptors), each marked as read from there; one that does not parse is left out, as before. */
 function parseLegacy(lines: string[]): BridgeDescriptor[] {
-  return bodies(lines).map((descriptor) => ({ ...descriptor, legacy: true as const }));
+  return bodies(lines).flatMap(({ descriptor }) => descriptor ? [{ ...descriptor, legacy: true as const }] : []);
 }
-function bodies(lines: string[]): BridgeDescriptor[] {
+/** Each `BODY <path> <base64>` line: the registration it carries, or null for one too big or not a JSON object. */
+function bodies(lines: string[]): { path: string; descriptor: BridgeDescriptor | null }[] {
   return lines.flatMap((line) => {
     if (!line.startsWith("BODY ")) return [];
-    const bytes = Buffer.from(line.slice(5).trim(), "base64");
-    if (bytes.byteLength > REGISTRATION_BYTES) return [];
+    // the base64 is the last field, empty for an empty file: the space before it stays
+    const rest = line.slice(5).replace(/\r$/, ""), at = rest.lastIndexOf(" ");
+    const path = at < 0 ? "" : rest.slice(0, at);
+    const bytes = Buffer.from(at < 0 ? rest : rest.slice(at + 1), "base64");
+    if (bytes.byteLength > REGISTRATION_BYTES) return [{ path, descriptor: null }];
     try {
       const descriptor: unknown = JSON.parse(bytes.toString("utf8"));
-      return descriptor && typeof descriptor === "object" ? [descriptor as BridgeDescriptor] : [];
-    } catch { return []; }
+      return [{ path, descriptor: descriptor && typeof descriptor === "object" && !Array.isArray(descriptor) ? descriptor as BridgeDescriptor : null }];
+    } catch { return [{ path, descriptor: null }]; }
   });
 }
 
@@ -339,7 +350,7 @@ export const WINDOWS_REGISTRY = `$(
 // system language. A missing ~\.ovis or bridges folder is an empty registry
 // only when Get-Item says so (ItemNotFoundException) below a folder that passed; any other error reading an item, its ACL
 // or the folder's list refuses that path. Each registration is opened once, without delete sharing so it cannot be
-// swapped while open, its ACL checked and its bytes read through that handle, 16 KiB at most, sent as BODY <base64>. The
+// swapped while open, its ACL checked and its bytes read through that handle, 16 KiB at most, sent as BODY <path> <base64>. The
 // script stays short: it goes on cmd.exe's command line (8191 characters) when that is the account's shell.
 const WINDOWS_DESCRIPTORS = `$ovisMe=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$ovisO=@($ovisMe,'S-1-5-18','S-1-5-32-544')
 $ovisT=[Security.Principal.SecurityIdentifier]
@@ -347,10 +358,10 @@ function Test-OvisOwnerOnly($a,$x){if($ovisO -notcontains $a.GetOwner($ovisT).Va
 function Get-OvisState($p,$x){try{$i=Get-Item -LiteralPath $p -Force -ea Stop}catch [Management.Automation.ItemNotFoundException]{return 'absent'}catch{return 'unsafe'};try{if($i.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'unsafe'};if(Test-OvisOwnerOnly (Get-Acl -LiteralPath $p -ea Stop) $x){'ok'}else{'unsafe'}}catch{'unsafe'}}
 $ovisP=$env:USERPROFILE;$ovisDir=$null
 foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c};$s=Get-OvisState $ovisP ($c -eq 'bridges');if($s -eq 'absent' -and $c){break};if($s -ne 'ok'){Write-Output "UNSAFE $ovisP";break};if($c -eq 'bridges'){$ovisDir=$ovisP}}
-if($ovisDir){try{$fl=@(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force -ea Stop)}catch{$fl=@();Write-Output "UNSAFE $ovisDir"};foreach($f in $fl){$b=$null;$fs=$null;try{if(-not($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){$fs=[IO.File]::Open($f.FullName,'Open','Read','Read');if(Test-OvisOwnerOnly $fs.GetAccessControl() 1){$n=[Math]::Min($fs.Length,16385);$b=New-Object byte[] $n;[void]$fs.Read($b,0,$n)}}}catch{$b=$null}finally{if($fs){$fs.Dispose()}};if($null -eq $b){Write-Output "UNSAFE $($f.FullName)";break};Write-Output ('BODY '+[Convert]::ToBase64String($b))}};Write-Output ''`;
+if($ovisDir){try{$fl=@(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force -ea Stop)}catch{$fl=@();Write-Output "UNSAFE $ovisDir"};foreach($f in $fl){$b=$null;$fs=$null;try{if(-not($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){$fs=[IO.File]::Open($f.FullName,'Open','Read','Read');if(Test-OvisOwnerOnly $fs.GetAccessControl() 1){$n=[Math]::Min($fs.Length,16385);$b=New-Object byte[] $n;[void]$fs.Read($b,0,$n)}}}catch{$b=$null}finally{if($fs){$fs.Dispose()}};if($null -eq $b){Write-Output "UNSAFE $($f.FullName)";break};Write-Output ('BODY '+$f.FullName+' '+[Convert]::ToBase64String($b))}};Write-Output ''`;
 
 /** the old folder's registrations with today's checks (a file), for the fallback alone */
-const WINDOWS_LEGACY = `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json | ForEach-Object { Write-Output ('BODY ' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))) } }; Write-Output ''`;
+const WINDOWS_LEGACY = `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json | ForEach-Object { Write-Output ('BODY ' + $_.FullName + ' ' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))) } }; Write-Output ''`;
 
 export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice">> = {
   kind: "windows",

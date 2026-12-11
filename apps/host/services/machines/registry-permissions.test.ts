@@ -97,6 +97,38 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     expect(await read(ovis.home)).toBe(registryUnsafe(ovis.ovis));
   });
 
+  it("refuses a home folder that is itself a link, naming it", async () => {
+    const { home } = pc();
+    const link = `${home}-link`;
+    symlinkSync(home, link);
+    homes.push(link);
+    expect(await read(link)).toBe(registryUnsafe(link));
+  });
+
+  it.skipIf(process.getuid?.() === 0)("refuses a bridges folder whose listing cannot be read, never taking it for empty", async () => {
+    const { home, bridges } = pc();
+    chmodSync(bridges, 0o300);
+    try { expect(await read(home)).toBe(registryUnsafe(bridges)); } finally { chmodSync(bridges, 0o700); }
+  });
+
+  it("refuses a registration too big or not a registration, naming it, so no older one stands in for it", async () => {
+    const big = pc();
+    writeFileSync(big.file, "x".repeat(16 * 1024 + 1), { mode: 0o600 });
+    expect(await read(big.home)).toBe(registryUnsafe(big.file));
+    const corrupt = pc();
+    writeFileSync(corrupt.file, "{\"port\": 31020, \"tok", { mode: 0o600 });
+    expect(await read(corrupt.home)).toBe(registryUnsafe(corrupt.file));
+    const empty = pc();
+    writeFileSync(empty.file, "", { mode: 0o600 });
+    expect(await read(empty.home)).toBe(registryUnsafe(empty.file));
+  });
+
+  it("takes a readable, empty bridges folder for an empty registry", async () => {
+    const { home, file } = pc();
+    rmSync(file);
+    expect(await read(home)).toEqual([]);
+  });
+
   it("takes a ~/.ovis or bridges folder that is confirmed missing for an empty registry", async () => {
     const none = pc();
     rmSync(none.ovis, { recursive: true });
