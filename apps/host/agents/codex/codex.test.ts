@@ -1249,7 +1249,7 @@ describe("Codex native call id and state", () => {
   });
 
   it("append and full poll replacement preserve call id and update or omit state", async () => {
-    const { createCodexTranscriptParser } = await import("./codex.ts");
+    const { createCodexTranscriptParser } = await import("./codex-transcript-parser.ts");
     const parser = createCodexTranscriptParser();
     const first = jsonl(message("user", "Plan"), plan("call_a"), plan("call_b"));
     parser.write(first);
@@ -1270,7 +1270,7 @@ describe("Codex native call id and state", () => {
 
 describe("incremental Codex records", () => {
   it("pairs citation-bearing answers across writes and previews without changing earlier snapshots", async () => {
-    const { createCodexTranscriptParser } = await import("./codex.ts");
+    const { createCodexTranscriptParser } = await import("./codex-transcript-parser.ts");
     const parser = createCodexTranscriptParser();
     const text = "Match `<oai-mem-citation>` literally.\nThe answer continues.";
     parser.write(jsonl(event({ type: "agent_message", message: text })));
@@ -1285,7 +1285,7 @@ describe("incremental Codex records", () => {
   });
 
   it("pairs duplicates and tool results across writes without mutating earlier snapshots", async () => {
-    const { createCodexTranscriptParser } = await import("./codex.ts");
+    const { createCodexTranscriptParser } = await import("./codex-transcript-parser.ts");
     const parser = createCodexTranscriptParser();
     const first = jsonl(event({ type: "task_started" }), message("user", "Inspect"), item({ type: "function_call", call_id: "long", name: "exec_command", arguments: '{"cmd":"pwd"}' }));
     parser.write(first);
