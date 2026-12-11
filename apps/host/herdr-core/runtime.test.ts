@@ -8,6 +8,7 @@ import { capabilities, HERDR, HERDR_CORE } from "../runtime/capabilities.ts";
 import { socketAddress } from "../herdr/legacy/socket.ts";
 import { finishHerdrIdentity } from "../panes/finishes.ts";
 import { FakeHcCore, FEATURES_0_1_18 } from "../../../packages/hc/core.fake.ts";
+import { userTerminalEnv } from "./terminal-env.ts";
 import { holdStateFolder } from "../platform/state-folder.ts";
 
 /** this PC's agents are not read here: herdr-core starts without them */
@@ -538,7 +539,9 @@ it.skipIf(platform !== "linux")("restarts nothing when the core it checked is re
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-replaced-"));
   const previous = { OVIS_HC_ENV: process.env["OVIS_HC_ENV"], OVIS_DESKTOP_APP: process.env["OVIS_DESKTOP_APP"], OVIS_APP_SESSION_FILE: process.env["OVIS_APP_SESSION_FILE"] };
   let fakeCore: Bun.Subprocess<"ignore", "pipe", "inherit"> | null = null;
+  let open = (_env: Record<string, string>) => {};
   cleanup = () => {
+    open({});
     for (const [name, value] of Object.entries(previous)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
     if (fakeCore !== null && fakeCore.exitCode === null) fakeCore.kill("SIGKILL");
     rmSync(dir, { recursive: true, force: true });
@@ -546,40 +549,53 @@ it.skipIf(platform !== "linux")("restarts nothing when the core it checked is re
   for (const sub of ["home", "config", join("run", "herdr-core")]) mkdirSync(join(dir, sub), { recursive: true, mode: 0o700 });
   const socket = join(dir, "run", "herdr-core", "ovis.sock");
   const place = { HOME: join(dir, "home"), HC_SESSION: "ovis", XDG_RUNTIME_DIR: join(dir, "run"), XDG_CONFIG_HOME: join(dir, "config") };
-  // a core of session ovis that keeps handing its terminals an agent's NO_COLOR; once it answered the server's read of its
-  // environment, it is replaced at the same socket by another core that would take a restart, and both say on SIGTERM
-  // which calls they were sent
+  // a core of session ovis that keeps handing its terminals an agent's NO_COLOR; on SIGUSR1 another core that would take a
+  // restart replaces it at the same socket, and on SIGTERM both say which calls they were sent
   const script = join(dir, "core.ts");
   writeFileSync(script, [
     `import { FakeHcCore, FEATURES_0_1_18 } from ${JSON.stringify(join(import.meta.dir, "..", "..", "..", "packages", "hc", "core.fake.ts"))};`,
     `const stdout = Buffer.from("PATH=/usr/bin:/bin\\0NO_COLOR=1\\0").toString("base64");`,
-    `const options = { pid: process.pid, features: [...FEATURES_0_1_18, "restart_environment"] };`,
-    `const next = new FakeHcCore({ ...options, exec: () => ({ code: 0, ms: 1, stderr: "", stdout, timed_out: false, truncated: false }) });`,
-    `const first = new FakeHcCore({ ...options, exec: () => { setImmediate(() => { void first.close().then(() => next.listen(process.env.HC_SOCKET!)); }); return { code: 0, ms: 1, stderr: "", stdout, timed_out: false, truncated: false }; } });`,
+    `const options = { pid: process.pid, features: [...FEATURES_0_1_18, "restart_environment"], exec: () => ({ code: 0, ms: 1, stderr: "", stdout, timed_out: false, truncated: false }) };`,
+    `const first = new FakeHcCore(options);`,
+    `const next = new FakeHcCore(options);`,
     `await first.listen(process.env.HC_SOCKET!);`,
+    `process.on("SIGUSR1", () => { void first.close().then(() => next.listen(process.env.HC_SOCKET!)).then(() => console.log("replaced")); });`,
     `process.on("SIGTERM", () => process.stdout.write(JSON.stringify([...first.calls(), ...next.calls()].map((call) => call.method)) + "\\n", () => process.exit(0)));`,
     `console.log("up");`,
   ].join("\n"));
   fakeCore = Bun.spawn([process.execPath, script], { env: { PATH: process.env["PATH"], ...place, HC_SOCKET: socket }, stdin: "ignore", stdout: "pipe", stderr: "inherit" });
   const lines = fakeCore.stdout.getReader();
-  expect(new TextDecoder().decode((await lines.read()).value)).toBe("up\n");
+  const said = async () => new TextDecoder().decode((await lines.read()).value);
+  expect(await said()).toBe("up\n");
   const bridge = join(dir, "bridge.ts");
   writeFileSync(bridge, "const socket = await Bun.connect({ unix: process.env.HC_SOCKET!, socket: { data(_, bytes) { process.stdout.write(bytes); }, close() { process.exit(0); } } });\nfor await (const chunk of Bun.stdin.stream()) socket.write(chunk);\nsocket.end();\n");
   const bin = join(dir, "hc");
   writeFileSync(bin, `#!/bin/sh\nif [ "$1" = --version ]; then echo 'hc 0.1.23'; exit 0; fi\nexec '${process.execPath}' '${bridge}'\n`, { mode: 0o755 });
   const file = join(dir, "hc-session");
   writeFileSync(file, "ovis\n");
+  const env = { ...place, SHELL: "/bin/sh", HC_SOCKET: socket };
   process.env["OVIS_RUNTIME"] = "herdr-core";
   process.env["OVIS_DESKTOP_APP"] = "1";
   process.env["OVIS_APP_SESSION_FILE"] = file;
-  process.env["OVIS_HC_ENV"] = JSON.stringify({ ...place, SHELL: "/bin/sh", HC_SOCKET: socket });
-  const adapter = await startRuntime(join(dir, "state"), noAgents, async () => ({ bin, version: "0.1.23" }));
+  process.env["OVIS_HC_ENV"] = JSON.stringify(env);
+  // the login read the fix uses, read first; this start's own read waits until the core was replaced
+  await userTerminalEnv({ ...process.env, ...env });
+  const reading = new Promise<Record<string, string>>((resolve) => { open = resolve; });
+  const adapter = await startRuntime(join(dir, "state"), noAgents, async () => ({ bin, version: "0.1.23" }), () => reading);
   if (!adapter) throw new Error("runtime did not start");
-  try { await coreEnvironmentSettled(); } finally { await adapter.stop(); }
+  try {
+    fakeCore.kill("SIGUSR1");
+    expect(await said()).toBe("replaced\n");
+    // the server's connection has given up the checked core's line and reaches the one that took its place
+    for (let attempt = 0; ; attempt++) {
+      try { await coreConnection().call("server.status", {}, 2_000); break; } catch (error) { if (attempt === 20) throw error; }
+    }
+    open({});
+    await coreEnvironmentSettled();
+  } finally { await adapter.stop(); }
   fakeCore.kill("SIGTERM");
-  const said = (await lines.read()).value;
+  const calls = JSON.parse(await said()) as string[];
   await fakeCore.exited;
-  const calls = JSON.parse(new TextDecoder().decode(said)) as string[];
   expect(calls.filter((method) => method === "server.restart")).toEqual([]);
 });
 

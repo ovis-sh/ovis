@@ -317,7 +317,8 @@ describe("installCore", () => {
     log.end();
   });
 
-  // a folder its owner may not change stands in for an installation Windows holds in use; root may change any
+  // a set before that cannot be cleared (a file in a folder its owner may not change) stands in for files Windows holds in
+  // use, so the switch fails; root may change any folder
   it.skipIf(!posix || process.getuid?.() === 0)("leaves every old file usable, its ConPTY too, when the set cannot be switched", async () => {
     const root = tempDir();
     const bundled = fakeHc(join(root, "bundle"), "0.1.18");
@@ -327,13 +328,15 @@ describe("installCore", () => {
     const before = readFileSync(installed, "utf8");
     mkdirSync(join(root, "data", "bin", "conpty"));
     writeFileSync(join(root, "data", "bin", "conpty", "conpty.dll"), "old");
-    chmodSync(join(root, "data", "bin"), 0o555);
+    mkdirSync(join(root, "data", "bin.prev", "held"), { recursive: true });
+    writeFileSync(join(root, "data", "bin.prev", "held", "OpenConsole.exe"), "in use");
+    chmodSync(join(root, "data", "bin.prev", "held"), 0o555);
     const log = openLog(join(root, "ovis.log"));
     try {
       expect(await installCore(bundled, join(root, "data", "bin"), appEnv(root), log)).toBe(installed);
       expect({ installed: readFileSync(installed, "utf8"), conpty: readFileSync(join(root, "data", "bin", "conpty", "conpty.dll"), "utf8") }).toEqual({ installed: before, conpty: "old" });
     } finally {
-      chmodSync(join(root, "data", "bin"), 0o755);
+      chmodSync(join(root, "data", "bin.prev", "held"), 0o755);
       log.end();
     }
   });
