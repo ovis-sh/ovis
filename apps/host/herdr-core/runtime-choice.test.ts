@@ -145,19 +145,25 @@ it("takes OVIS_RUNTIME first, then the choice saved in Settings, then the PC's f
   expect(await chooseRuntime({ stateDir: state, port: 7, env, home, platform: "linux", find })).toMatchObject({ runtime: "herdr", source: "detected" });
 });
 
-it("takes the default the installer recorded over the PC's traces, which Settings can change and a saved choice overrides", async () => {
+it("keeps a PC an install set up on herdr-core there after herdr's TUI appears, unlocked, until Settings switches it", async () => {
   const { home, state, env, touch } = scratch();
-  // herdr's TUI installed after the installer picked herdr-core: the recorded default stays
+  const find = async () => core;
+  // what install.sh saves on a fresh PC it set up on herdr-core: Settings' own choice, which every server reads
+  saveRuntime(state, 7, { runtime: "herdr-core", previous: null });
+  touch(join(home, ".config", "herdr", "config.toml"));
+  expect(await chooseRuntime({ stateDir: state, port: 7, env, home, platform: "linux", find })).toMatchObject({ runtime: "herdr-core", source: "saved" });
+  expect(runtimeLock({ ...env, OVIS_MANAGED: "1", OVIS_RUNTIME_SWITCH: "1" }, "linux", undefined, true)).toBeNull();
+  saveRuntime(state, 7, { runtime: "herdr", previous: "herdr-core" });
+  expect(await chooseRuntime({ stateDir: state, port: 7, env, home, platform: "linux", find })).toMatchObject({ runtime: "herdr", source: "saved" });
+});
+
+it("takes no runtime from a setting the installer could write, on Windows or elsewhere", async () => {
+  const { home, state, env, touch } = scratch();
   touch(join(home, ".config", "herdr", "config.toml"));
   const start = { ...env, OVIS_DEFAULT_RUNTIME: "herdr-core" };
-  const find = async () => core;
-  expect(await chooseRuntime({ stateDir: state, port: 7, env: start, home, platform: "linux", find })).toMatchObject({ runtime: "herdr-core", source: "detected", detected: "herdr-core" });
-  expect(runtimeLock({ ...start, OVIS_MANAGED: "1", OVIS_RUNTIME_SWITCH: "1" }, "linux", undefined, true)).toBeNull();
-  saveRuntime(state, 7, { runtime: "herdr", previous: "herdr-core" });
-  const switched = await chooseRuntime({ stateDir: state, port: 7, env: start, home, platform: "linux", find });
-  expect(switched).toMatchObject({ runtime: "herdr", source: "saved" });
-  expect(await switched.detected).toBe("herdr-core");
-  await expect(chooseRuntime({ stateDir: state, port: 8, env: { ...env, OVIS_DEFAULT_RUNTIME: "tmux" }, home, platform: "linux", find })).rejects.toThrow(/OVIS_DEFAULT_RUNTIME=tmux/);
+  for (const platform of ["linux", "win32"] as const) {
+    expect(await chooseRuntime({ stateDir: state, port: 7, env: start, home, platform, find: async () => core })).toMatchObject({ runtime: "herdr", source: "detected" });
+  }
 });
 
 it("keeps each port's choice to itself, and a failed switch from the PC's facts goes back to the facts", async () => {
