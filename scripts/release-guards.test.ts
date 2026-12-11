@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { BUNDLE_PLATFORMS, BUNDLE_WORKFLOW, bundleInput, bunPins, bundleProblems, check, DEPLOYED_FILE, gatesAt, type Get, manifestUrl, publishedProblems, releaseCheck, WORKER_SOURCES, workerFingerprint, workerProblems } from "./release-guards.ts";
@@ -264,6 +264,19 @@ describe("gatesAt", () => {
     const { dir, firstHalf, both } = history();
     expect(gatesAt(dir, firstHalf, ["host"])).toEqual([MISSING]);
     expect(gatesAt(dir, both, ["host"])).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a gate path that is a symlink in the commit, or under one, which a checkout would follow", () => {
+    const { dir, commit } = history();
+    // host.ts links to real.ts, which holds the marker: git show would return the link's target path instead
+    rmSync(join(dir, "host.ts"));
+    symlinkSync("real.ts", join(dir, "host.ts"));
+    const linked = commit({ [GATES_FILE]: gateFile(), "real.ts": "SENDS" });
+    expect(() => gatesAt(dir, linked, ["host"])).toThrow(`host.ts at ${linked} is a symlink`);
+    // lib links to src: lib/host.ts is in no tree, yet a checkout reads src/host.ts through it
+    symlinkSync("src", join(dir, "lib"));
+    const under = commit({ [GATES_FILE]: gateFile().replace('"host.ts"', '"lib/host.ts"'), "src/host.ts": "SENDS" });
+    expect(() => gatesAt(dir, under, ["host"])).toThrow(`lib at ${under} is a symlink`);
   });
 
   it("blocks every kind with a gate that names none", () => {

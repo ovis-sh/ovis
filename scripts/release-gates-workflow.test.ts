@@ -113,6 +113,13 @@ describe("publishing workflows check the release gates on the commit they publis
     expect([file, COVERED[file]!.why, COVERED[file]!.holds(parseWorkflow(join(dir, file)), readFileSync(join(dir, file), "utf8"))]).toEqual([file, COVERED[file]!.why, true]);
   });
 
+  it("names as write jobs those whose own permissions, else their workflow's, else the repository default, can publish", () => {
+    const workflow = (permissions: Workflow["permissions"]): Workflow => ({ on: {}, ...(permissions && { permissions }), jobs: { inherits: {}, reads: { permissions: { contents: "read" } }, writes: { permissions: { contents: "write" } } } });
+    expect(writeJobs(workflow({ contents: "write" }))).toEqual(["inherits", "writes"]);
+    expect(writeJobs(workflow(undefined))).toEqual(["inherits", "writes"]);
+    expect(writeJobs(workflow({ contents: "read" }))).toEqual(["writes"]);
+  });
+
   it("counts a publishing write at the workflow's level as well as a job's, and no permissions as the repository default", () => {
     for (const permissions of [undefined, { contents: "write" }, { pages: "write" }, { packages: "write" }, { deployments: "write" }, { contents: "Write" }, "write-all", "${{ vars.P }}"]) expect([permissions, canPublish(permissions)]).toEqual([permissions, true]);
     for (const permissions of [{ contents: "read" }, { issues: "write", contents: "read" }, { "id-token": "write", attestations: "write" }, "read-all", {}]) expect([permissions, canPublish(permissions)]).toEqual([permissions, false]);
