@@ -29,18 +29,55 @@ const GATED: Record<string, { job: string; published: (workflow: Workflow) => st
   "remote-bundles.yml": { job: "ssh", published: () => "${{ github.sha }}", kinds: "host,bridge" },
   "relay-deploy.yml": { job: "gates", published: (workflow) => checkoutRef(workflow.jobs["deploy"]!), kinds: "relay" },
 };
-/** Publishing workflows that only publish what passed the release check, and why. */
-const COVERED: Record<string, string> = {
-  "release.yml": "its preflight runs --release, the strict check, on the commit it tags",
-  "desktop.yml": "attaches only to a published vX.Y.Z release, built from that tag",
-  "desktop-rollout.yml": "changes the feed share of a published release, building nothing",
-  "pty-sidecar-attach.yml": "attaches only to a published vX.Y.Z release, built from that tag",
-};
 // a release or Pages write token, or a deploy by command (a Cloudflare token comes from a secret, not a permission)
 const DEPLOYS = /gh release (?:create|upload|edit)\b|\bwrangler\S* (?:pages )?deploy\b|actions\/deploy-pages@/;
-const publishes = (file: string): boolean =>
-  DEPLOYS.test(readFileSync(join(dir, file), "utf8")) ||
-  Object.values(parseWorkflow(join(dir, file)).jobs).some((job) => job.permissions?.["contents"] === "write" || job.permissions?.["pages"] === "write");
+const PUBLISH_SCOPES = ["contents", "pages", "packages", "deployments"];
+/** Whether a permissions value can publish: a publishing scope that is not read or none, write-all, any other string, or none set (the repository default). */
+const canPublish = (permissions: unknown): boolean =>
+  permissions === undefined || (typeof permissions === "object" && permissions !== null
+    ? Object.entries(permissions).some(([scope, access]) => PUBLISH_SCOPES.includes(scope) && access !== "read" && access !== "none")
+    : permissions !== "read-all");
+const writeJobs = (workflow: Workflow): string[] => Object.keys(workflow.jobs).filter((id) => workflow.jobs[id]!.permissions !== undefined && canPublish(workflow.jobs[id]!.permissions));
+const publishes = (file: string): boolean => {
+  const workflow = parseWorkflow(join(dir, file));
+  return DEPLOYS.test(readFileSync(join(dir, file), "utf8")) || canPublish(workflow.permissions) || writeJobs(workflow).length > 0;
+};
+const runs = (job: Job | undefined, text: string): boolean => (job?.steps ?? []).some((step) => step.run?.includes(text) ?? false);
+
+/** Publishing workflows that only publish what passed the release check: why, and the condition in the file that makes it so. */
+const COVERED: Record<string, { why: string; holds: (workflow: Workflow, text: string) => boolean }> = {
+  "release.yml": {
+    why: "its preflight runs the strict check, --release, and every job that publishes waits for it",
+    holds: (workflow) => runs(workflow.jobs["preflight"], 'bun scripts/release-guards.ts --release "$RELEASE_VERSION"') &&
+      Object.keys(workflow.jobs).filter((id) => !readOnly(workflow, workflow.jobs[id]!)).every((id) => waitsFor(workflow, id, "preflight")),
+  },
+  "desktop.yml": {
+    why: "attaches only with a vX.Y.Z tag, the files built from refs/tags/<tag>",
+    holds: (workflow) => {
+      const { build, feed } = workflow.jobs;
+      return JSON.stringify(writeJobs(workflow)) === '["attach"]' && waitsFor(workflow, "attach", "feed") && feed?.if === "inputs.tag != ''" &&
+        checkoutRef(feed) === "refs/tags/${{ inputs.tag }}" && checkoutRef(build!) === "${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || '' }}" &&
+        runs(build, '[[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]');
+    },
+  },
+  "pty-sidecar-attach.yml": {
+    why: "attaches only to a vX.Y.Z tag, the binaries built from refs/tags/<tag>",
+    holds: (workflow) => JSON.stringify(writeJobs(workflow)) === '["attach"]' && waitsFor(workflow, "attach", "build") && waitsFor(workflow, "build", "gate") &&
+      (workflow.jobs["build"] as Job & { with?: Record<string, string> }).with?.["ref"] === "refs/tags/${{ inputs.tag }}" &&
+      runs(workflow.jobs["gate"], '[[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]'),
+  },
+  "desktop-rollout.yml": {
+    why: "rewrites the update feeds of a published release and uploads nothing else",
+    holds: (workflow, text) => JSON.stringify(writeJobs(workflow)) === '["attach"]' && !/gh release (?:create|edit)\b/.test(text) &&
+      [...text.matchAll(/gh release upload (\S+) (.+)$/gm)].every((match) => match[2] === "latest*.yml --clobber") && /gh release upload/.test(text),
+  },
+};
+/** Every other workflow: it holds no publishing permission and runs no publishing command. */
+const PUBLISHES_NOTHING = [
+  "ci-flakes.yml", "ci.yml", "codeql.yml", "deps.yml", "desktop-check.yml", "first-run.yml", "from-zero.yml", "growth-snapshot.yml", "image-text.yml",
+  "metrics.yml", "pr-title.yml", "pty-sidecar.yml", "queue-flakes.yml", "release-validate.yml", "remote-bundles-platforms.yml", "render-bench.yml",
+  "size-budgets.yml", "skill.yml", "soak.yml", "upgrade-probe.yml", "windows-install.yml", "windows-terminal-qa.yml",
+];
 
 const STATUS = /\b(always|cancelled|failure|success)\s*\(/i;
 const needsOf = (job: Job): string[] => [job.needs ?? []].flat();
@@ -64,9 +101,21 @@ function waitsFor(workflow: Workflow, id: string, gate: string): boolean {
 describe("publishing workflows check the release gates on the commit they publish", () => {
   const files = readdirSync(dir).filter((name) => name.endsWith(".yml")).sort();
 
-  it("every workflow that publishes is gated here or publishes only what passed the release check", () => {
-    const publishing = files.filter(publishes);
-    expect(publishing).toEqual(Object.keys({ ...GATED, ...COVERED }).sort());
+  it("classifies every workflow once: gated, covered by the release check, or publishing nothing", () => {
+    const classified = [...Object.keys(GATED), ...Object.keys(COVERED), ...PUBLISHES_NOTHING];
+    expect(classified.slice().sort()).toEqual(files);
+    expect(new Set(classified).size).toBe(classified.length);
+    expect([...Object.keys(GATED), ...Object.keys(COVERED)].filter((file) => !publishes(file))).toEqual([]);
+    expect(PUBLISHES_NOTHING.filter(publishes)).toEqual([]);
+  });
+
+  it.each(Object.keys(COVERED))("%s publishes only what passed the release check", (file) => {
+    expect([file, COVERED[file]!.why, COVERED[file]!.holds(parseWorkflow(join(dir, file)), readFileSync(join(dir, file), "utf8"))]).toEqual([file, COVERED[file]!.why, true]);
+  });
+
+  it("counts a publishing write at the workflow's level as well as a job's, and no permissions as the repository default", () => {
+    for (const permissions of [undefined, { contents: "write" }, { pages: "write" }, { packages: "write" }, { deployments: "write" }, { contents: "Write" }, "write-all", "${{ vars.P }}"]) expect([permissions, canPublish(permissions)]).toEqual([permissions, true]);
+    for (const permissions of [{ contents: "read" }, { issues: "write", contents: "read" }, { "id-token": "write", attestations: "write" }, "read-all", {}]) expect([permissions, canPublish(permissions)]).toEqual([permissions, false]);
   });
 
   describe.each(Object.keys(GATED))("%s", (file) => {

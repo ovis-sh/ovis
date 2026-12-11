@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { BUNDLE_PLATFORMS, BUNDLE_WORKFLOW, bundleInput, bunPins, bundleProblems, check, DEPLOYED_FILE, gatesAt, type Get, manifestUrl, publishedProblems, releaseCheck, WORKER_SOURCES, workerFingerprint, workerProblems } from "./release-guards.ts";
-import { ARTIFACT_KINDS, gateProblems, GATES_FILE, readArtifactKinds, readGates, treeGateProblems } from "./release-gates.ts";
+import { ARTIFACT_KINDS, gateProblems, GATES_FILE, gatesFor, readArtifactKinds, readGates, treeGateProblems } from "./release-gates.ts";
 import { bundleManifestSource } from "../apps/host/services/machines/remote-bundle.ts";
 import { REMOTE_BUNDLE_VERSION } from "../packages/protocol/machines.ts";
 
@@ -175,6 +175,23 @@ describe("release gates", () => {
     }
   });
 
+  it("holds the host, the bridge and the desktop app to SSH-1 while the channel lacks its hardening, and nothing else", () => {
+    const gates = readGates(readFileSync(join(import.meta.dir, "..", GATES_FILE), "utf8"));
+    // the channel alone: none of the five calls its hardening adds
+    const channelOnly = (path: string) => (path === "apps/host/services/machines/bridge-channel.ts" ? 'export const CHANNEL = "ovis-bridge-channel/1";' : null);
+    const hardening = [
+      'apps/host/services/machines/remote-host.ts lacks "privateGroup("', 'apps/host/services/machines/remote-host.ts lacks "/dev/fd/3"',
+      'apps/host/services/machines/bridge-pins.ts lacks "openSync(file, "wx""', 'apps/host/services/machines/bridge-channel.ts lacks "private dropPartial()"',
+      'apps/host/services/machines/remote-host.ts lacks "RegistryUnsafe"',
+    ];
+    for (const kind of ARTIFACT_KINDS) {
+      const problems = gateProblems(channelOnly, gatesFor(gates, [kind]));
+      const held = ["host", "bridge", "desktop"].includes(kind);
+      expect([kind, problems.map((problem) => problem.slice(0, problem.indexOf(":")))]).toEqual([kind, held ? ["Release gate SSH-1"] : []]);
+      if (held) for (const marker of hardening) expect([kind, problems[0]]).toEqual([kind, expect.stringContaining(marker)]);
+    }
+  });
+
   it("takes applies only as a non-empty list of known kinds, each once", () => {
     expect(readGates(JSON.stringify({ gates: [{ ...gate, applies: ["host", "bridge"] }] }))[0]!.applies).toEqual(["host", "bridge"]);
     expect(readGates(JSON.stringify({ gates: [gate] }))[0]!.applies).toBeUndefined();
@@ -212,7 +229,7 @@ describe("gatesAt", () => {
   const gateFile = (applies?: unknown) => JSON.stringify({ gates: [{ id: "G-1", what: "Host with web.", when: { path: "host.ts", contains: "SENDS" }, requires: [{ path: "web.ts", contains: "handles" }], pending: { issue: 1, until }, ...(applies === undefined ? {} : { applies }) }] });
   const MISSING = `Release gate G-1: Host with web. host.ts holds "SENDS", but web.ts lacks "handles". Land the missing half first (${GATES_FILE}).`;
   /** A repository whose commits are: the first half alone, both halves, and both halves without the gate file. */
-  function history(applies?: unknown): { dir: string; firstHalf: string; both: string; noGates: string } {
+  function history(applies?: unknown): { dir: string; firstHalf: string; both: string; noGates: string; commit: (files: Record<string, string | null>) => string } {
     const dir = mkdtempSync(join(tmpdir(), "hwc-gates-at-"));
     made.push(dir);
     const commit = (files: Record<string, string | null>): string => {
@@ -228,8 +245,20 @@ describe("gatesAt", () => {
     const firstHalf = commit({ [GATES_FILE]: gateFile(applies), "host.ts": "SENDS", "web.ts": "nothing" });
     const both = commit({ "web.ts": "handles" });
     const noGates = commit({ [GATES_FILE]: null });
-    return { dir, firstHalf, both, noGates };
+    return { dir, firstHalf, both, noGates, commit };
   }
+
+  it("skips a path the commit's tree does not hold, and refuses a path it holds but cannot read", () => {
+    const { dir, firstHalf, commit } = history();
+    const noRest = commit({ [GATES_FILE]: gateFile(), "web.ts": null });
+    const neither = commit({ "host.ts": null });
+    expect(gatesAt(dir, noRest, ["host"])).toEqual([MISSING]);
+    expect(gatesAt(dir, neither, ["host"])).toEqual([]);
+    // a corrupt object: web.ts stays in firstHalf's tree, its blob is gone
+    const blob = spawnSync("git", ["-C", dir, "rev-parse", `${firstHalf}:web.ts`], { encoding: "utf8" }).stdout.trim();
+    rmSync(join(dir, ".git/objects", blob.slice(0, 2), blob.slice(2)));
+    expect(() => gatesAt(dir, firstHalf, ["host"])).toThrow(`web.ts at ${firstHalf}`);
+  });
 
   it("refuses a commit holding a pending gate's first half without its rest, reading every file from that commit", () => {
     const { dir, firstHalf, both } = history();
@@ -273,7 +302,7 @@ describe("gatesAt", () => {
     };
     expect(cli("--gates-at", firstHalf, "--artifact", "relay")).toMatchObject({ code: 1, err: expect.stringContaining(`::error::${MISSING}`) });
     expect(cli("--gates-at", noGates, "--artifact", "relay")).toMatchObject({ code: 1, err: expect.stringContaining(`::error::${GATES_FILE} is missing`) });
-    for (const args of [["--gates-at"], ["--gates-at", both], ["--gates-at", both, "--artifact"], ["--gates-at", both, "--artifact", "web"]]) {
+    for (const args of [["--gates-at"], ["--gates-at", both], ["--gates-at", both, "--artifact"], ["--gates-at", both, "--artifact", "web"], ["--gates-at", both, "--artifact", "site", "--artifact", "host"], ["--gates-at", both, "--artifact", "host", "x"]]) {
       expect([args, cli(...args)]).toMatchObject([args, { code: 1, err: expect.stringContaining("::error::") }]);
     }
     const passed = cli("--gates-at", both, "--artifact", "host,relay");
