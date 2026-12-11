@@ -1367,6 +1367,37 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     expect([h.disconnects, h.pane.attaches]).toEqual([0, attaches]);
   });
 
+  // renew() closes the channel at once for resume, while its close still drains: the gate's check then finds the relay
+  // its own and quiet, and closes it rather than suspending it, so no suspension of it ever starts
+  it.each([
+    ["renewed a turn before the gate's check", (h: Harness) => { h.clock.advance(4_999); void h.transport.renew(); return Promise.resolve().then(() => h.clock.advance(1)); }],
+    ["renewed once the gate's check was woken, before it went on", (h: Harness) => { h.clock.advance(5_000); void h.transport.renew(); return Promise.resolve(); }],
+  ] as const)("Q5 (Astra round 5): a gate that closes the relay a renew retired starts no planned switch (%s): the next session's loss, .21 serving, races the saved order", async (_when: string, renewAtGate: (h: Harness) => Promise<void>) => {
+    const lan = ["192.168.1.20", "192.168.1.21", "192.168.1.22"];
+    const h = await setup({ direct: true, carriers: lan.map((host) => `ws://${host}:7444`) });
+    let pc = lan[2]!;
+    servedBy(h, (host) => host === pc);
+    const seen = gates(h);
+    h.clock.advance(2_000);
+    await until(() => seen.entered > 0, "the quiet gate the proof of .22 started");
+    const hellos = (): number => h.taps.filter((tap) => tap.route === "relay" && tap.opening === "e2ee_hello").length;
+    await renewAtGate(h);
+    // no address serves the PC until the cut: the renewed session stays on the relay, with no proof and no switch of its own
+    pc = "";
+    await until(() => h.disconnects === 1, "the stream renew ends");
+    h.clock.advance(RETRY_FIRST_MS);
+    await until(() => hellos() === 2 && h.transport.route === "relay" && h.socket.connected, "the renewed session on the relay");
+    const attaches = h.pane.attaches;
+    pc = lan[1]!;
+    for (let count = 0; count < 8; count++) h.plans.relay.push({ refuse: true });
+    const from = h.taps.length;
+    h.taps.filter((tap) => tap.route === "relay" && tap.open).at(-1)!.cut();
+    await until(() => directResumesSince(h, from).length >= 2 || h.transport.route === "direct", "the new session's resume requests");
+    expect(directResumesSince(h, from).slice(0, 2).map(hostOf)).toEqual([lan[0]!, lan[1]!]);
+    await until(() => h.transport.route === "direct", "the direct resume on .21");
+    expect([hellos(), h.disconnects, h.pane.attaches]).toEqual([2, 1, attaches]);
+  });
+
   /** The blackholed first attempt: the relay keeps its answer and the direct lane reads 4010, so the recovery attempt is next. */
   async function blackholed(h: Harness): Promise<void> {
     let direct: Tap | undefined;

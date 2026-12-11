@@ -300,8 +300,8 @@ export class RelayTransport implements Transport {
   private provisional: ClientResumeAttempt | undefined;
   /** the direct address a probe proved the PC on while this carrier is live, per kind (Tailscale or not) */
   private readonly provenDirect = new Map<boolean, string>();
-  /** what the suspension a planned switch started tries first, in its own attempts alone (Q5) */
-  private plannedDirect: { readonly suspension: number; readonly first: readonly string[] } | undefined;
+  /** a planned switch's proven addresses: handed to the channel its gate suspends, then to the suspension that loss opens (Q5) */
+  private plannedDirect: { readonly channel: RelayChannel; readonly first: readonly string[]; readonly suspension?: number } | undefined;
   readonly reconnectNow = (): void => {
     // The click may arrive after an automatic reconnect has already put the carrier back up.
     if (!this.channel?.carrierOpen) this.sleptWake();
@@ -478,7 +478,7 @@ export class RelayTransport implements Transport {
         if (this.resuming) this.cancelRetry?.();
         this.resuming = undefined;
         this.endUpgrade();
-        this.provenDirect.clear();
+        this.provenDirect.clear(); this.plannedDirect = undefined;
         this.stopCarrierProbe();
         this.channel = undefined;
         this.routeChanged();
@@ -820,13 +820,13 @@ export class RelayTransport implements Transport {
         if (opened) await this.released(freed.promise, ending.signal);
         if (!proven) continue;
         if (!current()) return;
-        // a resumable session switches by resume (Q5), with the same quiet gates: the relay's carrier is let go and the
-        // suspension that starts (its own: suspend() opens it) tries every address a probe proved first, one per kind. A
-        // loss before the gate let the relay go is no switch, and nothing here changes the saved order
+        // a resumable session switches by resume (Q5), with the same quiet gates: a gate that suspends the relay hands every
+        // address a probe proved, one per kind, to the suspension that opens; one that closes it (a renew retired it while
+        // its close drains) hands on nothing, nor does a loss before the gate. The saved order never changes here
         if (channel.resumable) {
           this.provenDirect.set(lane.tailnet, direct);
           this.relayWinners.delete(this.offer.server_id);
-          await this.closeWhenIdle(channel, current, ending.signal, () => { this.plannedDirect = { suspension: this.suspensions + 1, first: [...this.provenDirect.values()] }; });
+          await this.closeWhenIdle(channel, current, ending.signal, () => { if (channel.resumable) this.plannedDirect = { channel, first: [...this.provenDirect.values()] }; });
           return;
         }
         // make before break: a probe only proves the PC's key, and stops before the protected hello. A carrier fully
@@ -967,6 +967,8 @@ export class RelayTransport implements Transport {
     // the carrier a proof just made live, lost before the loop took that proof up, is a suspension of its own
     const suspension = ++this.suspensions;
     this.provenDirect.clear();
+    const planned = this.plannedDirect;
+    this.plannedDirect = planned?.channel === channel && planned.suspension === undefined ? { ...planned, suspension } : undefined;
     this.resuming = channel;
     this.switching = undefined;
     this.switchingRelay = false;
