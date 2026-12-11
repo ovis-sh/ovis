@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { canonicalSocket, coreEndpoint, coreLockName, type PathLookup, takeCoreLock } from "./core-lock.ts";
+import { canonicalSocket, coreEndpoint, CoreLockRefusal, coreLockName, type PathLookup, takeCoreLock } from "./core-lock.ts";
 
 /**
  * A case-insensitive volume, simulated (the VMs have none): its entries looked up in any case, and realpath answering
@@ -51,24 +51,28 @@ it.skipIf(process.platform === "win32")("keeps a socket's lock key the same befo
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-it("gives two spellings that a case-folding volume takes as one name one key: final sigma and sigma, ASCII case", () => {
-  const key = (name: string) => coreEndpoint(`/nonexistent-${process.pid}/${name}`, "linux").key;
-  expect(key("ς.sock")).toBe(key("σ.sock"));
-  expect(key("Σ.SOCK")).toBe(key("σ.sock"));
-  expect(key("HC.SOCK")).toBe(key("hc.sock"));
+it("keys a socket name of printable ASCII by its ASCII lower case: two case spellings share one key, exactly that", () => {
+  const folder = `/nonexistent-${process.pid}`;
+  const key = (name: string) => coreEndpoint(`${folder}/${name}`, "linux").key;
+  expect([key("AB.sock"), key("ab.sock"), key("ss.sock"), key("SS.SOCK")]).toEqual([`${folder}/ab.sock`, `${folder}/ab.sock`, `${folder}/ss.sock`, `${folder}/ss.sock`]);
   expect(key("hc.sock")).not.toBe(key("hd.sock"));
 });
 
-it("folds a key until it no longer changes: capital sharp s, sharp s and ss share one key, as a full case fold makes them", () => {
-  const key = (name: string) => coreEndpoint(`/nonexistent-${process.pid}/${name}`, "linux").key;
-  expect(new Set(["ẞ.sock", "ß.sock", "ss.sock", "SS.SOCK"].map(key)).size).toBe(1);
-  expect(new Set(["ς.sock", "σ.sock", "Σ.sock"].map(key)).size).toBe(1);
+it("refuses a socket name with any non-ASCII character, in the name or a folder not made yet, which a case-folding volume could take as another name", () => {
+  const refused = (path: string): boolean => { try { coreEndpoint(path, "linux"); return false; } catch (error) { return error instanceof CoreLockRefusal; } };
+  const folder = `/nonexistent-${process.pid}`;
+  for (const name of ["ß.sock", "ẞ.sock", "ς.sock", "a\u00ADb.sock", "x\u0345\u0301.sock", "x\u0345\u00AD\u0301.sock", "작업.sock", "hc\u0001.sock"]) {
+    expect({ name, refused: refused(`${folder}/${name}`) }).toEqual({ name, refused: true });
+  }
+  expect(refused(`${folder}/작업/hc.sock`)).toBe(true);
 });
 
-it("drops the code points a case-folding volume ignores (soft hyphen, zero-width joiners) from the key, as ext4's casefold does", () => {
-  const key = (name: string) => coreEndpoint(`/nonexistent-${process.pid}/${name}`, "linux").key;
-  expect(new Set(["ab.sock", "a\u00ADb.sock", "a\u200Db.sock", "a\u200Cb.sock", "A\u00ADB.SOCK"].map(key)).size).toBe(1);
-  expect(key("ab.sock")).not.toBe(key("a-b.sock"));
+it.skipIf(process.platform === "win32")("keys a socket in a folder already there by that folder's own name, non-ASCII included", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "core-lock-key-")));
+  try {
+    mkdirSync(join(root, "작업"));
+    expect(coreEndpoint(join(root, "작업", "HC.sock"), "linux").key).toBe(`${root.toLowerCase()}/작업/hc.sock`);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 it("names a Windows pipe's lock in the machine-wide namespace the pipe lives in, one name for every spelling of the pipe", () => {
