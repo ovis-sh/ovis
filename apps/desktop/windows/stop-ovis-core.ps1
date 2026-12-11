@@ -48,18 +48,28 @@ public sealed class OvisPipeConnection : IDisposable {
     readonly FileStream stream;
     readonly List<byte> buffer = new List<byte>();
     public readonly uint ServerPid;
-    internal OvisPipeConnection(SafeFileHandle handle, uint pid) { stream = new FileStream(handle, FileAccess.ReadWrite, 1, false); ServerPid = pid; }
-    void Fill(int timeoutMs) {
+    internal OvisPipeConnection(SafeFileHandle handle, uint pid) { stream = new FileStream(handle, FileAccess.ReadWrite, 1, true); ServerPid = pid; }
+    static int Left(DateTime deadline) {
+        int left = (int)(deadline - DateTime.UtcNow).TotalMilliseconds;
+        if (left <= 0) throw new TimeoutException("the core did not answer in time");
+        return left;
+    }
+    void Fill(DateTime deadline) {
         byte[] chunk = new byte[65536];
         Task<int> read = stream.ReadAsync(chunk, 0, chunk.Length);
-        if (!read.Wait(timeoutMs)) throw new TimeoutException("the core did not answer in time");
+        if (!read.Wait(Left(deadline))) throw new TimeoutException("the core did not answer in time");
         if (read.Result <= 0) throw new EndOfStreamException("the core closed the connection");
         for (int i = 0; i < read.Result; i++) buffer.Add(chunk[i]);
     }
-    void Send(byte[] data) { stream.Write(data, 0, data.Length); stream.Flush(); }
-    // hc's hello: its answer is one plain line
+    void Send(byte[] data, DateTime deadline) {
+        Task write = stream.WriteAsync(data, 0, data.Length);
+        if (!write.Wait(Left(deadline))) throw new TimeoutException("the core did not take the request in time");
+        stream.Flush();
+    }
+    // hc's hello, sent and answered within `timeoutMs` in all: its answer is one plain line
     public string Hello(int timeoutMs) {
-        Send(Encoding.UTF8.GetBytes("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"hello\",\"params\":{\"generation\":1,\"framed\":true}}\n"));
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        Send(Encoding.UTF8.GetBytes("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"hello\",\"params\":{\"generation\":1,\"framed\":true}}\n"), deadline);
         for (;;) {
             int end = buffer.IndexOf((byte)10);
             if (end >= 0) {
@@ -68,16 +78,21 @@ public sealed class OvisPipeConnection : IDisposable {
                 return line;
             }
             if (buffer.Count > 1048576) throw new InvalidDataException("the core's hello is over its size limit");
-            Fill(timeoutMs);
+            Fill(deadline);
         }
     }
-    // one framed request on channel 0 (channel u32, kind u8, length u32, little-endian), and the answer to its id
-    public string Call(string method, int timeoutMs) {
+    // one framed request on channel 0 (channel u32, kind u8, length u32, little-endian) with id 1, sent; false when it
+    // could not be sent in time, so nothing was asked
+    public bool Ask(string method, int timeoutMs) {
         byte[] body = Encoding.UTF8.GetBytes("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":{}}");
         byte[] frame = new byte[9 + body.Length];
         BitConverter.GetBytes(body.Length).CopyTo(frame, 5);
         body.CopyTo(frame, 9);
-        Send(frame);
+        try { Send(frame, DateTime.UtcNow.AddMilliseconds(timeoutMs)); return true; } catch (TimeoutException) { return false; }
+    }
+    // the data messages on channel 0, in turn, until `timeoutMs` in all has passed (null then): the caller keeps the one
+    // that answers its request
+    public string NextMessage(DateTime deadline) {
         for (;;) {
             while (buffer.Count >= 9) {
                 int length = BitConverter.ToInt32(buffer.GetRange(5, 4).ToArray(), 0);
@@ -87,9 +102,9 @@ public sealed class OvisPipeConnection : IDisposable {
                 byte kind = buffer[4];
                 string payload = Encoding.UTF8.GetString(buffer.GetRange(9, length).ToArray());
                 buffer.RemoveRange(0, 9 + length);
-                if (channel == 0 && kind == 0 && payload.Contains("\"id\":1")) return payload;
+                if (channel == 0 && kind == 0) return payload;
             }
-            Fill(timeoutMs);
+            try { Fill(deadline); } catch (TimeoutException) { return null; }
         }
     }
     public void Dispose() { stream.Dispose(); }
@@ -106,7 +121,8 @@ public static class OvisPipePeer {
     // the session's pipe opened once, for reading and writing, with the process serving this very connection; null
     // when it cannot be opened (every instance busy, or gone) or names no server
     public static OvisPipeConnection Open(string pipe) {
-        SafeFileHandle handle = CreateFileW(pipe, 0xC0000000, 0, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        // overlapped, so a read or write that does not finish in time can be given up on
+        SafeFileHandle handle = CreateFileW(pipe, 0xC0000000, 0, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
         if (handle.IsInvalid) return null;
         uint pid;
         if (!GetNamedPipeServerProcessId(handle, out pid) || pid == 0) { handle.Dispose(); return null; }
@@ -226,15 +242,29 @@ public static class OvisPipePeer {
             Write-Output "the server on $pipe (process $server) does not serve session $session by its own settings, so nothing is stopped"
             exit 0
         }
+        # hc's hello: the answer to ours (id 0), no error, generation 1 switched to frames, and server.stop among its methods
         $hello = $connection.Hello(5000) | ConvertFrom-Json
-        if ($hello.result.generation -ne 1 -or $hello.result.framed -ne $true -or @($hello.result.methods) -notcontains 'server.stop') {
+        if ($hello.id -ne 0 -or $null -ne $hello.error -or $hello.result.generation -ne 1 -or $hello.result.framed -ne $true -or @($hello.result.methods) -notcontains 'server.stop') {
             Write-Output "the server on $pipe did not answer as a herdr-core that can be stopped, so nothing is stopped. $hand"
             exit 0
         }
-        $reply = $connection.Call('server.stop', 5000)
+        if (-not $connection.Ask('server.stop', 5000)) {
+            Write-Output "the server on $pipe did not take the stop in time, so nothing is stopped. $hand"
+            exit 0
+        }
+        # the answer to the stop (id 1) within 10 seconds in all; one that does not come leaves it unknown
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        $answer = $null
+        while ($null -eq $answer) {
+            $message = $connection.NextMessage($deadline)
+            if ($null -eq $message) { break }
+            $parsed = $message | ConvertFrom-Json
+            if ($parsed.id -eq 1) { $answer = $parsed }
+        }
     } finally { $connection.Dispose() }
-    if ($reply.Contains('"stopped":true')) { Write-Output "the herdr-core server of session $session is stopped, with the terminals in it; cores on other sessions keep running" }
-    elseif ($reply.Contains('"stopped":false')) { Write-Output "the herdr-core server of session $session had already ended; nothing was stopped" }
+    if ($null -eq $answer) { Write-Output "the stop was asked of the herdr-core server of session $session, but it did not answer in time, so whether it stopped is not known. $hand" }
+    elseif ($null -eq $answer.error -and $answer.result.stopped -is [bool] -and $answer.result.stopped) { Write-Output "the herdr-core server of session $session is stopped, with the terminals in it; cores on other sessions keep running" }
+    elseif ($null -eq $answer.error -and $answer.result.stopped -is [bool]) { Write-Output "the herdr-core server of session $session had already ended; nothing was stopped" }
     else { Write-Output "could not stop the herdr-core server of session $session; it may still run. $hand" }
 } catch {
     Write-Output "could not check the herdr-core server of this install: $($_.Exception.Message). $hand"

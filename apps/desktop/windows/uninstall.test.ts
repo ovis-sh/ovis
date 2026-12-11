@@ -19,7 +19,7 @@ const STEPS = [
   { step: "refuses a pipe other than the one the app recorded", at: /\$endpoint -cne \$pipe/, refuses: true },
   { step: "opens the pipe once, the connection it checks and stops on", at: /\[OvisPipePeer\]::Open\(\$pipe\)/, refuses: false },
   { step: "refuses a pipe whose server does not serve the session by its own settings", at: /if \(-not \$serves\)/, refuses: true },
-  { step: "asks for the stop on that connection", at: /\$connection\.Call\('server\.stop'/, refuses: false },
+  { step: "asks for the stop on that connection", at: /\$connection\.Ask\('server\.stop'/, refuses: false },
   { step: "believes only a reply that says it stopped", at: /'"stopped":true'/, refuses: false },
 ] as const;
 

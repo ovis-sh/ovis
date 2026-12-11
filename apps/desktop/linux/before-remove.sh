@@ -212,7 +212,11 @@ uid="$(printf '%s' "$entry" | cut -d: -f3)"
 home="$(printf '%s' "$entry" | cut -d: -f6)"
 [ "$uid" != 0 ] || exit 0
 data="$home/.config/Ovis"
-[ -n "$user" ] && [ -d "$data" ] || exit 0
+[ -n "$user" ] || exit 0
+if [ ! -d "$data" ]; then
+  echo "Ovis: this install has no data folder for $user ($data), so nothing was stopped automatically. If the app's core still runs, stop it yourself: find the address it listens at (the app's default session is ovis), then run hc server stop with HC_SOCKET set to that address. That also ends its terminals."
+  exit 0
+fi
 
 runtime="/run/user/$uid"
 [ -d "$runtime" ] || runtime=""
