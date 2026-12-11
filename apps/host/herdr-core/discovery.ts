@@ -492,13 +492,13 @@ export async function rediscoverHc(options: Omit<FindHcOptions, "loginShellPath"
   return discoverHc(options);
 }
 
-let newerWaiting = false;
+let running: { newer_waiting?: true; login_env_missing?: true } = {};
+/** What the server running herdr-core found of its running core this run (runtime.ts), told with herdrCoreFacts. */
 export function runningCoreFacts(): { newer_waiting?: true; login_env_missing?: true } {
-  return newerWaiting ? { newer_waiting: true } : {};
+  return running;
 }
-/** What the server running herdr-core found of the desktop app's next hc (newer-hc.ts), told with herdrCoreFacts. */
-export function setNewerHcWaiting(waiting: boolean): void {
-  newerWaiting = waiting;
+export function setRunningCoreFacts(found: { newer_waiting?: true; login_env_missing?: true }): void {
+  running = found;
 }
 
 /**
@@ -510,5 +510,5 @@ export function herdrCoreFacts(): HerdrCoreFacts | undefined {
   if (found === null) return undefined;
   const socket = coreSocket();
   // hc takes only a plain folder name for a session; anything else is not told, so no path can be
-  return { version: found.hc?.version ?? null, session: plainSession(socket.session), running: socket.running, ...(found.hc?.insteadOf ? { bundled_unused: true } : {}), ...(newerWaiting ? { newer_waiting: true } : {}) };
+  return { version: found.hc?.version ?? null, session: plainSession(socket.session), running: socket.running, ...(found.hc?.insteadOf ? { bundled_unused: true } : {}), ...running };
 }

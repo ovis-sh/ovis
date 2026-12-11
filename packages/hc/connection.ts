@@ -357,20 +357,6 @@ export class HcConnection {
     };
   }
 
-  /**
-   * The line calls go out on now (one is opened when there is none), for calls that must all reach the one core it
-   * reached: they never open another line, and fail once that one ended, where a call on the connection would reach
-   * whatever core then answers at the address.
-   */
-  pin(): Pick<HcConnection, "call" | "hello"> {
-    const line = this.current();
-    return {
-      hello: () => line.hello,
-      call: <M extends HcMethod>(method: M, params: HcMethods[M]["params"], timeoutMs?: number, cancel?: AbortSignal): Promise<HcMethods[M]["result"]> =>
-        line.dead ? Promise.reject(new HcError("closed", "the line to that core ended")) : this.request<HcMethods[M]["result"]>(method, { ...params }, timeoutMs ?? this.timeoutMs, undefined, line, cancel),
-    };
-  }
-
   close(): void {
     const line = this.line;
     this.line = null;
