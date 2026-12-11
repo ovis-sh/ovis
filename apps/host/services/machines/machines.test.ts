@@ -9,7 +9,8 @@ import { paneNotificationTag } from "../../../../packages/protocol/notify-policy
 import { BRIDGE_PROTOCOL, machinePath, paneStorageId, REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
 import { canSendSecret, sameOrigin, shellQuote, validateTarget } from "../access/machine-security.ts";
 import { handleMachineRequest, MACHINE_PROXY_PATH } from "../../routes/machine-api.ts";
-import type { BridgeDescriptor } from "./bridge.ts";
+import { BRIDGE_PROOF, type BridgeDescriptor } from "./bridge.ts";
+import { proofAnswer } from "./machine-tunnel.fixture.ts";
 import { createServer } from "../../index.ts";
 import { MachineManager } from "./machines.ts";
 import { MachineActionRequired, setupStepWords } from "./machine-setup.ts";
@@ -99,7 +100,7 @@ describe("independently managed bridge updates", () => {
     const dir = mkdtempSync(join(tmpdir(), "herdr-bridge-owner-"));
     const manager = new MachineManager(dir, {} as PushService, {} as CompletionTracker, async () => { throw new Error("local offline"); });
     const socket = "/home/u/.config/herdr/herdr.sock";
-    const descriptor = { pid: process.pid, port: 7317, token: "a".repeat(64), socket_path: socket, bridge_protocol: 1, bundle_version: "older", managed_remote: false };
+    const descriptor = { pid: process.pid, port: 7317, token: "a".repeat(64), socket_path: socket, bridge_protocol: 1, bundle_version: "older", managed_remote: false, bridge_proof: BRIDGE_PROOF };
     const commands: string[] = [];
     const tunnels: ReturnType<typeof Bun.serve>[] = [];
     const asked: string[] = [];
@@ -113,11 +114,14 @@ describe("independently managed bridge updates", () => {
       throw new Error("Unexpected remote mutation");
     }, forward: async (local: number) => {
       tunnels.push(Bun.serve({ hostname: "127.0.0.1", port: local, fetch(request) {
+        const proof = proofAnswer(request, descriptor.token);
+        if (proof) return proof;
         asked.push(`${request.method} ${new URL(request.url).pathname}`);
         if (new URL(request.url).pathname === "/api/updates") return Response.json({ managed: false, phase: "idle", available: false, blocked_reason: "Start with bun run start or the herdr plugin to enable updates." });
         if (new URL(request.url).pathname === "/api/bridge" && bridgeReady) return Response.json({ ...descriptor, socket_id: "fixture:1", herdr: { version: "0.9.3", protocol: 22 } });
         return new Response("not found", { status: 404 });
       } }));
+      return { listening: () => true, close: async () => {} };
     } } as unknown as SshConnection;
     const prepare = (manager as unknown as { prepare(runtime: unknown, job?: unknown): Promise<void> }).prepare.bind(manager);
     const runtime = { generation: 0, ssh, machine: { target: { destination: "pc" } } };
@@ -1167,10 +1171,11 @@ describe("bridge verification failures", () => {
     const manager = new MachineManager(temp(), {} as PushService, {} as CompletionTracker);
     stops.push(() => manager.stop());
     const ssh = { forward: async (local: number, remote: number) => {
-      const relay = Bun.serve({ port: local, hostname: "127.0.0.1", fetch: (request) => fetch(`http://127.0.0.1:${remote}${new URL(request.url).pathname}`, { headers: request.headers }) });
+      const relay = Bun.serve({ port: local, hostname: "127.0.0.1", fetch: (request) => proofAnswer(request, TOKEN) ?? fetch(`http://127.0.0.1:${remote}${new URL(request.url).pathname}`, { headers: request.headers }) });
       stops.push(() => relay.stop(true));
+      return { listening: () => true, close: async () => {} };
     } } as unknown as SshConnection;
-    const descriptor: BridgeDescriptor = { port, token: TOKEN, pid: process.pid, socket_path: socket, bridge_protocol: 0, bundle_version: "" };
+    const descriptor: BridgeDescriptor = { port, token: TOKEN, pid: process.pid, socket_path: socket, bridge_protocol: 0, bundle_version: "", bridge_proof: BRIDGE_PROOF };
     const verify = (manager as unknown as { verify(ssh: SshConnection, descriptor: BridgeDescriptor, socket: string): Promise<unknown> }).verify.bind(manager);
     return verify(ssh, descriptor, socket).then(() => "verified", (error: Error) => error.message);
   }
@@ -1178,8 +1183,8 @@ describe("bridge verification failures", () => {
     const manager = new MachineManager(temp(), {} as PushService, {} as CompletionTracker);
     stops.push(() => manager.stop());
     const forwards: unknown[][] = [];
-    const ssh = { forward: async (...args: unknown[]) => { forwards.push(args.slice(1)); } } as unknown as SshConnection;
-    const descriptor = { port: 18472, token: TOKEN, pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "", ...fields } as BridgeDescriptor;
+    const ssh = { forward: async (...args: unknown[]) => { forwards.push(args.slice(1)); return { listening: () => true, close: async () => {} }; } } as unknown as SshConnection;
+    const descriptor = { port: 18472, token: TOKEN, pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "", bridge_proof: BRIDGE_PROOF, ...fields } as BridgeDescriptor;
     const verify = (manager as unknown as { verify(ssh: SshConnection, descriptor: BridgeDescriptor, socket: string): Promise<unknown> }).verify.bind(manager);
     const told = await verify(ssh, descriptor, "/s").then(() => "verified", (error: Error) => error.message);
     return { told, forwards };
@@ -1200,7 +1205,7 @@ describe("bridge verification failures", () => {
         const socket = String(bridgeSocket(true, { env }, win32.join, () => "C:\\Users\\u"));
         const identity = { pid: process.pid, managed_remote: true, bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, socket_path: socket, socket_id: "1:2", herdr: { protocol: 22 } };
         const port = answering(200, JSON.stringify(identity));
-        const descriptor = { ...identity, port, token: TOKEN };
+        const descriptor = { ...identity, port, token: TOKEN, bridge_proof: BRIDGE_PROOF };
         const ssh = {
           run: async () => { throw new Error("'sh' is not recognized as an internal or external command"); },
           runPowerShell: async (script: string) => {
@@ -1210,8 +1215,9 @@ describe("bridge verification failures", () => {
             throw new Error("Unexpected remote mutation");
           },
           forward: async (local: number, remote: number) => {
-            const relay = Bun.serve({ port: local, hostname: "127.0.0.1", fetch: (request) => fetch(`http://127.0.0.1:${remote}${new URL(request.url).pathname}`, { headers: request.headers }) });
+            const relay = Bun.serve({ port: local, hostname: "127.0.0.1", fetch: (request) => proofAnswer(request, TOKEN) ?? fetch(`http://127.0.0.1:${remote}${new URL(request.url).pathname}`, { headers: request.headers }) });
             stops.push(() => relay.stop(true));
+            return { listening: () => true, close: async () => {} };
           },
         } as unknown as SshConnection;
         const { inspection } = await detectHost(ssh, session);
@@ -1321,8 +1327,9 @@ describe("bridge verification failures", () => {
     const ssh = { forward: async (local: number) => {
       const stalled = Bun.listen({ hostname: "127.0.0.1", port: local, socket: { data(socket) { socket.write("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 1000\r\n\r\n{\"pid\""); } } });
       stops.push(() => stalled.stop(true));
+      return { listening: () => true, close: async () => {} };
     } } as unknown as SshConnection;
-    const descriptor = { port: 18472, token: TOKEN, pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "" } as BridgeDescriptor;
+    const descriptor = { port: 18472, token: TOKEN, pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "", bridge_proof: BRIDGE_PROOF } as BridgeDescriptor;
     const verify = (manager as unknown as { verify(ssh: SshConnection, descriptor: BridgeDescriptor, socket: string): Promise<unknown> }).verify.bind(manager);
     try {
       expect(await verify(ssh, descriptor, "/s").then(() => "verified", (error: Error) => error.message)).toBe("This PC's Ovis did not answer at 127.0.0.1:18472 through SSH within 15 seconds. Reconnect after checking that it runs.");

@@ -11,7 +11,8 @@ import type { PushService } from "../notify/push.ts";
 import { posixHost, windowsHost } from "./remote-host.ts";
 import { SshConnection } from "./ssh.ts";
 import { readProcessBirth } from "../../platform/process-owner.ts";
-import { tunnelRelays } from "./machine-tunnel.fixture.ts";
+import { proofAnswer, tunnelRelays } from "./machine-tunnel.fixture.ts";
+import { BRIDGE_PROOF } from "./bridge.ts";
 
 const retired = new Set<string>();
 
@@ -47,8 +48,8 @@ it.each(["connect", "default bridge", "default herdr", "default herdr chosen", "
   writeFileSync(join(dir, "machines.json"), JSON.stringify([{ id, name: "fixture", enabled: false, target: { destination: "fixture-only" } }]));
   const birth = readProcessBirth(process.pid);
   if (birth.state !== "identified") throw new Error("Test process birth unavailable");
-  const descriptor = { socket_path: socket, pid: process.pid, ...(outcome === "birthless" ? {} : { birth: birth.birth }), port: 12345, token: randomBytes(32).toString("hex"), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, managed_remote: false };
-  const bridge = { socket_path: join(dir, ".config/herdr/herdr.sock"), pid: process.pid, port: 23456, token: randomBytes(32).toString("hex"), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, managed_remote: true };
+  const descriptor = { socket_path: socket, pid: process.pid, ...(outcome === "birthless" ? {} : { birth: birth.birth }), port: 12345, token: randomBytes(32).toString("hex"), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, managed_remote: false, bridge_proof: BRIDGE_PROOF };
+  const bridge = { socket_path: join(dir, ".config/herdr/herdr.sock"), pid: process.pid, port: 23456, token: randomBytes(32).toString("hex"), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, managed_remote: true, bridge_proof: BRIDGE_PROOF };
   const beside = outcome.startsWith("default herdr");
   const bare = outcome.includes("no bundle");
   const bridged = outcome === "default bridge" || beside || outcome.endsWith("bridged");
@@ -372,7 +373,7 @@ it.each(["registration removed", "process stopped"])("retries a saved PC whose c
   const id = "12345678-1234-1234-1234-123456789abe";
   const socket = "/home/fixture/.config/ovis/hc-adapter.sock";
   writeFileSync(join(dir, "machines.json"), JSON.stringify([{ id, name: "fixture", enabled: false, target: { destination: "fixture-only", own_ovis: socket } }]));
-  const descriptor = { socket_path: socket, pid: 4242, port: 12345, token: "a".repeat(64), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, managed_remote: false };
+  const descriptor = { socket_path: socket, pid: 4242, port: 12345, token: "a".repeat(64), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, managed_remote: false, bridge_proof: BRIDGE_PROOF };
   const listed = gone === "registration removed" ? [] : [descriptor];
   let starts = 0;
   const mocks = [
@@ -493,15 +494,22 @@ it.each([
   const dir = mkdtempSync(join(tmpdir(), "machine-tunnel-credentials-"));
   const manager = new MachineManager(dir, { seed() {} } as unknown as PushService, new CompletionTracker(null), async () => { throw new Error("isolated"); });
   const forwards: number[] = [];
-  const ssh = { forward: async (_port: number, remotePort: number) => { forwards.push(remotePort); } } as unknown as SshConnection;
+  const valid = { port: 12345, token: "a".repeat(64), bridge_proof: BRIDGE_PROOF };
+  const bridges: ReturnType<typeof Bun.serve>[] = [];
+  const ssh = { forward: async (port: number, remotePort: number) => {
+    forwards.push(remotePort);
+    const bridge = Bun.serve({ port, hostname: "127.0.0.1", fetch: (request) => proofAnswer(request, valid.token) ?? new Response(null, { status: 404 }) });
+    bridges.push(bridge);
+    return { listening: () => true, close: async () => { await bridge.stop(true); } };
+  } } as unknown as SshConnection;
   const tunnel = (manager as unknown as { tunnel(ssh: SshConnection, descriptor: unknown): Promise<{ url: string; token: string }> }).tunnel.bind(manager);
   try {
-    const valid = { port: 12345, token: "a".repeat(64) };
     expect(await tunnel(ssh, valid)).toMatchObject({ url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/), token: valid.token });
     expect(forwards).toEqual([valid.port]);
     await expect(tunnel(ssh, { ...valid, ...change })).rejects.toThrow("Invalid bridge credentials");
     expect(forwards).toEqual([valid.port]);
   } finally {
+    for (const bridge of bridges) await bridge.stop(true);
     await manager.stop(); rmSync(dir, { recursive: true, force: true });
   }
 });

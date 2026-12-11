@@ -56,7 +56,7 @@ import { localRoutes } from "./local-routes.ts";
 import { askedRoutes } from "./asked-routes.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
 import { handleMachineFileRequest } from "../services/files/machine-files.ts";
-import { bridgeIdentity } from "../services/machines/bridge.ts";
+import { BRIDGE_PROOF_PATH, bridgeIdentity, bridgeProof } from "../services/machines/bridge.ts";
 import { discoverHerdrSessions } from "../herdr-host/herdr-discovery.ts";
 import type { MachineRoster } from "../../../packages/protocol/machines.ts";
 import { pcLinks } from "../../../packages/protocol/pc-links.ts";
@@ -218,7 +218,18 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     setRequestRoute("/api/account/local-confirm");
     return jsonResponse({ error: { code: "local_required", message: "Confirm this on this PC's own screen." } }, 403);
   }
-  const bridgeAuthorized = options.profile !== "machine" && relayPeer === undefined && ctx.lanHttps !== true && isAuthenticated(request, bridgeToken);
+  const bridgeReachable = options.profile !== "machine" && relayPeer === undefined && ctx.lanHttps !== true;
+  const bridgeAuthorized = bridgeReachable && isAuthenticated(request, bridgeToken);
+  // the bridge proves it holds bridgeToken before the app's SSH forward sends it (bridge.ts bridgeProof): asked with no
+  // credential, wherever that token would be taken, and answered for one fresh nonce with that proof alone
+  if (pathname === BRIDGE_PROOF_PATH) {
+    setRequestRoute(pathname);
+    if (!bridgeReachable) return jsonResponse({ error: { code: "not_found", message: `unknown endpoint ${pathname}` } }, 404);
+    if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
+    const nonce = /^\?nonce=([0-9a-f]{64})$/.exec(url.search)?.[1];
+    if (nonce === undefined) return badRequest("invalid_nonce", "nonce must be 32 bytes in lowercase hex, and the only parameter");
+    return jsonResponse({ proof: bridgeProof(bridgeToken, nonce) }, 200, { "cache-control": "no-store" });
+  }
   // the connection server that reaches this one as its PC reads its update status and asks for the
   // update on offer: an Ovis run on this PC by itself is updated through its own updater, never
   // replaced (apps/host/services/machines/machines.ts ownOffer). An install still names the offered revision and the

@@ -1,14 +1,102 @@
 /**
- * What proves a bridge registered on a PC over SSH is the one it claims to be (MachineManager.prepare): its registry
- * file and process are the SSH account's own, and a chosen Ovis's core socket is confined to that account.
+ * What proves a bridge registered on a PC over SSH is the one it claims to be (MachineManager.prepare): what answers the
+ * app's forward holds its token, its registry file and process are the SSH account's own, and a chosen Ovis's core
+ * socket is confined to that account.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { posix } from "node:path";
+import { REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
 import { isCoreAdapterSocket } from "../../herdr-core/pipe.ts";
+import { discard, readCappedJson, REMOTE_LIMITS } from "../../platform/remote-json.ts";
 import { shellQuote } from "../access/machine-security.ts";
-import type { BridgeDescriptor } from "./bridge.ts";
-import { registeredIn } from "./pc-install.ts";
+import { BRIDGE_PROOF, BRIDGE_PROOF_PATH, bridgeProof, type BridgeDescriptor } from "./bridge.ts";
+import { BRIDGE_ANSWER_MS, BRIDGE_TOO_OLD, BridgePortTaken, bridgeUnreachable, independentBridge, MachineActionRequired, newerBundle, UPDATE_BRIDGE } from "./machine-setup.ts";
+import { freePort } from "./port-forward.ts";
+import { parseBirth } from "../../platform/process-owner.ts";
+import { registeredAs, registeredIn, runs } from "./pc-install.ts";
+import { type RemoteHost, WINDOWS_REGISTRY } from "./remote-host.ts";
 import type { SshConnection } from "./ssh.ts";
+
+/**
+ * Whether what answers at `url`, the app's end of an SSH forward, holds the bridge's `token`, asked without it
+ * (bridge.ts bridgeProof): a fresh nonce for each ask, so no answer seen before passes, compared in constant time.
+ * Anything but that proof is false, an HTTP refusal or a body that is none included; a connection that fails throws.
+ */
+export async function proveBridge(url: string, token: string, signal: AbortSignal): Promise<boolean> {
+  const nonce = randomBytes(32).toString("hex");
+  // never followed: a redirect would take the ask out of the tunnel
+  const response = await fetch(`${url}${BRIDGE_PROOF_PATH}?nonce=${nonce}`, { signal, redirect: "manual" });
+  if (!response.ok) { await discard(response); return false; }
+  const answer = await readCappedJson<{ proof?: unknown } | null>(response, REMOTE_LIMITS.bridgeError).catch((error: unknown) => {
+    if (signal.aborted) throw error;
+    return null;
+  });
+  const proof = answer?.proof;
+  return typeof proof === "string" && /^[0-9a-f]{64}$/.test(proof) && timingSafeEqual(Buffer.from(proof, "hex"), Buffer.from(bridgeProof(token, nonce), "hex"));
+}
+
+/**
+ * The bridge's endpoint through an SSH forward (MachineManager.tunnel), handed out only once what answers the forward
+ * proved it holds the token, asked without it. A forward ssh cannot confirm bound (Windows' own OpenSSH says nothing on a
+ * pipe) may reach another program on this PC that took the port first: it gets no token, and the forward is closed.
+ */
+export async function provenTunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> {
+  if (!Number.isInteger(descriptor.port) || descriptor.port < 1 || descriptor.port > 65535 || typeof descriptor.token !== "string" || !/^[a-f0-9]{64}$/.test(descriptor.token)) throw new Error("Invalid bridge credentials");
+  if (descriptor.bridge_proof !== BRIDGE_PROOF) throw unprovenBridge(descriptor);
+  const port = await freePort();
+  const forward = await ssh.forward(port, descriptor.port);
+  const url = `http://127.0.0.1:${port}`;
+  let proved: boolean;
+  try { proved = await proveBridge(url, descriptor.token, AbortSignal.timeout(BRIDGE_ANSWER_MS)); }
+  catch (error) {
+    await forward.close().catch(() => {});
+    throw new Error(bridgeUnreachable(descriptor, error), { cause: error });
+  }
+  if (!proved) {
+    await forward.close().catch(() => {});
+    throw new BridgePortTaken();
+  }
+  return { url, token: descriptor.token };
+}
+
+/**
+ * What refuses a bridge whose registration names no proof it answers (one registered before bridge.ts BRIDGE_PROOF): its
+ * token is never sent to it. One this app started is updated through the setup, whose new bundle proves itself, when
+ * that bundle is newer; a PC's own Ovis is updated on that PC.
+ */
+export function unprovenBridge(descriptor: BridgeDescriptor): Error {
+  if (descriptor.managed_remote === false) return new MachineActionRequired(independentBridge(descriptor.bundle_version), "setup", newerBundle(descriptor.bundle_version));
+  if (descriptor.bundle_version !== REMOTE_BUNDLE_VERSION && !newerBundle(descriptor.bundle_version)) return new MachineActionRequired(UPDATE_BRIDGE, "update_bridge");
+  // updating would install this same bundle again (a build of this app before its bundle was published)
+  return new Error(BRIDGE_TOO_OLD);
+}
+
+/**
+ * Whether the process at a registration's pid is still the bridge that registered it, read on that PC with no token: its
+ * registry file names that pid, and the process is of the birth recorded there or, a registration with none, started
+ * before the file was written. What stops a bridge too old to prove itself (prepare-run.ts) stops no other process
+ * that took its pid.
+ */
+export async function registeredBridge(ssh: SshConnection, kind: RemoteHost["kind"], descriptor: BridgeDescriptor): Promise<boolean> {
+  const { pid } = descriptor;
+  if (!Number.isSafeInteger(pid) || pid <= 0 || typeof descriptor.socket_path !== "string") return false;
+  if (kind === "posix") return (await ssh.run(`${registeredAs(pid, descriptor)} && ${runs(pid)} && printf registered || true`)) === "registered";
+  const birth = descriptor.birth === undefined ? undefined : parseBirth(descriptor.birth);
+  // the creation time as Windows records it, in Unix milliseconds: what bridge.ts records there (process-owner.ts birthValue)
+  const born = descriptor.birth === undefined ? "$born -le ([DateTimeOffset]$item.LastWriteTimeUtc).ToUnixTimeMilliseconds() + 2000"
+    : birth?.platform === "win32" ? `$born -eq ${birth.value}` : "$false";
+  const answer = await ssh.runPowerShell([
+    `$f = Join-Path "${WINDOWS_REGISTRY}" '${createHash("sha256").update(descriptor.socket_path).digest("hex")}.json'`,
+    `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction SilentlyContinue`,
+    "if ($p -and $p.CreationDate -and (Test-Path -LiteralPath $f -PathType Leaf)) {",
+    "  $item = Get-Item -LiteralPath $f -Force",
+    "  $born = ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds()",
+    "  $named = try { (Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json).pid } catch { $null }",
+    `  if (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $named -eq ${pid} -and (${born})) { Write-Output 'registered' }`,
+    "}",
+  ].join("\n"));
+  return answer.trim() === "registered";
+}
 
 /**
  * The registry file and live process must belong to the SSH uid, not merely be readable by it. The process is the one

@@ -230,6 +230,8 @@ export class SshConnection {
   private dir = "";
   private get control(): string { return join(this.dir, "control"); }
   private client = sshClient();
+  /** whether this ssh says a direct-mode forward is bound (forwardSaysReady): Windows' own OpenSSH says nothing */
+  private saysReady = forwardSaysReady(this.client);
   private master: Subprocess | null = null;
   private children = new Set<Subprocess>();
   private tunnels = new Set<Subprocess>();
@@ -505,7 +507,7 @@ export class SshConnection {
         close: async () => { if (this.connected()) await this.exec([...control, "cancel", ...args]); },
       };
     }
-    const told = forwardSaysReady(this.client);
+    const told = this.saysReady;
     if (requireReady && !told) throw new Error("This SSH client cannot confirm the port forward is listening");
     // Our -L needs ClearAllForwardings off, which would also open the forwards the account's
     // SSH config names for this host. Those are refused rather than opened on the user's behalf.
@@ -530,7 +532,8 @@ export class SshConnection {
     });
     if (!told) {
       const stderr = new Response(proc.stderr).text();
-      // ssh opens the local port only once it authenticated and the forward stands
+      // ssh opens the local port only once it authenticated and the forward stands, but another program here may have
+      // taken the port first: what answers proves it holds the bridge's token before it is sent (MachineManager.tunnel)
       const until = Date.now() + 25_000;
       while (!(await listening(port))) {
         if (this.closed) throw new Error("Connection cancelled");

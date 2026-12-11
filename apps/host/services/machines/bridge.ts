@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { homedir } from "node:os";
@@ -20,7 +20,26 @@ import { attachableIdentity, sidecarAvailable } from "../../pty/sidecar.ts";
  * independent server: another PC of its user reaches it over SSH to add it to an account (docs/account.md, "Adding a PC
  * over SSH"). Older servers and bridges this app started name none.
  */
-export interface BridgeDescriptor { managed_remote?: boolean; port: number; token: string; pid: number; generation?: string; birth?: ProcessBirth; socket_path: string; bridge_protocol: number; bundle_version: string; recover_socket?: string }
+/**
+ * `bridge_proof`: the proof (BRIDGE_PROOF_PATH) this bridge answers, BRIDGE_PROOF. A bridge registered before it names none and
+ * is never sent its token (MachineManager.tunnel).
+ */
+export interface BridgeDescriptor { managed_remote?: boolean; port: number; token: string; pid: number; generation?: string; birth?: ProcessBirth; socket_path: string; bridge_protocol: number; bundle_version: string; recover_socket?: string; bridge_proof?: number }
+
+/**
+ * Whatever answers the app's SSH forward proves it holds the bridge token before the app sends the token there: a
+ * process on the app's PC that took the forward's port first cannot (MachineManager.tunnel). The app asks with a fresh
+ * random nonce and no credential; the bridge answers HMAC-SHA256 keyed by its token over the nonce's 32 bytes and a
+ * fixed label, which binds the answer to this one use. That answer is all the route gives anyone: no token is asked,
+ * and none appears in it.
+ */
+export const BRIDGE_PROOF = 1;
+export const BRIDGE_PROOF_PATH = "/api/bridge/proof";
+const BRIDGE_PROOF_LABEL = "ovis-bridge-proof-v1";
+/** `nonce`: 32 bytes in lowercase hex (dispatch.ts takes no other) */
+export function bridgeProof(token: string, nonce: string): string {
+  return createHmac("sha256", token).update(Buffer.concat([Buffer.from(nonce, "hex"), Buffer.from(BRIDGE_PROOF_LABEL)])).digest("hex");
+}
 /**
  * The bridges' folder. On Windows, Ovis's state migration leaves a junction at the legacy folder (to
  * `.config\\ovis`), and a process an SSH session started may not traverse it ("untrusted mount point"):
@@ -95,7 +114,7 @@ export function registerBridge(port: number, token = randomBytes(32).toString("h
       if (now?.id !== seen?.id || now?.text !== seen?.text || liveIn(now)) return false;
       const tmp = `${path}.${process.pid}.tmp`;
       const managed = process.env["OVIS_REMOTE"] === "1";
-      writeFileSync(tmp, JSON.stringify({ managed_remote: managed, port, token, pid: process.pid, generation: record.generation, ...(record.birth ? { birth: record.birth } : {}), socket_path: socketPath(), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, ...(!managed && options.recoverSocket ? { recover_socket: options.recoverSocket } : {}) } satisfies BridgeDescriptor), { mode: 0o600 });
+      writeFileSync(tmp, JSON.stringify({ managed_remote: managed, port, token, pid: process.pid, generation: record.generation, ...(record.birth ? { birth: record.birth } : {}), socket_path: socketPath(), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, ...(!managed && options.recoverSocket ? { recover_socket: options.recoverSocket } : {}), bridge_proof: BRIDGE_PROOF } satisfies BridgeDescriptor), { mode: 0o600 });
       chmodSync(tmp, 0o600);
       renameSync(tmp, path);
       return true;

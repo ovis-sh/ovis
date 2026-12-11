@@ -48,6 +48,21 @@ export function bridgeUnreachable(descriptor: BridgeDescriptor, error: unknown):
   return `This PC's Ovis does not answer at ${at} through SSH. If it runs with HOST set to another address, update it or set HOST=127.0.0.1 there, restart it, then add the PC again.`;
 }
 
+/**
+ * What answered the app's SSH forward on this PC could not prove it holds the bridge's token (bridge.ts bridgeProof), so
+ * the token was not sent: another program here took the forward's port, before ssh could bind it.
+ */
+export const BRIDGE_PORT_TAKEN = "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.";
+export class BridgePortTaken extends Error {
+  constructor() { super(BRIDGE_PORT_TAKEN); }
+}
+
+/** a bridge too old to prove itself whose update would install the same bundle again (a build before its bundle was published) */
+export const BRIDGE_TOO_OLD = "The bridge on this PC is too old to prove it holds its access key, and this app has no newer bridge to update it to. Its key was not sent.";
+
+/** the words for a bridge this app started that runs another version: it is updated through the setup */
+export const UPDATE_BRIDGE = "This PC runs a bridge from a different version. Update the bridge to reconnect; herdr sessions keep running.";
+
 /** A bundle newer than this app's: never this app's to replace, whichever app started it. */
 export function newerBundle(version: unknown): boolean {
   return typeof version === "string" && /^\d+$/.test(version) && Number(version) > Number(REMOTE_BUNDLE_VERSION);

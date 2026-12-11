@@ -11,6 +11,8 @@ import { SshConnection } from "../services/machines/ssh.ts";
 import { CompletionTracker } from "../panes/completion.ts";
 import type { PushService } from "../services/notify/push.ts";
 import type { HerdrProfileState } from "../services/machines/herdr-profile-state.ts";
+import { BRIDGE_PROOF } from "../services/machines/bridge.ts";
+import { proofAnswer } from "../services/machines/machine-tunnel.fixture.ts";
 
 // Nothing is installed, stopped or started on any PC, and no user's herdr or Ovis is touched.
 const MACHINE_ID = "00000000-0000-4000-8000-000000000001";
@@ -43,7 +45,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 
 function pc(remote: Remote, options: { registered?: boolean; autoUpdate?: boolean; now?: () => number; ownUpdate?: { pollMs?: number; startMs?: number; checkMs?: number }; previewProfile?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ovis-own-update-"));
-  let descriptor = { pid: 4242, port: REGISTERED_PORT, token: OLD_TOKEN, socket_path: SOCKET, managed_remote: remote.managed ?? false, bridge_protocol: BRIDGE_PROTOCOL, bundle_version: remote.bundle ?? "35" };
+  let descriptor = { pid: 4242, port: REGISTERED_PORT, token: OLD_TOKEN, socket_path: SOCKET, managed_remote: remote.managed ?? false, bridge_protocol: BRIDGE_PROTOCOL, bundle_version: remote.bundle ?? "35", bridge_proof: BRIDGE_PROOF };
   let heldBridge: { reached: ReturnType<typeof Promise.withResolvers<void>>; gate: ReturnType<typeof Promise.withResolvers<void>> } | null = null;
   const requests: string[] = [];
   const installs: unknown[] = [];
@@ -91,6 +93,8 @@ function pc(remote: Remote, options: { registered?: boolean; autoUpdate?: boolea
     expect(port).toBe(REGISTERED_PORT);
     const at = this.target.destination;
     const relay = Bun.serve({ hostname: "127.0.0.1", port: local, async fetch(request, server) {
+      const proof = proofAnswer(request, descriptor.token);
+      if (proof) return proof;
       const path = new URL(request.url).pathname;
       requests.push(`${request.method} ${path}`);
       if (request.headers.get("authorization") !== `Bearer ${descriptor.token}`) return new Response("unauthorized", { status: 401 });

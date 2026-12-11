@@ -234,7 +234,7 @@ export function windowsBridgeFiles(session?: string): { log: string; launcher: s
 
 const WINDOWS_BUNDLE = `${WINDOWS_BUNDLE_BASE}\\remote-v${REMOTE_BUNDLE_VERSION}`;
 // Windows PowerShell's .NET file APIs can reject the migration junction as an untrusted mount point.
-const WINDOWS_REGISTRY = `$(
+export const WINDOWS_REGISTRY = `$(
   $registryRoot = "$env:USERPROFILE\\.config\\herdr-web-ui"
   $registryItem = Get-Item -LiteralPath $registryRoot -Force -ErrorAction SilentlyContinue
   if ($registryItem.LinkType -eq 'Junction') { $registryRoot = @($registryItem.Target)[0] }

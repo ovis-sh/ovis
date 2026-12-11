@@ -16,7 +16,8 @@ import { BRIDGE_PROTOCOL, REMOTE_BUNDLE_VERSION, type Machine, type SetupJob, ty
 import { CompletionTracker } from "../../panes/completion.ts";
 import type { PushService } from "../notify/push.ts";
 import { WAITING_FOR_WINDOWS_LOGIN } from "../../herdr-host/windows-herdr-start.ts";
-import type { BridgeDescriptor } from "./bridge.ts";
+import { BRIDGE_PROOF, BRIDGE_PROOF_PATH, type BridgeDescriptor } from "./bridge.ts";
+import { proofAnswer } from "./machine-tunnel.fixture.ts";
 import { MachineManager } from "./machines.ts";
 import * as remoteHost from "./remote-host.ts";
 import type { HostInspection, RemoteHost } from "./remote-host.ts";
@@ -27,7 +28,7 @@ const CORE_SOCKET = `${HOME}/.local/state/ovis/herdr-core.sock`;
 const SOCKET_ID = "64769:1234";
 const token = (n: number) => String(n).repeat(64).slice(0, 64);
 const bridge = (fields: Partial<BridgeDescriptor> = {}): BridgeDescriptor => ({
-  socket_path: DEFAULT_SOCKET, pid: 4100, port: 41000, token: token(1), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, managed_remote: true, ...fields,
+  socket_path: DEFAULT_SOCKET, pid: 4100, port: 41000, token: token(1), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, managed_remote: true, bridge_proof: BRIDGE_PROOF, ...fields,
 });
 const olderBundle = String(Number(REMOTE_BUNDLE_VERSION) - 1);
 
@@ -174,6 +175,7 @@ async function connect(name: string): Promise<string[]> {
       steps.push(`ssh.forward ${remote}`);
       const descriptor = registered.find((d) => d.port === remote);
       if (descriptor) byPort.set(local, descriptor);
+      return { listening: () => true, close: async () => {} };
     },
   };
   // the local end of each tunnel: taken before its forward, so a step not waited for shows before it
@@ -186,6 +188,10 @@ async function connect(name: string): Promise<string[]> {
     // which bridge the request reached, and whether it carried that bridge's own token
     const reached = descriptor ? ` (bridge ${descriptor.pid}${bearer === `Bearer ${descriptor.token}` ? "" : ", another token"})` : " (no bridge)";
     const how = `${url.hostname === "127.0.0.1" ? "" : ` at ${url.hostname}`}${init?.redirect === "manual" ? "" : ", redirects followed"}`;
+    if (url.pathname === BRIDGE_PROOF_PATH) {
+      steps.push(`fetch GET ${BRIDGE_PROOF_PATH} (${descriptor ? `bridge ${descriptor.pid}` : "no bridge"}${bearer === null ? ", no token" : ", a token"}${how})`);
+      return (descriptor && proofAnswer(new Request(url), descriptor.token)) ?? new Response(null, { status: 404 });
+    }
     steps.push(`fetch ${init?.method ?? "GET"} ${url.pathname}${url.search}${reached}${how}`);
     if (scenario.during?.step === "fetch /api/bridge" && url.pathname === "/api/bridge") during();
     if (url.pathname === "/api/bridge" && descriptor) return Response.json((scenario.identity ?? managedIdentity)(descriptor));
@@ -261,6 +267,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.alive 4100",
     "local port taken",
     "ssh.forward 41000",
+    "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/bridge (bridge 4100)",
     "connected",
     "endpoint of bridge 4100 at 127.0.0.1, on its tunnel",
@@ -274,6 +281,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.descriptors",
     "local port taken",
     "ssh.forward 42000",
+    "fetch GET /api/bridge/proof (bridge 4200, no token)",
     "fetch GET /api/bridge (bridge 4200)",
     "connected",
     "endpoint of bridge 4200 at 127.0.0.1, on its tunnel",
@@ -290,6 +298,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.descriptors",
     "local port taken",
     "ssh.forward 42000",
+    "fetch GET /api/bridge/proof (bridge 4200, no token)",
     "fetch GET /api/bridge (bridge 4200)",
     "connected",
     "endpoint of bridge 4200 at 127.0.0.1, on its tunnel",
@@ -309,6 +318,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.descriptors",
     "local port taken",
     "ssh.forward 42000",
+    "fetch GET /api/bridge/proof (bridge 4200, no token)",
     "fetch GET /api/bridge (bridge 4200)",
     "connected",
     "endpoint of bridge 4200 at 127.0.0.1, on its tunnel",
@@ -335,6 +345,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.descriptors",
     "local port taken",
     "ssh.forward 42000",
+    "fetch GET /api/bridge/proof (bridge 4200, no token)",
     "fetch GET /api/bridge (bridge 4200)",
     "cancelled",
     "refused: Setup cancelled",
@@ -346,6 +357,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.alive 4100",
     "local port taken",
     "ssh.forward 41000",
+    "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/bridge (bridge 4100)",
     "refused bridge_conflict: The running bridge is incompatible with this app. Another app may have reconnected with a different version. Update or disconnect the other app, then reconnect here. The remote bridge was left running.",
     "endpoint none",
@@ -356,6 +368,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.alive 4100",
     "local port taken",
     "ssh.forward 41000",
+    "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/bridge (bridge 4100)",
     "newer connect",
     "refused: Setup cancelled",
@@ -370,6 +383,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.installBundle done",
     "local port taken",
     "ssh.forward 41000",
+    "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/bridge (bridge 4100)",
     "stage starting restart_bridge",
     "host.stop 4100",
@@ -381,6 +395,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.descriptors",
     "local port taken",
     "ssh.forward 42000",
+    "fetch GET /api/bridge/proof (bridge 4200, no token)",
     "fetch GET /api/bridge (bridge 4200)",
     "connected",
     "endpoint of bridge 4200 at 127.0.0.1, on its tunnel",
@@ -391,10 +406,12 @@ const EXPECTED: Record<string, string[]> = {
     "ssh.run registration of bridge 4100",
     "local port taken",
     "ssh.forward 41000",
+    "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/bridge?discover=herdr (bridge 4100)",
     "host.alive 4100",
     "local port taken",
     "ssh.forward 41000",
+    "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/bridge (bridge 4100)",
     "ssh.run registration of bridge 4100",
     "ssh.run confined socket",
@@ -407,6 +424,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.alive 4100",
     "local port taken",
     "ssh.forward 41000",
+    "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/updates (bridge 4100)",
     "fetch GET /api/access (bridge 4100)",
     "refused setup: This socket uses an independently managed web server. Update it through its own Settings, then reconnect; it was left running. It cannot be updated from here: That PC's Ovis does not update itself: it was not started by its updater.",
@@ -418,10 +436,12 @@ const EXPECTED: Record<string, string[]> = {
     "host.alive 4100",
     "local port taken",
     "ssh.forward 41000",
+    "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/updates (bridge 4100)",
     "stage installing own_update_ask {\"target\":\"0.5.17\"}",
     "local port taken",
     "ssh.forward 41000",
+    "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/updates (bridge 4100)",
     "fetch POST /api/updates/install (bridge 4100)",
     "asked to install the release shown",
@@ -430,6 +450,7 @@ const EXPECTED: Record<string, string[]> = {
     "stage starting own_update_connect",
     "local port taken",
     "ssh.forward 43000",
+    "fetch GET /api/bridge/proof (bridge 4300, no token)",
     "fetch GET /api/bridge (bridge 4300)",
     "connected",
     "endpoint of bridge 4300 at 127.0.0.1, on its tunnel",
@@ -440,10 +461,12 @@ const EXPECTED: Record<string, string[]> = {
     "host.alive 4100",
     "local port taken",
     "ssh.forward 41000",
+    "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/updates (bridge 4100)",
     "stage installing own_update_ask {\"target\":\"0.5.17\"}",
     "local port taken",
     "ssh.forward 41000",
+    "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/updates (bridge 4100)",
     "refused: That PC offers another release now than the one shown. Look at it again, then update.",
     "endpoint none",
@@ -460,6 +483,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.alive 4100",
     "local port taken",
     "ssh.forward 41000",
+    "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/bridge (bridge 4100)",
     "refused setup: This socket uses an independently managed web server. Update it through its own Settings, then reconnect; it was left running.",
     "endpoint none",
@@ -484,6 +508,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.installBundle done",
     "local port taken",
     "ssh.forward 41000",
+    "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/bridge (bridge 4100)",
     "newer connect",
     "refused: Setup cancelled",
@@ -495,6 +520,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.alive 4100",
     "local port taken",
     "ssh.forward 41000",
+    "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/bridge (bridge 4100)",
     "connected",
     "endpoint of bridge 4100 at 127.0.0.1, on its tunnel",
@@ -510,6 +536,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.descriptors",
     "local port taken",
     "ssh.forward 42000",
+    "fetch GET /api/bridge/proof (bridge 4200, no token)",
     "fetch GET /api/bridge (bridge 4200)",
     "connected",
     "endpoint of bridge 4200 at 127.0.0.1, on its tunnel",
@@ -523,6 +550,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.descriptors",
     "local port taken",
     "ssh.forward 42000",
+    "fetch GET /api/bridge/proof (bridge 4200, no token)",
     "fetch GET /api/bridge (bridge 4200)",
     "connected",
     "endpoint of bridge 4200 at 127.0.0.1, on its tunnel",
@@ -534,6 +562,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.alive 4100",
     "local port taken",
     "ssh.forward 41000",
+    "fetch GET /api/bridge/proof (bridge 4100, no token)",
     "fetch GET /api/bridge (bridge 4100)",
     "connected",
     "endpoint of bridge 4100 at 127.0.0.1, on its tunnel",

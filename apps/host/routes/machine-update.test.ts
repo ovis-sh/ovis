@@ -10,14 +10,17 @@ import { SshConnection } from "../services/machines/ssh.ts";
 import { CompletionTracker } from "../panes/completion.ts";
 import type { PushService } from "../services/notify/push.ts";
 import { RemoteResponseTooLarge } from "../platform/remote-json.ts";
+import { BRIDGE_PROOF } from "../services/machines/bridge.ts";
+import { proofAnswer } from "../services/machines/machine-tunnel.fixture.ts";
 
 describe("approved bridge replacement", () => {
-  async function scenario(options: { identity?: Record<string, unknown>; unauthorized?: boolean; replacementProtocol?: number; initialBundle?: string; replacementBundle?: string; reconnect?: boolean; updateAgain?: boolean; repeatBundle?: string; repeatIdentity?: Record<string, unknown>; initialProtocol?: number; onlyFirst?: boolean; oversizedIdentity?: boolean } = {}) {
+  async function scenario(options: { identity?: Record<string, unknown>; unauthorized?: boolean; replacementProtocol?: number; initialBundle?: string; replacementBundle?: string; reconnect?: boolean; updateAgain?: boolean; repeatBundle?: string; repeatIdentity?: Record<string, unknown>; initialProtocol?: number; onlyFirst?: boolean; oversizedIdentity?: boolean; preProof?: boolean; registered?: boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "herdr-bridge-replacement-"));
     const socket = "/home/fixture/.config/herdr/herdr.sock";
     const token = "a".repeat(64);
-    let descriptor = { pid: 4242, port: 29431, token, socket_path: socket, managed_remote: true, bridge_protocol: options.initialProtocol ?? BRIDGE_PROTOCOL + 1, bundle_version: options.initialBundle ?? "older" };
+    let descriptor = { pid: 4242, port: 29431, token, socket_path: socket, managed_remote: true, bridge_protocol: options.initialProtocol ?? BRIDGE_PROTOCOL + 1, bundle_version: options.initialBundle ?? "older", ...(options.preProof ? {} : { bridge_proof: BRIDGE_PROOF }) };
     let stopped = false;
+    const forwarded: number[] = [];
     let replacementChecks = 0;
     const operations: string[] = [];
     const relays: ReturnType<typeof Bun.serve>[] = [];
@@ -45,6 +48,7 @@ describe("approved bridge replacement", () => {
       SshConnection.prototype.start = async () => {};
       SshConnection.prototype.close = () => {};
       SshConnection.prototype.run = async (script: string) => {
+        if (script.includes("printf registered")) { operations.push(`registered:${descriptor.pid}`); return options.registered === false ? "" : "registered"; }
         if (script.includes("uname")) return `Linux\nx86_64\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\nbundle-older\n${JSON.stringify(descriptor)}\n`;
         if (script.includes("socket=")) return socket;
         if (script.includes("--version")) return "herdr 0.9.3";
@@ -52,7 +56,7 @@ describe("approved bridge replacement", () => {
         if (script === "kill -TERM 4242") { operations.push("stop:4242"); stopped = true; return ""; }
         if (script.includes("nohup")) {
           operations.push("start");
-          descriptor = { ...descriptor, pid: 4243, bridge_protocol: options.replacementProtocol ?? BRIDGE_PROTOCOL, bundle_version: options.replacementBundle ?? REMOTE_BUNDLE_VERSION };
+          descriptor = { ...descriptor, pid: 4243, bridge_protocol: options.replacementProtocol ?? BRIDGE_PROTOCOL, bundle_version: options.replacementBundle ?? REMOTE_BUNDLE_VERSION, bridge_proof: BRIDGE_PROOF };
           return "";
         }
         if (script.includes('for f in "$HOME/.config/herdr-web-ui/bridges/"')) return JSON.stringify(descriptor);
@@ -60,8 +64,11 @@ describe("approved bridge replacement", () => {
       };
       SshConnection.prototype.forward = async (local: number, remote: number) => {
         expect(remote).toBe(descriptor.port);
+        forwarded.push(descriptor.pid);
         const relay = Bun.serve({ hostname: "127.0.0.1", port: local,
           fetch(request, server) {
+            const proof = proofAnswer(request, token);
+            if (proof) return proof;
             if (options.unauthorized || request.headers.get("authorization") !== `Bearer ${token}`) return new Response("unauthorized", { status: 401 });
             const path = new URL(request.url).pathname;
             if (path === "/api/bridge") {
@@ -81,7 +88,7 @@ describe("approved bridge replacement", () => {
       const first = await request("", { destination: "fixture-only" });
       if (options.onlyFirst) {
         const result = await until(first.id, ["connected", "failed"]);
-        return { result, operations: [...operations], registered: manager.list().filter((machine) => machine.kind === "ssh").length };
+        return { result, operations: [...operations], registered: manager.list().filter((machine) => machine.kind === "ssh").length, forwarded };
       }
       expect(await until(first.id, ["failed"])).toMatchObject({ action_required: options.initialBundle ? "bridge_conflict" : "update_bridge" });
       expect(manager.list().map((machine) => machine.kind)).toEqual(["local"]);
@@ -90,7 +97,7 @@ describe("approved bridge replacement", () => {
       const approval = await until(update.id, ["approval", "failed"]);
       if (options.initialBundle) {
         expect(approval.phase).toBe("failed");
-        return { result: approval, operations: [...operations], registered: 0 };
+        return { result: approval, operations: [...operations], registered: 0, forwarded };
       }
       expect(approval.phase).toBe("approval");
       expect(approval.installations.join(" ")).toContain("restart this bridge");
@@ -101,7 +108,7 @@ describe("approved bridge replacement", () => {
         const again = await request("", { destination: "fixture-only", machine_id: result.machine_id, ...(options.updateAgain ? { update_remote: true } : {}) });
         result = await until(again.id, ["connected", "failed"]);
       }
-      return { result, operations: [...operations], registered: manager.list().filter((machine) => machine.kind === "ssh").length };
+      return { result, operations: [...operations], registered: manager.list().filter((machine) => machine.kind === "ssh").length, forwarded };
     } finally {
       await manager.stop();
       Object.assign(SshConnection.prototype, real);
@@ -111,6 +118,20 @@ describe("approved bridge replacement", () => {
     }
   }
 
+  it("replaces a bridge too old to prove it holds its token without ever forwarding to it, once the PC says its pid is still that bridge", async () => {
+    const { result, operations, registered, forwarded } = await scenario({ preProof: true });
+    expect(result.phase).toBe("connected");
+    expect(operations).toEqual(["install", "registered:4242", "stop:4242", "start", "verify:4243"]);
+    expect(registered).toBe(1);
+    expect(forwarded.length > 0 && forwarded.every((pid) => pid === 4243)).toBe(true);
+  });
+  it("never stops a bridge too old to prove itself whose pid the PC does not say is still that bridge", async () => {
+    const { result, operations, registered, forwarded } = await scenario({ preProof: true, registered: false });
+    expect(result.phase).toBe("failed");
+    expect(result.error).toContain("no process was stopped");
+    expect(operations).toEqual(["install", "registered:4242"]);
+    expect([registered, forwarded]).toEqual([0, []]);
+  });
   it("replaces a different protocol only after approval, then verifies the new bridge normally", async () => {
     const { result, operations, registered } = await scenario();
     expect(result.phase).toBe("connected");

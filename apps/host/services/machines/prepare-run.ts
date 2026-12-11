@@ -6,13 +6,13 @@
 import { BRIDGE_PROTOCOL, type BridgeIdentity, type FoundHerdrSession, type FoundOvis, OWN_UPDATE_OFFER, REMOTE_BUNDLE_VERSION, type RemoteOvis, type SetupJob, type SetupProgress, type SetupStepCode, type SshTarget } from "../../../../packages/protocol/machines.ts";
 import type { JobState, Runtime } from "./machines.ts";
 import { sshClient, SshConnection } from "./ssh.ts";
-import type { BridgeDescriptor } from "./bridge.ts";
+import { BRIDGE_PROOF, type BridgeDescriptor } from "./bridge.ts";
 import type { ownUpdateOffer } from "./own-update.ts";
 import { detectHost, HERDR_INSTALL_CMD, type HostInspection, installLockOwner, type RemoteHost } from "./remote-host.ts";
-import { independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED } from "./machine-setup.ts";
+import { BridgePortTaken, independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { sameSshSession } from "./herdr-profiles.ts";
 import { shellQuote } from "../access/machine-security.ts";
-import { coreSocketConfined, ownedRegistration } from "./bridge-proof.ts";
+import { coreSocketConfined, ownedRegistration, registeredBridge } from "./bridge-proof.ts";
 import { parseFoundHerdrSessions, throwawayPath, validHerdrSocket } from "../../herdr-host/herdr-discovery.ts";
 import { isCoreAdapterSocket } from "../../herdr-core/pipe.ts";
 import { installPlanFor } from "./pc-install.ts";
@@ -99,6 +99,16 @@ interface PrepareContext {
   hasBundle: boolean;
   installs: string[];
   verified: VerifiedBridge;
+}
+
+/**
+ * The registered bridge this preparation would update or replace, proved to be the one registered: through its tunnel
+ * when it answers the proof, and what it says of itself; else (one too old to, never sent its token) on the PC, where
+ * the process at its pid must be the one that registered it, and what its registration says. Null when neither holds.
+ */
+async function replaceable(c: PrepareContext, descriptor: BridgeDescriptor): Promise<Pick<BridgeDescriptor, "pid" | "managed_remote" | "bundle_version"> | null> {
+  if (descriptor.bridge_proof === BRIDGE_PROOF) return (await c.manager.verify(c.ssh, descriptor, c.expectedSocket, true)).identity;
+  return await registeredBridge(c.ssh, c.host.kind, descriptor) ? descriptor : null;
 }
 
 function learnServer(c: PrepareContext, seen: Pick<BridgeDescriptor, "managed_remote">, verified = false) {
@@ -328,7 +338,7 @@ async function decideUpdate(c: PrepareContext): Promise<void> {
     if (c.descriptor && c.update && c.descriptor.bridge_protocol === BRIDGE_PROTOCOL && c.descriptor.bundle_version === REMOTE_BUNDLE_VERSION) {
       try { c.currentBridge = await c.manager.verify(c.ssh, c.descriptor, c.expectedSocket); }
       catch (error) {
-        if (c.target.own_ovis && !(error instanceof MachineActionRequired)) throw await chosenOvisFailed(c);
+        if (c.target.own_ovis && !(error instanceof MachineActionRequired || error instanceof BridgePortTaken)) throw await chosenOvisFailed(c);
         if (error instanceof MachineActionRequired && error.action === "update_bridge") {
           throw new MachineActionRequired("The running bridge is incompatible with this app. Another app may have reconnected with a different version. Update or disconnect the other app, then reconnect here. The remote bridge was left running.", "bridge_conflict");
         }
@@ -341,11 +351,11 @@ async function decideUpdate(c: PrepareContext): Promise<void> {
     // independent server: verify the live successor first, without discarding its guard.
     if (c.runtime.ownOvisAt && sameSshSession(c.runtime.ownOvisAt, c.target) && c.descriptor?.managed_remote
       && (c.update || c.descriptor.bridge_protocol !== BRIDGE_PROTOCOL || c.descriptor.bundle_version !== REMOTE_BUNDLE_VERSION)) {
-      const owner = await c.manager.verify(c.ssh, c.descriptor, c.expectedSocket, true);
+      const owner = await replaceable(c, c.descriptor);
       if (c.runtime.generation !== c.generation || c.manager.stopped || c.job?.abort.signal.aborted) throw new Error("Setup cancelled");
-      if (owner.identity.managed_remote === false) throw new MachineActionRequired(independentBridge(owner.identity.bundle_version), "setup", newerBundle(owner.identity.bundle_version));
-      if (owner.identity.managed_remote !== true || owner.identity.pid !== c.descriptor.pid) throw new Error("Bridge process verification failed; no update was authorized");
-      if (newerBundle(owner.identity.bundle_version)) throw new MachineActionRequired(newerBridge(owner.identity.bundle_version), "bridge_conflict", true);
+      if (owner?.managed_remote === false) throw new MachineActionRequired(independentBridge(owner.bundle_version), "setup", newerBundle(owner.bundle_version));
+      if (owner?.managed_remote !== true || owner.pid !== c.descriptor.pid) throw new Error("Bridge process verification failed; no update was authorized");
+      if (newerBundle(owner.bundle_version)) throw new MachineActionRequired(newerBridge(owner.bundle_version), "bridge_conflict", true);
     }
     if (c.descriptor && c.descriptor.managed_remote && newerBundle(c.descriptor.bundle_version)) throw new MachineActionRequired(newerBridge(c.descriptor.bundle_version), "bridge_conflict");
     if (c.descriptor && (c.update || c.descriptor.bridge_protocol !== BRIDGE_PROTOCOL || c.descriptor.bundle_version !== REMOTE_BUNDLE_VERSION)) {
@@ -360,7 +370,7 @@ async function decideUpdate(c: PrepareContext): Promise<void> {
         c.ownUpdate = offer;
         c.update = false;
         if (c.job) c.job.own = true;
-      } else if (!c.update) throw new MachineActionRequired("This PC runs a bridge from a different version. Update the bridge to reconnect; herdr sessions keep running.", "update_bridge");
+      } else if (!c.update) throw new MachineActionRequired(UPDATE_BRIDGE, "update_bridge");
     }
   } catch (error) {
     c.fail(error);
@@ -436,9 +446,9 @@ async function runUpdates(c: PrepareContext): Promise<void> {
     }
     if (c.update && c.job && c.descriptor) {
       if (!c.descriptor.managed_remote) throw new Error("This socket uses an independently managed web server. Update it through its own Settings; it was left running.");
-      const verified = await c.manager.verify(c.ssh, c.descriptor, c.expectedSocket, true);
-      if (verified.identity.managed_remote !== true || verified.identity.pid !== c.descriptor.pid) throw new Error("Bridge process verification failed; no process was stopped");
-      if (newerBundle(verified.identity.bundle_version)) throw new MachineActionRequired(newerBridge(verified.identity.bundle_version), "bridge_conflict");
+      const running = await replaceable(c, c.descriptor);
+      if (running?.managed_remote !== true || running.pid !== c.descriptor.pid) throw new Error("Bridge process verification failed; no process was stopped");
+      if (newerBundle(running.bundle_version)) throw new MachineActionRequired(newerBridge(running.bundle_version), "bridge_conflict");
       if (c.job.abort.signal.aborted || c.runtime.generation !== c.generation || c.manager.stopped) throw new Error("Setup cancelled");
       c.manager.stage(c.job, "starting", { code: "restart_bridge" });
       c.manager.progress(c.job, "restart", 0, null);
@@ -533,7 +543,7 @@ async function verifyAndPublish(c: PrepareContext): Promise<void> {
     try { c.verified = c.currentBridge ?? await c.manager.verify(c.ssh, c.descriptor!, c.expectedSocket); }
     catch (error) {
       if (c.ownUpdate && c.job && error instanceof MachineActionRequired) ownRefused(c, c.ownUpdate, error, c.job);
-      if (c.target.own_ovis && !(error instanceof MachineActionRequired)) throw await chosenOvisFailed(c);
+      if (c.target.own_ovis && !(error instanceof MachineActionRequired || error instanceof BridgePortTaken)) throw await chosenOvisFailed(c);
       throw error;
     }
     if (c.runtime.generation !== c.generation || c.manager.stopped || c.job?.abort.signal.aborted) throw new Error("Setup cancelled");

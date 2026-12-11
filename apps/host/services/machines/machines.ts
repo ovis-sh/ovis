@@ -9,6 +9,7 @@ import type { ServerMessage, SessionSnapshot, HerdrPane } from "../../../../pack
 import type { PushService } from "../notify/push.ts";
 import { alertStatus } from "../../../../packages/protocol/notify-policy.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
+import { provenTunnel } from "./bridge-proof.ts";
 import { HerdrError, sessionSnapshot } from "../../herdr/client.ts";
 import { ConnectionDiagnostics, transportFailureCode } from "../../platform/connection-diagnostics.ts";
 import { FinishEpochLedger } from "../../panes/finish-epoch-ledger.ts";
@@ -30,10 +31,10 @@ import { TailnetPcError, TailnetPcs, type TailnetPcsOptions } from "./tailnet-pc
 import { sshCandidates, type SshCandidatesOptions } from "./ssh-candidates.ts";
 import { followOwnUpdate, offerFromStatus, readOwnStatus, OwnUpdateCancelled } from "./pc-update.ts";
 import { appRelease, INSTALLER, PcInstaller, samePc, type InstallConnect, type InstallPlan } from "./pc-install.ts";
-import { BRIDGE_ANSWER_MS, bridgeUnreachable, CHANGED_OFFER, independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED, setupStepWords } from "./machine-setup.ts";
+import { BRIDGE_ANSWER_MS, bridgeUnreachable, CHANGED_OFFER, independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED, setupStepWords, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { type PrepareManager, prepareRun } from "./prepare-run.ts";
 import { type OwnUpdateManager, ownUpdateOffer, runOwnUpdate } from "./own-update.ts";
-import { freePort, openWebForward, type WebForwards } from "./port-forward.ts";
+import { openWebForward, type WebForwards } from "./port-forward.ts";
 import { AccountPcError, accountPcOffer } from "./account-pc-offer.ts";
 import { warmSshAddresses } from "./ssh-address.ts";
 import { readMoveOffer } from "./remote-move.ts";
@@ -1434,11 +1435,8 @@ export class MachineManager {
   private prepare(runtime: Runtime, job?: JobState): Promise<void> {
     return prepareRun(this.prepareManager, runtime, job);
   }
-  private async tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> {
-    if (!Number.isInteger(descriptor.port) || descriptor.port < 1 || descriptor.port > 65535 || typeof descriptor.token !== "string" || !/^[a-f0-9]{64}$/.test(descriptor.token)) throw new Error("Invalid bridge credentials");
-    const port = await freePort();
-    await ssh.forward(port, descriptor.port);
-    return { url: `http://127.0.0.1:${port}`, token: descriptor.token };
+  private tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> {
+    return provenTunnel(ssh, descriptor);
   }
   /** A browser's local TCP forward is separate from the bridge and belongs to this SSH connection (port-forward.ts). */
   forwardWebPort(id: string, remotePort: number, bind: string, ovisPort: number, signal: AbortSignal): Promise<number> {
@@ -1490,7 +1488,7 @@ export class MachineManager {
     if (!forReplacement && (identity.bridge_protocol !== BRIDGE_PROTOCOL || identity.bundle_version !== REMOTE_BUNDLE_VERSION)) {
       if (identity.managed_remote === false) throw new MachineActionRequired(independentBridge(identity.bundle_version), "setup", newerBundle(identity.bundle_version));
       if (newerBundle(identity.bundle_version)) throw new MachineActionRequired(newerBridge(identity.bundle_version), "bridge_conflict", true);
-      throw new MachineActionRequired("This PC runs a bridge from a different version. Update the bridge to reconnect; herdr sessions keep running.", "update_bridge");
+      throw new MachineActionRequired(UPDATE_BRIDGE, "update_bridge");
     }
     if (identity.socket_path !== expectedSocket || typeof identity.socket_id !== "string" || !identity.socket_id || !Number.isInteger(identity.herdr?.protocol) || identity.herdr.protocol < 22) throw new Error("Remote bridge/socket is incompatible; update it explicitly");
     return { endpoint, identity };

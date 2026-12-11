@@ -216,6 +216,8 @@ const BASE: Record<string, string> = {
   "Ovis on this PC is running but not answering right now. Try it again in a moment, or start a new herdr here.": "この PC の Ovis は動作していますが、今は応答していません。少し待ってからもう一度試すか、ここで新しい herdr を起動してください。",
   "The Ovis chosen on this PC serves herdr-core from a socket that is not this SSH account's own, so it was not used. Choose again, or start a new herdr here.": "この PC で選んだ Ovis は、この SSH アカウントのものではないソケットで herdr-core を提供しているため、使いませんでした。選び直すか、ここで新しい herdr を起動してください。",
   "Choosing this PC's Ovis server over SSH requires Linux or macOS": "SSH でこの PC の Ovis サーバーを選ぶには Linux または macOS が必要です",
+  "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.": "このコンピューターの別のプログラムが、Ovis がこの PC への SSH 接続用に開いたポートで応答したため、Ovis はそのプログラムにこの PC のアクセスキーを送りませんでした。再接続して別のポートで試してください。繰り返し起きる場合は、そのプログラムを終了してください。",
+  "The bridge on this PC is too old to prove it holds its access key, and this app has no newer bridge to update it to. Its key was not sent.": "この PC のブリッジは古すぎてアクセスキーを持っていることを証明できず、このアプリには更新先となる新しいブリッジもありません。キーは送信していません。",
   "Browse files": "ファイルを参照",
   "Copy link": "リンクをコピー",
   "Find…": "検索…",

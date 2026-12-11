@@ -218,6 +218,8 @@ const BASE: Record<string, string> = {
   "Ovis on this PC is running but not answering right now. Try it again in a moment, or start a new herdr here.": "此 PC 上的 Ovis 正在运行，但现在没有响应。请稍后再试，或在此启动新的 herdr。",
   "The Ovis chosen on this PC serves herdr-core from a socket that is not this SSH account's own, so it was not used. Choose again, or start a new herdr here.": "此 PC 上选择的 Ovis 通过不属于此 SSH 账户的套接字提供 herdr-core，因此未使用。请重新选择，或在此启动新的 herdr。",
   "Choosing this PC's Ovis server over SSH requires Linux or macOS": "通过 SSH 选择此 PC 的 Ovis 服务器需要 Linux 或 macOS",
+  "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.": "这台电脑上的另一个程序在 Ovis 为连接此 PC 的 SSH 打开的端口上作出了响应，因此 Ovis 没有向它发送此 PC 的访问密钥。请重新连接以换一个端口重试；如果反复出现，请关闭那个程序。",
+  "The bridge on this PC is too old to prove it holds its access key, and this app has no newer bridge to update it to. Its key was not sent.": "此 PC 上的 bridge 太旧，无法证明它持有访问密钥，而此应用也没有更新的 bridge 可供更新。密钥未发送。",
   "Browse files": "浏览文件",
   "Copy link": "复制链接",
   "Find…": "查找…",
