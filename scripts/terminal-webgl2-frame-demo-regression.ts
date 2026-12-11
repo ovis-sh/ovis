@@ -37,13 +37,13 @@ async function print(page: Page, data: string, marker: string): Promise<void> {
 }
 
 /** the screen's pixels over one cell (column, row) as the compositor drew them, read from a screenshot of the pane */
-async function cellPixels(page: Page, column: number, row: number): Promise<number[][]> {
+async function cellPixels(page: Page, column: number, row: number, pane = PANE): Promise<number[][]> {
   const box = await page.evaluate((pane) => {
     const layer = document.querySelector(`${pane} .ghostty-layer`)!;
     const style = getComputedStyle(layer);
     const rect = layer.getBoundingClientRect();
     return { x: rect.left, y: rect.top, w: parseFloat(style.getPropertyValue("--ghostty-cw")), h: parseFloat(style.getPropertyValue("--ghostty-ch")) };
-  }, PANE);
+  }, pane);
   const clip = { x: box.x + column * box.w, y: box.y + row * box.h, width: box.w, height: box.h };
   const png = (await page.screenshot({ clip })).toString("base64");
   return page.evaluate(async (data) => {
@@ -95,9 +95,69 @@ await withDemoBrowser({
       const half = await cellPixels(page, column, 0);
       assert.ok(half.filter((pixel) => differs(pixel, empty)).length >= 3, `forced: the Hangul cell holds ink in column ${column}`);
     }
-    assert.equal(await page.locator(`${PANE} .ghostty-canvas`).count(), 1, "forced: one canvas for the pane");
+    const backdrop = await page.evaluate(() => {
+      const canvas = document.querySelector(".pane-canvas > canvas.ghostty-backdrop");
+      return {
+        count: document.querySelectorAll("canvas.ghostty-backdrop").length,
+        first: canvas !== null && canvas.parentElement?.firstElementChild === canvas,
+        pointer: canvas ? getComputedStyle(canvas).pointerEvents : null,
+        marked: document.querySelectorAll(".pane-canvas[data-backdrop]").length,
+      };
+    });
+    assert.deepEqual(backdrop, { count: 1, first: true, pointer: "none", marked: 1 }, "forced: one backdrop, first in the pane grid, under every pane and taking no pointer");
     assert.equal(await kind(page), "webgl2", "forced: still WebGL2 at the end");
-    console.log(`PASS WebGL2 forced: a red cell is red (${red.join(",")}), a Hangul cell has ink, data-renderer-kind=webgl2 at start and end`);
+    console.log(`PASS WebGL2 forced: a red cell is red (${red.join(",")}), a Hangul cell has ink, one backdrop under the panes, data-renderer-kind=webgl2 at start and end`);
+
+    // a menu opened over the text sits above it and takes the click: the backdrop is under every pane element. A red block
+    // is drawn away from the cursor (saved and restored), the menu opened inside it, and a point inside the menu read
+    await page.evaluate((text) => window.ghosttyFixture.print(text), `\x1b7${Array.from({ length: 8 }, (_, i) => `\x1b[${6 + i};1H\x1b[48;2;255;0;0m${" ".repeat(30)}\x1b[0m`).join("")}\x1b[6;1H\x1b[48;2;255;0;0mMENU-BLOCK\x1b[0m\x1b8`);
+    await page.locator(`${PANE} .ghostty-row`, { hasText: "MENU-BLOCK" }).first().waitFor();
+    await twoFrames(page);
+    const opener = await cellPoint(page, 2, 6);
+    const probe = { x: Math.round(opener.x + 40), y: Math.round(opener.y + 40) };
+    const pixelAt = async (point: { x: number; y: number }): Promise<number[]> => {
+      const png = (await page.screenshot({ clip: { x: point.x, y: point.y, width: 1, height: 1 } })).toString("base64");
+      return page.evaluate(async (data) => {
+        const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+        const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+        ctx.drawImage(bitmap, 0, 0);
+        return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      }, png);
+    };
+    const before = await pixelAt(probe);
+    assert.ok(before.every((value, i) => Math.abs(value - [255, 0, 0][i]!) <= 2), `stacking: the point is red text before the menu opens (${before.join(",")})`);
+    await page.mouse.click(opener.x, opener.y, { button: "right" });
+    const menu = page.locator("[role='menu']").first();
+    await menu.waitFor();
+    // the menu fades in: its pixels are read once its animations finished
+    await menu.evaluate((element) => Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished)));
+    await twoFrames(page);
+    const hit = await page.evaluate(([x, y]) => {
+      const menu = document.querySelector("[role='menu']");
+      return menu !== null && document.elementFromPoint(x, y)?.closest("[role='menu']") === menu;
+    }, [probe.x, probe.y] as const);
+    assert.ok(hit, `stacking: the menu is over the probed point and takes the pointer (${JSON.stringify({ probe, box: await menu.boundingBox() })})`);
+    const menuPixel = await pixelAt(probe);
+    assert.ok(differs(menuPixel, before), `stacking: over the red text the menu is drawn, not the text under it (${menuPixel.join(",")})`);
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    console.log(`PASS WebGL2 stacking: a menu opened over the text is drawn over it (${menuPixel.join(",")}) and takes the pointer`);
+
+    // the grid resized: the backdrop starts empty at its new size and every pane draws again where it is now
+    const backdropFits = () => page.waitForFunction(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>("canvas.ghostty-backdrop");
+      const grid = canvas?.parentElement;
+      return !!canvas && !!grid && canvas.width === Math.round(grid.clientWidth * devicePixelRatio) && canvas.height === Math.round(grid.clientHeight * devicePixelRatio);
+    });
+    await page.setViewportSize({ width: 820, height: 600 });
+    await backdropFits();
+    await twoFrames(page);
+    const resized = centre(await cellPixels(page, 0, 0));
+    assert.ok(resized.every((value, i) => Math.abs(value - [255, 0, 0][i]!) <= 2), `resized: cell (0, 0) is drawn red where the pane is now (${resized.join(",")})`);
+    await page.setViewportSize({ width: 1000, height: 700 });
+    await backdropFits();
+    await twoFrames(page);
+    console.log("PASS WebGL2 resized: the backdrop draws every pane again at its new place");
 
     // a selection made with no output after it: the canvas draws the selected cell without its background, so the
     // selection under the canvas shows; clearing it brings the background back
@@ -131,9 +191,9 @@ await withDemoBrowser({
     const rows = await page.evaluate((pane) => ({
       rows: document.querySelectorAll(`${pane} .ghostty-text > .ghostty-row`).length,
       grid: Math.round(parseFloat(getComputedStyle(document.querySelector(`${pane} .ghostty-layer`)!).height) / parseFloat(getComputedStyle(document.querySelector(`${pane} .ghostty-layer`)!).getPropertyValue("--ghostty-ch"))),
-      canvases: document.querySelectorAll(`${pane} .ghostty-canvas`).length,
+      canvases: document.querySelectorAll("canvas.ghostty-backdrop").length + document.querySelectorAll(".pane-canvas[data-backdrop]").length,
     }), PANE);
-    assert.equal(rows.canvases, 0, "lost for good: the canvas is gone");
+    assert.equal(rows.canvases, 0, "lost for good: the backdrop is gone and the frames take their background again");
     assert.equal(rows.rows, rows.grid, `lost for good: one DOM row per grid row again (${JSON.stringify(rows)})`);
     await print(page, "AFTER-DROP\r\n", "DROP-DONE");
     assert.equal(await kind(page), "dom", "lost for good: it stays DOM");
@@ -196,9 +256,76 @@ await withDemoBrowser({
     await page.context().close();
   }
   {
+    // two panes, each with its own marker, swapped and one zoomed with no new output: each is drawn where it is now,
+    // and nothing stays where a pane was. Only one pane is drawn at a time, so a pane drawn later must not wipe one
+    // drawn before it
+    const page = await open(browser, port, prefix, "webgl2");
+    const ids = () => page.evaluate(() => [...document.querySelectorAll("[data-layout-pane]:not(.is-hidden)")].map((frame) => frame.getAttribute("data-layout-pane")!));
+    const paneOf = (id: string) => `[data-layout-pane="${id}"] .pane-terminal[data-renderer='ghostty']`;
+    const left = panes.shell;
+    await print(page, "\x1b[2J\x1b[H\x1b[48;2;255;0;0m   \x1b[0m LEFT-PANE\r\n", "LEFT-DRAWN");
+    const api = (path: string, body: Record<string, unknown>) => page.evaluate(async ([path, body]) => (await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).status, [path, body] as const);
+    assert.equal(await api("/api/pane/split", { pane_id: left, direction: "right", focus: true }), 200, "two panes: the demo splits the pane");
+    await page.waitForFunction(() => document.querySelectorAll("[data-layout-pane] .pane-terminal[data-renderer-kind='webgl2']").length === 2);
+    const right = (await ids()).find((id) => id !== left)!;
+    // the fixture prints to the pane attached last: the new one
+    await page.evaluate((text) => window.ghosttyFixture.print(text), "\x1b[2J\x1b[H\x1b[48;2;0;0;255m   \x1b[0m RIGHT-PANE\r\nRIGHT-DRAWN\r\n");
+    await page.locator(`${paneOf(right)} .ghostty-row`, { hasText: "RIGHT-DRAWN" }).first().waitFor();
+    await twoFrames(page);
+    const near = (pixel: number[], rgb: number[]) => pixel.every((value, i) => Math.abs(value - rgb[i]!) <= 2);
+    const showsBoth = async (when: string) => {
+      const red = centre(await cellPixels(page, 1, 0, paneOf(left))), blue = centre(await cellPixels(page, 1, 0, paneOf(right)));
+      assert.ok(near(red, [255, 0, 0]) && near(blue, [0, 0, 255]), `two panes, ${when}: each pane's marker is drawn where the pane is (${red.join(",")} / ${blue.join(",")})`);
+    };
+    await showsBoth("split");
+    // the left pane stays idle while the shared atlas starts over and the right one fills it with other glyphs: once the
+    // panes move, the left one is drawn again with its own glyphs, not with what took their places in the atlas
+    const glyphLeft = await cellPixels(page, 4, 0, paneOf(left));
+    const blankLeft = await cellPixels(page, 40, 0, paneOf(left));
+    assert.ok(glyphLeft.filter((pixel, i) => differs(pixel, blankLeft[i]!)).length >= 3, "two panes: the left pane's glyph sample holds ink");
+    await page.evaluate(() => window.ovisRendererTest!.clearAtlas());
+    const fresh = Array.from({ length: 75 }, (_, i) => String.fromCharCode(48 + i)).join("");
+    await page.evaluate((text) => window.ghosttyFixture.print(text), `${fresh}\r\nATLAS-REFILLED\r\n`);
+    await page.locator(`${paneOf(right)} .ghostty-row`, { hasText: "ATLAS-REFILLED" }).first().waitFor();
+    await twoFrames(page);
+    const leftAt = () => page.evaluate((id) => document.querySelector(`[data-layout-pane="${id}"]`)!.getBoundingClientRect().left, left);
+    const before = await leftAt();
+    assert.equal(await api("/api/pane/swap", { pane_id: left, target_pane_id: right }), 200, "two panes: the demo swaps them");
+    await page.waitForFunction(([id, x]) => document.querySelector(`[data-layout-pane="${id}"]`)!.getBoundingClientRect().left !== x, [left, before] as const);
+    await twoFrames(page);
+    await twoFrames(page);
+    await showsBoth("swapped");
+    const glyphMoved = await cellPixels(page, 4, 0, paneOf(left));
+    assert.ok(glyphMoved.length === glyphLeft.length && glyphMoved.every((pixel, i) => pixel.every((value, j) => Math.abs(value - glyphLeft[i]![j]!) <= 2)), "two panes, swapped after the atlas started over: the idle pane shows its own glyph");
+    // zoomed: the right-hand pane fills the grid, and the other's marker is nowhere
+    const redSpot = await cellPoint(page, 1, 0);
+    const redPlace = await page.evaluate((id) => { const box = document.querySelector(`[data-layout-pane="${id}"] .ghostty-layer`)!.getBoundingClientRect(); return { x: box.left, y: box.top }; }, left);
+    assert.equal(await api("/api/pane/zoom", { pane_id: right, mode: "on" }), 200, "two panes: the demo zooms one");
+    await page.waitForFunction((id) => document.querySelector(`[data-layout-pane="${id}"]`)?.classList.contains("is-hidden") === true, left);
+    await twoFrames(page);
+    await twoFrames(page);
+    const blueZoomed = centre(await cellPixels(page, 1, 0, paneOf(right)));
+    const png = (await page.screenshot({ clip: { x: Math.round(redPlace.x + 4), y: Math.round(redPlace.y + 4), width: 1, height: 1 } })).toString("base64");
+    const leftover = await page.evaluate(async (data) => {
+      const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+      const ctx = new OffscreenCanvas(1, 1).getContext("2d")!;
+      ctx.drawImage(bitmap, 0, 0);
+      return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+    }, png);
+    assert.ok(near(blueZoomed, [0, 0, 255]), `two panes, zoomed: the zoomed pane's marker is drawn (${blueZoomed.join(",")})`);
+    assert.ok(!near(leftover, [255, 0, 0]), `two panes, zoomed: the hidden pane's marker is gone from where it was (${leftover.join(",")}, ${JSON.stringify(redSpot)})`);
+    assert.equal(await api("/api/pane/zoom", { pane_id: right, mode: "off" }), 200, "two panes: the demo unzooms");
+    await page.waitForFunction((id) => document.querySelector(`[data-layout-pane="${id}"]`)?.classList.contains("is-hidden") === false, left);
+    await twoFrames(page);
+    await twoFrames(page);
+    await showsBoth("unzoomed");
+    console.log("PASS WebGL2 two panes: split, swapped, zoomed and unzoomed with no output, each pane drawn where it is and nothing left behind");
+    await page.context().close();
+  }
+  {
     const page = await open(browser, port, prefix, null);
     assert.equal(await kind(page), "dom", "unforced: the same software GPU draws with DOM");
-    assert.equal(await page.locator(`${PANE} .ghostty-canvas`).count(), 0, "unforced: no canvas");
+    assert.equal(await page.locator("canvas.ghostty-backdrop, .pane-canvas[data-backdrop]").count(), 0, "unforced: no backdrop");
     console.log("PASS WebGL2 not forced: the pane draws with DOM");
     await page.context().close();
   }
