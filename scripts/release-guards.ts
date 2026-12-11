@@ -183,11 +183,27 @@ export interface Verdict {
  */
 export function gatesAt(cwd: string, sha: string, kinds: readonly ArtifactKind[]): string[] {
   if (!git(cwd, "rev-parse", "-q", "--verify", `${sha}^{commit}`).ok) throw new Error(`No commit ${sha} in this checkout: fetch it first.`);
-  // absent only when the commit's tree has no such path; any other failed read blocks, or a corrupt object would pass
-  const read = (path: string): string | null => {
-    const listed = git(cwd, "ls-tree", "--name-only", sha, "--", path);
+  // a tree entry's mode, or null when the commit's tree has no such path
+  const mode = (path: string): string | null => {
+    const listed = git(cwd, "ls-tree", sha, "--", path);
     if (!listed.ok) throw new Error(`Cannot list ${path} at ${sha}: the gates cannot be checked.`);
     if (listed.out === "") return null;
+    const found = /^(\d{6}) /.exec(listed.out)?.[1];
+    if (found === undefined) throw new Error(`Cannot read ${path}'s entry at ${sha}: the gates cannot be checked.`);
+    return found;
+  };
+  // absent only when the commit's tree has no such path. Each folder on the way must be a folder and the path a regular
+  // file: a symlink reads as its target's path here while a checkout follows it, and any other failed read blocks too.
+  const read = (path: string): string | null => {
+    const parts = path.split("/");
+    for (let depth = 1; depth <= parts.length; depth++) {
+      const at = parts.slice(0, depth).join("/");
+      const entry = mode(at);
+      if (entry === null) return null;
+      if (entry === "120000") throw new Error(`${at} at ${sha} is a symlink, which a checkout follows: the gates cannot be checked through it.`);
+      const expected = depth === parts.length ? ["100644", "100755"] : ["040000"];
+      if (!expected.includes(entry)) throw new Error(`${at} at ${sha} has mode ${entry}, not a ${depth === parts.length ? "regular file" : "folder"}: the gates cannot be checked.`);
+    }
     const shown = git(cwd, "show", `${sha}:${path}`);
     if (!shown.ok) throw new Error(`Cannot read ${path} at ${sha}: the gates cannot be checked.`);
     return shown.out;
