@@ -50,6 +50,16 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
     hc = new HcConnection(() => spawnHcConnect(bin!, env));
   }, TEST_MS);
 
+  /** ends what a test's move built, once the core lists none of it live: a move after it is refused while any is */
+  const endBuilt = async (addresses: readonly string[]) => {
+    for (const address of addresses) await hc!.call("terminal.kill", { terminal: address });
+    for (const deadline = Date.now() + 10_000; ;) {
+      const left = (await hc!.call("terminal.list", { all: true })).terminals.filter((terminal) => terminal.state === "live" && addresses.includes(terminal.address));
+      if (left.length === 0) return;
+      if (Date.now() > deadline) throw new Error(`still live on herdr-core: ${left.map((terminal) => terminal.address).join(", ")}`);
+    }
+  };
+
   afterAll(async () => {
     hc?.close();
     // a core that had to be killed, a pid left that is not proven its own, or a socket left, is a leak: it fails the suite (the hook outlasts the stop's 10 s wait)
@@ -101,6 +111,7 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
     const layout = (await hc!.call("doc.get", { name: "ovis-layout" })).value as { workspaces: { tabs: { root: { split?: string } }[] }[] };
     expect(layout.workspaces[0]?.tabs[0]?.root.split).toBe("down");
     expect((await sessionSnapshot()).panes.filter((pane) => ours.has(pane.pane_id))).toHaveLength(3);
+    await endBuilt(terminals.map((terminal) => terminal.address));
   }, TEST_MS);
 
   // The route moves a whole herdr session: a pane another run left at work in the shared test session (one killed before
@@ -168,7 +179,7 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
       expect(asked).toEqual(["herdr-core"]);
       const built = (await live()).filter((terminal) => !before.has(terminal.address));
       expect(built.length).toBe((await sessionSnapshot()).panes.length + 1);
-      for (const terminal of built) await hc!.call("terminal.kill", { terminal: terminal.address });
+      await endBuilt(built.map((terminal) => terminal.address));
     }), TEST_MS);
 
     it("ends everything it built on herdr-core when the launcher refuses the switch, and leaves herdr as it was", () => onOwnHerdr(async () => {
@@ -215,7 +226,7 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
     // the resumed agent's pane carries the move's own labels and no other: nothing reads another
     const ovisLabels = (terminal: (typeof live)[number]) => Object.keys(terminal.labels ?? {}).filter((key) => key.startsWith("ovis.")).sort();
     expect(live.map(ovisLabels)).toEqual([ovisLabels(live[0]!), ovisLabels(live[0]!)]);
-    for (const terminal of live) await hc!.call("terminal.kill", { terminal: terminal.address });
+    await endBuilt(live.map((terminal) => terminal.address));
   }, TEST_MS);
 
   it("rolls back when the agent started on herdr-core comes up, then refuses its conversation and quits", async () => {
@@ -281,10 +292,7 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
       expect((await ours()).map((terminal) => terminal.address)).toEqual([running.address]);
       expect(await start((await read()).plan.revision)).toEqual([409, "previous_move_running"]);
 
-      await hc!.call("terminal.kill", { terminal: running.address });
-      for (const deadline = Date.now() + 10_000; (await ours()).length > 0;) {
-        if (Date.now() > deadline) throw new Error("the killed terminal stayed live");
-      }
+      await endBuilt([running.address]);
       expect((await read()).previous).toBeUndefined();
     } finally { await server.stop(); }
   }, TEST_MS);

@@ -76,10 +76,28 @@ export type MoveStatus =
   | { state: "rolled_back" | "interrupted"; reason: string; left: { pane_id: string; agent: string; why: string }[] };
 
 /**
- * `install`: no herdr-core is on this PC, and Ovis can install that version itself
- * (POST /api/runtime/move/install); once it is in, the move is offered.
+ * Terminals an earlier move built on herdr-core that still run there, the runtime having been switched
+ * back to herdr: a move now would build a second copy beside them, so none starts until they are gone.
+ * `shells`: how many have only their shell in front, which POST /api/runtime/move/end-previous ends;
+ * `running`: those with a program or an agent in front (`command`, `?` when the core names none), which
+ * Ovis never ends: the person ends them on herdr-core.
  */
-export type MovePlanResponse = ({ available: true; plan: MovePlan } | { available: false; reason: MoveUnavailable; install?: { version: string } }) & { status: MoveStatus };
+export interface MovePrevious {
+  shells: number;
+  running: { command: string; cwd: string }[];
+}
+
+/**
+ * `install`: no herdr-core is on this PC, and Ovis can install that version itself
+ * (POST /api/runtime/move/install); once it is in, the move is offered. `previous`: what an earlier
+ * move left running on herdr-core, absent when nothing is or herdr-core could not be asked.
+ */
+export type MovePlanResponse = ({ available: true; plan: MovePlan; previous?: MovePrevious } | { available: false; reason: MoveUnavailable; install?: { version: string } }) & { status: MoveStatus };
+
+/** POST /api/runtime/move/end-previous: what is left of the earlier move once its idle shells are ended. */
+export interface MoveEndPreviousResponse {
+  previous: MovePrevious | null;
+}
 
 /**
  * A shell pane the waiting move sent Ctrl+C to (POST /api/runtime/move/stop) whose command still runs;

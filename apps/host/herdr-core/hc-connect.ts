@@ -136,7 +136,7 @@ async function startWindowsCore(bin: string, env: Record<string, string>): Promi
 }
 
 /** whether hc says its core runs (`hc server status --json` names its pid); null when hc could not be asked */
-async function coreAnswers(bin: string, env: Record<string, string>): Promise<boolean | null> {
+export async function coreAnswers(bin: string, env: Record<string, string>): Promise<boolean | null> {
   let child: Bun.Subprocess<"ignore", "pipe", "ignore">;
   try {
     child = Bun.spawn([bin, "server", "status", "--json"], { stdin: "ignore", stdout: "pipe", stderr: "ignore", env, windowsHide: true, timeout: 5_000 });

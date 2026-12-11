@@ -12,20 +12,19 @@ import "./RuntimeMove.css";
 
 import type { MovePane, MovePlanResponse, MoveStopAllOffer } from "../../../../packages/protocol/runtime-move.ts";
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
-import { ApiError, cancelMove, confirmStopAll, fetchBridgeHealth, fetchMovePlan, installHerdrCore, prepareStopAll, startMove, stopMovePane } from "../lib/api.ts";
+import { cancelMove, confirmStopAll, fetchBridgeHealth, fetchMovePlan, installHerdrCore, prepareStopAll, startMove, stopMovePane } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
 import { paneLifetimes } from "../lib/paneLifetime.ts";
-import { moveInProgress, runningCommands } from "../lib/runtimeMove.ts";
+import { moveInProgress, runningCommands, said } from "../lib/runtimeMove.ts";
 import { awaitRestart } from "../lib/runtimeSwitch.ts";
 import { useSheetSwipe } from "../lib/sheets.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { nativeModalOver, useFocusTrap } from "../lib/useFocusTrap.ts";
 import { MovingView, PlanView, ResultView, WaitingView } from "./RuntimeMoveViews.tsx";
+import { RuntimeMovePrevious } from "./RuntimeMovePrevious.tsx";
 import { SettingsRow } from "./SettingsControls.tsx";
 
 const POLL_MS = 2000;
-
-const said = (reason: unknown): string => reason instanceof ApiError ? reason.detail : reason instanceof Error ? reason.message : String(reason);
 
 interface Props {
   bootId: string | null;
@@ -87,7 +86,8 @@ export function RuntimeMove({ bootId, hidden, onOffered, onServerRestarted, onOp
   if (!answer.available && !open) return null;
   return (
     <>
-      {!hidden && answer.available && (
+      {!hidden && answer.available && answer.previous && !open && <RuntimeMovePrevious previous={answer.previous} onEnded={() => void fetchMovePlan().then(setAnswer, () => {})} />}
+      {!hidden && answer.available && (!answer.previous || open) && (
         <SettingsRow label={t("Move everything to herdr-core")} description={t("Every workspace, tab and agent reopens on herdr-core, all at once, after a list shows what moves. Scrollback and programs running in shells do not come along.")}>
           <button type="button" className="btn" onClick={openDialog}>{state === "waiting" ? t("Waiting…") : state === "moving" ? t("Moving…") : t("Move…")}</button>
         </SettingsRow>

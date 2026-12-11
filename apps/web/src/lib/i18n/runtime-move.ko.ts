@@ -1,6 +1,6 @@
 /**
  * Korean for the keys only the move to herdr-core uses:
- * components/RuntimeMove.tsx, components/RuntimeMoveViews.tsx, lib/runtimeMove.ts.
+ * components/RuntimeMove.tsx, components/RuntimeMoveViews.tsx, components/RuntimeMovePrevious.tsx, lib/runtimeMove.ts.
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const RUNTIME_MOVE_KO: Record<string, string> = {
@@ -68,4 +68,11 @@ export const RUNTIME_MOVE_KO: Record<string, string> = {
   "An agent did not reopen its conversation on herdr-core.": "에이전트가 herdr-core에서 같은 대화를 다시 열지 못했습니다.",
   "Every workspace, tab and agent reopens on herdr-core, all at once, after a list shows what moves. Scrollback and programs running in shells do not come along.": "모든 워크스페이스, 탭, 에이전트를 한 번에 herdr-core에서 다시 열며, 옮길 내용을 먼저 목록으로 보여 줍니다. 이전 출력(스크롤백)과 셸에서 실행 중인 프로그램은 옮겨지지 않습니다.",
   "Installing…": "설치하는 중…",
+  "An earlier move left one terminal running on herdr-core. Move again once it is ended, so nothing is copied twice.": "이전에 옮길 때 만든 터미널 1개가 herdr-core에서 아직 돌고 있습니다. 같은 것이 두 번 생기지 않도록, 그 터미널을 끈 뒤에 다시 옮기세요.",
+  "An earlier move left {n} terminals running on herdr-core. Move again once they are ended, so nothing is copied twice.": "이전에 옮길 때 만든 터미널 {n}개가 herdr-core에서 아직 돌고 있습니다. 같은 것이 두 번 생기지 않도록, 그 터미널들을 끈 뒤에 다시 옮기세요.",
+  "A program runs in these, so Ovis leaves them alone. End them on herdr-core first, for example after switching the view to herdr-core:": "아래 터미널에서는 프로그램이 돌고 있어 Ovis가 건드리지 않습니다. 예를 들어 보기를 herdr-core로 바꾼 뒤, herdr-core에서 먼저 끄세요:",
+  "Ends 1 shell on herdr-core that has nothing running in it.": "아무것도 돌고 있지 않은 herdr-core의 셸 1개를 끕니다.",
+  "Ends {n} shells on herdr-core that have nothing running in them.": "아무것도 돌고 있지 않은 herdr-core의 셸 {n}개를 끕니다.",
+  "End the idle shell": "쉬고 있는 셸 끄기",
+  "End {n} idle shells": "쉬고 있는 셸 {n}개 끄기",
 };

@@ -1,6 +1,6 @@
 /**
  * Japanese for the keys only the move to herdr-core uses:
- * components/RuntimeMove.tsx, components/RuntimeMoveViews.tsx, lib/runtimeMove.ts.
+ * components/RuntimeMove.tsx, components/RuntimeMoveViews.tsx, components/RuntimeMovePrevious.tsx, lib/runtimeMove.ts.
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const RUNTIME_MOVE_JA: Record<string, string> = {
@@ -68,4 +68,11 @@ export const RUNTIME_MOVE_JA: Record<string, string> = {
   "An agent did not reopen its conversation on herdr-core.": "エージェントがherdr-coreで同じ会話を再開できませんでした。",
   "Every workspace, tab and agent reopens on herdr-core, all at once, after a list shows what moves. Scrollback and programs running in shells do not come along.": "すべてのワークスペース、タブ、エージェントを herdr-core で一度に開き直し、その前に、移るものを一覧で確認できます。過去の出力（スクロールバック）とシェルで実行中のプログラムは引き継がれません。",
   "Installing…": "インストール中…",
+  "An earlier move left one terminal running on herdr-core. Move again once it is ended, so nothing is copied twice.": "以前の移行で作られたターミナルが 1 つ、herdr-core でまだ動いています。同じものが二重にできないよう、それを終了してからもう一度移してください。",
+  "An earlier move left {n} terminals running on herdr-core. Move again once they are ended, so nothing is copied twice.": "以前の移行で作られたターミナルが {n} 個、herdr-core でまだ動いています。同じものが二重にできないよう、それらを終了してからもう一度移してください。",
+  "A program runs in these, so Ovis leaves them alone. End them on herdr-core first, for example after switching the view to herdr-core:": "以下のターミナルではプログラムが動いているため、Ovis は触れません。たとえば表示を herdr-core に切り替えてから、herdr-core 側で先に終了してください:",
+  "Ends 1 shell on herdr-core that has nothing running in it.": "何も動いていない herdr-core のシェルを 1 つ終了します。",
+  "Ends {n} shells on herdr-core that have nothing running in them.": "何も動いていない herdr-core のシェルを {n} 個終了します。",
+  "End the idle shell": "待機中のシェルを終了",
+  "End {n} idle shells": "待機中のシェル {n} 個を終了",
 };

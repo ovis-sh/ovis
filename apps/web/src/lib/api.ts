@@ -9,7 +9,7 @@ import type { ConversationSearchResponse } from "../../../../packages/protocol/c
 import { resumeConnectionTraces } from "./connectionTrace.ts";
 import type { SystemReport } from "../../../../packages/protocol/system.ts";
 import type { PaneModelChange, PaneModelChanged, PaneModelState } from "../../../../packages/protocol/pane-model.ts";
-import type { MovePlanResponse, MoveStartRequest, MoveStopAllOffer, MoveStopAllRequest, MoveStopRequest } from "../../../../packages/protocol/runtime-move.ts";
+import type { MoveEndPreviousResponse, MovePlanResponse, MoveStartRequest, MoveStopAllOffer, MoveStopAllRequest, MoveStopRequest } from "../../../../packages/protocol/runtime-move.ts";
 import type { PaneDocuments } from "../../../../packages/protocol/files.ts";
 import { parseSystemReport } from "./systemReport.ts";
 import { TAILNET_NODE_ROUTES, type TailnetNodesAnswer } from "../../../../packages/protocol/tailnet-nodes.ts";
@@ -174,6 +174,14 @@ export async function confirmStopAll(token: string): Promise<void> {
   const url = "/api/runtime/move/stop-all";
   const response = await apiFetch(url, { method: "POST", headers: { "content-type": "application/json", "x-herdr-update": "1" }, body: JSON.stringify({ token } satisfies MoveStopAllRequest) });
   if (!response.ok) throw await errorFrom(url, response);
+}
+
+/** Ends the shells an earlier move left on herdr-core with nothing running in them; never a terminal with a program in front. */
+export async function endPreviousMove(): Promise<MoveEndPreviousResponse> {
+  const url = "/api/runtime/move/end-previous";
+  const response = await apiFetch(url, { method: "POST", headers: { "content-type": "application/json", "x-herdr-update": "1" }, body: "{}" });
+  if (!response.ok) throw await errorFrom(url, response);
+  return (await response.json()) as MoveEndPreviousResponse;
 }
 
 export async function installHerdrCore(): Promise<void> {

@@ -1,6 +1,10 @@
 import { agentDisplayName } from "../../../../packages/protocol/agent-names.ts";
 import type { MoveNode, MovePane, MovePlan, MoveStatus, MoveVerdict } from "../../../../packages/protocol/runtime-move.ts";
+import { ApiError } from "./api.ts";
 import type { Translate } from "./i18n.ts";
+
+/** what a failed move request says: the server's own words where it answered */
+export const said = (reason: unknown): string => reason instanceof ApiError ? reason.detail : reason instanceof Error ? reason.message : String(reason);
 
 export type MoveTone = "ok" | "plain" | "warn" | "wait" | "you";
 

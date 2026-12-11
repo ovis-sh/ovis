@@ -1,6 +1,6 @@
 /**
  * Simplified Chinese for the keys only the move to herdr-core uses:
- * components/RuntimeMove.tsx, components/RuntimeMoveViews.tsx, lib/runtimeMove.ts.
+ * components/RuntimeMove.tsx, components/RuntimeMoveViews.tsx, components/RuntimeMovePrevious.tsx, lib/runtimeMove.ts.
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const RUNTIME_MOVE_ZH: Record<string, string> = {
@@ -68,4 +68,11 @@ export const RUNTIME_MOVE_ZH: Record<string, string> = {
   "An agent did not reopen its conversation on herdr-core.": "有代理未能在 herdr-core 上重新打开同一对话。",
   "Every workspace, tab and agent reopens on herdr-core, all at once, after a list shows what moves. Scrollback and programs running in shells do not come along.": "所有工作区、标签页和 Agent 会一次性在 herdr-core 上重新打开，开始前会先列出要迁移的内容。历史输出（回滚缓冲）和 Shell 中运行的程序不会迁移。",
   "Installing…": "正在安装…",
+  "An earlier move left one terminal running on herdr-core. Move again once it is ended, so nothing is copied twice.": "之前的迁移在 herdr-core 上留下了 1 个仍在运行的终端。为避免重复创建，请先结束它，再重新迁移。",
+  "An earlier move left {n} terminals running on herdr-core. Move again once they are ended, so nothing is copied twice.": "之前的迁移在 herdr-core 上留下了 {n} 个仍在运行的终端。为避免重复创建，请先结束它们，再重新迁移。",
+  "A program runs in these, so Ovis leaves them alone. End them on herdr-core first, for example after switching the view to herdr-core:": "以下终端中有程序在运行，Ovis 不会动它们。请先在 herdr-core 上结束它们，例如先把视图切换到 herdr-core：",
+  "Ends 1 shell on herdr-core that has nothing running in it.": "将结束 herdr-core 上 1 个没有运行任何程序的 Shell。",
+  "Ends {n} shells on herdr-core that have nothing running in them.": "将结束 herdr-core 上 {n} 个没有运行任何程序的 Shell。",
+  "End the idle shell": "结束空闲的 Shell",
+  "End {n} idle shells": "结束 {n} 个空闲的 Shell",
 };
