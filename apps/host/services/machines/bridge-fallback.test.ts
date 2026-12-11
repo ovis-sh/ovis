@@ -26,6 +26,8 @@ function pcs() {
   const bridges = new Map<string, BridgeDescriptor>();
   const heard = new Map<string, string[]>();
   const forwards: string[] = [];
+  /** what each forward ever opened carried, in the order they were opened (never cleared): whose request is whose */
+  const carried: string[][] = [];
   /** each PC's sshd host key, by destination: a PC reached at another address answers with the same one */
   const hostKeys = new Map<string, string>();
   /** destinations whose forward something else answers with bytes no channel speaks */
@@ -64,6 +66,8 @@ function pcs() {
     const at = this.target.destination;
     const descriptor = bridges.get(at) ?? legacy.get(at)!;
     forwards.push(`${at} ${channelReady(descriptor) ? "channel" : "plain"}`);
+    const thisForward: string[] = [];
+    carried.push(thisForward);
     if (junk.has(at)) {
       const squatter = Bun.listen({ hostname: "127.0.0.1", port: local, socket: { data(socket) { socket.write("\x00\x00\x00\x05\x09junk"); } } });
       cleanups.push(() => squatter.stop(true));
@@ -73,6 +77,7 @@ function pcs() {
       if (pinsFile && !pinsAtFirstAsk.has(at)) pinsAtFirstAsk.set(at, existsSync(pinsFile) ? readdirSync(pinsFile).length : 0);
       const authorization = request.headers.get("authorization") ?? "";
       (heard.get(at) ?? heard.set(at, []).get(at)!).push(authorization);
+      thisForward.push(authorization);
       if (authorization !== `Bearer ${descriptor.token}`) return new Response("unauthorized", { status: 401 });
       const path = new URL(request.url).pathname;
       if (path === "/api/bridge") return Response.json({ ...descriptor, socket_id: "fixture:1", herdr: { version: "0.9.3", protocol: 22 } });
@@ -84,7 +89,7 @@ function pcs() {
     cleanups.push(() => http.stop(true), () => front.stop());
     return { listening: () => true, close: async () => { front.stop(); } };
   }));
-  return { bridges, heard, forwards, hostKeys, junk, unsafe, legacy, legacyAsked, pinsAtFirstAsk, watchPins: (dir: string) => { pinsFile = join(dir, "bridge-pins"); } };
+  return { bridges, heard, forwards, carried, hostKeys, junk, unsafe, legacy, legacyAsked, pinsAtFirstAsk, watchPins: (dir: string) => { pinsFile = join(dir, "bridge-pins"); } };
 }
 
 /** a bridge this app started, of this app's version, with or without a protected channel */
@@ -136,7 +141,7 @@ describe("the protected channel's fallback for bridges too old for it", () => {
   it("refuses a registration without the channel once the PC's bridge has opened it, after a restart too, and sends it nothing", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ovis-bridge-pinned-"));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-    const { bridges, heard, forwards } = pcs();
+    const { bridges, forwards, carried } = pcs();
     const token = "b".repeat(64);
     bridges.set("pinned-pc", bridge(31002, token, true));
     const first = manager(dir);
@@ -148,7 +153,9 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     expect(readdirSync(join(dir, "bridge-pins"))).toHaveLength(1);
     // the PC now registers a bridge without the channel: a rolled-back bridge, or a registration someone else wrote
     bridges.set("pinned-pc", bridge(31002, token, false));
-    heard.clear();
+    // the first manager's own channel may still deliver a request it sent before it stopped: only what the restarted one
+    // opens counts here
+    const openedBefore = carried.length;
     forwards.length = 0;
     const again = manager(dir);
     const refused = await until(again, (all) => pc(all, id)?.error === BRIDGE_CHANNEL_GONE);
@@ -156,7 +163,7 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     expect(pc(refused, id)?.bridge_fallback).toBeUndefined();
     expect(again.fallbackPcs()).toEqual([]);
     expect(forwards).toEqual([]);
-    expect([...heard.values()].flat()).toEqual([]);
+    expect(carried.slice(openedBefore).flat()).toEqual([]);
   });
 
   it("lists exactly the PCs reached through the fallback", async () => {
@@ -259,14 +266,15 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     const made = manager(dir);
     // the PC as herdr lists it, and no longer as a PC added here
     made.remove(savedId);
-    fixture.heard.clear();
+    // only what this manager opens counts: the first one's channel may still deliver a request it sent before it stopped
+    const openedBefore = fixture.carried.length;
     made.watchHerdrProfiles(async () => [{ id: "herdr-profile-1", label: "From herdr", enabled: true, target: { destination: "profile-pc" } }], 60_000);
     // herdr's PC waits for the person's first connect, which is what connects it here
     const listed = (await until(made, (all) => all.some((machine) => machine.herdr_profile_id === "herdr-profile-1"))).find((machine) => machine.herdr_profile_id === "herdr-profile-1")!;
     const job = made.setup({ destination: "profile-pc", machine_id: listed.id });
     await until(made, () => ["failed", "connected"].includes(made.job(job.id)?.phase ?? ""));
     expect(made.job(job.id)).toMatchObject({ phase: "failed", error: BRIDGE_CHANNEL_GONE });
-    expect([...fixture.heard.values()].flat()).toEqual([]);
+    expect(fixture.carried.slice(openedBefore).flat()).toEqual([]);
   });
 
   it("keeps the pin when an older release rewrites the list of PCs, or another manager writes a stale one", async () => {
@@ -284,7 +292,8 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     const saved = JSON.parse(readFileSync(join(dir, "machines.json"), "utf8")) as { id: string; name: string; enabled: boolean; target: unknown }[];
     writeFileSync(join(dir, "machines.json"), JSON.stringify(saved.map(({ id: savedId, name, enabled, target }) => ({ id: savedId, name, enabled, target }))));
     fixture.bridges.set("rewritten-pc", bridge(31010, token, false));
-    fixture.heard.delete("rewritten-pc");
+    // only what the restarted manager opens counts, as above
+    const openedBefore = fixture.carried.length;
     const again = manager(dir);
     if (saved.some((row) => row.id === id)) {
       // still listed: it reconnects by itself when the app starts
@@ -294,7 +303,7 @@ describe("the protected channel's fallback for bridges too old for it", () => {
       await until(again, () => ["failed", "connected"].includes(again.job(retry.id)?.phase ?? ""));
       expect(again.job(retry.id)).toMatchObject({ phase: "failed", error: BRIDGE_CHANNEL_GONE });
     }
-    expect(fixture.heard.get("rewritten-pc") ?? []).toEqual([]);
+    expect(fixture.carried.slice(openedBefore).flat()).toEqual([]);
   });
 
   it("refuses a PC whose registrations another account could change, with the path, taking no fallback and sending no token", async () => {
