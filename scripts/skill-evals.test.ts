@@ -50,6 +50,18 @@ describe("skill evals", () => {
       .toEqual(new Map([["install.sh", new Set(["--add", "--account"])]]));
   });
 
+  test("closes a fence only on the same character, at least as long as the one that opened it", () => {
+    const skill = ["```bash", "ovis status --json", "````", "", "Then run `ovis add --account <id>`.", "", "~~~", "```", "ovis pair", "~~~~", ""].join("\n");
+    expect(namedCommands(skill)).toEqual(new Map([["ovis status", new Set(["--json"])], ["ovis pair", new Set<string>()], ["ovis add", new Set(["--account"])]]));
+  });
+
+  test("reads every command of a line the shell splits, each with its own flags", () => {
+    const skill = "Run `ovis status --json && ovis add --account acct`.\n\n```sh\novis pair --code x || ovis status; ovis add | ovis login --web\n```\n";
+    expect(namedCommands(skill)).toEqual(new Map([
+      ["ovis pair", new Set(["--code"])], ["ovis status", new Set(["--json"])], ["ovis add", new Set(["--account"])], ["ovis login", new Set(["--web"])],
+    ]));
+  });
+
   test("pass when every named command answers its help and every file and fact holds", async () => {
     expect(await problems(GOOD)).toEqual([]);
   });
@@ -90,6 +102,16 @@ describe("skill evals", () => {
     expect(await problems({ ...GOOD, commands: [GOOD.commands[1]!] })).toEqual([
       { name: "covers ovis status", problem: "skills/demo/SKILL.md names ovis status, which skills/demo/evals/evals.json has no command eval for" },
     ]);
+  });
+
+  test("fail a reference-style link with no file eval, in its full, collapsed and shortcut forms", async () => {
+    for (const use of ["[the guide][Guide]", "[guide][]", "[guide]"]) {
+      const skill = `${SKILL.replace("[the guide](../../GUIDE.md#start)", use)}\n[guide]: ../../GUIDE.md#start\n`;
+      expect(await problems(GOOD, skill)).toEqual([]);
+      expect(await problems({ ...GOOD, files: [] }, skill)).toEqual([
+        { name: "covers GUIDE.md", problem: "skills/demo/SKILL.md links ../../GUIDE.md, which skills/demo/evals/evals.json has no file eval for" },
+      ]);
+    }
   });
 
   test("fail a fact that no longer holds and a system tool that is missing", async () => {

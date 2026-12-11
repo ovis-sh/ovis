@@ -25,13 +25,37 @@ export interface Result {
 
 const FLAG = /(?<![\w-])--[a-z][\w-]*/g;
 
+/**
+ * A skill's fenced blocks and the prose around them. As in CommonMark, a fence closes only on a line of the same
+ * character at least as long as the one that opened it, or at the end of the skill.
+ */
+function blocks(skill: string): { fenced: string[]; prose: string } {
+  const fenced: string[] = [];
+  const prose: string[] = [];
+  let open: { fence: string; body: string[] } | null = null;
+  for (const line of skill.split("\n")) {
+    if (!open) {
+      const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+      if (fence) open = { fence, body: [] };
+      else prose.push(line);
+      continue;
+    }
+    const close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+    if (close !== undefined && close[0] === open.fence[0] && close.length >= open.fence.length) {
+      fenced.push(open.body.join("\n"));
+      open = null;
+    } else open.body.push(line);
+  }
+  if (open) fenced.push(open.body.join("\n"));
+  return { fenced, prose: prose.join("\n") };
+}
+
 /** The commands a skill names, by eval name, with the flags it passes them. */
 export function namedCommands(skill: string): Map<string, Set<string>> {
-  const fenced = [...skill.matchAll(/^ {0,3}(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^ {0,3}\1\s*$/gm)];
-  const prose = fenced.reduce((text, match) => text.replace(match[0], ""), skill);
+  const { fenced, prose } = blocks(skill);
   const snippets = [
     // a line ending in a backslash goes on in the next one
-    ...fenced.flatMap((match) => match[2]!.replace(/\\\n\s*/g, " ").split("\n")),
+    ...fenced.map((block) => block.replace(/\\\n\s*/g, " ")),
     ...[...prose.matchAll(/`([^`]+)`/g)].map((match) => match[1]!.replace(/\s+/g, " ")),
   ];
   const named = new Map<string, Set<string>>();
@@ -40,16 +64,30 @@ export function namedCommands(skill: string): Map<string, Set<string>> {
     for (const flag of args.matchAll(FLAG)) flags.add(flag[0]);
     named.set(name, flags);
   };
-  for (const snippet of snippets) {
-    // a flag goes with the command until the shell starts another one
-    for (const match of snippet.matchAll(/(?:^|[\s/\\"])ovis(?:\.cmd)?"?\s+([a-z][\w-]*)(.*)$/g)) add(`ovis ${match[1]}`, match[2]!.split(/[;|&]/)[0]!);
-    // the installer is piped into `sh -s --`, which hands it the words after `--`
-    for (const match of snippet.matchAll(/install\.sh\b(.*)$/g)) {
-      const pipeline = match[1]!.split(/;|&|\|\|/)[0]!;
-      add("install.sh", pipeline.includes(" -- ") ? pipeline.slice(pipeline.indexOf(" -- ") + 4) : pipeline);
+  // a flag goes with the command until the shell starts another one: each line, and each part of it after &&, ||, ; or &
+  for (const pipeline of snippets.flatMap((snippet) => snippet.split(/&&|\|\||[;&\n]/))) {
+    for (const command of pipeline.split("|")) {
+      const match = /(?:^|[\s/\\"])ovis(?:\.cmd)?"?\s+([a-z][\w-]*)(.*)$/.exec(command);
+      if (match) add(`ovis ${match[1]}`, match[2]!);
     }
+    // the installer is piped into `sh -s --`, which hands it the words after `--`
+    const install = /install\.sh\b(.*)$/.exec(pipeline)?.[1];
+    if (install !== undefined) add("install.sh", install.includes(" -- ") ? install.slice(install.indexOf(" -- ") + 4) : install);
   }
   return named;
+}
+
+/** The targets of a skill's links, inline or through a reference definition, without their #fragment. */
+function links(skill: string): Set<string> {
+  const label = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+  const definitions = new Map<string, string>();
+  for (const [, name, target] of skill.matchAll(/^ {0,3}\[([^\]]+)\]:[ \t]*<?([^\s>]+)>?/gm)) {
+    if (!definitions.has(label(name!))) definitions.set(label(name!), target!);
+  }
+  // [text][label], [label][] and [label], but not a definition or an inline link
+  const references = [...skill.matchAll(/\[([^\]]+)\](?:\[([^\]]*)\])?(?![(:])/g)].map((match) => definitions.get(label(match[2] || match[1]!)));
+  const inline = [...skill.matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)].map((match) => match[1]!);
+  return new Set([...inline, ...references].map((target) => target?.split("#")[0]).filter((target): target is string => !!target));
 }
 
 async function help(command: string[], cwd: string): Promise<{ code: number; text: string }> {
@@ -94,10 +132,10 @@ export async function evaluate(evalsFile: string, root: string): Promise<Result[
   for (const tool of evals.system ?? []) check(`${tool} on PATH`, Bun.which(tool) ? null : `${tool} is not on PATH`);
 
   const files = new Set((evals.files ?? []).map((file) => normalize(file)));
-  for (const link of skill.matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)) {
-    if (/^[a-z]+:/i.test(link[1]!)) continue;
-    const file = normalize(relative(root, join(root, dirname(evals.skill), link[1]!)));
-    if (!files.has(file)) check(`covers ${file}`, `${evals.skill} links ${link[1]}, which ${evalsFile} has no file eval for`);
+  for (const link of links(skill)) {
+    if (/^[a-z]+:/i.test(link)) continue;
+    const file = normalize(relative(root, join(root, dirname(evals.skill), link)));
+    if (!files.has(file)) check(`covers ${file}`, `${evals.skill} links ${link}, which ${evalsFile} has no file eval for`);
   }
   for (const file of files) check(`${file} exists`, existsSync(join(root, file)) ? null : `${file} does not exist`);
 
