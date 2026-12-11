@@ -1,0 +1,15 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): plugin.test.ts's live-descriptor test on this commit's parent plugin.ts (2264e4a6a: the old folder only), then on this commit (typecheck, lint, the whole CLI test file).
+
+== RED CLI on parent (2264e4a6a)
+Expected to contain: "herdr socket: /tmp/herdr-plugin-env-hKgUvp/.config/herdr/sessions/alice/herdr.sock (session alice)\n"
+Received: "running http://127.0.0.1:43203\naccount devices: not shown, as the app's answer to this command does not list them\nversion: 0.5.16\nconfig: none (settings go in /tmp/herdr-plugin-env-hKgUvp/.config/herdr-web-ui/env)\n"
+(fail) the herdr socket > detects the bound socket of a standalone server from its live bridge descriptor without leaking its token [182.10ms]
+ 0 pass
+ 1 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 152 pass
+ 0 fail
