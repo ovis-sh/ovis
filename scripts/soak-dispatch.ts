@@ -76,7 +76,7 @@ export interface Activity {
   readonly queueWaiting?: number;
   /** the other soak runs' soak jobs queued or running (already out of the free count) */
   readonly soakHeld?: number;
-  /** the other soak runs that list no soak job yet: each may still start all its parts (SOAK_PARTS), not yet out of it */
+  /** the other soak runs' parts not listed yet, which may still start (SOAK_PARTS for a run that lists none), not yet out of it */
   readonly soakPending?: number;
   /** the concurrency slots (soak.yml's `slot` input) the soak runs hold */
   readonly soakSlots?: readonly string[];
@@ -84,7 +84,7 @@ export interface Activity {
 
 export type Decision = { readonly start: true; readonly slots: number; readonly why: string } | { readonly start: false; readonly why: string };
 
-export function decide(heartbeat: Heartbeat | string, nowMs: number, activity: Activity): Decision {
+export function decide(heartbeat: Heartbeat | string, nowMs: number, activity: Activity, slot = "1"): Decision {
   if (typeof heartbeat === "string") return { start: false, why: heartbeat };
   const ageMs = nowMs - heartbeat.epoch * 1000;
   if (ageMs > HEARTBEAT_MAX_AGE_S * 1000) return { start: false, why: `the heartbeat is ${Math.floor(ageMs / 1000)}s old` };
@@ -96,7 +96,9 @@ export function decide(heartbeat: Heartbeat | string, nowMs: number, activity: A
   // another soak run going: a second only while no merge queue run is active and many runners sit free
   if (activity.soakRuns > 0 && activity.queueRuns > 0) return { start: false, why: `another soak run is queued or running${queue}` };
   const held = activity.soakHeld ?? 0;
-  const pending = (activity.soakPending ?? 0) * SOAK_PARTS;
+  // slot 2 is the extra run's: it keeps all of slot 1's parts aside, seen or not, so a slot 1 run the lists miss for a
+  // moment cannot have its runners given out twice
+  const pending = slot === "2" ? Math.max(activity.soakPending ?? 0, SOAK_PARTS - held) : activity.soakPending ?? 0;
   const need = activity.soakRuns > 0 ? MIN_IDLE_PAIR : activity.queueRuns > 0 ? MIN_IDLE_BUSY : MIN_IDLE;
   const left = free - pending;
   if (left < need) return { start: false, why: `${free} CI-only runners free (${heartbeat.idleCi} idle, ${activity.ciQueued} jobs queued for them, ${activity.ciStartedSince} started since${pending > 0 ? `, ${pending} a soak run still to start` : ""}), fewer than ${need}${queue}` };
@@ -122,6 +124,7 @@ export interface Run {
 export interface JobInfo {
   readonly name?: string;
   readonly status: string;
+  readonly conclusion?: string | null;
   readonly labels: readonly string[];
   readonly started_at: string | null;
   readonly runner_name?: string | null;
@@ -221,8 +224,10 @@ export async function activity(repo: string, heartbeat: Heartbeat | string, self
     if (isQueueRun(run)) queueJobs.push(...listed);
     if (isSoakRun(run)) {
       const parts = listed.filter(isSoakJob);
-      if (parts.length === 0) soakPending++;
-      else soakHeld += parts.filter((job) => job.status === "queued" || job.status === "in_progress").length;
+      // a part not listed yet may still start: one listed skipped part means the run was refused (its matrix never expands)
+      const refused = parts.length === 1 && parts[0]!.conclusion === "skipped";
+      if (!refused) soakPending += Math.max(0, SOAK_PARTS - parts.length);
+      soakHeld += parts.filter((job) => job.status === "queued" || job.status === "in_progress").length;
     }
   }
   return {
@@ -270,15 +275,15 @@ export async function dispatchTick(repo: string, heartbeat: Heartbeat | string, 
   const late = preempted(seen);
   if (late.length > 0) return { act: "cancel", ids: late };
   // the clock read after the lists, so that their time does not age the heartbeat unseen
-  const decision = decide(heartbeat, now(), seen);
-  if (!decision.start) return { act: "skip", why: decision.why };
   const slot = SLOTS.find((free) => !(seen.soakSlots ?? []).includes(free));
-  return slot === undefined ? { act: "skip", why: "both soak slots are held" } : { act: "start", slots: decision.slots, slot, why: decision.why };
+  if (slot === undefined) return { act: "skip", why: "both soak slots are held" };
+  const decision = decide(heartbeat, now(), seen, slot);
+  return decision.start ? { act: "start", slots: decision.slots, slot, why: decision.why } : { act: "skip", why: decision.why };
 }
 
 async function main(): Promise<void> {
   const [command] = process.argv.slice(2);
-  const { values } = parseArgs({ args: process.argv.slice(3), options: { repo: { type: "string" }, run: { type: "string" }, "dry-run": { type: "boolean", default: false } } });
+  const { values } = parseArgs({ args: process.argv.slice(3), options: { repo: { type: "string" }, run: { type: "string" }, slot: { type: "string", default: "1" }, "dry-run": { type: "boolean", default: false } } });
   const repo = values.repo;
   if (!repo || (command !== "dispatch" && command !== "admit")) throw new Error("Usage: bun scripts/soak-dispatch.ts dispatch|admit --repo owner/name [--run <id>] [--dry-run]");
   const self = command === "admit" ? Number(values.run) : null;
@@ -292,7 +297,8 @@ async function main(): Promise<void> {
   if (command === "admit") {
     // admission that cannot see the runners fails, and admits nothing
     const seen = await activity(repo, heartbeat, self);
-    const decision = decide(heartbeat, Date.now(), seen);
+    if (!(SLOTS as readonly string[]).includes(values.slot)) throw new Error(`--slot is one of ${SLOTS.join(", ")}, not ${JSON.stringify(values.slot)}`);
+    const decision = decide(heartbeat, Date.now(), seen, values.slot);
     if (decision.start) { console.log(`slots=${decision.slots}`); console.error(`soak: admitted with ${decision.slots} slots, ${decision.why}`); return; }
     console.error(`soak: refused, ${decision.why}; its soak jobs are skipped`);
     console.log("slots=0");

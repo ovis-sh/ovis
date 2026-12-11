@@ -117,11 +117,20 @@ describe("when a soak run starts", () => {
     // the other run holds 16 of 46 that were free before either: one half, 23, for both, so 7 for this one
     expect(decide(beat(60, 30, 40, 60), NOW, { ...quiet, soakRuns: 1, soakHeld: 16 })).toMatchObject({ start: true, slots: 7 });
     // one that lists no soak job yet may still take all 16 parts: counted before this one is given any
-    expect(decide(beat(60, 46, 50, 60), NOW, { ...quiet, soakRuns: 1, soakPending: 1 })).toMatchObject({ start: true, slots: 7 });
-    expect(decide(beat(60, 45, 50, 60), NOW, { ...quiet, soakRuns: 1, soakPending: 1 })).toMatchObject({ start: false, why: expect.stringContaining("fewer than 30") });
+    expect(decide(beat(60, 46, 50, 60), NOW, { ...quiet, soakRuns: 1, soakPending: 16 })).toMatchObject({ start: true, slots: 7 });
+    expect(decide(beat(60, 45, 50, 60), NOW, { ...quiet, soakRuns: 1, soakPending: 16 })).toMatchObject({ start: false, why: expect.stringContaining("fewer than 30") });
     expect(decide(beat(60, 30, 40, 60), NOW, { ...quiet, soakRuns: 1, soakHeld: 30 })).toMatchObject({ start: false, why: expect.stringContaining("hold 30") });
     expect(decide(beat(60, 50, 50, 60), NOW, { ...quiet, soakRuns: 1, queueRuns: 1 })).toMatchObject({ start: false, why: expect.stringContaining("another soak run") });
     expect(decide(beat(60, 50, 50, 60), NOW, { ...quiet, soakRuns: 2 })).toMatchObject({ start: false, why: "2 soak runs are queued or running" });
+  });
+
+  it("keeps all of slot 1's parts aside in slot 2, even when the lists miss the slot 1 run", () => {
+    // no peer seen: slot 1 alone takes half, slot 2 keeps 16 aside for a slot 1 run it may not see
+    expect(decide(beat(60, 30, 40, 60), NOW, quiet, "1")).toMatchObject({ start: true, slots: 15 });
+    expect(decide(beat(60, 30, 40, 60), NOW, quiet, "2")).toMatchObject({ start: false });
+    expect(decide(beat(60, 46, 50, 60), NOW, quiet, "2")).toMatchObject({ start: true, slots: 7 });
+    // a slot 1 run seen holding 16 is counted once, not twice
+    expect(decide(beat(60, 30, 40, 60), NOW, { ...quiet, soakRuns: 1, soakHeld: 16 }, "2")).toMatchObject({ start: true, slots: 7 });
   });
 
   it("reads the slot a soak run holds from its run-name, the input's default for one that names none", () => {
@@ -234,7 +243,7 @@ describe("the merge queue comes first", () => {
       const id = Number(/runs\/(\d+)\/jobs/.exec(path)![1]);
       return JSON.stringify([{ jobs: id === 2 ? [] : [job("queued", 120)] }]);
     };
-    expect(await activity("o/r", parseHeartbeat(`${NOW / 1000} 30 12 9`), null, api, () => NOW)).toMatchObject({ queueRuns: 1, soakRuns: 1, soakRunIds: [2], queueWaiting: 1, ciQueued: 2, soakPending: 1, soakHeld: 0, soakSlots: ["1"] });
+    expect(await activity("o/r", parseHeartbeat(`${NOW / 1000} 30 12 9`), null, api, () => NOW)).toMatchObject({ queueRuns: 1, soakRuns: 1, soakRunIds: [2], queueWaiting: 1, ciQueued: 2, soakPending: 16, soakHeld: 0, soakSlots: ["1"] });
     // a soak run's parts, queued or running, are held; skipped and finished ones are not; its run-name names its slot
     const parts = async (args: string[]) => {
       const path = args[1]!;
@@ -244,7 +253,11 @@ describe("the merge queue comes first", () => {
       }
       return JSON.stringify([{ jobs: [{ ...job("queued", 1), name: "Soak (unit)" }, { ...job("in_progress", 1), name: "Soak (browser ui)" }, { ...job("completed", 1), name: "Soak (tui seeds 1/2)" }, { ...job("completed", 1), name: "Admit the soak" }] }]);
     };
-    expect(await activity("o/r", parseHeartbeat(`${NOW / 1000} 30 12 9`), null, parts, () => NOW)).toMatchObject({ soakRuns: 1, soakPending: 0, soakHeld: 2, soakSlots: ["2"] });
+    // three of its sixteen parts listed: the thirteen not listed yet may still start
+    expect(await activity("o/r", parseHeartbeat(`${NOW / 1000} 30 12 9`), null, parts, () => NOW)).toMatchObject({ soakRuns: 1, soakPending: 13, soakHeld: 2, soakSlots: ["2"] });
+    // a refused run lists its matrix once, skipped: nothing of it may still start
+    const refused = async (args: string[]) => (args[1]!.includes("/jobs") ? JSON.stringify([{ jobs: [{ ...job("completed", 1), name: "Soak (${{ matrix.part }})", conclusion: "skipped" }] }]) : parts(args));
+    expect(await activity("o/r", parseHeartbeat(`${NOW / 1000} 30 12 9`), null, refused, () => NOW)).toMatchObject({ soakPending: 0, soakHeld: 0 });
     // the clock is read once the jobs are listed: a queue job that crossed its minute while they were read counts
     let listed = false;
     const slow = async (args: string[]) => {

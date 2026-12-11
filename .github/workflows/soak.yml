@@ -31,7 +31,8 @@ run-name: Soak (slot ${{ inputs.slot || '1' }})
 permissions:
   contents: read
 concurrency:
-  group: soak-${{ inputs.slot || '1' }}
+  # slot 1 keeps the group runs had before slots, so a run from before them (or its rerun) and slot 1 never run at once
+  group: ${{ inputs.slot == '2' && 'soak-2' || 'soak' }}
   cancel-in-progress: false
 jobs:
   admit:
@@ -65,9 +66,10 @@ jobs:
           CI_VM_RUNNERS: ${{ vars.CI_VM_RUNNERS }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
+          SLOT: ${{ inputs.slot || '1' }}
         run: |
           set -euo pipefail
-          bun scripts/soak-dispatch.ts admit --repo "$REPO" --run "$RUN_ID" >> "$GITHUB_OUTPUT"
+          bun scripts/soak-dispatch.ts admit --repo "$REPO" --run "$RUN_ID" --slot "$SLOT" >> "$GITHUB_OUTPUT"
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
   soak:
     name: Soak (${{ matrix.part }})
