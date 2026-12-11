@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { act } from "react";
 
+import type { HerdrCoreFacts, HerdrRuntimeFacts } from "../../../../packages/protocol/machines.ts";
 import type { MovePlanResponse } from "../../../../packages/protocol/runtime-move.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
-import { RuntimeMove } from "./RuntimeMove.tsx";
+import { RuntimeFacts } from "./SettingsAboutPage.tsx";
 
+const facts: HerdrRuntimeFacts = { serving: "herdr", source: "detected", tui: { installed: true, running: true }, app_installed: false, switch_to: "herdr-core", locked: null };
+const CORE: HerdrCoreFacts = { version: "0.1.23", session: "default", running: false };
 const plan = { workspaces: [], panes: [], ready: true, revision: "r" };
 const withRunning: MovePlanResponse = { available: true, plan, status: { state: "idle" }, previous: { checked: true, shells: 0, running: [{ command: "sleep", cwd: "/w/one" }], others: 0 } };
 const nothingLeft: MovePlanResponse = { available: true, plan, status: { state: "idle" } };
@@ -17,7 +20,7 @@ let reads = 0;
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
 let intervalSpy: ReturnType<typeof spyOn<typeof globalThis, "setInterval">>;
 let clearSpy: ReturnType<typeof spyOn<typeof globalThis, "clearInterval">>;
-/** the repeating timers the component asked for: held here, and run by the test itself */
+/** the repeating timers the page asked for: held here, and run by the test itself */
 let polls: { id: number; ms: number | undefined; run: () => void }[];
 const cleared: unknown[] = [];
 
@@ -27,9 +30,10 @@ beforeEach(() => {
   reads = 0;
   polls = [];
   cleared.length = 0;
-  fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
-    const url = String(input instanceof Request ? input.url : input);
-    if (url.includes("/api/runtime/move")) { reads++; return Response.json(answers.length > 1 ? answers.shift() : answers[0]); }
+  fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
+    const url = new URL(input instanceof Request ? input.url : input, "http://localhost");
+    if (url.pathname === "/api/health") return Response.json({ herdr_runtime: facts, web_ui: { boot_id: "boot-1" } });
+    if (url.pathname === "/api/runtime/move") { reads++; return Response.json(answers.length > 1 ? answers.shift() : answers[0]); }
     return new Response(null, { status: 503 });
   }, { preconnect: () => {} }));
   intervalSpy = spyOn(globalThis, "setInterval").mockImplementation(((run: () => void, ms?: number) => {
@@ -46,37 +50,43 @@ afterEach(async () => {
   clearSpy.mockRestore();
 });
 
-/** lets the answers the component asked for arrive, a bounded number of turns, until `shown` holds */
+/** lets the answers the page asked for arrive, a bounded number of turns, until `shown` holds */
 async function until(shown: () => boolean): Promise<void> {
   for (let turn = 0; turn < 100 && !shown(); turn++) await act(async () => { await Promise.resolve(); });
   expect(shown()).toBe(true);
 }
 const text = (): string => page.container.textContent ?? "";
+const coreRow = () => [...page.container.querySelectorAll(".settings-row")].find((element) => element.querySelector(".settings-label")?.textContent === "herdr-core");
+const moveButton = () => [...coreRow()?.querySelectorAll<HTMLButtonElement>("button.btn") ?? []].find((button) => button.textContent === "Move…") ?? null;
+const render = () => page.render(<SettingsProvider>
+  <RuntimeFacts version="0.48.0" runtime="herdr" core={CORE} facts={facts} bootId="boot-1" onOpenPane={() => {}} />
+</SettingsProvider>);
+const EARLIER = "An earlier move left one terminal running on herdr-core";
 
-test("reads the plan again while the earlier-move row shows, and shows the move once nothing is left, without a remount", async () => {
+test("reads the plan again while the herdr-core row lists an earlier move's terminals, and offers the move once nothing is left, without a remount", async () => {
   answers = [withRunning, nothingLeft];
-  await page.render(<SettingsProvider><RuntimeMove bootId={null} hidden={false} /></SettingsProvider>);
-  await until(() => text().includes("An earlier move left one terminal running on herdr-core"));
-  expect(text()).not.toContain("Move…");
+  await render();
+  await until(() => text().includes(EARLIER));
+  expect(moveButton()?.disabled).toBe(true);
   // the row has no End for a program it leaves alone: only reading the plan again can show it is gone
   const poll = polls.find((entry) => entry.ms === 2000);
   expect(poll).toBeDefined();
   await act(async () => { poll!.run(); });
-  await until(() => text().includes("Move…"));
+  await until(() => moveButton()?.disabled === false);
   expect(text()).not.toContain("An earlier move left");
   // gone from the page, it reads no more
   await page.render(<SettingsProvider>{null}</SettingsProvider>);
   expect(cleared).toContain(poll!.id);
 });
 
-test("keeps the move blocked while the plan read again still lists an earlier move's terminals", async () => {
+test("keeps the move held while the plan read again still lists an earlier move's terminals", async () => {
   answers = [withRunning];
-  await page.render(<SettingsProvider><RuntimeMove bootId={null} hidden={false} /></SettingsProvider>);
-  await until(() => text().includes("An earlier move left one terminal running on herdr-core"));
+  await render();
+  await until(() => text().includes(EARLIER));
   const poll = polls.find((entry) => entry.ms === 2000);
   expect(poll).toBeDefined();
   await act(async () => { poll!.run(); });
   await until(() => reads >= 2);
-  expect(text()).toContain("An earlier move left one terminal running on herdr-core");
-  expect(text()).not.toContain("Move…");
+  expect(text()).toContain(EARLIER);
+  expect(moveButton()?.disabled).toBe(true);
 });
