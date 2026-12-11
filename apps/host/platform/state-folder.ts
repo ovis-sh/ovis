@@ -50,6 +50,19 @@ export function refuseStateFolderEntry(stateDir: string, platform: NodeJS.Platfo
   if (platform !== "win32" && entry.uid !== process.geteuid?.()) throw new StateFolderRefusal("the state directory is not owned by this user");
 }
 
+/**
+ * The folder `name` in `parent`, a state folder this server checked: made 0700 where absent, one level at a time, and
+ * checked as the state folder is (refuseStateFolderEntry), so nothing is made or written through a link planted there.
+ */
+export function stateSubfolder(parent: string, name: string, platform: NodeJS.Platform = process.platform): string {
+  // one plain name: a separator or a dot segment would name a folder elsewhere
+  if (name === "" || name === "." || name === ".." || /[\\/]/.test(name)) throw new StateFolderRefusal(`${JSON.stringify(name)} is not a folder name this server makes in ${parent}`);
+  const dir = join(parent, name);
+  if (lstatSync(dir, { throwIfNoEntry: false }) === undefined) mkdirSync(dir, { mode: 0o700 });
+  refuseStateFolderEntry(dir, platform);
+  return dir;
+}
+
 const busy = (held: string, error: unknown): unknown =>
   error instanceof OwnerGuardBusy ? new StateFolderRefusal(`Another Ovis owns this state directory: ${held} is held`) : error;
 

@@ -35,6 +35,11 @@ export type ServerOptions = {
   token?: string;
   /** where VAPID keys and push subscriptions persist; tests pass a temp dir */
   stateDir?: string;
+  /**
+   * serve() checked and holds `stateDir` (claimStateFolder, or herdr-core's hold): createServer takes no second claim.
+   * Unset (a bridge, a test), createServer claims the folder itself for the server's life.
+   */
+  stateFolderClaimed?: boolean;
   siblingStateDir?: string | null;
   /** the built web client this server serves; unset, dist/ under OVIS_ASSETS or the checkout (static.ts). Tests pass a synthetic build. */
   distDir?: string;

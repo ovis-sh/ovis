@@ -3,7 +3,7 @@ import { LAUNCHED_BY_RUST } from "./platform/launcher-channel.ts";
 import { launcherUpdates } from "./services/updates/launcher-updates.ts";
 import { claimServerState, machineEngine, machineFailure, machineHerdrBinary, machineSnapshot, machineSocket, machineSocketRefusal, machineUnauthorized, MACHINE_DIRECT_CARRIER_ENABLED, ownerSocketPath } from "./services/machines/machine-profile.ts";
 import { ProfileFolderError, profileFolderRefusal } from "./platform/profile-marker.ts";
-import { holdForLife, OwnerGuardBusy } from "./platform/owner-guard.ts";
+import { holdForLife, OwnerGuardBusy, OwnerGuardUnavailable } from "./platform/owner-guard.ts";
 import { fleetPreview } from "./platform/preview.ts";
 import { createCore, type SocketData } from "./core/index.ts";
 import { ClientConnectionLog } from "./routes/client-connection-log.ts";
@@ -12,7 +12,7 @@ import { RelayReceiptIds } from "./services/machines/machine-relay.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { OrderSequence } from "./platform/order-sequence.ts";
 import { readHerdrProfiles } from "./services/machines/herdr-profiles.ts";
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, rmSync, statSync } from "node:fs";
 import { recordDesktopListener } from "./services/desktop-listener.ts";
 import { appBuild } from "./services/updates/app-revision.ts";
 import { dirname, join } from "node:path";
@@ -72,7 +72,7 @@ import { PcAccountState } from "./account/pc-binding.ts";
 import { savedServerId } from "./relay/identity.ts";
 import { snapshotPorts } from "./account/snapshot-ports.ts";
 import { mergeLocalRevokes, migrateAccountState } from "./account/legacy-state.ts";
-import { claimStateFolder, realStateDirectory, refuseDotSegments, stateFolderEntry } from "./platform/state-folder.ts";
+import { claimStateFolder, realStateDirectory, refuseDotSegments, StateFolderRefusal, stateFolderEntry } from "./platform/state-folder.ts";
 import { deviceStoreRows } from "./account/device-store-rows.ts";
 import { mergeAccountState } from "./account/account-merge.ts";
 import { AccountMove } from "./account/account-move.ts";
@@ -179,6 +179,20 @@ export interface ServerInstance {
   stop: () => Promise<void>;
 }
 
+/**
+ * The install's other state folder, leased as a server's own (claimStateFolder) for as long as this server merges from
+ * and writes to it, or null when it is not one this server may write (a link, another account's, or one another Ovis
+ * serving herdr-core holds): then nothing is taken from it, and the start goes on with this server's own folder.
+ */
+function leaseSibling(dir: string): (() => void) | null {
+  try { return claimStateFolder(dir, { heldHere: false }); }
+  catch (error) {
+    if (!(error instanceof StateFolderRefusal)) throw error;
+    console.warn(`[state] nothing is taken from the other state folder ${dir}: ${error.message}`);
+    return null;
+  }
+}
+
 export function createServer(
   provided: ServerOptions = {},
 ): ServerInstance {
@@ -214,12 +228,18 @@ export function createServer(
   // A folder of another relay identity is another PC, not a source of rows, account state or pairings, Step 2 on or
   // off (P12, T48): asked before its pin counts for anything, so another PC's folder changes nothing for a PC that
   // follows no list
-  // The local pairing registry and owner socket both need the private folder even on a first, accountless run.
-  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  // The local pairing registry and owner socket both need the private folder even on a first, accountless run: made 0700
+  // where absent, and checked as serve() checks it (claimStateFolder: a real folder of this account's that no other Ovis
+  // serving herdr-core holds), leased for this server's life, unless serve() holds it already. A bridge starts here
+  // (remote-entry.ts, machine-entry.ts)
+  const releaseState = options.stateFolderClaimed === true ? () => {} : claimStateFolder(stateDir, { heldHere: false });
   const sameIdentity = (other: string) => { const [mine, theirs] = [savedServerId(stateDir), savedServerId(other)]; return mine === undefined || theirs === undefined || mine === theirs; };
   const candidate = options.siblingStateDir;
-  if (!realStateDirectory(stateDir)) throw new Error(`Not a real state directory: ${stateDir}`);
-  const sibling = candidate && realStateDirectory(candidate) && sameIdentity(candidate) ? candidate : null;
+  // the install's other folder is merged from and written to only under the same check and lease as this server's own
+  const siblingLease = candidate && realStateDirectory(candidate) ? leaseSibling(candidate) : null;
+  const sibling = candidate && siblingLease !== null && sameIdentity(candidate) ? candidate : null;
+  if (siblingLease !== null && sibling === null) siblingLease();
+  const releaseSibling = sibling === null ? () => {} : siblingLease!;
   const opensAll = true;
   /** paired devices (apps/host/services/access/devices.ts) and the PC's Tailscale login: the two ways in besides the token and this PC itself */
   const ovisRelay = (typeof options.relay === "function" ? options.relay() : options.relay)
@@ -273,7 +293,7 @@ export function createServer(
     key => accountMailbox.listHeld(key));
   const devices: DeviceStore = new DeviceStore(stateDir, merge?.devicesBlocked ?? pcAccount.strict, accountBlocked, {
     pc: pcAccount, joinedRows: rowsForDevices, siblingLegacyCredential,
-    foreignSibling: !!candidate && realStateDirectory(candidate) && !sibling,
+    foreignSibling: !!candidate && realStateDirectory(candidate) && !sameIdentity(candidate),
   });
   devices.attachTailnetNodes(tailnetNodes);
   // a join is told to every window of this PC that opens until one of them sees it (apps/host/services/access/join-notices.ts)
@@ -800,7 +820,10 @@ export function createServer(
       releaseFilePool();
       releaseCommandHistory();
       requestLog.close();
-      return Promise.all([seen.close(), stoppingMachines]).then(() => undefined);
+      return Promise.all([seen.close(), stoppingMachines]).then(() => {
+        releaseSibling();
+        releaseState();
+      });
     },
   };
 }
@@ -856,8 +879,18 @@ export async function serve(): Promise<void> {
     process.exit(1);
   }
   if (!profile && fleetPreview() && process.platform !== "win32") {
+    // the folder's own check first (claimStateFolder, its lease let go of here and taken again below): serve.own is
+    // made in no folder this server will refuse
+    try { claimStateFolder(stateDir, { heldHere: false })(); }
+    catch (err) {
+      // a folder of this account's it cannot open to try the lease (one it may not read) is left to the runtime's start,
+      // which repairs its mode before it holds it (startRuntime)
+      if (!(err instanceof OwnerGuardUnavailable)) {
+        console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
+        process.exit(1);
+      }
+    }
     try {
-      mkdirSync(stateDir, { recursive: true, mode: 0o700 });
       holdForLife(join(stateDir, "serve.own"), "shared");
     } catch (err) {
       if (err instanceof OwnerGuardBusy) {
@@ -935,7 +968,7 @@ export async function serve(): Promise<void> {
     instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
       launchAccepted: () => launchAccepted,
       ...(serverRuntime ? { runtimeService: serverRuntime } : {}) }),
-      portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, siblingStateDir: siblingStateDir(stateDir),
+      portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, siblingStateDir: siblingStateDir(stateDir),
       desktopActivity: process.env["OVIS_DESKTOP_APP"] === "1",
       ...(desktopOwnerFd !== null ? { desktopOwner: desktopOwnerFdChannel(desktopOwnerFd) } : {}),
       ...(lanConfig !== null && !("error" in lanConfig) ? { lanHttps: lanConfig } : {}) });
