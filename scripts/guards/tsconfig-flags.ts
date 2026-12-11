@@ -199,11 +199,12 @@ function checkedBy(root: string, file: string, why: string): boolean {
 /** A reason the record keeps: something said, on one line. */
 const oneLine = (reason: string): boolean => typeof reason === "string" && reason.trim() !== "" && !/[\r\n]/.test(reason);
 
-/** Whether `decision` is a file under docs/decisions/ in the checkout that names `project`. */
+/** Whether `decision` is a file under docs/decisions/ in the checkout that names `project` as a whole path, not inside a longer one. */
 function decides(root: string, decision: string, project: string): boolean {
   if (typeof decision !== "string" || !decision.startsWith(DECISIONS) || !decision.endsWith(".md") || decision.split("/").includes("..")) return false;
   const path = join(root, decision);
-  return existsSync(path) && readFileSync(path, "utf8").includes(project);
+  const named = new RegExp(`(?<![\\w./-])${project.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w/-])`);
+  return existsSync(path) && named.test(readFileSync(path, "utf8"));
 }
 
 const undecided = (project: string, decision: string): string =>
@@ -252,11 +253,11 @@ export function writeRecord(root: string, rename: (from: string, to: string) => 
  */
 export function exceptProject(root: string, project: string, reason: string, decision: string): boolean {
   if (!oneLine(reason)) throw new Error(`${project} needs a one-line reason to stay without exactOptionalPropertyTypes for good.`);
-  if (!decides(root, decision, project)) throw new Error(undecided(project, decision));
   return writeRecord(root, renameSync, (record) => {
     if (!record.withoutExactOptionalPropertyTypes.includes(project)) {
       throw new Error(`${project} is not listed under withoutExactOptionalPropertyTypes in ${RECORD}: only a project already without the flag becomes an exception.`);
     }
+    if (!decides(root, decision, project)) throw new Error(undecided(project, decision));
     return { ...record, withoutExactOptionalPropertyTypes: record.withoutExactOptionalPropertyTypes.filter((listed) => listed !== project), exceptions: { ...record.exceptions, [project]: { reason, decision } } };
   });
 }

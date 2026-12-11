@@ -382,6 +382,8 @@ describe("the typecheck projects' compiler flags", () => {
       it("fails a decision file that is missing, outside docs/decisions, or does not name the project", () => {
         expect(planted(FILES, EXCEPTED)).toEqual([undecided(DECISION)]);
         expect(planted({ ...FILES, [DECISION]: "# D-0001: another project\n" }, EXCEPTED)).toEqual([undecided(DECISION)]);
+        // named only inside a longer path, as a decision about vendor/x/tsconfig.json names tsconfig.json
+        expect(planted({ ...FILES, [DECISION]: "# D-0001: vendor/b/tsconfig.b.json stays as it is\n" }, EXCEPTED)).toEqual([undecided(DECISION)]);
         const elsewhere = { ...EXCEPTED, exceptions: { "b/tsconfig.b.json": { reason: REASON, decision: "tsconfig.json" } } };
         expect(planted(DECIDED, elsewhere)).toEqual([undecided("tsconfig.json")]);
       });
