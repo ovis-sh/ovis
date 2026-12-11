@@ -30,12 +30,12 @@ export interface SshTarget {
   destination: string;
   port?: number;
   identity_file?: string;
-  session?: string;
-  herdr_socket?: string;
+  session?: string | undefined;
+  herdr_socket?: string | undefined;
   /** Socket identity of this account's own Ovis registration; reverified over SSH on every connection. */
-  own_ovis?: string;
+  own_ovis?: string | undefined;
   /** Explicitly chosen on this PC; permits starting its configured session when absent. */
-  start_new_herdr?: boolean;
+  start_new_herdr?: boolean | undefined;
 }
 /** Why POST /api/machines/address added no PC, answered as `address_pc_<failure>`: the app words each one. */
 export const ADDRESS_PC_FAILURES = ["address", "target", "code", "wrong_code", "waiting", "unreachable", "not_ovis", "added", "self"] as const;
@@ -54,7 +54,7 @@ export interface Machine {
   kind: "local" | "ssh" | "relay" | "hc" | "address";
   /** Last observation from the core's machine list, for PCs reached through hc. */
   logout_warning?: LogoutWarning;
-  target?: SshTarget;
+  target?: SshTarget | undefined;
   /** a PC added through the Ovis relay (no SSH): its relay ID and the relay it is reached through */
   relay?: { server_id: string; relay: string };
   /** an address PC's origin, such as https://desk.example.ts.net */
@@ -118,10 +118,10 @@ export interface Machine {
    */
   action_required?: MachineAction | null;
   /** herdr daemons found on the PC before this bridge was started */
-  found_herdr_sessions?: FoundHerdrSession[];
-  found_ovis?: FoundOvis[];
+  found_herdr_sessions?: FoundHerdrSession[] | undefined;
+  found_ovis?: FoundOvis[] | undefined;
   /** Runtime proved by the server's HerdrIdentity, absent until it answers. */
-  runtime?: "herdr" | "herdr-core";
+  runtime?: "herdr" | "herdr-core" | undefined;
   /** a bridge update running for this PC right now (in the background, or from its dialog) */
   updating?: MachineUpdate | null;
   /** the PC's latest roster as its server read it, with that read's order_epoch/read_seq copied unchanged */
@@ -374,12 +374,17 @@ export interface HerdrRuntimeFacts {
  * is there for `session`; nothing connects to it, since any hc command but `--version` starts a core.
  * `session` is null when HC_SESSION is not a plain name (hc refuses such names), so no path is told.
  * `bundled_unused`: the desktop app's own hc did not answer, and `version` is another hc's found in its place.
+ * `newer_waiting`: the desktop app has a newer hc than its own core runs, used the next time that core starts.
+ * `login_env_missing`: the core hands the terminals it starts by itself an environment the login does not have
+ * (an agent's NO_COLOR); they get the login's the next time the core starts.
  */
 export interface HerdrCoreFacts {
   version: string | null;
   session: string | null;
   running: boolean;
   bundled_unused?: true;
+  newer_waiting?: true;
+  login_env_missing?: true;
 }
 export interface FoundHerdrSession { socket_path: string; session?: string; label: string }
 /**
@@ -438,7 +443,7 @@ export interface MachineSettings {
  * `account_add`: the setup also adds that PC to this PC's account (docs/account.md, "Adding a PC over SSH"): public-key SSH
  * only, a host key known or confirmed here, and that PC's own Ovis only, never a bridge this app starts.
  */
-export interface SetupRequest extends SshTarget { name?: string; machine_id?: string; update_remote?: boolean; start_new_herdr?: boolean; account_add?: boolean }
+export interface SetupRequest extends SshTarget { name?: string; machine_id?: string; update_remote?: boolean; account_add?: boolean }
 /** What a PC's own Ovis told an account add over SSH of itself: its public relay fields, and the account it is in. */
 export interface AccountAddTarget { server_id: string; public_key: string; relay: string; label: string; account: string | null }
 /**
@@ -464,8 +469,8 @@ export function accountAddRelay(value: unknown): AccountAddRelay | null {
 export type SetupPhase = "connecting" | "authentication" | "checking" | "approval" | "installing" | "starting" | "connected" | "failed" | "cancelled";
 export interface SetupChallenge { id: string; kind: "host_key" | "secret"; prompt: string }
 export interface SetupJob {
-  found_herdr_sessions?: FoundHerdrSession[];
-  found_ovis?: FoundOvis[];
+  found_herdr_sessions?: FoundHerdrSession[] | undefined;
+  found_ovis?: FoundOvis[] | undefined;
   runtime?: "herdr" | "herdr-core";
   id: string;
   machine_id: string;
@@ -500,8 +505,9 @@ export interface SetupJob {
 }
 export type SetupAction = { action: "answer"; challenge_id: string; answer: string } | { action: "approve" } | { action: "cancel" } | { action: "start_headless" };
 /**
- * A device lost its access (docs/account.md, "On the PC"): revoked on this PC (`by` "pc", or the device that
- * revoked it), or removed by an account record (`by` the member that signed it). Told to driving streams only.
+ * A device lost its access: revoked on this PC (`by` "pc", or the device that revoked it; docs/relay.md, "Ending access"),
+ * or removed by an account record (`by` the member that signed it; docs/account.md, "Disconnect is the one control").
+ * Told to driving streams only.
  */
 export interface DeviceRemovedEvent {
   type: "device-removed";
@@ -524,7 +530,7 @@ export interface DevicePairedEvent {
   device_id: string;
   label: string;
   enrolled_at: string;
-  /** the account member that approved it from another device (docs/account.md, "Who may admit a device"); absent when approved on this PC or by a code */
+  /** the account member that approved it from another device (docs/account.md, "Another device can approve a new one, if you like"); absent when approved on this PC or by a code */
   approved_by?: { device_id: string; label: string };
 }
 /**
@@ -535,7 +541,7 @@ export interface DevicePairedSeenEvent {
   type: "device-paired-seen";
   event_id: string;
 }
-/** What a comparison asks for (docs/account.md, "Negotiation"): pairing this PC only, or joining the account. */
+/** What a comparison asks for (docs/relay.md, "Who gets in"): pairing this PC only, or joining the account. */
 export type PairingIntent = "pc" | "account";
 /**
  * An account join taken outside the pairing window, as this PC's own window lists it (GET /api/relay/joins): never its
@@ -587,8 +593,8 @@ export interface RemotePairingRequest {
   /** the new device's key (P-256 SPKI, base64url) from PAIR_REQUEST, bound by its commitment and the digits: what the approver signs an `add` for */
   key: string;
   /**
-   * Another PC of the account vouched for by an admission (`pair-intent-pc-vouched`, docs/account.md "Adding a PC of
-   * your account"): its intent stays `pc`, so nothing is signed for it, and the approver shows who is asking and checks
+   * Another PC of the account vouched for by an admission (`pair-intent-pc-vouched`, docs/relay.md "Who gets
+   * in"): its intent stays `pc`, so nothing is signed for it, and the approver shows who is asking and checks
    * the admission as for an account join. Absent from an older server, or when false.
    */
   vouched?: true;

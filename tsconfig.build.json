@@ -47,6 +47,18 @@
       "path": "./packages/ghostty-wasm/tsconfig.bun.json"
     },
     {
+      "path": "./apps/telemetry"
+    },
+    {
+      "path": "./apps/push-relay"
+    },
+    {
+      "path": "./apps/relay/tsconfig.worker.json"
+    },
+    {
+      "path": "./apps/relay/tsconfig.bun.json"
+    },
+    {
       "path": "./apps/web/tsconfig.web.json"
     },
     {
@@ -54,6 +66,9 @@
     },
     {
       "path": "./apps/tui/tsconfig.json"
+    },
+    {
+      "path": "./apps/cli/tsconfig.json"
     }
   ]
 }

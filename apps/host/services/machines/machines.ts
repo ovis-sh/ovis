@@ -1,5 +1,7 @@
 import { AgentNews } from "./agent-news.ts";
 import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
+import { socketHandler } from "../../platform/socket-handler.ts";
+import { remoteFrame, remoteSnapshot } from "./remote-frames.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { hostname } from "node:os";
@@ -62,7 +64,7 @@ export class MachineManager {
   private localTimeouts = 0;
   private heardAgents = new AgentNews();
   private localTimer: ReturnType<typeof setInterval>;
-  private saveTimer?: ReturnType<typeof setTimeout>;
+  private saveTimer?: ReturnType<typeof setTimeout> | undefined;
   private profileState: HerdrProfileState;
   private readonly agentChanges: AgentChanges;
   private statePath: string;
@@ -95,9 +97,9 @@ export class MachineManager {
     setup: (...args) => this.setup(...args), install: (...args) => this.install(...args), cancelJob: (...args) => this.cancelJob(...args),
     updateOffer: (runtime) => this.updateOffer(runtime), updateOwn: (...args) => this.updateOwn(...args), updateBridge: (...args) => this.updateBridge(...args), nextOwn: () => this.nextOwn(),
   });
-  private emitTimer?: ReturnType<typeof setTimeout>;
-  private bootId?: string;
-  private localFinishEpoch?: () => string;
+  private emitTimer?: ReturnType<typeof setTimeout> | undefined;
+  private bootId?: string | undefined;
+  private localFinishEpoch?: (() => string) | undefined;
   private now: () => number;
   private sourceToken = 0;
   private sourceStarts = new Map<string, number>();
@@ -105,15 +107,15 @@ export class MachineManager {
   private ownUpdateStartMs: number;
   private ownUpdateCheckMs: number;
   private ownOfferMs: number;
-  private ownWaiting: { id: string; shown?: string; token: symbol }[] = [];
+  private ownWaiting: { id: string; shown?: string | undefined; token: symbol }[] = [];
   private ownViaSetup = new Set<string>();
   private readonly installer: PcInstaller;
   private updateQueued = new Map<string, symbol>();
   /** the setup and install group (machines-setup.ts): made with the fields, so it is there before the constructor hands `this` out */
   private readonly setups = new MachineSetups({ machines: this.machines, jobs: this.jobs, updateQueued: this.updateQueued }, this.setupPorts());
   private moveOfferMs: { idle: number; active: number };
-  private relaySocket?: (url: string) => RelaySocket;
-  private relayDirectSocket?: (url: string) => RelaySocket;
+  private relaySocket?: ((url: string) => RelaySocket) | undefined;
+  private relayDirectSocket?: ((url: string) => RelaySocket) | undefined;
   /**
    * PCs typed codes found (relayFoundByCode), waiting for the person to match their IDs, by a random ticket only the
    * asking window gets: each offer holds that PC's one-time code, so another client naming the PC's public ID takes none.
@@ -141,18 +143,18 @@ export class MachineManager {
   }, this.accountPcPorts());
   /** each challenge with the window key it was issued for: only a signature by that key answers it */
   private readonly windowChallenges = new Map<string, { readonly challenge: WindowChallenge; readonly key: string; readonly nonce: Uint8Array; answer(signature: string): void }>();
-  private windowSigner?: WindowSigner;
+  private windowSigner?: WindowSigner | undefined;
   /** the window's sign-in key the open window PCs were opened with: an open with another key replaces them all */
-  private windowPublicKey?: string;
-  private cancelWindowExpiry?: () => void;
-  private serverId?: () => string | undefined;
+  private windowPublicKey?: string | undefined;
+  private cancelWindowExpiry?: (() => void) | undefined;
+  private serverId?: (() => string | undefined) | undefined;
   private readonly tailnet: TailnetPcs;
   private readonly sshCandidateOptions: SshCandidatesOptions;
   /** a preview app's server (OVIS_PREVIEW_PROFILE): it leaves every PC's own Ovis alone */
   private readonly previewProfile: boolean;
 
   constructor(readonly stateDir: string, private push: PushService, private completions: CompletionTracker, private readLocal: () => Promise<SessionSnapshot> = () => this.completions.readSnapshot(sessionSnapshot, labelOmoPanes),
-    options: { restoreReplaced?: () => boolean; installer?: string; bootId?: string; localFinishEpoch?: () => string; now?: () => number; ownUpdate?: { pollMs?: number; startMs?: number; checkMs?: number; offerMs?: number }; moveOfferMs?: { idle: number; active: number }; previewProfile?: boolean; relaySocket?: (url: string) => RelaySocket; relayDirectSocket?: (url: string) => RelaySocket; serverId?: () => string | undefined; tailnet?: TailnetPcsOptions; sshCandidates?: SshCandidatesOptions } = {}) {
+    options: { restoreReplaced?: () => boolean; installer?: string; bootId?: string | undefined; localFinishEpoch?: () => string; now?: () => number; ownUpdate?: { pollMs?: number; startMs?: number; checkMs?: number; offerMs?: number }; moveOfferMs?: { idle: number; active: number }; previewProfile?: boolean; relaySocket?: ((url: string) => RelaySocket) | undefined; relayDirectSocket?: ((url: string) => RelaySocket) | undefined; serverId?: (() => string | undefined) | undefined; tailnet?: TailnetPcsOptions | undefined; sshCandidates?: SshCandidatesOptions | undefined } = {}) {
     this.bootId = options.bootId;
     this.tailnet = new TailnetPcs(options.tailnet);
     this.sshCandidateOptions = options.sshCandidates ?? (options.tailnet?.readStatus === undefined ? {} : { readStatus: options.tailnet.readStatus });
@@ -203,7 +205,7 @@ export class MachineManager {
         if (!Array.isArray(saved)) throw new Error(`Invalid ${basename(path)}; registrations were preserved`);
         for (const item of saved as StoredMachine[]) {
           if (!/^[a-f0-9-]{36}$/.test(item.id) || typeof item.name !== "string" || typeof item.enabled !== "boolean") throw new Error("Invalid machine registration");
-          const common = { id: item.id, name: item.name, enabled: item.enabled, state: "disconnected" as const, snapshot: item.snapshot ?? null, error: null };
+          const common = { id: item.id, name: item.name, enabled: item.enabled, state: "disconnected" as const, snapshot: remoteSnapshot(item.snapshot ?? null), error: null };
           let machine: Machine;
           if (relayPcs) {
             if (item.kind !== "relay") throw new Error("Invalid machine registration");
@@ -745,7 +747,8 @@ export class MachineManager {
         try {
           const r = await fetch(endpoint.url + "/api/session", { headers: { authorization: `Bearer ${endpoint.token}` }, signal: AbortSignal.timeout(timeoutMs) });
           if (!r.ok) { await discard(r); throw new Error(`Remote herdr unavailable (${r.status})`); }
-          const { snapshot } = await readCappedJson<{ snapshot: SessionSnapshot }>(r, REMOTE_LIMITS.sessionSnapshot);
+          const snapshot = remoteSnapshot((await readCappedJson<{ snapshot?: unknown } | null>(r, REMOTE_LIMITS.sessionSnapshot))?.snapshot);
+          if (snapshot === null) throw new Error("This PC sent a session this server cannot read");
           if (generation !== runtime.generation || this.stopped) return;
           if (revision !== runtime.snapshotRevision) {
             runtime.refreshQueued = true;
@@ -818,15 +821,16 @@ export class MachineManager {
     const endpoint = runtime.endpoint!;
     const ws = authenticatedWebSocket(endpoint.url.replace("http:", "ws:") + "/ws", endpoint.token);
     runtime.observer = ws;
-    ws.onopen = () => {
+    const lost = (error: unknown) => this.lost(runtime, generation, error);
+    ws.onopen = socketHandler(() => {
       if (generation !== runtime.generation || this.stopped) return;
       this.remoteDiagnostics.recovered(runtime.machine.id, { operation: "bridge", machine_id: runtime.machine.id });
       ws.send(JSON.stringify({ type: "role", mode: "observe" }));
-    };
-    ws.onmessage = (event) => {
+    }, lost);
+    ws.onmessage = socketHandler((event: MessageEvent) => {
       if (generation !== runtime.generation || this.stopped) return;
-      let message: ServerMessage;
-      try { message = JSON.parse(String(event.data)); } catch { return; }
+      let message = remoteFrame(String(event.data));
+      if (message === null) return;
       if (message.type === "pane-status" && runtime.finishes.stale(message.finish_epoch)) return;
       if (["snapshot", "pane-status", "pane-exited"].includes(message.type)) runtime.snapshotRevision++;
       if (message.type === "snapshot") {
@@ -851,10 +855,10 @@ export class MachineManager {
       // a status frame is shown as it comes (above): behind an hc machine's stream of them (its core may be across a
       // slow link) the snapshot is read once they settle
       if (runtime.hc && message.type === "pane-status") this.scheduleRefresh(runtime, generation, 2_000);
-      else if (["pane-status", "pane-exited", "session-changed"].includes(message.type)) void this.refresh(runtime).catch((e) => this.lost(runtime, generation, e));
-    };
-    ws.onclose = () => this.lost(runtime, generation, new Error(runtime.tunnel ? "Relay connection to this PC was lost" : runtime.forward ? "Connection to this PC was lost" : runtime.hc ? "This machine's server connection was lost" : "SSH bridge connection interrupted"));
-    ws.onerror = () => ws.close();
+      else if (["pane-status", "pane-exited", "session-changed"].includes(message.type)) void this.refresh(runtime).catch(lost);
+    }, lost);
+    ws.onclose = socketHandler(() => lost(new Error(runtime.tunnel ? "Relay connection to this PC was lost" : runtime.forward ? "Connection to this PC was lost" : runtime.hc ? "This machine's server connection was lost" : "SSH bridge connection interrupted")), lost);
+    ws.onerror = socketHandler(() => ws.close(), lost);
   }
   private tunnelOptions(runtime: Runtime, generation: number): Parameters<typeof openRelayPcTunnel>[2] {
     const windowKey = runtime.windowKey?.publicSpki;
