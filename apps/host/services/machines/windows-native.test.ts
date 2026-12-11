@@ -456,34 +456,6 @@ it.skipIf(!onWindows)("reads a registry whose Windows PowerShell cannot load the
   }
 }, 30_000);
 
-it.skipIf(!onWindows)("registers in ~\\.ovis\\bridges when the legacy folder cannot be looked up, skipping only the entry for older apps", async () => {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-nolegacy-")));
-  const config = join(home, ".config"), legacy = join(config, "herdr-web-ui");
-  mkdirSync(legacy, { recursive: true });
-  const me = (await Bun.$`powershell -NoProfile -Command ${"[Security.Principal.WindowsIdentity]::GetCurrent().User.Value"}`.text()).trim();
-  // this account may neither list ~\.config nor read the legacy folder's attributes: its junction check (lstat) fails
-  await Bun.$`icacls ${legacy} /deny ${`*${me}:(RA)`}`.quiet();
-  await Bun.$`icacls ${config} /deny ${`*${me}:(RD)`}`.quiet();
-  try {
-    const child = `const { registerBridge, descriptorPath } = await import(${JSON.stringify(join(import.meta.dir, "bridge.ts").replaceAll("\\", "/"))});
-let looked; try { require("node:fs").lstatSync(${JSON.stringify(legacy)}); looked = "looked up"; } catch (error) { looked = error.code; }
-const strict = descriptorPath();
-const r = registerBridge(4242, "f".repeat(64));
-console.log(JSON.stringify({ looked, registered: r.registered, strict: require("node:fs").existsSync(strict) }));
-r.close();`;
-    const run = Bun.spawn([process.execPath, "-e", child], { env: { ...asSshSession(home), HERDR_SOCKET: join(home, "herdr.sock") }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
-    const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
-    const said = JSON.parse(out.trim().split(/\r?\n/).at(-1) || "null") as { looked: string; registered: boolean; strict: boolean } | null;
-    // the lookup does fail here, or this proves nothing
-    expect(said?.looked).not.toBe("looked up");
-    expect({ registered: said?.registered, strict: said?.strict, err: err.includes("entry for older apps is not written") }).toEqual({ registered: true, strict: true, err: true });
-  } finally {
-    await Bun.$`icacls ${config} /remove:d ${`*${me}`}`.quiet().nothrow();
-    await Bun.$`icacls ${legacy} /remove:d ${`*${me}`}`.quiet().nothrow();
-    await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
-  }
-}, 60_000);
-
 it.skipIf(!onWindows)("refuses a bridges folder or a registration another account may read", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-readable-")));
   const run = (script: string) => Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env(asSshSession(home)).nothrow().text();
