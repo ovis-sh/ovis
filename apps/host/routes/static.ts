@@ -7,7 +7,7 @@
 
 import type { BunFile } from "bun";
 import { existsSync } from "node:fs";
-import { join, normalize } from "node:path";
+import { join, normalize, resolve, sep } from "node:path";
 import { accountServiceOrigin, CSP_DIRECTIVES, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, pagePolicy, parseFrameAncestors, REVALIDATE, shellContentSecurityPolicy } from "../../../packages/protocol/web-policy.ts";
 import { RENDER_HOST_HTML, RENDER_HOST_PATH } from "../../../packages/protocol/render-host.ts";
 import { ASSETS } from "../platform/entries.ts";
@@ -195,7 +195,9 @@ async function isRegularFile(file: BunFile): Promise<boolean> {
 }
 
 /** The web client built into `dist`: this checkout's dist/ unless a server names another (ServerOptions.distDir). */
-export function staticSite(dist = DIST_DIR): (pathname: string, acceptEncoding?: string | null, origin?: string) => Promise<Response> {
+export function staticSite(named = DIST_DIR): (pathname: string, acceptEncoding?: string | null, origin?: string) => Promise<Response> {
+  // absolute once, from where the server started: join() drops a leading "./", and a sibling such as dist-old is not inside
+  const dist = resolve(named);
   return async (pathname, acceptEncoding, origin) => {
     // the desktop app's window draws an agent's page from another PC of the account in this render host, under the page's
     // own sandboxed policy (always enforced: it is what keeps the page's scripts away from the app), as app.ovis.sh does
@@ -211,7 +213,7 @@ export function staticSite(dist = DIST_DIR): (pathname: string, acceptEncoding?:
     }
     const relative = normalize(pathname).replace(/^(\.\.[/\\])+/, "");
     const candidate = join(dist, relative);
-    if (candidate.startsWith(dist) && relative !== "/") {
+    if (candidate.startsWith(dist + sep) && relative !== "/") {
       const file = Bun.file(candidate);
       const isImmutableAsset = pathname.startsWith("/assets/") && /\.(?:js|css|wasm)$/.test(pathname);
       if (isImmutableAsset) {
