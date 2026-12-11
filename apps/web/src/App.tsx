@@ -832,7 +832,12 @@ export function App() {
                 threadId={fapLink?.threadId}
                 bootId={health?.web_ui?.boot_id ?? "local"}
                 harness={fapLink?.harness}
-                cwd={fapLink?.cwd ?? selectedPane?.foreground_cwd ?? selectedPane?.cwd ?? undefined}
+                cwd={
+                  fapLink?.cwd ??
+                  (selectedMachineId === LOCAL_MACHINE
+                    ? (selectedPane?.foreground_cwd ?? selectedPane?.cwd ?? undefined)
+                    : undefined)
+                }
                 terminalConnected={fapHostConnected}
                 onSwitchToTerminal={closeFapSurface}
                 onThreadChange={handleFapThreadChange}

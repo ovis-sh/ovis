@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { act, createElement } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
-import type { WebSocketLike } from "../lib/transport.ts";
+import type { Transport, WebSocketLike } from "../lib/transport.ts";
+import { fapSocketPath } from "../lib/fap/link.ts";
 import { linkSupport } from "../lib/fap/support.ts";
 import { FapThreadView } from "./FapThreadView.tsx";
 
@@ -299,9 +300,11 @@ describe("FapThreadView", () => {
             request_kind: "approval",
             approval_kind: "command",
             title: "Run deploy script?",
+            subject: { command: "./scripts/deploy.sh --prod" },
+            digest: "sha256:deploy123",
             options: [
-              { option_id: "allow", label: "Approve", value: "allow" },
-              { option_id: "deny", label: "Decline", value: "deny" },
+              { option_id: "allow", label: "Approve", value: "ALLOW_VALUE_NOT_ID", kind: "allow_once" },
+              { option_id: "deny", label: "Decline", value: "DENY_VALUE", kind: "reject_once" },
             ],
             blocking: true,
           },
@@ -332,6 +335,8 @@ describe("FapThreadView", () => {
     expect(page.container.textContent).toContain("Plan (1/2)");
     expect(page.container.textContent).toContain("Lint helper");
     expect(page.container.textContent).toContain("Run deploy script?");
+    expect(page.container.querySelector('[data-testid="fap-request-subject"]')?.textContent).toContain("./scripts/deploy.sh --prod");
+    expect(page.container.querySelector('[data-testid="fap-request-digest"]')?.textContent).toContain("sha256:deploy123");
     expect(page.container.querySelector('[data-testid="fap-usage-badge"]')?.textContent).toContain("50.0k / 200.0k (25%)");
     expect(page.container.querySelector('[data-testid="fap-usage-badge"]')?.textContent).toContain("$0.125");
 
@@ -372,9 +377,19 @@ describe("FapThreadView", () => {
       approveBtn!.click();
     });
     const answerCall = await fake.next();
-    expect(answerCall).toMatchObject({
+    expect(answerCall).toEqual({
+      jsonrpc: "2.0",
+      id: answerCall["id"],
       method: "call",
-      params: { op: "request_answer", params: { thread: "thr-ui", request_id: "req-42", answer: "allow" } },
+      params: {
+        op: "request_answer",
+        params: {
+          thread: "thr-ui",
+          request_id: "req-42",
+          option_id: "allow",
+          digest: "sha256:deploy123",
+        },
+      },
     });
     await act(async () => {
       fake.answer({ jsonrpc: "2.0", id: answerCall["id"], result: { kind: "ok" } });
@@ -806,5 +821,386 @@ describe("FapThreadView", () => {
     expect(liveEvents).toHaveLength(1);
     expect(browserAlertCalls).toBe(0);
     expect(notificationCalls).toBe(0);
+  });
+
+  it("refuses unshowable and subject-less approval requests and disables approval buttons while allowing Decline", async () => {
+    page = openPage("https://ovis.test/");
+    const fake = fakeSocket();
+    const support = linkSupport(
+      () => {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+
+    await page.render(
+      createElement(FapThreadView, {
+        threadId: "thr-unshowable",
+        bootId: "boot-unshowable",
+        support,
+      }),
+    );
+
+    const hello = await fake.next();
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: hello["id"], result: HELLO_OPERATE });
+    });
+    const sub = await fake.next();
+    await fake.next(); // credit
+    const subId = sub["id"] as number;
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: subId, result: { sub: subId } });
+      fake.answer({
+        jsonrpc: "2.0",
+        method: "event",
+        params: {
+          sub: subId,
+          event: {
+            kind: "request",
+            v: 2,
+            seq: 1,
+            turn_id: "t1",
+            at: "2026-12-11T00:00:01Z",
+            request_id: "req-hidden",
+            request_kind: "approval",
+            approval_kind: "file_change",
+            title: "Apply hidden change?",
+            digest: "sha256:hidden99",
+            unshowable: true,
+            options: [
+              { option_id: "allow_once", label: "Approve", value: "allow", kind: "allow_once" },
+              { option_id: "reject_once", label: "Decline", value: "deny", kind: "reject_once" },
+            ],
+            blocking: true,
+          },
+        },
+      });
+    });
+
+    const warning = await waitForDom(
+      page,
+      () => page!.container.querySelector('[data-testid="fap-request-unshowable"]'),
+      "unshowable warning",
+    );
+    expect(warning.textContent).toContain("Cannot approve: request details could not be shown");
+    const approveBtn = findButton("Approve")!;
+    const declineBtn = findButton("Decline")!;
+    expect(approveBtn.disabled).toBe(true);
+    expect(declineBtn.disabled).toBe(false);
+
+    // Clicking Decline still works and sends option_id + digest.
+    await act(async () => {
+      declineBtn.click();
+    });
+    const declineCall = await fake.next();
+    expect(declineCall).toEqual({
+      jsonrpc: "2.0",
+      id: declineCall["id"],
+      method: "call",
+      params: {
+        op: "request_answer",
+        params: {
+          thread: "thr-unshowable",
+          request_id: "req-hidden",
+          option_id: "reject_once",
+          digest: "sha256:hidden99",
+        },
+      },
+    });
+  });
+
+  it("isolates drafts per thread on Back/Forward and preserves new text typed while send is in flight", async () => {
+    page = openPage("https://ovis.test/");
+    const sockets: ReturnType<typeof fakeSocket>[] = [];
+    const support = linkSupport(
+      () => {
+        const fake = fakeSocket();
+        sockets.push(fake);
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+
+    const completeConnect = async (fake: ReturnType<typeof fakeSocket>) => {
+      const hello = await fake.next();
+      await act(async () => {
+        fake.answer({ jsonrpc: "2.0", id: hello["id"], result: HELLO_OPERATE });
+      });
+      const sub = await fake.next();
+      await fake.next(); // credit
+      await act(async () => {
+        fake.answer({ jsonrpc: "2.0", id: sub["id"], result: { sub: sub["id"] } });
+      });
+    };
+
+    const setTextareaValue = (textarea: HTMLTextAreaElement, value: string) => {
+      Object.getOwnPropertyDescriptor(page!.window.HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, value);
+      textarea.dispatchEvent(new page!.window.Event("input", { bubbles: true }) as unknown as Event);
+    };
+
+    await page.render(
+      createElement(FapThreadView, {
+        threadId: "thr-a",
+        bootId: "boot-drafts",
+        support,
+      }),
+    );
+    await completeConnect(sockets[0]!);
+
+    const textareaA = page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+    await act(async () => {
+      setTextareaValue(textareaA, "Draft for Thread A");
+    });
+    expect(textareaA.value).toBe("Draft for Thread A");
+
+    // Simulate Back/Forward navigating to Thread B -> Thread B's textarea must be empty (not Thread A's draft).
+    await page.render(
+      createElement(FapThreadView, {
+        threadId: "thr-b",
+        bootId: "boot-drafts",
+        support,
+      }),
+    );
+    await completeConnect(sockets[1]!);
+
+    const textareaB = page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+    expect(textareaB.value).toBe("");
+
+    // Navigate back to Thread A -> Thread A's draft is restored.
+    await page.render(
+      createElement(FapThreadView, {
+        threadId: "thr-a",
+        bootId: "boot-drafts",
+        support,
+      }),
+    );
+    const socketA2 = sockets[2]!;
+    await completeConnect(socketA2);
+
+    const textareaA2 = page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+    expect(textareaA2.value).toBe("Draft for Thread A");
+
+    // Submit on Thread A, type "follow-up" while send is pending, then resolve send -> "follow-up" is preserved!
+    const form = page.container.querySelector<HTMLFormElement>("form.fap-composer-row")!;
+    await act(async () => {
+      form.dispatchEvent(new page!.window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    const sendCall = await socketA2.next();
+    expect(sendCall).toMatchObject({
+      method: "call",
+      params: { op: "thread_send", params: { thread: "thr-a", message: "Draft for Thread A" } },
+    });
+
+    await act(async () => {
+      setTextareaValue(textareaA2, "follow-up");
+    });
+    expect(textareaA2.value).toBe("follow-up");
+
+    await act(async () => {
+      socketA2.answer({
+        jsonrpc: "2.0",
+        id: sendCall["id"],
+        result: { kind: "ok", thread: "thr-a", turn_id: "turn-99" },
+      });
+    });
+
+    expect(textareaA2.value).toBe("follow-up");
+  });
+
+  it("does not send on Enter during IME composition (isComposing, keyCode 229, or compositionstart) and sends on normal Enter", async () => {
+    page = openPage("https://ovis.test/");
+    const fake = fakeSocket();
+    const support = linkSupport(
+      () => {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+
+    await page.render(
+      createElement(FapThreadView, {
+        threadId: "thr-ime",
+        bootId: "boot-ime",
+        support,
+      }),
+    );
+
+    const hello = await fake.next();
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: hello["id"], result: HELLO_OPERATE });
+    });
+    const sub = await fake.next();
+    await fake.next(); // credit
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: sub["id"], result: { sub: sub["id"] } });
+    });
+
+    const textarea = page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(page!.window.HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "hello composed");
+      textarea.dispatchEvent(new page!.window.Event("input", { bubbles: true }) as unknown as Event);
+    });
+
+    // 1. Enter with isComposing: true must NOT send.
+    await act(async () => {
+      const event = new page!.window.KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+        isComposing: true,
+      });
+      textarea.dispatchEvent(event as unknown as Event);
+    });
+
+    // 2. Enter with keyCode: 229 (WebKit post-compositionend) must NOT send.
+    await act(async () => {
+      const event = new page!.window.KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+        isComposing: false,
+      });
+      Object.defineProperty(event, "keyCode", { value: 229 });
+      textarea.dispatchEvent(event as unknown as Event);
+    });
+
+    // 3. Enter between compositionstart and compositionend must NOT send.
+    await act(async () => {
+      textarea.dispatchEvent(new page!.window.Event("compositionstart", { bubbles: true }) as unknown as Event);
+      const event = new page!.window.KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+        isComposing: false,
+      });
+      textarea.dispatchEvent(event as unknown as Event);
+      textarea.dispatchEvent(new page!.window.Event("compositionend", { bubbles: true }) as unknown as Event);
+    });
+
+    // Draft is still untouched and Send button is still enabled (not sending).
+    expect(textarea.value).toBe("hello composed");
+    expect(findButton("Send")?.disabled).toBe(false);
+
+    // 4. Normal non-composing Enter sends immediately.
+    await act(async () => {
+      const event = new page!.window.KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+        isComposing: false,
+      });
+      textarea.dispatchEvent(event as unknown as Event);
+    });
+
+    const sendCall = await fake.next();
+    expect(sendCall).toMatchObject({
+      method: "call",
+      params: { op: "thread_send", params: { thread: "thr-ime", message: "hello composed" } },
+    });
+  });
+
+  it("reuses shared transportLinkSupport across unmount and remount with 0 additional probes", async () => {
+    page = openPage("https://ovis.test/");
+    let probeCalls = 0;
+    let socketOpens = 0;
+    const probePath = fapSocketPath();
+    const transport: Transport = {
+      kind: "native",
+      async fetch(input) {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url === probePath) {
+          probeCalls += 1;
+          return new Response("<html></html>", { status: 200 });
+        }
+        return new Response(null, { status: 404 });
+      },
+      openSocket() {
+        socketOpens += 1;
+        const fake = fakeSocket();
+        queueMicrotask(() => fake.refuse());
+        return fake.socket;
+      },
+      openEventSource: () => ({ readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener() {}, close() {} }),
+      resourceUrl: (path) => path,
+    };
+
+    await page.render(
+      createElement(FapThreadView, {
+        bootId: "boot-cache-view",
+        transport,
+      }),
+    );
+    await waitForDom(
+      page,
+      () => page!.container.querySelector('[data-testid="fap-unavailable"]'),
+      "first mount unavailable",
+    );
+    expect(probeCalls).toBe(1);
+    expect(socketOpens).toBe(1);
+
+    // Unmount and remount with the same transport & bootId -> 0 additional probes.
+    await page.render(null);
+    await page.render(
+      createElement(FapThreadView, {
+        bootId: "boot-cache-view",
+        transport,
+      }),
+    );
+    await waitForDom(
+      page,
+      () => page!.container.querySelector('[data-testid="fap-unavailable"]'),
+      "remount unavailable from cache",
+    );
+    expect(probeCalls).toBe(1);
+    expect(socketOpens).toBe(1);
+  });
+
+  it("never adds an unoffered URL fap_harness to launcher choices", async () => {
+    page = openPage("https://ovis.test/");
+    const fake = fakeSocket();
+    const support = linkSupport(
+      () => {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+
+    await page.render(
+      createElement(FapThreadView, {
+        bootId: "boot-launcher-harness",
+        harness: "bogus-url-harness",
+        support,
+      }),
+    );
+
+    const hello = await fake.next();
+    await act(async () => {
+      fake.answer({
+        jsonrpc: "2.0",
+        id: hello["id"],
+        result: { ...HELLO_OPERATE, ops: [...HELLO_OPERATE.ops, "thread_list", "thread_create", "harnesses"] },
+      });
+    });
+    const callA = await fake.next();
+    const callB = await fake.next();
+    const listCall = [callA, callB].find((f) => (f["params"] as { op?: string })?.op === "thread_list")!;
+    const harnessesCall = [callA, callB].find((f) => (f["params"] as { op?: string })?.op === "harnesses")!;
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: listCall["id"], result: { kind: "ok", threads: [] } });
+      fake.answer({ jsonrpc: "2.0", id: harnessesCall["id"], result: { kind: "ok", harnesses: ["claude", "codex"] } });
+    });
+
+    const select = page.container.querySelector<HTMLSelectElement>('[data-testid="fap-harness-select"]')!;
+    const optionValues = [...select.options].map((opt) => opt.value);
+    expect(optionValues).toEqual(["claude", "codex"]);
+    expect(select.value).toBe("claude");
   });
 });

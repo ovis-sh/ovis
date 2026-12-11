@@ -69,6 +69,7 @@ import type { GalleryImage } from "../lib/imageViewer.ts";
 import { sideQuestionOf, sideQuestions } from "../lib/sideQuestions.ts";
 import { VoiceRecordingPill, useDictation } from "./VoiceInput.tsx";
 import { usePaneCommands } from "../lib/usePaneCommands.ts";
+import { isImeComposingKey } from "../lib/ime.ts";
 import { useT } from "../lib/i18n.ts";
 import { modalOpen } from "../lib/focus.ts";
 
@@ -738,7 +739,7 @@ export function Composer({
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
       // an IME keeps its keys; WebKit can send the committing Enter after compositionend, as key code 229
-      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+      if (isImeComposingKey(event)) return;
       if (menuOpen && trigger) {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();

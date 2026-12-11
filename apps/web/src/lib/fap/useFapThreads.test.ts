@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { act, createElement, useEffect } from "react";
 import { openPage, type Page } from "../page.fixture.ts";
 import type { WebSocketLike } from "../transport.ts";
-import { linkSupport } from "./support.ts";
-import { useFapThreads, type UseFapThreadsOptions, type UseFapThreadsResult } from "./useFapThreads.ts";
+import { linkSupport, type LinkSupportHandle } from "./support.ts";
+import { parseFapHarnessList, useFapThreads, type UseFapThreadsOptions, type UseFapThreadsResult } from "./useFapThreads.ts";
 
 function fakeSocket() {
   const sent: Record<string, unknown>[] = [];
@@ -265,5 +265,168 @@ describe("useFapThreads hook", () => {
 
     await waitForState((state) => !state.loading, "operate thread list");
     expect(latest().readOnly).toBe(false);
+  });
+
+  it("moves to unavailable on connect() rejection and post-hello link loss, and reconnects on manual retry()", async () => {
+    let connectAttempt = 0;
+    const sockets: ReturnType<typeof fakeSocket>[] = [];
+    const support: LinkSupportHandle = {
+      async connect() {
+        connectAttempt += 1;
+        if (connectAttempt === 1) {
+          throw new Error("network unreachable");
+        }
+        const fake = fakeSocket();
+        sockets.push(fake);
+        queueMicrotask(() => fake.open());
+        const real = linkSupport(
+          () => fake.socket,
+          async () => 426,
+          () => true,
+        );
+        return real.connect("boot-retry");
+      },
+      reset() {},
+    };
+
+    const { latest, waitForState } = await mountHook({ bootId: "boot-retry", support });
+    await waitForState((state) => state.connectionStatus === "unavailable", "unavailable after connect rejection");
+    expect(latest().unavailable).toEqual({ reason: "lost" });
+    expect(latest().loading).toBe(false);
+
+    // Manual retry connects cleanly.
+    await act(async () => {
+      latest().retry();
+    });
+    const firstSocket = sockets[0]!;
+    const hello1 = await firstSocket.next();
+    await act(async () => {
+      firstSocket.answer({ jsonrpc: "2.0", id: hello1["id"], result: { ...HELLO_BASE, access: "operate" } });
+    });
+    const callA = await firstSocket.next();
+    const callB = await firstSocket.next();
+    const list1 = [callA, callB].find((f) => (f["params"] as { op?: string })?.op === "thread_list")!;
+    const harness1 = [callA, callB].find((f) => (f["params"] as { op?: string })?.op === "harnesses")!;
+    await act(async () => {
+      firstSocket.answer({ jsonrpc: "2.0", id: list1["id"], result: { kind: "ok", threads: [] } });
+      firstSocket.answer({ jsonrpc: "2.0", id: harness1["id"], result: { kind: "ok", harnesses: ["claude"] } });
+    });
+    await waitForState((state) => state.connectionStatus === "connected" && !state.loading, "connected after retry");
+
+    // Unexpected post-hello socket close moves to unavailable instead of leaving a usable-looking UI.
+    await act(async () => {
+      firstSocket.socket.close();
+    });
+    await waitForState((state) => state.connectionStatus === "unavailable", "unavailable after post-hello drop");
+
+    // Manual retry reconnects on a fresh socket.
+    await act(async () => {
+      latest().retry();
+    });
+    const secondSocket = sockets[1]!;
+    const hello2 = await secondSocket.next();
+    await act(async () => {
+      secondSocket.answer({ jsonrpc: "2.0", id: hello2["id"], result: { ...HELLO_BASE, access: "operate" } });
+    });
+    await waitForState((state) => state.connectionStatus === "connected", "reconnected after second retry");
+  });
+
+  it("fails closed as read-only when hello.access is missing or unknown", async () => {
+    for (const accessValue of [undefined, "unknown"]) {
+      let createCalls = 0;
+      const fakeLink = {
+        mode: "operate" as const,
+        ended: new Promise<never>(() => {}),
+        opened: () => true,
+        async hello() {
+          return {
+            link: 1 as const,
+            wire: 1,
+            ops: ["thread_list", "thread_create", "harnesses"],
+            preset_ceiling: "auto" as const,
+            ...(accessValue !== undefined ? { access: accessValue } : {}),
+          } as unknown as Awaited<ReturnType<import("./link.ts").FapLink["hello"]>>;
+        },
+        async call(op: string) {
+          if (op === "thread_create") createCalls += 1;
+          if (op === "thread_list") return { kind: "ok" as const, threads: [] };
+          if (op === "harnesses") return { kind: "ok" as const, harnesses: ["claude"] };
+          return { kind: "ok" as const };
+        },
+        subscribe() {
+          return { async *[Symbol.asyncIterator]() {} };
+        },
+        async close() {},
+        cancel() {},
+        async [Symbol.asyncDispose]() {},
+      };
+      const support: LinkSupportHandle = {
+        async connect() {
+          return { link: fakeLink };
+        },
+        reset() {},
+      };
+
+      const { latest, waitForState, unmount } = await mountHook({ bootId: `boot-${String(accessValue)}`, support });
+      await waitForState((state) => state.connectionStatus === "connected" && !state.loading, "connected read-only");
+      expect(latest().readOnly).toBe(true);
+      const created = await latest().createThread({ harness: "claude" });
+      expect(created).toBeUndefined();
+      expect(createCalls).toBe(0);
+      await unmount();
+      await page?.close();
+      page = undefined;
+    }
+  });
+
+  it("never injects an unoffered URL fap_harness into the harness choices or thread_create", async () => {
+    expect(parseFapHarnessList({ harnesses: ["claude", "codex"] })).toEqual(["claude", "codex"]);
+
+    const fake = fakeSocket();
+    const support = linkSupport(
+      () => {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+
+    const { latest, waitForState } = await mountHook({
+      bootId: "boot-unoffered",
+      harness: "unoffered-agent",
+      support,
+    });
+    const helloFrame = await fake.next();
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: helloFrame["id"], result: { ...HELLO_BASE, access: "operate" } });
+    });
+    const callA = await fake.next();
+    const callB = await fake.next();
+    const listCall = [callA, callB].find((f) => (f["params"] as { op?: string })?.op === "thread_list")!;
+    const harnessCall = [callA, callB].find((f) => (f["params"] as { op?: string })?.op === "harnesses")!;
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: listCall["id"], result: { kind: "ok", threads: [] } });
+      fake.answer({ jsonrpc: "2.0", id: harnessCall["id"], result: { kind: "ok", harnesses: ["claude", "codex"] } });
+    });
+
+    await waitForState((state) => !state.loading, "loaded offered harnesses");
+    expect(latest().harnesses).toEqual(["claude", "codex"]);
+    expect(latest().harnesses).not.toContain("unoffered-agent");
+
+    let createPromise!: ReturnType<UseFapThreadsResult["createThread"]>;
+    await act(async () => {
+      createPromise = latest().createThread();
+    });
+    const createCall = await fake.next();
+    expect(createCall).toMatchObject({
+      method: "call",
+      params: { op: "thread_create", params: {} },
+    });
+    expect((createCall["params"] as { params: Record<string, unknown> }).params["harness"]).toBeUndefined();
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: createCall["id"], result: { kind: "ok", thread: "thr-default" } });
+      await createPromise;
+    });
   });
 });

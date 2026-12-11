@@ -21,8 +21,10 @@ import type {
   ToolCallLine,
   UsageLine,
 } from "../../../../../packages/fap-link/link.ts";
+import { AGENT_KIND } from "../deepLink.ts";
 import { getTransport, type Transport } from "../transport.ts";
 import {
+  LinkUnavailableError,
   createAgentsApi,
   type AgentsApi,
   type CancelEntityKind,
@@ -32,6 +34,7 @@ import {
   type ThreadHandle,
 } from "./link.ts";
 import { transportLinkSupport, type LinkSupportHandle } from "./support.ts";
+import { parseOfferedHarnesses } from "./useFapThreads.ts";
 
 export type {
   Json,
@@ -106,11 +109,59 @@ export interface FapRequestItem {
   readonly approvalKind?: string | undefined;
   readonly title: string;
   readonly description?: string | undefined;
+  readonly subject?: Json | undefined;
+  readonly digest?: string | undefined;
+  readonly unshowable?: boolean | JsonObject | undefined;
   readonly options: readonly FapRequestOption[];
   readonly blocking: boolean;
   readonly deadline?: string | undefined;
   readonly url?: string | undefined;
   readonly at?: string | undefined;
+}
+
+export type FapRequestAnswerInput =
+  | string
+  | { readonly optionId: string; readonly comment?: string | undefined }
+  | { readonly answer: Json; readonly comment?: string | undefined };
+
+const DECLINE_OPTION_RE = /^(?:deny|reject|decline|cancel)(?:$|[_-])/;
+
+export function formatRequestSubject(subject: Json | undefined): string | undefined {
+  if (subject === undefined || subject === null) return undefined;
+  if (typeof subject === "string") {
+    const trimmed = subject.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (Array.isArray(subject)) {
+    return subject.length > 0 ? JSON.stringify(subject, null, 2) : undefined;
+  }
+  if (typeof subject === "object") {
+    return Object.keys(subject).length > 0 ? JSON.stringify(subject, null, 2) : undefined;
+  }
+  return String(subject);
+}
+
+export function isRequestUnshowable(request: Pick<FapRequestItem, "unshowable">): boolean {
+  return request.unshowable === true || (typeof request.unshowable === "object" && request.unshowable !== null);
+}
+
+export function isApprovalRequest(request: Pick<FapRequestItem, "requestKind" | "approvalKind">): boolean {
+  if (request.approvalKind === "question" || request.requestKind === "question") return false;
+  return request.requestKind === "approval" || request.approvalKind !== undefined;
+}
+
+export function isApprovalBlocked(
+  request: Pick<FapRequestItem, "requestKind" | "approvalKind" | "subject" | "unshowable">,
+): boolean {
+  if (isRequestUnshowable(request)) return true;
+  return isApprovalRequest(request) && formatRequestSubject(request.subject) === undefined;
+}
+
+export function isDeclineRequestOption(option: FapRequestOption): boolean {
+  if (option.kind !== undefined) {
+    return DECLINE_OPTION_RE.test(option.kind.toLowerCase());
+  }
+  return DECLINE_OPTION_RE.test(option.id.toLowerCase());
 }
 
 export interface FapNoticeItem {
@@ -605,12 +656,20 @@ export function reduceFapEvent(state: FapThreadState, event: Delivered): FapThre
     }
 
     case "request": {
+      const rawUnshowable = known.unshowable as unknown;
+      const unshowable: boolean | JsonObject | undefined =
+        rawUnshowable === true || isRecord(rawUnshowable) ? (rawUnshowable as boolean | JsonObject) : undefined;
+      const digest =
+        typeof known.digest === "string" && known.digest.trim().length > 0 ? known.digest.trim() : undefined;
       const item: FapRequestItem = {
         requestId: known.request_id,
         requestKind: known.request_kind,
         approvalKind: known.approval_kind,
         title: known.title,
         description: known.description,
+        subject: known.subject,
+        digest,
+        unshowable,
         options: parseRequestOptions(known.options),
         blocking: known.blocking,
         deadline: known.deadline,
@@ -871,6 +930,7 @@ export interface UseFapThreadOptions {
   readonly threadId: string;
   readonly bootId: string;
   readonly harness?: string | undefined;
+  readonly offeredHarnesses?: readonly string[] | undefined;
   readonly model?: string | undefined;
   readonly reasoning?: string | undefined;
   readonly availableModels?: readonly string[] | undefined;
@@ -893,7 +953,7 @@ export interface UseFapThreadResult {
   readonly interrupt: () => Promise<void>;
   readonly setModel: (model: string) => Promise<void>;
   readonly setReasoning: (level: string) => Promise<void>;
-  readonly answerRequest: (requestId: string, answer: Json) => Promise<void>;
+  readonly answerRequest: (requestId: string, answer: FapRequestAnswerInput) => Promise<void>;
   readonly cancelEntity: (entityId: string, entity?: CancelEntityKind) => Promise<void>;
   readonly clearError: () => void;
   readonly retry: () => void;
@@ -911,6 +971,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
     threadId,
     bootId,
     harness,
+    offeredHarnesses,
     model,
     reasoning,
     availableModels,
@@ -934,8 +995,13 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   const [attempt, setAttempt] = useState(0);
 
   const threadRef = useRef<ThreadHandle | undefined>(undefined);
+  const activeSupportRef = useRef<LinkSupportHandle | undefined>(undefined);
+  const readOnlyRef = useRef(true);
   const stateRef = useRef<FapThreadState>(state);
   stateRef.current = state;
+
+  const offeredHarnessesRef = useRef(offeredHarnesses);
+  offeredHarnessesRef.current = offeredHarnesses;
 
   const terminalConnectedRef = useRef(terminalConnected);
   terminalConnectedRef.current = terminalConnected;
@@ -957,10 +1023,12 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
 
   useEffect(() => {
     let cancelled = false;
+    let linkEnded = false;
     const streamController = new AbortController();
     let ownedLink: FapLink | undefined;
 
     threadRef.current = undefined;
+    readOnlyRef.current = true;
     setConnectionStatus("connecting");
     setUnavailable(undefined);
     setReadOnly(false);
@@ -974,22 +1042,27 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
     const activeSupport =
       support ??
       transportLinkSupport(activeTransport, () => terminalConnectedRef.current);
+    activeSupportRef.current = activeSupport;
 
     void (async () => {
       let threadHandle: ThreadHandle;
       let agentsApi: AgentsApi;
+      let activeLink: FapLink;
       let offeredOps: readonly string[] = [];
 
       if (client !== undefined) {
         const link = client.fapLink();
+        activeLink = link;
         try {
           const hello = await link.hello(streamController.signal);
           if (cancelled || streamController.signal.aborted) return;
-          if (hello.access === "read") setReadOnly(true);
+          const isReadOnly = hello.access !== "operate";
+          readOnlyRef.current = isReadOnly;
+          setReadOnly(isReadOnly);
           offeredOps = hello.ops;
         } catch (error) {
           if (cancelled || streamController.signal.aborted) return;
-          setUnavailable({ reason: "lost" });
+          setUnavailable(error instanceof LinkUnavailableError ? error.why : { reason: "lost" });
           setConnectionStatus("unavailable");
           setActionError(error instanceof Error ? error.message : "Failed to connect.");
           return;
@@ -997,9 +1070,17 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
         agentsApi = client.agents;
         threadHandle = agentsApi.get(threadId);
       } else {
-        const result = await activeSupport.connect(bootId, {
-          signal: streamController.signal,
-        });
+        let result: Awaited<ReturnType<LinkSupportHandle["connect"]>>;
+        try {
+          result = await activeSupport.connect(bootId, {
+            signal: streamController.signal,
+          });
+        } catch (error) {
+          if (cancelled || streamController.signal.aborted) return;
+          setUnavailable(error instanceof LinkUnavailableError ? error.why : { reason: "lost" });
+          setConnectionStatus("unavailable");
+          return;
+        }
         if (cancelled || streamController.signal.aborted) {
           if ("link" in result) void result.link.close();
           return;
@@ -1010,20 +1091,23 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
           return;
         }
         ownedLink = result.link;
+        activeLink = result.link;
         try {
           const hello = await result.link.hello(streamController.signal);
           if (cancelled || streamController.signal.aborted) {
             void result.link.close();
             return;
           }
-          if (hello.access === "read") setReadOnly(true);
+          const isReadOnly = hello.access !== "operate";
+          readOnlyRef.current = isReadOnly;
+          setReadOnly(isReadOnly);
           offeredOps = hello.ops;
-        } catch {
+        } catch (error) {
           if (cancelled || streamController.signal.aborted) {
             void result.link.close();
             return;
           }
-          setUnavailable({ reason: "lost" });
+          setUnavailable(error instanceof LinkUnavailableError ? error.why : { reason: "lost" });
           setConnectionStatus("unavailable");
           void result.link.close();
           return;
@@ -1035,16 +1119,43 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
 
       if (cancelled || streamController.signal.aborted) return;
 
+      void activeLink.ended.then((why) => {
+        if (cancelled || streamController.signal.aborted) return;
+        linkEnded = true;
+        threadRef.current = undefined;
+        setUnavailable(why);
+        setConnectionStatus("unavailable");
+      });
+
       const trimmedHarness = harness?.trim();
-      if (offeredOps.includes("models") && trimmedHarness !== undefined && trimmedHarness.length > 0) {
-        void agentsApi
-          .models({ harness: trimmedHarness, signal: streamController.signal })
-          .then((modelsResult) => {
-            if (cancelled || streamController.signal.aborted) return;
-            const parsed = parseModelListResponse(modelsResult);
-            if (parsed.length > 0) dispatch({ type: "merge_models", models: parsed });
-          })
-          .catch(() => undefined);
+      const validHarness =
+        trimmedHarness !== undefined && AGENT_KIND.test(trimmedHarness) ? trimmedHarness : undefined;
+      if (offeredOps.includes("models") && validHarness !== undefined) {
+        const prefetchModels = () => {
+          void agentsApi
+            .models({ harness: validHarness, signal: streamController.signal })
+            .then((modelsResult) => {
+              if (cancelled || streamController.signal.aborted) return;
+              const parsed = parseModelListResponse(modelsResult);
+              if (parsed.length > 0) dispatch({ type: "merge_models", models: parsed });
+            })
+            .catch(() => undefined);
+        };
+        if (offeredHarnessesRef.current !== undefined) {
+          if (offeredHarnessesRef.current.includes(validHarness)) prefetchModels();
+        } else if (offeredOps.includes("harnesses")) {
+          void agentsApi
+            .harnesses({ signal: streamController.signal })
+            .then((harnessesResult) => {
+              if (cancelled || streamController.signal.aborted) return;
+              if (parseOfferedHarnesses(harnessesResult).includes(validHarness)) {
+                prefetchModels();
+              }
+            })
+            .catch(() => undefined);
+        } else {
+          prefetchModels();
+        }
       }
 
       threadRef.current = threadHandle;
@@ -1064,7 +1175,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
           }
         }
       } catch (error) {
-        if (cancelled || streamController.signal.aborted) return;
+        if (cancelled || streamController.signal.aborted || linkEnded) return;
         setActionError(error instanceof Error ? error.message : "Thread event stream ended.");
       }
     })();
@@ -1083,7 +1194,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
     async (message: string): Promise<boolean> => {
       const trimmed = message.trim();
       const handle = threadRef.current;
-      if (trimmed.length === 0 || handle === undefined) return false;
+      if (trimmed.length === 0 || handle === undefined || readOnlyRef.current) return false;
       setActionError(undefined);
       try {
         await handle.send(trimmed);
@@ -1098,7 +1209,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
 
   const interrupt = useCallback(async (): Promise<void> => {
     const handle = threadRef.current;
-    if (handle === undefined) return;
+    if (handle === undefined || readOnlyRef.current) return;
     setActionError(undefined);
     // Optimistically mark interrupting immediately to hide backend interrupt teardown latency.
     dispatch({ type: "set_interrupting", interrupting: true });
@@ -1116,7 +1227,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   const setModel = useCallback(
     async (nextModel: string): Promise<void> => {
       const handle = threadRef.current;
-      if (handle === undefined || nextModel.trim().length === 0) return;
+      if (handle === undefined || readOnlyRef.current || nextModel.trim().length === 0) return;
       const previousModel = stateRef.current.config.model;
       setActionError(undefined);
       dispatch({ type: "set_model", model: nextModel });
@@ -1133,7 +1244,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   const setReasoning = useCallback(
     async (level: string): Promise<void> => {
       const handle = threadRef.current;
-      if (handle === undefined || level.trim().length === 0) return;
+      if (handle === undefined || readOnlyRef.current || level.trim().length === 0) return;
       const previousReasoning = stateRef.current.config.reasoning;
       setActionError(undefined);
       dispatch({ type: "set_reasoning", reasoning: level });
@@ -1148,12 +1259,48 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   );
 
   const answerRequest = useCallback(
-    async (requestId: string, answer: Json): Promise<void> => {
+    async (requestId: string, input: FapRequestAnswerInput): Promise<void> => {
       const handle = threadRef.current;
-      if (handle === undefined) return;
+      if (handle === undefined || readOnlyRef.current) return;
+      const pending = stateRef.current.pendingRequests.find((req) => req.requestId === requestId);
+      const optionId =
+        typeof input === "string"
+          ? input
+          : "optionId" in input && typeof input.optionId === "string"
+            ? input.optionId
+            : undefined;
+      const comment = typeof input === "string" ? undefined : input.comment;
+      const matchedOption =
+        optionId !== undefined ? pending?.options.find((opt) => opt.id === optionId) : undefined;
+
+      if (
+        pending !== undefined &&
+        isApprovalBlocked(pending) &&
+        (matchedOption === undefined || !isDeclineRequestOption(matchedOption))
+      ) {
+        setActionError("Cannot approve: request details could not be shown.");
+        return;
+      }
+
       setActionError(undefined);
       try {
-        await handle.answerRequest(requestId, answer);
+        const digest = pending?.digest;
+        if (optionId !== undefined) {
+          await handle.answerRequest(requestId, undefined, {
+            option_id: matchedOption?.id ?? optionId,
+            ...(digest !== undefined ? { digest } : {}),
+            ...(comment !== undefined ? { comment } : {}),
+          });
+        } else {
+          await handle.answerRequest(
+            requestId,
+            (input as { readonly answer: Json }).answer,
+            {
+              ...(digest !== undefined ? { digest } : {}),
+              ...(comment !== undefined ? { comment } : {}),
+            },
+          );
+        }
         dispatch({ type: "resolve_request_optimistic", requestId });
       } catch (error) {
         handleActionFailure(error, "Failed to answer request.");
@@ -1165,7 +1312,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   const cancelEntity = useCallback(
     async (entityId: string, entity: CancelEntityKind = "subagent"): Promise<void> => {
       const handle = threadRef.current;
-      if (handle === undefined) return;
+      if (handle === undefined || readOnlyRef.current) return;
       const previousSubagent = stateRef.current.subagents.find((item) => item.id === entityId);
       setActionError(undefined);
       dispatch({ type: "mark_subagent_cancelling", entityId });
@@ -1191,9 +1338,9 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   }, []);
 
   const retry = useCallback(() => {
-    support?.reset(bootId);
+    activeSupportRef.current?.reset(bootId);
     setAttempt((current) => current + 1);
-  }, [support, bootId]);
+  }, [bootId]);
 
   return {
     connectionStatus,

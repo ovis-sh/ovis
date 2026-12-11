@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { JsonObject } from "../../../../../packages/fap-link/link.ts";
 import { getTransport, type Transport } from "../transport.ts";
 import {
+  LinkUnavailableError,
   createAgentsApi,
   type AgentsApi,
   type FapLink,
@@ -115,7 +116,7 @@ export function parseFapThreadList(result: JsonObject): FapThreadSummary[] {
   return out;
 }
 
-export function parseFapHarnessList(result: JsonObject, preferredHarness?: string): string[] {
+export function parseOfferedHarnesses(result: JsonObject): string[] {
   const rawList = result["harnesses"] ?? result["items"] ?? result["data"];
   const found: string[] = [];
   if (Array.isArray(rawList)) {
@@ -131,8 +132,12 @@ export function parseFapHarnessList(result: JsonObject, preferredHarness?: strin
       }
     }
   }
-  const base = found.length > 0 ? found : DEFAULT_HARNESSES;
-  return uniqueStrings([...(preferredHarness !== undefined ? [preferredHarness] : []), ...base]);
+  return uniqueStrings(found);
+}
+
+export function parseFapHarnessList(result: JsonObject): string[] {
+  const found = parseOfferedHarnesses(result);
+  return found.length > 0 ? found : [...DEFAULT_HARNESSES];
 }
 
 /**
@@ -153,9 +158,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
   const [unavailable, setUnavailable] = useState<LinkUnavailable | undefined>(undefined);
   const [readOnly, setReadOnly] = useState(false);
   const [threads, setThreads] = useState<readonly FapThreadSummary[]>([]);
-  const [harnesses, setHarnesses] = useState<readonly string[]>(() =>
-    uniqueStrings([...(preferredHarness !== undefined ? [preferredHarness] : []), ...DEFAULT_HARNESSES]),
-  );
+  const [harnesses, setHarnesses] = useState<readonly string[]>(() => [...DEFAULT_HARNESSES]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -163,7 +166,9 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
 
   const agentsRef = useRef<AgentsApi | undefined>(undefined);
   const offeredOpsRef = useRef<readonly string[]>([]);
-  const readOnlyRef = useRef(false);
+  const harnessesRef = useRef<readonly string[]>(DEFAULT_HARNESSES);
+  const activeSupportRef = useRef<LinkSupportHandle | undefined>(undefined);
+  const readOnlyRef = useRef(true);
   const terminalConnectedRef = useRef(terminalConnected);
   terminalConnectedRef.current = terminalConnected;
 
@@ -174,7 +179,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
 
     agentsRef.current = undefined;
     offeredOpsRef.current = [];
-    readOnlyRef.current = false;
+    readOnlyRef.current = true;
     setConnectionStatus("connecting");
     setUnavailable(undefined);
     setReadOnly(false);
@@ -188,26 +193,27 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
         activeTransport,
         () => terminalConnectedRef.current,
       );
+    activeSupportRef.current = activeSupport;
 
     void (async () => {
       let agentsApi: AgentsApi;
+      let activeLink: FapLink;
       let offeredOps: readonly string[] = [];
-      let isReadOnly = false;
+      let isReadOnly = true;
 
       if (client !== undefined) {
         const link = client.fapLink();
+        activeLink = link;
         try {
           const hello = await link.hello(controller.signal);
-          if (cancelled) return;
-          isReadOnly = hello.access === "read";
-          if (isReadOnly) {
-            readOnlyRef.current = true;
-            setReadOnly(true);
-          }
+          if (cancelled || controller.signal.aborted) return;
+          isReadOnly = hello.access !== "operate";
+          readOnlyRef.current = isReadOnly;
+          setReadOnly(isReadOnly);
           offeredOps = hello.ops;
         } catch (err) {
           if (cancelled || controller.signal.aborted) return;
-          setUnavailable({ reason: "lost" });
+          setUnavailable(err instanceof LinkUnavailableError ? err.why : { reason: "lost" });
           setConnectionStatus("unavailable");
           setLoading(false);
           setError(err instanceof Error ? err.message : "Failed to connect.");
@@ -215,9 +221,18 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
         }
         agentsApi = client.agents;
       } else {
-        const result = await activeSupport.connect(bootId, {
-          signal: controller.signal,
-        });
+        let result: Awaited<ReturnType<LinkSupportHandle["connect"]>>;
+        try {
+          result = await activeSupport.connect(bootId, {
+            signal: controller.signal,
+          });
+        } catch (err) {
+          if (cancelled || controller.signal.aborted) return;
+          setUnavailable(err instanceof LinkUnavailableError ? err.why : { reason: "lost" });
+          setConnectionStatus("unavailable");
+          setLoading(false);
+          return;
+        }
         if (cancelled || controller.signal.aborted) {
           if ("link" in result) void result.link.close();
           return;
@@ -229,24 +244,23 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
           return;
         }
         ownedLink = result.link;
+        activeLink = result.link;
         try {
           const hello = await result.link.hello(controller.signal);
           if (cancelled || controller.signal.aborted) {
             void result.link.close();
             return;
           }
-          isReadOnly = hello.access === "read";
-          if (isReadOnly) {
-            readOnlyRef.current = true;
-            setReadOnly(true);
-          }
+          isReadOnly = hello.access !== "operate";
+          readOnlyRef.current = isReadOnly;
+          setReadOnly(isReadOnly);
           offeredOps = hello.ops;
-        } catch {
+        } catch (err) {
           if (cancelled || controller.signal.aborted) {
             void result.link.close();
             return;
           }
-          setUnavailable({ reason: "lost" });
+          setUnavailable(err instanceof LinkUnavailableError ? err.why : { reason: "lost" });
           setConnectionStatus("unavailable");
           setLoading(false);
           void result.link.close();
@@ -259,6 +273,14 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
       agentsRef.current = agentsApi;
       offeredOpsRef.current = offeredOps;
       setConnectionStatus("connected");
+
+      void activeLink.ended.then((why) => {
+        if (cancelled || controller.signal.aborted) return;
+        agentsRef.current = undefined;
+        setUnavailable(why);
+        setConnectionStatus("unavailable");
+        setLoading(false);
+      });
 
       const tasks: Promise<void>[] = [];
 
@@ -283,7 +305,9 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
             .harnesses({ signal: controller.signal })
             .then((harnessesResult) => {
               if (cancelled || controller.signal.aborted) return;
-              setHarnesses(parseFapHarnessList(harnessesResult, preferredHarness));
+              const parsed = parseFapHarnessList(harnessesResult);
+              harnessesRef.current = parsed;
+              setHarnesses(parsed);
             })
             .catch(() => undefined),
         );
@@ -301,7 +325,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
         void ownedLink.close();
       }
     };
-  }, [bootId, preferredHarness, transport, support, client, attempt]);
+  }, [bootId, transport, support, client, attempt]);
 
   const refresh = useCallback(async (): Promise<void> => {
     const api = agentsRef.current;
@@ -323,11 +347,15 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
       input?: CreateFapThreadInput,
     ): Promise<{ readonly threadId: string; readonly harness?: string | undefined } | undefined> => {
       const api = agentsRef.current;
-      if (api === undefined) return undefined;
+      if (api === undefined || readOnlyRef.current) return undefined;
       setCreating(true);
       setError(undefined);
       try {
-        const harnessChoice = nonEmptyString(input?.harness) ?? nonEmptyString(preferredHarness);
+        const offeredPreferred =
+          preferredHarness !== undefined && harnessesRef.current.includes(preferredHarness)
+            ? preferredHarness
+            : undefined;
+        const harnessChoice = nonEmptyString(input?.harness) ?? nonEmptyString(offeredPreferred);
         const cwdChoice = nonEmptyString(input?.cwd);
         const nameChoice = nonEmptyString(input?.name);
         const created = await api.create({
@@ -353,9 +381,9 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
   }, []);
 
   const retry = useCallback(() => {
-    support?.reset(bootId);
+    activeSupportRef.current?.reset(bootId);
     setAttempt((current) => current + 1);
-  }, [support, bootId]);
+  }, [bootId]);
 
   return {
     connectionStatus,

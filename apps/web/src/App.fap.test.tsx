@@ -108,6 +108,11 @@ describe("App FAP surface integration", () => {
       readonly fapSockets: FakeFapWire[];
       readonly nextFapSocket: (timeoutMs?: number) => Promise<FakeFapWire>;
     }) => Promise<void>,
+    options?: {
+      readonly extraMachines?: readonly Record<string, unknown>[];
+      readonly initialMachineId?: string;
+      readonly initialPaneId?: string;
+    },
   ): Promise<void> {
     await page.close();
     page = openPage(url);
@@ -272,6 +277,7 @@ describe("App FAP surface integration", () => {
                     error: null,
                     snapshot: baseSnapshot,
                   },
+                  ...(options?.extraMachines ?? []),
                 ],
               });
             }
@@ -283,7 +289,7 @@ describe("App FAP surface integration", () => {
       undo.push(() => fetch.mockRestore());
 
       window.localStorage.setItem("ovis:settings", JSON.stringify({ language: "en" }));
-      storeSelection("local", "p1");
+      storeSelection(options?.initialMachineId ?? "local", options?.initialPaneId ?? "p1");
       await page.render(<SettingsProvider><App /></SettingsProvider>);
       try {
         await check({
@@ -482,6 +488,73 @@ describe("App FAP surface integration", () => {
           "Beta tab strip focused after sidebar pick",
         );
       },
+    );
+  });
+
+  it("inherits cwd only from a local pane and never from a remote PC pane on local FAP launch", async () => {
+    const remoteSnapshot: SessionSnapshot = {
+      ...NOTICE_SNAPSHOT,
+      workspaces: [
+        { workspace_id: "rw1", label: "Remote", active_tab_id: "rt1", number: 1, tab_count: 1, pane_count: 1, focused: true, agent_status: "idle", worktree: null },
+      ],
+      tabs: [
+        { tab_id: "rt1", workspace_id: "rw1", label: "Remote tab", number: 1, pane_count: 1, focused: true, agent_status: "idle" },
+      ],
+      panes: [
+        { pane_id: "rp1", workspace_id: "rw1", tab_id: "rt1", terminal_id: "rterm1", revision: 1, focused: true, agent_status: "idle", cwd: "/remote/secret-project", restore_error: "No test terminal" },
+      ],
+    };
+    const remoteMachine = {
+      id: "remote-pc",
+      name: "Remote Box",
+      kind: "ssh",
+      enabled: true,
+      state: "connected",
+      error: null,
+      snapshot: remoteSnapshot,
+    };
+
+    // With a remote PC pane active, launching local FAP view must NOT prefill the remote pane's cwd.
+    await mountApp(
+      "http://localhost:4884/?machine=remote-pc&pane=rp1&fap=1",
+      async ({ nextFapSocket }) => {
+        await waitForDom(
+          page.window,
+          () => document.body.querySelector('[data-pane="rp1"]'),
+          "remote pane loaded in sidebar",
+        );
+        const cwdInput = await waitForDom(
+          page.window,
+          () => document.body.querySelector<HTMLInputElement>('[data-testid="fap-cwd-input"]'),
+          "FAP launcher cwd input (remote pane active)",
+        );
+        await nextFapSocket();
+        expect(cwdInput.value).toBe("");
+      },
+      { extraMachines: [remoteMachine], initialMachineId: "remote-pc", initialPaneId: "rp1" },
+    );
+
+    // With a local pane active, launching local FAP view DOES prefill the local pane's cwd.
+    await mountApp(
+      "http://localhost:4884/?pane=p1&fap=1",
+      async ({ nextFapSocket }) => {
+        await waitForDom(
+          page.window,
+          () => document.body.querySelector('[data-pane="p1"]'),
+          "local pane loaded in sidebar",
+        );
+        const cwdInput = await waitForDom(
+          page.window,
+          () => {
+            const el = document.body.querySelector<HTMLInputElement>('[data-testid="fap-cwd-input"]');
+            return el && el.value === "/work/alpha" ? el : null;
+          },
+          "FAP launcher cwd input prefilled with local pane cwd",
+        );
+        await nextFapSocket();
+        expect(cwdInput.value).toBe("/work/alpha");
+      },
+      { extraMachines: [remoteMachine], initialMachineId: "local", initialPaneId: "p1" },
     );
   });
 });

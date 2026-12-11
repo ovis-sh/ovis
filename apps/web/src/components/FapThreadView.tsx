@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ArrowLeft, Plus, RefreshCw, Square } from "lucide-react";
 
 import "./FapThreadView.css";
 
+import { isImeComposingKey } from "../lib/ime.ts";
 import {
+  formatRequestSubject,
+  isApprovalBlocked,
+  isDeclineRequestOption,
   useFapThread,
   type FapPlanItem,
+  type FapRequestAnswerInput,
   type FapRequestItem,
   type FapUsageSnapshot,
-  type Json,
   type LinkUnavailable,
   type UseFapThreadOptions,
 } from "../lib/fap/useFapThread.ts";
@@ -142,15 +146,18 @@ function RequestCard({
 }: {
   readonly request: FapRequestItem;
   readonly disabled: boolean;
-  readonly onAnswer: (requestId: string, answer: Json) => Promise<void>;
+  readonly onAnswer: (requestId: string, answer: FapRequestAnswerInput) => Promise<void>;
 }) {
   const [textAnswer, setTextAnswer] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const submitOption = async (value: Json) => {
+  const formattedSubject = formatRequestSubject(request.subject);
+  const approvalBlocked = isApprovalBlocked(request);
+
+  const submitOption = async (optionId: string) => {
     setSubmitting(true);
     try {
-      await onAnswer(request.requestId, value);
+      await onAnswer(request.requestId, optionId);
     } finally {
       setSubmitting(false);
     }
@@ -159,10 +166,10 @@ function RequestCard({
   const submitText = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = textAnswer.trim();
-    if (trimmed.length === 0) return;
+    if (trimmed.length === 0 || approvalBlocked) return;
     setSubmitting(true);
     try {
-      await onAnswer(request.requestId, { text: trimmed });
+      await onAnswer(request.requestId, { answer: { text: trimmed } });
       setTextAnswer("");
     } finally {
       setSubmitting(false);
@@ -177,21 +184,39 @@ function RequestCard({
       <div className="fap-request-head">
         <span className="fap-request-kind">{request.approvalKind ?? request.requestKind}</span>
         <span className="fap-request-title">{request.title}</span>
+        {request.digest !== undefined && (
+          <span className="fap-request-digest" data-testid="fap-request-digest">
+            {request.digest}
+          </span>
+        )}
       </div>
       {request.description !== undefined && <p className="fap-request-desc">{request.description}</p>}
+      {formattedSubject !== undefined && (
+        <pre className="fap-request-subject" data-testid="fap-request-subject">
+          {formattedSubject}
+        </pre>
+      )}
+      {approvalBlocked && (
+        <p className="fap-request-warning" role="status" data-testid="fap-request-unshowable">
+          Cannot approve: request details could not be shown.
+        </p>
+      )}
       {request.options.length > 0 && (
         <div className="fap-request-options">
-          {request.options.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              className="fap-btn"
-              disabled={isDisabled}
-              onClick={() => void submitOption(option.value)}
-            >
-              {option.label}
-            </button>
-          ))}
+          {request.options.map((option) => {
+            const optionBlocked = approvalBlocked && !isDeclineRequestOption(option);
+            return (
+              <button
+                key={option.id}
+                type="button"
+                className="fap-btn"
+                disabled={isDisabled || optionBlocked}
+                onClick={() => void submitOption(option.id)}
+              >
+                {option.label}
+              </button>
+            );
+          })}
         </div>
       )}
       {isQuestion && (
@@ -202,10 +227,14 @@ function RequestCard({
             aria-label={`Answer for ${request.title}`}
             placeholder="Type your response..."
             value={textAnswer}
-            disabled={isDisabled}
+            disabled={isDisabled || approvalBlocked}
             onChange={(event) => setTextAnswer(event.target.value)}
           />
-          <button type="submit" className="fap-btn fap-btn-primary" disabled={isDisabled || textAnswer.trim().length === 0}>
+          <button
+            type="submit"
+            className="fap-btn fap-btn-primary"
+            disabled={isDisabled || approvalBlocked || textAnswer.trim().length === 0}
+          >
             Submit
           </button>
         </form>
@@ -244,7 +273,7 @@ function FapUnavailableCard({
 }
 
 interface FapThreadLauncherProps extends Omit<FapThreadViewProps, "threadId" | "onThreadChange"> {
-  readonly onSelectThread: (threadId: string, harness?: string) => void;
+  readonly onSelectThread: (threadId: string, harness?: string, offeredHarnesses?: readonly string[]) => void;
 }
 
 function FapThreadLauncher({
@@ -269,18 +298,28 @@ function FapThreadLauncher({
     client,
   });
 
-  const [selectedHarness, setSelectedHarness] = useState<string>(initialHarness ?? directory.harnesses[0] ?? "claude");
+  const [selectedHarness, setSelectedHarness] = useState<string>(() =>
+    initialHarness !== undefined && directory.harnesses.includes(initialHarness)
+      ? initialHarness
+      : (directory.harnesses[0] ?? "claude"),
+  );
   const [harnessTouched, setHarnessTouched] = useState(false);
+  const [cwdTouched, setCwdTouched] = useState(false);
   const [cwdInput, setCwdInput] = useState<string>(initialCwd ?? "");
 
   useEffect(() => {
     if (harnessTouched) return;
-    if (initialHarness !== undefined && initialHarness.trim().length > 0) {
-      setSelectedHarness(initialHarness);
+    if (initialHarness !== undefined && directory.harnesses.includes(initialHarness)) {
+      if (selectedHarness !== initialHarness) setSelectedHarness(initialHarness);
     } else if (directory.harnesses.length > 0 && !directory.harnesses.includes(selectedHarness)) {
       setSelectedHarness(directory.harnesses[0]!);
     }
   }, [directory.harnesses, harnessTouched, initialHarness, selectedHarness]);
+
+  useEffect(() => {
+    if (cwdTouched) return;
+    setCwdInput(initialCwd ?? "");
+  }, [cwdTouched, initialCwd]);
 
   const statusTag = directory.connectionStatus;
   const statusLabel =
@@ -295,12 +334,15 @@ function FapThreadLauncher({
   const handleCreate = async (event: FormEvent) => {
     event.preventDefault();
     if (createDisabled) return;
+    const chosenHarness = directory.harnesses.includes(selectedHarness)
+      ? selectedHarness
+      : directory.harnesses[0];
     const created = await directory.createThread({
-      harness: selectedHarness,
+      harness: chosenHarness,
       cwd: cwdInput.trim().length > 0 ? cwdInput.trim() : undefined,
     });
     if (created !== undefined) {
-      onSelectThread(created.threadId, created.harness);
+      onSelectThread(created.threadId, created.harness, directory.harnesses);
     }
   };
 
@@ -400,7 +442,10 @@ function FapThreadLauncher({
                   placeholder="Optional working directory"
                   value={cwdInput}
                   disabled={createDisabled}
-                  onChange={(event) => setCwdInput(event.target.value)}
+                  onChange={(event) => {
+                    setCwdTouched(true);
+                    setCwdInput(event.target.value);
+                  }}
                 />
               </label>
 
@@ -436,7 +481,7 @@ function FapThreadLauncher({
                       className="fap-thread-row"
                       data-testid="fap-thread-item"
                       data-thread-id={item.id}
-                      onClick={() => onSelectThread(item.id, item.harness)}
+                      onClick={() => onSelectThread(item.id, item.harness, directory.harnesses)}
                     >
                       <div className="fap-thread-row-main">
                         <span className="fap-thread-row-title">{item.title}</span>
@@ -464,20 +509,47 @@ function FapThreadLauncher({
 
 interface FapActiveThreadViewProps extends UseFapThreadOptions {
   readonly className?: string | undefined;
+  readonly initialDraft: string;
+  readonly onDraftChange: (threadId: string, value: string) => void;
   readonly onSwitchToTerminal?: (() => void) | undefined;
   readonly onBackToThreads?: (() => void) | undefined;
 }
 
 function FapActiveThreadView({
   className,
+  initialDraft,
+  onDraftChange,
   onSwitchToTerminal,
   onBackToThreads,
   ...options
 }: FapActiveThreadViewProps) {
   const thread = useFapThread(options);
   const { state } = thread;
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(initialDraft);
   const [sending, setSending] = useState(false);
+
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const composingRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const updateDraft = useCallback(
+    (next: string | ((current: string) => string)) => {
+      const resolved = typeof next === "function" ? next(draftRef.current) : next;
+      draftRef.current = resolved;
+      onDraftChange(options.threadId, resolved);
+      if (mountedRef.current) {
+        setDraft(resolved);
+      }
+    },
+    [onDraftChange, options.threadId],
+  );
 
   const writesDisabled = thread.connectionStatus !== "connected" || thread.readOnly;
   const isWorking = state.turnStatus === "running" || state.interrupting;
@@ -507,18 +579,28 @@ function FapActiveThreadView({
 
   const handleSend = async (event?: FormEvent) => {
     event?.preventDefault();
-    const trimmed = draft.trim();
+    const sentDraft = draftRef.current;
+    const trimmed = sentDraft.trim();
     if (trimmed.length === 0 || writesDisabled || sending) return;
     setSending(true);
     try {
       const sent = await thread.send(trimmed);
-      if (sent) setDraft("");
+      if (sent) {
+        updateDraft((current) =>
+          current === sentDraft
+            ? ""
+            : current.startsWith(sentDraft)
+              ? current.slice(sentDraft.length)
+              : current,
+        );
+      }
     } finally {
-      setSending(false);
+      if (mountedRef.current) setSending(false);
     }
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposingKey(event, composingRef.current)) return;
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void handleSend();
@@ -735,7 +817,14 @@ function FapActiveThreadView({
             }
             value={draft}
             disabled={writesDisabled}
-            onChange={(event) => setDraft(event.target.value)}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={(event) => {
+              composingRef.current = false;
+              updateDraft(event.currentTarget.value);
+            }}
+            onChange={(event) => updateDraft(event.target.value)}
             onKeyDown={handleKeyDown}
           />
           {isWorking && (
@@ -777,22 +866,38 @@ export function FapThreadView({
   onThreadChange,
   ...rest
 }: FapThreadViewProps) {
+  const [syncedProp, setSyncedProp] = useState<{
+    readonly id?: string | undefined;
+    readonly harness?: string | undefined;
+  }>(() => ({ id: threadId, harness }));
   const [selected, setSelected] = useState<{ readonly id?: string | undefined; readonly harness?: string | undefined }>(
     () => ({ id: threadId, harness }),
   );
   const [openedFromLauncher, setOpenedFromLauncher] = useState(threadId === undefined);
+  const draftsByThreadRef = useRef<Map<string, string>>(new Map());
+  const offeredHarnessesRef = useRef<readonly string[] | undefined>(undefined);
 
-  useEffect(() => {
-    setSelected((prev) =>
-      prev.id === threadId && prev.harness === harness ? prev : { id: threadId, harness },
-    );
-  }, [threadId, harness]);
+  if (syncedProp.id !== threadId || syncedProp.harness !== harness) {
+    setSyncedProp({ id: threadId, harness });
+    setSelected({ id: threadId, harness });
+  }
 
   const activeThreadId = selected.id;
   const activeHarness = selected.harness ?? harness;
 
+  const handleDraftChange = useCallback((targetThreadId: string, value: string) => {
+    if (value.length === 0) {
+      draftsByThreadRef.current.delete(targetThreadId);
+    } else {
+      draftsByThreadRef.current.set(targetThreadId, value);
+    }
+  }, []);
+
   const handleSelectThread = useCallback(
-    (nextThreadId: string, nextHarness?: string) => {
+    (nextThreadId: string, nextHarness?: string, offeredHarnesses?: readonly string[]) => {
+      if (offeredHarnesses !== undefined) {
+        offeredHarnessesRef.current = offeredHarnesses;
+      }
       const resolvedHarness = nextHarness ?? harness;
       setOpenedFromLauncher(true);
       setSelected({ id: nextThreadId, harness: resolvedHarness });
@@ -821,9 +926,13 @@ export function FapThreadView({
 
   return (
     <FapActiveThreadView
+      key={activeThreadId}
       {...rest}
       threadId={activeThreadId}
       harness={activeHarness}
+      offeredHarnesses={offeredHarnessesRef.current}
+      initialDraft={draftsByThreadRef.current.get(activeThreadId) ?? ""}
+      onDraftChange={handleDraftChange}
       className={className}
       onSwitchToTerminal={onSwitchToTerminal}
       onBackToThreads={openedFromLauncher || onThreadChange !== undefined ? handleBackToThreads : undefined}

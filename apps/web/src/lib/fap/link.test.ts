@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { Transport, WebSocketLike } from "../transport.ts";
 import { createWebOvisTransport, LinkUnavailableError, OvisError, socketLink, StreamEndedError } from "./link.ts";
-import { linkSupport } from "./support.ts";
+import { linkSupport, transportLinkSupport } from "./support.ts";
 
 /** A socket held in memory: the test opens or refuses it, reads what the link sent, and answers. */
 function fakeSocket() {
@@ -498,5 +498,41 @@ describe("the web's agent link", () => {
     expect(caught).toBeInstanceOf(LinkUnavailableError);
     expect((caught as LinkUnavailableError).why).toEqual({ reason: "closed" });
     expect(listeners).toBe(0);
+  });
+
+  it("shares one transportLinkSupport handle per Transport so remounts reuse cached not_offered without re-probing", async () => {
+    let opens = 0;
+    let probes = 0;
+    const transport: Transport = {
+      kind: "native",
+      async fetch(input) {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url === "/ws/fap") {
+          probes += 1;
+          return new Response("<html></html>", { status: 200 });
+        }
+        return new Response(null, { status: 404 });
+      },
+      openSocket() {
+        opens += 1;
+        const fake = fakeSocket();
+        queueMicrotask(() => fake.refuse());
+        return fake.socket;
+      },
+      openEventSource: () => ({ readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener() {}, close() {} }),
+      resourceUrl: (path) => path,
+    };
+
+    const firstHandle = transportLinkSupport(transport, () => true);
+    expect(await firstHandle.connect("boot-shared")).toEqual({ unavailable: { reason: "not_offered" } });
+    expect(opens).toBe(1);
+    expect(probes).toBe(1);
+
+    // Second view/remount acquires transportLinkSupport for the same transport and boot -> 0 extra probes or sockets.
+    const secondHandle = transportLinkSupport(transport, () => true);
+    expect(secondHandle).toBe(firstHandle);
+    expect(await secondHandle.connect("boot-shared")).toEqual({ unavailable: { reason: "not_offered" } });
+    expect(opens).toBe(1);
+    expect(probes).toBe(1);
   });
 });
