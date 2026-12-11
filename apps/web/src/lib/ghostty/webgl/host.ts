@@ -1,4 +1,4 @@
-import { forcedRenderer, probeGpu, RENDERER_KEY, type GpuProbe, type RendererKind } from "../rendererPick.ts";
+import { autoRenderer, forcedRenderer, probeGpu, RENDERER_KEY, type AutoPick, type GpuProbe } from "../rendererPick.ts";
 import { ATLAS_SIZE, GlyphAtlas } from "./atlas.ts";
 import { LINES_PER_CELL } from "./lines.ts";
 import { GLYPH_FLOATS, GLYPH_FRAGMENT, GLYPH_VERTEX, RECT_FLOATS, RECT_FRAGMENT, RECT_VERTEX } from "./shaders.ts";
@@ -28,7 +28,9 @@ export interface PaneBuffers {
 /** a context lost this long without coming back drops the page to DOM for good */
 const RESTORE_WAIT_MS = 1000;
 const LOSSES_IN = 60_000;
-const MAX_LOSSES = 3;
+const MAX_LOSSES = 2;
+/** sessionStorage: the context was lost MAX_LOSSES times in a minute, so Auto draws with DOM for the rest of the session */
+const LOST_KEY = "ovis:renderer-lost";
 
 interface Programs {
   rect: WebGLProgram;
@@ -129,9 +131,10 @@ const sameBox = (a: Box, b: Box): boolean => a.x === b.x && a.y === b.y && a.wid
  */
 export class GlHost {
   dropped = false;
+  /** dropped because the context was lost MAX_LOSSES times in a minute (Auto then keeps the session on DOM) */
+  lostRepeatedly = false;
   /** for browser scripts: rows encoded for the GPU and mirror rows written, over the page's life */
   readonly counts = { encoded: 0, mirrorWrites: 0 };
-  readonly gpu: GpuProbe;
   private programs: Programs | null;
   private readonly losses: number[] = [];
   private restoreTimer: ReturnType<typeof setTimeout> | null = null;
@@ -154,7 +157,6 @@ export class GlHost {
   private generation = 0;
 
   private constructor(private readonly canvas: HTMLCanvasElement, private readonly gl: WebGL2RenderingContext) {
-    this.gpu = probeGpu(gl);
     this.loseContext = gl.getExtension("WEBGL_lose_context");
     this.programs = build(gl, () => this.facesArrived());
     this.generation++;
@@ -166,7 +168,10 @@ export class GlHost {
       const now = performance.now();
       this.losses.push(now);
       while (this.losses.length > 0 && now - this.losses[0]! > LOSSES_IN) this.losses.shift();
-      if (this.losses.length >= MAX_LOSSES) this.drop(`the context was lost ${MAX_LOSSES} times in a minute`);
+      if (this.losses.length >= MAX_LOSSES) {
+        this.lostRepeatedly = true;
+        this.drop(`the context was lost ${MAX_LOSSES} times in a minute`);
+      }
       else this.restoreTimer ??= setTimeout(() => this.drop("the context did not come back within a second"), RESTORE_WAIT_MS);
     });
     canvas.addEventListener("webglcontextrestored", () => {
@@ -210,7 +215,7 @@ export class GlHost {
     const canvas = document.createElement("canvas");
     canvas.className = "ghostty-backdrop";
     canvas.setAttribute("aria-hidden", "true");
-    // no failIfMajorPerformanceCaveat: a forced WebGL2 must draw on a software GPU too; the automatic pick reads `gpu`.
+    // no failIfMajorPerformanceCaveat: a forced WebGL2 must draw on a software GPU too; Auto reads the GPU's name before it makes one (pageGpu).
     // The buffer is kept: a pane draws only when it changed, and every other pane's text must stay on the backdrop
     const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: true, powerPreference: "low-power" });
     if (!gl) return null;
@@ -507,14 +512,50 @@ function storedRenderer(): string | null {
   try { return localStorage.getItem(RENDERER_KEY); } catch { return null; }
 }
 
+function lostThisSession(): boolean {
+  try { return sessionStorage.getItem(LOST_KEY) !== null; } catch { return false; }
+}
+
+/** the GPU's name, read once from a context made for that alone and given back: Auto makes no host where it draws DOM */
+let gpu: GpuProbe | undefined;
+/** Auto watches the page's host for repeated loss once */
+let watchingLoss = false;
+function pageGpu(): GpuProbe {
+  if (gpu !== undefined) return gpu;
+  const gl = typeof document === "undefined" ? null : document.createElement("canvas").getContext("webgl2");
+  gpu = probeGpu(gl);
+  gl?.getExtension("WEBGL_lose_context")?.loseContext();
+  return gpu;
+}
+
 /**
- * The text layer a terminal asks for. Only the force switch picks WebGL2 for now: the automatic pick keeps DOM until
- * WebGL2's look and numbers on real GPUs are signed off. A forced page also gets the context-loss hooks scripts use.
+ * The text layer a terminal asks for: `?renderer=` in the address, else Settings > Terminal's choice, else Auto (WebGL2
+ * on a desktop with a real GPU, rendererPick.ts). A page asking for WebGL2 also gets the context-loss hooks scripts use;
+ * under Auto, a context lost again and again keeps this session on DOM.
  */
-export function pageRendererKind(): RendererKind {
-  if (typeof location === "undefined" || forcedRenderer(location.search, storedRenderer()) !== "webgl2") return "dom";
+export function pageRenderer(): AutoPick {
+  if (typeof location === "undefined") return { kind: "dom" };
+  const forced = forcedRenderer(location.search, storedRenderer());
+  if (forced === "dom") return { kind: "dom" };
+  let pick: AutoPick = { kind: "webgl2" };
+  if (forced === null) {
+    const desktop = typeof matchMedia === "function" && matchMedia("(pointer: fine)").matches;
+    const lost = lostThisSession();
+    // a phone, or a session that lost its context, never makes a context to look
+    pick = !desktop || lost ? autoRenderer({ renderer: null }, { desktop, lost }) : autoRenderer(pageGpu(), { desktop, lost });
+    if (pick.kind === "dom") return pick;
+  }
   // asked for even where no host can draw: the renderer then draws with DOM and names why (renderer.ts)
   const page = glHost();
-  if (page) (globalThis as { ovisRendererTest?: unknown }).ovisRendererTest ??= { lose: () => page.loseForTest(), restore: () => page.restoreForTest(), stats: () => ({ ...page.counts }), clearAtlas: () => page.atlas?.clear(), refuseGlyph: (text: string) => page.atlas?.refuseForTest(text) };
-  return "webgl2";
+  if (page) {
+    if (forced === null && !watchingLoss) {
+      watchingLoss = true;
+      page.onDrop(() => {
+        if (!page.lostRepeatedly) return;
+        try { sessionStorage.setItem(LOST_KEY, "1"); } catch { /* private mode: the page's own drop holds until it reloads */ }
+      });
+    }
+    (globalThis as { ovisRendererTest?: unknown }).ovisRendererTest ??= { lose: () => page.loseForTest(), restore: () => page.restoreForTest(), stats: () => ({ ...page.counts }), clearAtlas: () => page.atlas?.clear(), refuseGlyph: (text: string) => page.atlas?.refuseForTest(text) };
+  }
+  return pick;
 }

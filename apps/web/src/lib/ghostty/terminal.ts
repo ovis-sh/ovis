@@ -19,7 +19,7 @@ import { hookedStream, ParserHooks, type OscStringState } from "./hooks.ts";
 import { itermPictureWriter } from "./itermPictureWriter.ts";
 import { cellDimensions, measureChar, proposeGrid, type CellDimensions } from "./cellMetrics.ts";
 import { createRowsRenderer, themeColors, type RendererTheme, type RowsRenderer } from "./renderer.ts";
-import { pageRendererKind } from "./webgl/host.ts";
+import { pageRenderer } from "./webgl/host.ts";
 import { GhosttyVt, rgb } from "./vt.ts";
 import { Emitter, type Disposable } from "./emitter.ts";
 import { answerModesAsXterm, inputModes, TRACKING_NAME, xtermModes } from "./modes.ts";
@@ -471,7 +471,7 @@ export class GhosttyTerminal {
     // culprit; by another terminal's, a neighbour
     vt.onLost((trap) => { if (this.vt === vt) this.fail(vt.trappedHere ? trap : new EngineLostError(trap)); });
     try {
-      const wanted = pageRendererKind();
+      const page = pageRenderer(), wanted = page.kind;
       this.renderer = createRowsRenderer(this.screen!, vt, () => ({
         fontFamily: this.options.fontFamily, fontSize: this.options.fontSize, fontWeight: this.options.fontWeight,
         fontWeightBold: this.options.fontWeightBold, theme: this.options.theme, minimumContrastRatio: this.options.minimumContrastRatio,
@@ -479,7 +479,7 @@ export class GhosttyTerminal {
         // the text layer in use, beside data-renderer="ghostty": scripts check a forced run really drew with it
         this.host?.setAttribute("data-renderer-kind", kind);
         // and, for a page that asked for WebGL2, why this pane draws with DOM
-        const reason = fallback ?? (kind === "dom" && this.domOnly && wanted === "webgl2" ? "native-scroll" : undefined);
+        const reason = fallback ?? (kind === "dom" && this.domOnly && wanted === "webgl2" ? "native-scroll" : kind === "dom" ? page.reason : undefined);
         if (reason) this.host?.setAttribute("data-renderer-fallback", reason);
         else this.host?.removeAttribute("data-renderer-fallback");
         this.paintViewport();
