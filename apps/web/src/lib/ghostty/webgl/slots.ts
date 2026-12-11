@@ -56,24 +56,32 @@ export class RowSlots {
 }
 
 /**
- * The moves (`item` placed before `before`, null for the end) that turn `current` into `expected`, few for a near order:
- * walking from the end, each item is moved only when it does not already sit before the one that follows it, so a
- * rotation by k costs k moves.
+ * The moves (`item` placed before `before`, null for the end) that turn `current` into `expected`, as few as the order
+ * allows: the longest run of items already in expected order (not necessarily adjacent) stays, and every other item is
+ * placed, from the end, in front of the one that follows it in `expected`. A rotation by k either way costs k moves.
  */
 export function orderMoves<T>(current: readonly T[], expected: readonly T[]): [item: T, before: T | null][] {
-  const next = new Map<T, T | null>();
-  current.forEach((item, i) => next.set(item, current[i + 1] ?? null));
+  const at = new Map<T, number>();
+  current.forEach((item, i) => at.set(item, i));
+  // the longest increasing run of current positions, read in expected order (patience sorting with back links)
+  const tails: number[] = [], back: number[] = new Array<number>(expected.length).fill(-1);
+  expected.forEach((item, i) => {
+    const position = at.get(item);
+    if (position === undefined) return;
+    let low = 0, high = tails.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (at.get(expected[tails[middle]!]!)! < position) low = middle + 1;
+      else high = middle;
+    }
+    if (low > 0) back[i] = tails[low - 1]!;
+    tails[low] = i;
+  });
+  const stays = new Set<number>();
+  for (let i = tails.at(-1) ?? -1; i !== -1; i = back[i]!) stays.add(i);
   const moves: [T, T | null][] = [];
   for (let i = expected.length - 1; i >= 0; i--) {
-    const item = expected[i]!, before = expected[i + 1] ?? null;
-    if (next.get(item) === before) continue;
-    // take the item out where it was, and put it in front of `before`
-    const after = [...next].find(([, value]) => value === item)?.[0];
-    if (after !== undefined) next.set(after, next.get(item) ?? null);
-    const prev = [...next].find(([, value]) => value === before)?.[0];
-    if (prev !== undefined && prev !== item) next.set(prev, item);
-    next.set(item, before);
-    moves.push([item, before]);
+    if (!stays.has(i)) moves.push([expected[i]!, expected[i + 1] ?? null]);
   }
   return moves;
 }
