@@ -1,6 +1,6 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { holdFolderForLife, holdForLife, OwnerGuardBusy, pinFolder } from "./owner-guard.ts";
+import { holdFolderForLife, holdInFolder, OwnerGuardBusy } from "./owner-guard.ts";
 
 /** on Windows, the file whose lock says which server serves herdr-core from a state folder */
 const STATE_OWNER = "herdr-core.own";
@@ -66,26 +66,19 @@ export function holdStateFolder(stateDir: string, platform: NodeJS.Platform = pr
 }
 
 /**
- * A hold on `stateDir` on Windows: the folder pinned (pinFolder: never a junction, and not to be renamed or replaced by
- * one while held), then its lock file STATE_OWNER made and locked in it, `exclusive` for herdr-core and `shared` for a
- * server serving herdr, so the two keep each other out and servers serving herdr share it.
+ * A hold on `stateDir` on Windows (holdInFolder): the folder pinned (never a junction, and not to be renamed or replaced
+ * by one while held), then its lock file STATE_OWNER opened or made through the folder's own handle and locked,
+ * `exclusive` for herdr-core and `shared` for a server serving herdr, so the two keep each other out and servers
+ * serving herdr share it.
  */
 function holdOnWindows(stateDir: string, kind: "shared" | "exclusive"): () => void {
-  let unpin: () => void;
-  try { unpin = pinFolder(stateDir); }
+  const held = join(stateDir, STATE_OWNER);
+  try { return holdInFolder(stateDir, STATE_OWNER, kind); }
   catch (error) {
     // a junction put in the folder's place since it was checked is refused as one
     refuseStateFolderEntry(stateDir, "win32");
-    throw error;
+    throw busy(held, error);
   }
-  const held = join(stateDir, STATE_OWNER);
-  let release: () => void;
-  try { release = holdForLife(held, kind); }
-  catch (error) { unpin(); throw busy(held, error); }
-  return () => {
-    try { release(); }
-    finally { unpin(); }
-  };
 }
 
 /**

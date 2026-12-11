@@ -14,6 +14,7 @@ import { dlopen, FFIType, read } from "bun:ffi";
 import { randomBytes } from "node:crypto";
 import { closeSync, constants, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { openUnderWindowsDirectory, windowsHandleKind } from "./held-open.ts";
 import { legacyOwnerReplaced, newOwnerRecord, ownerGone, parseOwnerRecord, type OwnerRecord } from "./process-owner.ts";
 
 export class OwnerGuardUnavailable extends Error {}
@@ -41,7 +42,8 @@ const GENERIC_READ_WRITE = 0xc000_0000, FILE_SHARE_READ_WRITE = 3, OPEN_ALWAYS =
 /** opens a link itself, never what it points to, as O_NOFOLLOW does on POSIX: a link planted as a lock file locks nothing elsewhere */
 const FILE_FLAG_OPEN_REPARSE_POINT = 0x0020_0000;
 const LOCKFILE_FAIL_IMMEDIATELY = 1, ERROR_LOCK_VIOLATION = 33;
-const FILE_READ_ATTRIBUTES = 0x80, OPEN_EXISTING = 3, FILE_FLAG_BACKUP_SEMANTICS = 0x0200_0000;
+const FILE_LIST_DIRECTORY = 0x1, FILE_READ_DATA = 0x1, FILE_WRITE_DATA = 0x2, FILE_TRAVERSE = 0x20, FILE_READ_ATTRIBUTES = 0x80, SYNCHRONIZE = 0x10_0000;
+const OPEN_EXISTING = 3, FILE_FLAG_BACKUP_SEMANTICS = 0x0200_0000;
 const FILE_ATTRIBUTE_DIRECTORY = 0x10, FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
 const INVALID_HANDLE = 0xffff_ffff_ffff_ffffn;
 
@@ -81,26 +83,36 @@ function library() {
 
 const describeError = (error: unknown) => (error as NodeJS.ErrnoException)?.code ?? (error instanceof Error ? error.message : String(error));
 
+/** the Windows calls, as guardLibrary.windows may stand in for them */
+function windowsCalls(): WindowsGuardCalls {
+  const loaded: WindowsGuardCalls = (library() as ReturnType<typeof windowsLibrary>).symbols;
+  return guardLibrary.windows ? guardLibrary.windows(loaded) : loaded;
+}
+
+/** A LockFileEx byte lock on the open file `handle` (named `path` in what it says), and its release; the handle is closed on failure and with the release. */
+function lockWindowsHandle(calls: WindowsGuardCalls, handle: bigint, path: string, wait: boolean, shared: boolean): () => void {
+  const overlapped = new Uint8Array(32);
+  if (!calls.LockFileEx(handle, (shared ? 0 : LOCKFILE_EXCLUSIVE_LOCK) | (wait ? 0 : LOCKFILE_FAIL_IMMEDIATELY), 0, 1, 0, overlapped)) {
+    const code = calls.GetLastError();
+    const closed = calls.CloseHandle(handle) ? "" : `; closing it failed too (error ${calls.GetLastError()})`;
+    if (!wait && code === ERROR_LOCK_VIOLATION) throw new OwnerGuardBusy(`${path} is held by another process${closed}`);
+    throw new OwnerGuardUnavailable(`${path} could not be locked (error ${code})${closed}`);
+  }
+  return () => {
+    const failures: string[] = [];
+    if (!calls.UnlockFileEx(handle, 0, 1, 0, overlapped)) failures.push(`unlocking failed (error ${calls.GetLastError()})`);
+    // closing releases the byte range even if the unlock failed, so it is always attempted
+    if (!calls.CloseHandle(handle)) failures.push(`closing failed (error ${calls.GetLastError()})`);
+    if (failures.length) throw new OwnerGuardReleaseFailed(`${path} was not released cleanly: ${failures.join("; ")}`);
+  };
+}
+
 function lockGuard(path: string, wait = true, shared = false, folder = false): () => void {
   if (process.platform === "win32") {
-    const loaded: WindowsGuardCalls = (library() as ReturnType<typeof windowsLibrary>).symbols;
-    const calls = guardLibrary.windows ? guardLibrary.windows(loaded) : loaded;
+    const calls = windowsCalls();
     const handle = calls.CreateFileW(Buffer.from(`${path}\0`, "utf16le"), GENERIC_READ_WRITE, FILE_SHARE_READ_WRITE, null, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, null);
     if (handle === INVALID_HANDLE) throw new OwnerGuardUnavailable(`${path} could not be opened (error ${calls.GetLastError()})`);
-    const overlapped = new Uint8Array(32);
-    if (!calls.LockFileEx(handle, (shared ? 0 : LOCKFILE_EXCLUSIVE_LOCK) | (wait ? 0 : LOCKFILE_FAIL_IMMEDIATELY), 0, 1, 0, overlapped)) {
-      const code = calls.GetLastError();
-      const closed = calls.CloseHandle(handle) ? "" : `; closing it failed too (error ${calls.GetLastError()})`;
-      if (!wait && code === ERROR_LOCK_VIOLATION) throw new OwnerGuardBusy(`${path} is held by another process${closed}`);
-      throw new OwnerGuardUnavailable(`${path} could not be locked (error ${code})${closed}`);
-    }
-    return () => {
-      const failures: string[] = [];
-      if (!calls.UnlockFileEx(handle, 0, 1, 0, overlapped)) failures.push(`unlocking failed (error ${calls.GetLastError()})`);
-      // closing releases the byte range even if the unlock failed, so it is always attempted
-      if (!calls.CloseHandle(handle)) failures.push(`closing failed (error ${calls.GetLastError()})`);
-      if (failures.length) throw new OwnerGuardReleaseFailed(`${path} was not released cleanly: ${failures.join("; ")}`);
-    };
+    return lockWindowsHandle(calls, handle, path, wait, shared);
   }
   const loaded: PosixGuardCalls = { ...(library() as ReturnType<typeof posixLibrary>), close: closeSync };
   const calls = guardLibrary.posix ? guardLibrary.posix(loaded) : loaded;
@@ -127,15 +139,18 @@ function lockGuard(path: string, wait = true, shared = false, folder = false): (
   };
 }
 
+/** A pinned folder (pinFolder), called to let go of it, and its handle, through which an entry in it is opened. */
+export interface PinnedFolder { (): void; readonly handle: bigint }
+
 /**
  * Pins the folder `dir` on Windows until the returned release is called: a handle on the folder itself (a junction or
- * any other reparse point is refused, never followed) that shares no delete, so while it is open the folder cannot be
- * renamed, moved or removed, and no junction can take its place. A lock file made and held in it stays in that folder.
+ * any other reparse point is refused, never followed), opened to list it, which takes part in the sharing checks, and
+ * sharing no delete, so while it is open the folder cannot be renamed, moved or removed, and no junction can take its
+ * place, even while nothing in it is open. An entry made in it through the handle (holdInFolder) stays in that folder.
  */
-export function pinFolder(dir: string): () => void {
-  const loaded: WindowsGuardCalls = (library() as ReturnType<typeof windowsLibrary>).symbols;
-  const calls = guardLibrary.windows ? guardLibrary.windows(loaded) : loaded;
-  const handle = calls.CreateFileW(Buffer.from(`${dir}\0`, "utf16le"), FILE_READ_ATTRIBUTES, FILE_SHARE_READ_WRITE, null, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, null);
+export function pinFolder(dir: string): PinnedFolder {
+  const calls = windowsCalls();
+  const handle = calls.CreateFileW(Buffer.from(`${dir}\0`, "utf16le"), FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FILE_SHARE_READ_WRITE, null, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, null);
   if (handle === INVALID_HANDLE) throw new OwnerGuardUnavailable(`${dir} could not be opened (error ${calls.GetLastError()})`);
   // BY_HANDLE_FILE_INFORMATION: dwFileAttributes first, 52 bytes in all
   const information = new Uint8Array(52);
@@ -143,11 +158,44 @@ export function pinFolder(dir: string): () => void {
   const failure = read ? 0 : calls.GetLastError();
   const attributes = new DataView(information.buffer).getUint32(0, true);
   if (!read || (attributes & FILE_ATTRIBUTE_DIRECTORY) === 0 || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) !== 0) {
-    calls.CloseHandle(handle);
-    throw new OwnerGuardUnavailable(read ? `${dir} is no folder of its own (a junction, a link or a file)` : `${dir} could not be read (error ${failure})`);
+    const closed = calls.CloseHandle(handle) ? "" : `; closing it failed too (error ${calls.GetLastError()})`;
+    throw new OwnerGuardUnavailable(read ? `${dir} is no folder of its own (a junction, a link or a file)${closed}` : `${dir} could not be read (error ${failure})${closed}`);
   }
-  return () => {
+  return Object.assign(() => {
     if (!calls.CloseHandle(handle)) throw new OwnerGuardReleaseFailed(`${dir} was not released cleanly: closing failed (error ${calls.GetLastError()})`);
+  }, { handle });
+}
+
+/**
+ * Holds the file `name` in the folder `dir` on Windows for the rest of this process, as holdForLife does: the folder
+ * pinned first (pinFolder), the file then opened, or made, through the folder's handle (no path looked up again, never
+ * through a reparse point), and LockFileEx-locked `shared` or `exclusive`. The release lets go of the lock, the file and
+ * the folder, in that order.
+ */
+export function holdInFolder(dir: string, name: string, kind: "shared" | "exclusive"): () => void {
+  const pin = pinFolder(dir);
+  const path = join(dir, name);
+  const unpinAfter = (error: unknown): never => {
+    try { pin(); } catch (left) { throw new OwnerGuardUnavailable(`${error instanceof Error ? error.message : String(error)}; ${left instanceof Error ? left.message : String(left)}`); }
+    throw error;
+  };
+  let handle: bigint;
+  try {
+    handle = openUnderWindowsDirectory(pin.handle, name, { access: FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, share: FILE_SHARE_READ_WRITE, as: "file", create: true });
+  } catch (error) { return unpinAfter(new OwnerGuardUnavailable(`${path} could not be opened: ${describeError(error)}`)); }
+  const calls = windowsCalls();
+  try {
+    if (windowsHandleKind(handle).reparse) {
+      const closed = calls.CloseHandle(handle) ? "" : `; closing it failed too (error ${calls.GetLastError()})`;
+      throw new OwnerGuardUnavailable(`${path} is a link or another reparse point${closed}`);
+    }
+  } catch (error) { return unpinAfter(error); }
+  let release: () => void;
+  try { release = lockWindowsHandle(calls, handle, path, false, kind === "shared"); }
+  catch (error) { return unpinAfter(error); }
+  return () => {
+    try { release(); }
+    finally { pin(); }
   };
 }
 
