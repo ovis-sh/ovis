@@ -102,7 +102,9 @@ class RowScratch {
  */
 export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () => RendererStyle, palette: () => GhosttyColors, fallback: (reason: RendererFallback) => void): TextLayer {
   /** asks for this pane alone to draw with DOM, after the call that found it returns (this layer is then disposed) */
-  const leave = (reason: RendererFallback): void => queueMicrotask(() => fallback(reason));
+  // nothing is asked once the layer is gone: its terminal may have been closed, or swapped to DOM, in between
+  let gone = false;
+  const leave = (reason: RendererFallback): void => queueMicrotask(() => { if (!gone) fallback(reason); });
   text.classList.add("is-mirror");
   /** how far the view sits down into the row over the first, in CSS pixels (shift) */
   let shift = 0;
@@ -426,6 +428,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       }
     },
     dispose() {
+      gone = true;
       stopRepaint();
       // the backdrop composes the panes left: nothing of this one stays on it
       forgetPane();

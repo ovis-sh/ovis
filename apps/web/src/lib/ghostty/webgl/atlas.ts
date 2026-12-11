@@ -83,6 +83,11 @@ export class GlyphAtlas {
    */
   glyph(text: string, bold: boolean, italic: boolean, cells: number): GlyphSlot | null {
     const key = `${bold ? 1 : 0}${italic ? 1 : 0}${cells}${text}`;
+    // a refused glyph is refused even when a slot was found for it before (browser scripts)
+    if (text === this.refused) {
+      this.clear();
+      return null;
+    }
     const known = this.slots.get(key);
     if (known !== undefined) return known;
     const font = this.font;
@@ -99,7 +104,7 @@ export class GlyphAtlas {
     // the glyph is kept whole, wider than its cells where it is (a Nerd icon is 1em): the rows narrow it as DOM does
     const natural = ctx.measureText(text).width;
     const w = Math.max(1, Math.ceil(Math.max(this.advance * cells, natural))), h = Math.max(1, this.lineBox);
-    const placed = text === this.refused ? null : this.packer.place(w, h);
+    const placed = this.packer.place(w, h);
     if (!placed) {
       this.clear();
       return null;
