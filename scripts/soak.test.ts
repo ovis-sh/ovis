@@ -38,8 +38,8 @@ describe("when a soak run starts", () => {
 
   it("counts the CI-only jobs queued, and those started since the heartbeat's stamp less the lead its clock may have", () => {
     const stamp = NOW / 1000;
-    const job = (status: string, startedAgoS: number | null, labels = ["self-hosted", "ovis-vm-ci"]) =>
-      ({ status, labels, started_at: startedAgoS === null ? null : new Date(NOW - startedAgoS * 1000).toISOString() });
+    const job = (status: string, startedAgoS: number | null, labels = ["self-hosted", "ovis-vm-ci"], runner: string | null = startedAgoS === null ? null : "vm-pen-cc-21") =>
+      ({ status, labels, started_at: startedAgoS === null ? null : new Date(NOW - startedAgoS * 1000).toISOString(), runner_name: runner });
     const heartbeat = parseHeartbeat(`${stamp} 30 12 9`);
     expect(ciJobs([
       job("queued", null), job("queued", null, ["self-hosted", "ovis-vm"]),
@@ -49,6 +49,24 @@ describe("when a soak run starts", () => {
     // a job asking for the Linux runners' common label may take a CI-only VM, which carries it too
     expect(ciJobs([job("queued", null, ["self-hosted", "ovis-linux"]), job("in_progress", 5, ["self-hosted", "ovis-linux"]), job("queued", null, ["ubuntu-24.04"])], heartbeat))
       .toEqual({ ciQueued: 1, ciStartedSince: 1 });
+  });
+
+  it("counts a started job against the CI-only VMs only when a pen VM took it: one the pool's runners took holds none", () => {
+    const heartbeat = parseHeartbeat(`${NOW / 1000} 30 12 9`);
+    const started = (labels: string[], runner: string | null) => ({ status: "in_progress", labels, started_at: new Date(NOW - 5_000).toISOString(), runner_name: runner });
+    expect(ciJobs([
+      // the common label, on the P620's pool: no CI-only VM
+      started(["self-hosted", "ovis-linux"], "herdr-ci-devswha-ThinkStation-P620-pr-2"),
+      started(["self-hosted", "ovis-linux"], "herdr-ci-ovis-parts-4"),
+      // the common label or the CI-only one on a pen VM: a CI-only VM
+      started(["self-hosted", "ovis-linux"], "vm-pen-cc-20"),
+      started(["self-hosted", "ovis-vm-ci"], "vm-pen-cc-03"),
+      // ovis-vm alone on a pen VM: maybe a CI-only VM that still carries it, counted
+      started(["self-hosted", "ovis-vm"], "vm-pen-cc-09"),
+      // hosted, or not yet given a runner
+      started(["ubuntu-24.04"], "GitHub Actions 1000123"),
+      started(["self-hosted", "ovis-linux"], null),
+    ], heartbeat)).toEqual({ ciQueued: 0, ciStartedSince: 3 });
   });
 
   it("finds the active runs on every page of the status lists and on the newest page unfiltered, however old their update", async () => {
