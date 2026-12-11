@@ -111,15 +111,21 @@ export function appCore(env: Env, recorded: string | null, platform: NodeJS.Plat
 
 /**
  * Where the core hc in `env` reaches listens, when that is where the app's removal will look for the session it names,
- * for the record (writeAppSession): no HC_SOCKET, a config that names no socket for certain (configMayNameSocket), and
- * that session's own socket the very one before-remove.sh and stop-ovis-core.ps1 work out. On Linux they work it out in
- * a clean environment, under the account's home and /run/user/<uid> where that folder is there; elsewhere under the
- * account's own home and name, never a name the launch was handed. Null otherwise. Removal works it out again and stops
- * nothing where it differs from the record (a runtime folder made since, another name).
+ * for the record (writeAppSession), with a config that names no socket for certain (configMayNameSocket). On Linux
+ * that is the launch's own address, HC_SOCKET or the session's socket under the launch's runtime folder, whichever it
+ * is: before-remove.sh stops a core there only when the process holding it serves the recorded session at that very
+ * address by its own environment (peer_serves). Elsewhere no HC_SOCKET, and that session's own socket the very one
+ * stop-ovis-core.ps1 works out under the account's own home and name, never a name the launch was handed. Null
+ * otherwise.
  */
 export function removableAddress(env: Env, platform: NodeJS.Platform = process.platform): string | null {
-  if (env["HC_SOCKET"] || configMayNameSocket(configFile(env, platform))) return null;
+  if (configMayNameSocket(configFile(env, platform))) return null;
   const session = env["HC_SESSION"]?.trim() || APP_SESSION;
+  if (platform === "linux") {
+    const address = env["HC_SOCKET"] || sessionSocket(session, { env, platform });
+    return isAbsolute(address) ? address : null;
+  }
+  if (env["HC_SOCKET"]) return null;
   const user = userInfo();
   const run = platform === "linux" && existsSync(`/run/user/${user.uid}`) ? `/run/user/${user.uid}` : null;
   const remover = platform === "linux" ? { HOME: user.homedir, ...(run === null ? {} : { XDG_RUNTIME_DIR: run }) } : { HOME: user.homedir, USERNAME: user.username };
