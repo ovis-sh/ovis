@@ -243,33 +243,28 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   // this start's hold on the state folder, let go of by its own failure or stop only
   let release: () => void = () => {};
   let address: string;
-  try {
-    // the folder is checked, held and its address looked at first: no later failure (a core gone since the server's
-    // choice included) can skip that, and a server that falls back to herdr only ever does so on a folder found safe
-    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-    // Windows has no owner uid or mode bits to check: the folder is in the user's own profile. A folder that is a link
-    // is refused before anything is changed (its lock never follows one either), so that refusal changes nothing
+  // Windows has no owner uid or mode bits to check: the folder is in the user's own profile. A folder that is a link
+  // is refused before anything is changed (its lock never follows one either), so that refusal changes nothing
+  const refuseFolderEntry = (): void => {
     if (unix && lstatSync(stateDir).isSymbolicLink()) throw new StateFolderRefusal(`the herdr-core state directory is a link: ${stateDir}`);
     if (unix && lstatSync(stateDir).uid !== process.geteuid?.()) throw new StateFolderRefusal("the herdr-core state directory is not owned by this user");
-    // made the owner's alone before it is opened to be held: an owner's folder it may not read is repaired, not refused
-    if (unix) chmodSync(stateDir, 0o700);
-    // one server serves herdr-core from a state folder: a second one's labels, resumes and moves would race the first's.
-    // A kernel lock (owner-guard.ts), taken before this server touches the core, which a killed holder lets go of, and
-    // which another spelling of the folder reaches as the same one: on the folder itself on POSIX, so a start that is
-    // refused afterwards (a machine profile marked the folder meanwhile) leaves nothing in it, and on a file in it on
-    // Windows (LockFileEx), where a folder cannot be locked. The adapter's socket still refuses a server of the
-    // previous version, which takes no such lock
-    const held = unix ? stateDir : join(stateDir, STATE_OWNER);
-    try { release = unix ? holdFolderForLife(stateDir) : holdForLife(held, "exclusive"); }
-    catch (error) {
-      if (error instanceof OwnerGuardBusy) throw new StateFolderRefusal(`Another Ovis owns this state directory: ${held} is held`);
-      throw error;
-    }
+  };
+  // a server of the previous version takes no lock: its adapter's socket (or this version's presence) says it serves the
+  // folder. Asked before this server reaches the core, so a refused start restarts nothing there
+  const refuseServedAddress = async (): Promise<string> => {
     // on Windows the pipe is named after the folder itself: a junction or a short (8.3) spelling of it names the same pipe
-    address = adapterAddress(unix ? stateDir : realpathSync.native(stateDir), platform);
-    // a server of the previous version takes no lock: its adapter's socket (or this version's presence) says it serves
-    // the folder. Asked before this server reaches the core, so a refused start restarts nothing there
-    if (await coreAnswers(address)) throw new StateFolderRefusal("Another Ovis owns this state directory: the herdr-core socket is still listening");
+    const at = adapterAddress(unix ? stateDir : realpathSync.native(stateDir), platform);
+    if (await coreAnswers(at)) throw new StateFolderRefusal("Another Ovis owns this state directory: the herdr-core socket is still listening");
+    return at;
+  };
+  try {
+    // the folder as it is now is checked before the core is looked for, so no failure to find one (a core gone since the
+    // server's choice included) skips a refusal: a server only ever falls back to herdr on a folder found safe. Read
+    // only, so a start that finds no core makes nothing
+    if (lstatSync(stateDir, { throwIfNoEntry: false }) !== undefined) {
+      refuseFolderEntry();
+      await refuseServedAddress();
+    }
     // before the first `hc connect`: the plugin's or a service's PATH may not hold hc, or hold another one
     const refused: string[] = [];
     const core = await find((bin, reason) => { refused.push(`${bin}: ${reason}`); });
@@ -284,6 +279,24 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     if (core.insteadOf) console.warn(`[herdr-core] the app's own hc (${core.insteadOf}) did not answer \`--version\` within ${BUNDLED_PROBE_TIMEOUT_MS / 1000}s; using ${core.bin} (hc ${core.version}) instead`);
     found = core.bin;
     search = find;
+    // the folder this start makes or keeps is checked again, then made the owner's alone before it is opened to be
+    // held: an owner's folder it may not read is repaired, not refused
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    refuseFolderEntry();
+    if (unix) chmodSync(stateDir, 0o700);
+    // one server serves herdr-core from a state folder: a second one's labels, resumes and moves would race the first's.
+    // A kernel lock (owner-guard.ts), taken before this server touches the core, which a killed holder lets go of, and
+    // which another spelling of the folder reaches as the same one: on the folder itself on POSIX, so a start that is
+    // refused afterwards (a machine profile marked the folder meanwhile) leaves nothing in it, and on a file in it on
+    // Windows (LockFileEx), where a folder cannot be locked. The adapter's socket still refuses a server of the
+    // previous version, which takes no such lock
+    const held = unix ? stateDir : join(stateDir, STATE_OWNER);
+    try { release = unix ? holdFolderForLife(stateDir) : holdForLife(held, "exclusive"); }
+    catch (error) {
+      if (error instanceof OwnerGuardBusy) throw new StateFolderRefusal(`Another Ovis owns this state directory: ${held} is held`);
+      throw error;
+    }
+    address = await refuseServedAddress();
   } catch (error) {
     // the hold this start took is let go of with its failure, so a later start in this process begins afresh
     const letGo = release;
