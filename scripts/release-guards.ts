@@ -183,9 +183,14 @@ export interface Verdict {
  */
 export function gatesAt(cwd: string, sha: string, kinds: readonly ArtifactKind[]): string[] {
   if (!git(cwd, "rev-parse", "-q", "--verify", `${sha}^{commit}`).ok) throw new Error(`No commit ${sha} in this checkout: fetch it first.`);
+  // absent only when the commit's tree has no such path; any other failed read blocks, or a corrupt object would pass
   const read = (path: string): string | null => {
+    const listed = git(cwd, "ls-tree", "--name-only", sha, "--", path);
+    if (!listed.ok) throw new Error(`Cannot list ${path} at ${sha}: the gates cannot be checked.`);
+    if (listed.out === "") return null;
     const shown = git(cwd, "show", `${sha}:${path}`);
-    return shown.ok ? shown.out : null;
+    if (!shown.ok) throw new Error(`Cannot read ${path} at ${sha}: the gates cannot be checked.`);
+    return shown.out;
   };
   const gates = read(GATES_FILE);
   return gateProblems(read, gatesFor(gates === null ? missingGates() : readGates(gates), kinds));
@@ -250,8 +255,7 @@ if (import.meta.main) {
     const sha = args[1] ?? "";
     let problems: string[];
     try {
-      if (sha === "" || sha.startsWith("--")) throw new Error("--gates-at needs the commit to check.");
-      if (args[2] !== "--artifact" || args[3] === undefined) throw new Error("--gates-at needs --artifact with the kinds the workflow ships.");
+      if (args.length !== 4 || sha.startsWith("--") || args[2] !== "--artifact") throw new Error("Usage: --gates-at <sha> --artifact <kind>[,<kind>...], nothing more.");
       problems = gatesAt(root, sha, readArtifactKinds(args[3]));
     } catch (error) {
       problems = [(error as Error).message];
