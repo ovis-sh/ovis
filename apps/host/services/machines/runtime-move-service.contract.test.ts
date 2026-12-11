@@ -6,12 +6,13 @@ import { privateTestHerdr } from "../../../../scripts/test-herdr.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MovePlan } from "../../../../packages/protocol/runtime-move.ts";
-import { paneSplit, sessionSnapshot, tabCreate, workspaceClose, workspaceCreate } from "../../herdr/client.ts";
+import { paneSendText, paneSplit, sessionSnapshot, tabCreate, workspaceClose, workspaceCreate } from "../../herdr/client.ts";
 import { HcConnection } from "../../../../packages/hc/connection.ts";
 import { spawnHcConnect } from "../../herdr-core/hc-connect.ts";
 import { planMove } from "./runtime-move.ts";
 import { runMove } from "./runtime-move-run.ts";
 import { coreDestination, herdrSource } from "./runtime-move-service.ts";
+import { startCoreWire } from "../../herdr-core/core-wire.ts";
 import type { HerdrRuntimeFacts } from "../../../../packages/protocol/machines.ts";
 import type { MovePlanResponse, MoveStatus } from "../../../../packages/protocol/runtime-move.ts";
 import type { RuntimeService } from "../../herdr-core/runtime-choice.ts";
@@ -221,5 +222,70 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
     const { journal, terminals } = await resumeInSplit("refused");
     expect([journal.state, journal.reason]).toEqual(["rolled_back", "resume_unconfirmed"]);
     expect(terminals.filter((terminal) => terminal.state === "live")).toEqual([]);
+  }, TEST_MS);
+
+  // the person switched back to herdr after a move: its terminals still run on herdr-core
+  it("refuses a second move while an earlier move's terminals live, and its cleanup ends idle shells but not one running sleep", async () => {
+    const idle = join(root, "earlier-idle");
+    const busy = join(root, "earlier-busy");
+    for (const dir of [idle, busy]) mkdirSync(dir);
+    const move = "earlier-move";
+    const plan: MovePlan = {
+      ready: true, revision: "r",
+      workspaces: [{ workspace_id: "w", name: move, tabs: [{ tab_id: "t", name: "1", root: { split: "right", ratio: 0.5, first: { pane: "e1" }, second: { pane: "e2" } } }] }],
+      panes: [{ pane_id: "e1", cwd: idle, name: null, verdict: { kind: "shell" } }, { pane_id: "e2", cwd: busy, name: null, verdict: { kind: "shell" } }],
+    };
+    const destination = await coreDestination(stateDir, move);
+    try {
+      const source = herdrSource(() => false, async () => null, (_pane, task) => Promise.resolve(task()));
+      expect((await runMove(stateDir, 7421, move, plan, source, destination, { switchRuntime: () => null })).state).toBe("committed");
+    } finally { destination.close(); }
+    const ours = async () => (await hc!.call("terminal.list", { labels: { "ovis.move": move }, all: true })).terminals.filter((terminal) => terminal.state === "live");
+    const running = (await ours()).find((terminal) => terminal.cwd === busy)!;
+
+    // `sleep` typed into one shell as a person would, through the core's own adapter; the core's report of it in front is awaited
+    const events = new HcConnection(() => spawnHcConnect(bin!, env));
+    const wire = startCoreWire(events, join(root, "type.sock"));
+    try {
+      const inFront = Promise.withResolvers<void>();
+      let pending = "";
+      await events.open("events.subscribe", { terminal: running.address }, {
+        onData: (payload) => {
+          pending += Buffer.from(payload).toString();
+          for (let at = pending.indexOf("\n"); at !== -1; at = pending.indexOf("\n")) {
+            const note = JSON.parse(pending.slice(0, at)) as { params?: { type?: string; data?: { name?: string } } };
+            pending = pending.slice(at + 1);
+            if (note.params?.type === "foreground" && note.params.data?.name === "sleep") inFront.resolve();
+          }
+        },
+        onClose: () => inFront.reject(new Error("the event stream ended before sleep was in front")),
+      });
+      await paneSendText(running.address, "sleep 900\r", wire.address);
+      await inFront.promise;
+    } finally { await wire.stop(); events.close(); }
+
+    const runtimeService: RuntimeService = { facts: () => ({ serving: "herdr", source: "detected", tui: { installed: true, running: true }, app_installed: false, switch_to: "herdr-core", locked: null }), request: () => ({ ok: true }) };
+    const server = createServer({ port: 0, hostname: "127.0.0.1", token: "test-move-previous", stateDir: mkdtempSync(join(root, "route-")), runtimeService });
+    try {
+      const headers = { authorization: "Bearer test-move-previous", "content-type": "application/json", "x-herdr-update": "1" };
+      const url = `http://127.0.0.1:${server.port}/api/runtime/move`;
+      const read = async () => (await (await fetch(url, { headers })).json()) as Extract<MovePlanResponse, { available: true }>;
+      const start = async (revision: string) => { const response = await fetch(url, { method: "POST", headers, body: JSON.stringify({ revision }) }); return [response.status, ((await response.json()) as { error?: { code: string } }).error?.code]; };
+      const before = await read();
+      expect(before.previous?.running).toEqual([{ command: "sleep", cwd: busy }]);
+      expect(before.previous?.shells).toBeGreaterThanOrEqual(1);
+      expect(await start(before.plan.revision)).toEqual([409, "previous_move_running"]);
+
+      const ended = await fetch(`${url}/end-previous`, { method: "POST", headers, body: "{}" });
+      expect([ended.status, await ended.json()]).toEqual([200, { previous: { shells: 0, running: [{ command: "sleep", cwd: busy }] } }]);
+      expect((await ours()).map((terminal) => terminal.address)).toEqual([running.address]);
+      expect(await start((await read()).plan.revision)).toEqual([409, "previous_move_running"]);
+
+      await hc!.call("terminal.kill", { terminal: running.address });
+      for (const deadline = Date.now() + 10_000; (await ours()).length > 0;) {
+        if (Date.now() > deadline) throw new Error("the killed terminal stayed live");
+      }
+      expect((await read()).previous).toBeUndefined();
+    } finally { await server.stop(); }
   }, TEST_MS);
 });
