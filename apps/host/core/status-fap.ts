@@ -1,6 +1,9 @@
+import type { Link } from "../../../packages/fap-link/link.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import type { SeenFinish } from "../../../packages/protocol/seen.ts";
-import type { FapThreadNotice, ThreadHub } from "../services/fap/thread-hub.ts";
+import type { startStatusCollector } from "../herdr-host/collector.ts";
+import { hostBridge } from "../services/fap/bridge.ts";
+import { createThreadHub, type FapThreadNotice, type ThreadHub } from "../services/fap/thread-hub.ts";
 import type { PushService } from "../services/notify/push-payload.ts";
 
 /** Target namespace for FAP thread push and seen notifications (`fap:<threadId>`). */
@@ -172,4 +175,46 @@ export function createFapStatusBridge({ hub, push, onActivityChanged, logPushErr
       stopNotice();
     },
   };
+}
+
+/**
+ * Creates a default status-hub `ThreadHub` backed by the process-wide `hostBridge()` singleton without closing that
+ * shared bridge when an individual status hub tears down.
+ */
+export function createDefaultFapHub(): ThreadHub {
+  const bridge = hostBridge();
+  const sharedLink: Link = {
+    hello: () => bridge.hello(),
+    call: (op, params, limits) => bridge.call(op, params, limits),
+    subscribe: (params) => bridge.subscribe(params),
+    close: async () => {},
+  };
+  return createThreadHub(sharedLink);
+}
+
+/**
+ * Attaches FAP terminal-takeover lock reconciliation to `startStatusCollector` arguments without altering
+ * `statusCollectorArgs` or any turn-gate call site.
+ */
+export function attachFapCollectorHooks(
+  args: Parameters<typeof startStatusCollector>,
+  bridge: Pick<FapStatusBridge, "reconcilePanes" | "clearPanes">,
+): Parameters<typeof startStatusCollector> {
+  const [handlers, collectorOptions] = args;
+  const { onBaseline, onResync, onHolderLost } = handlers;
+  return [{
+    ...handlers,
+    onBaseline: (panes, newer, askedAt, created, tabs) => {
+      onBaseline(panes, newer, askedAt, created, tabs);
+      bridge.reconcilePanes(panes, newer ?? new Set());
+    },
+    onResync: (panes, newer, askedAt) => {
+      onResync?.(panes, newer, askedAt);
+      bridge.reconcilePanes(panes, newer);
+    },
+    onHolderLost: () => {
+      bridge.clearPanes();
+      onHolderLost?.();
+    },
+  }, collectorOptions];
 }

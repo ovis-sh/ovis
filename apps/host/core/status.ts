@@ -68,9 +68,8 @@ import { broadcastMessage, type Client } from "./connections.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../../packages/protocol/telemetry.ts";
 import { readRawSnapshot, type RawSnapshotHub } from "./status-raw-snapshot.ts";
 import { statusCollectorArgs } from "./status-collector.ts";
-import { createFapStatusBridge, isFapTarget } from "./status-fap.ts";
-import { hostBridge } from "../services/fap/bridge.ts";
-import { createThreadHub, type ThreadHub } from "../services/fap/thread-hub.ts";
+import { attachFapCollectorHooks, createDefaultFapHub, createFapStatusBridge, isFapTarget } from "./status-fap.ts";
+import type { ThreadHub } from "../services/fap/thread-hub.ts";
 import { plain } from "../agents/claude/claude-subagent-files.ts";
 import { ClaudeSubagentStatus } from "../agents/claude/claude-subagent-status.ts";
 import { codexLastTurnEnd } from "../agents/codex/codex-turn-end.ts";
@@ -139,7 +138,13 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   usageLogin: UsageLoginService;
 }) {
   const lifetime = new HerdrLifetime(options.herdrIdentity ?? finishHerdrIdentity);
-  const fapHub: ThreadHub = options.fapHub ?? createThreadHub(hostBridge());
+  const ownedFapHub = options.fapHub === undefined;
+  const fapHub: ThreadHub = lifetime.register(options.fapHub ?? createDefaultFapHub(), hub => {
+    for (const thread of hub.activeThreads()) {
+      const paneId = hub.threadActivity(thread)?.lockedPaneId;
+      if (paneId !== undefined) hub.unlockByPane(paneId);
+    }
+  });
   const canDeliver = (id: string | null | undefined): boolean => id === null || (id === undefined ? !devices.gated : devices.has(id));
   const alertWebhook = createAlertWebhook({ stateDir: options.stateDir ?? defaultStateDir(), canDeliver });
   let fapBridge!: ReturnType<typeof createFapStatusBridge>;
@@ -686,7 +691,10 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   }
   /** A broken state file must cost the alert, never the server. */
   const logPushError = (error: unknown): void => { console.error(`web push: ${error instanceof Error ? error.message : String(error)}`); };
-  fapBridge = createFapStatusBridge({ hub: fapHub, push, onActivityChanged: () => desktopActivity?.changed(), logPushError });
+  fapBridge = lifetime.register(
+    createFapStatusBridge({ hub: fapHub, push, onActivityChanged: () => desktopActivity?.changed(), logPushError }),
+    bridge => bridge.clearPanes(),
+  );
   // The registry write succeeded: notify other devices, excluding the originating browser's stream keys.
   devices.onPaired((event, origin) => { push.devicePaired(event, origin).catch(logPushError); });
 
@@ -1225,12 +1233,12 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     baseline: (paneId: string, status: AgentStatus, askedAt: number): void => { pending.baseline(paneId, queueStatus(paneId, status), askedAt); },
     drain: (paneId: string): void => { drainPending(paneId); },
   };
-  const collector = startStatusCollector(...statusCollectorArgs({
-    onStatus, lifetime, broadcastAll, completions, paneStatus, alert, waitingOn, resting, push, logPushError, alertRoster, options, machines, finishes, paneGone, fapReconcilePanes: (panes, newer) => { fapBridge.reconcilePanes(panes, newer); }, fapClearPanes: () => { fapBridge.clearPanes(); }, codexAlertTurn, toldFailures, toldClaudePrompts, claudeFailed, stoppedOnHook, hookPrompts, copilotPrompted, droppedPrompts, lateClaudeFailure, claudeFailHeld, paneMoved, startup, rawSnapshot, gate,
+  const collector = startStatusCollector(...attachFapCollectorHooks(statusCollectorArgs({
+    onStatus, lifetime, broadcastAll, completions, paneStatus, alert, waitingOn, resting, push, logPushError, alertRoster, options, machines, finishes, paneGone, codexAlertTurn, toldFailures, toldClaudePrompts, claudeFailed, stoppedOnHook, hookPrompts, copilotPrompted, droppedPrompts, lateClaudeFailure, claudeFailHeld, paneMoved, startup, rawSnapshot, gate,
     get waits() { return waits; }, get cards() { return cards; }, get ownStatus() { return ownStatus; }, get verification() { return verification; }, get bridgeAgents() { return bridgeAgents; }, get codex() { return codex; }, get claudeEnds() { return claudeEnds; }, get stopped() { return stopped; },
     get liveHerdr() { return liveHerdr; }, set liveHerdr(next) { liveHerdr = next; },
     get holderLostAt() { return holderLostAt; }, set holderLostAt(next) { holderLostAt = next; },
-  }));
+  }), fapBridge));
   if (!remoteHc) {
     ownStatus.start();
     claudeAgents.start();
@@ -1259,9 +1267,9 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   activityTimer.unref?.();
   if (!remoteHc) plans.start();
 
-  lifetime.onReplace(() => { closeOpenCodeNative(); forgetTranscriptState(); forgetPromptAsking(); options.resetLocalPaneBindings?.(); fapBridge.clearPanes(); service = null; holderLostAt = visitReadAt = -Infinity; });
+  lifetime.onReplace(() => { closeOpenCodeNative(); forgetTranscriptState(); forgetPromptAsking(); options.resetLocalPaneBindings?.(); service = null; holderLostAt = visitReadAt = -Infinity; });
   const untrackOpenCode = trackVerifiedOpenCodePanes((paneId) => collector.trackPane(paneId), () => collector.refresh(), () => lifetime.capture());
-  const tracked = { ...collector, stop() { lifetime.dispose(); stopped = true; cardsStopped = true; cardFollowUp.clear(); for (const timer of codexLookTimers) clearTimeout(timer); codexLookTimers.clear(); clearInterval(activityTimer); copilotActivity.stop(); untrackOpenCode(); stopMutes(); stopSubmitted(); stopAnswered(); stopCardTimer(); fapBridge.stop(); desktopActivity?.stop(); taskAgents.stop(); stopServed(); collector.stop(); } };
+  const tracked = { ...collector, stop() { lifetime.dispose(); stopped = true; cardsStopped = true; cardFollowUp.clear(); for (const timer of codexLookTimers) clearTimeout(timer); codexLookTimers.clear(); clearInterval(activityTimer); copilotActivity.stop(); untrackOpenCode(); stopMutes(); stopSubmitted(); stopAnswered(); stopCardTimer(); fapBridge.stop(); if (ownedFapHub) void fapHub.close(); desktopActivity?.stop(); taskAgents.stop(); stopServed(); collector.stop(); } };
 
   /**
    * `fresh` is asked of every caller: a wiring that dropped it would make delivery's last checks read an answer up

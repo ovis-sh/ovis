@@ -315,13 +315,14 @@ describe("core/status-fap ThreadHub wiring", () => {
       agents: [], layouts: [], panes: [], protocol: 1, tabs: [], version: "test", workspaces: [],
     } as never);
 
+    let identity = "herdr-1";
     const status = createStatusHub({
       options: {
         stateDir: dir,
         machines: false,
         desktopActivity: true,
         fapHub: hub,
-        herdrIdentity: () => null,
+        herdrIdentity: () => identity,
         cardTimer: () => () => {},
       },
       devices: new DeviceStore(dir),
@@ -362,6 +363,25 @@ describe("core/status-fap ThreadHub wiring", () => {
 
       collectorHandlers?.onBaseline([], new Set(), Date.now(), new Map(), []);
       expect(hub.isWriteLocked("t-lock-b")).toBe(false);
+
+      // onResync and onHolderLost also reconcile / clear tracked pane locks via attachFapCollectorHooks.
+      hub.lockThreadForPane("t-lock-c", "p-c");
+      hub.lockThreadForPane("t-lock-d", "p-d");
+      collectorHandlers?.onResync?.([basePane("p-c"), basePane("p-d")], new Set(), Date.now());
+      expect(hub.isWriteLocked("t-lock-c")).toBe(true);
+      collectorHandlers?.onResync?.([basePane("p-d")], new Set(), Date.now());
+      expect(hub.isWriteLocked("t-lock-c")).toBe(false);
+      expect(hub.isWriteLocked("t-lock-d")).toBe(true);
+      collectorHandlers?.onHolderLost?.();
+      expect(hub.isWriteLocked("t-lock-d")).toBe(false);
+
+      // Herdr replacement releases pane locks without closing the shared fapHub.
+      hub.lockThreadForPane("t-lock-e", "p-e");
+      collectorHandlers?.onBaseline([basePane("p-e")], new Set(), Date.now(), new Map(), []);
+      expect(hub.isWriteLocked("t-lock-e")).toBe(true);
+      identity = "herdr-2";
+      status.captureLifetime();
+      expect(hub.isWriteLocked("t-lock-e")).toBe(false);
 
       stream.push({ kind: "turn_ended", seq: 2, turn_id: "turn-1", at: "2026-12-11T00:00:01Z", status: "success", response: "done" });
       stream.push({ kind: "idle", seq: 3 });
