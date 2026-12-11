@@ -66,7 +66,7 @@ describe.skipIf(process.platform === "win32")("PR title check", () => {
     expect(ci.on.pull_request!.types).not.toContain("edited");
     const ciSteps = Object.values(ci.jobs).flatMap((job) => job.steps ?? []);
     expect(ciSteps.map((candidate) => candidate.name)).not.toContain(step.name);
-    expect(ciSteps.filter((candidate) => candidate.run?.includes("scripts/pr-title-check.mjs")).map((candidate) => candidate.run)).toEqual(['node scripts/pr-title-check.mjs --pull "$PULL"']);
+    expect(ciSteps.filter((candidate) => candidate.run?.includes("scripts/pr-title-check.mjs")).map((candidate) => candidate.run)).toEqual(['if [ "$GITHUB_EVENT_NAME" = pull_request ]; then node scripts/pr-title-check.mjs; else node scripts/pr-title-check.mjs --pull "$PULL"; fi\n']);
   });
 
   it("accepts the documented shape with any scope and summary text", () => {
