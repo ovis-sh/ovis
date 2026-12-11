@@ -50,26 +50,17 @@ function connect(bin: string, env: Record<string, string>): HcTransport {
   } catch (error) {
     throw new HcError("closed", `hc could not be started (${bin}): ${error instanceof Error ? error.message : String(error)}`);
   }
-  let running = true;
-  void child.exited.then(() => { running = false; });
-  // whether the pipe took the last bytes written, and so all before them: hc connect reads it in order
-  let taken: Promise<boolean> = Promise.resolve(true);
   return {
     readable: child.stdout,
-    // a child that exited takes no more: its end is reported through `exited`. Bun reports a write to the pipe of a
-    // reader that exited as written, so bytes count as taken only if hc connect still runs once they were flushed
     write: (bytes) => {
-      if (!running) {
-        taken = Promise.resolve(false);
-        return;
-      }
+      // a child that just exited takes no more: its end is reported through `exited`
       try {
-        taken = Promise.resolve(child.stdin.write(bytes)).then(() => child.stdin.flush()).then(() => running, () => false);
+        Promise.resolve(child.stdin.write(bytes)).catch(() => {});
+        Promise.resolve(child.stdin.flush()).catch(() => {});
       } catch {
-        taken = Promise.resolve(false);
+        /* the line ends on `exited` */
       }
     },
-    taken: () => taken,
     exited: child.exited,
     kill: () => child.kill(),
   };
@@ -102,12 +93,6 @@ function afterStart(opening: Promise<HcTransport>): HcTransport {
     write: (bytes) => {
       if (open) open.write(bytes);
       else if (!killed) waiting.push(bytes);
-    },
-    // what waits is written to the started transport (in `exited`'s step, ahead of this one) and taken as it takes them
-    taken: () => {
-      if (open) return open.taken?.() ?? Promise.resolve(true);
-      if (killed) return Promise.resolve(false);
-      return opening.then((transport) => !killed && (transport.taken?.() ?? true), () => false);
     },
     exited,
     kill: () => {

@@ -18,7 +18,6 @@ const heldKeysAttach = (cursorModeCurrent = true, typed: string[] = []): CoreAtt
   encodeKeys: { value: () => null },
   cursorModeCurrent: { value: cursorModeCurrent },
   typeLiterally: { value: (bytes: string) => { typed.push(`pty ${bytes}`); return true; } },
-  handedOver: { value: () => Promise.resolve(true) },
 }) as CoreAttachSession;
 
 type Told = { type: string; id?: number; pane_id?: string; ok?: boolean; code?: string };

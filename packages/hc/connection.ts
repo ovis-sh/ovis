@@ -208,8 +208,6 @@ export interface Channel {
   write: (payload: Uint8Array | string) => void;
   /** Bytes no person typed (FRAME_AUTOMATIC_INPUT): FRAME_AUTOMATIC_INPUT where confirmed, else plain DATA as before. */
   writeAutomatic: (payload: Uint8Array | string) => void;
-  /** Settles true once the transport took what was written so far (HcTransport.taken), false when it did not or the stream is over. */
-  handedOver: () => Promise<boolean>;
   /** the viewer's grid; hc takes it as the terminal's size, this being the last active viewer */
   resize: (cols: number, rows: number) => void;
   credit: (bytes: number) => void;
@@ -242,11 +240,6 @@ interface OpenChannel {
 export interface HcTransport {
   readable: ReadableStream<Uint8Array>;
   write: (bytes: Uint8Array) => void;
-  /**
-   * Where the bytes go to another process (`hc connect`'s pipe): settles true once it took everything written so far,
-   * false when it could not. None: a write is taken at once.
-   */
-  taken?: () => Promise<boolean>;
   exited: Promise<unknown>;
   kill: () => void;
   /**
@@ -328,7 +321,6 @@ export class HcConnection {
         writeAutomatic: (payload) => {
           if (live()) line.transport.write(encodeFrame(id, automaticInput ? FRAME_AUTOMATIC_INPUT : FRAME_DATA, payload));
         },
-        handedOver: () => (live() ? line.transport.taken?.() ?? Promise.resolve(true) : Promise.resolve(false)),
         resize: (cols, rows) => {
           if (!live()) return;
           const grid = new Uint8Array(4);

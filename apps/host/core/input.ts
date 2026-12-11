@@ -45,7 +45,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
 
   /**
    * The answer to an `input` or `keys` frame with an `id` (features "input-receipt", "keys-receipt"): ok once what it
-   * carried was handed to the pty or herdr (afterHandover), or refused with why. A connection that has ended is told
+   * carried was written to the attach or handed to herdr, or refused with why. A connection that has ended is told
    * nothing. Answers are matched by id, not ordered: a refusal made on arrival (observe mode, a full key batch, a pane not
    * ready) can come ahead of the answer to an earlier frame still waiting its turn, for `input` as for `keys`.
    */
@@ -56,15 +56,6 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
     };
   }
 
-  /**
-   * Bytes just written to a pane's attach `pty` were handed over (`taken`) or not (`refused`): a pty took them when its
-   * write returned; a herdr-core attach, once hc connect's pipe took them (CoreAttachSession.handedOver), which a pipe
-   * that broke before hc connect's end is heard refuses.
-   */
-  function afterHandover(pty: unknown, taken: () => void, refused: () => void): void {
-    if (!(pty instanceof CoreAttachSession)) { taken(); return; }
-    void pty.handedOver().then((handed) => { if (handed) taken(); else refused(); });
-  }
 
   function serialize<T>(paneId: string, task: () => T | Promise<T>): Promise<T> {
     const run = (paneQueues.get(paneId) ?? Promise.resolve()).catch(() => {}).then(task);
@@ -194,14 +185,14 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
             if (!allowed() || !literalAttach.typeLiterally(text)) { inputFailed(); return; }
             typedIntoPty(message.pane_id, text);
             personTyped(message.pane_id);
-            afterHandover(literalAttach, () => receipt(true), inputFailed);
+            receipt(true);
             return;
           }
           if (viaAttach) {
             if (!allowed() || !sighting.write(shaped, message.automatic === true)) { inputFailed(); return; }
             typedIntoPty(message.pane_id, text);
             if (cursorKey !== null || (windowsControl && message.automatic !== true && !isMouseReport(text))) personTyped(message.pane_id);
-            afterHandover(sighting.pty, () => receipt(true), inputFailed);
+            receipt(true);
             return;
           }
           await paneSendText(message.pane_id, text, undefined, allowed);
@@ -213,7 +204,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         if (!sighting.write(message.text, message.automatic === true)) { inputFailed(); return; }
         typedIntoPty(message.pane_id, message.text);
         if (message.automatic !== true && !isMouseReport(message.text)) personTyped(message.pane_id);
-        afterHandover(sighting.pty, () => receipt(true), inputFailed);
+        receipt(true);
       }
       return;
     },
@@ -302,7 +293,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
           }
           typedIntoPty(message.pane_id, bytes);
           personTyped(message.pane_id);
-          afterHandover(coreAttach, () => settle(true), failed);
+          settle(true);
           poke(message.pane_id);
           return;
         }

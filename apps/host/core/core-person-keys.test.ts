@@ -39,13 +39,8 @@ async function attachedLane() {
   let heard = "";
   let heardWait: { want: string; done: () => void } | null = null;
   const painted = Promise.withResolvers<void>();
-  // hc connect's pipe: broken, it takes no more bytes, while hc connect's end is not heard yet
-  const pipe = { broken: false };
   const session = new CoreAttachSession({
-    hc: new HcConnection(() => {
-      const transport = core.transport();
-      return { ...transport, write: (bytes: Uint8Array) => { if (!pipe.broken) transport.write(bytes); }, taken: async () => !pipe.broken };
-    }), terminal, cols: 80, rows: 24,
+    hc: new HcConnection(() => core.transport()), terminal, cols: 80, rows: 24,
     onData: (data) => { heard += data; if (heardWait && heard.includes(heardWait.want)) heardWait.done(); },
     onPaintEnd: () => painted.resolve(), onExit: () => {},
   });
@@ -54,15 +49,7 @@ async function attachedLane() {
   spyOn(Bun, "sleep").mockImplementation(async (ms) => { record(`settle ${Number(ms) > 0 ? "wait" : "none"}`); });
   spyOn(client, "paneSendKeys").mockImplementation(async (_pane, keys) => { record(`herdr keys ${keys.join(",")}`); });
   spyOn(client, "paneSendText").mockImplementation(async (_pane, text) => { record(`herdr text ${JSON.stringify(text)}`); });
-  const results: { id: number; ok: boolean; code?: string }[] = [];
-  let resultWait: { count: number; done: () => void } | null = null;
-  const socket: Client = { data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN, getBufferedAmount: () => 0, close: () => {},
-    send: (raw: string) => {
-      const frame = JSON.parse(raw) as { type: string; id: number; ok: boolean; code?: string };
-      if (frame.type === "input-result") results.push({ id: frame.id, ok: frame.ok, ...(frame.code ? { code: frame.code } : {}) });
-      if (resultWait && results.length >= resultWait.count) resultWait.done();
-      return 1;
-    } } as unknown as Client;
+  const socket: Client = { data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN, send: () => 1, getBufferedAmount: () => 0, close: () => {} };
   const facts = { attached: true, origin: true, sameAttachment: true, samePty: true, sameClaim: true, claimed: true, member: true, ready: true, held: false, currentHeld: false, mirror: false, cols: 80 };
   const sighting = { origin: "attach", pty: session, claim: "claim", facts: () => facts, write: (data: string, automatic?: boolean) => session.write(data, automatic) };
   const { inputFrames, serialize } = createInputLane({
@@ -70,22 +57,15 @@ async function attachedLane() {
     terminalAttach: async () => false, terminalAttachKnown: () => true, mayType: () => true, authorizeSocket: () => {},
   });
   return {
-    session, events, serialize, pipe, results,
-    /** `count` input-results have come */
-    answered: (count: number) => {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      resultWait = { count, done: resolve };
-      if (results.length >= count) resolve();
-      return promise;
-    },
+    session, events, serialize,
     received: () => received,
     /** the input frames this attach's viewer sent hc, as `KIND@channel "bytes"` */
     frames: () => core.log.flatMap((entry) => entry.what === "frame" && entry.from === "viewer" && entry.viewer === viewer.viewer
       && (entry.kind === FRAME_DATA || entry.kind === FRAME_AUTOMATIC_INPUT)
       ? [`${entry.kind === FRAME_DATA ? "DATA" : "AUTOMATIC"}@${entry.channel === viewer.channel ? "person" : entry.channel} ${JSON.stringify(Buffer.from(entry.payload).toString("latin1"))}`] : []),
-    type: (text: string, id?: number) => inputFrames.input(socket, { type: "input", pane_id: "w:p1", text, ...(id !== undefined ? { id } : {}) }),
+    type: (text: string) => inputFrames.input(socket, { type: "input", pane_id: "w:p1", text }),
     reply: (text: string) => inputFrames.input(socket, { type: "input", pane_id: "w:p1", text, automatic: true }),
-    keys: (keys: string[], id?: number) => inputFrames.keys(socket, { type: "keys", pane_id: "w:p1", keys, ...(id !== undefined ? { id } : {}) }),
+    keys: (keys: string[]) => inputFrames.keys(socket, { type: "keys", pane_id: "w:p1", keys }),
     /** an event `match` takes has happened */
     happened: (match: (event: string) => boolean) => {
       const { promise, resolve } = Promise.withResolvers<void>();
@@ -131,20 +111,6 @@ for (const { mode, program, bytes } of MODES) {
     lane.session.kill();
   });
 }
-
-it("answers keys and typing written to a herdr-core attach as taken only once hc's pipe took them, and as failed when it refused them before hc connect's end is heard", async () => {
-  const lane = await attachedLane();
-  await lane.keys(["Escape"], 1);
-  lane.type("a", 2);
-  await lane.answered(2);
-  expect(lane.results).toEqual([{ id: 1, ok: true }, { id: 2, ok: true }]);
-  lane.pipe.broken = true;
-  await lane.keys(["ctrl+c"], 3);
-  lane.type("b", 4);
-  await lane.answered(4);
-  expect(lane.results.slice(2)).toEqual([{ id: 3, ok: false, code: "input_failed" }, { id: 4, ok: false, code: "input_failed" }]);
-  lane.session.kill();
-});
 
 it("types the person's Escape as DATA and the terminal's own reply as AUTOMATIC_INPUT, both on the person's attach", async () => {
   const lane = await attachedLane();

@@ -239,7 +239,6 @@ export class Screen {
       automaticInput: channel.automaticInput,
       write: (payload) => { note("write", `DATA ${hex(payload)}`); channel.write(payload); },
       writeAutomatic: (payload) => { note("writeAutomatic", `AUTOMATIC_INPUT ${hex(payload)}`); channel.writeAutomatic(payload); },
-      handedOver: () => channel.handedOver(),
       resize: (cols, rows) => { note("resize", `RESIZE ${cols}x${rows}`); channel.resize(cols, rows); },
       credit: (bytes) => { record.credited += bytes; note("credit", `CREDIT ${bytes}`); channel.credit(bytes); },
       focus: (focused) => { note("focus", `FOCUS ${focused ? 1 : 0}`); channel.focus(focused); },
