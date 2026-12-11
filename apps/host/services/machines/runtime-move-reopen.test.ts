@@ -160,10 +160,11 @@ async function interrupted({ reason = "core_taken", listening = true }: { reason
   const started: string[] = [];
   /** the herdr endpoint each of a reopen's reads and starts was bound to */
   const endpoints: string[] = [];
-  interface Serve { socket?: string; lock?: string; serving?: RuntimeName; onStart?: (paneId: string) => void | Promise<void>; listing?: CoreListing; busy?: boolean }
-  const serve = ({ socket: own = herdrSocket, lock = moveLockPath(own), serving = "herdr", onStart, listing, busy = false }: Serve = {}): MoveService => {
+  /** `front`: whether a herdr pane has its shell in front now (every pane, unless it says otherwise) */
+  interface Serve { socket?: string; lock?: string; serving?: RuntimeName; onStart?: (paneId: string) => void | Promise<void>; listing?: CoreListing; busy?: boolean; front?: (paneId: string) => boolean }
+  const serve = ({ socket: own = herdrSocket, lock = moveLockPath(own), serving = "herdr", onStart, listing, busy = false, front = () => true }: Serve = {}): MoveService => {
     const source: MoveSource = {
-      pane: async (id) => herdrPanes.some((entry) => entry.pane_id === id) ? { agent: null, status: "unknown", session: null, shellInFront: true } : null,
+      pane: async (id) => herdrPanes.some((entry) => entry.pane_id === id) ? { agent: null, status: "unknown", session: null, shellInFront: front(id) } : null,
       holdsPending: () => false, inputEmpty: async () => null, sendExit: async () => "agent_busy", runsConversation: async () => false,
       start: async (id, argv) => { await onStart?.(id); started.push(`${id} ${argv.join(" ")}`); },
     };
@@ -281,6 +282,17 @@ describe("reopening an interrupted move's agents", () => {
     expect(after.reopen).toEqual({ move: MOVE, panes: ["e"] });
     expect(await service.reopen(MOVE, ["b"])).toBe("changed");
     expect(started).toEqual(["b codex"]);
+  });
+
+  it("starts no later entry whose pane got busy while an earlier one started, and leaves it unclaimed", async () => {
+    const { serve, state, started } = await interrupted();
+    const busy = new Set<string>();
+    // e's pane runs a command from the moment b's start begins: typing e's launch line there would go to that command
+    const service = serve({ onStart: (id) => { if (id === "b") busy.add("e"); }, front: (id) => !busy.has(id) });
+    await statusOf(service);
+    expect(await service.reopen(MOVE, ["b", "e"])).toEqual({ reopened: 1, failed: 0, unconfirmed: 0 });
+    expect(started).toEqual(["b codex"]);
+    expect(readJournal(state, 0)?.ended.find((entry) => entry.pane_id === "e")?.reopen).toBeUndefined();
   });
 
   it("refuses a click for another move than the one shown, and one naming none still offered, writing nothing", async () => {
