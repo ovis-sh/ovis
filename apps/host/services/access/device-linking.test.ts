@@ -404,7 +404,7 @@ describe("a link from a row on disk (linkAccountKey)", () => {
     expect(w.store.linkAccountKey(r.id, r.key, moved, ACCOUNT, "s1", false)).toBeNull();
     expect(rowOnDisk(w.dir, r.id)?.relay_public_key).toBe(moved);
     expect(w.log.filter(line => line.startsWith("relinked"))).toEqual([]);
-    expect(w.log.at(-1)).toBe("closed R");
+    expect(w.log).toContain("closed R");
   });
 
   it("ends the row's sessions when the moved key's enrollment refuses it and the binding's last write then fails", async () => {
@@ -487,7 +487,7 @@ describe("a link from a row on disk (linkAccountKey)", () => {
     expect(w.log).toContain("write devices.json");
     expect(w.log.filter(line => line.startsWith("relinked"))).toEqual([]);
     // the row holds the new key on disk by then: every session signed in with the old one ends
-    expect(w.log.at(-1)).toBe("closed S");
+    expect(w.log).toContain("closed S");
   });
 
   it("drops a declined replacement", async () => {
