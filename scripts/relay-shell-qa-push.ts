@@ -382,7 +382,7 @@ export async function pushQa(h: RelayShellHarness): Promise<void> {
         await page.reload();
         await inApp(page);
         assert.equal(loads.length, 3, `a later visit on the same stale shell connects without reloading again (loads: ${JSON.stringify(loads)})`);
-        lines.push(`server ${newer} (newer than shell ${shellVersion}): paired, reloaded once (service worker update), then the app; page loads ${loads.length} = pairing + one automatic reload + one manual reload; no loop`);
+        lines.push(`server ${newer} (newer than shell ${shellVersion}): paired, reloaded once (service worker update), then the app; page loads ${String(loads.length)} = pairing + one automatic reload + one manual reload; no loop`);
         note(`server-newer: ${newer} > shell ${shellVersion} -> one reload -> app; a manual reload connects without another`);
         await closeMarked(context);
       } finally { await pc.stop(); }
