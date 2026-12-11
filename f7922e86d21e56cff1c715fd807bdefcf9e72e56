@@ -1,0 +1,56 @@
+winvm (recorded 2026-12-11; no commit rewritten): green, 30 times, the whole file under PowerShell 7's modules first, and red with eab24b2b4e's bridge.ts, index.ts and server-options.ts:
+INSTALL-EXIT 0
+PROOF-SKIPPED (it passed on this head)
+== GREEN windows tests: lookup is refused
+
+(pass) registers in ~\.ovis\bridges when the legacy folder's lookup is refused, skipping only the entry for older apps [1056.15ms]
+ 1 pass
+ 0 fail
+== GREEN 30x
+ 30 pass
+ 0 fail
+== GREEN again with PowerShell 7's modules first on PSModulePath (a hosted runner's condition)
+ 28 pass
+ 0 fail
+== RED windows tests on the parent's product code (apply 0)
+(fail) registers in ~\.ovis\bridges when the legacy folder's lookup is refused, skipping only the entry for older apps [8.33ms]
+ 0 pass
+ 1 fail
+== RED again with PowerShell 7's modules first on PSModulePath
+(fail) registers in ~\.ovis\bridges when the legacy folder's lookup is refused, skipping only the entry for older apps [3.53ms]
+(fail) registers in ~\.ovis\bridges when the legacy folder's lookup is refused, skipping only the entry for older apps [3.53ms]
+ 27 pass
+ 1 fail
+CLONE-REMOVED True C:\Users\devswha\AppData\Local\Temp\ovis-proof-cfcfc3e0
+
+EXIT 1
+
+--- the red run in full
+INSTALL-EXIT 0
+== RED windows tests on the parent's product code (apply 0)
+bun test v1.4.2 (744846f84)
+apps\host\services\machines\windows-native.test.ts:
+472 |   process.env["USERPROFILE"] = home;
+473 |   process.env["HERDR_SOCKET"] = join(home, "herdr.sock");
+474 |   // the legacy folder's junction check (lstat) is refused, as for an account that may not read it; nothing else is
+475 |   const refused = (path: unknown) => typeof path === "string" && path.toLowerCase() === legacy.toLowerCase();
+476 |   await mock.module("node:fs", () => ({ ...realFs, lstatSync: (...args: Parameters<typeof realFs.lstatSync>) => {
+477 |     if (refused(args[0])) throw Object.assign(new Error(`EACCES: permission denied, lstat '${legacy}'`), { code: "EACCES" });
+                                                        ^
+EACCES: permission denied, lstat 'C:\Users\devswha\AppData\Local\Temp\ovis-bridge-nolegacy-ldXtQj\.config\herdr-web-ui'
+ code: "EACCES"
+      at lstatSync (C:\Users\devswha\AppData\Local\Temp\ovis-proof-5f8476fb\apps\host\services\machines\windows-native.test.ts:477:51)
+      at legacyRegistry (C:\Users\devswha\AppData\Local\Temp\ovis-proof-5f8476fb\apps\host\services\machines\bridge.ts:52:20)
+      at legacyDescriptorPath (C:\Users\devswha\AppData\Local\Temp\ovis-proof-5f8476fb\apps\host\services\machines\bridge.ts:60:83)
+      at registerBridge (C:\Users\devswha\AppData\Local\Temp\ovis-proof-5f8476fb\apps\host\services\machines\bridge.ts:289:92)
+      at <anonymous> (C:\Users\devswha\AppData\Local\Temp\ovis-proof-5f8476fb\apps\host\services\machines\windows-native.test.ts:484:26)
+(fail) registers in ~\.ovis\bridges when the legacy folder's lookup is refused, skipping only the entry for older apps [97.55ms]
+ 0 pass
+ 27 filtered out
+ 1 fail
+ 2 expect() calls
+Ran 1 test across 1 file. [3.12s]
+CLONE-REMOVED True C:\Users\devswha\AppData\Local\Temp\ovis-proof-5f8476fb
+EXIT 1
+
+Linux: typecheck 0, lint clean (the test is skipped there).
