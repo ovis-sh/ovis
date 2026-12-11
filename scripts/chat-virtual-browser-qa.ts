@@ -99,11 +99,22 @@ async function metrics(page: Page) {
     };
   });
 }
+/**
+ * The view rests at the end: there now and in the two frames after. A view a step put at the end at once (the browser
+ * clamps it when the content shrinks) has not been heard by the chat yet: its scroll event comes in the next frame and
+ * the list hands it to the chat in a frame callback, so a next step taken before then lands in the same event, read
+ * as a move the reader made.
+ */
 async function settleBottom(page: Page) {
   await page.waitForFunction(() => {
     const node = document.querySelector(".chat-view");
-    return node && node.scrollHeight - node.clientHeight - node.scrollTop <= 1;
-  });
+    const qa = window as { qaRested?: number };
+    if (!node || node.scrollHeight - node.clientHeight - node.scrollTop > 1) { qa.qaRested = 0; return false; }
+    qa.qaRested = (qa.qaRested ?? 0) + 1;
+    if (qa.qaRested < 3) return false;
+    qa.qaRested = 0;
+    return true;
+  }, undefined, { polling: "raf" });
 }
 /**
  * The reader scrolls to the end until they are there. One jump from far up, with a row held (a selection or a
