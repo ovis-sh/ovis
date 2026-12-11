@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { HcConnection } from "../../../packages/hc/connection.ts";
 import { IsolatedCore, stoppedCleanly } from "../../../scripts/test-hc.ts";
+import { spawnHcConnect } from "./hc-connect.ts";
+import { adapterAddress } from "./pipe.ts";
 
 /**
  * One Ovis server per herdr-core: real servers (apps/host/index.ts), each on a state folder of its own, on one real hc
@@ -9,11 +12,10 @@ import { IsolatedCore, stoppedCleanly } from "../../../scripts/test-hc.ts";
  */
 const bin = process.env["OVIS_TEST_HC_BIN"];
 const TEST_MS = 120_000;
-/** longer than a lease a killed server leaves behind may last, with room for the starts that ask meanwhile */
-const EXPIRY_WAIT_MS = 60_000;
+const REFUSED = "Another Ovis already serves this herdr-core";
 
 interface Server {
-  /** what the server said before it listened or exited */
+  /** what the server said on stdout and stderr */
   said: () => string;
   /** its origin once it says it listens, or null when it exited first */
   listening: Promise<string | null>;
@@ -36,12 +38,17 @@ describe.skipIf(!bin || process.platform === "win32")("one Ovis server per herdr
     expect(stoppedCleanly(await core.stop())).toBe(true);
   }, TEST_MS);
 
-  /** the real server on `folder` (under the core's own root) and the test's core */
-  function serve(folder: string): Server {
-    const state = join(core.root, folder);
-    mkdirSync(state, { recursive: true, mode: 0o700 });
+  function folder(...parts: string[]): string {
+    const path = join(core.root, ...parts);
+    mkdirSync(path, { recursive: true, mode: 0o700 });
+    return path;
+  }
+
+  /** the real server on the test's core, its state folder `state` as OVIS_STATE_DIR names it, run in `cwd` */
+  function serve(state: string, { cwd = core.root, port = "0" }: { cwd?: string; port?: string } = {}): Server {
     const child = Bun.spawn([process.execPath, join(import.meta.dir, "..", "index.ts")], {
-      env: { ...core.env, HOST: "127.0.0.1", PORT: "0", OVIS_STATE_DIR: state, OVIS_RUNTIME: "herdr-core", OVIS_HC_BIN: bin!, TMPDIR: core.root, HERDR_TEST_MODE: "unit" },
+      cwd,
+      env: { ...core.env, HOST: "127.0.0.1", PORT: port, OVIS_STATE_DIR: state, OVIS_RUNTIME: "herdr-core", OVIS_HC_BIN: bin!, TMPDIR: core.root, HERDR_TEST_MODE: "unit" },
       stdin: "ignore", stdout: "pipe", stderr: "pipe",
     });
     let text = "";
@@ -81,49 +88,61 @@ describe.skipIf(!bin || process.platform === "win32")("one Ovis server per herdr
     return origin;
   }
 
-  /** a server that must refuse: what it said as it exited 1, never listening */
-  async function refuses(server: Server): Promise<string> {
+  /**
+   * A server that must refuse: it exits 1 having served nothing of the core. It never said it listens nor which runtime
+   * it serves (index.ts says both only once the runtime started), and no adapter of it answers at `state`'s address.
+   */
+  async function refuses(server: Server, state: string): Promise<string> {
     // one that listens fails here at once, rather than when the test's time runs out waiting for its exit
     expect(await server.listening).toBeNull();
     expect(await server.exited).toBe(1);
+    expect(server.said()).not.toContain("Runtime: herdr-core");
+    expect(existsSync(adapterAddress(state, "linux"))).toBe(false);
     return server.said();
   }
 
-  it("refuses a second server on another state folder, naming the one that serves the core and where to open it", async () => {
-    const first = await listens(serve("first"));
-    const said = await refuses(serve("second"));
-    expect(said).toContain("Another Ovis serves this herdr-core");
+  async function serverDoc(): Promise<unknown> {
+    const hc = new HcConnection(() => spawnHcConnect(bin!, core.env));
+    try { return (await hc.call("doc.get", { name: "ovis-server" })).value; }
+    finally { hc.close(); }
+  }
+
+  it("(a) refuses a second server on another state folder: it serves nothing of the core, and names the one that does", async () => {
+    const first = await listens(serve(folder("first")));
+    const second = folder("second");
+    const said = await refuses(serve(second), second);
+    expect(said).toContain(REFUSED);
     expect(said).toContain(first);
   }, TEST_MS);
 
-  it("lets another server start once the lease of one killed with SIGKILL ran out, and not before", async () => {
-    const first = serve("first");
-    await listens(first);
-    await first.kill("SIGKILL");
-    // its lease outlives it until it runs out: a start right after the kill is refused
-    expect(await refuses(serve("second"))).toContain("Another Ovis serves this herdr-core");
-    // each start is the state asked for: a refusal ends with the server's exit, and the next one asks again
-    const deadline = Date.now() + EXPIRY_WAIT_MS;
-    for (;;) {
-      const second = serve("second");
-      if (await second.listening !== null) break;
-      expect(await second.exited).toBe(1);
-      expect(second.said()).toContain("Another Ovis serves this herdr-core");
-      if (Date.now() > deadline) throw new Error(`no second server within ${EXPIRY_WAIT_MS / 1000} s of the first one's kill`);
-    }
+  it("(b) refuses a second server whose state folder is spelled as the first one's but is another folder", async () => {
+    folder("a", "state");
+    folder("b", "state");
+    await listens(serve("state", { cwd: join(core.root, "a") }));
+    expect(await refuses(serve("state", { cwd: join(core.root, "b") }), join(core.root, "b", "state"))).toContain(REFUSED);
   }, TEST_MS);
 
-  it("lets the next server start at once after the first one stopped", async () => {
-    const first = serve("first");
+  it("(c) lets another server start at once after the first one was killed with SIGKILL", async () => {
+    const first = serve(folder("first"));
+    await listens(first);
+    await first.kill("SIGKILL");
+    await listens(serve(folder("second")));
+  }, TEST_MS);
+
+  it("(d) leaves no record of itself on the core when it cannot listen", async () => {
+    await using taken = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    const server = serve(folder("first"), { port: String(taken.port) });
+    expect(await server.listening).toBeNull();
+    expect(await server.exited).toBe(1);
+    expect(server.said()).toContain("cannot listen");
+    expect(await serverDoc()).toBeNull();
+  }, TEST_MS);
+
+  it("lets the next server start at once after the first one stopped, and clears its record", async () => {
+    const first = serve(folder("first"));
     await listens(first);
     expect(await first.kill("SIGTERM")).toBe(0);
-    await listens(serve("second"));
-  }, TEST_MS);
-
-  it("lets a server on the same state folder take the core at once after one killed with SIGKILL", async () => {
-    const first = serve("first");
-    await listens(first);
-    await first.kill("SIGKILL");
-    await listens(serve("first"));
+    expect(await serverDoc()).toBeNull();
+    await listens(serve(folder("second")));
   }, TEST_MS);
 });
