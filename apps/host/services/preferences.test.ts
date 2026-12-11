@@ -216,6 +216,26 @@ describe("shared preferences", () => {
     expect(new PreferenceStore(dir).get().settings).toEqual({ moveSuggestionDismissed: true });
   });
 
+  it("never takes the move suggestion's answer back: a later false or null from another writer is dropped, and an unrelated save keeps it", async () => {
+    const dir = root();
+    const a = new PreferenceStore(dir);
+    const b = new PreferenceStore(dir);
+    await put(b, JSON.stringify({ settings: { theme: "dark" } }));
+    await put(a, JSON.stringify({ settings: { moveSuggestionDismissed: true } }));
+    const late = await put(b, JSON.stringify({ settings: { moveSuggestionDismissed: false } }));
+    expect((await late.json()).settings.moveSuggestionDismissed).toBe(true);
+    const cleared = await put(b, JSON.stringify({ settings: { moveSuggestionDismissed: null } }));
+    expect((await cleared.json()).settings.moveSuggestionDismissed).toBe(true);
+    await put(b, JSON.stringify({ settings: { showThinking: false } }));
+    expect(new PreferenceStore(dir).get().settings).toMatchObject({ moveSuggestionDismissed: true, showThinking: false });
+  });
+
+  it("stores no move suggestion answer but true", async () => {
+    const store = new PreferenceStore(root());
+    await put(store, JSON.stringify({ settings: { moveSuggestionDismissed: false, theme: "light" } }));
+    expect(store.get().settings).toEqual({ theme: "light" });
+  });
+
   it("refuses what is not a preferences document", async () => {
     const store = new PreferenceStore(root());
     expect((await put(store, "{")).status).toBe(400);
