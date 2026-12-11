@@ -1,0 +1,52 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): bridge-pins.test.ts's concurrent writers on this commit's parent store (12941cd1e, read-merge-replace), five times, then on this commit (10 runs, plus the fallback and machines tests). The lint line in the green run was the test's unawaited stdin write, fixed before this commit (lint clean, 40/40 again).
+
+== RED pins: new test on 12941cd1e's store x5
+-   "failed": 0,
+-   "lost": 0,
+-   "saved": 300,
++   "failed": 8,
++   "lost": 93,
++   "saved": 292,
+- Expected  - 3
++ Received  + 3
+-   "failed": 0,
+-   "lost": 0,
+-   "saved": 300,
++   "failed": 3,
++   "lost": 98,
++   "saved": 297,
+- Expected  - 3
++ Received  + 3
+-   "failed": 0,
+-   "lost": 0,
+-   "saved": 300,
++   "failed": 5,
++   "lost": 92,
++   "saved": 295,
+- Expected  - 3
++ Received  + 3
+-   "failed": 0,
+-   "lost": 0,
+-   "saved": 300,
++   "failed": 6,
++   "lost": 92,
++   "saved": 294,
+- Expected  - 3
++ Received  + 3
+-   "failed": 0,
+-   "lost": 0,
+-   "saved": 300,
++   "failed": 5,
++   "lost": 94,
++   "saved": 295,
+- Expected  - 3
++ Received  + 3
+== GREEN pins
+TYPECHECK-RC 0
+LINT-RC 1
+lint: 1 lines of failures
+error: script "lint" exited with code 1
+ 0 fail
+ 40 pass
+ 0 fail
+ 103 pass
