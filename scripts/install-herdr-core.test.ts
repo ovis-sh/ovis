@@ -1,56 +1,17 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fn, installerSandbox, ROOT } from "./install-sh.test-helpers.ts";
 
 /**
  * install.sh on a PC with herdr-core (hc) and no herdr: which runtime it picks, the settings file it
- * writes and the user service it registers. The functions are cut out of install.sh itself and run
- * under /bin/sh with a HOME of their own and stand-in hc, systemctl, loginctl and launchctl, so
- * nothing on this PC is installed, started or registered.
+ * writes and the user service it registers, in install-sh.test-helpers.ts's sandbox with stand-in hc,
+ * systemctl, loginctl and launchctl. A PC with neither herdr nor herdr-core is
+ * install-runtime-default.test.ts's.
  */
 
-const ROOT = join(import.meta.dir, "..");
-const INSTALLER = readFileSync(join(ROOT, "install.sh"), "utf8");
-function fn(name: string): string {
-  const match = new RegExp(`^${name}\\(\\) \\{.*\\}$`, "m").exec(INSTALLER) ?? new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}$`, "m").exec(INSTALLER);
-  if (!match) throw new Error(`install.sh defines no ${name}()`);
-  return match[0];
-}
-const CONSTANTS = ["PLUGIN", "LEGACY_PLUGIN", "APP_DIR", "OVIS_HOME", "SERVICE", "AGENT_LABEL"].map((name) => {
-  const line = new RegExp(`^${name}=.*$`, "m").exec(INSTALLER)?.[0];
-  if (!line) throw new Error(`install.sh sets no ${name}`);
-  return line;
-}).join("\n");
-const FUNCTIONS = ["say", "fail", "kill_tree", "bounded", "is_core", "core_dirs", "saved_setting", "find_core", "pick_runtime", "core_settings", "xml_text", "unit_text", "core_service"].map(fn).join("\n");
-
-const dir = mkdtempSync(join(tmpdir(), "ovis-install-core-"));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
-const SYSTEM = join(dir, "system");
-mkdirSync(SYSTEM);
-const linked = new Set(["herdr", "herdr-core", "hc"]);
-for (const from of ["/usr/bin", "/bin"].filter((system) => existsSync(system))) {
-  for (const name of readdirSync(from)) {
-    if (linked.has(name) || !existsSync(join(from, name))) continue;
-    linked.add(name);
-    symlinkSync(join(from, name), join(SYSTEM, name));
-  }
-}
-
-function pc(tools: Record<string, string> = {}): { home: string; bin: string; env: Record<string, string> } {
-  const home = mkdtempSync(join(dir, "home-"));
-  const bin = join(home, "tools");
-  mkdirSync(bin);
-  for (const [name, body] of Object.entries(tools)) writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-  return { home, bin, env: { HOME: home, PATH: `${bin}:${SYSTEM}`, OVIS_RUNTIME: "", XDG_CONFIG_HOME: "", OVIS_HC_BIN: "", HC_SESSION: "", HC_SOCKET: "" } };
-}
-
-function sh(call: string, env: Record<string, string>, timeout = 20_000): { code: number; out: string; ms: number } {
-  const started = performance.now();
-  const run = Bun.spawnSync(["/bin/sh", "-c", `set -eu\n${CONSTANTS}\n${FUNCTIONS}\n${call}`], { env, stdout: "pipe", stderr: "pipe", timeout });
-  return { code: run.exitCode ?? -1, out: run.stdout.toString() + run.stderr.toString(), ms: performance.now() - started };
-}
+const { pc, sh, cleanup } = installerSandbox(["say", "fail", "kill_tree", "bounded", "is_core", "core_dirs", "saved_setting", "find_core", "pick_runtime", "core_settings", "xml_text", "unit_text", "core_service"], "ovis-install-core-");
+afterAll(cleanup);
 
 const CORE = `[ "$1" = --version ] && echo "hc 0.1.17" || { echo "ran $*" >> "$(dirname "$0")/ran"; exit 1; }`;
 
@@ -120,10 +81,9 @@ describe("pick_runtime", () => {
     expect(pick(pc({ "herdr-core": CORE }).env).out).toContain("RUNTIME herdr-core");
   });
 
-  it("keeps herdr where herdr is installed, and installs it where neither is", () => {
+  it("keeps herdr where herdr is installed", () => {
     expect(pick(pc({ "herdr-core": CORE, herdr: "echo herdr 0.9.5" }).env).out).toContain("RUNTIME herdr");
     expect(pick(pc({ "herdr-core": CORE, herdr: "echo herdr 0.9.5" }).env).out).not.toContain("herdr-core");
-    expect(pick(pc().env).out).toContain("RUNTIME herdr\n");
   });
 
   it("keeps herdr-core for an earlier install on it, even once herdr is installed", () => {
