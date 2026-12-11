@@ -67,7 +67,10 @@ for (const replaced of [false, true]) it(`a snapshot read under way when the hos
   const newPath = join(root, "new.sock");
   const held = deferred<() => void>();
   let hold = false;
+  let stopped = false;
+  const afterStop: string[] = [];
   const first = fixture(oldPath, (method, reply) => {
+    if (stopped) afterStop.push(method);
     if (hold && method === "session.snapshot") {
       hold = false;
       held.resolve(reply);
@@ -86,10 +89,11 @@ for (const replaced of [false, true]) it(`a snapshot read under way when the hos
     const release = await bounded(held.promise, 1_000, "the old socket holding the client snapshot");
     await app.stop();
     app = undefined;
+    stopped = true;
     if (replaced) process.env["HERDR_SOCKET"] = newPath;
     release();
     await bounded(read, 1_000, "the stopped host's snapshot read settling");
-    expect(requests).not.toContain("session.snapshot");
+    expect({ original: afterStop.includes("session.snapshot"), replacement: requests.includes("session.snapshot") }).toEqual({ original: false, replacement: false });
   } finally {
     await app?.stop();
     first.stop(true);
