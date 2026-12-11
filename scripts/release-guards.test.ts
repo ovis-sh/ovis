@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { BUNDLE_PLATFORMS, BUNDLE_WORKFLOW, bundleInput, bunPins, bundleProblems, check, DEPLOYED_FILE, gateProblems, GATES_FILE, type Get, manifestUrl, publishedProblems, readGates, releaseCheck, WORKER_SOURCES, workerFingerprint, workerProblems } from "./release-guards.ts";
+import { BUNDLE_PLATFORMS, BUNDLE_WORKFLOW, bundleInput, bunPins, bundleProblems, check, DEPLOYED_FILE, gateProblems, GATES_FILE, type Get, manifestUrl, publishedProblems, readGates, releaseCheck, treeGateProblems, WORKER_SOURCES, workerFingerprint, workerProblems } from "./release-guards.ts";
 import { bundleManifestSource } from "../apps/host/services/machines/remote-bundle.ts";
 import { REMOTE_BUNDLE_VERSION } from "../packages/protocol/machines.ts";
 
@@ -153,14 +153,29 @@ describe("release gates", () => {
     expect(gateProblems(tree({ "web.ts": "nothing" }), [gate])).toEqual([]);
   });
 
+  it("lets main hold a pending gate's first half before the rest lands, and still refuses it for a release", () => {
+    const pending = { ...gate, pending: "#1" };
+    const firstHalf = tree({ "host.ts": "SENDS_X" });
+    expect(treeGateProblems(firstHalf, [pending])).toEqual([]);
+    expect(gateProblems(firstHalf, [pending]).join("\n")).toContain("Release gate G-1");
+    // a gate without it is held on main as before
+    expect(treeGateProblems(firstHalf, [gate]).join("\n")).toContain("Release gate G-1");
+    expect(() => readGates(JSON.stringify({ gates: [{ ...gate, pending: "" }] }))).toThrow("pending");
+  });
+
   it("holds on this tree, and refuses a gate file without its halves", () => {
     const root = join(import.meta.dir, "..");
     const gates = readGates(readFileSync(join(root, GATES_FILE), "utf8"));
     expect(gates.map((entry) => entry.id)).toContain("E-08");
     const read = (path: string) => { try { return readFileSync(join(root, path), "utf8"); } catch { return null; } };
-    expect(gateProblems(read, gates)).toEqual([]);
+    expect(treeGateProblems(read, gates)).toEqual([]);
     for (const entry of gates) {
       expect(read(entry.when.path)?.includes(entry.when.contains)).toBe(true);
+      // a pending gate is pending only while its rest is missing: the pull request that lands it drops the mark
+      if (entry.pending !== undefined) {
+        expect(gateProblems(read, [entry])).not.toEqual([]);
+        continue;
+      }
       // each required half on its own: the gate fails when that one marker is gone
       for (const half of entry.requires) {
         const without = (path: string) => (path === half.path ? (read(path) ?? "").replaceAll(half.contains, "") : read(path));
@@ -216,6 +231,15 @@ describe("check", () => {
   it("fails a release whose tree holds a gate's first half without the rest", () => {
     const dir = released({
       [GATES_FILE]: JSON.stringify({ gates: [{ id: "G-1", what: "Host with web.", when: { path: "apps/host/index.ts", contains: "SENDS" }, requires: [{ path: "apps/web/src/App.tsx", contains: "handles" }] }] }),
+      "apps/host/index.ts": "SENDS",
+    });
+    releasePr(dir);
+    expect(check(dir, false).problems.join("\n")).toContain("Release gate G-1");
+  });
+
+  it("fails a release while a pending gate's rest is missing", () => {
+    const dir = released({
+      [GATES_FILE]: JSON.stringify({ gates: [{ id: "G-1", what: "Host with web.", when: { path: "apps/host/index.ts", contains: "SENDS" }, requires: [{ path: "apps/web/src/App.tsx", contains: "handles" }], pending: "#1" }] }),
       "apps/host/index.ts": "SENDS",
     });
     releasePr(dir);
