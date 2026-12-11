@@ -45,13 +45,13 @@ export function stateFolderEntry(given: string, platform: NodeJS.Platform = proc
  */
 export function refuseStateFolderEntry(stateDir: string, platform: NodeJS.Platform = process.platform): void {
   const entry = lstatSync(stateDir, { throwIfNoEntry: false });
-  if (entry?.isSymbolicLink()) throw new StateFolderRefusal(`the state directory is a link: ${stateDir}`);
-  if (entry === undefined || !realStateDirectory(stateDir)) throw new StateFolderRefusal(`Not a real state directory: ${stateDir}`);
-  if (platform !== "win32" && entry.uid !== process.geteuid?.()) throw new StateFolderRefusal("the state directory is not owned by this user");
+  if (entry?.isSymbolicLink()) throw new StateFolderRefusal(`the state directory is a link: ${stateDir}. Set OVIS_STATE_DIR to a real folder of your own instead`);
+  if (entry === undefined || !realStateDirectory(stateDir)) throw new StateFolderRefusal(`Not a real state directory: ${stateDir}. Set OVIS_STATE_DIR to a real folder of your own instead`);
+  if (platform !== "win32" && entry.uid !== process.geteuid?.()) throw new StateFolderRefusal(`the state directory is not owned by this user: ${stateDir}. Run Ovis as the account that owns it, or set OVIS_STATE_DIR to a folder of your own`);
 }
 
 const busy = (held: string, error: unknown): unknown =>
-  error instanceof OwnerGuardBusy ? new StateFolderRefusal(`Another Ovis owns this state directory: ${held} is held`) : error;
+  error instanceof OwnerGuardBusy ? new StateFolderRefusal(`Another Ovis owns this state directory: ${held} is held. Quit that Ovis first, or give this one its own OVIS_STATE_DIR`) : error;
 
 /**
  * The lock one server serving herdr-core from a state folder holds for its life: a kernel lock (owner-guard.ts), which a
@@ -79,4 +79,19 @@ export function claimStateFolder(stateDir: string, { heldHere }: { heldHere: boo
   if (heldHere || platform === "win32") return () => {};
   try { return holdFolderForLife(stateDir, "shared"); }
   catch (error) { throw busy(stateDir, error); }
+}
+
+/**
+ * What a process that starts a server checks of the app state folder before its first write there (the launch plan the
+ * Rust launcher runs, the TypeScript supervisor): the server's own check (claimStateFolder), its lease let go of at once.
+ * A parent holds no lease for its life, as the server it starts may hold the folder for herdr-core. Returns why the
+ * folder cannot be used, said as the server says it, or null.
+ */
+export function stateFolderRefusal(stateDir: string, platform: NodeJS.Platform = process.platform): string | null {
+  try { claimStateFolder(stateDir, { heldHere: false }, platform)(); }
+  catch (error) {
+    if (error instanceof StateFolderRefusal) return `Ovis cannot start: ${error.message}.`;
+    throw error;
+  }
+  return null;
 }

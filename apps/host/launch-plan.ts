@@ -20,6 +20,7 @@ import { COMPILED, ENTRIES, ROOT } from "./platform/entries.ts";
 import { restoreRuntime } from "./herdr-core/runtime-file.ts";
 import { herdrSocketPath } from "./herdr/client.ts";
 import { profileFolderRefusal } from "./platform/profile-marker.ts";
+import { stateFolderRefusal } from "./platform/state-folder.ts";
 import { defaultStateDir, updateStateDir } from "./platform/update-state.ts";
 import { installedBinaryAt, pluginBinaryOf, Updater } from "./services/updates/updater.ts";
 
@@ -55,6 +56,9 @@ export async function launchPlan(env: Env = process.env, platform: NodeJS.Platfo
   const marked = profileFolderRefusal(resolve(defaultStateDir(env, supervisor)));
   if (marked !== null) return marked;
   const appStateDir = resolve(defaultStateDir(env, supervisor));
+  // the server's own check of the folder, before this plan or the launcher writes anything there (its lock first)
+  const refused = stateFolderRefusal(appStateDir, platform);
+  if (refused !== null) return refused;
   const stateDir = updateStateDir(root, port, appStateDir);
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const pluginRoot = env["HERDR_PLUGIN_ROOT"];
