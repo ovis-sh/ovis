@@ -301,4 +301,19 @@ describe("a PC's registry refusal past host detection", () => {
     } as unknown as SshConnection;
     expect(await detectHost(ssh).then(() => "detected", (error: Error) => error.message)).toBe(registryUnsafe(path));
   });
+
+  it("keeps a POSIX PC's refused home folder, never trying the Windows shell of a PC that answers both", async () => {
+    const { home } = pc();
+    chmodSync(home, 0o775);
+    let windowsAsked = false;
+    const ssh = {
+      run: async (script: string) => (await Bun.$`sh -c ${script}`.env({ ...process.env, HOME: home }).nothrow().text()),
+      // a PC whose Windows shell answers too, with a registry of its own it would read
+      runPowerShell: async () => { windowsAsked = true; return ["Windows", "AMD64", "C:\\Users\\u", "C:\\Users\\u\\AppData\\Roaming", "", "C:\\Users\\u\\AppData\\Local", "", ""].join("\n"); },
+    } as unknown as SshConnection;
+    try {
+      expect(await detectHost(ssh).then(() => "detected", (error: Error) => error.message)).toBe(homeUnsafe(home));
+      expect(windowsAsked).toBe(false);
+    } finally { chmodSync(home, 0o700); }
+  });
 });

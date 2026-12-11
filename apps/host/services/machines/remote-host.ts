@@ -597,15 +597,16 @@ export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice"
  */
 export async function detectHost(ssh: SshConnection, session?: string, socket?: string): Promise<{ host: RemoteHost; inspection: HostInspection }> {
   let posixError: unknown;
-  // a registry refused on either kind of PC is that PC's answer, its path the one to fix: never hidden behind the other's error
+  // a permission refusal on either kind of PC (its home folder, or a registry path) is that PC's answer, its path the one
+  // to fix: final, never hidden behind the other shell's answer or error
   try { return { host: posixHost, inspection: await posixHost.inspect(ssh, session, socket) }; }
   catch (error) {
-    if (error instanceof RegistryUnsafe) throw error;
+    if (error instanceof RegistryUnsafe || error instanceof HomeUnsafe) throw error;
     posixError = error;
   }
   try { return { host: windowsHost, inspection: await windowsHost.inspect(ssh, session) }; }
   catch (error) {
-    if (error instanceof RegistryUnsafe) throw error;
+    if (error instanceof RegistryUnsafe || error instanceof HomeUnsafe) throw error;
     if (error instanceof Error && error.message === UNSUPPORTED_HOST) throw error;
     throw posixError instanceof Error ? posixError : new Error(String(posixError));
   }
