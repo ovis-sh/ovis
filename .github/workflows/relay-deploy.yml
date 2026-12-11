@@ -5,7 +5,7 @@ name: Relay deploy
 on:
   push:
     branches: [main]
-    paths: ['apps/relay/**', 'packages/crypto/relay-server-proof.ts', 'packages/protocol/relay-pass.ts', 'scripts/with-relay-build-layout.ts', 'package.json', 'bun.lock', '.github/workflows/relay-deploy.yml', 'scripts/relay-deploy-fingerprint.ts', 'scripts/source-scan.ts', 'tsconfig.json', 'apps/relay/tsconfig.json']
+    paths: ['apps/relay/**', 'packages/crypto/relay-server-proof.ts', 'packages/protocol/relay-pass.ts', 'scripts/with-relay-build-layout.ts', 'package.json', 'bun.lock', '.github/workflows/relay-deploy.yml', 'scripts/relay-deploy-fingerprint.ts', 'scripts/source-scan.ts', 'tsconfig.json']
   workflow_dispatch:
 permissions:
   contents: read

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { DEPLOY_JOB, DEPLOY_STEP, RECEIPT_LINE, UNCOVERED, WORKFLOW, checkoutInputs, compareWith, decide, decideSafely, deployCommand, fingerprint, production, productionSettings, type DeployStep, type Inputs, type Pages } from "./relay-deploy-fingerprint.ts";
+import { DEPLOY_JOB, DEPLOY_STEP, RECEIPT_LINE, WORKFLOW, checkoutInputs, compareWith, decide, decideSafely, deployCommand, fingerprint, production, productionSettings, type DeployStep, type Inputs, type Pages } from "./relay-deploy-fingerprint.ts";
 import { parseWorkflow } from "./shell-workflow-rules.ts";
 
 const repo = join(import.meta.dir, "..");
@@ -82,7 +82,7 @@ describe("the deploy decision against the newest receipt", () => {
 
   it("asks for approval when the comparison cannot finish", async () => {
     expect(await decideSafely(async () => { throw new Error("GitHub did not answer"); })).toEqual({ deploy: true, reason: "could not compare, so asking for approval: GitHub did not answer" });
-    for (const key of UNCOVERED) {
+    for (const key of ["assets", "site", "build", "alias", "rules", "tsconfig", "find_additional_modules", "base_dir", "no_bundle"]) {
       await expect(fingerprint({ ...base, toml: `${key} = "x"\n${base.toml}` })).rejects.toThrow(`sets ${key}`);
     }
     expect(() => deployCommand(base.workflow.replaceAll(/wrangler@\d+\.\d+\.\d+/g, "wrangler"))).toThrow("pinned wrangler");
