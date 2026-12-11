@@ -158,6 +158,13 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     expect(await read(home, shims(home, { awk: "echo nfs4" }))).toBe(homeUnsafe(home));
   });
 
+  it.skipIf(process.platform !== "darwin")("refuses a path whose ls -led fails, whatever it printed", async () => {
+    const { home } = pc();
+    // ls prints a clean listing, then fails
+    const shimmed = shims(home, { ls: 'case "$1" in -led) /bin/ls "$@"; exit 1;; *) exec /bin/ls "$@";; esac' });
+    expect(await read(home, shimmed)).toBe(homeUnsafe(home));
+  });
+
   it.skipIf(process.platform !== "darwin")("refuses an ACL entry that allows another account anything, and nothing else on macOS", async () => {
     const allowed = pc();
     await Bun.$`chmod +a ${"group:everyone allow write"} ${allowed.file}`;
@@ -232,6 +239,10 @@ describe("a macOS ACL, read from ls -led as macOS prints it", () => {
     ["a refused entry among safe ones", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 multi\n 0: group:everyone deny delete\n 1: group:everyone allow read\n 2: group:staff allow append", "refused"],
     ["a line that is not an entry", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 odd\n 0: something unexpected here", "refused"],
     ["no listing at all (ls failed)", "", "refused"],
+    ["an allow of a right macOS does not name", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 odd\n 0: group:everyone allow frobnicate", "refused"],
+    ["a deny of a right macOS does not name", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 odd\n 0: group:everyone deny frobnicate", "refused"],
+    ["an allow of reading, listing, searching and executing to everyone", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 dir\n 0: group:everyone allow list,search,read,execute,readattr,readextattr,readsecurity", "safe"],
+    ["a first line that is not one ls -l prints", "something else entirely\n 0: group:everyone deny delete", "refused"],
   ];
   for (const [name, listing, verdict] of listings) it(`takes ${name} for ${verdict}`, async () => {
     const judged = await Bun.$`awk ${MACOS_ACL} < ${new Response(listing ? `${listing}\n` : "")}`.nothrow().quiet();
