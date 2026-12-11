@@ -52,7 +52,7 @@ function stateDir(): string {
 
 function makeManager(options: { dir?: string; now?: () => number; relaySocket?: (url: string) => RelaySocket; serverId?: () => string | undefined; push?: Partial<PushService> } = {}) {
   const dir = options.dir ?? stateDir();
-  const manager = new MachineManager(dir, (options.push ?? {}) as PushService, {} as CompletionTracker, async () => { throw new Error("local offline"); }, {
+  const manager = new MachineManager(dir, (options.push ?? { gone: () => {} }) as PushService, {} as CompletionTracker, async () => { throw new Error("local offline"); }, {
     ...(options.now ? { now: options.now } : {}), ...(options.relaySocket ? { relaySocket: options.relaySocket } : {}), ...(options.serverId ? { serverId: options.serverId } : {}),
   });
   ends.push(() => manager.stop());
@@ -287,6 +287,8 @@ it("ends a window open the window gave up on while its key was read, before any 
   const pc = pcEntry();
   const read = WindowRelayPcKey.open.bind(WindowRelayPcKey);
   const keyRead = spyOn(WindowRelayPcKey, "open").mockImplementation(async (offer: RelayOffer, key: string, direct: readonly string[]) => {
+    // the open is under way (openingWindowPcs) only once its first await returned
+    await Promise.resolve();
     manager.closeAccountPc(pc.server_id);
     return read(offer, key, direct);
   });
@@ -699,8 +701,7 @@ it("leaves no PC, key or open tunnel behind when a relay PC's registration canno
   mkdirSync(join(dir, "machines.json"));
   const pc = pcEntry();
   let events = 0;
-  manager.subscribe(() => { events++; });
-  events = 0;
+  manager.subscribe((event) => { if (event.type === "machines" && event.machines.some((machine) => machine.kind === "relay")) events++; });
   expect(await failureOf(manager.addRelay(linkOf(pc)))).toStartWith("This PC could not be saved (");
   expect(manager.list().some((machine) => machine.kind === "relay")).toBe(false);
   expect(inside(manager).machines.size).toBe(0);
@@ -803,7 +804,7 @@ it("adds a PC whose comparison its member allowed, and lets go of the key held f
 /** a job an SSH add reached, as setup leaves it: its PC's runtime, connection and the forward to that PC's own Ovis */
 function reachedJob(manager: MachineManager, take: () => Promise<unknown>) {
   const target = pcEntry();
-  const ssh = { live: true, connected() { return ssh.live; } };
+  const ssh = { live: true, connected() { return ssh.live; }, close() {} };
   const channel = { open: true, closed: 0, take, inspect: async () => null as unknown, close: async () => { channel.closed++; channel.open = false; } };
   const runtime = inside(manager).runtime({ id: randomUUID(), name: "Box", kind: "ssh", enabled: false, state: "connected", error: null, snapshot: null });
   runtime.ssh = ssh as unknown as SshConnection;
@@ -812,6 +813,8 @@ function reachedJob(manager: MachineManager, take: () => Promise<unknown>) {
     accountAdd: { remoteSocket: "/run/ovis/recovery.sock", reached: { channel, ssh, generation: runtime.generation, serverId: target.server_id } } } as unknown as JobState;
   const id = randomUUID();
   inside(manager).jobs.set(id, job);
+  // a job only as far as the take reads it: gone before the manager stops, so stop() cancels no half a job
+  ends.push(() => inside(manager).jobs.delete(id));
   return { id, job, runtime, ssh, channel, target };
 }
 
@@ -827,7 +830,7 @@ it("takes an account add only on the job's own connection, at the generation it 
     const other = reachedJob(manager, async () => answer);
     if (change === "phase") (other.job.public as { phase: string }).phase = "verifying";
     if (change === "generation") other.runtime.generation++;
-    if (change === "ssh") other.runtime.ssh = { connected: () => true } as unknown as SshConnection;
+    if (change === "ssh") other.runtime.ssh = { connected: () => true, close() {} } as unknown as SshConnection;
     if (change === "channel") other.channel.open = false;
     expect([change, await codeOf(manager.accountTake(other.id, other.target.server_id, "acct_1"))]).toEqual([change, change === "phase" ? "job_not_found" : "disconnected"]);
     expect([change, other.channel.closed]).toEqual([change, change === "phase" ? 0 : 1]);
