@@ -414,7 +414,7 @@ describe("runtime gates", () => {
 
   const RUNTIME_NAMED: Record<string, string> = {
     [`${host}/services/machines/runtime-move.ts`]: "the move goes from herdr to herdr-core",
-    [`${host}/services/machines/runtime-move-run.ts`]: "the move goes from herdr to herdr-core",
+    [`${host}/services/machines/runtime-move-journal.ts`]: "the move goes from herdr to herdr-core: its journal settles by the runtime it came back to",
     [`${host}/services/machines/runtime-move-service.ts`]: "the move goes from herdr to herdr-core",
     [`${host}/services/machines/prepare-run.ts`]: "a remote PC's own Ovis is taken by the runtime its identity names",
     [`${host}/panes/transcript-claude.ts`]: "the name of hc's program in an attach client's argv",
