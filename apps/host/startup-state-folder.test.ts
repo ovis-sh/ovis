@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { saveRuntime } from "./herdr-core/runtime-file.ts";
 
@@ -103,6 +103,23 @@ it.skipIf(process.platform === "win32")("exits, writing nothing through it, when
   for (const spelling of [state, `${state}/`, `${state}//`]) {
     const run = await serve({ ...env, OVIS_STATE_DIR: spelling });
     expect({ spelling, code: run.code, listened: run.listened, entries: readdirSync(target) }).toEqual({ spelling, code: 1, listened: false, entries: [] });
+  }
+}, 90_000);
+
+it.skipIf(process.platform === "win32")("exits, writing nothing anywhere, when the state folder's spelling names one folder to a lookup and another to a join", async () => {
+  const { dir, env } = pc();
+  const target = join(dir, "target");
+  const deep = join(dir, "a", "b");
+  mkdirSync(target, { mode: 0o700 });
+  mkdirSync(deep, { recursive: true, mode: 0o700 });
+  symlinkSync(deep, join(dir, "up"));
+  symlinkSync(target, join(dir, "linked"));
+  // a lookup follows `up` to a/b before its `..`, to a/state; a join drops `up/..` first, to <dir>/state. And a trailing
+  // `/.` is looked up as the folder `linked` points to, where a join names the link itself
+  for (const spelling of [`${join(dir, "up")}/../state`, `${join(dir, "linked")}/.`]) {
+    const run = await serve({ ...env, OVIS_STATE_DIR: spelling });
+    expect({ spelling, code: run.code, listened: run.listened, lookedUp: existsSync(join(dir, "a", "state")), joined: existsSync(join(dir, "state")), target: readdirSync(target) })
+      .toEqual({ spelling, code: 1, listened: false, lookedUp: false, joined: false, target: [] });
   }
 }, 90_000);
 
