@@ -33,13 +33,15 @@ describe("encodeKey", () => {
       esc: "\x1b[27u", "alt+esc": "\x1b[27;3u", "ctrl+c": "\x1b[99;5u", "C-c": "\x1b[99;5u", "alt+x": "\x1b[120;3u", "ctrl+alt+c": "\x1b[99;7u",
       "ctrl+shift+a": "\x1b[97;6u", "alt+|": "\x1b[124;3u", "shift+a": "A", x: "x",
       enter: "\r", "ctrl+enter": "\x1b[13;5u", tab: "\t", "shift+tab": "\x1b[9;2u", backspace: "\x7f", space: " ", "ctrl+space": "\x1b[32;5u",
-      up: "\x1b[A", "ctrl+up": "\x1b[1;5A", f3: "\x1bOR", "ctrl+f3": "\x1b[13;5~", pageup: "\x1b[5~",
+      up: "\x1b[A", "ctrl+up": "\x1b[1;5A", "ctrl+f3": "\x1b[13;5~", "shift+f1": "\x1b[1;2P", pageup: "\x1b[5~",
+      // kitty sends an unmodified F1-F4 as CSI, not SS3: left to hc rather than guessed
+      f1: null, f2: null, f3: null, f4: null,
     });
     table({ ...KITTY, applicationCursor: true }, { up: "\x1bOA" });
   });
 
   it("adds the shifted key a chord with shift reports when the program asked for alternate keys", () => {
-    table(CODEX, { "ctrl+c": "\x1b[99;5u", "ctrl+shift+a": "\x1b[97:65;6u", "ctrl+shift+/": null, esc: "\x1b[27u" });
+    table(CODEX, { "ctrl+c": "\x1b[99;5u", "ctrl+shift+a": "\x1b[97:65;6u", "ctrl+shift+/": null, esc: "\x1b[27u", f1: null, f4: null });
   });
 
   it("leaves to hc what it cannot type the way the program reads it", () => {

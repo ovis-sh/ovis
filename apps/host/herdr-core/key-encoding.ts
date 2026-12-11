@@ -26,7 +26,10 @@ const CURSOR: Readonly<Record<string, string>> = { up: "A", down: "B", right: "C
 const TILDE: Readonly<Record<string, number>> = {
   insert: 2, delete: 3, pageup: 5, pagedown: 6, f5: 15, f6: 17, f7: 18, f8: 19, f9: 20, f10: 21, f11: 23, f12: 24,
 };
-/** F1-F4: SS3 without modifiers, `CSI 1 ; m X` with them (kitty sends F3 as `CSI 13 ; m ~`) */
+/**
+ * F1-F4: SS3 without modifiers, `CSI 1 ; m X` with them (kitty sends F3 as `CSI 13 ; m ~`). Unmodified ones under any
+ * kitty flag are left to hc: kitty describes them in CSI form, and which one a program reads is not guessed here.
+ */
 const FUNCTION: Readonly<Record<string, string>> = { f1: "P", f2: "Q", f3: "R", f4: "S" };
 /** keys that type a control code, by kitty's number for them */
 const CONTROL: Readonly<Record<string, number>> = { esc: 27, enter: 13, tab: 9, backspace: 127, space: 32 };
@@ -76,7 +79,10 @@ export function encodeKey(name: string, modes: KeyboardModes): string | null {
   const tilde = TILDE[key.name];
   if (tilde !== undefined) return key.mods === 0 ? `\x1b[${tilde}~` : `\x1b[${tilde};${param}~`;
   const fn = FUNCTION[key.name];
-  if (fn !== undefined) return key.mods === 0 ? `\x1bO${fn}` : kitty && fn === "R" ? `\x1b[13;${param}~` : `\x1b[1;${param}${fn}`;
+  if (fn !== undefined) {
+    if (key.mods === 0) return modes.kittyFlags === 0 ? `\x1bO${fn}` : null;
+    return kitty && fn === "R" ? `\x1b[13;${param}~` : `\x1b[1;${param}${fn}`;
+  }
   if (kitty) return kittyText(key, modes.kittyFlags);
   if (key.mods !== 0 && modes.modifyOtherKeys > 0) return null;
   return legacyText(key);
