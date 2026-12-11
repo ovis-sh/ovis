@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrCoreFacts } from "../../../packages/protocol/machines.ts";
-import { chooseRuntime, runtimeLock, runtimeService, runtimeTraces } from "./runtime-choice.ts";
+import { chooseRuntime, detectRuntime, runtimeLock, runtimeService, runtimeTraces } from "./runtime-choice.ts";
 import { readSavedRuntime, restoreRuntime, saveRuntime } from "./runtime-file.ts";
 
 let cleanup = () => {};
@@ -167,6 +167,27 @@ it("tells Settings the runtime the PC's facts pick by themselves, whatever the s
   touch(join(home, ".config", "herdr", "config.toml"));
   saveRuntime(state, 7, { runtime: "herdr-core", previous: "herdr" });
   expect(await facts(env)).toMatchObject({ serving: "herdr-core", source: "saved", default_runtime: "herdr" });
+});
+
+it("starts on the saved choice without waiting for hc, and names the default only once the PC's facts are read after start", async () => {
+  const { home, state, env } = scratch();
+  // the Herdr app and no TUI: the facts ask hc --version, which answers only when the test lets it
+  mkdirSync(join(home, ".local", "share", "herdr-app"), { recursive: true });
+  saveRuntime(state, 7, { runtime: "herdr", previous: null });
+  let answer: (found: typeof core) => void = () => {};
+  const hcAnswers = new Promise<typeof core>((resolve) => { answer = resolve; });
+  let probed: (marker: "probed hc") => void = () => {};
+  const probe = new Promise<"probed hc">((resolve) => { probed = resolve; });
+  const find = () => { probed("probed hc"); return hcAnswers; };
+  const choice = await Promise.race([chooseRuntime({ stateDir: state, port: 7, env, home, platform: "linux", find }), probe]);
+  expect(choice).toMatchObject({ runtime: "herdr", source: "saved" });
+  const detection = detectRuntime({ env, home, platform: "linux", find }).then((found) => found.runtime);
+  const service = runtimeService({ stateDir: state, port: 7, serving: "herdr", source: "saved", detected: detection, env, core: () => ({ version: core.version, session: "test", running: false }), restart: () => {}, platform: "linux", managed: true, systemAppDirs: [] });
+  expect(service.facts()).toMatchObject({ serving: "herdr", source: "saved" });
+  expect(service.facts().default_runtime).toBeUndefined();
+  answer(core);
+  await detection;
+  expect(service.facts()).toMatchObject({ serving: "herdr", source: "saved", default_runtime: "herdr-core" });
 });
 
 it("takes as the default the runtime OVIS_RUNTIME names, which that server never leaves", async () => {

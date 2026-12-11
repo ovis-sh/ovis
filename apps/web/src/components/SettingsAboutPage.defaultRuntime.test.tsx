@@ -25,7 +25,8 @@ async function defaultsShown(given: HerdrRuntimeFacts): Promise<(string | null)[
       <RuntimeFacts version="0.5.16" runtime={given.serving} core={{ version: "0.1.23", session: "test", running: false }} facts={given} bootId={null} onOpenPane={() => {}} />
     </SettingsProvider>,
   );
-  return [...page.container.querySelectorAll("[data-default-runtime]")].map((element) => element.getAttribute("data-default-runtime"));
+  // a marked tag that shows nothing counts as no tag
+  return [...page.container.querySelectorAll("[data-default-runtime]")].map((element) => element.textContent === "" ? null : element.getAttribute("data-default-runtime"));
 }
 
 test("tags as the default the runtime the server says it picks by itself on this PC", async () => {
