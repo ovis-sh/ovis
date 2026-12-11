@@ -1,0 +1,31 @@
+Red run and green runs (recorded 2026-12-11 via dori heavy; no commit rewritten): the new tests on this commit's parent product code (b950b2d52), then on this commit. In the green run's 3 reruns one existing fallback test timed out once on a VM at load 50; the file alone ran 180/180 on an idle VM. A test-only release-guards change moves SSH-1's legacyRegistrations( marker to remote-host.ts with the function.
+
+--- red and green
+== RED on parent (b950b2d52)
+SyntaxError: Export named 'leftoverStopCommand' not found in module 'apps/host/services/machines/bridge-proof.ts'.
+ 0 pass
+ 1 fail
+(fail) the bridges' folders > registers in its own folder beside an older bridge still serving this socket from the old folder, leaving that one's entry and process [7.82ms]
+ 0 pass
+ 1 fail
+(fail) installing Ovis on a PC over SSH > says in plain words why it cannot install when an older Ovis registered only in the old folder runs there, and installs nothing [4.33ms]
+(pass) installing Ovis on a PC over SSH > never takes the old folder's entry for a slot that advertised the channel [0.42ms]
+ 1 pass
+ 1 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 1 fail
+ 398 pass
+(fail) the protected channel's fallback for bridges too old for it > refuses a registration without the channel once the PC's bridge has opened it, after a restart too, and sends it nothing [5000.57ms]
+ 0 fail
+ 1569 pass
+EXIT 0
+
+--- the fallback file, 10 runs
+ 17:13:10 up 1 day,  7:43,  0 user,  load average: 0.16, 0.98, 1.92
+      1  0 fail
+      1  180 pass
+EXIT 0
