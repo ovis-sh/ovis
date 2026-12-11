@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BridgeDescriptor } from "./bridge.ts";
@@ -183,6 +183,38 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
   });
 });
 
+describe.skipIf(process.platform === "win32")("starting a bridge only into a bridges folder of the account's own (#6427)", () => {
+  /** posixHost.start on a PC whose home is `home`, as setup starts a bridge there: its answer, or the refusal */
+  const start = (home: string) => posixHost.start(ssh(home), { session: undefined, herdrPath: "/bin/true", inspection: { home, registryDir: join(home, ".ovis", "bridges"), platform: process.platform === "darwin" ? "darwin-arm64" : "linux-x64" }, herdr_socket: undefined, start_new_herdr: false } as never).then(() => "started", (error: Error) => error.message);
+
+  it("refuses a bridges folder that is a link, and writes nothing through it", async () => {
+    const { home, bridges } = pc();
+    const elsewhere = join(home, "elsewhere");
+    mkdirSync(elsewhere, { mode: 0o700 });
+    rmSync(bridges, { recursive: true });
+    symlinkSync(elsewhere, bridges);
+    expect(await start(home)).toBe(registryUnsafe(bridges));
+    expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
+  it("refuses a bridges folder another account could write, and writes nothing in it", async () => {
+    const { home, bridges, file } = pc();
+    rmSync(file);
+    chmodSync(bridges, 0o770);
+    expect(await start(home)).toBe(registryUnsafe(bridges));
+    expect(readdirSync(bridges)).toEqual([]);
+  });
+
+  it("makes a missing ~/.ovis and bridges folder the account's own, and logs there", async () => {
+    const { home, ovis } = pc();
+    rmSync(ovis, { recursive: true });
+    expect(await start(home)).toBe("started");
+    const log = join(ovis, "bridges", "bridge.log");
+    // the bridge's start runs in the background: its log is opened by the shell before that returns
+    expect([statSync(ovis).mode & 0o777, statSync(join(ovis, "bridges")).mode & 0o777, existsSync(log)]).toEqual([0o700, 0o700, true]);
+  });
+});
+
 describe("a macOS ACL, read from ls -led as macOS prints it", () => {
   // each listing as ls -led printed it on a Mac (macOS 27.0.1), owner ea
   const listings: [string, string, "safe" | "refused"][] = [
@@ -213,6 +245,19 @@ describe("a Windows PC's inspect, as SshConnection sends it", () => {
     let command = "";
     spyOn(ssh as unknown as { exec(args: string[]): Promise<string> }, "exec").mockImplementation(async (args: string[]) => { command = args.at(-1)!; return ""; });
     await windowsHost.inspect(ssh, undefined).catch(() => undefined);
+    expect(command.startsWith("powershell ")).toBe(true);
+    expect(command.length).toBeLessThan(8191);
+  });
+});
+
+describe("a Windows PC's bridge start, as SshConnection sends it", () => {
+  it("fits on cmd.exe's command line (8191 characters), its folder checks included", async () => {
+    const ssh = new SshConnection({ destination: "windows-pc" }, mkdtempSync(join(tmpdir(), "ovis-start-")));
+    let command = "";
+    spyOn(ssh as unknown as { exec(args: string[]): Promise<string> }, "exec").mockImplementation(async (args: string[]) => { command = args.at(-1)!; return ""; });
+    // a long profile name, as some accounts have
+    const home = "C:\\Users\\a-rather-long-account-name";
+    await windowsHost.start(ssh, { session: "work", herdrPath: "C:\\Users\\a-rather-long-account-name\\AppData\\Local\\Programs\\Herdr\\bin\\herdr.exe", inspection: { home, platform: "win32-x64", runtimeDir: `${home}\\AppData\\Local\\herdr-web-ui\\remote-v61` }, headless: true } as never);
     expect(command.startsWith("powershell ")).toBe(true);
     expect(command.length).toBeLessThan(8191);
   });

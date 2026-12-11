@@ -328,6 +328,30 @@ it.skipIf(!onWindows)("reads this account's own profile folder as Windows sets i
   }
 }, 30_000);
 
+it.skipIf(!onWindows)("starts a bridge only into a bridges folder of the account's own, writing nothing into one that is not (#6427)", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-start-")));
+  const run = (script: string) => Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env({ ...process.env, USERPROFILE: home }).nothrow().text();
+  const start = () => windowsHost.start({ runPowerShell: run } as unknown as SshConnection, { session: undefined, herdrPath: "C:\\none\\herdr.exe", inspection: { home, platform: "win32-x64", runtimeDir: join(home, "no-runtime") }, headless: true } as never).then(() => "started", (error: Error) => error.message);
+  try {
+    const elsewhere = join(home, "elsewhere");
+    mkdirSync(join(home, ".ovis"), { recursive: true });
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, join(home, ".ovis", "bridges"), "junction");
+    expect(await start()).toContain(`at ${join(home, ".ovis", "bridges")} `);
+    expect(readdirSync(elsewhere)).toEqual([]);
+    rmSync(join(home, ".ovis", "bridges"));
+    // one another account may read
+    const bridges = join(home, ".ovis", "bridges");
+    mkdirSync(bridges);
+    const guest = (await run("(Get-LocalUser | Where-Object { $_.SID.Value -like '*-501' }).SID.Value")).trim();
+    await Bun.$`icacls ${bridges} /grant ${`*${guest}:(R)`}`.quiet();
+    expect(await start()).toContain(`at ${bridges} `);
+    expect(readdirSync(bridges)).toEqual([]);
+  } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+}, 30_000);
+
 it.skipIf(!onWindows)("refuses a ~\\.ovis that is a junction, creating nothing where it points", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-junction-")));
   try {
