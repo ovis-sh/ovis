@@ -9,7 +9,7 @@ import type { ConfirmProof, DeviceStoreState, KeptOut } from "./devices.ts";
 /** What the admission group asks of the DeviceStore it belongs to: read at each call, so a spy on the store still binds. */
 export interface AdmissionPorts {
   /** this PC's account state (DeviceStore.pc), a field the store sets once as it is made */
-  pc(): Pick<PcAccountState, "account" | "admit" | "bind" | "first" | "setOthersEver" | "unwritten"> | null;
+  pc(): Pick<PcAccountState, "admit" | "first"> | null;
   joinedRows(): Pick<AccountRowSource, "account" | "row" | "rowsByKey"> | null;
   accountError(): string | null;
   failsClosed(): boolean;
@@ -31,10 +31,10 @@ export interface AdmissionPorts {
 }
 
 /**
- * The admission and sign-in checks of DeviceStore (G3, P22, S19, T13, T67): the admission guard, who may speak for a row
- * and which members still get in, vouched peer PC sessions, who may revoke whom, a list read's members, the binding a
- * first link writes with its row, the number a row admitted now carries, and the account approvers. It reads and
- * writes the store's own state object, through the one field it names; the store's members delegate here.
+ * The admission and sign-in checks of DeviceStore (G3, P22, S19, T67): the admission guard, who may speak for a row
+ * and which members still get in, vouched peer PC sessions, who may revoke whom, a list read's members, the number a
+ * row admitted now carries, and the account approvers; a first link's binding is the linking group's (device-linking.ts).
+ * It reads and writes the store's own state object, through the one field it names; the store's members delegate here.
  */
 export class DeviceAdmission {
   constructor(private readonly state: Pick<DeviceStoreState, "devices">, private readonly ports: AdmissionPorts) {}
@@ -146,41 +146,6 @@ export class DeviceAdmission {
     if (!gone.length) return;
     const joined = gone.flatMap(row => row.relay_public_key ? this.ports.joinedRows()?.rowsByKey(row.relay_public_key).map(item => item.id) ?? [] : []);
     this.ports.dropBeforeWrite(gone, "pc", { ids: joined, reason: "list" });
-  }
-
-  /**
-   * Writes `write` (the row of a link) with the binding of a PC in no account in the same turn, binding first: a row
-   * that is not written takes its binding back (T13, T59).
-   */
-  bindingWith<T>(account: string, key: string, write: () => T): T {
-    if (this.ports.pc() === null) return write();
-    if (this.ports.pc()!.account() !== null) {
-      const result = write();
-      // a key other than the one that bound the PC joined it: the PC has had other devices, for good (T67, H2)
-      if (this.ports.pc()!.first()?.key !== key) this.ports.pc()!.setOthersEver();
-      return result;
-    }
-    const { commit, takeBack } = this.ports.pc()!.bind(account, key);
-    const onDisk = () => this.state.devices.some((d) => d.relay_public_key === key && d.account === account);
-    let result: T;
-    try { result = write(); } catch (error) {
-      // a failure after the row reached the disk takes nothing back: the admission is durable (T13)
-      if (!onDisk()) {
-        try { takeBack(); } catch (left) { console.error(`[devices] the binding of a link that was not written could not be taken back: ${left instanceof Error ? left.message : String(left)}`); }
-        throw error;
-      }
-      this.commitBinding(commit);
-      throw error;
-    }
-    this.commitBinding(commit);
-    return result;
-  }
-
-  /** The binding of a first link whose row is on disk stands; one that cannot be marked so leaves the PC strict (S19). */
-  private commitBinding(commit: () => void): void {
-    // the row is on disk but its binding cannot be made to stand: the PC fails closed and the link is no success; the
-    // next start finds the binding pending beside its row and makes it stand (settlePending)
-    try { commit(); } catch (error) { this.ports.pc()?.unwritten(error); throw error; }
   }
 
   /** The origin a row admitted now carries; none while the release flag is off. Every path is `remote` until a key confirm on this PC's screen exists (P22). */
