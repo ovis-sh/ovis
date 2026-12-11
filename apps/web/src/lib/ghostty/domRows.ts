@@ -410,6 +410,8 @@ export function createDomRows(
         if (dirty.has(y) || !rowEls[y]) continue;
         const runs = row(y);
         if (!runs) continue;
+        // kept, as a frame's rows are: a later selection or restyle draws this row again from them
+        rowRuns[y] = runs;
         paintRow(y, runs, selection);
         repainted = true;
       }
