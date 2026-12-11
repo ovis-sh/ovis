@@ -185,6 +185,6 @@ describe("legacy herdr", () => {
     expect(legacyMentions(".github/workflows/x.ps1", "bun .\\herdr\\legacy\\socket.ts", stems)).toHaveLength(1);
     expect(legacyMentions(".github/workflows/x.ps1", "bun .\\legacy\\socket", stems)).toHaveLength(1);
     expect(legacyMentions("package.json", `"x": "bun -e 'import(\\"${subpath}\\")'"`, stems)).toHaveLength(1);
-    expect(legacyMentions(".github/workflows/x.yml", "run: bun scripts/legacy-env.ts && bun socket.ts", stems)).toHaveLength(0);
+    expect(legacyMentions(".github/workflows/x.yml", "run: bun tools/legacy-env.ts && bun socket.ts", stems)).toHaveLength(0);
   });
 });
