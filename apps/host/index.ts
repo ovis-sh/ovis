@@ -14,6 +14,7 @@ import { OrderSequence } from "./platform/order-sequence.ts";
 import { readHerdrProfiles } from "./services/machines/herdr-profiles.ts";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { recordDesktopListener } from "./services/desktop-listener.ts";
+import { serverUrl } from "./herdr-core/core-lock.ts";
 import { appBuild } from "./services/updates/app-revision.ts";
 import { dirname, join } from "node:path";
 import type { PendingMessage, SessionSnapshot } from "../../packages/protocol/protocol.ts";
@@ -40,7 +41,7 @@ import { agentCatalogFor } from "./routes/agent-catalog-routes.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-catalog.ts";
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
-import { coreConnection, coreHistoryBudget, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, runtime, type RuntimeAgents, setRuntime, startRuntime } from "./herdr-core/runtime.ts";
+import { coreConnection, coreHistoryBudget, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, runtime, type RuntimeAgents, setRuntime, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
 import { platformProcesses, ResumeReports } from "./agents/resume-report.ts";
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "./agents/opencode/opencode.ts";
 import { processEnvironment } from "./agents/letta/letta-store.ts";
@@ -72,7 +73,7 @@ import { PcAccountState } from "./account/pc-binding.ts";
 import { savedServerId } from "./relay/identity.ts";
 import { snapshotPorts } from "./account/snapshot-ports.ts";
 import { mergeLocalRevokes, migrateAccountState } from "./account/legacy-state.ts";
-import { claimStateFolder, realStateDirectory, refuseDotSegments, stateFolderEntry } from "./platform/state-folder.ts";
+import { claimStateFolder, realStateDirectory, refuseStateSettings, stateFolderEntry } from "./platform/state-folder.ts";
 import { deviceStoreRows } from "./account/device-store-rows.ts";
 import { mergeAccountState } from "./account/account-merge.ts";
 import { AccountMove } from "./account/account-move.ts";
@@ -559,7 +560,7 @@ export function createServer(
   if (ipv6Loopback) {
     try {
       ipv6 = Bun.serve<SocketData>({
-        hostname: "::1", port: server.port, maxRequestBodySize: BUN_BODY_CEILING,
+        hostname: "::1", port: server.port!, maxRequestBodySize: BUN_BODY_CEILING,
         fetch: (request, bunServer) => handleRequest(request, socketContext(bunServer)),
         websocket: core.websocket,
       });
@@ -805,7 +806,20 @@ export function createServer(
   };
 }
 
+/**
+ * The server, from any entry (this file run, or the compiled CLI's `serve`). Whatever fails once its herdr-core runtime
+ * started, the runtime is ended in order first (its record cleared, the core's lock let go of last), and the start's own
+ * failure is still what the caller is told.
+ */
 export async function serve(): Promise<void> {
+  try { await startServing(); }
+  catch (error) {
+    await stopServedRuntime().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly after a failed start:", stopError));
+    throw error;
+  }
+}
+
+async function startServing(): Promise<void> {
   // before anything is spawned, so no child holds the desktop app's channel
   const desktopOwnerFd = takeDesktopOwnerFd(process.argv);
   const profile = process.env["OVIS_PROFILE"] === "machine";
@@ -829,14 +843,11 @@ export async function serve(): Promise<void> {
     console.log(machineHerdrBinary());
     if (process.env["OVIS_TOKEN"]) console.log(`OVIS_TOKEN is not used by the machine profile: this account's programs reach it on ${ownership.socket}, and its port tells anyone only that it is alive.`);
   } else {
-    // with no OVIS_STATE_DIR, XDG_CONFIG_HOME names the state folder: its dot segments are refused before defaultStateDir's
-    // join drops them, and an XDG_CONFIG_HOME an OVIS_STATE_DIR leaves unused is not looked at
-    if (!process.env["OVIS_STATE_DIR"]) {
-      try { refuseDotSegments(process.env["XDG_CONFIG_HOME"] ?? "", "XDG_CONFIG_HOME"); }
-      catch (err) {
-        console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
-        process.exit(1);
-      }
+    // the settings that name the state folder, checked before defaultStateDir's join drops what they hold
+    try { refuseStateSettings(process.env); }
+    catch (err) {
+      console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
+      process.exit(1);
     }
     // a folder a machine profile marked is its own, with or without the preview, before anything reads, moves or writes it
     const refusal = profileFolderRefusal(defaultStateDir());
@@ -904,7 +915,7 @@ export async function serve(): Promise<void> {
   const markedSince = profile ? null : profileFolderRefusal(stateDir);
   if (markedSince !== null) {
     console.error(markedSince);
-    void herdrCore?.stop();
+    await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
     process.exit(1);
   }
   // the folder this server writes to from here on (telemetry.json first), checked as it is now, whichever runtime it
@@ -914,7 +925,7 @@ export async function serve(): Promise<void> {
     try { claimStateFolder(stateDir, { heldHere: herdrCore?.held ?? false }); }
     catch (err) {
       console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
-      void herdrCore?.stop();
+      await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
       process.exit(1);
     }
   }
@@ -949,7 +960,7 @@ export async function serve(): Promise<void> {
   } catch (err) {
     if (err instanceof ProfileFolderError) {
       console.error(err.message);
-      void herdrCore?.stop();
+      await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
       process.exit(1);
     }
     const { code, syscall } = err as { code?: string; syscall?: string };
@@ -968,7 +979,7 @@ export async function serve(): Promise<void> {
         ? "this PC has no such address; try HOST=127.0.0.1"
         : "the port needs permission; try a PORT above 1024";
     console.error(`Ovis cannot listen on ${host}:${port}: ${reason}.`);
-    void herdrCore?.stop();
+    await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
     process.exit(1);
   }
   let clearDesktopListener: (() => void) | undefined;
@@ -1003,6 +1014,8 @@ export async function serve(): Promise<void> {
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
   if (process.env["OVIS_MANAGED"] === "1") process.on("disconnect", shutdown);
+  // where to open this server, named before it says it listens: a second server this core refuses names it
+  await herdrCore?.listening(serverUrl(instance.hostname, instance.port));
   console.log(`Ovis listening on http://${instance.hostname}:${instance.port}`);
   if (instance.lanHttps) {
     const { port, addresses, sha256 } = instance.lanHttps;

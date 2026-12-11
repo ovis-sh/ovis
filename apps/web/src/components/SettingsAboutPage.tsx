@@ -54,7 +54,7 @@ function PluginsGroup() {
  * the PC's terminal runtime (herdr TUI or the Herdr app's core) and its move: Settings → PCs. `restoreScreen`: this PC's
  * own core takes hc's restore_screen (packages/protocol/machines.ts HerdrIdentity), offered as a switch under it
  */
-export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts, bootId, onServerRestarted, onOpenPane, restoreScreen = false }: { title?: string; version: string | null; runtime: "herdr" | "herdr-core" | null; core: HerdrCoreFacts | null; facts: HerdrRuntimeFacts | null; bootId: string | null; onServerRestarted?: () => void; onOpenPane: (machineId: string, paneId: string) => void; restoreScreen?: boolean }) {
+export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts, bootId, onServerRestarted, onOpenPane, restoreScreen = false }: { title?: string; version: string | null; runtime: "herdr" | "herdr-core" | null; core: HerdrCoreFacts | null; facts: HerdrRuntimeFacts | null; bootId: string | null; onServerRestarted?: (() => void) | undefined; onOpenPane: (machineId: string, paneId: string) => void; restoreScreen?: boolean }) {
   const t = useT();
   const { settings, update } = useSettings();
   // the runtime the switch confirm asks about: the row's target, or herdr-core from the move's plan, whose page facts
@@ -133,6 +133,8 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
       {onCore && restoreScreen && <SettingsRow label={t("Keep the last screen")} icon={History} description={t("When a crash stops the terminals, each comes back as a shell under what it showed. The Herdr app's setting too.")} reset={["restoreLostScreen"]}>
         <Toggle label={t("Keep the last screen")} checked={settings.restoreLostScreen} onChange={(restoreLostScreen) => update({ restoreLostScreen })} />
       </SettingsRow>}
+      {onCore && core?.newer_waiting === true && <p className="settings-item settings-hint" data-newer-hc>{t("A newer terminal engine is installed; it will be used the next time the engine starts.")}</p>}
+      {onCore && core?.login_env_missing === true && <p className="settings-item settings-hint" data-login-env>{t("Terminals pick up your login environment the next time the engine starts.")}</p>}
       {hint && <p className="settings-item settings-hint">{hint}</p>}
       {move.dialog}
       {confirming !== null && (

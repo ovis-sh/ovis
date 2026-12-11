@@ -25,7 +25,7 @@ export function normalizeLabel(value: unknown, fallback: string): string {
 /** What the enrollment group asks of the DeviceStore it belongs to: read at each call, so a spy on the store still binds. */
 export interface EnrollmentPorts {
   /** this PC's account state (DeviceStore.pc), a field the store sets once as it is made */
-  pc(): Pick<PcAccountState, "admit" | "binding" | "first" | "serviceStep2Off" | "setOthersEver"> | null;
+  pc(): Pick<PcAccountState, "admit" | "first" | "setOthersEver"> | null;
   joinedRows(): Pick<AccountRowSource, "removeRows" | "rowsByKey"> | null;
   /** the admission guard (DeviceStore.admits), asked again in the commit turn */
   admits(key: string | undefined, confirm?: ConfirmProof, options?: { pairingHere?: boolean }): boolean;
@@ -142,11 +142,8 @@ export class DeviceEnrollment {
     if (this.state.pending?.memberRequired && (startedBy === null || !this.ports.isAccountApprover(startedBy))) return null;
     const token = randomBytes(32).toString("hex");
     const created_at = new Date(now).toISOString();
-    // An owner-issued local code during service opt-out pairs a cookie, never a Step-2 key.
-    const offBinding = this.state.pending?.ownPc === true && !this.state.pending.remote && this.ports.pc()?.serviceStep2Off()
-      ? this.ports.pc()!.binding()?.bind_id : undefined;
     const device: StoredDevice = { id: randomBytes(8).toString("hex"), label, role, ...(kind === undefined ? {} : { kind }), token_hash: hash(token), created_at,
-      last_seen_at: null, ...(offBinding === undefined ? {} : { off_pair_binding: offBinding }) };
+      last_seen_at: null };
     if (!this.ports.gated()) {
       this.ports.voidPending();
       this.state.unconfirmedFirstPairs.push({ device, expires: now + CODE_TTL_MS, origin });
@@ -280,8 +277,9 @@ export class DeviceEnrollment {
    * device `addedBy` through the relay. No code is spent. `admit` as in pairRelay: asked last and only for
    * a key new to this PC, false makes no device and counts no failure.
    */
-  pairRelayApproved(label: string, publicKey: string, approval: { path: PairingPath; addedBy?: string; id?: string; kind?: DeviceKind }, now = Date.now(), admit?: () => boolean): { device: DeviceMatch } | null {
-    const pairingHere = approval.addedBy === undefined;
+  pairRelayApproved(label: string, publicKey: string, approval: { path: PairingPath; addedBy?: string; vouchedIn?: string; id?: string; kind?: DeviceKind }, now = Date.now(), admit?: () => boolean): { device: DeviceMatch } | null {
+    // another PC of the account is let in on the account's word, never as a pairing approved on this PC itself
+    const pairingHere = approval.addedBy === undefined && approval.path !== "vouched";
     if (!this.ports.admits(publicKey, undefined, { pairingHere })) return null;
     this.ports.assertRelayPairing(approval.path, now);
     if (!isRelayPublicKey(publicKey)) { this.ports.noteRelayFailure(approval.path, now); return null; }
@@ -289,7 +287,9 @@ export class DeviceEnrollment {
     const pcApproval = approval.addedBy !== undefined && approval.path === "code" && this.ports.isPcPairingApprover(approval.addedBy);
     if (approval.addedBy !== undefined && !pcApproval && !this.ports.isAccountApprover(approval.addedBy)) { this.ports.noteRelayFailure(approval.path, now); return null; }
     // Approvals from afar never take a tombstoned key.
-    if (approval.addedBy !== undefined && (this.ports.accountError() !== null || this.ports.isTombstoned(publicKey))) { this.ports.noteRelayFailure(approval.path, now); return null; }
+    if (!pairingHere && (this.ports.accountError() !== null || this.ports.isTombstoned(publicKey))) { this.ports.noteRelayFailure(approval.path, now); return null; }
+    // a PC vouched for joins in the account whose admission let it in, never in one this PC moved to since
+    if (approval.vouchedIn !== undefined && approval.vouchedIn !== this.ports.account()) { this.ports.noteRelayFailure(approval.path, now); return null; }
     const listed = approval.addedBy === undefined ? undefined : this.ports.joinedRows()?.rowsByKey(publicKey)[0];
     if (approval.addedBy !== undefined && !pcApproval && approval.path !== "vouched" && !this.ports.listedKey(publicKey)) return null;
     const id = approval.id ?? listed?.id;
@@ -302,14 +302,16 @@ export class DeviceEnrollment {
       : id !== undefined && this.ports.has(id);
     if (collision) { this.ports.noteRelayFailure(approval.path, now); return null; }
     if (admit && this.isNewKey(publicKey) && !admit()) return null;
-    // another PC of the account's server only watches here (docs/account.md, "Adding a PC of your account"): it is one row for
+    // another PC of the account's server only watches here: it is one row for
     // every device of that PC, and a Revoke or block of one of them here cannot reach it through that PC
     const role = approval.path === "vouched" ? "watch" : "drive";
-    const paired = this.enrollRelay(label, publicKey, now, false, { addedBy: approval.addedBy, approvedIn: approval.addedBy === undefined ? undefined : this.ports.approverAccount(approval.addedBy) ?? undefined, digits: true, pairingHere, role, kind: approval.path === "vouched" ? "computer" : approval.kind }, id);
+    const paired = this.enrollRelay(label, publicKey, now, false, { addedBy: approval.addedBy,
+      // the account behind the row: its approving member's, or for a PC vouched for, the account whose admission let it in
+      approvedIn: approval.addedBy !== undefined ? this.ports.approverAccount(approval.addedBy) ?? undefined : approval.path === "vouched" ? approval.vouchedIn : undefined, digits: true, pairingHere, role, kind: approval.path === "vouched" ? "computer" : approval.kind }, id);
     if (paired === null) return null;
     // written after the row, so a stop between the two leaves a row newer than its tombstone: the next start ends that
     // Revoke (finishInterruptedWrites)
-    if (approval.addedBy === undefined) this.ports.clearTombstone(publicKey);
+    if (pairingHere) this.ports.clearTombstone(publicKey);
     return paired;
   }
 
@@ -333,8 +335,9 @@ export class DeviceEnrollment {
       // PAIR authenticates this relay session too, so the device is seen as it pairs.
       created_at: new Date(now).toISOString(), last_seen_at: new Date(now).toISOString(),
       ...(addedBy === undefined ? {} : { added_by: addedBy }),
-      // what a later link reads to tell a member's approval from a code a device outside the account started
-      ...(addedBy !== undefined && approvedIn !== undefined ? { member_approved_in: approvedIn } : {}),
+      // what a later link reads to tell a member's approval from a code a device outside the account started; on a PC the
+      // account vouched for, with no member named, it is the account's word alone (device-registry.ts pairedHere)
+      ...(approvedIn !== undefined ? { member_approved_in: approvedIn } : {}),
     };
     // A member vouched for a PC after server proof and digit comparison, not for a device key on the snapshot.
     // Keep that provenance across AUTH and restart. Only the vouched-PC path issues a watch row here.
