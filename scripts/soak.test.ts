@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { recordOf } from "./flake-runs.ts";
 import { sightingsOf } from "./flake-ledger.ts";
 import { activeRuns, activity, ciJobs, decide, dispatchTick, toCancel, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MIN_IDLE, MIN_IDLE_BUSY, parseHeartbeat, preempted, QUEUE_WAIT_S, queueWaiting, type Activity } from "./soak-dispatch.ts";
-import { PARTS, seedRecord, stepOf, TUI_SEEDED, uiSuites, ZOOM_COPIES, zoomDir, zoomLanes, ZOOM_SCRIPT } from "./soak-part.ts";
+import { PARTS, seedRecord, shardFrom, shardOf, stepOf, TUI_SEEDED, uiSuites, ZOOM_COPIES, zoomDir, zoomLanes, ZOOM_SCRIPT } from "./soak-part.ts";
 import { recordLines } from "./queue-flakes.ts";
 
 const repo = join(import.meta.dir, "..");
@@ -38,8 +38,8 @@ describe("when a soak run starts", () => {
 
   it("counts the CI-only jobs queued, and those started since the heartbeat's stamp less the lead its clock may have", () => {
     const stamp = NOW / 1000;
-    const job = (status: string, startedAgoS: number | null, labels = ["self-hosted", "ovis-vm-ci"]) =>
-      ({ status, labels, started_at: startedAgoS === null ? null : new Date(NOW - startedAgoS * 1000).toISOString() });
+    const job = (status: string, startedAgoS: number | null, labels = ["self-hosted", "ovis-vm-ci"], runner: string | null = startedAgoS === null ? null : "vm-pen-cc-21") =>
+      ({ status, labels, started_at: startedAgoS === null ? null : new Date(NOW - startedAgoS * 1000).toISOString(), runner_name: runner });
     const heartbeat = parseHeartbeat(`${stamp} 30 12 9`);
     expect(ciJobs([
       job("queued", null), job("queued", null, ["self-hosted", "ovis-vm"]),
@@ -49,6 +49,40 @@ describe("when a soak run starts", () => {
     // a job asking for the Linux runners' common label may take a CI-only VM, which carries it too
     expect(ciJobs([job("queued", null, ["self-hosted", "ovis-linux"]), job("in_progress", 5, ["self-hosted", "ovis-linux"]), job("queued", null, ["ubuntu-24.04"])], heartbeat))
       .toEqual({ ciQueued: 1, ciStartedSince: 1 });
+  });
+
+  describe("a started job against the CI-only VMs", () => {
+    const heartbeat = parseHeartbeat(`${NOW / 1000} 30 12 9`);
+    const started = (labels: string[], runner: string | null | undefined) => ({ status: "in_progress", labels, started_at: new Date(NOW - 5_000).toISOString(), runner_name: runner });
+    const counted = (job: ReturnType<typeof started>) => ciJobs([job], heartbeat).ciStartedSince;
+
+    it("holds none when a pool runner took it for the common label", () => {
+      expect(counted(started(["self-hosted", "ovis-linux"], "herdr-ci-devswha-ThinkStation-P620-pr-2"))).toBe(0);
+      expect(counted(started(["self-hosted", "ovis-linux"], "herdr-ci-ovis-parts-4"))).toBe(0);
+    });
+
+    it("holds one on a pen VM for the CI-only label or the common one, and none for ovis-vm, which no CI-only VM carries", () => {
+      expect(counted(started(["self-hosted", "ovis-linux"], "vm-pen-cc-20"))).toBe(1);
+      expect(counted(started(["self-hosted", "ovis-vm-ci"], "vm-pen-cc-03"))).toBe(1);
+      expect(counted(started(["self-hosted", "ovis-vm"], "vm-pen-cc-41"))).toBe(0);
+    });
+
+    it("holds one when its runner is not known to be a pool runner: no name yet, or another name", () => {
+      for (const runner of [null, undefined, "", "ci-only-vm-7"]) {
+        expect(counted(started(["self-hosted", "ovis-vm-ci"], runner))).toBe(1);
+        expect(counted(started(["self-hosted", "ovis-linux"], runner))).toBe(1);
+      }
+      // the CI-only label holds one whatever the name, a pool-like one too
+      expect(counted(started(["self-hosted", "ovis-vm-ci"], "herdr-ci-odd"))).toBe(1);
+      // a hosted job holds none
+      expect(counted(started(["ubuntu-24.04"], "GitHub Actions 1000123"))).toBe(0);
+    });
+
+    it("keeps the soak out at the busy queue's edge when a nameless CI-only job just started", () => {
+      // 8 idle CI-only runners at the heartbeat, one CI-only job started since with no runner name yet: 7 free, under 8
+      const seen = ciJobs([started(["self-hosted", "ovis-vm-ci"], null)], parseHeartbeat(`${NOW / 1000} 30 12 8`));
+      expect(decide(parseHeartbeat(`${NOW / 1000} 30 12 8`), NOW, { ...quiet, ...seen, queueRuns: 1 })).toMatchObject({ start: false });
+    });
   });
 
   it("finds the active runs on every page of the status lists and on the newest page unfiltered, however old their update", async () => {
@@ -197,6 +231,26 @@ describe("the soak's parts", () => {
     expect(() => stepOf("browser 6/5", ui)).toThrow();
     expect(PARTS.filter((part) => part.startsWith("integration ")).map((part) => stepOf(part, ui).env["INTEGRATION_SHARD"])).toEqual(["1/3", "2/3", "3/3"]);
     expect(PARTS.filter((part) => /^browser \d/.test(part)).map((part) => stepOf(part, ui).env["BROWSER_SHARD"])).toEqual(["1/5", "2/5", "3/5", "4/5", "5/5"]);
+    expect(PARTS.filter((part) => part.startsWith("tui seeds ")).map((part) => stepOf(part, ui).env["SOAK_SHARD"])).toEqual(["1/2", "2/2"]);
+    expect(PARTS.filter((part) => part.startsWith("zoom card ")).map((part) => stepOf(part, ui).env["SOAK_SHARD"])).toEqual(["1/3", "2/3", "3/3"]);
+    for (const whole of ["tui seeds", "zoom card", "tui seeds 3/2", "zoom card 4/3"]) expect(() => stepOf(whole, ui)).toThrow();
+  });
+
+  it("split the seeded files and the zoom rounds so that every one is run by exactly one shard", () => {
+    const halves = [1, 2].map((k) => shardOf(TUI_SEEDED, k, 2));
+    expect(halves.flat().sort((a, b) => a.file.localeCompare(b.file))).toEqual([...TUI_SEEDED].sort((a, b) => a.file.localeCompare(b.file)));
+    // fewer items than shards: a shard left empty runs nothing, the others still hold each item once
+    expect([1, 2, 3].map((k) => shardOf(["only"], k, 3))).toEqual([["only"], [], []]);
+    const rounds = Array.from({ length: 10 }, (_, index) => index + 1);
+    const thirds = [1, 2, 3].map((k) => shardOf(rounds, k, 3));
+    expect(thirds).toEqual([[1, 4, 7, 10], [2, 5, 8], [3, 6, 9]]);
+  });
+
+  it("read the shard from SOAK_SHARD: the whole when it is unset, an error for one that names no shard", () => {
+    expect(shardFrom(undefined)).toEqual({ k: 1, n: 1 });
+    expect(shardFrom("")).toEqual({ k: 1, n: 1 });
+    expect(shardFrom("2/3")).toEqual({ k: 2, n: 3 });
+    for (const bad of ["0/2", "1/0", "3/2", "oops", "1/2/3", " 1/2", "10/12"]) expect(() => shardFrom(bad)).toThrow("names no shard");
   });
 
   it("take ci.yml's UI suites as its browser-main job lists them, and leave them out of the other browser shards", () => {
@@ -224,7 +278,7 @@ describe("the soak's parts", () => {
     const gate = new Promise<void>((resolve) => { open = resolve; });
     let allIn!: () => void;
     const fourIn = new Promise<void>((resolve) => { allIn = resolve; });
-    const lanes = zoomLanes(2, "/ci", async (dir) => {
+    const lanes = zoomLanes([1, 2], "/ci", async (dir) => {
       started.push(dir);
       if (started.length === ZOOM_COPIES) allIn();
       await gate;

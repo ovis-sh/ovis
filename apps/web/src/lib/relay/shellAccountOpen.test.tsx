@@ -15,8 +15,8 @@ import { createUsageCounters } from "../usageCounters.ts";
 import { ACCOUNT_OPENS_ALL_FEATURE, encodeFrame, FrameType, MuxProtocolError, RELAY_PROTOCOL } from "../../../../../packages/mux/relay-mux.ts";
 import { deriveServerId } from "../../../../../packages/crypto/relay-server-proof.ts";
 import { RelayShell, type RelayShellProps } from "../../components/RelayShell.tsx";
-import { beginSignIn } from "../account/signin.ts";
-import { memoryAccountStore, newKey } from "../account/store.ts";
+import { beginSignIn } from "../../../../../packages/account/signin.ts";
+import { memoryAccountStore, newKey } from "../../../../../packages/account/store.ts";
 import { SettingsProvider } from "../settings.ts";
 import { nativeTransport, setTransport } from "../transport.ts";
 import * as accountController from "./accountController.ts";
@@ -1504,5 +1504,40 @@ it("T34 wire: the shell stays Connecting until the decoded hold deadline, then r
   const key = await run.accountStore.get("signin_key");
   if (key === undefined) throw new TypeError("Missing registered key");
   expect(rows).toEqual(Array(2).fill(accountDeviceId(run.serverId, key.key.public_spki)));
+});
+
+// a bare auth_failed to the account key means a removal only for a PC this account opened before: a record of those that
+// cannot be read says the account did not answer, and opens, waits for or joins nothing
+it("says the account did not answer when the record of PCs this account opened cannot be read after a bare refusal", async () => {
+  const attempts: boolean[] = [];
+  const run = await accountPc({ open: async (_offer, options) => { attempts.push(options?.accountOpensAll === true); throw new MuxProtocolError("auth_failed", ""); } });
+  const get = run.accountStore.get.bind(run.accountStore);
+  run.accountStore.get = async (name) => { if (name === "admitted_pcs") throw new DOMException("The store is gone", "UnknownError"); return get(name); };
+  await run.openPage();
+  expect(run.current().state).toMatchObject({ kind: "failed", failure: "account-unreachable", server_id: run.serverId });
+  expect({ attempts, apps: run.apps(), navigations: run.navigations }).toEqual({ attempts: [true], apps: 0, navigations: [] });
+});
+
+// the account key a press on the PC's own join sheet tried, turned down for want of the account's way in: that sheet pairs
+// right where it was pressed, since a link to a fresh sheet would dismiss the pressed one on a phone
+it("pairs in place when the account key a join sheet's press tried is turned down", async () => {
+  const attempts: boolean[] = [];
+  const run = await accountPc({ open: async (_offer, options) => {
+    attempts.push(options?.accountOpensAll === true);
+    if (options?.accountOpensAll === true) throw new AccountOpenUnsupportedError();
+    throw new RangeError("Stop at the pairing");
+  } });
+  const { state } = run.current();
+  const row = state.kind === "empty" && state.account?.kind === "signed-in" ? state.account.pcs?.[0] : undefined;
+  if (row?.join === undefined) throw new TypeError("Missing the account's join row");
+  expect(run.action()).toBe("open");
+  const offer = { v: 1 as const, server_id: row.server_id, ...row.join, name: row.name };
+  setShellRoute({ handoff: await prepareHandoff(run.accountStore, offer, { sheet: { mode: "join", server_id: row.server_id } }) });
+  const link = new URL(encodeOffer(offer, APP));
+  await run.follow(link.pathname + link.hash);
+  await run.sheetRead();
+  run.current().onPair();
+  await run.settled(() => attempts.length === 2);
+  expect({ attempts, navigations: run.navigations, apps: run.apps(), state: run.current().state.kind }).toEqual({ attempts: [true, false], navigations: [], apps: 0, state: "failed" });
 });
 
