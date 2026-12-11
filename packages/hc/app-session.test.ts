@@ -93,9 +93,9 @@ describe("the app's own hc session", () => {
 });
 
 describe("the uninstallers, which cannot import this, read the session and work out its socket the same way", () => {
-  /** one of before-remove.sh's own functions, run with `args` in `env` */
+  /** one of before-remove.sh's own functions, run with `args` in `env`, every function of the script loaded, as runuser's part has them */
   function shell(name: string, args: string[], env: Record<string, string>): string {
-    const run = Bun.spawnSync(["bash", "-c", `eval "$(sed -n '/^${name}() {$/,/^}$/p' "$0")"; ${name} "$@"`, SCRIPT, ...args], { env: { PATH: "/usr/bin:/bin", ...env } });
+    const run = Bun.spawnSync(["bash", "-c", `eval "$(sed -n '/^[a-z_]*() {$/,/^}$/p' "$0")"; ${name} "$@"`, SCRIPT, ...args], { env: { PATH: "/usr/bin:/bin", ...env } });
     expect(run.exitCode).toBe(0);
     return run.stdout.toString().replace(/\n$/, "");
   }
