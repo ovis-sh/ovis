@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { corePids, isolatedHcEnv, stopTestCores } from "../../../../scripts/test-hc.ts";
-import { privateTestHerdr, closeTestWorkspaces } from "../../../../scripts/test-herdr.ts";
+import { privateTestHerdr } from "../../../../scripts/test-herdr.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MovePlan } from "../../../../packages/protocol/runtime-move.ts";
@@ -167,7 +167,7 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
         return { status, asked, pane };
       } finally {
         await server.stop();
-        await closeTestWorkspaces([created.workspace.workspace_id]);
+        await workspaceClose(created.workspace.workspace_id).catch(() => undefined);
       }
     }
     const live = async () => (await hc!.call("terminal.list", { all: true })).terminals.filter((terminal) => terminal.state === "live" && terminal.labels?.["ovis.move"]);
