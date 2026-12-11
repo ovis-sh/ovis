@@ -19,11 +19,13 @@
 # reads as "busy" (its probe fails and its run waits), so a job and a heavy run do not share the 4 vCPUs.
 set -euo pipefail
 # this copy, and the checksum of the code running: the file bash opened (fd 255), whatever a refresh has renamed over
-# its path since; a supervisor whose file differs from it runs the new copy before its next listener
+# its path since; a supervisor whose file differs from it runs the new copy before its next listener. Empty when that
+# file cannot be read: the path is no evidence of the code running, so the supervisor does not start then.
 SELF=$(readlink -f "$0")
-SELF_SUM=$({ cksum < "/proc/$$/fd/255"; } 2>/dev/null || cksum < "$SELF")
-# a listener starts from the images of one generation, herdr-ci-runner:gen-<tree> (and ovis-hook-test:gen-<tree>),
-# by id; herdr-ci-runner:local names the latest one too, for register, setup and the README's checks
+SELF_SUM=$({ cksum < "/proc/$$/fd/255"; } 2>/dev/null) || SELF_SUM=
+# a listener starts from the images of one generation, herdr-ci-runner:gen-<id> (and ovis-hook-test:gen-<id>), by
+# image id; a generation's id is its tree and the time it was built (<tree>-<unix time in ns>), new for every build;
+# herdr-ci-runner:local names the latest one too, for register, setup and the README's checks
 IMAGE=herdr-ci-runner:local RUNNER_REPO=herdr-ci-runner HOOK_REPO=ovis-hook-test
 VOL=ovis-vm-cred NET=bridge LOG=$HOME/.ovis-ci/runner.log
 BUSY=$HOME/.ovis-ci/busy HEAVY_SLOT=$HOME/ovis-remote/locks/slot.1 JOB_OUT=$HOME/.ovis-ci/job.out
@@ -57,7 +59,7 @@ HOOK_IMAGE=ovis-hook-test:vm HOOK_IMG=/var/lib/ovis-hookjob.img HOOK_SIZE=4G HOO
 hook_proxy_pid() {
   local pid; pid=$(sudo -n cat "$HOOK_SOCKET_DIR/proxy.pid" 2>/dev/null) || return 1
   [[ $pid =~ ^[0-9]+$ ]] && sudo -n tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null \
-    | grep -Eq "^$HOOK_OPT/(gen-[0-9a-f]{40}/)?bun $HOOK_OPT/(gen-[0-9a-f]{40}/)?hook-docker-proxy.ts " && echo "$pid"
+    | grep -Eq "^$HOOK_OPT/(gen-[0-9a-f]{40}-[0-9]+/)?bun $HOOK_OPT/(gen-[0-9a-f]{40}-[0-9]+/)?hook-docker-proxy.ts " && echo "$pid"
 }
 # after a job: its proxy (by pid, waited for), its hook container (by its fixed name) and its filesystem go; fails, and
 # then no job is taken, while any of them is still there
@@ -121,12 +123,15 @@ read_main() {
 }
 # Puts commit $1 of main, whose scripts/self-hosted-runner is tree $2, in place, all from that one commit. First this
 # script: when main's differs it is swapped in whole (by rename) and 2 returned, for the caller to run the new copy,
-# which builds. Then the parts of generation $2, each under its own name: the runner image herdr-ci-runner:gen-$2
-# labelled org.ovis.runner-tree=$2 (as run.sh's), and on a CI-only VM the hook test's image ovis-hook-test:gen-$2 and
-# the proxy and bun in HOOK_OPT/gen-$2. Nothing a listener uses changes until the generation file, renamed into place
-# once every part is built, names $2; until then the previous complete generation keeps serving.
+# which builds. Then the parts of a new generation, id <tree>-<now> (a rebuild of the same tree, forced or by setup,
+# gets its own, so it never writes into names a listener may use), each under its own name: the runner image
+# herdr-ci-runner:gen-<id> labelled org.ovis.runner-tree=$2 (as run.sh's), and on a CI-only VM the hook test's image
+# ovis-hook-test:gen-<id> and the proxy and bun in HOOK_OPT/gen-<id>. Nothing a listener uses changes until the
+# generation file, renamed into place once every part is built, names the new id; until then the previous complete
+# generation keeps serving.
 build_from_main() {
-  local head=$1 tree=$2 g ctx t rc=0 opt=$HOOK_OPT/gen-$2
+  local head=$1 tree=$2 g ctx t rc=0 id opt
+  id=$tree-$(date +%s%N) opt=$HOOK_OPT/gen-$id
   g=$(mktemp -d) ctx=$g/ctx
   if ! fetch_commit "$g/git" "$head"; then note "refresh: could not fetch main ${head:0:9}; nothing built"; rm -rf "$g"; return 1; fi
   if [ "$(git -C "$g/git" rev-parse "$head:scripts/self-hosted-runner")" != "$tree" ] \
@@ -142,38 +147,53 @@ build_from_main() {
     rm -rf "$g"; return "$rc"
   fi
   t=$SECONDS
-  if ! timeout 3600 sudo -n docker build -q --label "org.ovis.runner-tree=$tree" -t "$RUNNER_REPO:gen-$tree" "$ctx" >/dev/null; then
-    note "refresh: building $RUNNER_REPO:gen-$tree failed; the previous generation stays"; rm -rf "$g"; return 1
+  if ! timeout 3600 sudo -n docker build -q --label "org.ovis.runner-tree=$tree" -t "$RUNNER_REPO:gen-$id" "$ctx" >/dev/null; then
+    note "refresh: building $RUNNER_REPO:gen-$id failed; the previous generation stays"; rm -rf "$g"; return 1
   fi
   # the hook test's Docker API (CI-only VMs only start it): the hook test's image, built here from main's Dockerfile
   # (a job builds nothing), and root's copies of the proxy and of the bun that image pins, which jobs cannot change
-  if [ -f "$CI_ONLY" ] && ! { timeout 3600 sudo -n docker build -q -t "$HOOK_REPO:gen-$tree" -f "$ctx/hook-test.Dockerfile" "$ctx" >/dev/null \
+  if [ -f "$CI_ONLY" ] && ! { timeout 3600 sudo -n docker build -q -t "$HOOK_REPO:gen-$id" -f "$ctx/hook-test.Dockerfile" "$ctx" >/dev/null \
       && sudo -n mkdir -p "$opt" \
       && sudo -n install -m 0644 -o 0 -g 0 "$ctx/hook-docker-proxy.ts" "$opt/hook-docker-proxy.ts" \
-      && sudo -n docker run --rm --network none --user 0:0 -v "$opt:/out" --entrypoint sh "$HOOK_REPO:gen-$tree" \
+      && sudo -n docker run --rm --network none --user 0:0 -v "$opt:/out" --entrypoint sh "$HOOK_REPO:gen-$id" \
         -c 'install -m 0755 -o 0 -g 0 "$(command -v bun)" /out/bun'; }; then
     note "refresh: the hook test's image, proxy or bun of tree $tree could not be built; the previous generation stays"; rm -rf "$g"; return 1
   fi
-  if ! { printf '%s\n' "$tree" > "$GENERATION.new" && mv -f "$GENERATION.new" "$GENERATION"; }; then
-    note "refresh: generation $tree could not be recorded; the previous one stays"; rm -rf "$g"; return 1
+  if ! { printf '%s\n' "$id" > "$GENERATION.new" && mv -f "$GENERATION.new" "$GENERATION"; }; then
+    note "refresh: generation $id could not be recorded; the previous one stays"; rm -rf "$g"; return 1
   fi
-  sudo -n docker tag "$RUNNER_REPO:gen-$tree" "$IMAGE" || note "refresh: could not name generation $tree $IMAGE (no listener uses that name)"
-  note "built generation $tree in $((SECONDS - t)) s from main ${head:0:9}"
+  sudo -n docker tag "$RUNNER_REPO:gen-$id" "$IMAGE" || note "refresh: could not name generation $id $IMAGE (no listener uses that name)"
+  note "built generation $id in $((SECONDS - t)) s from main ${head:0:9}"
   rm -rf "$g"
 }
 # The one generation the next listener starts from (the caller holds the refresh lock, so none is published meanwhile):
-# GEN, read once, and its parts pinned by image id, RUN_IMAGE and on a CI-only VM RUN_HOOK_IMAGE. Older generations'
-# images and files go, since no listener runs now; a generation being built waits for the lock.
+# GEN, read once, and its parts pinned by image id, RUN_IMAGE and on a CI-only VM RUN_HOOK_IMAGE; then older
+# generations go (prune_generations). A generation being built waits for the lock.
 select_generation() {
-  local old
-  GEN=$(cat "$GENERATION" 2>/dev/null) && [[ $GEN =~ ^[0-9a-f]{40}$ ]] \
+  GEN=$(cat "$GENERATION" 2>/dev/null) && [[ $GEN =~ ^[0-9a-f]{40}-[0-9]+$ ]] \
     && RUN_IMAGE=$(sudo -n docker image inspect -f '{{.Id}}' "$RUNNER_REPO:gen-$GEN") \
     && { [ ! -f "$CI_ONLY" ] || RUN_HOOK_IMAGE=$(sudo -n docker image inspect -f '{{.Id}}' "$HOOK_REPO:gen-$GEN"); } || return 1
-  for old in $(sudo -n docker images --format '{{.Repository}}:{{.Tag}}' | grep -E "^($RUNNER_REPO|$HOOK_REPO):gen-" | grep -v ":gen-$GEN\$"); do
-    sudo -n docker rmi "$old" >/dev/null 2>&1
-  done
-  sudo -n find "$HOOK_OPT" -mindepth 1 -maxdepth 1 -name 'gen-*' ! -name "gen-$GEN" -exec rm -rf {} + 2>/dev/null
+  prune_generations
   return 0
+}
+# Removes each generation other than GEN that nothing uses, as the daemon and the process table say now: no container
+# (running, created or stopped) of its runner or hook image, by image id, and no process run from its proxy directory.
+# Whatever cannot be confirmed (a list that fails) is kept.
+prune_generations() {
+  local names old id in_use users
+  names=$({ sudo -n docker images --format '{{.Tag}}' "$RUNNER_REPO" && sudo -n docker images --format '{{.Tag}}' "$HOOK_REPO" \
+    && sudo -n find "$HOOK_OPT" -mindepth 1 -maxdepth 1 -name 'gen-*' -printf '%f\n'; } 2>/dev/null) || return 0
+  for old in $(printf '%s\n' "$names" | grep -E '^gen-[0-9a-f]{40}-[0-9]+$' | grep -vx "gen-$GEN" | sort -u); do
+    in_use=0
+    for id in $(sudo -n docker image inspect -f '{{.Id}}' "$RUNNER_REPO:$old" "$HOOK_REPO:$old" 2>/dev/null); do
+      users=$(sudo -n docker ps -aq --filter "ancestor=$id") || { in_use=1; break; }
+      [ -z "$users" ] || { in_use=1; break; }
+    done
+    pgrep -f "$HOOK_OPT/$old/" >/dev/null; [ $? = 1 ] || in_use=1
+    (( in_use )) && continue
+    sudo -n docker rmi "$RUNNER_REPO:$old" "$HOOK_REPO:$old" >/dev/null 2>&1
+    sudo -n rm -rf "${HOOK_OPT:?}/$old"
+  done
 }
 # Keeps this VM's runner on public main's scripts/self-hosted-runner, between jobs only: never while a job holds the VM
 # (job_idle) or a heavy run its slot, which the build holds meanwhile, and never by stopping a listener: one already
@@ -192,8 +212,8 @@ refresh_locked() {
   job_idle || return 0
   read_main || return 1
   have=$(cat "$GENERATION" 2>/dev/null)
-  if [ "$force" != force ] && [ "$have" = "$M_TREE" ] && [ "$(git hash-object "$SELF")" = "$M_BLOB" ] \
-      && [ "$(sudo -n docker image inspect -f '{{index .Config.Labels "org.ovis.runner-tree"}}' "$RUNNER_REPO:gen-$M_TREE" 2>/dev/null)" = "$M_TREE" ]; then
+  if [ "$force" != force ] && [ "${have%-*}" = "$M_TREE" ] && [ "$(git hash-object "$SELF")" = "$M_BLOB" ] \
+      && [ "$(sudo -n docker image inspect -f '{{index .Config.Labels "org.ovis.runner-tree"}}' "$RUNNER_REPO:gen-$have" 2>/dev/null)" = "$M_TREE" ]; then
     return 0
   fi
   if [ "$force" != force ] && [ "$(cat "$REFRESH_FAILED" 2>/dev/null)" = "$M_TREE" ] && [ -n "$(find "$REFRESH_FAILED" -mmin -30)" ]; then
@@ -209,6 +229,13 @@ refresh_locked() {
   fi
   [ ! -e "$HEAVY_SLOT" ] || exec 7<&-
   return "$rc"
+}
+# The job container is stopped or absent, by the daemon's answer within a minute; anything else (running, no answer)
+# is not confirmed
+job_stopped() {
+  local state
+  state=$(timeout 60 sudo -n docker container inspect -f '{{.State.Running}}' ovis-vm-job 2>&1)
+  case $state in false | *"No such container"* | *"No such object"*) return 0 ;; *) return 1 ;; esac
 }
 dockerd_up() {
   sudo -n docker info >/dev/null 2>&1 && return 0
@@ -265,6 +292,7 @@ case "${1:?setup|register|supervise|ensure|refresh|stop}" in
     set +e
     exec 9>"$SUPERVISOR_LOCK"
     flock -n 9 || { echo "a supervisor already runs"; exit 0; }
+    [ -n "$SELF_SUM" ] || { note "supervisor: cannot read the script bash runs (/proc/$$/fd/255); not supervising"; exit 1; }
     dockerd_up
     echo "$$" > "$HOME/.ovis-ci/runner.pid"
     # a job container a killed supervisor left keeps its busy mark until it ends
@@ -281,6 +309,10 @@ case "${1:?setup|register|supervise|ensure|refresh|stop}" in
       # or publishes a generation in between: the copy checked is the one that starts the listener, on the generation read
       if ! { exec 8>"$REFRESH_LOCK" && flock 8; }; then note "supervisor: could not take $REFRESH_LOCK; no job taken"; sleep 30; continue; fi
       if [ "$(cksum < "$SELF")" != "$SELF_SUM" ]; then note "supervisor: $SELF changed; running the new copy"; exec "$SELF" supervise; fi
+      # the last job container ended, by the daemon's own answer (stopped or gone), before anything of its generation
+      # (its proxy, its images) may go; each daemon call under the lock is bounded, and the lock is let go on expiry
+      timeout 60 sudo -n docker wait ovis-vm-job >/dev/null 2>&1
+      if ! job_stopped; then exec 8>&-; note "supervisor: the last job container is not confirmed ended; no job taken"; sleep 30; continue; fi
       if ! select_generation; then exec 8>&-; note "supervisor: no complete generation of the runner; no job taken"; sleep 30; continue; fi
       # never a job without the firewall
       firewall || { exec 8>&-; echo "$(date -u +%FT%TZ) firewall could not be applied; no job taken" >> "$LOG"; sleep 30; continue; }
@@ -291,24 +323,23 @@ case "${1:?setup|register|supervise|ensure|refresh|stop}" in
         hook=(-v "$HOOK_DIR:$HOOK_DIR" -v "$HOOK_SOCKET_DIR:$HOOK_SOCKET_DIR:ro" -v /usr/bin/docker:/usr/local/bin/docker:ro
           -e "HOOK_DOCKER_HOST=unix://$HOOK_SOCKET_DIR/docker.sock" -e "HOOK_JOB_DIR=$HOOK_DIR" -e "HOOK_IMAGE=$HOOK_IMAGE")
       fi
-      sudo -n docker wait ovis-vm-job >/dev/null 2>&1
       started=$SECONDS
       out=$JOB_OUT
       # emptied here, not by the job's redirection: the busy check below must never read the last job's output
       : > "$out"
       echo "$(date -u +%FT%TZ) job container start" >> "$LOG"
       # created here, under the lock, so the listener exists on this generation before any refresh can go on; then
-      # started and attached in the background (an exited container of the last job, which docker wait saw end, goes
-      # first; a running one never)
+      # started and attached in the background (a stopped container of the last job, or one a create that ran out of
+      # time left behind, goes first; a running one never)
       sudo -n docker rm ovis-vm-job >/dev/null 2>&1
-      if ! sudo -n docker create --rm --name ovis-vm-job --network "$NET" --cpuset-cpus "0-$(( $(nproc) - 1 ))" --shm-size 2g \
+      if ! timeout 120 sudo -n docker create --rm --name ovis-vm-job --network "$NET" --cpuset-cpus "0-$(( $(nproc) - 1 ))" --shm-size 2g \
         --pids-limit 8192 --ulimit core=0 --security-opt no-new-privileges --cap-drop ALL \
         --tmpfs /w:rw,exec,nosuid,size=4g,uid=1001,gid=1001,mode=0755 --tmpfs /tmp:rw,exec,nosuid,size=4g,mode=1777 \
         -e CHECK_HOST_MAX_RUNS=2 -e CHECK_HOST_TEST_SHARDS=3 -e CHECK_HOST_BROWSER_WORKERS=3 -e CHECK_HOST_UNIT_WORKERS=4 \
         -v "$HOME/.ovis-ci/merge-queue-guard:/etc/ovis-runner/merge-queue-guard:ro" \
         -v "$VOL:/cred:ro" "${hook[@]}" --entrypoint bash "$RUN_IMAGE" \
         -c 'cp /cred/.runner /cred/.credentials /cred/.credentials_rsaparams . && exec ./run.sh --once </dev/null' >/dev/null 2>"$out" 8>&- 9>&-; then
-        exec 8>&-; note "supervisor: the job container could not be created; no job taken"; [ ! -f "$CI_ONLY" ] || hook_down; sleep 30; continue
+        exec 8>&-; note "supervisor: the job container could not be created in time; no job taken"; [ ! -f "$CI_ONLY" ] || hook_down; sleep 30; continue
       fi
       exec 8>&-
       sudo -n docker start -a ovis-vm-job > "$out" 2>&1 9>&- &
