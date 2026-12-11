@@ -75,7 +75,7 @@ export function openCodexStore(home: string): { db: Database; immutable: boolean
   };
 }
 
-const storeUnchanged = (opened: ReturnType<typeof openCodexStore> | undefined): boolean => {
+export const storeUnchanged = (opened: ReturnType<typeof openCodexStore> | undefined): boolean => {
   if (opened?.immutable !== true) return true;
   try { opened.settled(); return true; } catch { return false; }
 };
