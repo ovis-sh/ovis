@@ -38,7 +38,9 @@ async function buildForRun(what: string, root: string, env: Record<string, strin
   // any way the build fails, from a process that will not start to an output that will not read, removes the folder
   try {
     console.log(`${what}: building the web client for this run into ${dist}; the checkout's dist/ is left as it is`);
-    const child = Bun.spawn([process.execPath, join(repo, "scripts", "build-cache.ts"), "--outDir", dist, "--emptyOutDir"], { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    // Vite locks a build per command, root, config and mode, not per output: a run building its own folder passes the
+    // lock another run's build in this checkout holds (https://vite.dev/guide/cli#process-locks)
+    const child = Bun.spawn([process.execPath, join(repo, "scripts", "build-cache.ts"), "--outDir", dist, "--emptyOutDir", "--bypass-lock"], { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     const [out, err, code] = await Promise.all([tee(child.stdout, process.stdout), tee(child.stderr, process.stderr), child.exited]);
     if (code !== 0) throw new Error(`${what}: the web client did not build (exit ${code}):\n${out}${err}`);
     if (!completeClient(dist)) throw new Error(`${what}: the web client's build exited 0 but left no complete client in ${dist}`);
@@ -69,7 +71,8 @@ export interface EnsureClientOptions {
  * output when it fails.
  */
 export function ensureBuiltClient(what: string, options: EnsureClientOptions = {}): Promise<string> {
-  refuseHeavyHere(what);
+  // the refusal every Ovis test script gives (scripts/test-herdr.ts), whichever of the two a script meets first
+  refuseHeavyHere("this Ovis test script");
   const root = resolve(options.root ?? repo);
   const env = options.env ?? process.env;
   const given = env["OVIS_TEST_CLIENT_DIR"] ? ["OVIS_TEST_CLIENT_DIR", resolve(env["OVIS_TEST_CLIENT_DIR"])] as const
