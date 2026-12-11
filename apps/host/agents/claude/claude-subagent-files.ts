@@ -4,9 +4,11 @@ import type { DetailRefusal } from "../common/subagent-detail.ts";
 
 /**
  * Bounded reads of a Claude Code session's transcript files, as the subagent scanner (claude-subagents.ts) and the
- * detail read (claude-subagent-detail.ts) make them: only plain files, never followed through a link, checked to be
- * the file that was looked at, and inside the session's own subagents folder. `detailIo` is the one object their opens
- * and reads go through.
+ * detail read (claude-subagent-detail.ts) make them: only plain files, never followed through a link, and checked to be
+ * the file that was looked at. Only the folder helpers (openFolder, sessionFolder, heldFolder, openIn, intact) keep a
+ * read inside the session's own subagents folder; openPlain, readLines and readBytes check the file alone, so a caller
+ * that needs that confinement goes through the folder helpers. Every open goes through `detailIo.openSync` and `readAt`
+ * reads through `detailIo.readSync`; readLines and readBytes call node's readSync directly.
  */
 export const READ_BUDGET = 8 * 1024 * 1024;
 
