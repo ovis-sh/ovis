@@ -255,7 +255,8 @@ class HashSet {
   private used = new Uint8Array(1 << 20);
   private count = 0;
 
-  /** adds `hash`; false when it was already there */
+  /** adds `hash`, an unsigned 64-bit Bun.hash value; false when it was already there. Its key is the value mod 2^64, so `7` and
+   * `7n` are one key here: fine for Bun.hash, which returns one form for one value, not for a caller that mixes them */
   add(hash: number | bigint): boolean {
     const value = BigInt.asUintN(64, BigInt(hash));
     const hi = Number(value >> 32n), lo = Number(value & 0xffff_ffffn);
