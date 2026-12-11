@@ -252,11 +252,11 @@ if (import.meta.main) {
     }, null, 2) + "\n");
     console.log(`${DEPLOYED_FILE}: ${sha256}`);
   } else if (args[0] === "--gates-at") {
-    const sha = args[1] ?? "";
+    const [, sha, artifact, kinds, ...rest] = args;
     let problems: string[];
     try {
-      if (args.length !== 4 || sha.startsWith("--") || args[2] !== "--artifact") throw new Error("Usage: --gates-at <sha> --artifact <kind>[,<kind>...], nothing more.");
-      problems = gatesAt(root, sha, readArtifactKinds(args[3]));
+      if (sha === undefined || sha.startsWith("--") || artifact !== "--artifact" || kinds === undefined || rest.length > 0) throw new Error("Usage: --gates-at <sha> --artifact <kind>[,<kind>...], nothing more.");
+      problems = gatesAt(root, sha, readArtifactKinds(kinds));
     } catch (error) {
       problems = [(error as Error).message];
     }
