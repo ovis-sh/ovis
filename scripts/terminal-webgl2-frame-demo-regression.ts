@@ -342,6 +342,8 @@ await withDemoBrowser({
       await page.waitForFunction((pane) => document.querySelector(pane)?.getAttribute("data-renderer-kind") === "dom", rightPane, { timeout: 5000 });
       const state = await page.evaluate(([l, r]) => ({ reason: document.querySelector(r)?.getAttribute("data-renderer-fallback"), left: document.querySelector(l)?.getAttribute("data-renderer-kind"), leftReason: document.querySelector(l)?.getAttribute("data-renderer-fallback") ?? null }), [leftPane, rightPane] as const);
       assert.deepEqual(state, { reason, left: "webgl2", leftReason: null }, `${label}: that pane alone draws with DOM and names why`);
+      // the pane's own rows come back as DOM rows, with no output after the swap
+      await page.locator(`${rightPane} .ghostty-text:not(.is-mirror) > .ghostty-row`, { hasText: "RIGHT-READY" }).first().waitFor();
       await twoFrames(page);
       const red = centre(await cellPixels(page, 1, 0, leftPane));
       assert.ok(red.every((value, i) => Math.abs(value - [255, 0, 0][i]!) <= 2), `${label}: the neighbour still draws on the backdrop (${red.join(",")})`);
