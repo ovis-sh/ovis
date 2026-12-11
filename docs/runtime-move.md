@@ -77,9 +77,15 @@ is built on the app's core, and there is no switch at the end. Settings > Runtim
 TUI row as "Bring in…", and the app's own window suggests it once, as the move is suggested elsewhere.
 Not on Windows.
 
-The import types nothing into herdr: its agents' input boxes are not the app's to read, so every agent
-there waits for the person to close it in herdr, then reopens on its conversation in the app. The wait
-holds the lock of herdr's own session, so an Ovis serving that herdr does not move it meanwhile. The
+The import only reads herdr. It types nothing there and ends nothing there: every agent waits for the
+person to close it in herdr, then reopens on its conversation in the app, and a running command waits
+for the person to end it in herdr (End, Force end and End all are not offered, and the server refuses
+them). A start pins the herdr its plan was read from together with that herdr's move lock, so an Ovis
+serving that herdr does not move it meanwhile; if discovery later finds herdr elsewhere, the wait is
+dropped and nothing is built. The import builds only on the core the app's server has held since it
+started, never on one hc's settings name later, and none is started without one. Its journal is kept as
+`runtime-move-import.json`, so an import a crash interrupted is shown after the app comes back on another
+port, and while herdr is closed. A rollback that cannot confirm the app's copies are gone says so. The
 import's terminals on the app's core are the person's work from then on: they are never offered for
 ending, and a second import is refused while any of them runs.
 

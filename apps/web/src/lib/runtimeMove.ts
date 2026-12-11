@@ -85,6 +85,7 @@ function unreachable(value: never): never {
 export function moveReasonText(t: Translate, reason: string, mode: MoveMode): string {
   if (mode === "import" && reason === "previous_move_running") return t("An earlier import's terminals already run in the app.");
   if (mode === "import" && reason === "resume_unconfirmed") return t("An agent did not reopen its conversation in the app.");
+  if (reason === "source_changed") return t("herdr on this PC is now found in another place, so the import stopped before anything was built. Look again.");
   if (reason === "agent_busy") return t("An agent started working again.");
   if (reason === "input_left") return t("Text was left in an agent's input box.");
   if (reason === "agent_did_not_exit" || reason === "no_exit_command") return t("An agent did not end in time.");

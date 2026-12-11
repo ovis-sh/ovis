@@ -64,7 +64,7 @@ function setup({ agent = false, command = false, earlier = [], source, held, bui
   const record = (what: string) => async () => { did.push(what); };
   const closed = Promise.withResolvers<void>();
   /** the core each build was given, and each look for an earlier import's terminals was asked of */
-  const built: string[] = [];
+  const built: (string | null)[] = [];
   const looked: (string | undefined)[] = [];
   const destination: MoveDestination & { close: () => void } = {
     appArranged: async () => false,

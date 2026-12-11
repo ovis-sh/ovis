@@ -111,6 +111,11 @@ export function coreSocketPath(): string {
   return heldEndpoint ?? coreSocket({ env: hcEnv() ?? process.env }).path;
 }
 
+/** The core this process's server holds, or null while it holds none: never hc's settings read again. */
+export function heldCoreEndpoint(): string | null {
+  return heldEndpoint;
+}
+
 /**
  * The core that tells one herdr from the next, for what is kept per herdr (drafts, lens, finishes), while HERDR_SOCKET
  * names this runtime's adapter: that socket is made anew by every server start while the core and its terminals live

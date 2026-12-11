@@ -26,7 +26,8 @@ function PaneLine({ t, pane, action }: { t: Translate; pane: MovePane; action?: 
 interface WaitActions {
   stopping: readonly MoveStopping[];
   pending: boolean;
-  onStop: (pane: MovePane, force: boolean) => void;
+  /** null: the desktop app's import, which ends nothing in herdr */
+  onStop: ((pane: MovePane, force: boolean) => void) | null;
   onOpenPane: ((paneId: string) => void) | null;
 }
 
@@ -34,6 +35,7 @@ interface WaitActions {
 function PaneAction({ t, pane, stopping, pending, onStop, onOpenPane }: WaitActions & { t: Translate; pane: MovePane }) {
   const { verdict } = pane;
   if (verdict.kind === "busy" && verdict.reason === "command_running") {
+    if (onStop === null) return null;
     const tried = stopping.find((entry) => entry.pane_id === pane.pane_id);
     if (tried?.force) return <button type="button" className="btn btn-danger" disabled={pending} onClick={() => onStop(pane, true)}>{t("Force end")}</button>;
     if (tried) return <button type="button" className="btn" disabled>{t("Ending…")}</button>;
@@ -78,7 +80,7 @@ export function WaitingView({ t, plan, leadId, confirming, mode, ...actions }: W
         {held.map((pane) => <li key={pane.pane_id} className="runtime-move-pane"><PaneLine t={t} pane={pane} action={<PaneAction t={t} pane={pane} {...actions} />} /></li>)}
       </ul>
       {confirming === null
-        ? <p className="runtime-move-note">{mode === "import" ? t("Close each agent marked above in herdr yourself; the import goes on by itself once nothing runs there.") : t("End an agent marked above yourself; the move goes on by itself once nothing runs.")}</p>
+        ? <p className="runtime-move-note">{mode === "import" ? t("End each command and close each agent marked above in herdr yourself; the import goes on by itself once nothing runs there.") : t("End an agent marked above yourself; the move goes on by itself once nothing runs.")}</p>
         : <div className="runtime-move-confirm" role="alert">
             {confirming.length === 1 ? t("Ends 1 running command. Unsaved work may be lost.") : t("Ends {n} running commands. Unsaved work may be lost.", { n: confirming.length })}
             {/* each pane the server's token covers, which may differ from the last poll's rows: its command and where */}
@@ -136,6 +138,7 @@ export function ResultView({ t, plan, status, leadId, mode }: { t: Translate; pl
           </ul>
         </>
       )}
+      {status.uncleared === true && <p className="runtime-move-note">{mode === "import" ? t("Some terminals the import started in the app may still run.") : t("Some terminals the move started on herdr-core may still run.")}</p>}
       {interrupted && <p className="runtime-move-note">{mode === "import" ? t("Agents that reopened in the app run there. To go on with an ended conversation, reopen it from herdr yourself.") : t("To reach the agents still running, open the Ovis that serves herdr-core. To go on with an ended conversation, reopen it from herdr yourself.")}</p>}
     </>
   );
