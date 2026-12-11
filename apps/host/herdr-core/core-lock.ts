@@ -2,7 +2,7 @@ import { dlopen, FFIType } from "bun:ffi";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { HcConnection, HcError } from "../../../packages/hc/connection.ts";
 import { isRecord } from "../../../packages/hc/record.ts";
 import { connectCoreSocket } from "../../../packages/hc/socket-transport.ts";
@@ -79,20 +79,19 @@ const filesystem: PathLookup = {
 /** as many links as a lookup follows before it gives up (Linux's MAXSYMLINKS) */
 const LINKS_FOLLOWED = 40;
 
-/** what a case-folding volume leaves out of a name when it compares two (ext4's casefold ignores them) */
-const IGNORED = /\p{Default_Ignorable_Code_Point}/gu;
+/**
+ * A key in one case: ASCII letters lower-cased, nothing else touched. ext4's casefold, APFS, HFS+ and NTFS all fold ASCII
+ * exactly so, and ASCII has nothing a volume ignores; past ASCII their folds differ, so a name there is refused
+ * (asciiName) rather than guessed.
+ */
+const asciiLower = (path: string): string => path.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
 /**
- * A path as one key spells it in every case: one Unicode form (NFC) without the code points a case-folding volume
- * ignores (a soft hyphen, zero-width joiners), then upper-cased and lower-cased again until that changes nothing, so
- * every spelling a full case fold takes as one meets (final sigma and sigma, capital sharp s, sharp s and ss). Folding
- * past a volume's own only makes two names share a key: a second server is refused, never let in.
+ * A name the lock can key without guessing a volume's fold: printable ASCII only. Another character could be taken by
+ * a case-folding volume as a different spelling (ß and ss, a soft hyphen, combining marks), so it is refused.
  */
-function foldCase(path: string): string {
-  const step = (name: string): string => name.normalize("NFC").replace(IGNORED, "").toUpperCase().toLowerCase().normalize("NFC");
-  let folded = path;
-  for (let next = step(folded); next !== folded; next = step(folded)) folded = next;
-  return folded;
+function asciiName(name: string, at: string): void {
+  if (!/^[\x20-\x7e]+$/.test(name)) throw new Error(`"${name}" in ${at} is not plain ASCII, so Ovis cannot tell which other spellings a case-folding volume takes for it; name the socket and its new folders in ASCII`);
 }
 
 /** a path's last name, as a socket's must be: not empty (a trailing slash), not "." or ".." */
@@ -108,10 +107,11 @@ const notAFile = (path: string): Error => Object.assign(new Error(`${path} names
  * names it. Names past the last entry that is there (a core not started yet) stay as given in `path`, and a `..` after
  * one of those, which no lookup can follow, is refused. Nothing is made.
  *
- * `key`: what the core's lock is named after, `path` in one case (foldCase). Making the socket or a missing folder on
- * its way changes no key, whatever case the filesystem keeps it in, and two spellings of one socket that differ in case
- * share one key on any volume. On a case-sensitive volume two sockets that differ only in case share it too: a second
- * server there is refused, never let in.
+ * `key`: what the core's lock is named after, `path` with its ASCII letters lower-cased (asciiLower). The socket's
+ * name and every folder not made yet must be printable ASCII (asciiName); folders already there are named as the
+ * filesystem names them, whatever their letters. Making the socket or a missing folder on its way changes no key, and
+ * two spellings of one socket that differ in case share one key on any volume. On a case-sensitive volume two sockets
+ * that differ only in case share it too: a second server there is refused, never let in.
  */
 function lookUpSocket(socket: string, fs: PathLookup, cwd: string): { path: string; key: string } {
   if (!namesAFile(socket)) throw notAFile(socket);
@@ -129,9 +129,9 @@ function lookUpSocket(socket: string, fs: PathLookup, cwd: string): { path: stri
       continue;
     }
     const next = join(at, name);
-    if (missing) { at = next; continue; }
+    if (missing) { asciiName(name, at); at = next; continue; }
     const entry = fs.lstat(next);
-    if (entry === undefined) { missing = true; at = next; continue; }
+    if (entry === undefined) { asciiName(name, at); missing = true; at = next; continue; }
     if (!entry.isSymbolicLink()) { at = fs.realpath(next); folder = entry.isDirectory(); continue; }
     if (++links > LINKS_FOLLOWED) throw new Error(`more than ${LINKS_FOLLOWED} links`);
     const target = fs.readlink(next);
@@ -140,7 +140,9 @@ function lookUpSocket(socket: string, fs: PathLookup, cwd: string): { path: stri
     names.unshift(...target.split("/").filter((part) => part !== ""));
     if (target.startsWith("/")) at = "/";
   }
-  return { path: at, key: foldCase(at) };
+  // the socket's own name, as the filesystem has it when it is there already
+  asciiName(basename(at), dirname(at));
+  return { path: at, key: asciiLower(at) };
 }
 
 /** The socket path every spelling of `socket` names (lookUpSocket). */
