@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { repo } from "../source-scan.ts";
-import { type FlagRecord, isSolution, parseRecord, problems, RECORD, reached, recordText, WRITE, writeRecord } from "./tsconfig-flags.ts";
+import { exceptProject, type FlagRecord, isSolution, parseRecord, problems, RECORD, reached, recordText, WRITE, writeRecord } from "./tsconfig-flags.ts";
 
 // The rule and its writer are in scripts/guards/tsconfig-flags.ts. This holds the record to what the writer writes, to
 // the projects' flags, and to the base commit's exceptions, so a change cannot turn a flag off and list it in one go.
@@ -14,6 +14,8 @@ const readRecord = (root: string): FlagRecord => parseRecord(readFileSync(join(r
 /** The record's exceptions, one `<project> <flag>` each, and one `<tsconfig> notRun` per tsconfig typecheck does not reach. */
 const exceptions = (record: FlagRecord): string[] => [
   ...record.withoutExactOptionalPropertyTypes.map((project) => `${project} exactOptionalPropertyTypes`),
+  // a lasting exception is the same exception with its reason: moving an entry here is no growth, a new one is
+  ...Object.keys(record.exceptions ?? {}).map((project) => `${project} exactOptionalPropertyTypes`),
   ...Object.entries(record.withoutOtherFlags).flatMap(([project, { flags }]) => flags.map((flag) => `${project} ${flag}`)),
   ...Object.keys(record.notRun).map((file) => `${file} notRun`),
 ];
@@ -123,6 +125,9 @@ describe("the typecheck projects' compiler flags", () => {
     expect(grown({ ...seen, withoutOtherFlags: { "b/tsconfig.json": { flags: ["strict", "verbatimModuleSyntax"], why: "r" } } }, readable)).toEqual(["b/tsconfig.json verbatimModuleSyntax"]);
     // the round 2 hole: a project dropped from typecheck and put under notRun
     expect(grown({ ...seen, notRun: { ...seen.notRun, "e/tsconfig.json": "" } }, readable)).toEqual(["e/tsconfig.json notRun"]);
+    // a listed project made a lasting exception is no growth; a new exception is
+    expect(grown({ ...seen, withoutExactOptionalPropertyTypes: [], exceptions: { "a/tsconfig.json": "r" } }, readable)).toEqual([]);
+    expect(grown({ ...seen, exceptions: { "c/tsconfig.json": "r" } }, readable)).toEqual(["c/tsconfig.json exactOptionalPropertyTypes"]);
   });
 
   describe("on a planted checkout", () => {
@@ -142,6 +147,7 @@ describe("the typecheck projects' compiler flags", () => {
     };
     const CLEAN: FlagRecord = {
       withoutExactOptionalPropertyTypes: ["b/tsconfig.b.json", "tsconfig.json"],
+      exceptions: {},
       withoutOtherFlags: {},
       notRun: { "stray/tsconfig.json": "Checked by its own job in .github/workflows/stray.yml." },
     };
@@ -310,6 +316,49 @@ describe("the typecheck projects' compiler flags", () => {
       for (const why of ["", "checked by its own job", "see .github/workflows/missing.yml", "see .github/workflows/other.yml"]) {
         expect(planted(FILES, { ...CLEAN, notRun: { "stray/tsconfig.json": why } })).toEqual([unchecked]);
       }
+    });
+
+    describe("a lasting exception", () => {
+      const REASON = "Planted: a fork kept as its upstream writes it; not ours to change.";
+      const EXCEPTED: FlagRecord = { ...CLEAN, withoutExactOptionalPropertyTypes: ["tsconfig.json"], exceptions: { "b/tsconfig.b.json": REASON } };
+
+      it("lets its project stay without the flag and keeps its reason as written", () => {
+        expect(planted(FILES, EXCEPTED)).toEqual([]);
+        expect(afterWrite(FILES, EXCEPTED)).toEqual({ changed: false, record: EXCEPTED, problems: [] });
+      });
+
+      it("is made only from a listed project, through the writer", () => {
+        inCheckout(FILES, CLEAN, (root) => {
+          expect(exceptProject(root, "b/tsconfig.b.json", REASON)).toBe(true);
+          expect(readRecord(root)).toEqual(EXCEPTED);
+          expect(problems(root, readFileSync(join(root, RECORD), "utf8"))).toEqual([]);
+        });
+        for (const [project, reason, thrown] of [
+          ["a/tsconfig.json", REASON, "a/tsconfig.json is not listed under withoutExactOptionalPropertyTypes"],
+          ["b/tsconfig.b.json", "", "b/tsconfig.b.json needs a one-line reason"],
+          ["b/tsconfig.b.json", "first line\nsecond line", "b/tsconfig.b.json needs a one-line reason"],
+        ] as const) {
+          inCheckout(FILES, CLEAN, (root) => {
+            expect(() => exceptProject(root, project, reason)).toThrow(thrown);
+            expect(readFileSync(join(root, RECORD), "utf8")).toBe(recordText(CLEAN));
+          });
+        }
+      });
+
+      it("goes when its project gains the flag or is deleted", () => {
+        const gained = { ...FILES, "b/tsconfig.b.json": '{ "extends": "../tsconfig", "compilerOptions": { "exactOptionalPropertyTypes": true }, "include": ["."] }\n' };
+        expect(planted(gained, EXCEPTED)).toEqual([MISMATCH]);
+        expect(afterWrite(gained, EXCEPTED)).toEqual({ changed: true, record: { ...EXCEPTED, exceptions: {} }, problems: [] });
+      });
+
+      it("fails a reason that is empty or not one line, and a project left without the flag that neither list names", () => {
+        for (const reason of ["", " ", "two\nlines"]) {
+          expect(planted(FILES, { ...EXCEPTED, exceptions: { "b/tsconfig.b.json": reason } }))
+            .toEqual([`b/tsconfig.b.json is excepted in ${RECORD} without a one-line reason: say in one line why it stays without exactOptionalPropertyTypes.`]);
+        }
+        expect(planted(FILES, { ...EXCEPTED, exceptions: {} }))
+          .toEqual([`b/tsconfig.b.json lacks exactOptionalPropertyTypes: turn it on and fix the errors it shows (the record in ${RECORD} takes no new entries).`]);
+      });
     });
 
     it("fails a project dropped from typecheck that notRun takes with an empty reason", () => {
