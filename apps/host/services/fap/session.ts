@@ -1,6 +1,6 @@
 import type { Delivered, FapError, JsonObject, Link } from "../../../../packages/fap-link/link.ts";
 import type { HostSocketFrame, SocketErrorCode, SocketErrorData, SocketHello, Unavailable } from "../../../../packages/fap-link/socket.ts";
-import { OFFERED } from "./ops.ts";
+import { MUTATING_THREAD_OPS, OFFERED, READ_OFFERED } from "./ops.ts";
 import { LinkError } from "./pipe-link.ts";
 
 /** What the core hands a socket's owner: the socket, seen through these four. */
@@ -8,6 +8,34 @@ export interface OwnedSocket {
   send(raw: string): number;
   getBufferedAmount(): number;
   close(code?: number, reason?: string): void;
+}
+
+/** SocketOwner-compatible session handle returned by `createSession`. */
+export interface FapSession {
+  bind(socket: OwnedSocket): void;
+  message(raw: string | Buffer): void;
+  close(code?: number, reason?: string): void;
+}
+
+export type SessionMode = "operate" | "read";
+export type SessionLimits = Partial<Record<keyof typeof LIMITS, number>>;
+
+/** Read-only view of thread write-locks (satisfied by `ThreadHub`). */
+export interface ThreadWriteLock {
+  lockedPaneOf(thread: string): string | undefined;
+}
+
+/**
+ * Options for `createSession`. Extends `SessionLimits` so existing callers passing a bare limits object continue to
+ * work unchanged alongside `{ mode, limits, writeLock, isWriteLocked }`.
+ */
+export interface SessionOptions extends SessionLimits {
+  readonly mode?: SessionMode;
+  readonly limits?: SessionLimits;
+  /** Optional write-lock registry (such as `ThreadHub`). If omitted and `link` implements `ThreadWriteLock`, `link` is checked. */
+  readonly writeLock?: ThreadWriteLock;
+  /** Optional predicate returning the locking pane id (or `true`) when writes on `thread` are held, or `false`/`undefined` otherwise. */
+  readonly isWriteLocked?: (thread: string) => string | boolean | undefined;
 }
 
 export const LIMITS = {
@@ -103,7 +131,7 @@ function readFrame(raw: string | Buffer): Frame | undefined {
 interface Stream {
   readonly stop: AbortController;
   credit: number;
-  wake?: () => void;
+  wake: (() => void) | undefined;
   /** cancelled by the browser: nothing more is sent for it, but its slot is held until the link has let it go */
   cancelled?: true;
 }
@@ -113,6 +141,21 @@ interface Call {
   cancelled?: true;
 }
 
+function hasWriteLock(link: Link): link is Link & ThreadWriteLock {
+  return "lockedPaneOf" in link && typeof (link as Partial<ThreadWriteLock>).lockedPaneOf === "function";
+}
+
+function resolveBounds(options: SessionOptions): Record<keyof typeof LIMITS, number> {
+  const bound: Record<keyof typeof LIMITS, number> = { ...LIMITS };
+  for (const key of Object.keys(LIMITS) as (keyof typeof LIMITS)[]) {
+    const direct = options[key];
+    if (direct !== undefined) bound[key] = direct;
+    const nested = options.limits?.[key];
+    if (nested !== undefined) bound[key] = nested;
+  }
+  return bound;
+}
+
 /**
  * One /ws/fap socket in front of the host's Link. It takes the frames of the subset and nothing else (a frame out of
  * grammar, out of order or too large closes the socket 1002), refuses what a browser may not ask (102: env, an op that
@@ -120,8 +163,18 @@ interface Call {
  * browser has credit and the socket has room. Closing it stops every call's wait and every stream; the work a call
  * started goes on in the child, as the spec's cancel says.
  */
-export function createSession(link: Link, limits: Partial<Record<keyof typeof LIMITS, number>> = {}): { bind(socket: OwnedSocket): void; message(raw: string | Buffer): void; close(code?: number, reason?: string): void } {
-  const bound = { ...LIMITS, ...limits };
+export function createSession(link: Link, options: SessionOptions = {}): FapSession {
+  const bound = resolveBounds(options);
+  const mode: SessionMode = options.mode ?? "operate";
+  const allowedOps = mode === "read" ? READ_OFFERED : OFFERED;
+  const checkWriteLock = (thread: string): string | true | undefined => {
+    if (options.isWriteLocked !== undefined) {
+      const held = options.isWriteLocked(thread);
+      return held === false || held === undefined ? undefined : held;
+    }
+    if (options.writeLock !== undefined) return options.writeLock.lockedPaneOf(thread);
+    return hasWriteLock(link) ? link.lockedPaneOf(thread) : undefined;
+  };
   let socket: OwnedSocket | undefined;
   let closed = false;
   let lastId = 0;
@@ -184,7 +237,8 @@ export function createSession(link: Link, limits: Partial<Record<keyof typeof LI
     try {
       const host = await link.hello();
       if ("legacy" in host) throw new LinkError({ code: "unsupported", message: "The agent host is too old.", details: { reason: "hello_failed" } });
-      offered = { ...host, ops: host.ops.filter((op) => OFFERED.has(op)), access: host.access === "full" ? "operate" : host.access, wire: 1 };
+      const access = mode === "read" ? "read" : (host.access === "full" ? "operate" : host.access);
+      offered = { ...host, ops: host.ops.filter((op) => allowedOps.has(op)), access, wire: 1 };
       answer(id, offered as unknown as JsonObject);
     } catch (error) {
       const said = error instanceof LinkError ? error.error.details?.["reason"] : undefined;
@@ -201,14 +255,37 @@ export function createSession(link: Link, limits: Partial<Record<keyof typeof LI
       if (field in params) { refuse(id, 102, `This socket hands no environment to the agent host: leave ${field} out.`, { field }); return; }
     }
     const op = params["op"] as string;
-    if (!OFFERED.has(op) || !(offered?.ops.includes(op) ?? false)) { refuse(id, 102, `${op} is not offered on this socket.`, { op }); return; }
+    if (!allowedOps.has(op) || !(offered?.ops.includes(op) ?? false)) { refuse(id, 102, `${op} is not offered on this socket.`, { op }); return; }
+    const callParams = params["params"] as JsonObject;
+    if (MUTATING_THREAD_OPS.has(op)) {
+      const thread = typeof callParams["thread"] === "string" ? callParams["thread"] : undefined;
+      if (thread !== undefined) {
+        const held = checkWriteLock(thread);
+        if (held !== undefined) {
+          const details: JsonObject = held === true
+            ? { reason: "handed_off_to_pane" }
+            : { reason: "handed_off_to_pane", pane_id: held };
+          answer(id, {
+            kind: "error",
+            error: {
+              code: "writes_held",
+              message: typeof held === "string"
+                ? `Thread ${thread} is handed off to terminal pane ${held}.`
+                : `Thread ${thread} is handed off to a terminal pane.`,
+              details,
+            },
+          });
+          return;
+        }
+      }
+    }
     if (calls.size >= bound.pending) { refuse(id, 103, "Too many calls are waiting on this socket.", { limit: "pending" }); return; }
     if (closed) return;
     const call: Call = { stop: new AbortController() };
     calls.set(id, call);
     let result: unknown;
     try {
-      result = await link.call(op, params["params"] as JsonObject, { signal: call.stop.signal });
+      result = await link.call(op, callParams, { signal: call.stop.signal });
     } catch {
       result = { kind: "error", error: { code: "device_unavailable", message: "The agent link failed this call.", details: { reason: "link_lost" } } };
     } finally {
@@ -222,7 +299,7 @@ export function createSession(link: Link, limits: Partial<Record<keyof typeof LI
   const subscribe = async (id: number, params: Record<string, unknown>) => {
     if (closed) return;
     if (streams.size >= bound.subscriptions) { refuse(id, 103, "Too many streams are open on this socket.", { limit: "subscriptions" }); return; }
-    const stream: Stream = { stop: new AbortController(), credit: 0 };
+    const stream: Stream = { stop: new AbortController(), credit: 0, wake: undefined };
     streams.set(id, stream);
     send({ jsonrpc: "2.0", id, result: { sub: id } });
     let ended = false;

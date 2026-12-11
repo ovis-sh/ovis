@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { Delivered, Hello, Json, Link, Result, SubscribeParams } from "../../../../packages/fap-link/link.ts";
+import { MUTATING_THREAD_OPS, READ_OFFERED } from "./ops.ts";
 import { LinkError } from "./pipe-link.ts";
 import { createSession, type OwnedSocket } from "./session.ts";
 
@@ -52,7 +53,10 @@ function memorySocket() {
       return raw.length;
     },
     getBufferedAmount: () => 0,
-    close(code, reason) { closed = { code, reason }; for (const resolve of closing.splice(0)) resolve(closed); },
+    close(code, reason) {
+      closed = { ...(code === undefined ? {} : { code }), ...(reason === undefined ? {} : { reason }) };
+      for (const resolve of closing.splice(0)) resolve(closed);
+    },
   };
   return {
     socket,
@@ -258,5 +262,92 @@ describe("an agent link socket session", () => {
     big.link.call = async (op) => ({ kind: "ok", op });
     session.message(frame({ jsonrpc: "2.0", id: 3, method: "call", params: { op: "thread_list", params: {} } }));
     expect(await next()).toMatchObject({ id: 3, result: { kind: "ok" } });
+  });
+
+  it("caps hello to read access and READ_OFFERED ops in read mode, allows subscribe, and refuses other ops with 102", async () => {
+    const richHello: Hello = {
+      link: 1,
+      ops: ["thread_list", "thread_read", "harnesses", "models", "sessions", "thread_send", "thread_create", "install"],
+      access: "full",
+      preset_ceiling: "auto",
+      skill_head: "fake",
+    };
+    const { hello, session, next, calls, push } = await greeted(memoryLink(async () => richHello), { mode: "read" });
+    expect(hello).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      result: { ...richHello, ops: ["thread_list", "thread_read", "harnesses"], access: "read", wire: 1 },
+    });
+    expect([...READ_OFFERED].sort()).toEqual(["harnesses", "thread_list", "thread_read"]);
+
+    let id = 2;
+    for (const allowed of ["thread_list", "thread_read", "harnesses"]) {
+      session.message(frame({ jsonrpc: "2.0", id, method: "call", params: { op: allowed, params: {} } }));
+      expect(await next()).toEqual({ jsonrpc: "2.0", id, result: { kind: "ok", op: allowed } });
+      id += 1;
+    }
+    for (const denied of ["models", "sessions", "thread_send", "thread_create", "install"]) {
+      session.message(frame({ jsonrpc: "2.0", id, method: "call", params: { op: denied, params: {} } }));
+      expect(await next()).toMatchObject({ id, error: { code: 102, data: { op: denied } } });
+      id += 1;
+    }
+    expect(calls.map((c) => c.op)).toEqual(["thread_list", "thread_read", "harnesses"]);
+
+    session.message(frame({ jsonrpc: "2.0", id, method: "subscribe", params: { thread: "t-read" } }));
+    expect(await next()).toEqual({ jsonrpc: "2.0", id, result: { sub: id } });
+    push({ kind: "cursor", seq: 0 });
+    session.message(frame({ jsonrpc: "2.0", method: "credit", params: { sub: id, n: 1 } }));
+    expect(await next()).toEqual({ jsonrpc: "2.0", method: "event", params: { sub: id, event: { kind: "cursor", seq: 0 } } });
+  });
+
+  it("refuses mutating thread ops with FAP writes_held when a thread is locked for terminal takeover", async () => {
+    const allOps = [
+      "thread_list", "thread_read", "thread_config_get",
+      ...MUTATING_THREAD_OPS,
+    ];
+    const richHello: Hello = { link: 1, ops: allOps, access: "operate", preset_ceiling: "auto" };
+    const locks = new Map<string, string>([["t-locked", "pane-42"]]);
+    const { session, next, calls } = await greeted(memoryLink(async () => richHello), {
+      writeLock: { lockedPaneOf: (thread) => locks.get(thread) },
+    });
+
+    let id = 2;
+    for (const op of MUTATING_THREAD_OPS) {
+      session.message(frame({ jsonrpc: "2.0", id, method: "call", params: { op, params: { thread: "t-locked" } } }));
+      expect(await next()).toMatchObject({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          kind: "error",
+          error: {
+            code: "writes_held",
+            details: { reason: "handed_off_to_pane", pane_id: "pane-42" },
+          },
+        },
+      });
+      id += 1;
+    }
+    expect(calls).toEqual([]);
+
+    // Read ops on the locked thread and mutating ops on unlocked threads still go through.
+    session.message(frame({ jsonrpc: "2.0", id, method: "call", params: { op: "thread_read", params: { thread: "t-locked" } } }));
+    expect(await next()).toEqual({ jsonrpc: "2.0", id, result: { kind: "ok", op: "thread_read" } });
+    id += 1;
+    session.message(frame({ jsonrpc: "2.0", id, method: "call", params: { op: "thread_send", params: { thread: "t-free", message: "ok" } } }));
+    expect(await next()).toEqual({ jsonrpc: "2.0", id, result: { kind: "ok", op: "thread_send" } });
+    expect(calls.map((c) => c.op)).toEqual(["thread_read", "thread_send"]);
+  });
+
+  it("supports isWriteLocked predicate and nested limits options", async () => {
+    const { session, next, calls } = await greeted(memoryLink(), {
+      limits: { pending: 1 },
+      isWriteLocked: (thread) => thread === "t-held" ? "pane-9" : undefined,
+    });
+    session.message(frame({ jsonrpc: "2.0", id: 2, method: "call", params: { op: "thread_send", params: { thread: "t-held" } } }));
+    expect(await next()).toMatchObject({
+      id: 2,
+      result: { kind: "error", error: { code: "writes_held", details: { reason: "handed_off_to_pane", pane_id: "pane-9" } } },
+    });
+    expect(calls).toEqual([]);
   });
 });
