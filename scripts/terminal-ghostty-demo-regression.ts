@@ -245,7 +245,9 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
       const [hangulLeft, hangulRight] = [row.ink(0, 0, underline.y - 1), row.ink(1, 0, underline.y - 1)];
       assert.ok(hangulLeft.count >= 3 && hangulRight.count >= 3, `core: a Hangul syllable fills its two cells (${hangulLeft.count}/${hangulRight.count} pixels above its underline)`);
       const [icon, q, separator, plainQ] = [row.ink(2), row.ink(3), row.ink(5), plain.ink(6)];
-      assert.ok(icon.count > 0 && icon.top > 0 && icon.bottom < row.height - 1, `core: a fitted icon stands inside its row (${icon.top} to ${icon.bottom} of ${row.height})`);
+      // inside its row, untouched by either edge, and centred in it as a glyph fitted to its cell is (not pushed down)
+      const iconMiddle = (icon.top + icon.bottom) / 2 / row.height;
+      assert.ok(icon.count > 0 && icon.top > 0 && icon.bottom < row.height - 1 && iconMiddle >= 0.3 && iconMiddle <= 0.7, `core: a fitted icon stands inside its row (${icon.top} to ${icon.bottom} of ${row.height})`);
       assert.ok((separator.bottom - separator.top + 1) / row.height >= 0.75, `core: a Powerline separator keeps the row's full height (${separator.bottom - separator.top + 1} of ${row.height})`);
       // the cell after the icon holds a Q and nothing of the icon: as much ink as a plain Q, on the same baseline
       const red = (rgb: number[] | null) => rgb !== null && rgb[0]! > rgb[1]! + 40 && rgb[0]! > rgb[2]! + 40;
