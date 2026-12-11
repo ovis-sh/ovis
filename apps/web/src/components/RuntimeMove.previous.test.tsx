@@ -79,6 +79,19 @@ test("reads the plan again while the herdr-core row lists an earlier move's term
   expect(cleared).toContain(poll!.id);
 });
 
+test("lays the row's condition out below its head, the whole row wide, never in a column beside its actions", async () => {
+  answers = [withRunning];
+  await render();
+  await until(() => text().includes(EARLIER));
+  const row = coreRow()!;
+  const lead = row.querySelector(".runtime-move-previous-lead")!;
+  const condition = lead.closest(".settings-row-condition");
+  expect(condition?.parentElement).toBe(row);
+  expect(lead.closest(".settings-row-text")).toBeNull();
+  // the head stays label, fact and actions; the condition comes after all of them
+  expect(row.lastElementChild).toBe(condition);
+});
+
 test("keeps the move held while the plan read again still lists an earlier move's terminals", async () => {
   answers = [withRunning];
   await render();
