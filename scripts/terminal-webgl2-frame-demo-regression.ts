@@ -72,7 +72,7 @@ await withDemoBrowser({
     assert.equal(await kind(page), "webgl2", "forced: the pane draws with WebGL2");
     await print(page, "\x1b[2J\x1b[H\x1b[48;2;255;0;0m \x1b[0m 한  \r\n", "FRAME-DRAWN");
     const red = centre(await cellPixels(page, 0, 0));
-    assert.ok(red.every((value, i) => Math.abs(value - [255, 0, 0][i]!) <= 2), `forced: cell (0, 0) is drawn red (${red})`);
+    assert.ok(red.every((value, i) => Math.abs(value - [255, 0, 0][i]!) <= 2), `forced: cell (0, 0) is drawn red (${red.join(",")})`);
     const empty = centre(await cellPixels(page, 6, 0));
     // a Hangul syllable fills both of its columns: ink in each, not a narrow mark in one
     for (const column of [2, 3]) {
@@ -81,14 +81,14 @@ await withDemoBrowser({
     }
     assert.equal(await page.locator(`${PANE} .ghostty-canvas`).count(), 1, "forced: one canvas for the pane");
     assert.equal(await kind(page), "webgl2", "forced: still WebGL2 at the end");
-    console.log(`PASS WebGL2 forced: a red cell is red (${red}), a Hangul cell has ink, data-renderer-kind=webgl2 at start and end`);
+    console.log(`PASS WebGL2 forced: a red cell is red (${red.join(",")}), a Hangul cell has ink, data-renderer-kind=webgl2 at start and end`);
 
     // a context that comes back at once keeps WebGL2, and the pane draws through it again
     await page.evaluate(async () => { await window.ovisRendererTest!.lose(); await window.ovisRendererTest!.restore(); });
     await print(page, "\x1b[48;2;0;0;255m \x1b[0mAFTER-RESTORE\r\n", "RESTORED");
     assert.equal(await kind(page), "webgl2", "lost and restored: still WebGL2");
     const blue = centre(await cellPixels(page, 0, 2));
-    assert.ok(blue.every((value, i) => Math.abs(value - [0, 0, 255][i]!) <= 2), `lost and restored: a blue cell is drawn blue (${blue})`);
+    assert.ok(blue.every((value, i) => Math.abs(value - [0, 0, 255][i]!) <= 2), `lost and restored: a blue cell is drawn blue (${blue.join(",")})`);
     console.log("PASS WebGL2 context lost and restored at once: the pane stays WebGL2 and draws");
 
     await page.evaluate(() => window.ovisRendererTest!.lose());

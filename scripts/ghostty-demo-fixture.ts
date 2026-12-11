@@ -38,7 +38,9 @@ export function installGhosttyFixture(): void {
     };
     const send = socket.send.bind(socket);
     socket.send = (raw) => {
-      const frame = JSON.parse(String(raw)) as Frame;
+      // the app sends JSON text frames; anything else passes through untouched
+      if (typeof raw !== "string") { send(raw); return; }
+      const frame = JSON.parse(raw) as Frame;
       if (["input", "keys", "submit"].includes(frame.type)) state.inputs.push(frame);
       send(raw);
       if (frame.type === "attach" && frame.pane_id) {
