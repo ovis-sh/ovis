@@ -616,7 +616,8 @@ describe.skipIf(process.platform === "win32")("the Rust launcher", () => {
   it("hands the server no OVIS_APP_SESSION_FILE it inherited: only the desktop app names its core's session to its server", async () => {
     const root = checkout();
     const launcher = join(scratch, "ovis-launcher");
-    writeFileSync(launcher, `#!/bin/sh\n[ $# -eq 0 ] && exit 2\nenv > ${JSON.stringify(join(scratch, "launcher-env"))}\nexit 1\n`);
+    // answers the identity probe as the launcher does, then records the environment it was started in
+    writeFileSync(launcher, `#!/bin/sh\n[ $# -eq 0 ] && { echo "Usage: ovis-launcher PLAN" >&2; exit 2; }\nenv > ${JSON.stringify(join(scratch, "launcher-env"))}\nexit 1\n`);
     chmodSync(launcher, 0o755);
     await run("start", { HERDR_PLUGIN_ROOT: root, OVIS_LAUNCHER_BIN: launcher, OVIS_APP_SESSION_FILE: join(scratch, "hc-session"), PORT: String(quietPort()) });
     expect(readFileSync(join(scratch, "launcher-env"), "utf8").split("\n").filter((line) => line.startsWith("OVIS_APP_SESSION_FILE="))).toEqual([]);
