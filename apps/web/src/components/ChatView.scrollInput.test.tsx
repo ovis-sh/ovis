@@ -402,6 +402,25 @@ test("a one-pixel browser trim does not stop following during selection", async 
   expect(jumps()).toHaveLength(0);
 });
 
+test("a pixel the view gave back without input, heard after the transcript grew below it, keeps following", async () => {
+  scroller.scrollTop = scroller.scrollHeight;
+  await mountVirtualChat("pixel-back-under-growth");
+  await act(async () => { scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1242);
+
+  // The view grew a pixel at the end (the browser keeps it inside the range, one pixel up), and before
+  // the scroll event came a box the list never measures grew the transcript 52 px below it: the reader
+  // moved nothing, so the 53 px to the end are not theirs.
+  await act(async () => {
+    scroller.scrollTop -= 1;
+    scroller.scrollHeight += 52;
+    scroll();
+  });
+  await runFrames();
+  expect(jumps()).toHaveLength(0);
+});
+
 test.each(["wheel", "input-less"] as const)(
   "a late virtual list correction keeps following, but %s scrolling leaves the end",
   async (input) => {
