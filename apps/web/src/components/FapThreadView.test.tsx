@@ -601,4 +601,176 @@ describe("FapThreadView", () => {
     });
     expect(switched).toBe(true);
   });
+
+  it("immediately shows writes-held banner and disables composer on remount when thread_read reports handed_off_to_pane", async () => {
+    page = openPage("https://ovis.test/");
+    const fake = fakeSocket();
+    const support = linkSupport(
+      () => {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+
+    await page.render(
+      createElement(FapThreadView, {
+        threadId: "thr-remount-locked",
+        bootId: "boot-remount",
+        support,
+      }),
+    );
+
+    const helloFrame = await fake.next();
+    await act(async () => {
+      fake.answer({
+        jsonrpc: "2.0",
+        id: helloFrame["id"],
+        result: { ...HELLO_OPERATE, ops: [...HELLO_OPERATE.ops, "thread_read"] },
+      });
+    });
+
+    const readFrame = await fake.next();
+    expect(readFrame).toMatchObject({
+      method: "call",
+      params: { op: "thread_read", params: { thread: "thr-remount-locked", limit: 1 } },
+    });
+    await act(async () => {
+      fake.answer({
+        jsonrpc: "2.0",
+        id: readFrame["id"],
+        result: { kind: "ok", thread: "thr-remount-locked", handed_off_to_pane: "t3" },
+      });
+    });
+
+    const subFrame = await fake.next();
+    await fake.next(); // credit
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: subFrame["id"], result: { sub: subFrame["id"] } });
+    });
+
+    expect(page.container.querySelector('[data-testid="fap-writes-held-banner"]')?.textContent).toContain(
+      "Handed off to terminal pane (t3). Web writes are paused.",
+    );
+    const textarea = page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+    expect(textarea.disabled).toBe(true);
+    const sendBtn = findButton("Send")!;
+    expect(sendBtn.disabled).toBe(true);
+  });
+
+  it("preserves the composer draft when send fails and clears it only after send succeeds", async () => {
+    page = openPage("https://ovis.test/");
+    const fake = fakeSocket();
+    const transport: Transport = {
+      kind: "native",
+      async fetch(input) {
+        const path = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (path === "/api/fap/release-handoff") {
+          return Response.json({ ok: true, released: true });
+        }
+        return Response.json({ ok: true });
+      },
+      openSocket: () => fake.socket,
+      openEventSource: () => ({
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        addEventListener() {},
+        close() {},
+      }),
+      resourceUrl: (path) => path,
+    };
+    const support = linkSupport(
+      () => {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+
+    await page.render(
+      createElement(FapThreadView, {
+        threadId: "thr-draft",
+        bootId: "boot-draft",
+        support,
+        transport,
+      }),
+    );
+
+    const helloFrame = await fake.next();
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: helloFrame["id"], result: HELLO_OPERATE });
+    });
+    const subFrame = await fake.next();
+    await fake.next(); // credit
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: subFrame["id"], result: { sub: subFrame["id"] } });
+    });
+
+    const textarea = page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+    const setTextareaValue = (value: string) => {
+      Object.getOwnPropertyDescriptor(page!.window.HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, value);
+      textarea.dispatchEvent(new page!.window.Event("input", { bubbles: true }) as unknown as Event);
+    };
+
+    await act(async () => {
+      setTextareaValue("Keep this draft intact");
+    });
+    expect(textarea.value).toBe("Keep this draft intact");
+
+    const form = page.container.querySelector<HTMLFormElement>("form.fap-composer-row")!;
+    await act(async () => {
+      form.dispatchEvent(new page!.window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+    });
+
+    // Draft is still intact while send is in flight, and stays intact when send fails with writes_held.
+    expect(textarea.value).toBe("Keep this draft intact");
+    const firstSend = await fake.next();
+    expect(firstSend).toMatchObject({
+      method: "call",
+      params: { op: "thread_send", params: { thread: "thr-draft", message: "Keep this draft intact" } },
+    });
+    await act(async () => {
+      fake.answer({
+        jsonrpc: "2.0",
+        id: firstSend["id"],
+        result: {
+          kind: "error",
+          error: {
+            code: "writes_held",
+            message: "Handed off to terminal pane t9",
+            details: { reason: "handed_off_to_pane", pane_id: "t9" },
+          },
+        },
+      });
+    });
+
+    expect(textarea.value).toBe("Keep this draft intact");
+    expect(page.container.querySelector('[data-testid="fap-writes-held-banner"]')).not.toBeNull();
+
+    // Release handoff, then submit again -> draft clears only once send succeeds.
+    const resumeBtn = findButton("Resume here")!;
+    await act(async () => {
+      resumeBtn.click();
+    });
+    expect(textarea.disabled).toBe(false);
+    expect(textarea.value).toBe("Keep this draft intact");
+
+    await act(async () => {
+      form.dispatchEvent(new page!.window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    const secondSend = await fake.next();
+    await act(async () => {
+      fake.answer({
+        jsonrpc: "2.0",
+        id: secondSend["id"],
+        result: { kind: "ok", thread: "thr-draft", turn_id: "turn-2" },
+      });
+    });
+
+    expect(textarea.value).toBe("");
+  });
 });

@@ -537,6 +537,12 @@ export function createThreadHub(upstream: Link, options: ThreadHubOptions = {}):
         } else if (op === "thread_send") {
           const thread = stringField(result, "thread") ?? stringField(params, "thread");
           if (thread !== undefined) trackFromHost(thread, stringField(result, "turn_id"));
+        } else if (op === "thread_read") {
+          const thread = stringField(params, "thread") ?? stringField(result, "thread");
+          const lockedPane = thread !== undefined ? locks.get(thread) : undefined;
+          if (lockedPane !== undefined) {
+            return { ...result, handed_off_to_pane: lockedPane };
+          }
         }
       }
       return result;

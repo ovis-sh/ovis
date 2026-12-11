@@ -487,12 +487,13 @@ describe("useFapThread hook", () => {
       fake.answer({ jsonrpc: "2.0", id: subFrame["id"], result: { sub: subFrame["id"] } });
     });
 
-    let sendPromise!: Promise<void>;
+    let sendPromise!: Promise<boolean>;
     await act(async () => {
       sendPromise = latest().send("hello");
     });
     const callFrame = await fake.next();
     expect(callFrame).toMatchObject({ method: "call", params: { op: "thread_send" } });
+    let sendResult: boolean | undefined;
     await act(async () => {
       fake.answer({
         jsonrpc: "2.0",
@@ -506,13 +507,63 @@ describe("useFapThread hook", () => {
           },
         },
       });
-      await sendPromise;
+      sendResult = await sendPromise;
     });
 
+    expect(sendResult).toBe(false);
     expect(latest().writesHeld).toEqual({
       reason: "handed_off_to_pane",
       paneId: "pane-42",
       message: "Handed off to terminal pane",
+    });
+  });
+
+  it("hydrates writesHeld immediately from initial thread_read handed_off_to_pane on mount/remount", async () => {
+    const fake = fakeSocket();
+    const support = linkSupport(
+      () => {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+
+    const { latest } = await mountHook({ threadId: "thr-held", bootId: "boot-1", support });
+    const helloFrame = await fake.next();
+    await act(async () => {
+      fake.answer({
+        jsonrpc: "2.0",
+        id: helloFrame["id"],
+        result: { ...FULL_HELLO, ops: [...FULL_HELLO.ops, "thread_read"] },
+      });
+    });
+
+    const readFrame = await fake.next();
+    expect(readFrame).toMatchObject({
+      method: "call",
+      params: { op: "thread_read", params: { thread: "thr-held", limit: 1 } },
+    });
+    await act(async () => {
+      fake.answer({
+        jsonrpc: "2.0",
+        id: readFrame["id"],
+        result: { kind: "ok", thread: "thr-held", handed_off_to_pane: "pane-t3" },
+      });
+    });
+
+    const subFrame = await fake.next();
+    expect(subFrame["method"]).toBe("subscribe");
+    await fake.next(); // credit
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: subFrame["id"], result: { sub: subFrame["id"] } });
+    });
+
+    expect(latest().connectionStatus).toBe("connected");
+    expect(latest().writesHeld).toEqual({
+      reason: "handed_off_to_pane",
+      paneId: "pane-t3",
+      message: "Thread thr-held is handed off to terminal pane pane-t3.",
     });
   });
 

@@ -444,6 +444,51 @@ describe("ThreadHub lazy active-only multiplexer", () => {
     await hub.close();
   });
 
+  it("annotates ok thread_read results with handed_off_to_pane while locked and omits it once unlocked", async () => {
+    const upstream = fakeLink();
+    upstream.setCallHandler((op, params) => {
+      if (op === "thread_read") {
+        const thread = typeof params === "object" && params !== null && !Array.isArray(params) ? params["thread"] : undefined;
+        return { kind: "ok", thread: typeof thread === "string" ? thread : "unknown", messages: [] };
+      }
+      return { kind: "ok", op };
+    });
+    const hub = createThreadHub(upstream.link);
+
+    // Unlocked thread_read does not include handed_off_to_pane.
+    const beforeLock = await hub.call("thread_read", { thread: "t-lock" });
+    expect(beforeLock).toEqual({ kind: "ok", thread: "t-lock", messages: [] });
+    expect("handed_off_to_pane" in beforeLock).toBe(false);
+
+    // Locked thread_read attaches handed_off_to_pane with the owning pane id.
+    hub.lockThreadForPane("t-lock", "pane-takeover");
+    expect(await hub.call("thread_read", { thread: "t-lock", limit: 1 })).toEqual({
+      kind: "ok",
+      thread: "t-lock",
+      messages: [],
+      handed_off_to_pane: "pane-takeover",
+    });
+
+    // Upstream errors on thread_read are returned unmodified.
+    upstream.setCallHandler(() => ({
+      kind: "error",
+      error: { code: "not_found", message: "missing" },
+    }));
+    expect(await hub.call("thread_read", { thread: "t-lock" })).toEqual({
+      kind: "error",
+      error: { code: "not_found", message: "missing" },
+    });
+
+    // After unlocking, ok thread_read omits handed_off_to_pane again.
+    upstream.setCallHandler(() => ({ kind: "ok", thread: "t-lock", messages: [] }));
+    hub.unlockThread("t-lock");
+    const afterUnlock = await hub.call("thread_read", { thread: "t-lock" });
+    expect(afterUnlock).toEqual({ kind: "ok", thread: "t-lock", messages: [] });
+    expect("handed_off_to_pane" in afterUnlock).toBe(false);
+
+    await hub.close();
+  });
+
   it("propagates upstream stream errors to attached subscribers and clears active state", async () => {
     const upstream = fakeLink();
     const hub = createThreadHub(upstream.link);

@@ -499,6 +499,7 @@ function FapActiveThreadView({
   });
   const { state } = thread;
   const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
 
   const writesDisabled = thread.connectionStatus !== "connected" || thread.readOnly || thread.writesHeld !== undefined;
@@ -535,9 +536,14 @@ function FapActiveThreadView({
   const handleSend = async (event?: FormEvent) => {
     event?.preventDefault();
     const trimmed = draft.trim();
-    if (trimmed.length === 0 || writesDisabled) return;
-    setDraft("");
-    await thread.send(trimmed);
+    if (trimmed.length === 0 || writesDisabled || sending) return;
+    setSending(true);
+    try {
+      const sent = await thread.send(trimmed);
+      if (sent) setDraft("");
+    } finally {
+      setSending(false);
+    }
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -855,7 +861,7 @@ function FapActiveThreadView({
           <button
             type="submit"
             className="fap-btn fap-btn-primary"
-            disabled={writesDisabled || draft.trim().length === 0}
+            disabled={writesDisabled || sending || draft.trim().length === 0}
           >
             Send
           </button>

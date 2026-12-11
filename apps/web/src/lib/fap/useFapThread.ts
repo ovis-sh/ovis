@@ -915,7 +915,7 @@ export interface UseFapThreadResult {
   readonly releasePending: boolean;
   readonly actionError?: string | undefined;
   readonly state: FapThreadState;
-  readonly send: (message: string) => Promise<void>;
+  readonly send: (message: string) => Promise<boolean>;
   readonly interrupt: () => Promise<void>;
   readonly setModel: (model: string) => Promise<void>;
   readonly setReasoning: (level: string) => Promise<void>;
@@ -1093,6 +1093,23 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
           .catch(() => undefined);
       }
 
+      if (offeredOps.includes("thread_read")) {
+        try {
+          const readResult = await threadHandle.read({ limit: 1, signal: streamController.signal });
+          if (cancelled) return;
+          const paneId = readResult["handed_off_to_pane"];
+          if (typeof paneId === "string" && paneId.length > 0) {
+            setWritesHeld({
+              reason: "handed_off_to_pane",
+              paneId,
+              message: `Thread ${threadId} is handed off to terminal pane ${paneId}.`,
+            });
+          }
+        } catch {
+          if (cancelled) return;
+        }
+      }
+
       threadRef.current = threadHandle;
       setConnectionStatus("connected");
 
@@ -1123,15 +1140,17 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   }, [threadId, bootId, machineId, harness, transport, support, client, attempt]);
 
   const send = useCallback(
-    async (message: string): Promise<void> => {
+    async (message: string): Promise<boolean> => {
       const trimmed = message.trim();
       const handle = threadRef.current;
-      if (trimmed.length === 0 || handle === undefined) return;
+      if (trimmed.length === 0 || handle === undefined) return false;
       setActionError(undefined);
       try {
         await handle.send(trimmed);
+        return true;
       } catch (error) {
         handleActionFailure(error, "Failed to send message.");
+        return false;
       }
     },
     [handleActionFailure],
