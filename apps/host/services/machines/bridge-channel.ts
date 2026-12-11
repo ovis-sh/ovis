@@ -26,15 +26,23 @@ const HIGH_WATER = 1024 * 1024;
 const LOW_WATER = HIGH_WATER / 4;
 /**
  * The byte limits, read at each use (a test lowers them to reach them with little data):
- * - `held`: what one connection may hold before its channel opens (adapter) or its bridge is reached (bridge). Neither
- *   reads on meanwhile, so this is only ever a chunk or so; a connection past it is closed.
- * - `total`: every byte this process's channels hold queued, all connections together: a connection that would go past it
- *   is closed.
+ * - `held`: what one connection may hold before its channel opens (adapter) or its bridge is reached (bridge), its first
+ *   request's head and body included. Neither reads on meanwhile, so this is only ever a chunk or so; past it, closed.
+ * - `total`: every byte this process's channels hold, all connections together: what waits in a socket's queue, what
+ *   waits to be encrypted into the channel, what is held before a channel opens, a request head being read. A connection
+ *   that would take the total past it is closed.
  */
 export const channelLimits = { held: 1024 * 1024, total: 64 * 1024 * 1024 };
 let queuedTotal = 0;
-/** what this process's channels hold queued right now, all connections together */
+/** what this process's channels hold right now, all connections together */
 export function channelQueuedBytes(): number { return queuedTotal; }
+/** takes `bytes` from the process's total; false, and nothing taken, where that would go past it */
+function charge(bytes: number): boolean {
+  if (queuedTotal + bytes > channelLimits.total) return false;
+  queuedTotal += bytes;
+  return true;
+}
+function refund(bytes: number): void { queuedTotal -= bytes; }
 const TEXT = 0, BINARY = 1;
 /**
  * The bridge channel's own Noise prologue: a PC's own Ovis keys its channel with the same static key its relay answers
@@ -67,17 +75,16 @@ class Writer {
       if (written === bytes.byteLength) return;
       bytes = bytes.subarray(written);
     }
-    if (queuedTotal + bytes.byteLength > channelLimits.total) { this.overflow(); return; }
+    if (!charge(bytes.byteLength)) { this.overflow(); return; }
     this.queue.push(bytes);
     this.queued += bytes.byteLength;
-    queuedTotal += bytes.byteLength;
   }
   drain(): void {
     while (this.queue.length) {
       const head = this.queue[0]!;
       const written = Math.max(this.socket.write(head), 0);
       this.queued -= written;
-      queuedTotal -= written;
+      refund(written);
       if (written < head.byteLength) { this.queue[0] = head.subarray(written); return; }
       this.queue.shift();
     }
@@ -90,7 +97,7 @@ class Writer {
   }
   /** its connection ended: what it held is let go */
   discard(): void {
-    queuedTotal -= this.queued;
+    refund(this.queued);
     this.queued = 0;
     this.queue = [];
   }
@@ -189,8 +196,10 @@ class ChannelPipe {
     for (let at = 0; at < chunk.byteLength; at += RECORD_BYTES) {
       // a copy: a socket's chunk may be a view into a larger buffer the socket reuses
       const record = new Uint8Array(chunk.subarray(at, at + RECORD_BYTES));
+      // what waits to be encrypted counts toward the process's total until the channel has taken it
+      if (!charge(record.byteLength)) { this.close(); return; }
       this.pending += record.byteLength;
-      void this.channel.send(record.buffer).then(() => this.settle(record.byteLength), () => this.close());
+      void this.channel.send(record.buffer).then(() => this.settle(record.byteLength), () => { this.pending -= record.byteLength; refund(record.byteLength); this.close(); });
     }
     if (this.transport.writer.backlog + this.pending > HIGH_WATER && !this.peerPaused) { this.peerPaused = true; this.peer.pause(); }
   }
@@ -199,6 +208,7 @@ class ChannelPipe {
   }
   private settle(bytes: number): void {
     this.pending -= bytes;
+    refund(bytes);
     this.letPeerGo();
     if (this.closing && this.pending === 0) this.channel.close(1000, "done");
   }
@@ -220,7 +230,6 @@ class ChannelPipe {
 
 /** the transport each channel this process opened runs on, for the pipe that carries it */
 const transports = new WeakMap<SecureChannel, FramedTransport>();
-const byteLength = (data: string | ArrayBuffer): number => typeof data === "string" ? new TextEncoder().encode(data).byteLength : data.byteLength;
 
 interface BridgeSide { transport?: FramedTransport; pipe?: ChannelPipe; target?: Socket<unknown>; held: Uint8Array[]; heldBytes: number }
 
@@ -266,8 +275,7 @@ export function serveBridgeChannel(keyPair: KeyPair, target: number | (() => num
             onmessage: (data) => {
               const pipe = socket.data.pipe;
               if (pipe) { pipe.fromChannel(data); return; }
-              if (socket.data.heldBytes + byteLength(data) > channelLimits.held) { socket.end(); return; }
-              hold(socket.data, typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data));
+              if (hold(socket.data, typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data))) socket.end();
             },
             // the transport ends the connection itself, once the frames still queued for a slow reader are out: a raw end here
             // would cut them off
@@ -380,17 +388,25 @@ function headEnd(bytes: Uint8Array): number {
 
 const refusal = (status: number, words: string) => Buffer.from(`HTTP/1.1 ${status} ${words}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n`, "latin1");
 
-interface AdapterSide { head: Uint8Array; pipe?: ChannelPipe; held: Uint8Array[]; heldBytes: number; admitted: boolean; closed: boolean }
+interface AdapterSide { pipe?: ChannelPipe; held: Uint8Array[]; heldBytes: number; admitted: boolean; closed: boolean }
 
 /** what a connection holds until its channel opens, counted in the process's total */
-function hold(side: { held: Uint8Array[]; heldBytes: number }, bytes: Uint8Array): void {
+/**
+ * Holds `bytes` for a connection until its channel opens, within the connection's `held` limit and the process's total;
+ * otherwise, and nothing held, the limit it would pass: the caller closes the connection.
+ */
+function hold(side: { held: Uint8Array[]; heldBytes: number }, bytes: Uint8Array): "held" | "total" | null {
+  if (side.heldBytes + bytes.byteLength > channelLimits.held) return "held";
+  if (!charge(bytes.byteLength)) return "total";
   side.held.push(bytes);
   side.heldBytes += bytes.byteLength;
-  queuedTotal += bytes.byteLength;
+  return null;
 }
+/** the answer to a caller refused at a limit */
+const pastLimit = (limit: "held" | "total"): [number, string] => limit === "held" ? [413, "Content Too Large"] : [503, "Service Unavailable"];
 function release(side: { held: Uint8Array[]; heldBytes: number }): Uint8Array[] {
   const held = side.held;
-  queuedTotal -= side.heldBytes;
+  refund(side.heldBytes);
   side.held = [];
   side.heldBytes = 0;
   return held;
@@ -407,31 +423,30 @@ export function bridgeAdapter(forwardPort: number, bridgeKey: string, token: str
   const listener = Bun.listen<AdapterSide>({
     hostname: "127.0.0.1", port: 0,
     socket: {
-      open(local) { local.data = { head: new Uint8Array(0), held: [], heldBytes: 0, admitted: false, closed: false }; },
+      open(local) { local.data = { held: [], heldBytes: 0, admitted: false, closed: false }; },
       data(local, chunk) {
         const side = local.data;
         if (side.pipe) { side.pipe.fromPeer(chunk); return; }
+        const refuse = (status?: [number, string]) => { side.closed = true; release(side); local.end(status ? refusal(...status) : undefined); };
         if (side.admitted) {
-          // reading stops until the channel opens: only what was already on its way is held, to channelLimits.held
-          if (side.heldBytes + chunk.byteLength > channelLimits.held) { side.closed = true; local.end(); return; }
-          hold(side, new Uint8Array(chunk));
+          // reading stops until the channel opens: only what was already on its way is held, within the limits
+          if (hold(side, new Uint8Array(chunk))) refuse();
           return;
         }
-        const head = new Uint8Array(side.head.length + chunk.length);
-        head.set(side.head);
-        head.set(chunk, side.head.length);
-        side.head = head;
+        // the head being read is held too, the body bytes that came with it included, within both limits
+        const past = hold(side, new Uint8Array(chunk));
+        if (past) { refuse(pastLimit(past)); return; }
+        if (headEnd(Buffer.concat(side.held)) < 0 && side.heldBytes > HEAD_BYTES) { refuse([431, "Request Header Fields Too Large"]); return; }
+        const head = Buffer.concat(side.held);
         const end = headEnd(head);
-        if (end < 0) {
-          if (head.length > HEAD_BYTES) { local.end(refusal(431, "Request Header Fields Too Large")); side.closed = true; }
-          return;
-        }
+        if (end < 0) return;
+        release(side);
         const rewritten = admitted(head.subarray(0, end), secret, token);
-        if (!rewritten) { local.end(refusal(401, "Unauthorized")); side.closed = true; return; }
+        if (!rewritten) { refuse([401, "Unauthorized"]); return; }
         side.admitted = true;
-        hold(side, rewritten);
-        hold(side, head.slice(end + 4));
-        side.head = new Uint8Array(0);
+        // the head as sent on and the first body bytes that came with it, within the limits like any others
+        const over = hold(side, rewritten) ?? hold(side, head.slice(end + 4));
+        if (over) { refuse(pastLimit(over)); return; }
         local.pause();
         let pipe: ChannelPipe | undefined;
         void openBridgeChannel(forwardPort, bridgeKey, AbortSignal.timeout(openMs), {

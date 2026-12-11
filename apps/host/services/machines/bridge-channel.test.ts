@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
-import { BRIDGE_PROLOGUE, bridgeAdapter, BridgeChannelRefused, channelQueuedBytes, newBridgeKey, openBridgeChannel, serveBridgeChannel } from "./bridge-channel.ts";
+import { BRIDGE_PROLOGUE, bridgeAdapter, BridgeChannelRefused, channelLimits, channelQueuedBytes, newBridgeKey, openBridgeChannel, serveBridgeChannel } from "./bridge-channel.ts";
 import { provenTunnel } from "./bridge-proof.ts";
 import { BRIDGE_PORT_TAKEN } from "./machine-setup.ts";
 import { tcpForward } from "./machine-tunnel.fixture.ts";
@@ -234,4 +234,85 @@ describe("the bridge channel's byte limits", () => {
     expect(received).toBe(total);
     expect(peak).toBeLessThan(8 * 1024 * 1024);
   }, 30_000);
+});
+
+describe("the process-wide byte budget, on every path that holds bytes", () => {
+  const limits = { ...channelLimits };
+  afterEach(() => { Object.assign(channelLimits, limits); });
+
+  /** `event`, or a failure once `ms` passed: the adapter's own deadline is a minute, so a close sooner is the budget's */
+  const within = <T>(event: Promise<T>, ms: number): Promise<T> => {
+    const { promise, reject } = Promise.withResolvers<T>();
+    AbortSignal.timeout(ms).addEventListener("abort", () => reject(new Error(`nothing happened within ${ms} ms`)), { once: true });
+    return Promise.race([event, promise]);
+  };
+
+  /** a caller whose first write is `first` (SECRET stands for the adapter's own), through a forward that never answers the handshake */
+  async function refusedWith(first: Buffer): Promise<string> {
+    const silent = kept(Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }));
+    const adapter = bridgeAdapter(silent.port, newBridgeKey().publicKey, TOKEN, 60_000);
+    stops.push(() => adapter.stop());
+    const closed = Promise.withResolvers<string>();
+    let answer = "";
+    const client = await Bun.connect({ hostname: "127.0.0.1", port: adapter.port, socket: {
+      open(socket) { socket.write(Buffer.from(first.toString("latin1").replace("SECRET", adapter.secret), "latin1")); },
+      data(_socket, data) { answer += Buffer.from(data).toString("latin1"); },
+      close() { closed.resolve(answer.split("\r\n")[0] ?? ""); },
+    } });
+    stops.push(() => client.terminate());
+    return within(closed.promise, 5_000);
+  }
+  const request = (body: number) => Buffer.concat([Buffer.from(`POST /upload HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer SECRET\r\ncontent-length: ${body}\r\n\r\n`), Buffer.alloc(body)]);
+
+  it("refuses a connection whose held bytes would take the process past its total, counting every connection's", async () => {
+    channelLimits.total = 20 * 1024;
+    // a first caller held while its channel opens: the forward hears of it once that caller is let in
+    const admitted = Promise.withResolvers<void>();
+    const silent = kept(Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { open() { admitted.resolve(); }, data() {} } }));
+    const adapter = bridgeAdapter(silent.port, newBridgeKey().publicKey, TOKEN, 60_000);
+    stops.push(() => adapter.stop());
+    const first = await Bun.connect({ hostname: "127.0.0.1", port: adapter.port, socket: {
+      open(socket) { socket.write(Buffer.from(request(12 * 1024).toString("latin1").replace("SECRET", adapter.secret), "latin1")); },
+      data() {},
+    } });
+    stops.push(() => first.terminate());
+    await within(admitted.promise, 5_000);
+    // a second caller's bytes would take the two past the total, though under its own limit
+    expect(await refusedWith(request(12 * 1024))).toBe("HTTP/1.1 503 Service Unavailable");
+  });
+
+  it("counts a request head being read toward the total", async () => {
+    channelLimits.total = 8 * 1024;
+    // a head that has not ended yet, longer than the total
+    expect(await refusedWith(Buffer.from(`GET / HTTP/1.1\r\nx-long: ${"a".repeat(16 * 1024)}`))).toBe("HTTP/1.1 503 Service Unavailable");
+  });
+
+  it("holds the body that came with the first request to the connection's own limit", async () => {
+    channelLimits.held = 8 * 1024;
+    expect(await refusedWith(request(16 * 1024))).toBe("HTTP/1.1 413 Content Too Large");
+    expect(channelQueuedBytes()).toBe(0);
+  });
+
+  it("counts what waits to be encrypted into an open channel toward the total", async () => {
+    const key = newBridgeKey();
+    const reached = Promise.withResolvers<void>();
+    // the bridge's side: told of the request head once the channel is open, then reading nothing more
+    const target = kept(Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data(socket) { reached.resolve(); socket.pause(); } } }));
+    const channel = serveBridgeChannel(key.keyPair, target.port);
+    stops.push(() => channel.stop());
+    channelLimits.total = 32 * 1024;
+    const adapter = bridgeAdapter(channel.port, key.publicKey, TOKEN, 5_000);
+    stops.push(() => adapter.stop());
+    const closed = Promise.withResolvers<void>();
+    const client = await Bun.connect({ hostname: "127.0.0.1", port: adapter.port, socket: {
+      open(socket) { socket.write(`POST /upload HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer ${adapter.secret}\r\ncontent-length: 1000000\r\n\r\n`); },
+      data() {},
+      close() { closed.resolve(); },
+    } });
+    stops.push(() => client.terminate());
+    await within(reached.promise, 5_000);
+    // one write past the total, all of it waiting to be encrypted at once
+    client.write(new Uint8Array(64 * 1024));
+    await within(closed.promise, 5_000);
+  });
 });
