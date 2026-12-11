@@ -970,22 +970,47 @@ runner_idle() {
   [ -z "$age" ]
 }
 
+# The one rule for runner containers: the launcher never stops, kills or force-removes one, since a runner that is or
+# may be registered can be handed a job at any moment after any look from outside, and that job must run to its end. It
+# only retires a runner (retire_runner) and leaves its container to end on its own; the only runner container it ever
+# removes is one docker reports as exited (slot_loop), by its id.
+#
+# retire_runner: the runner $1 in the container $2, GitHub id $3. First the record, RETIRING_DIR/<container id> (when),
+# which outlives the launcher, so every launcher after it, its refresh and its cleanup know the container; no record,
+# no removal asked. Then GitHub is asked to remove the registration: a runner without one is given no job and ends its
+# listener, and its container with it. GitHub refuses that (a 4xx such as 422, "is still running a job") for a runner
+# it has given a job: when a follow-up GET still returns it by that id, the record goes, the runner stays registered and
+# its job runs to the end (--ephemeral). Any other failure (a timeout, a 5xx, the network: GitHub may have removed it
+# with its answer lost) keeps the record. True when the container stays recorded as retiring.
+retire_runner() {
+  local answer
+  if ! { mkdir -p "$RETIRING_DIR" && date +%s > "$RETIRING_DIR/$2"; }; then
+    echo "[image] $1: could not record it as retiring in $RETIRING_DIR: its registration stays" >&2
+    return 1
+  fi
+  if answer="$(timeout 120 gh api -X DELETE "repos/$REPO/actions/runners/$3" 2>&1 >/dev/null)"; then
+    date +%s > "$RETIRING_DIR/$2" || true
+    echo "[image] $1: GitHub removed its registration, so it takes no job; the slot waits for it to end on its own" >&2
+    return 0
+  fi
+  if [[ $answer == *"(HTTP 4"[0-9][0-9]")"* ]] &&
+    [ "$(timeout 120 gh api "repos/$REPO/actions/runners/$3" --jq .id 2>/dev/null)" = "$3" ]; then
+    rm -f "$RETIRING_DIR/$2"
+    echo "[image] $1: GitHub kept its registration (a job of its): it keeps running to the end of that job" >&2
+    return 1
+  fi
+  echo "[image] $1: no clear answer from GitHub to the removal of its registration (${answer:-none}): it is kept as retiring and left to end on its own" >&2
+}
+
 # A runner started before the image was built again waits for its next job on the old image, however long that takes
-# (a slot reserved for main can wait for hours), and the job it then takes misses what the new image has. No look from
-# outside proves that such a runner is not taking a job at that moment; GitHub's own answer does. Once the runner is
-# seen idle, its registration is removed: GitHub refuses that (422, "is still running a job") for a runner it has given
-# a job, and a runner without a registration is given none and ends its listener, and its container with it. The
-# launcher never stops or kills such a container, not even at its own stop (cleanup): a job GitHub had handed it just
-# before may start its Runner.Worker at any moment after any look from outside, and runs to its end (--ephemeral). The
-# container is only recorded as retiring, in RETIRING_DIR/<container id> (when GitHub removed it), which outlives the
-# launcher: every launcher after it, its refresh and its cleanup leave that container alone too, and the record goes
-# only once docker says the container has ended (prune_retiring). Its slot starts the next runner on the image
-# image_ready chose once it has ended, and retiring_note warns once it has run RETIRE_WARN_SECONDS past the removal,
-# whichever launcher is running then. A runner GitHub keeps, or one that could not be looked at, keeps its registration
-# and its labels and goes on taking jobs: the next refresh looks again.
+# (a slot reserved for main can wait for hours), and the job it then takes misses what the new image has. Each refresh
+# retires such a runner once it is seen idle (retire_runner); its slot starts the next runner on the image image_ready
+# chose once the container has ended, and retiring_note warns once it has run RETIRE_WARN_SECONDS past the removal,
+# whichever launcher is running then. A runner that could not be looked at keeps its registration and its labels and
+# goes on taking jobs: the next refresh looks again.
 RETIRE_WARN_SECONDS=1800
 swap_idle_runners() {
-  local slot name id have answer
+  local slot name id have
   prune_retiring
   image_ready || return 0
   for slot in $(seq 1 "$COUNT"); do
@@ -996,25 +1021,8 @@ swap_idle_runners() {
     read -r id have < <(docker container inspect -f '{{.Id}} {{.Image}}' "$name" 2>/dev/null) || true
     [ -n "$id" ] && [ -n "$have" ] && [ "$have" != "$IMAGE_ID" ] && [ ! -e "$RETIRING_DIR/$id" ] || continue
     runner_idle "$name" "$id" || continue
-    # the record first: a container whose registration is gone is never without one (none written, no removal asked)
-    if ! { mkdir -p "$RETIRING_DIR" && date +%s > "$RETIRING_DIR/$id"; }; then
-      echo "[image] $name: could not record it as retiring in $RETIRING_DIR: its registration stays" >&2
-      continue
-    fi
-    if ! answer="$(timeout 120 gh api -X DELETE "repos/$REPO/actions/runners/$RUNNER_ID" 2>&1 >/dev/null)"; then
-      # GitHub may have removed it with its answer lost (a timeout, a 5xx, the network): the record goes only on a
-      # refusal GitHub stated (a 4xx) for a runner it still lists by that id
-      if [[ $answer == *"(HTTP 4"[0-9][0-9]")"* ]] &&
-        [ "$(timeout 120 gh api "repos/$REPO/actions/runners/$RUNNER_ID" --jq .id 2>/dev/null)" = "$RUNNER_ID" ]; then
-        rm -f "$RETIRING_DIR/$id"
-        echo "[image] $name: GitHub kept its registration (a job of its): it keeps running, and the next refresh looks again" >&2
-      else
-        echo "[image] $name: no clear answer from GitHub to the removal of its registration (${answer:-none}): it is kept as retiring and left to end on its own" >&2
-      fi
-      continue
-    fi
-    date +%s > "$RETIRING_DIR/$id" || true
-    echo "[image] $name is idle on another image ($have): GitHub removed its registration, so it takes no job; the slot waits for it to end on its own" >&2
+    echo "[image] $name is idle on another image ($have): retiring it" >&2
+    retire_runner "$name" "$id" "$RUNNER_ID" || true
   done
 }
 
@@ -1036,35 +1044,17 @@ prune_retiring() {
   done
 }
 
-# At the launcher's stop: whether the runner $1 in the container $2 may be stopped, that is GitHub does not list it as
-# busy (one it does not list at all is not registered, so has no job of GitHub's) and docker top shows no Runner.Worker
-# in it. The runners are read once for all slots (RUNNERS_AT_STOP); a read that fails, or a process list docker does
-# not give, means it is left running.
+# The GitHub id of the runner $1, from this repository's runners read once for the launcher's stop (RUNNERS_AT_STOP);
+# fails when they cannot be read or do not list it.
 RUNNERS_AT_STOP="" RUNNERS_AT_STOP_READ=""
-stop_idle() {
-  local busy age
+runner_id_at_stop() {
   if [ -z "$RUNNERS_AT_STOP_READ" ]; then
     if RUNNERS_AT_STOP="$(timeout 60 gh api "repos/$REPO/actions/runners" --paginate \
-      --jq '.runners[] | "\(.name) \(.busy)"' 2>/dev/null)"; then RUNNERS_AT_STOP_READ=ok; else RUNNERS_AT_STOP_READ=failed; fi
+      --jq '.runners[] | "\(.name) \(.id)"' 2>/dev/null)"; then RUNNERS_AT_STOP_READ=ok; else RUNNERS_AT_STOP_READ=failed; fi
   fi
-  if [ "$RUNNERS_AT_STOP_READ" != ok ]; then
-    echo "[$1] could not read whether its runner is busy: leaving it running" >&2
-    return 1
-  fi
-  busy="$(printf '%s\n' "$RUNNERS_AT_STOP" | awk -v n="$1" '$1 == n { print $2; exit }')"
-  case "$busy" in
-    false|'') ;;
-    true) echo "[$1] its runner runs a job: leaving it to end on its own" >&2; return 1 ;;
-    *) echo "[$1] could not read whether its runner is busy: leaving it running" >&2; return 1 ;;
-  esac
-  if ! age="$(worker_age "$2")"; then
-    echo "[$1] could not read its processes: leaving it running" >&2
-    return 1
-  fi
-  if [ -n "$age" ]; then
-    echo "[$1] a job runs in it: leaving it to end on its own" >&2
-    return 1
-  fi
+  [ "$RUNNERS_AT_STOP_READ" = ok ] || return 1
+  RUNNER_ID="$(printf '%s\n' "$RUNNERS_AT_STOP" | awk -v n="$1" '$1 == n { print $2; exit }')"
+  case "$RUNNER_ID" in ''|*[!0-9]*) return 1 ;; esac
 }
 
 # The id of the slot's container $1 when it is one recorded as retiring, in RETIRING_ID.
@@ -1099,13 +1089,16 @@ slot_loop() {
     # A container of this slot that an earlier launcher started may still run its job: a new one would
     # register the same runner name (--replace) and take that job's registration, so wait for it to end.
     # One that is not running (created, or stopped without --rm's removal) would hold the name forever.
-    # It is looked at by id and state together, and only that id is removed, without force: docker refuses to remove a
-    # running container, so a new one that took the name in between, or this one started again, is never touched; the
-    # loop then looks again.
-    while held="$(docker container inspect -f '{{.Id}} {{.State.Running}}' "$name" 2>/dev/null)"; do
-      [ "${held##* }" = true ] && { retiring_note "$name"; sleep 5; continue; }
-      echo "[$name] removing a container left in this slot's name that is not running" >&2
-      docker rm "${held%% *}" >/dev/null 2>&1 || sleep 5
+    # It is looked at by id and state together, and only an exited one is removed, by that id and without force: docker
+    # refuses to remove a running container, so a new one that took the name in between, or this one started again, is
+    # never touched; the loop then looks again. Any other state is waited for.
+    while held="$(docker container inspect -f '{{.Id}} {{.State.Status}}' "$name" 2>/dev/null)"; do
+      case "${held##* }" in
+        exited|dead)
+          echo "[$name] removing a container left in this slot's name that has exited" >&2
+          docker rm "${held%% *}" >/dev/null 2>&1 || sleep 5 ;;
+        *) retiring_note "$name"; sleep 5 ;;
+      esac
     done
     # Two seconds before every container of the slot, the first one after this launcher started
     # included. The promoter (build-cache-promote.sh) tells a container's own job from a job of an
@@ -1199,21 +1192,26 @@ cleanup() {
   for pid in "${PIDS[@]:-}"; do
     [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
   done
+  EMPTY_SLOTS=()
   for slot in $(seq 1 "$COUNT"); do
-    # Never during a job: only a container identified now, not recorded as retiring, and idle (stop_idle) is stopped, by
-    # that id. A retiring one (swap_idle_runners), one with a job, and one docker or GitHub cannot answer for are left
-    # to end on their own (--ephemeral), and the next launcher's slot waits for them as for any container an earlier
-    # launcher left.
-    if ! slot_container="$(docker container inspect -f '{{.Id}}' "${PREFIX}${slot}" 2>&1)"; then
+    slot_name="${PREFIX}${slot}"
+    # The one rule (retire_runner): no runner container is stopped here. A slot's container is retired and left to end
+    # on its own (its job, if one reached it, runs to the end), and the next launcher's slot waits for it as for any
+    # container an earlier launcher left. A slot docker says holds no container has no listener either: only its
+    # registration is removed, below. One docker or GitHub cannot answer for is left as it is.
+    if ! slot_container="$(docker container inspect -f '{{.Id}}' "$slot_name" 2>&1)"; then
       case "$slot_container" in
-        *"No such"*) ;;
-        *) echo "[${PREFIX}${slot}] could not tell which container holds this slot (${slot_container:-no answer}): leaving it as it is" >&2 ;;
+        *"No such container: $slot_name"|*"No such object: $slot_name") EMPTY_SLOTS+=("$slot_name") ;;
+        *) echo "[$slot_name] could not tell which container holds this slot (${slot_container:-no answer}): leaving it and its registration as they are" >&2 ;;
       esac
       continue
     fi
     [ -n "$slot_container" ] && [ ! -e "$RETIRING_DIR/$slot_container" ] || continue
-    stop_idle "${PREFIX}${slot}" "$slot_container" || continue
-    docker stop -t 30 "$slot_container" >/dev/null 2>&1 || true
+    if runner_id_at_stop "$slot_name"; then
+      retire_runner "$slot_name" "$slot_container" "$RUNNER_ID" || true
+    else
+      echo "[$slot_name] its registration could not be read, or it has none yet: leaving it as it is" >&2
+    fi
   done
   wait 2>/dev/null || true
   # a build client killed while its container still ran left the container behind
@@ -1223,12 +1221,12 @@ cleanup() {
   done
   docker stop -t 5 "$SLOTS" >/dev/null 2>&1 || true
   docker stop -t 5 "${PREFIX}net" >/dev/null 2>&1 || true
-  # this launcher's slots only, <prefix>1 to <prefix><count>, the ones it stopped above: a launcher copy's prefix starts
-  # with this one's (herdr-ci-<host>-main-), and a slot past the count may be another launcher's that still runs
-  ids="$(gh api "repos/$REPO/actions/runners" --paginate \
-    --jq ".runners[] | select(.name | IN($(for slot in $(seq 1 "$COUNT"); do printf '"%s",' "${PREFIX}${slot}"; done | sed 's/,$//'))) | .id" 2>/dev/null || true)"
-  for id in $ids; do
-    gh api -X DELETE "repos/$REPO/actions/runners/$id" >/dev/null 2>&1 || true
+  # the registrations of this launcher's own slots that docker says hold no container, so no listener: <prefix>1 to
+  # <prefix><count> only, since a launcher copy's prefix starts with this one's (herdr-ci-<host>-main-) and a slot past
+  # the count may be another launcher's that still runs
+  for slot_name in ${EMPTY_SLOTS[@]+"${EMPTY_SLOTS[@]}"}; do
+    runner_id_at_stop "$slot_name" || continue
+    gh api -X DELETE "repos/$REPO/actions/runners/$RUNNER_ID" >/dev/null 2>&1 || true
   done
   if [ -n "$STATE_DIR" ]; then rm -rf "$STATE_DIR"; fi
 }

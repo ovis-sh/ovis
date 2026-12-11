@@ -230,7 +230,7 @@ function runRunner(options: {
   networkBlock?: string;
   selinux?: "on" | "chcon-fails";
   /** Slot 1's container an earlier launcher left running: the image it runs, GitHub's busy flag, a Runner.Worker in it. */
-  heldSlot?: { image: string; busy: boolean; worker?: "always" | "after-delete"; refuseDelete?: boolean; deleteLost?: boolean; listFails?: boolean; unregistered?: boolean; inspectDown?: boolean; inspectOtherError?: boolean };
+  heldSlot?: { image: string; busy: boolean; worker?: "always" | "after-delete" | "after-first-top"; refuseDelete?: boolean; deleteLost?: boolean; listFails?: boolean; unregistered?: boolean; inspectDown?: boolean; inspectOtherError?: boolean };
   /** Slot 1's name holds a stopped container at the slot's first look and a running new one after that. */
   takeover?: boolean;
   /** The repository's runners the fake gh lists; "<host>" in a name stands for this host's short name. */
@@ -382,6 +382,10 @@ case " $* " in
   # it (RUNNER_TEST_SLOT_WORKER after-delete), which the test ends itself.
   # RUNNER_TEST_DELETE_LOST: GitHub removes it, but its answer is lost (a 502 from a proxy), and the runner is gone
   *" -X DELETE repos/"*"/actions/runners/"*)
+    # the held slot's runner: its container's retiring record must be there before every removal asked
+    case "$*" in *"/actions/runners/7")
+      [ -e "\${XDG_STATE_HOME:-/nonexistent}/ovis-ci-runner/retiring/cid-held" ] || printf 'gh delete-without-record\n' >> "$RUNNER_TEST_LOG" ;;
+    esac
     [ -z "\${RUNNER_TEST_DELETE_REFUSED:-}" ] || { echo 'gh: Bad request - Runner "x" is still running a job (HTTP 422)' >&2; exit 1; }
     [ -z "\${RUNNER_TEST_DELETE_LOST:-}" ] || { echo 'gh: HTTP 502: Bad Gateway (https://api.github.com/repos/owner/repo/actions/runners/7)' >&2; exit 1; }
     case "$*" in *"/actions/runners/7")
@@ -483,21 +487,22 @@ case "$1" in
     # the slot and a running new one at every later look, as when a container takes the name in between.
     case "$*" in *"{{.Id}}"*)
       if [ -n "\${RUNNER_TEST_TAKEOVER:-}" ] && [ "\${last%-1}" != "$last" ]; then
-        case "$*" in *"{{.State.Running}}"*)
-          [ -e "$RUNNER_TEST_LOG.taken-over" ] && { echo "cid-new true"; exit 0; }
-          : > "$RUNNER_TEST_LOG.taken-over"; echo "cid-held false"; exit 0 ;;
+        case "$*" in *"{{.State.Status}}"*)
+          [ -e "$RUNNER_TEST_LOG.taken-over" ] && { echo "cid-new running"; exit 0; }
+          : > "$RUNNER_TEST_LOG.taken-over"; echo "cid-held exited"; exit 0 ;;
         esac
       fi
       if [ -e "\${RUNNER_TEST_SLOT_HELD:-}" ] && [ "\${last%-1}" != "$last" ]; then
         case "$*" in
-          *"{{.State.Running}}"*) echo "cid-held $(cat "$RUNNER_TEST_SLOT_HELD")"; exit 0 ;;
+          # the file says true while it runs, false once it has exited
+          *"{{.State.Status}}"*) if [ "$(cat "$RUNNER_TEST_SLOT_HELD")" = true ]; then echo "cid-held running"; else echo "cid-held exited"; fi; exit 0 ;;
           *"{{.Image}}"*) [ -n "\${RUNNER_TEST_SLOT_IMAGE:-}" ] && { echo "cid-held $RUNNER_TEST_SLOT_IMAGE"; exit 0; } ;;
           *) [ -n "\${RUNNER_TEST_SLOT_IMAGE:-}" ] && { echo cid-held; exit 0; } ;;
         esac
       fi
       # a runner container a test names in RUNNER_TEST_PEERS: running
-      case "$*" in *"{{.State.Running}}"*)
-        if [ -n "\${RUNNER_TEST_PEERS:-}" ] && [ -f "$RUNNER_TEST_PEERS" ] && awk -F'\t' -v n="$last" '$1 == n { found = 1 } END { exit !found }' "$RUNNER_TEST_PEERS"; then echo "cid-$last true"; exit 0; fi ;;
+      case "$*" in *"{{.State.Status}}"*)
+        if [ -n "\${RUNNER_TEST_PEERS:-}" ] && [ -f "$RUNNER_TEST_PEERS" ] && awk -F'\t' -v n="$last" '$1 == n { found = 1 } END { exit !found }' "$RUNNER_TEST_PEERS"; then echo "cid-$last running"; exit 0; fi ;;
       esac
       echo "Error: No such object: $last" >&2; exit 1 ;;
     esac
@@ -543,6 +548,8 @@ case "$1" in
       case "\${RUNNER_TEST_SLOT_WORKER:-}" in
         always) job=1 ;;
         after-delete) grep -qx 'gh api -X DELETE repos/owner/repo/actions/runners/7' "$RUNNER_TEST_LOG" && job=1 ;;
+        # a job that starts right after the first look at the container's processes
+        after-first-top) [ "$(grep -cx 'docker top cid-held -eo pid,etimes,args' "$RUNNER_TEST_LOG")" -ge 2 ] && job=1 ;;
       esac
       [ -z "\${job:-}" ] || printf '4181708             60                  /home/runner/actions-runner/bin/Runner.Worker spawnclient 151 154\n'
       exit 0
@@ -1041,7 +1048,7 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
       const lines = calls().split("\n");
       expect(lines.filter((call) => runnerRun.test(call))).toHaveLength(1);
       // the slot's own looks at the container it waits for (the launcher's look at its stop comes after its runner)
-      expect(lines.indexOf("sleep 2")).toBeGreaterThan(lines.findLastIndex((call) => /^docker container inspect -f \{\{\.Id\}\} \{\{\.State\.Running\}\} herdr-ci-\S+-1$/.test(call)));
+      expect(lines.indexOf("sleep 2")).toBeGreaterThan(lines.findLastIndex((call) => /^docker container inspect -f \{\{\.Id\}\} \{\{\.State\.Status\}\} herdr-ci-\S+-1$/.test(call)));
       expect(lines.indexOf("sleep 2")).toBeLessThan(lines.findIndex((call) => runnerRun.test(call)));
     } finally {
       child.kill("SIGKILL");
@@ -1067,18 +1074,26 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
     }
   });
 
+  it("stops, kills and force-removes no runner container anywhere: only its helpers (cache build, check slots' keeper, network)", () => {
+    const helpers = ['"$CACHE_CONTAINER"', '"$SLOTS"', '"${PREFIX}net"'];
+    const calls = readFileSync(script, "utf8").split("\n").filter((line) => /^[^#]*\bdocker +(stop|kill|rm)\b/.test(line));
+    const runnerCalls = calls.filter((line) => !helpers.some((helper) => line.includes(helper)));
+    // the one runner container it removes: one docker reported exited, by its id and without force
+    expect(runnerCalls.map((line) => line.trim())).toEqual(['docker rm "${held%% *}" >/dev/null 2>&1 || sleep 5 ;;']);
+  });
+
   it("removes only the stopped container it looked at, never a new one that took the slot's name in between", async () => {
     const launched = launchRunner({ takeover: true });
     try {
       const host = spawnSync("hostname", ["-s"], { encoding: "utf8" }).stdout.trim();
       // the slot's removal, then its next look at the name, which a running container holds now
-      const calls = await launched.until(/^docker rm (-f )?(cid-held|herdr-ci-\S+-1)\n[\s\S]*docker container inspect -f \{\{\.Id\}\} \{\{\.State\.Running\}\} herdr-ci-\S+-1\n/m, "removed the stopped container and looked again");
+      const calls = await launched.until(/^docker rm (-f )?(cid-held|herdr-ci-\S+-1)\n[\s\S]*docker container inspect -f \{\{\.Id\}\} \{\{\.State\.Status\}\} herdr-ci-\S+-1\n/m, "removed the stopped container and looked again");
       const lines = calls.split("\n");
       expect(lines).toContain("docker rm cid-held");
       expect(lines.some((call) => /^docker (rm|stop|kill)\b.* (herdr-ci-\S+-1|cid-new)$/.test(call))).toBe(false);
       // it waits for the new one, and starts no runner over it
       expect(lines.filter((call) => runnerRun.test(call))).toEqual([]);
-      expect(lines.filter((call) => call === `docker container inspect -f {{.Id}} {{.State.Running}} herdr-ci-${host}-1`).length).toBeGreaterThanOrEqual(2);
+      expect(lines.filter((call) => call === `docker container inspect -f {{.Id}} {{.State.Status}} herdr-ci-${host}-1`).length).toBeGreaterThanOrEqual(2);
     } finally {
       await launched.stop();
     }
@@ -1496,7 +1511,7 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
     const lines = calls.split("\n");
     const waits = lines.map((call, index) => (call === "sleep 2" ? index : -1)).filter((index) => index >= 0);
     expect(waits).toHaveLength(1);
-    expect(waits[0]).toBeGreaterThan(lines.findLastIndex((call) => /^docker container inspect -f \{\{\.Id\}\} \{\{\.State\.Running\}\} herdr-ci-\S+-1$/.test(call)));
+    expect(waits[0]).toBeGreaterThan(lines.findLastIndex((call) => /^docker container inspect -f \{\{\.Id\}\} \{\{\.State\.Status\}\} herdr-ci-\S+-1$/.test(call)));
     const first = Math.min(
       lines.findLastIndex((call) => call.startsWith("docker exec ")),
       lines.findIndex((call) => call.startsWith("docker network ")),
@@ -1625,7 +1640,7 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
       const asked = (calls: string) => calls.includes("gh api repos/owner/repo/actions/runners --paginate ");
       // the first one is the swap's; the launcher's own at its end comes after its runner
       const deregistered = "gh api -X DELETE repos/owner/repo/actions/runners/7";
-      const slotLook = new RegExp(`docker container inspect -f \\{\\{\\.Id\\}\\} \\{\\{\\.State\\.Running\\}\\} herdr-ci-${host}-1\\n`);
+      const slotLook = new RegExp(`docker container inspect -f \\{\\{\\.Id\\}\\} \\{\\{\\.State\\.Status\\}\\} herdr-ci-${host}-1\\n`);
 
       it.skipIf(process.platform !== "linux")("loses its registration once it is idle, ends on its own, and its slot starts the next runner on the default branch's image", () => {
         const cacheHome = mkdtempSync(join(tmpdir(), "herdr-runner-cache-"));
@@ -1701,16 +1716,18 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
       // the launcher's stop (SIGTERM, cleanup) while the slot waits for its container
       async function stopWhileWaiting(heldSlot: NonNullable<RunnerOptions["heldSlot"]>, image = `sha256:image-of-${old}`) {
         const cacheHome = mkdtempSync(join(tmpdir(), "herdr-runner-cache-"));
-        const launched = launchRunner({ count: 1, cacheHome, runnerTree: tree, imageTree: tree, heldSlot: { ...heldSlot, image } });
+        const stateHome = mkdtempSync(join(tmpdir(), "herdr-runner-state-"));
+        const launched = launchRunner({ count: 1, cacheHome, stateHome, runnerTree: tree, imageTree: tree, heldSlot: { ...heldSlot, image } });
         try {
           await launched.until(slotLook, "looked at the held slot");
           launched.child.kill("SIGTERM");
           expect(await launched.ended()).not.toBe("still running");
           expect(launched.calls()).toContain("docker stop -t 5 herdr-ci-");
-          return { calls: launched.calls(), stderr: launched.stderr() };
+          return { calls: launched.calls(), stderr: launched.stderr(), recordKept: existsSync(join(stateHome, "ovis-ci-runner/retiring/cid-held")) };
         } finally {
           await launched.stop();
           rmSync(cacheHome, { recursive: true, force: true });
+          rmSync(stateHome, { recursive: true, force: true });
         }
       }
 
@@ -1718,20 +1735,23 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
         const { calls, stderr } = await stopWhileWaiting({ image: "", busy: false, refuseDelete: true, worker: "after-delete" });
         expect(calls.split("\n")).toContain(deregistered);
         expect(ended(calls.split("\n"))).toEqual([]);
-        expect(stderr).toContain(`[herdr-ci-${host}-1] a job runs in it: leaving it to end on its own`);
+        expect(stderr).toContain(`herdr-ci-${host}-1: GitHub kept its registration (a job of its)`);
       }, HUNG_RUN_MS);
 
-      it.skipIf(process.platform !== "linux")("is left running at the launcher's stop when GitHub cannot say whether its runner is busy", async () => {
+      it.skipIf(process.platform !== "linux")("is left running, registration and all, at the launcher's stop when GitHub's runners cannot be read", async () => {
         const { calls, stderr } = await stopWhileWaiting({ image: "", busy: false, listFails: true }, `sha256:image-of-${tree}`);
         expect(ended(calls.split("\n"))).toEqual([]);
-        expect(stderr).toContain(`[herdr-ci-${host}-1] could not read whether its runner is busy: leaving it running`);
+        expect(calls.split("\n")).not.toContain(deregistered);
+        expect(stderr).toContain(`[herdr-ci-${host}-1] its registration could not be read, or it has none yet: leaving it as it is`);
       }, HUNG_RUN_MS);
 
-      it.skipIf(process.platform !== "linux")("is stopped by its id at the launcher's stop when it is idle and not retiring", async () => {
-        const { calls } = await stopWhileWaiting({ image: "", busy: false }, `sha256:image-of-${tree}`);
+      it.skipIf(process.platform !== "linux")("is never stopped at the launcher's stop, even when a job starts after the last look at it: it is retired, its record written before the removal", async () => {
+        const { calls, recordKept } = await stopWhileWaiting({ image: "", busy: false, worker: "after-first-top" }, `sha256:image-of-${tree}`);
         const lines = calls.split("\n");
-        expect(lines).toContain("docker stop -t 30 cid-held");
-        expect(lines.some((call) => /^docker (stop|kill|rm)\b.* herdr-ci-\S+-1$/.test(call))).toBe(false);
+        expect(ended(lines)).toEqual([]);
+        expect(lines).toContain(deregistered);
+        expect(lines).not.toContain("gh delete-without-record");
+        expect(recordKept).toBe(true);
       }, HUNG_RUN_MS);
 
       it.skipIf(process.platform !== "linux")("is left running at the launcher's stop when docker cannot say which container holds the slot", async () => {
