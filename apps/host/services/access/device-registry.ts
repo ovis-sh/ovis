@@ -42,7 +42,7 @@ export interface StoredDevice {
   relay_public_key?: string;
   created_at: string;
   last_seen_at: string | null;
-  account?: string;
+  account?: string | undefined;
   before_move?: BeforeMove;
   /** the account member on this PC that approved it from another device; absent when this PC or a code admitted it */
   added_by?: string;
@@ -73,7 +73,7 @@ export interface StoredDevice {
   origin?: RowOrigin;
   /** A clock-ahead legacy stamp has no authority, even after the clock catches up. */
   untrusted_created_at?: string;
-  /** Cookie paired locally during this binding's service opt-out. It has a normal admission number. */
+  /** Stamped by an older Ovis on a cookie paired during the service opt-out: still checked so such a row loads, and read by nothing. */
   off_pair_binding?: string;
   /** Service lines in force when the owner recovered this key here; never covers a later freeze. */
   recovered_over?: readonly string[];
