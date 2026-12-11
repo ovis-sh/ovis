@@ -263,6 +263,20 @@ export async function buildShell(command = [process.execPath, "run", "build:shel
   console.log(`[setup] Hosted shell build completed in ${((Date.now() - started) / 1000).toFixed(1)}s`);
 }
 
+/**
+ * The demo build the scripts copy (HERDR_DEMO_BUILD): one already built when the caller names it and it holds the demo
+ * (several lanes at once share one, so that their builds do not meet: scripts/soak-part.ts's zoom card), else one built
+ * here for this run, which it removes when done.
+ */
+export function givenDemoBuild(env: Record<string, string | undefined>): string | null {
+  const given = env["HERDR_DEMO_BUILD"];
+  if (!given) return null;
+  for (const file of ["index.html", "demo-transport.js"]) {
+    if (!existsSync(join(given, file))) throw new Error(`HERDR_DEMO_BUILD=${given} holds no ${file}: build it with \`bun scripts/demo-build.ts ${given}\`, or unset it`);
+  }
+  return given;
+}
+
 async function buildDemo(dir: string): Promise<void> {
   console.log("[setup] Building demo app...");
   const started = Date.now();
@@ -523,8 +537,9 @@ async function main(): Promise<void> {
 
   const chromePath = installChromium();
   if (process.env.BROWSER_BUILD_SHELL === "1") await buildShell();
-  const demoBuild = mkdtempSync(join(tmpdir(), "herdr-demo-parallel-"));
-  await buildDemo(demoBuild);
+  const givenDemo = givenDemoBuild(process.env);
+  const demoBuild = givenDemo ?? mkdtempSync(join(tmpdir(), "herdr-demo-parallel-"));
+  if (givenDemo === null) await buildDemo(demoBuild);
 
   const checkDir = process.env.CHECK_DIR;
   const baseEvidenceDir = checkDir ? join(checkDir, "browser-evidence") : process.env.CI ? ".ci/browser-evidence" : undefined;
@@ -609,7 +624,7 @@ async function main(): Promise<void> {
 
   await Promise.all(Array.from({ length: workers }, (_, i) => work(i)));
 
-  rmSync(demoBuild, { recursive: true, force: true });
+  if (givenDemo === null) rmSync(demoBuild, { recursive: true, force: true });
 
   console.log("\n" + "=".repeat(80));
   console.log("Browser script summary");
