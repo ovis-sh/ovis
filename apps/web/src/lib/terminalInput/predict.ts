@@ -74,14 +74,15 @@ const EXPIRY_MAX_MS = 2500;
 const MASKS = new Set(["*", "\u2022"]);
 
 type Edit = { readonly kind: "insert"; readonly text: string } | { readonly kind: "erase" | "left" | "right" | "home" | "end" };
-const KEYS: Readonly<Record<string, Exclude<Edit["kind"], "insert">>> = {
-  "\x7f": "erase", "\b": "erase", "\x1b[D": "left", "\x1bOD": "left", "\x1b[C": "right", "\x1bOC": "right",
-  "\x1b[H": "home", "\x1bOH": "home", "\x1b[1~": "home", "\x01": "home", "\x1b[F": "end", "\x1bOF": "end", "\x1b[4~": "end", "\x05": "end",
-};
+/** a Map, so text that names an object property (`constructor`) is no key */
+const KEYS: ReadonlyMap<string, Exclude<Edit["kind"], "insert">> = new Map([
+  ["\x7f", "erase"], ["\b", "erase"], ["\x1b[D", "left"], ["\x1bOD", "left"], ["\x1b[C", "right"], ["\x1bOC", "right"],
+  ["\x1b[H", "home"], ["\x1bOH", "home"], ["\x1b[1~", "home"], ["\x01", "home"], ["\x1b[F", "end"], ["\x1bOF", "end"], ["\x1b[4~", "end"], ["\x05", "end"],
+]);
 
 function editOf(data: string): Edit | null {
   if (/^[\x20-\x7e]$/.test(data)) return { kind: "insert", text: data };
-  const kind = KEYS[data];
+  const kind = KEYS.get(data);
   return kind === undefined ? null : { kind };
 }
 
@@ -93,6 +94,8 @@ interface Guess {
   readonly original: string;
   /** the epoch's earlier guesses for the cell, in order: an echo still on its way may show one of them first */
   readonly earlier: readonly string[];
+  /** how many of `earlier` the cell was seen to show: a match with one still ahead may be its echo, not this guess's */
+  seen: number;
   /** the epoch's first guess, its cell changing to it: seen echoed, it proves the pane echoes */
   readonly witness: boolean;
   readonly sentAt: number;
@@ -112,9 +115,11 @@ interface Epoch {
   readonly lifetime: number;
   confirmed: boolean;
   edits: number;
-  /** the guessed text from the anchor to the last column, and the guessed cursor in it */
+  /** the guessed text from the anchor to the last column, the guessed cursor in it, and where the typed text ends
+   *  (a typed trailing space counts, unused columns do not) */
   line: readonly string[];
   cur: number;
+  end: number;
   readonly guesses: Map<number, Guess>;
   cursorExpires: number | null;
   cursorPending: boolean;
@@ -155,6 +160,8 @@ export class EchoPredictor {
     const edit = predictable ? editOf(data) : null;
     const current = this.state.kind === "epoch" && this.state.epoch.editorEnds === this.screen.lineEditorEnds()
       && this.state.epoch.lifetime === this.screen.lifetime() ? this.state.epoch : null;
+    // an epoch the screen or another typist made stale ends here, before a draw finds it: no replacement on the old prompt
+    if (this.state.kind === "epoch" && current === null) this.end();
     // a screen behind what arrived is no place to start a line from
     // and a new line starts only at a prompt drawn after the last one ended: not on the previous command's late echo
     const fresh = this.screen.parsed() >= this.screen.received() && this.screen.lineEditorStarted() > this.promptAfter;
@@ -218,7 +225,7 @@ export class EchoPredictor {
     }
     const epoch: Epoch = {
       y: at.y, anchor: at.x, prompt: row.slice(0, at.x).map((cell) => cell.text || " ").join(""), editorEnds: this.screen.lineEditorEnds(), lifetime: this.screen.lifetime(),
-      confirmed: false, edits: 0, line, cur: 0, guesses: new Map(), cursorExpires: null, cursorPending: false,
+      confirmed: false, edits: 0, line, cur: 0, end: knownEnd(line), guesses: new Map(), cursorExpires: null, cursorPending: false,
     };
     this.state = { kind: "epoch", epoch };
     return epoch;
@@ -227,17 +234,19 @@ export class EchoPredictor {
   /** false when the key cannot be guessed (a line about to wrap): the epoch ends */
   private apply(epoch: Epoch, edit: Edit): boolean {
     const next = [...epoch.line];
-    const end = knownEnd(next);
+    let end = epoch.end;
     const from = epoch.cur;
     let cur = from;
     switch (edit.kind) {
       case "insert":
         if (Math.max(end, cur) + 1 >= next.length - 1) return false;
+        end = Math.max(end, cur) + 1;
         next.splice(cur++, 0, edit.text);
         next.pop();
         break;
       case "erase":
         if (cur === 0) return true;
+        end--;
         next.splice(--cur, 1);
         next.push(" ");
         break;
@@ -258,10 +267,11 @@ export class EchoPredictor {
       const earlier = old ? [...old.earlier, old.text] : epoch.line[i] !== original ? [epoch.line[i]!] : [];
       const text = next[i]!;
       const witness = first && i === from && text !== original && !earlier.includes(text) && !MASKS.has(text);
-      epoch.guesses.set(x, { text, original, earlier, witness, sentAt: now, after, expires: null });
+      epoch.guesses.set(x, { text, original, earlier, seen: 0, witness, sentAt: now, after, expires: null });
     }
     epoch.line = next;
     epoch.cur = cur;
+    epoch.end = end;
     epoch.cursorPending = true;
     epoch.cursorExpires = null;
     return true;
@@ -287,14 +297,23 @@ export class EchoPredictor {
       const passed = live && at.x > x;
       // an echo on its way may show an earlier guess first; past the cursor, never what the cell showed before them
       const catching = guess.earlier.includes(shown) || (!passed && shown === guess.original);
-      // a cell settles only on output received after its key: one that already shows the guess (an erase over a blank)
-      // keeps covering it, so an echo still on its way never shows through
-      if (shown === guess.text && live) {
-        epoch.guesses.delete(x);
-        this.sample(now - guess.sentAt);
-        if (guess.witness && passed) epoch.confirmed = true;
-      } else if (shown !== guess.text && (!catching || now >= guess.expires)) wrong = true;
-      else if (shown === guess.text && now >= guess.expires) epoch.guesses.delete(x);
+      const expired = now >= guess.expires;
+      // an earlier state seen: the echoes of the older edits are coming in, in order
+      const next = live ? guess.earlier.indexOf(shown, guess.seen) : -1;
+      // the guess's text is still one of the states ahead: this may be the older edit's echo, not this one's
+      const ambiguous = guess.earlier.includes(guess.text, guess.seen);
+      if (next >= 0) guess.seen = next + 1;
+      // a cell settles only on output received after its key, before its deadline, once no older identical edit is ahead:
+      // one that already shows the guess (an erase over a blank) keeps covering it, so an echo on its way never shows through;
+      // a match past the deadline goes without confirming or timing anything
+      if (shown === guess.text) {
+        if (expired) epoch.guesses.delete(x);
+        else if (live && !ambiguous) {
+          epoch.guesses.delete(x);
+          this.sample(now - guess.sentAt);
+          if (guess.witness && passed) epoch.confirmed = true;
+        }
+      } else if (!catching || expired) wrong = true;
     }
     const cursorX = epoch.anchor + epoch.cur;
     if (epoch.cursorPending) {

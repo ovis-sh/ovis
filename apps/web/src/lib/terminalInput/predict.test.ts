@@ -596,6 +596,36 @@ describe("fresh prompts", () => {
     expect(seen.map((drawn) => patchCells(drawn.patch))).toEqual([[], [], [], [], []]);
   });
 
+  test("input this page did not type ends the epoch at the next key too, not only at the next draw", async () => {
+    const h = await confirmedPrompt();
+    const { frame, seen } = recorder(h);
+    h.state.lifetime++;
+    h.server("q");
+    h.type("t");
+    frame();
+    h.server("t");
+    frame();
+    h.type("x");
+    frame();
+    expect(seen.map((drawn) => patchCells(drawn.patch))).toEqual([[], [], []]);
+  });
+
+  test("an echo that lands after its deadline, while the view was scrolled back, confirms nothing", async () => {
+    const h = await harness();
+    h.server(PROMPT);
+    h.frame();
+    h.type("l");
+    h.frame();
+    h.state.scrolledBack = true;
+    h.clock.advance(3000);
+    h.frame();
+    h.server("l");
+    h.state.scrolledBack = false;
+    h.frame();
+    h.type("s");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+  });
+
   test("the first line after an attach waits for a prompt drawn live: a replayed prompt starts nothing", async () => {
     const h = await harness();
     h.replay(PROMPT);
@@ -627,6 +657,58 @@ describe("fresh prompts", () => {
     h.server("\b \b");
     frame();
     expect(seen.map((drawn) => drawn.rows[0])).toEqual(["$ l", "$ l", "$ l"]);
+  });
+});
+
+describe("review round 7", () => {
+  test("a whole word sent at once that names an object property (constructor) is no edit: the guesses go", async () => {
+    const h = await confirmedPrompt();
+    h.type("s");
+    expect(h.frame().rows[0]).toBe("$ ls");
+    h.type("constructor");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+  });
+
+  test("End goes past a typed trailing space", async () => {
+    const h = await confirmedPrompt();
+    h.type(" ");
+    h.server(" ");
+    h.frame();
+    h.type("\x1b[H");
+    expect(h.frame().cursor).toEqual({ x: 2, y: 0 });
+    h.type("\x1b[F");
+    expect(h.frame().cursor).toEqual({ x: 4, y: 0 });
+  });
+
+  test("x, Backspace, x before any echo: the first x's echo settles nothing, so the cell never flashes blank", async () => {
+    const h = await confirmedPrompt();
+    const { frame, seen } = recorder(h);
+    h.type("x");
+    h.type("\x7f");
+    h.type("x");
+    frame();
+    h.server("x");
+    frame();
+    h.server("\b \b");
+    frame();
+    h.server("x");
+    frame();
+    expect(seen.map((drawn) => drawn.rows[0])).toEqual(["$ lx", "$ lx", "$ lx", "$ lx"]);
+    expect(patchCells(seen.at(-1)!.patch)).toEqual([]);
+  });
+
+  test("a prompt whose bracketed paste sequence is split across writes starts a line like an unsplit one", async () => {
+    for (const chunks of [[PROMPT], ["\x1b[?20", "04h$ "]]) {
+      const h = await harness();
+      for (const chunk of chunks) h.server(chunk);
+      h.frame();
+      h.type("l");
+      h.frame();
+      h.server("l");
+      h.frame();
+      h.type("s");
+      expect(h.frame().rows[0]).toBe("$ ls");
+    }
   });
 });
 

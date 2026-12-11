@@ -78,6 +78,8 @@ function withGuesses(runs: readonly GhosttyRun[], guesses: readonly PredictedCel
     for (const cell of run.cells) {
       const text = left.get(x);
       left.delete(x);
+      // a wide glyph's trailing column is the glyph's own: no guess is painted over its right half
+      if (cell.wide) left.delete(x + 1);
       cells.push(text === undefined ? { x, style: run, cell, guessed: false } : { x, style: run, cell: { text, wide: false }, guessed: mark });
       x += cell.wide ? 2 : 1;
     }
@@ -762,6 +764,8 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
             if (dirtySet.has(y) || !rowEls[y]) continue;
             const runs = vt.rowRuns(viewportTop + y);
             if (!runs) continue;
+            // kept, as a dirty row's are: a guess painted here is erased from them when it goes
+            rowRuns[y] = runs;
             paintRow(y, runs, selection);
             repainted = true;
           }
@@ -799,7 +803,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       const guessesDrawn = patchDirty.size > 0 || patchMoved;
       // the patch is the live screen's: at the bottom its rows are the view's; scrolled back, the rows it covered are
       // kept lines painted again from the engine
-      const live = state.fromBottom === 0;
+      const live = state.fromBottom === 0 && state.subRow === 0;
       const covered: number[] = [];
       for (const y of patchDirty) {
         const line = guessedLines.get(y);
@@ -824,8 +828,8 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       return changed || guessesDrawn;
     },
     syncNativeScroll(atBottom, subRow, rowChanged) {
-      // a view that leaves the bottom with no output to draw keeps no guess in the rows it scrolled
-      if (!atBottom && guessedLines.size > 0) {
+      // a view that leaves the bottom, by part of a row too, with no output to draw keeps no guess in the rows it scrolled
+      if ((!atBottom || subRow !== 0) && guessedLines.size > 0) {
         const covered = [...guessedLines.values()];
         guessedLines.clear();
         patch = NO_PREDICTION;

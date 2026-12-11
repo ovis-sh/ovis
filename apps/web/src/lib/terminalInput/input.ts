@@ -37,6 +37,8 @@ export interface TerminalInputHost {
   // The cell in the pixels its size reports give the program, where they are not CSS pixels (device pixels).
   pixelCell?(): { readonly width: number; readonly height: number };
   cursor(): { readonly x: number; readonly y: number } | null;
+  /** the cursor for typing drawn ahead of its echo: null while the view is scrolled back, even by part of a row */
+  predictionCursor?(): { readonly x: number; readonly y: number } | null;
   cellWidth(x: number, y: number): number;
   // The text the drawn screen shows in a cell ("" for a blank one).
   cellText?(x: number, y: number): string;
@@ -157,7 +159,7 @@ export class TerminalInput {
     this._composition = new CompositionHelper(textarea, view, echo, host, this.platform,
       (text, committed) => this.triggerData(text, true, committed), () => this.disableStdin);
     this.predictor = new EchoPredictor({
-      cursor: () => host.cursor(),
+      cursor: () => (host.predictionCursor ? host.predictionCursor() : host.cursor()),
       row: (y) => host.rowCells?.(y) ?? [],
       lineEditor: () => host.lineEditor?.() ?? false,
       lineEditorEnds: () => host.lineEditorEnds?.() ?? 0,

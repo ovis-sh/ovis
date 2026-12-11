@@ -373,6 +373,8 @@ export class GhosttyTerminal {
       cell: () => this.dims?.cell ?? { width: 0, height: 0 },
       pixelCell: () => this.pixelCell(),
       cursor: () => this.cursorInView(),
+      // a guess is drawn only on the live screen: not scrolled back, not even by part of a row
+      predictionCursor: () => (this.subRow === 0 ? this.cursorInView() : null),
       cellWidth: (x, y) => this.vt?.rowCells(this.screenTop() + y)?.[x]?.width === 2 ? 2 : 1,
       cellText: (x, y) => this.vt?.rowCells(this.screenTop() + y)?.[x]?.text ?? "",
       modes: () => this.inputModes(),

@@ -614,7 +614,10 @@ export class HerdrSocket {
   private rawSend(message: ClientMessage): void {
     this.conn.socket?.send(JSON.stringify(message));
     // counted as the frame leaves, not when an async send settles (inputCount)
-    if (INPUT_FRAMES.has(message.type) && "pane_id" in message) this.inputsSent.set(message.pane_id, this.inputCount(message.pane_id) + 1);
+    if (INPUT_FRAMES.has(message.type) && "pane_id" in message) {
+      this.inputsSent.set(message.pane_id, this.inputCount(message.pane_id) + 1);
+      for (const listener of [...this.inputListeners]) listener(message.pane_id);
+    }
   }
 
   private sendRole(): void { this.conn.hostMode = this.conn.mode; this.rawSend({ type: "role", mode: this.conn.mode }); }
@@ -975,6 +978,12 @@ export class HerdrSocket {
   inputCount(paneId: string): number { return this.inputsSent.get(paneId) ?? 0; }
 
   private readonly inputsSent = new Map<string, number>();
+  private readonly inputListeners = new Set<(paneId: string) => void>();
+  /** called as each input frame leaves for a pane (inputCount just moved); returns the unsubscribe */
+  onInputSent(listener: (paneId: string) => void): () => void {
+    this.inputListeners.add(listener);
+    return () => { this.inputListeners.delete(listener); };
+  }
 
   close(): void {
     this.trace.close();

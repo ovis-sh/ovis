@@ -337,6 +337,13 @@ describe("useTerminalMount follow-cursor typing re-engagement (#3329)", () => {
     expect(shown()).toEqual(["$ l", []]);
   });
 
+  it("input this page sent outside typing asks for the frame that erases a shown guess, with no output to draw", async () => {
+    const { deps, shown } = await confirmedLine();
+    deps.socketRef.current!.sendInput(PANE, "q");
+    flushRaf();
+    expect(shown()).toEqual(["$ l", []]);
+  });
+
   it("another client sizing the pane ends the epoch, and the status names the other viewer", async () => {
     const { term, ws, shown } = await confirmedLine();
     await act(async () => { ws.receive({ type: "pane-geometry", pane_id: PANE, cols: term.cols - 10, rows: term.rows }); });

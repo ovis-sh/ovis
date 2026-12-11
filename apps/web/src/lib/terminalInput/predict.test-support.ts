@@ -73,10 +73,15 @@ export async function predictHarness({ cols = 40, rows = 6, mode = "always" as P
   let editorEnds = 0;
   let editorStarted = 0;
   const queued: { seq: number; bytes: string }[] = [];
+  // bracketed paste switched off and on, as the terminal's parser sees it: a sequence split across writes counts once,
+  // in the write that completes it (the tail of the last write carries over)
+  let carry = "";
   const write = (bytes: string, seq: number, live = true): void => {
     vt.write(bytes);
-    editorEnds += bytes.split("\x1b[?2004l").length - 1;
-    if (live && bytes.includes("\x1b[?2004h")) editorStarted = seq;
+    const seen = carry + bytes;
+    editorEnds += seen.split("\x1b[?2004l").length - 1;
+    if (live && seen.includes("\x1b[?2004h")) editorStarted = seq;
+    carry = seen.slice(-7);
     parsed = Math.max(parsed, seq);
   };
   const cells = (y: number) => vt.rowCells(vt.history().scrollback + y);

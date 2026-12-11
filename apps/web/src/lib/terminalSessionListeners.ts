@@ -35,6 +35,7 @@ export function createSessionListeners(m: TerminalMount) {
   let off: (() => void) | null = null;
   let offCarrier: (() => void) | null = null;
   let offDisconnect: (() => void) | null = null;
+  let offInput: (() => void) | null = null;
   // a resume's carrier (DESIGN 2.5): back up with no frame of its own, or provisional, proven or given up for the wait list
   const attach = (): void => {
     off = session.on((message, sent) => {
@@ -325,6 +326,8 @@ export function createSessionListeners(m: TerminalMount) {
       setConversationPushes(socket.conversationPushes());
     });
     offCarrier = socket.onCarrier((notice) => { setConnected(socket.connected); if (notice.state !== "up") waitList.carrier(notice); });
+    // an input frame left for the pane: the next frame tells whether it was this page's typing, and erases a guess if not
+    offInput = socket.onInputSent((pane) => { if (pane === paneRef.current) term.refresh(); });
     offDisconnect = session.onDisconnect(() => {
       // the screen still shows what was parsed: its prompt decides what is kept of the typing the connection lost and
       // of what is typed while it is down. A watched prompt is asked for before retireOutput forgets which watched
@@ -372,6 +375,7 @@ export function createSessionListeners(m: TerminalMount) {
   const detach = (): void => {
     offDisconnect?.();
     offCarrier?.();
+    offInput?.();
     off?.();
   };
   return { attach, detach };

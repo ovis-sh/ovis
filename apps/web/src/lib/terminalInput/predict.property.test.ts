@@ -100,9 +100,20 @@ const actions = (keys: fc.Arbitrary<string>, deliverMax: number): fc.Arbitrary<A
   { weight: 1, arbitrary: fc.constant<Action>({ kind: "tick" }) },
 ), { maxLength: 80 });
 
-/** Plays `script` against `model`, calling `each` with every frame and the one before it. */
-async function play(model: ServerModel, script: Action[], each: (drawn: Drawn, before: Drawn | null, h: PredictHarness) => void): Promise<PredictHarness> {
+/** Plays `script` against `model`, calling `each` with every frame and the one before it, then `last` with the harness;
+ *  the harness is let go of however the example ends, a failed assertion included. */
+async function play(model: ServerModel, script: Action[], each: (drawn: Drawn, before: Drawn | null, h: PredictHarness) => void,
+  last: (h: PredictHarness) => void = () => {}): Promise<void> {
   const h = await predictHarness({ cols: 40, rows: 6, mode: "always" });
+  try {
+    run(h, model, script, each);
+    last(h);
+  } finally {
+    h.dispose();
+  }
+}
+
+function run(h: PredictHarness, model: ServerModel, script: Action[], each: (drawn: Drawn, before: Drawn | null, h: PredictHarness) => void): void {
   let pending = model.prompt;
   let before: Drawn | null = null;
   const frame = (): void => {
@@ -124,7 +135,6 @@ async function play(model: ServerModel, script: Action[], each: (drawn: Drawn, b
   frame();
   h.clock.advance(3000);
   frame();
-  return h;
 }
 
 const MODELS = {
@@ -139,11 +149,10 @@ test("once all output is delivered and every expiry passed, the drawn screen is 
   for (const [name, { make, keys, deliverMax }] of Object.entries(MODELS)) {
     await fc.assert(fc.asyncProperty(actions(keys, deliverMax), async (script) => {
       let last: Drawn | null = null;
-      const h = await play(make(), script, (drawn) => { last = drawn; });
-      try {
+      await play(make(), script, (drawn) => { last = drawn; }, (h) => {
         expect({ name, rows: last!.rows, cursor: last!.cursor, patch: patchCells(last!.patch) })
           .toEqual({ name, rows: h.screen(), cursor: h.vt.screenCursor(), patch: [] });
-      } finally { h.dispose(); }
+      });
     }), { numRuns: 60 });
   }
 });
@@ -151,11 +160,10 @@ test("once all output is delivered and every expiry passed, the drawn screen is 
 test("a prompt that echoes nothing never has a frame that draws a typed character or a predicted cursor", async () => {
   const { make, keys, deliverMax } = MODELS.password;
   await fc.assert(fc.asyncProperty(actions(keys, deliverMax), async (script) => {
-    const h = await play(make(), script, (drawn, _before, current) => {
+    await play(make(), script, (drawn, _before, current) => {
       expect({ cells: patchCells(drawn.patch), cursor: drawn.patch.cursor }).toEqual({ cells: [], cursor: null });
       expect(drawn.rows).toEqual(current.screen());
     });
-    h.dispose();
   }), { numRuns: 150 });
 });
 
@@ -163,7 +171,7 @@ test("no predicted cell of a mismatched epoch survives the frame that shows the 
   const { make, keys, deliverMax } = MODELS["wrong echo"];
   let drawnAny = false;
   await fc.assert(fc.asyncProperty(actions(keys, deliverMax), async (script) => {
-    const h = await play(make(), script, (drawn, before, current) => {
+    await play(make(), script, (drawn, before, current) => {
       drawnAny ||= drawn.patch.rows.size > 0;
       if (before === null) return;
       const screen = current.screen();
@@ -175,7 +183,6 @@ test("no predicted cell of a mismatched epoch survives the frame that shows the 
         if (wrong) expect(drawn.patch.rows.get(y) ?? []).toEqual([]);
       }
     });
-    h.dispose();
   }), { numRuns: 150 });
   expect(drawnAny).toBe(true);
 });
