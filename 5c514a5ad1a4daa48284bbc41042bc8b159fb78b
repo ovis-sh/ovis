@@ -1,0 +1,10 @@
+Red on a VM before the fix, at this commit (dori heavy uictx19-red -- bun test scripts/built-client.test.ts):
+
+ 1 fail
+ 21 pass
+dori heavy: load 34 >= 0, running uictx19-red on pen-cc-11
+Expected: 7
+(fail) ensureBuiltClient > leaves a signal mid-build to a script's own handler: its build and folder untouched until the script ends itself, then gone [39.33ms]
+Received: 1
+
+The helper's handler killed the build, the pending build rejected, and that ended the script (exit 1) before its own handler's exit(7).
