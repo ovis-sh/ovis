@@ -1,5 +1,5 @@
 import { entryCommand, ROOT } from "../platform/entries.ts";
-import { stateSubfolder } from "../platform/state-folder.ts";
+import { checkStateFolder, stateSubfolder } from "../platform/state-folder.ts";
 import type { HcConnection } from "../../../packages/hc/connection.ts";
 import { hcBin } from "./runtime.ts";
 import { logoutWarning } from "../../../packages/protocol/logout-warning.ts";
@@ -53,6 +53,9 @@ const STOP_MS = 3_000;
 export async function startMachineBridge(machine: Pick<HcMachine, "id" | "name">, stateDir: string, signal?: AbortSignal): Promise<MachineBridge> {
   // made under this server's own checked folder one level at a time, never through a link planted on the way
   const dir = stateSubfolder(stateSubfolder(stateDir, "hc-machines"), machine.id);
+  // the machine's own folder is checked as a server checks its state folder (its child serves from it) before home is
+  // made in it: one another Ovis serving herdr-core holds is refused, with what to do
+  checkStateFolder(dir);
   const home = stateSubfolder(dir, "home");
   const pick = (pattern: RegExp) => Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => pattern.test(entry[0]) && entry[1] !== undefined));
   const env: Record<string, string> = {

@@ -103,27 +103,40 @@ export function claimStateFolder(stateDir: string, { heldHere }: { heldHere: boo
 }
 
 /**
+ * The check of a folder named outright before the first write there, whoever writes (a parent that starts a server,
+ * createServer, a machine bridge's parent): the server's own check (claimStateFolder) with its lease let go of at once.
+ * A folder of this account's it may not read cannot be opened to try the lease: it is made the owner's alone first, on
+ * that very folder (repairOwnMode), as the server's start makes it (startRuntime), and tried again. A lease it still
+ * cannot try is no lease found. Throws a StateFolderRefusal that says what to change.
+ */
+export function checkStateFolder(stateDir: string, platform: NodeJS.Platform = process.platform): void {
+  try { claimStateFolder(stateDir, { heldHere: false }, platform)(); }
+  catch (error) {
+    // claimStateFolder checked the folder is this account's own before it tried the lease
+    if (!(error instanceof OwnerGuardUnavailable) || platform === "win32" || readable(stateDir) || !repairOwnMode(stateDir, platform)) throw unverified(error);
+    try { claimStateFolder(stateDir, { heldHere: false }, platform)(); }
+    catch (again) { throw unverified(again); }
+  }
+}
+
+/** a lease that could not even be tried (claimStateFolder turns one held into a StateFolderRefusal already), as a refusal */
+const unverified = (error: unknown): unknown => error instanceof OwnerGuardUnavailable
+  ? new StateFolderRefusal(`whether another Ovis holds the state directory could not be checked (${error.message}). Check that the folder is yours and readable, or set OVIS_STATE_DIR to a folder of your own`)
+  : error;
+
+/**
  * What a process that starts a server checks of the app state folder before its first write there (the launch plan the
  * Rust launcher runs, the TypeScript supervisor), on `given` as defaultStateDir names it, before anything resolves it:
- * the settings and the spelling serve() refuses (refuseStateSettings, stateFolderEntry), then the server's own check
- * (claimStateFolder) with its lease let go of at once. A parent holds no lease for its life, as the server it starts may
- * hold the folder for herdr-core. A folder of this account's it may not read cannot be opened to try the lease: it is
- * made the owner's alone first, as the server's start makes it (startRuntime), and tried again. A lease it still cannot
- * try is no lease found: nothing is written. Returns why the folder cannot be used, said as the server says it, or null.
+ * the settings and the spelling serve() refuses (refuseStateSettings, stateFolderEntry), then checkStateFolder. A parent
+ * holds no lease for its life, as the server it starts may hold the folder for herdr-core. Returns why the folder
+ * cannot be used, said as the server says it, or null.
  */
 export function stateFolderRefusal(given: string, env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform = process.platform): string | null {
   try {
     refuseStateSettings(env, platform);
-    const stateDir = stateFolderEntry(given, platform);
-    try { claimStateFolder(stateDir, { heldHere: false }, platform)(); }
-    catch (error) {
-      // claimStateFolder checked the folder is this account's own before it tried the lease
-      if (!(error instanceof OwnerGuardUnavailable) || platform === "win32" || readable(stateDir) || !repairOwnMode(stateDir, platform)) throw error;
-      claimStateFolder(stateDir, { heldHere: false }, platform)();
-    }
+    checkStateFolder(stateFolderEntry(given, platform), platform);
   } catch (error) {
     if (error instanceof StateFolderRefusal) return `Ovis cannot start: ${error.message}.`;
-    if (error instanceof OwnerGuardUnavailable) return `Ovis cannot start: whether another Ovis holds the state directory could not be checked (${error.message}). Check that the folder is yours and readable, or set OVIS_STATE_DIR to a folder of your own.`;
     throw error;
   }
   return null;

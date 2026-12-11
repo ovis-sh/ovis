@@ -12,7 +12,7 @@ import { RelayReceiptIds } from "./services/machines/machine-relay.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { OrderSequence } from "./platform/order-sequence.ts";
 import { readHerdrProfiles } from "./services/machines/herdr-profiles.ts";
-import { accessSync, chmodSync, constants, existsSync, rmSync, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, lstatSync, rmSync, statSync } from "node:fs";
 import { recordDesktopListener } from "./services/desktop-listener.ts";
 import { appBuild } from "./services/updates/app-revision.ts";
 import { dirname, join } from "node:path";
@@ -72,7 +72,7 @@ import { PcAccountState } from "./account/pc-binding.ts";
 import { savedServerId } from "./relay/identity.ts";
 import { snapshotPorts } from "./account/snapshot-ports.ts";
 import { mergeLocalRevokes, migrateAccountState } from "./account/legacy-state.ts";
-import { claimStateFolder, realStateDirectory, refuseStateSettings, StateFolderRefusal, stateFolderEntry, stateFolderRefusal } from "./platform/state-folder.ts";
+import { checkStateFolder, claimStateFolder, realStateDirectory, refuseStateSettings, StateFolderRefusal, stateFolderEntry, stateFolderRefusal } from "./platform/state-folder.ts";
 import { deviceStoreRows } from "./account/device-store-rows.ts";
 import { mergeAccountState } from "./account/account-merge.ts";
 import { AccountMove } from "./account/account-move.ts";
@@ -180,17 +180,24 @@ export interface ServerInstance {
 }
 
 /**
- * Whether the install's other state folder passes a server's own check (claimStateFolder, its lease let go of at once):
- * not when it is one this server may not write (a link, another account's, or one another Ovis serving herdr-core
- * holds). Then nothing is taken from it, and the start goes on with this server's own folder.
+ * What this server may do with the install's other state folder `dir`, a real folder: merge from it and write to it
+ * (`use`) when it passes a server's own check (claimStateFolder, its lease let go of at once); leave it alone when it is
+ * another account's, as no folder of this install is. One of this account's that another Ovis serving herdr-core holds,
+ * or whose lease cannot even be tried, is left alone too, but a removal of a device recorded there alone cannot be read,
+ * so it keeps paired devices and tailnet sign-ins out (`blocked`, which says why and what to do) where it is this
+ * install's own.
  */
-function siblingClear(dir: string): boolean {
-  try { claimStateFolder(dir, { heldHere: false })(); return true; }
+function siblingStatus(dir: string): { use: boolean; blocked: string | null } {
+  if (process.platform !== "win32" && lstatSync(dir).uid !== process.geteuid?.()) {
+    console.warn(`[state] nothing is taken from the other state folder ${dir}: it is not owned by this user`);
+    return { use: false, blocked: null };
+  }
+  try { claimStateFolder(dir, { heldHere: false })(); return { use: true, blocked: null }; }
   catch (error) {
-    // one whose lease cannot even be tried (a folder this process may not read) is not one to write either
     if (!(error instanceof StateFolderRefusal) && !(error instanceof OwnerGuardUnavailable)) throw error;
-    console.warn(`[state] nothing is taken from the other state folder ${dir}: ${error.message}`);
-    return false;
+    const blocked = `Paired devices and Tailscale sign-ins are kept out while the install's other state folder ${dir} cannot be read (${error.message}). Quit the other Ovis that uses it, then start this one again`;
+    console.warn(`[state] ${blocked}`);
+    return { use: false, blocked };
   }
 }
 
@@ -233,11 +240,14 @@ export function createServer(
   // where absent, and checked as serve() checks it (claimStateFolder: a real folder of this account's that no other Ovis
   // serving herdr-core holds, its lease let go of at once) before anything here writes to it, unless serve() claimed
   // it already. A bridge starts here (remote-entry.ts, machine-entry.ts)
-  if (options.stateFolderClaimed !== true) claimStateFolder(stateDir, { heldHere: false })();
+  if (options.stateFolderClaimed !== true) checkStateFolder(stateDir);
   const sameIdentity = (other: string) => { const [mine, theirs] = [savedServerId(stateDir), savedServerId(other)]; return mine === undefined || theirs === undefined || mine === theirs; };
   const candidate = options.siblingStateDir;
-  // the install's other folder is merged from and written to only once it passes the same check as this server's own
-  const sibling = candidate && realStateDirectory(candidate) && siblingClear(candidate) && sameIdentity(candidate) ? candidate : null;
+  // the install's other folder is merged from and written to only once it passes the same check as this server's own;
+  // one of this install's it may not write keeps paired devices and tailnet sign-ins out instead (siblingStatus)
+  const siblingSeen = candidate && realStateDirectory(candidate) ? siblingStatus(candidate) : null;
+  const sibling = candidate && siblingSeen?.use === true && sameIdentity(candidate) ? candidate : null;
+  const siblingBlocked = candidate && siblingSeen?.blocked && sameIdentity(candidate) ? siblingSeen.blocked : null;
   const opensAll = true;
   /** paired devices (apps/host/services/access/devices.ts) and the PC's Tailscale login: the two ways in besides the token and this PC itself */
   const ovisRelay = (typeof options.relay === "function" ? options.relay() : options.relay)
@@ -278,14 +288,14 @@ export function createServer(
     dropConflictingKeys: true, sharedLegacyIdentity,
     ...(moved.length ? { moved: (row: StoredDevice) => moved.reduce(markBeforeMove, row) } : {}) } : {}) : null;
   const siblingLegacyCredential = merge ? merge.legacyCredential : !untouched ? recordedLegacyCredential(stateDir) : undefined;
-  const accountBlocked = migrationError ?? accountMerge;
+  const accountBlocked = siblingBlocked ?? migrationError ?? accountMerge;
   // the tailnet nodes the owner removed stay removed in both folders, as their tombstones do (tailnet-nodes.ts)
   let tailnetMerge: string | null = null;
   if (sibling && !untouched) {
     try { tailnetMerge = mergeTailnetNodes(stateDir, sibling); }
     catch (error) { tailnetMerge = `cannot merge the tailnet nodes of ${sibling}: ${error instanceof Error ? error.message : String(error)}`; }
   }
-  const tailnetNodes = new TailnetNodes(stateDir, tailnetMerge, Date.now, sibling && !untouched ? sibling : null);
+  const tailnetNodes = new TailnetNodes(stateDir, siblingBlocked ?? tailnetMerge, Date.now, sibling && !untouched ? sibling : null);
   const opened: { rows: ReturnType<typeof deviceStoreRows> | null } = { rows: null };
   const rowsForDevices = (devices: DeviceStore) => opened.rows = deviceStoreRows({ stateDir, serverId: serverIdNow, pc: pcAccount }, devices,
     key => accountMailbox.listHeld(key));
