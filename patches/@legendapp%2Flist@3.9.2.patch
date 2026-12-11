@@ -40,7 +40,7 @@ index b639519650112548ee2f1e526d0b3f474ff49e84..af218fb0d9932e9ac8b856b29024f2e2
       * Sets a measured item size and recalculates list positions as needed.
       * @param itemKey - The key of the item whose size changed.
 diff --git a/react.mjs b/react.mjs
-index e3235673c3da1df8eefadf62f65abb685cc15aa3..18c28839f2fe479a3463008cc82b3258573b1833 100644
+index e3235673c3da1df8eefadf62f65abb685cc15aa3..1ffef04bea208937b8497c49f83e403df534b75b 100644
 --- a/react.mjs
 +++ b/react.mjs
 @@ -478,7 +478,44 @@ function getContentInsetTop(ctx) {
@@ -378,7 +378,17 @@ index e3235673c3da1df8eefadf62f65abb685cc15aa3..18c28839f2fe479a3463008cc82b3258
                Object.assign(spacer.style, {
                  flexShrink: "0",
                  height: "0px",
-@@ -8345,6 +8452,7 @@ function scrollToIndex(ctx, {
+@@ -8324,6 +8431,9 @@ function doInitialAllocateContainers(ctx) {
+     );
+     if (state.lastLayout || state.hasEstimatedInitialLayout) {
+       if (state.initialScroll && !state.hasEstimatedInitialLayout) {
++        // The rows are placed now, as 3.3.5's layout pass did, and again in the next frame once the initial
++        // scroll has its layout (Ovis): a page whose frames do not run yet still shows its rows.
++        calculateItemsInView(ctx, { dataChanged: true, doMVCP: true });
+         requestAnimationFrame(() => {
+           calculateItemsInView(ctx, { dataChanged: true, doMVCP: true });
+         });
+@@ -8345,6 +8455,7 @@ function scrollToIndex(ctx, {
    forceScroll,
    isInitialScroll,
    clampToContentContainerMinSize,
@@ -386,7 +396,7 @@ index e3235673c3da1df8eefadf62f65abb685cc15aa3..18c28839f2fe479a3463008cc82b3258
    viewPosition,
    viewPositionFallback
  }) {
-@@ -8366,6 +8474,7 @@ function scrollToIndex(ctx, {
+@@ -8366,6 +8477,7 @@ function scrollToIndex(ctx, {
      isInitialScroll,
      itemSize,
      key,
@@ -394,7 +404,7 @@ index e3235673c3da1df8eefadf62f65abb685cc15aa3..18c28839f2fe479a3463008cc82b3258
      offset: firstIndexOffset,
      viewOffset,
      viewPosition: viewPosition != null ? viewPosition : 0,
-@@ -8785,11 +8894,13 @@ function scrollToEnd(ctx, options) {
+@@ -8785,11 +8897,13 @@ function scrollToEnd(ctx, options) {
    }
    const paddingBottom = getStylePaddingEnd(state.props);
    const footerSize = peek$(ctx, "footerSize") || 0;
@@ -409,7 +419,7 @@ index e3235673c3da1df8eefadf62f65abb685cc15aa3..18c28839f2fe479a3463008cc82b3258
      viewPosition: 1
    });
    if (state.scrollingTo) {
-@@ -9222,6 +9333,16 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9222,6 +9336,16 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          return index !== void 0 && isScrollToIndexReady(index);
        }
      ),

@@ -239,6 +239,22 @@ test.each(["wheel", "touch", "key", "scrollbar", "scrollbar track click", "layou
   },
 );
 
+test("a far input-less scroll up leaves the end though the rows it reaches are measured shorter before the chat hears it", async () => {
+  scroller.scrollTop = scroller.scrollHeight;
+  await mountVirtualChat("far-up-measured");
+  await act(async () => { scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1242);
+
+  // The list handles the scroll event before the chat does: it mounts the rows at the new place and measures
+  // them 68 px shorter than it guessed (as @legendapp/list 3.9 does), so the chat finds the transcript shorter.
+  box().addEventListener("scroll", () => { scroller.scrollHeight -= 68; }, { capture: true, once: true });
+  await act(async () => { scroller.scrollTop = 0; scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(0);
+  expect(jumps()).toHaveLength(1);
+});
+
 test("a mounted Chat withdraws its card watch during Terminal peek and restores it on return", async () => {
   const changes: boolean[] = [];
   const watch = (_id: string, enabled: boolean) => { changes.push(enabled); };
@@ -602,14 +618,12 @@ test("a minimap row jump still waiting for the list to settle lands on its row a
   Object.defineProperty(page.window.HTMLElement.prototype, "scrollTo", { configurable: true, value(this: HTMLElement, options: ScrollToOptions) {
     if (this.classList.contains("chat-view") && options.top !== undefined) this.scrollTop = options.top;
   } });
-  // the reader's answer grows and its rows settle over the next frames; a jump asked for meanwhile does not
-  // wait for them (@legendapp/list 3.9 starts it at once and keeps it on its row as they settle), and is
-  // still under way when the tap comes
+  // the reader's answer grows: the list settles its rows over the next frames, and a jump asked for meanwhile
+  // waits for them, still waiting when the tap comes
   count = 9;
   await render(1);
   await act(async () => { measureAll(150); page.one<HTMLButtonElement>('[aria-label="Go to turn 1"]').click(); });
-  expect(scroller.scrollTop).toBe(0);
-  expect(frames.size).toBeGreaterThan(0);
+  expect(scroller.scrollTop).toBe(642);
   await act(async () => { fingers("touchstart", [200]); });
   await act(async () => { fingers("touchend", []); });
   await runFrames();
