@@ -78,11 +78,15 @@ export function ensureBridgeRegistry(dir = bridgeRegistry()): CheckedRegistry {
   // a PowerShell 7 parent's module path would keep Windows PowerShell from loading Get-Acl's module
   const { PSModulePath: _, ...env } = process.env;
   // run as a process of its own, its answer read whatever its exit (a refusal exits non-zero); on Windows encoded, as the
-  // app sends its own reads: quotes in a plain -Command argument do not survive Windows' command line
-  const run = windows
-    ? Bun.spawnSync(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(`$ProgressPreference = 'SilentlyContinue'\n${windowsBridgesChecked(WINDOWS_OWNER_ONLY)}`, "utf16le").toString("base64")], { env: { ...env, USERPROFILE: home }, stdin: "ignore", stderr: "ignore", windowsHide: true })
-    : Bun.spawnSync(["sh", "-c", posixBridgesChecked(process.platform)], { env: { ...env, HOME: home }, stdin: "ignore", stderr: "ignore" });
-  const said = run.stdout.toString();
+  // app sends its own reads: quotes in a plain -Command argument do not survive Windows' command line. On POSIX the
+  // system's own shell and tools, whatever this server's PATH says (a service may start it with none of them; a Mac's
+  // PATH may put GNU tools, whose stat -f means another thing, first). A check that cannot run refuses, as one that fails
+  let said: string;
+  try {
+    said = (windows
+      ? Bun.spawnSync(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(`$ProgressPreference = 'SilentlyContinue'\n${windowsBridgesChecked(WINDOWS_OWNER_ONLY)}`, "utf16le").toString("base64")], { env: { ...env, USERPROFILE: home }, stdin: "ignore", stderr: "ignore", windowsHide: true })
+      : Bun.spawnSync(["/bin/sh", "-c", posixBridgesChecked(process.platform)], { env: { ...env, HOME: home, PATH: "/usr/bin:/bin" }, stdin: "ignore", stderr: "ignore" })).stdout.toString();
+  } catch { throw new RegistryUnsafe(dir); }
   const lines = said.split(/\r?\n/);
   refuseUnsafe(lines);
   const ready = lines.find((line) => line.startsWith("READY"));
