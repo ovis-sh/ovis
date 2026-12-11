@@ -632,11 +632,11 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       if (readOnly && !["GET", "HEAD", "OPTIONS"].includes(request.method)) return fail("read_only", "this device can only watch", 403);
       // A watching device's roster is asked of the PC's passive route, which reads it without delivering queued input
       // there. A PC without that route (0.5.16) answers it 404 and gives a watcher no roster, never an active read; nor
-      // does a watcher's read of a disconnected PC hurry its reconnect, which reads its session actively.
+      // does any read of a watcher hurry a disconnected PC's reconnect, which reads its session actively.
       const watchedRoster = readOnly && path === "session";
       const endpoint = manager.endpoint(id);
       if (!endpoint) {
-        if (!windowLinks && !watchedRoster) manager.retryNow(id);
+        if (!windowLinks && !readOnly) manager.retryNow(id);
         return fail("machine_offline", "This PC is disconnected", 503);
       }
       // Explicit header allowlist: cookies, browser Authorization, forwarded headers

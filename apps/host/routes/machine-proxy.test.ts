@@ -489,6 +489,8 @@ it("has no watching device hurry a disconnected PC's reconnect for its roster, n
   } as unknown as MachineManager;
   const roster = "http://127.0.0.1/api/machines/pc1/session";
   expect((await handleMachineRequest(new Request(roster), offline, undefined, undefined, true)).status).toBe(503);
+  // nor any other read of a watcher: the reconnect it would hurry reads that PC's session actively
+  expect((await handleMachineRequest(new Request("http://127.0.0.1/api/machines/pc1/agents"), offline, undefined, undefined, true)).status).toBe(503);
   expect(retried).toEqual([]);
   // a driver's read still asks for the reconnect at once
   expect((await handleMachineRequest(new Request(roster), offline, undefined, undefined, false)).status).toBe(503);
