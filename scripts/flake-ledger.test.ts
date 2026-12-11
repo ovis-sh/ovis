@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   BOT, LEDGER_LABEL, MAX_TESTS_A_RUN, OWNER_LABEL, accepted, commentBody, hostType, issueBody, issueByTest, issueMark, jobRerunSightings, keyOf, logSightings, missing,
-  fixedAt, openedAndLinked, owned, queueIssueSightings, ranTests, reportBody, sightingsIn, sightingsOf, soakDays, staleItems, toFix, weekGroups, type LedgerIssue, type Origin, type Sighting,
+  fixedAt, heldByLane, openedAndLinked, owned, queueIssueSightings, ranTests, reportBody, sightingsIn, sightingsOf, soakDays, staleItems, toFix, weekGroups, type LedgerIssue, type Origin, type Sighting,
 } from "./flake-ledger.ts";
 import { mergeRecords } from "./flake-runs.ts";
 import { flakeRecord } from "./queue-flakes.ts";
@@ -40,6 +40,18 @@ describe("the flaky tests to fix", () => {
     ]);
   });
 
+  it("count no sighting dated after the report's moment", () => {
+    const later = new Date(now + 3_600_000).toISOString();
+    expect(toFix([sighting("scripts/a.test.ts", 1, daysAgo(1)), sighting("scripts/a.test.ts", 2, later)], [], now)).toEqual([]);
+  });
+
+  it("take an open issue for a lane's only when someone other than the workflow reopened it last", () => {
+    const reopened = (login: string, at: string) => ({ event: "reopened", created_at: at, actor: { login } });
+    expect(heldByLane([reopened("a-lane", daysAgo(2))])).toBe(true);
+    expect(heldByLane([reopened("a-lane", daysAgo(3)), reopened(BOT, daysAgo(1))])).toBe(false);
+    expect(heldByLane([])).toBe(false);
+  });
+
   it("mark a test whose fix merged with no sighting since as fixed, watching; one seen after its fix is still to fix", () => {
     const sightings = [queued("scripts/fixed.test.ts", daysAgo(3)), queued("scripts/again.test.ts", daysAgo(3)), queued("scripts/again.test.ts", daysAgo(1))];
     const issues = [issue(41, "scripts/fixed.test.ts", "closed"), issue(42, "scripts/again.test.ts", "closed")];
@@ -62,6 +74,14 @@ describe("the flaky tests to fix", () => {
     expect(body.indexOf("### Fixed, watching: 1")).toBeLessThan(body.indexOf("### Taken flakes older than"));
     expect(body).toContain(`| [#42](https://github.com/${REPO}/issues/42) | \`scripts/b.test.ts\` | 1 | 2026-12-09T00:00:00Z |`);
     expect(body).toContain(`| [#41](https://github.com/${REPO}/issues/41) | \`scripts/a.test.ts\` | 2 | 1 | \`${OWNER_LABEL}\` | no |`);
+    expect(reportBody([], weekGroups([], AT), REPO, 7, AT, [], [], [43, 44])).toContain("Whether a fix merged could not be read for #43, #44");
+  });
+
+  it("say how many fixed tests a long report leaves out", () => {
+    const watched = Array.from({ length: 2000 }, (_, n) => ({ test: `scripts/t${n}.test.ts`, issue: n + 1, sightings: 1, inQueue: 1, owner: OWNER_LABEL, taken: false, fixedAt: "2026-12-09T00:00:00Z" }));
+    const body = reportBody([], weekGroups([], AT), REPO, 7, AT, [], watched);
+    expect(body).toContain("### Fixed, watching: 2000");
+    expect(body).toMatch(/\n\d+ more\.\n/);
   });
 });
 

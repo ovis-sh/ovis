@@ -10,8 +10,8 @@
  *   bun scripts/flake-ledger.ts soak [--repo owner/name] [--days 7]
  *       soak runs of main a day, and the flaky tests the soak saw first, a day
  *   bun scripts/flake-ledger.ts daily --repo owner/name [--dry-run]
- *       rewrites the daily report issue (pinned): the flaky tests to fix (toFix), taken flakes older than STALE_HOURS with
- *       no linked pull request, then the week
+ *       rewrites the daily report issue (pinned): the flaky tests to fix and those fixed, watching (toFix), taken flakes
+ *       older than STALE_HOURS with no linked pull request, then the week
  *       (.github/workflows/ci-flakes.yml)
  *   bun scripts/flake-ledger.ts import-log <flakes.log | -> --repo owner/name [--dry-run]
  *   bun scripts/flake-ledger.ts import-issue <number> --repo owner/name [--close] [--dry-run]
@@ -249,8 +249,9 @@ export function sightingsIn(comments: readonly IssueComment[], key: string | nul
 const sameSighting = (a: Sighting, b: Sighting): boolean =>
   a.test === b.test && (a.run ?? a.link ?? null) === (b.run ?? b.link ?? null) && a.attempt === b.attempt && (a.seed ?? null) === (b.seed ?? null);
 
-/** What a twin's body ends with once it is closed: a later run takes it for no twin again. */
+/** What a twin's body ends with once it is closed (the workflow's own footer, nothing a test's name can put there): a later run takes it for no twin again. */
 const TWIN_MARK = "Opened at the same time as #";
+const TWIN_FOOTER = /\n\nOpened at the same time as #\d+, which tracks this test\.$/;
 
 export interface LedgerIssue {
   readonly number: number;
@@ -345,6 +346,12 @@ async function ensureLabels(api: Api, repo: string): Promise<void> {
 
 /** A name for a log line: JSON-quoted, so that a test name holding a line break cannot start a workflow command. */
 const shown = (text: string): string => JSON.stringify(text);
+
+/** Closes a test's issue as the ledger's storage: it holds the test's sightings until a lane takes the test. */
+async function closeAsStorage(api: Api, repo: string, number: number, log: (line: string) => void): Promise<void> {
+  await api(["api", "-X", "PATCH", `repos/${repo}/issues/${number}`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ state: "closed", state_reason: "not_planned" }) });
+  log(`Closed #${number}: it holds the test's sightings until a lane takes it`);
+}
 const warn = (log: (line: string) => void, title: string, message: string): void => log(`::warning title=${title}::${workflowData(message)}`);
 
 /**
@@ -381,9 +388,10 @@ export async function record(repo: string, sightings: readonly Sighting[], optio
         const made = JSON.parse(await api(["api", "-X", "POST", `repos/${repo}/issues`, "--input", "-"], { attempts: 1, input: JSON.stringify({ title: issueTitle(test), body: issueBody(first), labels: [LEDGER_LABEL, OWNER_LABEL] }) })) as LedgerIssue;
         opened.push(made);
         log(`Opened #${made.number} for ${shown(test)}`);
-        await api(["api", "-X", "PATCH", `repos/${repo}/issues/${made.number}`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ state: "closed", state_reason: "not_planned" }) });
-        log(`Closed #${made.number}: it holds the test's sightings until a lane takes it`);
       });
+      const made = opened.find((issue) => keyOf(issue.body) === test);
+      // a close that fails leaves it open, but no lane's: the next sighting of the test closes it
+      if (made !== undefined) await attempt(`close #${made.number}`, () => closeAsStorage(api, repo, made.number, log));
     }
     // another run may have opened one for the same test meanwhile; the list may not show ours yet, so ours is added
     const listed = await ledgerIssues(repo, api);
@@ -394,7 +402,7 @@ export async function record(repo: string, sightings: readonly Sighting[], optio
     const kept = byTest.get(test);
     if (kept === undefined) continue;
     // a twin is one not yet marked as such: every issue but a taken one is closed, so its state tells nothing
-    for (const twin of issues.filter((issue) => owned(issue) && keyOf(issue.body) === test && issue.number > kept.number && !(issue.body ?? "").includes(TWIN_MARK))) {
+    for (const twin of issues.filter((issue) => owned(issue) && keyOf(issue.body) === test && issue.number > kept.number && !TWIN_FOOTER.test(issue.body ?? ""))) {
       // its sightings go to the issue kept first, so that each counts once; a twin either history of which cannot be read stays
       let moved: Sighting[] | null = null;
       await attempt(`read #${twin.number} and #${kept.number}`, async () => {
@@ -419,6 +427,12 @@ export async function record(repo: string, sightings: readonly Sighting[], optio
     const issue = byTest.get(test);
     if (issue === undefined) continue;
     let held: Sighting[] = [];
+    // open, but taken by no lane (the workflow's own close after opening it failed, or it reopened it as it used to): closed
+    if (issue.state === "open" && !opened.some((made) => made.number === issue.number)) {
+      await attempt(`check who holds #${issue.number}`, async () => {
+        if (!heldByLane(await pages<TimelineEvent>(api, `repos/${repo}/issues/${issue.number}/timeline?per_page=100`))) await closeAsStorage(api, repo, issue.number, log);
+      });
+    }
     if (!opened.some((made) => made.number === issue.number)) {
       // a sighting is never written without first knowing what the issue holds
       const read = await attempt(`read #${issue.number}`, async () => { held = sightingsIn(await commentsOf(api, repo, issue.number), test); });
@@ -648,19 +662,29 @@ export function staleItems(issues: readonly { readonly issue: LedgerIssue; reado
 interface TimelineEvent {
   readonly event: string;
   readonly created_at?: string;
+  readonly actor?: { readonly login: string } | null;
   readonly source?: { readonly issue?: { readonly state: string; readonly repository_url?: string; readonly pull_request?: { readonly merged_at: string | null } } };
 }
 
-/**
- * When the issue was last opened, and whether a pull request of `repo` that is open or merged has referred to it since
- * then: a mention from another repository, or the fix of an earlier time it was open, does not count.
- */
 /** When the latest pull request of `repo` that referred to the issue merged, or null: the test's fix, as far as the issue knows. */
 export function fixedAt(timeline: readonly TimelineEvent[], repo: string): string | null {
   return timeline.flatMap((event) => event.event === "cross-referenced" && event.source?.issue?.repository_url === `https://api.github.com/repos/${repo}` && event.source.issue.pull_request?.merged_at
     ? [event.source.issue.pull_request.merged_at] : []).sort().at(-1) ?? null;
 }
 
+/**
+ * Whether a lane took the open issue: someone other than the workflow reopened it last. One the workflow left open (its
+ * close after opening it failed) or reopened (as the ledger did before its issues stayed closed) is no lane's.
+ */
+export function heldByLane(timeline: readonly TimelineEvent[]): boolean {
+  const last = timeline.filter((event) => event.event === "reopened").sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? "")).at(-1);
+  return last !== undefined && last.actor?.login !== BOT;
+}
+
+/**
+ * When the issue was last opened, and whether a pull request of `repo` that is open or merged has referred to it since
+ * then: a mention from another repository, or the fix of an earlier time it was open, does not count.
+ */
 export function openedAndLinked(issue: LedgerIssue, timeline: readonly TimelineEvent[], repo: string): { openedAt: string; linked: boolean } {
   const reopened = timeline.filter((event) => event.event === "reopened" && event.created_at).map((event) => event.created_at!).sort().at(-1);
   const openedAt = reopened ?? issue.created_at;
@@ -716,12 +740,13 @@ export interface ToFix {
  * The flaky tests to fix: those seen 2 or more times in the last FIX_DAYS days, or once in a merge queue run (the costly
  * case: it takes a pull request out of the queue; a record pr-merge's flakes.log folded in is one), most seen first.
  */
-export function toFix(sightings: readonly Sighting[], issues: readonly LedgerIssue[], now: number, fixes: ReadonlyMap<number, string> = new Map()): ToFix[] {
+export function toFix(sightings: readonly Sighting[], issues: readonly LedgerIssue[], now: number, fixes: ReadonlyMap<number, string> = new Map(), taken: ReadonlySet<number> = new Set(issues.filter((issue) => issue.state === "open").map((issue) => issue.number))): ToFix[] {
   const since = now - FIX_DAYS * 86_400_000;
   const byTest = issueByTest(issues);
   const counts = new Map<string, { sightings: number; inQueue: number }>();
   for (const sighting of sightings) {
-    if (!(Date.parse(sighting.at) >= since)) continue;
+    const at = Date.parse(sighting.at);
+    if (!(at >= since && at <= now)) continue;
     const seen = counts.get(sighting.test) ?? { sightings: 0, inQueue: 0 };
     seen.sightings += 1;
     // pr-merge's flakes.log and the old tracking issue held merge queue runs only
@@ -732,13 +757,13 @@ export function toFix(sightings: readonly Sighting[], issues: readonly LedgerIss
     const issue = byTest.get(test);
     const fixed = issue === undefined ? undefined : fixes.get(issue.number);
     // a sighting after the fix merged says it did not fix the test
-    const since = fixed !== undefined && !sightings.some((sighting) => sighting.test === test && Date.parse(sighting.at) > Date.parse(fixed)) ? fixed : null;
-    return { test, issue: issue?.number ?? null, ...seen, owner: issue?.labels.map((label) => label.name).find((name) => name.startsWith("lane:")) ?? "-", taken: issue?.state === "open", fixedAt: since };
+    const since = fixed !== undefined && !sightings.some((sighting) => sighting.test === test && Date.parse(sighting.at) > Date.parse(fixed) && Date.parse(sighting.at) <= now) ? fixed : null;
+    return { test, issue: issue?.number ?? null, ...seen, owner: issue?.labels.map((label) => label.name).find((name) => name.startsWith("lane:")) ?? "-", taken: issue !== undefined && taken.has(issue.number), fixedAt: since };
   }).sort((a, b) => b.sightings - a.sightings || b.inQueue - a.inQueue || a.test.localeCompare(b.test));
 }
 
 /** The daily report, its rows cut until it fits MAX_REPORT characters, with what was left out counted. */
-export function reportBody(stale: readonly Stale[], groups: ReturnType<typeof weekGroups>, repo: string, days: number, until: string, soak: readonly SoakDay[] = [], fix: readonly ToFix[] = []): string {
+export function reportBody(stale: readonly Stale[], groups: ReturnType<typeof weekGroups>, repo: string, days: number, until: string, soak: readonly SoakDay[] = [], fix: readonly ToFix[] = [], unread: readonly number[] = []): string {
   const open = fix.filter((item) => item.fixedAt === null);
   const watched = fix.filter((item) => item.fixedAt !== null);
   const link = (issue: number | null): string => issue === null ? "-" : `[#${issue}](https://github.com/${repo}/issues/${issue})`;
@@ -758,12 +783,14 @@ export function reportBody(stale: readonly Stale[], groups: ReturnType<typeof we
       "",
       ...(open.length === 0 ? ["None."] : ["| Issue | Test | Sightings | In merge queue runs | Owner | Taken |", "|---|---|---:|---:|---|---|", ...open.slice(0, rows).map((item) => `| ${link(item.issue)} | ${cell(item.test)} | ${item.sightings} | ${item.inQueue} | ${cell(item.owner)} | ${item.taken ? "yes" : "no"} |`)]),
       ...(open.length > rows ? ["", `${open.length - rows} more; \`bun scripts/flake-ledger.ts week\` lists every sighting.`] : []),
+      ...(unread.length > 0 ? ["", `Whether a fix merged could not be read for ${unread.map((number) => `#${number}`).join(", ")}: listed here until it can.`] : []),
       "",
       `### Fixed, watching: ${watched.length}`,
       "",
-      "A pull request that fixes it merged, and no sighting since. A new one puts it back on the list above.",
+      `A pull request that referred to its issue merged, and no sighting since. A sighting after it puts the test back on the list above while it still qualifies.`,
       "",
       ...(watched.length === 0 ? ["None."] : ["| Issue | Test | Sightings | Fix merged |", "|---|---|---:|---|", ...watched.slice(0, rows).map((item) => `| ${link(item.issue)} | ${cell(item.test)} | ${item.sightings} | ${item.fixedAt} |`)]),
+      ...(watched.length > rows ? ["", `${watched.length - rows} more.`] : []),
       "",
       `### Taken flakes older than ${STALE_HOURS} hours with no linked pull request: ${stale.length}`,
       "",
@@ -876,21 +903,37 @@ async function main(): Promise<void> {
       return;
     }
     case "daily": {
+      // one moment for the whole report: a sighting that crosses the window's edge mid-job does not move between sections
+      const now = Date.now();
       const issues = await ledgerIssues(repo);
+      const timelines = new Map<number, TimelineEvent[]>();
       const states: { issue: LedgerIssue; openedAt: string; linked: boolean }[] = [];
+      const taken = new Set<number>();
       for (const issue of issues.filter((candidate) => candidate.state === "open")) {
-        states.push({ issue, ...openedAndLinked(issue, await pages<TimelineEvent>(githubApi, `repos/${repo}/issues/${issue.number}/timeline?per_page=100`), repo) });
+        const timeline = await pages<TimelineEvent>(githubApi, `repos/${repo}/issues/${issue.number}/timeline?per_page=100`);
+        timelines.set(issue.number, timeline);
+        // an issue the workflow left open is no lane's claim: it is neither taken nor stale
+        if (!heldByLane(timeline)) continue;
+        taken.add(issue.number);
+        states.push({ issue, ...openedAndLinked(issue, timeline, repo) });
       }
       // the whole history, which the week's tables filter and the soak's first sightings need
       const sightings = await loadSightings(repo, issues);
-      // the fix of each test to fix, from its issue's timeline: the pull request that referred to it and merged
+      // the fix of each test to fix, from its issue's timeline: the pull request that referred to it and merged; one that
+      // cannot be read is said so, and its test stays to fix
       const fixes = new Map<number, string>();
-      for (const item of toFix(sightings, issues, Date.now())) {
+      const unread: number[] = [];
+      for (const item of toFix(sightings, issues, now)) {
         if (item.issue === null) continue;
-        const merged = fixedAt(await pages<TimelineEvent>(githubApi, `repos/${repo}/issues/${item.issue}/timeline?per_page=100`), repo);
-        if (merged !== null) fixes.set(item.issue, merged);
+        try {
+          const merged = fixedAt(timelines.get(item.issue) ?? await pages<TimelineEvent>(githubApi, `repos/${repo}/issues/${item.issue}/timeline?per_page=100`), repo);
+          if (merged !== null) fixes.set(item.issue, merged);
+        } catch (error) {
+          unread.push(item.issue);
+          console.error(`::warning title=Flake ledger::the timeline of #${item.issue} could not be read: ${workflowData(error instanceof Error ? error.message : String(error))}`);
+        }
       }
-      const body = reportBody(staleItems(states, Date.now()), weekGroups(sightings, since), repo, days, new Date().toISOString(), soakDays(await soakRuns(repo, since), sightings, days, Date.now()), toFix(sightings, issues, Date.now(), fixes));
+      const body = reportBody(staleItems(states, now), weekGroups(sightings, since), repo, days, new Date(now).toISOString(), soakDays(await soakRuns(repo, since), sightings, days, now), toFix(sightings, issues, now, fixes, taken), unread);
       const open = await pages<{ number: number; title: string; user: { login: string } | null; pull_request?: unknown }>(githubApi, `repos/${repo}/issues?state=open&per_page=100&creator=${encodeURIComponent(BOT)}`);
       const report = open.filter((issue) => issue.pull_request === undefined && issue.title === REPORT_TITLE && issue.user?.login === BOT).map((issue) => issue.number).sort((a, b) => a - b)[0];
       if (dryRun) { console.log(`Would ${report === undefined ? "create" : `replace the body of #${report} with`}:\n${body}`); return; }
