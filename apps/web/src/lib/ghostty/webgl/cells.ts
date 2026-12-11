@@ -18,7 +18,8 @@ export function wideGlyph(natural: number, fit: { readonly scale: number; readon
   const start = (full - drawn) / 2;
   const from = Math.max(0, start), to = Math.min(shown, start + drawn);
   const left = Math.round(from), width = Math.max(0, Math.round(to) - left);
-  return { left, width, sourceLeft: Math.round((from - start) / widen), source: Math.round(width / widen) };
+  // the source is the clipped box mapped back at the glyph's own size, kept fractional: no edge texel is dropped
+  return { left, width, sourceLeft: (from - start) / widen, source: (to - from) / widen };
 }
 
 type Span = readonly [number, number] | null;
