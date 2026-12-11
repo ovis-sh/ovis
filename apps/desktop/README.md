@@ -45,17 +45,29 @@ terminals and their agents running. The logs are in `<user data>/logs/ovis.log`.
 Removing the app stops its core (`herdr-core server stop` for the `ovis` session), with the
 terminals and agents in it. Ovis's own data stays.
 
+The core counts as the app's only when the program it runs from is the app's own copy of hc, the
+one the app starts it from (`<userData>/bin/herdr-core`, `~/.config/Ovis/bin/herdr-core` on Linux).
+Another process of the user can make that true only by running that copy itself. A core on the
+`ovis` session started some other way (the herdr-core CLI, the Herdr app, another Ovis, another hc
+build) is not the app's: the removal leaves it running and says which program runs it. When the
+session has no core, nothing is asked of hc, since any hc command but `--version` would start one.
+
 - **.deb**: the package's `prerm` (`linux/before-remove.sh`) stops it for the user who removed the
   package with `sudo` or `pkexec`. A removal by root alone (no `SUDO_UID` or `PKEXEC_UID`) or an app
   that ran with its data outside `~/.config/Ovis` leaves it running.
-- **AppImage** and **macOS** run nothing as they go. Stop the core first:
+- **AppImage** and **macOS** run nothing as they go. Stop the core first. These commands stop
+  whatever core runs on the `ovis` session, so check first that the program `server status` names
+  by its `pid` is the app's copy (`readlink /proc/<pid>/exe` on Linux, `ps -o comm= -p <pid>` on
+  macOS):
 
   ```sh
-  HC_SESSION=ovis ~/.config/Ovis/bin/herdr-core server stop                                # Linux
-  HC_SESSION=ovis ~/Library/Application\ Support/Ovis/bin/herdr-core server stop          # macOS
+  HC_SESSION=ovis ~/.config/Ovis/bin/herdr-core server status                              # Linux
+  HC_SESSION=ovis ~/.config/Ovis/bin/herdr-core server stop
+  HC_SESSION=ovis ~/Library/Application\ Support/Ovis/bin/herdr-core server status        # macOS
+  HC_SESSION=ovis ~/Library/Application\ Support/Ovis/bin/herdr-core server stop
   ```
 
-- **Windows** (Settings > Apps, or `Uninstall Ovis.exe`): stops the core and removes
+- **Windows** (Settings > Apps, or `Uninstall Ovis.exe`): stops the core (`windows/stop-own-core.ps1`) and removes
   `%LOCALAPPDATA%\ovis-desktop-updater`. `%APPDATA%\Ovis` stays. A core started under another
   `HC_SESSION` or from another `--user-data-dir` (the try-it setups below) is not found: stop it by
   hand.
