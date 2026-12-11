@@ -117,11 +117,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
   const websocket: WebSocketHandler<SocketData> = {
     ...socketHandlers,
     open: (ws) => socketHandlers.open(ws),
-    // Bun ends the process on a rejected handler: a frame that fails past the handler's own catch ends its socket only
-    message: (ws, message) => Promise.resolve(socketHandlers.message(ws, message)).catch((error: unknown) => {
-      console.error("A WebSocket frame failed outside its handler:", error);
-      ws.close(1011, "frame failed");
-    }),
+    message: (ws, message) => socketHandlers.message(ws, message),
     close: (ws, code, reason) => socketHandlers.close(ws, code, reason),
     drain: (ws) => socketHandlers.drain(ws),
   };

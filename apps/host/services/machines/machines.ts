@@ -1,7 +1,7 @@
 import { AgentNews } from "./agent-news.ts";
 import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
 import { socketHandler } from "../../platform/socket-handler.ts";
-import { remoteFrame } from "./remote-frames.ts";
+import { remoteFrame, remoteSnapshot } from "./remote-frames.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { hostname } from "node:os";
@@ -747,7 +747,8 @@ export class MachineManager {
         try {
           const r = await fetch(endpoint.url + "/api/session", { headers: { authorization: `Bearer ${endpoint.token}` }, signal: AbortSignal.timeout(timeoutMs) });
           if (!r.ok) { await discard(r); throw new Error(`Remote herdr unavailable (${r.status})`); }
-          const { snapshot } = await readCappedJson<{ snapshot: SessionSnapshot }>(r, REMOTE_LIMITS.sessionSnapshot);
+          const snapshot = remoteSnapshot((await readCappedJson<{ snapshot?: unknown } | null>(r, REMOTE_LIMITS.sessionSnapshot))?.snapshot);
+          if (snapshot === null) throw new Error("This PC sent a session this server cannot read");
           if (generation !== runtime.generation || this.stopped) return;
           if (revision !== runtime.snapshotRevision) {
             runtime.refreshQueued = true;

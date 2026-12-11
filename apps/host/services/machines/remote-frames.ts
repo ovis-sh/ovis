@@ -1,14 +1,19 @@
 import type { ServerMessage, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const paneRows = (value: unknown): boolean => Array.isArray(value) && value.every((row) => isRecord(row) && typeof row["pane_id"] === "string");
 const listIfThere = (value: unknown): boolean => value === undefined || (Array.isArray(value) && value.every(isRecord));
 const textIfThere = (value: unknown): boolean => value === undefined || typeof value === "string";
+/** A pane or agent row as this server reads it: it names its pane, its agent is text or none, its tokens an object. */
+const row = (value: unknown): boolean => isRecord(value) && typeof value["pane_id"] === "string"
+  && (value["agent"] === null || textIfThere(value["agent"])) && textIfThere(value["agent_status"])
+  && (value["tokens"] === undefined || isRecord(value["tokens"]));
+const paneRows = (value: unknown): boolean => Array.isArray(value) && value.every(row);
 
 /**
  * Another PC's snapshot, when it has the shape this server walks without a check of its own: panes and agents are
- * lists of rows that name their pane, workspaces and tabs (when there) are lists of objects, and its finish run is a
- * text. null: a snapshot this server cannot use.
+ * lists of rows that name their pane (with an agent and status as text, and tokens as an object, where there), workspaces
+ * and tabs (when there) are lists of objects, and its finish run is a text. null: a snapshot this server cannot use, from
+ * the status socket or a read of /api/session: kept, it would break every later roster this server sends.
  */
 export function remoteSnapshot(value: unknown): SessionSnapshot | null {
   if (!isRecord(value) || !paneRows(value["panes"]) || !paneRows(value["agents"])) return null;

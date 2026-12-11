@@ -377,7 +377,7 @@ export class Connection {
     this.send({ method: "initialized" });
     const loaded = await this.call("thread/loaded/list", {});
     const ids = isObject(loaded["result"]) && Array.isArray(loaded["result"]["data"]) ? loaded["result"]["data"] : [];
-    for (const id of ids) if (typeof id === "string") void this.subscribe(id);
+    for (const id of ids) if (typeof id === "string") void this.subscribe(id).catch(() => this.close());
     this.ready = true;
   }
 
@@ -570,7 +570,7 @@ export class Connection {
         if (threadId === null || status["type"] !== "active") break;
         if (threadId === this.fresh) this.fresh = null;
         if (this.ownTurn(threadId) && this.turn !== "running") this.turn = "running";
-        void this.subscribe(threadId);
+        void this.subscribe(threadId).catch(() => this.close());
         break;
       }
       case "turn/started": {
