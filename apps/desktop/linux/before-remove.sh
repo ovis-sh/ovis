@@ -21,21 +21,13 @@ app_session() {
   [ "${#name}" -gt 64 ] || printf '%s\n' "$name"
 }
 
-# a folder with its trailing slashes dropped, as path.join leaves it
-trimmed() {
-  local path="$1"
-  while [ "$path" != "${path%/}" ] && [ "$path" != / ]; do path="${path%/}"; done
-  printf '%s' "$path"
-}
-
+# the folder's trailing slashes dropped, as path.join leaves them
 session_socket() {
-  local session="$1" run="${XDG_RUNTIME_DIR:-}"
+  local session="$1" run="${XDG_RUNTIME_DIR:-}" dir
   [ -n "$run" ] || [ ! -d "/run/user/$(id -u)" ] || run="/run/user/$(id -u)"
-  if [ -n "$run" ]; then
-    printf '%s\n' "$(trimmed "$run")/herdr-core/$session.sock"
-  else
-    printf '%s\n' "$(trimmed "${XDG_STATE_HOME:-$HOME/.local/state}")/herdr-core/$session/$session.sock"
-  fi
+  dir="${run:-${XDG_STATE_HOME:-$HOME/.local/state}}"
+  while [ "$dir" != "${dir%/}" ]; do dir="${dir%/}"; done
+  if [ -n "$run" ]; then printf '%s\n' "$dir/herdr-core/$session.sock"; else printf '%s\n' "$dir/herdr-core/$session/$session.sock"; fi
 }
 
 # whether hc's config at $1 may name a socket: a `socket` key anywhere, or a file that cannot be read as one
@@ -145,7 +137,7 @@ runtime="/run/user/$uid"
 [ -d "$runtime" ] || runtime=""
 command -v runuser >/dev/null 2>&1 || exit 0
 timeout 20 runuser -u "$user" -- env -i HOME="$home" USER="$user" LOGNAME="$user" PATH=/usr/local/bin:/usr/bin:/bin \
-  ${runtime:+XDG_RUNTIME_DIR="$runtime"} HAND="$HAND" /bin/bash -c "$(declare -f app_session trimmed session_socket config_names_socket listening_inodes socket_holders peer_serves stop_app_core); stop_app_core \"\$@\"" \
+  ${runtime:+XDG_RUNTIME_DIR="$runtime"} HAND="$HAND" /bin/bash -c "$(declare -f app_session session_socket config_names_socket listening_inodes socket_holders peer_serves stop_app_core); stop_app_core \"\$@\"" \
   stop_app_core "$hc" "$user" "$data" \
   || echo "Ovis: could not check the herdr-core server of this install for $user; it may still run. $HAND"
 exit 0

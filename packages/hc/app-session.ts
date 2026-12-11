@@ -36,4 +36,5 @@ export function readAppSession(file: string): string | null {
 }
 
 /** whether a core on hc session `session` is the app's, given the session it recorded (`readAppSession`) */
-export const appOwnsSession = (session: string, recorded: string | null): boolean => recorded !== null && recorded !== "default" && session === recorded;
+export const appOwnsSession = (session: string, recorded: string | null): boolean =>
+  recorded !== null && plainSession(recorded) !== null && recorded !== "default" && session === recorded;
