@@ -1,4 +1,7 @@
 import { expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { canonicalSocket, coreEndpoint, coreLockName, type PathLookup, takeCoreLock } from "./core-lock.ts";
 
 /**
@@ -29,20 +32,23 @@ it("names one socket for every case spelling of it on a case-insensitive volume,
   expect(canonicalSocket("/Users/u/Run/hc.sock", sensitive)).not.toBe(canonicalSocket("/Users/u/run/hc.sock", sensitive));
 });
 
-it.skipIf(process.platform === "win32")("lets two cold starts that spell a socket not made yet in two cases exclude each other on a case-insensitive volume, and not on a case-sensitive one", () => {
-  // a folder of this run's own: the lock names are the machine's, shared with every other run
-  const run = `Run${process.pid}x${Math.floor(Math.random() * 1e9)}`;
-  const made = ["/Users", "/Users/u", `/Users/u/${run}`];
-  const insensitive = volume(made, true);
-  const first = takeCoreLock(coreEndpoint(`/Users/u/${run}/hc.sock`, "linux", insensitive), "linux");
-  expect(first).not.toBeNull();
-  try { expect(takeCoreLock(coreEndpoint(`/users/U/${run.toUpperCase()}/HC.SOCK`, "linux", insensitive), "linux")).toBeNull(); }
-  finally { first!(); }
-  const sensitive = volume(made, false);
-  const lower = takeCoreLock(coreEndpoint(`/Users/u/${run}/hc.sock`, "linux", sensitive), "linux");
-  const upper = takeCoreLock(coreEndpoint(`/Users/u/${run}/HC.SOCK`, "linux", sensitive), "linux");
-  try { expect({ lower: lower !== null, upper: upper !== null }).toEqual({ lower: true, upper: true }); }
-  finally { lower?.(); upper?.(); }
+it.skipIf(process.platform === "win32")("keeps a socket's lock key the same before and after the socket and its missing folders are made, and gives two case spellings one key", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "core-lock-key-")));
+  try {
+    const before = coreEndpoint(join(root, "Run", "Sub", "HC.SOCK"), "linux");
+    // the socket keeps its spelling; only the key is folded
+    expect(before.path).toBe(join(root, "Run", "Sub", "HC.SOCK"));
+    mkdirSync(join(root, "Run", "Sub"), { recursive: true });
+    writeFileSync(join(root, "Run", "Sub", "HC.SOCK"), "");
+    const after = coreEndpoint(join(root, "Run", "Sub", "HC.SOCK"), "linux");
+    const lower = coreEndpoint(join(root, "Run", "Sub", "hc.sock"), "linux");
+    expect({ after: after.key, lower: lower.key }).toEqual({ after: before.key, lower: before.key });
+    // one lock for both spellings, also here on a case-sensitive volume: a second server is refused, never let in
+    const first = takeCoreLock(before, "linux");
+    expect(first).not.toBeNull();
+    try { expect(takeCoreLock(lower, "linux")).toBeNull(); }
+    finally { first!(); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 it("names a Windows pipe's lock in the machine-wide namespace the pipe lives in, one name for every spelling of the pipe", () => {
