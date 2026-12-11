@@ -19,10 +19,14 @@ const pageFetches: string[] = [];
 const storage = new Map<string, string>();
 const opened: PageSocket[] = [];
 let page: any;
+/** the page's own service worker registration, which the demo must never reach */
+const registered: unknown[] = [];
+const savedServiceWorker = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
 
 beforeAll(async () => {
   (globalThis as any).__APP_VERSION__ = "9.9.9-pin";
   (globalThis as any).location = new URL("http://demo.test/demo/app/");
+  Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { register: (...args: unknown[]) => { registered.push(args); return Promise.resolve({}); } } });
   (globalThis as any).window = {
     fetch: async (input: RequestInfo | URL) => { pageFetches.push(String(input)); return new Response("page"); },
     WebSocket: PageWebSocket, EventSource: PageEventSource, __ovisDemoHoldTurn: true,
@@ -35,6 +39,8 @@ beforeAll(async () => {
 
 afterAll(() => {
   for (const socket of opened) socket.close();
+  if (savedServiceWorker) Object.defineProperty(navigator, "serviceWorker", savedServiceWorker);
+  else Reflect.deleteProperty(navigator, "serviceWorker");
   for (const [key, descriptor] of saved) {
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
     else delete (globalThis as any)[key];
@@ -83,6 +89,10 @@ describe("the demo transport's entry", () => {
     assert.equal(Reflect.get(page, "__ovisDemo"), true);
     for (const paneId of [panes.api, panes.web, panes.flaky, panes.omp, panes.cli, panes.hermes]) assert.equal(storage.get(`ovis:view:${paneId}`), "chat");
     assert.equal(storage.get(`ovis:view:${panes.shell}`), undefined);
+    // the page's register of /sw.js gets an answer that never comes, and the browser's own is never called
+    const registration: Promise<unknown> = Reflect.get(navigator, "serviceWorker").register("/sw.js");
+    assert.equal(await Promise.race([registration.then(() => "settled"), Promise.resolve("pending")]), "pending");
+    assert.deepEqual(registered, []);
     const push = Object.getOwnPropertyDescriptor(globalThis, "PushManager");
     assert.ok(push !== undefined && push.value === undefined);
     assert.deepEqual([page.WebSocket.CONNECTING, page.WebSocket.OPEN, page.WebSocket.CLOSING, page.WebSocket.CLOSED], [0, 1, 2, 3]);
