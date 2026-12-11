@@ -39,17 +39,26 @@ function setup() {
     renameTab: record("renameTab"), split: async () => { did.push("split"); return "cp2"; }, setRatio: record("setRatio"), renamePane: record("renamePane"),
     start: record("start"), confirmResumed: async () => { did.push("confirmResumed"); return true; }, endMove: record("endMove"), close: () => {},
   };
-  // the look for an earlier move's terminals: the first one waits for the test, the rest answer at once
-  const first = Promise.withResolvers<void>();
-  const asked = Promise.withResolvers<void>();
-  let looks = 0;
+  // the look for an earlier move's terminals: the first one after the test arms it waits for the test, the rest answer at once
+  let armed: { asked: PromiseWithResolvers<void>; held: PromiseWithResolvers<void> } | null = null;
+  const armLook = () => {
+    armed = { asked: Promise.withResolvers<void>(), held: Promise.withResolvers<void>() };
+    return armed;
+  };
   const state = join(root, "state");
   const service: MoveService = moveService({
     stateDir: state, port: 0, serving: () => "herdr", facts: () => facts, stores: {}, holdsPending: () => false,
     lane: (_pane, task) => Promise.resolve(task()), settleAfterTyping: async () => {}, inputEmpty: async () => null,
     switchRuntime: () => { did.push("switchRuntime"); return null; }, accepted: () => true, switching: () => false, lock: { path: moveLockPath(join(root, "herdr.sock")) },
     stopDeps: { snapshot: async () => snapshot, processInfo: async () => undefined, sendKeys: async () => { did.push("sendKeys"); }, signalGroup: () => { did.push("signalGroup"); }, ownGroup: async () => null, terminalGroup: async () => null },
-    previousCore: { open: async () => { if (looks++ === 0) { asked.resolve(); await first.promise; } return null; } },
+    previousCore: {
+      open: async () => {
+        const look = armed;
+        armed = null;
+        if (look !== null) { look.asked.resolve(); await look.held.promise; }
+        return null;
+      },
+    },
     destination: async () => { did.push("build"); return destination; },
   });
   undo.push(() => { service.cancel(); service.stop(); });
@@ -60,12 +69,11 @@ function setup() {
     undo.push(release);
   };
   const revision = async () => ((await service.read()) as Extract<MovePlanResponse, { available: true }>).plan.revision;
-  return { service, did, served, revision, first, asked, state };
+  return { service, did, served, revision, armLook, state };
 }
 
 it("refuses a move whose core another Ovis serves when it is asked for, and touches neither side", async () => {
-  const { service, did, served, revision, first, state } = setup();
-  first.resolve();
+  const { service, did, served, revision, state } = setup();
   served();
   expect(await service.start(await revision())).toBe("core_served");
   expect(did).toEqual([]);
@@ -74,12 +82,14 @@ it("refuses a move whose core another Ovis serves when it is asked for, and touc
 });
 
 it("refuses it again under the move's lock when another Ovis took the core since it was asked for, before anything is ended or built", async () => {
-  const { service, did, served, revision, first, asked, state } = setup();
-  const starting = service.start(await revision());
+  const { service, did, served, revision, armLook, state } = setup();
+  const shown = await revision();
+  const look = armLook();
+  const starting = service.start(shown);
   // the move is past its first look at the core, and waits on its look for an earlier move's terminals
-  await asked.promise;
+  await look.asked.promise;
   served();
-  first.resolve();
+  look.held.resolve();
   expect(await starting).toBeNull();
   let status = (await service.read()).status;
   for (let reads = 0; reads < 50 && (status.state === "moving" || status.state === "waiting" || status.state === "idle"); reads++) status = (await service.read()).status;
