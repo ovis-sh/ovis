@@ -38,7 +38,7 @@ export async function carriesChannelBundle(platform: string): Promise<boolean> {
 }
 export interface BundleFile { path: string; sha256: string; size: number }
 interface BundleFileOptions extends BundleSourceOptions {
-  cacheDir?: string;
+  cacheDir?: string | undefined;
   onProgress?(done: number, total: number | null): void;
 }
 

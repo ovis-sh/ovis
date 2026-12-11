@@ -92,7 +92,7 @@ export interface HostInspection {
   hostKeys?: string[];
   login?: string;
 }
-export interface StartOptions { session?: string; herdrPath: string; inspection: HostInspection; headless?: boolean; herdr_socket?: string; start_new_herdr?: boolean }
+export interface StartOptions { session?: string | undefined; herdrPath: string; inspection: HostInspection; headless?: boolean; herdr_socket?: string; start_new_herdr?: boolean }
 export function installLockOwner(stateDir: string, target: Pick<SshTarget, "destination" | "port"> = { destination: "" }): string {
   return createHash("sha256").update(`${hostname()}\0${stateDir}\0${target.destination}\0${target.port ?? ""}`).digest("hex");
 }
@@ -273,7 +273,7 @@ function Test-OvisUnsafe($path) { $item = Get-Item -LiteralPath $path -Force; if
 $ovisDir = "${WINDOWS_REGISTRY}"
 if (Test-Path -LiteralPath $ovisDir) { if (Test-OvisUnsafe $ovisDir) { Write-Output "UNSAFE $ovisDir" } else { $ovisBad = $null; foreach ($f in @(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force)) { if (Test-OvisUnsafe $f.FullName) { $ovisBad = $f.FullName; break } }; if ($ovisBad) { Write-Output "UNSAFE $ovisBad" } else { Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force | ForEach-Object { Write-Output (Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8) } } } }; Write-Output ''`;
 
-export const windowsHost: RemoteHost = {
+export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice">> = {
   kind: "windows",
   bundleDescription: "Private web bridge bundle (the Ovis server only: herdr owns every terminal on Windows)",
   logHint: "%USERPROFILE%\\.config\\herdr-web-ui\\bridges\\bridge.log (bridge-<session>.log for a named session)",
