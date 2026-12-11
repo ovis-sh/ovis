@@ -7,6 +7,7 @@ import type { PushService } from "./services/notify/push.ts";
 import type { BridgeDescriptor } from "./services/machines/bridge.ts";
 import { MachineManager } from "./services/machines/machines.ts";
 import type { SshConnection } from "./services/machines/ssh.ts";
+import { tcpForward } from "./services/machines/machine-tunnel.fixture.ts";
 
 /** a bridge as `ovis-server remote` starts it on a PC over SSH, in a fresh home, and the descriptor it registers */
 async function remoteBridge(root: string, session: string, env: Record<string, string>, use: (descriptor: BridgeDescriptor) => Promise<void>): Promise<void> {
@@ -62,16 +63,17 @@ describe("remote entry shell agents", () => {
   }, 90_000);
 });
 
-describe("remote entry bridge proof", () => {
+describe("remote entry bridge channel", () => {
   // the app's tunnel, given nothing but the descriptor that bridge wrote, through a stand-in for ssh's forward
-  it.skipIf(process.platform === "win32")("proves it holds the token its own registration names, so the app's tunnel opens", async () => {
+  it.skipIf(process.platform === "win32")("answers the protected channel its own registration names, so the app's tunnel opens", async () => {
     const root = mkdtempSync("/tmp/hrp-");
     const manager = new MachineManager(join(root, "manager"), {} as PushService, {} as CompletionTracker);
-    const forwards: ReturnType<typeof Bun.serve>[] = [];
-    const ssh = { forward: async (local: number, remote: number) => {
-      const forward = Bun.serve({ port: local, hostname: "127.0.0.1", fetch: (request) => fetch(`http://127.0.0.1:${remote}${new URL(request.url).pathname}${new URL(request.url).search}`, { headers: request.headers }) });
+    const forwards: { stop(): void }[] = [];
+    const closers: (() => void)[] = [];
+    const ssh = { whenClosed: (stop: () => void) => closers.push(stop), forward: async (local: number, remote: number) => {
+      const forward = tcpForward(local, remote);
       forwards.push(forward);
-      return { listening: () => true, close: async () => { await forward.stop(true); } };
+      return { listening: () => true, close: async () => { forward.stop(); } };
     } } as unknown as SshConnection;
     const tunnel = (manager as unknown as { tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> }).tunnel.bind(manager);
     try {
@@ -81,7 +83,8 @@ describe("remote entry bridge proof", () => {
         expect((await fetch(`${endpoint.url}/api/agents`, { headers: { authorization: `Bearer ${endpoint.token}` } })).status).toBe(200);
       });
     } finally {
-      for (const forward of forwards) await forward.stop(true);
+      for (const stop of closers) stop();
+      for (const forward of forwards) forward.stop();
       await manager.stop();
       rmSync(root, { recursive: true, force: true });
     }

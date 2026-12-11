@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRIDGE_PROTOCOL, REMOTE_BUNDLE_VERSION, type BridgeIdentity, type Machine, type SshTarget } from "../../../../packages/protocol/machines.ts";
-import { BRIDGE_PROOF, type BridgeDescriptor } from "./bridge.ts";
+import type { BridgeDescriptor } from "./bridge.ts";
+import { fixtureChannel } from "./machine-tunnel.fixture.ts";
 import type { CompletionTracker } from "../../panes/completion.ts";
 import { MachineManager } from "./machines.ts";
 import type { PushService } from "../notify/push.ts";
@@ -38,7 +39,7 @@ function fixture() {
     version: REMOTE_BUNDLE_VERSION, protocol: BRIDGE_PROTOCOL, pid: 12345,
   };
   const commands: string[] = [];
-  const descriptor = (): BridgeDescriptor => ({ pid: remote.pid, port: 17317, token: "a".repeat(64), socket_path: remote.socket, bridge_protocol: remote.protocol, bundle_version: remote.version, managed_remote: remote.managed, bridge_proof: BRIDGE_PROOF });
+  const descriptor = (): BridgeDescriptor => ({ pid: remote.pid, port: 17317, token: "a".repeat(64), socket_path: remote.socket, bridge_protocol: remote.protocol, bundle_version: remote.version, managed_remote: remote.managed, ...fixtureChannel(17317) });
   const inspection = () => `Linux\nx86_64\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\n${remote.bundle}\n${remote.present ? JSON.stringify(descriptor()) : ""}\n`;
   const run = spyOn(SshConnection.prototype, "run").mockImplementation(async (script) => {
     commands.push(script);

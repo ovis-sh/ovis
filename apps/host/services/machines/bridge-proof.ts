@@ -1,15 +1,16 @@
 /**
- * What proves a bridge registered on a PC over SSH is the one it claims to be (MachineManager.prepare): what answers the
- * app's forward holds its token, its registry file and process are the SSH account's own, and a chosen Ovis's core
- * socket is confined to that account.
+ * What proves a bridge registered on a PC over SSH is the one it claims to be (MachineManager.prepare): every connection to
+ * it runs through a protected channel with the key its registration names (bridge-channel.ts), its registry file and
+ * process are the SSH account's own, and a chosen Ovis's core socket is confined to that account.
  */
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
+import { importPublicKey } from "../../../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
 import { isCoreAdapterSocket } from "../../herdr-core/pipe.ts";
-import { discard, readCappedJson, REMOTE_LIMITS } from "../../platform/remote-json.ts";
 import { shellQuote } from "../access/machine-security.ts";
-import { BRIDGE_PROOF, BRIDGE_PROOF_PATH, bridgeProof, type BridgeDescriptor } from "./bridge.ts";
+import type { BridgeDescriptor } from "./bridge.ts";
+import { bridgeAdapter, BridgeChannelRefused, openBridgeChannel } from "./bridge-channel.ts";
 import { BRIDGE_ANSWER_MS, BRIDGE_TOO_OLD, BridgePortTaken, bridgeUnreachable, independentBridge, MachineActionRequired, newerBundle, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { freePort } from "./port-forward.ts";
 import { parseBirth, type ProcessBirth } from "../../platform/process-owner.ts";
@@ -17,57 +18,47 @@ import { bornAs, registeredAs, registeredIn, runs } from "./pc-install.ts";
 import { type RemoteHost, WINDOWS_REGISTRY } from "./remote-host.ts";
 import type { SshConnection } from "./ssh.ts";
 
-/**
- * Whether what answers at `url`, the app's end of an SSH forward, holds the bridge's `token`, asked without it
- * (bridge.ts bridgeProof): a fresh nonce for each ask, so no answer seen before passes, compared in constant time.
- * Anything but that proof is false, an HTTP refusal or a body that is none included; a connection that fails throws.
- */
-export async function proveBridge(url: string, token: string, signal: AbortSignal): Promise<boolean> {
-  const nonce = randomBytes(32).toString("hex");
-  // never followed: a redirect would take the ask out of the tunnel
-  const response = await fetch(`${url}${BRIDGE_PROOF_PATH}?nonce=${nonce}`, { signal, redirect: "manual" });
-  if (!response.ok) { await discard(response); return false; }
-  const answer = await readCappedJson<{ proof?: unknown } | null>(response, REMOTE_LIMITS.bridgeError).catch((error: unknown) => {
-    if (signal.aborted) throw error;
-    return null;
-  });
-  const proof = answer?.proof;
-  return typeof proof === "string" && /^[0-9a-f]{64}$/.test(proof) && timingSafeEqual(Buffer.from(proof, "hex"), Buffer.from(bridgeProof(token, nonce), "hex"));
+/** Whether a registration names a protected channel the app can open: its port, and a key of the right shape. */
+export function channelReady(descriptor: Pick<BridgeDescriptor, "bridge_key" | "channel_port">): descriptor is { bridge_key: string; channel_port: number } {
+  const { bridge_key: key, channel_port: port } = descriptor;
+  if (typeof key !== "string" || !Number.isInteger(port) || port! < 1 || port! > 65535) return false;
+  try { importPublicKey(key); return true; } catch { return false; }
 }
 
 /**
- * The bridge's endpoint through an SSH forward (MachineManager.tunnel), handed out only once what answers the forward
- * proved it holds the token, asked without it. A forward ssh cannot confirm bound (Windows' own OpenSSH says nothing on a
- * pipe) may reach another program on this PC that took the port first: it gets no token, and the forward is closed.
+ * The bridge's endpoint (MachineManager.tunnel): an address in this process (bridge-channel.ts bridgeAdapter) whose every
+ * connection is a protected channel, through the SSH forward, to the bridge whose key the registration names. One channel
+ * is opened first, so that a forward something else answers is refused before the endpoint is handed out: whatever
+ * answers it without that key (another program on this PC that took the port first, Windows' own OpenSSH saying nothing
+ * of its forward) gets nothing to read, and the token is never sent outside a channel.
  */
 export async function provenTunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> {
   if (!Number.isInteger(descriptor.port) || descriptor.port < 1 || descriptor.port > 65535 || typeof descriptor.token !== "string" || !/^[a-f0-9]{64}$/.test(descriptor.token)) throw new Error("Invalid bridge credentials");
-  if (descriptor.bridge_proof !== BRIDGE_PROOF) throw unprovenBridge(descriptor);
+  if (!channelReady(descriptor)) throw unprovenBridge(descriptor);
   const port = await freePort();
-  const forward = await ssh.forward(port, descriptor.port);
-  const url = `http://127.0.0.1:${port}`;
-  let proved: boolean;
-  try { proved = await proveBridge(url, descriptor.token, AbortSignal.timeout(BRIDGE_ANSWER_MS)); }
+  const forward = await ssh.forward(port, descriptor.channel_port);
+  try { (await openBridgeChannel(port, descriptor.bridge_key, AbortSignal.timeout(BRIDGE_ANSWER_MS))).close(); }
   catch (error) {
     await forward.close().catch(() => {});
-    throw new Error(bridgeUnreachable(descriptor, error), { cause: error });
+    // something answered, with no handshake for the bridge's key: what took the forward's port is not the bridge
+    if (error instanceof BridgeChannelRefused && error.answered) throw new BridgePortTaken();
+    // a channel that did not open in time says so as the deadline it met (its cause)
+    throw new Error(bridgeUnreachable(descriptor, (error as Error).cause ?? error), { cause: error });
   }
-  if (!proved) {
-    await forward.close().catch(() => {});
-    throw new BridgePortTaken();
-  }
-  return { url, token: descriptor.token };
+  const adapter = bridgeAdapter(port, descriptor.bridge_key, BRIDGE_ANSWER_MS);
+  ssh.whenClosed(() => adapter.stop());
+  return { url: `http://127.0.0.1:${adapter.port}`, token: descriptor.token };
 }
 
 /**
- * What refuses a bridge whose registration names no proof it answers (one registered before bridge.ts BRIDGE_PROOF): its
- * token is never sent to it. One this app started is updated through the setup, whose new bundle proves itself, when
- * that bundle is newer; a PC's own Ovis is updated on that PC.
+ * What refuses a bridge whose registration names no protected channel (one registered before bridge-channel.ts): its token
+ * is never sent to it. One this app started is updated through the setup, whose new bundle answers the channel, when that
+ * bundle is newer; a PC's own Ovis is updated on that PC.
  */
 export function unprovenBridge(descriptor: BridgeDescriptor): Error {
   if (descriptor.managed_remote === false) return new MachineActionRequired(independentBridge(descriptor.bundle_version), "setup", newerBundle(descriptor.bundle_version));
   if (descriptor.bundle_version !== REMOTE_BUNDLE_VERSION && !newerBundle(descriptor.bundle_version)) return new MachineActionRequired(UPDATE_BRIDGE, "update_bridge");
-  // updating would install this same bundle again (a build of this app before its bundle was published)
+  // updating would install this same bundle again: a build of this app that carries no bundle of its own (prepare-run.ts)
   return new Error(BRIDGE_TOO_OLD);
 }
 

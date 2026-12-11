@@ -56,7 +56,7 @@ import { localRoutes } from "./local-routes.ts";
 import { askedRoutes } from "./asked-routes.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
 import { handleMachineFileRequest } from "../services/files/machine-files.ts";
-import { BRIDGE_PROOF_PATH, bridgeIdentity, bridgeProof } from "../services/machines/bridge.ts";
+import { bridgeIdentity } from "../services/machines/bridge.ts";
 import { discoverHerdrSessions } from "../herdr-host/herdr-discovery.ts";
 import type { MachineRoster } from "../../../packages/protocol/machines.ts";
 import { pcLinks } from "../../../packages/protocol/pc-links.ts";
@@ -83,8 +83,6 @@ export interface RequestServices {
   readonly hostname: string;
   readonly token: string;
   readonly bridgeToken: string;
-  /** the token this server's bridge registration names (ServerOptions.registeredToken): the key its proof is signed with */
-  readonly registeredToken: string;
   readonly bootId: string;
   readonly devices: DeviceStore;
   /** the desktop app's per-launch secret for its own window (packages/protocol/machines.ts WINDOW_SECRET_ENV); empty when none */
@@ -178,7 +176,7 @@ const ROUTE_GROUPS: readonly ((route: RouteRequest) => RouteAnswer | Promise<Rou
 ];
 
 export async function handleRequest(request: Request, ctx: ServerContext): Promise<Response | undefined> {
-  const { options, token, bridgeToken, registeredToken, devices, identityOf, serveOnly, requestLog, portalStartupResult, portalStartup } = ctx.services;
+  const { options, token, bridgeToken, devices, identityOf, serveOnly, requestLog, portalStartupResult, portalStartup } = ctx.services;
   const { machines } = ctx.services.core;
   return requestLog.handle(request, async (headers) => {
   if (options.profile === "machine") wordHerdrFailures(machineFailure, machineLayoutReason);
@@ -222,19 +220,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     setRequestRoute("/api/account/local-confirm");
     return jsonResponse({ error: { code: "local_required", message: "Confirm this on this PC's own screen." } }, 403);
   }
-  const bridgeReachable = options.profile !== "machine" && relayPeer === undefined && ctx.lanHttps !== true;
-  const bridgeAuthorized = bridgeReachable && isAuthenticated(request, bridgeToken);
-  // the bridge proves it holds the token its registration names before the app's SSH forward sends it (bridge.ts
-  // bridgeProof): asked with no credential, wherever that token would be taken, and answered for one fresh nonce with that
-  // proof alone
-  if (pathname === BRIDGE_PROOF_PATH) {
-    setRequestRoute(pathname);
-    if (!bridgeReachable) return jsonResponse({ error: { code: "not_found", message: `unknown endpoint ${pathname}` } }, 404);
-    if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
-    const nonce = /^\?nonce=([0-9a-f]{64})$/.exec(url.search)?.[1];
-    if (nonce === undefined) return badRequest("invalid_nonce", "nonce must be 32 bytes in lowercase hex, and the only parameter");
-    return jsonResponse({ proof: bridgeProof(registeredToken, nonce) }, 200, { "cache-control": "no-store" });
-  }
+  const bridgeAuthorized = options.profile !== "machine" && relayPeer === undefined && ctx.lanHttps !== true && isAuthenticated(request, bridgeToken);
   // the connection server that reaches this one as its PC reads its update status and asks for the
   // update on offer: an Ovis run on this PC by itself is updated through its own updater, never
   // replaced (apps/host/services/machines/machines.ts ownOffer). An install still names the offered revision and the

@@ -88,6 +88,7 @@ import { PeerUsageSync } from "./services/usage/usage-peer.ts";
 import { VoiceService } from "./services/voice.ts";
 import { hostname as hostName } from "node:os";
 import { loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
+import { ownBridgeChannel } from "./services/machines/bridge-channel.ts";
 import { PiSessionReader } from "./agents/pi/pi-session-metadata.ts";
 import { herdrConfigPath } from "../../packages/hc/config-file.ts";
 import { HerdrSidebarConfig, snapshotWithoutHiddenTokens } from "./herdr-host/herdr-sidebar.ts";
@@ -518,7 +519,6 @@ export function createServer(
   // would count against the read's own 2.5 s limit, and a read cut short leaves the owner unknown for 5 minutes
   void identityOf(false, null);
   const bridgeToken = options.bridgeToken ?? randomBytes(32).toString("hex");
-  const registeredToken = options.registeredToken ?? bridgeToken;
   const piReader = new PiSessionReader({ deadlineMs: options.piSessionDeadlineMs });
 
   type PortalStartup = { ok: true } | { ok: false; error: unknown };
@@ -656,7 +656,6 @@ export function createServer(
       ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
     }) : null,
     options, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, windowSecret, bridgeToken, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, peerUsageSync, systemSampler, fontsDir: join(stateDir, "fonts"), voice, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, portalStartup,
-    registeredToken,
     accountMove,
     get localConfirms() { return devices.accountPolicyActive() ? localConfirms : undefined; },
     get pendingRedemptions() { return devices.accountPolicyActive() ? pendingRedemptions : undefined; },
@@ -722,7 +721,13 @@ export function createServer(
   // the app's SSH tunnel reaches a bridge on the PC's 127.0.0.1 only (#1960)
   const target = options.registerBridge ? relayTarget(hostname) : null;
   const relay = target ? loopbackRelay(target, server.port ?? 0) : null;
-  const registration = options.registerBridge ? registerBridge(relay?.port ?? server.port ?? 0, registeredToken, recoverySocket ? { recoverSocket: recoverySocket.path } : {}) : null;
+  // the app reaches this PC's own Ovis over SSH through its protected channel, keyed with this PC's relay identity
+  // (bridge-channel.ts): a key the app reads from this registration over the SSH session it authenticated
+  const bridgeChannel = options.registerBridge ? ownBridgeChannel(stateDir, relay?.port ?? server.port ?? 0) : null;
+  const registration = options.registerBridge ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, {
+    ...(recoverySocket ? { recoverSocket: recoverySocket.path } : {}),
+    ...(bridgeChannel ? { channel: { port: bridgeChannel.port, key: bridgeChannel.key } } : {}),
+  }) : null;
 
   const releaseOpenCodeNative = holdOpenCodeNative();
   const releaseFilePool = holdFilePool();
@@ -770,6 +775,7 @@ export function createServer(
         openCodeState.clear();
         void options.portal?.shutdown();
         registration?.close();
+        bridgeChannel?.stop();
         relay?.stop();
         closeCodexDaemonSources();
         releaseOpenCodeNative();

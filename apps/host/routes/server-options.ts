@@ -92,11 +92,6 @@ export type ServerOptions = {
   registerBridge?: boolean;
   /** the token a connection server presents as this PC's bridge; random unless a test names it */
   bridgeToken?: string;
-  /**
-   * the token this server's bridge registration names (bridge.ts registerBridge), which its proof is signed with
-   * (dispatch.ts BRIDGE_PROOF_PATH): bridgeToken unless the caller registers another, as remote-entry.ts its own token
-   */
-  registeredToken?: string;
   pluginActionWaitMs?: number;
   submitDeadlineMs?: number;
   submitDelayMs?: number;

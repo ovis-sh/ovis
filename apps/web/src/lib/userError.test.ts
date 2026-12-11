@@ -91,7 +91,7 @@ describe("machineErrorText", () => {
       "The Ovis chosen on this PC serves herdr-core from a socket that is not this SSH account's own, so it was not used. Choose again, or start a new herdr here.",
       "Choosing this PC's Ovis server over SSH requires Linux or macOS", "Choose this PC's Ovis server or a running herdr session.",
       "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.",
-      "The bridge on this PC is too old to prove it holds its access key, and this app has no newer bridge to update it to. Its key was not sent.",
+      "The bridge on this PC is too old to open a protected connection, and this app has no newer bridge to update it to. Its key was not sent.",
       "This PC runs an older bridge that recorded no start time, so Ovis cannot be sure which program it is and does not stop it from here. Stop that bridge on the PC, then reconnect; herdr sessions keep running.",
       "A herdr session is already running on this PC. Choose it, or start a new one.", "The herdr session chosen for this PC is no longer running. Start it on that PC and reconnect, or choose again."]) {
       const shown = machineErrorText(sentence, inKorean);

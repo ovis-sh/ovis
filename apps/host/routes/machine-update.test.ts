@@ -10,8 +10,7 @@ import { SshConnection } from "../services/machines/ssh.ts";
 import { CompletionTracker } from "../panes/completion.ts";
 import type { PushService } from "../services/notify/push.ts";
 import { RemoteResponseTooLarge } from "../platform/remote-json.ts";
-import { BRIDGE_PROOF } from "../services/machines/bridge.ts";
-import { proofAnswer } from "../services/machines/machine-tunnel.fixture.ts";
+import { channelInFront, fixtureChannel } from "../services/machines/machine-tunnel.fixture.ts";
 import { BRIDGE_UNPINNED } from "../services/machines/machine-setup.ts";
 
 describe("approved bridge replacement", () => {
@@ -19,13 +18,13 @@ describe("approved bridge replacement", () => {
     const dir = mkdtempSync(join(tmpdir(), "herdr-bridge-replacement-"));
     const socket = "/home/fixture/.config/herdr/herdr.sock";
     const token = "a".repeat(64);
-    let descriptor = { pid: 4242, port: 29431, token, socket_path: socket, managed_remote: true, bridge_protocol: options.initialProtocol ?? BRIDGE_PROTOCOL + 1, bundle_version: options.initialBundle ?? "older", ...(options.preProof ? {} : { bridge_proof: BRIDGE_PROOF }),
+    let descriptor = { pid: 4242, port: 29431, token, socket_path: socket, managed_remote: true, bridge_protocol: options.initialProtocol ?? BRIDGE_PROTOCOL + 1, bundle_version: options.initialBundle ?? "older", ...(options.preProof ? {} : fixtureChannel(29431)),
       ...(options.birthless ? {} : { birth: { platform: "linux", value: "00000000-0000-4000-8000-000000000000:4242" } }) };
     let stopped = false;
     const forwarded: number[] = [];
     let replacementChecks = 0;
     const operations: string[] = [];
-    const relays: ReturnType<typeof Bun.serve>[] = [];
+    const relays: { stop(force?: boolean): unknown }[] = [];
     const real = { start: SshConnection.prototype.start, run: SshConnection.prototype.run, close: SshConnection.prototype.close, forward: SshConnection.prototype.forward };
     const install = spyOn(posixHost, "installBundle").mockImplementation(async () => { operations.push("install"); });
     const manager = new MachineManager(dir, { seed() {} } as unknown as PushService, new CompletionTracker(null));
@@ -62,7 +61,7 @@ describe("approved bridge replacement", () => {
         if (script.includes("kill -0")) return stopped && script.includes("4242") ? "" : "live";
         if (script.includes("nohup")) {
           operations.push("start");
-          descriptor = { ...descriptor, pid: 4243, bridge_protocol: options.replacementProtocol ?? BRIDGE_PROTOCOL, bundle_version: options.replacementBundle ?? REMOTE_BUNDLE_VERSION, bridge_proof: BRIDGE_PROOF };
+          descriptor = { ...descriptor, pid: 4243, bridge_protocol: options.replacementProtocol ?? BRIDGE_PROTOCOL, bundle_version: options.replacementBundle ?? REMOTE_BUNDLE_VERSION, ...fixtureChannel(29431) };
           return "";
         }
         if (script.includes('for f in "$HOME/.config/herdr-web-ui/bridges/"')) return JSON.stringify(descriptor);
@@ -71,10 +70,8 @@ describe("approved bridge replacement", () => {
       SshConnection.prototype.forward = async (local: number, remote: number) => {
         expect(remote).toBe(descriptor.port);
         forwarded.push(descriptor.pid);
-        const relay = Bun.serve({ hostname: "127.0.0.1", port: local,
+        const relay = Bun.serve({ hostname: "127.0.0.1", port: 0,
           fetch(request, server) {
-            const proof = proofAnswer(request, token);
-            if (proof) return proof;
             if (options.unauthorized || request.headers.get("authorization") !== `Bearer ${token}`) return new Response("unauthorized", { status: 401 });
             const path = new URL(request.url).pathname;
             if (path === "/api/bridge") {
@@ -88,8 +85,9 @@ describe("approved bridge replacement", () => {
             return new Response("not found", { status: 404 });
           }, websocket: { message() {} },
         });
-        relays.push(relay);
-        return { listening: () => relay.port !== undefined, close: async () => { await relay.stop(true); } };
+        const front = channelInFront(relay.port!, local);
+        relays.push(relay, front);
+        return { listening: () => relay.port !== undefined, close: async () => { front.stop(); } };
       };
       const first = await request("", { destination: "fixture-only" });
       if (options.onlyFirst) {

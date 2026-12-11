@@ -240,6 +240,8 @@ export class SshConnection {
   private closed = false;
   private started = false;
   private askSockets = new Set<Socket>();
+  /** what ends with this connection: listeners of this process that only lead into it (bridge-channel.ts bridgeAdapter) */
+  private closers = new Set<() => void>();
   private askServer = createServer();
   private askPath = "";
   private askHelper = "";
@@ -689,6 +691,11 @@ export class SshConnection {
       return out;
     } finally { clearTimeout(timer); this.children.delete(proc); }
   }
+  /** Runs `stop` once this connection closes, at once if it already has. */
+  whenClosed(stop: () => void): void {
+    if (this.closed) stop();
+    else this.closers.add(stop);
+  }
   /** whether the master connection still stands: false once ssh exited (the PC went away), was killed (Bun then sets only signalCode) or was closed; in direct mode also once a forward ended */
   connected(): boolean { return !this.closed && !this.broken && this.master !== null && this.master.exitCode === null && this.master.signalCode === null; }
   close(): void {
@@ -699,6 +706,8 @@ export class SshConnection {
     for (const tunnel of this.tunnels) tunnel.kill();
     this.tunnels.clear();
     for (const reject of this.pending) reject(new Error("Connection cancelled"));
+    for (const stop of this.closers) stop();
+    this.closers.clear();
     for (const socket of this.askSockets) socket.destroy();
     this.askServer.close();
     this.typed.clear(); this.answers.clear();

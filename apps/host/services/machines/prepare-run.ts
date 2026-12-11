@@ -6,13 +6,13 @@
 import { BRIDGE_PROTOCOL, type BridgeIdentity, type FoundHerdrSession, type FoundOvis, OWN_UPDATE_OFFER, REMOTE_BUNDLE_VERSION, type RemoteOvis, type SetupJob, type SetupProgress, type SetupStepCode, type SshTarget } from "../../../../packages/protocol/machines.ts";
 import type { JobState, Runtime } from "./machines.ts";
 import { sshClient, SshConnection } from "./ssh.ts";
-import { BRIDGE_PROOF, type BridgeDescriptor } from "./bridge.ts";
+import type { BridgeDescriptor } from "./bridge.ts";
 import type { ownUpdateOffer } from "./own-update.ts";
 import { detectHost, HERDR_INSTALL_CMD, type HostInspection, installLockOwner, type RemoteHost } from "./remote-host.ts";
 import { BRIDGE_UNPINNED, BridgePortTaken, independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { sameSshSession } from "./herdr-profiles.ts";
 import { shellQuote } from "../access/machine-security.ts";
-import { coreSocketConfined, ownedRegistration, pinnedBirth, registeredBridge, stopRegisteredBridge } from "./bridge-proof.ts";
+import { channelReady, coreSocketConfined, ownedRegistration, pinnedBirth, registeredBridge, stopRegisteredBridge } from "./bridge-proof.ts";
 import { parseFoundHerdrSessions, throwawayPath, validHerdrSocket } from "../../herdr-host/herdr-discovery.ts";
 import { isCoreAdapterSocket } from "../../herdr-core/pipe.ts";
 import { installPlanFor } from "./pc-install.ts";
@@ -107,7 +107,7 @@ interface PrepareContext {
  * the process at its pid must be the one that registered it, and what its registration says. Null when neither holds.
  */
 async function replaceable(c: PrepareContext, descriptor: BridgeDescriptor): Promise<Pick<BridgeDescriptor, "pid" | "managed_remote" | "bundle_version"> | null> {
-  if (descriptor.bridge_proof === BRIDGE_PROOF) return (await c.manager.verify(c.ssh, descriptor, c.expectedSocket, true)).identity;
+  if (channelReady(descriptor)) return (await c.manager.verify(c.ssh, descriptor, c.expectedSocket, true)).identity;
   return await registeredBridge(c.ssh, c.host.kind, descriptor) ? descriptor : null;
 }
 

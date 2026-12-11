@@ -49,8 +49,8 @@ export function bridgeUnreachable(descriptor: BridgeDescriptor, error: unknown):
 }
 
 /**
- * What answered the app's SSH forward on this PC could not prove it holds the bridge's token (bridge.ts bridgeProof), so
- * the token was not sent: another program here took the forward's port, before ssh could bind it.
+ * What answered the app's SSH forward on this PC gave no handshake with the bridge's key (bridge-channel.ts), so the token
+ * was not sent: another program here took the forward's port, before ssh could bind it.
  */
 export const BRIDGE_PORT_TAKEN = "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.";
 export class BridgePortTaken extends Error {
@@ -58,7 +58,7 @@ export class BridgePortTaken extends Error {
 }
 
 /** a bridge too old to prove itself whose update would install the same bundle again (a build before its bundle was published) */
-export const BRIDGE_TOO_OLD = "The bridge on this PC is too old to prove it holds its access key, and this app has no newer bridge to update it to. Its key was not sent.";
+export const BRIDGE_TOO_OLD = "The bridge on this PC is too old to open a protected connection, and this app has no newer bridge to update it to. Its key was not sent.";
 
 /**
  * a bridge this app started that would have to be stopped to update it, whose registration recorded no start time this

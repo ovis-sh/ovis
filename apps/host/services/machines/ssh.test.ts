@@ -4,7 +4,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, ut
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BRIDGE_PROOF, BRIDGE_PROOF_PATH, type BridgeDescriptor } from "./bridge.ts";
+import type { BridgeDescriptor } from "./bridge.ts";
+import { newBridgeKey, serveBridgeChannel } from "./bridge-channel.ts";
+import { fixtureChannel } from "./machine-tunnel.fixture.ts";
 import { createServer } from "../../index.ts";
 import { BRIDGE_PORT_TAKEN } from "./machine-setup.ts";
 import type { CompletionTracker } from "../../panes/completion.ts";
@@ -362,7 +364,7 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       };
       const manager = new MachineManager(join(root, "manager"), {} as PushService, {} as CompletionTracker);
       cleanups.push(() => manager.stop());
-      const descriptor = { port: 7317, token, pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "", bridge_proof: BRIDGE_PROOF } as BridgeDescriptor;
+      const descriptor = { port: 7317, token, pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "", ...fixtureChannel(7317) } as BridgeDescriptor;
       const verify = (manager as unknown as { verify(ssh: SshConnection, descriptor: BridgeDescriptor, socket: string): Promise<unknown> }).verify.bind(manager);
       const told = await verify(ssh, descriptor, "/s").then(() => "verified", (error: Error) => error.message);
       expect(heard).not.toContain(token);
@@ -370,7 +372,7 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
     });
 
     // Windows' own OpenSSH says nothing of its forward on a pipe, so the first listener on the port is taken for it: a
-    // program that took the port first answers there, and must prove it holds the token before it is sent
+    // program that took the port first answers there, and gets only the handshake for a key it does not hold
     it("never hands the bridge token to a program that took the port, where ssh says nothing of its forward", async () => {
       const { root, ssh, ask } = fixture();
       await ssh.start(ask("unused"));
@@ -388,32 +390,34 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       };
       const manager = new MachineManager(join(root, "manager"), {} as PushService, {} as CompletionTracker);
       cleanups.push(() => manager.stop());
-      const descriptor = { port: 7317, token, pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "", bridge_proof: BRIDGE_PROOF } as BridgeDescriptor;
+      const descriptor = { port: 7317, token, pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "", ...fixtureChannel(7317) } as BridgeDescriptor;
       const verify = (manager as unknown as { verify(ssh: SshConnection, descriptor: BridgeDescriptor, socket: string): Promise<unknown> }).verify.bind(manager);
       const told = await verify(ssh, descriptor, "/s").then(() => "verified", (error: Error) => error.message);
-      expect(heard).toContain(BRIDGE_PROOF_PATH);
+      expect(heard).toContain("e2ee_hello");
       expect(heard).not.toContain(token);
       expect(told).toBe(BRIDGE_PORT_TAKEN);
     });
 
-    it("proves the PC's bridge through a forward ssh says nothing of, and only then hands out its endpoint", async () => {
+    it("opens the PC's bridge's protected channel through a forward ssh says nothing of, and reaches the bridge in it", async () => {
       const { root, ssh, ask, calls } = fixture({ FAKE_RELAY: "1" });
       await ssh.start(ask("unused"));
       ssh["saysReady"] = false;
       const token = "e".repeat(64);
       const stateDir = join(root, "bridge");
-      // as remote-entry.ts starts it: reached with its own token, which its registration names
-      const bridge = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token, registeredToken: token, machines: false, sidecar: false, tailscaleOwner: null });
-      cleanups.push(() => bridge.stop());
+      // as remote-entry.ts starts it: reached with its own token, through a channel with a key of its own
+      const bridge = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token, machines: false, sidecar: false, tailscaleOwner: null });
+      const key = newBridgeKey();
+      const channel = serveBridgeChannel(key.keyPair, bridge.port!);
+      cleanups.push(() => bridge.stop(), () => channel.stop());
       const manager = new MachineManager(join(root, "manager"), {} as PushService, {} as CompletionTracker);
       cleanups.push(() => manager.stop());
-      const descriptor = { port: bridge.port, token, pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "", bridge_proof: BRIDGE_PROOF } as BridgeDescriptor;
+      const descriptor = { port: bridge.port, token, pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "", bridge_key: key.publicKey, channel_port: channel.port } as BridgeDescriptor;
       const tunnel = (manager as unknown as { tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> }).tunnel.bind(manager);
       const endpoint = await tunnel(ssh, descriptor);
       expect(endpoint.token).toBe(token);
-      const nonce = "ab".repeat(32);
-      const answer = await fetch(`${endpoint.url}${BRIDGE_PROOF_PATH}?nonce=${nonce}`);
-      expect([answer.status, typeof (await answer.json() as { proof?: unknown }).proof]).toEqual([200, "string"]);
+      // the bridge's own answer, to its own token, through ssh's forward and the channel
+      expect((await fetch(`${endpoint.url}/api/agents`, { headers: { authorization: `Bearer ${endpoint.token}` } })).status).toBe(200);
+      expect((await fetch(`${endpoint.url}/api/agents`)).status).toBe(401);
       expect(calls().some((call) => call.includes(" -v "))).toBe(false);
     });
 
