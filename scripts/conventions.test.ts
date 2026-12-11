@@ -9,7 +9,7 @@ import { fixedSleeps, isTurnWaitFile, markedWaits, turnWaitCounts, turnWaitFiles
 import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
 import { type MovedInto, type MoveRule, atBase, claimedTwice, gitIn, raisedAbove, ratchetBase, renamesSince } from "./ratchets/count-moves.ts";
-import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, SUPPRESSIONS, VIOLATIONS, agentFolderCrossings, agentFolderImports, countByFile, cycleGraph, fileLengths, importCycles, specifiersIn, suppressionFiles, suppressions, valueImports } from "./ratchets/measure.ts";
+import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, VIOLATIONS, agentFolderCrossings, agentFolderImports, countByFile, cycleGraph, fileLengths, importCycles, specifiersIn, suppressionFiles, suppressions, valueImports } from "./ratchets/measure.ts";
 import { DIRECT_CONTEXTS, FIXED_SLEEPS, FIXED_WAITS, type MovedCount, SUPPRESSION_COUNTS, countMoves } from "./ratchets/moves.ts";
 import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, roleOf, staleEntries, stripComments, under, within } from "./source-scan.ts";
 

@@ -52,12 +52,12 @@ export function writeMoves(root: string, since: string, counts: readonly MovedCo
   const renames = renamesSince(since, root);
   const changed = changedSince(since, root, renames);
   const written: string[] = [];
-  for (const { json, counts: count, moved } of counts) {
+  for (const { json, counts: count, moved, oneTaker } of counts) {
     const base = atBase(since, json, root);
     if (base === null) continue;
     const before = JSON.parse(base) as Record<string, number>;
     const text = readFileSync(join(root, json), "utf8");
-    const next = carried(JSON.parse(text) as Record<string, number>, before, count(root), changed, countMoves(since, moved, before, root), renames);
+    const next = carried(JSON.parse(text) as Record<string, number>, before, count(root), changed, countMoves(since, moved, before, root), { renames, oneTaker });
     const nextText = `${JSON.stringify(next, null, 2)}\n`;
     if (nextText === text) continue;
     writeFileSync(join(root, json), nextText);

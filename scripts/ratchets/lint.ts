@@ -444,10 +444,9 @@ export function withMoves(ceilings: readonly Held[], since: string, root: string
  */
 export function movedRecords(ceilings: readonly Held[], since: string, root: string, diagnostics: readonly Diagnostic[]): Map<string, Record<string, number>> {
   const records = new Map<string, Record<string, number>>();
-  const changed = changedSince(since, root, new Map());
   for (const { record, codes, counts, before, moved } of ceilings) {
     if (before === undefined) continue;
-    const next = carried(counts, before, countCodes(diagnostics, codes), changed, moved ?? (() => new Map()));
+    const next = carried(counts, before, countCodes(diagnostics, codes), changedSince(since, root, new Map()), moved ?? (() => new Map()));
     records.set(record, Object.fromEntries(Object.entries(next).sort(([a], [b]) => a.localeCompare(b))));
   }
   return records;

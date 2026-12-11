@@ -282,23 +282,43 @@ export function countChanges(base: string, rule: MoveRule, cwd: string = repo): 
 
 /**
  * `record`, a count record now, with the moves since the ratchets' base written in, as every writer of moves writes
- * them: the entry of each `changed` file above its count (`now`) comes down to it, and a file above its entry takes its
- * entry at the base (`before`; a file renamed or copied since, by `renames`, the one of the path it came from, less
- * what the other files that take that entry hold) and what `moved` says moved into it, never above its count. So a
- * second run writes the same record, and a new item gets no room. The entries keep the record's order, a new one last.
+ * them. Each entry of a file the change touches (`changed`, or above its entry) is written again from the base, never
+ * from what an earlier run wrote: its entry at the base (`before`; a file renamed or copied since, by `renames`, the
+ * one of the path it came from, less what the files before it that take that entry hold, its own path first) and what
+ * `moved` says moved into it, never above its count (`now`). The record that comes out passes raisedAbove, and with
+ * `oneTaker` lets no two files take one base entry (claimedTwice): a file whose credit or share the check refuses keeps
+ * only its own base entry, one the record already raised (an earlier run's move) after a file it newly raises. So a
+ * second run writes the same record, a new item gets no room, and a move already written is not spent again. The
+ * entries keep the record's order, a new one last.
  */
 export function carried(record: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>, now: Readonly<Record<string, number>>,
-  changed: Iterable<string>, moved: MovesInto, renames: ReadonlyMap<string, string> = new Map()): Record<string, number> {
-  const next: Record<string, number> = { ...record };
-  for (const file of changed) if (file in next) next[file] = Math.min(next[file]!, now[file] ?? 0);
-  const over = Object.keys(now).filter((file) => now[file]! > (next[file] ?? 0));
-  const credit = over.length > 0 ? moved(over, next) : new Map<string, number>();
+  changed: Iterable<string>, moved: MovesInto, { renames = new Map(), oneTaker = false }: { renames?: ReadonlyMap<string, string>; oneTaker?: boolean } = {}): Record<string, number> {
   const from = (file: string): string => renames.get(file) ?? file;
-  for (const file of over) {
-    const others = Object.keys(next).filter((other) => other !== file && from(other) === from(file)).reduce((sum, other) => sum + next[other]!, 0);
-    next[file] = Math.min(now[file]!, Math.max(0, (before[from(file)] ?? 0) - others) + (credit.get(file) ?? 0));
+  const count = (file: string): number => now[file] ?? 0;
+  const touched = new Set([...changed].filter((file) => file in record || count(file) > 0));
+  for (const file of Object.keys(now)) if (count(file) > (record[file] ?? 0)) touched.add(file);
+  const order = [...touched].sort((x, y) => Number(from(x) !== x) - Number(from(y) !== y) || (x < y ? -1 : x > y ? 1 : 0));
+  const claimed = new Set(order.filter((file) => (record[file] ?? 0) > (before[from(file)] ?? 0)));
+  const refused = new Set<string>();
+  for (;;) {
+    const next: Record<string, number> = Object.fromEntries(Object.entries(record).filter(([file]) => !touched.has(file)));
+    for (const file of order) {
+      const others = Object.keys(next).filter((other) => other !== file && from(other) === from(file)).reduce((sum, other) => sum + next[other]!, 0);
+      next[file] = Math.min(count(file), refused.has(file) ? before[file] ?? 0 : Math.max(0, (before[from(file)] ?? 0) - others));
+    }
+    const gainers = order.filter((file) => !refused.has(file) && count(file) > next[file]!);
+    // the moves the record already holds are asked first, so a new claim on the same items is the one refused
+    for (const tier of [gainers.filter((file) => claimed.has(file)), gainers.filter((file) => !claimed.has(file))]) {
+      const credit = tier.length > 0 ? moved(tier, next) : new Map<string, number>();
+      for (const file of tier) next[file] = Math.min(count(file), next[file]! + (credit.get(file) ?? 0));
+    }
+    const kept = Object.fromEntries(Object.entries(next).filter(([, entry]) => entry > 0));
+    const failing = [...raises(kept, before, renames, (files) => moved(files, kept)), ...oneTaker ? takenTwice(kept, before, renames) : []];
+    const named = [...new Set(failing.flatMap(({ files }) => files))].filter((file) => touched.has(file) && !refused.has(file));
+    const fresh = named.filter((file) => !claimed.has(file));
+    if (named.length === 0) return Object.fromEntries([...new Set([...Object.keys(record), ...order])].filter((file) => file in kept).map((file) => [file, kept[file]!]));
+    for (const file of fresh.length > 0 ? fresh : named) refused.add(file);
   }
-  return Object.fromEntries(Object.entries(next).filter(([, count]) => count > 0));
 }
 
 /** The base entries two entries of `now` both take, each with the files that take it, a renamed file's under its old path. */
@@ -321,7 +341,11 @@ export const claimedTwice = (now: Readonly<Record<string, number>>, before: Read
  * finds beside a stub or a runtime import, under the path it came from) share it: together they may rise above it only
  * by what moved into them.
  */
-export function raisedAbove(record: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>, renames: ReadonlyMap<string, string>, movedInto?: MovedInto): string[] {
+export const raisedAbove = (record: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>, renames: ReadonlyMap<string, string>, movedInto?: MovedInto): string[] =>
+  raises(record, before, renames, movedInto).map(({ line }) => line);
+
+/** What raisedAbove refuses, each with the files it names (none for the total). */
+function raises(record: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>, renames: ReadonlyMap<string, string>, movedInto?: MovedInto): { files: string[]; line: string }[] {
   const was = (file: string): number => before[file] ?? before[renames.get(file) ?? ""] ?? 0;
   const total = (counts: Readonly<Record<string, number>>) => Object.values(counts).reduce((sum, count) => sum + count, 0);
   const takers = new Map<string, string[]>();
@@ -336,9 +360,9 @@ export function raisedAbove(record: Readonly<Record<string, number>>, before: Re
   const asked = [...raised.map(([file]) => file), ...shared.flatMap(({ files }) => files)];
   const moved = asked.length > 0 && movedInto ? movedInto(asked) : new Map<string, number>();
   return [
-    ...raised.filter(([file, count]) => count - was(file) > (moved.get(file) ?? 0)).map(([file, count]) => `${file}: ${count}, the base has ${was(file)}`),
+    ...raised.filter(([file, count]) => count - was(file) > (moved.get(file) ?? 0)).map(([file, count]) => ({ files: [file], line: `${file}: ${count}, the base has ${was(file)}` })),
     ...shared.filter(({ from, files, count }) => count - before[from]! > files.reduce((sum, file) => sum + (moved.get(file) ?? 0), 0))
-      .map(({ from, files, count }) => `${files.join(" and ")}: ${count} together, the base has ${before[from]} for ${from}`),
-    ...total(record) > total(before) ? [`total: ${total(record)}, the base has ${total(before)}`] : [],
+      .map(({ from, files, count }) => ({ files, line: `${files.join(" and ")}: ${count} together, the base has ${before[from]} for ${from}` })),
+    ...total(record) > total(before) ? [{ files: [], line: `total: ${total(record)}, the base has ${total(before)}` }] : [],
   ];
 }
