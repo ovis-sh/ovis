@@ -1036,6 +1036,37 @@ prune_retiring() {
   done
 }
 
+# At the launcher's stop: whether the runner $1 in the container $2 may be stopped, that is GitHub does not list it as
+# busy (one it does not list at all is not registered, so has no job of GitHub's) and docker top shows no Runner.Worker
+# in it. The runners are read once for all slots (RUNNERS_AT_STOP); a read that fails, or a process list docker does
+# not give, means it is left running.
+RUNNERS_AT_STOP="" RUNNERS_AT_STOP_READ=""
+stop_idle() {
+  local busy age
+  if [ -z "$RUNNERS_AT_STOP_READ" ]; then
+    if RUNNERS_AT_STOP="$(timeout 60 gh api "repos/$REPO/actions/runners" --paginate \
+      --jq '.runners[] | "\(.name) \(.busy)"' 2>/dev/null)"; then RUNNERS_AT_STOP_READ=ok; else RUNNERS_AT_STOP_READ=failed; fi
+  fi
+  if [ "$RUNNERS_AT_STOP_READ" != ok ]; then
+    echo "[$1] could not read whether its runner is busy: leaving it running" >&2
+    return 1
+  fi
+  busy="$(printf '%s\n' "$RUNNERS_AT_STOP" | awk -v n="$1" '$1 == n { print $2; exit }')"
+  case "$busy" in
+    false|'') ;;
+    true) echo "[$1] its runner runs a job: leaving it to end on its own" >&2; return 1 ;;
+    *) echo "[$1] could not read whether its runner is busy: leaving it running" >&2; return 1 ;;
+  esac
+  if ! age="$(worker_age "$2")"; then
+    echo "[$1] could not read its processes: leaving it running" >&2
+    return 1
+  fi
+  if [ -n "$age" ]; then
+    echo "[$1] a job runs in it: leaving it to end on its own" >&2
+    return 1
+  fi
+}
+
 # The id of the slot's container $1 when it is one recorded as retiring, in RETIRING_ID.
 retiring() {
   local have
@@ -1169,9 +1200,10 @@ cleanup() {
     [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
   done
   for slot in $(seq 1 "$COUNT"); do
-    # only a container identified now, and not recorded as retiring, is stopped, by that id: a retiring one
-    # (swap_idle_runners) is left to end on its own, as is one docker cannot name, and the next launcher's slot waits
-    # for it as for any container an earlier launcher left
+    # Never during a job: only a container identified now, not recorded as retiring, and idle (stop_idle) is stopped, by
+    # that id. A retiring one (swap_idle_runners), one with a job, and one docker or GitHub cannot answer for are left
+    # to end on their own (--ephemeral), and the next launcher's slot waits for them as for any container an earlier
+    # launcher left.
     if ! slot_container="$(docker container inspect -f '{{.Id}}' "${PREFIX}${slot}" 2>&1)"; then
       case "$slot_container" in
         *"No such"*) ;;
@@ -1180,6 +1212,7 @@ cleanup() {
       continue
     fi
     [ -n "$slot_container" ] && [ ! -e "$RETIRING_DIR/$slot_container" ] || continue
+    stop_idle "${PREFIX}${slot}" "$slot_container" || continue
     docker stop -t 30 "$slot_container" >/dev/null 2>&1 || true
   done
   wait 2>/dev/null || true

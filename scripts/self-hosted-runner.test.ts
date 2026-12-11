@@ -1698,6 +1698,42 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
         }
       }, HUNG_RUN_MS);
 
+      // the launcher's stop (SIGTERM, cleanup) while the slot waits for its container
+      async function stopWhileWaiting(heldSlot: NonNullable<RunnerOptions["heldSlot"]>, image = `sha256:image-of-${old}`) {
+        const cacheHome = mkdtempSync(join(tmpdir(), "herdr-runner-cache-"));
+        const launched = launchRunner({ count: 1, cacheHome, runnerTree: tree, imageTree: tree, heldSlot: { ...heldSlot, image } });
+        try {
+          await launched.until(slotLook, "looked at the held slot");
+          launched.child.kill("SIGTERM");
+          expect(await launched.ended()).not.toBe("still running");
+          expect(launched.calls()).toContain("docker stop -t 5 herdr-ci-");
+          return { calls: launched.calls(), stderr: launched.stderr() };
+        } finally {
+          await launched.stop();
+          rmSync(cacheHome, { recursive: true, force: true });
+        }
+      }
+
+      it.skipIf(process.platform !== "linux")("is left running at the launcher's stop when GitHub refused its removal and a job runs in it", async () => {
+        const { calls, stderr } = await stopWhileWaiting({ image: "", busy: false, refuseDelete: true, worker: "after-delete" });
+        expect(calls.split("\n")).toContain(deregistered);
+        expect(ended(calls.split("\n"))).toEqual([]);
+        expect(stderr).toContain(`[herdr-ci-${host}-1] a job runs in it: leaving it to end on its own`);
+      }, HUNG_RUN_MS);
+
+      it.skipIf(process.platform !== "linux")("is left running at the launcher's stop when GitHub cannot say whether its runner is busy", async () => {
+        const { calls, stderr } = await stopWhileWaiting({ image: "", busy: false, listFails: true }, `sha256:image-of-${tree}`);
+        expect(ended(calls.split("\n"))).toEqual([]);
+        expect(stderr).toContain(`[herdr-ci-${host}-1] could not read whether its runner is busy: leaving it running`);
+      }, HUNG_RUN_MS);
+
+      it.skipIf(process.platform !== "linux")("is stopped by its id at the launcher's stop when it is idle and not retiring", async () => {
+        const { calls } = await stopWhileWaiting({ image: "", busy: false }, `sha256:image-of-${tree}`);
+        const lines = calls.split("\n");
+        expect(lines).toContain("docker stop -t 30 cid-held");
+        expect(lines.some((call) => /^docker (stop|kill|rm)\b.* herdr-ci-\S+-1$/.test(call))).toBe(false);
+      }, HUNG_RUN_MS);
+
       it.skipIf(process.platform !== "linux")("is left running at the launcher's stop when docker cannot say which container holds the slot", async () => {
         const cacheHome = mkdtempSync(join(tmpdir(), "herdr-runner-cache-"));
         const launched = launchRunner({ count: 1, cacheHome, runnerTree: tree, imageTree: tree, heldSlot: { image: `sha256:image-of-${old}`, busy: false, worker: "after-delete", inspectDown: true } });
