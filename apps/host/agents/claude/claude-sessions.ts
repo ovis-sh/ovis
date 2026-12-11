@@ -159,7 +159,7 @@ async function namedDirectory(dir: string | null): Promise<string | null> {
   try { return (await stat(dir)).isDirectory() ? dir : null; } catch { return null; }
 }
 
-export interface SourceRead { source: ClaudeSource; legacy: string | null; home?: string }
+export interface SourceRead { source: ClaudeSource; legacy: string | null; home?: string | undefined }
 
 export async function overrideSource(value: string): Promise<ClaudeSource> {
   if (value === "") return { state: "override", dir: "" };
