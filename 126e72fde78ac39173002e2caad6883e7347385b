@@ -1,0 +1,22 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): this commit's four budget tests on its parent 9caee23ba (the same limits, read from channelLimits, none of these checks), then on this commit (bridge-channel and bridge-channel-access tests, 5 runs each).
+
+HEAD 126e72fde fix(machines): hold every byte of the bridge chann
+== RED C4: this commit's tests on the parent's product code (9caee23ba, knob only)
+error: expect(received).toBe(expected)
+Expected: "HTTP/1.1 503 Service Unavailable"
+Received: ""
+(fail) the process-wide byte budget, on every path that holds bytes > refuses a connection whose held bytes would take the process past its total, counting every connection's [5001.52ms]
+error: expect(received).toBe(expected)
+Expected: "HTTP/1.1 503 Service Unavailable"
+Received: ""
+(fail) the process-wide byte budget, on every path that holds bytes > counts a request head being read toward the total [5000.44ms]
+error: expect(received).toBe(expected)
+Expected: "HTTP/1.1 413 Content Too Large"
+Received: ""
+(fail) the process-wide byte budget, on every path that holds bytes > holds the body that came with the first request to the connection's own limit [5000.81ms]
+(fail) the process-wide byte budget, on every path that holds bytes > counts what waits to be encrypted into an open channel toward the total [5000.85ms]
+ 0 pass
+ 4 fail
+== GREEN C4
+ 0 fail
+ 85 pass
