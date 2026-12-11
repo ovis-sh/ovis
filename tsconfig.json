@@ -34,6 +34,7 @@
   ],
   "exclude": [
     "packages/crypto/vendor/**",
+    "packages/fap-link/**/*.test.ts",
     "apps/host/package.json",
     "apps/host/integrations/cmd-chat.ts",
     "apps/host/integrations/cmd-session.ts",
