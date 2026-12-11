@@ -1642,7 +1642,7 @@ describe("the build", () => {
 
 describe("the packages' projects", () => {
   type Flavor = { compilerOptions?: { lib?: string[]; types?: string[] } & Record<string, unknown>; references?: unknown };
-  const flavor = (project: string): Flavor => JSON.parse(read(project)) as Flavor;
+  const flavor = (project: string, root: string = repo): Flavor => JSON.parse(readFileSync(join(root, project), "utf8")) as Flavor;
   /** The files the project at `project` checks, as paths from `root`: tsc's own reading of its include, exclude and extends. */
   const checked = (project: string, root: string = repo): string[] => {
     const file = join(root, project);
@@ -1693,6 +1693,21 @@ describe("the packages' projects", () => {
     const reached = reachedProjects("tsconfig.build.json", (project) => configs[project] ?? {});
     expect(reached).toContain(`${packages}/ghostty-wasm/tsconfig.node.json`);
     expect(packageProjects(reached)).toEqual({ byFlavor: { web: [FLAVOR.web], bun: [`${packages}/ghostty-wasm/tsconfig.bun.json`] }, unnamed: [`${packages}/ghostty-wasm/tsconfig.node.json`] });
+  });
+
+  it("reads a package project as tsc does, a comment included", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-package-projects-"));
+    try {
+      const project = `${packages}/p/tsconfig.bun.json`;
+      mkdirSync(join(root, packages, "p"), { recursive: true });
+      writeFileSync(join(root, "tsconfig.build.json"), `{ "files": [], "references": [{ "path": "./${project}" }] }\n`);
+      writeFileSync(join(root, project), '// the package\'s Bun project\n{ "compilerOptions": { "lib": ["ES2022"], "types": ["bun"], }, "references": [] }\n');
+      const reached = reachedProjects("tsconfig.build.json", (file) => flavor(file, root));
+      expect(packageProjects(reached)).toEqual({ byFlavor: { web: [], bun: [project] }, unnamed: [] });
+      expect([flavor(project, root).compilerOptions?.lib, flavor(project, root).compilerOptions?.types]).toEqual([["ES2022"], ["bun"]]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("finds a package file that both leave out", () => {
