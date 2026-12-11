@@ -483,6 +483,57 @@ it.skipIf(platform === "win32")("restarts no core on hc's default session, as a 
   }
 });
 
+it.skipIf(platform !== "linux")("restarts the app's core once though two spellings of its socket reach it, as long as it keeps asking for a fix", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-hc-once-"));
+  const previous = { OVIS_HC_ENV: process.env["OVIS_HC_ENV"], OVIS_DESKTOP_APP: process.env["OVIS_DESKTOP_APP"], OVIS_APP_SESSION_FILE: process.env["OVIS_APP_SESSION_FILE"] };
+  let fakeCore: Bun.Subprocess<"ignore", "pipe", "inherit"> | null = null;
+  cleanup = () => {
+    for (const [name, value] of Object.entries(previous)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    if (fakeCore !== null && fakeCore.exitCode === null) fakeCore.kill("SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  };
+  for (const sub of ["home", "config", join("run", "herdr-core")]) mkdirSync(join(dir, sub), { recursive: true, mode: 0o700 });
+  const socket = join(dir, "run", "herdr-core", "ovis.sock");
+  // the same folder under another name: a second spelling of the one socket
+  symlinkSync(join(dir, "run", "herdr-core"), join(dir, "alias"));
+  const place = { HOME: join(dir, "home"), HC_SESSION: "ovis", XDG_RUNTIME_DIR: join(dir, "run"), XDG_CONFIG_HOME: join(dir, "config") };
+  // a core of session ovis by its own environment, which keeps handing its terminals an agent's NO_COLOR, and says on
+  // SIGTERM which calls it was sent
+  const script = join(dir, "core.ts");
+  writeFileSync(script, [
+    `import { FakeHcCore, FEATURES_0_1_18 } from ${JSON.stringify(join(import.meta.dir, "..", "..", "..", "packages", "hc", "core.fake.ts"))};`,
+    `const stdout = Buffer.from("PATH=/usr/bin:/bin\\0NO_COLOR=1\\0").toString("base64");`,
+    `const core = new FakeHcCore({ pid: process.pid, features: [...FEATURES_0_1_18, "restart_environment"], exec: () => ({ code: 0, ms: 1, stderr: "", stdout, timed_out: false, truncated: false }) });`,
+    `await core.listen(process.env.HC_SOCKET!);`,
+    `process.on("SIGTERM", () => process.stdout.write(JSON.stringify(core.calls().map((call) => call.method)) + "\\n", () => process.exit(0)));`,
+    `console.log("up");`,
+  ].join("\n"));
+  fakeCore = Bun.spawn([process.execPath, script], { env: { PATH: process.env["PATH"], ...place, HC_SOCKET: socket }, stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  const lines = fakeCore.stdout.getReader();
+  expect(new TextDecoder().decode((await lines.read()).value)).toBe("up\n");
+  // an hc whose `connect` is a line to the fake core's socket, as HC_SOCKET spells it
+  const bridge = join(dir, "bridge.ts");
+  writeFileSync(bridge, "const socket = await Bun.connect({ unix: process.env.HC_SOCKET!, socket: { data(_, bytes) { process.stdout.write(bytes); }, close() { process.exit(0); } } });\nfor await (const chunk of Bun.stdin.stream()) socket.write(chunk);\nsocket.end();\n");
+  const bin = join(dir, "hc");
+  writeFileSync(bin, `#!/bin/sh\nif [ "$1" = --version ]; then echo 'hc 0.1.23'; exit 0; fi\nexec '${process.execPath}' '${bridge}'\n`, { mode: 0o755 });
+  const file = join(dir, "hc-session");
+  writeFileSync(file, "ovis\n");
+  process.env["OVIS_RUNTIME"] = "herdr-core";
+  process.env["OVIS_DESKTOP_APP"] = "1";
+  process.env["OVIS_APP_SESSION_FILE"] = file;
+  for (const spelling of [socket, join(dir, "alias", "ovis.sock")]) {
+    process.env["OVIS_HC_ENV"] = JSON.stringify({ ...place, SHELL: "/bin/sh", HC_SOCKET: spelling });
+    const adapter = await startRuntime(join(dir, "state"), noAgents, async () => ({ bin, version: "0.1.23" }));
+    if (!adapter) throw new Error("runtime did not start");
+    try { await coreEnvironmentSettled(); } finally { await adapter.stop(); }
+  }
+  fakeCore.kill("SIGTERM");
+  const said = (await lines.read()).value;
+  await fakeCore.exited;
+  const calls = JSON.parse(new TextDecoder().decode(said)) as string[];
+  expect(calls.filter((method) => method === "server.restart")).toEqual(["server.restart"]);
+});
+
 it.skipIf(platform === "win32")("refuses another user's state directory before changing its mode", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-owner-"));
   cleanup = () => rmSync(dir, { recursive: true, force: true });

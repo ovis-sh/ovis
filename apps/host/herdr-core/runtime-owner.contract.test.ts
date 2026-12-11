@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { copyFileSync, mkdirSync, readlinkSync } from "node:fs";
+import { copyFileSync, mkdirSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { coreFolder, IsolatedCore, pidAlive, settle, stoppedCleanly } from "../../../scripts/test-hc.ts";
 import { APP_SESSION_FILE, writeAppSession } from "../../../packages/hc/app-session.ts";
@@ -12,19 +12,25 @@ const noAgents: RuntimeAgents = { adapter: { opencodeTitled: () => [], opencodeR
 
 /**
  * A server reaching a real core that runs with a NO_COLOR its login does not set, which the server's one-time
- * environment fix restarts (`server.restart`). Only the core of the session the desktop app recorded as its own
- * (OVIS_APP_SESSION_FILE, which the app hands its server), at that session's own socket, is restarted, whoever started
- * it; a core on any other session, one hc reaches through HC_SOCKET, and every core a server without the app's file
- * (a plugin's, the CLI's) reaches stay as they run. Linux only: the program a process runs is read from /proc.
+ * environment fix restarts (`server.restart`). Only the desktop app's server (OVIS_DESKTOP_APP, and the app's
+ * OVIS_APP_SESSION_FILE) restarts a core, and only one positively the app's: the one listener at the exact address of
+ * the recorded session, held by a process whose own environment serves that session there. A core serving another
+ * session at that address, one hc reaches through HC_SOCKET or a socket its config names, and every core a plugin's or
+ * the CLI's server reaches (an inherited file included) stay as they run. Linux only: listeners and their holders are
+ * read from /proc.
  */
 const bin = process.env["OVIS_TEST_HC_BIN"];
 const TEST_MS = 60_000;
 
-/** the session hc reaches, through its own socket or an HC_SOCKET elsewhere, the one the app recorded, and whether the server has the app's file */
-interface Reached { session: string | null; socket: "own" | "elsewhere"; recorded: string; appFile: boolean }
+/** the running core, how the server's environment reaches it, and whether the server is the desktop app's */
+type Case =
+  | { kind: "own"; session: string; desktop: boolean }
+  | { kind: "serves another session at the app's address" }
+  | { kind: "HC_SOCKET elsewhere" }
+  | { kind: "config names a socket" };
 
 describe.skipIf(!bin || process.platform !== "linux")("the server's environment fix on a core it reaches", () => {
-  const saved = Object.fromEntries(["OVIS_HC_ENV", "OVIS_HC_BIN", "OVIS_APP_SESSION_FILE", "OVIS_RUNTIME", "HERDR_SOCKET", "OVIS_PTY_SIDECAR_BIN"].map((name) => [name, process.env[name]]));
+  const saved = Object.fromEntries(["OVIS_HC_ENV", "OVIS_HC_BIN", "OVIS_APP_SESSION_FILE", "OVIS_DESKTOP_APP", "OVIS_RUNTIME", "HERDR_SOCKET", "OVIS_PTY_SIDECAR_BIN"].map((name) => [name, process.env[name]]));
   const cores: IsolatedCore[] = [];
 
   afterEach(async () => {
@@ -33,18 +39,28 @@ describe.skipIf(!bin || process.platform !== "linux")("the server's environment 
     for (const core of cores.splice(0)) expect(stoppedCleanly(await core.stop())).toBe(true);
   }, TEST_MS);
 
-  /** a core another hc started with an agent's NO_COLOR, and a server started on it */
-  async function serve({ session, socket, recorded, appFile }: Reached) {
+  /** a core another hc started with an agent's NO_COLOR, and a server started on it with the app's file for its session */
+  async function serve(at: Case) {
     const folder = coreFolder();
     const { root } = folder;
     mkdirSync(join(root, "run", "herdr-core"), { mode: 0o700 });
-    const name = session ?? folder.env["HC_SESSION"]!;
-    const env = { ...folder.env, HC_SESSION: name, ...(socket === "own" ? { HC_SOCKET: join(root, "run", "herdr-core", `${name}.sock`) } : {}) };
+    const appSession = at.kind === "own" ? at.session : "ovis";
+    const own = join(root, "run", "herdr-core", `${appSession}.sock`);
+    const elsewhere = join(root, "run", "elsewhere.sock");
+    const coreEnv = at.kind === "own" ? { ...folder.env, HC_SESSION: appSession, HC_SOCKET: own }
+      : at.kind === "serves another session at the app's address" ? { ...folder.env, HC_SESSION: "work", HC_SOCKET: own }
+      : { ...folder.env, HC_SESSION: appSession, HC_SOCKET: elsewhere };
+    const serverEnv: Record<string, string> = { ...folder.env, HC_SESSION: appSession, HC_SOCKET: at.kind === "HC_SOCKET elsewhere" ? elsewhere : own };
+    if (at.kind === "config names a socket") {
+      delete serverEnv["HC_SOCKET"];
+      mkdirSync(join(root, "config", "herdr-core"), { recursive: true });
+      writeFileSync(join(root, "config", "herdr-core", "config.toml"), `socket = "${elsewhere}"\n`);
+    }
     const hc = join(root, "hc");
     copyFileSync(bin!, hc);
     const file = join(root, APP_SESSION_FILE);
-    writeAppSession(file, recorded);
-    const core = new IsolatedCore(hc, { root, env: { ...env, NO_COLOR: "1" } });
+    writeAppSession(file, appSession);
+    const core = new IsolatedCore(hc, { root, env: { ...coreEnv, NO_COLOR: "1" } });
     cores.push(core);
     await core.start();
     const running = async () => {
@@ -53,9 +69,11 @@ describe.skipIf(!bin || process.platform !== "linux")("the server's environment 
     };
     const before = await running();
     process.env["OVIS_RUNTIME"] = "herdr-core";
-    process.env["OVIS_HC_ENV"] = JSON.stringify({ ...env, SHELL: "/bin/sh" });
+    process.env["OVIS_HC_ENV"] = JSON.stringify({ ...serverEnv, SHELL: "/bin/sh" });
     process.env["OVIS_HC_BIN"] = hc;
-    if (appFile) process.env["OVIS_APP_SESSION_FILE"] = file; else delete process.env["OVIS_APP_SESSION_FILE"];
+    // the app's file, which a plugin's or the CLI's server may have inherited too
+    process.env["OVIS_APP_SESSION_FILE"] = file;
+    if (at.kind !== "own" || at.desktop) process.env["OVIS_DESKTOP_APP"] = "1"; else delete process.env["OVIS_DESKTOP_APP"];
     process.env["OVIS_PTY_SIDECAR_BIN"] = join(root, "no-pty-host");
     resetPtyHostForTests();
     const version = await hcVersion(hc, process.env, 10_000);
@@ -74,17 +92,18 @@ describe.skipIf(!bin || process.platform !== "linux")("the server's environment 
   }
 
   it.each([
-    ["another session than the recorded one", { session: null, socket: "own", recorded: "ovis", appFile: true }],
-    ["the recorded session reached through HC_SOCKET", { session: "ovis", socket: "elsewhere", recorded: "ovis", appFile: true }],
-    ["the app's session, for a server without the app's file (a plugin's, the CLI's)", { session: "ovis", socket: "own", recorded: "ovis", appFile: false }],
-  ] as const)("leaves a core on %s as it runs: the same pid, uptime and program", async (_name, reached) => {
-    const { before, after } = await serve(reached);
+    { kind: "serves another session at the app's address" },
+    { kind: "HC_SOCKET elsewhere" },
+    { kind: "config names a socket" },
+    { kind: "own", session: "ovis", desktop: false },
+  ] as const)("leaves a core that is not positively the desktop app's as it runs: the same pid, uptime and program (%o)", async (at) => {
+    const { before, after } = await serve(at);
     expect({ pid: after.pid, program: after.program }).toEqual({ pid: before.pid, program: before.program });
     expect(after.uptime_ms).toBeGreaterThanOrEqual(before.uptime_ms);
   }, TEST_MS);
 
   it.each(["ovis", "ost"])("restarts the core of the app's recorded session %s with the login's environment, whoever started it", async (session) => {
-    const { before, after } = await serve({ session, socket: "own", recorded: session, appFile: true });
+    const { before, after } = await serve({ kind: "own", session, desktop: true });
     expect(after.pid).not.toBe(before.pid);
     expect(after.program).toBe(before.program);
   }, TEST_MS);

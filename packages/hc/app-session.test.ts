@@ -131,3 +131,19 @@ it.skipIf(process.platform === "win32")("sessionSocket on Linux puts a session's
     "\\\\.\\pipe\\herdr-core-JaneDoe2-ovis.sock",
   ]);
 });
+
+/**
+ * The desktop app's main process runs this module under Node (apps/desktop/scripts/build.ts bundles it for Node), which
+ * has no Bun.TOML: a config that names a socket must still leave the target not known to be the app's.
+ */
+it.skipIf(process.platform === "win32" || Bun.which("node") === null)("in Node, leaves a target whose hc config names a socket not known to be the app's", async () => {
+  const home = tempDir();
+  mkdirSync(join(home, "config", "herdr-core"), { recursive: true });
+  writeFileSync(join(home, "config", "herdr-core", "config.toml"), `socket = "${join(home, "elsewhere.sock")}"\n`);
+  const env = { HOME: home, HC_SESSION: "ovis", XDG_RUNTIME_DIR: join(home, "run"), XDG_CONFIG_HOME: join(home, "config") };
+  const script = `const { appCore } = await import(${JSON.stringify(join(import.meta.dir, "app-session.ts"))}); console.log(JSON.stringify(appCore(${JSON.stringify(env)}, "ovis", "linux")));`;
+  const node = Bun.spawn([Bun.which("node")!, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script], { env: { PATH: process.env["PATH"] }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [out, err, exit] = await Promise.all([new Response(node.stdout).text(), new Response(node.stderr).text(), node.exited]);
+  expect({ exit, err }).toEqual({ exit: 0, err: "" });
+  expect((JSON.parse(out) as { kind: string }).kind).toBe("unknown");
+});

@@ -40,6 +40,15 @@ export function readAppSession(file: string): string | null {
 export const appOwnsSession = (session: string, recorded: string | null): boolean =>
   recorded !== null && plainSession(recorded) !== null && recorded !== "default" && session === recorded;
 
+/** What a running core where hc in an environment reaches is to the app: its own (`app`, at `socket`), none there, or not known to be its own. */
+export type AppCore = { kind: "app"; socket: string; identity: string } | { kind: "none" } | { kind: "unknown"; reason: string };
+
+export function appCore(env: Record<string, string | undefined>, recorded: string | null, platform: NodeJS.Platform = process.platform): AppCore {
+  const target = coreSocket({ env, platform });
+  if (!appOwnsSession(target.session, recorded) || sameSocket(target.path) !== sameSocket(sessionSocket(target.session, { env, platform }))) return { kind: "unknown", reason: "not the app's session" };
+  return { kind: "app", socket: target.path, identity: target.path };
+}
+
 /**
  * Whether hc in `env` reaches the app's own core, the one the app may update (`hc update --from`) or restart: the
  * session hc names is the one the app recorded in `file` (appOwnsSession), at that session's own socket, not one

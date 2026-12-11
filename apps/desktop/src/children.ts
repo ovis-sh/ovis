@@ -7,7 +7,7 @@ import { basename, dirname, join, posix } from "node:path";
 import type { Saved } from "../../../packages/protocol/desktop-command-listener.ts";
 import { WINDOW_SECRET_ENV } from "../../../packages/protocol/machines.ts";
 import { RENAMED } from "../../host/platform/legacy-env.ts";
-import { APP_SESSION, APP_SESSION_FILE, reachesAppSession } from "../../../packages/hc/app-session.ts";
+import { APP_SESSION, APP_SESSION_FILE, reachesAppSession, writeAppSession } from "../../../packages/hc/app-session.ts";
 import { isFile, processStart, runProcess, windowsProcessQuery, withoutInherited } from "../../../packages/protocol/desktop-process.ts";
 import { coreAnswers, coreSocket } from "../../../packages/hc/core-socket.ts";
 
@@ -172,6 +172,14 @@ function sameBytes(a: string, b: string): boolean {
 export async function startCore(hc: string, env: Env, log: WriteStream, timeoutMs = 30_000, home = homedir()): Promise<void> {
   const { code, output } = await runProcess(hc, ["server", "start"], env, log, timeoutMs, isDirectory(home) ? home : undefined);
   if (code !== 0) throw new Error(`herdr-core did not start (${code === null ? "timed out" : `exit code ${code}`})\n${tail(output)}`);
+}
+
+/** The app's core for this launch, its session recorded as the app's (app-session.ts); gives the app's hc. */
+export async function startAppCore(bundled: string, userData: string, env: Env, log: WriteStream): Promise<string> {
+  writeAppSession(join(userData, APP_SESSION_FILE), coreSession(env));
+  const hc = await installCore(bundled, join(userData, "bin"), env, log);
+  await startCore(hc, env, log);
+  return hc;
 }
 
 export interface RunningServer {

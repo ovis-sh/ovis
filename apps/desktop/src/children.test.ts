@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { readSaved } from "../../../packages/protocol/desktop-command-listener.ts";
 import { processStart, processStartSync, runProcess, windowsProcessQuery, withoutInherited } from "../../../packages/protocol/desktop-process.ts";
 import { RENAMED } from "../../host/platform/legacy-env.ts";
-import { choosePort, compareVersions, coreEnv, endLeftover, installCore, layout, openLog, portFree, processCommand, serverEnv, startCore, startServer, stopServer, writeSaved } from "./children.ts";
+import { choosePort, compareVersions, coreEnv, endLeftover, installCore, layout, openLog, portFree, processCommand, serverEnv, startAppCore, startCore, startServer, stopServer, writeSaved } from "./children.ts";
 
 const dirs: string[] = [];
 const listeners: Server[] = [];
@@ -271,13 +271,16 @@ describe("installCore", () => {
     await new Promise<void>((resolve) => log.end(resolve));
   });
 
-  it.skipIf(!posix)("swaps a different copy the way hc's installer does, with hc update --from", async () => {
+  it.skipIf(!posix)("replaces an older copy itself, asking hc nothing, where no core is proven the app's (none answers here)", async () => {
     const root = tempDir();
     const bundled = fakeHc(join(root, "bundle"), "0.1.18");
     const installed = fakeHc(join(root, "data", "bin"), "0.1.17");
     const log = openLog(join(root, "ovis.log"));
-    expect(await installCore(bundled, join(root, "data", "bin"), process.env, log)).toBe(installed);
-    expect(readFileSync(join(root, "data", "bin", "ran"), "utf8")).toBe(`update --from ${bundled}\n`);
+    // a session that is not the app's, whose socket does not answer: a probe that fails is no leave to run the updater
+    const env = { ...process.env, HC_SESSION: "work", HC_SOCKET: join(root, "none.sock") };
+    expect(await installCore(bundled, join(root, "data", "bin"), env, log)).toBe(installed);
+    expect(existsSync(join(root, "data", "bin", "ran"))).toBe(false);
+    expect(readFileSync(installed, "utf8")).toBe(readFileSync(bundled, "utf8"));
     log.end();
   });
 
@@ -297,6 +300,37 @@ describe("installCore", () => {
       core.stop(true);
       log.end();
     }
+  });
+});
+
+describe.skipIf(!posix)("startAppCore", () => {
+  /** a bundled hc whose `server start` exits with `code` */
+  function bundledHc(root: string, code: number): string {
+    mkdirSync(join(root, "bundle"), { recursive: true });
+    const path = join(root, "bundle", "herdr-core");
+    writeFileSync(path, `#!/bin/sh\nif [ "$1" = --version ]; then echo "hc 0.1.23"; exit 0; fi\nexit ${code}\n`);
+    chmodSync(path, 0o755);
+    return path;
+  }
+
+  it("keeps the session the app recorded before when this launch's core does not start, so its removal still means that one", async () => {
+    const root = tempDir();
+    mkdirSync(join(root, "data"));
+    writeFileSync(join(root, "data", "hc-session"), "ovis\n");
+    const log = openLog(join(root, "ovis.log"));
+    await expect(startAppCore(bundledHc(root, 1), join(root, "data"), { ...process.env, HC_SESSION: "work", HC_SOCKET: join(root, "none.sock") }, log)).rejects.toThrow(/did not start/);
+    expect(readFileSync(join(root, "data", "hc-session"), "utf8")).toBe("ovis\n");
+    await new Promise<void>((resolve) => log.end(resolve));
+  });
+
+  it("records this launch's session once its core started", async () => {
+    const root = tempDir();
+    mkdirSync(join(root, "data"));
+    writeFileSync(join(root, "data", "hc-session"), "ovis\n");
+    const log = openLog(join(root, "ovis.log"));
+    await startAppCore(bundledHc(root, 0), join(root, "data"), { ...process.env, HC_SESSION: "work", HC_SOCKET: join(root, "none.sock") }, log);
+    expect(readFileSync(join(root, "data", "hc-session"), "utf8")).toBe("work\n");
+    await new Promise<void>((resolve) => log.end(resolve));
   });
 });
 
