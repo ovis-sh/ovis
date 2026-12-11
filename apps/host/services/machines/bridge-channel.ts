@@ -23,6 +23,11 @@ const MAX_FRAME_BYTES = 64 * 1024;
 /** bytes sent into the channel and not yet on the wire, past which the side feeding it is paused */
 const HIGH_WATER = 1024 * 1024;
 const TEXT = 0, BINARY = 1;
+/**
+ * The bridge channel's own Noise prologue: a PC's own Ovis keys its channel with the same static key its relay answers
+ * with, and this binds each handshake to its use, so one end of either never completes the other's
+ */
+export const BRIDGE_PROLOGUE = new TextEncoder().encode("ovis-bridge-channel/1");
 /** the longest request head the adapter reads before it decides on a caller */
 const HEAD_BYTES = 32 * 1024;
 
@@ -209,7 +214,7 @@ export function serveBridgeChannel(keyPair: KeyPair, target: number | (() => num
               } }).catch(() => opened.close(1011, "bridge unreachable"));
         };
         void openDaemonSecureChannel(transport, {
-          daemonKeyPair: keyPair,
+          daemonKeyPair: keyPair, prologue: BRIDGE_PROLOGUE,
           events: {
             onopen: () => { handshaken = true; reach(); },
             onmessage: (data) => {
@@ -270,7 +275,7 @@ export function openBridgeChannel(port: number, bridgeKey: string, signal: Abort
         resolve(channel);
       };
       void openClientSecureChannel(transport, {
-        daemonPublicKeyB64: bridgeKey,
+        daemonPublicKeyB64: bridgeKey, prologue: BRIDGE_PROLOGUE,
         events: {
           onopen: () => { handshaken = true; ready(); },
           onmessage: (data) => handlers.onMessage?.(data),

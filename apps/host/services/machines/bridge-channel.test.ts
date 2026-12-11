@@ -2,10 +2,12 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
-import { BridgeChannelRefused, newBridgeKey, openBridgeChannel, serveBridgeChannel } from "./bridge-channel.ts";
+import { BRIDGE_PROLOGUE, BridgeChannelRefused, newBridgeKey, openBridgeChannel, serveBridgeChannel } from "./bridge-channel.ts";
 import { provenTunnel } from "./bridge-proof.ts";
 import { BRIDGE_PORT_TAKEN } from "./machine-setup.ts";
 import { tcpForward } from "./machine-tunnel.fixture.ts";
+import { openClientSecureChannel, openDaemonSecureChannel } from "../../../../packages/mux/relay-e2ee.ts";
+import { pipePair } from "../../../../packages/crypto/memory-pipe.test-helpers.ts";
 import type { SshConnection } from "./ssh.ts";
 
 const TOKEN = "f".repeat(64);
@@ -128,5 +130,33 @@ describe("the bridge's protected channel", () => {
     const refusal = await openBridgeChannel(silent.port, descriptor.bridge_key!, AbortSignal.timeout(300)).then(() => null, (error: unknown) => error);
     expect(refusal).toBeInstanceOf(BridgeChannelRefused);
     expect((refusal as BridgeChannelRefused).answered).toBe(false);
+  });
+});
+
+describe("the bridge channel's own prologue", () => {
+  /**
+   * One handshake over an in-memory carrier with one static key, each end given a prologue or none, as the relay's openers
+   * take it (the relay names none): whether it opens.
+   */
+  async function handshake(client: Uint8Array | undefined, daemon: Uint8Array | undefined): Promise<"open" | "refused"> {
+    const key = newBridgeKey();
+    const [clientEnd, daemonEnd] = pipePair();
+    const settled = Promise.withResolvers<"open" | "refused">();
+    const daemonOpening = openDaemonSecureChannel(daemonEnd, { daemonKeyPair: key.keyPair, ...(daemon ? { prologue: daemon } : {}) });
+    daemonOpening.catch(() => settled.resolve("refused"));
+    const opened = await openClientSecureChannel(clientEnd, { daemonPublicKeyB64: key.publicKey, ...(client ? { prologue: client } : {}),
+      events: { onopen: () => settled.resolve("open"), onclose: () => settled.resolve("refused") } });
+    const outcome = await settled.promise;
+    opened.close();
+    await daemonOpening.then((channel) => channel.close(), () => {});
+    return outcome;
+  }
+
+  it("never completes a bridge handshake against the relay's of the same key, either way round", async () => {
+    const bridge = BRIDGE_PROLOGUE;
+    expect(await handshake(bridge, bridge)).toBe("open");
+    expect(await handshake(undefined, undefined)).toBe("open");
+    expect(await handshake(bridge, undefined)).toBe("refused");
+    expect(await handshake(undefined, bridge)).toBe("refused");
   });
 });
