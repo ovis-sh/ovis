@@ -8,7 +8,7 @@ import { coreSocket } from "../../../../packages/hc/core-socket.ts";
 import type { Terminal } from "../../../../packages/hc/hc-api.generated.ts";
 import { connectCoreSocket } from "../../../../packages/hc/socket-transport.ts";
 import type { MoveLeftOnCore } from "../../../../packages/protocol/runtime-move.ts";
-import { MOVE_LABEL } from "../../herdr-core/core-wire.ts";
+import { MOVE_LABEL } from "../../herdr-core/core-wire-parts.ts";
 import { findHc } from "../../herdr-core/discovery.ts";
 import { hcEnv } from "../../herdr-core/runtime.ts";
 import { plainPosixShell } from "../../platform/shell-quote.ts";
