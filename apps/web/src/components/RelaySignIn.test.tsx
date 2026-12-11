@@ -653,7 +653,7 @@ describe("the relay tab's Sign in in the desktop app", () => {
           expect(fake.pcs("acct_new")).toMatchObject([{ server_id: serverId }]);
           settled.resolve();
           return Response.json({ state: "aborted", reason: "cancelled", account: "acct_new" });
-        case undefined:
+        default:
           expect(refused).toBe(false);
           expect(fake.pcs("acct_new")).toMatchObject([{ server_id: serverId, admitted_at: expect.any(String) }]);
           pcAccountId = "acct_new";
