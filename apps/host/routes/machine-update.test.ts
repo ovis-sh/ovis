@@ -11,20 +11,23 @@ import { CompletionTracker } from "../panes/completion.ts";
 import type { PushService } from "../services/notify/push.ts";
 import { RemoteResponseTooLarge } from "../platform/remote-json.ts";
 import { channelInFront, fixtureChannel } from "../services/machines/machine-tunnel.fixture.ts";
-import { BRIDGE_UNPINNED } from "../services/machines/machine-setup.ts";
+import { BRIDGE_TOO_OLD, BRIDGE_UNPINNED } from "../services/machines/machine-setup.ts";
 
 describe("approved bridge replacement", () => {
-  async function scenario(options: { identity?: Record<string, unknown>; unauthorized?: boolean; replacementProtocol?: number; initialBundle?: string; replacementBundle?: string; reconnect?: boolean; updateAgain?: boolean; repeatBundle?: string; repeatIdentity?: Record<string, unknown>; initialProtocol?: number; onlyFirst?: boolean; oversizedIdentity?: boolean; preProof?: boolean; registered?: boolean; birthless?: boolean; otherAtPid?: boolean } = {}) {
+  async function scenario(options: { identity?: Record<string, unknown>; unauthorized?: boolean; replacementProtocol?: number; initialBundle?: string; replacementBundle?: string; reconnect?: boolean; updateAgain?: boolean; repeatBundle?: string; repeatIdentity?: Record<string, unknown>; initialProtocol?: number; onlyFirst?: boolean; oversizedIdentity?: boolean; preProof?: boolean; registered?: boolean; birthless?: boolean; otherAtPid?: boolean; bundle?: string; ownBundle?: boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "herdr-bridge-replacement-"));
     const socket = "/home/fixture/.config/herdr/herdr.sock";
     const token = "a".repeat(64);
-    let descriptor = { pid: 4242, port: 29431, token, socket_path: socket, managed_remote: true, bridge_protocol: options.initialProtocol ?? BRIDGE_PROTOCOL + 1, bundle_version: options.initialBundle ?? "older", ...(options.preProof ? {} : fixtureChannel(29431)),
+    let descriptor = { pid: 4242, port: 29431, token, socket_path: socket, managed_remote: true, bridge_protocol: options.initialProtocol ?? BRIDGE_PROTOCOL + 1, bundle_version: options.initialBundle ?? options.bundle ?? "older", ...(options.preProof ? {} : fixtureChannel(29431)),
       ...(options.birthless ? {} : { birth: { platform: "linux", value: "00000000-0000-4000-8000-000000000000:4242" } }) };
     let stopped = false;
     const forwarded: number[] = [];
     let replacementChecks = 0;
     const operations: string[] = [];
     const relays: { stop(force?: boolean): unknown }[] = [];
+    // a build that carries a bridge bundle of its own (remote-bundle.ts carriesOwnBundle); installBundle is a stand-in here
+    const manifest = process.env["OVIS_BUNDLE_MANIFEST"];
+    if (options.ownBundle) process.env["OVIS_BUNDLE_MANIFEST"] = join(dir, "manifest.json");
     const real = { start: SshConnection.prototype.start, run: SshConnection.prototype.run, close: SshConnection.prototype.close, forward: SshConnection.prototype.forward };
     const install = spyOn(posixHost, "installBundle").mockImplementation(async () => { operations.push("install"); });
     const manager = new MachineManager(dir, { seed() {} } as unknown as PushService, new CompletionTracker(null));
@@ -94,7 +97,10 @@ describe("approved bridge replacement", () => {
         const result = await until(first.id, ["connected", "failed"]);
         return { result, operations: [...operations], registered: manager.list().filter((machine) => machine.kind === "ssh").length, forwarded };
       }
-      expect(await until(first.id, ["failed"])).toMatchObject({ action_required: options.initialBundle ? "bridge_conflict" : "update_bridge" });
+      const answered = await until(first.id, ["failed"]);
+      // a v60 bridge with no channel on a build that carries no bundle of its own: nothing newer to install, nothing sent
+      if (options.bundle === REMOTE_BUNDLE_VERSION && options.preProof && !options.ownBundle) return { result: answered, operations: [...operations], registered: 0, forwarded };
+      expect(answered).toMatchObject({ action_required: options.initialBundle ? "bridge_conflict" : "update_bridge" });
       expect(manager.list().map((machine) => machine.kind)).toEqual(["local"]);
       expect(operations).toEqual([]);
       const update = await request("", { destination: "fixture-only", update_remote: true });
@@ -114,6 +120,7 @@ describe("approved bridge replacement", () => {
       }
       return { result, operations: [...operations], registered: manager.list().filter((machine) => machine.kind === "ssh").length, forwarded };
     } finally {
+      if (manifest === undefined) delete process.env["OVIS_BUNDLE_MANIFEST"]; else process.env["OVIS_BUNDLE_MANIFEST"] = manifest;
       await manager.stop();
       Object.assign(SshConnection.prototype, real);
       install.mockRestore();
@@ -135,6 +142,20 @@ describe("approved bridge replacement", () => {
     expect(result.error).toContain("no process was stopped");
     expect(operations).toEqual(["install", "registered:4242"]);
     expect([registered, forwarded]).toEqual([0, []]);
+  });
+  // a v60 bridge (the published bundle of this version, with no protected channel) on a build of this app before
+  // remote-v61 is published: replaced by the bundle this build carries, which then answers over the channel
+  it("replaces a bridge of this version with no channel by the bundle this build carries, then reaches it over the channel", async () => {
+    const { result, operations, registered, forwarded } = await scenario({ preProof: true, bundle: REMOTE_BUNDLE_VERSION, initialProtocol: BRIDGE_PROTOCOL, ownBundle: true });
+    expect(result.phase).toBe("connected");
+    expect(operations).toEqual(["install", "registered:4242", "stop:4242", "start", "verify:4243"]);
+    expect(registered).toBe(1);
+    expect(forwarded.length > 0 && forwarded.every((pid) => pid === 4243)).toBe(true);
+  });
+  it("refuses a bridge of this version with no channel when this build carries no bundle of its own, sending it nothing", async () => {
+    const { result, operations, forwarded } = await scenario({ preProof: true, bundle: REMOTE_BUNDLE_VERSION, initialProtocol: BRIDGE_PROTOCOL });
+    expect(result).toMatchObject({ phase: "failed", error: BRIDGE_TOO_OLD });
+    expect([operations, forwarded]).toEqual([[], []]);
   });
   it("never stops, and installs nothing for, a bridge whose registration recorded no start time", async () => {
     const { result, operations, registered, forwarded } = await scenario({ preProof: true, birthless: true });

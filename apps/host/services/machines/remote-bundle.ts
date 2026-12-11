@@ -21,6 +21,14 @@ export async function bundleManifestSource(platform: string, options: BundleSour
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   return `https://github.com/ovis-sh/ovis/releases/download/remote-v${REMOTE_BUNDLE_VERSION}/manifest.json`;
 }
+/**
+ * Whether this app carries a bridge bundle of its own for `platform` (a local manifest: a build that ran
+ * `bun run build:remote`, or OVIS_BUNDLE_MANIFEST), not only the published one. Such a bundle is this app's own code,
+ * whatever version number it shares with the published bundle.
+ */
+export async function carriesOwnBundle(platform: string): Promise<boolean> {
+  try { return !(await bundleManifestSource(platform)).startsWith("https://"); } catch { return false; }
+}
 export interface BundleFile { path: string; sha256: string; size: number }
 interface BundleFileOptions extends BundleSourceOptions {
   cacheDir?: string;

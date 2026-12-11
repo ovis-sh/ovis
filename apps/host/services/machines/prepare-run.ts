@@ -13,6 +13,7 @@ import { BRIDGE_UNPINNED, BridgePortTaken, independentBridge, MachineActionRequi
 import { sameSshSession } from "./herdr-profiles.ts";
 import { shellQuote } from "../access/machine-security.ts";
 import { channelReady, coreSocketConfined, ownedRegistration, pinnedBirth, registeredBridge, stopRegisteredBridge } from "./bridge-proof.ts";
+import { carriesOwnBundle } from "./remote-bundle.ts";
 import { parseFoundHerdrSessions, throwawayPath, validHerdrSocket } from "../../herdr-host/herdr-discovery.ts";
 import { isCoreAdapterSocket } from "../../herdr-core/pipe.ts";
 import { installPlanFor } from "./pc-install.ts";
@@ -97,6 +98,8 @@ interface PrepareContext {
   currentBridge: VerifiedBridge | undefined;
   ownUpdate: RemoteOvis | undefined;
   hasBundle: boolean;
+  /** this app carries a bridge bundle of its own for the PC's platform (remote-bundle.ts carriesOwnBundle) */
+  ownBundle: boolean;
   installs: string[];
   verified: VerifiedBridge;
 }
@@ -109,6 +112,16 @@ interface PrepareContext {
 async function replaceable(c: PrepareContext, descriptor: BridgeDescriptor): Promise<Pick<BridgeDescriptor, "pid" | "managed_remote" | "bundle_version"> | null> {
   if (channelReady(descriptor)) return (await c.manager.verify(c.ssh, descriptor, c.expectedSocket, true)).identity;
   return await registeredBridge(c.ssh, c.host.kind, descriptor) ? descriptor : null;
+}
+
+/**
+ * Whether a registration is of this app's version and reachable as it is. A bridge of this app's with no protected channel
+ * (bridge-channel.ts) is not, when this app carries a bundle of its own: that bundle, whatever version number it shares
+ * with the published one, is installed in its place (a v60 bridge on a build before `remote-v61` is published). A build
+ * that carries none has nothing newer to install, and such a bridge is refused when the tunnel opens (bridge-proof.ts).
+ */
+function current(c: PrepareContext, d: BridgeDescriptor): boolean {
+  return d.bridge_protocol === BRIDGE_PROTOCOL && d.bundle_version === REMOTE_BUNDLE_VERSION && (d.managed_remote === false || channelReady(d) || !c.ownBundle);
 }
 
 function learnServer(c: PrepareContext, seen: Pick<BridgeDescriptor, "managed_remote">, verified = false) {
@@ -295,8 +308,9 @@ async function findBridge(c: PrepareContext): Promise<void> {
       const match = /herdr (\d+)\.(\d+)\.(\d+)/.exec(version);
       if (!match || Number(match[1]) === 0 && Number(match[2]) < 9) throw new Error("The installed herdr is incompatible. Update it explicitly to 0.9+ before connecting; it was left unchanged.");
     }
+    c.ownBundle = await carriesOwnBundle(c.platform);
     c.descriptors = c.inspection.descriptors.filter((d) => d.socket_path === c.expectedSocket);
-    c.descriptor = c.descriptors.find((d) => d.bridge_protocol === BRIDGE_PROTOCOL && d.bundle_version === REMOTE_BUNDLE_VERSION) ?? c.descriptors[0];
+    c.descriptor = c.descriptors.find((d) => current(c, d)) ?? c.descriptors[0];
     // a descriptor whose bridge is gone (a crash, a reboot, a Windows kill): the next bridge
     // replaces it, but until then it is still the first one listed
     c.stalePid = null;
@@ -339,7 +353,7 @@ async function findBridge(c: PrepareContext): Promise<void> {
 async function decideUpdate(c: PrepareContext): Promise<void> {
   try {
     c.update = c.job?.update === true;
-    if (c.descriptor && c.update && c.descriptor.bridge_protocol === BRIDGE_PROTOCOL && c.descriptor.bundle_version === REMOTE_BUNDLE_VERSION) {
+    if (c.descriptor && c.update && current(c, c.descriptor)) {
       try { c.currentBridge = await c.manager.verify(c.ssh, c.descriptor, c.expectedSocket); }
       catch (error) {
         if (c.target.own_ovis && !(error instanceof MachineActionRequired || error instanceof BridgePortTaken)) throw await chosenOvisFailed(c);
@@ -354,7 +368,7 @@ async function decideUpdate(c: PrepareContext): Promise<void> {
     // verification. A managed descriptor cannot grant those writes over a remembered
     // independent server: verify the live successor first, without discarding its guard.
     if (c.runtime.ownOvisAt && sameSshSession(c.runtime.ownOvisAt, c.target) && c.descriptor?.managed_remote
-      && (c.update || c.descriptor.bridge_protocol !== BRIDGE_PROTOCOL || c.descriptor.bundle_version !== REMOTE_BUNDLE_VERSION)) {
+      && (c.update || !current(c, c.descriptor))) {
       const owner = await replaceable(c, c.descriptor);
       if (c.runtime.generation !== c.generation || c.manager.stopped || c.job?.abort.signal.aborted) throw new Error("Setup cancelled");
       if (owner?.managed_remote === false) throw new MachineActionRequired(independentBridge(owner.bundle_version), "setup", newerBundle(owner.bundle_version));
@@ -367,7 +381,7 @@ async function decideUpdate(c: PrepareContext): Promise<void> {
     if (c.update && c.descriptor?.managed_remote && !pinnedBirth(c.descriptor, c.host.kind)) {
       throw new MachineActionRequired(BRIDGE_UNPINNED, "setup");
     }
-    if (c.descriptor && (c.update || c.descriptor.bridge_protocol !== BRIDGE_PROTOCOL || c.descriptor.bundle_version !== REMOTE_BUNDLE_VERSION)) {
+    if (c.descriptor && (c.update || !current(c, c.descriptor))) {
       if (!c.descriptor.managed_remote) {
         if (newerBundle(c.descriptor.bundle_version)) throw new MachineActionRequired(independentBridge(c.descriptor.bundle_version), "setup");
         const { revision: offeredRevision, fix, ...offer } = await c.manager.ownOffer(c.ssh, c.descriptor, c.target, c.job?.abort.signal);
