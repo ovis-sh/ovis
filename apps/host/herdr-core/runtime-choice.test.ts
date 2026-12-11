@@ -183,13 +183,23 @@ it("starts on the saved choice without waiting for hc, and names the default onl
   const find = () => { probed("probed hc"); return hcAnswers; };
   const choice = await Promise.race([chooseRuntime({ stateDir: state, port: 7, env, home, platform: "linux", find }), probe]);
   expect(choice).toMatchObject({ runtime: "herdr", source: "saved" });
-  const detection = detectRuntime({ env, home, platform: "linux", find }).then((found) => found.runtime);
+  const detection = detectRuntime({ env, home, platform: "linux", find, traces: runtimeTraces({ env, home, platform: "linux" }) }).then((found) => found.runtime);
   const service = runtimeService({ stateDir: state, port: 7, serving: "herdr", source: "saved", detected: detection, env, core: () => ({ version: core.version, session: "test", running: false }), restart: () => {}, platform: "linux", managed: true, systemAppDirs: [] });
+  service.up?.();
   expect(service.facts()).toMatchObject({ serving: "herdr", source: "saved" });
   expect(service.facts().default_runtime).toBeUndefined();
   answer(core);
   await detection;
   expect(service.facts()).toMatchObject({ serving: "herdr", source: "saved", default_runtime: "herdr-core" });
+});
+
+it("judges the default from the PC as it was before this start, not by the core socket the start made", async () => {
+  const { home, env, touch, root } = scratch();
+  const before = runtimeTraces({ env, home, platform: "linux" });
+  // the saved herdr-core's start made its core's socket
+  touch(join(root, "run", "herdr-core", "test.sock"));
+  expect(runtimeTraces({ env, home, platform: "linux" }).coreRunning).toBe(true);
+  expect(await detectRuntime({ env, home, platform: "linux", find: async () => core, traces: before })).toMatchObject({ runtime: "herdr" });
 });
 
 it("takes as the default the runtime OVIS_RUNTIME names, which that server never leaves", async () => {
