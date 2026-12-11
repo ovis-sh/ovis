@@ -25,7 +25,7 @@ class Actor {
   closeCalls = 0;
   clean = false;
   error: unknown;
-  releaseCleanup?: () => void;
+  releaseCleanup?: (() => void) | undefined;
 
   attachHttp(stream: HttpStream): void {
     this.http = stream;

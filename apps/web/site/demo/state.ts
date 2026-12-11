@@ -411,7 +411,7 @@ export const orderControl = {
   verifies: [] as { machineId: string; release(mode?: VerifyMode): void }[],
   log: [] as { kind: string; machine_id?: string; epoch?: string; seq?: number; at: number }[],
 };
-export function note(kind: string, detail: { machine_id?: string; epoch?: string; seq?: number } = {}): void {
+export function note(kind: string, detail: { machine_id?: string; epoch?: string | undefined; seq?: number | undefined } = {}): void {
   orderControl.log.push({ kind, ...detail, at: orderControl.log.length });
 }
 function publishRoster(roster: Machine[] = readRoster()): void {
