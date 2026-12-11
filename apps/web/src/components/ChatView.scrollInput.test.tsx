@@ -422,6 +422,48 @@ test("a pixel the view gave back without input, heard after the transcript grew 
   expect(scroller.scrollTop).toBe(1242 + 52);
 });
 
+test("a reader's small input-less scroll up while the transcript grows below leaves the end", async () => {
+  scroller.scrollTop = scroller.scrollHeight;
+  await mountVirtualChat("small-up-under-growth");
+  await act(async () => { scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1242);
+
+  // 30 px up, its input not delivered, while output grew 52 px below: more than a clamp's pixel from the end the
+  // chat last heard, so it is the reader's way up, 82 px from the new end
+  await act(async () => {
+    scroller.scrollTop -= 30;
+    scroller.scrollHeight += 52;
+    scroll();
+  });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1212);
+  expect(jumps()).toHaveLength(1);
+});
+
+test("an upward wheel still scrolling past its input window leaves the end though a pixel up comes with growth below", async () => {
+  scroller.scrollTop = scroller.scrollHeight;
+  await mountVirtualChat("held-wheel-under-growth");
+  await act(async () => { scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1242);
+
+  await act(async () => { box().dispatchEvent(new page.window.WheelEvent("wheel", { deltaY: -120, bubbles: true }) as unknown as Event); });
+  // a slow renderer: the wheel's smooth scroll is still under way a second later, a pixel at a time (no scrollend yet)
+  const later = performance.now() + 1_000;
+  const clock = spyOn(performance, "now").mockImplementation(() => later);
+  try {
+    await act(async () => {
+      scroller.scrollTop -= 1;
+      scroller.scrollHeight += 52;
+      box().dispatchEvent(new page.window.Event("scroll") as unknown as Event);
+    });
+    await runFrames();
+  } finally { clock.mockRestore(); }
+  expect(scroller.scrollTop).toBe(1241);
+  expect(jumps()).toHaveLength(1);
+});
+
 test.each(["wheel", "input-less"] as const)(
   "a late virtual list correction keeps following, but %s scrolling leaves the end",
   async (input) => {

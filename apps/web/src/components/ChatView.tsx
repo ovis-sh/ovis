@@ -543,11 +543,13 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     // A held selection can be trimmed by a pixel even when the rounded transcript height is unchanged.
     const selectionTrimmed = selecting.current && -movedBy <= READER_ALLOWANCE_PX;
     const pendingBubbleLeft = performance.now() - pendingBubbleRemovedAt.current < PENDING_BUBBLE_SHRINK_MS;
-    // An input-less move up goes as far as it took the view below the end the chat last heard. One that stays
-    // within the allowance of it while the transcript grew below (a box the list never measured) is the layout's
-    // too: the room that grew is followed, it is not the reader's way up.
+    // A follower's view the browser keeps a pixel inside a view whose height changed, heard only after the
+    // transcript grew below (a box the list never measured): no more than that pixel from the end the chat last
+    // took in, and no gesture of the reader's under way. The room that grew is followed; any further move up,
+    // or one a held stroke or scrollbar makes, is the reader's.
     const wentUp = geometry?.node === node ? geometry.height - geometry.viewport - node.scrollTop : distanceFromBottom;
-    const grewBelow = wentUp <= LAYOUT_ALLOWANCE_PX && distanceFromBottom - wentUp > READER_ALLOWANCE_PX;
+    const grewBelow = wentUp <= READER_ALLOWANCE_PX && distanceFromBottom - wentUp > READER_ALLOWANCE_PX
+      && !followHeld() && scrollbarPress.current === null;
     const layoutMoved = !byReader && (listCorrected || stoppedShort || (scrollingUp && (shrank || grewBelow || selectionTrimmed || pendingBubbleLeft)));
     const readingUp = scrollingUp && (byReader || (!layoutMoved && distanceFromBottom > LAYOUT_ALLOWANCE_PX));
     if (readingUp) navigated();
