@@ -196,6 +196,20 @@ describe("revoke on a PC with account state", () => {
   });
 });
 
+describe("a store handed to its account-row factory while it is made", () => {
+  it("keeps a revoke-all listener the factory registered, and tells it on a later revokeAll", async () => {
+    const { rows } = await standardRows();
+    const dir = fixture(rows);
+    const heard: string[] = [];
+    const store = new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), joinedRows: devices => {
+      devices.onRevokeAll(() => heard.push(`revoke-all heard, disk ${onDisk(dir, new Map())}`));
+      return null;
+    } });
+    expect(store.revokeAll()).toEqual(rows.map(row => row.id));
+    expect(heard).toEqual(["revoke-all heard, disk none"]);
+  });
+});
+
 describe("revoke on a PC without account state", () => {
   it("writes the tombstone, then the registry, then closes and announces the key's stale rows", async () => {
     const { rows, keyNames } = await standardRows();

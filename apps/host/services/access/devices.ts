@@ -393,7 +393,7 @@ export class DeviceStore {
     devices: [], gateClosedAt: null, unconfirmedFirstPairs: [], revocations: new Map(), revokeAllListeners: new Set(),
     failedDenies: new Set(), failedRows: new Set(), denyProblem: null, waitingForListedRestore: false, revokeAllIntent: null,
   };
-  private readonly revoking: DeviceRevocations;
+  private readonly revoking = new DeviceRevocations(this.state, this.revocationPorts());
   /**
    * `remote`: started through the relay, so it never lets a removed key back in; `startedBy`: the account
    * member that started it there, whose addition the new device then is; `holders`: the paired devices that
@@ -461,7 +461,6 @@ export class DeviceStore {
     this.pc?.addAtPcSince();
     this.stateDirPath = stateDir;
     this.revokeAllPath = join(stateDir, "revoke-all.json");
-    this.revoking = new DeviceRevocations(this.state, this.pc, this.revokeAllPath, this.revocationPorts());
     this.foreignSibling = account.foreignSibling === true;
     this.siblingLegacyCredential = account.siblingLegacyCredential;
     this.path = join(stateDir, "devices.json");
@@ -2456,7 +2455,7 @@ export class DeviceStore {
 
   private revocationPorts(): RevocationPorts {
     return {
-      joinedRows: () => this.joinedRows, tailnet: () => this.tailnet, rawGated: () => this.rawGated, failsClosed: () => this.failsClosed,
+      pc: () => this.pc, revokeAllPath: () => this.revokeAllPath, joinedRows: () => this.joinedRows, seenNodeIds: () => this.tailnet?.seenIds(), rawGated: () => this.rawGated, failsClosed: () => this.failsClosed,
       holdsCode: id => this.pending?.holders.has(id) === true, assertWritable: () => this.assertWritable(), anyRow: id => this.anyRow(id),
       stale: device => this.stale(device), nextStamp: now => this.nextStamp(now), keepOutNodesOf: rows => this.keepOutNodesOf(rows),
       keepOutTailnetNodes: nodes => this.keepOutTailnetNodes(nodes), tombstone: (rows, now) => this.tombstone(rows, now), drop: (gone, by) => this.drop(gone, by),
