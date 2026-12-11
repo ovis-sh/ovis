@@ -1622,7 +1622,7 @@ const packageProjects = (projects: readonly string[]) => {
   return { byFlavor, unnamed };
 };
 // read as tsc reads a config (JSONC: the vendor's has comments)
-const BUILT_PACKAGES = packageProjects(reachedProjects("tsconfig.build.json", (project) => ts.readConfigFile(join(repo, project), ts.sys.readFile).config as { references?: unknown }));
+const BUILT_PACKAGES = packageProjects(reachedProjects("tsconfig.build.json", (project) => ts.readConfigFile(join(repo, project), (path) => ts.sys.readFile(path)).config as { references?: unknown }));
 const PACKAGE_PROJECTS = BUILT_PACKAGES.byFlavor;
 /** The options a project of the build adds to what it checks: it writes its declarations under .tsbuild/, never beside the sources. */
 const BUILD_OPTIONS = ["composite", "declaration", "emitDeclarationOnly", "noEmit", "outDir", "rootDir", "tsBuildInfoFile"];
@@ -1687,8 +1687,8 @@ describe("the packages' projects", () => {
 
   it("finds a package project named for neither environment, however deep in the references", () => {
     const configs: Record<string, { references?: { path: string }[] }> = {
-      "tsconfig.build.json": { references: [{ path: "./apps/tui/tsconfig.json" }, { path: `./${FLAVOR.web}` }, { path: `./${VENDOR}` }] },
-      "apps/tui/tsconfig.json": { references: [{ path: `../../${packages}/ghostty-wasm/tsconfig.node.json` }, { path: `../../${packages}/ghostty-wasm/tsconfig.bun.json` }] },
+      "tsconfig.build.json": { references: [{ path: `./${tui}/tsconfig.json` }, { path: `./${FLAVOR.web}` }, { path: `./${VENDOR}` }] },
+      [`${tui}/tsconfig.json`]: { references: [{ path: posix.relative(tui, `${packages}/ghostty-wasm/tsconfig.node.json`) }, { path: posix.relative(tui, `${packages}/ghostty-wasm/tsconfig.bun.json`) }] },
     };
     const reached = reachedProjects("tsconfig.build.json", (project) => configs[project] ?? {});
     expect(reached).toContain(`${packages}/ghostty-wasm/tsconfig.node.json`);
