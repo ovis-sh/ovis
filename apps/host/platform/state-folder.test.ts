@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type RuntimeAgents, setRuntime, startRuntime } from "../herdr-core/runtime.ts";
@@ -85,4 +85,30 @@ it.skipIf(process.platform === "win32")("lets servers that serve herdr share the
   expect(() => holdStateFolder(dir)).toThrow(StateFolderRefusal);
   first();
   second();
+});
+
+it.skipIf(process.platform !== "win32")("on Windows too, servers that serve herdr share their leases, and a lease and herdr-core's hold keep each other out", () => {
+  const state = join(scratch(), "state");
+  mkdirSync(state);
+  const first = claimStateFolder(state, { heldHere: false });
+  const second = claimStateFolder(state, { heldHere: false });
+  try { expect(() => holdStateFolder(state)).toThrow(/Another Ovis owns this state directory/); }
+  finally { first(); second(); }
+  const core = holdStateFolder(state);
+  try { expect(() => claimStateFolder(state, { heldHere: false })).toThrow(/Another Ovis owns this state directory/); }
+  finally { core(); }
+  claimStateFolder(state, { heldHere: false })();
+});
+
+it.skipIf(process.platform !== "win32")("on Windows a held state folder cannot be moved away, so no junction takes its place, until it is let go of", () => {
+  const dir = scratch();
+  const state = join(dir, "state");
+  mkdirSync(state);
+  for (const hold of [() => holdStateFolder(state), () => claimStateFolder(state, { heldHere: false })]) {
+    const release = hold();
+    try { expect(() => renameSync(state, join(dir, "moved"))).toThrow(); }
+    finally { release(); }
+  }
+  renameSync(state, join(dir, "moved"));
+  expect(readdirSync(dir).sort()).toEqual(["moved"]);
 });
