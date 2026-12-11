@@ -180,6 +180,22 @@ it("leaves a key to hc's terminal.keys once the attach was paused, resumed or no
   lane.session.kill();
 });
 
+it("types a person's lone Left right after their typing at once in the program's cursor mode, on an attach that was paused once and caught up", async () => {
+  const lane = await attachedLane();
+  lane.session.pause();
+  // the program turns DECCKM on while the stream is paused, and the attach has heard it by the time the person types
+  const caughtUp = lane.prints("\x1b[?1h$ ");
+  lane.session.resume();
+  await caughtUp;
+  lane.type("abc");
+  // the viewer's terminal still believed in normal cursor mode
+  lane.type("\x1b[D");
+  await lane.happened((event) => event === `program "\\u001bOD"` || event.startsWith("herdr keys"));
+  expect(lane.events).toEqual([`program "abc"`, `program "\\u001bOD"`]);
+  expect(lane.frames()).toEqual([`DATA@person "abc"`, `DATA@person "\\u001bOD"`]);
+  lane.session.kill();
+});
+
 it("leaves a key Ovis cannot type in the program's modes to hc, after the settle, in its turn after the typing before it", async () => {
   const lane = await attachedLane();
   await lane.prints("\x1b[>15u$ ");
