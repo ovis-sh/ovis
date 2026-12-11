@@ -32,7 +32,7 @@ type CoreOptions = Parameters<typeof createTerminalRegistry>[0]["options"] & Par
     attachHeldRetryMs?: number;
     attachRelookupForMs?: number;
     attachHoldMs?: number;
-    accountOpensAll?: boolean | undefined;
+    accountOpensAll?: boolean;
   };
 
 export function createCore({ options, devices, preferences, usage, usageLogin, browserSnapshot, TYPED_SETTLE_MS, KEY_SETTLE_MS, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS }: {

@@ -691,7 +691,7 @@ describe("setup job labels", () => {
   });
 
   for (const automatic of [false, true]) it(`stops retrying scheduler failures during ${automatic ? "automatic update" : "background reconnection"}`, async () => {
-    const startupNotice = windowsHost.startupNotice!;
+    const startupNotice = windowsHost.startupNotice;
     const f = windowsSetup(!automatic);
     const failure = "Task registration denied (0x80070005)";
     windowsHost.startupNotice = startupNotice;
@@ -708,7 +708,7 @@ describe("setup job labels", () => {
   });
 
   it("offers one-time headless consent when the Windows scheduler refuses startup", async () => {
-    const startupNotice = windowsHost.startupNotice!;
+    const startupNotice = windowsHost.startupNotice;
     const f = windowsSetup();
     const schedulerError = "Task registration denied (0x80070005)";
     const statusReader = spyOn(SshConnection.prototype, "runPowerShell").mockResolvedValue(`interactive_failed: ${schedulerError}`);

@@ -438,7 +438,7 @@ export interface MachineSettings {
  * `account_add`: the setup also adds that PC to this PC's account (docs/account.md, "Adding a PC over SSH"): public-key SSH
  * only, a host key known or confirmed here, and that PC's own Ovis only, never a bridge this app starts.
  */
-export interface SetupRequest extends SshTarget { name?: string; machine_id?: string; update_remote?: boolean; start_new_herdr?: boolean | undefined; account_add?: boolean }
+export interface SetupRequest extends SshTarget { name?: string; machine_id?: string; update_remote?: boolean; account_add?: boolean }
 /** What a PC's own Ovis told an account add over SSH of itself: its public relay fields, and the account it is in. */
 export interface AccountAddTarget { server_id: string; public_key: string; relay: string; label: string; account: string | null }
 /**

@@ -104,7 +104,7 @@ export type ServerOptions = {
   pushLoopbackHttp?: boolean;
   desktopActivity?: boolean;
   /** Step 2 defaults to on unless OVIS_ACCOUNT_OPENS_ALL=0; screen proof (apps/host/account/local-confirm.ts) exists only with it. */
-  accountOpensAll?: boolean | undefined;
+  accountOpensAll?: boolean;
   /** the platform the key confirm is decided by; tests name another than this machine's */
   platform?: NodeJS.Platform;
   /** the desktop app's end of the desktop-owner channel (`takeDesktopOwnerFd`); used only with `accountOpensAll` */
