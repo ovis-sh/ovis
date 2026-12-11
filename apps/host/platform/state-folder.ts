@@ -93,7 +93,7 @@ function refuseUnlessHeld(stateDir: string, held: Pick<HeldFolder, "dev" | "ino"
   if (held.uid !== process.geteuid?.()) throw new StateFolderRefusal(`the state directory is not owned by this user: ${stateDir}. Run Ovis as the account that owns it, or set OVIS_STATE_DIR to a folder of your own`);
   const now = lstatSync(stateDir, { throwIfNoEntry: false });
   if (now?.isDirectory() !== true || now.dev !== held.dev || now.ino !== held.ino) {
-    throw new StateFolderRefusal(`the state directory changed while it was checked: ${stateDir} is no longer the folder that was checked and held. Start Ovis again, and keep other programs from moving that folder`);
+    throw new StateFolderRefusal(`the state directory was moved or replaced while Ovis started (${stateDir}). Start Ovis again, and keep other programs from moving that folder`);
   }
 }
 
@@ -106,7 +106,9 @@ function refuseUnlessHeld(stateDir: string, held: Pick<HeldFolder, "dev" | "ino"
  * Windows no lease is taken, as there a shared hold would be exclusive. Returns the lease's release.
  */
 export function claimStateFolder(stateDir: string, { heldHere }: { heldHere: StateFolderHold | false }, platform: NodeJS.Platform = process.platform): () => void {
-  if (lstatSync(stateDir, { throwIfNoEntry: false }) === undefined) mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  // a folder this server holds already is not made again where it was moved away from: the check below refuses that
+  if (heldHere === false && lstatSync(stateDir, { throwIfNoEntry: false }) === undefined) mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  if (lstatSync(stateDir, { throwIfNoEntry: false }) === undefined) throw new StateFolderRefusal(`the state directory changed while it was checked: ${stateDir} is no longer there. Start Ovis again, and keep other programs from moving that folder`);
   refuseStateFolderEntry(stateDir, platform);
   if (platform === "win32") return () => {};
   // this server's own herdr-core hold stands for it only while the folder at the path is the one it holds
@@ -153,6 +155,29 @@ export function stateFolderRefusal(given: string, env: Readonly<Record<string, s
 const readable = (dir: string): boolean => {
   try { accessSync(dir, constants.R_OK); return true; } catch { return false; }
 };
+
+/**
+ * Makes an owner's folder it may not read readable for a hold, on that very folder (Linux: an O_PATH handle, checked to
+ * be a folder of this account's, changed through /proc; elsewhere by path, as before), and returns how to put its mode
+ * back, through the same handle, for a hold that is then refused; null when it could not be changed.
+ */
+export function openForHold(stateDir: string, platform: NodeJS.Platform): { undo(): void; done(): void } | null {
+  if (platform === "win32") return null;
+  if (platform !== "linux") {
+    const before = lstatSync(stateDir).mode & 0o7777;
+    chmodSync(stateDir, 0o700);
+    return { undo: () => chmodSync(stateDir, before), done: () => {} };
+  }
+  let fd: number;
+  try { fd = openSync(stateDir, O_PATH | constants.O_DIRECTORY | constants.O_NOFOLLOW); } catch { return null; }
+  try {
+    const seen = fstatSync(fd);
+    if (!seen.isDirectory() || seen.uid !== process.geteuid?.()) { closeSync(fd); return null; }
+    chmodSync(`/proc/self/fd/${fd}`, 0o700);
+    const before = seen.mode & 0o7777;
+    return { undo: () => { try { chmodSync(`/proc/self/fd/${fd}`, before); } finally { closeSync(fd); } }, done: () => closeSync(fd) };
+  } catch { closeSync(fd); return null; }
+}
 
 /** Linux's O_PATH: a handle that names a file or folder without opening it for reading */
 const O_PATH = 0o10000000;

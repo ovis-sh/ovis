@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { accessSync, chmodSync, constants, lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { type AdapterOptions, coreWire } from "./core-wire.ts";
 import { serveWire } from "../herdr/wire.ts";
 import { holdPresence, type Presence } from "../platform/presence.ts";
@@ -17,7 +17,7 @@ import { BUNDLED_PROBE_TIMEOUT_MS, findHc, runningCoreFacts, setRunningCoreFacts
 import { newerHcWaiting } from "./newer-hc.ts";
 import { adapterAddress } from "./pipe.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
-import { holdStateFolder, refuseStateFolderEntry, type StateFolderHold, StateFolderRefusal, stateFolderEntry } from "../platform/state-folder.ts";
+import { holdStateFolder, openForHold, refuseStateFolderEntry, type StateFolderHold, StateFolderRefusal, stateFolderEntry } from "../platform/state-folder.ts";
 import type { RuntimeName } from "../../../packages/protocol/machines.ts";
 import { type CoreEndpoint, coreEndpoint, CoreLockRefusal, readServer, refusalText, ServerRecord, takeCoreLock } from "./core-lock.ts";
 
@@ -293,12 +293,16 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     // a link, a junction or another account's folder is refused before anything is changed (its lock never follows one
     // either), so that refusal changes nothing
     refuseStateFolderEntry(stateDir, platform);
-    // an owner's folder it may not read cannot be opened to be held: that one alone is repaired first, not refused
-    if (unix && !readable(stateDir)) chmodSync(stateDir, 0o700);
+    // an owner's folder it may not read cannot be opened to be held: that one alone is made readable first, on that very
+    // folder (openForHold), and its mode put back if the hold is then refused, so a refused start changes nothing
+    const repaired = unix && !readable(stateDir) ? openForHold(stateDir, platform) : null;
     // one server serves herdr-core from a state folder: a second one's labels, resumes and moves would race the first's.
     // Taken before this server touches the core; the adapter's socket still refuses a server of the previous version,
     // which takes no such lock
-    const folderHold = holdStateFolder(stateDir, platform);
+    let folderHold: StateFolderHold;
+    try { folderHold = holdStateFolder(stateDir, platform); }
+    catch (error) { repaired?.undo(); throw error; }
+    repaired?.done();
     folderHeld = folderHold;
     release = folderHold;
     // made the owner's alone once held, on the very folder held: a start another Ovis's hold refuses changes no mode
