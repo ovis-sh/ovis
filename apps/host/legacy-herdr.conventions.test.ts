@@ -16,6 +16,8 @@ import { workspaceImports } from "../../scripts/workspace-imports.ts";
 const { host, web, tui, shared, scripts, hc } = HOME;
 const LEGACY = `${host}/herdr/legacy/`;
 const SELECTOR = `${host}/herdr/runtime-select.ts`;
+/** The selector's terminal half: apart, so what only asks herdr a question (the supervisor) never loads the PTY host. */
+const TERMINAL_SELECTOR = `${host}/herdr/terminal-select.ts`;
 const CLIENT = `${host}/herdr/client.ts`;
 const SOCKET_CLIENT = `${LEGACY}socket.ts`;
 
@@ -29,7 +31,7 @@ function repositoryFiles(): string[] {
 const isCode = (file: string): boolean => SOURCE_EXTENSIONS.some((extension) => file.endsWith(extension));
 /** What runs code without importing it: a workflow or action, a shell or PowerShell script, a package's scripts. */
 const isRunner = (file: string): boolean => /\.(?:sh|ps1|bash|zsh)$|(?:^|\/)package\.json$/.test(file) || (file.startsWith(".github/") && /\.ya?ml$/.test(file));
-const mayImportLegacy = (file: string): boolean => file.startsWith(LEGACY) || file === SELECTOR;
+const mayImportLegacy = (file: string): boolean => file.startsWith(LEGACY) || file === SELECTOR || file === TERMINAL_SELECTOR;
 
 const parsed = new Map<string, ts.SourceFile>();
 /** `code` of `file` parsed once: each rule below reads the same files. */
@@ -130,13 +132,13 @@ describe("legacy herdr", () => {
     expect(legacyImports(SELECTOR, read(SELECTOR), known, packages).length, `${SELECTOR} is the one way to ${LEGACY}`).toBeGreaterThan(0);
   });
 
-  it(`imports ${LEGACY} only from ${LEGACY} and ${SELECTOR}`, () => {
+  it(`imports ${LEGACY} only from ${LEGACY}, ${SELECTOR} and ${TERMINAL_SELECTOR}`, () => {
     const imports = code.filter((file) => !mayImportLegacy(file)).flatMap((file) => legacyImports(file, read(file), known, packages));
     const mentions = all.filter((file) => isRunner(file)).flatMap((file) => legacyMentions(file, read(file), stems));
     const strings = code.filter((file) => !mayImportLegacy(file) && !(file in READS_LEGACY_TEXT)).flatMap((file) => legacyStrings(file, read(file), stems, known));
     for (const file of Object.keys(READS_LEGACY_TEXT)) expect(known.has(file), `${file} is gone: drop its entry`).toBe(true);
     fail([...imports, ...mentions, ...strings],
-      `Legacy herdr is reached only through the runtime selector, ${SELECTOR}, so ${LEGACY} can go with one edit there. Call the runtime through the wrappers in ${CLIENT}, which reach herdr's socket or a runtime served in this process alike; what only herdr's socket can do belongs in ${LEGACY}, exported to the selector.`);
+      `Legacy herdr is reached only through the runtime selector, ${SELECTOR} (and its terminal half, ${TERMINAL_SELECTOR}), so ${LEGACY} can go with one edit there. Call the runtime through the wrappers in ${CLIENT}, which reach herdr's socket or a runtime served in this process alike; what only herdr's socket can do belongs in ${LEGACY}, exported to the selector.`);
   });
 
   // The PTY host runs herdr's live terminals (legacy herdr's attach), and two things of Ovis's own: the private sign-in,
@@ -153,7 +155,7 @@ describe("legacy herdr", () => {
     const ptyStems = legacyStems(known, PTY);
     const runners = code.filter((file) => !mayRunPty(file));
     fail([...runners.flatMap((file) => legacyImports(file, read(file), known, packages, PTY)), ...runners.flatMap((file) => legacyStrings(file, read(file), ptyStems, known, PTY))],
-      `Only legacy herdr's terminal attach (${LEGACY}, through ${SELECTOR}), the private sign-in and test tooling (${folders(scripts)[0]}/, test code) run on the PTY host: herdr-core streams its own terminals. A helper any child process needs goes in ${host}/platform/; a new use of a PTY of Ovis's own gets an entry in PTY_USERS with its reason.`);
+      `Only legacy herdr's terminal attach (${LEGACY}, through ${TERMINAL_SELECTOR}), the private sign-in and test tooling (${folders(scripts)[0]}/, test code) run on the PTY host: herdr-core streams its own terminals. A helper any child process needs goes in ${host}/platform/; a new use of a PTY of Ovis's own gets an entry in PTY_USERS with its reason.`);
     expect(code.filter((file) => file.startsWith(LEGACY)).flatMap((file) => legacyImports(file, read(file), known, packages, PTY)).length).toBeGreaterThan(0);
     for (const file of Object.keys(PTY_USERS)) expect(known.has(file), `${file} is gone: drop its entry`).toBe(true);
     // a path to the PTY host kept in a constant and loaded later, from a caller the rule does not allow

@@ -8,7 +8,7 @@ import { coreConnection, HC_MOVED, hcBin } from "../herdr-core/runtime.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { MirrorSession } from "../terminal/mirror.ts";
 import { ReplayBuffer } from "../terminal/output-window.ts";
-import { type HerdrAttach, type HerdrAttachOptions, herdrTerminalAttach } from "../herdr/runtime-select.ts";
+import { type HerdrAttach, type HerdrAttachOptions, herdrTerminalAttach } from "../herdr/terminal-select.ts";
 import { type Client, connectionOf, send } from "./connections.ts";
 
 const MAX_REPLAY_BYTES = 128 * 1024;
