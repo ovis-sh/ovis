@@ -226,3 +226,32 @@ it.skipIf(process.platform !== "win32")("on Windows a hold is refused when a jun
   delete guardLibrary.windows;
   expect(readdirSync(join(second, "state"))).toEqual([]);
 });
+
+it.skipIf(process.platform !== "win32")("on Windows a hold is refused when the folder's full file id cannot be read for another reason than not being kept", () => {
+  const state = join(scratch(), "state");
+  mkdirSync(state);
+  // access denied (5), not "not supported": the 64-bit index is no stand-in then
+  guardLibrary.windows = (calls) => ({ ...calls, GetFileInformationByHandleEx: () => 0, GetLastError: () => 5 });
+  const restore = cleanup;
+  cleanup = () => { delete guardLibrary.windows; restore(); };
+  expect(() => holdStateFolder(state)).toThrow(StateFolderRefusal);
+  delete guardLibrary.windows;
+  expect(readdirSync(state)).toEqual([]);
+});
+
+it.skipIf(process.platform !== "win32")("on Windows a hold is refused when the folder's file id is NTFS's index that names no one file", () => {
+  const state = join(scratch(), "state");
+  mkdirSync(state);
+  // FILE_ID_INFO: volume serial, then the 128-bit id holding a 64-bit index of all ones and zeros above it
+  guardLibrary.windows = (calls) => ({ ...calls, GetFileInformationByHandleEx: (handle, infoClass, information, size) => {
+    const read = calls.GetFileInformationByHandleEx(handle, infoClass, information, size);
+    information.fill(0xff, 8, 16);
+    information.fill(0, 16, 24);
+    return read;
+  } });
+  const restore = cleanup;
+  cleanup = () => { delete guardLibrary.windows; restore(); };
+  expect(() => holdStateFolder(state)).toThrow(StateFolderRefusal);
+  delete guardLibrary.windows;
+  expect(readdirSync(state)).toEqual([]);
+});
