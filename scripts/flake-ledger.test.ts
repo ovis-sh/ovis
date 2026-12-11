@@ -44,6 +44,8 @@ describe("the flaky tests to fix", () => {
     const later = new Date(now + 3_600_000).toISOString();
     expect(toFix([sighting("scripts/a.test.ts", 1, daysAgo(1)), sighting("scripts/a.test.ts", 2, later)], [], now)).toEqual([]);
     expect(weekGroups([sighting("scripts/a.test.ts", 1, daysAgo(1)), sighting("scripts/a.test.ts", 2, later)], daysAgo(7), AT).byTest.map(({ sightings }) => sightings)).toEqual([1]);
+    // GitHub's whole seconds against a clock's milliseconds: the instant counts, not the text
+    expect(weekGroups([sighting("scripts/a.test.ts", 1, "2026-12-10T12:00:00Z")], daysAgo(7), "2026-12-10T12:00:00.500Z").byTest).toHaveLength(1);
   });
 
   it("take an open issue for a lane's only when someone other than the workflow reopened it last", () => {
@@ -81,6 +83,7 @@ describe("the flaky tests to fix", () => {
     const many = reportBody([], weekGroups([], AT), REPO, 7, AT, [], [], Array.from({ length: 10_000 }, (_, n) => 10_000 + n));
     expect(many).toContain("#10019 and 9980 more: listed here");
     expect(many.length).toBeLessThan(60_000);
+    expect(reportBody([], weekGroups([], AT), REPO, 7, AT, [], [], [], [45])).toContain("Who holds #45 could not be read");
   });
 
   it("say how many fixed tests a long report leaves out", () => {

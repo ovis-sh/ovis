@@ -635,7 +635,10 @@ export interface Grouped {
 
 /** The sightings since `since`, grouped by test (with the host types each was seen on) and by host type (with its tests). */
 export function weekGroups(sightings: readonly Sighting[], since: string, until?: string): { byTest: Grouped[]; byHost: Grouped[] } {
-  const recent = sightings.filter((sighting) => sighting.at >= since && (until === undefined || sighting.at <= until));
+  // instants, not strings: GitHub's whole seconds and a clock's milliseconds sort apart as text
+  const from = Date.parse(since);
+  const to = until === undefined ? Number.POSITIVE_INFINITY : Date.parse(until);
+  const recent = sightings.filter((sighting) => { const at = Date.parse(sighting.at); return at >= from && at <= to; });
   const group = (key: (sighting: Sighting) => string, other: (sighting: Sighting) => string): Grouped[] => {
     const map = new Map<string, Sighting[]>();
     for (const sighting of recent) map.set(key(sighting), [...(map.get(key(sighting)) ?? []), sighting]);
@@ -734,7 +737,7 @@ const MAX_UNREAD_SHOWN = 20;
  * from its issue's timeline) and the sightings. Each issue's timeline is read apart: one that cannot be read leaves that
  * issue unknown (no one's claim; its test stays to fix and is named in `unread`), never the report unwritten.
  */
-export async function dailyLedger(repo: string, now: number, api: Api = githubApi, warn: (line: string) => void = console.error): Promise<{ stale: Stale[]; fix: ToFix[]; unread: number[]; sightings: Sighting[] }> {
+export async function dailyLedger(repo: string, now: number, api: Api = githubApi, warn: (line: string) => void = console.error): Promise<{ stale: Stale[]; fix: ToFix[]; unread: number[]; unreadClaims: number[]; sightings: Sighting[] }> {
   const issues = await ledgerIssues(repo, api);
   const timelines = new Map<number, TimelineEvent[] | null>();
   const timeline = async (number: number): Promise<TimelineEvent[] | null> => {
@@ -749,8 +752,10 @@ export async function dailyLedger(repo: string, now: number, api: Api = githubAp
   };
   const states: { issue: LedgerIssue; openedAt: string; linked: boolean }[] = [];
   const taken = new Set<number>();
+  const unreadClaims: number[] = [];
   for (const issue of issues.filter((candidate) => candidate.state === "open")) {
     const read = await timeline(issue.number);
+    if (read === null) unreadClaims.push(issue.number);
     // an issue the workflow left open, or one whose reopening names no one, is no lane's claim: neither taken nor stale
     if (read === null || heldByLane(read) !== true) continue;
     taken.add(issue.number);
@@ -767,7 +772,7 @@ export async function dailyLedger(repo: string, now: number, api: Api = githubAp
     const merged = fixedAt(read, repo);
     if (merged !== null) fixes.set(item.issue, merged);
   }
-  return { stale: staleItems(states, now), fix: toFix(sightings, issues, now, fixes, taken), unread, sightings };
+  return { stale: staleItems(states, now), fix: toFix(sightings, issues, now, fixes, taken), unread, unreadClaims, sightings };
 }
 
 export interface ToFix {
@@ -809,10 +814,11 @@ export function toFix(sightings: readonly Sighting[], issues: readonly LedgerIss
 }
 
 /** The daily report, its rows cut until it fits MAX_REPORT characters, with what was left out counted. */
-export function reportBody(stale: readonly Stale[], groups: ReturnType<typeof weekGroups>, repo: string, days: number, until: string, soak: readonly SoakDay[] = [], fix: readonly ToFix[] = [], unread: readonly number[] = []): string {
+export function reportBody(stale: readonly Stale[], groups: ReturnType<typeof weekGroups>, repo: string, days: number, until: string, soak: readonly SoakDay[] = [], fix: readonly ToFix[] = [], unread: readonly number[] = [], unreadClaims: readonly number[] = []): string {
   const open = fix.filter((item) => item.fixedAt === null);
   const watched = fix.filter((item) => item.fixedAt !== null);
   const link = (issue: number | null): string => issue === null ? "-" : `[#${issue}](https://github.com/${repo}/issues/${issue})`;
+  const numbers = (list: readonly number[]): string => `${list.slice(0, MAX_UNREAD_SHOWN).map((number) => `#${number}`).join(", ")}${list.length > MAX_UNREAD_SHOWN ? ` and ${list.length - MAX_UNREAD_SHOWN} more` : ""}`;
   const render = (rows: number): string => {
     const table = (list: readonly Grouped[], head: string, other: string): string[] => list.length === 0 ? ["None."] : [
       `| ${head} | Sightings | Infra-suspect | ${other} |`, "|---|---:|---:|---|",
@@ -829,7 +835,7 @@ export function reportBody(stale: readonly Stale[], groups: ReturnType<typeof we
       "",
       ...(open.length === 0 ? ["None."] : ["| Issue | Test | Sightings | In merge queue runs | Owner | Taken |", "|---|---|---:|---:|---|---|", ...open.slice(0, rows).map((item) => `| ${link(item.issue)} | ${cell(item.test)} | ${item.sightings} | ${item.inQueue} | ${cell(item.owner)} | ${item.taken ? "yes" : "no"} |`)]),
       ...(open.length > rows ? ["", `${open.length - rows} more; \`bun scripts/flake-ledger.ts week\` lists every sighting.`] : []),
-      ...(unread.length > 0 ? ["", `Whether a fix merged could not be read for ${unread.slice(0, MAX_UNREAD_SHOWN).map((number) => `#${number}`).join(", ")}${unread.length > MAX_UNREAD_SHOWN ? ` and ${unread.length - MAX_UNREAD_SHOWN} more` : ""}: listed here until it can.`] : []),
+      ...(unread.length > 0 ? ["", `Whether a fix merged could not be read for ${numbers(unread)}: listed here until it can.`] : []),
       "",
       `### Fixed, watching: ${watched.length}`,
       "",
@@ -842,6 +848,7 @@ export function reportBody(stale: readonly Stale[], groups: ReturnType<typeof we
       "",
       ...(stale.length === 0 ? ["None."] : ["| Issue | Test | Owner | Open since |", "|---|---|---|---|", ...stale.slice(0, rows).map((item) => `| [#${item.number}](https://github.com/${repo}/issues/${item.number}) | ${cell(item.test)} | ${cell(item.owner)} | ${item.openedAt} |`)]),
       ...(stale.length > rows ? ["", `${stale.length - rows} more; the issues labelled \`${LEDGER_LABEL}\` list them all.`] : []),
+      ...(unreadClaims.length > 0 ? ["", `Who holds ${numbers(unreadClaims)} could not be read: a claim among them is not counted here.`] : []),
       "",
       `### The last ${days} days by test`,
       "",
@@ -953,8 +960,8 @@ async function main(): Promise<void> {
       const now = Date.now();
       const until = new Date(now).toISOString();
       const from = new Date(now - days * 86_400_000).toISOString();
-      const { stale, fix, unread, sightings } = await dailyLedger(repo, now);
-      const body = reportBody(stale, weekGroups(sightings, from, until), repo, days, until, soakDays(await soakRuns(repo, from), sightings, days, now), fix, unread);
+      const { stale, fix, unread, unreadClaims, sightings } = await dailyLedger(repo, now);
+      const body = reportBody(stale, weekGroups(sightings, from, until), repo, days, until, soakDays(await soakRuns(repo, from), sightings, days, now), fix, unread, unreadClaims);
       const open = await pages<{ number: number; title: string; user: { login: string } | null; pull_request?: unknown }>(githubApi, `repos/${repo}/issues?state=open&per_page=100&creator=${encodeURIComponent(BOT)}`);
       const report = open.filter((issue) => issue.pull_request === undefined && issue.title === REPORT_TITLE && issue.user?.login === BOT).map((issue) => issue.number).sort((a, b) => a - b)[0];
       if (dryRun) { console.log(`Would ${report === undefined ? "create" : `replace the body of #${report} with`}:\n${body}`); return; }

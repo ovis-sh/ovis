@@ -217,8 +217,9 @@ describe("the daily report's ledger", () => {
     const merged = new Date(Date.parse(AT) + 60_000).toISOString();
     gh.timelines.set(42, [{ event: "cross-referenced", created_at: merged, source: { issue: { state: "closed", repository_url: `https://api.github.com/repos/${REPO}`, pull_request: { merged_at: merged } } } }]);
     const warned: string[] = [];
-    const { stale, fix, unread } = await dailyLedger(REPO, Date.parse(AT) + 3_600_000, gh.api, (line) => warned.push(line));
+    const { stale, fix, unread, unreadClaims } = await dailyLedger(REPO, Date.parse(AT) + 3_600_000, gh.api, (line) => warned.push(line));
     expect(unread).toEqual([41]);
+    expect(unreadClaims).toEqual([41]);
     expect(stale).toEqual([]);
     expect(fix.map(({ issue, taken, fixedAt }) => [issue, taken, fixedAt])).toEqual([[41, false, null], [42, false, merged]]);
     expect(warned.join("\n")).toContain("the timeline of #41 could not be read");
