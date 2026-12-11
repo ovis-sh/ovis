@@ -174,7 +174,13 @@ export interface Verdict {
 
 export const GATES_FILE = "scripts/release-gates.json";
 type Half = { path: string; contains: string };
-export type Gate = { id: string; what: string; when: Half; requires: Half[] };
+/**
+ * `pending` names the issue whose pull request lands the rest, and the day it must have landed by: main may hold the
+ * first half alone until then, a release may not. Like a browser quarantine it ends at most PENDING_GATE_MAX_DAYS ahead,
+ * so a stalled rest fails main instead of hiding.
+ */
+export type Gate = { id: string; what: string; when: Half; requires: Half[]; pending?: { issue: number; until: string } };
+export const PENDING_GATE_MAX_DAYS = 30;
 
 /** Each gate whose `when` half the tree holds and whose `requires` halves it does not all hold, as one problem. */
 export function gateProblems(read: (path: string) => string | null, gates: readonly Gate[]): string[] {
@@ -186,14 +192,27 @@ export function gateProblems(read: (path: string) => string | null, gates: reado
   });
 }
 
+/** gateProblems as main must keep them: a pending gate's first half may wait there for its rest, until its end date. */
+export function treeGateProblems(read: (path: string) => string | null, gates: readonly Gate[], today = new Date().toISOString().slice(0, 10)): string[] {
+  const limit = new Date(Date.parse(`${today}T00:00:00Z`) + PENDING_GATE_MAX_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const ends = gates.flatMap(({ id, pending }) => {
+    if (pending === undefined) return [];
+    if (pending.until < today) return [`Release gate ${id}: pending on #${pending.issue} ran out after ${pending.until}. Land the rest, or move the date at most ${PENDING_GATE_MAX_DAYS} days ahead (${GATES_FILE}).`];
+    return pending.until > limit ? [`Release gate ${id}: pending until ${pending.until} is more than ${PENDING_GATE_MAX_DAYS} days ahead (${limit} at most).`] : [];
+  });
+  return [...ends, ...gateProblems(read, gates.filter((gate) => gate.pending === undefined))];
+}
+
 // a release candidate must carry its gates: a lost file would turn every gate off without a word
 const missingGates = (): never => { throw new Error(`${GATES_FILE} is missing: a release reads its cross-PR gates from it. Restore it (an empty list is {"gates": []}).`); };
 
 export function readGates(text: string): Gate[] {
   const gates = (JSON.parse(text) as { gates?: unknown }).gates;
   const half = (value: unknown): value is Half => !!value && typeof (value as Half).path === "string" && typeof (value as Half).contains === "string" && (value as Half).contains !== "";
-  if (!Array.isArray(gates) || !gates.every((gate) => gate && typeof gate.id === "string" && typeof gate.what === "string" && half(gate.when) && Array.isArray(gate.requires) && gate.requires.length > 0 && gate.requires.every(half))) {
-    throw new Error(`${GATES_FILE}: every gate needs an id, what, a when half and at least one requires half, each a path and a non-empty "contains"`);
+  const day = (value: unknown): boolean => typeof value === "string" && /^\d{4}-\d\d-\d\d$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
+  const pending = (value: unknown): boolean => value === undefined || (!!value && Number.isInteger((value as { issue: unknown }).issue) && (value as { issue: number }).issue > 0 && day((value as { until: unknown }).until) && Object.keys(value).length === 2);
+  if (!Array.isArray(gates) || !gates.every((gate) => gate && typeof gate.id === "string" && typeof gate.what === "string" && half(gate.when) && Array.isArray(gate.requires) && gate.requires.length > 0 && gate.requires.every(half) && pending(gate.pending))) {
+    throw new Error(`${GATES_FILE}: every gate needs an id, what, a when half and at least one requires half, each a path and a non-empty "contains"; a pending mark, if any, is { issue, until } with an issue number and a YYYY-MM-DD date`);
   }
   return gates as Gate[];
 }

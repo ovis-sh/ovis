@@ -1,5 +1,5 @@
 {
-  "about": "Release gates that span pull requests: when a release holds the `when` half, it must hold every `requires` half too. scripts/release-guards.ts checks them for every release.",
+  "about": "Release gates that span pull requests: when a release holds the `when` half, it must hold every `requires` half too. scripts/release-guards.ts checks them for every release. A gate marked `pending` ({ issue, until }: the issue whose pull request lands the rest, and a date at most 30 days ahead) may have its `when` half on main before the rest until that date; a release still refuses it, and the pull request that lands the rest drops the mark.",
   "gates": [
     {
       "id": "E-08",
@@ -20,6 +20,24 @@
         {
           "path": "apps/web/src/App.tsx",
           "contains": "<SecurityNotice "
+        }
+      ]
+    },
+    {
+      "id": "SSH-1",
+      "what": "The SSH bridge channel ships only with its hardening: the registry permission check proves a group-writable folder's group is the account's own through the shared harmless-groups rule.",
+      "pending": {
+        "issue": 6336,
+        "until": "2027-01-08"
+      },
+      "when": {
+        "path": "apps/host/services/machines/bridge-channel.ts",
+        "contains": "ovis-bridge-channel/1"
+      },
+      "requires": [
+        {
+          "path": "apps/host/services/machines/remote-host.ts",
+          "contains": "harmless-groups"
         }
       ]
     }
