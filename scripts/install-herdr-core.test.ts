@@ -10,7 +10,7 @@ import { fn, installerSandbox, ROOT } from "./install-sh.test-helpers.ts";
  * install-runtime-default.test.ts's.
  */
 
-const { pc, sh, cleanup } = installerSandbox(["say", "fail", "kill_tree", "bounded", "is_core", "core_dirs", "saved_setting", "find_core", "on_path", "herdr_here", "system_apps", "herdr_app_here", "ovis_plugin_here", "hc_pin", "pick_runtime", "core_settings", "xml_text", "unit_text", "core_service", "export_core_settings", "install_core", "install_core_binary", "path_advice"], "ovis-install-core-", ["BIN_DIR"]);
+const { pc, sh, cleanup } = installerSandbox(["say", "fail", "kill_tree", "bounded", "is_core", "core_dirs", "saved_setting", "find_core", "on_path", "herdr_here", "system_apps", "herdr_app_here", "ovis_plugin_here", "hc_pin", "pick_runtime", "reads_default_runtime", "core_settings", "xml_text", "unit_text", "core_service", "export_core_settings", "install_core", "install_core_binary", "path_advice"], "ovis-install-core-", ["BIN_DIR"]);
 afterAll(cleanup);
 
 const CORE = `[ "$1" = --version ] && echo "hc 0.1.17" || { echo "ran $*" >> "$(dirname "$0")/ran"; exit 1; }`;

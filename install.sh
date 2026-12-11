@@ -1410,6 +1410,16 @@ pick_runtime() {
   fi
 }
 
+# Whether the Ovis installed reads OVIS_DEFAULT_RUNTIME: one from before would pick herdr by itself on a PC with
+# herdr-core alone. Asked of what runs, as add_takes_account asks it: the release's server, or the checkout's source.
+reads_default_runtime() {
+  if [ "${binary:-0}" = 1 ]; then
+    grep -qa OVIS_DEFAULT_RUNTIME "$OVIS_HOME/bin/ovis-server" 2>/dev/null
+  else
+    grep -qs OVIS_DEFAULT_RUNTIME "${root:-$APP_DIR}/apps/host/herdr-core/runtime-choice.ts"
+  fi
+}
+
 # The settings file of Ovis on herdr-core (core_dirs), which its service hands apps/cli/plugin.ts as
 # HERDR_PLUGIN_CONFIG_DIR, so a herdr plugin's settings found later are not read in its place; owner-only,
 # as the token in it needs.
@@ -1428,10 +1438,10 @@ core_settings() {
   done
   # a last line without its newline would run into the new one
   if [ -s "$settings_dir/env" ] && [ -n "$(tail -c 1 "$settings_dir/env")" ]; then echo >>"$settings_dir/env"; fi
-  # OVIS_RUNTIME only where this run was told it: it locks Settings > Runtime. The installer's own pick is a default
-  # Settings changes (runtime-choice.ts recordedRuntime)
-  runtime_setting=OVIS_DEFAULT_RUNTIME
-  [ "${OVIS_RUNTIME:-}" != herdr-core ] || runtime_setting=OVIS_RUNTIME
+  # OVIS_RUNTIME only where this run was told it, or the Ovis installed reads no default: it locks Settings > Runtime.
+  # The installer's own pick is a default Settings changes (runtime-choice.ts recordedRuntime)
+  runtime_setting=OVIS_RUNTIME
+  if [ "${OVIS_RUNTIME:-}" != herdr-core ] && reads_default_runtime; then runtime_setting=OVIS_DEFAULT_RUNTIME; fi
   (umask 077 && printf '%s\n' "$runtime_setting=herdr-core" >>"$settings_dir/env")
   [ -z "${core:-}" ] || printf '%s\n' "OVIS_HC_BIN=$core" >>"$settings_dir/env"
   for settings_name in HC_SESSION HC_SOCKET; do

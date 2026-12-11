@@ -70,7 +70,8 @@ earlier Ovis plugin, the installer installs no herdr and links nothing into it. 
 `~/.local/bin` (checked against a pinned SHA-256, no sudo): Ovis runs on herdr-core, started at login by
 a user service (`ovis.service` with `systemctl --user` on Linux, the `sh.ovis.server` LaunchAgent on
 macOS), or started once and no service with `--no-service`. Its settings record herdr-core as a default
-(`OVIS_DEFAULT_RUNTIME`) that **Settings → Runtime** changes. `OVIS_RUNTIME=herdr` or
+(`OVIS_DEFAULT_RUNTIME`) that **Settings → Runtime** changes; an Ovis release from before that setting gets
+`OVIS_RUNTIME=herdr-core` instead, as before. `OVIS_RUNTIME=herdr` or
 `OVIS_RUNTIME=herdr-core` before `sh` picks the runtime instead, and Settings then leaves it as it is.
 Where herdr already runs Ovis, it adds no second one and says how to switch that one to herdr-core.
 
