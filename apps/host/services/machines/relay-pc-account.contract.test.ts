@@ -235,14 +235,18 @@ it("adds a PC of the account with nothing to approve, announces its watch row no
 }, 60_000);
 
 it("keeps a PC added on the account's word the account's: it shares usage, stays after B restarts, B stays listed, and it goes when B leaves the account", async () => {
-  const { aBase, b, bState, stopB, service, token, pc, admit } = await accountPcs();
+  const { a, aBase, b, bState, stopB, service, token, pc, admit } = await accountPcs();
   const started = await start(aBase, pc);
   await admit(started.body.key);
   const next = lines(await post(aBase, "pair", { ticket: started.body.ticket }));
   expect(await next()).toEqual({ waiting: true });
   const { machine } = await next();
-  // usage is shared with B over the row this Add wrote, by A's server signed in with that row's key
-  const usage = await fetch(`${aBase}/api/machines/${machine!.id}/usage/peer`, { method: "POST", headers: machineHeaders(aBase), body: JSON.stringify({ pc: "A", boot_id: "item2", accounts: [] }) });
+  // usage is shared with B as A's usage exchange does it (usage-peer.ts postSync): through the relay tunnel A holds to B,
+  // signed in with the key of the row this Add wrote
+  const endpoint = (a.context.services.core.machines as unknown as { machines: Map<string, { endpoint?: { url: string; token: string } }> }).machines.get(machine!.id)?.endpoint;
+  if (!endpoint) throw new Error("No tunnel to B on A");
+  const usage = await fetch(`${endpoint.url}/api/usage/peer`, { method: "POST", headers: { authorization: `Bearer ${endpoint.token}`, "content-type": "application/json", "x-herdr-machine": "1" },
+    body: JSON.stringify({ pc: "A", boot_id: "item2", accounts: [] }) });
   expect(usage.status).toBe(200);
   // on disk: a computer that watches, in the account that admitted it, approved by no device
   const rowOf = (dir: string) => { const registry = readDeviceRegistry(join(dir, "devices.json")); return registry.kind === "ok" ? registry.devices.find((device) => device.relay_public_key === started.body.key) : undefined; };
