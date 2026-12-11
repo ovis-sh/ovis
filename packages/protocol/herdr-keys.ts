@@ -297,10 +297,11 @@ function resolveKeys(keys: unknown, arrival: (chord: HerdrChord) => string | nul
     const arrived = arrival(chord);
     return arrived === null ? undefined : prefixArrivals.has(arrived) ? "prefix" : held.get(arrived);
   };
-  /** `chord`'s key held by `holder` in `held`, when it arrives at all */
-  const arrive = (held: Map<string, string>, chord: HerdrChord, holder: string) => {
+  /** `chord`'s key held by `holder` in `held`, when it arrives at all (whether it does) */
+  const arrive = (held: Map<string, string>, chord: HerdrChord, holder: string): boolean => {
     const arrived = arrival(chord);
     if (arrived !== null) held.set(arrived, holder);
+    return arrived !== null;
   };
   const takenAfterPrefix = new Map<string, string>();
   const takenDirect = new Map<string, string>();
@@ -334,10 +335,10 @@ function resolveKeys(keys: unknown, arrival: (chord: HerdrChord) => string | nul
         const holder = taken.get(id);
         if (holder !== undefined) { report(raw, "taken", holder); continue; }
         taken.set(id, field);
-        if (field === "command") commandChords.push({ prefixed: binding.prefixed, chord: item.chord });
         const first = arrivedHolder(arrived, item.chord);
         if (first !== undefined) { lost.push({ key: item.chord.key, holder: first }); continue; }
-        arrive(arrived, item.chord, field);
+        // a command holds the key its chord arrives as; one that never arrives holds none
+        if (arrive(arrived, item.chord, field) && field === "command") commandChords.push({ prefixed: binding.prefixed, chord: item.chord });
         chords.push(item);
       }
       if (field === "command") continue;
