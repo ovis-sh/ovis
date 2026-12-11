@@ -505,7 +505,7 @@
    takes the pointer. The grid's own background is the terminal's, so the frames over it let the backdrop show through
    (the viewport of a pane drawn this way is see-through too, terminal.ts paintViewport). */
 .pane-canvas > .ghostty-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.pane-canvas.has-backdrop .pane-frame { background: transparent; }
+.pane-canvas[data-backdrop] > .pane-frame[data-backdrop-pane] { background: transparent; }
 /* the backdrop draws the selection under the text itself (webgl/rows.ts): the DOM selection layer would sit over it */
 .pane-terminal[data-renderer-kind="webgl2"] .xterm-selection { visibility: hidden; }
 .pane-terminal .ghostty-text.is-mirror .ghostty-row { color: transparent; }
