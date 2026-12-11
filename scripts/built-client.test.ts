@@ -31,6 +31,7 @@ function checkout(): { root: string; runs: () => number } {
   writeFileSync(join(bin, "vite"), `#!/usr/bin/env node
 const fs = require("node:fs");
 fs.appendFileSync("node_modules/runs", "x");
+fs.writeFileSync("node_modules/argv", process.argv.slice(2).join(" "));
 if (process.env.FIXTURE_BUILD_FAILS) { console.error("vite: Transform failed in main.tsx"); process.exit(1); }
 const out = process.argv[process.argv.indexOf("--outDir") + 1];
 fs.mkdirSync(out + "/assets", { recursive: true });
@@ -136,6 +137,12 @@ describe("ensureBuiltClient", () => {
     const tmp = temp("ovis-built-client-tmp-");
     await expect(ensureBuiltClient("failing", { root, env: fixtureEnv({ FIXTURE_BUILD_FAILS: "1" }), tmp })).rejects.toThrow("vite: Transform failed in main.tsx");
     expect(readdirSync(tmp)).toEqual([]);
+  }, 60_000);
+
+  it("builds past vite's process lock, which two runs' builds in one checkout would meet though each writes a folder of its own", async () => {
+    const { root } = checkout();
+    await ensureBuiltClient("lockless", { root, env: fixtureEnv(), tmp: temp("ovis-built-client-tmp-") });
+    expect(readFileSync(join(root, "node_modules", "argv"), "utf8").split(" ")).toContain("--bypass-lock");
   }, 60_000);
 
   it("removes this run's folder when the process ends", () => {
