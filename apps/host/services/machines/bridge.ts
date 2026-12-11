@@ -270,7 +270,14 @@ export function registerBridge(port: number, token = randomBytes(32).toString("h
   const record = newOwnerRecord();
   let body = "";
   try {
-    // every write into the folder (the guard's, the registration's) goes into the very folders checked, still unchanged
+    // every write into the folder (the guard's, the registration's) goes into the very folders checked, still unchanged.
+    // Bound by that check, not by a handle: the guard's lock (withOwnerGuard), the registration's temporary file and its
+    // rename (writePrivateBytes), and close()'s removal of the registration and its lock each open their path by name
+    // again, so a folder swapped in the moment after stillChecked would take them. That window is accepted: once the
+    // check passed, the home folder, ~/.ovis and the bridges folder are this account's alone, none a link, and no other
+    // account may write to or delete in them (POSIX mode, macOS ACLs, the exact owner-only DACL on Windows), so only
+    // this account or root could swap one, and either already owns all that this folder protects. Binding each to a
+    // folder handle waits for openat and renameat in Bun.
     if (checked) stillChecked(checked);
     const registered = withOwnerGuard(path, () => {
       const now = readDescriptor(path);
