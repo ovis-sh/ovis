@@ -294,3 +294,53 @@ it.each<{ name: string; retyped: boolean; reattached: boolean }>([
     expect(socket.sent.slice(before)).toEqual(reattached ? [expect.objectContaining({ type: "attach", pane_id: pane, cols: 51, rows: 18, windows_fit: true })] : []);
   } finally { client.close(); }
 });
+
+it("tells an attached pane's viewers as its server last counted them, and unknown before a count, after the pane ends or is let go, and after a reconnect", () => {
+  const { client, socket } = opened();
+  try {
+    client.attach("w1:p1", 80, 24);
+    socket.receive(snapshot(["pane-viewers"]));
+    expect(client.viewers("w1:p1")).toBeNull();
+    socket.receive({ type: "pane-viewers", pane_id: "w1:p1", viewers: 1 });
+    socket.receive({ type: "pane-viewers", pane_id: "w9:p9", viewers: 3 });
+    expect([client.viewers("w1:p1"), client.viewers("w9:p9")]).toEqual([1, null]);
+    socket.receive({ type: "pane-viewers", pane_id: "w1:p1", viewers: 2 });
+    expect(client.viewers("w1:p1")).toBe(2);
+    socket.receive({ type: "pty-exit", pane_id: "w1:p1", code: 0 });
+    expect(client.viewers("w1:p1")).toBeNull();
+    client.attach("w1:p1", 80, 24);
+    socket.receive({ type: "pane-viewers", pane_id: "w1:p1", viewers: 2 });
+    client.attach("w1:p1", 80, 24);
+    expect(client.viewers("w1:p1")).toBeNull();
+    socket.receive({ type: "pane-viewers", pane_id: "w1:p1", viewers: 2 });
+    client.detach("w1:p1");
+    expect(client.viewers("w1:p1")).toBeNull();
+    client.attach("w1:p1", 80, 24);
+    socket.receive({ type: "pane-viewers", pane_id: "w1:p1", viewers: 2 });
+    socket.disconnect();
+    expect(client.viewers("w1:p1")).toBeNull();
+    client.connect();
+    const fresh = FakeSocket.last;
+    fresh.open();
+    fresh.receive(snapshot(["pane-viewers"]));
+    expect(client.viewers("w1:p1")).toBeNull();
+    fresh.receive({ type: "pane-viewers", pane_id: "w1:p1", viewers: 1 });
+    expect(client.viewers("w1:p1")).toBe(1);
+  } finally { client.close(); }
+});
+
+it("leaves a pane's viewers unknown on a server that does not list pane-viewers, and for a count that is not a whole number of viewers", () => {
+  const { client, socket } = opened();
+  try {
+    client.attach("w1:p1", 80, 24);
+    socket.receive(snapshot(["input-ready"]));
+    socket.receive({ type: "pane-viewers", pane_id: "w1:p1", viewers: 1 });
+    expect(client.viewers("w1:p1")).toBeNull();
+    socket.receive(snapshot(["pane-viewers"]));
+    socket.receive({ type: "pane-viewers", pane_id: "w1:p1", viewers: 2 });
+    for (const viewers of [0, -1, 1.5, "2", null]) {
+      socket.receive({ type: "pane-viewers", pane_id: "w1:p1", viewers });
+      expect(client.viewers("w1:p1")).toBeNull();
+    }
+  } finally { client.close(); }
+});

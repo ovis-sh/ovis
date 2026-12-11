@@ -170,6 +170,12 @@ const STEPS: readonly Step[] = [
     conn.watched.delete(message.pane_id);
   }),
   on(["pty-data"], (message, conn) => { conn.outputSeen.add(message.pane_id); }),
+  // a count read off the wire: anything but a whole number of at least this connection leaves the pane's unknown
+  on(["pane-viewers", "pty-exit"], (message, conn) => {
+    const viewers: unknown = message.type === "pane-viewers" ? message.viewers : undefined;
+    if (typeof viewers === "number" && Number.isSafeInteger(viewers) && viewers >= 1 && conn.attached.has(message.pane_id)) conn.viewers.set(message.pane_id, viewers);
+    else conn.viewers.delete(message.pane_id);
+  }),
   on(["input-ready", "pty-data"], (message, conn) => {
     if ((message.type === "input-ready" && message.ready !== false) || (message.type === "pty-data" && conn.featuresKnown && !conn.features.has("input-ready"))) {
       if (conn.attached.has(message.pane_id)) conn.inputReady.add(message.pane_id);

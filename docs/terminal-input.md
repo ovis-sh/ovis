@@ -99,6 +99,30 @@ that recovered meanwhile and is the current screen. Queued input still waits for
 write failure; the UI displays it outside the terminal stream. These are not acknowledgements
 that the application consumed individual keystrokes. Failed input is never automatically retried.
 
+## Viewer count
+
+A server advertising `pane-viewers` tells each connection attached to a pane how many Ovis
+connections have that pane attached on this PC: `{type:"pane-viewers", pane_id, viewers}`.
+Observers count, and so does the connection being told, so `viewers` is at least 1. A connection
+gets the frame each time it attaches (a second attach on the same connection included), and every
+attached connection gets it again whenever the number changes: another one attaches, detaches, or
+its connection closes, stalls or is revoked. A take-over changes nothing here, since it moves
+herdr's attach slot, not who watches through this PC. When the pane ends (`pty-exit`) its count
+ends with it.
+
+The count is only what this PC can see. A viewer outside Ovis (herdr's own window, `hc attach` in
+a terminal) and a `watch` view are not counted. A browser that reaches a pane through another PC
+is counted on the pane's own PC: that PC opens one connection to it per browser
+(`apps/host/services/machines/machine-relay.ts`) and passes its frames, the feature list among
+them, through unchanged. So the total over both PCs is the remote count less the forwarding
+connection, plus the one browser behind it, which is the remote count as told. A remote that does
+not list `pane-viewers` sends no count and the browser sees no such feature.
+
+The client keeps the last count per attached pane (`HerdrSocket.viewers`) and reads it as unknown
+(`null`) on a server without the feature, before the first count since its own attach, after
+`pty-exit` or a detach, and after a reconnect until the next count. A count that is not a whole
+number of at least 1 reads as unknown too.
+
 ## Native input methods
 
 Synthetic composition events exercise event handling, not a real Samsung, Gboard or iOS IME.

@@ -322,6 +322,7 @@ export class HerdrSocket {
 
   private endConnection(): void {
     this.conn.machineEventsOffered = null;
+    this.conn.viewers.clear();
     if (this.conn.submits.size > 0) this.trace.record("submit_disconnect", { pending: this.conn.submits.size }, true);
     if (this.conn.openedAt !== null && Date.now() - this.conn.openedAt >= STABLE_CONNECTION_MS) this.conn.retries = 0;
     if (this.conn.openedAt !== null) this.conn.lostAt = Date.now();
@@ -669,6 +670,7 @@ export class HerdrSocket {
   attach(paneId: string, cols: number, rows: number, keepSize = false, windowsFit = false): void {
     this.conn.outputSeen.delete(paneId);
     this.conn.inputReady.delete(paneId);
+    this.conn.viewers.delete(paneId);
     this.changeLease(paneId);
     this.conn.attached.set(paneId, { cols, rows, keepSize, releaseSizeOwed: !keepSize, windowsFit, announcementOwed: keepSize || this.conn.mode === "observe" });
     this.send({ type: "attach", pane_id: paneId, cols, rows, flow_control: "ack", compress: TERMINAL_ZSTD, ...(windowsFit ? { windows_fit: true } : {}), receipt_resume_id: receiptResumeId(), ...(keepSize ? { keep_size: true } : {}) });
@@ -713,9 +715,18 @@ export class HerdrSocket {
     return this.conn.attached.has(paneId);
   }
 
+  /**
+   * How many Ovis connections the pane's server counts on it, this one included; null when unknown: a server without
+   * `pane-viewers`, or no count yet since this connection attached the pane. A viewer outside Ovis is never counted.
+   */
+  viewers(paneId: string): number | null {
+    return this.conn.features.has("pane-viewers") ? this.conn.viewers.get(paneId) ?? null : null;
+  }
+
   detach(paneId: string): void {
     this.conn.outputSeen.delete(paneId);
     this.conn.inputReady.delete(paneId);
+    this.conn.viewers.delete(paneId);
     this.changeLease(paneId);
     this.conn.attached.delete(paneId);
     const stream = this.conn.zstdStreams.get(paneId);

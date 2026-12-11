@@ -871,7 +871,7 @@ it("publishes replacement core output before input-ready and includes it in a jo
   const peer = pane.viewer();
   await pane.join(peer);
 
-  expect(pane.client.frames.map((frame) => frame.type)).toEqual(["pty-data", "input-ready"]);
+  expect(pane.client.frames.map((frame) => frame.type)).toEqual(["pty-data", "input-ready", "pane-viewers"]);
   expect(coreOutput(peer.frames)[0]).toMatchObject({ replay: true });
   expect(coreOutput(peer.frames)[0]?.data).toEndWith("replacement screen");
 });

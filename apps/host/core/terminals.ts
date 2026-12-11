@@ -537,8 +537,29 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     else reconcileOutput(paneId);
   }
 
+  function memberOf(paneId: string, client: Client): boolean {
+    return attachments.get(paneId)?.clients.has(client) === true;
+  }
+
+  /**
+   * `pane-viewers` (docs/terminal-input.md): the pane's attachment's connections, observers and relayed browsers among
+   * them, told to `to` alone or to all of them. Told around attach and detach rather than inside them, which
+   * scripts/verify-attach-join.ts pins.
+   */
+  function tellViewers(paneId: string, to?: Client): void {
+    const attachment = attachments.get(paneId);
+    if (!attachment || attachment.clients.size === 0) return;
+    const frame: ServerMessage = { type: "pane-viewers", pane_id: paneId, viewers: attachment.clients.size };
+    if (to) send(to, frame);
+    else broadcastMessage(attachment.clients, frame);
+  }
+
   function detachClaimed(client: Client): void {
-    for (const paneId of client.data.attached.keys()) detach(paneId, client);
+    for (const paneId of client.data.attached.keys()) {
+      const member = memberOf(paneId, client);
+      detach(paneId, client);
+      if (member) tellViewers(paneId);
+    }
     for (const draining of drainingAttachments.values()) if (draining.owner === client) draining.process.kill();
   }
 
@@ -838,6 +859,21 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     },
   };
 
+  // a connection that joins tells every member the new count, one that attaches again is told it alone, one that leaves tells those left
+  const countedFrames = {
+    ...terminalFrames,
+    attach: async (client: Client, message: Frame<"attach">): Promise<void> => {
+      const member = memberOf(message.pane_id, client);
+      await terminalFrames.attach(client, message);
+      if (memberOf(message.pane_id, client)) tellViewers(message.pane_id, member ? client : undefined);
+    },
+    detach: (client: Client, message: Frame<"detach">): void => {
+      const member = memberOf(message.pane_id, client);
+      terminalFrames.detach(client, message);
+      if (member) tellViewers(message.pane_id);
+    },
+  };
+
   const views: ReadonlyMap<string, AttachmentView> = attachments;
-  return { attachments: views, conversations, notifyConversation, notifyConversationDelta, reconcileOutput, closeAttachment, closeAttachments, paneMoved, detachClaimed, dropClaims, releaseFit, sight, poke, drainOutput, terminalFrames };
+  return { attachments: views, conversations, notifyConversation, notifyConversationDelta, reconcileOutput, closeAttachment, closeAttachments, paneMoved, detachClaimed, dropClaims, releaseFit, sight, poke, drainOutput, terminalFrames: countedFrames };
 }

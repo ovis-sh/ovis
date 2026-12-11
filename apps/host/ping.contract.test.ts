@@ -2,42 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ServerMessage } from "../../packages/protocol/protocol.ts";
 import { MachineRelay } from "./services/machines/machine-relay.ts";
 import type { MachineManager } from "./services/machines/machines.ts";
 import { createServer, type ServerInstance } from "./index.ts";
-
-class FrameSocket {
-  readonly seen: ServerMessage[] = [];
-  private readonly waiters = new Set<() => void>();
-  readonly opened: Promise<void>;
-
-  constructor(readonly ws: WebSocket) {
-    ws.addEventListener("message", (event) => {
-      this.seen.push(JSON.parse(String(event.data)) as ServerMessage);
-      for (const waiter of this.waiters) waiter();
-    });
-    this.opened = new Promise((resolve, reject) => {
-      ws.addEventListener("open", () => resolve(), { once: true });
-      ws.addEventListener("error", () => reject(new Error("WebSocket failed")), { once: true });
-    });
-  }
-
-  next(predicate: (message: ServerMessage) => boolean, label: string, from = 0): Promise<ServerMessage> {
-    return new Promise((resolve, reject) => {
-      const check = () => {
-        const found = this.seen.slice(from).find(predicate);
-        if (!found) return;
-        this.waiters.delete(check); clearTimeout(timer); resolve(found);
-      };
-      const timer = setTimeout(() => { this.waiters.delete(check); reject(new Error(`${label} not received within 10s`)); }, 10_000);
-      this.waiters.add(check);
-      check();
-    });
-  }
-
-  send(message: unknown): void { this.ws.send(JSON.stringify(message)); }
-}
+import { FrameSocket } from "./server-test-helpers.ts";
 
 describe("WebSocket liveness ping", () => {
   const stateDir = mkdtempSync(join(tmpdir(), "ovis-ping-"));

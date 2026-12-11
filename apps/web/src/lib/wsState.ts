@@ -60,6 +60,8 @@ export class SocketState {
    */
   readonly zstdStreams = new Map<string, { stream: string; offset: number; next?: (base64: string, bytes: number) => string; retired?: true }>();
   readonly inputReady = new Set<string>();
+  /** per attached pane, the Ovis connections its server last said have it attached (`pane-viewers`), until this connection lets it go */
+  readonly viewers = new Map<string, number>();
   readonly leaseChanges = new Map<string, number>();
   roleChanges = 0;
   readonly attached = new Map<string, AttachState>();
