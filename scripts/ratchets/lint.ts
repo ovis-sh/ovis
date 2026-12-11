@@ -321,10 +321,10 @@ export function buildDeclarations(root: string = repo): void {
 
 /**
  * oxlint's diagnostics for `args` in the checkout at `root`, from a run that finished (readReport). A type-aware run
- * builds the declarations first (buildDeclarations).
+ * builds the declarations first (buildDeclarations), in a checkout that has a declaration build (tsconfig.build.json).
  */
 export function lintDiagnostics(args: readonly string[], root: string = repo): Diagnostic[] {
-  if (args.includes("--type-aware")) buildDeclarations(root);
+  if (args.includes("--type-aware") && existsSync(join(root, "tsconfig.build.json"))) buildDeclarations(root);
   return readReport(oxlint([...args, "--format", "json"], root));
 }
 
