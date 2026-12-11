@@ -79,7 +79,7 @@ function fakeCore() {
 }
 
 /** a server of its own (state folder, journal of its moves `own`) on the shared core; `busy` holds a move at waiting */
-function world(shared: ReturnType<typeof fakeCore>, own: string[] = ["m1"], options: { busy?: boolean; lock?: string } = {}) {
+function world(shared: ReturnType<typeof fakeCore>, own: string[] = ["m1"], options: { busy?: boolean; lock?: string; realCore?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "ovis-runtime-move-previous-"));
   roots.push(root);
   const stateDir = join(root, "state");
@@ -93,7 +93,7 @@ function world(shared: ReturnType<typeof fakeCore>, own: string[] = ["m1"], opti
     stateDir, port: 0, serving: () => "herdr", facts: () => facts, stores: {}, holdsPending: () => false,
     lane: (_pane, task) => Promise.resolve(task()), settleAfterTyping: async () => {}, inputEmpty: async () => null,
     switchRuntime: () => null, accepted: () => true, switching: () => false, lock: { path: options.lock ?? join(root, "runtime-move.sock") },
-    previousCore: shared.core,
+    ...(options.realCore ? {} : { previousCore: shared.core }),
     destination: async (_state, id) => { built.push(id); throw new Error("this test builds nothing"); },
     stopDeps: {
       snapshot: async () => snapshot,
@@ -254,6 +254,24 @@ it("refuses a move while herdr-core cannot be asked, says so, and moves once it 
   expect((await read()).previous).toBeUndefined();
   expect(await service.start(answer.plan.revision)).toBeNull();
   expect((await read()).status.state).toBe("waiting");
+});
+
+// as `bun run check` runs every lane: a test session, and no herdr-core program on the runner
+it("takes no herdr-core program on this PC for none, where its default core would be refused, and the move starts", async () => {
+  const names = ["OVIS_HC_BIN", "HERDR_TEST_SESSION", "OVIS_HC_ENV", "HC_SOCKET", "HC_SESSION"] as const;
+  const before = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  process.env["OVIS_HC_BIN"] = "/nonexistent/herdr-core";
+  process.env["HERDR_TEST_SESSION"] = "ovis-test-no-hc";
+  for (const name of ["OVIS_HC_ENV", "HC_SOCKET", "HC_SESSION"] as const) delete process.env[name];
+  try {
+    const { service, read } = world(fakeCore(), ["m1"], { busy: true, realCore: true });
+    const answer = await read();
+    expect(await service.start(answer.plan.revision)).toBeNull();
+    expect(answer.previous).toBeUndefined();
+    expect((await read()).status.state).toBe("waiting");
+  } finally {
+    for (const name of names) { if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name]; }
+  }
 });
 
 it("takes a herdr-core that does not run for none, and moves", async () => {
