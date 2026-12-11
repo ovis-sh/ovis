@@ -61,19 +61,22 @@ export interface EnsureClientOptions {
 
 /**
  * The web client this run's servers serve, ready before the script starts a test session, a server or a browser, after
- * refusing on a PC marked no-heavy-here. A client named to the run through OVIS_ASSETS (CI's dist/, built just before by
- * `check run --build`; the one ci-browser-parallel.ts prepares for its workers; a deploy) is served as it is when it is
- * complete, and refused, never written, when it is not. Otherwise no dist/ is taken on trust, whatever it holds: the
- * client is built once per process into a folder of the run's, removed when the process ends, and the checkout's dist/
- * is never written. Throws the build's own output when it fails.
+ * refusing on a PC marked no-heavy-here. A client named to the run is served as it is when it is complete, and refused,
+ * never written, when it is not: OVIS_TEST_CLIENT_DIR, the dist/ a run built for its browser scripts (check.ts, `bun run
+ * test:ui`, ci-browser-parallel.ts for its workers), read by this alone, then OVIS_ASSETS, where the server is told its
+ * install is. Otherwise no dist/ is taken on trust, whatever it holds: the client is built once per process into a
+ * folder of the run's, removed when the process ends, and the checkout's dist/ is never written. Throws the build's own
+ * output when it fails.
  */
 export function ensureBuiltClient(what: string, options: EnsureClientOptions = {}): Promise<string> {
   refuseHeavyHere(what);
   const root = resolve(options.root ?? repo);
   const env = options.env ?? process.env;
-  if (env["OVIS_ASSETS"]) {
-    const named = resolve(assetsRoot(env, root), "dist");
-    if (!completeClient(named)) return Promise.reject(new Error(`${what}: OVIS_ASSETS names ${named}, which holds no complete web client; this run never writes a folder it is named. Build that one, or unset OVIS_ASSETS.`));
+  const given = env["OVIS_TEST_CLIENT_DIR"] ? ["OVIS_TEST_CLIENT_DIR", resolve(env["OVIS_TEST_CLIENT_DIR"])] as const
+    : env["OVIS_ASSETS"] ? ["OVIS_ASSETS", resolve(assetsRoot(env, root), "dist")] as const : null;
+  if (given !== null) {
+    const [variable, named] = given;
+    if (!completeClient(named)) return Promise.reject(new Error(`${what}: ${variable} names ${named}, which holds no complete web client; this run never writes a folder it is named. Build that one, or unset ${variable}.`));
     built.set(root, named);
     return Promise.resolve(named);
   }

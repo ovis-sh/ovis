@@ -66,6 +66,15 @@ export function plan(args: readonly string[]): { fast: boolean; lanes: Lane[]; c
   return { fast: (full || args.includes("fast")) && !concurrent, lanes, command: null, build: false, concurrent };
 }
 
+/**
+ * The environment of a command or lane that runs once this run has built dist/: its browser scripts serve that build
+ * (scripts/built-client.ts) through OVIS_TEST_CLIENT_DIR, which they alone read, so none builds its own. OVIS_ASSETS,
+ * where a server is told its install is, stays what it was: a command may start an install of its own.
+ */
+export function withBuiltClient(env: Record<string, string | undefined>, cwd: string): Record<string, string | undefined> {
+  return { ...env, OVIS_TEST_CLIENT_DIR: env["OVIS_TEST_CLIENT_DIR"] ?? join(cwd, "dist") };
+}
+
 export function needsLock(todo: ReturnType<typeof plan>): boolean {
   return todo.lanes.length > 0 || todo.command !== null || todo.concurrent;
 }
@@ -1280,7 +1289,7 @@ export async function main(groupSeams: GroupSeams & {
         return unitStep.status === "success" ? 0 : exitCode || 1;
       })();
 
-      const lanesCode = await run("lanes", [bun, "scripts/ci-lanes.ts", ...todo.lanes.map((lane) => `${lane}=${LANES[lane]}`)], env);
+      const lanesCode = await run("lanes", [bun, "scripts/ci-lanes.ts", ...todo.lanes.map((lane) => `${lane}=${LANES[lane]}`)], withBuiltClient(env, cwd));
       const unitCode = await concurrentUnitFinished;
       code = unitCode !== 0 ? unitCode : lanesCode;
     }
@@ -1305,15 +1314,12 @@ export async function main(groupSeams: GroupSeams & {
       console.log(`\ncheck: herdr session ${env["HERDR_TEST_SESSION"]}, config and state in ${isolation.dir}`);
       if (todo.command) {
         if (todo.build) code = await build(env);
-        // the command's browser scripts serve the dist/ just built (scripts/built-client.ts), not one of their own
-        if (todo.build && code === 0) env["OVIS_ASSETS"] ??= cwd;
-        if (code === 0 && !ending) code = await run("run", todo.command, env);
+        if (code === 0 && !ending) code = await run("run", todo.command, todo.build ? withBuiltClient(env, cwd) : env);
       }
       else {
         // the browser scripts serve dist/, and the fast steps have built it already
         if (!todo.fast) code = await build(env);
-        if (code === 0) env["OVIS_ASSETS"] ??= cwd;
-        if (code === 0) code = await run("lanes", [bun, "scripts/ci-lanes.ts", ...todo.lanes.map((lane) => `${lane}=${LANES[lane]}`)], env);
+        if (code === 0) code = await run("lanes", [bun, "scripts/ci-lanes.ts", ...todo.lanes.map((lane) => `${lane}=${LANES[lane]}`)], withBuiltClient(env, cwd));
       }
     }
   } catch (error) {
