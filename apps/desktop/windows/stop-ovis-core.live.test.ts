@@ -30,7 +30,7 @@ function install(record = true): { data: string; config: string; asked: string }
 
 /** hc's side of a connection: the hello answered in one plain line, then framed JSON-RPC; each method is logged */
 const CORE = `
-const [pipe, asked] = process.argv.slice(1);
+const [pipe, asked, mode] = process.argv.slice(1);
 const fs = require("fs");
 const frame = (body) => { const data = Buffer.from(JSON.stringify(body)); const head = Buffer.alloc(9); head.writeUInt32LE(0, 0); head[4] = 0; head.writeUInt32LE(data.length, 5); return Buffer.concat([head, data]); };
 require("net").createServer((socket) => {
@@ -42,7 +42,10 @@ require("net").createServer((socket) => {
       if (end === -1) return;
       framed = true;
       buffer = buffer.subarray(end + 1);
-      socket.write(JSON.stringify({ jsonrpc: "2.0", id: 0, result: { generation: 1, framed: true, version: "0.1.23", core: { id: "c", name: "c" }, methods: ["server.stop"], features: [] } }) + "\\n");
+      const hello = JSON.stringify({ jsonrpc: "2.0", id: mode === "wrong-id" ? 5 : 0, result: { generation: 1, framed: true, version: "0.1.23", core: { id: "c", name: "c" }, methods: ["server.stop"], features: [] } }) + "\\n";
+      // a core that answers a byte at a time, each well within any one read's limit, the whole far past it
+      if (mode === "dribble") { let at = 0; const timer = setInterval(() => { if (at >= hello.length || socket.destroyed) { clearInterval(timer); return; } socket.write(hello[at++]); }, 1000); return; }
+      socket.write(hello);
     }
     while (buffer.length >= 9 && buffer.length >= 9 + buffer.readUInt32LE(5)) {
       const message = JSON.parse(buffer.subarray(9, 9 + buffer.readUInt32LE(5)).toString());
@@ -56,8 +59,8 @@ require("net").createServer((socket) => {
 `;
 
 /** a stand-in core on the app's pipe with `env` of its own, until the test ends */
-async function serving(asked: string, env: Record<string, string>): Promise<void> {
-  const server = Bun.spawn([process.execPath, "-e", CORE, pipe, asked], {
+async function serving(asked: string, env: Record<string, string>, mode = "plain"): Promise<void> {
+  const server = Bun.spawn([process.execPath, "-e", CORE, pipe, asked, mode], {
     env: { SystemRoot: process.env["SystemRoot"] ?? "C:\\Windows", USERNAME: process.env["USERNAME"] ?? "", USERPROFILE: process.env["USERPROFILE"] ?? "", ...env },
     stdin: "ignore", stdout: "pipe", stderr: "inherit",
   });
@@ -94,6 +97,24 @@ describe.skipIf(process.platform !== "win32")("removing the app on Windows, agai
 
     expect({ exit: removed.exit, asked: askedOf(place.asked) }).toEqual({ exit: 0, asked: ["server.stop"] });
     expect(removed.out).toContain("is stopped");
+  }, 90_000);
+
+  it("asks for no stop when the core's hello does not answer the hello it was sent", async () => {
+    const place = install();
+    await serving(place.asked, { HC_SESSION: session, HC_SOCKET: pipe }, "wrong-id");
+
+    const removed = await uninstall(place);
+
+    expect({ exit: removed.exit, asked: askedOf(place.asked) }).toEqual({ exit: 0, asked: [] });
+  }, 90_000);
+
+  it("gives up on a core whose hello never completes in time, asking it nothing", async () => {
+    const place = install();
+    await serving(place.asked, { HC_SESSION: session, HC_SOCKET: pipe }, "dribble");
+
+    const removed = await uninstall(place);
+
+    expect({ exit: removed.exit, asked: askedOf(place.asked) }).toEqual({ exit: 0, asked: [] });
   }, 90_000);
 
   it("asks nothing of the server on the app's own pipe when the install records no session, and ends cleanly", async () => {
