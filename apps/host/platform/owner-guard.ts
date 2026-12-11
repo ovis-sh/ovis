@@ -225,7 +225,7 @@ function identityAt(calls: WindowsGuardCalls, dir: string): string | null {
  * looked up again, never through a reparse point), and LockFileEx-locked `shared` or `exclusive`. The release lets go
  * of the lock, the file and the folder, in that order; a failure is reported with any earlier one.
  */
-export function holdInFolder(dir: string, name: string, kind: "shared" | "exclusive"): () => void {
+export function holdInFolder(dir: string, name: string, kind: "shared" | "exclusive"): HeldInFolder {
   const calls = windowsCalls();
   const pin = pinFolder(dir);
   const path = join(dir, name);
@@ -252,13 +252,16 @@ export function holdInFolder(dir: string, name: string, kind: "shared" | "exclus
     try { release(); } catch (error) { left = `; ${describeError(error)}`; }
     return unpinAfter(new OwnerGuardMoved(`${dir} is no longer the folder that was checked and held${left}`));
   }
-  return () => {
+  return Object.assign(() => {
     let first: unknown = null;
     try { release(); } catch (error) { first = error; }
     try { pin(); } catch (error) { throw first === null ? error : new OwnerGuardReleaseFailed(`${describeError(first)}; ${describeError(error)}`); }
     if (first !== null) throw first;
-  };
+  }, { heldAt: (path: string) => identityAt(calls, path) === pin.identity });
 }
+
+/** A hold holdInFolder took, called to let go of it; `heldAt` tells whether `path` names the folder it holds now. */
+export interface HeldInFolder { (): void; heldAt(path: string): boolean }
 
 export function guardPath(lockPath: string): string { return `${lockPath}.guard`; }
 

@@ -1,6 +1,6 @@
 import { accessSync, chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
-import { type HeldFolder, holdFolderForLife, holdInFolder, OwnerGuardBusy, OwnerGuardMoved, OwnerGuardUnavailable } from "./owner-guard.ts";
+import { type HeldFolder, type HeldInFolder, holdFolderForLife, holdInFolder, OwnerGuardBusy, OwnerGuardMoved, OwnerGuardUnavailable } from "./owner-guard.ts";
 
 /** on Windows, the file whose lock says which server serves herdr-core from a state folder */
 const STATE_OWNER = "herdr-core.own";
@@ -91,7 +91,7 @@ export function holdStateFolder(stateDir: string, platform: NodeJS.Platform = pr
 }
 
 /** A hold on a state folder (holdStateFolder), called to let go of it: on POSIX the folder it holds (HeldFolder). */
-export type StateFolderHold = (() => void) & Partial<HeldFolder>;
+export type StateFolderHold = (() => void) & Partial<HeldFolder> & Partial<Pick<HeldInFolder, "heldAt">>;
 
 /**
  * Refuses unless the folder a POSIX hold opened is this account's and is the one at `stateDir` at the time of this
@@ -112,7 +112,7 @@ function refuseUnlessHeld(stateDir: string, held: Pick<HeldFolder, "dev" | "ino"
  * `exclusive` for herdr-core and `shared` for a server serving herdr, so the two keep each other out and servers
  * serving herdr share it.
  */
-function holdOnWindows(stateDir: string, kind: "shared" | "exclusive"): () => void {
+function holdOnWindows(stateDir: string, kind: "shared" | "exclusive"): HeldInFolder {
   const held = join(stateDir, STATE_OWNER);
   try { return holdInFolder(stateDir, STATE_OWNER, kind); }
   catch (error) {
@@ -136,7 +136,11 @@ export function claimStateFolder(stateDir: string, { heldHere }: { heldHere: Sta
   if (heldHere === false && lstatSync(stateDir, { throwIfNoEntry: false }) === undefined) mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   if (lstatSync(stateDir, { throwIfNoEntry: false }) === undefined) throw new StateFolderRefusal(`the state directory changed while it was checked: ${stateDir} is no longer there. Start Ovis again, and keep other programs from moving that folder`);
   refuseStateFolderEntry(stateDir, platform);
-  if (platform === "win32" && heldHere !== false) return () => {};
+  // on Windows this server's own herdr-core hold stands for it only while the path names the pinned folder it holds
+  if (platform === "win32" && heldHere !== false) {
+    if (heldHere.heldAt?.(stateDir) !== true) throw new StateFolderRefusal(`the state directory was moved or replaced while Ovis started (${stateDir}). Start Ovis again, and keep other programs from moving that folder or the folders above it`);
+    return () => {};
+  }
   // this server's own herdr-core hold stands for it only while the folder at the path is the one it holds
   if (heldHere !== false) {
     if (heldHere.dev === undefined || heldHere.ino === undefined || heldHere.uid === undefined) throw new StateFolderRefusal(`the state directory ${stateDir} has no hold of this server's to check it against`);
