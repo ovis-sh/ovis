@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { saveRuntime } from "./herdr-core/runtime-file.ts";
 import { launcherPaths } from "./services/updates/launcher-bin.ts";
@@ -267,6 +267,20 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("the launch 
   const [code, stdout, stderr] = await Promise.all([plan.exited, new Response(plan.stdout).text(), new Response(plan.stderr).text()]);
   expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
   expect(JSON.parse(stdout.trim().split("\n").at(-1)!)).toMatchObject({ env: { OVIS_STATE_DIR: state } });
+  // repaired so its lease could be tried, as the server's start repairs it
+  expect(statSync(state).mode & 0o777).toBe(0o700);
+}, 90_000);
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("the launch plan exits, writing nothing, when another Ovis serving herdr-core holds a state folder of the owner's it may not read", async () => {
+  const { env, state } = pc();
+  mkdirSync(state, { mode: 0o700 });
+  await holding(state);
+  chmodSync(state, 0o300);
+  cleanup = ((then) => () => { chmodSync(state, 0o700); then(); })(cleanup);
+  const run = await starting([process.execPath, join(import.meta.dir, "launch-plan.ts")], { ...env, PATH: `${env.PATH}:/usr/bin:/bin` }, state);
+  chmodSync(state, 0o700);
+  expect({ code: run.code, entries: readdirSync(state) }).toEqual({ code: 1, entries: [] });
+  expect(run.stderr).toContain("Another Ovis owns this state directory");
 }, 90_000);
 
 it.skipIf(process.platform === "win32")("lets two servers that serve herdr share one state folder", async () => {
