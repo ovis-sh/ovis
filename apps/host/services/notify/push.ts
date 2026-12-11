@@ -496,7 +496,7 @@ export function createPushService(options: PushServiceOptions): PushService {
     const present = new Set(panes.map((pane) => paneStorageId(machineId, pane.pane_id)));
     const newerKeys = new Set([...newer].map((paneId) => paneStorageId(machineId, paneId)));
     const remotePrefix = `remote:${encodeURIComponent(machineId)}:`;
-    const onThisPc = (key: string): boolean => machineId === "local" ? !key.startsWith("remote:") : key.startsWith(remotePrefix);
+    const onThisPc = (key: string): boolean => machineId === "local" ? !key.startsWith("remote:") && !key.startsWith("fap:") : key.startsWith(remotePrefix);
     for (const key of [...lastStatus.keys()]) {
       if (onThisPc(key) && !present.has(key) && !newerKeys.has(key)) forget(key);
     }
@@ -800,9 +800,9 @@ export function createPushService(options: PushServiceOptions): PushService {
     },
 
     resetLocal() {
-      for (const entry of unsent) if (entry.machineId === "local") { entry.silenced = true; entry.cancel(); }
+      for (const entry of unsent) if (entry.machineId === "local" && !entry.paneId.startsWith("fap:")) { entry.silenced = true; entry.cancel(); }
       for (const store of [lastStatus, lastReported, titles, windows, workspaces, kinds, turnStart, turnWorked, waiting, changes, epochs, hooked]) {
-        for (const key of store.keys()) if (!key.startsWith("remote:")) store.delete(key);
+        for (const key of store.keys()) if (!key.startsWith("remote:") && !key.startsWith("fap:")) store.delete(key);
       }
     },
 

@@ -28,6 +28,9 @@ export const TAB_LABEL = "herdr.tab";
 export const WORKSPACE_NAME_LABEL = "ovis.workspace";
 export const TAB_NAME_LABEL = "ovis.tab";
 export const PANE_NAME_LABEL = "ovis.pane";
+export const FAP_OWNER_ONLY_LABEL = "ovis.fap_owner_only";
+export const FAP_THREAD_LABEL = "ovis.fap_thread";
+export const FAP_HANDOFF_MODE_LABEL = "ovis.handoff_mode";
 export { SEEN_LABEL, seenTurnOf } from "../protocol/attention.ts";
 
 /**
@@ -393,11 +396,16 @@ function paneOf(terminal: HcTerminal, workspaceId: string, tabId: string, shown:
   const cwd = terminal.foreground?.cwd ?? terminal.cwd;
   const session = sessionOf?.(terminal) ?? null;
   const time = coreStatusTime(terminal.status, terminal.status_ms);
+  const fapThread = terminal.labels?.[FAP_THREAD_LABEL];
+  const fapHandoffMode = terminal.labels?.[FAP_HANDOFF_MODE_LABEL];
   return {
     ...(time ? { core_status_time: time } : {}),
     ...(session ? { agent_session: session } : {}),
     ...(terminal.parent && terminal.parent !== terminal.address && shown.has(terminal.parent) ? { parent_pane_id: terminal.parent } : {}),
     ...(terminal.labels?.[SPACE_LABEL] === workspaceId && terminal.labels?.[TAB_LABEL] === tabId ? {} : { own_tab: true as const }),
+    ...(terminal.labels?.[FAP_OWNER_ONLY_LABEL] === "1" ? { fap_owner_only: true as const } : {}),
+    ...(fapThread ? { fap_thread: fapThread } : {}),
+    ...(fapHandoffMode ? { fap_handoff_mode: fapHandoffMode } : {}),
     ...reportedFacts(terminal.status),
     pane_id: terminal.address,
     terminal_id: terminal.address,

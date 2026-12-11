@@ -114,10 +114,15 @@ const stateDir = mkdtempSync(join(tmpdir(), "ovis-dispatch-table-"));
 const TOKEN = "dispatch-table-token";
 let app: ReturnType<typeof createServer>;
 let origin = "";
+let watchToken = "";
 
 beforeAll(() => {
   app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: TOKEN, tailscaleOwner: null, machines: true, sidecar: false, accountService: { url: "off" } });
   origin = `http://127.0.0.1:${app.port}`;
+  const watching = app.context.services.devices.pair(app.context.services.devices.startPairing().code, "Watch", "watch");
+  if (watching === null) throw new Error("watch device did not pair");
+  app.context.services.devices.match(watching.token);
+  watchToken = watching.token;
   for (const [module, name] of [
     [machineApi, "handleMachineRequest"], [auth, "handleAuthRequest"], [pendingRoutes, "handlePendingRequest"],
     [joinNotices, "handleJoinSeen"], [tailnetNodes, "handleTailnetNodeRequest"], [deviceRequests, "handleDeviceRequest"],
@@ -134,6 +139,8 @@ beforeAll(() => {
     called("handleFapSocket", []);
     return upgrade({}) ? undefined : answer();
   }) as never);
+  answering(fapRoutes, "handleFapHandoffTerminal");
+  answering(fapRoutes, "handleFapReleaseHandoff");
   answering(bridge, "bridgeIdentity", async () => ({ pinned: true }));
   answering(herdrDiscovery, "discoverHerdrSessions", async () => []);
   answering(tailscale, "remoteAccess", async () => ({ pinned: true }));
@@ -171,7 +178,7 @@ afterAll(async () => {
  * upgrade is taken. remote-files: the owner of a server whose panes' files are on another machine. pending: the owner,
  * with key approvals waiting for this PC's screen. machine: the machine profile's owner socket.
  */
-type Caller = "owner" | "anon" | "bridge" | "foreign" | "upgraded" | "remote-files" | "pending" | "machine";
+type Caller = "owner" | "watch" | "anon" | "bridge" | "foreign" | "upgraded" | "remote-files" | "pending" | "machine";
 async function row(caller: Caller, method: string, path: string): Promise<string> {
   trace = [];
   asked = new URL(path, origin).pathname;
@@ -191,7 +198,7 @@ async function row(caller: Caller, method: string, path: string): Promise<string
   };
   // the owner's socket of the machine profile lets in only a request whose Host is exactly localhost
   const host = caller === "machine" ? "localhost" : new URL(origin).host;
-  const credential: Record<string, string> = caller === "anon" || caller === "machine" ? {} : { authorization: `Bearer ${caller === "bridge" ? services.bridgeToken : TOKEN}` };
+  const credential: Record<string, string> = caller === "anon" || caller === "machine" ? {} : caller === "watch" ? { authorization: `Device ${watchToken}` } : { authorization: `Bearer ${caller === "bridge" ? services.bridgeToken : TOKEN}` };
   // the machine profile's owner reads as a browser's same-origin GET does, with no Origin
   const pageOrigin: Record<string, string> = caller === "machine" ? {} : { origin: caller === "foreign" ? "https://elsewhere.example" : origin };
   const headers: Record<string, string> = { host, ...pageOrigin, "x-herdr-machine": "1", "content-type": "application/json", ...credential };
@@ -226,10 +233,17 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["owner", "GET", "/api/machines/local/session"],
   ["owner", "GET", "/api/machines/local/pane/snapshot"],
   ["owner", "GET", "/api/machines/local/agents"],
+  ["owner", "POST", "/api/machines/local/fap/handoff-terminal"],
+  ["owner", "POST", "/api/machines/local/fap/release-handoff"],
   ["owner", "GET", "/api/machines/local/unknown"],
   ["owner", "GET", "/ws"],
   ["owner", "GET", "/ws?machine_id=m1"],
   ["owner", "GET", "/ws/fap"],
+  ["watch", "GET", "/ws/fap"],
+  ["owner", "POST", "/api/fap/handoff-terminal"],
+  ["owner", "POST", "/api/fap/release-handoff"],
+  ["watch", "POST", "/api/fap/handoff-terminal"],
+  ["watch", "POST", "/api/fap/release-handoff"],
   // sign-in, devices, updates, Portal, the account and the relay
   ["owner", "GET", "/api/auth"],
   ["owner", "DELETE", "/api/auth"],
@@ -325,12 +339,18 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["bridge", "POST", "/api/runtime/move/install"],
   ["bridge", "GET", "/api/preferences"],
   ["bridge", "GET", "/ws"],
+  ["bridge", "GET", "/ws/fap"],
+  ["bridge", "POST", "/api/fap/handoff-terminal"],
+  ["bridge", "POST", "/api/fap/release-handoff"],
   ["upgraded", "GET", "/ws"],
   ["upgraded", "GET", "/ws/fap"],
   ["remote-files", "GET", "/api/fs/file"],
   ["remote-files", "GET", "/api/workspace/diff/x"],
   ["remote-files", "GET", "/api/pane/files"],
   ["remote-files", "GET", "/api/session"],
+  ["remote-files", "GET", "/ws/fap"],
+  ["remote-files", "POST", "/api/fap/handoff-terminal"],
+  ["remote-files", "POST", "/api/fap/release-handoff"],
   ["pending", "GET", "/api/devices/pending"],
   ["pending", "POST", "/api/devices/pending/abc"],
   ["machine", "GET", "/api/health"],
@@ -369,10 +389,17 @@ const EXPECTED: readonly string[] = [
   "owner GET /api/machines/local/session => 500 /api/session timeout(60) core.clientSnapshot",
   "owner GET /api/machines/local/pane/snapshot => 404 unmatched timeout(60) handleAgentsRequest(/api/pane/snapshot) agentInstaller.handle(/api/pane/snapshot) handleAgentCatalogRequest(/api/pane/snapshot) handleIntegrationsRequest(/api/pane/snapshot) handleFileRequest(/api/pane/snapshot,/api/pane/snapshot) handleWorkspaceRequest(/api/pane/snapshot,/api/pane/snapshot) handlePluginRequest(/api/pane/snapshot,/api/pane/snapshot) handlePaneRequest(/api/pane/snapshot,/api/pane/snapshot) handleTasksRequest(/api/pane/snapshot,/api/pane/snapshot) handlePlanRequest(/api/pane/snapshot,/api/pane/snapshot) handleArtifactsRequest(/api/pane/snapshot,/api/pane/snapshot) handleBtwRequest(/api/pane/snapshot,/api/pane/snapshot) handleSideQuestionRequest(/api/pane/snapshot) timeout(7) handlePaneModelRequest(/api/pane/snapshot,/api/pane/snapshot)",
   "owner GET /api/machines/local/agents => 299 unmatched timeout(60) handleAgentsRequest(/api/agents)",
+  "owner POST /api/machines/local/fap/handoff-terminal => 299 /api/fap/handoff-terminal timeout(60) handleFapHandoffTerminal",
+  "owner POST /api/machines/local/fap/release-handoff => 299 /api/fap/release-handoff timeout(60) handleFapReleaseHandoff",
   "owner GET /api/machines/local/unknown => 400 unmatched timeout(60)",
   "owner GET /ws => 426 /ws upgrade",
   "owner GET /ws?machine_id=m1 => 503 /ws",
   "owner GET /ws/fap => 299 /ws/fap handleFapSocket upgrade",
+  "watch GET /ws/fap => 299 /ws/fap handleFapSocket upgrade",
+  "owner POST /api/fap/handoff-terminal => 299 /api/fap/handoff-terminal timeout(60) handleFapHandoffTerminal",
+  "owner POST /api/fap/release-handoff => 299 /api/fap/release-handoff timeout(60) handleFapReleaseHandoff",
+  "watch POST /api/fap/handoff-terminal => 403 watch-refusal",
+  "watch POST /api/fap/release-handoff => 403 watch-refusal",
   "owner GET /api/auth => 299 /api/auth timeout(60) handleAuthRequest",
   "owner DELETE /api/auth => 299 /api/auth timeout(60) handleAuthRequest",
   "owner GET /api/devices/pending => 299 unmatched timeout(60) handleDeviceRequest",
@@ -462,12 +489,18 @@ const EXPECTED: readonly string[] = [
   "bridge POST /api/runtime/move/install => 403 /api/runtime/move/install timeout(60) timeout(180)",
   "bridge GET /api/preferences => 401 auth-refusal",
   "bridge GET /ws => 426 /ws upgrade",
+  "bridge GET /ws/fap => 299 /ws/fap handleFapSocket upgrade",
+  "bridge POST /api/fap/handoff-terminal => 299 /api/fap/handoff-terminal timeout(60) handleFapHandoffTerminal",
+  "bridge POST /api/fap/release-handoff => 299 /api/fap/release-handoff timeout(60) handleFapReleaseHandoff",
   "upgraded GET /ws => upgrade /ws upgrade",
   "upgraded GET /ws/fap => upgrade /ws/fap handleFapSocket upgrade",
   "remote-files GET /api/fs/file => 299 /api/fs/file timeout(60) handleMachineFileRequest",
   "remote-files GET /api/workspace/diff/x => 299 /api/workspace/diff/x timeout(60) handleMachineFileRequest",
   "remote-files GET /api/pane/files => 299 /api/pane/files timeout(60) handleMachineFileRequest",
   "remote-files GET /api/session => 500 /api/session timeout(60) core.clientSnapshot",
+  "remote-files GET /ws/fap => 400 /ws/fap",
+  "remote-files POST /api/fap/handoff-terminal => 400 /api/fap/handoff-terminal timeout(60)",
+  "remote-files POST /api/fap/release-handoff => 400 /api/fap/release-handoff timeout(60)",
   "pending GET /api/devices/pending => 299 unmatched timeout(60) handlePendingRequest",
   "pending POST /api/devices/pending/abc => 299 unmatched timeout(60) handlePendingRequest",
   "machine GET /api/health => 200 /api/health timeout(60) ping",

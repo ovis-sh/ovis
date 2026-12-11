@@ -333,8 +333,8 @@ export interface LayoutStoreOptions {
   startFolder?: (folder: string | undefined) => string | undefined;
 }
 
-/** How a new shell starts: in `cwd`, with `env` over the store's, carrying `labels` besides its place. */
-export interface NewShell { cwd?: string | undefined; env?: Record<string, string> | undefined; labels?: Record<string, string> }
+/** How a new shell starts: running `argv` (unset: the core's default shell), in `cwd`, with `env` over the store's, carrying `labels` besides its place. */
+export interface NewShell { argv?: readonly string[] | undefined; cwd?: string | undefined; env?: Record<string, string> | undefined; labels?: Record<string, string> }
 
 type EndResult = { terminal: string; step: "removed" } | { terminal: string; step: "kill" | "rm"; error: unknown };
 
@@ -383,19 +383,19 @@ export class LayoutStore {
     }));
   }
 
-  /** A shell hc keeps (a lost program comes back as a shell), labeled `labels`: its terminal's address, as hc answered the start. */
-  private async runShell(labels: Record<string, string>, { cwd, env }: { cwd?: string | undefined; env?: Record<string, string> | undefined } = {}): Promise<string> {
+  /** A shell (or direct `argv` program) hc keeps (a lost program comes back as a shell), labeled `labels`: its terminal's address, as hc answered the start. */
+  private async runShell(labels: Record<string, string>, { argv, cwd, env }: { argv?: readonly string[] | undefined; cwd?: string | undefined; env?: Record<string, string> | undefined } = {}): Promise<string> {
     const given = { ...await this.options.terminalEnv?.(), ...env };
     const used = Object.keys(given).length > 0 ? given : undefined;
     // a terminal a client starts has had nothing finish yet (herdr-app docs/labels.md)
-    return (await this.hc.call("terminal.run", { keep: true, labels: { [SEEN_LABEL]: "0", ...labels }, ...(cwd !== undefined ? { cwd } : {}), ...(used ? { env: used } : {}) })).address;
+    return (await this.hc.call("terminal.run", { keep: true, labels: { [SEEN_LABEL]: "0", ...labels }, ...(argv && argv.length > 0 ? { argv: [...argv] } : {}), ...(cwd !== undefined ? { cwd } : {}), ...(used ? { env: used } : {}) })).address;
   }
 
   /**
    * A shell started (`runShell`), answered as herdr answers a new one: the workspace, tab and pane it shows as in the
    * snapshot right after.
    */
-  async startShell(labels: Record<string, string>, start: { cwd?: string | undefined; env?: Record<string, string> | undefined } = {}) {
+  async startShell(labels: Record<string, string>, start: { argv?: readonly string[] | undefined; cwd?: string | undefined; env?: Record<string, string> | undefined } = {}) {
     const address = await this.runShell(labels, start);
     const { shown } = await this.options.snapshot();
     const root_pane = shown.panes.find((pane) => pane.pane_id === address);
@@ -426,8 +426,8 @@ export class LayoutStore {
    * the snapshot groups it by those labels (snapshot.ts `groups`). Names live in the app's document,
    * which Ovis never writes: a name given here is a label.
    */
-  async createWorkspace({ name, cwd, env, labels }: NewShell & { name?: string | undefined }) {
-    return this.startShell({ ...newShellLabels({ kind: "workspace", space: this.options.newId(), tab: this.options.newId(), name }), ...labels }, { cwd, env });
+  async createWorkspace({ name, argv, cwd, env, labels }: NewShell & { name?: string | undefined }) {
+    return this.startShell({ ...newShellLabels({ kind: "workspace", space: this.options.newId(), tab: this.options.newId(), name }), ...labels }, { argv, cwd, env });
   }
 
   /**
@@ -435,8 +435,8 @@ export class LayoutStore {
    * start. For a caller that shows the core by its own reads: what it throws is hc's answer to the start and nothing
    * else, so a start hc refused is told from a snapshot that could not be read after one it made.
    */
-  startWorkspace({ name, cwd, env, labels }: NewShell & { name?: string }): Promise<string> {
-    return this.runShell({ ...newShellLabels({ kind: "workspace", space: this.options.newId(), tab: this.options.newId(), name }), ...labels }, { cwd, env });
+  startWorkspace({ name, argv, cwd, env, labels }: NewShell & { name?: string }): Promise<string> {
+    return this.runShell({ ...newShellLabels({ kind: "workspace", space: this.options.newId(), tab: this.options.newId(), name }), ...labels }, { argv, cwd, env });
   }
 
   /**
@@ -444,7 +444,7 @@ export class LayoutStore {
    * at home once that folder is gone, unless `cwd` says. "Other terminals" is no space of the app's:
    * a tab there is a terminal of its own.
    */
-  async createTab(workspaceId: string, { name, cwd, env, labels }: NewShell & { name?: string | undefined }) {
+  async createTab(workspaceId: string, { name, argv, cwd, env, labels }: NewShell & { name?: string | undefined }) {
     const { shown } = await this.options.snapshot();
     const workspace = shown.workspaces.find((candidate) => candidate.workspace_id === workspaceId);
     if (!workspace && workspaceId !== OTHER_WORKSPACE_ID) throw new AdapterError("workspace_not_found", `workspace ${workspaceId} not found`);
@@ -453,7 +453,7 @@ export class LayoutStore {
     const place: ShellPlace = workspaceId === OTHER_WORKSPACE_ID
       ? { kind: "other", name }
       : { kind: "tab", space: workspaceId, tab: this.options.newId(), workspaceName: workspace!.label, worktree: await this.worktreeLabelOf(shown, workspaceId), name };
-    return this.startShell({ ...newShellLabels(place), ...labels }, { cwd: folder, env });
+    return this.startShell({ ...newShellLabels(place), ...labels }, { argv, cwd: folder, env });
   }
 
   /** The terminals a close ends in `shown` (closeTargets). Other terminals holds terminals no workspace made: they close one by one. */
@@ -479,7 +479,7 @@ export class LayoutStore {
    * then the pane's leaf in Ovis's document turned into a split holding both. hc has no focus to move.
    * Answers the new pane as the snapshot right after its start showed it.
    */
-  async split(paneId: string, direction: SplitDirection, { cwd, labels }: Pick<NewShell, "cwd" | "labels"> = {}): Promise<PaneInfo> {
+  async split(paneId: string, direction: SplitDirection, { argv, cwd, env, labels }: Pick<NewShell, "argv" | "cwd" | "env" | "labels"> = {}): Promise<PaneInfo> {
     const shown = await this.ownLayout();
     const pane = shown.panes.find((candidate) => candidate.pane_id === paneId);
     if (!pane) throw new AdapterError("pane_not_found", `pane ${paneId} not found`);
@@ -494,7 +494,7 @@ export class LayoutStore {
     const names = { ...(workspaceName ? { [WORKSPACE_NAME_LABEL]: workspaceName } : {}), ...(held[TAB_NAME_LABEL] ? { [TAB_NAME_LABEL]: held[TAB_NAME_LABEL] } : {}), ...(held[WORKTREE_LABEL] ? { [WORKTREE_LABEL]: held[WORKTREE_LABEL] } : {}) };
     const own = pane.cwd ?? undefined;
     const folder = cwd ?? (this.options.startFolder ? this.options.startFolder(own) : own);
-    const { root_pane } = await this.startShell({ [SPACE_LABEL]: pane.workspace_id, [TAB_LABEL]: pane.tab_id, ...names, ...labels }, folder ? { cwd: folder } : {});
+    const { root_pane } = await this.startShell({ [SPACE_LABEL]: pane.workspace_id, [TAB_LABEL]: pane.tab_id, ...names, ...labels }, { ...(argv !== undefined ? { argv } : {}), ...(folder ? { cwd: folder } : {}), ...(env !== undefined ? { env } : {}) });
     try {
       await this.edit(splitEdit(paneId, root_pane.pane_id, direction));
     } catch (error) {

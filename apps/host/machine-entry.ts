@@ -16,7 +16,7 @@ const socketDir = mkdtempSync(join(tmpdir(), "ovis-hc-"));
 const core = await startRuntime(socketDir, herdrCoreAgents);
 const token = randomBytes(32).toString("hex");
 // that machine's files are not on this disk: nothing here reads or makes them for it, the core reads them there
-const server = createServer({ port: 0, hostname: "127.0.0.1", token, machines: false, bridgeOnly: true, localFiles: false, machineFiles: coreConnection, stateDir });
+const server = createServer({ port: 0, hostname: "127.0.0.1", token, machines: false, bridgeOnly: true, localFiles: false, fapDisabled: true, machineFiles: coreConnection, stateDir });
 process.send?.({ type: "ready", port: server.port, token });
 for await (const _chunk of Bun.stdin.stream()) {}
 await server.stop();

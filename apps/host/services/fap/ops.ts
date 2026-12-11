@@ -20,6 +20,45 @@ export const RETRY: Readonly<Record<string, "read" | "write">> = {
  */
 export const OFFERED: ReadonlySet<string> = new Set(Object.keys(RETRY).filter((op) => op !== "install" && op !== "session_delete"));
 
+/**
+ * The ops a read-only / watch-only `/ws/fap` socket may call: strictly passive reads that stay within workspace scope.
+ * Explicitly excludes `models` (spawns CLIs), `sessions` (crosses workspaces), `thread_config_get`, and all mutating ops.
+ */
+export const READ_OFFERED: ReadonlySet<string> = new Set(["thread_list", "thread_read", "harnesses"]);
+
+/**
+ * Mutating ops targeting a specific thread. Refused with FAP `writes_held` while the thread is locked for exclusive
+ * terminal takeover.
+ */
+export const MUTATING_THREAD_OPS: ReadonlySet<string> = new Set([
+  "thread_send",
+  "thread_interrupt",
+  "thread_retract",
+  "thread_set_model",
+  "thread_set_reasoning",
+  "thread_config_set",
+  "thread_close",
+  "thread_rename",
+  "request_answer",
+  "entity_cancel",
+]);
+
+/** Environment variable that opts into multi-PC FAP relay and terminal handoff (OFF by default). */
+export const OVIS_EXPERIMENTAL_FAP_RELAY_HANDOFF = "OVIS_EXPERIMENTAL_FAP_RELAY_HANDOFF";
+
+/**
+ * Whether multi-PC `/ws/fap?machine_id=...` relay and FAP terminal handoff/release routes are enabled.
+ * Strictly OFF by default unless explicitly opted in via `ServerOptions.experimentalFapRelayHandoff` or env.
+ */
+export function experimentalFapRelayHandoffEnabled(
+  override?: boolean,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  if (override !== undefined) return override === true;
+  const raw = env[OVIS_EXPERIMENTAL_FAP_RELAY_HANDOFF];
+  return raw === "1" || raw === "true";
+}
+
 export const FAP_SOCKET_PATH = "/ws/fap" satisfies FapSocketPath;
 
 /** The ops that carry `env_given` (fap/docs/protocol/link.mdx "call request"); no other op does. */

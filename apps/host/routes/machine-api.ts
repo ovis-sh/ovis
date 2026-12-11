@@ -22,6 +22,9 @@ import { snapshotWithoutHiddenTokens, withoutHiddenTokens } from "../herdr-host/
 import { parseJson, readCapped, REMOTE_LIMITS, RemoteResponseInvalid, RemoteResponseTooLarge } from "../platform/remote-json.ts";
 import { answerCode, moveAll, moveAllPlans, PC_MOVE_PATH, PC_UPDATE_REQUIRED, tooOldToMove } from "../services/machines/remote-move.ts";
 import { ADDRESS_PC_WORDS, AddressPcError } from "../services/machines/address-pc.ts";
+import type { Access } from "../services/access/access.ts";
+import { FAP_FEATURE_DISABLED_CODE, FAP_FEATURE_DISABLED_MESSAGE, resolveFapRelayTarget, resolveRemoteFapCredential } from "../services/fap/fap-relay.ts";
+import { extractRequestPaneIds, FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, filterFapOwnerOnlyMachines, ownerOnlyPaneIds } from "../services/fap/owner-only-panes.ts";
 
 const fail = (code: string, message: string, status: number) => jsonResponse({ error: { code, message } }, status);
 
@@ -179,7 +182,7 @@ export const slowMachinePath = (path: string): boolean => path === "worktree/cre
 export const nonCanonicalPath = (pathname: string): boolean => pathname.includes("//") || (pathname.length > 1 && pathname.endsWith("/")) || /%2f|%5c/i.test(pathname);
 // account/status: a Disconnect here has that PC read its account now (removeDevice.ts refreshConnectedPcs), as the hosted
 // list does over its own session; read-only, and refused to a watching device below as that PC refuses one (account/routes.ts)
-export const MACHINE_PROXY_PATH = /^(?:session|account\/status|sessions\/(?:history|resume)|agents(?:\/models)?|agent-catalog(?:\/(?:install|sign-in))?|integrations|system|usage\/statusline|pane\/(?:read|scroll|find|selection|conversation(?:\/image|\/tool-output)?|summary|commands|files|docs|omo-tasks|background-agent|plan|artifacts|btw|side-question(?:\/close)?|model|prompt|prompt\/answer|input|keys|close|rename|image|split|zoom|swap|move|resize|clear|focus)|workspace\/(?:create|rename|move|close|directories|diff\/files|diff\/file|diff\/refs|git\/log|git\/branches|git\/show|pr|pr\/log|pr\/merge)|worktree\/(?:create|list|inventory|open|remove)|tab\/(?:create|rename|close|move|move-to-workspace)|layout\/ratio|agent\/(?:rename|commands)|plugins\/actions|plugin\/action|fs\/(?:stat|file|favicon|text))$/;
+export const MACHINE_PROXY_PATH = /^(?:session|account\/status|sessions\/(?:history|resume)|agents(?:\/models)?|agent-catalog(?:\/(?:install|sign-in))?|integrations|system|usage(?:\/statusline)?|fap\/(?:handoff-terminal|release-handoff)|pane\/(?:read|scroll|find|selection|conversation(?:\/(?:search|image|tool-output))?|summary|commands|files|docs|omo-tasks|background-agent|plan|artifacts|btw|side-question(?:\/close)?|model|prompt|prompt\/answer|input|keys|close|rename|image|split|zoom|swap|move|resize|clear|focus)|workspace\/(?:create|rename|move|close|directories|diff\/files|diff\/file|diff\/refs|git\/log|git\/branches|git\/show|pr|pr\/log|pr\/merge)|worktree\/(?:create|list|inventory|open|remove)|tab\/(?:create|rename|close|move|move-to-workspace)|layout\/ratio|agent\/(?:rename|commands)|plugins\/actions|plugin\/action|fs\/(?:stat|file|favicon|text))$/;
 
 
 function transportFailure(id: string, path: string, error: unknown): Response {
@@ -211,7 +214,8 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
   owner = false,
   /** OVIS_ACCOUNT_OPENS_ALL is on here: only then does the roster carry a block to another PC's account records */
   accountOpensAll = false, source?: Pick<DeviceStore, "accountPolicyActive" | "accountError">,
-  ovisPort?: number, ownWindow = false): Promise<Response> {
+  ovisPort?: number, ownWindow = false,
+  fapOptions?: { readonly relayHandoffEnabled?: boolean; readonly hideFapOwnerOnly?: boolean; readonly access?: Access }): Promise<Response> {
   const url = new URL(request.url);
   const windowPc = WINDOW_PC_PATH.exec(url.pathname)?.[1];
   if (windowPc && !ownWindow) return windowPcOnly();
@@ -240,9 +244,11 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
   const accountPc = request.method === "POST" && ACCOUNT_PC_PATH.test(path);
   // Only the viewing window may read over its own existing tunnel, never a server-to-server connection.
   const windowLinks = ownWindow && request.method === "GET" && path === "pc-links" && manager.ownWindowDrives(parts[0] ?? "");
+  const fapHandoff = /^fap\/(?:handoff-terminal|release-handoff)$/.test(path);
   const proxyPath = MACHINE_PROXY_PATH.test(path) || accountRecords || accountPc || windowLinks;
   if (accountRecords && !owner) return fail("owner_only", "Manage the account from this PC itself, or from a paired device.", 403);
   if (accountPc && !owner) return fail("owner_only", ACCOUNT_PC_OWNER_ONLY, 403);
+  if (fapHandoff && !owner) return fail("owner_only", "Only this PC's owner can manage FAP terminal handoffs", 403);
   const managing = !["GET", "HEAD", "OPTIONS"].includes(request.method) && !proxyPath;
   if (managing && !(owner && updateRequestAllowed(request))) return fail("forbidden", OWNER_ONLY, 403);
   if (request.method === "POST" && (parts.join("/") === "relay" || parts.join("/") === "relay/code" || parts.join("/") === "tailnet") && source?.accountPolicyActive()) {
@@ -258,7 +264,12 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // the PCs the own window opened are that window's alone (machine-events.ts `hidden`)
       const listed = () => ownWindow ? shownPairings(manager.list()) : manager.list().filter((machine) => !manager.ownWindowDrives(machine.id));
       const wire = rosterWire(url.searchParams);
-      const shown = () => withoutHiddenTokens(herdrSidebar?.get() ?? null, listed()).map((machine) => wireMachine(machine, { ...wire, compact: false }));
+      const hideFapOwnerOnly = fapOptions?.hideFapOwnerOnly === true;
+      const shown = () => {
+        const cleaned = withoutHiddenTokens(herdrSidebar?.get() ?? null, listed());
+        const projected = hideFapOwnerOnly ? filterFapOwnerOnlyMachines(cleaned) : cleaned;
+        return projected.map((machine) => wireMachine(machine, { ...wire, compact: false }));
+      };
       if (asked.length === 0) {
         if (!wire.compact) return jsonResponse({ machines: shown() } satisfies MachineRoster);
         return jsonResponse({ machines: shown().map((machine) => wireMachine(machine, wire)) } satisfies { machines: WireMachine[] });
@@ -354,7 +365,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
             retell();
           };
           const wire = rosterWire(url.searchParams);
-          stop = subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, pairings, ...(ownWindow ? {} : { hidden: (id: string) => manager.ownWindowDrives(id) }) },
+          stop = subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, pairings, ...(ownWindow ? {} : { hidden: (id: string) => manager.ownWindowDrives(id) }), ...(fapOptions?.hideFapOwnerOnly === true ? { hideFapOwnerOnly: true } : {}) },
             (event) => send(`data: ${JSON.stringify(wireMachineEvent(event, wire))}\n\n`));
           if (closed) { cleanup(); return; }
           // Named SSE event so EventSource clients can observe liveness via addEventListener("heartbeat")
@@ -626,6 +637,28 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // a connection that may only watch is refused here as well as at the access check, by the same rule
       // (index.ts `mutating`): it writes nothing on another PC
       if (readOnly && !["GET", "HEAD", "OPTIONS"].includes(request.method)) return fail("read_only", "this device can only watch", 403);
+      if (fapHandoff) {
+        if (fapOptions?.relayHandoffEnabled !== true) {
+          return fail(FAP_FEATURE_DISABLED_CODE, FAP_FEATURE_DISABLED_MESSAGE, 403);
+        }
+        const resolved = resolveFapRelayTarget(manager, id);
+        if (resolved.refusal !== null) {
+          if (resolved.refusal.code === "disconnected") manager.retryNow(id);
+          return fail(resolved.refusal.code, resolved.refusal.message, resolved.refusal.status);
+        }
+      }
+      if (fapOptions?.hideFapOwnerOnly === true && path.startsWith("pane/")) {
+        const machineSnapshot = manager.list().find((machine) => machine.id === id)?.snapshot;
+        if (machineSnapshot !== undefined && machineSnapshot !== null) {
+          const hiddenPanes = ownerOnlyPaneIds(machineSnapshot);
+          if (hiddenPanes.size > 0) {
+            const paneIds = await extractRequestPaneIds(request, url);
+            if (paneIds.some((paneId) => hiddenPanes.has(paneId))) {
+              return fail(FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, 403);
+            }
+          }
+        }
+      }
       const endpoint = manager.endpoint(id);
       if (!endpoint) {
         if (!windowLinks) manager.retryNow(id);
@@ -633,7 +666,13 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       }
       // Explicit header allowlist: cookies, browser Authorization, forwarded headers
       // and remote Set-Cookie never cross this boundary. No arbitrary target URLs.
-      const headers = new Headers({ authorization: `Bearer ${endpoint.token}` });
+      let authorization = `Bearer ${endpoint.token}`;
+      if (fapHandoff && fapOptions?.access !== undefined) {
+        const credential = resolveRemoteFapCredential(request, fapOptions.access, endpoint.token);
+        if (!credential.ok) return fail(credential.code, credential.message, credential.status);
+        authorization = `${credential.authScheme} ${credential.token}`;
+      }
+      const headers = new Headers({ authorization });
       const contentType = request.headers.get("content-type");
       if (contentType) headers.set("content-type", contentType);
       const ifNoneMatch = request.headers.get("if-none-match");

@@ -19,7 +19,8 @@ import { ConversationNotStarted, ConversationUnavailable } from "../agents/commo
 import { catalogLocate, handleSideQuestionRequest } from "../panes/side-question.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
 import { handleSessionHistoryRequest, handleSessionResumeRequest, SESSION_HISTORY_PATH, SESSION_RESUME_PATH } from "./session-history-routes.ts";
-import { setRequestRoute } from "../platform/http.ts";
+import { jsonResponse, setRequestRoute } from "../platform/http.ts";
+import { extractRequestPaneIds, FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, isFapVisitor } from "../services/fap/owner-only-panes.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 import type { PromptRequestOptions } from "../panes/prompt-read.ts";
 import { confirmClaudeModelSwitch, handlePromptRequest } from "../panes/prompt.ts";
@@ -42,7 +43,16 @@ function agentModelsHandler(detector: AgentDetector): ReturnType<typeof createAg
 export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
   const { request, url, pathname, ctx, access, bridgeAuthorized, forwarded, requestHost, client, readOnly } = route;
   const { options, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, piReader, orderSequence } = ctx.services;
-  const { serialize, settleAfterTyping, personTyped, machines, broadcastAll, queueFirstMessage, askFirstMessage } = ctx.services.core;
+  const { serialize, settleAfterTyping, personTyped, machines, broadcastAll, queueFirstMessage, askFirstMessage, isOwnerOnlyPane } = ctx.services.core;
+  if (pathname.startsWith("/api/pane/") && isFapVisitor(access, bridgeAuthorized)) {
+    const paneIds = await extractRequestPaneIds(request, url);
+    for (const paneId of paneIds) {
+      if (await isOwnerOnlyPane(paneId)) {
+        setRequestRoute("owner-refusal");
+        return jsonResponse({ error: { code: FAP_OWNER_ONLY_CODE, message: FAP_OWNER_ONLY_MESSAGE } }, 403);
+      }
+    }
+  }
   // A PC proxy sends its full token for watchers too, with an opt-out from profile refresh.
   const checkAgentProfile = !readOnly && url.searchParams.get("profile-recheck") !== "0";
   const agentsResponse = await handleAgentsRequest(request, pathname, shellAgents, (kind) => agentOffered(kind, checkAgentProfile));

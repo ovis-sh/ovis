@@ -9,6 +9,7 @@ import type { PendingInputs } from "../panes/pending-input.ts";
 import { PaneWatch, type PaneWatchOptions } from "../terminal/watch.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../../packages/protocol/telemetry.ts";
 import type { MachineEvent } from "../../../packages/protocol/machines.ts";
+import { FAP_OWNER_ONLY_CODE, filterFapOwnerOnlySnapshot } from "../services/fap/owner-only-panes.ts";
 
 /** Whoever owns a socket in the core's place: it is handed the socket, each message and the close. Another PC's relay is one; an agent link session (services/fap) is another. */
 export interface SocketOwner { bind(client: ReturnType<typeof relayClient>): void; message(raw: string | Buffer): void; close(code?: number, reason?: string): void }
@@ -22,6 +23,10 @@ export interface SocketData {
   /** let in by the open LAN alone, while nothing was paired (access.ts `via: "open"`): no device, token, sign-in or
    * bridge token stands behind it, so it ends when the pairing gate closes (admit) */
   open?: boolean;
+  /** True for open LAN or Portal visitors barred from FAP and FAP-handed-off panes. */
+  fapVisitor?: boolean;
+  /** Synchronous owner-only pane check used to suppress live broadcasts to `fapVisitor` sockets. */
+  isKnownOwnerOnlyPane?: (paneId: string) => boolean;
   relay?: SocketOwner;
   /**
    * A relay device's socket while its session waits for a resume (apps/host/relay/resume.ts): its pause never holds a
@@ -79,7 +84,7 @@ function stateOf(client: Client): ConnectionState {
 }
 
 /** The data for a connection's upgrade: it starts to interact unless its access is read-only. */
-export function connectionData(fields: { machineEvents?: MachineEventDocument; relay?: SocketOwner; deviceId: string | undefined; provedKey?: string; readOnly: boolean; open?: boolean; bridge?: boolean; managedReceipts?: boolean; commandBrowser?: string; surface?: TelemetrySurface; ingress?: TelemetryIngress; recheckMs?: number; untilLock?: (close: () => void) => () => void }): SocketData {
+export function connectionData(fields: { machineEvents?: MachineEventDocument; relay?: SocketOwner; deviceId: string | undefined; provedKey?: string; readOnly: boolean; open?: boolean; fapVisitor?: boolean; isKnownOwnerOnlyPane?: (paneId: string) => boolean; bridge?: boolean; managedReceipts?: boolean; commandBrowser?: string; surface?: TelemetrySurface; ingress?: TelemetryIngress; recheckMs?: number; untilLock?: (close: () => void) => () => void }): SocketData {
   const data: SocketData = { connectionId: crypto.randomUUID(), attached: new Map<string, { keepSize: boolean }>(), conversationInterests: new Set<string>(), conversationWatches: new Set<string>(), promptWatches: new Set<string>(), output: new Map(), ...fields };
   states.set(data, { closing: false, revoked: false, mode: fields.readOnly ? "observe" : "interact", roles: 0, watches: new Map<string, PaneView>(), waiting: new Map() });
   return data;
@@ -176,17 +181,36 @@ function excusedBytes(client: Client): number {
   return held;
 }
 
+function messageForClient(client: Client, message: ServerMessage): ServerMessage | null {
+  if (!client.data.fapVisitor) return message;
+  if (message.type === "snapshot") {
+    const filtered = filterFapOwnerOnlySnapshot(message.snapshot);
+    return filtered === message.snapshot ? message : { ...message, snapshot: filtered };
+  }
+  if (client.data.isKnownOwnerOnlyPane !== undefined) {
+    if ((message.type === "error" || message.type === "input-result") && message.code === FAP_OWNER_ONLY_CODE) {
+      return message;
+    }
+    const raw = message as unknown as Record<string, unknown>;
+    if (typeof raw["pane_id"] === "string" && client.data.isKnownOwnerOnlyPane(raw["pane_id"])) return null;
+    if (message.type === "pane-moved" && (client.data.isKnownOwnerOnlyPane(message.from) || client.data.isKnownOwnerOnlyPane(message.to))) return null;
+  }
+  return message;
+}
+
 export function send(client: Client, message: ServerMessage, overflow?: () => void): number {
   if (stateOf(client).closing) return 0;
+  const projected = messageForClient(client, message);
+  if (projected === null) return 0;
   let encoded: string;
   try {
-    encoded = JSON.stringify(message.type === "machine-event"
-      ? { ...message, event: wireMachineEvent(message.event, stateOf(client).machineWire ?? UNASKED_ROSTER_WIRE) } : message);
+    encoded = JSON.stringify(projected.type === "machine-event"
+      ? { ...projected, event: wireMachineEvent(projected.event, stateOf(client).machineWire ?? UNASKED_ROSTER_WIRE) } : projected);
   } catch { return 0; }
   return sendEncoded(client, encoded, overflow);
 }
 
-/** Serialize once and send to all open recipients (falls back to per-client send for compact-aware machine-events). */
+/** Serialize once and send to all open recipients (falls back to per-client send for compact-aware machine-events or fapVisitor redaction). */
 export function broadcastMessage(recipients: Iterable<Client>, message: ServerMessage): void {
   if (message.type === "machine-event") {
     for (const client of recipients) send(client, message);
@@ -195,6 +219,10 @@ export function broadcastMessage(recipients: Iterable<Client>, message: ServerMe
   let encoded: string | undefined;
   for (const client of recipients) {
     if (stateOf(client).closing) continue;
+    if (client.data.fapVisitor) {
+      send(client, message);
+      continue;
+    }
     if (encoded === undefined) {
       try { encoded = JSON.stringify(message); } catch { return; }
     }

@@ -1747,6 +1747,8 @@ describe("demo transport", () => {
     "/api/workspace/git/branches": "a repository's history, for API clients: no screen of the app asks for it yet",
     "/api/workspace/git/log": "a repository's history, for API clients: no screen of the app asks for it yet",
     "/api/workspace/git/show": "a repository's history, for API clients: no screen of the app asks for it yet",
+    "/api/fap/handoff-terminal": "FAP-to-hc terminal handoff: the demo has no agent link or hc runtime, so no screen of the demo reaches it",
+    "/api/fap/release-handoff": "FAP terminal handoff unlock: the demo has no agent link or hc runtime, so no screen of the demo reaches it",
   };
   const DEMO_IGNORES: Record<string, string> = {
     "pty-ack": "the demo has no output flow control to release; its switch's default branch drops it",

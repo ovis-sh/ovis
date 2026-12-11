@@ -6,10 +6,11 @@ import { openTailscaleApp, remoteAccess, serveTailscale } from "../services/acce
 import { DEFAULT_PORT } from "../../../packages/protocol/protocol.ts";
 import { machineReadError } from "../services/machines/machine-profile.ts";
 import { NO_ROUTE, tailscaleCli, type RouteAnswer, type RouteRequest } from "./route-request.ts";
+import { filterFapOwnerOnlySnapshot, isFapVisitor } from "../services/fap/owner-only-panes.ts";
 
 /** This PC's herdr settings, Tailscale, how it is reached, and its session. */
 export function localRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
-  const { request, pathname, ctx, bridgeAuthorized, requestHost, tailscaleControl, engineRefusal } = route;
+  const { request, pathname, ctx, access, bridgeAuthorized, requestHost, tailscaleControl, engineRefusal } = route;
   const { options, identityOf, browserSnapshot } = ctx.services;
   const { clientSnapshot } = ctx.services.core;
   if (pathname === "/api/herdr-ui") {
@@ -50,7 +51,8 @@ export function localRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAns
     try {
       // another Ovis server reading this PC (its bridge token) applies its own rows; a browser gets this server's
       const snapshot = await clientSnapshot();
-      return jsonResponse({ snapshot: bridgeAuthorized ? snapshot : browserSnapshot(snapshot) }, 200, wordedHeaders());
+      const shown = bridgeAuthorized ? snapshot : browserSnapshot(snapshot);
+      return jsonResponse({ snapshot: isFapVisitor(access, bridgeAuthorized) ? filterFapOwnerOnlySnapshot(shown) : shown }, 200, wordedHeaders());
     } catch (error) {
       return options.profile === "machine" ? machineReadError(error, options.machineEngine ?? "herdr", engineRefusal) : errorResponse(error);
     }

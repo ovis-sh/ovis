@@ -42,7 +42,9 @@ import type { PiSessionReader } from "../agents/pi/pi-session-metadata.ts";
 import type { HerdrSidebarConfig } from "../herdr-host/herdr-sidebar.ts";
 import { MachineRelay, type RelayReceiptIds } from "../services/machines/machine-relay.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
-import { FAP_SOCKET_PATH, handleFapSocket } from "./fap-routes.ts";
+import { FAP_HANDOFF_TERMINAL_PATH, FAP_RELEASE_HANDOFF_PATH, FAP_SOCKET_PATH, handleFapHandoffTerminal, handleFapReleaseHandoff, handleFapSocket } from "./fap-routes.ts";
+import { experimentalFapRelayHandoffEnabled } from "../services/fap/ops.ts";
+import { isFapVisitor } from "../services/fap/owner-only-panes.ts";
 import type { ServerOptions } from "./server-options.ts";
 import type { CLIProxyRoutes } from "./cliproxy-routes.ts";
 import type { UsageLoginService } from "../services/usage/usage-login.ts";
@@ -232,7 +234,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   // the same server runs the move to herdr-core here for the person on its side (docs/runtime-move.md,
   // "On another PC"); each move route still asks for the app's own header and no query (updateRequestAllowed)
   const bridgeMovePath = RUNTIME_MOVE_ROUTE.test(pathname);
-  const bridgePath = pathname === "/api/bridge" || pathname === "/api/session" || pathname === SESSION_HISTORY_PATH || pathname === SESSION_RESUME_PATH || pathname === "/api/agents" || pathname === "/api/agent-catalog" || pathname === INSTALL_PATH || pathname === SIGN_IN_PATH || pathname === "/api/agent/rename" || pathname === "/api/agent/commands" || pathname === "/api/integrations" || (pathname === "/api/system" && request.method === "GET") || (pathname === "/api/usage/peer" && request.method === "POST") || pathname === "/api/usage/statusline" || pathname === "/api/plugins/actions" || pathname === "/api/plugin/action" || pathname.startsWith("/api/pane/") || pathname.startsWith("/api/workspace/") || pathname.startsWith("/api/worktree/") || pathname.startsWith("/api/tab/") || pathname === "/api/layout/ratio" || pathname.startsWith("/api/fs/") || pathname === "/ws" || bridgeUpdatePath || bridgeMovePath;
+  const bridgePath = pathname === "/api/bridge" || pathname === "/api/session" || pathname === SESSION_HISTORY_PATH || pathname === SESSION_RESUME_PATH || pathname === "/api/agents" || pathname === "/api/agent-catalog" || pathname === INSTALL_PATH || pathname === SIGN_IN_PATH || pathname === "/api/agent/rename" || pathname === "/api/agent/commands" || pathname === "/api/integrations" || (pathname === "/api/system" && request.method === "GET") || (pathname === "/api/usage/peer" && request.method === "POST") || pathname === "/api/usage/statusline" || pathname === "/api/plugins/actions" || pathname === "/api/plugin/action" || pathname.startsWith("/api/pane/") || pathname.startsWith("/api/workspace/") || pathname.startsWith("/api/worktree/") || pathname.startsWith("/api/tab/") || pathname === "/api/layout/ratio" || pathname.startsWith("/api/fs/") || pathname === "/ws" || pathname === FAP_SOCKET_PATH || pathname === FAP_HANDOFF_TERMINAL_PATH || pathname === FAP_RELEASE_HANDOFF_PATH || bridgeUpdatePath || bridgeMovePath;
   const ip = relayPeer === undefined ? ctx.requestIP(request) : null;
   const loopback = ip !== null && isLoopbackAddress(ip.address);
   const forwarded = relayPeer === undefined && cameThroughProxy(request.headers);
@@ -602,7 +604,7 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
     if (pathname.startsWith("/api/machines/local/")) {
       if (!sameOrigin(request) || (request.method !== "GET" && request.headers.get("x-herdr-machine") !== "1")) return jsonResponse({ error: { code: "invalid_origin", message: "Use PC controls from this app" } }, 403);
       pathname = pathname.replace("/api/machines/local/", "/api/");
-      if (!/^\/api\/(session|agents|agent-catalog$|agent-catalog\/(?:install|sign-in)$|integrations|pane\/|workspace\/|worktree\/|tab\/|layout\/ratio$|agent\/(?:rename|commands)$|plugins\/actions$|plugin\/action$|sessions\/(?:history|resume)$)/.test(pathname)) return badRequest("invalid_route", "Unknown PC endpoint");
+      if (!/^\/api\/(session|agents|agent-catalog$|agent-catalog\/(?:install|sign-in)$|integrations|fap\/(?:handoff-terminal|release-handoff)$|pane\/|workspace\/|worktree\/|tab\/|layout\/ratio$|agent\/(?:rename|commands)$|plugins\/actions$|plugin\/action$|sessions\/(?:history|resume)$)/.test(pathname)) return badRequest("invalid_route", "Unknown PC endpoint");
       url.pathname = pathname;
       route.pathname = pathname;
     } else return (async () => {
@@ -623,7 +625,9 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
       const endsWith = deviceId ? (close: () => void) => devices.onRevoke(deviceId, close) : openAccess ? (close: () => void) => devices.endWithGate(close) : portalRecheckMs !== undefined ? (close: () => void) => { const timer = setTimeout(close, portalRecheckMs); return () => clearTimeout(timer); } : undefined;
       // and with a lock, when what let it in is a grant the lock refuses, or with a block of the tailnet node it came from
       const ends = untilRefused === undefined ? endsWith : (close: () => void) => { const stops = [untilRefused(close), endsWith?.(close)]; return () => { for (const stop of stops) stop?.(); }; };
-      const response = await handleMachineRequest(request, machines, ends, preferences, readOnly, herdrSidebar, seen, pairings, ctx.relayBodyBudget, ownerAccess(access), devices.opensAll(), devices, ctx.port, windowCredential);
+      const fapRelayHandoffEnabled = experimentalFapRelayHandoffEnabled(options.experimentalFapRelayHandoff);
+      const hideFapOwnerOnly = isFapVisitor(access, bridgeAuthorized);
+      const response = await handleMachineRequest(request, machines, ends, preferences, readOnly, herdrSidebar, seen, pairings, ctx.relayBodyBudget, ownerAccess(access), devices.opensAll(), devices, ctx.port, windowCredential, { relayHandoffEnabled: fapRelayHandoffEnabled, hideFapOwnerOnly, access });
       response.headers.set("cache-control", "no-store");
       if (issuedKey !== null && response.ok) response.headers.append("set-cookie", streamCookie(issuedKey, isSecureRequest(request)));
       return response;
@@ -648,10 +652,11 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
       let relay: MachineRelay | undefined;
       try {
         const watch = readOnly;
+        const fapVisitor = isFapVisitor(access, bridgeAuthorized);
         relay = new MachineRelay(machines, machineId, watch, browserSnapshot,
-          (browser) => ctx.services.relayReceiptIds.scope(machineId, principal, browser), commandBrowser);
+          (browser) => ctx.services.relayReceiptIds.scope(machineId, principal, browser), commandBrowser, fapVisitor);
         await relay.ready;
-        const upgraded = ctx.upgrade(request, { headers, data: connectionData({ relay, deviceId, readOnly: watch, ...(access.level === "full" && access.via === "open" ? { open: true } : {}), ...recheck, ...(untilRefused ? { untilLock: untilRefused } : {}) }) });
+        const upgraded = ctx.upgrade(request, { headers, data: connectionData({ relay, deviceId, readOnly: watch, ...(access.level === "full" && access.via === "open" ? { open: true } : {}), ...(fapVisitor ? { fapVisitor: true } : {}), ...recheck, ...(untilRefused ? { untilLock: untilRefused } : {}) }) });
         if (upgraded) return undefined;
         relay.close();
       } catch { relay?.close(); return new Response("remote websocket unavailable", { status: 502 }); }
@@ -669,21 +674,50 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
     const keys = issuedKey === null ? presentedKeys : [issuedKey];
     if (issuedKey !== null) headers.append("set-cookie", streamCookie(issuedKey, isSecureRequest(request)));
     const openAccess = access.level === "full" && access.via === "open";
+    const fapVisitor = isFapVisitor(access, bridgeAuthorized);
     const machineEvents = useMachineEvents ? {
       manager: machines, preferences, herdrSidebar, seen,
       ...(windowCredential ? {} : { hidden: (id: string) => machines.ownWindowDrives(id) }),
+      ...(fapVisitor ? { hideFapOwnerOnly: true } : {}),
       pairings: machinePairingEvents(ctx, access, keys, joinViewer),
     } : undefined;
     const managedReceipts = options.bridgeOnly === true && ctx.peer.kind !== "relay" && bearerMatches(request, token);
-    const upgraded = ctx.upgrade(request, { headers, data: connectionData({ ...(machineEvents === undefined ? {} : { machineEvents }), deviceId, ...(commandBrowser === undefined ? {} : { commandBrowser }), managedReceipts, ...(ctx.peer.kind === "relay" && ctx.peer.device.id === deviceId && ctx.peer.key ? { provedKey: ctx.peer.key } : {}), readOnly, ...(openAccess && !bridgeAuthorized ? { open: true } : {}), bridge: bridgeAuthorized, ...(surface ? { surface } : {}), ...(ingress === undefined ? {} : { ingress }), ...recheck, ...(untilRefused ? { untilLock: untilRefused } : {}) }) });
+    const upgraded = ctx.upgrade(request, { headers, data: connectionData({ ...(machineEvents === undefined ? {} : { machineEvents }), deviceId, ...(commandBrowser === undefined ? {} : { commandBrowser }), managedReceipts, ...(ctx.peer.kind === "relay" && ctx.peer.device.id === deviceId && ctx.peer.key ? { provedKey: ctx.peer.key } : {}), readOnly, ...(openAccess && !bridgeAuthorized ? { open: true } : {}), ...(fapVisitor ? { fapVisitor: true, isKnownOwnerOnlyPane: ctx.services.core.isKnownOwnerOnlyPane } : {}), bridge: bridgeAuthorized, ...(surface ? { surface } : {}), ...(ingress === undefined ? {} : { ingress }), ...recheck, ...(untilRefused ? { untilLock: untilRefused } : {}) }) });
     if (upgraded) return undefined;
     return new Response("websocket upgrade required", { status: 426 });
   })();
+  const fapDisabled = options.localFiles === false || options.fapDisabled === true;
+  const fapRelayHandoffEnabled = experimentalFapRelayHandoffEnabled(options.experimentalFapRelayHandoff);
   if (pathname === FAP_SOCKET_PATH) {
     setRequestRoute(pathname);
+    if (fapDisabled) {
+      return jsonResponse({ error: { code: "unsupported", message: "This machine is an hc-only proxy and does not expose a FAP agent link" } }, 400);
+    }
     const deviceId = access.level === "full" ? access.device?.id : undefined;
-    return handleFapSocket(request, access, (owner) =>
-      ctx.upgrade(request, { headers, data: connectionData({ relay: owner, deviceId, readOnly: false, ...(untilRefused ? { untilLock: untilRefused } : {}) }) }));
+    return handleFapSocket(request, access, (owner, socketReadOnly = false) =>
+      ctx.upgrade(request, { headers, data: connectionData({ relay: owner, deviceId, readOnly: socketReadOnly, bridge: bridgeAuthorized, ...(untilRefused ? { untilLock: untilRefused } : {}) }) }),
+      { hub: ctx.services.core.fapHub, machines, windowCredential, bridgeAuthorized, remoteEnabled: fapRelayHandoffEnabled });
+  }
+  if (pathname === FAP_HANDOFF_TERMINAL_PATH) {
+    setRequestRoute(pathname);
+    if (fapDisabled) {
+      return jsonResponse({ error: { code: "unsupported", message: "This machine is an hc-only proxy and does not expose a FAP agent link" } }, 400);
+    }
+    return handleFapHandoffTerminal(request, access, {
+      hub: ctx.services.core.fapHub,
+      bridgeAuthorized,
+      featureEnabled: fapRelayHandoffEnabled,
+      onPaneLaunched: ctx.services.core.markOwnerOnlyPane,
+      ...(options.fapHandoffLauncher === undefined ? {} : { launchTerminal: options.fapHandoffLauncher }),
+      ...(options.codexHome === undefined ? {} : { codexHome: options.codexHome }),
+    });
+  }
+  if (pathname === FAP_RELEASE_HANDOFF_PATH) {
+    setRequestRoute(pathname);
+    if (fapDisabled) {
+      return jsonResponse({ error: { code: "unsupported", message: "This machine is an hc-only proxy and does not expose a FAP agent link" } }, 400);
+    }
+    return handleFapReleaseHandoff(request, access, ctx.services.core.fapHub, bridgeAuthorized, { featureEnabled: fapRelayHandoffEnabled });
   }
   return NO_ROUTE;
 }

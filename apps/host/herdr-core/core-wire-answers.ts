@@ -18,7 +18,7 @@ import { checkoutHolding, defaultCheckoutPath, factsOf, git, gitDirIdentity, lab
 import type { PaneInfo, SessionSnapshot, WorkspaceWorktreeInfo } from "../../../packages/protocol/runtime-api.ts";
 import type { WorktreeInfo } from "../../../packages/hc/worktree-info.ts";
 import type { HerdrWorkspaceWorktree } from "../../../packages/protocol/protocol.ts";
-import { AGENT_COMMANDS, AGENT_START_MS, alternateScreenAt, CHECKOUT_FACTS_MS, CHECKOUT_FACTS_WAIT_MS, CONSOLE_HOSTS, cwdOf, DRAFT_HOLD_MS, envOf, herdrCode, moveLabel, PAINT_CLEAR, PAINT_MS, PAINT_START, paintedScreen, paneIdOf, type PanePlaces, REMOTE_CHECKOUT_FACTS_MS, shellName, startLine, startShellOf, windowsProgram } from "./core-wire-parts.ts";
+import { AGENT_COMMANDS, AGENT_START_MS, alternateScreenAt, argvOf, CHECKOUT_FACTS_MS, CHECKOUT_FACTS_WAIT_MS, CONSOLE_HOSTS, cwdOf, DRAFT_HOLD_MS, envOf, herdrCode, labelsOf, moveLabel, PAINT_CLEAR, PAINT_MS, PAINT_START, paintedScreen, paneIdOf, type PanePlaces, REMOTE_CHECKOUT_FACTS_MS, shellName, startLine, startShellOf, windowsProgram } from "./core-wire-parts.ts";
 import type { AdapterOptions } from "./core-wire.ts";
 
 interface Request { method: string; params: Record<string, unknown> }
@@ -584,11 +584,13 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     // A new workspace or tab is a shell hc starts, labeled into place (LayoutStore `createWorkspace`, `createTab`).
     // A workspace given no folder starts at home, as herdr's does: hc would start it where this server runs (its install folder).
     async "workspace.create"(params) {
-      const pane = await layouts.createWorkspace({ name: shellName(params), cwd: cwdOf(params) ?? startFolder(undefined), env: envOf(params), labels: moveLabel(params) });
+      const argv = argvOf(params);
+      const pane = await layouts.createWorkspace({ name: shellName(params), ...(argv === undefined ? {} : { argv }), cwd: cwdOf(params) ?? startFolder(undefined), env: envOf(params), labels: { ...moveLabel(params), ...labelsOf(params) } });
       return { type: "workspace_created", ...pane };
     },
     async "tab.create"(params) {
-      const { tab, root_pane } = await layouts.createTab(paneIdOf(params, "workspace_id"), { name: shellName(params), cwd: cwdOf(params), env: envOf(params), labels: moveLabel(params) });
+      const argv = argvOf(params);
+      const { tab, root_pane } = await layouts.createTab(paneIdOf(params, "workspace_id"), { name: shellName(params), ...(argv === undefined ? {} : { argv }), cwd: cwdOf(params), env: envOf(params), labels: { ...moveLabel(params), ...labelsOf(params) } });
       return { type: "tab_created", tab, root_pane };
     },
     async "pane.close"(params) {
@@ -628,7 +630,8 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       if (direction !== "right" && direction !== "down") throw new AdapterError("invalid_params", "direction must be right or down");
       // a move from herdr (runtime-move-run.ts) names the folder the new side had there
       const cwd = typeof params["cwd"] === "string" && params["cwd"] !== "" ? params["cwd"] : undefined;
-      const made = await layouts.split(paneId, direction, { cwd, labels: moveLabel(params) });
+      const argv = argvOf(params);
+      const made = await layouts.split(paneId, direction, { ...(argv === undefined ? {} : { argv }), cwd, env: envOf(params), labels: { ...moveLabel(params), ...labelsOf(params) } });
       return { pane: (await snapshot()).panes.find((candidate) => candidate.pane_id === made.pane_id) ?? made };
     },
     async "layout.set_split_ratio"(params) {

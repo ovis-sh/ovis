@@ -17,6 +17,7 @@ export const ROW_FIELDS = {
     core_status_time: "object", copilot_processing: "boolean", background_tasks: "number", background_wait: "boolean", turn_failed: "boolean",
     plan: "object", context: "object", parent_pane_id: "string", own_tab: "boolean", agent_kind: "string", agent_message: "string",
     agent_progress: "number", grid: "object", finish_id: "number", changed_at: "number",
+    fap_owner_only: "boolean", fap_thread: "string", fap_handoff_mode: "string",
   },
   agent: {
     agent: "string?", agent_session: "object?", agent_status: "string", completion_seq: "number?", cwd: "string?", display_agent: "string?",
