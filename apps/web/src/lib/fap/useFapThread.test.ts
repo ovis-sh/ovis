@@ -550,24 +550,30 @@ describe("useFapThread hook", () => {
         fake.answer({
           jsonrpc: "2.0",
           id: helloFrame["id"],
-          result: { ...FULL_HELLO, ops: [...FULL_HELLO.ops, "models"] },
+          result: { ...FULL_HELLO, ops: [...FULL_HELLO.ops, "harnesses", "models"] },
         });
       });
 
-      // Next frames are models call + subscribe (+ credit); order between them may interleave so inspect both.
+      // The host's harness list comes first (with the subscribe and its credit); models is asked once the host
+      // confirms the harness.
       const seenFrames = [await fake.next(), await fake.next(), await fake.next()];
-      const modelsFrame = seenFrames.find(
-        (frame) => frame["method"] === "call" && (frame["params"] as { op?: string } | undefined)?.op === "models",
+      const harnessFrame = seenFrames.find(
+        (frame) => frame["method"] === "call" && (frame["params"] as { op?: string } | undefined)?.op === "harnesses",
       );
       const subFrame = seenFrames.find((frame) => frame["method"] === "subscribe");
+      expect(harnessFrame).toBeDefined();
+      expect(subFrame).toBeDefined();
+      await act(async () => {
+        fake.answer({ jsonrpc: "2.0", id: subFrame!["id"], result: { sub: subFrame!["id"] } });
+        fake.answer({ jsonrpc: "2.0", id: harnessFrame!["id"], result: { kind: "ok", harnesses: ["codex"] } });
+      });
+      const modelsFrame = await fake.next();
       expect(modelsFrame).toMatchObject({
         method: "call",
         params: { op: "models", params: { harness: "codex" } },
       });
-      expect(subFrame).toBeDefined();
 
       await act(async () => {
-        fake.answer({ jsonrpc: "2.0", id: subFrame!["id"], result: { sub: subFrame!["id"] } });
         fake.answer({
           jsonrpc: "2.0",
           id: modelsFrame!["id"],
