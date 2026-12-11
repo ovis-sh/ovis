@@ -123,6 +123,24 @@ it.skipIf(process.platform === "win32")("exits, writing nothing anywhere, when t
   }
 }, 90_000);
 
+it.skipIf(process.platform === "win32")("exits, making nothing, when XDG_CONFIG_HOME names the state folder with a `..`, and takes it unused or without one", async () => {
+  const { dir, env, port } = pc();
+  const deep = join(dir, "a", "b");
+  mkdirSync(deep, { recursive: true, mode: 0o700 });
+  symlinkSync(deep, join(dir, "up"));
+  const { OVIS_STATE_DIR: override, ...xdgOnly } = env;
+  // a join drops `up/..` to <dir>/cfg, where a lookup goes through up to <dir>/a/cfg: neither may be made
+  const refused = await serve({ ...xdgOnly, XDG_CONFIG_HOME: `${join(dir, "up")}/../cfg` });
+  expect({ code: refused.code, listened: refused.listened, joined: existsSync(join(dir, "cfg")), lookedUp: existsSync(join(dir, "a", "cfg")) })
+    .toEqual({ code: 1, listened: false, joined: false, lookedUp: false });
+  expect(refused.stderr).toContain("XDG_CONFIG_HOME");
+  // OVIS_STATE_DIR names the folder: an XDG_CONFIG_HOME it does not use is not looked at
+  const overridden = await serve({ ...env, XDG_CONFIG_HOME: `${join(dir, "up")}/../cfg` });
+  // a symlinked ancestor with no `.` or `..` stays a good spelling
+  const linkedParent = await serve({ ...xdgOnly, PORT: String(port + 1), XDG_CONFIG_HOME: join(dir, "up", "cfg") });
+  expect({ overridden: overridden.listened, override: existsSync(override), linkedParent: linkedParent.listened }).toEqual({ overridden: true, override: true, linkedParent: true });
+}, 90_000);
+
 it.skipIf(process.platform === "win32")("exits, writing nothing, when herdr is chosen and another Ovis serving herdr-core holds the state folder", async () => {
   const { env, state } = pc();
   mkdirSync(state, { mode: 0o700 });
