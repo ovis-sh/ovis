@@ -203,10 +203,10 @@ function siblingStatus(dir: string): { use: boolean; refused: string | null } {
  */
 function bridgeRegistryWritable(stateDir: string): boolean {
   const folder = dirname(bridgeRegistry());
-  const seen = lstatSync(folder, { throwIfNoEntry: false });
-  if (seen === undefined || process.platform === "win32") return true;
-  const own = lstatSync(stateDir, { throwIfNoEntry: false });
-  if (own !== undefined && own.dev === seen.dev && own.ino === seen.ino) return true;
+  if (lstatSync(folder, { throwIfNoEntry: false }) === undefined) return true;
+  // the legacy name may be a link the state migration left to this server's own folder: that is this server's to write
+  const [seen, own] = [statSync(folder, { throwIfNoEntry: false }), statSync(stateDir, { throwIfNoEntry: false })];
+  if (seen !== undefined && own !== undefined && own.dev === seen.dev && own.ino === seen.ino) return true;
   try { claimStateFolder(folder, { heldHere: false })(); return true; }
   catch (error) {
     if (!(error instanceof StateFolderRefusal) && !(error instanceof OwnerGuardUnavailable)) throw error;
@@ -259,9 +259,10 @@ export function createServer(
   const candidate = options.siblingStateDir;
   // the install's other folder is merged from and written to only once it passes the same check as this server's own;
   // one of this install's it may not write keeps paired devices and tailnet sign-ins out instead (siblingStatus)
-  const siblingSeen = candidate && realStateDirectory(candidate) ? siblingStatus(candidate) : null;
-  const sibling = candidate && siblingSeen?.use === true && sameIdentity(candidate) ? candidate : null;
-  const siblingBlocked = candidate && siblingSeen?.refused && sameIdentity(candidate)
+  // another install's folder (its relay identity names another PC) is not looked at further, its mode included
+  const siblingSeen = candidate && realStateDirectory(candidate) && sameIdentity(candidate) ? siblingStatus(candidate) : null;
+  const sibling = candidate && siblingSeen?.use === true ? candidate : null;
+  const siblingBlocked = candidate && siblingSeen?.refused
     ? `Paired devices and Tailscale sign-ins are kept out while the install's other state folder ${candidate} cannot be read, as a device's removal may be recorded there alone: ${siblingSeen.refused}; then start Ovis again`
     : null;
   if (siblingBlocked !== null) console.warn(`[state] ${siblingBlocked}`);
