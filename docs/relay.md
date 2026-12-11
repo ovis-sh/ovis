@@ -1054,12 +1054,13 @@ promise that the recovery attempt then resumes. While the phone waits, the PC's 
 pass, or the direct path can go away. Then the outcome is today's: a full handshake and one repaint.
 No secret is exposed in any of these cases.
 
-A phone that closes on purpose while its carrier is attached and active sends the mux `GOAWAY`
-first, so the PC ends the session instead of holding it for the window. One that closes while it
-waits to resume has no carrier to say it on: it stops on its own side only, and the PC holds the
-suspended session until its deadline or one of the ends below. A closed tab, a killed app and a reload send nothing; the PC holds those
-sessions for the window, and the limit of 4 sessions per device bounds how many. A suspended session
-keeps its place in the PC's session table and gives way before any live one is refused. Revoking the
+A mux `GOAWAY` from the phone tells the PC not to hold the session: when the PC reads one, it drops
+the session's resume state, and the session ends with its carrier instead of waiting for the window
+(`apps/host/relay/session.ts`). The web app's own close doesn't send one today. It stops the channel
+on its own side first, attached carrier or not, so no `GOAWAY` goes out, and the PC holds the
+session for a resume until its deadline or one of the ends below. A closed tab, a killed app and a
+reload send nothing either; the PC holds those sessions for the window too, and the limit of 4
+sessions per device bounds how many. A suspended session keeps its place in the PC's session table and gives way before any live one is refused. Revoking the
 device, a role change, a link to another key or stopping the relay ends a suspended session at once,
 and a later resume gets `4011`.
 
