@@ -15,6 +15,8 @@ import { spawnHcConnect } from "../../herdr-core/hc-connect.ts";
 import { coreStartEnv, terminalEnvFor, userTerminalEnv } from "../../herdr-core/terminal-env.ts";
 import { findHc } from "../../herdr-core/discovery.ts";
 import { hcEnv } from "../../herdr-core/runtime.ts";
+import { coreEndpoint, CoreLockRefusal, takeCoreLock } from "../../herdr-core/core-lock.ts";
+import { coreSocket } from "../../../../packages/hc/core-socket.ts";
 import { LAYOUT_DOC } from "../../../../packages/hc/snapshot.ts";
 import { moveUnavailable, planMove, storeResume, type MoveFacts } from "./runtime-move.ts";
 import { MoveLockUnsafe, takeMoveLock, type MoveLockHandle } from "./runtime-move-lock.ts";
@@ -68,7 +70,7 @@ export interface HcInstaller {
 
 export interface MoveService {
   read: () => Promise<MovePlanResponse>;
-  start: (revision: string) => Promise<"plan_changed" | "unavailable" | "already_moving" | "locked" | { lock_unsafe: string } | "runtime_switching" | "previous_move_running" | "previous_move_unknown" | null>;
+  start: (revision: string) => Promise<"plan_changed" | "unavailable" | "already_moving" | "locked" | { lock_unsafe: string } | "runtime_switching" | "previous_move_running" | "previous_move_unknown" | "core_served" | null>;
   /** The shells of this server's earlier moves a confirm may end (a plain shell in front), under a token for exactly those. */
   prepareEndPrevious: () => Promise<"unavailable" | "already_moving" | "runtime_switching" | "previous_move_unknown" | "nothing_to_end" | MoveEndPreviousOffer>;
   /**
@@ -227,6 +229,26 @@ export async function coreDestination(stateDir: string, id: string): Promise<Mov
 }
 
 /** This server's own process group where the system tells it (Linux /proc), else null. */
+/**
+ * Why a move may not go to the herdr-core it would build on and switch to: another Ovis serves it (its lock, core-lock.ts,
+ * is held), or its lock cannot be taken at all. The new server would be refused there after this server had ended its
+ * agents, so the move is refused before anything is touched. The lock is taken and let go of at once.
+ */
+function coreServedElsewhere(): string | null {
+  let endpoint: ReturnType<typeof coreEndpoint>;
+  let release: (() => void) | null;
+  try {
+    endpoint = coreEndpoint(coreSocket({ env: hcEnv() ?? process.env }).path);
+    release = takeCoreLock(endpoint);
+  } catch (error) {
+    if (error instanceof CoreLockRefusal) return error.message;
+    throw error;
+  }
+  if (release === null) return `Another Ovis already serves this herdr-core (${endpoint.path}): close it, or open that one, then move`;
+  release();
+  return null;
+}
+
 function procGroup(): number | null {
   try {
     // after the command name's closing parenthesis: state, ppid, pgrp
@@ -336,6 +358,10 @@ export function moveService(options: MoveServiceOptions): MoveService {
     const abandoned = (): boolean => stopped || attempt !== generation || lock === null || held !== lock;
     let destination: Awaited<ReturnType<typeof build>> | null = null;
     try {
+      // under the move's lock, before its first wait, any agent ended or anything built: another Ovis may have taken the
+      // core since the move was asked for
+      const served = coreServedElsewhere();
+      if (served !== null) { status = { state: "rolled_back", reason: `failed: ${served}`, left: [] }; return; }
       if (!(await lock?.holds())) { if (!abandoned()) status = { state: "rolled_back", reason: "locked", left: [] }; return; }
       if (abandoned()) return;
       // under the lock, before any agent is ended or anything built: the start's look may be old, a wait's older,
@@ -514,6 +540,8 @@ export function moveService(options: MoveServiceOptions): MoveService {
       if (starting || ending || running || status.state === "moving" || status.state === "waiting") return "already_moving";
       starting = true;
       try {
+        // a core another Ovis serves: this server could not switch to it. Looked at again under the lock (go)
+        if (coreServedElsewhere() !== null) return "core_served";
         // a second copy beside what an earlier move left running there: the person ends that first. Looked at again under the lock (go)
         const refused = refusalOf(await lookAtEarlier());
         if (refused !== null) return refused;
