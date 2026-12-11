@@ -17,11 +17,11 @@ const SKILL = [
 
 const help = (text: string) => ["sh", "-c", `printf '%s\\n' '${text}'`];
 
-function repo(evals: Omit<Evals, "skill">): string {
+function repo(evals: Omit<Evals, "skill">, skill = SKILL): string {
   const root = mkdtempSync(join(tmpdir(), "skill-evals-test-"));
   scratch.push(root);
   mkdirSync(join(root, "skills/demo/evals"), { recursive: true });
-  writeFileSync(join(root, "skills/demo/SKILL.md"), SKILL);
+  writeFileSync(join(root, "skills/demo/SKILL.md"), skill);
   writeFileSync(join(root, "GUIDE.md"), "# Guide\n");
   writeFileSync(join(root, "skills/demo/evals/evals.json"), JSON.stringify({ skill: "skills/demo/SKILL.md", ...evals }));
   return root;
@@ -37,12 +37,17 @@ const GOOD: Omit<Evals, "skill"> = {
   facts: [{ file: "GUIDE.md", contains: "# Guide" }],
 };
 
-const problems = async (evals: Omit<Evals, "skill">) =>
-  (await evaluate("skills/demo/evals/evals.json", repo(evals))).filter((result) => result.problem !== null);
+const problems = async (evals: Omit<Evals, "skill">, skill = SKILL) =>
+  (await evaluate("skills/demo/evals/evals.json", repo(evals, skill))).filter((result) => result.problem !== null);
 
 describe("skill evals", () => {
   test("reads the commands and flags from code spans and fenced blocks, one shell command at a time", () => {
     expect(namedCommands(SKILL)).toEqual(new Map([["install.sh", new Set(["--add"])], ["ovis status", new Set(["--json"])]]));
+  });
+
+  test("reads a fenced command wrapped onto the next line", () => {
+    expect(namedCommands("```bash\ncurl -fsSL https://ovis.sh/install.sh | sh -s -- --add \\\n  --account <id>\n```\n"))
+      .toEqual(new Map([["install.sh", new Set(["--add", "--account"])]]));
   });
 
   test("pass when every named command answers its help and every file and fact holds", async () => {
@@ -59,6 +64,22 @@ describe("skill evals", () => {
   test("fail a help that does not name a flag the skill passes", async () => {
     const planted = { ...GOOD, commands: [{ name: "ovis status", help: help("Usage: ovis status") }, GOOD.commands[1]!] };
     expect(await problems(planted)).toEqual([{ name: "ovis status --help", problem: `\`${help("Usage: ovis status").join(" ")}\` does not say --json` }]);
+  });
+
+  test("fail a help whose only flags are longer ones that start with the flag the skill passes", async () => {
+    const longer = help("Usage: ovis status [--jsons] [--json-lines] [--json_x]");
+    const planted = { ...GOOD, commands: [{ name: "ovis status", help: longer }, GOOD.commands[1]!] };
+    expect(await problems(planted)).toEqual([{ name: "ovis status --help", problem: `\`${longer.join(" ")}\` does not say --json` }]);
+  });
+
+  test("fail a skill that names no command and an evals file with no command eval", async () => {
+    const bare = "# demo\n\nRead [the guide](../../GUIDE.md).\n";
+    const empty = { ...GOOD, commands: [] };
+    expect(await problems(empty, bare)).toEqual([
+      { name: "names commands", problem: "skills/demo/SKILL.md names no ovis or install.sh command, so nothing of it is checked" },
+      { name: "has command evals", problem: "skills/demo/evals/evals.json lists no command eval" },
+    ]);
+    expect((await problems(empty)).map((result) => result.name)).toEqual(["has command evals", "covers install.sh", "covers ovis status"]);
   });
 
   test("fail a file that is not there, and a link or a command with no eval", async () => {

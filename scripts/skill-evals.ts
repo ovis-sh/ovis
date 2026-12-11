@@ -23,18 +23,21 @@ export interface Result {
   problem: string | null;
 }
 
+const FLAG = /(?<![\w-])--[a-z][\w-]*/g;
+
 /** The commands a skill names, by eval name, with the flags it passes them. */
 export function namedCommands(skill: string): Map<string, Set<string>> {
   const fenced = [...skill.matchAll(/^ {0,3}(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^ {0,3}\1\s*$/gm)];
   const prose = fenced.reduce((text, match) => text.replace(match[0], ""), skill);
   const snippets = [
-    ...fenced.flatMap((match) => match[2]!.split("\n")),
+    // a line ending in a backslash goes on in the next one
+    ...fenced.flatMap((match) => match[2]!.replace(/\\\n\s*/g, " ").split("\n")),
     ...[...prose.matchAll(/`([^`]+)`/g)].map((match) => match[1]!.replace(/\s+/g, " ")),
   ];
   const named = new Map<string, Set<string>>();
   const add = (name: string, args: string) => {
     const flags = named.get(name) ?? new Set<string>();
-    for (const flag of args.matchAll(/(?<![\w-])--[a-z][\w-]*/g)) flags.add(flag[0]);
+    for (const flag of args.matchAll(FLAG)) flags.add(flag[0]);
     named.set(name, flags);
   };
   for (const snippet of snippets) {
@@ -66,6 +69,8 @@ export async function evaluate(evalsFile: string, root: string): Promise<Result[
   const check = (name: string, problem: string | null) => results.push({ name, problem });
 
   const named = namedCommands(skill);
+  if (named.size === 0) check("names commands", `${evals.skill} names no ovis or install.sh command, so nothing of it is checked`);
+  if (evals.commands.length === 0) check("has command evals", `${evalsFile} lists no command eval`);
   for (const [name, flags] of named) {
     const entry = evals.commands.find((command) => command.name === name);
     if (!entry) {
@@ -77,7 +82,9 @@ export async function evaluate(evalsFile: string, root: string): Promise<Result[
       check(`${name} --help`, `\`${entry.help.join(" ")}\` exited ${code}: ${text.trim().split("\n").slice(-3).join(" / ")}`);
       continue;
     }
-    const missing = [...(entry.expect ?? []), ...flags].filter((word) => !text.includes(word));
+    // a flag counts only as a whole word of the help: --accounts or --account-id is not --account
+    const offered = new Set([...text.matchAll(FLAG)].map((match) => match[0]));
+    const missing = [...(entry.expect ?? []).filter((words) => !text.includes(words)), ...[...flags].filter((flag) => !offered.has(flag))];
     check(`${name} --help`, missing.length ? `\`${entry.help.join(" ")}\` does not say ${missing.join(", ")}` : null);
   }
   for (const entry of evals.commands.filter((command) => !named.has(command.name))) {

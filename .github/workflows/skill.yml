@@ -1,7 +1,8 @@
 name: Skill
 # Deterministic evals of the skills under skills/, with no model (scripts/skill-evals.ts): each command a skill tells an
 # agent to run answers --help on a fresh checkout, with every flag the skill passes it, and the files and facts it
-# quotes still hold. For a pull request that changes a skill or the evals' script, and from Actions. Not a required check.
+# quotes still hold. For a pull request that changes a skill, the evals' script or what they run, and from Actions. Not a
+# required check.
 on:
   pull_request:
     paths:
@@ -9,6 +10,11 @@ on:
       - 'scripts/skill-evals.ts'
       - 'scripts/skill-evals.test.ts'
       - '.github/workflows/skill.yml'
+      # what the evals run and quote: the installers and the ovis command line
+      - 'install.sh'
+      - 'install.ps1'
+      - 'apps/cli/**'
+      - 'scripts/plugin.ts'
   workflow_dispatch:
 permissions:
   contents: read
