@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join, posix, relative } from "node:path";
 import ts from "typescript-api";
-import { demoLaunchCounts, demoLaunches, directContextCounts, directContexts } from "./direct-contexts.ts";
+import { demoLaunchCounts, demoLaunches, directContextCounts, directContextKeys, directContexts, directContextScopeOf } from "./direct-contexts.ts";
 import { fixedSleepCounts, fixedSleepKeys, fixedSleeps, isTurnWaitFile, markedWaitCounts, markedWaitKeys, markedWaits, sleepScopeOf, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
 import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
@@ -658,9 +658,11 @@ describe("turn waits", () => {
   });
 });
 
+const CONTEXT_MOVES: MoveRule = { keys: directContextKeys, scopeOf: directContextScopeOf };
+
 describe("browser contexts", () => {
   countRatchet({
-    json: `${scripts}/direct-contexts.json`, what: "direct context", counts: directContextCounts, list: directContexts,
+    json: `${scripts}/direct-contexts.json`, what: "direct context", counts: directContextCounts, list: directContexts, moved: CONTEXT_MOVES,
     instead: `Open a context through the shared factory, not with Playwright's own call: \`newContext(overrides)\` of withDemoBrowser's session (${scripts}/demo-browser.ts), taken from the session by name, or \`appContext(browser, overrides)\` from ${scripts}/app-context.ts, and a page with that context's newPage(), not the browser's. Both start from the same context (no service worker, English); what a script needs different goes in \`overrides\`.`,
   });
   const found = (text: string) => directContexts(`${scripts}/x-regression.ts`, text).length;
@@ -668,6 +670,13 @@ describe("browser contexts", () => {
   it("counts a direct browser context, not the shared factory", () => {
     expect(found("const context = await browser.newContext();")).toBe(1);
     expect(found("const context = await appContext(browser, { viewport });")).toBe(0);
+  });
+
+  it("keys a direct context by its call's line, so that one cut into another file and indented anew keeps its key", () => {
+    const call = "const context = await browser.newContext({ viewport });";
+    expect(directContextKeys(`async function a() {\n    ${call}\n}\n`, `${scripts}/a-regression.ts`)).toEqual([call]);
+    expect(directContextKeys(`async function b() {\n  ${call}\n}\n`, `${scripts}/b-harness.ts`)).toEqual([call]);
+    expect(directContextScopeOf(() => null)(`${scripts}/app-context.ts`)).toBe(false);
   });
 });
 

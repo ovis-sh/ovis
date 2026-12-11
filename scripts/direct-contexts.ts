@@ -131,6 +131,17 @@ function scan(file: string, text: string): Found {
 
 export const directContexts = (file: string, text = read(file)): string[] => scan(file, text).contexts;
 
+/**
+ * The move key of each direct context in `code`: the call's line, trimmed, so that one cut out of a file into another
+ * (scripts/conventions.test.ts tells such a move) keeps its key however the new file indents it.
+ */
+export const directContextKeys = (code: string, file: string): string[] =>
+  scan(file, code).contexts.map((found) => found.slice(found.indexOf(": ", file.length) + 2));
+
+/** The files the count of direct contexts reads, in a checkout or a commit: the browser scripts but the shared factory and harness. */
+export const directContextScopeOf = (_text: (file: string) => string | null): ((file: string) => boolean) =>
+  (file) => file.startsWith(`${scripts}/`) && new Bun.Glob("**/*.{ts,tsx,mjs,js}").match(file) && !file.split("/").includes("node_modules") && !SHARED.includes(file);
+
 export const demoLaunches = (file: string, text = read(file)): string[] => scan(file, text).launches;
 
 function countsOf(find: (file: string) => string[]): Record<string, number> {
