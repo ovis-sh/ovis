@@ -169,6 +169,9 @@ await withDemoBrowser({
     // the glyph "r" of the marker: its pixels move with its row, ink and all
     const glyphWas = await cellPixels(page, 2, was);
     const sameGlyph = (a: number[][], b: number[][]): boolean => a.length === b.length && a.every((pixel, i) => pixel.every((value, j) => Math.abs(value - b[i]![j]!) <= 2));
+    // the sample holds ink: a blank cell of the same row differs from it
+    const blankCell = await cellPixels(page, 30, was);
+    assert.ok(glyphWas.filter((pixel, i) => differs(pixel, blankCell[i]!)).length >= 3, "scroll: the marker's glyph sample holds ink");
     await print(page, "a\r\nb\r\n", "SCROLLED");
     const now = await markerRow();
     assert.equal(now, was - 3, "scroll: the mirror moved the marked row up three");
@@ -178,6 +181,7 @@ await withDemoBrowser({
     assert.ok(moved.every((value, i) => Math.abs(value - [255, 0, 0][i]!) <= 2), `scroll: the red cell is drawn three rows up (${moved.join(",")})`);
     assert.ok(differs(left, [255, 0, 0]), `scroll: the row it left is not red (${left.join(",")})`);
     assert.ok(sameGlyph(await cellPixels(page, 2, now), glyphWas), "scroll: the marker's glyph is drawn three rows up, ink and all");
+    assert.ok(!sameGlyph(await cellPixels(page, 2, was), glyphWas), "scroll: the marker's glyph is gone from the row it left");
 
     // the atlas starts over (another pane's font, or a full atlas): rows already on the GPU point at its old glyphs, so
     // the next frame encodes them again; a row that only moved still shows its own glyph, not the one drawn over it
