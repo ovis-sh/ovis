@@ -70,7 +70,18 @@ export function hcRecovery(): Promise<void> | null {
   return recovering;
 }
 
-export class NoHerdrCoreError extends Error {
+/**
+ * herdr-core itself could not be found, started or reached. The only failure a found or saved herdr-core falls back
+ * to herdr from (runtime-start.ts): any other start error, a refused state folder above all, stops the server.
+ */
+export class CoreStartFailed extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "CoreStartFailed";
+  }
+}
+
+export class NoHerdrCoreError extends CoreStartFailed {
   constructor(message: string) {
     super(message);
     this.name = "NoHerdrCoreError";
