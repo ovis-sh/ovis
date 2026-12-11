@@ -1,0 +1,13 @@
+Red on a VM before the fix.
+
+At this commit (dori heavy uictx16-red -- bun test scripts/built-client.test.ts): the file stops on the export the fix adds.
+ 0 pass
+ 1 fail
+dori heavy: load 8 >= 0, running uictx16-red on pen-cc-07
+SyntaxError: Export named 'assetsFor' not found in module 'scripts/built-client.ts'.
+
+The signal claim on the code before the fix (dori heavy uictx16-probe: a process that built its client, then ended by SIGTERM):
+dori heavy: load 8 >= 0, running uictx16-probe on pen-cc-11
+SIGTERM exit=143 left=1
+
+left=1: the run's ovis-client-* folder stayed. The probe's SIGINT case reported nothing: a background job of a non-interactive shell ignores SIGINT, so the test sends it to the child directly.
