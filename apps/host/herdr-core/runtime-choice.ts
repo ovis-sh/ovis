@@ -78,7 +78,6 @@ export function runtimeTraces(options: TraceOptions = {}): RuntimeTraces {
   return { tuiInstalled, tuiRunning, appInstalled, pluginInstalled };
 }
 
-
 /**
  * `detected`: what this server picks by itself, which Settings calls the default: the runtime OVIS_RUNTIME names (the
  * server never serves another), else what the PC's facts pick. A saved choice starts without asking hc: its `detected`
@@ -148,7 +147,7 @@ export interface DetectOptions extends Omit<ChooseOptions, "stateDir" | "port"> 
 
 /**
  * the runtime the PC's facts pick, OVIS_RUNTIME and the saved choice left out. The traces decide on a PC with no saved
- * choice only: one that install.sh set up on herdr-core has its saved choice (install.sh save_core_choice), which keeps it
+ * choice only: one that install.sh set up on herdr-core has its saved choice (its first start's OVIS_FIRST_RUNTIME), which keeps it
  * there when a herdr trace appears later, until Settings switches it
  */
 export async function detectRuntime(options: DetectOptions): Promise<{ runtime: Runtime; reason: string }> {
