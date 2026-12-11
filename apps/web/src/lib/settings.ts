@@ -19,7 +19,7 @@ import { sanitizeKeyBarItems, withControls, withHistoryKey, type KeyBarItem } fr
 import { applyThemeEntry, CUSTOM_ROWS_STORAGE_KEY, CUSTOM_THEMES_STORAGE_KEY, DARK_QUERY, DEFAULT_MARKDOWN_STYLE, defaultThemeSetting, MARKDOWN_STYLE_STORAGE_KEY, MARKDOWN_STYLES, readStoredAppearance, resolveTheme, savedMarkdownStyle, SETTINGS_STORAGE_KEY, THEMES_STORAGE_KEY, type MarkdownStyle, type ResolvedTheme, type ThemeSetting } from "./themeBoot.ts";
 import { DEFAULT_SETTINGS, isDictationLanguage, type Density, type DictationLanguage, type Palette, type SidebarLists, type Settings, type VoiceButton } from "./settings-model.ts";
 import { sanitizeFileFontBase, sanitizeKeyBarRevision, sanitizeSettings } from "./settings-sanitize.ts";
-import { RENDERER_KEY, storedChoice } from "./ghostty/rendererPick.ts";
+import { followSettings, RENDERER_KEY, storedChoice } from "./ghostty/rendererPick.ts";
 
 export { DEFAULT_MARKDOWN_STYLE, MARKDOWN_STYLE_STORAGE_KEY, MARKDOWN_STYLES, resolveTheme };
 export type { MarkdownStyle, ResolvedTheme, ThemeSetting };
@@ -646,13 +646,20 @@ const SettingsContext = createContext<SettingsContextValue | null>(null);
 const SettingsRefContext = createContext<Readonly<{ current: Settings }> | null>(null);
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
-  const [settings, setSettings] = useState<Settings>(loadSettings);
+  // the renderer choice is handed to the terminals at once (rendererPick.ts): a terminal opened in this same commit
+  // mounts before this provider's effects run
+  const [settings, setSettings] = useState<Settings>(() => {
+    const loaded = loadSettings();
+    followSettings(loaded.terminalRenderer);
+    return loaded;
+  });
   // This tab's settings as of now. `update` and the storage handler advance it at once and then hand it to React to
   // draw: a change is never worked out in an updater, which React runs later, and twice under StrictMode.
   const held = useRef<Settings>(settings);
   const watchers = useRef(new Set<() => void>());
   const advance = useCallback((next: Settings): void => {
     held.current = next;
+    followSettings(next.terminalRenderer);
     setSettings(next);
     for (const changed of [...watchers.current]) changed();
   }, []);

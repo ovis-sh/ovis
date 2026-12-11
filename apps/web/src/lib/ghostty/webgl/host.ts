@@ -1,4 +1,4 @@
-import { autoRenderer, forcedRenderer, probeGpu, RENDERER_KEY, type AutoPick, type GpuProbe } from "../rendererPick.ts";
+import { autoRenderer, forcedRenderer, probeGpu, RENDERER_KEY, settingsRenderer, type AutoPick, type GpuProbe } from "../rendererPick.ts";
 import { ATLAS_SIZE, GlyphAtlas } from "./atlas.ts";
 import { LINES_PER_CELL } from "./lines.ts";
 import { GLYPH_FLOATS, GLYPH_FRAGMENT, GLYPH_VERTEX, RECT_FLOATS, RECT_FRAGMENT, RECT_VERTEX } from "./shaders.ts";
@@ -538,7 +538,9 @@ function pageGpu(): GpuProbe {
  */
 export function pageRenderer(): AutoPick {
   if (typeof location === "undefined") return { kind: "dom" };
-  const forced = forcedRenderer(location.search, storedRenderer());
+  // this tab's Settings choice, else (before Settings loaded) the stored one
+  const here = settingsRenderer();
+  const forced = forcedRenderer(location.search, here !== null ? JSON.stringify(here) : storedRenderer());
   if (forced === "dom") return { kind: "dom" };
   let pick: AutoPick = { kind: "webgl2" };
   if (forced === null) {

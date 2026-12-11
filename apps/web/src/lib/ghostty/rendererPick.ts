@@ -40,6 +40,14 @@ export type RendererChoice = "auto" | RendererKind;
 
 export const RENDERER_CHOICES: readonly RendererChoice[] = ["auto", "webgl2", "dom"];
 
+/**
+ * This tab's Settings choice, as Settings holds it (SettingsProvider keeps it here): a terminal opened in this tab takes
+ * it even where storage refused to keep it. null until Settings has loaded; storage answers then.
+ */
+let chosenHere: RendererChoice | null = null;
+export function followSettings(choice: RendererChoice): void { chosenHere = choice; }
+export function settingsRenderer(): RendererChoice | null { return chosenHere; }
+
 /** the stored choice: Settings writes it as JSON, the switch before it wrote the bare word; anything else is Auto */
 export function storedChoice(stored: string | null): RendererChoice {
   if (stored === null) return "auto";
