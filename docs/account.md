@@ -80,7 +80,8 @@ approve, as it lets in a device of the account, once it has an eligible driving 
 the admission is fresh, and the account still lists the other PC itself. The admission and the proof
 stand in for an approval: no device is asked. The source PC's name on that row is the one it gives
 itself. It joins as a device that only watches ([remote-pcs.md](remote-pcs.md)) and stays the
-account's: it goes when that PC leaves the account, and Revoke, Revoke all and a removed key there
+account's: it goes when the account stops listing that PC or its link to the account is cleared (a move
+to another account carries it along, as it carries the PC's other rows), and Revoke, Revoke all and a removed key there
 keep it out as they keep out any device.
 
 ### Adding a PC over SSH
