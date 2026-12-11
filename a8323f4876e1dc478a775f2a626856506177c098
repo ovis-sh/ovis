@@ -1,0 +1,24 @@
+Red on a VM before the fix, at this commit (dori heavy uictx10-red: bun test scripts/built-client.test.ts scripts/ci-browser-parallel.test.ts, then bun scripts/ui-access-regression.ts with no dist/):
+
+ 5 fail
+ 6 pass
+ACCESS_EXIT=1
+dori heavy: load 26 >= 0, running uictx10-red on pen-cc-66
+(fail) ensureBuiltClient > leaves no folder behind when the build cannot even start [0.64ms]
+(fail) ensureBuiltClient > never takes a checkout's dist/ that OVIS_ASSETS does not name, however fresh it looks, and builds its own [12.96ms]
+(fail) ensureBuiltClient > refuses a named client without the service worker or the manifest a build always writes [7.77ms]
+(fail) ensureBuiltClient > serves a complete client OVIS_ASSETS names as it is, the checkout's own included, and builds nothing [33.29ms]
+HAD_DIST=no
+  log: [ "  - waiting for locator('.header-side').getByRole('button', { name: 'New workspace', exact: true }) to be visible" ],
+[ovis-remote] exit 0 after 50s
+(pass) ensureBuiltClient > builds a missing client once, into a folder of this run's, and leaves the checkout's dist/ alone [34.10ms]
+(pass) ensureBuiltClient > names the run's client only once it is built: a server started before that is an error [0.15ms]
+(pass) ensureBuiltClient > refuses a folder OVIS_ASSETS names that holds no complete client, and writes nothing there [7.40ms]
+(pass) ensureBuiltClient > refuses on a PC marked no-heavy-here before it builds anything [17.16ms]
+(pass) ensureBuiltClient > refuses with the build's own output when it fails, and leaves no folder behind [29.51ms]
+(pass) ensureBuiltClient > removes this run's folder when the process ends [49.15ms]
+SyntaxError: Export named 'prepareClient' not found in module 'scripts/ci-browser-parallel.ts'.
+TimeoutError: waitFor: Timeout 30000ms exceeded.
+  - waiting for locator('.header-side').getByRole('button', { name: 'New workspace', exact: true }) to be visible
+
+The access check's second server (ui-parts-regression.ts:141) serves the checkout's missing dist/, so its button never shows (:152).
