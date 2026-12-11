@@ -75,7 +75,7 @@ test("lists each agent of an interrupted move by what the core showed of it, unk
   await until(() => button("Move…") !== null);
   await act(async () => { button("Move…")!.click(); });
   await until(() => result() !== null);
-  expect({ running: group("running"), ended: group("ended"), unknown: group("unknown") }).toEqual({ running: ["Codex"], ended: ["Claude Code"], unknown: ["Pi"] });
+  expect({ running: group("running"), ended: group("ended"), unknown: group("unknown") }).toEqual({ running: ["Codex"], ended: ["Claude Code"], unknown: ["pi"] });
   expect(buttons().filter((label) => label.startsWith("Reopen"))).toEqual([]);
 });
 

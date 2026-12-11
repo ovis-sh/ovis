@@ -43,7 +43,7 @@
 
 import { createServer, type Socket } from "node:net";
 import { AUTOMATIC_INPUT_FEATURE, encodeFrame, type Frame, FRAME_AUTOMATIC_INPUT, FRAME_CLOSE, FRAME_CREDIT, FRAME_DATA, FRAME_FACTS, FRAME_FOCUS, FRAME_RESIZE, type HcTransport, makeFrameReader } from "./connection.ts";
-import type { AttachResult, CoreInfo, DocGetParams, DocSetParams, EventsSubscribeParams, ExecResult, HcMethod, HcMethods, MachineExecParams, MachineView, Status, Terminal, TerminalAttachParams, TerminalLabelParams, TerminalListParams, TerminalRunParams } from "./hc-api.generated.ts";
+import type { AttachResult, CoreInfo, DocGetParams, Foreground, DocSetParams, EventsSubscribeParams, ExecResult, HcMethod, HcMethods, MachineExecParams, MachineView, Status, Terminal, TerminalAttachParams, TerminalLabelParams, TerminalListParams, TerminalRunParams } from "./hc-api.generated.ts";
 
 /** where a terminal nobody views runs */
 export const HEADLESS = { cols: 200, rows: 120 } as const;
@@ -439,7 +439,7 @@ export class FakeHcCore {
   }
 
   /** What the terminal runs in front now, as `terminal.get` and `terminal.list` answer it (`foreground`), null when the core cannot tell. */
-  setForeground(terminal: string, foreground: Terminal["foreground"]): void {
+  setForeground(terminal: string, foreground: Foreground | null): void {
     this.held(terminal).terminal.foreground = foreground;
   }
 
