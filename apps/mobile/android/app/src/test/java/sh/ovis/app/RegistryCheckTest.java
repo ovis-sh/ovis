@@ -1,6 +1,7 @@
 package sh.ovis.app;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -60,12 +61,19 @@ public class RegistryCheckTest {
     @Rule
     public final TemporaryFolder homes = new TemporaryFolder();
 
-    /** The phone's registry read, run by this machine's sh after `setup`, with a fresh HOME; `$$` is a live PID there. */
     private String read(String setup) throws IOException, InterruptedException {
+        return read(setup, RegistryCheck.READ);
+    }
+
+    /**
+     * `command` run by this machine's sh with a fresh HOME after `setup`, an old bridge's registration of port 7317 at the
+     * old path in place; `$$` is a live PID there.
+     */
+    private String read(String setup, String command) throws IOException, InterruptedException {
         Path home = homes.newFolder().toPath();
         String script = "umask 077; chmod 700 \"$HOME\"; r=\"$HOME/.config/herdr-web-ui/bridges\"; mkdir -p \"$r\"; " +
             "printf '{\"port\":7317,\"pid\":%s,\"socket_path\":\"/h/.config/herdr/herdr.sock\"}' \"$$\" > \"$r/a1.json\"; " +
-            setup + "; " + RegistryCheck.READ;
+            setup + "; " + command;
         ProcessBuilder builder = new ProcessBuilder("sh", "-c", script).redirectErrorStream(true);
         builder.environment().put("HOME", home.toString());
         Process sh = builder.start();
@@ -90,6 +98,43 @@ public class RegistryCheckTest {
     @Test
     public void refusesABridgesFolderAnyoneMayWrite() throws Exception {
         assertEquals("~/.config/herdr-web-ui/bridges", refusal(read("chmod 777 \"$r\"")).getMessage());
+    }
+
+    /** What the PC's strict read of the new folder prints, stood in for: a live registration of port 7400. */
+    private static final String NEW_LIVE = "printf '{\"port\":7400,\"pid\":%s,\"socket_path\":\"/h/.config/herdr/herdr.sock\"}\\n' \"$$\"";
+    private static final String NEW_DEAD = "printf '{\"port\":7400,\"pid\":2147483646}\\n'";
+    private static final String NEW_UNSAFE = "printf 'UNSAFE %s\\n' \"$HOME/.ovis/bridges\"";
+
+    @Test
+    public void takesTheNewFoldersRegistrationAndNeverTheOldOne() throws Exception {
+        String answer = read("true", RegistryCheck.reading(NEW_LIVE));
+        assertNull(answer, refusal(answer));
+        assertEquals(answer, 7400, SshLink.parseDiscovery("Linux\nx86_64\n" + answer).port);
+        assertFalse(answer, answer.contains("7317"));
+    }
+
+    @Test
+    public void aNewFolderWhoseBridgeIsGoneStillKeepsTheOldPathUnread() throws Exception {
+        String answer = read("true", RegistryCheck.reading(NEW_DEAD));
+        assertEquals(answer, 0, SshLink.parseDiscovery("Linux\nx86_64\n" + answer).port);
+    }
+
+    @Test
+    public void anUnsafeNewFolderRefusesWithItsPathAndTheOldPathIsNotTried() throws Exception {
+        String answer = read("true", RegistryCheck.reading(NEW_UNSAFE));
+        assertEquals("~/.ovis/bridges", refusal(answer).getMessage());
+        assertFalse(answer, answer.contains("7317"));
+    }
+
+    @Test
+    public void withNoNewRegistrationTheOldPathIsReadWithTodaysChecks() throws Exception {
+        assertEquals(7317, SshLink.parseDiscovery("Linux\nx86_64\n" + read("true", RegistryCheck.reading("true"))).port);
+        // an old bridge's registration others may write is still read, as the phones read it before the new folder
+        String shared = read("chmod 666 \"$r/a1.json\"", RegistryCheck.reading("true"));
+        assertNull(shared, refusal(shared));
+        assertEquals(shared, 7317, SshLink.parseDiscovery("Linux\nx86_64\n" + shared).port);
+        String linked = read("mv \"$r/a1.json\" \"$HOME/elsewhere.json\"; ln -s \"$HOME/elsewhere.json\" \"$r/a1.json\"", RegistryCheck.reading("true"));
+        assertEquals(linked, 0, SshLink.parseDiscovery("Linux\nx86_64\n" + linked).port);
     }
 
     @Test

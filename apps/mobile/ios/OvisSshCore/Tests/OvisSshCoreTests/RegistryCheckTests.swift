@@ -43,14 +43,15 @@ final class RegistryCheckTests: XCTestCase {
     }
 
     #if os(macOS)
-    /// The phone's registry read, run by this machine's sh after `setup`, with a fresh HOME; `$$` is a live PID there.
-    private func read(_ setup: String) throws -> String {
+    /// `command` (the phone's registry read by default) run by this machine's sh with a fresh HOME after `setup`, an old
+    /// bridge's registration of port 7317 at the old path in place; `$$` is a live PID there.
+    private func read(_ setup: String, _ command: String = RegistryCheck.read) throws -> String {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("ovis-registry-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         let script = "umask 077; chmod 700 \"$HOME\"; r=\"$HOME/.config/herdr-web-ui/bridges\"; mkdir -p \"$r\"; " +
             "printf '{\"port\":7317,\"pid\":%s,\"socket_path\":\"/h/.config/herdr/herdr.sock\"}' \"$$\" > \"$r/a1.json\"; " +
-            setup + "; " + RegistryCheck.read
+            setup + "; " + command
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", script]
@@ -82,6 +83,39 @@ final class RegistryCheckTests: XCTestCase {
         let answer = try read("mv \"$r/a1.json\" \"$HOME/elsewhere.json\"; ln -s \"$HOME/elsewhere.json\" \"$r/a1.json\"")
         XCTAssertEqual(refusal(answer)?.message, "~/.config/herdr-web-ui/bridges/a1.json")
         XCTAssertEqual(SshCommands.parseDiscovery("Darwin\narm64\n" + answer).port, 0, answer)
+    }
+
+    /// What the PC's strict read of the new folder prints, stood in for: a live registration of port 7400.
+    private let newLive = "printf '{\"port\":7400,\"pid\":%s,\"socket_path\":\"/h/.config/herdr/herdr.sock\"}\\n' \"$$\""
+    private let newDead = "printf '{\"port\":7400,\"pid\":2147483646}\\n'"
+    private let newUnsafe = "printf 'UNSAFE %s\\n' \"$HOME/.ovis/bridges\""
+
+    func testTakesTheNewFoldersRegistrationAndNeverTheOldOne() throws {
+        let answer = try read("true", RegistryCheck.reading(newLive))
+        XCTAssertNil(refusal(answer), answer)
+        XCTAssertEqual(SshCommands.parseDiscovery("Darwin\narm64\n" + answer).port, 7400, answer)
+        XCTAssertFalse(answer.contains("7317"), answer)
+    }
+
+    func testANewFolderWhoseBridgeIsGoneStillKeepsTheOldPathUnread() throws {
+        let answer = try read("true", RegistryCheck.reading(newDead))
+        XCTAssertEqual(SshCommands.parseDiscovery("Darwin\narm64\n" + answer).port, 0, answer)
+    }
+
+    func testAnUnsafeNewFolderRefusesWithItsPathAndTheOldPathIsNotTried() throws {
+        let answer = try read("true", RegistryCheck.reading(newUnsafe))
+        XCTAssertEqual(refusal(answer)?.message, "~/.ovis/bridges")
+        XCTAssertFalse(answer.contains("7317"), answer)
+    }
+
+    func testWithNoNewRegistrationTheOldPathIsReadWithTodaysChecks() throws {
+        XCTAssertEqual(SshCommands.parseDiscovery("Darwin\narm64\n" + (try read("true", RegistryCheck.reading("true")))).port, 7317)
+        // an old bridge's registration others may write is still read, as the phones read it before the new folder
+        let shared = try read("chmod 666 \"$r/a1.json\"", RegistryCheck.reading("true"))
+        XCTAssertNil(refusal(shared), shared)
+        XCTAssertEqual(SshCommands.parseDiscovery("Darwin\narm64\n" + shared).port, 7317, shared)
+        let linked = try read("mv \"$r/a1.json\" \"$HOME/elsewhere.json\"; ln -s \"$HOME/elsewhere.json\" \"$r/a1.json\"", RegistryCheck.reading("true"))
+        XCTAssertEqual(SshCommands.parseDiscovery("Darwin\narm64\n" + linked).port, 0, linked)
     }
     #endif
 }
