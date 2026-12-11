@@ -377,11 +377,12 @@ SOFTWARE.
 ## Pierre diffs
 
 The file viewer draws a source of more than 2 000 lines as a window of rows from
-[`@pierre/diffs`](https://github.com/pierrecomputer/pierre) 1.5.2, colored in the package's own
-worker. The built client in `dist/` carries it with `@pierre/theme` 2.0.0 (its code themes) and
-`@pierre/theming` 1.0.1, all three under the Apache License 2.0, and with the packages they bundle,
-listed under [Pierre's bundled dependencies](#pierres-bundled-dependencies) below. The three Pierre
-packages ship this license; its closing lines are their copyright notice.
+[`@pierre/diffs`](https://github.com/pierrecomputer/pierre) 1.7.2, colored in the package's own
+worker. The built client in `dist/` carries it with `@pierre/theme` 2.1.0 (its code themes),
+`@pierre/theming` 1.0.2, `@pierre/highlights` 0.6.0 (its second highlighter and that one's themes)
+and `@pierre/patches` 0.0.1 (its diff and patch code), all five under the Apache License 2.0, and
+with the packages they bundle, listed under [Pierre's bundled dependencies](#pierres-bundled-dependencies)
+below. The five Pierre packages ship this license; its closing lines are their copyright notice.
 
 ```
                                  Apache License
@@ -612,6 +613,49 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 ````
 
+`@pierre/patches` also ships this notice, for the code it ports from jsdiff:
+
+````
+This project includes code ported from
+[jsdiff](https://github.com/kpdecker/jsdiff). The Myers diff, the tokenizers,
+and the patch format in `src/` follow jsdiff's logic, so that the results match
+it.
+
+Original license for `jsdiff`:
+
+```
+BSD 3-Clause License
+
+Copyright (c) 2009-2015, Kevin Decker <kpdecker@gmail.com>
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+````
+
 ### Pierre's bundled dependencies
 
 The chunks of `@pierre/diffs` in `dist/` carry the code below. Each license text follows once,
@@ -619,7 +663,7 @@ under the packages that share it, with every copyright line the packages ship.
 
 | Package | Upstream | Version | License |
 |---|---|---|---|
-| shiki, @shikijs/core, @shikijs/engine-javascript, @shikijs/engine-oniguruma, @shikijs/langs, @shikijs/primitive, @shikijs/themes, @shikijs/transformers, @shikijs/types | https://github.com/shikijs/shiki | 4.5.0 | MIT |
+| shiki, @shikijs/core, @shikijs/engine-javascript, @shikijs/engine-oniguruma, @shikijs/langs, @shikijs/primitive, @shikijs/themes, @shikijs/types | https://github.com/shikijs/shiki | 4.5.0 | MIT |
 | @shikijs/vscode-textmate | https://github.com/shikijs/vscode-textmate | 10.0.2 | MIT |
 | diff (jsdiff) | https://github.com/kpdecker/jsdiff | 9.0.0 | BSD 3-Clause |
 | lru_map | https://github.com/rsms/js-lru | 0.4.1 | MIT |
@@ -653,7 +697,7 @@ under the packages that share it, with every copyright line the packages ship.
 | trim-lines | https://github.com/wooorm/trim-lines | 3.0.1 | MIT |
 | zwitch | https://github.com/wooorm/zwitch | 2.0.4 | MIT |
 
-#### Shiki 4.5.0: shiki, @shikijs/core, @shikijs/engine-javascript, @shikijs/engine-oniguruma, @shikijs/langs, @shikijs/primitive, @shikijs/themes, @shikijs/transformers, @shikijs/types
+#### Shiki 4.5.0: shiki, @shikijs/core, @shikijs/engine-javascript, @shikijs/engine-oniguruma, @shikijs/langs, @shikijs/primitive, @shikijs/themes, @shikijs/types
 
 ```
 MIT License
