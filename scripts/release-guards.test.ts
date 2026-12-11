@@ -3,7 +3,8 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { BUNDLE_PLATFORMS, BUNDLE_WORKFLOW, bundleInput, bunPins, bundleProblems, check, DEPLOYED_FILE, gateProblems, GATES_FILE, gatesAt, type Get, manifestUrl, publishedProblems, readGates, releaseCheck, treeGateProblems, WORKER_SOURCES, workerFingerprint, workerProblems } from "./release-guards.ts";
+import { BUNDLE_PLATFORMS, BUNDLE_WORKFLOW, bundleInput, bunPins, bundleProblems, check, DEPLOYED_FILE, gatesAt, type Get, manifestUrl, publishedProblems, releaseCheck, WORKER_SOURCES, workerFingerprint, workerProblems } from "./release-guards.ts";
+import { gateProblems, GATES_FILE, readGates, treeGateProblems } from "./release-gates.ts";
 import { bundleManifestSource } from "../apps/host/services/machines/remote-bundle.ts";
 import { REMOTE_BUNDLE_VERSION } from "../packages/protocol/machines.ts";
 
