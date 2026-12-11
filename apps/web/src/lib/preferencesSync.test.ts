@@ -87,13 +87,6 @@ describe("preferences sync", () => {
     expect(preferencesChange(unknown, local(light, ["local:w1:p1"]))).toEqual({ settings: { theme: "light" }, pins: ["local:w1:p1"] });
   });
 
-  it("sends the move suggestion's dismissal to the server, and another device takes it from there", () => {
-    const dismissed: Settings = { ...DEFAULT_SETTINGS, moveSuggestionDismissed: true };
-    expect(preferencesChange(base(DEFAULT_SETTINGS, null), local(dismissed, []))).toEqual({ settings: { moveSuggestionDismissed: true }, pins: [] });
-    const other = takePreferences(base(DEFAULT_SETTINGS, null), local(DEFAULT_SETTINGS, []), { revision: 1, settings: { moveSuggestionDismissed: true } }, null);
-    expect(other.patch).toEqual({ moveSuggestionDismissed: true });
-  });
-
   it("takes the shared settings the server holds and leaves the device's own", () => {
     const mine: Settings = { ...light, terminalFontSize: 20, alertsOn: false, wrapCode: true, diffStyle: "split" };
     const taken = takePreferences(base(mine, null), local(mine, []), { revision: 3, settings: { theme: "dark", palette: "catppuccin" } }, null);

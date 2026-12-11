@@ -1,57 +1,61 @@
 /**
  * The one suggestion to move this PC from herdr to herdr-core: a line in the notice stack, shown while the move (or the
- * install before it) is offered, no move was ever tried here and nothing of a move is going on, until it is answered.
- * Only on the PC's own app in a browser: never in the desktop app's window, nor on a PC reached through the hosted
- * shell. The answer (Not now, closing the line, or the confirm's end either way) goes to the PC's shared preferences
- * (`moveSuggestionDismissed`), which keep it for every device of that PC and never take it back; Settings → Runtime keeps
- * the move. Move… asks once what moves and what does not, then starts the move through its own API, once, and hands the
- * rest (a wait for busy panes, the progress) to Settings → Runtime.
+ * install before it) is offered, nobody answered it on this PC, no move was journaled here and nothing of a move is
+ * going on. Only on the PC's own app in a browser: never in the desktop app's window, nor on a PC reached through the
+ * hosted shell. The answer (Not now, closing the line, or the confirm's end either way) is a marker the PC keeps
+ * (POST /api/runtime/move-suggestion), sent until the PC takes it; Settings → Runtime keeps the move. Move… asks once
+ * what moves and what does not, then starts the move through its own API, once, and hands the rest (a wait for busy
+ * panes, the progress) to Settings → Runtime.
  */
-import { useEffect, useId, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import { createPortal } from "react-dom";
 
 import "./LanExposureNotice.css";
 import "./MoveSuggestion.css";
 
-import type { MovePlan, MovePlanResponse, MoveSuggestionFacts } from "../../../../packages/protocol/runtime-move.ts";
+import type { MovePlanResponse, MoveSuggestionFacts } from "../../../../packages/protocol/runtime-move.ts";
 import { desktopAccount } from "../lib/account/desktop.ts";
-import { fetchMovePlan, fetchMoveSuggestion, installHerdrCore, startMove } from "../lib/api.ts";
-import { useT, type Translate } from "../lib/i18n.ts";
+import { answerMoveSuggestion, fetchMovePlan, fetchMoveSuggestion } from "../lib/api.ts";
+import { useT } from "../lib/i18n.ts";
+import { answerPending, holdAnswer } from "../lib/moveAnswer.ts";
 import { inDesktopApp } from "../lib/nativeApp.ts";
-import { agentName, paneAgent, said } from "../lib/runtimeMove.ts";
-import { useSettings } from "../lib/settings.ts";
-import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { shellMode } from "../lib/shellMode.ts";
-import { controlAfter, nativeModalOver, useFocusTrap } from "../lib/useFocusTrap.ts";
+import { controlAfter } from "../lib/useFocusTrap.ts";
+import { MoveConfirm } from "./MoveSuggestionConfirm.tsx";
+
+/** a confirm open here reads the PC's answer this often, so one another device gave closes it */
+const POLL_MS = 2000;
+/** an answer the PC did not take is sent again after this */
+const RESEND_MS = 5000;
 
 /** the page is the PC's own app in a browser, a phone's included: not the desktop app's window, nor the hosted shell's page of a PC */
 function surfaceOffersMove(): boolean {
   return !inDesktopApp() && desktopAccount() === null && shellMode() === null;
 }
 
-/** offered, never tried here, and untouched: no move waits, runs or ended, and no earlier move's terminals hold it back */
+/** offered, never answered or journaled here, and untouched: no move waits, runs or ended, no earlier move's terminals left */
 function suggested(answer: MovePlanResponse, facts: MoveSuggestionFacts): boolean {
-  if (facts.tried || answer.status.state !== "idle") return false;
+  if (facts.answered || facts.tried || answer.status.state !== "idle") return false;
   return answer.available ? answer.previous === undefined : answer.install !== undefined;
 }
 
 /** what the suggestion made of the server's answers, on its anchor for the tests: off (not asked), asking, none, shown, confirming */
 type Phase = "off" | "asking" | "none" | "shown" | "confirming";
 
-/** `enabled`: this page drives the PC that served it, that PC is the one in view, and nothing more pressing is on screen */
-export function MoveSuggestion({ enabled, onStarted }: { enabled: boolean; onStarted: () => void }) {
+/** `enabled`: this page drives the PC that served it, that PC is the one in view, and nothing more pressing is on screen; `pc`: that PC's id */
+export function MoveSuggestion({ enabled, pc, onStarted }: { enabled: boolean; pc: string; onStarted: () => void }) {
   const t = useT();
-  const { settings, update } = useSettings();
+  const [answered, setAnswered] = useState(() => answerPending(pc));
+  const [resend, setResend] = useState(0);
   const [read, setRead] = useState<{ answer: MovePlanResponse | null; suggest: boolean } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [refocus, setRefocus] = useState(0);
   const anchor = useRef<HTMLSpanElement>(null);
+  const dialog = useRef<HTMLDivElement | null>(null);
   // the confirm's start went out: from then on nothing closes it, and nothing sends it again
   const sending = useRef(false);
-  // this page gave the answer: one that arrives from another device closes the confirm open here instead
-  const answeredHere = useRef(false);
-  const answered = settings.moveSuggestionDismissed;
+  // this page gave the answer, read where a render has not happened yet: one another device gave closes the confirm instead
+  const answeredHere = useRef(answered);
   const asking = enabled && !answered && surfaceOffersMove();
 
   useEffect(() => {
@@ -64,7 +68,29 @@ export function MoveSuggestion({ enabled, onStarted }: { enabled: boolean; onSta
     );
     return () => asked.abort();
   }, [asking]);
-  useEffect(() => { if (confirming && answered && !answeredHere.current) setConfirming(false); }, [confirming, answered]);
+  // the answer goes to the PC until it is taken: a refusal is sent again, and so is one a reload of this tab finds pending
+  useEffect(() => {
+    if (!answered || !answerPending(pc)) return;
+    let live = true;
+    let timer: number | undefined;
+    answerMoveSuggestion().then(() => holdAnswer(pc, false), () => { if (live) timer = window.setTimeout(() => setResend((count) => count + 1), RESEND_MS); });
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [answered, pc, resend]);
+  useEffect(() => {
+    if (!confirming) return;
+    const asked = new AbortController();
+    const timer = setInterval(() => {
+      void fetchMoveSuggestion(asked.signal).then((facts) => {
+        if (asked.signal.aborted || !facts.answered || answeredHere.current || sending.current) return;
+        const held = dialog.current?.contains(document.activeElement) === true;
+        // answered on the PC already: the line goes too, and nothing is sent from here
+        setAnswered(true);
+        setConfirming(false);
+        if (held) setRefocus((count) => count + 1);
+      }, () => {});
+    }, POLL_MS);
+    return () => { asked.abort(); clearInterval(timer); };
+  }, [confirming]);
   // the control that opened what just went is gone with it: the focus goes to the next one, not to the page
   useLayoutEffect(() => {
     if (refocus === 0 || anchor.current === null) return;
@@ -73,7 +99,8 @@ export function MoveSuggestion({ enabled, onStarted }: { enabled: boolean; onSta
 
   const answer = (): void => {
     answeredHere.current = true;
-    update({ moveSuggestionDismissed: true });
+    holdAnswer(pc, true);
+    setAnswered(true);
   };
   const leave = (): void => {
     answer();
@@ -93,115 +120,9 @@ export function MoveSuggestion({ enabled, onStarted }: { enabled: boolean; onSta
           </div>
         </div>
       )}
-      {confirming && read?.answer && <MoveConfirm answer={read.answer} sending={sending} onAnswer={answer}
+      {confirming && read?.answer && <MoveConfirm answer={read.answer} sending={sending} holder={dialog} onAnswer={answer}
         onClose={() => { if (sending.current) return; leave(); setConfirming(false); }}
         onStarted={() => { setConfirming(false); onStarted(); }} />}
     </>
   );
-}
-
-function MoveConfirm({ answer, sending, onAnswer, onClose, onStarted }: { answer: MovePlanResponse; sending: MutableRefObject<boolean>; onAnswer: () => void; onClose: () => void; onStarted: () => void }) {
-  const t = useT();
-  const id = useId();
-  const first = useRef<HTMLButtonElement>(null);
-  const surface = useFocusTrap<HTMLDivElement>(true, { initialFocus: first });
-  const [current, setCurrent] = useState(answer);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  usePhoneSheetBack(() => { if (sending.current) return false; onClose(); });
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || nativeModalOver(surface.current)) return;
-      event.stopPropagation();
-      event.preventDefault();
-      onClose();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
-
-  const plan = current.available ? current.plan : null;
-  const install = current.available ? null : current.install ?? null;
-
-  const move = async (): Promise<void> => {
-    // taken at once, before React draws the pending state: a second press, or a close, finds it held
-    if (sending.current) return;
-    sending.current = true;
-    setPending(true);
-    setError(null);
-    onAnswer();
-    try {
-      let revision = plan?.revision;
-      if (revision === undefined) {
-        await installHerdrCore();
-        const next = await fetchMovePlan();
-        setCurrent(next);
-        if (!next.available) throw new Error(t("herdr-core is installed, but the move is not offered yet. Try it from Settings → Runtime."));
-        revision = next.plan.revision;
-      }
-      await startMove(revision);
-      onStarted();
-    } catch (reason: unknown) {
-      setError(said(reason));
-      sending.current = false;
-      setPending(false);
-      // a plan that changed meanwhile is refused: the next press names the one the server holds now
-      void fetchMovePlan().then(setCurrent, () => {});
-    }
-  };
-
-  return createPortal(
-    <div className="modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div ref={surface} className="modal move-suggestion" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} tabIndex={-1} data-testid="move-suggestion-confirm">
-        <header className="modal-header">
-          <h2 className="modal-title" id={`${id}-title`}>{t("Move to herdr-core?")}</h2>
-          <button type="button" className="icon-button" aria-label={t("Close")} disabled={pending} onClick={onClose}><X aria-hidden="true" /></button>
-        </header>
-        <div className="modal-body">
-          <h3 className="move-suggestion-heading">{t("Moves")}</h3>
-          <ul className="move-suggestion-list">
-            <li>{t("Workspaces, tabs and splits")}</li>
-            {plan === null ? <li>{t("Your terminals and agents, recreated on herdr-core")}</li> : <PlanMoves t={t} plan={plan} />}
-          </ul>
-          <h3 className="move-suggestion-heading">{t("Stays behind")}</h3>
-          <ul className="move-suggestion-list">
-            <li>{t("Scrollback (earlier output)")}</li>
-            <li>{t("Programs running in a shell")}</li>
-          </ul>
-          {plan !== null && <PlanWait t={t} plan={plan} />}
-          {install !== null && <p className="move-suggestion-note">{t("First installs herdr-core {version} into ~/.local/bin.", { version: install.version })}</p>}
-          <p className="move-suggestion-note">{t("To go back, switch to herdr in Settings → Runtime. That changes which engine Ovis shows: it does not move terminals back or reopen the agents the move closed.")}</p>
-          {error !== null && <p className="move-suggestion-error" role="alert">{error}</p>}
-        </div>
-        <footer className="modal-footer">
-          <button ref={first} type="button" className="btn" disabled={pending} onClick={onClose}>{t("Cancel")}</button>
-          <button type="button" className="btn btn-primary" disabled={pending} aria-busy={pending} onClick={() => void move()}>{t("Move to herdr-core")}</button>
-        </footer>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
-/** the plan's terminals and agents, as the move recreates them */
-function PlanMoves({ t, plan }: { t: Translate; plan: MovePlan }) {
-  const shells = plan.panes.filter((pane) => paneAgent(pane) === null).length;
-  const agents = [...new Set(plan.panes.flatMap((pane) => { const agent = paneAgent(pane); return agent === null ? [] : [agentName(agent)]; }))];
-  return <>
-    <li>{t("Terminals, as new shells in the same folders: {count}", { count: shells })}</li>
-    {agents.length > 0 && <li>{t("Agents, closed in herdr and reopened on herdr-core where Ovis can: {names}", { names: agents.join(", ") })}</li>}
-  </>;
-}
-
-/** why the move would not go at once: busy panes it waits for, and agents only the person can close */
-function PlanWait({ t, plan }: { t: Translate; plan: MovePlan }) {
-  const busy = plan.panes.some((pane) => pane.verdict.kind === "busy");
-  const yours = plan.panes.some((pane) => pane.verdict.kind === "needs_you");
-  if (!busy && !yours) return null;
-  return <>
-    {busy && <p className="move-suggestion-note">{t("Busy agents and running commands: the move waits until they finish.")}</p>}
-    {yours && <p className="move-suggestion-note">{t("An agent with a draft in its input, or one Ovis cannot close, waits for you to close it.")}</p>}
-    <p className="move-suggestion-note">{t("Settings → Runtime shows the wait.")}</p>
-  </>;
 }

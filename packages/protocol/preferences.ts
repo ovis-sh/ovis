@@ -13,7 +13,7 @@ export const SHARED_SETTING_KEYS = [
   "usageGlance", "usageOrder", "usageHidden", "claudeLaunchMode", "codexLaunchMode",
   "claudeLaunchModel", "claudeLaunchEffort", "codexLaunchModel", "codexLaunchEffort",
   "piApprovals", "agentPermissions", "agentModels",
-  "restoreLostScreen", "moveSuggestionDismissed",
+  "restoreLostScreen",
 ] as const;
 export type SharedSettingKey = (typeof SHARED_SETTING_KEYS)[number];
 
@@ -133,16 +133,6 @@ export function normalizeThemeChange(stored: SharedPreferences["settings"], chan
     settings.palette = mirrorPalette(merged.theme, merged.darkTheme ?? "amber", merged.lightTheme ?? "amber");
   }
   return { ...change, settings };
-}
-
-/**
- * The move suggestion's answer (apps/web/src/components/MoveSuggestion.tsx) only ever goes from unset to true: a change
- * holding anything else for it is dropped, and once `answered` (true where the document is kept) every change keeps it,
- * so no late browser or second server on the folder can bring the suggestion back.
- */
-export function keepMoveAnswer(change: PreferencesChange, answered: boolean): PreferencesChange {
-  const { moveSuggestionDismissed: given, ...settings } = change.settings;
-  return { ...change, settings: answered || given === true ? { ...settings, moveSuggestionDismissed: true } : settings };
 }
 
 export function sharedPreferencesBody(raw: unknown): PreferencesChange | null {

@@ -270,6 +270,7 @@ test("an answer another device gave closes the confirm open here, starts nothing
   await answeredElsewhere();
   expect(starts).toEqual([]);
   expect(answerPosts).toBe(0);
+  expect(line()).toBeNull();
   expect(doc().activeElement?.textContent).toBe("Next control");
 });
 

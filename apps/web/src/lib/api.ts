@@ -157,9 +157,15 @@ export async function fetchMovePlan(signal?: AbortSignal): Promise<MovePlanRespo
   }
 }
 
-/** whether a move was ever tried on this PC, which the one-time suggestion leaves alone */
+/** whether this PC's suggestion to move was answered, and whether a move was ever journaled here */
 export async function fetchMoveSuggestion(signal?: AbortSignal): Promise<MoveSuggestionFacts> {
   return getJson<MoveSuggestionFacts>(MOVE_SUGGESTION_PATH, { cache: "no-store", ...(signal ? { signal } : {}) });
+}
+
+/** marks the suggestion answered on this PC; kept alive, so an answer given as the page goes still leaves */
+export async function answerMoveSuggestion(): Promise<void> {
+  const response = await apiFetch(MOVE_SUGGESTION_PATH, { method: "POST", keepalive: true });
+  if (!response.ok) throw await errorFrom(MOVE_SUGGESTION_PATH, response);
 }
 
 export async function startMove(revision: string): Promise<void> {
