@@ -60,8 +60,9 @@ beforeEach(() => {
   }
 });
 afterEach(async () => {
+  // the page unmounts on real timers: a test that faked them must not hold the next test's
+  jest.useRealTimers();
   try { await page.close(); } finally {
-    jest.useRealTimers();
     fetch.mockRestore();
     for (const [key, descriptor] of descriptors) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
