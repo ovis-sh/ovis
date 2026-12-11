@@ -21,6 +21,7 @@ import { customRow, NO_CUSTOM_THEMES, readThemeFile, withTheme } from "./customT
 import { CUSTOM_ROWS_STORAGE_KEY, CUSTOM_THEMES_STORAGE_KEY } from "./themeBoot.ts";
 import { sanitizeSettings as oldSanitizeSettings, saveSettings as oldSaveSettings } from "./settings.legacy-fixture.ts";
 import { themeFor } from "./themeFor.ts";
+import { RENDERER_KEY } from "./ghostty/rendererPick.ts";
 import { readStoredAppearance, storedAppearance } from "./themeBoot.ts";
 
 describe("saved theme migration", () => {
@@ -266,6 +267,20 @@ describe("saved theme migration", () => {
     expect([loadSettings().terminalScrollbackMb, loadSettings().terminalFontSize]).toEqual([2, 18]);
     saveSettings({ ...loadSettings(), terminalScrollbackMb: null });
     expect(loadSettings().terminalScrollbackMb).toBeNull();
+  });
+
+  it("keeps the terminal renderer in the key the renderer reads, out of an old tab's whole-record save", () => {
+    expect(loadSettings().terminalRenderer).toBe("auto");
+    saveSettings(sanitizeSettings({ terminalRenderer: "dom" }));
+    expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("terminalRenderer");
+    expect(records.get(RENDERER_KEY)).toBe(JSON.stringify("dom"));
+    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    expect([loadSettings().terminalRenderer, loadSettings().terminalFontSize]).toEqual(["dom", 18]);
+    // the switch before Settings wrote the bare word
+    records.set(RENDERER_KEY, "webgl2");
+    expect(loadSettings().terminalRenderer).toBe("webgl2");
+    saveSettings({ ...loadSettings(), terminalRenderer: "auto" });
+    expect(loadSettings().terminalRenderer).toBe("auto");
   });
 
   it("keeps typing shown before its echo, and its underline, in their own keys, out of an old tab's whole-record save", () => {
@@ -844,6 +859,12 @@ it("keeps a terminal's scrollback at one of the offered sizes, and gives a new t
   const kept = (value: unknown) => sanitizeSettings({ terminalScrollbackMb: value }).terminalScrollbackMb;
   expect([kept(undefined), kept(2), kept(50), kept(7), kept(0), kept(-10), kept("20"), kept(1e9)]).toEqual([null, 2, 50, null, null, null, null, null]);
   expect([null, 2, 20].map((terminalScrollbackMb) => terminalScrollbackBytes({ terminalScrollbackMb }))).toEqual([10_000_000, 2_000_000, 20_000_000]);
+});
+
+it("keeps the terminal renderer on Auto unless WebGL2 or DOM was chosen, for this device", () => {
+  const kept = (value: unknown) => sanitizeSettings({ terminalRenderer: value }).terminalRenderer;
+  expect([kept(undefined), kept("webgl2"), kept("dom"), kept("auto"), kept("canvas"), kept(true)]).toEqual(["auto", "webgl2", "dom", "auto", "auto", "auto"]);
+  expect(SETTING_SCOPE.terminalRenderer).toBe("device");
 });
 
 it("keeps predictive echo Off, an experiment nobody gets unless they turn it on, with its underline on unless turned off", () => {

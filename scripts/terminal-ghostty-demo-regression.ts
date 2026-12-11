@@ -83,12 +83,40 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
     assert.equal(red?.top, `${4 * cell}px`, "core: at the row it was placed on");
 
     await print(page, "\x1b[31mRED-TEXT\x1b[0m\r\n", "COLOURED");
-    const ansiRed = await page.evaluate(() => {
-      const span = [...document.querySelectorAll<HTMLElement>(".pane-frame.is-current .ghostty-row span")].find((s) => s.textContent?.includes("RED-TEXT"))!;
-      const rgb = (css: string) => `#${(css.match(/\d+/g) ?? []).slice(0, 3).map((n) => Number(n).toString(16).padStart(2, "0")).join("")}`;
-      return { color: rgb(getComputedStyle(span).color), background: rgb(getComputedStyle(document.querySelector(".pane-frame.is-current .xterm-viewport")!).backgroundColor), token: getComputedStyle(document.documentElement).getPropertyValue("--term-red").trim() || "#cc0000" };
+    // read off the screen, whichever renderer drew it: the ink of the first letter against the row's blank background
+    const letter = await page.evaluate(() => {
+      const row = [...document.querySelectorAll<HTMLElement>(".pane-frame.is-current .ghostty-text > .ghostty-row")].find((r) => r.textContent?.includes("RED-TEXT"))!;
+      const text = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      for (let node = text.nextNode(); node; node = text.nextNode()) {
+        const at = node.textContent!.indexOf("RED-TEXT");
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + 1);
+        const box = range.getBoundingClientRect();
+        return { x: box.left, y: box.top, width: box.width, height: box.height, token: getComputedStyle(document.documentElement).getPropertyValue("--term-red").trim() || "#cc0000" };
+      }
+      throw new Error("no RED-TEXT in the rows");
     });
-    assert.equal(ansiRed.color, readableColor(ansiRed.token, ansiRed.background, 4.5), "core: ANSI red follows the theme token (or xterm's default), made readable as xterm makes it");
+    const shot = async (x: number): Promise<number[][]> => {
+      const png = (await page.screenshot({ clip: { x, y: letter.y, width: letter.width, height: letter.height } })).toString("base64");
+      return page.evaluate(async (data) => {
+        const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+        const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+        ctx.drawImage(bitmap, 0, 0);
+        const rgba = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+        const out: number[][] = [];
+        for (let i = 0; i < rgba.length; i += 4) out.push([rgba[i]!, rgba[i + 1]!, rgba[i + 2]!]);
+        return out;
+      }, png);
+    };
+    const background = (await shot(letter.x + letter.width * 20))[0]!;
+    const far = (pixel: number[]) => pixel.reduce((sum, value, i) => sum + Math.abs(value - background[i]!), 0);
+    const ink = (await shot(letter.x)).reduce((best, pixel) => (far(pixel) > far(best) ? pixel : best));
+    const hex = (rgb: readonly number[]) => `#${rgb.map((n) => n.toString(16).padStart(2, "0")).join("")}`;
+    const expected = readableColor(letter.token, hex(background), 4.5);
+    const want = [1, 3, 5].map((at) => parseInt(expected.slice(at, at + 2), 16));
+    assert.ok(ink.every((value, i) => Math.abs(value - want[i]!) <= 28), `core: ANSI red follows the theme token (or xterm's default), made readable as xterm makes it (${hex(ink)} drawn, ${expected} wanted)`);
 
     await print(page, "e\u0301\u754cX\r\n", "COMBINED");
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".pane-frame.is-current .ghostty-wide")].map((cell) => cell.textContent)), ["\u754c"], "core: the wide cell is the CJK character, not the accent");

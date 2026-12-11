@@ -15,9 +15,18 @@ export const APP_CONTEXT = { serviceWorkers: "block", locale: "en-US" } as const
 /** Pages of an appContext context that have not been sent anywhere yet: no goto, no setContent. */
 const fresh = new WeakSet<Page>();
 
+/**
+ * The terminal renderer a run asks every page for, as Settings > Terminal stores it: `OVIS_TEST_RENDERER=webgl2|dom` runs
+ * the browser scripts in that mode, unset leaves Auto (which picks DOM on a runner's software GPU).
+ */
+const TEST_RENDERER = process.env["OVIS_TEST_RENDERER"];
+
 /** A context that starts from APP_CONTEXT. `overrides` are the script's own choices and win, key by key. */
 export async function appContext(browser: Browser, overrides: BrowserContextOptions = {}): Promise<BrowserContext> {
   const context = await browser.newContext({ ...APP_CONTEXT, ...overrides });
+  if (TEST_RENDERER === "webgl2" || TEST_RENDERER === "dom") {
+    await context.addInitScript((choice) => { localStorage.setItem("ovis:renderer", JSON.stringify(choice)); }, TEST_RENDERER);
+  }
   context.on("page", (page) => {
     fresh.add(page);
     const goto = page.goto.bind(page);
