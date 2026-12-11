@@ -16,6 +16,8 @@ HAND="To stop it yourself: check which core listens on that session's socket, th
 app_session() {
   local name
   [ -f "$1" ] || return 0
+  # a NUL byte, which the shell would drop from the name, makes it no record at all
+  [ "$(wc -c < "$1")" -eq "$(tr -d '\000' < "$1" | wc -c)" ] 2>/dev/null || return 0
   name="$(cat -- "$1" 2>/dev/null)" || return 0
   case "$name" in '' | . | .. | *[!A-Za-z0-9_.-]*) return 0 ;; esac
   [ "${#name}" -gt 64 ] || printf '%s\n' "$name"
@@ -30,12 +32,25 @@ session_socket() {
   if [ -n "$run" ]; then printf '%s\n' "$dir/herdr-core/$session.sock"; else printf '%s\n' "$dir/herdr-core/$session/$session.sock"; fi
 }
 
-# whether hc's config at $1 may name a socket: a `socket` key anywhere, or a file that cannot be read as one
+# whether hc's config at $1 may name a socket. It names none for certain only when it is not there, or when every line
+# before its first table is blank, a comment, or a bare key other than socket: a quoted or dotted key, or a value that
+# goes on over lines, could spell one, so a file holding one counts as naming a socket, as does one that cannot be read
 config_names_socket() {
   [ -e "$1" ] || return 1
   [ -f "$1" ] && [ -r "$1" ] || return 0
-  grep -qE '^[[:space:]]*"?socket"?[[:space:]]*=' "$1" 2>/dev/null
-  [ $? != 1 ]
+  awk '
+    /^[[:space:]]*\[/ { exit }
+    /^[[:space:]]*(#.*)?$/ { next }
+    index($0, "\"\"\"") || index($0, "\047\047\047") { maybe = 1; exit }
+    match($0, /^[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*=/) {
+      key = substr($0, RSTART, RLENGTH); gsub(/[[:space:]=]/, "", key)
+      if (key == "socket") { maybe = 1; exit }
+      next
+    }
+    { maybe = 1; exit }
+    END { exit maybe }
+  ' "$1" 2>/dev/null
+  [ $? != 0 ]
 }
 
 # the inodes of the listening sockets bound at exactly $1, from /proc/net/unix: Num: RefCount Protocol Flags Type St
@@ -55,9 +70,10 @@ socket_holders() {
 # whether process $1 serves session $2 at socket $3 by its own environment, as hc works it out: HC_SESSION names the
 # session, and HC_SOCKET is $3, or, without one, its hc config names no socket and its session's own socket is $3
 peer_serves() {
-  local pid="$1" session="$2" socket="$3" environ line peer_session="" peer_socket="" run="" state="" config="" home=""
-  environ="$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null)" && [ -n "$environ" ] || return 1
-  while IFS= read -r line; do
+  local pid="$1" session="$2" socket="$3" line peer_session="" peer_socket="" run="" state="" config="" home=""
+  [ -r "/proc/$pid/environ" ] || return 1
+  # one NUL-ended entry at a time: a line break inside a value stays part of that value
+  while IFS= read -r -d '' line; do
     case "${line%%=*}" in
       HC_SESSION) peer_session="$(printf '%s' "${line#*=}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')" ;;
       HC_SOCKET) peer_socket="${line#*=}" ;;
@@ -66,7 +82,7 @@ peer_serves() {
       XDG_CONFIG_HOME) config="${line#*=}" ;;
       HOME) home="${line#*=}" ;;
     esac
-  done <<< "$environ"
+  done < "/proc/$pid/environ"
   [ "$peer_session" = "$session" ] || return 1
   if [ -n "$peer_socket" ]; then
     [ "$peer_socket" = "$socket" ]
@@ -101,7 +117,11 @@ stop_app_core() {
     echo "Ovis: no herdr-core server listens on session $session for $user, so none is stopped. Cores on other sessions keep running."
     return 0
   fi
-  holders="$(for inode in $inodes; do socket_holders "$inode"; done | sort -u)"
+  if [ "$(printf '%s\n' "$inodes" | grep -c .)" -gt 1 ]; then
+    echo "Ovis: more than one listener is bound at $socket, so the herdr-core server of session $session for $user is not stopped. $HAND"
+    return 0
+  fi
+  holders="$(socket_holders "$inodes")"
   if [ -z "$holders" ]; then
     echo "Ovis: could not tell which process listens on session $session for $user, so nothing is stopped. $HAND"
     return 0

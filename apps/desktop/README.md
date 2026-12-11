@@ -49,14 +49,16 @@ when all of these hold:
 
 - `hc-session` is there, names a session hc takes, and that session is not `default` (the shared
   session is never the app's to stop);
-- hc's config (`config.toml`) names no `socket` (one there means the address no longer tells the
-  session);
+- hc's config (`config.toml`) is known to name no `socket` (one there means the address no longer
+  tells the session): it is not there, or every line before its first table is blank, a comment,
+  or a bare key other than `socket`. A quoted or dotted key, a value that goes on over lines, or a
+  file that cannot be read counts as naming one;
 - a server listens on exactly that session's own socket, or its pipe on Windows. A stale socket file
   is not a server, and on Windows a listed pipe whose name differs from it only in case means
   nothing is stopped;
-- on Linux, every process holding that listener serves the session by its own environment
-  (`HC_SESSION`, and its `HC_SOCKET` or the socket hc derives from it). Windows offers no such check
-  here, so there the name of the pipe is all that is checked.
+- on Linux, exactly one listener is bound there, and every process holding it serves the session
+  by its own environment (`HC_SESSION`, and its `HC_SOCKET` or the socket hc derives from it). Windows
+  offers no such check here, so there the name of the pipe is all that is checked.
 
 Then it asks hc to stop the server at exactly that address (`HC_SOCKET` set to it, so an inherited
 `HC_SOCKET` or a config cannot point elsewhere) and counts it as stopped only when hc says so. In

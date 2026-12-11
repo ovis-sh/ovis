@@ -10,6 +10,23 @@
 param([Parameter(Mandatory = $true)][string]$Hc, [Parameter(Mandatory = $true)][string]$Data)
 $ErrorActionPreference = 'Stop'
 $hand = 'To stop it yourself: check which core listens on that session''s pipe, then run hc server stop with HC_SOCKET set to it.'
+# hc's config names no socket for certain only when it is not there, or when every line before its first table is
+# blank, a comment, or a bare key other than socket: a quoted or dotted key, or a value that goes on over lines, could
+# spell one, so a file holding one counts as naming a socket, as does one that is not a regular file
+$blank = '^\s*(#.*)?$'
+$table = '^\s*\['
+$plain = '^\s*([A-Za-z0-9_-]+)\s*='
+function ConfigMayNameSocket([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $true }
+    foreach ($line in [IO.File]::ReadAllLines($Path)) {
+        if ($line -match $table) { return $false }
+        if ($line -match $blank) { continue }
+        if ($line.Contains('"""') -or $line.Contains("'''")) { return $true }
+        if ($line -notmatch $plain -or $Matches[1] -ceq 'socket') { return $true }
+    }
+    return $false
+}
 try {
     $file = Join-Path $Data 'hc-session'
     $session = if (Test-Path -LiteralPath $file -PathType Leaf) { [IO.File]::ReadAllText($file).TrimEnd("`n") } else { '' }
@@ -23,7 +40,7 @@ try {
     }
     $configHome = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $env:USERPROFILE '.config' }
     $config = Join-Path $configHome 'herdr-core\config.toml'
-    if ((Test-Path -LiteralPath $config) -and (-not (Test-Path -LiteralPath $config -PathType Leaf) -or (Select-String -LiteralPath $config -Pattern '^\s*"?socket"?\s*=' -Quiet))) {
+    if (ConfigMayNameSocket $config) {
         Write-Output "hc's config names a socket of its own, so the pipe no longer tells the session: the herdr-core server of session $session is not stopped. $hand"
         exit 0
     }
