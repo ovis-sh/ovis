@@ -549,6 +549,15 @@ describe("waits marked fixed", () => {
       expect(judge({ start, before, change: { [a]: settle(0), [b]: typed(900) }, record: { [a]: 1, [b]: 1 } })).toEqual({ grown: [], raised: [`${b}: 1, the base has 0`] });
     });
 
+    it("gives no move to a wait whose call holds a template, whose brackets the masking cannot always tell", () => {
+      const nested = (ms: number) => ["export async function nested(): Promise<void> {", "  // fixed wait: a settle gap herdr needs", "  await new Promise<void | `outer${`(`}`>((resolve) => setTimeout(resolve,", "    (`outer${`)))`}`.length +", `      ${ms}),`, "  ));", "}"];
+      const start = { [a]: [...settle(0), ...nested(10)] }, before = { [a]: 2 };
+      for (const ms of [10, 900]) {
+        expect(judge({ start, before, change: { [a]: settle(0), [b]: [...nested(ms), ...plain("b")] }, record: { [a]: 1, [b]: 1 } }))
+          .toEqual({ grown: [], raised: [`${b}: 1, the base has 0`] });
+      }
+    });
+
     it("fails a move that counts another call of the same line than the one the old file counted", () => {
       const line = "  await first(10); await second(20); // fixed wait: a settle gap herdr needs";
       const binding = (sleeps: string, none: string) => [`const ${sleeps} = Bun.sleep;`, `const ${none} = async (_ms: number): Promise<void> => {};`];

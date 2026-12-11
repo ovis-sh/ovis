@@ -139,7 +139,10 @@ function setWaits(text: string): { fixed: Wait[]; marked: Wait[] } {
     if (inBoundedLoop(code, match.index)) continue;
     // the counted call's own parenthesis: a `new Promise<...>(` match may hold parentheses of its type argument first
     const open = match.index + (/^new Promise(?:<[^>]*>)?\(/.exec(match[0])?.[0] ?? match[0]).length - 1;
-    const end = code[open] === "(" ? lineOf(code, closing(code, open)) : null;
+    const close = code[open] === "(" ? closing(code, open) : -1;
+    // the masking pairs a template's backticks one to the next, so a nested template can leave brackets showing: a call
+    // holding a template is not read for a move
+    const end = close < 0 || text.slice(match.index, close + 1).includes("`") ? null : lineOf(code, close);
     const wait = { line, end, column: match.index - (code.lastIndexOf("\n", match.index) + 1) };
     (MARKER.test(lines[line - 1]!) || MARKER.test(lines[line - 2] ?? "") ? marked : fixed).push(wait);
   }
