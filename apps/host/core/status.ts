@@ -17,7 +17,7 @@ import { codexLastTurnEnd, codexOpenRollout, paneCodexHome } from "../agents/cod
 import { ClaudeTurnEnds } from "../agents/claude/claude-turn-ends.ts";
 import { CodexTurnEnds } from "../agents/codex/codex-turn-ends.ts";
 import { onServedStatus, servedStatus, servedTurnEnd } from "../approvals/codex.ts";
-import { firstCollectorRead } from "../herdr-host/collector.ts";
+import { firstCollectorRead, startStatusCollector } from "../herdr-host/collector.ts";
 import type { TurnEvent } from "../approvals/hub.ts";
 import { CompletionTracker } from "../panes/completion.ts";
 import { CopilotActivity } from "../panes/copilot-activity.ts";
@@ -62,7 +62,7 @@ import type { UsageService } from "../services/usage/usage.ts";
 import { broadcastMessage, type Client } from "./connections.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../../packages/protocol/telemetry.ts";
 import { createRawSnapshot } from "./status-raw-snapshot.ts";
-import { bindStatusCollector } from "./status-collector.ts";
+import { statusCollectorHandlers } from "./status-collector.ts";
 const VISIT_READ_MS = 10 * 60_000;
 /** how long a pane whose session named no version waits before it is read again for the usage counts */
 const VERSION_RETRY_MS = 60 * 60_000;
@@ -1198,12 +1198,12 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     baseline: (paneId: string, status: AgentStatus, askedAt: number): void => { pending.baseline(paneId, queueStatus(paneId, status), askedAt); },
     drain: (paneId: string): void => { drainPending(paneId); },
   };
-  const collector = bindStatusCollector({
+  const collector = startStatusCollector(statusCollectorHandlers({
     onStatus, lifetime, broadcastAll, completions, paneStatus, alert, waitingOn, resting, push, logPushError, alertRoster, options, machines, finishes, paneGone, codexAlertTurn, toldFailures, toldClaudePrompts, claudeFailed, stoppedOnHook, hookPrompts, copilotPrompted, droppedPrompts, lateClaudeFailure, claudeFailHeld, paneMoved, startup, rawSnapshot, gate,
     get waits() { return waits; }, get cards() { return cards; }, get ownStatus() { return ownStatus; }, get verification() { return verification; }, get bridgeAgents() { return bridgeAgents; }, get codex() { return codex; }, get claudeEnds() { return claudeEnds; }, get stopped() { return stopped; },
     get liveHerdr() { return liveHerdr; }, set liveHerdr(next) { liveHerdr = next; },
     get holderLostAt() { return holderLostAt; }, set holderLostAt(next) { holderLostAt = next; },
-  });
+  }));
   if (!remoteHc) {
     ownStatus.start();
     claudeAgents.start();
