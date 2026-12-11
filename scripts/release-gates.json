@@ -1,5 +1,5 @@
 {
-  "about": "Release gates that span pull requests: when a release holds the `when` half, it must hold every `requires` half too. scripts/release-guards.ts checks them for every release. A gate marked `pending` ({ issue, until }: the issue whose pull request lands the rest, and a date at most 30 days ahead) may have its `when` half on main before the rest until that date; a release still refuses it, and the pull request that lands the rest drops the mark.",
+  "about": "Release gates that span pull requests: when a release holds the `when` half, it must hold every `requires` half too. scripts/release-guards.ts checks them for every release. A gate marked `pending` ({ issue, until }: the issue whose pull request lands the rest, and a date at most 30 days ahead) may have its `when` half on main before the rest until that date; a release still refuses it, and the pull request that lands the rest drops the mark. `applies` (relay, site, host, bridge, desktop, mobile) names the artifact kinds that carry the gate's halves: a workflow that publishes outside a release checks only the gates that apply to a kind it ships, and a gate without it applies to every kind.",
   "gates": [
     {
       "id": "E-08",
@@ -30,6 +30,11 @@
         "issue": 6336,
         "until": "2027-01-08"
       },
+      "applies": [
+        "host",
+        "bridge",
+        "desktop"
+      ],
       "when": {
         "path": "apps/host/services/machines/bridge-channel.ts",
         "contains": "ovis-bridge-channel/1"
