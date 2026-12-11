@@ -47,32 +47,19 @@ export async function processStart(pid: number, zone: "utc" | "legacy" = "utc"):
 }
 
 /**
- * Whether process `pid` runs the program file `program`, as the system recorded when the process started it: Linux's
- * /proc/<pid>/exe, macOS's `ps -o comm=`, Windows' ExecutablePath. It tells the desktop app's own herdr-core, run from
- * the app's copy in its data folder, from one the CLI, the Herdr app, another Ovis or another hc build started: no
- * process of the user can make it name that file without running that very file. A file an update renamed over since
- * still names its path on Linux, marked " (deleted)". false when it cannot be read, so a core whose program cannot be
- * read is never the app's. The uninstall scripts state the same rule in shell and PowerShell: keep the two in step with
- * apps/desktop/README.md "Removing the app".
+ * The program file process `pid` runs, as the system recorded when the process started it (Linux's /proc/<pid>/exe,
+ * macOS's `ps -o comm=`, Windows' ExecutablePath), links resolved; null when it cannot be read. A file renamed over
+ * since reads on Linux as its path with " (deleted)", which names no file: it never matches a program read before.
  */
-export async function runsProgram(pid: number, program: string, platform: NodeJS.Platform = process.platform): Promise<boolean> {
-  const running = await processProgram(pid, platform);
-  if (running === null) return false;
-  const [found, wanted] = [realPath(running), realPath(program)];
-  return platform === "win32" ? found.toLowerCase() === wanted.toLowerCase() : found === wanted;
-}
-
 export async function processProgram(pid: number, platform: NodeJS.Platform = process.platform): Promise<string | null> {
   if (platform === "linux") {
-    try { return readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, ""); } catch { return null; }
+    try { return readlinkSync(`/proc/${pid}/exe`); } catch { return null; }
   }
   const [command, args] = platform === "win32" ? windowsProcessQuery(pid, "program") : ["ps", ["-o", "comm=", "-p", String(pid)]];
   const { code, output } = await runProcess(command, args, process.env, null, platform === "win32" ? 15_000 : 5_000);
-  return code === 0 && output.trim() !== "" ? output.trim() : null;
-}
-
-function realPath(path: string): string {
-  try { return realpathSync.native(path); } catch { return path; }
+  const program = code === 0 ? output.trim() : "";
+  if (program === "") return null;
+  try { return realpathSync.native(program); } catch { return program; }
 }
 
 export async function runProcess(command: string, args: string[], env: NodeJS.ProcessEnv, log: WriteStream | null, timeoutMs: number, cwd?: string): Promise<{ code: number | null; output: string }> {

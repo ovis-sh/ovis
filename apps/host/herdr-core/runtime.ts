@@ -12,7 +12,7 @@ import { restoreScreenSupported, writeRestoreScreen } from "./restore-screen.ts"
 import { answeredTerminalEnv, coreEnvironment, coreStartEnv, fixCoreEnvironment, terminalEnvFor, userTerminalEnv } from "./terminal-env.ts";
 import { existsSync } from "node:fs";
 import { coreAnswers, coreSocket } from "../../../packages/hc/core-socket.ts";
-import { runsProgram } from "../../../packages/protocol/desktop-process.ts";
+import { ownsCore } from "../../desktop/src/core-owner.ts";
 import { herdrSocketPath } from "../herdr/client.ts";
 import { BUNDLED_PROBE_TIMEOUT_MS, findHc, type FoundHc } from "./discovery.ts";
 import { adapterAddress } from "./pipe.ts";
@@ -144,13 +144,13 @@ export function coreEnvironmentSettled(): Promise<CoreEnvironmentFix> {
 }
 
 /**
- * Whether the core `pid` names is the desktop app's own: the one it starts from its copy of hc (OVIS_HC_BIN with
- * OVIS_HC_BIN_BUNDLED=1), which the program the core runs tells (runsProgram). Any other core, one the CLI, the Herdr
- * app, another Ovis or another hc build started, is not this server's to restart.
+ * Whether the core `pid` names is the one the desktop app made: its record (OVIS_CORE_OWNER, core-owner.ts) names that
+ * live process. Any other core, one the CLI, the Herdr app, another Ovis or another hc build started, the app's own hc
+ * copy included, is not this server's to restart.
  */
 async function ownCore(pid: number | null): Promise<boolean> {
-  const own = process.env["OVIS_HC_BIN_BUNDLED"] === "1" ? process.env["OVIS_HC_BIN"] : undefined;
-  return pid !== null && own !== undefined && own !== "" && await runsProgram(pid, own);
+  const record = process.env["OVIS_CORE_OWNER"];
+  return pid !== null && record !== undefined && record !== "" && await ownsCore(record, hcEnv() ?? process.env, pid);
 }
 
 let connection: HcConnection | null = null;
@@ -339,7 +339,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     const pid = reached?.pid ?? null;
     coreFix = reading.then(async (): Promise<CoreEnvironmentFix> => {
       if (!(await ownCore(pid))) {
-        console.log(`[herdr-core] left the running core (pid ${pid ?? "unknown"}) as it runs: it is not the desktop app's own, run from its hc`);
+        console.log(`[herdr-core] left the running core (pid ${pid ?? "unknown"}) as it runs: the desktop app did not start it`);
         return "not-own";
       }
       if (coreEnvironmentFixed) return "unchanged";

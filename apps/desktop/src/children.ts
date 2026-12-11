@@ -7,8 +7,9 @@ import { basename, dirname, join, posix } from "node:path";
 import type { Saved } from "../../../packages/protocol/desktop-command-listener.ts";
 import { WINDOW_SECRET_ENV } from "../../../packages/protocol/machines.ts";
 import { RENAMED } from "../../host/platform/legacy-env.ts";
-import { isFile, processStart, runProcess, runsProgram, windowsProcessQuery, withoutInherited } from "../../../packages/protocol/desktop-process.ts";
+import { isFile, processStart, runProcess, windowsProcessQuery, withoutInherited } from "../../../packages/protocol/desktop-process.ts";
 import { coreAnswers, coreSocket } from "../../../packages/hc/core-socket.ts";
+import { coreOwnerFile, ownsCore, recordCoreOwner } from "./core-owner.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -63,13 +64,15 @@ export function coreEnv(base: Env, execPath: string = process.execPath): Env {
  * with its state in the app's own folder. A herdr plugin's or supervisor's settings the app was
  * started under are dropped: this server is neither.
  */
-export async function serverEnv(base: Env, options: { hc: string; stateDir: string; port: number; commandDir?: string; windowSecret?: string; terminalPath?: () => Promise<string | null> }, platform: NodeJS.Platform = process.platform): Promise<Env> {
+export async function serverEnv(base: Env, options: { hc: string; coreOwner: string; stateDir: string; port: number; commandDir?: string; windowSecret?: string; terminalPath?: () => Promise<string | null> }, platform: NodeJS.Platform = process.platform): Promise<Env> {
   const env: Env = {
     ...coreEnv(base),
     OVIS_RUNTIME: "herdr-core",
     OVIS_HC_BIN: options.hc,
     // the app's own hc, not one the user named: one that does not answer leaves the server to find another, and say so
     OVIS_HC_BIN_BUNDLED: "1",
+    // the record of the core the app made (core-owner.ts): the server restarts no other
+    OVIS_CORE_OWNER: options.coreOwner,
     OVIS_STATE_DIR: options.stateDir,
     HOST: "127.0.0.1",
     PORT: String(options.port),
@@ -111,8 +114,9 @@ export function tail(text: string, lines = 20): string {
  * bundled hc replaces the copy the way hc's installer does (`hc update --from`), so the terminals
  * keep running. On Windows hc runs its terminals on the ConPTY beside it (`conpty\`): a first copy
  * takes that folder too, before the exe, and `hc update --from` brings the bundled one's along.
- * `hc update` restarts the session's running core onto the copy: a core another client started there
- * (the CLI, the Herdr app, another Ovis, another hc build) is left as it runs, and the copy kept as it is.
+ * `hc update` restarts the session's running core onto the copy: only the core the app made (its record,
+ * core-owner.ts, beside `dir` in the app's data folder) is, and recorded again; one another client
+ * started there, from this copy too, is left as it runs, and the copy kept as it is.
  */
 export async function installCore(bundled: string, dir: string, env: Env, log: WriteStream, timeoutMs = 120_000): Promise<string> {
   const installed = join(dir, basename(bundled));
@@ -129,30 +133,25 @@ export async function installCore(bundled: string, dir: string, env: Env, log: W
   // an hc newer than this app's (left by a newer app, before a rollback) is kept: hc refuses to go back
   const [have, want] = await Promise.all([hcVersion(installed, env), hcVersion(bundled, env)]);
   if (have !== null && want !== null && compareVersions(have, want) >= 0) return installed;
-  if (await coreOfAnother(installed, env)) {
-    log.write(`herdr-core: the core running on this session is not this app's own (run from ${installed}): left as it runs, with no update to this app's hc\n`);
+  const owner = coreOwnerFile(dirname(dir));
+  if (await coreAnswers(coreSocket({ env }).path) && !(await ownsCore(owner, env))) {
+    log.write("herdr-core: the core running on this session was not started by this app: left as it runs, with no update to this app's hc\n");
     return installed;
   }
   const { code, output } = await runProcess(installed, ["update", "--from", bundled], env, log, timeoutMs);
   if (code !== 0) throw new Error(`herdr-core in ${dir} could not be updated to this app's (${code === null ? "timed out" : `exit code ${code}`})\n${tail(output)}`);
+  // the core the app's update restarted is the app's again, under its new pid
+  const restarted = answer(output);
+  if (restarted?.["restarted"] === true && typeof restarted["pid"] === "number") await recordCoreOwner(owner, restarted["pid"], env);
   return installed;
 }
 
-/**
- * Whether a core answers on the session `env` names that does not run from the app's copy `own` (runsProgram), or
- * whose program cannot be read. Its socket is asked first, as `hc server status` starts a core where none runs.
- */
-async function coreOfAnother(own: string, env: Env): Promise<boolean> {
-  if (!(await coreAnswers(coreSocket({ env }).path))) return false;
-  const { code, output } = await runProcess(own, ["server", "status", "--json"], env, null, 10_000);
-  const pid = code === 0 ? statusPid(output) : null;
-  return pid === null || !(await runsProgram(pid, own));
-}
-
-function statusPid(output: string): number | null {
+/** the JSON object hc printed last (it prints JSON where its output is no terminal), or null */
+function answer(output: string): Record<string, unknown> | null {
+  const line = output.trim().split("\n").reverse().find((text) => text.startsWith("{"));
   try {
-    const { pid } = JSON.parse(output) as { pid?: unknown };
-    return typeof pid === "number" ? pid : null;
+    const value: unknown = line === undefined ? null : JSON.parse(line);
+    return typeof value === "object" && value !== null ? value as Record<string, unknown> : null;
   } catch { return null; }
 }
 
@@ -191,15 +190,6 @@ export async function startCore(hc: string, env: Env, log: WriteStream, timeoutM
   if (code !== 0) throw new Error(`herdr-core did not start (${code === null ? "timed out" : `exit code ${code}`})\n${tail(output)}`);
   const pid = ran ? undefined : answer(output)?.["pid"];
   return typeof pid === "number" ? pid : null;
-}
-
-/** the JSON object hc printed last (it prints JSON where its output is no terminal), or null */
-function answer(output: string): Record<string, unknown> | null {
-  const line = output.trim().split("\n").reverse().find((text) => text.startsWith("{"));
-  try {
-    const value: unknown = line === undefined ? null : JSON.parse(line);
-    return typeof value === "object" && value !== null ? value as Record<string, unknown> : null;
-  } catch { return null; }
 }
 
 export interface RunningServer {
