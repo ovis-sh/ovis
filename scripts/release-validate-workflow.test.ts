@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { CI_JOBS, matrixJobs } from "./release-ci-reuse.ts";
 import { DEPLOY_ACTIONS, type Job, parseWorkflow, root, runScript, scriptProblems, type Step, stepList } from "./shell-workflow-rules.ts";
 
-type CallJob = Job & { name?: string; with?: Record<string, unknown>; "continue-on-error"?: boolean };
+type CallJob = Job & { name?: string; with?: Record<string, unknown>; "continue-on-error"?: boolean; strategy?: unknown };
 interface Input { description?: string; required?: boolean; default?: unknown; type?: string }
 const wrapper = parseWorkflow(join(root, ".github/workflows/release-validate.yml"));
 const release = parseWorkflow(join(root, ".github/workflows/release.yml"));
@@ -96,18 +96,21 @@ describe("release-validate.yml", () => {
   });
 
   test("runs Fast checks itself, on GitHub's runner, beside the question about main's run", () => {
-    expect(fast.name).toBe("Fast checks (GitHub-hosted)");
+    expect(fast.name).toBe("Fast checks (GitHub-hosted, ${{ matrix.shard }})");
     expect(fast.needs).toBeUndefined();
     expect(fast.if).toBe("${{ !inputs.revalidate }}");
     // never a runner variable: the self-hosted runner skips the tests this job is here for
     expect(fast["runs-on"]).toBe("ubuntu-24.04");
-    expect(fast.outputs).toEqual({ passed: "${{ steps.passed.outputs.passed }}" });
+    expect(fast.outputs).toEqual(Object.fromEntries([0, 1, 2].map((part) => ["passed_" + part, "${{ steps.passed.outputs.passed_" + part + " }}"])));
     const passed = step(fast, (candidate) => candidate.id === "passed");
     expect(passed.if).toBeUndefined();
-    expect(passed.run).toBe('echo "passed=true" >> "$GITHUB_OUTPUT"');
+    expect(passed.env).toEqual({ PART: "${{ strategy.job-index }}" });
+    expect(passed.run).toBe('echo "passed_$PART=true" >> "$GITHUB_OUTPUT"');
     const ids = fast.steps!.map((candidate) => candidate.id ?? candidate.name ?? candidate.run ?? candidate.uses);
     expect(ids.indexOf("passed")).toBe(ids.indexOf("Release guards") + 1);
-    expect(fast.steps!.slice(0, ids.indexOf("passed")).every((candidate) => candidate.if === undefined)).toBe(true);
+    // every step before it runs in every part, but the two the first part alone runs
+    expect(fast.steps!.slice(0, ids.indexOf("passed")).filter((candidate) => candidate.if !== undefined).map((candidate) => [candidate.name, candidate.if]))
+      .toEqual([["Pinned actionlint", "matrix.shard == '1/3'"], ["Release guards", "matrix.shard == '1/3'"]]);
     expect(fast.steps!.slice(ids.indexOf("passed") + 1).map((candidate) => candidate.if)).toEqual(["always()"]);
   });
 
@@ -137,11 +140,13 @@ describe("release-validate.yml", () => {
     expect(fixtureStep).toBeGreaterThanOrEqual(0);
     expect(fixtureStep).toBeLessThan(fastCheck);
     expect(stepList({ ...fast, steps: fast.steps!.filter(step => step.id !== "upgrade-fixtures") })).toEqual(["actions/checkout", "./.github/actions/setup-ci", "bun install --frozen-lockfile", "Pinned actionlint", "bun run check fast", "Release guards", "Say that Fast checks passed", "Preserve check report and verification logs"]);
-    expect(JSON.stringify(checks(theirs)), UPDATE).not.toMatch(/\b(?:needs|matrix|strategy)\./);
+    // both run in the same parts: the part (matrix.shard) is the one matrix or strategy value either may read
+    expect(theirs.strategy, UPDATE).toEqual({ "fail-fast": false, matrix: { shard: ["1/3", "2/3", "3/3"] } });
+    expect(JSON.stringify(checks(theirs)).replaceAll("matrix.shard", ""), UPDATE).not.toMatch(/\b(?:needs|matrix|strategy)\./);
     expect([ciYml.env, (ciYml as { defaults?: unknown }).defaults], UPDATE).toEqual([wrapper.env, (wrapper as { defaults?: unknown }).defaults]);
     const names = (candidate: Job): string[] => (candidate.steps ?? []).filter(uploads).map((upload) => upload.with!["name"]!);
-    expect(names(theirs)).toEqual(["check-fast-${{ github.run_id }}-${{ github.run_attempt }}"]);
-    expect(names(fast)).toEqual(["check-fast-hosted-${{ github.run_id }}-${{ github.run_attempt }}"]);
+    expect(names(theirs)).toEqual(["check-fast-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}"]);
+    expect(names(fast)).toEqual(["check-fast-hosted-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}"]);
     expect(Object.values(ciYml.jobs).flatMap(names)).not.toContain(names(fast)[0]!);
   });
 
@@ -162,7 +167,7 @@ describe("release-validate.yml", () => {
     expect(verdict.steps![0]!.id).toBe("verdict");
     expect(verdict.steps![0]!.if).toBeUndefined();
     expect(verdict.steps![0]!.env).toEqual({
-      CI_RESULT: "${{ needs.ci.result }}", FAST_PASSED: "${{ needs.fast.outputs.passed }}", REUSE_RESULT: "${{ needs.reuse.result }}",
+      CI_RESULT: "${{ needs.ci.result }}", FAST_PASSED: "${{ needs.fast.outputs.passed_0 == 'true' && needs.fast.outputs.passed_1 == 'true' && needs.fast.outputs.passed_2 == 'true' }}", REUSE_RESULT: "${{ needs.reuse.result }}",
       REUSE_GREEN: "${{ needs.reuse.outputs.green }}", REUSE_RUN: "${{ needs.reuse.outputs.run }}", REVALIDATE: "${{ inputs.revalidate }}",
       RENDER_REGRESSED: "${{ needs.render.outputs.regressed }}",
     });
