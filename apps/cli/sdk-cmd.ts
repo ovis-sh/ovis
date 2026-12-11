@@ -20,7 +20,7 @@ import {
 import {
   createLocalFileScopeResolver,
   validateAllowedRoots,
-} from "../../packages/sdk/local.ts";
+} from "../../packages/sdk/local-files.ts";
 
 export const DEFAULT_OVIS_URL = `http://127.0.0.1:${DEFAULT_PORT}`;
 

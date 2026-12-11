@@ -24,7 +24,7 @@ import {
 import {
   createLocalFileScopeResolver,
   validateAllowedRoots,
-} from "../../packages/sdk/local.ts";
+} from "../../packages/sdk/local-files.ts";
 import { DEFAULT_OVIS_URL, resolveOvisConnection, type CliEnv } from "./sdk-cmd.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";

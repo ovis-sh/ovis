@@ -11,7 +11,7 @@ function sdkSourceFiles(): string[] {
 }
 
 function webCompiledFiles(): string[] {
-  return sdkSourceFiles().filter((file) => file !== "local.ts");
+  return sdkSourceFiles().filter((file) => file !== "local.ts" && file !== "local-files.ts");
 }
 
 function readSource(file: string): string {
@@ -56,6 +56,7 @@ describe("@ovis/sdk boundaries", () => {
       { label: "@ovis/hc import", pattern: /["']@ovis\/hc(?:\/|["'])/ },
       { label: "relative hc import", pattern: /["']\.\.\/hc\// },
       { label: "local.ts import", pattern: /from\s+["']\.\/local\.ts["']/ },
+      { label: "local-files.ts import", pattern: /from\s+["']\.\/local-files\.ts["']/ },
       { label: "bun:* import", pattern: /["']bun(?::[^"']+)?["']/ },
       { label: "node:* import", pattern: /["']node:[^"']+["']/ },
       { label: "Bun global", pattern: /\bBun\./ },
@@ -65,6 +66,7 @@ describe("@ovis/sdk boundaries", () => {
     const files = webCompiledFiles();
     expect(files).toContain("index.ts");
     expect(files).not.toContain("local.ts");
+    expect(files).not.toContain("local-files.ts");
 
     const violations: string[] = [];
     for (const file of files) {
