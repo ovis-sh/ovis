@@ -413,17 +413,37 @@ function admitted(head: Uint8Array, secret: string, token: string): Uint8Array |
   return Buffer.from(`${kept.join("\r\n")}\r\n\r\n`, "latin1");
 }
 
-/**
- * The bridge's answer head to an admitted request, as the adapter hands it to its caller: one that ends the connection
- * (`connection: close`), as the connection carries that one request alone (admitted), so the caller sends no next request
- * on it that the adapter's close would reset. A WebSocket's switch (101) is handed on as it is.
- */
+/** What the adapter does with the bridge's answer read so far (readAnswer). */
+type AnswerRead =
+  /** no whole head yet, and none past its limit: hold the bytes */
+  | { kind: "wait" }
+  /** a head past HEAD_BYTES, or one with a folded line (RFC 9112 5.2 obs-fold), which it would not rewrite safely */
+  | { kind: "end" }
+  /** hand `out` on; `rest`, after an interim (1xx) head, is read again for the next head, null once the final one is out */
+  | { kind: "on"; out: Uint8Array; rest: Uint8Array | null };
+
 const ANSWER_START = Buffer.from("HTTP/");
-function closingAnswer(head: Uint8Array): Uint8Array {
-  const lines = Buffer.from(head).toString("latin1").split("\r\n");
-  if (/^HTTP\/1\.[01] 101 /.test(lines[0]!)) return Buffer.concat([head, Buffer.from("\r\n\r\n")]);
-  const kept = lines.filter((line, at) => at === 0 || !/^\s*(connection|keep-alive)\s*:/i.test(line));
-  return Buffer.from(`${[...kept, "connection: close"].join("\r\n")}\r\n\r\n`, "latin1");
+
+/**
+ * The bridge's answer to an admitted request, as the adapter hands it to its caller: the final head ends the connection
+ * (`connection: close`), as the connection carries that one request alone (admitted), so the caller sends no next request
+ * on it that the adapter's close would reset. An interim head (100 Continue, 103 Early Hints) is handed on as it is and
+ * the final one read after it; a WebSocket's switch (101) and what does not begin as an HTTP answer are handed on as they
+ * are, with all that follows. A head is judged by where it ends, whatever parts it came in.
+ */
+function readAnswer(bytes: Buffer): AnswerRead {
+  const start = bytes.subarray(0, ANSWER_START.length);
+  if (!ANSWER_START.subarray(0, start.length).equals(start)) return { kind: "on", out: bytes, rest: null };
+  const end = headEnd(bytes);
+  if (end < 0) return bytes.byteLength > HEAD_BYTES ? { kind: "end" } : { kind: "wait" };
+  if (end > HEAD_BYTES) return { kind: "end" };
+  const [status, ...fields] = bytes.subarray(0, end).toString("latin1").split("\r\n");
+  if (fields.some((line) => line.startsWith(" ") || line.startsWith("\t"))) return { kind: "end" };
+  const code = /^HTTP\/1\.[01] (\d{3})(?: |$)/.exec(status!)?.[1];
+  if (code === "101") return { kind: "on", out: bytes, rest: null };
+  if (code?.startsWith("1")) return { kind: "on", out: bytes.subarray(0, end + 4), rest: bytes.subarray(end + 4) };
+  const kept = fields.filter((line) => !/^(connection|keep-alive)\s*:/i.test(line));
+  return { kind: "on", out: Buffer.concat([Buffer.from(`${[status, ...kept, "connection: close"].join("\r\n")}\r\n\r\n`, "latin1"), bytes.subarray(end + 4)]), rest: null };
 }
 
 /** where `\r\n\r\n` starts in `bytes`, or -1 */
@@ -495,27 +515,34 @@ export function bridgeAdapter(forwardPort: number, bridgeKey: string, token: str
         if (over) { refuse(pastLimit(over)); return; }
         local.pause();
         let pipe: ChannelPipe | undefined;
-        // the answer's head is read whole, within the limits like any held bytes, then handed on as one that ends the
-        // connection (closingAnswer); the rest as it comes
+        // the answer's heads are read whole, within the limits like any held bytes, until its final one (readAnswer); the
+        // rest as it comes
         let answerHead: Held | null = { held: [], heldBytes: 0 };
         const answered = (data: string | ArrayBuffer | Uint8Array) => {
           const head = answerHead;
           if (!head) { pipe?.fromChannel(data); return; }
-          if (hold(head, typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data))) { release(head); answerHead = null; pipe?.close(); return; }
-          const joined = Buffer.concat(head.held);
-          // what is no HTTP answer is handed on as it is: only an answer head is rewritten
-          if (joined.byteLength >= ANSWER_START.length ? !joined.subarray(0, ANSWER_START.length).equals(ANSWER_START) : !ANSWER_START.subarray(0, joined.byteLength).equals(joined)) {
-            release(head); answerHead = null; pipe?.fromChannel(joined); return;
+          let bytes: Uint8Array = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
+          for (;;) {
+            if (bytes.byteLength && hold(head, bytes)) { release(head); answerHead = null; pipe?.close(); return; }
+            const read = readAnswer(Buffer.concat(head.held));
+            switch (read.kind) {
+              case "wait": return;
+              case "end": release(head); answerHead = null; pipe?.close(); return;
+              case "on":
+                release(head);
+                pipe?.fromChannel(read.out);
+                if (read.rest === null) { answerHead = null; return; }
+                // an interim head is out: what came after it is read again, for the next head
+                bytes = read.rest;
+                break;
+              default: { const unread: never = read; throw new Error(`unread answer ${JSON.stringify(unread)}`); }
+            }
           }
-          const end = headEnd(joined);
-          if (end < 0) { if (head.heldBytes > HEAD_BYTES) { release(head); answerHead = null; pipe?.close(); } return; }
-          release(head);
-          answerHead = null;
-          pipe?.fromChannel(Buffer.concat([closingAnswer(joined.subarray(0, end)), joined.subarray(end + 4)]));
         };
         void openBridgeChannel(forwardPort, bridgeKey, AbortSignal.timeout(openMs), {
           onMessage: answered,
-          onClose: () => { if (answerHead) { release(answerHead); answerHead = null; } pipe?.close(); },
+          // the bridge ended before what it sent could be judged: that is handed on as it came
+          onClose: () => { if (answerHead) { const held = release(answerHead); answerHead = null; if (held.length) pipe?.fromChannel(Buffer.concat(held)); } pipe?.close(); },
         }).then((channel) => {
           if (side.closed) { channel.close(); return; }
           pipe = new ChannelPipe(channel, local as Socket<unknown>, transports.get(channel)!);
