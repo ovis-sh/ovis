@@ -3,23 +3,32 @@
  * shared VM's agent can turn on commit signing with a signer that refuses, or set hooks, and a fixture's commit then
  * fails on that VM alone. The tests' config names the fixtures' author; a fixture's own `-c user.name=` still wins.
  */
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const CONTENT = "[user]\n\tname = ovis test\n\temail = test@example.invalid\n";
 let written: string | null = null;
 
+/** The tests' git config written in `folder` (only its owner writes it), and the env that hands it to git. */
+export function gitConfigIn(folder: string): { GIT_CONFIG_GLOBAL: string; GIT_CONFIG_NOSYSTEM: string } {
+  const path = join(folder, "gitconfig");
+  writeFileSync(path, CONTENT, { mode: 0o600 });
+  return { GIT_CONFIG_GLOBAL: path, GIT_CONFIG_NOSYSTEM: "1" };
+}
+
 function config(): string {
   if (written) return written;
-  const path = join(tmpdir(), "ovis-test-gitconfig");
-  // every test process shares the file: a new one replaces it whole, so no git reads it half written
-  if (!existsSync(path) || readFileSync(path, "utf8") !== CONTENT) {
-    const staged = `${path}.${process.pid}`;
-    writeFileSync(staged, CONTENT);
-    renameSync(staged, path);
-  }
-  return (written = path);
+  // a folder of this process's own (mkdtemp makes it 0700), gone when the process ends: a fixed path in the shared temp
+  // folder could be another account's, made first with this content and changed later (a core.hooksPath runs as this user)
+  const folder = mkdtempSync(join(tmpdir(), "ovis-test-git-"));
+  process.on("exit", removeGitConfig);
+  return (written = gitConfigIn(folder).GIT_CONFIG_GLOBAL);
+}
+
+/** Removes this process's git config folder; `bun test` runs no "exit" handler, so its preload calls this after the last file. */
+export function removeGitConfig(): void {
+  if (written) rmSync(dirname(written), { recursive: true, force: true });
 }
 
 /**

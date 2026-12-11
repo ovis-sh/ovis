@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -24,6 +24,25 @@ describe("a test's git fixture", () => {
     const fixture = `import { rmSync } from "node:fs"; import { committedRepo } from ${JSON.stringify(join(import.meta.dir, "test-git.ts"))};
       const { repo, git } = committedRepo("ovis-signed-"); console.log(git("log", "--format=%an %G?").stdout.toString().trim()); rmSync(repo, { recursive: true, force: true });`;
     expect(asTheAccount([process.execPath, "--no-env-file", "-e", fixture])).toEqual({ exit: 0, out: "ovis test N", err: "" });
+  });
+
+  it("keeps the tests' git config where only this process can write, never at a shared path another account made first", () => {
+    const shared = mkdtempSync(join(tmpdir(), "ovis-shared-tmp-"));
+    try {
+      // another account's file at the path every run once shared, with the config's very content, writable by all
+      const planted = join(shared, "ovis-test-gitconfig");
+      writeFileSync(planted, "[user]\n\tname = ovis test\n\temail = test@example.invalid\n");
+      chmodSync(planted, 0o666);
+      const probe = `import { statSync } from "node:fs"; import { dirname } from "node:path"; import { testGitEnv } from ${JSON.stringify(join(import.meta.dir, "test-git.ts"))};
+        const config = testGitEnv()["GIT_CONFIG_GLOBAL"]; const folder = statSync(dirname(config)), file = statSync(config);
+        console.log(JSON.stringify({ config, folder: (folder.mode & 0o777).toString(8), file: (file.mode & 0o777).toString(8), owned: folder.uid === process.getuid() && file.uid === process.getuid() }));`;
+      const ran = Bun.spawnSync([process.execPath, "--no-env-file", "-e", probe], { env: { ...process.env, TMPDIR: shared }, stdout: "pipe", stderr: "pipe" });
+      expect(ran.stderr.toString()).toBe("");
+      const seen = JSON.parse(ran.stdout.toString()) as { config: string; folder: string; file: string; owned: boolean };
+      expect({ planted: seen.config === planted, folder: seen.folder, file: seen.file, owned: seen.owned }).toEqual({ planted: false, folder: "700", file: "600", owned: true });
+    } finally {
+      rmSync(shared, { recursive: true, force: true });
+    }
   });
 
   it("tags in the repository diff's fixture where the account signs every tag with a signer that refuses", () => {
