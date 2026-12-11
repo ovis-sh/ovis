@@ -230,7 +230,7 @@ function runRunner(options: {
   networkBlock?: string;
   selinux?: "on" | "chcon-fails";
   /** Slot 1's container an earlier launcher left running: the image it runs, GitHub's busy flag, a Runner.Worker in it. */
-  heldSlot?: { image: string; busy: boolean; worker?: boolean };
+  heldSlot?: { image: string; busy: boolean; worker?: "always" | "after-labels" };
   /** The repository's runners the fake gh lists; "<host>" in a name stands for this host's short name. */
   runners?: { id: number; name: string; busy: boolean }[];
 } = {}) {
@@ -457,10 +457,10 @@ case "$1" in
       [ "$(wc -l < "$RUNNER_TEST_LOG.keeper-looks")" -ge 3 ] || { echo false; exit 0; }
       : > "$RUNNER_TEST_LOG.keeper"; echo true; exit 0 ;;
     esac
-    # the image of the slot's container an earlier launcher left running (RUNNER_TEST_SLOT_IMAGE)
+    # the id and image of the slot's container an earlier launcher left running (RUNNER_TEST_SLOT_IMAGE)
     case "$*" in *"{{.Image}}"*)
       [ -n "\${RUNNER_TEST_SLOT_IMAGE:-}" ] && [ -e "\${RUNNER_TEST_SLOT_HELD:-}" ] && [ "\${last%-1}" != "$last" ] || exit 1
-      echo "$RUNNER_TEST_SLOT_IMAGE"; exit 0 ;;
+      echo "cid-held $RUNNER_TEST_SLOT_IMAGE"; exit 0 ;;
     esac
     # a runner container a test names in RUNNER_TEST_PEERS: its environment, as docker prints it
     case "$*" in
@@ -493,9 +493,14 @@ case "$1" in
     printf 'PID                 ELAPSED             COMMAND\n'
     printf '4170136             600                 tini -- /entrypoint.sh\n'
     printf '4173958             600                 /home/runner/actions-runner/bin/Runner.Listener run\n'
-    # the slot's container an earlier launcher left running, with a job when RUNNER_TEST_SLOT_WORKER says so
-    if [ -e "\${RUNNER_TEST_SLOT_HELD:-}" ] && [ "\${2%-1}" != "$2" ]; then
-      [ -z "\${RUNNER_TEST_SLOT_WORKER:-}" ] || printf '4181708             60                  /home/runner/actions-runner/bin/Runner.Worker spawnclient 151 154\n'
+    # the slot's container an earlier launcher left running, with a job when RUNNER_TEST_SLOT_WORKER says so: always,
+    # or one that lands once the launcher has taken the runner's labels away
+    if [ -e "\${RUNNER_TEST_SLOT_HELD:-}" ] && [ "$2" = cid-held ]; then
+      case "\${RUNNER_TEST_SLOT_WORKER:-}" in
+        always) job=1 ;;
+        after-labels) grep -q '/labels$' "$RUNNER_TEST_LOG" && job=1 ;;
+      esac
+      [ -z "\${job:-}" ] || printf '4181708             60                  /home/runner/actions-runner/bin/Runner.Worker spawnclient 151 154\n'
       exit 0
     fi
     [ -n "\${RUNNER_TEST_PEERS:-}" ] && [ -f "$RUNNER_TEST_PEERS" ] || exit 0
@@ -506,7 +511,7 @@ case "$1" in
   # removing slot 1's own container (the launcher's other docker rm calls name the Bun cache build's)
   # removing or stopping slot 1's own container (the launcher's other docker rm calls name the Bun cache build's);
   # a stopped runner container is gone, as with --rm
-  rm|stop) case "$last" in *-1) [ -n "\${RUNNER_TEST_SLOT_HELD:-}" ] && rm -f "$RUNNER_TEST_SLOT_HELD" ;; esac; exit 0 ;;
+  rm|stop) case "$last" in *-1|cid-held) [ -n "\${RUNNER_TEST_SLOT_HELD:-}" ] && rm -f "$RUNNER_TEST_SLOT_HELD" ;; esac; exit 0 ;;
   run)
     # docker's own refusal of a CPU list the host does not have
     case " $* " in *" --cpuset-cpus 0-500 "*) echo "docker: Requested CPUs are not available" >&2; exit 125 ;; esac
@@ -726,6 +731,8 @@ for arg; do case "$arg" in /*) [ -z "$(find "$arg" -maxdepth "$depth" -name fore
       ...(options.networkBlock !== undefined ? { OVIS_CI_NETWORK_BLOCK: options.networkBlock } : {}),
       // never what the shell running the tests exports: SELinux is off unless a test turns it on
       RUNNER_TEST_SELINUX: options.selinux ?? "",
+      // no settling time after a runner's labels are taken away: the fakes answer at once
+      OVIS_RUNNER_SWAP_SETTLE: "0",
       RUNNER_TEST_DEFAULT_BRANCH: options.defaultBranch ?? "main",
       RUNNER_TEST_BRANCHES: (options.branches ?? ["main"]).join(" "),
       XDG_CACHE_HOME: options.cacheHome ?? join(tempDir, "cache"),
@@ -759,7 +766,7 @@ for arg; do case "$arg" in /*) [ -z "$(find "$arg" -maxdepth "$depth" -name fore
       writeFileSync(join(tempDir, "slot-held"), "true\n");
       env.RUNNER_TEST_SLOT_HELD = join(tempDir, "slot-held");
       env.RUNNER_TEST_SLOT_IMAGE = options.heldSlot.image;
-      if (options.heldSlot.worker) env.RUNNER_TEST_SLOT_WORKER = "1";
+      if (options.heldSlot.worker) env.RUNNER_TEST_SLOT_WORKER = options.heldSlot.worker;
       env.RUNNER_TEST_RUNNERS_JSON = JSON.stringify({ runners: [{ id: 7, name: `herdr-ci-${host}-1`, busy: options.heldSlot.busy }] });
     }
     if (options.networkBlock === undefined) delete env.OVIS_CI_NETWORK_BLOCK;
@@ -1005,12 +1012,15 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
   });
 
   it("removes only its own slots' runners from GitHub at its end, never those of a launcher copy on this host", () => {
+    // slots 10 and 12 are not this launcher's at --count 2: one started with a higher count may still run there
     const { result, calls } = runRunner({
       count: 2,
       args: ["--no-cache"],
       runners: [
         { id: 7, name: "herdr-ci-<host>-1", busy: false },
-        { id: 8, name: "herdr-ci-<host>-12", busy: false },
+        { id: 8, name: "herdr-ci-<host>-2", busy: false },
+        { id: 13, name: "herdr-ci-<host>-10", busy: false },
+        { id: 14, name: "herdr-ci-<host>-12", busy: false },
         { id: 9, name: "herdr-ci-<host>-main-1", busy: false },
         { id: 10, name: "herdr-ci-<host>-pr-3", busy: false },
         { id: 11, name: "herdr-ci-<host>-check-slots", busy: false },
@@ -1534,20 +1544,26 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
 
     describe("a runner an earlier launcher left waiting on an image of another tree", () => {
       const host = spawnSync("hostname", ["-s"], { encoding: "utf8" }).stdout.trim();
-      const stopped = (calls: string) => calls.split("\n").filter((call) => call === `docker stop -t 30 herdr-ci-${host}-1`);
+      // the swap stops the container it inspected, by its id: never a later container of the slot's name
+      const stopped = (calls: string) => calls.split("\n").filter((call) => call === "docker stop -t 30 cid-held");
       const asked = (calls: string) => calls.includes("gh api repos/owner/repo/actions/runners --paginate ");
+      const unlabelled = "gh api -X DELETE repos/owner/repo/actions/runners/7/labels";
+      const tops = (lines: string[]) => lines.flatMap((call, index) => (call === "docker top cid-held -eo pid,etimes,args" ? [index] : []));
 
-      it.skipIf(process.platform !== "linux")("is stopped once it is idle, and its slot starts the next runner on the default branch's image", () => {
+      it.skipIf(process.platform !== "linux")("loses its labels once it is idle, is stopped once still idle after that, and its slot starts the next runner on the default branch's image", () => {
         const cacheHome = mkdtempSync(join(tmpdir(), "herdr-runner-cache-"));
         try {
           const { result, calls } = runRunner({ count: 1, cacheHome, runnerTree: tree, imageTree: tree, heldSlot: { image: `sha256:image-of-${old}`, busy: false } });
           expect(result.status).toBe(0);
           expect(result.stderr).toContain(`herdr-ci-${host}-1 is idle on another image (sha256:image-of-${old})`);
           const lines = calls.split("\n");
-          const runner = lines.findIndex((call) => runnerRun.test(call));
-          // the stop before the slot's runner is the swap's; the one after it is the launcher's own at its end
-          expect(stopped(lines.slice(0, runner).join("\n"))).toHaveLength(1);
-          expect(lines.indexOf(`docker top herdr-ci-${host}-1 -eo pid,etimes,args`)).toBeLessThan(lines.indexOf(stopped(calls)[0]!));
+          // idle, then no new job can route to it, then idle again, then stopped
+          const [first, second] = tops(lines);
+          expect(first).toBeLessThan(lines.indexOf(unlabelled));
+          expect(lines.indexOf(unlabelled)).toBeLessThan(second!);
+          expect(second).toBeLessThan(lines.indexOf(stopped(calls)[0]!));
+          expect(stopped(calls)).toHaveLength(1);
+          expect(lines.indexOf(stopped(calls)[0]!)).toBeLessThan(lines.findIndex((call) => runnerRun.test(call)));
           expect(lines.filter((call) => runnerRun.test(call))).toHaveLength(1);
           expect(lines.find((call) => runnerRun.test(call))).toEndWith(` sha256:image-of-${tree}`);
         } finally {
@@ -1555,17 +1571,20 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
         }
       });
 
-      for (const [what, heldSlot] of [
-        ["GitHub says is busy", { image: `sha256:image-of-${old}`, busy: true }],
-        ["runs a Runner.Worker", { image: `sha256:image-of-${old}`, busy: false, worker: true }],
+      for (const [what, heldSlot, labels] of [
+        ["GitHub says it is busy", { image: `sha256:image-of-${old}`, busy: true }, false],
+        ["a Runner.Worker runs in it", { image: `sha256:image-of-${old}`, busy: false, worker: "always" }, false],
+        // the race: idle at the first look, a job lands before its labels go, and it must run to its end
+        ["it took a job after it was seen idle", { image: `sha256:image-of-${old}`, busy: false, worker: "after-labels" }, true],
       ] as const) {
-        it.skipIf(process.platform !== "linux")(`keeps running while ${what}, and its slot starts nothing`, async () => {
+        it.skipIf(process.platform !== "linux")(`keeps running when ${what}, and its slot starts nothing`, async () => {
           const cacheHome = mkdtempSync(join(tmpdir(), "herdr-runner-cache-"));
           const launched = launchRunner({ count: 1, cacheHome, runnerTree: tree, imageTree: tree, heldSlot });
           try {
             // the slot's own look at the container comes after the refresh that would have stopped it
             const calls = await launched.until(new RegExp(`docker container inspect -f \\{\\{\\.State\\.Running\\}\\} herdr-ci-${host}-1\\n`), "looked at the held slot");
             expect(asked(calls)).toBe(true);
+            expect(calls.includes(unlabelled)).toBe(labels);
             expect(stopped(calls)).toEqual([]);
             expect(calls.split("\n").filter((call) => runnerRun.test(call))).toEqual([]);
           } finally {
@@ -1580,7 +1599,7 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
         const launched = launchRunner({ count: 1, cacheHome, runnerTree: tree, imageTree: tree, heldSlot: { image: `sha256:image-of-${tree}`, busy: false } });
         try {
           const calls = await launched.until(new RegExp(`docker container inspect -f \\{\\{\\.State\\.Running\\}\\} herdr-ci-${host}-1\\n`), "looked at the held slot");
-          expect(calls).toContain(`docker container inspect -f {{.Image}} herdr-ci-${host}-1`);
+          expect(calls).toContain(`docker container inspect -f {{.Id}} {{.Image}} herdr-ci-${host}-1`);
           expect(asked(calls)).toBe(false);
           expect(stopped(calls)).toEqual([]);
         } finally {

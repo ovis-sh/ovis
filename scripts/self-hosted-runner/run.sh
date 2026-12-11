@@ -34,6 +34,9 @@ OFFER=0
 # The gate's poll interval and its quiet time after a start, in seconds. The tests set them.
 OFFER_POLL="${OVIS_RUNNER_OFFER_POLL:-5}"
 OFFER_PAUSE="${OVIS_RUNNER_OFFER_PAUSE:-30}"
+# Seconds between taking an idle runner's labels away and stopping it (swap_idle_runners): a job GitHub routed to it
+# before then shows up as busy and as a Runner.Worker within them. The tests set it.
+SWAP_SETTLE="${OVIS_RUNNER_SWAP_SETTLE:-90}"
 
 usage() {
   # the header: every comment line after the shebang, up to the first line that is not one
@@ -199,6 +202,7 @@ OFFER_LOCK="$OFFER_STATE/offer-$HOST.lock"
 OFFER_STAMP="$OFFER_STATE/offer-$HOST.started"
 # /proc/pressure per resource, "some avg10" in percent. The tests point this elsewhere.
 PSI_DIR="${OVIS_RUNNER_PSI_DIR:-/proc/pressure}"
+case "$SWAP_SETTLE" in ''|*[!0-9]*) echo "OVIS_RUNNER_SWAP_SETTLE must be a whole number of seconds" >&2; exit 2 ;; esac
 if [ "$OFFER" = 1 ]; then
   case "$OFFER_POLL" in ''|*[!0-9]*|0) echo "OVIS_RUNNER_OFFER_POLL must be a whole number of seconds from 1" >&2; exit 2 ;; esac
   case "$OFFER_PAUSE" in ''|*[!0-9]*) echo "OVIS_RUNNER_OFFER_PAUSE must be a whole number of seconds" >&2; exit 2 ;; esac
@@ -954,25 +958,54 @@ image_still_chosen() {
   ! { [ "$IMAGE_TREE" = none ] && [ -e "$STATE_DIR/runner-tree-answered" ]; }
 }
 
+# Whether the runner $1 in the container $2 is idle: GitHub lists it as not busy (RUNNER_ID: its id there), and then
+# no Runner.Worker runs in the container. A read that fails or finds no such runner is no answer, and so not idle.
+runner_idle() {
+  local row age
+  RUNNER_ID=""
+  row="$(timeout 120 gh api "repos/$REPO/actions/runners" --paginate \
+    --jq ".runners[] | select(.name == \"$1\") | \"\\(.id) \\(.busy)\"" 2>/dev/null)" || return 1
+  case "$row" in *[!0-9a-z\ ]*|'') return 1 ;; esac
+  RUNNER_ID="${row%% *}"
+  [ "${row#* }" = false ] || return 1
+  age="$(worker_age "$2")" || return 1
+  [ -z "$age" ]
+}
+
 # A runner started before the image was built again waits for its next job on the old image, however long that takes
-# (a slot reserved for main can wait for hours), and the job it then takes misses what the new image has. Each refresh
-# stops such a runner while it is idle: GitHub says it is not busy, and then no Runner.Worker runs in it, both looked
-# at right before the stop. Its slot starts the next runner on the image image_ready chose. A runner that is busy, has
-# a job, or cannot be looked at keeps running.
+# (a slot reserved for main can wait for hours), and the job it then takes misses what the new image has. No look from
+# outside proves that such a runner is not taking a job at that moment, so it is first made to take none: once it is
+# idle, its custom labels are taken away, which every self-hosted runs-on of this repository names, and GitHub's answer
+# to that is the acknowledgement that no new job routes to it. A job GitHub had routed to it before then shows up within
+# SWAP_SETTLE seconds (busy, then a Runner.Worker), so only a runner still idle after them is stopped, by the id of the
+# container looked at, never a later one of the slot's name; its slot then starts the next runner on the image
+# image_ready chose. One that took a job runs it to its end and leaves (--ephemeral), and its slot starts the next one
+# on that image too. One that could not be looked at keeps running: without labels it takes no job, and the next
+# refresh looks again.
 swap_idle_runners() {
-  local slot name have busy age
+  local slot name id have entry retiring=()
   image_ready || return 0
   for slot in $(seq 1 "$COUNT"); do
     name="${PREFIX}${slot}"
-    have="$(docker container inspect -f '{{.Image}}' "$name" 2>/dev/null)" || continue
-    [ -n "$have" ] && [ "$have" != "$IMAGE_ID" ] || continue
-    busy="$(timeout 120 gh api "repos/$REPO/actions/runners" --paginate \
-      --jq ".runners[] | select(.name == \"$name\") | .busy" 2>/dev/null)" || continue
-    [ "$busy" = false ] || continue
-    age="$(worker_age "$name")" || continue
-    [ -z "$age" ] || continue
-    echo "[image] $name is idle on another image ($have): stopping it, so that its slot starts the next runner on $IMAGE_ID" >&2
-    docker stop -t 30 "$name" >/dev/null 2>&1 || true
+    id="" have=""
+    # no container in the slot: nothing to read, and read's failure ends no refresh
+    read -r id have < <(docker container inspect -f '{{.Id}} {{.Image}}' "$name" 2>/dev/null) || true
+    [ -n "$id" ] && [ -n "$have" ] && [ "$have" != "$IMAGE_ID" ] || continue
+    runner_idle "$name" "$id" || continue
+    timeout 120 gh api -X DELETE "repos/$REPO/actions/runners/$RUNNER_ID/labels" >/dev/null 2>&1 || continue
+    echo "[image] $name is idle on another image ($have): took its labels away, so that it takes no new job" >&2
+    retiring+=("$name $id")
+  done
+  [ "${#retiring[@]}" -gt 0 ] || return 0
+  sleep "$SWAP_SETTLE"
+  for entry in "${retiring[@]}"; do
+    read -r name id <<< "$entry"
+    if runner_idle "$name" "$id"; then
+      echo "[image] $name is still idle without its labels: stopping it, so that its slot starts the next runner on $IMAGE_ID" >&2
+      docker stop -t 30 "$id" >/dev/null 2>&1 || true
+    else
+      echo "[image] $name is not seen idle after its labels went: it keeps running (a job it took ends it; the next refresh looks again)" >&2
+    fi
   done
 }
 
@@ -1094,10 +1127,10 @@ cleanup() {
   done
   docker stop -t 5 "$SLOTS" >/dev/null 2>&1 || true
   docker stop -t 5 "${PREFIX}net" >/dev/null 2>&1 || true
-  # this launcher's slots only, <prefix><number>: a launcher copy's prefix starts with this one's (herdr-ci-<host>-main-),
-  # and removing its registrations ends its waiting runners
+  # this launcher's slots only, <prefix>1 to <prefix><count>, the ones it stopped above: a launcher copy's prefix starts
+  # with this one's (herdr-ci-<host>-main-), and a slot past the count may be another launcher's that still runs
   ids="$(gh api "repos/$REPO/actions/runners" --paginate \
-    --jq ".runners[] | select(.name | startswith(\"$PREFIX\") and (ltrimstr(\"$PREFIX\") | test(\"^[0-9]+\$\"))) | .id" 2>/dev/null || true)"
+    --jq ".runners[] | select(.name | IN($(for slot in $(seq 1 "$COUNT"); do printf '"%s",' "${PREFIX}${slot}"; done | sed 's/,$//'))) | .id" 2>/dev/null || true)"
   for id in $ids; do
     gh api -X DELETE "repos/$REPO/actions/runners/$id" >/dev/null 2>&1 || true
   done
