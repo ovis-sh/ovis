@@ -1,0 +1,25 @@
+Red on a VM before the fix.
+
+At 7e0002a298 (dori heavy uictx14-red: bun test scripts/pages-gate.test.ts scripts/no-heavy-here.test.ts, then two private builds at once in one checkout):
+== two private builds at once in one checkout
+ 77 pass
+ 7 fail
+CLIENT /tmp/ovis-client-nDzjUC/dist
+dori heavy: load 34 >= 0, running uictx14-red on pen-cc-06
+Error: Found another Vite build process for this project (PID 2310732).
+(fail) Extracted UI checks > ui-contexts-layout-regression.ts refuses live execution before touching a herdr daemon [385.25ms]
+(fail) Extracted UI checks > ui-contexts-layout-regression.ts refuses unit execution before touching a herdr daemon [378.82ms]
+(fail) Extracted UI checks > ui-contexts-settings-regression.ts refuses live execution before touching a herdr daemon [408.11ms]
+(fail) Extracted UI checks > ui-contexts-settings-regression.ts refuses unit execution before touching a herdr daemon [5039.56ms]
+(fail) Extracted UI checks > ui-contexts-terminal-regression.ts refuses live execution before touching a herdr daemon [398.02ms]
+(fail) Extracted UI checks > ui-contexts-terminal-regression.ts refuses unit execution before touching a herdr daemon [385.33ms]
+(fail) the refusal on a marked PC > stops this Ovis test script before it builds or starts anything [359.60ms]
+one exit=0
+Received: "ui-regression does not run on this PC (/tmp/no-heavy-QIe69U/no-heavy-here): run it on a VM from your worktree with `dori heavy <label> -- <command>`\n"
+two exit=1
+
+At this commit (dori heavy uictx14-red2: bun test scripts/built-client.test.ts):
+ 11 pass
+ 1 fail
+dori heavy: load 30 >= 0, running uictx14-red2 on pen-cc-06
+(fail) ensureBuiltClient > builds past vite's process lock, which two runs' builds in one checkout would meet though each writes a folder of its own [68.43ms]
