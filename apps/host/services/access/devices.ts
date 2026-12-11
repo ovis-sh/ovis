@@ -13,12 +13,12 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { compareAdmission, legacyOrigin, type RowOrigin } from "../../account/admission-order.ts";
+import { compareAdmission, type RowOrigin } from "../../account/admission-order.ts";
 import type { AccountBinding, AccountClear, PcAccountState } from "../../account/pc-binding.ts";
 import { blockMade, saveLocalRevokes } from "../../account/legacy-state.ts";
 import { RevokeAllIntent } from "../../account/revoke-all-intent.ts";
 import type { AccessAnswer, AccountRow, AccountRowSource, ListCommit } from "../../account/account-devices.ts";
-import { AccountRecordError, isIsoTime, parseAccountRecord, type AddRecord, type RemoveRecord } from "../../../../packages/crypto/account-records.ts";
+import type { AddRecord, RemoveRecord } from "../../../../packages/crypto/account-records.ts";
 import type { ClearReason } from "../../platform/connection-diagnostics.ts";
 import type { DeviceKind } from "../../../../packages/protocol/access.ts";
 import { type AccountPairing, type AccountPairingEnd, type AccountPairingState, type AccountPairingTurnedAway, type DevicePairedEvent, type DeviceRemovedEvent, type DeviceRole, type PairedDevice, STREAM_COOKIE_PREFIX } from "../../../../packages/protocol/protocol.ts";
@@ -30,14 +30,17 @@ import type { TailnetNodes } from "./tailnet-nodes.ts";
 import { DeviceRevocations, type RevocationPorts } from "./device-revocations.ts";
 import { type AccountRowsPorts, DeviceAccountRows } from "./device-account-rows.ts";
 import { DevicePairing, PAIRING_LINK_MS, same, type PairingPorts } from "./device-pairing.ts";
-import { readDeviceRegistry, type AccountTombstone, parseTombstones, type StoredDevice, type BeforeMove, type JoinedBy, isRelayPublicKey, keepsPairingOnUnlist, pairedHere } from "./device-registry.ts";
+import { readDeviceRegistry, type AccountTombstone, parseTombstones, type StoredDevice, type JoinedBy, isRelayPublicKey, keepsPairingOnUnlist, pairedHere } from "./device-registry.ts";
 import { DeviceRemovals, describe, type RemovalPorts } from "./device-removals.ts";
 import { DeviceMatching, hash, type MatchingPorts } from "./device-matching.ts";
 import { DeviceEnrollment, type EnrollmentPorts } from "./device-enrollment.ts";
+import { DeviceRegistryLoad, tombstoneApplies, type RegistryLoadPorts } from "./device-registry-load.ts";
+import { type AccountAddsPorts, DeviceAccountAdds } from "./device-account-adds.ts";
 
 export { markBeforeMove, OWED_STRIPS_FILE, owesStrip, readOwedStrips, withoutMembership, type OwedStrip } from "./device-account-rows.ts";
 export { TOMBSTONE_RECORDS_MAX } from "./device-removals.ts";
 export { AdmissionRefusedError, normalizeLabel } from "./device-enrollment.ts";
+export { futureLegacyPairing } from "./device-registry-load.ts";
 export { CODE_TTL_MS, DeviceGoneError, DeviceReadOnlyError, PAIRING_LINK_MS, PAIRING_USES, PairingFinishingError, PairingGoneError, PairingRateLimitedError, PcInAccountError } from "./device-pairing.ts";
 
 /** The links one waiting row may send; the next turns it away. */
@@ -195,10 +198,6 @@ export interface LinkArrival {
   readonly pinned: object | null;
 }
 
-function tombstoneApplies(tombstone: AccountTombstone, before?: BeforeMove): boolean {
-  return before === undefined || tombstone.record_id === "local" || tombstone.account === before.account;
-}
-
 /** Null for a file that exists and will not parse; an absent file holds no tombstones. */
 function readTombstones(path: string): AccountTombstone[] | null {
   let parsed: unknown;
@@ -243,18 +242,6 @@ export interface WaitingRows {
   readonly turnedAway: AccountPairingTurnedAway[];
 }
 
-/** An unstamped Step-1 registry row, including a pairing written during rollback. */
-function unnumberedPairing(row: StoredDevice): boolean {
-  return row.origin === undefined && !row.imported && !row.invalid_origin && row.held === undefined
-    && row.carried_notice === undefined && row.paired_over === undefined && isIsoTime(row.created_at);
-}
-
-export function futureLegacyPairing(row: StoredDevice, now: number): boolean {
-  return !row.imported && (row.origin?.from === "legacy" || unnumberedPairing(row)) && isIsoTime(row.created_at) && Date.parse(row.created_at) > now + DAY_MS;
-}
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 /** How many keys may hold a reservation of one code at once (T71). */
 export const PENDING_PER_CODE = 5;
 const tailnetNodesOf = (rows: readonly StoredDevice[]): string[] => [...new Set(rows.flatMap((d) => d.tailnet_nodes ?? []))];
@@ -278,6 +265,10 @@ export class DeviceStore {
   private readonly matching = new DeviceMatching(this.state, this.matchingPorts());
   /** The enrollment group (device-enrollment.ts), made with the state like the five above. */
   private readonly enrolling = new DeviceEnrollment(this.state, this.enrollmentPorts());
+  /** The registry load group (device-registry-load.ts), made with the state like the six above: the constructor runs it. */
+  private readonly loading = new DeviceRegistryLoad(this.state, this.registryLoadPorts());
+  /** The account adds group (device-account-adds.ts), made with the state like the seven above. */
+  private readonly accountAdding = new DeviceAccountAdds(this.state, this.accountAddsPorts());
   private readonly path: string;
   private readonly relinks = new Map<string, Set<(sessionId: string) => void>>();
   /** keys waiting to replace a screen-approved key, by row (T72): in memory only, so a restart drops them (P22) */
@@ -361,77 +352,24 @@ export class DeviceStore {
     const now = Date.now();
     // A future legacy creation time cannot make an old credential an approver or put its Revoke ahead of another.
     // Mark that credential only: its local sign-in and unrelated snapshot admissions remain available.
-    if (this.error === null && this.accountProblem === null && this.pc && this.pc.strict === null) this.quarantineLegacyClock(now);
+    if (this.error === null && this.accountProblem === null && this.pc && this.pc.strict === null) this.loading.quarantineLegacyClock(now);
     if (this.error === null && this.accountProblem === null && this.pc?.strict == null && !this.state.revokeAllIntent?.strict) {
       if (pending.length) {
         this.writeTombstones(this.tombstones);
         rmSync(this.pendingTombstonePath, { force: true });
       }
-      this.finishInterruptedWrites();
+      this.loading.finishInterruptedWrites();
     }
     // the one-time legacy pass asks only whether the registry could be read: nothing is admitted before it (T50)
-    if (this.error === null) this.migrate();
+    if (this.error === null) this.loading.migrate();
   }
 
-  /**
-   * The store's one sequence of times (T26, P13): never before `now`, and always after every time this store has
-   * ordered (a row's making, a Revoke, an unrevoke, a tombstone), so what is made after something is always later.
-   */
   /** Whether time `a` is after (or with `orSame`, not before) time `b`, in main's own string order, whatever the files hold. */
   private later(a: string, b: string, orSame = false): boolean {
     return orSame ? a >= b : a > b;
   }
 
-  /** The times this PC wrote itself: rows' making, its own tombstones and Revokes; never a time a record carries (P13). */
-  private ownTimes(): string[] {
-    return [...this.state.devices.filter(row => !row.imported && row.untrusted_created_at !== row.created_at).map(row => row.created_at), ...(this.joinedRows?.rows() ?? []).map(row => row.confirmed_at)];
-  }
-
-  private quarantineLegacyClock(now: number): void {
-    const marked = this.state.devices.map(row => {
-      return futureLegacyPairing(row, now) && row.untrusted_created_at !== row.created_at
-        ? { ...row, untrusted_created_at: row.created_at } : row;
-    });
-    const bad = marked.find(row => row.untrusted_created_at === row.created_at);
-    if (!bad) return;
-    if (marked.every((row, index) => row === this.state.devices[index])) return;
-    this.state.devices = marked;
-    try { this.save(marked); }
-    catch (error) {
-      if (!(error instanceof Error)) throw error;
-      this.accountProblem ??= `Cannot record an untrusted pairing time: ${error.message}`;
-    }
-  }
-
-  nextStamp(now: number): string {
-    const times = this.ownTimes();
-    const last = Math.max(Number.NEGATIVE_INFINITY, ...times.map((t) => Date.parse(t)).filter((t) => Number.isFinite(t)));
-    return new Date(Math.max(now, last + 1)).toISOString();
-  }
-
-  /**
-   * A stop between the two writes of a removal leaves a row and the tombstone of its key; one between
-   * the two writes of a pairing on this PC does too. Their times tell them apart: a row made after the
-   * key's removal is the pairing's, and the tombstone goes; one made before it is the removal's, and
-   * the row goes (`stale`, which nothing admits meanwhile).
-   */
-  private finishInterruptedWrites(): void {
-    const tombstones = this.tombstones.filter((t) => !this.state.devices.some((d) => d.relay_public_key === t.key
-      && tombstoneApplies(t, d.before_move) && !this.stale(d)));
-    if (tombstones.length !== this.tombstones.length) {
-      writePrivateState(this.tombstonePath, { v: 1, tombstones });
-      this.tombstones = tombstones;
-    }
-    const revoked = this.joinedRows?.rows().filter(row => this.isTombstoned(row.key)) ?? [];
-    if (revoked.length) this.joinedRows?.removeRows(revoked.map(row => row.id), "revoke", undefined, true);
-    const devices = this.state.devices.filter((d) => !this.stale(d));
-    if (devices.length !== this.state.devices.length) {
-      const gate = this.state.gateClosedAt ?? this.state.devices[0]?.created_at ?? null;
-      this.save(devices, gate);
-      this.state.devices = devices;
-      this.state.gateClosedAt = gate;
-    }
-  }
+  nextStamp(now: number): string { return this.loading.nextStamp(now); }
 
   /** Whether this row has expired or is denied, even if its own removal write has not happened yet. */
   private stale(device: StoredDevice): boolean {
@@ -474,55 +412,6 @@ export class DeviceStore {
   get failsClosed(): boolean {
     // one rule (S19): with the flag on, anything that makes account records refused makes only this PC get in
     return this.pc !== null && this.accountIntegrityError !== null;
-  }
-
-  /**
-   * The one-time migration of a PC from before the upgrade (T50): the rows' one account becomes the binding, and every
-   * row gets `legacy`. The rows go to disk before the account file that ends the migration, so a stop between the two
-   * runs it again on the next start and never stamps a row admitted since. Rows of two accounts fail closed first.
-   */
-  private migrate(): void {
-    if (this.pc === null || this.error !== null) return;
-    const rows = this.state.devices;
-    const numbered = this.state.devices.flatMap((d) => d.origin === undefined || d.origin.from === "legacy" ? [] : [d.origin.admit_no]);
-    try { this.pc.settlePending(rows); }
-    catch (error) { this.pc.unwritten(error); return; }
-    if (!this.pc.migrating) {
-      this.pc.checkAbove(numbered);
-      if (this.pc.strict !== null) return;
-      try {
-        for (const { moved } of this.pc.clears()) {
-          if (moved && moved.from !== this.pc.account()) this.settleMovedRows(moved);
-        }
-      } catch (error) { this.pc.unwritten(error, "Could not settle rows from a previous account"); return; }
-      const members = [...new Set(this.state.devices.flatMap(d => d.account === undefined ? [] : [d.account]))];
-      this.pc.checkMembers(members);
-      return;
-    }
-    // a PC that ever had a device, its rows revoked since, is no first-device PC (T67): its gate stayed closed
-    const hadDevices = this.state.devices.length > 0 || this.state.gateClosedAt !== null;
-    // S2-03's counter file: the rows are numbered already, and only the binding is migrated (T50)
-    if (this.pc.upgrading) {
-      this.pc.checkAbove(numbered);
-      const account = this.pc.migrationAccount(rows);
-      if (this.pc.strict !== null) return;
-      try { this.pc.migrate(account, hadDevices); } catch (error) { this.pc.unwritten(error); }
-      return;
-    }
-    // a row numbered here means this folder had an account file: its loss is damage, and nothing is stamped (P21)
-    if (numbered.length > 0) { this.pc.missingBeside(); return; }
-    const account = this.pc.migrationAccount(rows);
-    if (this.pc.strict !== null) return;
-    if (!this.stampLegacyRows()) return;
-    try { this.pc.migrate(account, hadDevices); } catch (error) { this.pc.unwritten(error); }
-  }
-
-  private stampLegacyRows(): boolean {
-    const next = this.state.devices.map(row => unnumberedPairing(row) ? { ...row, origin: legacyOrigin(row.created_at) } : row);
-    if (next.every((row, i) => row === this.state.devices[i])) return true;
-    try { this.save(next); } catch (error) { this.pc?.unwritten(error); return false; }
-    this.state.devices = next;
-    return true;
   }
 
   /**
@@ -1451,6 +1340,23 @@ export class DeviceStore {
     };
   }
 
+  private registryLoadPorts(): RegistryLoadPorts {
+    return {
+      pc: () => this.pc, error: () => this.error, joinedRows: () => this.joinedRows, tombstones: () => this.tombstones,
+      replaceTombstones: next => { writePrivateState(this.tombstonePath, { v: 1, tombstones: next }); this.tombstones = next; },
+      isTombstoned: key => this.isTombstoned(key), stale: device => this.stale(device),
+      noteAccountProblem: message => { this.accountProblem ??= message; }, save: (devices, gateClosedAt) => this.save(devices, gateClosedAt),
+      settleMovedRows: moved => this.settleMovedRows(moved),
+    };
+  }
+
+  private accountAddsPorts(): AccountAddsPorts {
+    return {
+      account: () => this.account(), joinedRows: () => this.joinedRows, tombstones: () => this.tombstones, stale: device => this.stale(device),
+      accountGroups: () => this.accountGroups(), save: devices => this.save(devices),
+    };
+  }
+
   has(id: string): boolean { return this.state.devices.some((device) => device.id === id) || (this.joinedRows?.row(id) ?? null) !== null; }
 
   /** When the row `id` was added here (an account row: when it was confirmed), or undefined for none. */
@@ -1501,13 +1407,7 @@ export class DeviceStore {
     return joined && this.canSpeak(joined.id, true) && !this.accountGroup.accountRowStale(joined) ? { id: joined.id, label: joined.label, role: "drive" } : null;
   }
 
-  accountRows(): { members: number; unlinked: string[]; own_word: string[] } {
-    const groups = this.accountGroups();
-    return {
-      members: this.state.devices.filter((d) => d.account !== undefined).length,
-      unlinked: groups.unlinked.map((d) => d.id), own_word: groups.own_word.map((d) => d.id),
-    };
-  }
+  accountRows(): { members: number; unlinked: string[]; own_word: string[] } { return this.accountAdding.accountRows(); }
 
   /**
    * The rows the owner is shown apart (/api/account/status, the owner's /api/health, `ovis status`): relay rows in no
@@ -1531,60 +1431,11 @@ export class DeviceStore {
   /** Every key this PC keeps out, signed removal or not (a Revoke here, a record that no longer parses): /api/account/status `blocked`. */
   tombstoneKeys(): string[] { return [...new Set(this.tombstones.map((t) => t.key))]; }
 
-  /**
-   * Whether the session of row `id`, signed in with `sessionKey`, is one of a device of this PC's account: a row the
-   * account let in, or a pairing of the account's member. Its own row, as it stands now.
-   */
-  accountSession(id: string, sessionKey: string): boolean {
-    const account = this.account();
-    if (account === null || sessionKey === "") return false;
-    const joined = this.joinedRows?.row(id) ?? null;
-    if (joined !== null) return joined.key === sessionKey && joined.state !== "expired";
-    const device = this.state.devices.find((candidate) => candidate.id === id);
-    return device !== undefined && device.account === account && device.relay_public_key === sessionKey && !this.stale(device);
-  }
-
-  /** The signed `add`s behind this PC's account rows, as received: what /api/account/status lists. One that no longer parses or names another key is left out. */
-  accountAdds(): AddRecord[] {
-    const account = this.account();
-    return this.state.devices.flatMap((d) => {
-      if (account === null || d.account_add === undefined || this.stale(d)) return [];
-      try {
-        const record = parseAccountRecord(d.account_add);
-        return record.kind === "add" && record.key === d.relay_public_key && record.account === account ? [record] : [];
-      } catch (error) {
-        if (error instanceof AccountRecordError) return [];
-        throw error;
-      }
-    });
-  }
-
-  /**
-   * Keeps `record` on the row it is for when that row's approver signed it and none is kept yet: the
-   * approver of a remote approval hands its add to this PC too (an `unchanged` add), so the PC can
-   * list it for a client to pass on.
-   */
-  keepAccountAdd(record: AddRecord, signerId: string): void {
-    const device = this.state.devices.find((d) => d.relay_public_key === record.key && d.added_by === signerId && (d.account_add === undefined || (d.account_add as { key?: unknown }).key !== d.relay_public_key) && !this.stale(d));
-    if (!device) return;
-    const next = this.state.devices.map((d) => d === device ? { ...d, account_add: record } : d);
-    this.save(next);
-    this.state.devices = next;
-  }
-
-  /** The signed `remove`s behind this PC's tombstones for its account, as received: what /api/account/status lists. One that no longer parses is left out. */
-  accountRemovals(): RemoveRecord[] {
-    const account = this.account();
-    return this.tombstones.flatMap((t) => t.account !== account ? [] : (t.records ?? []).flatMap((value) => {
-      try {
-        const record = parseAccountRecord(value);
-        return record.kind === "remove" && record.key === t.key && record.account === t.account ? [record] : [];
-      } catch (error) {
-        if (error instanceof AccountRecordError) return [];
-        throw error;
-      }
-    }));
-  }
+  /** The account adds group's members (device-account-adds.ts). */
+  accountSession(id: string, sessionKey: string): boolean { return this.accountAdding.accountSession(id, sessionKey); }
+  accountAdds(): AddRecord[] { return this.accountAdding.accountAdds(); }
+  keepAccountAdd(record: AddRecord, signerId: string): void { this.accountAdding.keepAccountAdd(record, signerId); }
+  accountRemovals(): RemoveRecord[] { return this.accountAdding.accountRemovals(); }
 
   hasKey(key: string): boolean { return this.state.devices.some((d) => d.relay_public_key === key && !this.stale(d)); }
 
