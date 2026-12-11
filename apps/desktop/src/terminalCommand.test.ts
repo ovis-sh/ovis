@@ -199,6 +199,15 @@ describe("the launcher on Windows", () => {
     expect(lines).toContain(`"${at.serverBinary}" plugin %*`);
     expect(launcherText("win32", { ...at, accountService: null })).not.toContain("OVIS_ACCOUNT_SERVICE_URL");
   });
+
+  it("carries an HC_SESSION override hc takes", () => {
+    expect(launcherText("win32", { ...at, coreSession: "work.2" }).split("\r\n")).toContain('set "HC_SESSION=work.2"');
+  });
+
+  it.each([["a quote", 'a" & calc & "'], ["a line break", "a\r\nexit /b 0"], ["a percent sign", "a%PATH%"], ["a space", "a b"]] as const)("writes no launcher for a session hc would not take (%s), on Windows and elsewhere", (_, session) => {
+    expect(() => launcherText("win32", { ...at, coreSession: session })).toThrow();
+    expect(() => launcherText("linux", { ...at, coreSession: session })).toThrow();
+  });
 });
 
 describe("shellPath", () => {

@@ -30,18 +30,19 @@ afterEach(async () => {
 });
 
 const facts: HerdrRuntimeFacts = { serving: "herdr-core", source: "detected", tui: { installed: false, running: false }, app_installed: true, switch_to: null, locked: "desktop" };
+const REFUSED = "Another Ovis already serves this herdr-core (/run/user/1000/herdr-core/default.sock): an Ovis server (pid 4242, state folder /home/me/.config/ovis), open at http://127.0.0.1:7317. Close it to serve the core from this one, or open that one";
 
-/** the desktop app's session bridge (apps/desktop/src/preload.ts ovisSession) answering `state`, and the switches asked of it */
-async function shown(state: { session: string; offered: boolean; failed: boolean }, switched = true) {
+/** the desktop app's session bridge (apps/desktop/src/preload.ts ovisSession) answering `state` and `answer`, and the switches asked of it */
+async function shown(state: { offer: "shared" | "own" | null; refusal: string | null }, answer: { switched: boolean; refusal?: string } = { switched: true }) {
   const asked: string[] = [];
   const read = Promise.resolve(state);
   Object.defineProperty(page.window, "ovisSession", { configurable: true, value: {
     state: () => read,
-    share: async () => { asked.push("share"); return { switched }; },
+    switch: async () => { asked.push("switch"); return answer; },
   } });
   await page.render(
     <SettingsProvider>
-      <RuntimeFacts version="0.1.23" runtime="herdr-core" core={{ version: "0.1.23", session: state.session, running: true }} facts={facts} bootId={null} onOpenPane={() => {}} />
+      <RuntimeFacts version="0.1.23" runtime="herdr-core" core={{ version: "0.1.23", session: "ovis", running: true }} facts={facts} bootId={null} onOpenPane={() => {}} />
     </SettingsProvider>,
   );
   await act(async () => { await read; });
@@ -54,27 +55,34 @@ async function click(element: { click(): void } | null): Promise<void> {
   await act(async () => { element!.click(); });
 }
 
-test("offers an install on the app's own session the switch to the shared one, and switches only once confirmed", async () => {
-  const asked = await shown({ session: "ovis", offered: true, failed: false });
+test("offers an install on the app's own session the shared one, and switches only once confirmed", async () => {
+  const asked = await shown({ offer: "shared", refusal: null });
   await click(page.container.querySelector<HTMLElement>("button[data-shared-session]"));
   expect({ dialog: dialog() !== null, asked }).toEqual({ dialog: true, asked: [] });
-  await click(dialog()!.querySelector<HTMLElement>(".btn-danger"));
-  expect(asked).toEqual(["share"]);
+  await click(dialog()!.querySelector<HTMLElement>(".btn-danger, .btn-primary"));
+  expect(asked).toEqual(["switch"]);
 });
 
-test("offers nothing where the app is on the shared session already", async () => {
-  await shown({ session: "default", offered: false, failed: false });
-  expect(page.container.querySelector("[data-shared-session]")).toBeNull();
+test("offers nothing where there is nothing to switch to", async () => {
+  await shown({ offer: null, refusal: null });
+  expect(page.container.querySelector("[data-shared-session], [data-own-session]")).toBeNull();
 });
 
-test("says so where the switch did not happen, now or on the last try", async () => {
-  await shown({ session: "ovis", offered: true, failed: false }, false);
-  expect(page.container.querySelector("[data-shared-session-failed]")).toBeNull();
+test("shows the refusal of an Ovis that already serves the shared session, now or from the last try", async () => {
+  await shown({ offer: "shared", refusal: null }, { switched: false, refusal: REFUSED });
+  expect(page.container.querySelector("[data-session-refused]")).toBeNull();
   await click(page.container.querySelector<HTMLElement>("button[data-shared-session]"));
-  await click(dialog()!.querySelector<HTMLElement>(".btn-danger"));
-  expect(page.container.querySelector("[data-shared-session-failed]")).not.toBeNull();
+  await click(dialog()!.querySelector<HTMLElement>(".btn-danger, .btn-primary"));
+  expect(page.container.querySelector("[data-session-refused]")?.textContent).toContain(REFUSED);
   await page.close();
   open();
-  await shown({ session: "ovis", offered: true, failed: true });
-  expect(page.container.querySelector("[data-shared-session-failed]")).not.toBeNull();
+  await shown({ offer: "shared", refusal: REFUSED });
+  expect(page.container.querySelector("[data-session-refused]")?.textContent).toContain(REFUSED);
+});
+
+test("on the shared session, says the terminals of the app's own session still run, and switches back at once", async () => {
+  const asked = await shown({ offer: "own", refusal: null });
+  expect(page.container.querySelector("[data-own-session-note]")).not.toBeNull();
+  await click(page.container.querySelector<HTMLElement>("button[data-own-session]"));
+  expect({ dialog: dialog() !== null, asked }).toEqual({ dialog: false, asked: ["switch"] });
 });

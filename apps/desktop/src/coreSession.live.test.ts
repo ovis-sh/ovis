@@ -1,96 +1,121 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, copyFileSync, createReadStream, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { coreFolder, IsolatedCore, isolatedHcEnv, pidAlive, stoppedCleanly } from "../../../scripts/test-hc.ts";
-import { APP_SESSION_FILE } from "../../../packages/hc/app-session.ts";
-import { CHOICE_FILE, switchToShared } from "./coreSession.ts";
+import { CHOICE_FILE, probeCore, switchSession, type SwitchSteps } from "./coreSession.ts";
 
 /**
- * The switch from the app's own session to the shared one, against a real hc in a folder of the test's own: it stops
- * the app's own core, and the terminals in it end, only where that core is positively the app's (Linux reads that from
- * /proc); a core of any other session keeps running. Runs where OVIS_TEST_HC_BIN names an hc.
+ * The switch between the app's sessions against a real hc, each core in a folder of the test's own: the target is
+ * probed with S3's own lock (`ovis-server core-free`, run here from source) before anything stops, and no core is ever
+ * asked anything by the switch, the one it leaves included. Runs where OVIS_TEST_HC_BIN names an hc.
  */
 const bin = process.env["OVIS_TEST_HC_BIN"];
-const WAIT_MS = 10_000;
-const TEST_MS = 60_000;
+const TEST_MS = 120_000;
+const ROOT = join(import.meta.dir, "..", "..", "..");
+const PROBE = [process.execPath, join(ROOT, "apps", "cli", "main.ts"), "core-free"];
 
-describe.skipIf(!bin || process.platform !== "linux")("the switch to the shared session, against a real hc", () => {
+describe.skipIf(!bin || process.platform !== "linux")("the switch between sessions, against a real hc", () => {
   const cores: IsolatedCore[] = [];
+  const servers: Bun.Subprocess[] = [];
+  const listeners: Server[] = [];
 
   afterEach(async () => {
+    for (const server of servers.splice(0)) { if (server.exitCode === null && server.signalCode === null) server.kill("SIGKILL"); await server.exited; }
+    for (const listener of listeners.splice(0)) listener.close();
     const reports = [];
     for (const core of cores.splice(0)) reports.push(await core.stop());
     expect(reports.filter((report) => !stoppedCleanly(report))).toEqual([]);
   }, TEST_MS);
 
-  /** an install on the app's own session in a folder of its own: its data folder and copy of hc, and a core on `session` listening at the app's address */
-  async function install({ session = "ovis", record = true }: { session?: string; record?: boolean } = {}) {
-    const folder = coreFolder();
-    const { root } = folder;
-    mkdirSync(join(root, "run", "herdr-core"), { mode: 0o700 });
-    const socket = join(root, "run", "herdr-core", "ovis.sock");
-    const data = join(root, "data");
-    mkdirSync(join(data, "bin"), { recursive: true });
-    const hc = join(data, "bin", "herdr-core");
-    copyFileSync(bin!, hc);
-    chmodSync(hc, 0o755);
-    writeFileSync(join(data, CHOICE_FILE), "ovis\n");
-    writeFileSync(join(data, APP_SESSION_FILE), record ? `ovis\n${socket}\n` : "ovis\n");
-    const core = new IsolatedCore(hc, { root, env: isolatedHcEnv(root, { HC_SESSION: session, HC_SOCKET: socket }) });
-    cores.push(core);
-    await core.start();
-    // the app's environment: no HC_SOCKET (children.ts coreEnv), so the session's own address is the one in the runtime folder
-    const { HC_SOCKET: _socket, HC_SESSION: _session, ...appEnv } = core.env;
-    return { core, data, hc, appEnv, choice: () => readFileSync(join(data, CHOICE_FILE), "utf8") };
-  }
-
-  /** a core of another session in a folder of its own, standing in for the shared session the user's own hc runs */
-  async function shared(): Promise<IsolatedCore> {
-    const core = new IsolatedCore(bin!);
+  async function started(folder?: { root: string; env: Record<string, string> }): Promise<IsolatedCore> {
+    const core = folder === undefined ? new IsolatedCore(bin!) : new IsolatedCore(bin!, folder);
     cores.push(core);
     await core.start();
     return core;
   }
 
-  /** a terminal of `core` holding the write end of a FIFO: its end comes once the terminal's programs have all ended */
-  async function terminalOf(core: IsolatedCore): Promise<{ ended: Promise<void> }> {
-    const fifo = join(core.root, "terminal.fifo");
-    expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
-    const reader = createReadStream(fifo);
-    reader.resume();
-    const within = (event: string) => new Promise<void>((resolve, reject) => {
-      AbortSignal.timeout(WAIT_MS).addEventListener("abort", () => reject(new Error(`no ${event} of the terminal's FIFO within ${WAIT_MS} ms`)));
-      reader.once(event, () => resolve());
+  /** a real Ovis server serving `core` (apps/host/index.ts), resolved once it says it listens */
+  async function serving(core: IsolatedCore): Promise<string> {
+    const state = join(core.root, "ovis-state");
+    mkdirSync(state, { mode: 0o700 });
+    const child = Bun.spawn([process.execPath, join(ROOT, "apps", "host", "index.ts")], {
+      cwd: core.root,
+      env: { ...core.env, HOST: "127.0.0.1", PORT: "0", OVIS_STATE_DIR: state, OVIS_RUNTIME: "herdr-core", OVIS_HC_BIN: bin!, TMPDIR: core.root, HERDR_TEST_MODE: "unit" },
+      stdin: "ignore", stdout: "pipe", stderr: "inherit",
     });
-    const opened = within("open");
-    const ended = within("end");
-    ended.catch(() => {});
-    expect((await core.hc(["run", "--bg", `exec 3>'${fifo}'; exec sleep 300`])).exit).toBe(0);
-    await opened;
-    return { ended };
+    servers.push(child);
+    const reader = child.stdout.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      text += decoder.decode(chunk.value, { stream: true });
+      const origin = /^Ovis listening on (http:\/\/\S+)\r?$/m.exec(text)?.[1];
+      if (origin === undefined) continue;
+      // read on to its end, so the server never blocks on a full pipe
+      void (async () => { while (!(await reader.read()).done) { /* drained */ } })();
+      return origin;
+    }
+    throw new Error(`the server exited before it listened:\n${text}`);
   }
 
-  it("stops the app's own core, whose terminals end, leaves the shared session's core running, and moves the install there", async () => {
-    const own = await install();
-    const { ended } = await terminalOf(own.core);
-    const other = await shared();
-    const otherPid = other.pids[0]!;
+  /** the app's own session as an install from before has it: its choice, and a core with a terminal live in it */
+  async function source() {
+    const folder = coreFolder();
+    mkdirSync(join(folder.root, "run", "herdr-core"), { mode: 0o700 });
+    const core = await started({ root: folder.root, env: isolatedHcEnv(folder.root, { HC_SESSION: "ovis", HC_SOCKET: join(folder.root, "run", "herdr-core", "ovis.sock") }) });
+    const data = join(folder.root, "data");
+    mkdirSync(data);
+    writeFileSync(join(data, CHOICE_FILE), "ovis\n");
+    expect((await core.hc(["run", "--bg", "exec cat"])).exit).toBe(0);
+    return { core, data };
+  }
 
-    expect(await switchToShared(own.hc, own.appEnv, own.data)).toEqual({ switched: true });
+  const live = async (core: IsolatedCore) => (JSON.parse((await core.hc(["server", "status", "--json"])).out) as { pid: number; live: number });
 
-    await ended;
-    expect({ choice: own.choice(), shared: pidAlive(otherPid) }).toEqual({ choice: "default\n", shared: true });
+  /** steps whose probe is the real one on `target`'s environment, and which write down any stop or launch they are asked */
+  function steps(target: Record<string, string>) {
+    const asked: string[] = [];
+    const given: SwitchSteps = {
+      probe: () => probeCore(PROBE, target),
+      stopServer: async () => { asked.push("stop server"); },
+      launch: async (session) => { asked.push(`launch ${session}`); return null; },
+    };
+    return { asked, given };
+  }
+
+  it("leaves the app's own session, its terminal, its server and its choice as they were where another Ovis serves the target, and gives S3's refusal", async () => {
+    const own = await source();
+    const before = await live(own.core);
+    const target = await started();
+    const holder = await serving(target);
+    const { asked, given } = steps(target.env);
+
+    const result = await switchSession(own.data, "ovis", "default", given);
+
+    expect(result.switched).toBe(false);
+    expect(result.switched ? "" : result.refusal).toContain("Another Ovis already serves this herdr-core");
+    expect(result.switched ? "" : result.refusal).toContain(holder);
+    expect({ asked, choice: readFileSync(join(own.data, CHOICE_FILE), "utf8"), source: await live(own.core), alive: pidAlive(before.pid) })
+      .toEqual({ asked: [], choice: "ovis\n", source: before, alive: true });
   }, TEST_MS);
 
-  it.each([
-    ["the core at the app's address serves another session", { session: "work" }],
-    ["the record names no address, as one written before endpoints", { record: false }],
-  ] as const)("stops nothing and stays on the app's own session where %s", async (_, at) => {
-    const own = await install(at);
-    const pid = own.core.pids[0]!;
+  it("switches once the target is free, and asks nothing of what listens on the session it leaves, a peer it never proved the app's", async () => {
+    const folder = coreFolder();
+    mkdirSync(join(folder.root, "run", "herdr-core"), { mode: 0o700 });
+    const data = join(folder.root, "data");
+    mkdirSync(data);
+    writeFileSync(join(data, CHOICE_FILE), "ovis\n");
+    // what Windows or macOS cannot tell for the app's: a listener at the app's own session's address, which counts every connection
+    let connections = 0;
+    const peer = createServer(() => { connections++; });
+    listeners.push(peer);
+    await new Promise<void>((resolve) => peer.listen(join(folder.root, "run", "herdr-core", "ovis.sock"), resolve));
+    const target = await started();
+    const { asked, given } = steps(target.env);
 
-    const result = await switchToShared(own.hc, own.appEnv, own.data);
+    expect(await switchSession(data, "ovis", "default", given)).toEqual({ switched: true });
 
-    expect({ switched: result.switched, alive: pidAlive(pid), choice: own.choice() }).toEqual({ switched: false, alive: true, choice: "ovis\n" });
+    expect({ asked, connections, choice: readFileSync(join(data, CHOICE_FILE), "utf8") }).toEqual({ asked: ["stop server", "launch default"], connections: 0, choice: "default\n" });
   }, TEST_MS);
 });
