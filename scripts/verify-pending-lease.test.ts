@@ -152,6 +152,11 @@ describe("verify-pending-lease enforcement", () => {
     expect(swapped).not.toBe(pendingCode);
     expect(extractLeaseCallerSlice("apps/host/core/pending.ts", swapped, pendingCaller.pattern, pendingCaller.wholeDecls))
       .not.toBe(extractLeaseCallerSlice("apps/host/core/pending.ts", pendingCode, pendingCaller.pattern, pendingCaller.wholeDecls));
+    // the factory returning frames whose submit does nothing, in place of pendingFrames
+    const framesReturned = framesCode.replace("  return pendingFrames;\n}", "  return { ...pendingFrames, submit: async () => {} };\n}");
+    expect(framesReturned).not.toBe(framesCode);
+    expect(extractLeaseCallerSlice(FRAMES, framesReturned, framesCaller.pattern, framesCaller.wholeDecls))
+      .not.toBe(extractLeaseCallerSlice(FRAMES, framesCode, framesCaller.pattern, framesCaller.wholeDecls));
     // the same for pendingFrames: the delivery handing it another drainPending
     const framesSwapped = pendingCode.replace(/(createPendingFrames\(\{[^}]*?)\bdrainPending, /, "$1drainPending: () => {}, ");
     expect(framesSwapped).not.toBe(pendingCode);

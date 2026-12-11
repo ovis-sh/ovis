@@ -98,6 +98,9 @@ describe("verify-turn-gate enforcement", () => {
     expect(swapped).not.toBe(caller);
     expect(extractCallerGateSlice("apps/host/core/pending.ts", swapped))
       .not.toBe(extractCallerGateSlice("apps/host/core/pending.ts", caller));
+    const framesReturned = frames.replace("  return pendingFrames;\n}", "  return { ...pendingFrames, submit: async () => {} };\n}");
+    expect(framesReturned).not.toBe(frames);
+    expect(extractCallerGateSlice(FRAMES, framesReturned)).not.toBe(extractCallerGateSlice(FRAMES, frames));
     const framesSwapped = caller.replace(/(createPendingFrames\(\{[^}]*?)\bdrainPending, /, "$1drainPending: () => {}, ");
     expect(framesSwapped).not.toBe(caller);
     expect(extractCallerGateSlice("apps/host/core/pending.ts", framesSwapped))

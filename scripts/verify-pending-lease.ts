@@ -132,7 +132,7 @@ function isLogicalOperator(kind: ts.SyntaxKind): boolean {
 
 /** The factories that hand a split-out part of createPendingDelivery its functions: what each returns is pinned whole,
  * so a wrapper returned in place of the part, passing other arguments, trips the pin. */
-const PIN_FACTORY_RETURNS: ReadonlySet<string> = new Set(["createPendingTextDispatch"]);
+const PIN_FACTORY_RETURNS: ReadonlySet<string> = new Set(["createPendingTextDispatch", "createPendingFrames"]);
 
 /** What `node` returns, when it is a return statement of one of those factories' own bodies (not of a function inside). */
 function factoryReturn(node: ts.Node): ts.Expression | undefined {
