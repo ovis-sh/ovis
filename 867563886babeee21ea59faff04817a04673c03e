@@ -1,0 +1,15 @@
+Red on a VM before the fix, at this commit (dori heavy uictx18-red -- bun test scripts/built-client.test.ts):
+
+ 19 pass
+261 |     const code = `import { existsSync } from "node:fs"; let client = ""; process.once("SIGTERM", () => { setTimeout(() => { console.log("DURING " + existsSync(client + "/index.html")); process.exit(7); }, 300); }); const { ensureBuiltClient } = await import(${helper}); client = await ensureBuiltClient("shutting down", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} }); console.log("READY " + client); setInterval(() => {}, 60_000);`;
+266 |     expect(await output()).toContain("DURING true");
+ 2 fail
+dori heavy: load 11 >= 0, running uictx18-red on pen-cc-07
+DURING false
+Expected: "SIGTERM"
+Expected to contain: "DURING true"
+(fail) ensureBuiltClient > ends a run whose build ignores SIGTERM: the build is killed outright, and no folder is left [20012.47ms]
+(fail) ensureBuiltClient > leaves the client in place while a script's own handler shuts down, and removes it once the process has ended [396.54ms]
+Received: "SIGKILL"
+
+A build that ignores SIGTERM: the run waits on it until the 20 s bound kills it (SIGKILL), not ended by our SIGTERM. A script's own shutdown: its handler finds the client gone (DURING false).
