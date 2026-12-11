@@ -60,12 +60,14 @@ function rowText(runs: readonly GhosttyRun[]): string {
  * what a row draws, as one string: two rows with equal keys encode to the same instances, so a row that moved keeps the
  * slot it was written into
  */
-function rowKey(runs: readonly GhosttyRun[] | null): string {
+export function rowKey(runs: readonly GhosttyRun[] | null): string {
   if (!runs) return "";
+  // every string field is written with its length first, so no text a cell or a colour holds can pass for a boundary
+  const field = (text: string): string => `${text.length}:${text}`;
   let key = "";
   for (const run of runs) {
-    key += `${run.x}\u0001${run.fg ?? ""}\u0001${run.bg ?? ""}\u0001${run.flags}\u0001${(run as DrawnRun).predicted ? 1 : 0}\u0002`;
-    for (const cell of run.cells) key += cell.text + (cell.wide ? "\u0003" : "\u0004");
+    key += `${run.x},${run.flags},${(run as DrawnRun).predicted ? 1 : 0},${run.cells.length}${field(run.fg ?? "")}${field(run.bg ?? "")}`;
+    for (const cell of run.cells) key += field(cell.text) + (cell.wide ? "W" : "N");
   }
   return key;
 }
@@ -132,7 +134,10 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
   const selKey = (y: number): string => { const s = lastSelection(y); return s === null ? "" : `${s[0]},${s[1]}`; };
 
   /** everything on the GPU is stale (new buffers, an atlas or a style started over): every row is encoded again */
+  /** the atlas generation and the scale every slot on the GPU was written with */
+  const written = { epoch: -1, dpr: 0 };
   const forgetGpu = (): void => {
+    written.epoch = -1;
     gpuSlots.reset();
     seen.length = 0;
     edgeWritten = null;
@@ -236,6 +241,9 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       forgetGpu();
       if (!pane) return;
     }
+    // the slots hold glyph places of the atlas generation, and pixel boxes of the scale, they were written with: the
+    // atlas is the page's, so another pane (a font of its own, a full atlas) can have started it over since
+    if (written.epoch !== atlas.epoch || written.dpr !== dpr) forgetGpu();
     const width = Math.round(grid.cols * grid.cellW * dpr), height = Math.round((grid.rows + 1) * grid.cellH * dpr);
     // a frame samples one generation of the atlas: when it filled while rows were written, every row is written again
     // from an empty atlas, and a frame that fills an empty atlas cannot be drawn this way
@@ -243,6 +251,8 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       const epoch = atlas.epoch;
       writeChanged(pane, atlas, dpr);
       if (atlas.epoch === epoch) {
+        written.epoch = epoch;
+        written.dpr = dpr;
         host.placeRows(pane, placed(dpr));
         const at = place.read(dpr);
         if (!at) {
