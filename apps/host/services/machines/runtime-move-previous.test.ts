@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PaneProcessInfo, SessionSnapshot } from "../../../../packages/protocol/runtime-api.ts";
@@ -269,6 +269,27 @@ it("takes no herdr-core program on this PC for none, where its default core woul
     expect(await service.start(answer.plan.revision)).toBeNull();
     expect(answer.previous).toBeUndefined();
     expect((await read()).status.state).toBe("waiting");
+  } finally {
+    for (const name of names) { if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name]; }
+  }
+});
+
+// a herdr-core program is there, and the test session's refusal of the user's own core is the one a move's build meets too
+it("takes the default core a test session refuses for none, as a move could not build there either, and the move starts", async () => {
+  const names = ["OVIS_HC_BIN", "HERDR_TEST_SESSION", "OVIS_HC_ENV", "HC_SOCKET", "HC_SESSION"] as const;
+  const before = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  const bin = join(mkdtempSync(join(tmpdir(), "ovis-runtime-move-hc-")), "herdr-core");
+  roots.push(join(bin, ".."));
+  writeFileSync(bin, "#!/bin/sh\n[ \"$1\" = --version ] && echo 'hc 0.1.23'\n");
+  chmodSync(bin, 0o755);
+  process.env["OVIS_HC_BIN"] = bin;
+  process.env["HERDR_TEST_SESSION"] = "ovis-test-refused-core";
+  for (const name of ["OVIS_HC_ENV", "HC_SOCKET", "HC_SESSION"] as const) delete process.env[name];
+  try {
+    const { service, read } = world(fakeCore(), ["m1"], { busy: true, realCore: true });
+    const answer = await read();
+    expect(await service.start(answer.plan.revision)).toBeNull();
+    expect(answer.previous).toBeUndefined();
   } finally {
     for (const name of names) { if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name]; }
   }
