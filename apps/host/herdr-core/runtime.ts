@@ -3,7 +3,7 @@ import { chmodSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { type AdapterOptions, coreWire } from "./core-wire.ts";
 import { serveWire } from "../herdr/wire.ts";
 import { holdPresence, type Presence } from "../platform/presence.ts";
-import { HcConnection, HcReplyError } from "../../../packages/hc/connection.ts";
+import { HcConnection, HcError, HcReplyError } from "../../../packages/hc/connection.ts";
 import { spawnHcConnect } from "./hc-connect.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
 import { SeenMarker } from "../../../packages/hc/seen-label.ts";
@@ -19,7 +19,7 @@ import { adapterAddress } from "./pipe.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
 import { holdStateFolder, refuseStateFolderEntry, StateFolderRefusal, stateFolderEntry } from "../platform/state-folder.ts";
 import type { RuntimeName } from "../../../packages/protocol/machines.ts";
-import { CoreLockRefusal, coreLockPath, readServer, refusalText, ServerRecord, takeCoreLock } from "./core-lock.ts";
+import { coreEndpoint, CoreLockRefusal, readServer, refusalText, ServerRecord, takeCoreLock } from "./core-lock.ts";
 
 export type Runtime = RuntimeName;
 
@@ -100,8 +100,14 @@ export function hcEnv(): Record<string, string | undefined> | undefined {
   return kept ? { ...process.env, ...(JSON.parse(kept) as Record<string, string>) } : undefined;
 }
 
+/**
+ * The core this server locked and serves (core-lock.ts coreEndpoint), fixed for its run: every line to the core,
+ * reconnects included, goes there whatever hc's settings or HC_SOCKET say later. Null while it serves none.
+ */
+let pinned: string | null = null;
+
 export function coreSocketPath(): string {
-  return coreSocket({ env: hcEnv() ?? process.env }).path;
+  return pinned ?? coreSocket({ env: hcEnv() ?? process.env }).path;
 }
 
 /**
@@ -143,17 +149,6 @@ function coreAnswers(path: string): Promise<boolean> {
   });
 }
 
-/**
- * The Ovis the core's record names (core-lock.ts), for a refused start's message, on a line of its own that is closed
- * after: asked only of a core that answers, as `hc connect` starts one that does not.
- */
-async function servingNow(bin: string, socket: string) {
-  if (!(await coreAnswers(socket))) return null;
-  const peek = new HcConnection(() => spawnHcConnect(bin, hcEnv() ?? process.env));
-  try { return await readServer(peek); }
-  finally { peek.close(); }
-}
-
 /** HERDR_SOCKET as this process had it before startRuntime pointed it at the adapter (null until then): a core `hc connect` starts hands its env to every pane */
 let herdrSocketBefore: { HERDR_SOCKET: string | undefined } | null = null;
 let adapterSocket: string | null = null;
@@ -169,6 +164,17 @@ export function coreEnvironmentSettled(): Promise<void> {
 
 let connection: HcConnection | null = null;
 
+/** the runtime this process serves, from its start's return until its stop let go of the core */
+let current: ServedRuntime | null = null;
+
+/**
+ * Stops the runtime this process serves, if any: the one way out for a server whose start failed after the runtime
+ * started, whatever failed (the entry's boundary), so the core's record is cleared and its lock let go of in order.
+ */
+export function stopServedRuntime(): Promise<void> {
+  return current?.stop() ?? Promise.resolve();
+}
+
 let marker: SeenMarker | null = null;
 
 export function coreSeenMarker(): SeenMarker {
@@ -179,7 +185,7 @@ export function coreSeenMarker(): SeenMarker {
 const REMOTE_HC_TIMEOUT_MS = 30_000;
 
 export function coreConnection(): HcConnection {
-  const spawn = () => spawnHcConnect(hcBin(), coreStartEnv({ ...(hcEnv() ?? process.env), ...herdrSocketBefore }, terminalEnvironment));
+  const spawn = () => spawnHcConnect(hcBin(), { ...coreStartEnv({ ...(hcEnv() ?? process.env), ...herdrSocketBefore }, terminalEnvironment), ...(pinned === null ? {} : { HC_SOCKET: pinned }) });
   const machine = hcMachine();
   connection ??= machine === null ? new HcConnection(spawn) : new MachineScopedConnection(spawn, machine.name, machine.id, { timeoutMs: REMOTE_HC_TIMEOUT_MS });
   return connection;
@@ -207,7 +213,8 @@ export function coreHistoryBudget(): void {
 /** A herdr-core this server serves: the address its calls name (HERDR_SOCKET), and its stop, which may first let the labels it is writing finish. */
 export interface ServedRuntime {
   socketPath: string;
-  stop: (options?: { drain?: boolean }) => void | Promise<void>;
+  /** ends it in order (startRuntime's finish): settled once the core's lock is let go of; asked again, the same stop */
+  stop: (options?: { drain?: boolean }) => Promise<void>;
   /** where this server opens, named in the core's record for a second server it refuses (core-lock.ts); never fails */
   listening: (url: string) => Promise<void>;
 }
@@ -219,7 +226,7 @@ export interface ServedRuntime {
  */
 export interface RuntimeAgents {
   adapter: Required<Omit<AdapterOptions, "otherMachine" | "platform" | "processTable" | "terminalEnv">>;
-  resumeReports: (hc: HcConnection, platform: NodeJS.Platform) => { start(): void; stop(): void } | null;
+  resumeReports: (hc: HcConnection, platform: NodeJS.Platform) => { start(): void; stop(): Promise<void> } | null;
 }
 
 export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents, find: (onRefused?: (bin: string, reason: string) => void) => Promise<FoundHc | null> = (onRefused) => findHc(onRefused ? { onRefused } : {}),
@@ -287,10 +294,11 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     // one Ovis serves a core (core-lock.ts): its lock is taken before this server reaches the core at all, and held
     // until it ends. Another machine's core is that machine's own server's to hold
     if (hcMachine() === null) {
-      const socket = coreSocketPath();
-      const lock = coreLockPath(socket, platform, hcEnv() ?? process.env);
-      const letGoOfCore = takeCoreLock(lock, platform);
-      if (letGoOfCore === null) throw new CoreLockRefusal(refusalText(await servingNow(core.bin, socket), socket, lock));
+      const endpoint = coreEndpoint(coreSocketPath(), platform);
+      const letGoOfCore = takeCoreLock(endpoint, platform);
+      // the holder named as its record says, read over the socket itself: nothing here starts a core
+      if (letGoOfCore === null) throw new CoreLockRefusal(refusalText(await readServer(endpoint.path), endpoint.path));
+      pinned = endpoint.path;
       const letGoOfFolder = release;
       release = () => {
         try { letGoOfCore(); }
@@ -301,6 +309,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     // the hold this start took is let go of with its failure, so a later start in this process begins afresh
     const letGo = release;
     release = () => {};
+    pinned = null;
     try { letGo(); }
     catch (releaseError) { console.warn(`[herdr-core] a failed start did not let go of the state folder: ${releaseError instanceof Error ? releaseError.message : String(releaseError)}`); }
     await reading;
@@ -312,6 +321,12 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   let resumes: ReturnType<RuntimeAgents["resumeReports"]> = null;
   let hc: HcConnection | null = null;
   let record: ServerRecord | null = null;
+  /** once this start ends, nothing more is asked of the core by its environment's fix; `fixing`: what it asked meanwhile */
+  let ending = false;
+  const fixing = new Set<Promise<unknown>>();
+  let stopping: Promise<void> | null = null;
+  /** what this start returns, once it does: a failed start never had one */
+  let mine: ServedRuntime | null = null;
   let coreRuns = false;
   try {
     // a core this server's `hc connect` may start keeps the environment it is started in: wait for the read.
@@ -356,8 +371,8 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   } catch (error) {
     // a start that fails leaves nothing it started: no adapter, no line to the core, no hold on the folder, so a later
     // start in this process begins afresh. The start's own failure is what the caller is told; one in cleaning up
-    // after it is logged
-    resumes?.stop();
+    // after it is logged. Its resume reports' sweep is waited for in finish
+    void resumes?.stop();
     unserve?.();
     if (presence !== null) await Promise.resolve().then(() => presence!.stop()).catch((stopError: unknown) => console.warn(`[herdr-core] a failed start's presence did not stop: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
     if (core !== null) await Promise.resolve().then(() => core!.stop()).catch((stopError: unknown) => console.warn(`[herdr-core] a failed start's answers did not stop: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
@@ -367,6 +382,18 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     throw error;
   }
   const won = hc!;
+  // what the environment's fix asks of the core: refused once this start ends, and each call it made is waited for
+  const asked: Pick<HcConnection, "call" | "hello"> = {
+    hello: () => won.hello(),
+    call: (method, params, timeoutMs, cancel) => {
+      if (ending) return Promise.reject(new HcError("cancelled", "this server is stopping: it asks the core nothing more"));
+      const call = won.call(method, params, timeoutMs, cancel);
+      fixing.add(call);
+      const done = () => fixing.delete(call);
+      call.then(done, done);
+      return call;
+    },
+  };
   // only a start that won the folder and its address reaches the core to fix its environment
   // a core someone else started (an agent's `hc server start`) hands its own NO_COLOR or short PATH to the terminals hc
   // starts by itself: restarted once with the login's, its programs running on, where the login shell was read
@@ -378,7 +405,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
       if (read === null || connection !== won) return;
       // the read keeps only what differs from this server's own: a PATH it left out is this server's
       const login = { ...(source["PATH"] ? { PATH: source["PATH"] } : {}), ...read };
-      if (await fixCoreEnvironment(won, login)) console.log("[herdr-core] restarted the running core with the login shell's PATH and colour; its programs kept running");
+      if (await fixCoreEnvironment(asked, login)) console.log("[herdr-core] restarted the running core with the login shell's PATH and colour; its programs kept running");
     }).catch((error: unknown) => console.warn(`[herdr-core] the running core's environment could not be fixed: ${error instanceof Error ? error.message : String(error)}`));
   }
   const held = presence;
@@ -386,42 +413,54 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   const unserved = unserve!;
   const served = address!;
   const publishing = record;
-  return {
+  mine = {
     socketPath: served,
     listening: (url) => publishing?.publish(url) ?? Promise.resolve(),
-    stop: (options) => {
-      resumes?.stop();
-      let drained: void | Promise<void>;
+    // once: a stop asked again (a failed start's boundary after a branch that stopped already) is the same stop
+    stop: (options) => stopping ??= (async () => {
+      // no new work: no report, no call through the adapter, no new viewer
+      void resumes?.stop();
+      let failed: { error: unknown } | null = null;
       try {
         unserved();
         held?.stop();
         // the labels it is still writing are let finish first when asked to (sessionLabeler's drain)
-        drained = answers.stop(options);
-      }
-      catch (error) { void finish(); throw error; }
-      if (drained) return drained.then(() => finish(), async (error: unknown) => { await finish(); throw error; });
-      return finish();
-    },
+        await answers.stop(options);
+      } catch (error) { failed = { error }; }
+      await finish();
+      if (failed !== null) throw failed.error;
+    })(),
   };
+  current = mine;
+  return mine;
 
-  /** Ends this start; what it answers is the core's record being cleared, which the line to the core outlives. */
-  function finish(): Promise<void> | undefined {
-    // the hold is let go of last, whatever else fails: the folder is free only once nothing of this start is left
+  /**
+   * Ends this start, in order, on every way out: the core is asked nothing new (the environment's fix is refused and
+   * the calls it made are answered, the resume reports' sweep is over), this server's record is cleared, the line
+   * closes, and only then is the core's lock let go of, with the state folder's. So the next server reaches a core no
+   * write of this one can still reach.
+   */
+  async function finish(): Promise<void> {
     const letGo = release;
     release = () => {};
-    // the core's lease is let go of on the line it was taken on, so that line closes after it
-    const line = hc;
-    const leaving = record?.clear().finally(() => line?.close());
-    record = null;
-    try { if (!leaving) line?.close(); }
-    finally {
-      clearRun();
-      letGo();
+    try {
+      ending = true;
+      await resumes?.stop();
+      await Promise.allSettled([...fixing]);
+      await record?.clear();
+      record = null;
+    } finally {
+      try { hc?.close(); }
+      finally {
+        try { clearRun(); }
+        finally { letGo(); }
+      }
     }
-    return leaving;
   }
 
   function clearRun(): void {
+    if (mine !== null && current === mine) current = null;
+    pinned = null;
     connection = null;
     marker = null;
     terminalEnvironment = {};

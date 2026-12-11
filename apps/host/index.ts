@@ -41,7 +41,7 @@ import { agentCatalogFor } from "./routes/agent-catalog-routes.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-catalog.ts";
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
-import { coreConnection, coreHistoryBudget, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, runtime, type RuntimeAgents, setRuntime, startRuntime } from "./herdr-core/runtime.ts";
+import { coreConnection, coreHistoryBudget, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, runtime, type RuntimeAgents, setRuntime, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
 import { platformProcesses, ResumeReports } from "./agents/resume-report.ts";
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "./agents/opencode/opencode.ts";
 import { processEnvironment } from "./agents/letta/letta-store.ts";
@@ -805,7 +805,20 @@ export function createServer(
   };
 }
 
+/**
+ * The server, from any entry (this file run, or the compiled CLI's `serve`). Whatever fails once its herdr-core runtime
+ * started, the runtime is ended in order first (its record cleared, the core's lock let go of last), and the start's own
+ * failure is still what the caller is told.
+ */
 export async function serve(): Promise<void> {
+  try { await startServing(); }
+  catch (error) {
+    await stopServedRuntime().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly after a failed start:", stopError));
+    throw error;
+  }
+}
+
+async function startServing(): Promise<void> {
   // before anything is spawned, so no child holds the desktop app's channel
   const desktopOwnerFd = takeDesktopOwnerFd(process.argv);
   const profile = process.env["OVIS_PROFILE"] === "machine";

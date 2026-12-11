@@ -229,7 +229,7 @@ describe("ResumeReports", () => {
     const { reports, writes, show } = setup("0.1.23", [t1]);
     show({ t1: "a" });
     const sweeping = reports.sweep();
-    reports.stop();
+    void reports.stop();
     await sweeping;
     expect(writes).toEqual([]);
   });

@@ -219,11 +219,12 @@ export class ResumeReports {
     this.timer.unref?.();
   }
 
-  /** No report is written after this, a sweep still running included. */
-  stop(): void {
+  /** No report is written after this, a sweep still running included; settled once that sweep asks the core nothing more. */
+  stop(): Promise<void> {
     this.stopped = true;
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
+    return this.sweeping ?? Promise.resolve();
   }
 
   /** One look at the terminals; a sweep asked for while one runs is that one. A failure is told once until a sweep succeeds. */
