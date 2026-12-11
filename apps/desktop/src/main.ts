@@ -258,9 +258,10 @@ async function launch(): Promise<void> {
     let hc: string;
     try {
       log = openLog(join(logs, "ovis.log"));
-      hc = await installCore(programs.hc, join(app.getPath("userData"), "bin"), coreEnv(process.env), log);
-      // the session it starts its core on, for whatever later asks which core is the app's (its uninstall above all)
+      // the session it starts its core on, for whatever later asks which core is the app's (its update of hc and its
+      // uninstall above all): written first, so this launch's update asks about this launch's session
       writeAppSession(join(app.getPath("userData"), APP_SESSION_FILE), coreSession(process.env));
+      hc = await installCore(programs.hc, join(app.getPath("userData"), "bin"), coreEnv(process.env), log);
       await startCore(hc, coreEnv(process.env), log);
       setStatus({ core: "ok" });
     } catch (error) {
@@ -272,7 +273,7 @@ async function launch(): Promise<void> {
     const path = await startupPath;
     const port = await choosePort(saved.port);
     try {
-      const env = await serverEnv(process.env, { hc, stateDir, port, terminalPath: async () => path, windowSecret, ...(commandLauncher === null ? {} : { commandDir }) });
+      const env = await serverEnv(process.env, { hc, stateDir, port, appSessionFile: join(app.getPath("userData"), APP_SESSION_FILE), terminalPath: async () => path, windowSecret, ...(commandLauncher === null ? {} : { commandDir }) });
       if (quitting) return;
       // recorded as soon as it runs, so a crash of the app before it listens still leaves its pid behind
       const running = await startServer(programs, { ...env, OVIS_DESKTOP_COMMAND_RECORD: savedPath }, log, 60_000, (child) => {

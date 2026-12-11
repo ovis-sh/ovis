@@ -329,7 +329,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   // what this start's fix comes to, never an earlier start's
   coreFix = Promise.resolve("unchanged");
   if (coreRuns && unix && hcMachine() === null) {
-    if (!reachesAppSession(hcEnv() ?? process.env)) {
+    if (!reachesAppSession(hcEnv() ?? process.env, process.env["OVIS_APP_SESSION_FILE"] || undefined)) {
       console.log("[herdr-core] left the running core's environment as it is: it is not on the desktop app's own session");
       coreFix = Promise.resolve("not-own");
     } else if (!coreEnvironmentFixed) {

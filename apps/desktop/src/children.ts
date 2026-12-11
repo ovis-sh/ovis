@@ -7,10 +7,9 @@ import { basename, dirname, join, posix } from "node:path";
 import type { Saved } from "../../../packages/protocol/desktop-command-listener.ts";
 import { WINDOW_SECRET_ENV } from "../../../packages/protocol/machines.ts";
 import { RENAMED } from "../../host/platform/legacy-env.ts";
-import { APP_SESSION } from "../../../packages/hc/app-session.ts";
+import { APP_SESSION, APP_SESSION_FILE, reachesAppSession } from "../../../packages/hc/app-session.ts";
 import { isFile, processStart, runProcess, windowsProcessQuery, withoutInherited } from "../../../packages/protocol/desktop-process.ts";
 import { coreAnswers, coreSocket } from "../../../packages/hc/core-socket.ts";
-import { reachesAppSession } from "../../../packages/hc/app-session.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -65,7 +64,7 @@ export function coreEnv(base: Env, execPath: string = process.execPath): Env {
  * with its state in the app's own folder. A herdr plugin's or supervisor's settings the app was
  * started under are dropped: this server is neither.
  */
-export async function serverEnv(base: Env, options: { hc: string; stateDir: string; port: number; commandDir?: string; windowSecret?: string; terminalPath?: () => Promise<string | null> }, platform: NodeJS.Platform = process.platform): Promise<Env> {
+export async function serverEnv(base: Env, options: { hc: string; stateDir: string; port: number; appSessionFile?: string; commandDir?: string; windowSecret?: string; terminalPath?: () => Promise<string | null> }, platform: NodeJS.Platform = process.platform): Promise<Env> {
   const env: Env = {
     ...coreEnv(base),
     OVIS_RUNTIME: "herdr-core",
@@ -76,6 +75,8 @@ export async function serverEnv(base: Env, options: { hc: string; stateDir: stri
     HOST: "127.0.0.1",
     PORT: String(options.port),
     OVIS_DESKTOP_APP: "1",
+    // the file naming the app's own hc session (packages/hc/app-session.ts): the core of no other session is the server's to restart
+    ...(options.appSessionFile ? { OVIS_APP_SESSION_FILE: options.appSessionFile } : {}),
     // the folder of the app's `ovis` command (terminalCommand.ts), put last on its terminals' PATH (apps/host/herdr-core/terminal-env.ts)
     ...(options.commandDir ? { OVIS_TERMINAL_COMMAND_DIR: options.commandDir } : {}),
     // what the app's own window proves itself with (main.ts markOwnWindow); only the one made for this launch
@@ -113,9 +114,9 @@ export function tail(text: string, lines = 20): string {
  * bundled hc replaces the copy the way hc's installer does (`hc update --from`), so the terminals
  * keep running. On Windows hc runs its terminals on the ConPTY beside it (`conpty\`): a first copy
  * takes that folder too, before the exe, and `hc update --from` brings the bundled one's along.
- * `hc update` restarts the running core onto the copy: only the core of the app's own session
- * (reachesAppSession) is; a core on any other session, or one HC_SOCKET or hc's config points
- * elsewhere, is left as it runs, and the copy kept as it is.
+ * `hc update` restarts the running core onto the copy: only the core of the session the app recorded
+ * (`hc-session` in the data folder above `dir`, reachesAppSession) is; a core on any other session,
+ * or one HC_SOCKET or hc's config points elsewhere, is left as it runs, and the copy kept as it is.
  */
 export async function installCore(bundled: string, dir: string, env: Env, log: WriteStream, timeoutMs = 120_000): Promise<string> {
   const installed = join(dir, basename(bundled));
@@ -132,7 +133,7 @@ export async function installCore(bundled: string, dir: string, env: Env, log: W
   // an hc newer than this app's (left by a newer app, before a rollback) is kept: hc refuses to go back
   const [have, want] = await Promise.all([hcVersion(installed, env), hcVersion(bundled, env)]);
   if (have !== null && want !== null && compareVersions(have, want) >= 0) return installed;
-  if (!reachesAppSession(env) && await coreAnswers(coreSocket({ env }).path)) {
+  if (!reachesAppSession(env, join(dirname(dir), APP_SESSION_FILE)) && await coreAnswers(coreSocket({ env }).path)) {
     log.write("herdr-core: the running core is not on this app's own session: left as it runs, with no update to this app's hc\n");
     return installed;
   }
