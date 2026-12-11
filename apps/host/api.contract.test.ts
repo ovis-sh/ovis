@@ -73,23 +73,6 @@ async function tunnelTo(registered: BridgeDescriptor): Promise<{ endpoint: { url
   return { endpoint: await provenTunnel(ssh, registered), close };
 }
 
-/** forwards and adapters of the tunnels a test opened (tunnelTo), ended after it */
-const tunnels: (() => void)[] = [];
-afterEach(() => { for (const stop of tunnels.splice(0)) stop(); });
-
-/** the app's tunnel to a bridge that registered itself here: through its protected channel, as MachineManager reaches it */
-async function tunnelTo(registered: BridgeDescriptor): Promise<{ endpoint: { url: string; token: string }; close(): void }> {
-  const stops: (() => void)[] = [];
-  const ssh = { whenClosed: (stop: () => void) => stops.push(stop), forward: async (local: number, remote: number) => {
-    const forward = tcpForward(local, remote);
-    stops.push(() => forward.stop());
-    return { listening: () => true, close: async () => { forward.stop(); } };
-  } } as unknown as SshConnection;
-  const close = () => { for (const stop of stops.splice(0)) stop(); };
-  tunnels.push(close);
-  return { endpoint: await provenTunnel(ssh, registered), close };
-}
-
 /**
  * Contract test for Ovis's HTTP + WS surface.
  * Runs against the REAL herdr server on the developer's machine: these are the
