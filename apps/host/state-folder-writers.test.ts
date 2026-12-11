@@ -137,3 +137,33 @@ it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("createServe
   const refused = await bridgeServer(state);
   expect({ refused, mode: statSync(state).mode & 0o777 }).toEqual({ refused: null, mode: 0o700 });
 });
+
+it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("serves paired devices beside an unheld sibling of the owner's it may not read, which it repairs as its own folder", async () => {
+  const root = folder();
+  const [active, sibling] = [join(root, "herdr-web-ui"), join(root, "ovis")];
+  for (const dir of [active, sibling]) mkdirSync(dir, { mode: 0o700 });
+  const past = new Date(Date.now() - 86_400_000).toISOString();
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey.export({ format: "der", type: "spki" }).toString("base64url");
+  const row = { id: "2".repeat(16), role: "drive", label: "Phone", token_hash: "d".repeat(64), relay_public_key: key, created_at: past, last_seen_at: null };
+  writeFileSync(join(active, "devices.json"), JSON.stringify({ gate_closed_at: past, devices: [row] }), { mode: 0o600 });
+  chmodSync(sibling, 0o300);
+  cleanup.push(() => chmodSync(sibling, 0o700));
+  const server = createServer({ port: 0, stateDir: active, siblingStateDir: sibling, hostname: "127.0.0.1", tailscaleOwner: null, machines: false, accountOpensAll: true });
+  cleanup.push(() => server.stop());
+  const devices = server.context.services.devices;
+  expect({ served: devices.sessionRow(row.id) !== null, why: devices.accountError, mode: statSync(sibling).mode & 0o777 }).toEqual({ served: true, why: null, mode: 0o700 });
+});
+
+it.skipIf(posixOnly)("registers no bridge in the bridges folder of a state folder another Ovis serving herdr-core holds, and serves on", async () => {
+  const root = folder();
+  const legacy = join(root, "home", ".config", "herdr-web-ui");
+  const own = join(root, "own");
+  for (const dir of [legacy, own]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  heldByCore(legacy);
+  const home = process.env["HOME"];
+  process.env["HOME"] = join(root, "home");
+  cleanup.push(() => { if (home === undefined) delete process.env["HOME"]; else process.env["HOME"] = home; });
+  const server = createServer({ port: 0, stateDir: own, hostname: "127.0.0.1", tailscaleOwner: null, machines: false, registerBridge: true });
+  cleanup.push(() => server.stop());
+  expect({ listening: server.port > 0, written: readdirSync(legacy) }).toEqual({ listening: true, written: [] });
+});
