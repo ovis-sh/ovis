@@ -31,7 +31,9 @@ interface Pc {
   freeKb?: number;
   writable?: boolean;
   herdrRunning?: boolean;
-  launcher?: "plugin" | "systemd";
+  launcher?: "plugin" | "systemd" | "launchd";
+  /** its launcher already runs the one Ovis it can: a start starts no second one */
+  launcherStartsNone?: boolean;
   command?: string;
   newPid?: number;
   besideLauncher?: boolean;
@@ -148,8 +150,14 @@ function fixture(pc: Pc) {
       return script.includes("echo stopping") ? "stopping\n" : "";
     }
     if (script.includes(" server </dev/null")) { if (pc.headlessFails) throw new Error("herdr: could not start the server"); if (pc.launcher) registerInstalled(); else register(); return ""; }
-    if (pc.launcherFails && (script.includes("devswha.ovis.start") || script.includes("ovis.service"))) throw new Error(pc.launcherFails);
-    if (script.includes("devswha.ovis.start") || script.includes("ovis.service")) { if (!pc.besideLauncher && (script.includes("devswha.ovis.stop") || script.includes("restart"))) for (const d of listed) alive.delete(d.pid); registerInstalled(); return ""; }
+    const viaItsLauncher = script.includes("devswha.ovis.start") || script.includes("ovis.service") || script.includes("sh.ovis.server");
+    if (pc.launcherFails && viaItsLauncher) throw new Error(pc.launcherFails);
+    if (viaItsLauncher) {
+      // a stop or a restart through it ends what it runs: every Ovis registered there, unless started by hand beside it
+      const restarts = script.includes("devswha.ovis.stop") || script.includes("restart") || script.includes("kickstart -k");
+      if (!pc.besideLauncher && restarts) for (const d of [...listed, ...oldFolder]) alive.delete(d.pid);
+      if (!pc.launcherStartsNone || restarts) registerInstalled();
+      return ""; }
     // the old folder, read only as the fallback: nothing there unless a test puts it there
     if (script.includes(".config/herdr-web-ui/bridges/")) return oldFolder.map((d) => registryLine(d, `/home/fx/.config/herdr-web-ui/bridges/${d.pid}.json`)).join("\n") + "\n";
     throw new Error(`Unexpected remote command: ${script}`);
@@ -163,11 +171,12 @@ function fixture(pc: Pc) {
   const waiters: { phase: string; resolve(): void }[] = [];
   const onChange = (job: PcInstallJob) => { for (const waiter of waiters.splice(0)) if (waiter.phase === job.phase) waiter.resolve(); else waiters.push(waiter); };
   const reached = (phase: string) => new Promise<void>((resolve) => { waiters.push({ phase, resolve }); });
-  const installer = new PcInstaller({ sshDir: join(dir, "ssh"), connect, release: "v9.9.9", pollMs: 1, startMs: 200, stopMs: 100, onChange, restore: () => !pc.restoreOff,
+  const left: [string, unknown][] = [];
+  const installer = new PcInstaller({ sshDir: join(dir, "ssh"), connect, release: "v9.9.9", pollMs: 1, startMs: 200, stopMs: 100, onChange, restore: () => !pc.restoreOff, leftRunning: (machineId, older) => { left.push([machineId, older]); },
     bridgePinned: (pin) => (pc.pinnedSockets ?? []).some((socket) => remotePin(remoteIdentity([], "", `${target.destination}:`), socket) === pin) });
   cleanups.push(() => installer.stop());
   const settled = async (job: PcInstallJob) => { await installer.finished(job.id); return installer.job(job.id)!; };
-  return { installer, commands, challenges, connects, settled, alive, registerNew: register, failConnect: (words: string) => { answer = words; }, holdConnect: (gate: Promise<void>) => { held = gate; }, cancelled: () => cancelled, reached, followUps, installerAnswer: (answer: { exit: number; output: string }) => { pc.installer = answer; } };
+  return { installer, commands, challenges, connects, left, settled, alive, registerNew: register, failConnect: (words: string) => { answer = words; }, holdConnect: (gate: Promise<void>) => { held = gate; }, cancelled: () => cancelled, reached, followUps, installerAnswer: (answer: { exit: number; output: string }) => { pc.installer = answer; } };
 }
 
 const target = { destination: "me@lab.invalid" };
@@ -821,7 +830,8 @@ describe("installing Ovis on a PC over SSH", () => {
     expect(pc.commands.filter((command) => /kill -TERM 4242/.test(command))).toEqual([]);
     expect(pc.alive.has(4242)).toBe(true);
     expect(installs(pc.commands)).not.toEqual([]);
-    expect(pc.connects).toEqual([{ target, machine_id: "pc-1", update: false, leftover: { pid: 4242, ...(older.birth !== undefined ? { birth: older.birth } : {}) } }]);
+    expect(pc.connects).toEqual([{ target, machine_id: "pc-1", update: false }]);
+    expect(pc.left).toEqual([["pc-1", { pid: 4242, ...(older.birth !== undefined ? { birth: older.birth } : {}) }]]);
   });
 
   it("never stops a server found only in the old folder for a restart, nor one its launcher started there beside it", async () => {
@@ -831,6 +841,24 @@ describe("installing Ovis on a PC over SSH", () => {
     expect(pc.commands.filter((command) => /kill -TERM (4242|5555)/.test(command))).toEqual([]);
     expect([pc.alive.has(4242), pc.alive.has(5555)]).toEqual([true, true]);
     expect(job.phase).toBe("connected");
+  });
+
+  for (const launcher of ["plugin", "systemd", "launchd"] as const) it(`never asks a ${launcher} launcher to stop or restart a server found only in the old folder: it starts a new one beside it`, async () => {
+    const pc = fixture({ legacy: [descriptor(4242)], launcher });
+    const job = await pc.settled(pc.installer.start({ target, machine_id: "pc-1", plan: { mode: "restart", pid: 4242 } }));
+    expect(pc.commands.filter((command) => /devswha\.ovis\.stop|systemctl --user restart|kickstart -k|kill -TERM 4242/.test(command))).toEqual([]);
+    expect(pc.commands.some((command) => /devswha\.ovis\.start|systemctl --user start ovis\.service|launchctl kickstart "gui\//.test(command))).toBe(true);
+    expect([job.phase, pc.alive.has(4242), pc.alive.has(5555)]).toEqual(["connected", true, true]);
+    expect(pc.left.map(([machineId]) => machineId)).toEqual(["pc-1"]);
+  });
+
+  it("leaves a server found only in the old folder running when its launcher runs it and starts no second one, and says so", async () => {
+    const pc = fixture({ legacy: [descriptor(4242)], launcher: "systemd", launcherStartsNone: true });
+    const job = await pc.settled(pc.installer.start({ target, machine_id: "pc-1", plan: { mode: "restart", pid: 4242 } }));
+    expect(job).toMatchObject({ phase: "failed", error_code: "not_started" });
+    expect(job.error).toContain("was not stopped or restarted from here");
+    expect(pc.commands.filter((command) => /systemctl --user restart|kill -TERM 4242/.test(command))).toEqual([]);
+    expect([pc.alive.has(4242), pc.connects, pc.left.map(([machineId]) => machineId)]).toEqual([true, [], ["pc-1"]]);
   });
 
   it("connects nothing when the launcher's restart leaves the planned server running beside it", async () => {

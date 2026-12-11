@@ -147,9 +147,7 @@ export const installerRun = (release: string, from = installerAt(release)): stri
   + `OVIS_REF=${release} OVIS_RUNTIME=herdr OVIS_NO_OPEN=1 sh "$script" </dev/null 2>&1; status=$?; `
   + `kill "$watch" 2>/dev/null; printf '\\novis-install-exit=%s\\n' "$status"`;
 /** connects the PC once Ovis answers there (MachineManager.setup, keys only): resolves null once connected, else why not */
-export type InstallConnect = (request: { target: SshTarget; name?: string; machine_id?: string; update: boolean; revision?: string; onJob?(job_id: string): void;
-  /** a server found only in the folder older releases used, left running beside the new one: its PC's row says so once */
-  leftover?: Pick<BridgeDescriptor, "pid" | "birth"> }) => { job_id: string; finished: Promise<string | null>; cancel(): void };
+export type InstallConnect = (request: { target: SshTarget; name?: string; machine_id?: string; update: boolean; revision?: string; onJob?(job_id: string): void }) => { job_id: string; finished: Promise<string | null>; cancel(): void };
 /** `token`: the shown server's descriptor token, so a server that took its pid since is never the one stopped */
 export interface InstallPlan { mode: "replace" | "restart"; pid: number; token?: string; socket?: string }
 /**
@@ -225,6 +223,8 @@ export class PcInstaller {
     /** Settings -> Experimental -> PCs: start a replaced server again. Off (or absent), a server started by hand that an install
      * stopped is never copied or started again: a failed or cancelled replacement leaves it stopped */
     restore?: () => boolean;
+    /** a server found only in the folder older releases used, which this install leaves running: its PC's row says so once */
+    leftRunning?: (machine_id: string, leftover: Pick<BridgeDescriptor, "pid" | "birth">) => void;
     /** whether a bridge slot of a PC has advertised the protected channel (bridge-pins.ts); absent, every slot counts as pinned */
     bridgePinned?: (pin: string) => boolean }) {
     this.pollMs = options.pollMs ?? 1000;
@@ -422,6 +422,7 @@ export class PcInstaller {
         // folder alone may be one planted there): the new Ovis starts beside it, and the PC's row says it is still running
         const owned = live.filter((d) => !d.legacy);
         leftover = live.find((d) => d.legacy && d.pid === plan.pid);
+        if (leftover && request.machine_id) this.options.leftRunning?.(request.machine_id, { pid: leftover.pid, ...(leftover.birth !== undefined ? { birth: leftover.birth } : {}) });
         // only the very process the plan was made for, only a server this app did not start, and only while that pid
         // still runs an Ovis server: a pid reused by another program since is never signalled
         const shown = owned.find((d) => d.pid === plan.pid && !d.managed_remote && (plan.token === undefined || d.token === plan.token));
@@ -469,7 +470,9 @@ export class PcInstaller {
         // a plugin's actions need a herdr server: without one, herdr is started headless and starts the plugin itself
         const plugin = facts.launcher === "plugin" || facts.launcher === "plugin-legacy";
         if (plugin && !facts.herdrRunning) { if (stopped) replaced = "maybe"; await launch(HEADLESS_HERDR); }
-        else { if (stopped) replaced = "maybe"; await launch(viaLauncher(facts.launcher, job.mode === "restart")); }
+        // with a server found only in the old folder, the launcher is asked to start only, never to stop or restart: that
+        // server may be the launcher's own, which a plugin's stop, a service restart or a kickstart -k would stop
+        else { if (stopped) replaced = "maybe"; await launch(viaLauncher(facts.launcher, job.mode === "restart" && !leftover)); }
         if (stopped) replaced = "yes";
         // the launcher restarts what it runs: a planned process it did not run (started by hand beside it) is still
         // there, and a second Ovis would serve the same socket, so nothing is connected
@@ -512,6 +515,9 @@ export class PcInstaller {
       for (const until = Date.now() + this.startMs; ;) {
         const answering = (await this.registrations(ssh, target, [socket, inspection.expectedSocket], inspection)).find((d) => d.socket_path === socket && !d.managed_remote && !before.has(d.token) && Number.isSafeInteger(d.pid) && d.pid > 0);
         if (answering && await posixHost.alive(ssh, answering.pid)) { await forget(); break; }
+        // a launcher that runs the older server itself (a herdr plugin, a user service, a launchd agent: one Ovis each)
+        // starts no second one beside it, and that server is never stopped from here: it is left running, as its row says
+        if (Date.now() >= until && leftover && facts.launcher !== "none") throw new InstallFailed("not_started", `That PC's older Ovis (process ${leftover.pid}) was found only in the folder older releases used, so it was not stopped or restarted from here, and its launcher started no new one beside it. It stops when that PC restarts; then update it again.`);
         if (Date.now() >= until) throw new InstallFailed("not_started", `Ovis is ${job.mode === "restart" ? "restarted" : "installed"} on that PC but did not start within ${Math.round(this.startMs / 1000)} seconds. Check herdr's plugin log there (herdr plugin log list).`);
         await pause();
         if (abort.signal.aborted) throw new Error("Install cancelled");
@@ -519,7 +525,6 @@ export class PcInstaller {
       ssh.close();
       step("connecting_pc", "Connecting to that PC's Ovis…");
       const connect = this.options.connect({ target, ...(request.name ? { name: request.name } : {}), ...(request.machine_id ? { machine_id: request.machine_id } : {}), ...(request.revision ? { revision: request.revision } : {}), update,
-        ...(leftover ? { leftover: { pid: leftover.pid, ...(leftover.birth !== undefined ? { birth: leftover.birth } : {}) } } : {}),
         onJob: (id) => { job.connect_job = id; this.options.onChange?.(job); } });
       state.connect = connect;
       job.connect_job = connect.job_id;
