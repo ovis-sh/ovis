@@ -113,8 +113,12 @@ resume adapter checks its copies itself, in encoded frame bytes and in frames: o
 did before; it never drops a frame quietly.
 
 While a session is suspended, output keeps going into the queues that hold it for any slow client:
-the 4 MiB outgoing mux queue, and per terminal the PC's output window, which ends a viewer's stream
-once 1 MiB of its output is pending (`4008`). That 1 MiB isn't the virtual socket's own cap: its send
+the 4 MiB outgoing mux queue, and per terminal the PC's output limits
+([terminal flow control](terminal-flow-control.md)). The core stops a viewer when its pending output
+plus the next write would pass 1 MiB, or when its socket backlog reaches 1 MiB; the progress and
+stall checks can stop it sooner. It then asks for a `4008` close. On a device away for a resume, the
+virtual socket resets that stream with `upstream_lost` instead, which the device reads after its
+resume as a lost connection (`1006`) and attaches again from. That 1 MiB isn't the virtual socket's own cap: its send
 check allows 1 MiB plus a 64 MiB allowance for one large reply, within the mux limits above. Nothing
 else grows. Live and suspended sessions share the PC's session limits: up to 4 chosen sessions per
 device, whose oldest gives way, plus up to 3 racing carriers per device not chosen yet, and 8 in

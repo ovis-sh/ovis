@@ -1167,7 +1167,8 @@ For reviewers and other clients: `FrameType` and the payload types in
   `large-ws-messages` (`MAX_LARGE_WS_MESSAGE_BYTES`); a larger one closes the socket with 1009. Text
   has to be valid UTF-8 (or the socket closes with 1007). The terminal's own flow control works as
   on a direct connection: a terminal whose reader stops acknowledging output is closed with 4008, on
-  its own socket only, except a herdr-core pane's only viewer, which is held for up to 60 seconds
+  its own socket only (on a device away for a resume, its stream is reset instead, which the device
+  reads as a lost connection after the resume and attaches again from), except a herdr-core pane's only viewer, which is held for up to 60 seconds
   and gets the screen painted again when it reads on ([terminal flow control](terminal-flow-control.md)).
   A herdr-core terminal's output goes out in frames of up to 40 KiB gathered over 8 ms, not one frame
   per chunk hc sends, so a burst is a few hundred sealed records and mux frames rather than thousands.
@@ -1400,9 +1401,9 @@ can be apart.
   | --- | --- | --- |
   | 0.5.16 or 0.5.0 | this release | as before, byte for byte: suite 1, no rekey, no resume, no new `WELCOME` keys |
   | this release | 0.5.16 or 0.5.0 | suite 1; the PC ignores the `ovis` offer. "Security downgraded. Update Ovis on …" if this phone had suite 2 with that PC before |
-  | this release | this release | suite 2, rekey, resume, the digest and the record |
+  | this release | this release | suite 2, rekey, resume and the digest; the record too whenever the PC can issue one |
   | this release | this release, `OVIS_RELAY_SUITE2=0` | suite 1 with rekey and resume; "… turned off stronger encryption." until OK is pressed, if this phone had suite 2 before |
-  | this release, holding a session | rolled back meanwhile | the resume gets no answer; after two quick missed attempts, or after the one recovery attempt over the direct carriers when a direct socket opened in a miss, the app does a full handshake and connects on suite 1 |
+  | this release, holding a session | rolled back meanwhile | the resume gets no answer, and the usual attempt rule decides ([Resuming a session](#resuming-a-session)), recovery attempt over the direct carriers included. With relay lanes only, as tested, two quick missed attempts lead to a full handshake on suite 1 |
 
   The compatibility tests run the 0.5.16 and 0.5.0 builds' own client and host code against this
   release's, both ways (`apps/host/relay/compat-tags.contract.test.ts`,

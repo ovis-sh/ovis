@@ -287,8 +287,11 @@ resumed session starts with `e2ee_resume` and `e2ee_resumed` (about 250 and 190 
 hello. The relay passes them on like any frame, unread, and each is far under its 64 KiB cap. What it
 can do with them is what it can do with any frame: drop, delay or cut. It can't remove the stronger
 offer unnoticed (the phone closes with `4012`), and it can't replay a resume into a session: a
-request sent again on a new carrier gets `4010` or `4011`, and the same bytes again on the carrier
-that accepted them, while it's unconfirmed, get only the cached answer and never a second accept; see [docs/relay.md](../../docs/relay.md#trust-model).
+request sent again on a new carrier gets `4010` or `4011` and never a second accept. The same bytes
+again on the carrier that accepted them get the cached answer only while that carrier is still
+attached and unconfirmed and before both the session's deadline and the carrier's cutoff, and they
+never make a second accept either ([Resuming a session](../../docs/relay.md#resuming-a-session)).
+See [docs/relay.md](../../docs/relay.md#trust-model).
 
 ### Usage counters
 
