@@ -238,6 +238,16 @@ await withDemoBrowser({
     const encoded = after.encoded - before.encoded, mirrored = after.mirrorWrites - before.mirrorWrites;
     assert.ok(encoded <= 3, `scroll by one line: ${encoded} rows encoded of ${rows}`);
     assert.ok(mirrored <= 3, `scroll by one line: ${mirrored} mirror rows written of ${rows}`);
+    // the same letters drawn again in another colour: every row is encoded again, and the mirror, which holds only text,
+    // writes none of them
+    // (rows - 2 lines and the marker leave the cursor on the last row: neither write scrolls)
+    const lines = (colour: string): string => Array.from({ length: rows - 2 }, (_, i) => `${colour}tint ${i} ${"y".repeat(20)}\x1b[0m\r\n`).join("");
+    await print(page, `\x1b[2J\x1b[H${lines("")}`, "PLAIN");
+    const recoloured = await page.evaluate(() => window.ovisRendererTest!.stats());
+    await print(page, `\x1b[H${lines("\x1b[32m")}`, "PLAIN");
+    const afterTint = await page.evaluate(() => window.ovisRendererTest!.stats());
+    assert.ok(afterTint.encoded - recoloured.encoded >= rows - 3, `recoloured: the rows are encoded again (${afterTint.encoded - recoloured.encoded})`);
+    assert.ok(afterTint.mirrorWrites - recoloured.mirrorWrites <= 1, `recoloured: the mirror writes no row whose text is the same (${afterTint.mirrorWrites - recoloured.mirrorWrites} of ${rows})`);
     const markerRow = () => page.evaluate((pane) => [...document.querySelectorAll(`${pane} .ghostty-text > .ghostty-row`)].findIndex((row) => row.textContent?.includes("red-marker")), PANE);
     await print(page, "\x1b[48;2;255;0;0m \x1b[0m red-marker\r\n", "MARKED");
     const was = await markerRow();
@@ -407,7 +417,7 @@ await withDemoBrowser({
       // a Nerd icon (1em wide) fitted to its cell: ink in it, none spilt into the next one
       const icon = [inked(await cellPixels(page, 3, 2)), inked(await cellPixels(page, 4, 2))];
       const pictures = [centre(await cellPixels(page, 1, 4)), centre(await cellPixels(page, 11, 4)), centre(await cellPixels(page, 20, 4))];
-      await page.screenshot({ path: evidence ? join(evidence, `webgl2-r04-${name}-${renderer}.png`) : undefined });
+      await page.screenshot(evidence ? { path: join(evidence, `webgl2-r04-${name}-${renderer}.png`) } : {});
       // an IME composition at the cursor: drawn above the text and the hit target there
       await page.locator(`${PANE} .xterm-helper-textarea`).focus();
       const cdp = await page.context().newCDPSession(page);

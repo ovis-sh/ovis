@@ -141,7 +141,7 @@ export function statusCollectorArgs(hub: StatusCollectorHub): Parameters<typeof 
       if (machines) return machines.localAgents(panes, !refreshed) && refreshed === true;
       return hub.bridgeAgents.hear(panes);
     },
-    onResync: (panes, newer, askedAt = Date.now()) => {
+    onResync: (panes, newer, askedAt) => {
       const projected = panes.map((pane) => ({ ...pane, agent_status: resting(pane.pane_id, pane.agent, pane.agent_status) }));
       finishes.resync(completions, projected, newer);
       const settled = (pane: HerdrPane): AgentStatus => completions.current(pane.pane_id) ?? pane.agent_status;

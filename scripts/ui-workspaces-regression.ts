@@ -18,6 +18,7 @@ import { openLens } from "./header-lens.ts";
 import { appContext } from "./app-context.ts";
 import type { UiShared, UiSetup, UiMainA } from "./ui-regression.ts";
 import type { UiComposerFlow } from "./ui-composer-regression.ts";
+import { testGitEnv } from "./test-git.ts";
 
 export async function uiWorkspacesFlow(m: UiShared, s: UiSetup, a: UiMainA, b: UiComposerFlow) {
   const { releases, root, until, workspaces, worktreeWorkspaces, errors, evidenceDirectory, watchBrowserEvidence, csp,
@@ -78,7 +79,7 @@ export async function uiWorkspacesFlow(m: UiShared, s: UiSetup, a: UiMainA, b: U
 
     m.repo = join(root, `ovis-test-repo-${process.pid.toString(36)}`);
     mkdirSync(m.repo);
-    const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", ...args], { cwd: (m.repo ?? undefined) as string, stdout: "pipe", stderr: "pipe" }); // Bun reads an undefined cwd as the current one
+    const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", ...args], { cwd: (m.repo ?? undefined) as string, env: testGitEnv(), stdout: "pipe", stderr: "pipe" }); // Bun reads an undefined cwd as the current one
     assert.equal(git("init", "-q", "-b", "main").exitCode, 0, "git init");
     writeFileSync(join(m.repo, "README.md"), "worktree fixture\n");
     assert.equal(git("add", "README.md").exitCode, 0);

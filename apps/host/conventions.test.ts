@@ -706,6 +706,7 @@ describe("pane writes", () => {
   const RAW_CALLERS: Record<string, string> = {
     [`${host}/herdr/client.ts`]: "where the raw sinks are defined",
     [LEDGER]: "the recorded sinks, which hand herdr's client the pane and Writer its runtime records at the hand-over",
+    [`${host}/services/machines/runtime-move-service.ts`]: "the stop key into another herdr's pane, which a desktop import stops: not this server's pane, so not its ledger's",
   };
   const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart)\s*\(/;
   /** Where bytes reach a pane's owner: hc's channel, hc's own typing calls, an attach's input. */

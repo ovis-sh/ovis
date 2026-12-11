@@ -40,6 +40,7 @@ import { checkBackgroundTabKeepsTerminalSize, checkChatKeepsTerminalSize, checkF
 import { checkUpdateNotice } from "./update-notice-regression.ts";
 import { checkTelemetrySettings } from "./telemetry-regression.ts";
 import { chromePath } from "./chrome-path.ts";
+import { runClientDir } from "./built-client.ts";
 process.env["OVIS_MACHINE_EVENTS_WS"] = "0";
 
 async function timed(name: string, check: () => Promise<void>): Promise<void> {
@@ -89,7 +90,7 @@ export async function runUiContextChecks(group: UiContextGroup): Promise<void> {
     const paneB = createdB.root_pane.pane_id;
     await herdrRpc("pane.report_agent", { pane_id: paneB, source: "manual", agent: "codex", state: "idle" });
 
-    server = createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: root, usage: new UsageService({ ...systemUsageContext(), home: root, env: {} }, []), herdrConfigPath: join(root, "no-herdr-config.toml") });
+    server = createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: root, distDir: runClientDir(), usage: new UsageService({ ...systemUsageContext(), home: root, env: {} }, []), herdrConfigPath: join(root, "no-herdr-config.toml") });
     const origin = `http://127.0.0.1:${server.port}`;
     browser = await chromium.launch({
       executablePath: chromePath(),
