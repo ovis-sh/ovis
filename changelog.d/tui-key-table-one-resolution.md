@@ -1,4 +1,7 @@
 ### Maintenance
-- The terminal screen's key help and its notes now come from one reading of `[keys]` that compares
-  keys as they arrive (`shift+2` and `@` are one key), so the help can no longer disagree with the
-  keys that work.
+- The terminal screen's key help now settles two bindings that arrive as one key (`shift+2` and
+  `@`) the same way the input matching does, and says which binding keeps the key.
+
+### Fixed
+- In the terminal screen, the navigate mode bar shows the workspace keys from your `[keys]`
+  config instead of always showing the arrow keys.
