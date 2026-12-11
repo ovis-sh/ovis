@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { repo } from "../source-scan.ts";
 import { type FlagRecord, isSolution, parseRecord, problems, RECORD, reached, recordText, WRITE, writeRecord } from "./tsconfig-flags.ts";
 
@@ -146,7 +146,7 @@ describe("the typecheck projects' compiler flags", () => {
       notRun: { "stray/tsconfig.json": "Checked by its own job in .github/workflows/stray.yml." },
     };
     const MISMATCH = `${RECORD} is not what \`${WRITE}\` writes from it: run that and commit the result (it drops the entries that are no longer true and adds none).`;
-    /** `files` with `record` written as the record, in a git checkout of their own that `use` reads. */
+    /** `files` with `record` written as the record, all in the Git index of a checkout of their own that `use` reads. */
     const inCheckout = <T>(files: Record<string, string>, record: FlagRecord, use: (root: string) => T): T => {
       const root = mkdtempSync(join(tmpdir(), "ovis-tsconfig-flags-"));
       try {
@@ -155,6 +155,7 @@ describe("the typecheck projects' compiler flags", () => {
           writeFileSync(join(root, file), text);
         }
         expect(spawnSync("git", ["init", "-q"], { cwd: root }).status).toBe(0);
+        expect(spawnSync("git", ["add", "-A"], { cwd: root }).status).toBe(0);
         return use(root);
       } finally {
         rmSync(root, { recursive: true, force: true });
@@ -249,6 +250,37 @@ describe("the typecheck projects' compiler flags", () => {
           expect(readFileSync(join(root, RECORD), "utf8")).toBe(recordText(prunable));
         });
       }
+    });
+
+    it("drops a notRun entry whose file is on disk but not in the Git index, as a clean checkout would", () => {
+      const unindex = (root: string, ignore: boolean): void => {
+        if (ignore) writeFileSync(join(root, ".gitignore"), "stray/\n");
+        expect(spawnSync("git", ["rm", "-q", "--cached", "stray/tsconfig.json"], { cwd: root }).status).toBe(0);
+      };
+      inCheckout(FILES, CLEAN, (root) => {
+        unindex(root, true);
+        expect(writeRecord(root)).toBe(true);
+        expect(readRecord(root)).toEqual({ ...CLEAN, notRun: {} });
+        expect(problems(root, readFileSync(join(root, RECORD), "utf8"))).toEqual([]);
+      });
+      // untracked but not ignored: dropped too, and the guard asks for it to be checked or listed once it is tracked
+      inCheckout(FILES, CLEAN, (root) => {
+        unindex(root, false);
+        expect(writeRecord(root)).toBe(true);
+        expect(readRecord(root)).toEqual({ ...CLEAN, notRun: {} });
+      });
+    });
+
+    it("leaves the record's bytes and no temporary file when the write fails", () => {
+      const prunable = { ...CLEAN, withoutExactOptionalPropertyTypes: ["a/tsconfig.json", ...CLEAN.withoutExactOptionalPropertyTypes] };
+      inCheckout(FILES, prunable, (root) => {
+        const failing = (): void => {
+          throw Object.assign(new Error("planted rename failure"), { code: "EIO" });
+        };
+        expect(() => writeRecord(root, failing)).toThrow("planted rename failure");
+        expect(readFileSync(join(root, RECORD), "utf8")).toBe(recordText(prunable));
+        expect(readdirSync(dirname(join(root, RECORD)))).toEqual([basename(RECORD)]);
+      });
     });
 
     it("refuses a hand-removed entry that still lacks the flag, which the writer does not add back", () => {

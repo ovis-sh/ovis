@@ -8,8 +8,9 @@
 //
 //   bun scripts/guards/tsconfig-flags.ts --write   rewrites the record from the projects typecheck reaches now
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, posix } from "node:path";
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, posix } from "node:path";
 import { parse, printParseErrorCode, type ParseError } from "jsonc-parser";
 import { repo } from "../source-scan.ts";
 
@@ -45,9 +46,9 @@ function readConfig(root: string, file: string): Config {
   return config as Config;
 }
 
-/** The tracked tsconfig files under `root`, and new ones git does not ignore. */
-function trackedConfigs(root: string): string[] {
-  const listed = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8" });
+/** The tsconfig files in the Git index under `root`, and with `withNew` the new ones git does not ignore too. */
+function trackedConfigs(root: string, withNew: boolean): string[] {
+  const listed = spawnSync("git", ["ls-files", "-z", "--cached", ...withNew ? ["--others", "--exclude-standard"] : []], { cwd: root, encoding: "utf8" });
   if (listed.status !== 0) throw new Error(`git ls-files failed: ${listed.stderr}`);
   return listed.stdout.split("\0").filter((file) => /(?:^|\/)tsconfig(?:\.[\w-]+)?\.json$/.test(file)).sort();
 }
@@ -96,11 +97,14 @@ export function reached(root: string): string[] {
   return [...seen].sort();
 }
 
-/** What typecheck checks in the checkout at `root`: the tsconfigs it reaches, the projects among them with their options, and the tracked tsconfigs. */
-function checkout(root: string): { run: string[]; options: Map<string, Record<string, unknown>>; tracked: string[] } {
+/**
+ * What typecheck checks in the checkout at `root`: the tsconfigs it reaches, the projects among them with their options,
+ * the tracked tsconfigs (new ones included), and those in the Git index alone, as a clean checkout has them.
+ */
+function checkout(root: string): { run: string[]; options: Map<string, Record<string, unknown>>; tracked: string[]; indexed: string[] } {
   const run = reached(root);
   const options = new Map(run.filter((file) => !isSolution(root, file)).map((project) => [project, effective(root, project).options]));
-  return { run, options, tracked: trackedConfigs(root) };
+  return { run, options, tracked: trackedConfigs(root, true), indexed: trackedConfigs(root, false) };
 }
 
 const byKey = ([a]: [string, unknown], [b]: [string, unknown]): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -115,11 +119,12 @@ function unchecked(root: string, record: FlagRecord, options: ReadonlyMap<string
 /**
  * The record `--write` writes from `record`: each entry that is still true, sorted, and nothing else. A listed project
  * goes only when its file is gone or typecheck checks it with the flag on; one that exists unchecked makes it throw. A
- * notRun tsconfig stays while it exists and typecheck does not reach it. Nothing is ever added: a project newly without
- * a flag is offenders' to report.
+ * notRun tsconfig stays while it is in the Git index, exists, and typecheck does not reach it, so a file left on disk
+ * but untracked or ignored writes what a clean checkout writes. Nothing is ever added: a project newly without a flag
+ * is offenders' to report.
  */
 export function written(root: string, record: FlagRecord): FlagRecord {
-  const { run, options } = checkout(root);
+  const { run, options, indexed } = checkout(root);
   const refused = unchecked(root, record, options);
   if (refused.length > 0) throw new Error(refused.join("\n"));
   const lacks = (project: string, flag: string): boolean => options.has(project) && options.get(project)![flag] !== true;
@@ -128,7 +133,7 @@ export function written(root: string, record: FlagRecord): FlagRecord {
     withoutOtherFlags: Object.fromEntries(Object.entries(record.withoutOtherFlags).sort(byKey)
       .map(([project, { flags, why }]) => [project, { flags: [...new Set(flags)].filter((flag) => lacks(project, flag)), why }] as const)
       .filter(([, { flags }]) => flags.length > 0)),
-    notRun: Object.fromEntries(Object.entries(record.notRun).sort(byKey).filter(([file]) => existsSync(join(root, file)) && !run.includes(file))),
+    notRun: Object.fromEntries(Object.entries(record.notRun).sort(byKey).filter(([file]) => indexed.includes(file) && existsSync(join(root, file)) && !run.includes(file))),
   };
 }
 
@@ -186,12 +191,24 @@ export function problems(root: string, text: string): string[] {
   return out;
 }
 
-/** Rewrites the record in the checkout at `root` as the writer writes it; whether it changed. */
-export function writeRecord(root: string): boolean {
-  const text = readFileSync(join(root, RECORD), "utf8");
+/**
+ * Rewrites the record in the checkout at `root` as the writer writes it; whether it changed. The new record is written
+ * whole to a sibling file under a fresh name and renamed over the old, so a failed write leaves the old bytes.
+ */
+export function writeRecord(root: string, rename: (from: string, to: string) => void = renameSync): boolean {
+  const path = join(root, RECORD);
+  const text = readFileSync(path, "utf8");
   const next = recordText(written(root, parseRecord(text)));
   if (next === text) return false;
-  writeFileSync(join(root, RECORD), next);
+  const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temp, next, { flag: "wx" });
+    rename(temp, path);
+  } catch (error) {
+    // EEXIST: "wx" found the name taken by something not this call's, which stays; any other failure left this call's own file
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") rmSync(temp, { force: true });
+    throw error;
+  }
   return true;
 }
 
@@ -203,7 +220,7 @@ if (import.meta.main) {
   try {
     console.log(writeRecord(repo) ? `tsconfig-flags: wrote ${RECORD}` : "tsconfig-flags: no change");
   } catch (error) {
-    console.error(`tsconfig-flags: refused, ${RECORD} left as it is: ${(error as Error).message.replaceAll("\n", " ")}`);
+    console.error(`tsconfig-flags: wrote nothing, ${RECORD} is as it was: ${(error as Error).message.replaceAll("\n", " ")}`);
     process.exit(2);
   }
 }
