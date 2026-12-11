@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   BOT, LEDGER_LABEL, MAX_TESTS_A_RUN, OWNER_LABEL, accepted, commentBody, hostType, issueBody, issueByTest, issueMark, jobRerunSightings, keyOf, logSightings, missing,
-  openedAndLinked, owned, queueIssueSightings, ranTests, reportBody, sightingsIn, sightingsOf, soakDays, staleItems, weekGroups, type LedgerIssue, type Origin, type Sighting,
+  fixedAt, heldByLane, openedAndLinked, owned, queueIssueSightings, ranTests, reportBody, sightingsIn, sightingsOf, soakDays, staleItems, toFix, weekGroups, type LedgerIssue, type Origin, type Sighting,
 } from "./flake-ledger.ts";
 import { mergeRecords } from "./flake-runs.ts";
 import { flakeRecord } from "./queue-flakes.ts";
@@ -16,6 +16,83 @@ const issue = (number: number, test: string, state: "open" | "closed" = "open", 
   user: { login: options.by ?? BOT }, labels: (options.labels ?? [LEDGER_LABEL]).map((name) => ({ name })),
 });
 const bot = (body: string) => ({ body, user: { login: BOT } });
+
+describe("the flaky tests to fix", () => {
+  const now = Date.parse(AT);
+  const daysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  const queued = (test: string, at: string): Sighting => ({ ...sighting(test, 9, at), event: "merge_group" });
+
+  it("are those seen twice in a week, or once in a merge queue run, most seen first, with their issue, owner and whether a lane took them", () => {
+    const sightings = [
+      sighting("scripts/twice.test.ts", 1, daysAgo(1)), sighting("scripts/twice.test.ts", 2, daysAgo(6)),
+      queued("scripts/queue.test.ts", daysAgo(2)),
+      // folded in from pr-merge's flakes.log, which held merge queue runs only
+      { ...sighting("scripts/log.test.ts", 3, daysAgo(3)), event: null, source: "pr-merge-log" as const },
+      sighting("scripts/once.test.ts", 4, daysAgo(1)),
+      // twice, but the first is older than the week
+      sighting("scripts/old.test.ts", 5, daysAgo(8)), sighting("scripts/old.test.ts", 6, daysAgo(1)),
+    ];
+    const issues = [issue(41, "scripts/twice.test.ts", "open", { labels: [LEDGER_LABEL, OWNER_LABEL] }), issue(42, "scripts/queue.test.ts", "closed", { labels: [LEDGER_LABEL, OWNER_LABEL] })];
+    expect(toFix(sightings, issues, now)).toEqual([
+      { test: "scripts/twice.test.ts", issue: 41, sightings: 2, inQueue: 0, owner: OWNER_LABEL, taken: true, fixedAt: null },
+      { test: "scripts/log.test.ts", issue: null, sightings: 1, inQueue: 1, owner: "-", taken: false, fixedAt: null },
+      { test: "scripts/queue.test.ts", issue: 42, sightings: 1, inQueue: 1, owner: OWNER_LABEL, taken: false, fixedAt: null },
+    ]);
+  });
+
+  it("count no sighting dated after the report's moment", () => {
+    const later = new Date(now + 3_600_000).toISOString();
+    expect(toFix([sighting("scripts/a.test.ts", 1, daysAgo(1)), sighting("scripts/a.test.ts", 2, later)], [], now)).toEqual([]);
+    expect(weekGroups([sighting("scripts/a.test.ts", 1, daysAgo(1)), sighting("scripts/a.test.ts", 2, later)], daysAgo(7), AT).byTest.map(({ sightings }) => sightings)).toEqual([1]);
+    // GitHub's whole seconds against a clock's milliseconds: the instant counts, not the text
+    expect(weekGroups([sighting("scripts/a.test.ts", 1, "2026-12-10T12:00:00Z")], daysAgo(7), "2026-12-10T12:00:00.500Z").byTest).toHaveLength(1);
+  });
+
+  it("take an open issue for a lane's only when someone other than the workflow reopened it last", () => {
+    const reopened = (login: string, at: string) => ({ event: "reopened", created_at: at, actor: { login } });
+    expect(heldByLane([reopened("a-lane", daysAgo(2))])).toBe(true);
+    expect(heldByLane([reopened("a-lane", daysAgo(3)), reopened(BOT, daysAgo(1))])).toBe(false);
+    expect(heldByLane([])).toBe(false);
+    // a reopening that names no one cannot be told: no one's claim, and not closed either
+    expect(heldByLane([{ event: "reopened", created_at: daysAgo(1), actor: null }])).toBeNull();
+  });
+
+  it("mark a test whose fix merged with no sighting since as fixed, watching; one seen after its fix is still to fix", () => {
+    const sightings = [queued("scripts/fixed.test.ts", daysAgo(3)), queued("scripts/again.test.ts", daysAgo(3)), queued("scripts/again.test.ts", daysAgo(1))];
+    const issues = [issue(41, "scripts/fixed.test.ts", "closed"), issue(42, "scripts/again.test.ts", "closed")];
+    const fixes = new Map([[41, daysAgo(2)], [42, daysAgo(2)]]);
+    expect(toFix(sightings, issues, now, fixes).map(({ test, fixedAt }) => [test, fixedAt])).toEqual([["scripts/again.test.ts", null], ["scripts/fixed.test.ts", daysAgo(2)]]);
+  });
+
+  it("take a test's fix from the latest pull request of the repository that referred to its issue and merged", () => {
+    const ref = (repo: string, merged: string | null, open = false) => ({ event: "cross-referenced", created_at: AT, source: { issue: { state: open ? "open" : "closed", repository_url: `https://api.github.com/repos/${repo}`, pull_request: { merged_at: merged } } } });
+    expect(fixedAt([ref(REPO, "2026-12-08T00:00:00Z"), ref(REPO, "2026-12-09T00:00:00Z"), ref(REPO, null, true), ref("x/y", "2026-12-10T00:00:00Z")], REPO)).toBe("2026-12-09T00:00:00Z");
+    expect(fixedAt([ref(REPO, null, true)], REPO)).toBeNull();
+  });
+
+  it("head the daily report", () => {
+    const body = reportBody([], weekGroups([], AT), REPO, 7, AT, [], [
+      { test: "scripts/a.test.ts", issue: 41, sightings: 2, inQueue: 1, owner: OWNER_LABEL, taken: false, fixedAt: null },
+      { test: "scripts/b.test.ts", issue: 42, sightings: 1, inQueue: 1, owner: OWNER_LABEL, taken: false, fixedAt: "2026-12-09T00:00:00Z" },
+    ]);
+    expect(body.indexOf("### Flaky tests to fix: 1")).toBeLessThan(body.indexOf("### Fixed, watching: 1"));
+    expect(body.indexOf("### Fixed, watching: 1")).toBeLessThan(body.indexOf("### Taken flakes older than"));
+    expect(body).toContain(`| [#42](https://github.com/${REPO}/issues/42) | \`scripts/b.test.ts\` | 1 | 2026-12-09T00:00:00Z |`);
+    expect(body).toContain(`| [#41](https://github.com/${REPO}/issues/41) | \`scripts/a.test.ts\` | 2 | 1 | \`${OWNER_LABEL}\` | no |`);
+    expect(reportBody([], weekGroups([], AT), REPO, 7, AT, [], [], [43, 44])).toContain("Whether a fix merged could not be read for #43, #44");
+    const many = reportBody([], weekGroups([], AT), REPO, 7, AT, [], [], Array.from({ length: 10_000 }, (_, n) => 10_000 + n));
+    expect(many).toContain("#10019 and 9980 more: listed here");
+    expect(many.length).toBeLessThan(60_000);
+    expect(reportBody([], weekGroups([], AT), REPO, 7, AT, [], [], [], [45])).toContain("Who holds #45 could not be read");
+  });
+
+  it("say how many fixed tests a long report leaves out", () => {
+    const watched = Array.from({ length: 2000 }, (_, n) => ({ test: `scripts/t${n}.test.ts`, issue: n + 1, sightings: 1, inQueue: 1, owner: OWNER_LABEL, taken: false, fixedAt: "2026-12-09T00:00:00Z" }));
+    const body = reportBody([], weekGroups([], AT), REPO, 7, AT, [], watched);
+    expect(body).toContain("### Fixed, watching: 2000");
+    expect(body).toMatch(/\n\d+ more\.\n/);
+  });
+});
 
 describe("host types", () => {
   it("names the machine each kind of runner runs on", () => {
@@ -153,12 +230,12 @@ describe("the reports", () => {
       { issue: issue(44, "scripts/d.test.ts", "closed"), openedAt: "2026-12-01T00:00:00Z", linked: false },
     ], now);
     expect(items).toEqual([{ number: 41, test: "scripts/a.test.ts", openedAt: "2026-12-01T00:00:00Z", owner: OWNER_LABEL }]);
-    expect(reportBody(items, weekGroups([], AT), REPO, 7, AT)).toContain("### Open flakes older than 72 hours with no linked pull request: 1");
+    expect(reportBody(items, weekGroups([], AT), REPO, 7, AT)).toContain("### Taken flakes older than 72 hours with no linked pull request: 1");
     const huge = Array.from({ length: 2000 }, (_, n) => ({ number: n, test: `scripts/${"x".repeat(150)}${n}.test.ts`, openedAt: AT, owner: OWNER_LABEL }));
     const wide = weekGroups(huge.map((item) => ({ ...sighting(item.test), hostType: `host-${item.number % 9}` })), "2026-12-01T00:00:00Z");
     const body = reportBody(huge, wide, REPO, 7, AT);
     expect(body.length).toBeLessThanOrEqual(60_000);
-    expect(body).toContain("Open flakes older than 72 hours with no linked pull request: 2000");
+    expect(body).toContain("Taken flakes older than 72 hours with no linked pull request: 2000");
   });
 });
 
@@ -180,6 +257,33 @@ describe("the soak's runs", () => {
       [2, [at("Soak (unit)", "failure", 1), at("Soak (unit)", "success", 2)]]]);
     expect(ranTests([{ id: 1, created_at: "2026-12-10T01:00:00Z" }, { id: 2, created_at: "2026-12-10T02:00:00Z" }], jobs).map(({ conclusion }) => conclusion)).toEqual(["failure", "success"]);
   });
+
+  it("call a run cancelled for the merge queue cancelled, not failed, unless a part of it failed; one that never started is no run", () => {
+    const job = (name: string, conclusion: string, started = true) => ({ name, conclusion, started_at: started ? "2026-12-10T01:01:00Z" : null });
+    const jobs = new Map([
+      [1, [job("Soak (unit)", "success"), job("Soak (integration 1)", "cancelled")]],
+      [2, [job("Soak (unit)", "failure"), job("Soak (integration 1)", "cancelled")]],
+      // one part done, the rest cancelled before they started: not a finished run
+      [3, [job("Soak (unit)", "success"), job("Soak (browser 1)", "cancelled", false), job("Soak (browser 2)", "cancelled", false)]],
+      [4, [job("Admit the soak", "success"), job("Soak (unit)", "cancelled", false)]],
+    ]);
+    const runs = [1, 2, 3, 4].map((id) => ({ id, created_at: `2026-12-10T0${id}:00:00Z` }));
+    expect(ranTests(runs, jobs).map(({ conclusion }) => conclusion)).toEqual(["cancelled", "failure", "cancelled"]);
+  });
+
+  it("take a cancelled attempt's own word when the parts it never started are not listed, but not a later attempt's for an earlier one", () => {
+    const at = (conclusion: string, attempt: number, started = true) => ({ name: "Soak (unit)", conclusion, started_at: started ? "2026-12-10T01:01:00Z" : null, run_attempt: attempt });
+    // the same listed parts: attempt 1 ran one part; attempt 2 was refused (its parts skipped), the run's conclusion is its own
+    const listed = [at("success", 1), at("skipped", 2, false)];
+    const jobs = new Map([[1, [at("success", 1)]], [2, listed], [3, listed]]);
+    expect(ranTests([
+      { id: 1, created_at: "2026-12-10T01:00:00Z", run_attempt: 1, conclusion: "cancelled" },
+      // attempt 1 finished, then was run again and refused: still a finished run
+      { id: 2, created_at: "2026-12-10T02:00:00Z", run_attempt: 2, conclusion: "cancelled", attempts: new Map([[1, "success"]]) },
+      // attempt 1 was cancelled, then run again and refused: still cancelled
+      { id: 3, created_at: "2026-12-10T03:00:00Z", run_attempt: 2, conclusion: "cancelled", attempts: new Map([[1, "cancelled"]]) },
+    ], jobs).map(({ conclusion }) => conclusion)).toEqual(["cancelled", "success", "cancelled"]);
+  });
 });
 
 describe("the soak's numbers", () => {
@@ -188,14 +292,17 @@ describe("the soak's numbers", () => {
     const runs = [
       { created_at: "2026-12-10T01:00:00Z", conclusion: "success" }, { created_at: "2026-12-10T05:00:00Z", conclusion: "failure" },
       { created_at: "2026-12-11T01:00:00Z", conclusion: "success" }, { created_at: "2026-12-11T11:00:00Z", conclusion: null },
+      { created_at: "2026-12-11T06:00:00Z", conclusion: "cancelled" },
     ];
     const soak = (test: string, at: string): Sighting => ({ ...sighting(test, 1, at), source: "soak" });
     const list = [soak("scripts/new.test.ts", "2026-12-10T05:10:00Z"), soak("scripts/new.test.ts", "2026-12-11T01:10:00Z"), sighting("scripts/old.test.ts", 1, "2026-12-10T00:00:00Z"), soak("scripts/old.test.ts", "2026-12-11T01:20:00Z")];
     expect(soakDays(runs, list, 2, now)).toEqual([
-      { day: "2026-12-10", runs: 2, failedRuns: 1, newFlakes: 1 },
-      { day: "2026-12-11", runs: 1, failedRuns: 0, newFlakes: 0 },
+      { day: "2026-12-10", runs: 2, failedRuns: 1, cancelledRuns: 0, newFlakes: 1 },
+      { day: "2026-12-11", runs: 1, failedRuns: 0, cancelledRuns: 1, newFlakes: 0 },
     ]);
-    expect(reportBody([], weekGroups([], AT), "o/r", 7, AT, soakDays(runs, list, 2, now))).toContain("| 2026-12-10 | 2 | 1 | 1 |");
+    const body = reportBody([], weekGroups([], AT), "o/r", 7, AT, soakDays(runs, list, 2, now));
+    expect(body).toContain("| 2026-12-10 | 2 | 1 | 0 | 1 |");
+    expect(body).toContain("| 2026-12-11 | 1 | 0 | 1 | 0 |");
   });
 });
 
