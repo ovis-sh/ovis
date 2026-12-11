@@ -41,7 +41,7 @@ export type ServerOptions = {
   /** the PC's own Tailscale login, for the identity check; tests set it, otherwise `tailscale status` says */
   tailscaleOwner?: string | null;
   /** the operator declares `tailscale serve` as this install's only ingress; OVIS_TAILSCALE_SERVE_ONLY=1 says the same */
-  tailscaleServeOnly?: boolean | undefined;
+  tailscaleServeOnly?: boolean;
   /** the tailnet identity behind the access check; unset, the tailscale CLI says. Tests pass one with their own status reader. */
   tailnet?: TailnetIdentitySource;
   /** the tailscale CLI the own window's Tailscale controls run; unset, the one this PC has (tailscaleBinary). Tests pass a fake. */
@@ -104,7 +104,7 @@ export type ServerOptions = {
   pushLoopbackHttp?: boolean;
   desktopActivity?: boolean;
   /** Step 2 defaults to on unless OVIS_ACCOUNT_OPENS_ALL=0; screen proof (apps/host/account/local-confirm.ts) exists only with it. */
-  accountOpensAll?: boolean | undefined;
+  accountOpensAll?: boolean;
   /** the platform the key confirm is decided by; tests name another than this machine's */
   platform?: NodeJS.Platform;
   /** the desktop app's end of the desktop-owner channel (`takeDesktopOwnerFd`); used only with `accountOpensAll` */

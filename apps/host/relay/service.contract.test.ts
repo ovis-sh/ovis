@@ -92,7 +92,7 @@ async function fixture(serveOnly?: boolean, options: Partial<RelayServiceOptions
   const account = new FakeAccountService();
   const accountService = { url: "https://account.fixture.test", fetch: (request: Request) => account.fetch(request) };
   let app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null, accountOpensAll: false,
-    sidecar: false, tailscaleServeOnly: serveOnly, accountService, ...appOptions, relay: service });
+    sidecar: false, ...(serveOnly === undefined ? {} : { tailscaleServeOnly: serveOnly }), accountService, ...appOptions, relay: service });
   cleanup.push(async () => { await service.shutdown(); await app.stop(); });
   return {
     stateDir,

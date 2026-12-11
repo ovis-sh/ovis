@@ -9,7 +9,7 @@ afterEach(async () => { for (const fixture of fixtures.splice(0)) await fixture.
 
 const welcomeFeatures = (flag: string | undefined, offered: readonly string[]) =>
   withEnv({ [OVIS_ACCOUNT_OPENS_ALL]: flag }, async () => {
-    const f = relayFixture(false, { accountOpensAll: undefined });
+    const f = relayFixture(false);
     if (flag !== "0") f.app.context.services.devices.bindByService("acct_hello");
     fixtures.push(f);
     const link = await relayConnection(f);
