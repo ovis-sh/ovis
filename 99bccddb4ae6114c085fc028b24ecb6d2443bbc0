@@ -1,0 +1,117 @@
+Red and green on winvm (recorded 2026-12-11; no commit rewritten): the Windows tests with this commit's product code and with its parent's (red.patch: remote-host.ts and bridge.ts reverted), each normally and with PowerShell 7's modules first on PSModulePath; plus the proof script. The probe that chose the API: == 1 Windows PowerShell 5.1, a clean environment
+PS 5.1.26100.9711 Desktop
+OK  Get-Item
+OK  Get-Acl
+OK  [IO.Directory]::GetAccessControl
+OK  [IO.File]::GetAccessControl
+OK  DirectoryInfo.GetAccessControl()
+OK  FileInfo.GetAccessControl()
+OK  FileStream.GetAccessControl()
+ERR [IO.FileSystemAclExtensions]::GetAccessControl(dir) :: [IO.FileSystemAclExtensions] ������ ã�� �� �����ϴ�.
+ERR [IO.FileSystemAclExtensions]::GetAccessControl(stream) :: [IO.FileSystemAclExtensions] ������ ã�� �� �����ϴ�.
+OK  DirectoryInfo.SetAccessControl(same)
+OK  [IO.Directory]::SetAccessControl(same)
+ERR [IO.FileSystemAclExtensions]::SetAccessControl(dir) :: [IO.FileSystemAclExtensions] ������ ã�� �� �����ϴ�.
+== 2 Windows PowerShell 5.1 started from pwsh (as a hosted runner's pwsh step)
+PS 5.1.26100.9711 Desktop
+OK  Get-Item
+OK  Get-Acl
+OK  [IO.Directory]::GetAccessControl
+OK  [IO.File]::GetAccessControl
+OK  DirectoryInfo.GetAccessControl()
+OK  FileInfo.GetAccessControl()
+OK  FileStream.GetAccessControl()
+ERR [IO.FileSystemAclExtensions]::GetAccessControl(dir) :: [IO.FileSystemAclExtensions] ������ ã�� �� �����ϴ�.
+ERR [IO.FileSystemAclExtensions]::GetAccessControl(stream) :: [IO.FileSystemAclExtensions] ������ ã�� �� �����ϴ�.
+OK  DirectoryInfo.SetAccessControl(same)
+OK  [IO.Directory]::SetAccessControl(same)
+ERR [IO.FileSystemAclExtensions]::SetAccessControl(dir) :: [IO.FileSystemAclExtensions] ������ ã�� �� �����ϴ�.
+== 3 PowerShell 7 itself
+PS 7.6.9 Core
+OK  Get-Item
+OK  Get-Acl
+ERR [IO.Directory]::GetAccessControl :: �޼��� ȣ�⿡ �����߽��ϴ�. [System.IO.Directory]�� 'GetAccessControl'(��)��� �޼��尡 �����ϴ�.
+ERR [IO.File]::GetAccessControl :: �޼��� ȣ�⿡ �����߽��ϴ�. [System.IO.File]�� 'GetAccessControl'(��)��� �޼��尡 �����ϴ�.
+ERR DirectoryInfo.GetAccessControl() :: �޼��� ȣ�⿡ �����߽��ϴ�. [System.IO.DirectoryInfo]�� 'GetAccessControl'(��)��� �޼��尡 �����ϴ�.
+ERR FileInfo.GetAccessControl() :: �޼��� ȣ�⿡ �����߽��ϴ�. [System.IO.FileInfo]�� 'GetAccessControl'(��)��� �޼��尡 �����ϴ�.
+ERR FileStream.GetAccessControl() :: �޼��� ȣ�⿡ �����߽��ϴ�. [System.IO.FileStream]�� 'GetAccessControl'(��)��� �޼��尡 �����ϴ�.
+OK  [IO.FileSystemAclExtensions]::GetAccessControl(dir)
+OK  [IO.FileSystemAclExtensions]::GetAccessControl(stream)
+ERR DirectoryInfo.SetAccessControl(same) :: �޼��� ȣ�⿡ �����߽��ϴ�. [System.IO.DirectoryInfo]�� 'GetAccessControl'(��)��� �޼��尡 �����ϴ�.
+ERR [IO.Directory]::SetAccessControl(same) :: �޼��� ȣ�⿡ �����߽��ϴ�. [System.IO.Directory]�� 'GetAccessControl'(��)��� �޼��尡 �����ϴ�.
+OK  [IO.FileSystemAclExtensions]::SetAccessControl(dir)
+== 4 Windows PowerShell 5.1 with a broken Microsoft.PowerShell.Security first on PSModulePath
+PS 5.1.26100.9711 Desktop
+OK  Get-Item
+OK  Get-Acl
+OK  [IO.Directory]::GetAccessControl
+OK  [IO.File]::GetAccessControl
+OK  DirectoryInfo.GetAccessControl()
+OK  FileInfo.GetAccessControl()
+OK  FileStream.GetAccessControl()
+ERR [IO.FileSystemAclExtensions]::GetAccessControl(dir) :: [IO.FileSystemAclExtensions] ������ ã�� �� �����ϴ�.
+ERR [IO.FileSystemAclExtensions]::GetAccessControl(stream) :: [IO.FileSystemAclExtensions] ������ ã�� �� �����ϴ�.
+OK  DirectoryInfo.SetAccessControl(same)
+OK  [IO.Directory]::SetAccessControl(same)
+ERR [IO.FileSystemAclExtensions]::SetAccessControl(dir) :: [IO.FileSystemAclExtensions] ������ ã�� �� �����ϴ�.
+
+--- winvm round
+INSTALL-EXIT 0
+sshd {"pid":7428,"port":61528}
+client {"client":{"ssh":"C:\\Windows\\System32\\OpenSSH\\ssh.exe","sftp":"C:\\Windows\\System32\\OpenSSH\\sftp.exe","keygen":"C:\\Windows\\System32\\OpenSSH\\ssh-keygen.exe"},"saysReady":false}
+CHANNEL {"plainPort":401,"openMs":522,"withToken":200,"withoutToken":401,"perRequestMs":58}
+SQUATTER [{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true}]
+CARRIER {"status":200,"sawHello":true,"sawToken":false,"sawBearer":false}
+REGISTRY-STRICT {"dacl":"protected=True S-1-5-18,S-1-5-32-544,S-1-5-21-1984017245-3788309751-3046433628-1000","safe":"read 1","userAce":"This PC's bridge registration at C:\\Users\\devswha\\AppData\\Local\\Temp\\ovis-profile-By0vy4\\.ovis\\bridges is a link, or other users could change it, so Ovis d…
+MIGRATION {"registered":true,"strictInNewFolder":true,"oldEntryReplaced":true,"sameContent":true,"readByApp":"read 1"}
+cleanup "profile removed"
+REAL-PROFILE {"inspected":"win32-x64"}
+CMD-SHELL {"defaultShell":"cmd.exe","shell":"C:WINDOWSsystem32cmd.exe","inspected":"win32-x64","overLimit":"failed: �������� �ʹ� ��ϴ�?"}
+cleanup {"defaultShellRestored":"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"}
+sshd-stopped 7428
+WINVM-PROOF PASS
+SCRIPT-EXIT 0
+== GREEN windows tests: Security module|another account may read|creates the bridges' folder with a DACL|writes the Windows bridge launcher|own profile folder|replaces every entry|junction, creating nothing|6427|rule the app reads them with|only of the sockets asked for
+
+(pass) reads this account's own profile folder as Windows sets it, read-only entries included, and refuses a write right for another SID [3106.26ms]
+(pass) reads the old folder's registrations only as regular files, 16 KiB and a byte at most each, and only of the sockets asked for [607.39ms]
+(pass) starts a bridge only into a bridges folder of the account's own, writing nothing into one that is not (#6427) [2623.41ms]
+(pass) holds the profile folder and ~\.ovis to the rule the app reads them with, creating nothing below one another account may change [2354.92ms]
+(pass) refuses a ~\.ovis that is a junction, creating nothing where it points [614.08ms]
+(pass) replaces every entry of a bridges folder that was there before, an extra read entry another account would inherit included [2365.04ms]
+(pass) reads a registry whose Windows PowerShell cannot load the Security module (a PowerShell 7 module path first) [2551.04ms]
+(pass) refuses a bridges folder or a registration another account may read [4216.56ms]
+(pass) creates the bridges' folder with a DACL of this account, SYSTEM and Administrators alone, inheritance removed [1136.73ms]
+(pass) writes the Windows bridge launcher and reads startup status with migration junction=false [6908.64ms]
+(pass) writes the Windows bridge launcher and reads startup status with migration junction=true [8027.85ms]
+ 11 pass
+ 0 fail
+== GREEN again with PowerShell 7's modules first on PSModulePath (a hosted runner's condition)
+ 27 pass
+ 0 fail
+== RED windows tests on the parent's product code (apply 0)
+(pass) reads this account's own profile folder as Windows sets it, read-only entries included, and refuses a write right for another SID [3622.53ms]
+(pass) reads the old folder's registrations only as regular files, 16 KiB and a byte at most each, and only of the sockets asked for [546.28ms]
+(pass) starts a bridge only into a bridges folder of the account's own, writing nothing into one that is not (#6427) [3223.01ms]
+(pass) holds the profile folder and ~\.ovis to the rule the app reads them with, creating nothing below one another account may change [3175.25ms]
+(pass) refuses a ~\.ovis that is a junction, creating nothing where it points [1103.65ms]
+(pass) replaces every entry of a bridges folder that was there before, an extra read entry another account would inherit included [2274.16ms]
+452 |     const found = await windowsHost.descriptors({ runPowerShell: run } as unknown as SshConnection).then((list) => list.length, (error: Error) => error.message);
+error: expect(received).toBe(expected)
+Expected: 1
+Received: "This PC's bridge registration at C:\\Users\\devswha\\AppData\\Local\\Temp\\ovis-bridge-nosecurity-6EkCfK is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on C:\\Users\\devswha\\AppData\\Local\\Temp\\ovis-bridge-nosecurity-6EkCfK: owned by you, not w…
+(fail) reads a registry whose Windows PowerShell cannot load the Security module (a PowerShell 7 module path first) [2253.40ms]
+(pass) refuses a bridges folder or a registration another account may read [5697.37ms]
+(pass) creates the bridges' folder with a DACL of this account, SYSTEM and Administrators alone, inheritance removed [2152.77ms]
+(pass) writes the Windows bridge launcher and reads startup status with migration junction=false [8949.97ms]
+(pass) writes the Windows bridge launcher and reads startup status with migration junction=true [8498.66ms]
+ 10 pass
+ 1 fail
+== RED again with PowerShell 7's modules first on PSModulePath
+(fail) reads a registry whose Windows PowerShell cannot load the Security module (a PowerShell 7 module path first) [2669.70ms]
+(fail) reads a registry whose Windows PowerShell cannot load the Security module (a PowerShell 7 module path first) [2669.70ms]
+ 26 pass
+ 1 fail
+CLONE-REMOVED True C:\Users\devswha\AppData\Local\Temp\ovis-proof-c82be1b4
+
+EXIT 1
