@@ -698,7 +698,8 @@ it("keeps no key or tunnel of a relay PC whose tunnel failed, or that was listed
 it("leaves no PC, key or open tunnel behind when a relay PC's registration cannot be saved", async () => {
   const { manager, dir } = makeManager({ relaySocket: closingRelay().socket });
   const { tunnels } = standIns();
-  mkdirSync(join(dir, "machines.json"));
+  // the relay PC's own file, so the write that fails is relay-pcs.json and not machines.json, which is written first
+  mkdirSync(join(dir, "relay-pcs.json"));
   const pc = pcEntry();
   let events = 0;
   manager.subscribe((event) => { if (event.type === "machines" && event.machines.some((machine) => machine.kind === "relay")) events++; });
@@ -805,7 +806,14 @@ it("adds a PC whose comparison its member allowed, and lets go of the key held f
 function reachedJob(manager: MachineManager, take: () => Promise<unknown>) {
   const target = pcEntry();
   const ssh = { live: true, connected() { return ssh.live; }, close() {} };
-  const channel = { open: true, closed: 0, take, inspect: async () => null as unknown, close: async () => { channel.closed++; channel.open = false; } };
+  // open as AccountAddChannel reads it: closed once closed, or once the SSH connection it runs over ends
+  let isOpen = true;
+  const channel = {
+    closed: 0, take, inspect: async () => null as unknown,
+    get open() { return isOpen && ssh.connected(); },
+    set open(value: boolean) { isOpen = value; },
+    close: async () => { channel.closed++; isOpen = false; },
+  };
   const runtime = inside(manager).runtime({ id: randomUUID(), name: "Box", kind: "ssh", enabled: false, state: "connected", error: null, snapshot: null });
   runtime.ssh = ssh as unknown as SshConnection;
   inside(manager).machines.set(runtime.machine.id, runtime);
@@ -870,11 +878,15 @@ it("asks a PC whose take got no answer once more, on its own forward, and believ
     const result = await manager.accountTake(job.id, job.target.server_id, "acct_1").then((taken) => taken.unanswered ? "unanswered" : "taken", (error: unknown) => (error as { code: string }).code);
     expect([said, result, asked.at(-1)?.closed]).toEqual([said, expected, 1]);
   }
-  // a connection that ended is not asked
-  const gone = reachedJob(manager, lost);
-  gone.ssh.live = false;
-  word = wordOf(gone.target, "acct_1");
+  // a connection that ended before the take sends no take
+  const ended = reachedJob(manager, async () => { throw new Error("no take is sent"); });
+  ended.ssh.live = false;
+  word = wordOf(ended.target, "acct_1");
   const before = asked.length;
+  expect(await codeOf(manager.accountTake(ended.id, ended.target.server_id, "acct_1"))).toBe("disconnected");
+  // a connection that ends while the take waits is not asked again
+  const gone: ReturnType<typeof reachedJob> = reachedJob(manager, async () => { gone.ssh.live = false; throw new Error("connection dropped"); });
+  word = wordOf(gone.target, "acct_1");
   expect(await codeOf(manager.accountTake(gone.id, gone.target.server_id, "acct_1"))).toBe("take_unanswered");
   expect(asked).toHaveLength(before);
 });
