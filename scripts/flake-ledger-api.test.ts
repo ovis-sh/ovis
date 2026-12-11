@@ -72,11 +72,11 @@ const owned = (gh: FakeGitHub, number: number, test: string, by = BOT): LedgerIs
 };
 
 describe("recording sightings", () => {
-  it("opens one issue with both labels for a new test, puts its first sighting on it, and writes nothing more when recorded again", async () => {
+  it("opens one issue with both labels for a new test and closes it at once, puts its first sighting on it, and writes nothing more when recorded again", async () => {
     const gh = new FakeGitHub();
     const one = sighting("scripts/a.test.ts");
     expect(await record(REPO, [one], { dryRun: false, cap: 20 }, quiet, gh.api)).toBe(0);
-    expect(gh.issues.map(({ number, labels }) => [number, labels.map(({ name }) => name)])).toEqual([[100, [LEDGER_LABEL, OWNER_LABEL]]]);
+    expect(gh.issues.map(({ number, labels, state }) => [number, labels.map(({ name }) => name), state])).toEqual([[100, [LEDGER_LABEL, OWNER_LABEL], "closed"]]);
     expect(sightingsIn(gh.comments.get(100)!, "scripts/a.test.ts")).toEqual([one]);
     const writes = gh.writes.length;
     expect(await record(REPO, [one], { dryRun: false, cap: 20 }, quiet, gh.api)).toBe(0);
@@ -90,7 +90,7 @@ describe("recording sightings", () => {
     expect(gh.comments.get(100)?.length).toBe(1);
   });
 
-  it("keeps the oldest of twin issues, closes a newer open one an earlier run left, and comments on the oldest", async () => {
+  it("keeps the oldest of twin issues, closes a newer one an earlier run left, and comments on the oldest", async () => {
     const gh = new FakeGitHub();
     owned(gh, 41, "scripts/a.test.ts");
     owned(gh, 45, "scripts/a.test.ts");
@@ -151,21 +151,25 @@ describe("recording sightings", () => {
     expect(gh.comments.get(100)!.length).toBe(2);
   });
 
-  it("writes no sighting on an issue it could not reopen, so that a replay reopens it and writes it then", async () => {
+  it("writes a sighting on a closed issue and leaves it closed; one a lane took (open) stays open", async () => {
     const gh = new FakeGitHub();
     Object.assign(owned(gh, 41, "scripts/a.test.ts"), { state: "closed" });
-    const api: Api = async (args, options) => { if (args.includes("PATCH")) throw new Error("HTTP 502"); return gh.api(args, options); };
-    expect(await record(REPO, [sighting("scripts/a.test.ts")], { dryRun: false, cap: 20 }, quiet, api)).toBe(1);
-    expect(gh.comments.has(41)).toBe(false);
-    await record(REPO, [sighting("scripts/a.test.ts")], { dryRun: false, cap: 20 }, quiet, gh.api);
-    expect([gh.issues[0]!.state, gh.comments.get(41)?.length]).toEqual(["open", 1]);
+    owned(gh, 42, "scripts/b.test.ts");
+    expect(await record(REPO, [sighting("scripts/a.test.ts"), sighting("scripts/b.test.ts")], { dryRun: false, cap: 20 }, quiet, gh.api)).toBe(0);
+    expect(gh.issues.map(({ number, state }) => [number, state])).toEqual([[41, "closed"], [42, "open"]]);
+    expect([gh.comments.get(41)?.length, gh.comments.get(42)?.length]).toEqual([1, 1]);
+    expect(gh.writes.some((args) => args.includes("PATCH"))).toBe(false);
   });
 
-  it("reopens a closed issue seen again", async () => {
+  it("closes a newer twin already closed only once: a twin marked as such is none again", async () => {
     const gh = new FakeGitHub();
     Object.assign(owned(gh, 41, "scripts/a.test.ts"), { state: "closed" });
+    Object.assign(owned(gh, 45, "scripts/a.test.ts"), { state: "closed" });
     await record(REPO, [sighting("scripts/a.test.ts")], { dryRun: false, cap: 20 }, quiet, gh.api);
-    expect(gh.issues[0]!.state).toBe("open");
+    expect(gh.issues.find(({ number }) => number === 45)?.body).toContain("Opened at the same time as #41");
+    const writes = gh.writes.length;
+    await record(REPO, [sighting("scripts/a.test.ts")], { dryRun: false, cap: 20 }, quiet, gh.api);
+    expect(gh.writes.length).toBe(writes);
   });
 });
 
