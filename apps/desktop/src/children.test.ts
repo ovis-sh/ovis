@@ -280,6 +280,22 @@ describe("installCore", () => {
     expect(readFileSync(join(root, "data", "bin", "ran"), "utf8")).toBe(`update --from ${bundled}\n`);
     log.end();
   });
+
+  it.skipIf(!posix)("leaves a core on hc's default session as it runs: no hc update --from, which would restart it", async () => {
+    const root = tempDir();
+    const bundled = fakeHc(join(root, "bundle"), "0.1.18");
+    const installed = fakeHc(join(root, "data", "bin"), "0.1.17");
+    const socket = join(root, "hc.sock");
+    const core = Bun.listen({ unix: socket, socket: { data() {} } });
+    const log = openLog(join(root, "ovis.log"));
+    try {
+      expect(await installCore(bundled, join(root, "data", "bin"), { ...process.env, HC_SESSION: "default", HC_SOCKET: socket }, log)).toBe(installed);
+      expect(existsSync(join(root, "data", "bin", "ran"))).toBe(false);
+    } finally {
+      core.stop(true);
+      log.end();
+    }
+  });
 });
 
 describe("installCore after a rollback", () => {

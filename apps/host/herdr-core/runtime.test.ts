@@ -3,11 +3,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findHc } from "./discovery.ts";
-import { coreConnection, coreHistoryBudget, HC_MOVED, hcBin, hcRecovery, type RuntimeAgents, startRuntime } from "./runtime.ts";
+import { coreConnection, coreEnvironmentSettled, coreHistoryBudget, HC_MOVED, hcBin, hcRecovery, type RuntimeAgents, startRuntime } from "./runtime.ts";
 import { capabilities, HERDR, HERDR_CORE } from "../runtime/capabilities.ts";
 import { socketAddress } from "../herdr/legacy/socket.ts";
 import { finishHerdrIdentity } from "../panes/finishes.ts";
-import { FakeHcCore } from "../../../packages/hc/core.fake.ts";
+import { FakeHcCore, FEATURES_0_1_18 } from "../../../packages/hc/core.fake.ts";
 import { holdStateFolder } from "../platform/state-folder.ts";
 
 /** this PC's agents are not read here: herdr-core starts without them */
@@ -447,6 +447,40 @@ it.skipIf(platform === "win32")("names the herdr by the core hc reached: the sam
   expect(await run()).toBe(before);
   await serve(102);
   expect(await run()).not.toBe(before);
+});
+
+it.skipIf(platform === "win32")("restarts no core on hc's default session, as a plugin's or the CLI's server reaches it, NO_COLOR or not", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-hc-default-"));
+  const previous = { HC_SOCKET: process.env["HC_SOCKET"], HC_SESSION: process.env["HC_SESSION"], OVIS_HC_ENV: process.env["OVIS_HC_ENV"] };
+  let core: { close: () => Promise<void> } | null = null;
+  cleanup = async () => {
+    for (const [name, value] of Object.entries(previous)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    await core?.close();
+    rmSync(dir, { recursive: true, force: true });
+  };
+  // an hc whose `connect` is a line to the fake core's socket
+  const bridge = join(dir, "bridge.ts");
+  writeFileSync(bridge, "const socket = await Bun.connect({ unix: process.env.HC_SOCKET!, socket: { data(_, bytes) { process.stdout.write(bytes); }, close() { process.exit(0); } } });\nfor await (const chunk of Bun.stdin.stream()) socket.write(chunk);\nsocket.end();\n");
+  const bin = join(dir, "hc");
+  writeFileSync(bin, `#!/bin/sh\nif [ "$1" = --version ]; then echo 'hc 0.1.23'; exit 0; fi\nexec '${process.execPath}' '${bridge}'\n`, { mode: 0o755 });
+  const socket = join(dir, "hc.sock");
+  // the core hands its terminals an agent's NO_COLOR, which the login (an empty home's /bin/sh) does not set
+  const environment = Buffer.from("PATH=/usr/bin:/bin\0NO_COLOR=1\0").toString("base64");
+  const fake = new FakeHcCore({ pid: process.pid, features: [...FEATURES_0_1_18, "restart_environment"], exec: () => ({ code: 0, ms: 1, stderr: "", stdout: environment, timed_out: false, truncated: false }) });
+  core = await fake.listen(socket);
+  mkdirSync(join(dir, "home"));
+  process.env["OVIS_RUNTIME"] = "herdr-core";
+  process.env["HC_SOCKET"] = socket;
+  delete process.env["HC_SESSION"];
+  process.env["OVIS_HC_ENV"] = JSON.stringify({ HOME: join(dir, "home"), SHELL: "/bin/sh" });
+  const adapter = await startRuntime(join(dir, "state"), noAgents, async () => ({ bin, version: "0.1.23" }));
+  if (!adapter) throw new Error("runtime did not start");
+  try {
+    expect(await coreEnvironmentSettled()).toBe("not-own");
+    expect(fake.calls().map((call) => call.method)).not.toContain("server.restart");
+  } finally {
+    await adapter.stop();
+  }
 });
 
 it.skipIf(platform === "win32")("refuses another user's state directory before changing its mode", async () => {

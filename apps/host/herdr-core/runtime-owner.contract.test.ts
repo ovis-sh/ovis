@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { copyFileSync, mkdirSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
-import { openLog, startCore } from "../../desktop/src/children.ts";
-import { coreOwnerFile, recordCoreOwner } from "../../../packages/hc/core-owner.ts";
 import { coreFolder, IsolatedCore, pidAlive, settle, stoppedCleanly } from "../../../scripts/test-hc.ts";
 import { resetPtyHostForTests } from "../pty/host.ts";
 import { hcVersion } from "./discovery.ts";
@@ -12,16 +10,16 @@ import { coreEnvironmentSettled, type RuntimeAgents, startRuntime } from "./runt
 const noAgents: RuntimeAgents = { adapter: { opencodeTitled: () => [], opencodeRoots: () => [] }, resumeReports: () => null };
 
 /**
- * The desktop app's server (OVIS_HC_BIN its own copy, OVIS_CORE_OWNER the record of the core the app made) reaching a
- * real core that runs with a NO_COLOR its login does not set, which the server's one-time environment fix restarts
- * (`server.restart`). Only the core the app's own start made is restarted; one another client started, from another
- * hc or from the app's own copy, stays as it runs. Linux only: the program a process runs is read from /proc.
+ * A server reaching a real core that runs with a NO_COLOR its login does not set, which the server's one-time
+ * environment fix restarts (`server.restart`). Only the core of the desktop app's own session (`ovis`, at that
+ * session's own socket) is restarted, whoever started it; a core on any other session, or one hc reaches through
+ * HC_SOCKET, stays as it runs. Linux only: the program a process runs is read from /proc.
  */
 const bin = process.env["OVIS_TEST_HC_BIN"];
 const TEST_MS = 60_000;
 
-describe.skipIf(!bin || process.platform !== "linux")("the desktop server's environment fix on a core it reaches", () => {
-  const saved = Object.fromEntries(["OVIS_HC_ENV", "OVIS_HC_BIN", "OVIS_HC_BIN_BUNDLED", "OVIS_CORE_OWNER", "OVIS_RUNTIME", "HERDR_SOCKET", "OVIS_PTY_SIDECAR_BIN"].map((name) => [name, process.env[name]]));
+describe.skipIf(!bin || process.platform !== "linux")("the server's environment fix on a core it reaches", () => {
+  const saved = Object.fromEntries(["OVIS_HC_ENV", "OVIS_HC_BIN", "OVIS_RUNTIME", "HERDR_SOCKET", "OVIS_PTY_SIDECAR_BIN"].map((name) => [name, process.env[name]]));
   const cores: IsolatedCore[] = [];
 
   afterEach(async () => {
@@ -30,27 +28,18 @@ describe.skipIf(!bin || process.platform !== "linux")("the desktop server's envi
     for (const core of cores.splice(0)) expect(stoppedCleanly(await core.stop())).toBe(true);
   }, TEST_MS);
 
-  /** a core started with an agent's NO_COLOR (by the app's own start, or outside it from another hc or the app's copy), and the desktop server started on it */
-  async function serve(startedBy: "app" | "another hc" | "the app's copy") {
+  /** a core another hc started with an agent's NO_COLOR on `session`, and a server started on it */
+  async function serve(session: "custom" | "ovis" | "ovis through HC_SOCKET") {
     const folder = coreFolder();
-    const { root, env } = folder;
-    mkdirSync(join(root, "app"));
-    const own = join(root, "app", "herdr-core");
-    copyFileSync(bin!, own);
-    const foreign = join(root, "foreign-hc");
-    copyFileSync(bin!, foreign);
-    const coreEnv = { ...env, NO_COLOR: "1" };
-    const owner = coreOwnerFile(join(root, "app"));
-    const core = new IsolatedCore(startedBy === "another hc" ? foreign : own, { root, env: coreEnv });
+    const { root } = folder;
+    mkdirSync(join(root, "run", "herdr-core"), { mode: 0o700 });
+    const env = session === "custom" ? folder.env
+      : { ...folder.env, HC_SESSION: "ovis", ...(session === "ovis" ? { HC_SOCKET: join(root, "run", "herdr-core", "ovis.sock") } : {}) };
+    const hc = join(root, "hc");
+    copyFileSync(bin!, hc);
+    const core = new IsolatedCore(hc, { root, env: { ...env, NO_COLOR: "1" } });
     cores.push(core);
-    if (startedBy === "app") {
-      const log = openLog(join(root, "logs", "ovis.log"));
-      let made: number | null;
-      try { made = await startCore(own, coreEnv, log, 30_000, join(root, "home")); }
-      finally { await new Promise<void>((resolve) => log.end(resolve)); }
-      await core.adopt();
-      if (made === null || !(await recordCoreOwner(owner, made, coreEnv))) throw new Error("the app's start recorded no core");
-    } else await core.start();
+    await core.start();
     const running = async () => {
       const { pid, uptime_ms } = JSON.parse((await core.hc(["server", "status", "--json"])).out) as { pid: number; uptime_ms: number };
       return { pid, uptime_ms, program: readlinkSync(`/proc/${pid}/exe`) };
@@ -58,14 +47,12 @@ describe.skipIf(!bin || process.platform !== "linux")("the desktop server's envi
     const before = await running();
     process.env["OVIS_RUNTIME"] = "herdr-core";
     process.env["OVIS_HC_ENV"] = JSON.stringify({ ...env, SHELL: "/bin/sh" });
-    process.env["OVIS_HC_BIN"] = own;
-    process.env["OVIS_HC_BIN_BUNDLED"] = "1";
-    process.env["OVIS_CORE_OWNER"] = owner;
+    process.env["OVIS_HC_BIN"] = hc;
     process.env["OVIS_PTY_SIDECAR_BIN"] = join(root, "no-pty-host");
     resetPtyHostForTests();
-    const version = await hcVersion(own, process.env, 10_000);
-    if (version === null) throw new Error(`${own} --version named no hc version`);
-    const adapter = await startRuntime(join(root, "ovis-state"), noAgents, async () => ({ bin: own, version }));
+    const version = await hcVersion(hc, process.env, 10_000);
+    if (version === null) throw new Error(`${hc} --version named no hc version`);
+    const adapter = await startRuntime(join(root, "ovis-state"), noAgents, async () => ({ bin: hc, version }));
     if (!adapter) throw new Error("runtime did not start");
     let fix: Awaited<ReturnType<typeof coreEnvironmentSettled>>;
     try {
@@ -78,14 +65,14 @@ describe.skipIf(!bin || process.platform !== "linux")("the desktop server's envi
     return { before, after: await running() };
   }
 
-  it.each(["another hc", "the app's copy"] as const)("leaves a core started outside the app from %s as it runs: the same pid, uptime and program", async (startedBy) => {
-    const { before, after } = await serve(startedBy);
+  it.each(["custom", "ovis through HC_SOCKET"] as const)("leaves a core on the %s session as it runs: the same pid, uptime and program", async (session) => {
+    const { before, after } = await serve(session);
     expect({ pid: after.pid, program: after.program }).toEqual({ pid: before.pid, program: before.program });
     expect(after.uptime_ms).toBeGreaterThanOrEqual(before.uptime_ms);
   }, TEST_MS);
 
-  it("restarts the core the app's own start made with the login's environment", async () => {
-    const { before, after } = await serve("app");
+  it("restarts the core of the app's own session with the login's environment, whoever started it", async () => {
+    const { before, after } = await serve("ovis");
     expect(after.pid).not.toBe(before.pid);
     expect(after.program).toBe(before.program);
   }, TEST_MS);
