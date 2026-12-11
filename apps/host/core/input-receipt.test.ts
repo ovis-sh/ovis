@@ -9,6 +9,9 @@ import * as paneAgent from "../panes/pane-agent.ts";
 
 afterEach(() => mock.restore());
 
+/** a herdr-core attach whose keys Ovis leaves to hc (a mode it does not encode), so a key takes herdr's turn as elsewhere */
+const heldKeysAttach = (): CoreAttachSession => Object.assign(Object.create(CoreAttachSession.prototype) as CoreAttachSession, { encodeKeys: () => null });
+
 type Told = { type: string; id?: number; pane_id?: string; ok?: boolean; code?: string };
 
 function connection(told: Told[]): Client {
@@ -119,7 +122,7 @@ it("answers queued typing with an id only once herdr typed it, and a connection 
 });
 
 it("types a lone cursor key queued behind a key into a herdr-core attach, which sends it in the program's mode then, and through herdr elsewhere", async () => {
-  for (const [pty, arrow] of [[Object.create(CoreAttachSession.prototype), "pty \u001b[A"], ["pty", "text \u001b[A"]] as const) {
+  for (const [pty, arrow] of [[heldKeysAttach(), "pty \u001b[A"], ["pty", "text \u001b[A"]] as const) {
     const { typed, results, phone, other, inputFrames, typedInto, keyStarted, answer } = lane(true, pty);
     const key = inputFrames.keys(phone, { type: "keys", pane_id: "w:p1", keys: ["left"] });
     await keyStarted;
@@ -136,7 +139,7 @@ it("types a lone cursor key queued behind a key into a herdr-core attach, which 
 
 it("sends a lone cursor key as hc's named key while the herdr-core attach is paused, in order with the typing after it", async () => {
   for (const [paused, sent] of [[true, ["pty a", "keys up", "text b"]], [false, ["pty a", "pty \u001bOA", "pty b"]]] as const) {
-    const attach = Object.create(CoreAttachSession.prototype) as CoreAttachSession;
+    const attach = heldKeysAttach();
     if (paused) attach.pause();
     const { typed, results, phone, other, inputFrames, typedInto, answer } = lane(true, attach);
     inputFrames.input(phone, { type: "input", pane_id: "w:p1", text: "a" });

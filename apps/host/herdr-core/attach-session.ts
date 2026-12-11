@@ -1,5 +1,7 @@
 import { TERMINAL_REPLAY_LINES } from "../../../packages/protocol/terminal-flow.ts";
 import type { Channel, HcConnection } from "../../../packages/hc/connection.ts";
+import { encodeKey } from "./key-encoding.ts";
+import { KeyModeTracker } from "./key-modes.ts";
 
 /** Asks the viewer's terminal for its colours, cursor colour and cell size; DA1 marks the end (as `hc attach` asks). */
 const ASK_DISPLAY = "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]12;?\x1b\\\x1b[16t\x1b[c";
@@ -183,13 +185,10 @@ export class CoreAttachSession {
   private rows: number;
   private readonly end: (code: number | null) => void;
   /**
-   * The program's cursor mode (DECCKM) as hc's stream last said. The viewer's terminal learns it a link's round trip
-   * later: a key typed in between was encoded in the old mode.
+   * The program's keyboard modes as hc's stream last said. The viewer's terminal learns them a link's round trip
+   * later: a key typed in between was encoded in the old modes.
    */
-  private applicationCursor = false;
-  /** where hc's stream stands in a sequence that may change the cursor mode, carried from frame to frame */
-  private modeParse: "ground" | "escape" | "csi" | "private" | "bang" = "ground";
-  private modeParams = "";
+  private readonly keyModes = new KeyModeTracker();
   /** where hc's stream stands, so a display query never lands inside a sequence a frame boundary cut */
   private sequence: SequenceState = "ground";
   /** an ask that came while hc's stream stood inside a sequence (whether it turns focus reports on), made once it ends */
@@ -224,7 +223,7 @@ export class CoreAttachSession {
         this.owed += payload.length;
         this.settle();
         let text = decoder.decode(payload, { stream: true });
-        this.trackCursorMode(text);
+        this.keyModes.feed(text);
         this.sequence = sequenceAfter(this.sequence, text);
         const painted = paintTail !== null && PAINT_ENDED.test(paintTail + text);
         if (paintTail !== null) paintTail = painted ? null : (paintTail + text).slice(-PAINT_END.length);
@@ -280,53 +279,28 @@ export class CoreAttachSession {
     if (!rest) return true;
     // a lone cursor key goes in the form the program reads now, whichever the viewer's terminal still believed in
     const key = automatic ? null : CURSOR_KEY.exec(rest);
-    const typed = key ? `${this.applicationCursor ? "\x1bO" : "\x1b["}${key[1]}` : rest;
+    const typed = key ? `${this.keyModes.modes.applicationCursor ? "\x1bO" : "\x1b["}${key[1]}` : rest;
     if (this.channel) this.send(typed, automatic);
     else this.typed.push({ data: typed, automatic });
     return true;
   }
 
   /**
-   * Follows DECCKM as xterm does: `CSI ? … 1 … h/l` with 1 a top-level parameter (`?01h` too, `?1004:1h` is mode
-   * 1004's), and the resets that put it back to normal mode, RIS (`ESC c`) and DECSTR (`CSI ! p`).
+   * What a person's named keys (`esc`, `ctrl+c`, `up`) type now, in the keyboard modes hc's stream last set, for
+   * write(): typed as the person's own keystrokes they go at once, where hc's `terminal.keys` holds a key until nobody
+   * has typed for ~3 s (#6311). null while those modes may be stale (modeCurrent), or for a key or mode encodeKey
+   * leaves to hc.
    */
-  private trackCursorMode(text: string): void {
-    let at = this.modeParse === "ground" ? text.indexOf("\x1b") : 0;
-    while (at !== -1 && at < text.length) {
-      const char = text[at]!;
-      if (char === "\x1b") this.modeParse = "escape";
-      else {
-        switch (this.modeParse) {
-          case "ground":
-            break;
-          case "escape":
-            if (char === "c") this.applicationCursor = false;
-            this.modeParse = char === "[" ? "csi" : "ground";
-            break;
-          case "csi":
-            this.modeParams = "";
-            this.modeParse = char === "?" ? "private" : char === "!" ? "bang" : "ground";
-            break;
-          case "bang":
-            if (char === "p") this.applicationCursor = false;
-            this.modeParse = "ground";
-            break;
-          case "private": {
-            const code = char.charCodeAt(0);
-            if ((code >= 0x30 && code <= 0x39) || code === 0x3b || code === 0x3a) {
-              if (this.modeParams.length < 256) this.modeParams += char;
-              break;
-            }
-            if ((char === "h" || char === "l") && hasParamOne(this.modeParams)) {
-              this.applicationCursor = char === "h";
-            }
-            this.modeParse = "ground";
-            break;
-          }
-        }
-      }
-      at = this.modeParse === "ground" ? text.indexOf("\x1b", at + 1) : at + 1;
+  encodeKeys(keys: readonly string[]): string | null {
+    if (!this.modeCurrent) return null;
+    const modes = this.keyModes.modes;
+    let bytes = "";
+    for (const key of keys) {
+      const encoded = encodeKey(key, modes);
+      if (encoded === null) return null;
+      bytes += encoded;
     }
+    return bytes;
   }
 
   private send(data: string, automatic: boolean): void {
@@ -347,8 +321,8 @@ export class CoreAttachSession {
   winch(): void {}
 
   /**
-   * Whether the cursor mode this attach parsed is hc's latest: while the stream is paused (a viewer behind on output
-   * holds hc's credit back), hc may hold output that changed the mode, and only hc's `terminal.keys` reads it.
+   * Whether the keyboard modes this attach parsed are hc's latest: while the stream is paused (a viewer behind on
+   * output holds hc's credit back), hc may hold output that changed them, and only hc's `terminal.keys` reads them.
    */
   get modeCurrent(): boolean {
     return !this.paused;
@@ -392,25 +366,3 @@ export class CoreAttachSession {
   }
 }
 
-/** True when a CSI private parameter list contains a top-level numeric parameter equal to 1 (e.g. "1", "01", "25;1"). */
-function hasParamOne(params: string): boolean {
-  let start = 0;
-  const len = params.length;
-  while (start < len) {
-    let end = params.indexOf(";", start);
-    if (end === -1) end = len;
-    if (end > start) {
-      let digitsOnly = true;
-      let val = 0;
-      for (let i = start; i < end; i++) {
-        const c = params.charCodeAt(i);
-        if (c < 0x30 || c > 0x39) { digitsOnly = false; break; }
-        val = val * 10 + (c - 0x30);
-        if (val > 1) { digitsOnly = false; break; }
-      }
-      if (digitsOnly && val === 1) return true;
-    }
-    start = end + 1;
-  }
-  return false;
-}
