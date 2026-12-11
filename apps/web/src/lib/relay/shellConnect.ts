@@ -35,6 +35,8 @@ export class PcForgotten extends Error {
  * and the app it starts. Over the shell's ports (ShellPorts): the shell keeps every value these read and write.
  */
 export function createShellConnect(p: ShellPorts) {
+  // the mount's callbacks, called as plain functions, as the shell calls them: never with the ports as their receiver
+  const { open, countOpen } = p;
   /** The PC's relay key as this device's record of its PCs names it (account/seenPcs.ts). */
   const endpointOf = (offer: RelayOffer): string => Array.from(importPublicKey(offer.server_public_key), (byte) => byte.toString(16).padStart(2, "0")).join("");
   /**
@@ -147,7 +149,7 @@ export function createShellConnect(p: ShellPorts) {
       if (!attempt.paired && (attempt.accountless || attempt.signIn)) {
         attempt.consent = { id: `${offerDigest(attempt.offer)}:${crypto.randomUUID()}`, owner: !attempt.accountless && attempt.signIn?.sign_in_id ? { account: attempt.signIn.account, sign_in_id: attempt.signIn.sign_in_id } : null };
       }
-      opened = await p.open(attempt.offer, {
+      opened = await open(attempt.offer, {
         store: !attempt.paired ? withPairingConsent(p.store, attempt.consent) : p.store, label: p.label, signal: controller.signal,
         ...prepared,
         ...(attempt.extraRelays ? { extraRelays: attempt.extraRelays } : {}),
@@ -254,10 +256,10 @@ export function createShellConnect(p: ShellPorts) {
     }).catch((error: unknown) => { if (!(error instanceof PcForgotten)) console.warn("Ovis: pairing consent was not consumed", error); });
 
     // the sidebar's other PCs, each on a session of its own (otherPcs.ts): their requests leave this PC's carrier
-    const others = shellOtherPcs({ label: p.label, directSocket: p.directSocket, directTailnet: p.directTailnet, account: p.account, open: p.open, countOpen: p.countOpen });
+    const others = shellOtherPcs({ label: p.label, directSocket: p.directSocket, directTailnet: p.directTailnet, account: p.account, open, countOpen });
     installOtherPcs(others);
     setTransport(routedTransport(opened, others));
-    if (p.openedBy !== null) { p.countOpen(p.openedBy); p.openedBy = null; }
+    if (p.openedBy !== null) { countOpen(p.openedBy); p.openedBy = null; }
     p.shell?.unmount(); p.shell = null;
     p.app = p.mount.renderApp(); p.account.armRefresh();
     p.keepSaved();

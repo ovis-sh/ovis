@@ -71,6 +71,8 @@ export function accountLaunchPcs(pcs: readonly MyPc[], last: string | null = nul
  * (ShellPorts): the shell keeps every value these read and write.
  */
 export function createShellFront(p: ShellPorts) {
+  // the mount's callbacks, called as plain functions, as the shell calls them: never with the ports as their receiver
+  const { navigate, replace } = p;
   const showFront = async (): Promise<void> => {
     const before = p.shown;
     const [devices] = await Promise.all([p.store.list(), p.lastRead]);
@@ -307,7 +309,7 @@ export function createShellFront(p: ShellPorts) {
   const leaveFor = async (serverId: string, pressed = false): Promise<void> => {
     const loaded = p.entries, screen = p.shown;
     if (!await issueLaunch(p.decisions, { launchedPc: serverId }, () => p.entries === loaded && p.shown === screen && !p.left && !p.launchStays() && (pressed || keptOpenFailure(serverId) === undefined))) return;
-    p.left = true; p.navigate(serverScopePath(serverId));
+    p.left = true; navigate(serverScopePath(serverId));
   };
   /** Check again on the front page: repeat the launch's pick, or retry just the failed open the person chose. */
   const findPc = async (picked?: string): Promise<void> => {
@@ -347,7 +349,7 @@ export function createShellFront(p: ShellPorts) {
       if (picked === undefined) { await leaveFor(chosen.server_id, true); return; }
       // Another tab recovering clears the displayed failure, not this tab's explicit choice.
       if (launchJoinFor(picked)) keepLaunchJoin(null);
-      p.left = true; p.navigate(serverScopePath(picked)); return;
+      p.left = true; navigate(serverScopePath(picked)); return;
     }
     await showFront();
   };
@@ -383,7 +385,7 @@ export function createShellFront(p: ShellPorts) {
     p.left = true;
     keepLaunchTried([here]);
     window.dispatchEvent(new Event(PAGE_LEAVING_EVENT));
-    p.replace(serverScopePath(pc));
+    replace(serverScopePath(pc));
   };
   return { showFront, automaticTarget, reachable, candidates, findPc, moveAway };
 }

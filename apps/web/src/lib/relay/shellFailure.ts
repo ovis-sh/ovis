@@ -25,6 +25,8 @@ const HOLD_RETRY_MAX_MS = 30_000;
  * every value these read and write.
  */
 export function createShellFailure(p: ShellPorts) {
+  // the mount's callback, called as a plain function, as the shell calls it: never with the ports as its receiver
+  const { navigate } = p;
   /**
    * The account sign-in into `attempt`'s PC once more, by the one rule and the key a read of the account made now gives
    * (fixed wait: see ACCOUNT_READ_WAIT_MS): a sign-in made again on this device meanwhile signs in with its own key.
@@ -188,7 +190,7 @@ export function createShellFailure(p: ShellPorts) {
     if (p.launchedHere && attempt.paired && attempt.fresh !== true && p.app === null && failure === "pc-offline" && error instanceof RelayPcOfflineError && refused === undefined && !p.launchStays() && p.entries === 0) {
       // left: Back restoring this page from the browser's cache loads it again (the pageshow below)
       if (await issueLaunch(p.decisions, { resume: true }, () => p.last === attempt && p.entries === 0 && !p.launchStays())) {
-        p.cancelAttempt(); p.left = true; keepLaunchTried([...launchTried(), attempt.offer.server_id]); p.navigate("/"); return;
+        p.cancelAttempt(); p.left = true; keepLaunchTried([...launchTried(), attempt.offer.server_id]); navigate("/"); return;
       }
       if (p.last !== attempt) return;
     }
