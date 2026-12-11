@@ -55,7 +55,7 @@ it.skipIf(process.platform === "win32")("refuses a folder herdr-core holds, unle
   const release = holdStateFolder(state);
   try {
     expect(() => claimStateFolder(state, { heldHere: false })).toThrow(StateFolderRefusal);
-    claimStateFolder(state, { heldHere: true })();
+    claimStateFolder(state, { heldHere: release })();
   } finally { release(); }
 });
 

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { chmodSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { accessSync, chmodSync, constants, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { type AdapterOptions, coreWire } from "./core-wire.ts";
 import { serveWire } from "../herdr/wire.ts";
 import { holdPresence, type Presence } from "../platform/presence.ts";
@@ -17,7 +17,7 @@ import { herdrSocketPath } from "../herdr/client.ts";
 import { BUNDLED_PROBE_TIMEOUT_MS, findHc, type FoundHc } from "./discovery.ts";
 import { adapterAddress } from "./pipe.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
-import { holdStateFolder, refuseStateFolderEntry, StateFolderRefusal, stateFolderEntry } from "../platform/state-folder.ts";
+import { holdStateFolder, refuseStateFolderEntry, type StateFolderHold, StateFolderRefusal, stateFolderEntry } from "../platform/state-folder.ts";
 import type { RuntimeName } from "../../../packages/protocol/machines.ts";
 
 export type Runtime = RuntimeName;
@@ -195,6 +195,8 @@ export function coreHistoryBudget(): void {
 /** A herdr-core this server serves: the address its calls name (HERDR_SOCKET), and its stop, which may first let the labels it is writing finish. */
 export interface ServedRuntime {
   socketPath: string;
+  /** this server's hold on its state folder, which claimStateFolder checks the folder at the path against */
+  held: StateFolderHold;
   stop: (options?: { drain?: boolean }) => void | Promise<void>;
 }
 
@@ -207,6 +209,11 @@ export interface RuntimeAgents {
   adapter: Required<Omit<AdapterOptions, "otherMachine" | "platform" | "processTable" | "terminalEnv">>;
   resumeReports: (hc: HcConnection, platform: NodeJS.Platform) => { start(): void; stop(): void } | null;
 }
+
+/** whether this process may read the folder `dir`, as its hold must open it to lock it */
+const readable = (dir: string): boolean => {
+  try { accessSync(dir, constants.R_OK); return true; } catch { return false; }
+};
 
 export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents, find: (onRefused?: (bin: string, reason: string) => void) => Promise<FoundHc | null> = (onRefused) => findHc(onRefused ? { onRefused } : {}),
   terminalEnv: () => Promise<Record<string, string>> = () => userTerminalEnv(hcEnv() ?? process.env)): Promise<ServedRuntime | null> {
@@ -225,7 +232,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   const unix = platform !== "win32";
   const stateDir = stateFolderEntry(stateDirGiven, platform);
   // this start's hold on the state folder, let go of by its own failure or stop only
-  let release: () => void = () => {};
+  let release: StateFolderHold = () => {};
   let address: string;
   // a server of the previous version takes no lock: its adapter's socket (or this version's presence) says it serves the
   // folder. Asked before this server reaches the core, so a refused start restarts nothing there
@@ -257,18 +264,19 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     if (core.insteadOf) console.warn(`[herdr-core] the app's own hc (${core.insteadOf}) did not answer \`--version\` within ${BUNDLED_PROBE_TIMEOUT_MS / 1000}s; using ${core.bin} (hc ${core.version}) instead`);
     found = core.bin;
     search = find;
-    // the folder this start makes or keeps is checked again, then made the owner's alone before it is opened to be
-    // held: an owner's folder it may not read is repaired, not refused
+    // the folder this start makes or keeps is checked again
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     // a link, a junction or another account's folder is refused before anything is changed (its lock never follows one
     // either), so that refusal changes nothing
     refuseStateFolderEntry(stateDir, platform);
-    // made the owner's alone before it is opened to be held: an owner's folder it may not read is repaired, not refused
-    if (unix) chmodSync(stateDir, 0o700);
+    // an owner's folder it may not read cannot be opened to be held: that one alone is repaired first, not refused
+    if (unix && !readable(stateDir)) chmodSync(stateDir, 0o700);
     // one server serves herdr-core from a state folder: a second one's labels, resumes and moves would race the first's.
     // Taken before this server touches the core; the adapter's socket still refuses a server of the previous version,
     // which takes no such lock
     release = holdStateFolder(stateDir, platform);
+    // made the owner's alone once held, on the very folder held: a start another Ovis's hold refuses changes nothing
+    release.chmod?.(0o700);
     address = await refuseServedAddress();
   } catch (error) {
     // the hold this start took is let go of with its failure, so a later start in this process begins afresh
@@ -351,8 +359,10 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   const answers = core!;
   const unserved = unserve!;
   const served = address!;
+  const hold = release;
   return {
     socketPath: served,
+    held: hold,
     stop: (options) => {
       resumes?.stop();
       let drained: void | Promise<void>;

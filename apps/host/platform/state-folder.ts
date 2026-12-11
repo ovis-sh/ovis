@@ -1,6 +1,6 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { holdFolderForLife, holdForLife, OwnerGuardBusy } from "./owner-guard.ts";
+import { type HeldFolder, holdFolderForLife, holdForLife, OwnerGuardBusy } from "./owner-guard.ts";
 
 /** on Windows, the file whose lock says which server serves herdr-core from a state folder */
 const STATE_OWNER = "herdr-core.own";
@@ -59,10 +59,34 @@ const busy = (held: string, error: unknown): unknown =>
  * POSIX, so a start that is refused afterwards leaves nothing in it, and on a file in it on Windows (LockFileEx), where
  * a folder cannot be locked.
  */
-export function holdStateFolder(stateDir: string, platform: NodeJS.Platform = process.platform): () => void {
+export function holdStateFolder(stateDir: string, platform: NodeJS.Platform = process.platform): StateFolderHold {
   const held = platform === "win32" ? join(stateDir, STATE_OWNER) : stateDir;
-  try { return platform === "win32" ? holdForLife(held, "exclusive") : holdFolderForLife(stateDir); }
+  if (platform === "win32") {
+    try { return holdForLife(held, "exclusive"); }
+    catch (error) { throw busy(held, error); }
+  }
+  let folder: HeldFolder;
+  try { folder = holdFolderForLife(stateDir); }
   catch (error) { throw busy(held, error); }
+  try { refuseUnlessHeld(stateDir, folder); }
+  catch (error) { folder(); throw error; }
+  return folder;
+}
+
+/** A hold on a state folder (holdStateFolder), called to let go of it: on POSIX the folder it holds (HeldFolder). */
+export type StateFolderHold = (() => void) & Partial<HeldFolder>;
+
+/**
+ * Refuses unless the folder a POSIX hold opened is this account's and is the one at `stateDir` now: every look by name
+ * before the hold, and every write by name after it, reach the folder the lock is on. A folder put in its place since
+ * (a link, another real folder, another account's) is refused, whichever moment it came in.
+ */
+function refuseUnlessHeld(stateDir: string, held: Pick<HeldFolder, "dev" | "ino" | "uid">): void {
+  if (held.uid !== process.geteuid?.()) throw new StateFolderRefusal(`the state directory is not owned by this user: ${stateDir}. Run Ovis as the account that owns it, or set OVIS_STATE_DIR to a folder of your own`);
+  const now = lstatSync(stateDir, { throwIfNoEntry: false });
+  if (now?.isDirectory() !== true || now.dev !== held.dev || now.ino !== held.ino) {
+    throw new StateFolderRefusal(`the state directory changed while it was checked: ${stateDir} is no longer the folder that was checked and held. Start Ovis again, and keep other programs from moving that folder`);
+  }
 }
 
 /**
@@ -73,10 +97,20 @@ export function holdStateFolder(stateDir: string, platform: NodeJS.Platform = pr
  * share it. A server serving herdr-core already holds the folder (startRuntime): `heldHere` takes no second hold. On
  * Windows no lease is taken, as there a shared hold would be exclusive. Returns the lease's release.
  */
-export function claimStateFolder(stateDir: string, { heldHere }: { heldHere: boolean }, platform: NodeJS.Platform = process.platform): () => void {
+export function claimStateFolder(stateDir: string, { heldHere }: { heldHere: StateFolderHold | false }, platform: NodeJS.Platform = process.platform): () => void {
   if (lstatSync(stateDir, { throwIfNoEntry: false }) === undefined) mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   refuseStateFolderEntry(stateDir, platform);
-  if (heldHere || platform === "win32") return () => {};
-  try { return holdFolderForLife(stateDir, "shared"); }
+  if (platform === "win32") return () => {};
+  // this server's own herdr-core hold stands for it only while the folder at the path is the one it holds
+  if (heldHere !== false) {
+    if (heldHere.dev === undefined || heldHere.ino === undefined || heldHere.uid === undefined) throw new StateFolderRefusal(`the state directory ${stateDir} has no hold of this server's to check it against`);
+    refuseUnlessHeld(stateDir, { dev: heldHere.dev, ino: heldHere.ino, uid: heldHere.uid });
+    return () => {};
+  }
+  let lease: HeldFolder;
+  try { lease = holdFolderForLife(stateDir, "shared"); }
   catch (error) { throw busy(stateDir, error); }
+  try { refuseUnlessHeld(stateDir, lease); }
+  catch (error) { lease(); throw error; }
+  return lease;
 }
