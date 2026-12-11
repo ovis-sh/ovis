@@ -1947,13 +1947,12 @@ describe("tab creation", () => {
 });
 
 /**
- * A repository with one commit, and git run in it as the fixture's author. It is made whatever the account's git
- * config asks of a commit (a shared VM's agent turned on commit signing with a signer that refuses), and is gone
- * again, with git's own words thrown, when git refuses anyway.
+ * A repository with one commit, and git run in it (as the tests' own author: scripts/test-git.ts). When git refuses
+ * the fixture, the repository is gone again and git's own words are thrown, not a bare exit code.
  */
-function committedRepo(prefix: string, env: Record<string, string | undefined> = process.env): { repo: string; git: (...args: string[]) => ReturnType<typeof Bun.spawnSync> } {
+function committedRepo(prefix: string): { repo: string; git: (...args: string[]) => ReturnType<typeof Bun.spawnSync> } {
   const repo = mkdtempSync(join(tmpdir(), prefix));
-  const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: repo, env: { ...env }, stdout: "pipe", stderr: "pipe" });
+  const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" });
   writeFileSync(join(repo, "README.md"), "fixture\n");
   for (const args of [["init", "-q", "-b", "main"], ["add", "README.md"], ["commit", "-q", "-m", "fixture"]]) {
     const ran = git(...args);
@@ -2252,22 +2251,6 @@ describe("workspace and discovery endpoints", () => {
       if (closing) await closeTestWorkspaces([closing.workspace.workspace_id]);
     }
   }, 20_000);
-
-  it("makes its fixture repository where the account's git config signs commits with a signer that refuses", () => {
-    const scratch = mkdtempSync(join(tmpdir(), "ovis-refusing-signer-"));
-    const config = join(scratch, "gitconfig");
-    writeFileSync(config, "[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n[gpg \"ssh\"]\n\tprogram = false\n[user]\n\tsigningkey = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOvisTestKeyThatNoAgentHolds\n");
-    let repo: string | null = null;
-    try {
-      const made = committedRepo("ovis-signed-", { ...process.env, GIT_CONFIG_GLOBAL: config });
-      repo = made.repo;
-      expect(made.git("config", "--get", "commit.gpgsign").stdout.toString().trim()).toBe("true");
-      expect(made.git("log", "--format=%s").stdout.toString().trim()).toBe("fixture");
-    } finally {
-      if (repo) rmSync(repo, { recursive: true, force: true });
-      rmSync(scratch, { recursive: true, force: true });
-    }
-  });
 
   it("pushes session-changed when a tab, workspace or worktree create answers, not after the collector's debounce", async () => {
     const { repo } = committedRepo("ovis-create-push-");

@@ -10,9 +10,6 @@ import { DeviceStore } from "../access/devices.ts";
 import { createServer } from "../../index.ts";
 import { REPO_DIFF_CONTEXT_LINES, REPO_DIFF_MAX_FILES, REPO_DIFF_MAX_LIST_BYTES, REPO_DIFF_MAX_PATCH_BYTES, REPO_DIFF_MAX_REFS, repoDiffFile, repoDiffFiles, repoDiffRefs } from "./repo-diff.ts";
 
-process.env["GIT_CONFIG_GLOBAL"] = "/dev/null";
-process.env["GIT_CONFIG_NOSYSTEM"] = "1";
-
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "herdr-repo-diff-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
