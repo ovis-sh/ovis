@@ -43,7 +43,7 @@ export interface CommandForm {
   /** what the form needs from the user: `none` means its effect is persisted where the bridge reads it */
   interaction: "none" | "dialog" | "unknown";
   /** the dialog this form opens, when `interaction` is `dialog` */
-  dialog?: string;
+  dialog?: string | undefined;
 }
 
 /** What the bridge knows about a command a user sent: accepted is never the same as done. */

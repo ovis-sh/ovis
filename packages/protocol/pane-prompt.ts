@@ -38,7 +38,7 @@ export interface InteractivePrompt {
   /** Native OpenCode question explicitly marked required: false; an empty answer skips it. */
   optional?: true;
   /** A multi-select whose typed answer goes with its checks in one answer (pi-ask's ask_user; OpenCode's native form says so by its agent). */
-  checks_with_text?: true;
+  checks_with_text?: true | undefined;
   /** Moving between steps saves the step's unsent edits on the server (pi-ask's ask_user): a step button never waits for them. */
   drafts_saved?: true;
   /** index of the "type your own answer" option, when the menu has one */
@@ -59,7 +59,7 @@ export interface InteractivePrompt {
    * key does (omo's Tab, Codex's →, Hermes's Tab): answered with `step_next` */
   can_step_next?: boolean | undefined;
   /** previously selected option index for a single-select step, if any */
-  default_option_index?: number | null;
+  default_option_index?: number | null | undefined;
   /** previously selected option indices for a multi-select step, if any */
   default_option_indices?: number[] | undefined;
   /** previously entered custom text for a step, if any */
@@ -114,7 +114,7 @@ export interface InteractivePromptStep {
   answered: boolean;
   current: boolean;
   /** The native widget can switch to this step without submitting an answer. */
-  can_navigate?: boolean;
+  can_navigate?: boolean | undefined;
 }
 
 export interface InteractivePromptAnswer {

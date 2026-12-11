@@ -160,7 +160,7 @@ export type ParsedPrompt = InteractivePrompt & {
    * as OmO keeps them (trimmed, as its ask-user schema does), for an answer sent as data on the pane's control socket (omo-answer.ts).
    */
   omoData?: { key: string; labels: string[] } | undefined;
-  nativeSteps?: NativeSteps;
+  nativeSteps?: NativeSteps | undefined;
   openCodeForm?: {
     formId: string;
     fieldKey: string;
@@ -232,9 +232,9 @@ export type ParsedPrompt = InteractivePrompt & {
   customMenuIndex: number | null;
   rejectWithEscapeIndex: number | null;
   optionSteps?: AnswerStep[][];
-  customSteps?: (text: string, choices?: number[]) => AnswerStep[];
+  customSteps?: ((text: string, choices?: number[]) => AnswerStep[]) | undefined;
   customEditorMatches?: (answer: TypedEditorAnswer, cursor: "editor" | "submit") => boolean;
-  multiSteps?: (choices: number[]) => AnswerStep[];
+  multiSteps?: ((choices: number[]) => AnswerStep[]) | undefined;
   rowKey?: AnswerStep | null;
 };
 
@@ -409,7 +409,7 @@ export function finishPrompt(
   agent: string,
   draft: PromptDraft,
   internal: PromptInternal,
-  hashed: Partial<Pick<InteractivePrompt, "title" | "question" | "body" | "steps" | "can_step_back" | "can_step_next" | "default_option_index" | "default_option_indices" | "default_custom_text">> & { call?: string | undefined } = {},
+  hashed: { [K in "title" | "question" | "body" | "steps" | "can_step_back" | "can_step_next" | "default_option_index" | "default_option_indices" | "default_custom_text"]?: InteractivePrompt[K] | undefined } & { call?: string | undefined } = {},
 ): ParsedPrompt {
   const input: Omit<InteractivePrompt, "id" | "agent"> = {
     ...draft,
