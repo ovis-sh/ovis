@@ -1,4 +1,4 @@
-import { DECLARATION_BUILD, TSC, tscEnv } from "./declarations.ts";
+import { DECLARATION_BUILD, TSC, TYPECHECK_PROJECTS, tscEnv } from "./declarations.ts";
 import { pcRowOffenders } from "./pc-row-convention.ts";
 
 export {};
@@ -18,10 +18,10 @@ const run = async (args: string[]): Promise<void> => {
 // packages/tsconfig.web.json and Bun's packages/tsconfig.bun.json hold the same files, less those that cannot run there,
 // and an app reaches a package only through its environment's project (a browser import of a Bun-only file fails).
 // A package moved to projects of its own has one per environment, <package>/tsconfig.web.json and tsconfig.bun.json
-// (packages/ghostty-wasm, packages/fap-link, packages/crypto, packages/protocol), which the shared two leave out and the
-// apps of each environment reference; the shared two reference packages/crypto's and packages/protocol's too, as their
-// files import them. A file that cannot run in the browser stays out of its package's web project (protocol's four
-// Node-only files), so a browser import of it is refused (TS6307).
+// (packages/ghostty-wasm, packages/fap-link, packages/crypto, packages/protocol, packages/mux), which the shared two leave
+// out and the apps of each environment reference; the shared two reference the ones their files import too. A file that
+// cannot run in the browser stays out of its package's web project (protocol's four Node-only files), so a browser
+// import of it is refused (TS6307).
 // The build starts with the vendor boundary, so importing it does not recheck upstream sources with the application's
 // noUncheckedIndexedAccess policy. Declarations only: the vendor's own config emits JavaScript, and the build cache
 // (scripts/build-cache.ts) accepts nothing but declarations in its dist/.
@@ -32,8 +32,8 @@ await run(DECLARATION_BUILD);
 // apps/cli/main.ts, whose plugin and TUI entries reach browser code. tsconfig.tools.json checks the scripts. Each keeps
 // what it learned in .tsbuild/, so a run after a small change rechecks only what the change can reach. One at a time:
 // in a check run typecheck shares the machine with the build and the unit tests.
-for (const [project, name] of [["tsconfig.json", "base"], ["tsconfig.tools.json", "tools"]]) {
-  await run(["-p", project!, "--noEmit", "--incremental", "--tsBuildInfoFile", `.tsbuild/${name}.tsbuildinfo`]);
+for (const [project, name] of TYPECHECK_PROJECTS) {
+  await run(["-p", project, "--noEmit", "--incremental", "--tsBuildInfoFile", `.tsbuild/${name}.tsbuildinfo`]);
 }
 
 // The PC row rule asks the type checker about every PC surface (scripts/pc-row-convention.ts): it runs here, once the
