@@ -1,10 +1,11 @@
 /**
  * A PC with any trace of herdr's TUI keeps herdr and nothing is run to decide it; only a PC with
  * none looks for herdr-core, asking a candidate `--version` and nothing else (every other hc
- * command starts a core), and serves it when one answers. The Herdr app or an Ovis that ran as a
- * herdr plugin keeps herdr too. A file's existence is the trace, never whether it runs. install.sh
- * reads the same traces (herdr_here, herdr_app_here, ovis_plugin_here) to install herdr-core on
- * such a PC; scripts/install-runtime-default.test.ts holds the two to one set of fixtures.
+ * command starts a core), and serves it when one answers (the Herdr app's included). An Ovis that
+ * ran as a herdr plugin, a herdr TUI user's, keeps herdr too. A file's existence is the trace, never
+ * whether it runs. install.sh reads the same traces (herdr_here, herdr_app_here, ovis_plugin_here),
+ * and installs herdr-core where none answers but not for the Herdr app;
+ * scripts/install-runtime-default.test.ts holds the two to one set of fixtures.
  */
 import { randomUUID } from "node:crypto";
 import { readdirSync, statSync } from "node:fs";
@@ -146,7 +147,6 @@ export async function detectRuntime(options: DetectOptions): Promise<{ runtime: 
   if (platform === "win32") return { runtime: "herdr", reason: "herdr is the default on Windows; Settings switches to herdr-core" };
   const { traces } = options;
   if (traces.tuiInstalled || traces.tuiRunning) return { runtime: "herdr", reason: "herdr's TUI is on this PC" };
-  if (traces.appInstalled) return { runtime: "herdr", reason: "the Herdr app is on this PC; Settings switches to herdr-core" };
   if (traces.pluginInstalled) return { runtime: "herdr", reason: "Ovis ran as a herdr plugin on this PC; Settings switches to herdr-core" };
   const core = await (options.find ?? (() => discoverHc({ env, ...(options.home === undefined ? {} : { home: options.home }), ...(options.platform === undefined ? {} : { platform: options.platform }) })))();
   if (core === null) return { runtime: "herdr", reason: "no herdr TUI on this PC, and no herdr-core answered --version" };

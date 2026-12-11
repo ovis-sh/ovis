@@ -4,7 +4,8 @@
 #   curl -fsSL https://ovis.sh/install.sh | sh
 #
 # 1. Installs what is missing, for this user only and without sudo: herdr (its own installer, into
-#    ~/.local/bin) where herdr, the Herdr app or an earlier Ovis plugin is, and the release's compiled server into
+#    ~/.local/bin) where herdr or an earlier Ovis plugin is, or the Herdr app with no herdr-core answering, and the
+#    release's compiled server into
 #    ~/.local/share/ovis: ovis-server for this
 #    platform and the built client (ovis-dist.tar.gz), taken only once the release's ovis-server.json
 #    carries a valid signature by the key pinned below (RELEASE_PUBLIC_KEY) and each file has the size
@@ -43,9 +44,9 @@
 #
 #   curl -fsSL https://ovis.sh/install.sh | sh -s -- --add --account <id>
 #
-# On a PC with no trace of herdr, no Herdr app and no earlier Ovis plugin (pick_runtime), steps 1 and 2 are
-# instead: herdr-core (hc), the one already here or the pinned one (HC_VERSION, checked against its SHA-256)
-# installed into ~/.local/bin, and the compiled server alone (from source: Bun, and Ovis in its own checkout,
+# On a PC with no trace of herdr and no earlier Ovis plugin (pick_runtime), steps 1 and 2 are instead:
+# herdr-core (hc), the one already here (the Herdr app's included) or, with no Herdr app, the pinned one
+# (HC_VERSION, checked against its SHA-256) installed into ~/.local/bin, and the compiled server alone (from source: Bun, and Ovis in its own checkout,
 # ~/.local/share/ovis/app), started on herdr-core as a user service that starts again at login (systemd's on
 # Linux, launchd's on macOS; none with --no-service). Its settings record herdr-core as a default that
 # Settings > Runtime changes (OVIS_DEFAULT_RUNTIME), or as OVIS_RUNTIME=herdr-core where this ran with it.
@@ -1377,10 +1378,11 @@ hc_is() {
   case "$hc_first" in "hc $HC_VERSION" | "hc $HC_VERSION "*) return 0 ;; *) return 1 ;; esac
 }
 
-# The runtime: OVIS_RUNTIME, else herdr-core for an earlier install on it; herdr wherever herdr left a trace, the Herdr
-# app is, or Ovis ran as a herdr plugin, whether or not hc answers; herdr-core where an hc of the person's own answers;
-# and elsewhere on Linux and macOS the pinned herdr-core installed (install_hc). The server picks the same by itself
-# (runtime-choice.ts detectRuntime), except that it installs nothing: where no hc answers it keeps herdr.
+# The runtime: OVIS_RUNTIME, else herdr-core for an earlier install on it; herdr wherever herdr left a trace or Ovis ran
+# as a herdr plugin, whether or not hc answers; herdr-core where an hc answers (the Herdr app's included); herdr with
+# the Herdr app and no answering hc, whose hc this never installs; and elsewhere on Linux and macOS the pinned
+# herdr-core installed (install_hc). The server picks the same by itself (runtime-choice.ts detectRuntime), except that
+# it installs nothing: where no hc answers it keeps herdr.
 pick_runtime() {
   case "${OVIS_RUNTIME:-}" in
     herdr) runtime=herdr; return 0 ;;
@@ -1388,12 +1390,12 @@ pick_runtime() {
     "")
       if [ -d "$APP_DIR/.git" ] || [ "$(cat "$OVIS_HOME/runtime" 2>/dev/null || true)" = herdr-core ]; then
         runtime=herdr-core
-      elif herdr_here || herdr_app_here || ovis_plugin_here; then
+      elif herdr_here || ovis_plugin_here; then
         runtime=herdr
         return 0
       elif find_core; then
         runtime=herdr-core
-      elif hc_pin >/dev/null; then
+      elif ! herdr_app_here && hc_pin >/dev/null; then
         runtime=herdr-core
         install_hc
       else
@@ -2131,8 +2133,8 @@ usage_help() {
   cat <<EOF
 $USAGE
 
-Installs Ovis for this user, and leaves it running: on herdr where herdr, the Herdr app or an earlier
-Ovis plugin is; elsewhere on herdr-core, installed where it is missing. Settings > Runtime changes it.
+Installs Ovis for this user, and leaves it running: on herdr where herdr or an earlier Ovis plugin is;
+elsewhere on herdr-core (the Herdr app's, or installed where none is). Settings > Runtime changes it.
 
   --add               end with \`ovis add\`: this PC signs in to your Ovis account, at a terminal you answer at
   --account <id>      your Ovis account's id (ovis status on a PC already in it shows it): the add asks nothing
