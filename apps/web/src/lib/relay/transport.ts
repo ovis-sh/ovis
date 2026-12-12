@@ -16,6 +16,7 @@ import { openRefusalOf } from "../account/openPc.ts";
 import type { RelayChannel, RelayChannelOptions, RelayServerInfo, RelaySocket } from "./channel.ts";
 import { indexedDeviceStore, ServerIdentityChangedError, type RelayDevice } from "./device.ts";
 import { pcRefusal, refusePc, refuseRoute, routeRefused } from "./pcRefusals.ts";
+import { ReachCause } from "./reachCause.ts";
 import { relayResourceUrl, serveRelayResources } from "./resources.ts";
 import { isEventStream, RelayEventSource, RelayWebSocket } from "./relayStreams.ts";
 import { knownSize, method, target, tooLarge } from "./relayRequest.ts";
@@ -268,7 +269,7 @@ export class RelayTransport implements Transport {
   private missed: string | undefined;
   private reracedAt = -Infinity;
   private reracing: AbortController | undefined;
-  private found: "pc" | "relay" | undefined;
+  private readonly reach = new ReachCause(() => this.routeChanged());
   private readonly relayWinners: Set<string>;
   private wakeDetector: WakeDetector | undefined;
   /** the armed resume pause's check of its end on the session's clock, run on every wake detector tick */
@@ -462,7 +463,7 @@ export class RelayTransport implements Transport {
       onCarrierLost: () => { if (generation === this.generation && !this.stopped) this.carrierLost(); },
       onAssigned: (pcOnline) => {
         if (generation !== this.generation || this.channel) return;
-        if (pcOnline !== true) this.unreachedNow("pc");
+        if (pcOnline !== true) this.reach.unreachedNow("pc");
         if (!attempt.hidden) this.options.onAssigned?.(pcOnline);
       },
       onClose: (error) => {
@@ -513,7 +514,7 @@ export class RelayTransport implements Transport {
     this.channel = channel;
     this.slept = false;
     this.via = channel.direct;
-    this.found = undefined;
+    this.reach.up();
     // what this carrier's PC selected is known before anyone is told it is up (its version)
     this.known = channel.server;
     this.routeChanged();
@@ -1001,7 +1002,7 @@ export class RelayTransport implements Transport {
       // what the attempt hears, as it hears it, so the PC's row says why it is lost (as failed() does for a reconnect):
       // a relay with nobody for the PC is `pc`; the PC's response (an answer or a refusal), a relay that has it, or one that
       // gives no word (an older relay) contradict any cause, and an unknown one is told as none
-      attempt.onFound(() => { if (mine() && attempt.current) this.unreachedNow(!attempt.pcAnswered && attempt.relayHint === "absent" ? "pc" : undefined); });
+      attempt.onFound(() => { if (mine() && attempt.current) this.reach.unreachedNow(!attempt.pcAnswered && attempt.relayHint === "absent" ? "pc" : undefined); });
       const report = await this.runAttempt(attempt);
       if (!mine()) {
         // its proven carrier went before this: nothing waits for that proof any more
@@ -1015,8 +1016,8 @@ export class RelayTransport implements Transport {
       last = report;
       // an attempt no relay and no PC answered: a direct lane that opened reached the PC; on every lane, none reached is `relay`
       if (attempt.relayHint === undefined && !attempt.pcAnswered) {
-        if (attemptReached(report)) this.unreachedNow(undefined);
-        else if (report.kind === "every") this.unreachedNow("relay");
+        if (attemptReached(report)) this.reach.unreachedNow(undefined);
+        else if (report.kind === "every") this.reach.unreachedNow("relay");
       }
       // a miss goes on at once, and so does an attempt a lane was refused in (something answered there) or the recovery
       // attempt (the rule says hello next); an attempt on every lane whose lanes found nothing waits the usual pause
@@ -1065,7 +1066,7 @@ export class RelayTransport implements Transport {
     this.via = this.provisionalVia;
     this.delay = RETRY_FIRST_MS;
     this.upSince = timers.now();
-    this.found = undefined;
+    this.reach.up();
     this.routeChanged();
     if (this.provisional === attempt) this.tell({ state: "proven", attempt: attempt.gen });
     void channel.mux.measure();
@@ -1172,13 +1173,7 @@ export class RelayTransport implements Transport {
    * While no carrier is up, what reconnecting has found so far: `pc`, the relay took the socket and has nobody for the
    * PC; `relay`, no relay was reached. Told through onRouteChange.
    */
-  get unreached(): "pc" | "relay" | undefined { return this.channel && !this.resuming ? undefined : this.found; }
-
-  private unreachedNow(found: "pc" | "relay" | undefined): void {
-    if (this.found === found) return;
-    this.found = found;
-    this.routeChanged();
-  }
+  get unreached(): "pc" | "relay" | undefined { return this.channel && !this.resuming ? undefined : this.reach.unreached; }
 
   private readonly routeListeners = new Set<() => void>();
 
@@ -1214,7 +1209,7 @@ export class RelayTransport implements Transport {
       if (error instanceof RelayPcOfflineError && globalThis.document?.visibilityState !== "hidden") this.delay = RETRY_PC_AWAY_MS;
       const busy = error instanceof MuxProtocolError && error.code === "resource_exhausted";
       if (busy) this.delay = Math.max(this.delay, RETRY_JITTER_FROM_MS);
-      if (!chosen) this.unreachedNow(error instanceof RelayPcOfflineError ? "pc" : "relay");
+      if (!chosen) this.reach.unreachedNow(error instanceof RelayPcOfflineError ? "pc" : "relay");
       this.retry(busy);
       if (error instanceof RelayPcOfflineError) this.options.onPcAway?.();
       return;
