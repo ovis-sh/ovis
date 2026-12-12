@@ -71,9 +71,16 @@ export function createOvisLink(options: OvisClientOptions): Link {
       lifetime.signal.addEventListener("abort", abort, { once: true });
       limits?.signal?.addEventListener("abort", abort, { once: true });
       try {
-        const greeting = await link.hello();
+        // a caller that stops while the shared greeting is still unanswered is released at once; the greeting goes on for others
+        const greeting = await Promise.race([
+          link.hello(),
+          new Promise<"stopped">((resolve) => {
+            if (stop.signal.aborted) resolve("stopped");
+            else stop.signal.addEventListener("abort", () => resolve("stopped"), { once: true });
+          }),
+        ]);
         if (lifetime.signal.aborted) return closed();
-        if (stop.signal.aborted) return failure("device_unavailable", "The session call was stopped.", "not_sent");
+        if (greeting === "stopped" || stop.signal.aborted) return failure("device_unavailable", "The session call was stopped.", "not_sent");
         const value = await invokeSurface(client, entry.name, input, {
           readOnly: greeting.access === "read", signal: stop.signal,
         });

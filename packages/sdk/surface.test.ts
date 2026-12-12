@@ -126,6 +126,30 @@ describe("optional Ovis operations on a FAP link", () => {
     expect(calls).toHaveLength(3);
   });
 
+  it("releases a session call at once when its caller stops while the greeting is still unanswered", async () => {
+    let sent!: () => void;
+    const greetingAsked = new Promise<void>((resolve) => { sent = resolve; });
+    // the socket opens but never answers hello
+    class SilentSocket extends StubFapSocket {
+      override send(): void { sent(); }
+    }
+    const transport: OvisTransport = {
+      async fetch() { return Response.json({}); },
+      openSocket() {
+        const socket = new SilentSocket();
+        queueMicrotask(() => socket.open());
+        return socket;
+      },
+    };
+    const link = createOvisLink({ transport, fapMode: "operate" });
+    const stop = new AbortController();
+    const call = link.call("ovis_session_list", {}, { signal: stop.signal });
+    await greetingAsked;
+    stop.abort();
+    expect(await call).toMatchObject({ kind: "error", error: { code: "device_unavailable", details: { reason: "not_sent" } } });
+    await link.close();
+  });
+
   it("uses the access granted by the host even when a caller asked to operate", async () => {
     for (const mode of [undefined, "operate"] as const) {
       const { calls, transport } = fixture("read");

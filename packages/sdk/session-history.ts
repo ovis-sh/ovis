@@ -1,6 +1,6 @@
 import {
   claudeResumeRequest, observeRecentResume, paneShowingSession, recentResumeEnded, resumeTabRequest,
-  RECENT_RESUME_MS, sessionHistoryAgent, STORED_SESSION_ARG, STORED_SESSION_ID,
+  sessionHistoryAgent, STORED_SESSION_ARG, STORED_SESSION_ID,
   type RecentResume, type SessionHistoryAgent, type SessionHistoryResponse, type SessionResumeResponse,
 } from "../protocol/session-history.ts";
 import type { PaneInfo } from "../protocol/runtime-api.ts";
@@ -50,7 +50,8 @@ export function createSessionHistoryApi(transport: OvisTransport, machineId = "l
     for (const [id, record] of state.recent) {
       if (record.machineId !== machineId) continue;
       const observed = observeRecentResume(record, panes);
-      if (recentResumeEnded(observed, panes, now) || (!observed.ran && now - record.at > RECENT_RESUME_MS)) state.recent.delete(id);
+      // a listed pane without its session keeps the record at any age (recentResumeEnded); time ends only a vanished one
+      if (recentResumeEnded(observed, panes, now)) state.recent.delete(id);
       else state.recent.set(id, observed);
     }
   }

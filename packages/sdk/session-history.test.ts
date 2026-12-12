@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setSystemTime } from "bun:test";
 import type { SessionHistoryAgent } from "../protocol/session-history.ts";
 import { createSessionHistoryApi, type SessionHistoryOptions } from "./session-history.ts";
 import type { OvisTransport } from "./transport.ts";
@@ -137,6 +137,22 @@ describe("sessions.history and sessions.resume", () => {
     panes[0] = { workspace_id: "w", pane_id: "new", agent: null, agent_session: null };
     expect(await other.resume(options)).toEqual({ action: "created", ...created });
     expect(writes).toHaveLength(2);
+  });
+
+  it("keeps blocking a second launch while the resumed pane is listed without a session, however long it takes", async () => {
+    const { transport, panes, writes } = host(codex);
+    const api = createSessionHistoryApi(transport);
+    await api.resume(options);
+    panes.push({ workspace_id: "w", pane_id: "new", agent: "other", agent_session: null });
+    await expect(api.resume(options)).rejects.toMatchObject({ code: "resume_in_progress" });
+    try {
+      // past the recent-resume window: the pane is still listed, so the record must survive
+      setSystemTime(new Date(Date.now() + 10 * 60_000));
+      await expect(api.resume(options)).rejects.toMatchObject({ code: "resume_in_progress" });
+    } finally {
+      setSystemTime();
+    }
+    expect(writes).toHaveLength(1);
   });
 
   it("returns a failed launch and never retries a refused POST", async () => {
