@@ -1654,6 +1654,61 @@ it("reads the input ledger only where every forwarding PC on the way vouched for
   } finally { client.close(); }
 });
 
+it("grants typing a lease only where the lease and the input ledger both reach this page, each forwarding PC on the way vouching for both", () => {
+  const read = (url: string, frame: Record<string, unknown>) => {
+    const client = new HerdrSocket(url);
+    client.trustFeatures(() => true);
+    try {
+      client.connect();
+      FakeSocket.last.open();
+      FakeSocket.last.receive({ type: "features", connection: "c1", ...frame });
+      return client.typingLease();
+    } finally { client.close(); }
+  };
+  const both = ["submit", "input-ledger", "typing-lease"];
+  expect(read("ws://test/ws", { features: both })).toBe(true);
+  expect(read("ws://test/ws", { features: ["submit", "typing-lease"] })).toBe(false);
+  expect(read("ws://test/ws", { features: ["submit", "input-ledger"] })).toBe(false);
+  // another PC through this one: a forwarder from before either feature leaves its mark off, and the path is unsupported
+  expect(read("ws://test/ws?machine_id=pc2", { features: both })).toBe(false);
+  expect(read("ws://test/ws?machine_id=pc2", { features: both, input_ledger_hops: 1 })).toBe(false);
+  expect(read("ws://test/ws?machine_id=pc2", { features: both, typing_lease_hops: 1 })).toBe(false);
+  expect(read("ws://test/ws?machine_id=pc2", { features: both, input_ledger_hops: 1, typing_lease_hops: 1 })).toBe(true);
+  const paired = `ws://test/ws?machine_id=shell-pc-${"b".repeat(32)}`;
+  expect(read(paired, { features: both })).toBe(true);
+  expect(read(paired, { features: both, input_ledger_hops: 1, typing_lease_hops: 1 })).toBe(false);
+  const client = new HerdrSocket("ws://test/ws?machine_id=pc2");
+  client.trustFeatures(() => true);
+  try {
+    client.connect();
+    FakeSocket.last.open();
+    FakeSocket.last.receive({ type: "features", connection: "c1", features: both, input_ledger_hops: 1, typing_lease_hops: 1 });
+    expect(client.typingLease()).toBe(true);
+    // a reconnect asks again: nothing the last connection heard holds
+    FakeSocket.last.disconnect();
+    client.connect();
+    FakeSocket.last.open();
+    expect(client.typingLease()).toBe(false);
+  } finally { client.close(); }
+});
+
+it("sends lease frames only on an open connection whose PC grants the lease", () => {
+  const client = new HerdrSocket("ws://test/ws");
+  client.trustFeatures(() => true);
+  try {
+    const request = { type: "lease-request", pane_id: "w1:p1", id: 1 } as const;
+    expect(client.sendLease(request)).toBe(false);
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    socket.receive({ type: "features", connection: "c1", features: ["submit"] });
+    expect(client.sendLease(request)).toBe(false);
+    socket.receive({ type: "features", connection: "c1", features: ["submit", "input-ledger", "typing-lease"] });
+    expect(client.sendLease(request)).toBe(true);
+    expect(socket.sent.filter((frame) => frame.type.startsWith("lease-"))).toEqual([request]);
+  } finally { client.close(); }
+});
+
 // a stamp that is not one never reaches a listener: the frame goes on with its bytes and no `writes`
 it("delivers a frame whose writes is no stamp without it, and a stamp as it came", () => {
   const client = new HerdrSocket("ws://test/ws");

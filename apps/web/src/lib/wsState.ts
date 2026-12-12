@@ -1,5 +1,6 @@
 import type { ClientMessage, ClientRole, ServerFeature, ServerMessage } from "../../../../packages/protocol/protocol.ts";
 import type { WriteStamp } from "../../../../packages/protocol/input-ledger.ts";
+import type { HopMarks } from "../../../../packages/protocol/hop-marks.ts";
 import type { CarrierNotice, ConnectionState } from "./connectionState.ts";
 import type { ConnectionTrace } from "./connectionTrace.ts";
 import type { Transport, WebSocketLike } from "./transport.ts";
@@ -144,8 +145,8 @@ export class SocketState {
   left = false;
   shownAt = 0;
   features = new Set<ServerFeature>();
-  /** the forwarding PCs that vouched for `input-ledger` in the bridge's last word on its features (inputLedgerReaches) */
-  inputLedgerHops = 0;
+  /** the forwarding PCs' marks for `input-ledger` and `typing-lease` in the bridge's last word on its features (hop-marks.ts) */
+  hopMarks: HopMarks = {};
   /** per pane, the stamp of its last output frame: absent before one, and after a frame without a stamp */
   readonly paneWrites = new Map<string, WriteStamp>();
   featuresSeen: Promise<void> = Promise.resolve();

@@ -1,0 +1,242 @@
+import { describe, expect, test } from "bun:test";
+import type { LeaseClientFrame } from "../../../../../packages/protocol/typing-lease.ts";
+import { fakePage, manualClock } from "./predict.test-support.ts";
+import { TypingLease } from "./typingLease.ts";
+
+const PANE = "p1";
+
+/** a lease client with its frames to the PC and its permission losses recorded; `then` of a loss runs only when told */
+function rig() {
+  const clock = manualClock();
+  const page = fakePage();
+  const sent: LeaseClientFrame[] = [];
+  const losses: ((() => void) | undefined)[] = [];
+  let pane: string | null = PANE;
+  let connected = true;
+  const lease = new TypingLease({
+    pane: () => pane,
+    send: (frame) => { if (connected) sent.push(frame); return connected; },
+    lost: (then) => { losses.push(then); },
+  }, clock.timers, page);
+  const lastId = (): number => {
+    const last = sent.filter((frame) => frame.type === "lease-request").at(-1);
+    if (last?.type !== "lease-request" || last.id === undefined) throw new Error("no lease-request was sent");
+    return last.id;
+  };
+  return {
+    clock, page, sent, losses, lease, lastId,
+    setPane: (next: string | null) => { pane = next; },
+    disconnect: () => { connected = false; },
+    grant: (seq: number, ttl = 1_500, id = lastId()) => lease.receive({ type: "lease-grant", pane_id: PANE, seq, ttl_ms: ttl, id }),
+    /** every loss's erase drawn: what each was waiting to send goes */
+    erased: () => { for (const then of losses.splice(0)) then?.(); },
+  };
+}
+
+describe("asking and holding", () => {
+  test("the first key asks with an id; the grant answering it holds for its TTL counted from that send, checked at each use", () => {
+    const r = rig();
+    expect(r.lease.held()).toBe(false);
+    r.lease.typing();
+    expect(r.sent).toEqual([{ type: "lease-request", pane_id: PANE, id: 1 }]);
+    r.clock.advance(300);
+    r.grant(7);
+    expect(r.lease.held()).toBe(true);
+    // a throttled page's timers have not run: the expiry is still checked where the permission is used
+    r.clock.skip(1_199);
+    expect(r.lease.held()).toBe(true);
+    r.clock.skip(1);
+    expect(r.lease.held()).toBe(false);
+  });
+
+  test("its expiry, with typing going on and the renewal unanswered, asks for the erase by itself, then gives the lease back once that is drawn", () => {
+    const r = rig();
+    r.lease.typing();
+    r.grant(7);
+    for (let typed = 0; typed < 3; typed++) {
+      r.clock.advance(400);
+      r.lease.typing();
+    }
+    r.clock.advance(299);
+    expect(r.losses).toEqual([]);
+    r.clock.advance(1);
+    expect(r.losses.length).toBe(1);
+    expect(r.sent.some((frame) => frame.type === "lease-release")).toBe(false);
+    r.erased();
+    expect(r.sent.at(-1)).toEqual({ type: "lease-release", pane_id: PANE, seq: 7 });
+  });
+
+  test("an answer is matched only to its own request: one naming another id, or none, grants nothing and goes back", () => {
+    const r = rig();
+    r.lease.typing();
+    const id = r.lastId();
+    r.lease.receive({ type: "lease-grant", pane_id: PANE, seq: 3, ttl_ms: 1_500, id: id + 1 });
+    r.lease.receive({ type: "lease-grant", pane_id: PANE, seq: 4, ttl_ms: 1_500 });
+    expect(r.lease.held()).toBe(false);
+    expect(r.sent.slice(1)).toEqual([{ type: "lease-release", pane_id: PANE, seq: 3 }, { type: "lease-release", pane_id: PANE, seq: 4 }]);
+    // the request is still open: its own answer grants
+    r.grant(5, 1_500, id);
+    expect(r.lease.held()).toBe(true);
+  });
+
+  test("an answer that comes after the request was forgotten (a suspension) grants nothing and goes back", () => {
+    const r = rig();
+    r.lease.typing();
+    const id = r.lastId();
+    r.page.hide();
+    r.grant(9, 1_500, id);
+    expect(r.lease.held()).toBe(false);
+    expect(r.sent.at(-1)).toEqual({ type: "lease-release", pane_id: PANE, seq: 9 });
+  });
+
+  test("renews only once half its time went, one request at a time, and a renewal's time counts from its own send", () => {
+    const r = rig();
+    r.lease.typing();
+    r.grant(2);
+    r.clock.advance(700);
+    r.lease.typing();
+    expect(r.sent.filter((frame) => frame.type === "lease-request").length).toBe(1);
+    r.clock.advance(50);
+    r.lease.typing();
+    r.lease.typing();
+    expect(r.sent.filter((frame) => frame.type === "lease-request").map((frame) => frame.type === "lease-request" && frame.id)).toEqual([1, 2]);
+    // the renewal is answered late, at 1400: its 1500 count from 750, so the permission runs to 2250
+    r.clock.advance(650);
+    r.grant(2);
+    r.clock.skip(849);
+    expect(r.lease.held()).toBe(true);
+    r.clock.skip(1);
+    expect(r.lease.held()).toBe(false);
+  });
+
+  test("a renewal refused ends the permission at once; so does a lease-end naming the grant", () => {
+    const r = rig();
+    r.lease.typing();
+    r.grant(2);
+    r.clock.advance(800);
+    r.lease.typing();
+    r.lease.receive({ type: "lease-end", pane_id: PANE, reason: "refused", id: r.lastId() });
+    expect([r.lease.held(), r.losses.length]).toEqual([false, 1]);
+
+    const s = rig();
+    s.lease.typing();
+    s.grant(4);
+    s.lease.receive({ type: "lease-end", pane_id: PANE, seq: 3, reason: "ended" });
+    expect(s.lease.held()).toBe(true);
+    s.lease.receive({ type: "lease-end", pane_id: PANE, seq: 4, reason: "ended" });
+    expect([s.lease.held(), s.losses.length]).toEqual([false, 1]);
+  });
+
+  test("gives the lease back after a pause in typing, only once the erase is drawn", () => {
+    const r = rig();
+    r.lease.typing();
+    r.grant(6, 60_000);
+    r.clock.advance(500);
+    r.lease.typing();
+    r.clock.advance(999);
+    expect(r.losses).toEqual([]);
+    r.clock.advance(1);
+    expect([r.lease.held(), r.losses.length]).toEqual([false, 1]);
+    expect(r.sent.some((frame) => frame.type === "lease-release")).toBe(false);
+    r.erased();
+    expect(r.sent.at(-1)).toEqual({ type: "lease-release", pane_id: PANE, seq: 6 });
+  });
+});
+
+describe("revoke", () => {
+  test("stops at once, and acks with the grant's seq only once the erase is drawn", () => {
+    const r = rig();
+    r.lease.typing();
+    r.grant(8, 60_000);
+    r.lease.receive({ type: "lease-revoke", pane_id: PANE, seq: 8 });
+    expect(r.lease.held()).toBe(false);
+    expect(r.sent.some((frame) => frame.type === "lease-ack")).toBe(false);
+    r.erased();
+    expect(r.sent.at(-1)).toEqual({ type: "lease-ack", pane_id: PANE, seq: 8 });
+    // the grant is gone for good: no renewal of it, and a new key asks anew
+    r.lease.typing();
+    expect(r.sent.at(-1)).toEqual({ type: "lease-request", pane_id: PANE, id: 2 });
+  });
+
+  test("a revoke for a pane not shown here acks at once: nothing of that pane is drawn", () => {
+    const r = rig();
+    r.lease.receive({ type: "lease-revoke", pane_id: "p2", seq: 1 });
+    expect([r.sent, r.losses]).toEqual([[{ type: "lease-ack", pane_id: "p2", seq: 1 }], []]);
+  });
+});
+
+describe("what drops the permission at once", () => {
+  for (const [name, away] of [
+    ["the page hidden", (r: ReturnType<typeof rig>) => r.page.hide()],
+    ["the page frozen", (r: ReturnType<typeof rig>) => r.page.freeze()],
+    ["the page hidden away (pagehide)", (r: ReturnType<typeof rig>) => r.page.leave()],
+    ["the connection closed or replaced", (r: ReturnType<typeof rig>) => r.lease.drop()],
+  ] as const) {
+    test(`${name}: no grant is assumed to survive, and the open request is forgotten`, () => {
+      const r = rig();
+      r.lease.typing();
+      r.grant(5);
+      r.clock.advance(800);
+      r.lease.typing();
+      away(r);
+      expect([r.lease.held(), r.losses.length]).toEqual([false, 1]);
+      r.grant(5, 60_000, 2);
+      expect(r.lease.held()).toBe(false);
+    });
+  }
+
+  test("a page shown again is no drop: only one that hides is", () => {
+    const r = rig();
+    r.lease.typing();
+    r.grant(5, 60_000);
+    r.page.document.dispatchEvent(new Event("visibilitychange"));
+    expect(r.lease.held()).toBe(true);
+  });
+
+  test("the elapsed and wall clocks parting (the elapsed one stood still while the page slept) drops it at use", () => {
+    const r = rig();
+    r.lease.typing();
+    r.grant(5, 60_000);
+    r.clock.jump(5_000);
+    expect(r.lease.held()).toBe(false);
+    expect(r.losses.length).toBe(1);
+  });
+
+  test("a jump between the request's send and its answer leaves the grant untrusted", () => {
+    const r = rig();
+    r.lease.typing();
+    r.clock.jump(5_000);
+    r.grant(5, 60_000);
+    expect(r.lease.held()).toBe(false);
+    expect(r.sent.at(-1)).toEqual({ type: "lease-release", pane_id: PANE, seq: 5 });
+  });
+
+  test("another pane shown: the grant is not that pane's, and the next key there asks for its own", () => {
+    const r = rig();
+    r.lease.typing();
+    r.grant(5, 60_000);
+    r.setPane("p2");
+    expect(r.lease.held()).toBe(false);
+    r.erased();
+    r.lease.typing();
+    expect(r.sent.slice(1)).toEqual([{ type: "lease-release", pane_id: PANE, seq: 5 }, { type: "lease-request", pane_id: "p2", id: 2 }]);
+  });
+
+  test("with no connection a key asks nothing, and nothing is held", () => {
+    const r = rig();
+    r.disconnect();
+    r.lease.typing();
+    expect([r.sent, r.lease.held()]).toEqual([[], false]);
+  });
+
+  test("dispose (the terminal goes, drawing nothing more) gives the lease back and lets go of the page's events and the timers", () => {
+    const r = rig();
+    r.lease.typing();
+    r.grant(5);
+    r.lease.dispose();
+    expect(r.sent.at(-1)).toEqual({ type: "lease-release", pane_id: PANE, seq: 5 });
+    expect(r.clock.pending()).toBe(0);
+    r.page.hide();
+    expect(r.losses).toEqual([]);
+  });
+});

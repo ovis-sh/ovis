@@ -12,6 +12,7 @@ import type { createSecretScreen, throttledReads } from "./secretScreen.ts";
 import type { createTerminalFold } from "./terminalFold.ts";
 import type { GhosttyFit, GhosttyTerminal } from "./ghostty/terminal.ts";
 import type { TerminalMountDeps } from "./useTerminalMount.ts";
+import type { TypingLease } from "./terminalInput/typingLease.ts";
 
 /** `automatic`: xterm made the input itself (a query's answer), nobody typed it */
 /** `typedAt`: when it was captured (markTyped): what waited goes only over a link up since then (HerdrSocket.takesKey) */
@@ -43,6 +44,8 @@ export interface TerminalMount {
   readonly viewRef: RefObject<{ key: string; changes: number }>;
   /** set while text composed before input was ready is committed: it goes to the draft, not the pane */
   readonly holdPendingTextRef: RefObject<boolean>;
+  /** the pane's typing lease: its frames from the PC come through the session listeners */
+  readonly lease: TypingLease;
   readonly isMac: boolean;
 
   // the effect's state that more than one part reads or writes
@@ -83,8 +86,8 @@ export interface TerminalMount {
   beganMark: number | null;
   pinch: Pinch | null;
   pinchWatchPending: boolean;
-  /** typing drawn ahead of its echo (terminalInput/predict.ts): output frames received for the pane, keys the typing
-   *  sent, and the times another client sized the pane */
+  /** typing drawn ahead of its echo (terminalInput/predict.ts): output frames received for the pane; and where no typing
+   *  lease is granted, keys the typing sent and the times another client sized the pane */
   outputFramesReceived: number;
   ownInputs: number;
   foreignGrids: number;

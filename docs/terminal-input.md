@@ -174,6 +174,14 @@ request per pane outstanding. The client's clock is an elapsed one, its expiry i
 guess, and it drops the permission whenever that clock may not have run (the page suspended or hidden, a jump): the
 margin covers a client clock running at least 6/7 as fast as the PC's, not a stopped one.
 
+The page's side is `apps/web/src/lib/terminalInput/typingLease.ts`, used only where `typing-lease` and `input-ledger`
+both reach the page (`HerdrSocket.typingLease()`); elsewhere prediction keeps its own sole-viewer gates. The first key
+that could be guessed at a line editor's prompt asks for the lease, and a guess line starts only with a key sent while it
+is held, at a prompt drawn after any key that went unguessed. Keys renew it once half its time went, one request at a
+time, and a pause of a second gives it back. A revoke is acked, and a lease the page ends is given back, only after a
+frame without the guesses was drawn. Page hidden, frozen or hidden away, a clock jump, the connection lost or replaced,
+and another pane shown end the permission at once. Output stamped `foreign` (known) ends the guesses as it arrives.
+
 The guarantee lives at the write gate, the ledger's hand-off. A sink gets its admission from the hand-off before its
 bytes go (`enter` now, or `admit`, which waits), and only that admission records the write in the ledger. While a
 lease is held, any other writer's hand-off (another connection's typing and its terminal's replies, composer, pending,

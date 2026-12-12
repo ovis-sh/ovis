@@ -41,11 +41,14 @@ import { createSessionListeners } from "./terminalSessionListeners.ts";
 import { createTouchSelection } from "./terminalTouchSelection.ts";
 import { createPresence } from "./terminalPresence.ts";
 import type { PredictiveEcho, PredictStatus } from "./terminalInput/predict.ts";
+import { pageLeaseTimers, TypingLease, type LeaseTimers } from "./terminalInput/typingLease.ts";
 import { predictionStatus } from "./predictionStatus.ts";
 
 export type TerminalSelectionOffer = { pane: string; text: string; range: { start: number; end: number } | null; action?: "copy" };
 
 export interface TerminalMountDeps {
+  /** the typing lease's clocks: the page's elapsed and wall clocks unless a test drives them */
+  leaseTimers?: LeaseTimers;
   activeRef: RefObject<boolean>;
   /** the pane's agent as herdr reports it: OpenCode, and Codex where codexDrag is on, take a plain drag themselves (onMouseDown) */
   agentRef: RefObject<string | null>;
@@ -225,6 +228,13 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (path !== null) openFileRef.current?.(path);
         else openLink(event, uri);
       };
+      // the pane's typing lease (terminalInput/typingLease.ts): asked for and renewed as keys are guessed, given back when
+      // idle, dropped when the connection goes; its frames come through the session listeners
+      const lease = new TypingLease({
+        pane: () => paneRef.current,
+        send: (frame) => socket.sendLease(frame),
+        lost: (then) => term.losePredictions(then),
+      }, deps.leaseTimers ?? pageLeaseTimers, { document, window });
       const termOptions = {
         convertEol: false,
         // a program's own DECSCUSR still changes the cursor
@@ -251,11 +261,13 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         // read at every draw: a pane watched, mirrored, followed, recovering, an agent's or holding a draft draws no guess
         predictionAllowed: () => !observeRef.current && !followRef.current && mirroredRef.current !== true && deps.agentRef.current === null
           && m.recoveringPane === null && draftHeldForRef.current !== paneRef.current,
-        // another device views the pane: watching it, or sizing it in this tab's place
+        // a PC that grants the lease end to end: it alone permits guesses, and holds every other Ovis writer for them
+        predictionLease: () => (socket.typingLease() ? lease : null),
+        // where it does not: another device views the pane, watching it, or sizing it in this tab's place
         predictionShared: () => observeRef.current || keepsCoreGrid()
           || (sharedGridRef.current !== null && (sharedGridRef.current.cols !== term.cols || sharedGridRef.current.rows !== term.rows)),
-        // input this page did not type (a line, the composer, a secret) or another client sizing the pane
-        predictionLifetime: () => m.foreignGrids + (paneRef.current === null ? 0 : socket.inputCount(paneRef.current) - m.ownInputs),
+        // and input this page did not type (a line, the composer, a secret) or another client sizing the pane
+        predictionTypists: () => m.foreignGrids + (paneRef.current === null ? 0 : socket.inputCount(paneRef.current) - m.ownInputs),
         onPredictionStatus: (status: PredictStatus) => { if (activeRef.current) predictionStatus.set(status); },
       };
       const term = new GhosttyTerminal(termOptions);
@@ -310,7 +322,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       // The state and functions the parts made below share (lib/terminalMountContext.ts): this effect owns it, and a part
       // reaches a function declared further down through its forwarder here, at call time, as the closures here did.
       const m: TerminalMount = {
-        deps, host, term, fit, viewRef, holdPendingTextRef,
+        deps, host, term, fit, viewRef, holdPendingTextRef, lease,
         get fold() { return fold; },
         get session() { return session; },
         get socket() { return socket; },
@@ -730,6 +742,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         window.removeEventListener("online", onOnline);
         mouse.detachCopy();
         presence.detach();
+        lease.dispose();
         waitList.dispose();
         typeAheadRef.current = () => {};
         keyboardHoldsRef.current = () => false;

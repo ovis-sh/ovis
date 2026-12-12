@@ -1,0 +1,179 @@
+import { expect, test } from "bun:test";
+import { fc } from "../../../../../packages/protocol/property.test-helpers.ts";
+import type { LeaseClientFrame, LeaseServerFrame } from "../../../../../packages/protocol/typing-lease.ts";
+import type { Writer } from "../../../../host/terminal/input-ledger.ts";
+import { TypingLeases } from "../../../../host/terminal/typing-lease.ts";
+import { fakePage, LEASE_PANE, patchCells, predictHarness, PROMPT, readline, RUN, type Drawn, type PredictHarness } from "./predict.test-support.ts";
+import { TypingLease } from "./typingLease.ts";
+
+/**
+ * The browser and the PC that owns the pane, on one manual clock, with the link between them as two queues delivered
+ * when the script says. The PC is the real write gate (apps/host/terminal/typing-lease.ts): this page's keys go into
+ * the pty at once, another writer's bytes only once the gate lets them past (its holder acked, gave the lease back, or
+ * its permission surely ran out). No output carries a stamp: the lease alone has to keep a guess off the screen.
+ */
+type Up = { kind: "key"; data: string } | { kind: "lease"; frame: LeaseClientFrame };
+type Down = { kind: "output"; bytes: string } | { kind: "lease"; frame: LeaseServerFrame };
+
+const ME = "me";
+const OTHER: Writer = { kind: "ovis", source: "http" };
+
+type Action =
+  | { kind: "key"; key: string }
+  | { kind: "up"; items: number }
+  | { kind: "down"; items: number }
+  | { kind: "frame" }
+  | { kind: "wait"; ms: number }
+  | { kind: "foreign"; key: string }
+  | { kind: "suspend" };
+
+const actions: fc.Arbitrary<Action[]> = fc.array(fc.oneof(
+  { weight: 6, arbitrary: fc.constantFrom("a", "b", "x", " ", "\x7f", "\x1b[D", "\x1b[C", "\r").map((key): Action => ({ kind: "key", key })) },
+  { weight: 4, arbitrary: fc.integer({ min: 1, max: 4 }).map((items): Action => ({ kind: "up", items })) },
+  { weight: 4, arbitrary: fc.integer({ min: 1, max: 4 }).map((items): Action => ({ kind: "down", items })) },
+  { weight: 5, arbitrary: fc.constant<Action>({ kind: "frame" }) },
+  { weight: 3, arbitrary: fc.integer({ min: 1, max: 900 }).map((ms): Action => ({ kind: "wait", ms })) },
+  { weight: 1, arbitrary: fc.constantFrom("q", "\r", "\x7f", "\x03").map((key): Action => ({ kind: "foreign", key })) },
+  { weight: 1, arbitrary: fc.constant<Action>({ kind: "suspend" }) },
+), { maxLength: 90 });
+
+const take = <T,>(queue: T[], items: number): T[] => queue.splice(0, items);
+
+async function play(script: Action[]): Promise<void> {
+  const h: PredictHarness = await predictHarness({ cols: 40, rows: 6, mode: "always" });
+  const clock = h.clock;
+  const gate = new TypingLeases({
+    now: () => clock.now(),
+    after: (ms, run) => { const timer = clock.timers.setTimeout(run, ms); return () => clock.timers.clearTimeout(timer); },
+  });
+  const pty = readline();
+  const up: Up[] = [];
+  const down: Down[] = [];
+  const page = fakePage();
+  const lease = new TypingLease({
+    pane: () => LEASE_PANE,
+    send: (frame) => { up.push({ kind: "lease", frame }); return true; },
+    lost: (then) => h.predictor.lose(then),
+  }, clock.timers, page);
+  h.state.lease = lease;
+  const tell = (frame: LeaseServerFrame): void => { down.push({ kind: "lease", frame }); };
+  /** the highest grant the PC gave before another writer's bytes last went in: until a later one reaches the page, no
+   *  guess may be on its screen */
+  let exposedBelow: number | null = null;
+  let lastGrant = 0;
+  const serve = (item: Up): void => {
+    if (item.kind === "key") { down.push({ kind: "output", bytes: pty.key(item.data) }); return; }
+    const frame = item.frame;
+    switch (frame.type) {
+      case "lease-request": gate.request(LEASE_PANE, ME, (told) => { if (told.type === "lease-grant") lastGrant = Math.max(lastGrant, told.seq); tell(told); }, frame.id); break;
+      case "lease-ack": gate.ack(LEASE_PANE, ME, frame.seq); break;
+      case "lease-release": gate.release(LEASE_PANE, ME, frame.seq); break;
+      case "lease-leave": gate.retire(LEASE_PANE, ME, frame.seq); break;
+    }
+  };
+  const receive = (item: Down): void => {
+    if (item.kind === "output") { h.server(item.bytes); return; }
+    if (item.frame.type === "lease-grant" && exposedBelow !== null && item.frame.seq > exposedBelow) exposedBelow = null;
+    lease.receive(item.frame);
+  };
+  const frame = (): Drawn => {
+    const drawn = h.frame();
+    if (exposedBelow !== null) expect({ cells: patchCells(drawn.patch), cursor: drawn.patch.cursor }).toEqual({ cells: [], cursor: null });
+    return drawn;
+  };
+  try {
+    for (const action of script) {
+      switch (action.kind) {
+        case "key": up.push({ kind: "key", data: action.key }); h.type(action.key, true); break;
+        case "up": for (const item of take(up, action.items)) serve(item); break;
+        case "down": for (const item of take(down, action.items)) receive(item); break;
+        case "frame": frame(); break;
+        case "wait": clock.advance(action.ms); break;
+        case "foreign": void gate.admit(LEASE_PANE, OTHER).then((pass) => {
+          exposedBelow = lastGrant;
+          down.push({ kind: "output", bytes: pty.key(action.key) });
+          pass.leave();
+        }); break;
+        case "suspend":
+          page.hide();
+          page.document.visibilityState = "visible";
+          break;
+      }
+      // a write the gate let past goes on in the next microtask
+      await Promise.resolve();
+    }
+    // the link drains and every bound passes: what is drawn is the pane's screen
+    for (let round = 0; round < 8; round++) {
+      while (up.length > 0 || down.length > 0) {
+        for (const item of take(up, up.length)) serve(item);
+        for (const item of take(down, down.length)) receive(item);
+      }
+      frame();
+      clock.advance(2_000);
+      await Promise.resolve();
+    }
+    const last = frame();
+    expect({ rows: last.rows, cursor: last.cursor, patch: patchCells(last.patch) }).toEqual({ rows: h.screen(), cursor: h.vt.screenCursor(), patch: [] });
+  } finally {
+    lease.dispose();
+    h.dispose();
+  }
+}
+
+test("with the lease, no frame draws a guess once another writer's bytes went into the pty, and the screen converges to the pane's", async () => {
+  await fc.assert(fc.asyncProperty(actions, play), { numRuns: 200 });
+});
+
+test("the interleavings reach the cases that matter: a guess drawn, a revoke acked, a foreign write let past on the bound", async () => {
+  const seen = { drawn: false, acked: false, bound: false };
+  // a fixed script for each: the property above must not pass for want of them
+  const h = await predictHarness({ cols: 40, rows: 6, mode: "always" });
+  try {
+    const clock = h.clock;
+    const gate = new TypingLeases({ now: () => clock.now(), after: (ms, run) => { const timer = clock.timers.setTimeout(run, ms); return () => clock.timers.clearTimeout(timer); } });
+    const sent: LeaseClientFrame[] = [];
+    const lease = new TypingLease({ pane: () => LEASE_PANE, send: (frame) => { sent.push(frame); return true; }, lost: (then) => h.predictor.lose(then) }, clock.timers, fakePage());
+    h.state.lease = lease;
+    const request = (): void => {
+      const asked = sent.at(-1);
+      if (asked?.type !== "lease-request") throw new Error("no request");
+      gate.request(LEASE_PANE, ME, (told) => lease.receive(told), asked.id);
+    };
+    h.server(PROMPT);
+    h.type("l");
+    request();
+    h.server("l");
+    h.type("\r");
+    h.server(`${RUN}${PROMPT}`);
+    h.type("s");
+    h.frame();
+    h.server("s");
+    h.type("x");
+    seen.drawn = patchCells(h.frame().patch).length > 0;
+    let passed = false;
+    void gate.admit(LEASE_PANE, OTHER).then((pass) => { passed = true; pass.leave(); });
+    await Promise.resolve();
+    expect(passed).toBe(false);
+    h.frame();
+    const ack = sent.at(-1);
+    if (ack?.type === "lease-ack") { gate.ack(LEASE_PANE, ME, ack.seq); seen.acked = true; }
+    await Promise.resolve();
+    expect(passed).toBe(true);
+
+    // a holder that never draws again (its page throttled): the write goes once the bound passed, never before
+    h.type("y");
+    request();
+    let late = false;
+    void gate.admit(LEASE_PANE, OTHER).then((pass) => { late = true; pass.leave(); });
+    clock.advance(1_749);
+    await Promise.resolve();
+    expect(late).toBe(false);
+    clock.advance(1);
+    await Promise.resolve();
+    seen.bound = late && !lease.held();
+    lease.dispose();
+  } finally {
+    h.dispose();
+  }
+  expect(seen).toEqual({ drawn: true, acked: true, bound: true });
+});

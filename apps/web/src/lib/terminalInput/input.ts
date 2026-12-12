@@ -7,7 +7,7 @@ import { C0 } from "./controls.ts";
 import { evaluateKeyboardEvent, KeyboardResultType } from "./keyboard.ts";
 import { TerminalMouse } from "./mouse.ts";
 import { detectInputPlatform, type InputPlatform } from "./platform.ts";
-import { EchoPredictor, type PredictionPatch, type PredictiveEcho, type PredictStatus } from "./predict.ts";
+import { EchoPredictor, type PredictionPatch, type PredictiveEcho, type PredictLease, type PredictStatus } from "./predict.ts";
 import { pageTimers } from "../secretScreen.ts";
 
 export interface TerminalInputModes {
@@ -59,11 +59,14 @@ export interface TerminalInputHost {
   lineEditor?(): boolean;
   lineEditorEnds?(): number;
   // Output frames of the pane: the last one's receive number, and the highest one parsed; a count that moves when the
-  // screen or its typists change; another device viewing the pane; the last live frame that turned bracketed paste on.
+  // screen is a new one; the last live frame that turned bracketed paste on. The pane's typing lease where the PC grants
+  // it; where it does not, another device viewing the pane and a count that moves when another may have typed.
   outputReceived?(): number;
   outputParsed?(): number;
   predictionLifetime?(): number;
+  predictionLease?(): PredictLease | null;
   predictionShared?(): boolean;
+  predictionTypists?(): number;
   lineEditorStarted?(): number;
   hasSelection?(): boolean;
   selectionText?(): string;
@@ -168,6 +171,8 @@ export class TerminalInput {
       lifetime: () => host.predictionLifetime?.() ?? 0,
       shared: () => host.predictionShared?.() ?? false,
       lineEditorStarted: () => host.lineEditorStarted?.() ?? 0,
+      typists: () => host.predictionTypists?.() ?? 0,
+      lease: () => host.predictionLease?.() ?? null,
       open: () => (host.predictionOpen?.() ?? false) && !(host.secretUp?.() ?? false) && !this._composition.isComposing,
       mode: () => host.predictiveEcho?.() ?? "off",
       requestFrame: () => host.requestFrame?.(),
@@ -239,6 +244,10 @@ export class TerminalInput {
   public predictFrame(): PredictionPatch { return this.predictor.frame(); }
   /** a new attach or size: typing drawn ahead of its echo goes, and the next key waits for its echo */
   public dropPredictions(): void { this.predictor.drop(); }
+  /** the typing lease went: as dropPredictions, then `then` once a frame without a guess is painted */
+  public losePredictions(then?: () => void): void { this.predictor.lose(then); }
+  /** the frame predictFrame() judged is painted */
+  public predictionPainted(): void { this.predictor.painted(); }
   /** why typing is drawn ahead of its echo or not, as the last frame found */
   public predictionStatus(): PredictStatus { return this.predictor.status(); }
   /** a guess waits to be judged: output parsed may change what it draws */

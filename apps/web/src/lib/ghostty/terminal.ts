@@ -7,7 +7,7 @@
  * output that arrives meanwhile keeps the rows in view where they are.
  */
 import { TerminalInput, type TextAreaViewportBounds } from "../terminalInput/input.ts";
-import { NO_PREDICTION, type PredictiveEcho, type PredictStatus } from "../terminalInput/predict.ts";
+import { NO_PREDICTION, type PredictiveEcho, type PredictLease, type PredictStatus } from "../terminalInput/predict.ts";
 import { createLinkifier, createSelection, type ILinkProvider, type Linkifier, type LinkUnderline, type Selection } from "../terminalSelection/index.ts";
 import { holdScreenRows } from "../terminalScreen.ts";
 import { fitCompositionView } from "../terminalGlyphs.ts";
@@ -58,10 +58,12 @@ export interface GhosttyTerminalOptions {
   predictiveEchoUnderline?: () => boolean;
   /** the mount lets typing be drawn ahead of its echo now: a pane this device types into, no draft held for it */
   predictionAllowed?: () => boolean;
-  /** another device views the pane (it may type into it) */
+  /** the pane's typing lease where the PC grants it end to end, else null (terminalInput/typingLease.ts) */
+  predictionLease?: () => PredictLease | null;
+  /** where no lease is granted: another device views the pane (it may type into it) */
   predictionShared?: () => boolean;
-  /** a count the mount moves when input this page did not type left for the pane, or another client sized it */
-  predictionLifetime?: () => number;
+  /** where no lease is granted: a count the mount moves when input this page did not type left for the pane, or another client sized it */
+  predictionTypists?: () => number;
   /** why typing is drawn ahead of its echo or not, told at every frame (Settings shows the pane in use's) */
   onPredictionStatus?: (status: PredictStatus) => void;
 }
@@ -402,8 +404,10 @@ export class GhosttyTerminal {
       lineEditorEnds: () => this.lineEditorEnds,
       outputReceived: () => this.outputReceived,
       outputParsed: () => this.outputParsed,
-      predictionLifetime: () => this.resets + (this.options.predictionLifetime?.() ?? 0),
+      predictionLifetime: () => this.resets,
+      predictionLease: () => this.options.predictionLease?.() ?? null,
       predictionShared: () => this.options.predictionShared?.() ?? false,
+      predictionTypists: () => this.options.predictionTypists?.() ?? 0,
       lineEditorStarted: () => this.lineEditorStarted,
       macOptionClickForcesSelection: this.options.macOptionClickForcesSelection,
     });
@@ -793,7 +797,7 @@ export class GhosttyTerminal {
         if (this.inputLayer) this.inputLayer.disableStdin = this.options.disableStdin || this.broken;
         break;
       case "cursorBlink": case "cursorStyle": case "macOptionClickForcesSelection": case "secretUp":
-      case "predictiveEcho": case "predictiveEchoUnderline": case "predictionAllowed": case "predictionShared": case "predictionLifetime": case "onPredictionStatus":
+      case "predictiveEcho": case "predictiveEchoUnderline": case "predictionAllowed": case "predictionLease": case "predictionShared": case "predictionTypists": case "onPredictionStatus":
       case "wordSeparator": break;
     }
   }
@@ -822,6 +826,13 @@ export class GhosttyTerminal {
   /** a new attach: typing drawn ahead of its echo goes, and the next key waits for its echo */
   dropPredictions(): void {
     this.inputLayer?.dropPredictions();
+    this.schedule();
+  }
+
+  /** the typing lease went: as dropPredictions, and `then` (an ack, the lease given back) once a frame without a guess is drawn */
+  losePredictions(then?: () => void): void {
+    if (this.inputLayer === undefined) { then?.(); return; }
+    this.inputLayer.losePredictions(then);
     this.schedule();
   }
 
@@ -1003,6 +1014,7 @@ export class GhosttyTerminal {
           syncScrollTop,
         });
         renderer.shift(this.subRow);
+        this.inputLayer?.predictionPainted();
         this.drawSelection(selected, drawn !== null);
         shiftNativeSelection(this.selectionLayer, this.drawnSelectionKey, this.subRow);
         if (changed) {
@@ -1026,6 +1038,7 @@ export class GhosttyTerminal {
       this.written = false;
       const changed = renderer.draw(selected, this.fromBottom === 0, announce);
       renderer.shift(this.subRow, above);
+      this.inputLayer?.predictionPainted();
       if (this.selectionLayer) this.selectionLayer.style.transform = this.subRow > 0 ? `translateY(${this.subRow}px)` : "";
       this.drawSelection(selected, drawn !== null);
       if (changed) {

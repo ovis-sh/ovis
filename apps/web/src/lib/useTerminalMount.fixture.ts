@@ -29,6 +29,11 @@ export class FakeSocket {
   }
   send(data: string): void { this.sent.push(JSON.parse(data)); }
   close(): void { this.readyState = FakeSocket.CLOSED; }
+  /** the connection lost under the page: closed, with the close event the browser gives */
+  lose(): void {
+    this.readyState = FakeSocket.CLOSED;
+    for (const listener of this.listeners.get("close") ?? []) listener({ code: 1006 });
+  }
   open(): void {
     this.readyState = FakeSocket.OPEN;
     for (const listener of this.listeners.get("open") ?? []) listener({});

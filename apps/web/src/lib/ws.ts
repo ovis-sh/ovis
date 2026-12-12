@@ -5,7 +5,8 @@ import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/termina
 import { TERMINAL_ZSTD } from "../../../../packages/protocol/terminal-zstd.ts";
 import { MACHINE_ACTIONS } from "../../../../packages/protocol/machines.ts";
 import type { WriteStamp } from "../../../../packages/protocol/input-ledger.ts";
-import { reaches } from "../../../../packages/protocol/hop-marks.ts";
+import type { LeaseClientFrame } from "../../../../packages/protocol/typing-lease.ts";
+import { reaches, type VouchedFeature } from "../../../../packages/protocol/hop-marks.ts";
 import { forwardersTo } from "./relay/otherPcs.ts";
 import { ConnectionTrace } from "./connectionTrace.ts";
 import { abandonNativeReads, getTransport, type Transport, type WebSocketLike } from "./transport.ts";
@@ -235,7 +236,7 @@ export class HerdrSocket {
     this.conn.connectionState = "connecting";
     this.trace.record("connect", { attempt: this.conn.retries });
     this.conn.features = new Set();
-    this.conn.inputLedgerHops = 0;
+    this.conn.hopMarks = {};
     this.conn.paneWrites.clear();
     this.conn.inputReady.clear();
     this.conn.outputSeen.clear();
@@ -789,11 +790,27 @@ export class HerdrSocket {
 
   /**
    * Whether this PC's output stamps reach this page whole: it lists `input-ledger` and each forwarding PC on the route
-   * the socket takes (forwardersTo) marked its hop. Used by nothing yet; prediction reads it next.
+   * the socket takes (forwardersTo) marked its hop.
    */
-  inputLedger(): boolean {
+  inputLedger(): boolean { return this.reaches("input-ledger"); }
+
+  /**
+   * Whether this PC grants a pane's typing lease (packages/protocol/typing-lease.ts) to this page end to end: it and the
+   * input ledger both reach it, each forwarding PC on the route vouching for both. Otherwise prediction keeps its own
+   * gates (terminalInput/predict.ts).
+   */
+  typingLease(): boolean { return this.reaches("typing-lease") && this.inputLedger(); }
+
+  /** A typing lease frame for the PC, sent now: false when it cannot go (no open connection, a PC that grants none). */
+  sendLease(frame: LeaseClientFrame): boolean {
+    if (!this.connected || !this.typingLease()) return false;
+    this.rawSend(frame);
+    return true;
+  }
+
+  private reaches(feature: VouchedFeature): boolean {
     const machine = new URL(this.url, "http://localhost").searchParams.get("machine_id");
-    return reaches({ features: [...this.conn.features], input_ledger_hops: this.conn.inputLedgerHops }, "input-ledger", forwardersTo(machine));
+    return reaches({ features: [...this.conn.features], ...this.conn.hopMarks }, feature, forwardersTo(machine));
   }
 
   /** The stamp of the pane's last output frame (`input-ledger`), or undefined. */
