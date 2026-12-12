@@ -43,3 +43,59 @@ TYPECHECK-RC 0
 LINT-RC 0
 lint: clean (each file at or under its ceiling)
 EXIT 0
+
+--- winvm (recorded 2026-12-12): the proof script, its older-bridge step through the real sshd forward with the PC unpinned (provenTunnel, channelPinned false), the old-folder proof, the Windows tests:
+INSTALL-EXIT 0
+sshd {"pid":5300,"port":53627}
+client {"client":{"ssh":"C:\\Windows\\System32\\OpenSSH\\ssh.exe","sftp":"C:\\Windows\\System32\\OpenSSH\\sftp.exe","keygen":"C:\\Windows\\System32\\OpenSSH\\ssh-keygen.exe"},"saysReady":false}
+CHANNEL {"plainPort":401,"openMs":317,"withToken":200,"withoutToken":401,"perRequestMs":57}
+SQUATTER [{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true}]
+CARRIER {"status":200,"sawHello":true,"sawToken":false,"sawBearer":false}
+REGISTRY-STRICT {"dacl":"protected=True S-1-5-18,S-1-5-32-544,S-1-5-21-1984017245-3788309751-3046433628-1000","safe":"read 1","userAce":"This PC's bridge registration at C:\\Users\\devswha\\AppData\\Local\\Temp\\ovis-profile-kXMz5W\\.ovis\\bridges is a link, or other users could change it, so Ovis d…
+OLDER-BRIDGE-OVER-SSH {"found":[{"legacy":true,"hasKey":false}],"unpinned":true,"reached":200}
+cleanup "profile removed"
+REAL-PROFILE {"inspected":"win32-x64"}
+CMD-SHELL {"defaultShell":"cmd.exe","shell":"C:WINDOWSsystem32cmd.exe","inspected":"win32-x64","overLimit":"failed: �������� �ʹ� ��ϴ�?"}
+cleanup {"defaultShellRestored":"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"}
+sshd-stopped 5300
+WINVM-PROOF PASS
+SCRIPT-EXIT 0
+
+OLD-FOLDER-ABSENT {"registered":true,"before":{"files":null,"mtime":null},"during":{"files":null,"mtime":null},"takenDuring":null,"after":{"files":null,"mtime":null},"ok":true}
+OLD-FOLDER-FREE {"registered":true,"before":{"files":[],"mtime":1797034543025.497},"during":{"files":[],"mtime":1797034543025.497},"takenDuring":true,"after":{"files":["herdr-core.own"],"mtime":1797034544484.9568},"ok":true}
+OLD-FOLDER-HELD {"registered":true,"before":{"files":["herdr-core.own"],"mtime":1797034544494.746},"during":{"files":["herdr-core.own"],"mtime":1797034544494.746},"takenDuring":null,"after":{"files":["herdr-core.own"],"mtime":1797034544494.746},"ok":true}
+OLDER-BRIDGE {"found":[{"port":53740,"legacy":true}],"transport":"plain","withToken":200,"without":401,"ok":true}
+cleanup {"removed":true}
+OLDFOLDER-PROOF PASS
+== GREEN windows tests: migration junction's target
+(pass) reads the older releases' bridges in the migration junction's target, without going through it (release QA 7c) [584.75ms]
+ 1 pass
+ 0 fail
+== GREEN again with PowerShell 7's modules first on PSModulePath (a hosted runner's condition)
+ 27 pass
+ 0 fail
+== RED windows tests on the parent's product code (apply 0)
+(pass) reads the older releases' bridges in the migration junction's target, without going through it (release QA 7c) [617.05ms]
+ 1 pass
+ 0 fail
+== RED again with PowerShell 7's modules first on PSModulePath
+ 27 pass
+ 0 fail
+CLONE-REMOVED True C:\Users\devswha\AppData\Local\Temp\ovis-proof-07ad4d40
+
+EXIT 0
+
+--- eamac (fresh /tmp clone of 064b2d22a3, deleted):
+## clone 064b2d22 feat(web): tell, with an older helper left on a PC, that an O
+install-exit 0
+OLD-FOLDER-ABSENT {"registered":true,"before":{"files":null,"mtime":null},"during":{"files":null,"mtime":null},"takenDuring":null,"after":{"files":null,"mtime":null},"ok":true}
+OLD-FOLDER-FREE {"registered":true,"before":{"files":[],"mtime":1797033359744.7058},"during":{"files":[],"mtime":1797033359744.7058},"takenDuring":true,"after":{"files":[],"mtime":1797033359744.7058},"ok":true}
+OLD-FOLDER-HELD {"registered":true,"before":{"files":[],"mtime":1797033359835.9675},"during":{"files":[],"mtime":1797033359835.9675},"takenDuring":null,"after":{"files":[],"mtime":1797033359835.9675},"ok":true}
+OLDER-BRIDGE {"found":[{"port":60248,"legacy":true}],"transport":"plain","withToken":200,"without":401,"ok":true}
+cleanup {"removed":true}
+OLDFOLDER-PROOF PASS
+## new test on macOS
+(pass) registers in ~/.ovis/bridges alone, creating, writing and locking nothing in the folder older releases used [272.24ms]
+ 1 pass
+ 0 fail
+## clone removed: yes
