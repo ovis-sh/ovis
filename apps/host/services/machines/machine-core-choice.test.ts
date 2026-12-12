@@ -488,6 +488,64 @@ it("keeps why a chosen Ovis gave no channel instead of calling it unanswered: an
   }
 });
 
+// a direct-mode ssh (Windows) whose every -L loses its port to another program, as OpenSSH says it with ExitOnForwardFailure
+const PORT_TAKEN_SSH = String.raw`#!/bin/sh
+forward=""; config=""; tunnel=""; prev=""
+for a in "$@"; do [ "$prev" = "-L" ] && forward="$a"; [ "$a" = "-G" ] && config=1; [ "$a" = "-N" ] && tunnel=1; prev="$a"; done
+[ -n "$config" ] && { echo "hostname pc.example"; exit 0; }
+if [ -n "$tunnel" ]; then
+  [ -z "$forward" ] && exec sleep 600
+  port=$(printf '%s' "$forward" | cut -d: -f2)
+  printf 'bind [127.0.0.1]:%s: Address already in use\r\nchannel_setup_fwd_listener_tcpip: cannot listen to port: %s\r\nCould not request local forwarding.\r\n' "$port" "$port" >&2
+  exit 255
+fi
+exit 0
+`;
+
+// a chosen Ovis whose forward lost every local port it was given is told as that, with ssh's words, never as "running but
+// not answering"
+it.skipIf(process.platform === "win32")("keeps why a chosen Ovis gave no channel when every local port of its forward was taken", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "machine-core-ports-taken-"));
+  afterwards(() => rmSync(dir, { recursive: true, force: true }));
+  const id = "12345678-1234-1234-1234-123456789abe";
+  const socket = "/home/fixture/.local/state/ovis/herdr-core.sock";
+  writeFileSync(join(dir, "machines.json"), JSON.stringify([{ id, name: "fixture", enabled: false, target: { destination: "fixture-only", own_ovis: socket } }]));
+  const descriptor = { socket_path: socket, pid: 4242, port: 12345, token: "a".repeat(64), bridge_protocol: BRIDGE_PROTOCOL, managed_remote: false, bundle_version: REMOTE_BUNDLE_VERSION, ...fixtureChannel(12345) };
+  // the real direct-mode forward, run against the stand-in ssh
+  writeFileSync(join(dir, "ssh"), PORT_TAKEN_SSH);
+  chmodSync(join(dir, "ssh"), 0o755);
+  const saved = process.env["OVIS_SSH"];
+  process.env["OVIS_SSH"] = join(dir, "ssh");
+  afterwards(() => { if (saved === undefined) delete process.env["OVIS_SSH"]; else process.env["OVIS_SSH"] = saved; });
+  const direct = new SshConnection({ destination: "pc" }, join(dir, "direct"), undefined, false, false);
+  afterwards(() => direct.close());
+  await direct.start();
+  const realForward = SshConnection.prototype.forward;
+  let starts = 0;
+  installed(spyOn(SshConnection.prototype, "start").mockResolvedValue(undefined));
+  installed(spyOn(SshConnection.prototype, "close").mockImplementation(() => {}));
+  installed(spyOn(SshConnection.prototype, "run").mockImplementation(async (command) => command.includes("head -c 16384") ? JSON.stringify(descriptor) : ""));
+  installed(spyOn(SshConnection.prototype, "forward").mockImplementation((remotePort, requireReady, bind) => realForward.call(direct, remotePort, requireReady, bind)));
+  installed(spyOn(posixHost, "legacyDescriptors").mockResolvedValue([]));
+  installed(spyOn(posixHost, "inspect").mockResolvedValue({ platform: "linux-x64", home: "/home/fixture", herdrPath: "", expectedSocket: "/home/fixture/.config/herdr/herdr.sock", bundleReady: true, bundleOlder: false, descriptors: [descriptor], runtimeDir: "/runtime", registryDir: "/registry" }));
+  installed(spyOn(posixHost, "descriptors").mockResolvedValue([descriptor]));
+  installed(spyOn(posixHost, "alive").mockResolvedValue(true));
+  installed(spyOn(posixHost, "installBundle").mockImplementation(async () => { starts++; }));
+  installed(spyOn(posixHost, "start").mockImplementation(async () => { starts++; }));
+  const manager = managed(new MachineManager(dir, { seed() {} } as unknown as PushService, new CompletionTracker(null), async () => { throw new Error("isolated"); }));
+  const settled = Promise.withResolvers<"retry" | "decision">();
+  installed(spyOn(MachineManager.prototype as unknown as { retryLater(runtime: unknown): void }, "retryLater").mockImplementation(() => settled.resolve("retry")));
+  const off = manager.subscribe(() => { if (manager.list().find((pc) => pc.id === id)?.state === "error") settled.resolve("decision"); });
+  afterwards(off);
+  manager.patch(id, { enabled: true });
+  expect(await settled.promise).toBe("retry");
+  const error = manager.list().find((machine) => machine.id === id)?.error;
+  expect(error).not.toBe(OWN_OVIS_UNANSWERED);
+  expect(error).toContain("took each of the 3 local ports");
+  expect(error).toContain("Could not request local forwarding.");
+  expect(starts).toBe(0);
+});
+
 it.each(["connection dropped", "discovery unavailable"])("tells why the choice could not list sessions: %s", async (failure) => {
   const dir = mkdtempSync(join(tmpdir(), "machine-core-discovery-"));
   afterwards(() => rmSync(dir, { recursive: true, force: true }));

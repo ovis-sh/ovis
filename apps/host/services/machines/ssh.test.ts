@@ -68,6 +68,8 @@ if [ -n "$tunnel" ]; then
   # a ProxyCommand child that outlives ssh and keeps its stderr open
   [ -n "$FAKE_HOLD_STDERR" ] && { sleep 600 & echo $! > "$FAKE_DIR/holder.pid"; }
   [ -n "$FAKE_AUTH_GATE" ] && read -r _ < "$FAKE_AUTH_GATE"
+  # a line that only quotes the port being taken, then another failure
+  [ -n "$FAKE_FORWARD_SAYS" ] && { printf '%s\r\nssh: connect to host pc.example port 22: Connection refused\r\n' "$FAKE_FORWARD_SAYS" >&2; exit 255; }
   # what OpenSSH 10.2 says: the first lines come before its bind, the last once its forwards stand;
   # with LogVerbose each debug line carries its source location after the level
   exec "$FAKE_BUN" -e "
@@ -115,7 +117,7 @@ for (const line of readFileSync(process.argv.at(-1), "utf8").trim().split("\n"))
 }' "$file"
 `;
 
-const FAKE_KEYS = ["FAKE_DIR", "FAKE_BUN", "FAKE_PASSPHRASE", "FAKE_PROMPT", "FAKE_HOSTKEY_LINE", "FAKE_INTRUDER", "FAKE_CONFIG_FORWARD", "FAKE_TUNNEL_ENDS_AT", "FAKE_FLOOD", "FAKE_AUTH_GATE", "FAKE_JUMP", "FAKE_LOG_VERBOSE", "FAKE_HOLD_STDERR", "FAKE_RELAY"];
+const FAKE_KEYS = ["FAKE_DIR", "FAKE_BUN", "FAKE_PASSPHRASE", "FAKE_PROMPT", "FAKE_HOSTKEY_LINE", "FAKE_INTRUDER", "FAKE_CONFIG_FORWARD", "FAKE_TUNNEL_ENDS_AT", "FAKE_FLOOD", "FAKE_AUTH_GATE", "FAKE_JUMP", "FAKE_LOG_VERBOSE", "FAKE_HOLD_STDERR", "FAKE_RELAY", "FAKE_FORWARD_SAYS"];
 
 describe.skipIf(process.platform === "win32")("SSH without connection sharing", () => {
   const cleanups: (() => void | Promise<void>)[] = [];
@@ -363,6 +365,35 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       expect(await (await fetch(`http://127.0.0.1:${forward.port}/`)).text()).toBe("through");
       expect(calls().filter((call) => call.includes("ExitOnForwardFailure=yes"))).toHaveLength(2);
       expect(ssh.connected()).toBe(true);
+    });
+
+    // ssh that says nothing of its forward on a pipe (Windows' own) may have failed over a taken port before a probe finds
+    // that port answering: the answer is the other program's, so the exit ssh recorded decides, never the probe
+    it("tries a fresh port when ssh had already exited over a taken port by the time a probe found it answering", async () => {
+      const { ssh, ask, calls } = fixture({ FAKE_RELAY: "1" });
+      await ssh.start(ask("unused"));
+      ssh["saysReady"] = false;
+      const service = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("through") });
+      cleanups.push(() => service.stop(true));
+      cleanups.push(squatReleasedPorts(() => {}, true));
+      const answers = (port: number) => Bun.connect({ hostname: "127.0.0.1", port, socket: { open(socket) { socket.end(); }, data() {} } }).then(() => true, () => false);
+      const inner = ssh as unknown as { probe: (port: number) => Promise<boolean>; tunnels: Set<{ exited: Promise<number> }> };
+      let first = true;
+      inner.probe = async (port) => {
+        if (first) { first = false; await [...inner.tunnels][0]!.exited; }
+        return answers(port);
+      };
+      const forward = await ssh.forward(service.port!);
+      expect(calls().filter((call) => call.includes("ExitOnForwardFailure=yes"))).toHaveLength(2);
+      expect(forward.listening()).toBe(true);
+      expect(await (await fetch(`http://127.0.0.1:${forward.port}/`)).text()).toBe("through");
+    });
+
+    it("tries once when ssh's words only quote the port being taken and then fail another way", async () => {
+      const { ssh, ask, calls } = fixture({ FAKE_FORWARD_SAYS: "channel 0: open failed: the server said Could not request local forwarding. while refusing" });
+      await ssh.start(ask("unused"));
+      await expect(ssh.forward(7317)).rejects.toThrow("Connection refused");
+      expect(calls().filter((call) => call.includes("ExitOnForwardFailure=yes"))).toHaveLength(1);
     });
 
     it("gives up with the reason once every port it tried was taken before ssh bound it", async () => {

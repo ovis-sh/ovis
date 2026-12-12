@@ -187,6 +187,18 @@ describe.skipIf(process.platform === "win32")("an SSH forward over a shared conn
     expect(cancels()[0]).toEndWith(":127.0.0.1:7317");
   });
 
+  it("keeps a cancel that failed after an opening was cut off, and sends it again before admitting the next forward", async () => {
+    const { browse, cancels } = await connected({ FAKE_FORWARD_INTERRUPTED: "1", FAKE_CANCEL_FAILS: "1" });
+    await expect(browse(20_101)).rejects.toMatchObject({ code: "forward_failed" });
+    expect(cancels()).toHaveLength(1);
+    delete process.env["FAKE_FORWARD_INTERRUPTED"];
+    const devServer = service("dev server");
+    const port = await browse(devServer.port!);
+    expect(cancels()).toHaveLength(2);
+    expect(cancels().every((spec) => spec.endsWith(":localhost:20101"))).toBe(true);
+    expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe("dev server");
+  });
+
   it("retires a forward whose socket to the master is gone, and opens a working one for the next request", async () => {
     const { browse, cancels, socketsInFolder } = await connected();
     const devServer = service("dev server");
@@ -195,7 +207,9 @@ describe.skipIf(process.platform === "win32")("an SSH forward over a shared conn
     rmSync(socket!);
     await expect(fetch(`http://127.0.0.1:${first}/`)).rejects.toThrow();
     const second = await browse(devServer.port!);
-    expect(second).not.toBe(first);
+    // the system may hand the closed relay's port number out again: the master's socket tells the two forwards apart
+    expect(socketsInFolder()).toHaveLength(1);
+    expect(socketsInFolder()).not.toContain(socket);
     expect(await (await fetch(`http://127.0.0.1:${second}/`)).text()).toBe("dev server");
     expect(cancels()).toHaveLength(1);
   });
