@@ -151,8 +151,9 @@ final class SshFixtureTests: XCTestCase {
     }
 
     /// Writes a registration of the fixture's Ovis (http-port) that only the account may write, owned by a process
-    /// started for it; the second path is the test's to fill. Skipped unless the account's home is a throwaway one
-    /// (`~/.ovis-disposable-home`), as the registry it writes to is that home's.
+    /// started for it; the second path is the test's to fill. Its name sorts first in the folder (`00-`), so of the
+    /// registrations of herdr's default session there it is the one the phone takes. Skipped unless the account's home
+    /// is a throwaway one (`~/.ovis-disposable-home`), as the registry it writes to is that home's.
     private func ownRegistrations(_ connection: SshConnection, _ f: Fixture) async throws -> OwnRegistrations {
         let disposable = try await connection.run("test -f \"$HOME/.ovis-disposable-home\" && echo disposable", timeout: 10)
         guard disposable.trimmingCharacters(in: .whitespacesAndNewlines) == "disposable" else {
@@ -161,7 +162,7 @@ final class SshFixtureTests: XCTestCase {
         let id = UUID().uuidString.lowercased()
         let made = try await connection.run(
             "umask 077; mkdir -p \"$HOME/.ovis/bridges\" && d=$(cd -P \"$HOME/.ovis/bridges\" && pwd -P) || exit 1; " +
-            "safe=\"$d/ovis-fixture-\(id).json\"; shared=\"$d/ovis-fixture-\(id)-shared.json\"; " +
+            "safe=\"$d/00-ovis-fixture-\(id).json\"; shared=\"$d/ovis-fixture-\(id)-shared.json\"; " +
             "nohup sh -c 'sleep 120 & s=$!; trap \"kill $s 2>/dev/null; rm -f \\\"$1\\\" \\\"$2\\\"; exit 0\" HUP INT TERM; wait $s; rm -f \"$1\" \"$2\"' sh \"$safe\" \"$shared\" </dev/null >/dev/null 2>&1 & owner=$!; " +
             "printf '{\"port\":%s,\"pid\":%s,\"socket_path\":\"%s/herdr/herdr.sock\"}' \(f.httpPort) \"$owner\" \"$d/fixture-\(id)\" > \"$safe\" && printf '%s\\n%s\\n%s\\n' \"$owner\" \"$safe\" \"$shared\"",
             timeout: 10, mustSucceed: true)
@@ -178,9 +179,9 @@ final class SshFixtureTests: XCTestCase {
         _ = try? await connection.run("kill -TERM \(own.owner) 2>/dev/null; true", timeout: 10)
     }
 
-    /// A registration this test made, of the fixture's Ovis and writable by its account alone, is read and its port
-    /// answers as Ovis; once a second one of the test's own may be written by anyone, the PC is refused with that path.
-    /// Nothing the test did not make is changed.
+    /// A registration this test made, of the fixture's Ovis and writable by its account alone, is the one the phone
+    /// opens, and the port it opens answers as Ovis; once a second one of the test's own may be written by anyone, the PC
+    /// is refused with that path. Nothing the test did not make is changed.
     func testOpensAPcWhoseRegistryOnlyItsAccountMayWriteAndRefusesOneAnyoneMay() async throws {
         let f = try fixture()
         let connection = try await SshConnection.open(host: f.host, port: f.port, check: try await confirmed(f), user: f.user, key: f.key)
@@ -189,10 +190,12 @@ final class SshFixtureTests: XCTestCase {
         var failed: Error?
         do {
             let answer = try await connection.run(SshCommands.discover, timeout: 20)
-            XCTAssertNotEqual(try SshCommands.discovered(answer).port, 0)
-            XCTAssertTrue(answer.components(separatedBy: "\n").contains { $0.hasPrefix("D ") && $0.contains("\"pid\":\(own.owner),") && $0.contains("\"port\":\(f.httpPort),") }, answer)
-            let answers = try await SshLink.answersAsOvis(connection, port: f.httpPort)
-            XCTAssertTrue(answers)
+            let read = answer.components(separatedBy: "\n").contains { $0.hasPrefix("D ") && $0.contains("\"pid\":\(own.owner),") && $0.contains("\"port\":\(f.httpPort),") }
+            XCTAssertTrue(read, "the fixture's registration (port \(f.httpPort)) was not read")
+            let port = try await SshLink.ovisPort(connection, waitSeconds: 0)
+            XCTAssertEqual(port, f.httpPort, "the phone opened port \(port), not the fixture's \(f.httpPort) (its registration read: \(read))")
+            let answers = try await SshLink.answersAsOvis(connection, port: port)
+            XCTAssertTrue(answers, "port \(port) did not answer as Ovis")
             try await connection.run("umask 077; printf '{}' > '\(own.shared)' && chmod 666 '\(own.shared)'", timeout: 10, mustSucceed: true)
             do {
                 _ = try await SshLink.ovisPort(connection, waitSeconds: 0)
