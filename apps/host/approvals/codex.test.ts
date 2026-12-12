@@ -21,10 +21,11 @@ const RECORDED = JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures",
 
 /**
  * Four commands of the shared check table (short, longer than the pane, a heredoc over lines, quotes and Korean), each
- * as Codex 0.171.0 asked it over its app server, as its shell ran it (strace's execve, Codex's shell snapshot aside),
- * and its TUI's dialog for it, recorded in an isolated herdr-core.
+ * as Codex asked it over its app server, as its shell ran it, and its TUI's dialog for it: 0.171.0's recorded in an
+ * isolated herdr-core (strace's execve, Codex's shell snapshot aside), 0.177.3's with the TUI in a PTY beside Ovis's
+ * client (the shell's own BASH_EXECUTION_STRING).
  */
-const COMMANDS = JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", "codex-app-server-commands-0.171.0.json"), "utf8")) as
+const commandsOf = (version: string) => JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", `codex-app-server-commands-${version}.json`), "utf8")) as
   { shape: string; request: { method: string; params: Record<string, unknown> }; executed: string; screen: string }[];
 
 /**
@@ -86,12 +87,14 @@ describe("the command a card shows", () => {
     expect(shellScript("python3 -c 'print(1)'")).toBe("python3 -c 'print(1)'");
   });
 
-  it("is, for each recorded command, what the shell ran, character for character", () => {
+  it.each(["0.171.0", "0.177.3"])("is, for each command Codex %s asked, what the shell ran, character for character", (version) => {
+    const COMMANDS = commandsOf(version);
     expect(COMMANDS.map(({ shape }) => shape)).toEqual(["short", "long", "multi", "quote"]);
     for (const { shape, request, executed } of COMMANDS) expect(codexCard(request.method, request.params)?.command, shape).toBe(executed);
   });
 
-  it("is bound to the TUI's dialog that shows it, its lines wrapped by the pane, and to no other", () => {
+  it.each(["0.171.0", "0.177.3"])("is bound to Codex %s's TUI dialog that shows it, its lines wrapped by the pane, and to no other", (version) => {
+    const COMMANDS = commandsOf(version);
     const hub = new ApprovalHub(join(root(), "h"), []);
     cleanups.push(() => hub.stop());
     for (const [at, { shape, request, screen }] of COMMANDS.entries()) {
@@ -127,7 +130,7 @@ describe("the command a card shows", () => {
   });
 
   // the same approval recorded from each later Codex measured, its TUI on its own server (read-only sandbox, on-request)
-  it.each(["0.172.0", "0.173.0", "0.174.0"])("comes the same way from Codex %s's request, and answers it the same way", (version) => {
+  it.each(["0.172.0", "0.173.0", "0.174.0", "0.177.3"])("comes the same way from Codex %s's request, and answers it the same way", (version) => {
     const recorded = JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", `codex-app-server-approval-${version}.json`), "utf8")) as typeof RECORDED;
     expect(codexCard(recorded.method, recorded.params)).toEqual({ command: "touch ovis-probe.txt", description: `${String(recorded.params["reason"])}\nin /home/user/work`, dialog: "command" });
     expect(codexAnswer(recorded.method, recorded.params, "allow")).toEqual({ decision: "accept" });
@@ -184,12 +187,15 @@ describe("which launches run on their own server", () => {
     expect(supportsCodexServer("0.172.0")).toBe(true);
     expect(supportsCodexServer("0.173.0")).toBe(true);
     expect(supportsCodexServer("0.174.0")).toBe(true);
+    expect(supportsCodexServer("0.175.0")).toBe(true);
+    expect(supportsCodexServer("0.176.1")).toBe(true);
+    expect(supportsCodexServer("0.177.3")).toBe(true);
     expect(supportsCodexServer("0.168.9")).toBe(false);
-    expect(supportsCodexServer("0.175.0")).toBe(false);
+    expect(supportsCodexServer("0.178.0")).toBe(false);
     // read as the server's initialize names it: a suffix neither lets a version through nor keeps one out
-    expect(supportsCodexServer("0.175.0+vendor")).toBe(false);
-    expect(supportsCodexServer("0.176.0-alpha.6")).toBe(false);
-    expect(supportsCodexServer("0.174.0-alpha.5")).toBe(true);
+    expect(supportsCodexServer("0.178.0+vendor")).toBe(false);
+    expect(supportsCodexServer("0.179.0-alpha.6")).toBe(false);
+    expect(supportsCodexServer("0.177.0-alpha.5")).toBe(true);
     expect(serverArgs(["--sandbox", "read-only", "--ask-for-approval", "on-request", "--model", "gpt-6", "-c", "model_reasoning_effort=high", "--", "hi -c x"]))
       .toEqual({ server: ["-c", "model_reasoning_effort=high"], tui: ["--sandbox", "read-only", "--ask-for-approval", "on-request", "--model", "gpt-6", "-c", "model_reasoning_effort=high", "--", "hi -c x"] });
     expect(serverArgs(["--config=a=1", "--enable", "x"])?.server).toEqual(["--config", "a=1", "--enable", "x"]);
@@ -832,15 +838,18 @@ describe("Ovis on the pane's Codex server", () => {
     const TURN_ID = String((TURN.response["turn"] as Message)["id"]);
 
     /**
-     * What Codex 0.171.0's server told the client that started a turn, up to that turn's end: one interrupted, one whose
-     * model request was refused. Recorded from `codex app-server` in an isolated CODEX_HOME with no model behind it.
+     * What Codex's server told the client that started a turn, up to that turn's end: one interrupted, one whose model
+     * request was refused. Recorded from `codex app-server` in an isolated CODEX_HOME: 0.171.0's with no model behind it,
+     * 0.177.3's with a stub model provider that held the stream open or refused it.
      */
-    const ENDS = JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", "codex-app-server-turn-ends-0.171.0.json"), "utf8")) as
+    const endsOf = (version: string) => JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", `codex-app-server-turn-ends-${version}.json`), "utf8")) as
       Record<"interrupted" | "failed", { threadId: string; response: Message; told: Message[] }>;
+    const turnStartOf = (version: string) => JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", `codex-app-server-turn-start-${version}.json`), "utf8")) as
+      { request: { threadId: string; clientUserMessageId: string; input: { text: string }[] }; response: Message };
 
-    /** The first of `loaded` is the pane's own thread, at rest. */
-    async function atRest(loaded: string[] = [THREAD]) {
-      const { codex } = launched("0.171.0", loaded);
+    /** The first of `loaded` is the pane's own thread, at rest, on a server that names itself Codex `version`. */
+    async function atRest(loaded: string[] = [THREAD], version = "0.171.0") {
+      const { codex } = launched(version, loaded);
       await running(codex, loaded[0]);
       codex.send({ method: "thread/status/changed", params: { threadId: loaded[0], status: { type: "idle" } } });
       await read(codex);
@@ -865,12 +874,13 @@ describe("Ovis on the pane's Codex server", () => {
     }
     const ends = (turn: string, status = "completed", threadId = THREAD) => ({ method: "turn/completed", params: { threadId, turn: { id: turn, status, error: null } } });
 
-    it("starts it as Codex took it from a second client, and takes the turn it answers as sent", async () => {
-      const codex = await atRest();
-      const sent = send();
+    it.each(["0.171.0", "0.177.3"])("starts it as Codex %s took it from a second client, and takes the turn it answers as sent", async (version) => {
+      const recorded = turnStartOf(version);
+      const codex = await atRest([recorded.request.threadId], version);
+      const sent = servedTurn("w1:p1", recorded.request.threadId, recorded.request.input[0]!.text, recorded.request.clientUserMessageId, () => true);
       const start = await request(codex, "turn/start");
-      expect(start["params"]).toEqual(TURN.request);
-      codex.send({ id: start["id"], result: TURN.response });
+      expect(start["params"]).toEqual(recorded.request);
+      codex.send({ id: start["id"], result: recorded.response });
       expect(await sent).toMatchObject({ turn: "started" });
     });
 
@@ -970,9 +980,9 @@ describe("Ovis on the pane's Codex server", () => {
       expect(await turn.over).toBe(true);
     });
 
-    it.each(["interrupted", "failed"] as const)("takes a turn that ended %s as ended by its own turn/completed, as Codex told it", async (how) => {
-      const { threadId, response, told } = ENDS[how];
-      const codex = await atRest([threadId]);
+    it.each([["interrupted", "0.171.0"], ["failed", "0.171.0"], ["interrupted", "0.177.3"], ["failed", "0.177.3"]] as const)("takes a turn that ended %s as ended by its own turn/completed, as Codex %s told it", async (how, version) => {
+      const { threadId, response, told } = endsOf(version)[how];
+      const codex = await atRest([threadId], version);
       const sent = servedTurn("w1:p1", threadId, "first", crypto.randomUUID(), () => true);
       const start = await request(codex, "turn/start");
       codex.send({ id: start["id"], result: response });
@@ -1098,22 +1108,28 @@ describe("Ovis on the pane's Codex server", () => {
 
   describe("the conversation its own server holds for the TUI", () => {
     /**
-     * What Codex 0.171.0's server answered a second client while its real TUI (codex --remote) ran: the threads loaded
-     * after one exchange (the pane's and the one Codex titles it in, aside) and after a /new, each as thread/read
-     * describes it, and the rollout of the first. Recorded in an isolated CODEX_HOME.
+     * What Codex's server answered a second client: 0.171.0's while its real TUI (codex --remote) ran, the threads loaded
+     * after one exchange (the pane's and the one Codex titles it in, aside) and after a /new; 0.177.3's with Ovis's client
+     * alone, after one exchange and after a second thread. Each as thread/read describes it, and the rollout of the first.
+     * Recorded in an isolated CODEX_HOME.
      */
-    const RECORDING = readFileSync(join(import.meta.dir, "..", "fixtures", "codex-app-server-conversations-0.171.0.json"), "utf8");
-    const FIRST = "01a2196f-48d2-7353-b50a-04524b6d1886";
+    const RECORDINGS = {
+      "0.171.0": { text: readFileSync(join(import.meta.dir, "..", "fixtures", "codex-app-server-conversations-0.171.0.json"), "utf8"), first: "01a2196f-48d2-7353-b50a-04524b6d1886" },
+      "0.177.3": { text: readFileSync(join(import.meta.dir, "..", "fixtures", "codex-app-server-conversations-0.177.3.json"), "utf8"), first: "01a26a3d-1b85-7000-a3a8-9da04361f631" },
+    };
+    const FIRST = RECORDINGS["0.171.0"].first;
     const NEW = "01a2196f-f948-7c51-9c2d-9790944fe6d6";
 
-    function pane(at: "afterFirstAnswer" | "afterNew", screen: string, home = join(root(), "codex"), reads?: (recorded: { read: Record<string, Message> }, loaded: string[]) => Record<string, Message | (() => Message)>) {
-      const recorded = JSON.parse(RECORDING.replaceAll("<codex-home>", home).replaceAll("<cwd>", dirname(home))) as
+    type Reads = (recorded: { read: Record<string, Message> }, loaded: string[]) => Record<string, Message | (() => Message)>;
+    function pane(at: "afterFirstAnswer" | "afterNew", screen: string, { reads, version = "0.171.0" }: { reads?: Reads; version?: keyof typeof RECORDINGS } = {}) {
+      const home = join(root(), "codex");
+      const recorded = JSON.parse(RECORDINGS[version].text.replaceAll("<codex-home>", home).replaceAll("<cwd>", dirname(home))) as
         { loaded: Record<"afterFirstAnswer" | "afterNew", { data: string[] }>; read: Record<string, Message>; rollout: Message[] };
-      const first = String(((recorded.read[FIRST]!)["thread"] as Message)["path"]);
+      const first = String(((recorded.read[RECORDINGS[version].first]!)["thread"] as Message)["path"]);
       mkdirSync(dirname(first), { recursive: true });
       writeFileSync(first, recorded.rollout.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
       const loaded = [...recorded.loaded[at].data];
-      const { codex, program } = launched("0.171.0", loaded, reads?.(recorded, loaded) ?? recorded.read);
+      const { codex, program } = launched(version, loaded, reads?.(recorded, loaded) ?? recorded.read);
       const tui = { pid: 2147483647, name: "codex", argv: ["/usr/bin/codex", "--remote", `unix://${join(dirname(program), "codex.sock")}`] };
       const spies = [
         spyOn(herdr, "agentGet").mockResolvedValue({ pane_id: "w1:p1", agent: "codex", cwd: dirname(home) } as Awaited<ReturnType<typeof herdr.agentGet>>),
@@ -1130,8 +1146,8 @@ describe("Ovis on the pane's Codex server", () => {
       return { first, home, proofs, lookup, codex, recorded };
     }
 
-    it("reads the one it holds, with no screen or folder evidence, and proves its file", async () => {
-      const { first, home, proofs, lookup } = pane("afterFirstAnswer", "\u203a Ask Codex to do anything");
+    it.each(["0.171.0", "0.177.3"] as const)("reads the one Codex %s holds, with no screen or folder evidence, and proves its file", async (version) => {
+      const { first, home, proofs, lookup } = pane("afterFirstAnswer", "\u203a Ask Codex to do anything", { version });
       expect(await lookup()).toEqual({ path: first, how: "served" });
       const file = statSync(first, { bigint: true });
       expect(proofs.get(first)).toBe(`${file.dev}:${file.ino}`);
@@ -1179,9 +1195,9 @@ describe("Ovis on the pane's Codex server", () => {
     });
 
     it("takes none when the server loads another thread while Ovis reads them, as a /new does", async () => {
-      const { lookup } = pane("afterFirstAnswer", "\u203a Ask Codex to do anything", undefined, (recorded, loaded) => ({
+      const { lookup } = pane("afterFirstAnswer", "\u203a Ask Codex to do anything", { reads: (recorded, loaded) => ({
         ...recorded.read, [FIRST]: () => { if (!loaded.includes(NEW)) loaded.push(NEW); return recorded.read[FIRST]!; },
-      }));
+      }) });
       expect(await lookup()).toBeNull();
     });
 
@@ -1207,9 +1223,9 @@ describe("Ovis on the pane's Codex server", () => {
       };
 
       it("while another of them runs a turn, whose answer may not be written yet", async () => {
-        const { first, lookup, recorded } = pane("afterNew", resumedFirst, undefined, (recorded) => ({
+        const { first, lookup, recorded } = pane("afterNew", resumedFirst, { reads: (recorded) => ({
           ...recorded.read, [NEW]: { thread: { ...(recorded.read[NEW]!["thread"] as Message), status: { type: "active", activeFlags: [] } } },
-        }));
+        }) });
         written(recorded, first);
         expect(await lookup()).toBeNull();
       });
@@ -1223,9 +1239,9 @@ describe("Ovis on the pane's Codex server", () => {
 
       it("when the server loads another thread while the screen is read", async () => {
         let reads = 0;
-        const { first, lookup, recorded } = pane("afterNew", resumedFirst, undefined, (recorded, loaded) => ({
+        const { first, lookup, recorded } = pane("afterNew", resumedFirst, { reads: (recorded, loaded) => ({
           ...recorded.read, [FIRST]: () => { if (++reads === 2 && !loaded.includes("01a21970-0000-7000-8000-000000000001")) loaded.push("01a21970-0000-7000-8000-000000000001"); return recorded.read[FIRST]!; },
-        }));
+        }) });
         written(recorded, first);
         expect(await lookup()).toBeNull();
         expect(reads).toBeGreaterThanOrEqual(2);

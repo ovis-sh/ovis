@@ -12,7 +12,9 @@
  * also brings back any request already waiting). Codex sends an approval to every subscribed client, the TUI draws its
  * own dialog for it, and whichever answers first wins: the server tells both with `serverRequest/resolved`, which
  * releases the card's held request, and a later answer is ignored (measured on 0.169.0, 0.171.0, 0.172.0 and 0.173.0; on 0.174.0
- * the request, Ovis's answer from its card with the TUI on the server, and `serverRequest/resolved`). The held request
+ * the request, Ovis's answer from its card with the TUI on the server, and `serverRequest/resolved`; on 0.175.0, 0.176.1 and
+ * 0.177.3 the request reached both the TUI's dialog and Ovis, Ovis's answer ended the turn, and `serverRequest/resolved`
+ * came). The held request
  * goes through the approval hub (hub.ts `hold`): its card is the dialog the screen reader finds (dialogs/codex.ts),
  * with the command as Codex runs it, its `/bin/bash -lc` taken off, where the screen may have cut or wrapped it.
  * A turn's end comes from `turn/completed` (servedTurnEnd; ServedTurn for the chat queue), a subagent's aside. What the
