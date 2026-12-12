@@ -55,7 +55,10 @@ const F: Action = { kind: "frame" };
 /** a prompt; "l" asks for the lease (that line given up); the grant; Enter to a new prompt; "s" confirmed there; "x" drawn */
 const LEASED_LINE: Action[] = [K("\r"), U(1), D(1), K("l"), U(2), D(2), K("\r"), U(1), D(1), K("s"), U(1), D(1), F, K("x"), F];
 
-async function play(script: Action[], seen: (drawn: Drawn) => void = () => {}): Promise<void> {
+/** what a run sent and let past, read once its script ran (before the link drains) */
+interface Played { readonly sent: readonly LeaseClientFrame[]; readonly foreignPassed: number; readonly held: boolean }
+
+async function play(script: Action[], seen: (drawn: Drawn) => void = () => {}, ran: (played: Played) => void = () => {}): Promise<void> {
   const h: PredictHarness = await predictHarness({ cols: 40, rows: 6, mode: "always" });
   const clock = h.clock;
   const gate = new TypingLeases({
@@ -67,10 +70,18 @@ async function play(script: Action[], seen: (drawn: Drawn) => void = () => {}): 
   const down: Down[] = [];
   const page = fakePage();
   let leaseFrames: (frame: LeaseServerFrame) => void = () => {};
-  /** lease requests the page sent: none may leave from a frame drawn while a composition is open */
-  let asks = 0;
+  /** every lease frame the page sent, and the requests among them sent while a composition was open (from a key, a
+   *  timer, a grant or a frame alike): there must be none */
+  const sent: LeaseClientFrame[] = [];
+  let composingAsks = 0;
+  let foreignPassed = 0;
   const leases = new SessionLeases({
-    send: (frame) => { if (frame.type === "lease-request") asks++; up.push({ kind: "lease", frame }); return true; },
+    send: (frame) => {
+      if (frame.type === "lease-request" && h.state.closed) composingAsks++;
+      sent.push(frame);
+      up.push({ kind: "lease", frame });
+      return true;
+    },
     listen: (onFrame) => { leaseFrames = onFrame; return () => {}; },
   }, clock.timers, page);
   const detach = leases.attach({ pane: () => LEASE_PANE, lose: (then) => h.predictor.lose(then) });
@@ -96,9 +107,7 @@ async function play(script: Action[], seen: (drawn: Drawn) => void = () => {}): 
     leaseFrames(item.frame);
   };
   const frame = (): Drawn => {
-    const before = asks;
     const drawn = h.frame();
-    if (h.state.closed) expect(asks).toBe(before);
     seen(drawn);
     if (exposedBelow !== null) expect({ cells: patchCells(drawn.patch), cursor: drawn.patch.cursor }).toEqual({ cells: [], cursor: null });
     return drawn;
@@ -113,6 +122,7 @@ async function play(script: Action[], seen: (drawn: Drawn) => void = () => {}): 
         case "wait": clock.advance(action.ms); break;
         case "foreign": void gate.admit(LEASE_PANE, OTHER).then((pass) => {
           exposedBelow = lastGrant;
+          foreignPassed++;
           down.push({ kind: "output", bytes: pty.key(action.key) });
           pass.leave();
         }); break;
@@ -126,6 +136,8 @@ async function play(script: Action[], seen: (drawn: Drawn) => void = () => {}): 
       // a write the gate let past goes on in the next microtask
       await Promise.resolve();
     }
+    expect(composingAsks).toBe(0);
+    ran({ sent: [...sent], foreignPassed, held: h.state.lease!.held() });
     // the link drains and every bound passes: what is drawn is the pane's screen
     for (let round = 0; round < 8; round++) {
       while (up.length > 0 || down.length > 0) {
@@ -175,12 +187,21 @@ test("a renewal answered after the lease ran out and was given back grants nothi
 });
 
 test("a late first grant returned as stale never lets a later request's renewal of that seq grant (round 2: after an idle)", async () => {
+  // request A goes with "l" and its grant waits on the link; the key's echo is drawn and the lease goes back unused once
+  // the echo it waited for could no longer come in time, so the next "l" asks anew (B), and A's grant, coming after it,
+  // is returned while B is out
+  const runs: Played[] = [];
   await play([
-    K("\r"), U(1), D(1), K("l"), U(2), D(1), W(1000),
+    K("\r"), U(1), D(1), K("l"), U(2), D(1), F, W(1_500),
     K("l"), U(2), D(1), U(1), D(2),
     K("\r"), U(1), D(1), K("s"), U(1), D(1), F,
     { kind: "foreign", key: "q" }, K("x"), F,
-  ]);
+  ], () => {}, (run) => { runs.push(run); });
+  const { sent, foreignPassed } = runs[0]!;
+  const [a, b] = sent.flatMap((frame) => (frame.type === "lease-request" ? [frame.id] : []));
+  const returned = sent.findIndex((frame) => frame.type === "lease-release");
+  expect([a !== b, sent.findIndex((frame) => frame.type === "lease-request" && frame.id === b) < returned, sent[returned], foreignPassed])
+    .toEqual([true, true, { type: "lease-release", pane_id: LEASE_PANE, seq: 1 }, 1]);
 });
 
 test("the same with the retry a request gets after 1500 ms unanswered, during continuous typing", async () => {

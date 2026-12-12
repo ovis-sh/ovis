@@ -8,6 +8,7 @@ import { GhosttyVt } from "../ghostty/vt.ts";
 import type { ReadTimers } from "../secretScreen.ts";
 import { EchoPredictor, type PredictionPatch, type PredictiveEcho, type PredictLease, type PredictScreen } from "./predict.ts";
 import { SessionLeases, type LeaseTimers, type TypingLease } from "./typingLease.ts";
+import type { LeaseWant } from "./leaseDemand.ts";
 import type { LeaseClientFrame, LeaseServerFrame } from "../../../../../packages/protocol/typing-lease.ts";
 
 /** bash's prompt as readline draws it: bracketed paste on while the line editor reads the line */
@@ -210,6 +211,9 @@ export function fakePage(): { document: EventTarget & { visibilityState: Documen
 }
 
 export const LEASE_PANE = "p1";
+
+/** a terminal that can always draw the pane's guesses: the want of the lease's own tests */
+export const TYPIST: LeaseWant = { eligible: () => true };
 
 /**
  * The pane's typing lease wired to the harness's predictor as the mount wires it (a connection's SessionLeases, the

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { LEASE_PANE, leaseRig, patchCells, predictHarness, PROMPT, RUN, type PredictHarness } from "./predict.test-support.ts";
-import { PROMPT_HOLD_MS } from "./typingLease.ts";
+import { PROMPT_HOLD_MS } from "./leaseDemand.ts";
 
 let opened: PredictHarness[] = [];
 afterEach(() => {
@@ -191,16 +191,34 @@ describe("the lease is the permission", () => {
 });
 
 describe("the lease follows the pane: a slow echo, a pause, a prompt (step 4)", () => {
-  /** grants every request the page sent and the PC has not answered yet, as grant `seq` */
+  /** grants every request the page sends from now on that the PC has not answered yet, as grant `seq` */
   function answering(rig: ReturnType<typeof leaseRig>, seq: number): () => void {
+    const from = rig.sent.length;
     const answered = new Set<number>();
     return () => {
-      for (const frame of rig.sent) {
+      for (const frame of rig.sent.slice(from)) {
         if (frame.type !== "lease-request" || frame.id === undefined || answered.has(frame.id)) continue;
         answered.add(frame.id);
         rig.receive({ type: "lease-grant", pane_id: LEASE_PANE, seq, ttl_ms: 1_500, id: frame.id });
       }
     };
+  }
+
+  const requests = (rig: ReturnType<typeof leaseRig>): number => rig.sent.filter((frame) => frame.type === "lease-request").length;
+
+  /**
+   * `leasedPrompt`'s `$ s`, confirmed, run with Enter: `$ ` is a prompt this pane's line editor was seen echoing at. The
+   * new prompt's hold then runs out and the lease goes back, so the next prompt drawn asks for it anew, or does not.
+   */
+  async function recognized() {
+    const { h, rig } = await leasedPrompt();
+    h.type("\r");
+    h.clock.advance(50);
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    h.clock.advance(PROMPT_HOLD_MS);
+    expect(rig.sent.at(-1)).toEqual({ type: "lease-release", pane_id: LEASE_PANE, seq: 1 });
+    return { h, rig, before: requests(rig) };
   }
 
   test("an Enter whose echo comes later than the idle window keeps the lease, renewed with no key: the next prompt's first key is guessed", async () => {
@@ -216,7 +234,7 @@ describe("the lease follows the pane: a slow echo, a pause, a prompt (step 4)", 
     h.type("\r");
     // the grant (asked at 0) lasts to 1500; with the Enter's echo due it is renewed at 750, no key typed
     h.clock.advance(700);
-    expect(rig.sent.filter((frame) => frame.type === "lease-request").length).toBe(2);
+    expect(requests(rig)).toBe(2);
     h.clock.advance(50);
     rig.grant(1);
     // the echo comes 1.2 s after the Enter, past the 1 s idle window
@@ -234,13 +252,41 @@ describe("the lease follows the pane: a slow echo, a pause, a prompt (step 4)", 
     expect([drawn.rows[1], patchCells(drawn.patch)]).toEqual(["$ sx", ["1:3:x"]]);
   });
 
-  test("a fresh prompt in the focused pane asks for the lease before any key: the first key after a pause holds it and is guessed", async () => {
+  test("an Enter typed before the echo of the key ahead of it: that echo proves nothing of the Enter's, and the lease waits for the new line (no prompt drawn first)", async () => {
     const h = await harness();
     const rig = leaseRig(h);
-    const answer = answering(rig, 1);
     h.server(PROMPT);
+    h.type("l");
+    h.clock.advance(50);
+    rig.grant(1);
+    h.type("\r");
+    h.clock.advance(50);
+    h.server("l");
     h.frame();
-    expect(rig.sent).toEqual([{ type: "lease-request", pane_id: LEASE_PANE, id: expect.any(Number) }]);
+    // 750: the renewal, answered
+    h.clock.advance(650);
+    rig.grant(1);
+    // 1250: the Enter's echo, 1.2 s after it
+    h.clock.advance(500);
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    expect(rig.sent.some((frame) => frame.type === "lease-release")).toBe(false);
+    h.type("s");
+    h.frame();
+    h.clock.advance(100);
+    h.server("s");
+    h.frame();
+    h.type("x");
+    const drawn = h.frame();
+    expect([drawn.rows[1], patchCells(drawn.patch)]).toEqual(["$ sx", ["1:3:x"]]);
+  });
+
+  test("a prompt this pane's line editor was seen echoing at asks for the lease when it shows, before any key: the first key after a pause holds it and is guessed", async () => {
+    const { h, rig, before } = await recognized();
+    const answer = answering(rig, 2);
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    expect(requests(rig)).toBe(before + 1);
     // three seconds without a key, the renewals answered as they go
     for (let waited = 0; waited < 3_000; waited += 50) {
       h.clock.advance(50);
@@ -254,36 +300,89 @@ describe("the lease follows the pane: a slow echo, a pause, a prompt (step 4)", 
     h.frame();
     h.type("x");
     const drawn = h.frame();
-    expect([drawn.rows[0], patchCells(drawn.patch), rig.sent.some((frame) => frame.type === "lease-release")]).toEqual(["$ sx", ["0:3:x"], false]);
+    expect([drawn.rows[3], patchCells(drawn.patch), rig.sent.at(-1)?.type]).toEqual(["$ sx", ["3:3:x"], "lease-request"]);
   });
 
-  test("a prompt nobody types at gives the lease back once PROMPT_HOLD_MS passed", async () => {
-    const h = await harness();
-    const rig = leaseRig(h);
-    h.server(PROMPT);
+  test("an unused prompt's hold gives the lease back once PROMPT_HOLD_MS passed", async () => {
+    const { h, rig } = await recognized();
+    h.server(`${RUN}${PROMPT}`);
     h.frame();
-    rig.grant(1, 60_000);
+    rig.grant(2, 60_000);
     h.clock.advance(PROMPT_HOLD_MS - 1);
-    expect(rig.sent.some((frame) => frame.type === "lease-release")).toBe(false);
+    expect(rig.sent.at(-1)?.type).toBe("lease-request");
     h.clock.advance(1);
-    expect(rig.sent.at(-1)).toEqual({ type: "lease-release", pane_id: LEASE_PANE, seq: 1 });
+    expect(rig.sent.at(-1)).toEqual({ type: "lease-release", pane_id: LEASE_PANE, seq: 2 });
   });
 
-  for (const [name, show] of [
-    ["output that draws no prompt", (h) => h.server("$ ")],
-    ["a prompt in a replay", (h) => h.replay(PROMPT)],
-    ["a prompt that arrived and is not parsed yet", (h) => h.arrive(PROMPT)],
-    ["a prompt on the alternate screen", (h) => h.server(`\x1b[?1049h${PROMPT}`)],
-    ["a prompt in a terminal without the keyboard's focus", (h) => { h.state.focused = false; h.server(PROMPT); }],
-    ["a prompt while a masked prompt or an IME composition closes the screen to guesses", (h) => { h.state.closed = true; h.server(PROMPT); }],
-    ["a prompt with prediction off", (h) => { h.state.mode = "off"; h.server(PROMPT); }],
-  ] as const satisfies readonly (readonly [string, (h: PredictHarness) => void])[]) {
-    test(`no lease is asked for at ${name}`, async () => {
-      const h = await harness();
-      const rig = leaseRig(h);
+  test("Enter, then a password prompt: the first key used up the prompt's hold, and the masked screen lets the lease go; no renewal leaves", async () => {
+    const { h, rig } = await recognized();
+    const answer = answering(rig, 2);
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    answer();
+    h.type("s");
+    h.server("s");
+    h.frame();
+    h.clock.advance(100);
+    h.type("\r");
+    h.clock.advance(100);
+    h.server(`${RUN}Password: `);
+    h.state.closed = true;
+    const from = rig.sent.length;
+    h.frame();
+    for (let waited = 0; waited < 3_000; waited += 50) {
+      h.clock.advance(50);
+      answer();
+    }
+    const after = rig.sent.slice(from);
+    expect([after.filter((frame) => frame.type === "lease-request"), after.some((frame) => frame.type === "lease-release" && frame.seq === 2)]).toEqual([[], true]);
+  });
+
+  test("an IME composition lets the lease granted before it go: until it ends no request leaves, from a timer, a grant or a key", async () => {
+    const { h, rig } = await recognized();
+    const answer = answering(rig, 2);
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    answer();
+    // the grant lasts 1500 ms: its renewal leaves at 750, before the composition, and is answered during it
+    h.clock.advance(750);
+    expect(rig.sent.at(-1)?.type).toBe("lease-request");
+    // compositionstart: the guesses go, and the screen is closed to them while it lasts
+    h.state.closed = true;
+    h.predictor.drop();
+    const from = rig.sent.length;
+    answer();
+    h.type("\x7f", false);
+    for (let waited = 0; waited < 3_000; waited += 50) {
+      h.clock.advance(50);
+      answer();
+      h.frame();
+    }
+    const during = rig.sent.slice(from);
+    h.state.closed = false;
+    expect([during.filter((frame) => frame.type === "lease-request"), during.some((frame) => frame.type === "lease-release")]).toEqual([[], true]);
+  });
+
+  // a prompt is judged once, when it first shows: one that did not qualify then never asks later
+  for (const [name, show, restore] of [
+    ["output that draws no prompt", (h) => h.server("$ "), null],
+    ["a prompt in a replay", (h) => h.replay(`${RUN}${PROMPT}`), null],
+    ["a prompt that arrived and is not parsed yet", (h) => h.arrive(`${RUN}${PROMPT}`), null],
+    ["a prompt on the alternate screen", (h) => h.server(`\x1b[?1049h${PROMPT}`), null],
+    ["a prompt the line editor was never seen echoing at (bracketed paste on alone)", (h) => h.server(`${RUN}\x1b[?2004hpass> `), null],
+    ["a prompt in a view scrolled back", (h) => { h.state.scrolledBack = true; h.server(`${RUN}${PROMPT}`); }, (h) => { h.state.scrolledBack = false; }],
+    ["a prompt in a terminal without the keyboard's focus", (h) => { h.state.focused = false; h.server(`${RUN}${PROMPT}`); }, (h) => { h.state.focused = true; }],
+    ["a prompt while a masked prompt or an IME composition closes the screen to guesses", (h) => { h.state.closed = true; h.server(`${RUN}${PROMPT}`); }, (h) => { h.state.closed = false; }],
+    ["a prompt with prediction off", (h) => { h.state.mode = "off"; h.server(`${RUN}${PROMPT}`); }, (h) => { h.state.mode = "always"; }],
+  ] as const satisfies readonly (readonly [string, (h: PredictHarness) => void, ((h: PredictHarness) => void) | null])[]) {
+    test(`no lease is asked for at ${name}, in its first frame or a later one`, async () => {
+      const { h, rig, before } = await recognized();
       show(h);
       h.frame();
-      expect(rig.sent).toEqual([]);
+      expect(requests(rig)).toBe(before);
+      restore?.(h);
+      h.frame();
+      expect(requests(rig)).toBe(before);
     });
   }
 });
@@ -298,6 +397,23 @@ describe("what the screen cannot show at the key (M3)", () => {
     h.parse();
     const drawn = h.frame();
     expect([drawn.rows[1], patchCells(drawn.patch), drawn.patch.cursor]).toEqual(["$ sxx", [], null]);
+  });
+
+  test("a write the PC never saw that moves the settled cursor (a direct Left over `s`) ends the line in the frame that shows it: the next key draws nothing", async () => {
+    const { h } = await leasedPrompt();
+    h.server("\b");
+    h.frame();
+    h.type("x");
+    const drawn = h.frame();
+    expect([drawn.rows[1], patchCells(drawn.patch), drawn.patch.cursor]).toEqual(["$ s", [], null]);
+  });
+
+  test("the same move with no frame before the next key: the key's edit is refused", async () => {
+    const { h } = await leasedPrompt();
+    h.server("\b");
+    h.type("x");
+    const drawn = h.frame();
+    expect([drawn.rows[1], patchCells(drawn.patch), drawn.patch.cursor]).toEqual(["$ s", [], null]);
   });
 });
 

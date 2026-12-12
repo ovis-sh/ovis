@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { LeaseWant } from "./leaseDemand.ts";
 import { dispatch, fixture } from "./testDom.test.ts";
 
 for (const [bracketed, expected] of [[false, "a\rb\rc\r"], [true, "\x1b[200~a\rb\rc\r\x1b[201~"]] as const) {
@@ -112,24 +113,23 @@ test("a reply to the program leaves the textarea and the user's composition alon
   } finally { term.dispose(); }
 });
 
-test("a fresh prompt asks for the typing lease only in the focused terminal, and never during an IME composition", () => {
-  const asks = (focus: boolean, compose: boolean): number => {
-    let asked = 0;
-    let prompt = 0;
-    const lease = { held: () => false, typing() {}, echoed() {}, prompted: () => { asked++; } };
-    const { term } = fixture({ prediction: {
-      predictionOpen: () => true, predictiveEcho: () => "always", lineEditor: () => true, lineEditorStarted: () => prompt,
-      outputReceived: () => prompt, outputParsed: () => prompt, predictionLease: () => lease,
-    } });
-    try {
-      if (focus) term.focus();
-      if (compose) dispatch(term.textarea, "compositionstart", {});
-      prompt = 1;
-      term.predictFrame();
-      return asked;
-    } finally { term.dispose(); }
-  };
-  expect([asks(true, false), asks(false, false), asks(true, true)]).toEqual([1, 0, 0]);
+test("what the terminal wants of its pane's lease follows its focus and its IME composition: a prompt's hold needs the focus, and a composition ends every want", () => {
+  let wanting: LeaseWant | null = null;
+  const lease = { held: () => false, typing: (by: LeaseWant) => { wanting = by; }, echoed() {}, prompted() {}, recheck() {} };
+  const { term } = fixture({ cursor: { x: 2, y: 0 }, prediction: {
+    predictionOpen: () => true, predictiveEcho: () => "always", lineEditor: () => true, predictionLease: () => lease,
+  } });
+  try {
+    term.focus();
+    term.predictTyped("a", true);
+    const want = (): [boolean, boolean] => [wanting!.eligible(lease, false), wanting!.eligible(lease, true)];
+    const focused = want();
+    term.blur();
+    const blurred = want();
+    term.focus();
+    dispatch(term.textarea, "compositionstart", {});
+    expect([focused, blurred, want(), wanting!.eligible({}, false)]).toEqual([[true, true], [true, false], [false, false], false]);
+  } finally { term.dispose(); }
 });
 
 test("scrollOnUserInput runs for typing, paste and IME compositionstart, not focus or replies", () => {
