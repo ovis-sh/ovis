@@ -67,7 +67,11 @@ if [ -n "$tunnel" ]; then
   # a ProxyJump's ssh gets -v too, shares stderr and enters its own session in the jump host first
   [ -n "$verbose" ] && [ -n "$FAKE_JUMP" ] && printf 'debug1: Entering interactive session.\r\n' >&2
   # a ProxyCommand child that outlives ssh and keeps its stderr open
-  [ -n "$FAKE_HOLD_STDERR" ] && { sleep 600 & echo $! > "$FAKE_DIR/holder.pid"; }
+  if [ -n "$FAKE_HOLDER_WRITES" ]; then
+    # holds stderr until told, then writes a line there and records whether anything still reads it
+    ( trap '' PIPE; read -r _ < "$FAKE_DIR/holder-go"; if printf 'late\n' >&2; then echo ok; else echo failed; fi > "$FAKE_DIR/holder-wrote.tmp"; mv "$FAKE_DIR/holder-wrote.tmp" "$FAKE_DIR/holder-wrote" ) &
+    echo $! > "$FAKE_DIR/holder.pid"
+  elif [ -n "$FAKE_HOLD_STDERR" ]; then sleep 600 & echo $! > "$FAKE_DIR/holder.pid"; fi
   [ -n "$FAKE_AUTH_GATE" ] && read -r _ < "$FAKE_AUTH_GATE"
   # a line that only quotes the port being taken, then another failure
   [ -n "$FAKE_FORWARD_SAYS" ] && { printf '%s\r\nssh: connect to host pc.example port 22: Connection refused\r\n' "$FAKE_FORWARD_SAYS" >&2; exit 255; }
@@ -118,7 +122,7 @@ for (const line of readFileSync(process.argv.at(-1), "utf8").trim().split("\n"))
 }' "$file"
 `;
 
-const FAKE_KEYS = ["FAKE_DIR", "FAKE_BUN", "FAKE_PASSPHRASE", "FAKE_PROMPT", "FAKE_HOSTKEY_LINE", "FAKE_INTRUDER", "FAKE_CONFIG_FORWARD", "FAKE_TUNNEL_ENDS_AT", "FAKE_FLOOD", "FAKE_AUTH_GATE", "FAKE_JUMP", "FAKE_LOG_VERBOSE", "FAKE_HOLD_STDERR", "FAKE_RELAY", "FAKE_FORWARD_SAYS"];
+const FAKE_KEYS = ["FAKE_DIR", "FAKE_BUN", "FAKE_PASSPHRASE", "FAKE_PROMPT", "FAKE_HOSTKEY_LINE", "FAKE_INTRUDER", "FAKE_CONFIG_FORWARD", "FAKE_TUNNEL_ENDS_AT", "FAKE_FLOOD", "FAKE_AUTH_GATE", "FAKE_JUMP", "FAKE_LOG_VERBOSE", "FAKE_HOLD_STDERR", "FAKE_RELAY", "FAKE_FORWARD_SAYS", "FAKE_HOLDER_WRITES"];
 
 describe.skipIf(process.platform === "win32")("SSH without connection sharing", () => {
   const cleanups: (() => void | Promise<void>)[] = [];
@@ -390,11 +394,16 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       expect(await (await fetch(`http://127.0.0.1:${forward.port}/`)).text()).toBe("through");
     });
 
-    // what ssh said is read after it exited, but a child of ssh may hold its stderr open: close() still ends the opening
-    it("ends an opening at once when the connection closes while it reads the words of an ssh that exited", async () => {
-      const { root, ssh, ask } = fixture({ FAKE_HOLD_STDERR: "1" });
+    // what ssh said is read after it exited, but a child of ssh may hold its stderr open: close() still ends the opening,
+    // and lets go of that stderr while the child still holds it
+    it("ends an opening at once when the connection closes while it reads the words of an ssh that exited, and lets go of them", async () => {
+      const { root, ssh, ask } = fixture({ FAKE_HOLDER_WRITES: "1" });
       await ssh.start(ask("unused"));
       ssh["saysReady"] = false;
+      await Bun.$`mkfifo ${join(root, "holder-go")}`;
+      const wrote = Promise.withResolvers<void>();
+      const watcher = watch(root, (_event, name) => { if (name === "holder-wrote" && existsSync(join(root, "holder-wrote"))) wrote.resolve(); });
+      cleanups.push(() => watcher.close());
       const holderPid = (): number | null => {
         try { const pid = Number(readFileSync(join(root, "holder.pid"), "utf8")); return Number.isInteger(pid) && pid > 0 ? pid : null; } catch { return null; }
       };
@@ -413,6 +422,11 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
         return answered;
       };
       await expect(ssh.forward(7317)).rejects.toThrow("Connection cancelled");
+      // the holder, still alive, writes to that stderr: nothing reads it any more
+      expect(holderPid()).not.toBeNull();
+      await writeFile(join(root, "holder-go"), "\n");
+      await wrote.promise;
+      expect(readFileSync(join(root, "holder-wrote"), "utf8").trim()).toBe("failed");
     }, 5_000);
 
     it("tries once when ssh's words only quote the port being taken and then fail another way", async () => {
