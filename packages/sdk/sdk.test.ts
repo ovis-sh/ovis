@@ -403,6 +403,20 @@ describe("createOvisClient domain APIs", () => {
         if (path === "/api/worktree/remove") {
           return jsonResp({ ok: true, path: "/wt/feat", forced: false });
         }
+        if (path.startsWith("/api/fs/scoped/file") || path.startsWith("/api/machines/east-1/fs/scoped/file")) {
+          return new Response("scoped", {
+            status: 200,
+            headers: {
+              "content-type": "application/octet-stream",
+              "x-ovis-file-size": "12",
+              "x-ovis-offset": "0",
+              "x-ovis-truncated": "1",
+            },
+          });
+        }
+        if (path.startsWith("/api/fs/scoped/stat") || path.startsWith("/api/machines/east-1/fs/scoped/stat")) {
+          return jsonResp({ workspaceId: "w1", relPath: "src/a.ts", size: 12, isFile: true });
+        }
         if (path.startsWith("/api/fs/file")) {
           return new Response("hello file", { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
         }
@@ -630,6 +644,14 @@ describe("createOvisClient domain APIs", () => {
     // Files
     const file = await client.files.read({ path: "/repo/a.ts", paneId: "p1" });
     expect(file.text()).toBe("hello file");
+    const scopedReadRes = await client.files.read({ workspaceId: "w1", relPath: "src/a.ts", offset: 0, maxBytes: 6, machineId: "east-1" });
+    expect(scopedReadRes.text()).toBe("scoped");
+    expect(scopedReadRes.truncated).toBe(true);
+    expect(scopedReadRes.size).toBe(12);
+    const scopedStatRes = await client.files.stat({ workspaceId: "w1", relPath: "src/a.ts", machineId: "east-1" });
+    expect(scopedStatRes).toEqual({ workspaceId: "w1", relPath: "src/a.ts", size: 12, isFile: true });
+    const scopedDiffRes = await client.files.diff({ workspaceId: "w1" });
+    expect("files" in scopedDiffRes).toBe(true);
     const stat = await client.files.stat({ path: "/repo/a.ts" });
     expect(stat.name).toBe("a.ts");
     const diffList = await client.files.diff({ paneId: "p1" });

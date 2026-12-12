@@ -42,7 +42,7 @@ function agentModelsHandler(detector: AgentDetector): ReturnType<typeof createAg
 /** The handlers asked in turn, each answering only the paths it knows, with the routes between them. */
 export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
   const { request, url, pathname, ctx, access, bridgeAuthorized, forwarded, requestHost, client, readOnly } = route;
-  const { options, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, piReader, orderSequence } = ctx.services;
+  const { options, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, piReader, orderSequence, scopedRoots } = ctx.services;
   const { serialize, settleAfterTyping, personTyped, machines, broadcastAll, queueFirstMessage, askFirstMessage } = ctx.services.core;
   // A PC proxy sends its full token for watchers too, with an opt-out from profile refresh.
   const checkAgentProfile = !readOnly && url.searchParams.get("profile-recheck") !== "0";
@@ -57,14 +57,14 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
   const integrationsResponse = await handleIntegrationsRequest(request, pathname);
   if (integrationsResponse) return integrationsResponse;
 
-  const filesResponse = await handleFileRequest(request, url, pathname, { bridgeAuthorized, requestHost, forwarded, client, access });
+  const filesResponse = await handleFileRequest(request, url, pathname, { bridgeAuthorized, requestHost, forwarded, client, access, scopedRoots });
   if (filesResponse) return filesResponse;
 
   const workspaceResponse = await handleWorkspaceRequest(request, url, pathname, ctx, broadcastAll, { ask: askFirstMessage, queue: queueFirstMessage }, () => {
     const receipt = orderSequence.moved();
     void machines?.refreshLocal();
     return receipt;
-  }, shellAgents, options.localFiles !== false);
+  }, shellAgents, options.localFiles !== false, scopedRoots);
   if (workspaceResponse) return workspaceResponse;
 
   const pluginResponse = await handlePluginRequest(request, url, pathname, options);

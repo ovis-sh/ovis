@@ -1,5 +1,6 @@
 import type { Json, JsonObject } from "../fap-link/link.ts";
 import type { PaneDirection, SplitPaneDirection } from "../protocol/pane-layout.ts";
+import type { RepoBranchComparison, RepoDiffScope } from "../protocol/repo-diff.ts";
 import type { ReadFormat, ReadSource } from "../protocol/runtime-api.ts";
 import type { UsageProviderId } from "../protocol/usage.ts";
 import {
@@ -16,7 +17,7 @@ import {
 } from "./agents.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
 import type { FapLink } from "./fap-client.ts";
-import type { FilesApi } from "./files.ts";
+import { encodeBase64, type FilesApi } from "./files.ts";
 import type { MachineClient, MachinesApi } from "./machine-client.ts";
 import type { TerminalDelivery, TerminalsApi } from "./terminals.ts";
 import type { FapLinkMode, OvisTransport } from "./transport.ts";
@@ -788,6 +789,45 @@ export async function invokeSurface(
       });
 
     // files.*
+    case "files.stat":
+      return target.files.statScoped({
+        workspaceId: readString(args, "workspaceId", toolName, true),
+        relPath: readString(args, "relPath", toolName, true),
+        signal,
+      });
+    case "files.read": {
+      const result = await target.files.readScoped({
+        workspaceId: readString(args, "workspaceId", toolName, true),
+        relPath: readString(args, "relPath", toolName, true),
+        offset: readNumber(args, "offset", toolName),
+        maxBytes: readNumber(args, "maxBytes", toolName),
+        signal,
+      });
+      const isBinary = result.bytes.includes(0);
+      return {
+        workspaceId: result.workspaceId,
+        relPath: result.relPath,
+        contentType: result.contentType,
+        size: result.size,
+        bytesRead: result.bytesRead,
+        offset: result.offset,
+        truncated: result.truncated,
+        encoding: isBinary ? "base64" : "utf8",
+        content: isBinary ? encodeBase64(result.bytes) : result.text(),
+      };
+    }
+    case "files.diff": {
+      const workspaceId = readString(args, "workspaceId", toolName, true);
+      const scope = readString(args, "scope", toolName) as RepoDiffScope | undefined;
+      const base = readString(args, "base", toolName);
+      const head = readString(args, "head", toolName);
+      const path = readString(args, "path", toolName);
+      const oldPath = readString(args, "oldPath", toolName);
+      const comparison = readObject(args, "comparison", toolName) as unknown as RepoBranchComparison | undefined;
+      return path !== undefined
+        ? target.files.diff({ workspaceId, scope, base, head, path, oldPath, comparison, signal })
+        : target.files.diff({ workspaceId, scope, base, head, signal });
+    }
     case "files.search_conversation":
       return target.files.searchConversation({
         paneId: readString(args, "paneId", toolName, true),

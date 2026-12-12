@@ -1,3 +1,5 @@
+import { DEFAULT_MAX_FILE_READ_BYTES } from "./files.ts";
+
 export type SurfaceCategory = "machines" | "agents" | "terminals" | "workspaces" | "files" | "usage";
 export type SurfaceAccess = "read" | "write";
 
@@ -696,6 +698,87 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
   },
 
   // files.*
+  {
+    name: "files.stat",
+    category: "files",
+    access: "read",
+    readOnly: true,
+    description: "Read file metadata for a relative path inside a workspace root on its owning machine.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        workspaceId: { type: "string", minLength: 1, description: "Workspace id on the owning machine." },
+        relPath: {
+          type: "string",
+          minLength: 1,
+          description: "Relative file path inside the workspace root (no leading slash, '.', '..', or drive prefix).",
+        },
+      },
+      required: ["workspaceId", "relPath"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "files.read",
+    category: "files",
+    access: "read",
+    readOnly: true,
+    description: "Read bounded file contents for a relative path inside a workspace root on its owning machine.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        workspaceId: { type: "string", minLength: 1, description: "Workspace id on the owning machine." },
+        relPath: {
+          type: "string",
+          minLength: 1,
+          description: "Relative file path inside the workspace root (no leading slash, '.', '..', or drive prefix).",
+        },
+        offset: { type: "integer", minimum: 0, description: "Byte offset to start reading from (default: 0)." },
+        maxBytes: {
+          type: "integer",
+          minimum: 1,
+          maximum: DEFAULT_MAX_FILE_READ_BYTES,
+          description: "Maximum bytes to read (capped at 4 MiB).",
+        },
+      },
+      required: ["workspaceId", "relPath"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "files.diff",
+    category: "files",
+    access: "read",
+    readOnly: true,
+    description: "List git changes or read a single file's patch inside a workspace root on its owning machine.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        workspaceId: { type: "string", minLength: 1, description: "Workspace id on the owning machine." },
+        scope: { type: "string", enum: ["workspace", "staged", "commit", "branch"] },
+        base: { type: "string" },
+        head: { type: "string" },
+        path: { type: "string", minLength: 1, description: "Optional relative file path for a single-file patch." },
+        oldPath: { type: "string", minLength: 1, description: "Optional previous relative path for a renamed or copied file." },
+        comparison: {
+          type: "object",
+          properties: {
+            repository_root: { type: "string" },
+            head_oid: { type: "string" },
+            base_oid: { type: "string" },
+            merge_base_oid: { type: "string" },
+          },
+          required: ["repository_root", "head_oid", "base_oid", "merge_base_oid"],
+          additionalProperties: false,
+        },
+      },
+      required: ["workspaceId"],
+      additionalProperties: false,
+    },
+  },
   {
     name: "files.search_conversation",
     category: "files",

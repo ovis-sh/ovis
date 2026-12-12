@@ -105,7 +105,10 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       "agents.harnesses",
       "agents.list",
       "agents.read",
+      "files.diff",
+      "files.read",
       "files.search_conversation",
+      "files.stat",
       "machines.list",
       "terminals.list",
       "terminals.read",
@@ -116,8 +119,23 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     // Handoff tools belong to Part B and must not be registered in Part C.
     expect(getSurfaceEntry("agents.open_in_terminal")).toBeUndefined();
     expect(getSurfaceEntry("agents.release_handoff")).toBeUndefined();
-    // Host file reads wait for a grant enforced on the machine that opens the file: not tools yet.
-    for (const name of ["files.read", "files.stat", "files.diff"]) expect(getSurfaceEntry(name)).toBeUndefined();
+    // Scoped host file tools require workspaceId and never accept raw path, paneId, directory, or render.
+    const readEntry = getSurfaceEntry("files.read");
+    const statEntry = getSurfaceEntry("files.stat");
+    const diffEntry = getSurfaceEntry("files.diff");
+    expect(readEntry?.readOnly).toBe(true);
+    expect(statEntry?.readOnly).toBe(true);
+    expect(diffEntry?.readOnly).toBe(true);
+    expect(readEntry?.inputSchema.required).toEqual(["workspaceId", "relPath"]);
+    expect(statEntry?.inputSchema.required).toEqual(["workspaceId", "relPath"]);
+    expect(diffEntry?.inputSchema.required).toEqual(["workspaceId"]);
+    for (const forbidden of ["path", "paneId", "directory", "render", "download"]) {
+      expect(Object.hasOwn(readEntry!.inputSchema.properties, forbidden)).toBe(false);
+      expect(Object.hasOwn(statEntry!.inputSchema.properties, forbidden)).toBe(false);
+    }
+    for (const forbidden of ["paneId", "directory", "render"]) {
+      expect(Object.hasOwn(diffEntry!.inputSchema.properties, forbidden)).toBe(false);
+    }
   });
 
   it("withholds side-effecting reads, verifySourceBoot, and operate FAP links in readOnly mode", async () => {
@@ -497,5 +515,100 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       { op: "entity_cancel", params: { thread: "th-9", entity: "tool_call", entity_id: "tc-1" } },
       { op: "request_answer", params: { thread: "th-9", request_id: "req-1", option_id: "allow_once", comment: "looks good" } },
     ]);
+  });
+
+  it("exposes scoped files.{read,stat,diff} in readOnly mode and rejects raw paths or traversal", async () => {
+    const requests: string[] = [];
+    const transport: OvisTransport = {
+      async fetch(path) {
+        requests.push(path);
+        if (path.startsWith("/api/fs/scoped/stat") || path.includes("/fs/scoped/stat")) {
+          return new Response(JSON.stringify({ workspaceId: "ws-1", relPath: "src/app.ts", size: 11, isFile: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (path.startsWith("/api/fs/scoped/file") || path.includes("/fs/scoped/file")) {
+          return new Response("hello world", {
+            status: 200,
+            headers: {
+              "content-type": "application/octet-stream",
+              "x-ovis-file-size": "11",
+              "x-ovis-offset": "0",
+              "x-ovis-truncated": "0",
+            },
+          });
+        }
+        if (path.includes("/workspace/diff/files")) {
+          return new Response(
+            JSON.stringify({
+              repository: { root: "/ws", branch: "main", head: "a".repeat(40), detached: false, unborn: false },
+              scope: "workspace",
+              base: null,
+              head: null,
+              comparison: null,
+              files: [],
+              total: 0,
+              truncated: false,
+              limits: { max_files: 2000, max_list_bytes: 2097152 },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ error: { code: "not_found", message: "nope" } }), { status: 404 });
+      },
+      openSocket() {
+        return new StubFapSocket();
+      },
+    };
+
+    await using client = createOvisClient({ transport });
+
+    // Valid scoped calls work under readOnly: true (local and remote machineId).
+    const st = await invokeSurface(client, "files.stat", { workspaceId: "ws-1", relPath: "src/app.ts" }, { readOnly: true });
+    expect(st).toEqual({ workspaceId: "ws-1", relPath: "src/app.ts", size: 11, isFile: true });
+
+    const rd = await invokeSurface(
+      client,
+      "files.read",
+      { workspaceId: "ws-1", relPath: "src/app.ts", offset: 0, maxBytes: 1024, machineId: "pc-b" },
+      { readOnly: true },
+    );
+    expect(rd).toMatchObject({
+      workspaceId: "ws-1",
+      relPath: "src/app.ts",
+      size: 11,
+      bytesRead: 11,
+      offset: 0,
+      truncated: false,
+      encoding: "utf8",
+      content: "hello world",
+    });
+
+    await invokeSurface(client, "files.diff", { workspaceId: "ws-1", machineId: "pc-b" }, { readOnly: true });
+
+    expect(requests).toEqual([
+      "/api/fs/scoped/stat?workspace_id=ws-1&rel_path=src%2Fapp.ts",
+      "/api/machines/pc-b/fs/scoped/file?workspace_id=ws-1&rel_path=src%2Fapp.ts&offset=0&max_bytes=1024",
+      "/api/machines/pc-b/workspace/diff/files?workspace_id=ws-1",
+    ]);
+
+    const beforeInvalid = requests.length;
+    // Raw paths, paneId, directory, render, traversal, and absolute relPath are refused with ZERO host calls!
+    const badCalls: Array<[string, Record<string, unknown>]> = [
+      ["files.read", { path: "/etc/passwd" }],
+      ["files.read", { workspaceId: "ws-1", relPath: "a.txt", render: true }],
+      ["files.read", { workspaceId: "ws-1", relPath: "../secret" }],
+      ["files.read", { workspaceId: "ws-1", relPath: "/etc/passwd" }],
+      ["files.stat", { path: "/etc/passwd" }],
+      ["files.stat", { workspaceId: "ws-1", relPath: "C:secret.txt" }],
+      ["files.diff", { directory: "/etc" }],
+      ["files.diff", { paneId: "p1" }],
+      ["files.diff", { workspaceId: "ws-1", path: "../escape" }],
+    ];
+    for (const [tool, arg] of badCalls) {
+      await expect(invokeSurface(client, tool, arg, { readOnly: true })).rejects.toMatchObject({ kind: "usage" });
+    }
+    expect(requests.length).toBe(beforeInvalid);
   });
 });

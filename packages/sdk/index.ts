@@ -328,6 +328,7 @@ export {
 
 export {
   DEFAULT_MAX_FILE_READ_BYTES,
+  assertValidRelativePath,
   createFilesApi,
   encodeBase64,
   type FileDiffListOptions,
@@ -337,6 +338,9 @@ export {
   type FileReadResult,
   type FileStatOptions,
   type FilesApi,
+  type ScopedFileReadOptions,
+  type ScopedFileReadResult,
+  type ScopedFileStatOptions,
   type SearchConversationOptions,
   type UploadImageOptions,
   type UploadImageResult,
@@ -406,7 +410,7 @@ export type {
 } from "../fap-link/link.ts";
 export type { FapSocketPath, SocketHello } from "../fap-link/socket.ts";
 export type { ConversationSearchResponse } from "../protocol/conversation-search.ts";
-export type { FileInfo } from "../protocol/files.ts";
+export type { FileInfo, ScopedFileStat } from "../protocol/files.ts";
 export type { Machine, MachineRoster } from "../protocol/machines.ts";
 export type { PaneDirection, PaneResized, PaneSplit, SplitPaneDirection } from "../protocol/pane-layout.ts";
 export type { HerdrPane, HerdrWorkspace, SessionSnapshot } from "../protocol/protocol.ts";
