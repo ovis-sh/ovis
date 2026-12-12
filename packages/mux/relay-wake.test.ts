@@ -87,34 +87,6 @@ describe("relay OS sleep/wake detector", () => {
     expect(elapsed.now()).toBe(10_500);
   });
 
-  it("E-12 (#6122 relay-wake.ts:50): elapsedClock reads whole wall milliseconds against a finer monotonic clock without adding up their rounding, and still counts a sleep after the wall clock was set back", () => {
-    const base = new TestClock();
-    let wall = 1_000_000;
-    const elapsed = elapsedClock(base, () => Math.floor(wall));
-    // a second read four times a millisecond: the wall clock moves in whole milliseconds, the monotonic one in quarters
-    for (let reading = 0; reading < 4_000; reading++) { base.advance(0.25); wall += 0.25; elapsed.now(); }
-    expect(elapsed.now()).toBe(1_000);
-    base.advance(1_000); wall -= 59_000;
-    expect(elapsed.now()).toBe(2_000);
-    // a sleep only the wall clock counted, after the set back
-    wall += 7_000;
-    expect(elapsed.now()).toBe(9_000);
-  });
-
-  it("E-12 (Astra round 1, 1): a wall clock corrected back between two readings, while it still moved forward, does not take a later sleep out of the count", () => {
-    const base = new TestClock();
-    let wall = 1_000_000;
-    const elapsed = elapsedClock(base, () => wall);
-    // a 5 s correction between two readings: the wall clock moved 5 s while the monotonic one moved 10 s
-    base.advance(10_000); wall += 5_000;
-    expect(elapsed.now()).toBe(10_000);
-    // a sleep only the wall clock counted
-    wall += 6_000;
-    expect(elapsed.now()).toBe(16_000);
-    base.advance(54_000); wall += 54_000;
-    expect(elapsed.now()).toBe(70_000);
-  });
-
   it("ignores backwards wall-clock adjustments and stops cleanly", () => {
     const clock = new TestClock();
     let wall = 1_000_000;

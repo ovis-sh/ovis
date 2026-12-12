@@ -117,11 +117,6 @@ export class SocketState {
    * page coming back pings again
    */
   probePaused = false;
-  /**
-   * a probe that went unanswered waits for the transport's word on its carrier (drop): input stays refused and nothing
-   * pings until it comes, and a pong that ends the probe first leaves that word nothing to act on
-   */
-  carrierWait: object | null = null;
   readonly probeIds = new Set<number>();
   probeDone: Promise<void> = Promise.resolve();
   markProbeDone: () => void = () => {};
