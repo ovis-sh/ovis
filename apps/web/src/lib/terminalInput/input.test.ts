@@ -114,22 +114,42 @@ test("a reply to the program leaves the textarea and the user's composition alon
 });
 
 test("what the terminal wants of its pane's lease follows its focus and its IME composition: a prompt's hold needs the focus, and a composition ends every want", () => {
-  let wanting: LeaseWant | null = null;
-  const lease = { held: () => false, typing: (by: LeaseWant) => { wanting = by; }, echoed() {}, prompted() {}, recheck() {} };
-  const { term } = fixture({ cursor: { x: 2, y: 0 }, prediction: {
-    predictionOpen: () => true, predictiveEcho: () => "always", lineEditor: () => true, predictionLease: () => lease,
-  } });
+  /** a `$ ` prompt on row 0, a line typed and echoed there under a held lease, Enter, and the same prompt drawn again */
+  const run = (focus: boolean) => {
+    let wanting: LeaseWant | null = null;
+    let prompts = 0;
+    const lease = { held: () => true, typing: (by: LeaseWant) => { wanting = by; }, echoed() {}, prompted: () => { prompts++; }, recheck() {} };
+    const screen = { text: "$ ", x: 2, frame: 1, prompt: 1, ends: 0 };
+    const { term } = fixture({ prediction: {
+      predictionOpen: () => true, predictiveEcho: () => "always", lineEditor: () => true, predictionLease: () => lease,
+      predictionCursor: () => ({ x: screen.x, y: 0 }),
+      rowCells: () => Array.from({ length: 20 }, (_, x) => ({ text: screen.text[x] ?? "", width: 1 })),
+      outputReceived: () => screen.frame, outputParsed: () => screen.frame,
+      lineEditorStarted: () => screen.prompt, lineEditorEnds: () => screen.ends,
+    } });
+    if (focus) term.focus();
+    term.predictTyped("s", true);
+    Object.assign(screen, { text: "$ s", x: 3, frame: 2 });
+    term.predictFrame();
+    term.predictTyped("\r", false);
+    Object.assign(screen, { text: "$ ", x: 2, frame: 3, prompt: 3, ends: 1 });
+    term.predictFrame();
+    return { term, lease, want: () => [wanting!.eligible(lease, false), wanting!.eligible(lease, true)], prompts: () => prompts };
+  };
+  const unfocused = run(false);
   try {
-    term.focus();
-    term.predictTyped("a", true);
-    const want = (): [boolean, boolean] => [wanting!.eligible(lease, false), wanting!.eligible(lease, true)];
-    const focused = want();
-    term.blur();
-    const blurred = want();
-    term.focus();
-    dispatch(term.textarea, "compositionstart", {});
-    expect([focused, blurred, want(), wanting!.eligible({}, false)]).toEqual([[true, true], [true, false], [false, false], false]);
-  } finally { term.dispose(); }
+    expect([unfocused.prompts(), unfocused.want()]).toEqual([0, [true, false]]);
+  } finally { unfocused.term.dispose(); }
+  const r = run(true);
+  try {
+    const held = [r.prompts(), r.want()];
+    r.term.blur();
+    const blurred = r.want();
+    r.term.focus();
+    const refocused = r.want();
+    dispatch(r.term.textarea, "compositionstart", {});
+    expect([held, blurred, refocused, r.want()]).toEqual([[1, [true, true]], [true, false], [true, true], [false, false]]);
+  } finally { r.term.dispose(); }
 });
 
 test("scrollOnUserInput runs for typing, paste and IME compositionstart, not focus or replies", () => {
