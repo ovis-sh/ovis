@@ -211,7 +211,7 @@ describe("which launches run on their own server", () => {
     const warned = spyOn(console, "warn").mockImplementation(() => {});
     cleanups.push(() => { warned.mockRestore(); });
     // versions no other run of this process has launched: the log names each once per process
-    const older = `0.168.${randomInt(1_000, 1_000_000)}`, newer = `0.175.${randomInt(1_000, 1_000_000)}`;
+    const older = `0.168.${randomInt(1_000, 1_000_000)}`, newer = `0.178.${randomInt(1_000, 1_000_000)}`;
     expect(servers.launch("w1:p1", ["--model", "m"], older)).toBeNull();
     expect(servers.launch("w1:p1", ["--model", "m"], newer)).toBeNull();
     expect(servers.launch("w1:p1", ["--model", "m"], `${newer}-alpha.1`)).toBeNull();
@@ -1449,7 +1449,7 @@ describe("Ovis on the pane's Codex server", () => {
   it("leaves a server of a version not measured to the TUI and the screen", async () => {
     const warned = spyOn(console, "warn").mockImplementation(() => {});
     cleanups.push(() => { warned.mockRestore(); });
-    const version = `0.175.${randomInt(1_000, 1_000_000)}`;
+    const version = `0.178.${randomInt(1_000, 1_000_000)}`;
     const { hub, codex } = launched(version);
     await codex.connected;
     await codex.closed;
