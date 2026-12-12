@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { newBridgeKey } from "./bridge-channel.ts";
-import { fixtureChannel, squatReleasedPorts } from "./machine-tunnel.fixture.ts";
+import { fixtureChannel, onPortRelease, squatReleasedPorts } from "./machine-tunnel.fixture.ts";
 import { createServer } from "../../index.ts";
 import { BRIDGE_PORT_TAKEN } from "./machine-setup.ts";
 import type { CompletionTracker } from "../../panes/completion.ts";
@@ -412,6 +412,15 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       const { ssh, ask } = fixture({ FAKE_CONFIG_FORWARD: "1" });
       await ssh.start(ask("unused"));
       await expect(ssh.forward(7317)).rejects.toThrow("LocalForward, RemoteForward or DynamicForward");
+    });
+
+    it("starts no ssh once the connection closed while the forward was finding its port", async () => {
+      const { ssh, ask, calls } = fixture();
+      await ssh.start(ask("unused"));
+      const before = calls().length;
+      cleanups.push(onPortRelease(() => ssh.close(), true));
+      await expect(ssh.forward(7317)).rejects.toThrow();
+      expect(calls().slice(before)).toEqual([]);
     });
   });
 

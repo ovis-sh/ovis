@@ -1,5 +1,5 @@
 import { spyOn } from "bun:test";
-import { Server } from "node:net";
+import { type AddressInfo, Server } from "node:net";
 import type { Socket } from "bun";
 import { newBridgeKey, serveBridgeChannel } from "./bridge-channel.ts";
 import { SshConnection } from "./ssh.ts";
@@ -16,27 +16,35 @@ export function channelInFront(target: number): { port: number; stop(): void } {
 }
 
 /**
- * Another program on this PC that takes a TCP port the moment this process lets go of it (a node:net server's close), and
- * answers there with `answer`: what a port found free, let go and listened on again later meets. `once`: only the next port
- * let go. Returns its undo.
+ * Runs `run` each time this process lets go of a TCP port (a node:net server's close), after the port is free and before
+ * whoever closed it hears so. `once`: only the next port let go. Returns its undo.
  */
-export function squatReleasedPorts(answer: (socket: Socket<undefined>, data: Buffer) => void = () => {}, once = false): () => void {
+export function onPortRelease(run: (address: AddressInfo) => void, once = false): () => void {
   const original = Object.getOwnPropertyDescriptor(Server.prototype, "close")!;
   const close = original.value as (this: Server, done?: (error?: Error) => void) => Server;
   const restore = () => Object.defineProperty(Server.prototype, "close", original);
-  const squatters: { stop(closeActive?: boolean): void }[] = [];
   Server.prototype.close = function (this: Server, done?: (error?: Error) => void) {
     const address = this.address();
     if (once) restore();
     return close.call(this, (error?: Error) => {
-      if (address && typeof address === "object") {
-        try { squatters.push(Bun.listen({ hostname: address.address, port: address.port, socket: { data: answer } })); } catch {}
-      }
+      if (address && typeof address === "object") run(address);
       done?.(error);
     });
   } as typeof Server.prototype.close;
+  return restore;
+}
+
+/**
+ * Another program on this PC that takes a TCP port the moment this process lets go of it, and answers there with `answer`:
+ * what a port found free, let go and listened on again later meets. `once`: only the next port let go. Returns its undo.
+ */
+export function squatReleasedPorts(answer: (socket: Socket<undefined>, data: Buffer) => void = () => {}, once = false): () => void {
+  const squatters: { stop(closeActive?: boolean): void }[] = [];
+  const undo = onPortRelease((address) => {
+    try { squatters.push(Bun.listen({ hostname: address.address, port: address.port, socket: { data: answer } })); } catch {}
+  }, once);
   return () => {
-    restore();
+    undo();
     for (const squatter of squatters) squatter.stop(true);
   };
 }

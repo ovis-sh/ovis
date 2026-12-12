@@ -1,15 +1,18 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { provenTunnel } from "./bridge-proof.ts";
 import { squatReleasedPorts } from "./machine-tunnel.fixture.ts";
-import { openWebForward } from "./port-forward.ts";
+import { openWebForward, type WebForwards } from "./port-forward.ts";
 import { SshConnection } from "./ssh.ts";
 
 // A stand-in for OpenSSH with connection sharing (Linux, macOS): a master that makes its control socket, and `-O forward` /
-// `-O cancel` of a `-L` whose local end is a TCP address or a Unix socket path, relayed to the remote TCP address.
+// `-O cancel` of a `-L` whose local end is a TCP address or a Unix socket path, relayed to the remote TCP address with each
+// direction's end passed on as OpenSSH's channels do. Every cancel is logged; FAKE_CANCEL_FAILS makes the first one fail,
+// FAKE_FORWARD_INTERRUPTED kills `-O forward` by a signal once its forward is bound.
 const FAKE_SSH = String.raw`#!/bin/sh
 ctl=""; op=""; spec=""; master=""; prev=""
 for a in "$@"; do
@@ -21,59 +24,58 @@ for a in "$@"; do
 done
 if [ -n "$master" ]; then : > "$ctl"; exec sleep 600; fi
 key=$(printf '%s' "$spec" | cksum | cut -d' ' -f1)
-if [ "$op" = cancel ]; then kill "$(cat "$FAKE_DIR/fwd-$key")" 2>/dev/null; exit 0; fi
+if [ "$op" = cancel ]; then
+  printf '%s\n' "$spec" >> "$FAKE_DIR/cancels"
+  if [ -n "$FAKE_CANCEL_FAILS" ] && [ ! -e "$FAKE_DIR/cancel-failed" ]; then
+    : > "$FAKE_DIR/cancel-failed"; echo "mux_client_forward: forwarding cancel failed" >&2; exit 255
+  fi
+  kill "$(cat "$FAKE_DIR/fwd-$key")" 2>/dev/null; exit 0
+fi
 if [ "$op" = forward ]; then
   ready="$FAKE_DIR/ready-$key"; rm -f "$ready"; mkfifo "$ready"
   "$FAKE_BUN" "$FAKE_DIR/relay.ts" "$spec" "$ready" </dev/null >/dev/null 2>&1 &
   echo $! > "$FAKE_DIR/fwd-$key"; echo $! >> "$FAKE_DIR/pids"
   read -r said < "$ready"
-  [ "$said" = ok ] && exit 0
-  echo "mux_client_forward: forwarding request failed: Port forwarding failed" >&2; exit 255
+  [ "$said" = ok ] || { echo "mux_client_forward: forwarding request failed: Port forwarding failed" >&2; exit 255; }
+  [ -n "$FAKE_FORWARD_INTERRUPTED" ] && kill -KILL $$
+  exit 0
 fi
 exit 0
 `;
 
 const RELAY = String.raw`
 import { writeFileSync } from "node:fs";
+import { connect, createServer } from "node:net";
 const [spec, ready] = process.argv.slice(2);
 const parts = spec.split(":");
 const [rhost, rport] = parts.slice(-2);
 const local = parts.slice(0, -2).join(":");
-const target = { hostname: rhost === "localhost" ? "127.0.0.1" : rhost, port: Number(rport) };
-const socket = {
-  open(client) {
-    client.data = { queue: [] };
-    Bun.connect({ ...target, socket: {
-      open(peer) { client.data.peer = peer; for (const chunk of client.data.queue) peer.write(chunk); },
-      data(_peer, chunk) { client.write(chunk); },
-      close() { client.end(); },
-      error() { client.end(); },
-    } }).catch(() => client.end());
-  },
-  data(client, chunk) { if (client.data.peer) client.data.peer.write(chunk); else client.data.queue.push(Buffer.from(chunk)); },
-  close(client) { client.data.peer?.end(); },
-};
-try {
-  if (local.startsWith("/")) Bun.listen({ unix: local, socket });
-  else { const at = local.lastIndexOf(":"); Bun.listen({ hostname: local.slice(0, at), port: Number(local.slice(at + 1)), socket }); }
-  writeFileSync(ready, "ok\n");
-} catch {
-  writeFileSync(ready, "fail\n");
-  process.exit(1);
-}
+const server = createServer({ allowHalfOpen: true }, (client) => {
+  const peer = connect({ host: rhost === "localhost" ? "127.0.0.1" : rhost, port: Number(rport), allowHalfOpen: true });
+  const fail = () => { client.destroy(); peer.destroy(); };
+  client.on("error", fail);
+  peer.on("error", fail);
+  client.pipe(peer);
+  peer.pipe(client);
+});
+server.once("error", () => { writeFileSync(ready, "fail\n"); process.exit(1); });
+const listening = () => writeFileSync(ready, "ok\n");
+if (local.startsWith("/")) server.listen(local, listening);
+else { const at = local.lastIndexOf(":"); server.listen(Number(local.slice(at + 1)), local.slice(0, at), listening); }
 `;
 
 describe.skipIf(process.platform === "win32")("an SSH forward over a shared connection", () => {
   const cleanups: (() => void | Promise<void>)[] = [];
   afterEach(async () => { while (cleanups.length) await cleanups.pop()!(); });
 
-  async function connected() {
+  async function connected(env: Record<string, string> = {}) {
     const root = mkdtempSync(join(tmpdir(), "herdr-ssh-forward-"));
     writeFileSync(join(root, "ssh"), FAKE_SSH);
     chmodSync(join(root, "ssh"), 0o755);
     writeFileSync(join(root, "relay.ts"), RELAY);
-    const saved = { OVIS_SSH: process.env["OVIS_SSH"], FAKE_DIR: process.env["FAKE_DIR"], FAKE_BUN: process.env["FAKE_BUN"] };
-    Object.assign(process.env, { OVIS_SSH: join(root, "ssh"), FAKE_DIR: root, FAKE_BUN: process.execPath });
+    const keys = ["OVIS_SSH", "FAKE_DIR", "FAKE_BUN", "FAKE_CANCEL_FAILS", "FAKE_FORWARD_INTERRUPTED"];
+    const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+    Object.assign(process.env, { OVIS_SSH: join(root, "ssh"), FAKE_DIR: root, FAKE_BUN: process.execPath }, env);
     const ssh = new SshConnection({ destination: "pc" }, join(root, "state"), undefined, false, true);
     cleanups.push(() => {
       ssh.close();
@@ -84,7 +86,11 @@ describe.skipIf(process.platform === "win32")("an SSH forward over a shared conn
       rmSync(root, { recursive: true, force: true });
     });
     await ssh.start();
-    return ssh;
+    const cancels = () => existsSync(join(root, "cancels")) ? readFileSync(join(root, "cancels"), "utf8").trim().split("\n") : [];
+    const socketsInFolder = () => readdirSync((ssh as unknown as { dir: string }).dir).filter((name) => /^fwd-.*\.sock$/.test(name)).map((name) => join((ssh as unknown as { dir: string }).dir, name));
+    const runtime: { machine: { kind: "ssh"; state: "connected" }; ssh: SshConnection; webForwards?: WebForwards } = { machine: { kind: "ssh", state: "connected" }, ssh };
+    const browse = (remotePort: number) => openWebForward(runtime, "pc", remotePort, "127.0.0.1", 1, new AbortController().signal);
+    return { ssh, cancels, socketsInFolder, runtime, browse };
   }
 
   function service(answer: string) {
@@ -93,26 +99,117 @@ describe.skipIf(process.platform === "win32")("an SSH forward over a shared conn
     return server;
   }
 
+  /** a TCP server on loopback whose connections `serve` handles, each one's ends passed on separately */
+  async function upstream(serve: (socket: Socket) => void) {
+    const server = createServer({ allowHalfOpen: true }, serve);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    return (server.address() as { port: number }).port;
+  }
+
+  function received(socket: Socket): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    socket.on("data", (chunk: Buffer) => chunks.push(chunk));
+    return new Promise((resolve, reject) => { socket.once("end", () => resolve(Buffer.concat(chunks))); socket.once("error", reject); });
+  }
+
   // a forward whose port is found free, let go, and listened on again later loses it in between to another program; one
   // that holds the port it listens on from the start does not
   const squatOnReleasedPorts = () => cleanups.push(squatReleasedPorts());
 
   it("opens a browser's forward on a port nothing else can take before it listens", async () => {
-    const ssh = await connected();
+    const { browse } = await connected();
     const devServer = service("dev server");
     squatOnReleasedPorts();
-    const runtime = { machine: { kind: "ssh" as const, state: "connected" as const }, ssh };
-    const port = await openWebForward(runtime, "pc", devServer.port!, "127.0.0.1", 1, new AbortController().signal);
+    const port = await browse(devServer.port!);
     expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe("dev server");
   });
 
   it("reaches a bridge without the channel on a port nothing else can take before it listens", async () => {
-    const ssh = await connected();
+    const { ssh } = await connected();
     const bridge = service("bridge");
     squatOnReleasedPorts();
     const descriptor = { port: bridge.port, token: "a".repeat(64), pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "" } as BridgeDescriptor;
     const endpoint = await provenTunnel(ssh, descriptor, { channelPinned: false, channelBundle: false });
     expect(endpoint.transport).toBe("plain");
     expect(await (await fetch(`${endpoint.url}/`)).text()).toBe("bridge");
+  });
+
+  it("carries a reply the PC sends only after the request's sender has ended its side", async () => {
+    const { ssh } = await connected();
+    const port = await upstream((socket) => {
+      void received(socket).then((request) => socket.end(`reply to ${request.toString()}`));
+    });
+    const forward = await ssh.forward(port);
+    cleanups.push(() => forward.close());
+    const client = connect({ host: "127.0.0.1", port: forward.port, allowHalfOpen: true });
+    const reply = received(client);
+    client.end("ping");
+    expect((await reply).toString()).toBe("reply to ping");
+  });
+
+  it("hands a reader that paused the whole of a large reply the PC already sent and ended", async () => {
+    const { ssh } = await connected();
+    const body = Buffer.alloc(256 * 1024, 7);
+    const sent = Promise.withResolvers<void>();
+    const port = await upstream((socket) => {
+      socket.once("data", () => { socket.end(body); socket.once("finish", () => sent.resolve()); });
+    });
+    const forward = await ssh.forward(port);
+    cleanups.push(() => forward.close());
+    const client = connect({ host: "127.0.0.1", port: forward.port, allowHalfOpen: true });
+    client.pause();
+    client.write("send");
+    await sent.promise;
+    const reply = received(client);
+    client.resume();
+    expect((await reply).equals(body)).toBe(true);
+  });
+
+  it("cancels again at the next retirement after a cancel failed, and counts the forward against the cap until then", async () => {
+    const { runtime, browse, cancels } = await connected({ FAKE_CANCEL_FAILS: "1" });
+    for (let port = 20_001; port <= 20_008; port++) await browse(port);
+    await expect(browse(20_009)).rejects.toMatchObject({ code: "forward_failed" });
+    expect(cancels()).toHaveLength(1);
+    expect(runtime.webForwards!.open.size).toBe(8);
+    expect(runtime.webForwards!.open.has("127.0.0.1:20001")).toBe(true);
+    await browse(20_009);
+    expect(cancels()).toHaveLength(2);
+    expect(cancels().every((spec) => spec.endsWith(":localhost:20001"))).toBe(true);
+    expect(runtime.webForwards!.open.size).toBe(8);
+    expect(runtime.webForwards!.open.has("127.0.0.1:20001")).toBe(false);
+  });
+
+  it("cancels a bridge forward whose opening was cut off after the master may have bound it", async () => {
+    const { ssh, cancels } = await connected({ FAKE_FORWARD_INTERRUPTED: "1" });
+    await expect(ssh.forward(7317)).rejects.toThrow();
+    expect(cancels()).toHaveLength(1);
+    expect(cancels()[0]).toEndWith(":127.0.0.1:7317");
+  });
+
+  it("retires a forward whose socket to the master is gone, and opens a working one for the next request", async () => {
+    const { browse, cancels, socketsInFolder } = await connected();
+    const devServer = service("dev server");
+    const first = await browse(devServer.port!);
+    const [socket] = socketsInFolder();
+    rmSync(socket!);
+    await expect(fetch(`http://127.0.0.1:${first}/`)).rejects.toThrow();
+    const second = await browse(devServer.port!);
+    expect(second).not.toBe(first);
+    expect(await (await fetch(`http://127.0.0.1:${second}/`)).text()).toBe("dev server");
+    expect(cancels()).toHaveLength(1);
+  });
+
+  it("keeps a forward for everyone else when one browser connection drops", async () => {
+    const { browse } = await connected();
+    const devServer = service("dev server");
+    const port = await browse(devServer.port!);
+    const dropped = connect({ host: "127.0.0.1", port });
+    await new Promise<void>((resolve) => dropped.once("connect", () => resolve()));
+    const gone = new Promise<void>((resolve) => dropped.once("close", () => resolve()));
+    dropped.destroy();
+    await gone;
+    expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe("dev server");
+    expect(await browse(devServer.port!)).toBe(port);
   });
 });
