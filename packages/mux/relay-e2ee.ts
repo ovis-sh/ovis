@@ -412,8 +412,18 @@ export function openDaemonCarrier(transport: Transport,
   const handOver = (channel: Channel | null): Channel | null => {
     const key = exported;
     exported = undefined;
-    if (key && channel && onResumeKey) onResumeKey(key);
-    else key?.fill(0);
+    if (!key || !channel || !onResumeKey) {
+      key?.fill(0);
+      return channel;
+    }
+    try {
+      onResumeKey(key);
+    } catch (error) {
+      // the hook did not take the key: it is zeroed, and the channel no caller will hold closes, its keys cleared first
+      key.fill(0);
+      channel.close();
+      throw error;
+    }
     return channel;
   };
   const wipe = (error: unknown): never => {
@@ -438,8 +448,14 @@ export function openDaemonCarrier(transport: Transport,
         resumed = true;
         // the hello handler never saw a byte: told the carrier is not its own, it lets go
         hello.onclose?.(4000, "resumed");
+        // the carrier is the hook's once it returns; a hook that throws fails this open, never the carrier's message
+        try {
+          onResume(text);
+        } catch (error) {
+          taken.reject(error);
+          return;
+        }
         taken.resolve(null);
-        onResume(text);
         return;
       }
     }
@@ -447,8 +463,9 @@ export function openDaemonCarrier(transport: Transport,
   };
   transport.onclose = (code, reason) => { if (!resumed) hello.onclose?.(code, reason); };
   transport.onerror = (error) => { if (!resumed) hello.onerror?.(error); };
+  // a resumed carrier settles as its hook did, whichever of the two the race reads first
   const opening = openDaemonSecureChannel(hello, daemon).catch((error: unknown) => {
-    if (resumed) return null;
+    if (resumed) return taken.promise;
     throw error;
   });
   return Promise.race([opening, taken.promise]).then(handOver, wipe);

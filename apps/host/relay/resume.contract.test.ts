@@ -2762,3 +2762,48 @@ describe("E-02 resume on suite 2: the session keeps the suite and the binding in
     expect([binds.phone.length, binds.pc.length]).toEqual([1, 1]);
   });
 });
+
+describe("E-12 resume on the PC: a carrier whose send throws or rejects", () => {
+  /** A table holding one suspended-to-be session on a stub host, and a valid first request for it. */
+  function heldSession() {
+    const ask = crypto.getRandomValues(new Uint8Array(32));
+    const bind = crypto.getRandomValues(new Uint8Array(32));
+    const zeroCounts = { acknowledged: 0n, received: 0n, submitted: 0n };
+    const host = { deviceId: "phone", rekeyEvery: undefined, counts: () => zeroCounts, suspend() {}, confirm() {}, receive() {}, end() {} };
+    const events: ResumeEvent[] = [];
+    const listeners = new Set<(event: ResumeEvent) => void>();
+    const table = new ResumeTable({ clock: new TestClock(), observe: (event) => { events.push(event); for (const listener of listeners) listener(event); } });
+    // each end reads, then zeroes, its own copy of the split's key
+    table.register(host, ResumeCandidates.fromHandshake(ask.slice(), bind), { close() {} } as unknown as SecureChannel);
+    const request = ResumeClient.fromHandshake(ask, bind).attempt()!.lane(zeroCounts).request;
+    return { table, host, events, listeners, request };
+  }
+
+  it.each(["throws", "rejects"] as const)("a send of the answer that %s retires that carrier, unresolved, and never reaches the caller", async (how) => {
+    const { table, host, events, listeners, request } = heldSession();
+    const unresolved = deferred<void>();
+    listeners.add((event) => { if (event.type === "unresolved") unresolved.resolve(); });
+    const closes: (number | undefined)[] = [];
+    const failure = new Error("send failed");
+    const transport: Transport = { send: how === "throws" ? () => { throw failure; } : () => Promise.reject(failure),
+      close: (code) => { closes.push(code); }, onmessage: null, onclose: null, onerror: null };
+    const accepted: (string | undefined)[] = [];
+    expect(() => { table.request(request, transport, (deviceId) => { accepted.push(deviceId); }); }).not.toThrow();
+    await bounded(unresolved.promise, WAIT, "the carrier's retirement");
+    expect(events.map((event) => event.type)).toEqual(["retired", "suspended", "accepted", "unresolved"]);
+    // its channel closes it with the retirement's code first; the key handle's own retirement may close it again
+    expect(closes[0]).toBe(4000);
+    expect(table.inspect(host)?.carrier).toBeUndefined();
+    // the answer that never left is no accept the caller acts on
+    expect(accepted).toEqual(how === "throws" ? [] : ["phone"]);
+  });
+
+  it("a refusal whose send throws still closes its carrier", () => {
+    const { table, events } = heldSession();
+    const closes: (number | undefined)[] = [];
+    const transport: Transport = { send: () => { throw new Error("send failed"); }, close: (code) => { closes.push(code); },
+      onmessage: null, onclose: null, onerror: null };
+    expect(() => { table.request("{\"type\":\"e2ee_resume\"}", transport); }).not.toThrow();
+    expect([events.map((event) => event.type), closes]).toEqual([["refused"], [RESUME_UNKNOWN_SESSION]]);
+  });
+});

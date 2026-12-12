@@ -379,7 +379,7 @@ class ClientSecureChannel implements SecureChannel {
     Object.assign(transport, {
       onmessage: (message: TransportMessage) => this.handleHandshakeMessage(message),
       onclose: (code: number, reason: string) => this.handleTransportClose(code, reason),
-      onerror: (error: Error) => this.events.onerror?.(error),
+      onerror: (error: Error) => this.handleTransportError(error),
     });
   }
 
@@ -500,6 +500,16 @@ class ClientSecureChannel implements SecureChannel {
   /** Transport closed while this wrapper still owned its callbacks (handshaking). */
   private handleTransportClose(code: number, reason: string): void {
     this.notifyClosed(() => this.events.onclose?.(code, reason));
+  }
+
+  /**
+   * The transport failed while this wrapper still owned its callbacks (handshaking): this client ends as at a close, and
+   * then the error is reported. Its close callbacks still wait for the transport's close. A hello whose send failed is
+   * only reported (see `sendHello`): a daemon restart moves the socket through CLOSING/CLOSED and the retry goes on.
+   */
+  private handleTransportError(error: Error): void {
+    this.commitEnd();
+    this.events.onerror?.(error);
   }
 
   /** The transport or the open channel closed: this client's end is committed, then `tell` and the close callbacks run. */
@@ -669,6 +679,8 @@ export async function openDaemonSecureChannel(
     };
 
     const handleHello = async (message: TransportMessage): Promise<void> => {
+      // Set once the accept built it: from then on a throw closes it, so no caller is left to clear its keys.
+      let channel: SecureChannel | undefined;
       try {
         if (message.isBinary) throw new Error("Invalid hello message (binary frame)");
         const helloText = decodeTransportText(message.data);
@@ -694,7 +706,7 @@ export async function openDaemonSecureChannel(
         const runHybrid =
           ovis?.suites.includes(SUITE_NKHFS) === true &&
           (typeof options.hybrid === "function" ? options.hybrid() : options.hybrid === true);
-        const channel =
+        channel =
           parsed.protected !== undefined
             ? runHybrid
               ? await acceptHybridHello(
@@ -726,10 +738,7 @@ export async function openDaemonSecureChannel(
               );
 
         // A close requested or reported while the channel was awaited: it is closed, never opened.
-        if (cancelled) {
-          channel.close();
-          throw new Error("handshake ended before the channel opened");
-        }
+        if (cancelled) throw new Error("handshake ended before the channel opened");
         restoreClose();
         events.onopen?.();
         // The channel now owns the transport: buffered records are decoded and a
@@ -739,6 +748,12 @@ export async function openDaemonSecureChannel(
       } catch (error) {
         restoreClose();
         reject(error);
+        // A channel that is not handed over (cancelled, or its onopen threw) closes here, its keys cleared first.
+        try {
+          channel?.close();
+        } catch {
+          // The transport may be closing already; the open has failed either way.
+        }
       }
     };
 
@@ -863,7 +878,11 @@ function splitHandingOver(noise: NoiseHandshake, take: ((key: Uint8Array) => und
   }
   try {
     const returned: unknown = take(keys.resume);
-    if (returned !== undefined) throw new TypeError("onResumeKey must take the key synchronously and return nothing");
+    if (returned !== undefined) {
+      // An async callback's promise is never awaited: it is observed, so its rejection is not left unhandled, and refused.
+      void Promise.resolve(returned).catch(() => undefined);
+      throw new TypeError("onResumeKey must take the key synchronously and return nothing");
+    }
   } catch (error) {
     keys.resume.fill(0);
     keys.send.clear();
@@ -980,6 +999,7 @@ interface DaemonRetryTranscript {
 class ProtectedChannel implements InnerChannel {
   readonly mode = "protected" as const;
   private state: "open" | "closed" = "open";
+  private closeNotified = false;
   private readonly onCloseCallbacks: Array<() => void> = [];
 
   constructor(
@@ -1122,24 +1142,38 @@ class ProtectedChannel implements InnerChannel {
 
   private fail(code: number, reason: string): void {
     if (this.state !== "open") return;
-    // The keys go before anything outside the channel runs, the transport's close among them.
-    this.sender.clear();
-    this.receiver.clear();
+    // This channel's end (closed, its keys gone) is committed before anything outside it runs, the transport's close
+    // among them.
+    this.commitClosed();
     // The close callbacks may close the transport themselves (a session ending with 4000): the failure's code goes first.
-    try {
-      this.transport.close(code, reason);
-    } catch {
-      // ignore
-    }
-    this.markClosed();
+    runAll([
+      () => {
+        try {
+          this.transport.close(code, reason);
+        } catch {
+          // The transport may be closing already; this channel has ended either way.
+        }
+      },
+      () => this.notifyClosed(),
+    ]);
   }
 
   private markClosed(): void {
-    if (this.state === "closed") return;
+    this.commitClosed();
+    this.notifyClosed();
+  }
+
+  private commitClosed(): void {
     this.state = "closed";
     this.sender.clear();
     this.receiver.clear();
-    for (const cb of this.onCloseCallbacks) cb();
+  }
+
+  /** Runs the close callbacks once, each one even when another throws. */
+  private notifyClosed(): void {
+    if (this.closeNotified) return;
+    this.closeNotified = true;
+    runAll(this.onCloseCallbacks);
   }
 
   isOpen(): boolean {

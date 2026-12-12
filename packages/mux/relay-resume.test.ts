@@ -7,6 +7,7 @@ import { ResumeClient } from "../crypto/resume-keys.ts";
 import * as vendor from "../crypto/vendor/paseo-e2ee/e2ee.ts";
 import { exportPublicKey, generateKeyPair, openClientSecureChannel, openDaemonCarrier } from "./relay-e2ee.ts";
 import type { Transport } from "./relay-e2ee.ts";
+import { pipePair } from "../crypto/memory-pipe.test-helpers.ts";
 
 class Clock implements MuxClock {
   time = 0;
@@ -226,6 +227,31 @@ describe("the PC's end of a carrier", () => {
       expect(exported!.every((byte) => byte === 0)).toBe(true);
       expect(handed).toBeUndefined();
     } finally { spy.mockRestore(); }
+  });
+
+  it("E-12: a resume-key hook that throws rejects the open, its key is zeroed and the channel nobody holds is closed", async () => {
+    const keys = generateKeyPair();
+    const [clientPipe, pcPipe] = pipePair();
+    let exported: Uint8Array | undefined;
+    const real = vendor.openDaemonSecureChannel;
+    const spy = spyOn(vendor, "openDaemonSecureChannel").mockImplementation((transport, options) => real(transport, {
+      ...options, onResumeKey: (key) => { exported = key; options.onResumeKey?.(key); },
+    }));
+    try {
+      const opening = openDaemonCarrier(pcPipe, { daemonKeyPair: keys, onResumeKey: () => { throw new Error("hook failed"); } });
+      await openClientSecureChannel(clientPipe, { daemonPublicKeyB64: exportPublicKey(keys.publicKey) });
+      await expect(opening).rejects.toThrow("hook failed");
+      expect(exported?.every((byte) => byte === 0)).toBe(true);
+      expect(pcPipe.closedWith).toBeDefined();
+    } finally { spy.mockRestore(); }
+  });
+
+  it("E-12: a resume hook that throws rejects the open, and nothing throws out of the carrier's message", async () => {
+    const pc: Transport = { send: async () => {}, close: () => {}, onmessage: null, onclose: null, onerror: null };
+    const opening = openDaemonCarrier(pc, { daemonKeyPair: generateKeyPair(), onResume: () => { throw new Error("resume failed"); } });
+    opening.catch(() => {});
+    expect(() => pc.onmessage?.({ data: JSON.stringify({ type: "e2ee_resume" }), isBinary: false })).not.toThrow();
+    await expect(opening).rejects.toThrow("resume failed");
   });
 });
 
