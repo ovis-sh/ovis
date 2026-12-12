@@ -268,6 +268,11 @@ export interface RelayChannelOptions {
    */
   readonly onPcHeard?: () => void;
   /**
+   * Told as each relay this open reaches answers, never held back and whichever socket is kept: its `assigned`, with
+   * what it said of the PC, or its refusal before it assigned (undefined: nothing of the PC). A close is no answer.
+   */
+  readonly onRelayHeard?: (pcOnline: boolean | undefined) => void;
+  /**
    * Offer E2EE_RESUME on a sign-in (docs/relay.md "Resume"): a channel the PC makes resumable outlives its carrier
    * (`onCarrierLost`) for the PC's window. Only a client with a suspend and resume loop offers it.
    */
@@ -389,7 +394,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
   const candidates = direct === undefined && options.race === true ? allowed : [allowed[0] ?? first];
   let raced: RacedRelay | undefined;
   if (candidates.length > 1) {
-    try { raced = await raceRelays(offer.server_id, candidates, socketFor, ASSIGNMENT_MS, options.signal, options.raceHeadStartMs, options.channel); }
+    try { raced = await raceRelays(offer.server_id, candidates, socketFor, ASSIGNMENT_MS, options.signal, options.raceHeadStartMs, options.channel, options.onRelayHeard); }
     catch (error) { options.onRelay?.(null, candidates); throw error; }
   }
   // one relay left to go to is that one, though it is not the one asked for first (the PC no longer names that one)
@@ -848,6 +853,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (event.code === 1013 && full && direct === undefined && phase !== "assigned" && !heardPc) stop(new RelayRefusedError(event.code));
       // The relay can end its wait before our timer fires. Its explicit absence is still the answer, not an AUTH error.
       if (event.code === 1013 && relayReportedAbsent && !heardPc) stop(new RelayPcOfflineError());
+      if (phase === "assigned" && direct === undefined && RELAY_REFUSALS.has(event.code)) options.onRelayHeard?.(undefined);
       transport.onclose?.(event.code, event.reason);
       stop(phase !== "assigned" ? new MuxProtocolError("internal_error", "Relay socket closed")
         : direct === undefined && RELAY_REFUSALS.has(event.code) ? new RelayRefusedError(event.code) : new RelayUnreachableError(event.code), 4000, firstSocket);
@@ -884,6 +890,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         }
         connectionId = assigned.connection_id;
         const pcOnline = "pc_online" in assigned && typeof assigned.pc_online === "boolean" ? assigned.pc_online : undefined;
+        if (direct === undefined) options.onRelayHeard?.(pcOnline);
         relayReportedAbsent = direct === undefined && pcOnline === false;
         if (relayReportedAbsent && options.leavePcOffline?.() === true) {
           throw new RelayPcOfflineError();
@@ -1038,7 +1045,7 @@ function openResumeLane(offer: RelayOffer, options: RelayChannelOptions, attempt
       const code = lane.refusedWith;
       done(code === undefined ? new RelayResumeMissedError() : new RelayResumeRefusedError(code));
     });
-    const serve = (socket: RelaySocket, assignedFrame?: string, relay = first): void => {
+    const serve = (socket: RelaySocket, assignedFrame?: string, relay = candidates[0] ?? first): void => {
       socket.binaryType = "arraybuffer";
       if (direct === undefined) lane.relay = relay;
       let keyed: SecureChannel | undefined;
@@ -1122,7 +1129,7 @@ function openResumeLane(offer: RelayOffer, options: RelayChannelOptions, attempt
       attempt.onOver(() => race.abort());
       lane.bind({ readyState: 0, close: () => race.abort() });
       const left = Math.max(0, Math.min(ASSIGNMENT_MS, attempt.deadline - attempt.session.clock.now()));
-      // what each relay's assignment says of the PC is the attempt's as it comes, not only the one the race picks
+      // what each relay's answer says of the PC is the attempt's as it comes, not only the one the race picks
       void raceRelays(offer.server_id, candidates, socketFor, left, race.signal, options.raceHeadStartMs, options.channel, (pcOnline) => lane.raced(pcOnline))
         .then((raced) => {
           if (lane.role === "ended") { raced.socket.close(4000, "relay race done"); done(new RelayResumeMissedError()); return; }
@@ -1171,7 +1178,7 @@ export interface RacedRelay {
  * assignment, a close, an error). Nothing else is sent, so the PC behind the relay never hears a Noise message on it.
  */
 function pingRelay(serverId: string, relay: string, socketFor: (url: string) => RelaySocket, now: () => number = () => performance.now(), channel?: "control",
-  onAssigned?: (pcOnline: boolean | undefined) => void): { readonly answer: Promise<RacedRelay>; close(): void } {
+  onAnswer?: (pcOnline: boolean | undefined) => void): { readonly answer: Promise<RacedRelay>; close(): void } {
   let socket: RelaySocket;
   try { socket = socketFor(clientUrl(relay, serverId, channel)); }
   catch { return { answer: Promise.reject(new RelayUnreachableError(null)), close: () => {} }; }
@@ -1191,7 +1198,7 @@ function pingRelay(serverId: string, relay: string, socketFor: (url: string) => 
         }
         assigned = event.data as string;
         if ("pc_online" in value && typeof value.pc_online === "boolean") pcOnline = value.pc_online;
-        onAssigned?.(pcOnline);
+        onAnswer?.(pcOnline);
         pinged = now();
         try { socket.send(RELAY_PING); } catch { reject(new RelayUnreachableError(null)); }
         return;
@@ -1199,7 +1206,11 @@ function pingRelay(serverId: string, relay: string, socketFor: (url: string) => 
       if (event.data === RELAY_PONG) resolve({ relay, socket, assigned, ms: now() - pinged, ...(pcOnline === undefined ? {} : { pcOnline }) });
       else reject(new MuxProtocolError("protocol_error", "Unexpected relay frame before the PC answered"));
     };
-    socket.onclose = (event) => reject(assigned === undefined && RELAY_REFUSALS.has(event.code) ? new RelayRefusedError(event.code) : new RelayUnreachableError(event.code));
+    socket.onclose = (event) => {
+      const refused = assigned === undefined && RELAY_REFUSALS.has(event.code);
+      if (refused) onAnswer?.(undefined);
+      reject(refused ? new RelayRefusedError(event.code) : new RelayUnreachableError(event.code));
+    };
     socket.onerror = () => reject(new RelayUnreachableError(null));
   });
   return { answer, close: () => socket.close(4000, "relay race done") };
@@ -1214,11 +1225,11 @@ function pingRelay(serverId: string, relay: string, socketFor: (url: string) => 
  * none answered within `ms`, and as aborted with `signal`.
  */
 /**
- * `channel`: the channel the winning socket goes on as the channel itself (it is not opened again). `onAssigned`: what each
- * relay's `assigned` says of the PC, as it comes.
+ * `channel`: the channel the winning socket goes on as the channel itself (it is not opened again). `onAnswer`: each
+ * relay's answer as it comes, what its `assigned` says of the PC, or undefined for a refusal before it.
  */
 export function raceRelays(serverId: string, relays: readonly string[], socketFor: (url: string) => RelaySocket, ms: number, signal?: AbortSignal, headStartMs = 0, channel?: "control",
-  onAssigned?: (pcOnline: boolean | undefined) => void): Promise<RacedRelay> {
+  onAnswer?: (pcOnline: boolean | undefined) => void): Promise<RacedRelay> {
   if (signal?.aborted) return Promise.reject(new DOMException("Relay connection aborted", "AbortError"));
   const pings: ({ readonly answer: Promise<RacedRelay>; close(): void } | undefined)[] = relays.map(() => undefined);
   return new Promise<RacedRelay>((resolve, reject) => {
@@ -1240,7 +1251,7 @@ export function raceRelays(serverId: string, relays: readonly string[], socketFo
     };
     const start = (index: number): void => {
       if (settled || pings[index] !== undefined) return;
-      const ping = pingRelay(serverId, relays[index]!, socketFor, undefined, channel, onAssigned);
+      const ping = pingRelay(serverId, relays[index]!, socketFor, undefined, channel, onAnswer);
       pings[index] = ping;
       const ended = (): void => {
         if (failures.size + away.size === relays.length) finish(fallback(), failures.get(0) ?? new RelayUnreachableError(null));

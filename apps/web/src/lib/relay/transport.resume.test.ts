@@ -154,14 +154,14 @@ class Tap {
     for (const data of this.kept[direction].splice(0)) this.deliver(direction, data);
   }
 
-  /** The network under this carrier went: both ends hear a close, and what was kept is lost. */
-  cut(): void {
+  /** The network under this carrier went (`code` 1006), or the relay closed it (another code): both ends hear a close, and what was kept is lost. */
+  cut(code = 1006): void {
     if (!this.open || this.closing) return;
     this.closing = true;
     queueMicrotask(() => {
       this.open = false;
       this.pc.onclose?.(1001, "gone");
-      this.phone.onclose?.(new CloseEvent("close", { code: 1006, reason: "" }));
+      this.phone.onclose?.(new CloseEvent("close", { code, reason: "" }));
       signal();
     });
   }
@@ -351,7 +351,8 @@ async function setup({ direct = false, carriers = [DIRECT], plugin = false, head
       events: { onmessage: (data) => { if (session) session.receive(data); else early.push(data); } },
       onResume: (text) => table.request(text, transport),
     }).then((channel) => {
-      if (!channel) return;
+      // a carrier that closed before its session could start (a lane cut right after the handshake) serves nothing
+      if (!channel?.isOpen()) return;
       session = new RelaySession({
         channel, services: fixture.app.context.services, port: fixture.app.port, serverId: offer.server_id,
         serverVersion: "0.5.17", minSupportedClient: "0.4.20", routingOverhead: 0, maxWireMessageBytes: 256 * 1024, clock,
@@ -783,6 +784,85 @@ describe("E-02 through the web's RelayTransport", () => {
       void h.transport.renew();
       await until(() => h.disconnects === 1, "the stream renew ends");
       expect([h.transport.route, h.transport.unreached, h.opened("e2ee_hello")]).toEqual([undefined, undefined, 1]);
+    });
+
+    /** 61 s offline end the resume window (cause relay), and the network is back for the fresh hello's race. */
+    const windowEnded = async (h: Harness): Promise<void> => {
+      h.network.down = true;
+      h.live.cut();
+      await until(() => paused(h), "the first attempt's pause");
+      h.clock.advance(61_000);
+      await until(() => h.disconnects === 1, "the window's end");
+      expect(h.transport.unreached).toBe("relay");
+      h.network.down = false;
+    };
+
+    it("Exhausted wait (Astra round 1, 3): in one fresh race the PC answers on the direct lane, which closes before admission, and the relay with nobody for the PC runs out its wait: no cause", async () => {
+      const h = await setup({ direct: true });
+      await windowEnded(h);
+      let direct: Tap | undefined;
+      let relay: Tap | undefined;
+      h.plans.direct.push({ setup: (tap) => { direct = tap; holdProof(tap); } });
+      h.plans.relay.push({ pcOnline: false, setup: (tap) => { relay = tap; tap.rule = (to) => to === "toPc" ? "swallow" : "pass"; } });
+      h.clock.advance(0);
+      await until(() => direct?.opening === "e2ee_hello" && direct.records.toPc > 0 && relay?.opening === "e2ee_hello", "the PC's answer on the direct lane, and the relay holding its socket");
+      direct!.cut();
+      await until(() => !direct!.open, "the direct lane's close");
+      // the relay ends its hold for a PC it does not have (apps/relay/core.ts OFFLINE_WAIT_MS): 1013 after pc_online false
+      relay!.cut(1013);
+      await until(() => paused(h) && !relay!.open, "the retry pause after the relay's wait");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
+    });
+
+    it("Held assignment (Astra round 1, 4): the relay says the PC is there and closes before the PC answers while a direct lane pends, which then fails: not relay", async () => {
+      const h = await setup({ direct: true });
+      await windowEnded(h);
+      let direct: Tap | undefined;
+      let relay: Tap | undefined;
+      h.plans.direct.push({ assigned: "manual", setup: (tap) => { direct = tap; } });
+      h.plans.relay.push({ pcOnline: true, setup: (tap) => { relay = tap; tap.rule = (to) => to === "toPc" ? "swallow" : "pass"; } });
+      h.clock.advance(0);
+      await until(() => direct !== undefined && relay?.opening === "e2ee_hello", "the relay's assignment while the direct lane pends");
+      relay!.cut();
+      await until(() => !relay!.open, "the relay's close");
+      direct!.cut();
+      await until(() => paused(h) && !direct!.open, "the retry pause");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
+    });
+
+    it.each([[1013, "no cause", undefined], [1008, "no cause", undefined], [1006, "relay", "relay"]] as const)("Relay refusal (Astra round 1, 4): the sole relay closes %i before it assigns the socket: %s", async (code, _said, cause) => {
+      const h = await setup();
+      await endedBy4011(h);
+      let relay: Tap | undefined;
+      h.plans.relay.push({ assigned: "manual", setup: (tap) => { relay = tap; } });
+      h.clock.advance(0);
+      await until(() => relay !== undefined, "the relay's socket");
+      relay!.cut(code);
+      await until(() => paused(h) && !relay!.open, "the retry pause");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, cause]);
+    });
+
+    it("Fresh race (Astra round 1, 4): one raced relay has nobody for the PC, the other is unreachable, and the fallback to it fails before it assigns: pc, not relay", async () => {
+      const h = await setup({ relay: SEOUL_RELAY });
+      await windowEnded(h);
+      const before = h.taps.length;
+      h.plans.relay.push({ pcOnline: false }, { refuse: true }, { refuse: true });
+      h.clock.advance(0);
+      await until(() => paused(h) && h.taps.length === before + 3 && h.taps.slice(before).every((tap) => !tap.open), "the race, its fallback, and the retry pause");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, "pc"]);
+    });
+
+    it("Fresh race refusal (Astra round 1, 4): one raced relay refuses 1013 before it assigns, the other is unreachable, so the race finds no relay: no cause, not relay", async () => {
+      const h = await setup({ relay: SEOUL_RELAY });
+      await windowEnded(h);
+      const before = h.taps.length;
+      let refusing: Tap | undefined;
+      h.plans.relay.push({ assigned: "manual", setup: (tap) => { refusing = tap; } }, { refuse: true });
+      h.clock.advance(0);
+      await until(() => refusing !== undefined && h.taps.length === before + 2, "both raced relays' sockets");
+      refusing!.cut(1013);
+      await until(() => paused(h) && h.taps.slice(before).every((tap) => !tap.open), "the race's end and the retry pause");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
     });
   });
 

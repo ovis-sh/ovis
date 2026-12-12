@@ -40,9 +40,17 @@ export class ReachCause {
 
   fresh(): void { this.heard = { pc: false, relay: undefined }; }
 
-  /** The fresh attempt's relay assigned its socket, saying this of the PC. */
-  relayAnswered(pcOnline: boolean | undefined): void {
+  /**
+   * A relay of the fresh attempt answered, saying this of the PC (undefined: nothing, as an older relay's assignment or a
+   * relay's refusal): kept for the attempt's end, told only by relayAnswered.
+   */
+  relayHeard(pcOnline: boolean | undefined): void {
     this.heard = { ...this.heard, relay: relayHintOf(this.heard.relay, pcOnline) };
+  }
+
+  /** The fresh attempt's relay assignment, told now (the race holds one back while a direct lane may still answer). */
+  relayAnswered(pcOnline: boolean | undefined): void {
+    this.relayHeard(pcOnline);
     this.tell(this.heard, false);
   }
 
@@ -51,8 +59,8 @@ export class ReachCause {
     this.tell(this.heard, false);
   }
 
-  /** The fresh attempt failed: `pcAway`, a relay held it for a PC that never answered. */
-  failed(pcAway: boolean): void { this.tell(pcAway ? { pc: false, relay: "absent" } : this.heard, true); }
+  /** The fresh attempt failed: `pcAway`, a relay held it for a PC that never answered there, which the PC's word on another lane outweighs. */
+  failed(pcAway: boolean): void { this.tell(pcAway ? { pc: this.heard.pc, relay: "absent" } : this.heard, true); }
 
   tell(heard: Heard, over: boolean): void {
     const cause = causeOf(heard, over);

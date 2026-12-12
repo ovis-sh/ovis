@@ -468,6 +468,7 @@ export class RelayTransport implements Transport {
         if (!attempt.hidden) this.options.onAssigned?.(pcOnline);
       },
       onPcHeard: () => { if (generation === this.generation && !this.channel) this.reach.pcHeard(); },
+      onRelayHeard: (pcOnline) => { if (generation === this.generation && !this.channel) this.reach.relayHeard(pcOnline); },
       onClose: (error) => {
         if (generation !== this.generation || this.stopped) return;
         const switching = this.switching !== undefined && this.switching === this.channel;

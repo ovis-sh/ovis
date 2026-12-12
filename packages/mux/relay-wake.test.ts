@@ -101,6 +101,20 @@ describe("relay OS sleep/wake detector", () => {
     expect(elapsed.now()).toBe(9_000);
   });
 
+  it("E-12 (Astra round 1, 1): a wall clock corrected back between two readings, while it still moved forward, does not take a later sleep out of the count", () => {
+    const base = new TestClock();
+    let wall = 1_000_000;
+    const elapsed = elapsedClock(base, () => wall);
+    // a 5 s correction between two readings: the wall clock moved 5 s while the monotonic one moved 10 s
+    base.advance(10_000); wall += 5_000;
+    expect(elapsed.now()).toBe(10_000);
+    // a sleep only the wall clock counted
+    wall += 6_000;
+    expect(elapsed.now()).toBe(16_000);
+    base.advance(54_000); wall += 54_000;
+    expect(elapsed.now()).toBe(70_000);
+  });
+
   it("ignores backwards wall-clock adjustments and stops cleanly", () => {
     const clock = new TestClock();
     let wall = 1_000_000;

@@ -14,6 +14,11 @@ import type { MuxClock } from "./relay-mux-engine.ts";
 
 export const WAKE_CHECK_MS = 5_000;
 export const WAKE_JUMP_MS = 10_000;
+/**
+ * How far behind the monotonic clock the wall clock can read through rounding alone: Date.now's whole milliseconds, and a
+ * performance.now a browser coarsens to a millisecond at most.
+ */
+export const WALL_ROUNDING_MS = 2;
 
 export interface WakeDetectorOptions {
   readonly clock: MuxClock;
@@ -38,21 +43,20 @@ export interface WakeDetector {
  * Time as long as it really took: between any two readings, the more of what `base` and `wallNow` moved by. A sleep the
  * monotonic clock did not count is counted at the next reading, however short it was, and a wall clock set back counts
  * for nothing. How far the wall clock is ahead is measured from one baseline, not added up between readings: the wall
- * clock's whole milliseconds against `base`'s fractions would otherwise add up to time that never passed. Its timers are
- * `base`'s: a decision a timer starts reads `now()` where it is made.
+ * clock's whole milliseconds against `base`'s fractions would otherwise add up to time that never passed. A wall clock
+ * that falls behind that baseline by more than the two clocks' rounding (WALL_ROUNDING_MS) was corrected back, between
+ * two readings or across one: the baseline moves with it, so a later sleep counts whole and the clock is never late by
+ * more than that rounding. Its timers are `base`'s: a decision a timer starts reads `now()` where it is made.
  */
 export function elapsedClock(base: MuxClock, wallNow: () => number): MuxClock {
-  let lastWall = wallNow();
-  let baseline = lastWall - base.now();
+  let baseline = wallNow() - base.now();
   let ahead = 0;
   return {
     now() {
       const at = base.now();
-      const wall = wallNow();
-      // set back: the baseline moves with it, so what the wall clock moves from here counts as before
-      if (wall < lastWall) baseline = wall - at - ahead;
-      ahead = Math.max(ahead, wall - at - baseline);
-      lastWall = wall;
+      const lead = wallNow() - at - baseline;
+      if (lead < ahead - WALL_ROUNDING_MS) baseline += lead - ahead;
+      else ahead = Math.max(ahead, lead);
       return at + ahead;
     },
     setTimeout: (callback, ms) => base.setTimeout(callback, ms),

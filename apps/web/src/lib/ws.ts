@@ -364,7 +364,7 @@ export class HerdrSocket {
    */
   private probe(): void {
     const socket = this.conn.socket;
-    if (!socket || socket.readyState !== SOCKET_OPEN || !this.conn.pingKnown || this.conn.probeTimer !== null) return;
+    if (!socket || socket.readyState !== SOCKET_OPEN || !this.conn.pingKnown || this.conn.probeTimer !== null || this.conn.carrierWait !== null) return;
     this.conn.connectionState = "probing";
     this.conn.probeRefusalRecorded = false;
     if (this.conn.probePaused) this.conn.probePaused = false;
@@ -381,7 +381,7 @@ export class HerdrSocket {
   }
 
   private get probing(): boolean {
-    return this.conn.probeTimer !== null || this.conn.probePaused;
+    return this.conn.probeTimer !== null || this.conn.probePaused || this.conn.carrierWait !== null;
   }
 
   private ping(socket: WebSocketLike, attempt: 1 | 2): void {
@@ -415,6 +415,7 @@ export class HerdrSocket {
     if (this.conn.probeTimer !== null) window.clearTimeout(this.conn.probeTimer);
     this.conn.probeTimer = null;
     this.conn.probePaused = false;
+    this.conn.carrierWait = null;
     this.conn.probeIds.clear();
     this.conn.markProbeDone();
     if (this.conn.connectionState === "probing") this.conn.connectionState = "open";
@@ -472,11 +473,15 @@ export class HerdrSocket {
     // a transport that resumes is asked first and the stream is kept: a dead carrier is resumed under it, and the
     // probe's pong comes after the resume (DESIGN 2.5, drop)
     if (transport.resumable === true) {
-      this.conn.probePaused = true;
-      // the answer is this probe's: a pong that ended it meanwhile leaves nothing to drop (a later probe asks again)
-      const probe = this.conn.probeDone;
+      // the answer is this probe's: a pong that ended it meanwhile leaves nothing to drop, and no idle check sets it aside
+      const wait = {};
+      this.conn.carrierWait = wait;
       void Promise.resolve(transport.probeCarrier?.()).then((found) => {
-        if (found === "alive" && this.conn.socket === socket && this.conn.probePaused && this.conn.probeDone === probe) this.dropNow(socket);
+        if (this.conn.carrierWait !== wait) return;
+        this.conn.carrierWait = null;
+        if (found === "alive" && this.conn.socket === socket) { this.dropNow(socket); return; }
+        // the carrier is being resumed: the probe stays unanswered, and pings again when next asked
+        this.conn.probePaused = true;
       });
       return;
     }
