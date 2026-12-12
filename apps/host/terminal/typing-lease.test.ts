@@ -443,10 +443,7 @@ describe("an Ovis TUI's writes at the gate (screen-writes.ts)", () => {
     // its bytes may still be going: no lease is granted until the TUI says they went
     gate.request("p", "c", tell("c"));
     expect(told("c").at(-1)).toMatchObject({ type: "lease-end", reason: "refused" });
-    expect([writes.written(ticket), writes.written(ticket)]).toEqual([true, false]);
-    // the hand-off ends in its own promise callbacks: one turn of the event loop runs them all
-    await new Promise((turned) => setImmediate(turned));
-    expect(ledger.mark("p")).toBe(2);
+    expect([await writes.written(ticket), await writes.written(ticket), ledger.mark("p")]).toEqual([true, false, 2]);
     expect(hold("c")).toBeGreaterThan(0);
   });
 
@@ -460,18 +457,25 @@ describe("an Ovis TUI's writes at the gate (screen-writes.ts)", () => {
     gate.ack("p", "b", seq);
     const ticket = await admitting;
     expect(ledger.mark("p")).toBe(1);
-    expect(writes.written(ticket)).toBe(true);
+    expect(await writes.written(ticket)).toBe(true);
   });
 
   test("a TUI that never says its bytes went leaves the write's outcome unknown past the bound: no lease is granted on the pane", async () => {
     const { gate, time, told, tell } = leases();
     const ledger = new InputLedger(gate);
     const writes = new ScreenWrites(ledger, time.clock);
+    // the pass the gate hands this write, told when its outcome turns unknown
+    const unsure = new Promise<void>((told) => {
+      const admit = gate.admit.bind(gate);
+      gate.admit = async (paneId, writer) => {
+        const pass = await admit(paneId, writer);
+        return { leave: () => pass.leave(), unsure: () => { pass.unsure(); told(); } };
+      };
+    });
     const ticket = await writes.admit("p", "s1");
     time.advance(SCREEN_WRITE_MS);
-    // the lost write settles through promise callbacks only: one turn of the event loop runs them all
-    await new Promise((turned) => setImmediate(turned));
-    expect(writes.written(ticket)).toBe(false);
+    await unsure;
+    expect(await writes.written(ticket)).toBe(false);
     gate.request("p", "c", tell("c"));
     expect(told("c").at(-1)).toMatchObject({ type: "lease-end", reason: "refused" });
   });

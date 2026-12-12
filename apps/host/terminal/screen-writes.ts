@@ -16,36 +16,43 @@ class ScreenWriteLost extends Error {}
  */
 export class ScreenWrites {
   private next = 0;
-  private readonly open = new Map<string, () => void>();
+  private readonly open = new Map<string, { end: () => void; ended: Promise<unknown> }>();
 
   constructor(private readonly ledger: InputLedger = inputLedger, private readonly clock: Pick<LeaseClock, "after"> = realClock) {}
 
   /** Resolves with the write's ticket once it was admitted and told as begun: the TUI may hand its bytes from then. */
   admit(paneId: string, screen: string): Promise<string> {
     return new Promise((admitted, refused) => {
+      const opened: { end: () => void; ended: Promise<unknown> } = { end: () => {}, ended: Promise.resolve() };
       const held = () => new Promise<void>((done, lost) => {
         const ticket = `${++this.next}`;
         const stop = this.clock.after(SCREEN_WRITE_MS, () => {
           this.open.delete(ticket);
           lost(new ScreenWriteLost());
         });
-        this.open.set(ticket, () => {
+        opened.end = () => {
           stop();
           this.open.delete(ticket);
           done();
-        });
+        };
+        this.open.set(ticket, opened);
         admitted(ticket);
       });
-      handOverHeld(this.ledger.handOff(paneId, screenWriter(screen)), held, (error) => error instanceof ScreenWriteLost)
+      opened.ended = handOverHeld(this.ledger.handOff(paneId, screenWriter(screen)), held, (error) => error instanceof ScreenWriteLost)
         .catch((error: unknown) => { if (!(error instanceof ScreenWriteLost)) refused(error); });
     });
   }
 
-  /** The TUI handed the bytes of `ticket` (or never will): false for a ticket that is not open (unknown, or past its bound). */
-  written(ticket: string): boolean {
-    const end = this.open.get(ticket);
-    end?.();
-    return end !== undefined;
+  /**
+   * The TUI handed the bytes of `ticket` (or never will): true once the write ended (the ledger told, the gate left),
+   * false for a ticket that is not open (unknown, or past its bound).
+   */
+  async written(ticket: string): Promise<boolean> {
+    const opened = this.open.get(ticket);
+    if (opened === undefined) return false;
+    opened.end();
+    await opened.ended;
+    return true;
   }
 }
 

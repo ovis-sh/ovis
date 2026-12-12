@@ -32,7 +32,7 @@ export async function handleScreenRequest(request: Request, pathname: string, ow
   if (body instanceof Response) return body;
   if (pathname === SCREEN_WRITTEN_PATH) {
     if (typeof body.ticket !== "string") return badRequest("invalid_params", "ticket is required");
-    return deps.writes.written(body.ticket) ? jsonResponse({ ok: true }, 200, { "cache-control": "no-store" }) : refuse("ticket_not_open", "No write of that ticket is open.", 404);
+    return await deps.writes.written(body.ticket) ? jsonResponse({ ok: true }, 200, { "cache-control": "no-store" }) : refuse("ticket_not_open", "No write of that ticket is open.", 404);
   }
   const { terminal, core, screen } = body;
   if (typeof terminal !== "string" || !terminal || typeof core !== "string" || !core || typeof screen !== "string" || !screen) {

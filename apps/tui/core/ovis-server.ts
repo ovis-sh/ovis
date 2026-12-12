@@ -81,21 +81,23 @@ export function ovisServer(
     return read_ === null ? { ok: false, code: "no_server", message: origin } : { ok: true, value: read_ };
   };
   const text = (value: unknown): string | null => typeof value === "string" ? value : null;
+  const worktree = (route: "create" | "remove") => `/api/worktree/${route}-checked`;
+  const gate = (step: "write" | "written") => `/api/screen/${step}`;
   return {
     // the create route's answer names the workspace, its pane, the checkout and the branch asked for
-    createWorktree: (workspace, branch, target) => call("/api/worktree/create-checked", { workspace_id: workspace, branch, expected_core: target?.core, expected_repo: target?.repository }, (value) => {
+    createWorktree: (workspace, branch, target) => call(worktree("create"), { workspace_id: workspace, branch, expected_core: target?.core, expected_repo: target?.repository }, (value) => {
       const [made, pane, path] = [text(value["workspace_id"]), text(value["pane_id"]), text(value["path"])];
       return made !== null && pane !== null && path !== null && value["branch"] === branch && typeof value["already_open"] === "boolean" ? { workspace: made, pane, path } : null;
     }),
     // the remove route's answer: ok, the checkout removed and whether it was forced
-    removeWorktree: (workspace, target) => call("/api/worktree/remove-checked", { workspace_id: workspace, expected_core: target?.core, expected_repo: target?.repository, expected_checkout: target?.checkout?.path, expected_git_id: target?.checkout?.gitId }, (value) => {
+    removeWorktree: (workspace, target) => call(worktree("remove"), { workspace_id: workspace, expected_core: target?.core, expected_repo: target?.repository, expected_checkout: target?.checkout?.path, expected_git_id: target?.checkout?.gitId }, (value) => {
       const path = text(value["path"]);
       return value["ok"] === true && path !== null && typeof value["forced"] === "boolean" ? { path } : null;
     }),
-    admitWrite: (terminal, core, screen) => call("/api/screen/write", { terminal, core, screen }, (value) => {
+    admitWrite: (terminal, core, screen) => call(gate("write"), { terminal, core, screen }, (value) => {
       const ticket = text(value["ticket"]);
       return ticket === null ? null : { ticket };
     }, WRITE_MS),
-    written: (ticket) => call("/api/screen/written", { ticket }, (value) => value["ok"] === true ? true as const : null, WRITE_MS),
+    written: (ticket) => call(gate("written"), { ticket }, (value) => value["ok"] === true ? true as const : null, WRITE_MS),
   };
 }
