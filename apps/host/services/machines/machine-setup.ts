@@ -70,8 +70,9 @@ export class RegistryUnsafe extends Error {
 export const registryUnsafe = (path: string): string => `This PC's bridge registration at ${path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on ${path}: owned by you, not writable by group or others, and not a link.`;
 
 export const BRIDGE_PORT_TAKEN = "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.";
+/** another program on this computer took the port of this PC's SSH forward; `message` says how, when not by answering on it */
 export class BridgePortTaken extends Error {
-  constructor() { super(BRIDGE_PORT_TAKEN); }
+  constructor(message = BRIDGE_PORT_TAKEN) { super(message); }
 }
 
 /**

@@ -8,6 +8,7 @@ import type { FileSink, Subprocess } from "bun";
 import type { SshTarget } from "../../../../packages/protocol/machines.ts";
 import { entryCommand } from "../../platform/entries.ts";
 import { shellQuote } from "../access/machine-security.ts";
+import { BridgePortTaken } from "./machine-setup.ts";
 import { chunksOf } from "./remote-bundle.ts";
 
 export interface StreamInput { path: string; onProgress?(done: number): void; onUploaded?(): void }
@@ -286,6 +287,13 @@ export class SshConnection {
   private master: Subprocess | null = null;
   private children = new Set<Subprocess>();
   private tunnels = new Set<Subprocess>();
+  /** whether something answers on a direct forward's port, where ssh says nothing of its forward */
+  private probe = listening;
+  /**
+   * the master's forwards whose opening failed after the master may have bound them and whose cancel failed too: kept until a
+   * cancel succeeds or the master is gone, and cancelled before any other forward is admitted
+   */
+  private unsettled = new Map<string, () => Promise<void>>();
   private pending = new Set<(error: Error) => void>();
   private broken = false;
   private closed = false;
@@ -546,6 +554,11 @@ export class SshConnection {
     // started on localhost often listens on ::1 alone); the bridge's own forward keeps 127.0.0.1
     const remoteHost = requireReady ? "localhost" : "127.0.0.1";
     if (this.multiplexed) {
+      for (const [stale, cancelStale] of this.unsettled) {
+        try { await cancelStale(); }
+        catch (error) { throw new Error(`An earlier SSH forward on this connection is still open and could not be cancelled: ${(error as Error).message}`, { cause: error }); }
+        this.unsettled.delete(stale);
+      }
       const socket = join(this.makeDir(), `fwd-${randomBytes(8).toString("hex")}.sock`);
       // Mux commands read SSH config too: even a master with ClearAllForwardings
       // would accept those extra tunnels here. -O uses only our existing control
@@ -564,14 +577,14 @@ export class SshConnection {
       catch (error) {
         // The master might have bound the socket without replying: cancel it once, best effort, rather than end the whole
         // connection (its terminals and bridge) over a clicked link, or leave an untracked forward.
-        if (error instanceof SshCommandInterrupted) await cancel().catch(() => undefined);
+        if (error instanceof SshCommandInterrupted) await cancel().catch(() => { this.unsettled.set(socket, cancel); });
         else rmSync(socket, { force: true });
         throw error;
       }
       let relay: Awaited<ReturnType<typeof relayToSocket>>;
       // a socket the relay cannot reach ends this forward, so the next request for the port opens a working one
       try { relay = await relayToSocket(bind, socket, () => { stop(); void cancel().catch(() => undefined); }); }
-      catch (error) { await cancel().catch(() => undefined); throw error; }
+      catch (error) { await cancel().catch(() => { this.unsettled.set(socket, cancel); }); throw error; }
       let open = true;
       const stop = () => {
         if (!open) return;
@@ -609,12 +622,13 @@ export class SshConnection {
         lost = error;
       }
     }
-    throw new Error(`Another program on this PC took each of the ${DIRECT_FORWARD_TRIES} local ports picked for this SSH forward before ssh could listen on it. ssh said: ${lost!.message}`);
+    throw new BridgePortTaken(`Another program on this PC took each of the ${DIRECT_FORWARD_TRIES} local ports picked for this SSH forward before ssh could listen on it. ssh said: ${lost!.message}`);
   }
   /** One direct-mode `ssh -N -L` on `port`; a port another program took first ends it with ForwardPortTaken. */
   private async directForward(port: number, remoteHost: string, remotePort: number, bind: string, requireReady: boolean, told: boolean): Promise<SshForward> {
     const spec = `${bind}:${port}:${remoteHost}:${remotePort}`;
-    const taken = (said: string): Error => said.includes(FORWARD_PORT_TAKEN) ? new ForwardPortTaken(said) : new Error(said || "SSH port forward failed");
+    // ssh's own diagnostic line, whole: a longer line that only quotes it is another failure
+    const taken = (said: string): Error => said.split(/\r?\n/).some((line) => line === FORWARD_PORT_TAKEN) ? new ForwardPortTaken(said) : new Error(said || "SSH port forward failed");
     const proc = Bun.spawn([...this.direct(undefined, false), ...(told ? ["-v"] : []), "-N", "-T", "-o", "ExitOnForwardFailure=yes", "-L", spec, this.target.destination], { stdin: "ignore", stdout: "ignore", stderr: "pipe", env: this.askEnv() });
     this.tunnels.add(proc);
     const stop = async () => {
@@ -638,9 +652,14 @@ export class SshConnection {
       // ssh opens the local port only once it authenticated and the forward stands, but another program here may have
       // taken the port first: what answers proves it holds the bridge's token before it is sent (MachineManager.tunnel)
       const until = Date.now() + 25_000;
-      while (!(await listening(port))) {
+      // After every probe, an answer included, the exit ssh recorded decides: the port answering may be another program's on
+      // a port ssh already lost to it. While ssh still runs, whether it or another program answers stays for the bridge's
+      // protected channel to tell (bridge-proof.ts provenTunnel).
+      for (;;) {
+        const answered = await this.probe(port);
         if (this.closed) throw new Error("Connection cancelled");
         if (proc.exitCode !== null || proc.signalCode !== null) { this.tunnels.delete(proc); throw taken((await stderr).trim()); }
+        if (answered) break;
         if (Date.now() > until) { await stop(); throw new Error("SSH port forward timed out"); }
         await Bun.sleep(100);
       }
@@ -814,6 +833,7 @@ export class SshConnection {
     for (const socket of this.askSockets) socket.destroy();
     this.askServer.close();
     this.typed.clear(); this.answers.clear();
+    this.unsettled.clear();
     if (this.dir) rmSync(this.dir, { recursive: true, force: true });
   }
 }
