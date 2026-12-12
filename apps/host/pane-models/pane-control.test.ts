@@ -9,6 +9,8 @@ import * as herdr from "../herdr/client.ts";
 import * as codex from "../approvals/codex.ts";
 import * as omoSocket from "../panes/omo-pane-socket.ts";
 import * as omoControl from "../agents/omo/omo-control.ts";
+import * as pi from "../agents/pi/pi.ts";
+import { PI_BRIDGE_MODEL_VERSION } from "../../../packages/protocol/pi-ask-bridge.ts";
 import { handlePaneModelRequest } from "../panes/pane-model.ts";
 import { inputLedger } from "../terminal/input-ledger.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
@@ -288,6 +290,42 @@ describe("a model change at the pane's write gate", () => {
     renameSync(`${socket}.new`, socket);
     await expect(control.change({ effort: "high" })).rejects.toThrow("The agent in this pane changed: pick again from its list");
     expect(sent).toEqual([]);
+  });
+
+  it("binds a plain pi herdr names no session for to the one its extension names, and sends nothing once it names another", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: { agent: "pi" } });
+    spy(omoSocket, "omoPaneSocket", (async () => null) as typeof omoSocket.omoPaneSocket);
+    const dir = mkdtempSync(join(tmpdir(), "pane-control-"));
+    scratch.push(dir);
+    const socket = join(dir, "4242.sock");
+    let session = "/sessions/a.jsonl";
+    let posts = 0;
+    const server = Bun.serve({
+      unix: socket,
+      fetch: (request) => {
+        if (new URL(request.url).pathname === "/v1/state") return Response.json({ version: 1, flows: [], pid: 4242, sessionFile: session });
+        if (request.method === "POST") { posts++; return Response.json({ version: PI_BRIDGE_MODEL_VERSION, pid: 4242, ok: true }); }
+        return Response.json({ version: PI_BRIDGE_MODEL_VERSION, pid: 4242, models: [{ id: "p/a", label: "A", levels: ["off", "low", "high"] }, { id: "p/b", label: "B", levels: [] }], current: "p/a", thinkingLevel: "low" });
+      },
+    });
+    restores.push(() => { void server.stop(true); });
+    spy(pi, "piForegroundBridge", (async () => ({ pid: 4242, socket, still: async () => true })) as typeof pi.piForegroundBridge);
+    const control = (await paneControl(paneId, lane))!;
+    expect(await control.read()).not.toBeNull();
+    const lease = leaseHeld(paneId);
+    const before = inputLedger.mark(paneId);
+    const changing = control.change({ effort: "high" });
+    await lease.revoked;
+    // the person resumes another session in the same pi while the change waits for the holder
+    session = "/sessions/b.jsonl";
+    lease.ack();
+    await expect(changing).rejects.toThrow("The agent in this pane changed: pick again from its list");
+    expect([posts, inputLedger.mark(paneId)]).toEqual([0, before]);
+    const again = (await paneControl(paneId, lane))!;
+    expect(await again.read()).not.toBeNull();
+    await again.change({ effort: "high" });
+    expect([posts, inputLedger.mark(paneId)]).toEqual([1, before + 1]);
   });
 
   it("sends nothing to a pi whose session changed in the same terminal", async () => {

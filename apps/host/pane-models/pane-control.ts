@@ -22,7 +22,7 @@ import { paneConversation } from "../panes/conversation.ts";
 import { paneGet } from "../herdr/client.ts";
 import { admitted, liveRequest, ovisWriter, type Writer } from "../terminal/input-ledger.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
-import { piForegroundBridge } from "../agents/pi/pi.ts";
+import { bridgeState, piForegroundBridge } from "../agents/pi/pi.ts";
 import { claudeModelControl, claudeModelList } from "./claude-model.ts";
 import { ModelChangeFailed, type ModelControl, type MayWrite } from "./model-control.ts";
 import { omoModelControl } from "./omo-model.ts";
@@ -96,8 +96,21 @@ function codexLive(pane: HerdrPane): LiveControl | null {
 }
 
 /**
+ * The session file Ovis's pi extension names for the pane's one foreground pi, with that pi's pid, while that pi is
+ * still the pane's; null when it names none.
+ */
+async function piExtensionSession(paneId: string): Promise<{ pid: number; file: string } | null> {
+  const bridge = await piForegroundBridge(paneId);
+  if (bridge === null) return null;
+  const state = await bridgeState(bridge.socket);
+  if (state?.pid !== bridge.pid || typeof state.sessionFile !== "string" || state.sessionFile === "") return null;
+  return await bridge.still() ? { pid: bridge.pid, file: state.sessionFile } : null;
+}
+
+/**
  * An OmO or pi terminal through its control socket, bound to that socket's file, else a plain pi through Ovis's pi
- * extension, bound to its terminal and session (piModelControl binds the process).
+ * extension, bound to its terminal and session: the one herdr reports, or where it reports none, the one the extension
+ * names (piModelControl binds the process).
  */
 async function socketLive(pane: HerdrPane): Promise<LiveControl | null> {
   const socket = await omoPaneSocket(pane);
@@ -108,7 +121,11 @@ async function socketLive(pane: HerdrPane): Promise<LiveControl | null> {
     return { binding: { holds: async () => await omoPaneSocket(pane) === socket && socketFile(socket) === file, lost: AGENT_CHANGED }, control: (mayWrite) => omoModelControl(socket, mayWrite) };
   }
   if (pane.agent !== "pi") return null;
-  const front = async () => sameSession(pane, await paneGet(pane.pane_id).catch(() => null), ["pi"]);
+  // herdr-core names no pi session (pi.ts extensionSessionFile): the session file pi's own extension names stands in
+  const named = pane.agent_session === null || pane.agent_session === undefined ? await piExtensionSession(pane.pane_id) : null;
+  if ((pane.agent_session === null || pane.agent_session === undefined) && named === null) return null;
+  const front = async () => sameSession(pane, await paneGet(pane.pane_id).catch(() => null), ["pi"])
+    && (named === null || JSON.stringify(await piExtensionSession(pane.pane_id)) === JSON.stringify(named));
   return {
     binding: { holds: front, lost: AGENT_CHANGED },
     // found again before each call, as long as the pane still shows the same terminal running pi
