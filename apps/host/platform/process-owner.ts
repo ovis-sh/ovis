@@ -39,6 +39,21 @@ export function probeProcess(pid: number): "absent" | "running" | "denied" {
   }
 }
 
+/**
+ * The creation time CIM gives `pid`, in ms, as every version before #6529 recorded a Windows birth: null when none is
+ * read. CIM has it also for a process this user cannot open (a SYSTEM, elevated or other session's process), which
+ * Get-Process StartTime throws for unless it runs elevated.
+ */
+export function windowsCimBirth(pid: number): string | null {
+  try {
+    const ps = Bun.spawnSync(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+      `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction SilentlyContinue; if ($p -and $p.CreationDate) { ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() }`],
+    { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 10_000, windowsHide: true });
+    const value = ps.exitCode === 0 ? ps.stdout.toString().trim() : "";
+    return /^\d+$/.test(value) ? value : null;
+  } catch { return null; }
+}
+
 function birthValue(pid: number): string | null {
   try {
     if (process.platform === "linux") {
@@ -58,14 +73,7 @@ function birthValue(pid: number): string | null {
       // the supervisor and the server each waited on one before Ovis could answer (#6529)
       let started: number | undefined;
       try { started = windowsProcessStarted(pid); } catch {}
-      if (started !== undefined) return String(started);
-      // CIM has it also for a process this user cannot open (a SYSTEM, elevated or other session's process), which
-      // Get-Process StartTime throws for unless it runs elevated
-      const ps = Bun.spawnSync(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-        `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction SilentlyContinue; if ($p -and $p.CreationDate) { ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() }`],
-      { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 10_000, windowsHide: true });
-      const value = ps.exitCode === 0 ? ps.stdout.toString().trim() : "";
-      return /^\d+$/.test(value) ? value : null;
+      return started !== undefined ? String(started) : windowsCimBirth(pid);
     }
   } catch {}
   return null;
@@ -113,20 +121,39 @@ export function parseOwnerRecord(text: string): OwnerRecord | null {
   return parsed ? { pid, generation, birth: parsed } : null;
 }
 
+export type BirthMatch = "same" | "other" | "absent" | "unknown";
+
+/**
+ * Whether `pid` still runs the process whose birth was recorded: "other" only when that is proved, "unknown" when it
+ * cannot be told. A Windows birth recorded before #6529 is CIM's (windowsCimBirth), whose local-time conversion can be an
+ * hour off the handle's time for a process started in the hour repeated as daylight saving time ends
+ * (apps/cli/plugin-stop.ts): a handle time that differs is checked against that reading before the process counts as
+ * another, and one that cannot be read proves nothing. No difference in time is ever taken as the same process.
+ * `reading` is the birth read now, `legacy` the old form's reader (null where there is none).
+ */
+export function recordedBirthMatch(pid: number, recorded: ProcessBirth, reading: BirthReading = readProcessBirth(pid),
+  legacy: ((pid: number) => string | null) | null = process.platform === "win32" ? windowsCimBirth : null): BirthMatch {
+  if (reading.state !== "identified") return reading.state;
+  if (reading.birth.value === recorded.value) return "same";
+  if (legacy === null) return "other";
+  const old = legacy(pid);
+  return old === null ? "unknown" : old === recorded.value ? "same" : "other";
+}
+
 /**
  * Whether the recorded owner is proved gone: its PID is free, or a process of another birth runs
- * there. A matching birth, an unreadable one, a record without a birth (written by an older
+ * there (recordedBirthMatch). A matching birth, an unreadable one, a record without a birth (written by an older
  * version) and a malformed or foreign recorded birth all leave the owner live. A refused probe
  * (EPERM: another user's, a protected or another logon session's process) proves nothing by
  * itself, so the births decide then too: after a reboot or a forced shutdown such a process often
  * holds the old PID. `birth` is whatever was persisted: it is validated here, never trusted.
  */
-export function ownerGone(owner: { pid: number; birth?: unknown }): boolean {
+export function ownerGone(owner: { pid: number; birth?: unknown }, match: typeof recordedBirthMatch = recordedBirthMatch): boolean {
   if (probeProcess(owner.pid) === "absent" || exitedUnreaped(owner.pid)) return true;
   const recorded = parseBirth(owner.birth);
   if (!recorded || recorded.platform !== process.platform) return false;
-  const reading = readProcessBirth(owner.pid);
-  return reading.state === "absent" || (reading.state === "identified" && reading.birth.value !== recorded.value);
+  const now = match(owner.pid, recorded);
+  return now === "absent" || now === "other";
 }
 
 /**
