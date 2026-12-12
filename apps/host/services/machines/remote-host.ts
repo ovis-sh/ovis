@@ -189,7 +189,7 @@ ovis_absent() { ovis_l=$(ls -A "$1" 2>/dev/null) || return 1; ! printf '%s\n' "$
 ovis_unsafe() { printf 'UNSAFE %s\n' "$1"; ovis_stop=1; }
 ovis_home_ok() { ovis_home=$(cd -P "$HOME" 2>/dev/null && pwd -P); if test -L "\${HOME%/}" || test -z "$ovis_home"; then ovis_unsafe "$HOME"; return 1; fi; ovis_s=$(ovis_pathstat "$ovis_home"); ovis_ids=\${ovis_s%% *}; ovis_ok "$ovis_s" "$ovis_home" && return 0; printf 'HOMEUNSAFE %s\n' "$ovis_home"; ovis_stop=1; return 1; }`;
 
-const POSIX_REGISTRATIONS = `${POSIX_CHECKS}
+export const POSIX_REGISTRATIONS = `${POSIX_CHECKS}
 ovis_os=$(uname -s)
 ovis_read() { ovis_b=$(ovis_fdstat); ovis_a=$(ovis_pathstat "$1"); test -n "$ovis_a" && test "$(printf '%s' "$ovis_a" | cut -d ' ' -f 1)" = "$(printf '%s' "$ovis_b" | cut -d ' ' -f 1)" || return 1; ovis_ok "$ovis_b" "$1" || return 1; printf 'BODY %s %s\n' "$1" "$(head -c 16385 <&3 | base64 | tr -d '\n')"; }
 if ovis_home_ok; then ovis_p=$ovis_home; for ovis_c in .ovis bridges; do ovis_q="$ovis_p/$ovis_c"; if test -L "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; if ! test -e "$ovis_q"; then ovis_absent "$ovis_p" "$ovis_c" || ovis_unsafe "$ovis_q"; ovis_stop=1; break; fi; if ! test -d "$ovis_q" || ! ovis_ok "$(ovis_pathstat "$ovis_q")" "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; ovis_p=$ovis_q; done
