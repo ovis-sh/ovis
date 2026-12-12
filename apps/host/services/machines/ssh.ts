@@ -690,7 +690,7 @@ export class SshConnection {
           clearTimeout(timer);
           this.pending.delete(ended.reject);
           // the deadline or a close() won: what was read is kept, and the pipe let go though its writer lives on
-          // (Bun on macOS keeps its end of stderr's socket pair open after reader.cancel() until that writer exits; Linux closes it at once)
+          // (on macOS too, where Bun's stderr is a socket pair: its writer's end names no peer once this cancel ran)
           void reader.cancel().catch(() => undefined);
         }
         return said.trim();
