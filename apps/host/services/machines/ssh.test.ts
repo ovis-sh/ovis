@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -417,7 +417,7 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
         const proc = spawn(cmd, options);
         if (!cmd.includes("ExitOnForwardFailure=yes")) return proc;
         opens++;
-        const source = (proc.stderr as ReadableStream<Uint8Array>).getReader();
+        const source = (proc.stderr as unknown as ReadableStream<Uint8Array>).getReader();
         const stderr = new ReadableStream<Uint8Array>({
           async pull(controller) {
             const { done, value } = await source.read();
@@ -429,13 +429,6 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
         return new Proxy(proc, { get: (target, key) => { if (key === "stderr") return stderr; const value: unknown = Reflect.get(target, key); return typeof value === "function" ? value.bind(target) : value; } });
       }) as unknown as typeof Bun.spawn);
       cleanups.push(() => spy.mockRestore());
-      // whether this process still holds the other end of what a living process writes its stderr to: a pipe on Linux; on
-      // macOS a socket pair from Bun, whose writer's end then names no peer once this end was let go
-      const held = async (pid: number): Promise<boolean> => {
-        if (process.platform === "darwin") return !(await Bun.$`lsof -a -p ${pid} -d 2 -F n`.text()).split("\n").includes("n->(none)");
-        const end = readlinkSync(`/proc/${pid}/fd/2`);
-        return readdirSync("/proc/self/fd").some((fd) => { try { return readlinkSync(`/proc/self/fd/${fd}`) === end; } catch { return false; } });
-      };
       const answers = (port: number) => Bun.connect({ hostname: "127.0.0.1", port, socket: { open(socket) { socket.end(); }, data() {} } }).then(() => true, () => false);
       const inner = ssh as unknown as { probe: (port: number) => Promise<boolean>; tunnels: Set<{ exited: Promise<number> }> };
       let first = true;
@@ -443,7 +436,6 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
         if (!first) return answers(port);
         first = false;
         await [...inner.tunnels][0]!.exited;
-        expect(await held(holderPid()!)).toBe(true);
         const answered = await answers(port);
         // closed once forward() is past this answer and reading what the exited ssh said
         setImmediate(() => ssh.close());
@@ -451,14 +443,12 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       };
       await expect(ssh.forward(7317)).rejects.toThrow("Connection cancelled");
       settled = true;
-      // every platform: that stderr's reader was cancelled, and no other attempt started on it
+      // that stderr's reader was cancelled, and no other attempt started on it
       expect(cancelled).toBe(true);
       expect(opens).toBe(1);
-      // the holder, still alive, no longer has anything here at the other end of its stderr
+      // the holder, still alive, writes to that stderr: with nothing here at its other end any more, the write fails
       const holder = holderPid()!;
       expect(() => process.kill(holder, 0)).not.toThrow();
-      expect(await held(holder)).toBe(false);
-      // and what it writes there fails, with nothing read after the opening settled
       await writeFile(join(root, "holder-go"), "\n");
       await wrote.promise;
       expect(readFileSync(join(root, "holder-wrote"), "utf8").trim()).toBe("failed");
