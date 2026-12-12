@@ -7,7 +7,7 @@
 import { PI_BRIDGE_MODEL_VERSION, type PiBridgeModelChange, type PiBridgeModelError, type PiBridgeModelState } from "../../../packages/protocol/pi-ask-bridge.ts";
 import type { PaneModelState } from "../../../packages/protocol/pane-model.ts";
 import type { PiForegroundBridge } from "../agents/pi/pi.ts";
-import { ModelChangeFailed, type ModelChange, type ModelControl } from "./model-control.ts";
+import { ModelChangeFailed, type MayWrite, type ModelChange, type ModelControl } from "./model-control.ts";
 
 const READ_MS = 1_000;
 /** pi confirms a model switch after it saved its settings */
@@ -84,9 +84,9 @@ const READ_FROM_MAX = 1_000;
  * The model controls of a plain pi terminal, whose bridge `target` finds again before every read and change: the pane's
  * foreground pi may have changed since. The first read that answers binds the control to that pi process: a change is
  * sent only to it, after its choices were read, and only when the pane's lists were last read from it too; a pi that
- * took its place reads as no control.
+ * took its place reads as no control. A change asks `mayWrite` right before its request goes.
  */
-export function piModelControl(paneId: string, target: () => Promise<PiForegroundBridge | null>, changeMs = CHANGE_MS): ModelControl {
+export function piModelControl(paneId: string, target: () => Promise<PiForegroundBridge | null>, changeMs = CHANGE_MS, mayWrite: MayWrite = () => true): ModelControl {
   const shown = readFrom.get(paneId);
   let bound: number | null = null;
   let confirming = false;
@@ -119,6 +119,7 @@ export function piModelControl(paneId: string, target: () => Promise<PiForegroun
         throw new ModelChangeFailed("Another pi runs in this pane now: pick again from its list");
       }
       const request: PiBridgeModelChange = { pid: pi.pid, ...change };
+      if (!mayWrite()) throw new ModelChangeFailed("The pane took no change now; nothing was sent to pi");
       const answer = await ask(pi.socket, changeMs, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) });
       // pi sets the model before it awaits other extensions' model_select hooks, and answers after them: the read
       // that follows tells whether it took the change

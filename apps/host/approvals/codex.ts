@@ -190,16 +190,17 @@ export class Connection {
    * holds for a turn the TUI starts itself. Only while that thread is the pane's and the only one loaded besides
    * subagents (a /resume or /new in the TUI loads another without telling Ovis which one it shows). `applied` once the
    * server took it, with the thread's settings read back after its answer (readSettings), `refused` on its error,
-   * `unsent` when nothing went, `unknown` when it went and no answer came.
+   * `unsent` when nothing went (any of that not known, or `mayWrite` saying no right before the request), `unknown`
+   * when it went and no answer came.
    */
-  async changeSettings(threadId: string, change: { model: string } | { effort: string }): Promise<"applied" | "refused" | "unsent" | "unknown"> {
+  async changeSettings(threadId: string, change: { model: string } | { effort: string }, mayWrite: () => boolean = () => true): Promise<"applied" | "refused" | "unsent" | "unknown"> {
     const ready = (): boolean => !this.closed && this.sure && this.thread === threadId;
     if (!ready()) return "unsent";
     const loaded = await this.within("thread/loaded/list", {});
     // a list with more pages may hold another main thread: only a whole list shows the thread alone
     const ids = loaded !== "unknown" && isObject(loaded["result"]) && loaded["result"]["nextCursor"] == null && Array.isArray(loaded["result"]["data"]) ? loaded["result"]["data"] : null;
     const alone = ids !== null && ids.includes(threadId) && ids.every((id) => id === threadId || (typeof id === "string" && this.subagents.has(id)));
-    if (!alone || !ready()) return "unsent";
+    if (!alone || !ready() || !mayWrite()) return "unsent";
     const answer = await this.within("thread/settings/update", { threadId, ...change });
     if (answer === "unknown") return "unknown";
     if (answer["error"] !== undefined) return "refused";
@@ -872,10 +873,10 @@ export async function servedModels(paneId: string): Promise<PaneModelState | nul
 }
 
 /** Sets the model or effort of thread `threadId` through the Codex server Ovis started in `paneId` (Connection.changeSettings). */
-export async function servedModelChange(paneId: string, threadId: string, change: { model: string } | { effort: string }): Promise<"applied" | "refused" | "unsent" | "unknown"> {
+export async function servedModelChange(paneId: string, threadId: string, change: { model: string } | { effort: string }, mayWrite: () => boolean = () => true): Promise<"applied" | "refused" | "unsent" | "unknown"> {
   for (const servers of instances) {
     const connection = servers.connection(paneId);
-    if (connection) return await connection.changeSettings(threadId, change);
+    if (connection) return await connection.changeSettings(threadId, change, mayWrite);
   }
   return "unsent";
 }
