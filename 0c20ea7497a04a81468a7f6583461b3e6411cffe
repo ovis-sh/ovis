@@ -1,0 +1,25 @@
+winvm (recorded 2026-12-12): green, and red with 0a03dd7c9a's bridge.ts (no Windows link check):
+INSTALL-EXIT 0
+== GREEN bridge.test on Windows
+(pass) the bridges' folders > takes an old entry that is a link for none, replacing the link and leaving what it points to [1034.25ms]
+(pass) the bridges' folders > takes an old entry over 16 KiB for none, as the app reads one [424.78ms]
+ 2 pass
+ 0 fail
+== RED with red-link.patch (apply 0)
+(fail) the bridges' folders > takes an old entry that is a link for none, replacing the link and leaving what it points to [1158.56ms]
+ 0 pass
+ 1 fail
+   reverted (apply -R 0)
+== RED with red-reader.patch (apply 0)
+(fail) the bridges' folders > takes an old entry over 16 KiB for none, as the app reads one [1300.83ms]
+ 0 pass
+ 1 fail
+   reverted (apply -R 0)
+== RED with red-stop.patch (apply 0)
+(fail) writes the Windows bridge launcher and reads startup status with migration junction=false [2850.77ms]
+(fail) writes the Windows bridge launcher and reads startup status with migration junction=true [3332.35ms]
+ 0 pass
+ 2 fail
+   reverted (apply -R 0)
+CLONE-REMOVED True C:\Users\devswha\AppData\Local\Temp\ovis-proof-f9ab18d1
+EXIT 0
