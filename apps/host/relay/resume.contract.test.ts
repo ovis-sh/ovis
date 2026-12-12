@@ -1753,7 +1753,7 @@ for i in itertools.count(): sys.stdout.write("\\033[H"+(str(i%10)*79+"\\n")*23);
 });
 
 describe("E-02 resume: the typing lease of a suspended session (#7)", () => {
-  it("ends every lease of the session's sockets when its carrier goes, and the same socket resumed needs a fresh grant", async () => {
+  it("ends every lease of the session's sockets when its carrier goes, keeps the pane from others until the holder's own word, and the same socket resumed needs a fresh grant (r3)", async () => {
     // the PC's own core serves the stream's /ws: its socket is the lease holder
     const h = await setup({ pane: true });
     // the server's socket on the stream exists once it sent its first frame (its features)
@@ -1770,9 +1770,16 @@ describe("E-02 resume: the typing lease of a suspended session (#7)", () => {
       expect(grant.type).toBe("lease-grant");
       await h.cut();
       expect(told.at(-1)).toEqual({ type: "lease-end", pane_id: "relay-pane", seq: grant.seq, reason: "ended" });
-      expect(typingLeases.opens("relay-pane", { kind: "ovis", source: "http" })).toBe(true);
+      // the device may still be drawing on its grant: no other writer until it says it stopped or the grant ran out
+      expect(typingLeases.opens("relay-pane", { kind: "ovis", source: "http" })).toBe(false);
       await bounded(h.lane(h.attempt()), WAIT, "the resume");
       expect(sockets[0]!.data.connectionId).toBe(connection);
+      // resumed, it is no holder: asking again is refused while the old grant may still be live
+      typingLeases.request("relay-pane", connection, (frame) => told.push(frame));
+      expect(told.at(-1)).toMatchObject({ type: "lease-end", reason: "refused" });
+      // the device's own release of the old grant is the proof: the pane is open, and a new grant has a new number
+      typingLeases.release("relay-pane", connection, grant.seq);
+      expect(typingLeases.opens("relay-pane", { kind: "ovis", source: "http" })).toBe(true);
       typingLeases.request("relay-pane", connection, (frame) => told.push(frame));
       expect(told.at(-1)).toMatchObject({ type: "lease-grant" });
       expect((told.at(-1) as { seq: number }).seq).toBeGreaterThan(grant.seq);

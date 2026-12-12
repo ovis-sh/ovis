@@ -23,12 +23,13 @@ export function createLeaseFrames({ authority, clients, sight, mayType }: {
   return {
     "lease-request"(client: Client, message: Frame<"lease-request">): void {
       if (!named(message, false)) { send(client, { type: "error", code: "invalid_lease", message: "pane_id must be a pane's id" }); return; }
+      const id = Number.isSafeInteger(message.id) ? message.id : undefined;
       const facts = sight(client, message.pane_id).facts();
       if (!authority() || connectionOf(client).mode === "observe" || !mayType(client) || !facts.member || !facts.ready || facts.held) {
-        send(client, { type: "lease-end", pane_id: message.pane_id, reason: "refused" });
+        send(client, { type: "lease-end", pane_id: message.pane_id, reason: "refused", ...(id === undefined ? {} : { id }) });
         return;
       }
-      typingLeases.request(message.pane_id, client.data.connectionId, (frame) => { if (clients.has(client)) send(client, frame); });
+      typingLeases.request(message.pane_id, client.data.connectionId, (frame) => { if (clients.has(client)) send(client, frame); }, id);
     },
     "lease-ack"(client: Client, message: Frame<"lease-ack">): void {
       if (named(message, true)) typingLeases.ack(message.pane_id, client.data.connectionId, message.seq);

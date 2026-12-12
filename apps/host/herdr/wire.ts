@@ -18,8 +18,24 @@ export type WireReply = { result: unknown } | { error: { code: string; message: 
  * one chunk do over the socket.
  */
 export interface HerdrWire {
-  call(method: string, params: Record<string, unknown>, handOff?: HandOff): Promise<WireReply>;
+  /** `handOff`: the write gate and ledger of a write into a pane (channel.ts HandOff), passed on by every forwarder; undefined for no writer */
+  call(method: string, params: Record<string, unknown>, handOff: HandOff | undefined): Promise<WireReply>;
   subscribe(subscriptions: HerdrSubscription[], handlers: SubscribeHandlers): Subscription;
+}
+
+/**
+ * `wire` served on by another layer (the runtime's own registration): each call passed whole, its hand-off too, and
+ * told to `track` until it settles. A forwarder that dropped the hand-off would skip the write gate and the ledger.
+ */
+export function forwarding(wire: HerdrWire, track: (call: Promise<WireReply>) => void): HerdrWire {
+  return {
+    call: (method, params, handOff) => {
+      const call = wire.call(method, params, handOff);
+      track(call);
+      return call;
+    },
+    subscribe: (subscriptions, handlers) => wire.subscribe(subscriptions, handlers),
+  };
 }
 
 const served = new Map<string, { wire: HerdrWire }>();

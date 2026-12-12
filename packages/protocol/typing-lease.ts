@@ -10,11 +10,22 @@
  * the client's permission always ends first, and the PC hands another writer's bytes over without an ack only once
  * the permission has surely ended. A holder renews by asking again while it types.
  *
+ * A request may carry `id`, which its answer (`lease-grant` or a refusing `lease-end`) names again: the client times a
+ * grant from the send of the request with that id and from no other, so a late answer is never timed from a later
+ * renewal; without ids it keeps at most one request per pane outstanding. Its clock is an elapsed one (no wall clock),
+ * it checks the expiry each time it would draw a guess (not only when a timer fires), and it drops the permission
+ * whenever it cannot trust that clock to have run (the page was suspended or hidden, the clock jumped).
+ *
+ * Only an ack or a release from the holder, or the permission's bound passing, lets another writer in. Any other
+ * ending (the holder left the pane, its attach restarted, its carrier went) is told at once and stops renewals, while
+ * other writers still wait for that bound. A PC that just took its runtime holds every write back for one bound too,
+ * as its predecessor's grants are unknown to it.
+ *
  * Client -> server: `lease-request` asks for the pane's lease, or renews it; `lease-ack` answers the revoke of grant
  * `seq` (the holder stopped drawing guesses first); `lease-release` gives grant `seq` back.
  */
 export type LeaseClientFrame =
-  | { type: "lease-request"; pane_id: string }
+  | { type: "lease-request"; pane_id: string; id?: number }
   | { type: "lease-ack"; pane_id: string; seq: number }
   | { type: "lease-release"; pane_id: string; seq: number };
 
@@ -32,6 +43,6 @@ export type LeaseEndReason = "refused" | "timeout" | "expired" | "ended";
  * ack: another writer waits), `lease-end` (no lease any more; `seq` absent on a refused request).
  */
 export type LeaseServerFrame =
-  | { type: "lease-grant"; pane_id: string; seq: number; ttl_ms: number }
+  | { type: "lease-grant"; pane_id: string; seq: number; ttl_ms: number; id?: number }
   | { type: "lease-revoke"; pane_id: string; seq: number }
-  | { type: "lease-end"; pane_id: string; seq?: number; reason: LeaseEndReason };
+  | { type: "lease-end"; pane_id: string; seq?: number; reason: LeaseEndReason; id?: number };

@@ -7,7 +7,8 @@ import { MAX_FIRST_MESSAGE_CHARS, hasNoControlCharacters } from "../../../packag
 import { HcError } from "../../../packages/hc/connection.ts";
 import type { Terminal } from "../../../packages/hc/hc-api.generated.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
-import { handOverHeld } from "../herdr/channel.ts";
+import { lostAtHc } from "../herdr-core/core-wire-parts.ts";
+import { admitted, handOverHeld } from "../herdr/channel.ts";
 import { inputLedger, ovisWriter, type Writer } from "../terminal/input-ledger.ts";
 import type { CommandRefusal, CommandRefusalCode } from "./model-control.ts";
 
@@ -96,22 +97,26 @@ export function typeTerminalCommand(pane: string, harness: string, text: string,
       return refusal("unavailable", "The agent's input box could not be read.");
     }
 
-    const now = await getTerminal(pane);
-    if (!now || now.finished_ms != null || program === undefined || now.foreground?.pid !== program) {
-      return refusal("unsupported", "The agent no longer runs in this pane.");
-    }
-    if (now.status?.state !== "idle" && now.status?.state !== "done") {
-      return refusal("busy", "The agent is not at its prompt.");
-    }
+    const hand = inputLedger.handOff(pane, writer);
     try {
-      const idle = now.status.state === "idle";
-      const hand = inputLedger.handOff(pane, writer);
-      await handOverHeld(hand, () => coreConnection().call("terminal.send", {
-        terminal: pane,
-        text,
-        ...(idle && { if: "idle" as const }),
-      }));
-      return null;
+      // the last look at the agent after the write gate let the line go: another connection's typing lease can hold it
+      // there, and the foreground or the agent's state may change meanwhile
+      return await admitted(hand, async (): Promise<CommandRefusal | null> => {
+        const now = await getTerminal(pane);
+        if (!now || now.finished_ms != null || program === undefined || now.foreground?.pid !== program) {
+          return refusal("unsupported", "The agent no longer runs in this pane.");
+        }
+        if (now.status?.state !== "idle" && now.status?.state !== "done") {
+          return refusal("busy", "The agent is not at its prompt.");
+        }
+        const idle = now.status.state === "idle";
+        await handOverHeld(hand, () => coreConnection().call("terminal.send", {
+          terminal: pane,
+          text,
+          ...(idle && { if: "idle" as const }),
+        }), lostAtHc);
+        return null;
+      });
     } catch (error) {
       return error instanceof Error && /is blocked/.test(error.message)
         ? refusal("waiting_human", "A person must answer the agent first.")

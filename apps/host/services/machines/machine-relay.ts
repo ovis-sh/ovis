@@ -81,6 +81,11 @@ export class MachineRelay {
   private stall = new RelayStallClock();
   /** the typing leases the PC behind it granted through this hop and has not ended: pane to grant */
   private readonly leases = new Map<string, number>();
+  /**
+   * the browser went away (its carrier suspended) and has not asked since: a grant answering what it asked before is
+   * passed on to no one
+   */
+  private leasesRetired = false;
   readonly ready: Promise<void>;
 
   /**
@@ -130,7 +135,7 @@ export class MachineRelay {
    * to no one either. null: not told.
    */
   private told(raw: string): string | null {
-    if (raw.includes('"lease-grant"') || raw.includes('"lease-end"')) this.noteLease(raw);
+    if ((raw.includes('"lease-grant"') || raw.includes('"lease-end"')) && !this.noteLease(raw)) return null;
     const pasteDir = this.readOnly && raw.includes('"paste_dir"');
     const tabs = raw.includes('"browser-');
     const vouched = VOUCHED.filter((feature) => raw.includes(`"${feature}"`));
@@ -198,6 +203,8 @@ export class MachineRelay {
     let text = String(raw);
     try {
       const message = JSON.parse(text);
+      // the browser asks again: a new epoch, whose grants reach it
+      if (message?.type === "lease-request") this.leasesRetired = false;
       if (message?.type === "attach") {
         // The bridge authenticates this server's shared token, not the browser's device.
         // Only controlling clients receive a server-scoped receipt identity.
@@ -217,22 +224,39 @@ export class MachineRelay {
     if (this.upstream.bufferedAmount + Buffer.byteLength(text) > OUTPUT_HARD_BYTES) { this.close(OUTPUT_STALLED_CLOSE_CODE, "input overflow"); return; }
     this.upstream.send(text);
   }
-  private noteLease(raw: string): void {
+  /**
+   * Notes a lease frame from the PC behind, and whether it goes on to the browser. While the browser's leases are
+   * retired, a grant is dropped: a renewal of one it holds runs out at the PC as the browser's own permission does,
+   * and a grant it never saw is given back, as nothing on this side can be drawing on it.
+   */
+  private noteLease(raw: string): boolean {
     let frame: unknown;
-    try { frame = JSON.parse(raw); } catch { return; }
-    if (typeof frame !== "object" || frame === null) return;
+    try { frame = JSON.parse(raw); } catch { return true; }
+    if (typeof frame !== "object" || frame === null) return true;
     const { type, pane_id: pane, seq } = frame as { type?: unknown; pane_id?: unknown; seq?: unknown };
-    if (typeof pane !== "string" || !Number.isSafeInteger(seq)) return;
-    if (type === "lease-grant") this.leases.set(pane, seq as number);
-    else if (type === "lease-end" && this.leases.get(pane) === seq) this.leases.delete(pane);
+    if (typeof pane !== "string" || !Number.isSafeInteger(seq)) return true;
+    if (type === "lease-end") {
+      if (this.leases.get(pane) === seq) this.leases.delete(pane);
+      return true;
+    }
+    if (type !== "lease-grant") return true;
+    if (!this.leasesRetired) {
+      this.leases.set(pane, seq as number);
+      return true;
+    }
+    if (this.leases.get(pane) !== seq && this.upstream.readyState === WebSocket.OPEN) {
+      this.upstream.send(JSON.stringify({ type: "lease-release", pane_id: pane, seq }));
+    }
+    return false;
   }
 
-  /** The browser went away for now: each lease the PC behind it still counts as held through this hop is given back. */
-  releaseLeases(): void {
-    for (const [pane, seq] of this.leases) {
-      if (this.upstream.readyState === WebSocket.OPEN) this.upstream.send(JSON.stringify({ type: "lease-release", pane_id: pane, seq }));
-    }
-    this.leases.clear();
+  /**
+   * The browser went away for now (its relay carrier suspended): no grant in flight reaches it any more, until it asks
+   * again. Nothing is given back for a grant it holds: only it can say it stopped, else the PC behind waits for the
+   * grant to run out.
+   */
+  retireLeases(): void {
+    this.leasesRetired = true;
   }
   close(code = 1000, reason = "Closed"): void {
     if (this.closed) return;

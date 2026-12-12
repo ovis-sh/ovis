@@ -5,9 +5,9 @@ import type { TerminalSighting } from "./terminals.ts";
 import type { ClientMessage } from "../../../packages/protocol/protocol.ts";
 import { isMouseReport, isTerminalReply, typingGuards } from "../terminal/input-guard.ts";
 import { HerdrError, paneRead } from "../herdr/client.ts";
-import { admitted } from "../herdr/channel.ts";
+import type { HandOff } from "../herdr/channel.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
-import { inputLedger, ovisWriter, sendKeys, sendText, typingOf } from "../terminal/input-ledger.ts";
+import { inputLedger, ovisWriter, sendKeys, sendText, typingOf, type Writer } from "../terminal/input-ledger.ts";
 import { secretPrompt, validSecret } from "../../../packages/protocol/secret-prompt.ts";
 import { insertTextProblem } from "../../../packages/protocol/terminal-insert.ts";
 import { mirrorInput, needsMirrorPaste } from "../terminal/mirror-input.ts";
@@ -67,6 +67,21 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
     return run;
   }
 
+  /**
+   * The pane's turns now waiting at the write gate, for another connection's typing lease (typing-lease.ts): one at a
+   * time runs per pane, so one here is the turn at the queue's head.
+   */
+  const atGate = new Map<string, number>();
+  /** `work` in the pane's turn, once the write gate admits `writer`: the wait counted in `atGate`. */
+  async function gated<T>(paneId: string, writer: Writer, work: () => Promise<T>): Promise<T> {
+    atGate.set(paneId, (atGate.get(paneId) ?? 0) + 1);
+    let admission: Awaited<ReturnType<HandOff["admit"]>>;
+    try { admission = await inputLedger.handOff(paneId, writer).admit(); } finally {
+      const left = (atGate.get(paneId) ?? 1) - 1;
+      if (left > 0) atGate.set(paneId, left); else atGate.delete(paneId);
+    }
+    try { return await work(); } finally { admission.leave(); }
+  }
   /** Each connection's input waiting its turn on a pane: the holder of a typing lease skips the queue only while it has none. */
   const queuedBy = new Map<string, Map<Client, number>>();
   function queueAs<T>(client: Client, paneId: string, task: () => T | Promise<T>): Promise<T> {
@@ -171,7 +186,8 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
       const own = typingOf(client.data.connectionId);
       // a typing lease's holder asked to give it back types on at once: what waits in the pane's turn is another's write
       // waiting for that very ack. Its own input already queued keeps its place, and what follows it too
-      const holderGoesOn = typingLeases.revoking(message.pane_id, client.data.connectionId) && !queuedBy.get(message.pane_id)?.has(client);
+      const holderGoesOn = typingLeases.revoking(message.pane_id, client.data.connectionId) && atGate.has(message.pane_id)
+        && !queuedBy.get(message.pane_id)?.has(client);
       // straight into the attach, unless something waits its turn; typing that another connection's typing lease holds
       // back waits in the pane's turn too (typing-lease.ts), at the gate, and then goes as it would have
       const direct = !((paneQueues.has(message.pane_id) && !reply && !holderGoesOn) || stop || namedKey() !== null || shapePaste);
@@ -191,7 +207,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         // typed into the attach it saw: one that ended meanwhile (and was attached again) takes none of it
         const roles = connectionOf(client).roles;
         const allowed = () => mayType(client) && connectionOf(client).roles === roles && typingGuards.queuedTyping(sighting.facts());
-        void queueAs(client, message.pane_id, () => admitted(inputLedger.handOff(message.pane_id, own), async () => {
+        void queueAs(client, message.pane_id, () => gated(message.pane_id, own, async () => {
           if (stop || namedKey() !== null) await settleAfterTyping(message.pane_id);
           const shaped = shapePaste ? await mirrorInput(text, () => paneAgentOf(message.pane_id)) : text;
           if (!typingGuards.queuedTyping(sighting.facts())) { inputFailed(); return; }
@@ -289,7 +305,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         if (clients.has(client)) send(client, { type: "error", code: "input_failed", message: "Terminal input could not be confirmed. Check the terminal before typing again.", pane_id: message.pane_id });
         settle(false, "input_failed");
       };
-      const run = queueAs(client, message.pane_id, () => admitted(inputLedger.handOff(message.pane_id, typingOf(client.data.connectionId)), async () => { try {
+      const run = queueAs(client, message.pane_id, () => gated(message.pane_id, typingOf(client.data.connectionId), async () => { try {
         // A key goes through herdr's RPC, around the attach pty that typing just went into: it
         // waits for that typing as a composer message does, or it overtakes it (a lone ESC is
         // held there ~150ms). The checks below run after the wait. Keys typed into the attach need none.
@@ -373,7 +389,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         if (!seen.ready || seen.held) { result(false, "input_not_ready"); return; }
         if (paneQueues.has(message.pane_id)) { result(false, "pane_busy"); return; }
         const roles = connectionOf(client).roles;
-        await serialize(message.pane_id, () => admitted(inputLedger.handOff(message.pane_id, typingOf(client.data.connectionId)), async () => {
+        await serialize(message.pane_id, () => gated(message.pane_id, typingOf(client.data.connectionId), async () => {
           // A viewport scrolled into history can still show an old password prompt.
           // Validate the live screen before typing a secret into the current program.
           const screen = await paneRead({ paneId: message.pane_id, source: "detection", format: "text" });

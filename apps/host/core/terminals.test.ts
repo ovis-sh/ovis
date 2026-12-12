@@ -16,7 +16,7 @@ import type { ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { LIMITS_V1 } from "../../../packages/mux/relay-mux.ts";
 import { TERMINAL_ZSTD, TERMINAL_ZSTD_MIN_BYTES, zstdStream } from "../../../packages/protocol/terminal-zstd.ts";
 import { inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
-import { typingLeases } from "../terminal/typing-lease.ts";
+import { LEASE_MARGIN_MS, LEASE_TTL_MS, typingLeases } from "../terminal/typing-lease.ts";
 import type { LeaseServerFrame } from "../../../packages/protocol/typing-lease.ts";
 
 /** What a replay's stamp says, whatever was written: the screen it draws holds writes no ledger here can name. */
@@ -832,7 +832,7 @@ async function readyPane(pane: ReturnType<typeof corePane>) {
   return () => pane.client.frames.filter((frame) => frame.type === "input-ready" && frame.ready !== false).length;
 }
 
-it("ends a pane's typing lease when its attach stops being ready, and grants again only once the new attach is (#7)", async () => {
+it("ends a pane's typing lease when its attach stops being ready, keeps others' writes out until its permission surely ran out, and grants again only once the new attach is (#7, r3)", async () => {
   using pane = corePane();
   const readies = await readyPane(pane);
   expect(readies()).toBe(1);
@@ -844,6 +844,9 @@ it("ends a pane's typing lease when its attach stops being ready, and grants aga
     expect(grant.type).toBe("lease-grant");
     await pane.replace();
     expect(told.at(-1)).toEqual({ type: "lease-end", pane_id: "p", seq: (grant as { seq: number }).seq, reason: "ended" });
+    // the browser may not have heard that yet: its grant still keeps other writers out until it surely ran out
+    expect(typingLeases.opens("p", ovisWriter("http"))).toBe(false);
+    jest.advanceTimersByTime(LEASE_TTL_MS + LEASE_MARGIN_MS);
     expect(typingLeases.opens("p", ovisWriter("http"))).toBe(true);
     pane.data("history again");
     jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
@@ -852,7 +855,8 @@ it("ends a pane's typing lease when its attach stops being ready, and grants aga
     expect(told.at(-1)).toMatchObject({ type: "lease-grant" });
     expect((told.at(-1) as { seq: number }).seq).toBeGreaterThan((grant as { seq: number }).seq);
   } finally {
-    typingLeases.leave(connection);
+    // the holder's own word ends each grant now: leaving would keep the pane shut on a timer this test's clock owns
+    for (const frame of told) if (frame.type === "lease-grant") typingLeases.release("p", connection, frame.seq);
   }
 });
 
@@ -861,18 +865,20 @@ it("grants no lease on a pane after a write of unknown outcome until a fresh att
   const readies = await readyPane(pane);
   const connection = pane.client.data.connectionId;
   const told: string[] = [];
+  const grants: number[] = [];
+  const tell = (frame: LeaseServerFrame) => { told.push(frame.type); if (frame.type === "lease-grant") grants.push(frame.seq); };
   try {
     (await typingLeases.admit("p", ovisWriter("http"))).unsure();
-    typingLeases.request("p", connection, (frame) => told.push(frame.type));
+    typingLeases.request("p", connection, tell);
     expect(told).toEqual(["lease-end"]);
     await pane.replace();
     pane.data("history again");
     jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
     expect(readies()).toBe(2);
-    typingLeases.request("p", connection, (frame) => told.push(frame.type));
+    typingLeases.request("p", connection, tell);
     expect(told).toEqual(["lease-end", "lease-grant"]);
   } finally {
-    typingLeases.leave(connection);
+    for (const seq of grants) typingLeases.release("p", connection, seq);
     typingLeases.fresh("p");
   }
 });

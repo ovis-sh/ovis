@@ -247,9 +247,10 @@ export class RelaySession implements ResumeHost {
     for (const socket of this.sockets.values()) {
       if (!socket) continue;
       socket.data.away = true;
-      // a typing lease needs a holder that can hear its revoke: it ends with the carrier, and a resume asks again
+      // a typing lease needs a holder that can hear its revoke: it ends with the carrier (others still kept out until the
+      // device's own word or the grant's bound), and a resume asks again
       typingLeases.leave(socket.data.connectionId);
-      socket.data.relay?.releaseLeases?.();
+      socket.data.relay?.retireLeases?.();
     }
   }
 

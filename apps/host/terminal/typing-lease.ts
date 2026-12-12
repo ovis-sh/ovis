@@ -34,6 +34,11 @@ interface Holder {
   stopExpiry: () => void;
   /** a revoke sent, waiting for the ack: the writers held behind it */
   revoke: { waiters: (() => void)[] } | null;
+  /**
+   * ended without the holder's own word (it left, its attach restarted, its carrier went): never renewed again, but its
+   * permission may still be live, so other writers stay out until its ack, its release, or the bound
+   */
+  retired: boolean;
 }
 
 interface Gate {
@@ -46,15 +51,19 @@ interface Gate {
 /**
  * The typing lease of every pane this PC owns the attach of, and the write gate it guards (docs/terminal-input.md). One
  * holder per pane. While a lease is held, every other writer's bytes wait at `admit` (or are refused at `enter`) until
- * the holder acks a revoke, leaves, gives it back, or its permission has surely run out (its last grant or renewal +
- * LEASE_TTL_MS + LEASE_MARGIN_MS; then the PC ends the lease itself). No lease is granted while another writer's bytes
- * are admitted and not yet handed (a Pass not left, the holder's own included), nor on a pane where a write's outcome
- * is unknown, so once granted no other Ovis writer's byte reaches the pane before its holder was told and its
- * permission was given up or ran out. The holder's own typing never waits.
+ * the holder acks a revoke or gives the lease back, or its permission has surely run out (its last grant or renewal +
+ * LEASE_TTL_MS + LEASE_MARGIN_MS). Only those end the exclusion: any other ending (the holder left, its attach
+ * restarted, its carrier went) stops renewals at once and keeps other writers out until one of them. No lease is
+ * granted while another writer's bytes are admitted and not yet handed (a Pass not left, the holder's own included),
+ * on a pane where a write's outcome is unknown, or while the server's fence holds (`fence`), so once granted no other
+ * Ovis writer's byte reaches the pane before its holder was told and its permission was given up or ran out. The
+ * holder's own typing never waits.
  */
 export class TypingLeases {
   private readonly gates = new Map<string, Gate>();
   private seq = 0;
+  /** writes and grants held back until a predecessor's grants on this runtime have surely run out (`fence`) */
+  private fenced: { stop: () => void; waiters: (() => void)[] } | null = null;
 
   constructor(private readonly clock: LeaseClock = realClock) {}
 
@@ -69,37 +78,71 @@ export class TypingLeases {
   }
 
   /**
-   * Grants `connection` the pane's lease, or renews the one it holds (a fresh TTL from now), or tells it why not: another
-   * holds it, a revoke of its own waits for its ack, another writer's bytes are admitted, or a write's outcome is unknown.
+   * This server just took its runtime (one Ovis per herdr-core, S3): a predecessor that held it may have left a grant
+   * this gate never saw, so every write and grant here waits until such a grant has surely run out. Bounded.
    */
-  request(paneId: string, connection: string, tell: Tell): void {
+  fence(): void {
+    this.fenced?.stop();
+    const fenced: { stop: () => void; waiters: (() => void)[] } = { stop: () => {}, waiters: this.fenced?.waiters ?? [] };
+    this.fenced = fenced;
+    fenced.stop = this.clock.after(LEASE_TTL_MS + LEASE_MARGIN_MS, () => {
+      if (this.fenced !== fenced) return;
+      this.fenced = null;
+      for (const go of fenced.waiters.splice(0)) go();
+    });
+  }
+
+  /**
+   * Grants `connection` the pane's lease, or renews the one it holds (a fresh TTL from now), or tells it why not: another
+   * holds it, its own was ended or is being revoked, another writer's bytes are admitted, a write's outcome is unknown,
+   * or the fence holds. `id`, the request's own, comes back on the answer, so the client times the grant from that send.
+   */
+  request(paneId: string, connection: string, tell: Tell, id?: number): void {
     const gate = this.gate(paneId);
     const held = gate.holder;
-    if (held?.connection === connection && held.revoke === null) {
+    const asked = id === undefined ? {} : { id };
+    const refused = held !== null || gate.unsure || this.fenced !== null || [...gate.passes].some((pass) => !ownWrite(pass.writer, connection));
+    const renewal = held?.connection === connection && held.revoke === null && !held.retired && !gate.unsure && this.fenced === null;
+    if (renewal) {
       this.expireAfterTtl(paneId, held);
-      tell({ type: "lease-grant", pane_id: paneId, seq: held.seq, ttl_ms: LEASE_TTL_MS });
+      tell({ type: "lease-grant", pane_id: paneId, seq: held.seq, ttl_ms: LEASE_TTL_MS, ...asked });
       return;
     }
-    if (held !== null || gate.unsure || [...gate.passes].some((pass) => !ownWrite(pass.writer, connection))) {
-      tell({ type: "lease-end", pane_id: paneId, reason: "refused" });
+    if (refused) {
+      tell({ type: "lease-end", pane_id: paneId, reason: "refused", ...asked });
       this.tidy(paneId, gate);
       return;
     }
-    const holder: Holder = { connection, seq: ++this.seq, tell, stopExpiry: () => {}, revoke: null };
+    const holder: Holder = { connection, seq: ++this.seq, tell, stopExpiry: () => {}, revoke: null, retired: false };
     gate.holder = holder;
     this.expireAfterTtl(paneId, holder);
-    tell({ type: "lease-grant", pane_id: paneId, seq: holder.seq, ttl_ms: LEASE_TTL_MS });
+    tell({ type: "lease-grant", pane_id: paneId, seq: holder.seq, ttl_ms: LEASE_TTL_MS, ...asked });
   }
 
   /** The lease ends once the permission of its latest grant or renewal has surely run out: `timeout` if a writer waits. */
   private expireAfterTtl(paneId: string, holder: Holder): void {
     holder.stopExpiry();
     holder.stopExpiry = this.clock.after(LEASE_TTL_MS + LEASE_MARGIN_MS, () => {
-      if (this.gates.get(paneId)?.holder === holder) this.end(paneId, holder.revoke === null ? "expired" : "timeout");
+      if (this.gates.get(paneId)?.holder !== holder) return;
+      this.end(paneId, holder.retired ? null : holder.revoke === null ? "expired" : "timeout");
     });
   }
 
-  /** Ends the pane's lease, telling its holder why (null: it gave it back or acked), and lets every waiting writer go. */
+  /**
+   * Ends the pane's lease without its holder's word: told at once and never renewed, but it keeps other writers out
+   * until the holder's ack or release, or the bound, as its permission may still be live.
+   */
+  private retire(paneId: string): void {
+    const holder = this.gates.get(paneId)?.holder;
+    if (holder == null || holder.retired) return;
+    holder.retired = true;
+    holder.tell({ type: "lease-end", pane_id: paneId, seq: holder.seq, reason: "ended" });
+  }
+
+  /**
+   * Ends the pane's exclusion: the holder's own word, or its permission ran out. Tells it why (null: it gave the lease
+   * back, acked, or was told already) and lets every waiting writer go.
+   */
   private end(paneId: string, reason: LeaseEndReason | null): void {
     const gate = this.gates.get(paneId);
     const holder = gate?.holder;
@@ -126,16 +169,19 @@ export class TypingLeases {
     if (this.holds(paneId, connection, seq) && this.gates.get(paneId)?.holder?.revoke != null) this.end(paneId, null);
   }
 
-  /** `connection` left the pane (`paneId`) or every pane (a disconnect, observe mode, a suspended relay): its leases there end. */
+  /**
+   * `connection` left the pane (`paneId`) or every pane (a disconnect, observe mode, a suspended relay): its leases there
+   * end, keeping others out until the bound (`retire`).
+   */
   leave(connection: string, paneId?: string): void {
     for (const [pane, gate] of [...this.gates]) {
-      if ((paneId === undefined || pane === paneId) && gate.holder?.connection === connection) this.end(pane, "ended");
+      if ((paneId === undefined || pane === paneId) && gate.holder?.connection === connection) this.retire(pane);
     }
   }
 
-  /** The pane's attach stopped taking input (restarting, held by another bridge, a fit being opened): its lease ends. */
+  /** The pane's attach stopped taking input (restarting, held by another bridge, a fit being opened): its lease ends (`retire`). */
   endPane(paneId: string): void {
-    this.end(paneId, "ended");
+    this.retire(paneId);
   }
 
   /** A fresh attach of the pane is ready: what an earlier write of unknown outcome might still do no longer counts. */
@@ -152,10 +198,10 @@ export class TypingLeases {
     return holder?.connection === connection && holder.revoke !== null;
   }
 
-  /** Whether `writer`'s bytes may reach the pane without waiting: no lease, or its holder's own typing. */
+  /** Whether `writer`'s bytes may reach the pane without waiting: no fence, and no lease or its holder's own typing. */
   opens(paneId: string, writer: Writer): boolean {
     const holder = this.gates.get(paneId)?.holder;
-    return holder == null || ownWrite(writer, holder.connection);
+    return this.fenced === null && (holder == null || ownWrite(writer, holder.connection));
   }
 
   /** Admits `writer` now, or null while another connection holds the pane's lease (wait with `admit`). */
@@ -170,14 +216,21 @@ export class TypingLeases {
   admit(paneId: string, writer: Writer): Promise<Pass> {
     // held from now, the holder's own included: no one else is granted the lease while these bytes wait or go
     const pass = this.pass(paneId, writer);
-    const holder = this.gates.get(paneId)?.holder;
-    if (holder == null || ownWrite(writer, holder.connection)) return Promise.resolve(pass);
     const { promise, resolve } = Promise.withResolvers<Pass>();
+    const fenced = this.fenced;
+    if (fenced === null) this.past(paneId, writer, () => resolve(pass));
+    else fenced.waiters.push(() => this.past(paneId, writer, () => resolve(pass)));
+    return promise;
+  }
+
+  /** Lets `writer` past the pane's lease (`go`): at once, or once its holder's exclusion ended. */
+  private past(paneId: string, writer: Writer, go: () => void): void {
+    const holder = this.gates.get(paneId)?.holder;
+    if (holder == null || ownWrite(writer, holder.connection)) { go(); return; }
     const first = holder.revoke === null;
     // the waiter first: telling the holder can drop it at once (its socket closes), and that must let this write go
-    (holder.revoke ??= { waiters: [] }).waiters.push(() => resolve(pass));
+    (holder.revoke ??= { waiters: [] }).waiters.push(go);
     if (first) holder.tell({ type: "lease-revoke", pane_id: paneId, seq: holder.seq });
-    return promise;
   }
 
   private pass(paneId: string, writer: Writer): Pass {

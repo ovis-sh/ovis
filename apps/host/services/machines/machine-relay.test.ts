@@ -370,32 +370,40 @@ describe("MachineRelay input-ledger hop rule", () => {
 });
 
 describe("MachineRelay typing-lease frames", () => {
-  test("gives every lease the PC behind it granted through this hop back to it when its browser goes away, not one it ended (#7)", async () => {
-    const released: unknown[] = [];
-    const gotBoth = Promise.withResolvers<void>();
+  test("once its browser went away, passes on no grant until the browser asks again: one the browser never saw is given back, the ones it holds run out (r3 #7)", async () => {
+    /** what each side was told, and a wait for the next of either */
+    const upstreamHeard: unknown[] = [];
+    const browserHeard: unknown[] = [];
+    let heard = Promise.withResolvers<void>();
+    const note = (list: unknown[], raw: string) => { list.push(JSON.parse(raw)); heard.resolve(); heard = Promise.withResolvers<void>(); };
+    const until = async (check: () => boolean) => { while (!check()) await heard.promise; };
+    let socket!: { send(raw: string): void };
+    const opened = Promise.withResolvers<void>();
     const upstream = Bun.serve({
       port: 0, hostname: "127.0.0.1",
       fetch(request, server) { return server.upgrade(request) ? undefined : new Response("no", { status: 400 }); },
-      websocket: {
-        open(socket) {
-          socket.send(JSON.stringify({ type: "lease-grant", pane_id: "p", seq: 4, ttl_ms: 1_500 }));
-          socket.send(JSON.stringify({ type: "lease-grant", pane_id: "q", seq: 5, ttl_ms: 1_500 }));
-          socket.send(JSON.stringify({ type: "lease-end", pane_id: "q", seq: 5, reason: "expired" }));
-        },
-        message(_socket, raw) { released.push(JSON.parse(String(raw))); gotBoth.resolve(); },
-      },
+      websocket: { open(open) { socket = open; opened.resolve(); }, message(_socket, raw) { note(upstreamHeard, String(raw)); } },
     });
     const manager = { endpoint: () => ({ url: `http://127.0.0.1:${upstream.port}`, token: "test" }), trackTerminal: () => () => {} } as unknown as MachineManager;
     const relay = new MachineRelay(manager, "pc", false, (read: SessionSnapshot) => read);
-    const told: string[] = [];
-    const allTold = Promise.withResolvers<void>();
+    const grant = (pane: string, seq: number) => JSON.stringify({ type: "lease-grant", pane_id: pane, seq, ttl_ms: 1_500 });
     try {
       await relay.ready;
-      relay.bind({ getBufferedAmount: () => 0, send: (sent: string) => { told.push(sent); if (told.length === 3) allTold.resolve(); return sent.length; }, close: () => {} });
-      await allTold.promise;
-      relay.releaseLeases();
-      await gotBoth.promise;
-      expect(released).toEqual([{ type: "lease-release", pane_id: "p", seq: 4 }]);
+      await opened.promise;
+      relay.bind({ getBufferedAmount: () => 0, send: (sent: string) => { note(browserHeard, sent); return sent.length; }, close: () => {} });
+      socket.send(grant("p", 4));
+      await until(() => browserHeard.length === 1);
+      relay.retireLeases();
+      // a grant the browser never saw, and a renewal of the one it holds, both in flight at the suspension
+      socket.send(grant("q", 7));
+      socket.send(grant("p", 4));
+      await until(() => upstreamHeard.length === 1);
+      relay.message(JSON.stringify({ type: "lease-request", pane_id: "q", id: 2 }));
+      await until(() => upstreamHeard.length === 2);
+      socket.send(grant("q", 8));
+      await until(() => browserHeard.length === 2);
+      expect(upstreamHeard).toEqual([{ type: "lease-release", pane_id: "q", seq: 7 }, { type: "lease-request", pane_id: "q", id: 2 }]);
+      expect(browserHeard).toEqual([JSON.parse(grant("p", 4)), JSON.parse(grant("q", 8))]);
     } finally {
       relay.close();
       await upstream.stop(true);

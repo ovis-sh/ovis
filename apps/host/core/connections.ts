@@ -15,8 +15,8 @@ export interface SocketOwner {
   bind(client: ReturnType<typeof relayClient>): void;
   message(raw: string | Buffer): void;
   close(code?: number, reason?: string): void;
-  /** the browser behind it went away for now (its relay carrier suspended): give back the typing leases it held further on */
-  releaseLeases?(): void;
+  /** the browser behind it went away for now (its relay carrier suspended): no typing lease granted further on reaches it until it asks again */
+  retireLeases?(): void;
 }
 
 export interface SocketData {

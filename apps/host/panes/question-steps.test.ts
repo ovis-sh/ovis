@@ -25,6 +25,7 @@ import { omoAskOf } from "../agents/omo/omo-questions.ts";
 import { ANSI_RE, type OmoAsk, parsedByPublicPrompt } from "../dialogs/shared.ts";
 import * as transcriptPaths from "./transcript-paths.ts";
 import { ConversationNotStarted, ConversationUnavailable } from "../agents/common/conversation-shared.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
 
 // The card moves between a form's questions without answering, as the agent's own keys do: OmO's
 // Tab and Shift+Tab, Codex's ←/→, Hermes's Tab and Shift+Tab.
@@ -606,6 +607,24 @@ describe("the answer route moves between questions, one key at a time, each seen
         };
         expect(await move((await card()).id, { option_index: 1 })).toEqual({ status: 200, code: undefined });
         expect(pane.sent).toEqual(["down", "enter"]);
+      });
+    });
+
+    test("types nothing when the person moved the choice while the answer's key waited for a typing lease's holder (r3 #5)", async () => {
+      await withForm(async pane => {
+        const revoked = Promise.withResolvers<number>();
+        typingLeases.request("p_1", "holder", (frame) => { if (frame.type === "lease-revoke") revoked.resolve(frame.seq); });
+        try {
+          const answering = move((await card()).id, { option_index: 0 });
+          const seq = await revoked.promise;
+          // still the same open asking, the cursor now on another option
+          pane.screen = formScreen.replace("❯ ◉ SQLite", "  ◉ SQLite").replace("  ○ Redis", "❯ ○ Redis");
+          typingLeases.ack("p_1", "holder", seq);
+          expect((await answering).status).not.toBe(200);
+          expect(pane.sent).toEqual([]);
+        } finally {
+          typingLeases.leave("holder");
+        }
       });
     });
 

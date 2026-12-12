@@ -2,6 +2,8 @@ import { afterAll, beforeEach, expect, it, spyOn } from "bun:test";
 import * as runtime from "../herdr-core/runtime.ts";
 import { typeTerminalCommand, useTerminalCommandDeps } from "./type-command.ts";
 import { inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
+import { HcError } from "../../../packages/hc/connection.ts";
 
 // what hc says of the pane, read before the checks and once more right before the keys
 type Shown = { state: "idle" | "done" | "working" | "blocked"; pid: number; finished?: number };
@@ -11,18 +13,20 @@ let held: unknown[] = [];
 let inBox: "empty" | "draft" = "empty";
 /** hc's answer to the line's terminal.send, held until a test lets it go */
 let sendHeld: Promise<void> = Promise.resolve();
+/** set: the line's terminal.send fails here with it (no answer from hc) */
+let sendLost: Error | null = null;
 let arrived = Promise.withResolvers<void>();
 const terminal = (shown: Shown) => ({ address: "t1", foreground: { pid: shown.pid }, finished_ms: shown.finished ?? null, status: { state: shown.state } });
 const core = spyOn(runtime, "coreConnection").mockReturnValue({
   call: async (method: string, params: Record<string, unknown>) => {
     if (method === "terminal.get") return terminal(reads.length > 1 ? reads.shift()! : reads[0]!);
-    if (method === "terminal.send") { sent.push(params); arrived.resolve(); await sendHeld; return {}; }
+    if (method === "terminal.send") { sent.push(params); arrived.resolve(); await sendHeld; if (sendLost) throw sendLost; return {}; }
     throw new Error(`unexpected ${method}`);
   },
 } as never);
 afterAll(() => { core.mockRestore(); useTerminalCommandDeps(null); });
 beforeEach(() => {
-  reads = []; sent = []; held = []; inBox = "empty"; sendHeld = Promise.resolve(); arrived = Promise.withResolvers<void>();
+  reads = []; sent = []; held = []; inBox = "empty"; sendHeld = Promise.resolve(); sendLost = null; arrived = Promise.withResolvers<void>();
   useTerminalCommandDeps({
     heldApprovals: () => held,
     freeInput: async () => { if (inBox === "draft") throw Object.assign(new Error("draft"), { code: "input_draft" }); },
@@ -66,6 +70,35 @@ it("types nothing once another program took the foreground, or the agent began w
   reads = [{ state: "idle", pid: 7 }, { state: "working", pid: 7 }];
   expect(await typeTerminalCommand("t1", "claude", "/model x", atPrompt)).toMatchObject({ code: "busy" });
   expect(sent).toEqual([]);
+});
+
+it("checks the agent again once another connection's typing lease let the line go: a program that took the foreground meanwhile gets nothing (r3 #4a)", async () => {
+  reads = [{ state: "idle", pid: 7 }];
+  const revoked = Promise.withResolvers<number>();
+  typingLeases.request("t1", "holder", (frame) => { if (frame.type === "lease-revoke") revoked.resolve(frame.seq); });
+  try {
+    const typing = typeTerminalCommand("t1", "claude", "/model x", atPrompt, ovisWriter("composer", "viewer"));
+    const seq = await revoked.promise;
+    reads = [{ state: "idle", pid: 8 }];
+    typingLeases.ack("t1", "holder", seq);
+    expect(await typing).toMatchObject({ code: "unsupported" });
+    expect(sent).toEqual([]);
+  } finally {
+    typingLeases.leave("holder");
+  }
+});
+
+it("leaves the pane with no typing lease to grant after a line hc never answered here (r3 #4a)", async () => {
+  reads = [{ state: "idle", pid: 7 }];
+  sendLost = new HcError("timeout", "hc terminal.send timed out after 30000ms");
+  try {
+    expect(await typeTerminalCommand("t1", "claude", "/model x", atPrompt)).toMatchObject({ code: "unavailable" });
+    const told: string[] = [];
+    typingLeases.request("t1", "viewer", (frame) => told.push(frame.type));
+    expect(told).toEqual(["lease-end"]);
+  } finally {
+    typingLeases.fresh("t1");
+  }
 });
 
 it("says so where safe typing is not running on this PC", async () => {

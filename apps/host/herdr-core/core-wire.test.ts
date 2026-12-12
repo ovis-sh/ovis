@@ -4,10 +4,10 @@ import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, rea
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { HerdrError, herdrRpc, paneGet, paneProcessInfo, paneRead, paneSendKeys, paneSendText, sessionSnapshot, subscribeEvents, type EventFrame, paneClose, paneMoveBeside, paneMoveToNewTab, tabClose, tabCreate, tabMove, tabRename, workspaceClose, workspaceCreate, workspaceRename, agentManifests, agentPrompt, agentStart, ping, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
-import { wireAt } from "../herdr/wire.ts";
+import { forwarding, serveWire, wireAt } from "../herdr/wire.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { claudeInputDraft, viewportShowsLive } from "../agents/claude/claude-input.ts";
-import { type AdapterOptions, type SeenObserver, sessionLabeler, startCoreWire } from "./core-wire.ts";
+import { type AdapterOptions, coreWire, type SeenObserver, sessionLabeler, startCoreWire } from "./core-wire.ts";
 import { SeenMarker } from "../../../packages/hc/seen-label.ts";
 import { AUTOMATIC_INPUT_FEATURE, encodeFrame, FRAME_AUTOMATIC_INPUT, FRAME_CLOSE, FRAME_DATA, HcConnection, HcError, type HcTransport, makeFrameReader } from "../../../packages/hc/connection.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
@@ -23,6 +23,7 @@ import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-s
 import { DRAFT_HOLD_MS, paintedScreen } from "./core-wire-parts.ts";
 import { inputLedger, ovisWriter, sendKeys, sendText, typingOf } from "../terminal/input-ledger.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
+import type { LeaseServerFrame } from "../../../packages/protocol/typing-lease.ts";
 import { testGitEnv } from "../../../scripts/test-git.ts";
 
 type Handler = (params: Record<string, unknown>) => unknown;
@@ -36,6 +37,10 @@ class FakeCore implements HcTransport {
   readonly calls: { id?: number | undefined; method: string; params: Record<string, unknown> }[] = [];
   replyTail: Uint8Array = new Uint8Array(0);
   killed = false;
+  /** false: a viewer's CLOSE is left unanswered, as hc gone silent */
+  answerClose = true;
+  /** told when typed bytes arrive on a stream channel */
+  onTyped?: () => void;
   private controller!: ReadableStreamDefaultController<Uint8Array>;
   private endExited!: () => void;
   private plain = true;
@@ -80,12 +85,12 @@ class FakeCore implements HcTransport {
 
   private onFrame(channel: number, kind: number, payload: Uint8Array): void {
     if (channel !== 0) {
-      if (kind === FRAME_DATA) this.typed.push({ channel, text: new TextDecoder().decode(payload) });
+      if (kind === FRAME_DATA) { this.typed.push({ channel, text: new TextDecoder().decode(payload) }); this.onTyped?.(); }
       if (kind === FRAME_AUTOMATIC_INPUT) this.automatic.push({ channel, text: new TextDecoder().decode(payload) });
       if (kind === FRAME_CLOSE) {
         this.closed.push(channel);
         // hc answers a viewer's CLOSE with its own
-        this.controller.enqueue(encodeFrame(channel, FRAME_CLOSE, new Uint8Array(0)));
+        if (this.answerClose) this.controller.enqueue(encodeFrame(channel, FRAME_CLOSE, new Uint8Array(0)));
       }
       return;
     }
@@ -3039,8 +3044,8 @@ describe("reads of the core at once", () => {
     const call = wire.call.bind(wire);
     let snapshots = 0;
     const third = Promise.withResolvers<void>();
-    spyOn(wire, "call").mockImplementation((method, params) => {
-      const answer = call(method, params);
+    spyOn(wire, "call").mockImplementation((method, params, handOff) => {
+      const answer = call(method, params, handOff);
       if (method === "session.snapshot" && ++snapshots === 3) third.resolve();
       return answer;
     });
@@ -3230,15 +3235,21 @@ describe("herdr-core adapter, the typing lease's write gate", () => {
   const holding = () => {
     const revoked = Promise.withResolvers<number>();
     let seq = 0;
-    typingLeases.request("t1", "holder", (frame) => {
+    ask("holder", (frame) => {
       if (frame.type === "lease-grant") seq = frame.seq;
       if (frame.type === "lease-revoke") revoked.resolve(frame.seq);
     });
     return { revoked: revoked.promise, ack: () => typingLeases.ack("t1", "holder", seq) };
   };
+  /** Asks t1's lease for `connection`, keeping each grant so the test's end gives it back, the holder's own word. */
+  const granted: { connection: string; seq: number }[] = [];
+  const ask = (connection: string, tell: (frame: LeaseServerFrame) => void) => typingLeases.request("t1", connection, (frame) => {
+    if (frame.type === "lease-grant") granted.push({ connection, seq: frame.seq });
+    tell(frame);
+  });
   const herdrSocket = process.env["HERDR_SOCKET"];
   afterEach(() => {
-    for (const connection of ["holder", "other"]) typingLeases.leave(connection);
+    for (const { connection, seq } of granted.splice(0)) typingLeases.release("t1", connection, seq);
     typingLeases.fresh("t1");
     if (herdrSocket === undefined) delete process.env["HERDR_SOCKET"]; else process.env["HERDR_SOCKET"] = herdrSocket;
   });
@@ -3280,17 +3291,17 @@ describe("herdr-core adapter, the typing lease's write gate", () => {
       "terminal.attach": () => { asked.resolve(); return opened.promise.then(() => ({ channel: cores.at(-1)!.channel(), terminal: terminal("t1") })); },
     });
     let seq = 0;
-    typingLeases.request("t1", "holder", (frame) => { if (frame.type === "lease-grant") seq = frame.seq; });
+    ask("holder", (frame) => { if (frame.type === "lease-grant") seq = frame.seq; });
     const typing = sendText(typingOf("holder"), "t1", "own");
     await asked.promise;
     typingLeases.release("t1", "holder", seq);
     const told: string[] = [];
-    typingLeases.request("t1", "other", (frame) => told.push(frame.type));
+    ask("other", (frame) => told.push(frame.type));
     expect(told).toEqual(["lease-end"]);
     opened.resolve();
     await typing;
     expect(cores[0]!.typed.map((write) => write.text)).toEqual(["own"]);
-    typingLeases.request("t1", "other", (frame) => told.push(frame.type));
+    ask("other", (frame) => told.push(frame.type));
     expect(told).toEqual(["lease-end", "lease-grant"]);
   });
 
@@ -3332,10 +3343,10 @@ describe("herdr-core adapter, the typing lease's write gate", () => {
     cores[0]!.kill();
     expect(await pressing).toBe("lost");
     const told: string[] = [];
-    typingLeases.request("t1", "other", (frame) => told.push(frame.type));
+    ask("other", (frame) => told.push(frame.type));
     expect(told).toEqual(["lease-end"]);
     typingLeases.fresh("t1");
-    typingLeases.request("t1", "other", (frame) => told.push(frame.type));
+    ask("other", (frame) => told.push(frame.type));
     expect(told).toEqual(["lease-end", "lease-grant"]);
   });
 
@@ -3350,10 +3361,41 @@ describe("herdr-core adapter, the typing lease's write gate", () => {
     expect(cores[0]!.calls.filter((call) => call.method === "terminal.send")).toHaveLength(1);
   });
 
+  it("keeps the gate through the runtime's own served registration: no named key before the ack, exactly one after (r3 #1)", async () => {
+    const { cores, hc } = await setup([terminal("t1")]);
+    const dir = mkdtempSync(join(tmpdir(), "ovis-forwarding-"));
+    const core = coreWire(hc);
+    const unserve = serveWire(join(dir, "herdr.sock"), forwarding(core.wire, () => {}));
+    cleanups.push(async () => { unserve(); await core.stop(); rmSync(dir, { recursive: true, force: true }); });
+    process.env["HERDR_SOCKET"] = join(dir, "herdr.sock");
+    const lease = holding();
+    const pressing = sendKeys(ovisWriter("http"), "t1", ["Escape"]);
+    await lease.revoked;
+    expect(keysSent(cores)).toBe(0);
+    lease.ack();
+    await pressing;
+    expect(keysSent(cores)).toBe(1);
+  });
+
+  it("reports no success, and leaves the pane uncertain, when the line to hc is lost after the typing and before hc took its close (r3 #4b)", async () => {
+    const { socket, cores, hc } = await setup([terminal("t1")]);
+    await hc.hello();
+    const line = cores.at(-1)!;
+    line.answerClose = false;
+    line.onTyped = () => line.kill();
+    const sending = paneSendText("t1", "x", socket, undefined, undefined, undefined, inputLedger.handOff("t1", ovisWriter("http")))
+      .then(() => "typed", () => "failed");
+    expect(await sending).toBe("failed");
+    expect(line.typed.map((write) => write.text)).toEqual(["x"]);
+    const told: string[] = [];
+    ask("other", (frame) => told.push(frame.type));
+    expect(told).toEqual(["lease-end"]);
+  });
+
   it("lets the holder's own typing through at once, with no revoke", async () => {
     const { socket, cores } = await setup([terminal("t1")]);
     let revokes = 0;
-    typingLeases.request("t1", "holder", (frame) => { if (frame.type === "lease-revoke") revokes++; });
+    ask("holder", (frame) => { if (frame.type === "lease-revoke") revokes++; });
     await paneSendText("t1", "own", socket, undefined, undefined, undefined, inputLedger.handOff("t1", typingOf("holder")));
     expect([cores[0]!.typed.map((write) => write.text), revokes]).toEqual([["own"], 0]);
   });

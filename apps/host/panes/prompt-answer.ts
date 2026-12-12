@@ -109,8 +109,13 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         // a Codex question its server says is answered (from the terminal, or as data) takes no key, whatever the screen still shows
         if (keyAgent === "codex" && parsedPrompt !== undefined && questionClosed(paneId, parsedPrompt)) throw new KeyRefused();
       };
+      /**
+       * Checks the screen, then writes. `write` is handed `recheck`: the same read and check once more on a fresh settle
+       * bound, for the write to ask once the pane's write gate let it go (a typing lease's revoke can hold it there while
+       * the person moves the choice), false where it no longer holds.
+       */
       const verifyThenSend = async <T>(look: AbortSignal, guardUntil: number | null, readUntil: number,
-        same: (shown: ParsedPrompt | null, screen: string, settled: ParsedPrompt | null) => boolean, write: (shown: ParsedPrompt | null) => T,
+        same: (shown: ParsedPrompt | null, screen: string, settled: ParsedPrompt | null) => boolean, write: (shown: ParsedPrompt | null, recheck: () => Promise<boolean>) => T,
         screenOnly: boolean | "editor" | "omp-form-draft" = false): Promise<T> => {
         const guarding = guardKey(body.pane_id, agent, look);
         guarding.catch(() => undefined);
@@ -123,6 +128,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
           const open = await Promise.race([checking, until(readUntil).then(() => false)]);
           if (!open || now() > readUntil) throw new KeyRefused();
         }
+        const check = async (readUntil: number): Promise<ParsedPrompt | null> => {
         const reading = readKnownPrompt(body.pane_id, pane, agent, options.codexHome, panes, options.openCodeStateDir, openCodeState,
           lapsesIn(Math.max(1, readUntil - now())),
           agent === "gjc" ? parsedPrompt?.gjcCall !== undefined : true,
@@ -165,7 +171,10 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         // and a gjc ask call replaced in its session file during the final screen read takes no key or paste
         if (agent === "codex" && parsedPrompt !== undefined && questionClosed(body.pane_id, parsedPrompt)) throw new KeyRefused();
         if (parsedPrompt?.gjcCall !== undefined && !gjcCallStillOpenInFile(parsedPrompt.gjcCall)) throw new KeyRefused();
-        return write(shown);
+        return shown;
+        };
+        const shown = await check(readUntil);
+        return write(shown, () => check(now() + SETTLE_MS).then(() => true, () => false));
       };
       // Next goes on to another question and never answers this one: not with an answer in the same body, and not
       // where the card has no supported move (OpenCode would take it as an answer).
@@ -698,7 +707,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         const sendStep = async (step: AnswerStep, move: boolean, more: boolean): Promise<void> => {
           const readUntil = now() + SETTLE_MS;
           const look = agent === "pi" ? deadline : lapsesIn(SETTLE_MS);
-          const write = async (expected?: ParsedPrompt | null): Promise<void> => {
+          const write = async (expected?: ParsedPrompt | null, recheck?: () => Promise<boolean>): Promise<void> => {
             const first = !move && !committed;
             if (!move) committed = true;
             // asked again right before herdr writes: a question known to have ended since the last read takes no committing
@@ -722,6 +731,10 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
               confirmationRefused = !expected || !final || final.id !== expected.id || final.selectedIndex !== expected.selectedIndex
                 || copilotQuestionCommand(final) !== call.command || signal.aborted;
               return !confirmationRefused;
+            } : recheck ? async () => {
+              // the screen and its choice, checked again once the write gate let the key go
+              confirmationRefused = !await recheck();
+              return !confirmationRefused;
             } : undefined;
             try {
               // the card's own keys: no draft of the person's for herdr-core to hold their next chat message for (#5518)
@@ -731,7 +744,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
               // herdr was never reached, or the write was cancelled, so nothing was pressed: the card is still to be answered
               if (first && error instanceof HerdrError && (error.code === "connect_failed" || error.code === "cancelled")) committed = false;
               // the question ended while the write was on its way: nothing was pressed, and the card has changed
-              if (guard && error instanceof HerdrError && error.code === "cancelled" && (call ? confirmationRefused : !asked())) throw new KeyRefused();
+              if (error instanceof HerdrError && error.code === "cancelled" && (confirmationRefused || (guard !== undefined && !call && !asked()))) throw new KeyRefused();
               throw error;
             }
           };
@@ -779,7 +792,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
                   return other ? other.ticked === customTyped && other.text === (ompDraft ?? "") : !customTyped;
                 }
                 return lettaTyping ? lettaSearchShown(shown, parsed, lettaSearch) : sameQuestion(shown, screen, onCursor, settled);
-              }, shown => ({ written: write(shown) }),
+              }, (shown, recheck) => ({ written: write(shown, recheck) }),
               ompEnter && customTyped ? "omp-form-draft" : typedEditor || gjcEditorPaste || codexNotesPaste ? "editor"
                 : interaction !== undefined || responder === "pi-question" || responder === "pi-confirm" || responder.startsWith("fallback"));
             await written;

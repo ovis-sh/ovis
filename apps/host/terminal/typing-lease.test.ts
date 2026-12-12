@@ -129,11 +129,17 @@ describe("TypingLeases: another writer waits for the holder", () => {
     expect(settled(waiting)).toBe(false);
   });
 
-  test("the holder leaving (a disconnect, a detach) or giving it back lets the write go at once", async () => {
+  test("the holder giving it back lets the write go at once; the holder leaving (a disconnect, a detach) only once its permission surely ran out (r3)", async () => {
     const left = leases();
     left.hold("c");
+    left.time.advance(500);
     const afterLeave = left.gate.admit("p", HTTP);
     left.gate.leave("c");
+    expect(left.told("c").at(-1)).toMatchObject({ type: "lease-end", reason: "ended" });
+    left.time.advance(SURELY_OVER - 500 - 1);
+    expect(settled(afterLeave)).toBe(false);
+    expect(left.gate.enter("p", HTTP)).toBeNull();
+    left.time.advance(1);
     expect(settled(afterLeave)).toBe(true);
     const released = leases();
     const seq = released.hold("c");
@@ -142,10 +148,13 @@ describe("TypingLeases: another writer waits for the holder", () => {
     expect(settled(afterRelease)).toBe(true);
   });
 
-  test("a revoke whose sending drops the holder at once (its socket closes) still lets the write go, and a fresh grant follows (#2)", async () => {
-    const { gate, hold, tell, told } = leases();
+  test("a revoke whose sending drops the holder at once (its socket closes) still lets the write go at the bound, and a fresh grant follows (#2)", async () => {
+    const { gate, time, hold, tell, told } = leases();
     gate.request("p", "c", (frame) => { if (frame.type === "lease-revoke") gate.leave("c"); });
-    const pass = await gate.admit("p", HTTP);
+    const waiting = gate.admit("p", HTTP);
+    expect(settled(waiting)).toBe(false);
+    time.advance(SURELY_OVER);
+    const pass = await waiting;
     expect(gate.opens("p", HTTP)).toBe(true);
     pass.leave();
     gate.request("p", "d", tell("d"));
@@ -234,10 +243,14 @@ describe("TypingLeases: no grant while another writer's bytes may still reach th
 });
 
 describe("TypingLeases: lifecycle", () => {
-  test("a reconnect is a new connection: the old lease ended at the disconnect, and its frames name nothing now", () => {
-    const { gate, told, hold } = leases();
+  test("a reconnect is a new connection: the old lease ended at the disconnect, refused until its permission surely ran out, and its frames name nothing after", () => {
+    const { gate, time, told, tell, hold } = leases();
     const old = hold("c");
     gate.leave("c");
+    gate.request("p", "c2", tell("c2"));
+    expect(told("c2")).toEqual([{ type: "lease-end", pane_id: "p", reason: "refused" }]);
+    time.advance(SURELY_OVER);
+    told("c2").length = 0;
     const fresh = hold("c2");
     expect(fresh).not.toBe(old);
     gate.ack("p", "c", old);
@@ -246,16 +259,68 @@ describe("TypingLeases: lifecycle", () => {
     expect(told("c2")).toEqual([{ type: "lease-grant", pane_id: "p", seq: fresh, ttl_ms: LEASE_TTL_MS }]);
   });
 
-  test("leaving one pane ends that lease alone, told as ended; a pane losing its ready attach ends its lease", () => {
-    const { gate, told, hold } = leases();
+  test("leaving one pane ends that lease alone, told as ended; a pane losing its ready attach ends its lease; both keep others out until the bound (r3)", () => {
+    const { gate, time, told, hold } = leases();
     const p = hold("c", "p");
     const q = hold("c", "q");
     gate.leave("c", "p");
     expect(told("c").at(-1)).toEqual({ type: "lease-end", pane_id: "p", seq: p, reason: "ended" });
-    expect(gate.opens("q", HTTP)).toBe(false);
     gate.endPane("q");
     expect(told("c").at(-1)).toEqual({ type: "lease-end", pane_id: "q", seq: q, reason: "ended" });
-    expect(gate.opens("q", HTTP)).toBe(true);
+    expect([gate.opens("p", HTTP), gate.opens("q", HTTP)]).toEqual([false, false]);
+    time.advance(SURELY_OVER);
+    expect([gate.opens("p", HTTP), gate.opens("q", HTTP)]).toEqual([true, true]);
+  });
+
+  test("a retired holder's own ack or release still frees the pane at once: proof that it stopped (r3)", async () => {
+    const { gate, hold } = leases();
+    const seq = hold("c");
+    gate.endPane("p");
+    const waiting = gate.admit("p", HTTP);
+    gate.release("p", "c", seq);
+    expect(settled(waiting)).toBe(true);
+  });
+
+  test("a retired lease is never renewed, even by its holder, and is refused to everyone until the bound (r3)", () => {
+    const { gate, time, told, tell, hold } = leases();
+    hold("c");
+    gate.endPane("p");
+    gate.request("p", "c", tell("c"));
+    expect(told("c").at(-1)).toEqual({ type: "lease-end", pane_id: "p", reason: "refused" });
+    time.advance(SURELY_OVER);
+    expect(hold("c")).toBeGreaterThan(0);
+  });
+
+  test("a host that just took its runtime fences every write until a predecessor's grant has surely run out (fast handover) (r3)", async () => {
+    const time = fakeClock();
+    const predecessor = new TypingLeases(time.clock);
+    predecessor.request("p", "c", () => {});
+    const successor = new TypingLeases(time.clock);
+    successor.fence();
+    expect([successor.enter("p", HTTP), successor.enter("p", typingOf("d"))]).toEqual([null, null]);
+    expect(successor.opens("p", typingOf("d"))).toBe(false);
+    const waiting = successor.admit("p", HTTP);
+    time.advance(SURELY_OVER - 1);
+    expect(settled(waiting)).toBe(false);
+    time.advance(1);
+    expect(settled(waiting)).toBe(true);
+    expect(successor.enter("p", typingOf("d"))).not.toBeNull();
+  });
+
+  test("a request's id comes back on its answer, so a late answer is never timed from a later renewal", () => {
+    const { gate, told, tell } = leases();
+    gate.request("p", "c", tell("c"), 7);
+    gate.request("p", "d", tell("d"), 3);
+    expect(told("c").at(-1)).toMatchObject({ type: "lease-grant", id: 7 });
+    expect(told("d").at(-1)).toMatchObject({ type: "lease-end", reason: "refused", id: 3 });
+  });
+
+  test("a holder whose own write's outcome turned unknown is not renewed (#4c)", async () => {
+    const { gate, told, tell, hold } = leases();
+    hold("c");
+    (await gate.admit("p", typingOf("c"))).unsure();
+    gate.request("p", "c", tell("c"));
+    expect(told("c").at(-1)).toMatchObject({ type: "lease-end", reason: "refused" });
   });
 
   test("tells whether the holder is being asked to give its lease back", () => {
@@ -317,8 +382,9 @@ describe("the ledger's hand-off goes through the gate", () => {
     const unknown = (error: unknown) => error === lost;
     await expect(handOverHeld(ledger.handOff("p", HTTP), async () => { throw new Error("refused by its owner"); }, unknown)).rejects.toThrow("refused");
     gate.request("p", "c", tell("c"));
-    expect(told("c").at(-1)?.type).toBe("lease-grant");
-    gate.leave("c");
+    const grant = told("c").at(-1);
+    expect(grant?.type).toBe("lease-grant");
+    gate.release("p", "c", (grant as { seq: number }).seq);
     await expect(handOverHeld(ledger.handOff("p", HTTP), async () => { throw lost; }, unknown)).rejects.toBe(lost);
     gate.request("p", "c", tell("c"));
     expect(told("c").at(-1)).toMatchObject({ type: "lease-end", reason: "refused" });

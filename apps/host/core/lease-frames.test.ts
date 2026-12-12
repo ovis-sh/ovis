@@ -1,11 +1,9 @@
-import { afterEach, expect, it } from "bun:test";
+import { expect, it } from "bun:test";
 import type { ServerMessage, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { type Client, connectionData } from "./connections.ts";
 import { createLeaseFrames } from "./lease-frames.ts";
 import { createSocket } from "./socket.ts";
 import { LEASE_TTL_MS, typingLeases } from "../terminal/typing-lease.ts";
-
-afterEach(() => typingLeases.leave("lease-frames-test"));
 
 function viewer(): Client & { told: ServerMessage[] } {
   const told: ServerMessage[] = [];
@@ -26,7 +24,8 @@ it("grants a ready member the lease, with its TTL, only while this server holds 
   const held = frames(true);
   held.lease["lease-request"](held.client, { type: "lease-request", pane_id: "p" });
   expect(held.client.told).toEqual([{ type: "lease-grant", pane_id: "p", seq: expect.any(Number), ttl_ms: LEASE_TTL_MS }]);
-  typingLeases.leave("lease-frames-test");
+  // the holder's own word: the pane is free for the next request at once
+  typingLeases.release("p", "lease-frames-test", (held.client.told[0] as { seq: number }).seq);
   const plain = frames(false);
   plain.lease["lease-request"](plain.client, { type: "lease-request", pane_id: "p" });
   expect(plain.client.told).toEqual([{ type: "lease-end", pane_id: "p", reason: "refused" }]);

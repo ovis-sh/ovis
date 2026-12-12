@@ -19,16 +19,10 @@ import { checkoutHolding, defaultCheckoutPath, factsOf, git, gitDirIdentity, lab
 import type { PaneInfo, SessionSnapshot, WorkspaceWorktreeInfo } from "../../../packages/protocol/runtime-api.ts";
 import type { WorktreeInfo } from "../../../packages/hc/worktree-info.ts";
 import type { HerdrWorkspaceWorktree } from "../../../packages/protocol/protocol.ts";
-import { AGENT_COMMANDS, AGENT_START_MS, alternateScreenAt, CHECKOUT_FACTS_MS, CHECKOUT_FACTS_WAIT_MS, CONSOLE_HOSTS, cwdOf, DRAFT_HOLD_MS, envOf, herdrCode, moveLabel, namesAgent, PAINT_CLEAR, PAINT_MS, PAINT_START, paintedScreen, paneIdOf, type PanePlaces, REMOTE_CHECKOUT_FACTS_MS, shellName, startLine, startShellOf, windowsProgram } from "./core-wire-parts.ts";
+import { lostAtHc, AGENT_COMMANDS, AGENT_START_MS, alternateScreenAt, CHECKOUT_FACTS_MS, CHECKOUT_FACTS_WAIT_MS, CONSOLE_HOSTS, cwdOf, DRAFT_HOLD_MS, envOf, herdrCode, moveLabel, namesAgent, PAINT_CLEAR, PAINT_MS, PAINT_START, paintedScreen, paneIdOf, type PanePlaces, REMOTE_CHECKOUT_FACTS_MS, shellName, startLine, startShellOf, windowsProgram } from "./core-wire-parts.ts";
 import type { AdapterOptions } from "./core-wire.ts";
 
 interface Request { method: string; params: Record<string, unknown>; handOff?: HandOff | undefined }
-
-/**
- * Whether a failed hc request leaves what it asked hc to type unknown: the line ended or the request timed out here
- * after it was sent. hc's own answer (HcReplyError), its cancel included, and a cancel before sending are known.
- */
-const lostAtHc = (error: unknown): boolean => error instanceof HcError && !(error instanceof HcReplyError) && error.kind !== "cancelled";
 type Reply = { result: unknown } | { error: { code: string; message: string } };
 
 export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (live: ReadonlySet<string>) => void, options: AdapterOptions, layoutChanged: () => void, places: PanePlaces, sessionOf?: SessionOf): (request: Request) => Promise<Reply> {
@@ -223,15 +217,21 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     const admission = await hand.admit();
     let lost = false;
     let handed = false;
+    // the line to hc ended under this stream: its close then settles without hc having taken it
+    let lineLost = false;
     try {
       const record = await terminal(paneId);
-      const { result, channel } = await hc.open("terminal.attach", { terminal: paneId, cols: record.cols, rows: record.rows }, { onData: () => {}, onClose: () => {} });
+      const { result, channel } = await hc.open("terminal.attach", { terminal: paneId, cols: record.cols, rows: record.rows }, {
+        onData: () => {},
+        onClose: (reason) => { if (reason?.["reason"] === "connection_lost") lineLost = true; },
+      });
       // resized since it was looked up: type at the size it has now
       const now = result.terminal;
       if (now && (now.cols !== record.cols || now.rows !== record.rows)) channel.resize(now.cols, now.rows);
       handOverAs(admission, () => automatic ? channel.writeAutomatic(bytes) : channel.write(bytes));
       handed = true;
       await channel.close();
+      if (lineLost) throw new HcError("closed", `the line to hc ended before it took the typing into ${paneId}`);
     } catch (error) {
       // the bytes went and the line was lost before hc took the close behind them: they may still be typed
       lost = handed && lostAtHc(error);
