@@ -14,7 +14,7 @@ export const ownWrite = (writer: Writer, connection: string): boolean => writer.
 
 export interface LeaseClock { now(): number; after(ms: number, run: () => void): () => void }
 
-const realClock: LeaseClock = {
+export const realClock: LeaseClock = {
   now: () => performance.now(),
   after: (ms, run) => { const timer = setTimeout(run, ms); timer.unref?.(); return () => clearTimeout(timer); },
 };
@@ -193,10 +193,23 @@ export class TypingLeases {
     this.retireHolder(paneId);
   }
 
-  /** A fresh attach of the pane is ready: what an earlier write of unknown outcome might still do no longer counts. */
+  /**
+   * Bytes reached the pane without passing this gate (an Ovis TUI's write whose admission went unanswered): its outcome
+   * is unknown until a fresh attach. Its holder is told at once (its guesses end) and never renewed, and no lease is granted.
+   */
+  unknown(paneId: string): void {
+    this.gate(paneId).unsure = true;
+    this.retireHolder(paneId);
+  }
+
+  /**
+   * A fresh attach of the pane is ready: what an earlier write of unknown outcome might still do no longer counts. Not
+   * while an Ovis TUI's write is admitted here: the TUI writes on an hc channel of its own, which this attach did not replace.
+   */
   fresh(paneId: string): void {
     const gate = this.gates.get(paneId);
     if (gate === undefined) return;
+    if ([...gate.passes].some((pass) => pass.writer.kind === "screen")) return;
     gate.unsure = false;
     this.tidy(paneId, gate);
   }

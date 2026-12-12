@@ -5,6 +5,7 @@ import type { ProbeResult } from "../host/index.ts";
 import { displayAfter, displayFacts, type Reply } from "../host/probe.ts";
 import { type Deadlines, NO_DEADLINES, setDeadline } from "../model/deadlines.ts";
 import type { LinkNotice } from "./link.ts";
+import { UNGATED, type WriteGate } from "./write-gate.ts";
 import { type InputResult, isRecord, Pane, type PaneInput, type PaneNotice, type Panes, type PanesOptions, type PaneView, recordOf, type ShownPane, sizeOf, type TerminalRecord } from "./pane.ts";
 
 export const PAINT_DEADLINE = "paint";
@@ -13,7 +14,7 @@ export const FAILURE_DEADLINE = "failure";
 
 export class PaneSet implements Panes {
   readonly records = new Map<string, TerminalRecord>();
-  readonly options: PanesOptions & { createEmulator: NonNullable<PanesOptions["createEmulator"]> };
+  readonly options: PanesOptions & { createEmulator: NonNullable<PanesOptions["createEmulator"]>; gate: WriteGate };
   display: Display | undefined;
   private readonly panes = new Map<string, Pane>();
   private target: string | null = null;
@@ -28,7 +29,7 @@ export class PaneSet implements Panes {
   private closed = false;
 
   constructor(options: PanesOptions) {
-    this.options = { ...options, createEmulator: options.createEmulator ?? createEmulator };
+    this.options = { ...options, createEmulator: options.createEmulator ?? createEmulator, gate: options.gate ?? UNGATED };
   }
 
   now(): number {
