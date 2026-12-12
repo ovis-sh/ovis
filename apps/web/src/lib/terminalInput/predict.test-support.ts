@@ -65,6 +65,8 @@ export interface PredictHarness {
    *  for, the rows read (one a decision), and the pane's lifetime (a reset, input this page did not type) */
   readonly state: {
     mode: PredictiveEcho; scrolledBack: boolean; closed: boolean; shared: boolean; frames: number; rowReads: number; lifetime: number;
+    /** the terminal has the keyboard's focus */
+    focused: boolean;
     /** input this page did not type, another client sizing the pane: the sole-viewer count where no lease is granted */
     typists: number;
     /** input this page sent outside its typing (an input row's Enter, the composer): ends a line with or without a lease */
@@ -86,7 +88,7 @@ export interface PredictHarness {
 export async function predictHarness({ cols = 40, rows = 6, mode = "always" as PredictiveEcho } = {}): Promise<PredictHarness> {
   const vt = await GhosttyVt.create(cols, rows);
   const clock = manualClock();
-  const state: PredictHarness["state"] = { mode, scrolledBack: false, closed: false, shared: false, frames: 0, rowReads: 0, lifetime: 0, typists: 0, untyped: 0, lease: null };
+  const state: PredictHarness["state"] = { mode, scrolledBack: false, closed: false, shared: false, frames: 0, rowReads: 0, lifetime: 0, focused: true, typists: 0, untyped: 0, lease: null };
   let received = 0;
   let parsed = 0;
   let editorEnds = 0;
@@ -117,6 +119,7 @@ export async function predictHarness({ cols = 40, rows = 6, mode = "always" as P
     untyped: () => state.untyped,
     lease: () => state.lease,
     lineEditorStarted: () => editorStarted,
+    focused: () => state.focused,
     shared: () => state.shared,
     mode: () => state.mode,
     requestFrame: () => { state.frames++; },

@@ -69,6 +69,7 @@ test("an erase still pending when the socket closes never sends its release on t
   const [first] = s.requests("a");
   s.receive({ type: "lease-grant", pane_id: "a", seq: 1, ttl_ms: 1_500, id: first! });
   s.leases.lease("a").typing();
+  s.leases.lease("a").echoed();
   s.clock.advance(1_000);
   expect(waiting.length).toBe(1);
   s.close();

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { LeaseClientFrame, LeaseServerFrame } from "../../../../../packages/protocol/typing-lease.ts";
 import { fakePage, manualClock } from "./predict.test-support.ts";
-import { SessionLeases, type TypingLease } from "./typingLease.ts";
+import { PROMPT_HOLD_MS, SessionLeases, type TypingLease } from "./typingLease.ts";
 
 const PANE = "p1";
 
@@ -94,6 +94,7 @@ describe("asking and holding", () => {
     const r = rig();
     r.lease.typing();
     r.grant(4);
+    r.lease.echoed();
     r.clock.advance(1_000);
     r.erased();
     r.lease.typing();
@@ -158,6 +159,7 @@ describe("asking and holding", () => {
     r.grant(6, 60_000);
     r.clock.advance(500);
     r.lease.typing();
+    r.lease.echoed();
     r.clock.advance(999);
     expect(r.losses).toEqual([]);
     r.clock.advance(1);
@@ -165,6 +167,85 @@ describe("asking and holding", () => {
     expect(r.sent.some((frame) => frame.type === "lease-release")).toBe(false);
     r.erased();
     expect(r.sent.at(-1)).toEqual({ type: "lease-release", pane_id: PANE, seq: 6 });
+  });
+});
+
+describe("kept while the pane still needs it: a slow echo, a prompt (step 4)", () => {
+  test("a key's echo still due keeps the lease past the idle window, renewed in time with no key; the idle window then counts from the echo", () => {
+    const r = rig();
+    r.lease.typing();
+    r.clock.advance(100);
+    // asked at 0 and answered at 100: it lasts to 1500, and is renewed at 1500 - max(750, 2 * 100) = 750
+    r.grant(3);
+    r.clock.advance(650);
+    expect(new Set(r.requests()).size).toBe(2);
+    r.clock.advance(100);
+    r.grant(3);
+    // 1200: a second after the key, its echo still due
+    r.clock.advance(350);
+    expect([r.lease.held(), r.losses, r.sent.some((frame) => frame.type === "lease-release")]).toEqual([true, [], false]);
+    r.lease.echoed();
+    r.clock.advance(999);
+    expect(r.losses).toEqual([]);
+    r.clock.advance(1);
+    expect([r.lease.held(), r.losses.length]).toEqual([false, 1]);
+  });
+
+  test("an echo that never comes keeps it a grant's life after the key at most", () => {
+    const r = rig();
+    r.lease.typing();
+    r.grant(3, 60_000);
+    r.clock.advance(1_499);
+    expect(r.losses).toEqual([]);
+    r.clock.advance(1);
+    expect([r.lease.held(), r.losses.length]).toEqual([false, 1]);
+  });
+
+  test("a renewal leaves two round trips before the grant ends when that comes before half its life: at once, if already past", () => {
+    const r = rig();
+    r.lease.typing();
+    r.clock.advance(600);
+    // round trip 600: renewed at 1500 - max(750, 1200) = 300, already past
+    r.grant(3);
+    expect(new Set(r.requests()).size).toBe(2);
+    // the renewal asked at 600, answered at 900: it lasts to 2100, and the round trip is now 600 * 7/8 + 300/8 = 562.5, so
+    // it is renewed at 2100 - 1125 = 975, not at half its life (1350)
+    r.clock.advance(300);
+    r.grant(3);
+    r.clock.advance(74);
+    expect(new Set(r.requests()).size).toBe(2);
+    r.clock.advance(1);
+    expect(new Set(r.requests()).size).toBe(3);
+  });
+
+  test("a fresh prompt asks ahead of any key and keeps the lease for PROMPT_HOLD_MS, renewed in time; then it goes back", () => {
+    const r = rig();
+    r.lease.prompted();
+    expect(r.sent).toEqual([{ type: "lease-request", pane_id: PANE, id: expect.any(Number) }]);
+    r.grant(4);
+    let answered = r.lastId();
+    for (let at = 0; at < PROMPT_HOLD_MS - 100; at += 100) {
+      r.clock.advance(100);
+      if (r.lastId() !== answered) { answered = r.lastId(); r.grant(4); }
+      expect(r.lease.held()).toBe(true);
+    }
+    r.clock.advance(99);
+    expect(r.losses).toEqual([]);
+    r.clock.advance(1);
+    expect([r.lease.held(), r.losses.length]).toEqual([false, 1]);
+    r.erased();
+    expect(r.sent.at(-1)).toEqual({ type: "lease-release", pane_id: PANE, seq: 4 });
+  });
+
+  test("nothing wanted after a revoke: no renewal leaves by itself, and only a key or a prompt asks again", () => {
+    const r = rig();
+    r.lease.prompted();
+    r.grant(4);
+    r.receive({ type: "lease-revoke", pane_id: PANE, seq: 4 });
+    r.erased();
+    const before = r.sent.length;
+    r.clock.advance(PROMPT_HOLD_MS);
+    expect(r.sent.length).toBe(before);
   });
 });
 
@@ -187,6 +268,7 @@ describe("surrendering the permission invalidates what is still asked (round 2)"
   test("an initial request unanswered when typing stops grants nothing when its answer comes late", () => {
     const r = rig();
     r.lease.typing();
+    r.lease.echoed();
     const id = r.lastId();
     r.clock.advance(1_000);
     r.grant(2, 1_500, id);
@@ -303,6 +385,7 @@ describe("what drops the permission at once", () => {
     const r = rig();
     r.lease.typing();
     r.grant(5, 60_000);
+    r.lease.echoed();
     r.setPane("p2");
     expect(r.lease.held()).toBe(false);
     r.lease.typing();
