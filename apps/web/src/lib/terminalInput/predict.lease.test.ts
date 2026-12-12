@@ -24,7 +24,7 @@ async function leasedPrompt(ttl = 60_000) {
   h.server(PROMPT);
   h.frame();
   h.type("l");
-  expect(rig.sent).toEqual([{ type: "lease-request", pane_id: LEASE_PANE, id: 1 }]);
+  expect(rig.sent).toEqual([{ type: "lease-request", pane_id: LEASE_PANE, id: expect.any(Number) }]);
   expect(patchCells(h.frame().patch)).toEqual([]);
   h.clock.advance(50);
   rig.grant(1, ttl);
@@ -73,7 +73,7 @@ describe("the lease is the permission", () => {
     h.server(PROMPT);
     for (const key of "abcd") {
       h.type(key);
-      rig.lease.receive({ type: "lease-end", pane_id: LEASE_PANE, reason: "refused", id: rig.requested() });
+      rig.receive({ type: "lease-end", pane_id: LEASE_PANE, reason: "refused", id: rig.requested() });
       expect(patchCells(h.frame().patch)).toEqual([]);
       h.clock.advance(100);
       h.server(key);
@@ -81,13 +81,32 @@ describe("the lease is the permission", () => {
     }
   });
 
-  test("while it is held, another viewer and input this page did not type close nothing: the lease supersedes those gates", async () => {
+  test("while it is held, another viewer and another client sizing the pane close nothing: the lease supersedes those gates", async () => {
     const { h } = await leasedPrompt();
     h.state.shared = true;
     h.state.typists++;
     h.type("x");
     expect(patchCells(h.frame().patch)).toEqual(["1:3:x"]);
     expect(h.predictor.status()).toBe("active");
+  });
+
+  test("input this page sent outside typing (an input row's Enter) ends the line though the lease holds: the PC counts it as the holder's own", async () => {
+    const { h } = await leasedPrompt();
+    h.type("x");
+    expect(patchCells(h.frame().patch)).toEqual(["1:3:x"]);
+    h.state.untyped++;
+    expect(patchCells(h.frame().patch)).toEqual([]);
+    h.type("y");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+  });
+
+  test("a write the PC never saw that erases the confirmed part of the line (Backspace over `s`) erases the guesses in the frame that shows it", async () => {
+    const { h } = await leasedPrompt();
+    h.type("x");
+    expect(patchCells(h.frame().patch)).toEqual(["1:3:x"]);
+    h.server("\b \b");
+    const drawn = h.frame();
+    expect([drawn.rows[1], patchCells(drawn.patch), drawn.patch.cursor]).toEqual(["$", [], null]);
   });
 
   test("a PC that grants no lease (or a forwarder on the way that did not vouch for it) keeps today's gates", async () => {
@@ -120,7 +139,8 @@ describe("the lease is the permission", () => {
     const { h, rig } = await leasedPrompt(400);
     // at 200, half the grant went: this key renews, and the renewal goes unanswered
     h.type("x");
-    expect(rig.sent.at(-1)).toEqual({ type: "lease-request", pane_id: LEASE_PANE, id: 2 });
+    expect(rig.sent.at(-1)).toEqual({ type: "lease-request", pane_id: LEASE_PANE, id: expect.any(Number) });
+    expect(rig.requested()).not.toBe(rig.sent.flatMap((frame) => (frame.type === "lease-request" ? [frame.id] : []))[0]);
     expect(patchCells(h.frame().patch)).toEqual(["1:3:x"]);
     h.clock.skip(199);
     expect(patchCells(h.frame().patch)).toEqual(["1:3:x"]);
@@ -136,7 +156,7 @@ describe("revoke", () => {
     h.type("x");
     expect(patchCells(h.frame().patch)).toEqual(["1:3:x"]);
     const asked = h.state.frames;
-    rig.lease.receive({ type: "lease-revoke", pane_id: LEASE_PANE, seq: 1 });
+    rig.receive({ type: "lease-revoke", pane_id: LEASE_PANE, seq: 1 });
     expect(h.state.frames).toBe(asked + 1);
     const acks = () => rig.sent.filter((frame) => frame.type === "lease-ack");
     expect(patchCells(h.predictor.frame())).toEqual([]);
@@ -157,7 +177,7 @@ describe("revoke", () => {
     rig.grant(3);
     h.type("s");
     h.frame();
-    rig.lease.receive({ type: "lease-revoke", pane_id: LEASE_PANE, seq: 3 });
+    rig.receive({ type: "lease-revoke", pane_id: LEASE_PANE, seq: 3 });
     expect(rig.sent.at(-1)).toEqual({ type: "lease-ack", pane_id: LEASE_PANE, seq: 3 });
   });
 });

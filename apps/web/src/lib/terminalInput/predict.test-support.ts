@@ -7,8 +7,8 @@
 import { GhosttyVt } from "../ghostty/vt.ts";
 import type { ReadTimers } from "../secretScreen.ts";
 import { EchoPredictor, type PredictionPatch, type PredictiveEcho, type PredictLease, type PredictScreen } from "./predict.ts";
-import { TypingLease, type LeaseTimers } from "./typingLease.ts";
-import type { LeaseClientFrame } from "../../../../../packages/protocol/typing-lease.ts";
+import { SessionLeases, type LeaseTimers, type TypingLease } from "./typingLease.ts";
+import type { LeaseClientFrame, LeaseServerFrame } from "../../../../../packages/protocol/typing-lease.ts";
 
 /** bash's prompt as readline draws it: bracketed paste on while the line editor reads the line */
 export const PROMPT = "\x1b[?2004h$ ";
@@ -67,6 +67,8 @@ export interface PredictHarness {
     mode: PredictiveEcho; scrolledBack: boolean; closed: boolean; shared: boolean; frames: number; rowReads: number; lifetime: number;
     /** input this page did not type, another client sizing the pane: the sole-viewer count where no lease is granted */
     typists: number;
+    /** input this page sent outside its typing (an input row's Enter, the composer): ends a line with or without a lease */
+    untyped: number;
     /** the pane's typing lease, or null where the PC (or a forwarder on the way) grants none */
     lease: PredictLease | null;
   };
@@ -84,7 +86,7 @@ export interface PredictHarness {
 export async function predictHarness({ cols = 40, rows = 6, mode = "always" as PredictiveEcho } = {}): Promise<PredictHarness> {
   const vt = await GhosttyVt.create(cols, rows);
   const clock = manualClock();
-  const state: PredictHarness["state"] = { mode, scrolledBack: false, closed: false, shared: false, frames: 0, rowReads: 0, lifetime: 0, typists: 0, lease: null };
+  const state: PredictHarness["state"] = { mode, scrolledBack: false, closed: false, shared: false, frames: 0, rowReads: 0, lifetime: 0, typists: 0, untyped: 0, lease: null };
   let received = 0;
   let parsed = 0;
   let editorEnds = 0;
@@ -112,6 +114,7 @@ export async function predictHarness({ cols = 40, rows = 6, mode = "always" as P
     parsed: () => parsed,
     lifetime: () => state.lifetime,
     typists: () => state.typists,
+    untyped: () => state.untyped,
     lease: () => state.lease,
     lineEditorStarted: () => editorStarted,
     shared: () => state.shared,
@@ -205,22 +208,33 @@ export function fakePage(): { document: EventTarget & { visibilityState: Documen
 
 export const LEASE_PANE = "p1";
 
-/** The pane's typing lease wired to the harness's predictor as the mount wires it, its frames to the PC recorded. */
-export function leaseRig(h: PredictHarness): { lease: TypingLease; sent: LeaseClientFrame[]; page: ReturnType<typeof fakePage>; requested(): number; grant(seq: number, ttl?: number): void } {
+/**
+ * The pane's typing lease wired to the harness's predictor as the mount wires it (a connection's SessionLeases, the
+ * predictor drawing the pane), its frames to the PC recorded and frames from the PC handed in by `receive`.
+ */
+export function leaseRig(h: PredictHarness): {
+  lease: TypingLease; sent: LeaseClientFrame[]; page: ReturnType<typeof fakePage>; requested(): number;
+  receive(frame: LeaseServerFrame): void; grant(seq: number, ttl?: number): void;
+} {
   const sent: LeaseClientFrame[] = [];
   const page = fakePage();
-  const lease = new TypingLease({
-    pane: () => LEASE_PANE,
+  let frames: (frame: LeaseServerFrame) => void = () => {};
+  const leases = new SessionLeases({
     send: (frame) => { sent.push(frame); return true; },
-    lost: (then) => h.predictor.lose(then),
+    listen: (onFrame) => { frames = onFrame; return () => {}; },
   }, h.clock.timers, page);
+  leases.attach({ pane: () => LEASE_PANE, lose: (then) => h.predictor.lose(then) });
+  const lease = leases.lease(LEASE_PANE);
   h.state.lease = lease;
   const requested = (): number => {
     const last = sent.filter((frame) => frame.type === "lease-request").at(-1);
     if (last?.type !== "lease-request" || last.id === undefined) throw new Error("no lease-request was sent");
     return last.id;
   };
-  return { lease, sent, page, requested, grant: (seq, ttl = 1_500) => lease.receive({ type: "lease-grant", pane_id: LEASE_PANE, seq, ttl_ms: ttl, id: requested() }) };
+  return {
+    lease, sent, page, requested, receive: (frame) => frames(frame),
+    grant: (seq, ttl = 1_500) => frames({ type: "lease-grant", pane_id: LEASE_PANE, seq, ttl_ms: ttl, id: requested() }),
+  };
 }
 
 /** the cells a patch draws, as `y:x:text` strings, row by row */

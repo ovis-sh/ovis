@@ -1,7 +1,19 @@
 import { describe, expect, it } from "bun:test";
 import { act } from "react";
 import { manualClock } from "./terminalInput/predict.test-support.ts";
+import { sessionLeases } from "./terminalInput/typingLease.ts";
+import type { HerdrSocket } from "./ws.ts";
 import { PANE, terminalMountHarness } from "./useTerminalMount.fixture.ts";
+
+const P2 = "w1:p2";
+
+/** another pane's terminal on the same connection (a cached one PaneCanvas keeps mounted), its guess on screen until told */
+function siblingPane(socket: HerdrSocket) {
+  const waiting: ((() => void) | undefined)[] = [];
+  const leases = sessionLeases(socket);
+  const detach = leases.attach({ pane: () => P2, lose: (then) => { waiting.push(then); } });
+  return { lease: leases.lease(P2), erased: () => { for (const then of waiting.splice(0)) then?.(); }, detach };
+}
 
 describe("typing drawn ahead of its echo under the PC's typing lease", () => {
   const { mountTerminal, flushRaf } = terminalMountHarness();
@@ -41,11 +53,48 @@ describe("typing drawn ahead of its echo under the PC's typing lease", () => {
     expect([shown(), leaseFrames().at(-1)]).toEqual([[], { type: "lease-ack", pane_id: PANE, seq: 1 }]);
   });
 
-  it("output stamped as another writer's ends the epoch as it arrives, before it is parsed", async () => {
-    const { ws, shown } = await leasedLine();
-    await act(async () => { ws.receive({ type: "pty-data", pane_id: PANE, data: "q", writes: { through: 9, foreign: true } }); });
+  it("output stamped as another writer's ends the epoch as it arrives, though it echoes the guess, and the next key stays hidden", async () => {
+    const { term, ws, shown } = await leasedLine();
+    await act(async () => { ws.receive({ type: "pty-data", pane_id: PANE, data: "x", writes: { through: 9, foreign: true } }); });
     flushRaf();
     expect(shown()).toEqual([]);
+    await new Promise<void>((resolve) => term.write("", resolve));
+    term.input("y");
+    flushRaf();
+    expect(shown()).toEqual([]);
+  });
+
+  it("input this page sends outside its typing (an input row's Enter) ends the line though the lease holds", async () => {
+    const { term, deps, shown } = await leasedLine();
+    expect(deps.socketRef.current!.sendInput(PANE, "\r")).toBe(true);
+    term.input("y");
+    flushRaf();
+    expect(shown()).toEqual([]);
+  });
+
+  it("another pane's grant on the same connection is that pane's: this terminal never gives it back", async () => {
+    const { ws, deps, leaseFrames } = await leasedLine();
+    const sibling = siblingPane(deps.socketRef.current!);
+    sibling.lease.typing();
+    const asked = leaseFrames().filter((frame) => frame.type === "lease-request" && frame.pane_id === P2).at(-1);
+    expect(asked).toEqual({ type: "lease-request", pane_id: P2, id: expect.any(Number) });
+    await act(async () => { ws.receive({ type: "lease-grant", pane_id: P2, seq: 3, ttl_ms: 1_500, id: asked!.id }); });
+    expect([sibling.lease.held(), leaseFrames().filter((frame) => frame.type === "lease-release")]).toEqual([true, []]);
+    sibling.detach();
+  });
+
+  it("another pane's revoke waits for that pane's erase: this terminal never acks it, and keeps its own guess", async () => {
+    const { ws, deps, shown, leaseFrames } = await leasedLine();
+    const sibling = siblingPane(deps.socketRef.current!);
+    sibling.lease.typing();
+    const asked = leaseFrames().filter((frame) => frame.type === "lease-request" && frame.pane_id === P2).at(-1);
+    await act(async () => { ws.receive({ type: "lease-grant", pane_id: P2, seq: 3, ttl_ms: 1_500, id: asked?.id }); });
+    await act(async () => { ws.receive({ type: "lease-revoke", pane_id: P2, seq: 3 }); });
+    flushRaf();
+    expect([shown(), leaseFrames().filter((frame) => frame.type === "lease-ack")]).toEqual([["x"], []]);
+    sibling.erased();
+    expect(leaseFrames().filter((frame) => frame.type === "lease-ack")).toEqual([{ type: "lease-ack", pane_id: P2, seq: 3 }]);
+    sibling.detach();
   });
 
   it("output stamped unknown (no other writer recorded, the holder's own echo) ends nothing while the lease holds: the lease is the proof", async () => {

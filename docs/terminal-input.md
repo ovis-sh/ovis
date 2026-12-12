@@ -175,20 +175,26 @@ guess, and it drops the permission whenever that clock may not have run (the pag
 margin covers a client clock running at least 6/7 as fast as the PC's, not a stopped one.
 
 The page's side is `apps/web/src/lib/terminalInput/typingLease.ts`, used only where `typing-lease` and `input-ledger`
-both reach the page (`HerdrSocket.typingLease()`); elsewhere prediction keeps its own sole-viewer gates. The first key
-that could be guessed at a line editor's prompt asks for the lease, and a guess line starts only with a key sent while it
-is held, at a prompt drawn after any key that went unguessed. Keys renew it once half its time went, one request at a
-time, and a pause of a second gives it back. A revoke is acked, and a lease the page ends is given back, only after a
-frame without the guesses was drawn. Page hidden, frozen or hidden away, a clock jump, the connection lost or replaced,
-and another pane shown end the permission at once.
+both reach the page (`HerdrSocket.typingLease()`); elsewhere prediction keeps its own sole-viewer gates. One owner per
+connection (`SessionLeases`) reads its lease frames and routes each to the pane it names, with request ids unique across
+the page's panes, terminals and connections, so a terminal never answers another pane's grant or revoke; a revoke is
+acked, and a lease the page ends is given back, only once every terminal showing that pane drew a frame without its
+guesses. The first key that could be guessed at a line editor's prompt asks for the lease, and a guess line starts only
+with a key sent while it is held, at a prompt drawn after any key that went unguessed. Keys renew it once half its time
+went, one request at a time; a request unanswered for a grant's life is given up. Giving the permission up in any way
+(it ran out, a pause of a second, the page hidden, frozen or hidden away, a clock jump, the connection or its carrier
+lost, a revoke) forgets the request still open, so its late answer grants nothing, and nothing is asked again until the
+ack or release went. Input the page sends a pane outside its typing (an input row's Enter, the composer) ends the line
+too: the PC takes it as the holder's own, so the lease does not hold it back. A cell of the line's settled part that
+changes (a write the PC never saw) ends it like any guess the screen contradicts.
 
 Stamps only end guesses, and which stamp ends them follows what it says. A known `foreign` stamp ends the guess line as
 its frame arrives. An `unknown` stamp alone ends nothing while the lease holds: the server stamps `unknown` whenever no
 other writer was recorded in the range, the holder's own echo included (`InputLedger.stamp`), and under the lease no
 other Ovis writer's bytes go in before the guesses are erased, so the lease, not the stamp, is the proof. The other
 cases `unknown` covers end the line through their own signals: a replay carries `replay: true` and ends it at receipt;
-an attach that restarts sends `lease-end` (`ended`), then `input-ready` false, and its first paint comes on a new
-stream; a reconnect is a new connection with no lease; and for a pane whose ledger record is missing or evicted, every
+an attach that restarts sends `lease-end` (`ended`), then `input-ready` false, which end the line before its new paint
+(that paint carries no mark of its own yet, so a prompt inside it still counts as one); a reconnect is a new connection with no lease; and for a pane whose ledger record is missing or evicted, every
 Ovis write is still held at the gate while the lease holds (and the fence covers a predecessor's grants). This amends the design's rule that any `foreign` or
 `unknown` frame ends a line, which would end every line at its own first echo.
 

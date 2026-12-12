@@ -60,13 +60,15 @@ export interface TerminalInputHost {
   lineEditorEnds?(): number;
   // Output frames of the pane: the last one's receive number, and the highest one parsed; a count that moves when the
   // screen is a new one; the last live frame that turned bracketed paste on. The pane's typing lease where the PC grants
-  // it; where it does not, another device viewing the pane and a count that moves when another may have typed.
+  // it; where it does not, another device viewing the pane and a count that moves when another client sized it. A count
+  // that moves when this page sent input that was not its typing, read with or without a lease.
   outputReceived?(): number;
   outputParsed?(): number;
   predictionLifetime?(): number;
   predictionLease?(): PredictLease | null;
   predictionShared?(): boolean;
   predictionTypists?(): number;
+  predictionUntyped?(): number;
   lineEditorStarted?(): number;
   hasSelection?(): boolean;
   selectionText?(): string;
@@ -172,6 +174,7 @@ export class TerminalInput {
       shared: () => host.predictionShared?.() ?? false,
       lineEditorStarted: () => host.lineEditorStarted?.() ?? 0,
       typists: () => host.predictionTypists?.() ?? 0,
+      untyped: () => host.predictionUntyped?.() ?? 0,
       lease: () => host.predictionLease?.() ?? null,
       open: () => (host.predictionOpen?.() ?? false) && !(host.secretUp?.() ?? false) && !this._composition.isComposing,
       mode: () => host.predictiveEcho?.() ?? "off",
@@ -291,7 +294,7 @@ export class TerminalInput {
   public dispose(): void {
     if (this.listeners.signal.aborted) return;
     this.listeners.abort();
-    this.predictor.drop();
+    this.predictor.dispose();
     this.mouse.dispose();
     this._composition.reset();
     this._textKey = undefined;

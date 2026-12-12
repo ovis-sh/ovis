@@ -53,8 +53,11 @@ export interface PredictScreen {
   lifetime(): number;
   /** without a lease: another device may be typing into the pane (it watches it, sizes it, or sent input this page did not type) */
   shared(): boolean;
-  /** without a lease: a count that moves when another may have typed (input this page did not type, another client sizing it) */
+  /** without a lease: a count that moves when another client sized the pane, who may type into it */
   typists(): number;
+  /** a count that moves when this page sent the pane input that was not its typing (an input row's Enter, the composer):
+   *  the PC takes it as this connection's own, so no lease holds it back, and it ends a line with or without one */
+  untyped(): number;
   /** the pane's typing lease where the PC grants it end to end; null where it does not */
   lease(): PredictLease | null;
   /** the receive number of the last live frame that turned bracketed paste on: a prompt the line editor drew anew */
@@ -129,6 +132,7 @@ interface Epoch {
   /** begun under the lease (its first key sent while held), or under the sole-viewer gates, counting `typists` from here */
   readonly leased: boolean;
   readonly typists: number;
+  readonly untyped: number;
   confirmed: boolean;
   edits: number;
   /** the guessed text from the anchor to the last column, the guessed cursor in it, and where the typed text ends
@@ -251,6 +255,13 @@ export class EchoPredictor {
     this.screen.requestFrame();
   }
 
+  /** the terminal goes and draws nothing more: what waited for its guesses to be erased goes now */
+  dispose(): void {
+    this.drop();
+    this.shown = false;
+    for (const then of this.afterErase.splice(0)) then();
+  }
+
   /** another pane: the round trip measured is that pane's too */
   reset(): void {
     this.drop();
@@ -264,10 +275,11 @@ export class EchoPredictor {
     if (this.state.kind === "suspended" && this.state.editorEnds !== this.screen.lineEditorEnds() && this.screen.lineEditor()) this.state = IDLE;
   }
 
-  /** the epoch's screen, and its permission: the lease it began under still held, or no other typist since it began */
+  /** the epoch's screen, no input of this page's but its typing since, and its permission: the lease it began under still
+   *  held, or no other typist since it began */
   private live(epoch: Epoch, lease: PredictLease | null): boolean {
-    return epoch.editorEnds === this.screen.lineEditorEnds() && epoch.lifetime === this.screen.lifetime() && epoch.leased === (lease !== null)
-      && (lease === null ? epoch.typists === this.screen.typists() : lease.held());
+    return epoch.editorEnds === this.screen.lineEditorEnds() && epoch.lifetime === this.screen.lifetime() && epoch.untyped === this.screen.untyped()
+      && epoch.leased === (lease !== null) && (lease === null ? epoch.typists === this.screen.typists() : lease.held());
   }
 
   private begin(lease: PredictLease | null): Epoch | null {
@@ -281,7 +293,7 @@ export class EchoPredictor {
     }
     const epoch: Epoch = {
       y: at.y, anchor: at.x, prompt: row.slice(0, at.x).map((cell) => cell.text || " ").join(""), editorEnds: this.screen.lineEditorEnds(), lifetime: this.screen.lifetime(),
-      leased: lease !== null, typists: this.screen.typists(), confirmed: false, edits: 0, line, cur: 0, end: knownEnd(line), guesses: new Map(), cursorExpires: null, cursorPending: false,
+      leased: lease !== null, typists: this.screen.typists(), untyped: this.screen.untyped(), confirmed: false, edits: 0, line, cur: 0, end: knownEnd(line), guesses: new Map(), cursorExpires: null, cursorPending: false,
     };
     this.state = { kind: "epoch", epoch };
     return epoch;
@@ -372,6 +384,10 @@ export class EchoPredictor {
         }
       } else if (!catching || expired) wrong = true;
     }
+    // the line left of its first guess still waiting is on the screen already: a cell there that changed (a write this page
+    // never saw, a Backspace typed elsewhere) contradicts the line
+    const settled = epoch.guesses.size > 0 ? Math.min(...epoch.guesses.keys()) : epoch.anchor + epoch.cur;
+    for (let x = epoch.anchor; x < settled; x++) if (textAt(row, x) !== epoch.line[x - epoch.anchor]) wrong = true;
     const cursorX = epoch.anchor + epoch.cur;
     if (epoch.cursorPending) {
       epoch.cursorExpires ??= now + expiry;

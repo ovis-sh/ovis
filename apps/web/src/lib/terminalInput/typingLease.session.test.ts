@@ -1,0 +1,54 @@
+import { expect, test } from "bun:test";
+import type { LeaseClientFrame, LeaseServerFrame } from "../../../../../packages/protocol/typing-lease.ts";
+import { fakePage, manualClock } from "./predict.test-support.ts";
+import { SessionLeases } from "./typingLease.ts";
+
+/** one connection's leases, its frames to the PC recorded, frames from the PC and its end (a close, a carrier lost) told by hand */
+function session() {
+  const clock = manualClock();
+  const sent: LeaseClientFrame[] = [];
+  let frames: (frame: LeaseServerFrame) => void = () => {};
+  let ended: () => void = () => {};
+  const leases = new SessionLeases({
+    send: (frame) => { sent.push(frame); return true; },
+    listen: (onFrame, onEnd) => { frames = onFrame; ended = onEnd; return () => { frames = () => {}; ended = () => {}; }; },
+  }, clock.timers, fakePage());
+  const requests = (pane: string) => sent.flatMap((frame) => (frame.type === "lease-request" && frame.pane_id === pane ? [frame.id] : []));
+  return { clock, sent, leases, requests, receive: (frame: LeaseServerFrame) => frames(frame), end: () => ended() };
+}
+
+test("request ids are unique across the connection's panes and across a terminal mounted again", () => {
+  const s = session();
+  s.leases.lease("a").typing();
+  s.leases.lease("b").typing();
+  const first = new SessionLeases({ send: (frame) => { s.sent.push(frame); return true; }, listen: () => () => {} }, s.clock.timers, fakePage());
+  first.lease("a").typing();
+  const ids = [...s.requests("a"), ...s.requests("b")];
+  expect(new Set(ids).size).toBe(3);
+});
+
+test("a carrier lost (or the socket closed) ends every pane's permission at once, and a request it left unanswered grants nothing", () => {
+  const s = session();
+  const losses: string[] = [];
+  s.leases.attach({ pane: () => "a", lose: (then) => { losses.push("a"); then?.(); } });
+  s.leases.lease("a").typing();
+  const [held] = s.requests("a");
+  s.receive({ type: "lease-grant", pane_id: "a", seq: 1, ttl_ms: 1_500, id: held! });
+  s.clock.advance(800);
+  s.leases.lease("a").typing();
+  const [, stranded] = s.requests("a");
+  s.end();
+  expect([s.leases.lease("a").held(), losses]).toEqual([false, ["a"]]);
+  // the carrier came back on the same socket: the next key asks anew, and the old answer never grants
+  s.leases.lease("a").typing();
+  expect(s.requests("a").length).toBe(3);
+  s.receive({ type: "lease-grant", pane_id: "a", seq: 1, ttl_ms: 1_500, id: stranded! });
+  expect(s.leases.lease("a").held()).toBe(false);
+});
+
+test("a frame for a pane nobody here asked for is answered as nobody holds it: a grant goes back, a revoke is acked at once", () => {
+  const s = session();
+  s.receive({ type: "lease-grant", pane_id: "z", seq: 4, ttl_ms: 1_500, id: 999_999 });
+  s.receive({ type: "lease-revoke", pane_id: "z", seq: 4 });
+  expect(s.sent).toEqual([{ type: "lease-release", pane_id: "z", seq: 4 }, { type: "lease-ack", pane_id: "z", seq: 4 }]);
+});

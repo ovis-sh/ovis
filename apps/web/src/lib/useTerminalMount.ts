@@ -41,7 +41,7 @@ import { createSessionListeners } from "./terminalSessionListeners.ts";
 import { createTouchSelection } from "./terminalTouchSelection.ts";
 import { createPresence } from "./terminalPresence.ts";
 import type { PredictiveEcho, PredictStatus } from "./terminalInput/predict.ts";
-import { pageLeaseTimers, TypingLease, type LeaseTimers } from "./terminalInput/typingLease.ts";
+import { sessionLeases, type LeaseTimers, type SessionLeases } from "./terminalInput/typingLease.ts";
 import { predictionStatus } from "./predictionStatus.ts";
 
 export type TerminalSelectionOffer = { pane: string; text: string; range: { start: number; end: number } | null; action?: "copy" };
@@ -228,13 +228,11 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (path !== null) openFileRef.current?.(path);
         else openLink(event, uri);
       };
-      // the pane's typing lease (terminalInput/typingLease.ts): asked for and renewed as keys are guessed, given back when
-      // idle, dropped when the connection goes; its frames come through the session listeners
-      const lease = new TypingLease({
-        pane: () => paneRef.current,
-        send: (frame) => socket.sendLease(frame),
-        lost: (then) => term.losePredictions(then),
-      }, deps.leaseTimers ?? pageLeaseTimers, { document, window });
+      // the connection's typing leases (terminalInput/typingLease.ts), one owner for every terminal on it: set once the
+      // connection is known, below
+      let leases: SessionLeases | null = null;
+      // input this page sent the pane that was not its typing (a line, the composer, a secret)
+      const untyped = (): number => (paneRef.current === null ? 0 : socket.inputCount(paneRef.current) - m.ownInputs);
       const termOptions = {
         convertEol: false,
         // a program's own DECSCUSR still changes the cursor
@@ -262,12 +260,14 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         predictionAllowed: () => !observeRef.current && !followRef.current && mirroredRef.current !== true && deps.agentRef.current === null
           && m.recoveringPane === null && draftHeldForRef.current !== paneRef.current,
         // a PC that grants the lease end to end: it alone permits guesses, and holds every other Ovis writer for them
-        predictionLease: () => (socket.typingLease() ? lease : null),
+        predictionLease: () => (leases !== null && paneRef.current !== null && socket.typingLease() ? leases.lease(paneRef.current) : null),
         // where it does not: another device views the pane, watching it, or sizing it in this tab's place
         predictionShared: () => observeRef.current || keepsCoreGrid()
           || (sharedGridRef.current !== null && (sharedGridRef.current.cols !== term.cols || sharedGridRef.current.rows !== term.rows)),
-        // and input this page did not type (a line, the composer, a secret) or another client sizing the pane
-        predictionTypists: () => m.foreignGrids + (paneRef.current === null ? 0 : socket.inputCount(paneRef.current) - m.ownInputs),
+        // and another client sizing the pane
+        predictionTypists: () => m.foreignGrids,
+        // with a lease or without: the PC takes input this page sent outside its typing as the holder's own
+        predictionUntyped: untyped,
         onPredictionStatus: (status: PredictStatus) => { if (activeRef.current) predictionStatus.set(status); },
       };
       const term = new GhosttyTerminal(termOptions);
@@ -322,7 +322,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       // The state and functions the parts made below share (lib/terminalMountContext.ts): this effect owns it, and a part
       // reaches a function declared further down through its forwarder here, at call time, as the closures here did.
       const m: TerminalMount = {
-        deps, host, term, fit, viewRef, holdPendingTextRef, lease,
+        deps, host, term, fit, viewRef, holdPendingTextRef,
         get fold() { return fold; },
         get session() { return session; },
         get socket() { return socket; },
@@ -543,6 +543,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const session = machineSessions?.get(machineId) ?? new MachineSession(machineId);
       const socket = session.socket;
       sessionRef.current = session;
+      leases = sessionLeases(socket, deps.leaseTimers);
+      const detachLease = leases.attach({ pane: () => paneRef.current, lose: (then) => term.losePredictions(then) });
       // On a herdr-core server (`terminal-history`) this terminal keeps the scrollback, as VS Code's does (the wheel scrolls it natively
       // unless the program reads the mouse, touch below), Settings' bytes of it; herdr's TUI keeps its own. Returns whether it changed.
       const syncHistory = (): boolean => {
@@ -742,7 +744,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         window.removeEventListener("online", onOnline);
         mouse.detachCopy();
         presence.detach();
-        lease.dispose();
+        detachLease();
         waitList.dispose();
         typeAheadRef.current = () => {};
         keyboardHoldsRef.current = () => false;

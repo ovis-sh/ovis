@@ -3,8 +3,8 @@ import { fc } from "../../../../../packages/protocol/property.test-helpers.ts";
 import type { LeaseClientFrame, LeaseServerFrame } from "../../../../../packages/protocol/typing-lease.ts";
 import type { Writer } from "../../../../host/terminal/input-ledger.ts";
 import { TypingLeases } from "../../../../host/terminal/typing-lease.ts";
-import { fakePage, LEASE_PANE, patchCells, predictHarness, PROMPT, readline, RUN, type Drawn, type PredictHarness } from "./predict.test-support.ts";
-import { TypingLease } from "./typingLease.ts";
+import { fakePage, LEASE_PANE, leaseRig, patchCells, predictHarness, PROMPT, readline, RUN, type Drawn, type PredictHarness } from "./predict.test-support.ts";
+import { SessionLeases } from "./typingLease.ts";
 
 /**
  * The browser and the PC that owns the pane, on one manual clock, with the link between them as two queues delivered
@@ -39,7 +39,16 @@ const actions: fc.Arbitrary<Action[]> = fc.array(fc.oneof(
 
 const take = <T,>(queue: T[], items: number): T[] => queue.splice(0, items);
 
-async function play(script: Action[]): Promise<void> {
+const K = (key: string): Action => ({ kind: "key", key });
+const U = (items: number): Action => ({ kind: "up", items });
+const D = (items: number): Action => ({ kind: "down", items });
+const W = (ms: number): Action => ({ kind: "wait", ms });
+const F: Action = { kind: "frame" };
+
+/** a prompt; "l" asks for the lease (that line given up); the grant; Enter to a new prompt; "s" confirmed there; "x" drawn */
+const LEASED_LINE: Action[] = [K("\r"), U(1), D(1), K("l"), U(2), D(2), K("\r"), U(1), D(1), K("s"), U(1), D(1), F, K("x"), F];
+
+async function play(script: Action[], seen: (drawn: Drawn) => void = () => {}): Promise<void> {
   const h: PredictHarness = await predictHarness({ cols: 40, rows: 6, mode: "always" });
   const clock = h.clock;
   const gate = new TypingLeases({
@@ -50,12 +59,13 @@ async function play(script: Action[]): Promise<void> {
   const up: Up[] = [];
   const down: Down[] = [];
   const page = fakePage();
-  const lease = new TypingLease({
-    pane: () => LEASE_PANE,
+  let leaseFrames: (frame: LeaseServerFrame) => void = () => {};
+  const leases = new SessionLeases({
     send: (frame) => { up.push({ kind: "lease", frame }); return true; },
-    lost: (then) => h.predictor.lose(then),
+    listen: (onFrame) => { leaseFrames = onFrame; return () => {}; },
   }, clock.timers, page);
-  h.state.lease = lease;
+  const detach = leases.attach({ pane: () => LEASE_PANE, lose: (then) => h.predictor.lose(then) });
+  h.state.lease = leases.lease(LEASE_PANE);
   const tell = (frame: LeaseServerFrame): void => { down.push({ kind: "lease", frame }); };
   /** the highest grant the PC gave before another writer's bytes last went in: until a later one reaches the page, no
    *  guess may be on its screen */
@@ -74,10 +84,11 @@ async function play(script: Action[]): Promise<void> {
   const receive = (item: Down): void => {
     if (item.kind === "output") { h.server(item.bytes); return; }
     if (item.frame.type === "lease-grant" && exposedBelow !== null && item.frame.seq > exposedBelow) exposedBelow = null;
-    lease.receive(item.frame);
+    leaseFrames(item.frame);
   };
   const frame = (): Drawn => {
     const drawn = h.frame();
+    seen(drawn);
     if (exposedBelow !== null) expect({ cells: patchCells(drawn.patch), cursor: drawn.patch.cursor }).toEqual({ cells: [], cursor: null });
     return drawn;
   };
@@ -115,13 +126,29 @@ async function play(script: Action[]): Promise<void> {
     const last = frame();
     expect({ rows: last.rows, cursor: last.cursor, patch: patchCells(last.patch) }).toEqual({ rows: h.screen(), cursor: h.vt.screenCursor(), patch: [] });
   } finally {
-    lease.dispose();
+    detach();
     h.dispose();
   }
 }
 
 test("with the lease, no frame draws a guess once another writer's bytes went into the pty, and the screen converges to the pane's", async () => {
-  await fc.assert(fc.asyncProperty(actions, play), { numRuns: 200 });
+  await fc.assert(fc.asyncProperty(actions, (script) => play(script)), { numRuns: 200 });
+});
+
+test("the same, every run starting from a confirmed line under the lease", async () => {
+  const drawn: Drawn[] = [];
+  await play(LEASED_LINE, (frame) => drawn.push(frame));
+  // the prefix's own second frame: what follows drains the link and lets every bound pass
+  expect(patchCells(drawn[1]!.patch)).toEqual(["2:3:x"]);
+  await fc.assert(fc.asyncProperty(actions, (script) => play([...LEASED_LINE, ...script])), { numRuns: 200 });
+});
+
+test("a renewal answered after the lease ran out and was given back grants nothing (the review's delayed renewal)", async () => {
+  await play([
+    K("\r"), U(1), D(1), K("l"), U(2), D(2), W(700), K("l"), U(1), D(1),
+    W(700), K("\r"), U(2), W(100), U(1), D(2), K("s"), U(1), D(1), F,
+    { kind: "foreign", key: "q" }, K("x"), F,
+  ]);
 });
 
 test("the interleavings reach the cases that matter: a guess drawn, a revoke acked, a foreign write let past on the bound", async () => {
@@ -131,13 +158,12 @@ test("the interleavings reach the cases that matter: a guess drawn, a revoke ack
   try {
     const clock = h.clock;
     const gate = new TypingLeases({ now: () => clock.now(), after: (ms, run) => { const timer = clock.timers.setTimeout(run, ms); return () => clock.timers.clearTimeout(timer); } });
-    const sent: LeaseClientFrame[] = [];
-    const lease = new TypingLease({ pane: () => LEASE_PANE, send: (frame) => { sent.push(frame); return true; }, lost: (then) => h.predictor.lose(then) }, clock.timers, fakePage());
-    h.state.lease = lease;
+    const rig = leaseRig(h);
+    const { lease, sent } = rig;
     const request = (): void => {
       const asked = sent.at(-1);
       if (asked?.type !== "lease-request") throw new Error("no request");
-      gate.request(LEASE_PANE, ME, (told) => lease.receive(told), asked.id);
+      gate.request(LEASE_PANE, ME, (told) => rig.receive(told), asked.id);
     };
     h.server(PROMPT);
     h.type("l");
@@ -171,7 +197,6 @@ test("the interleavings reach the cases that matter: a guess drawn, a revoke ack
     clock.advance(1);
     await Promise.resolve();
     seen.bound = late && !lease.held();
-    lease.dispose();
   } finally {
     h.dispose();
   }

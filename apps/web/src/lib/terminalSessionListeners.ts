@@ -46,8 +46,6 @@ export function createSessionListeners(m: TerminalMount) {
       }
       pendingScopeRef.current = session.scope;
       pendingEpochRef.current = session.epoch;
-      // a revoke for a pane no longer shown is acked too: the PC holds another writer until it is
-      if (message.type === "lease-grant" || message.type === "lease-revoke" || message.type === "lease-end") { m.lease.receive(message); return; }
       if ("pane_id" in message && message.pane_id !== undefined && message.pane_id !== paneRef.current) return;
       if ((message.type === "features" || message.type === "snapshot") && syncHistory() && inUse()) refit();
       if ((message.type === "features" || message.type === "snapshot") && paneRef.current !== null && secretRef.current !== null) showSecret(paneRef.current, secretRef.current);
@@ -333,8 +331,6 @@ export function createSessionListeners(m: TerminalMount) {
     // an input frame left for the pane: the next frame tells whether it was this page's typing, and erases a guess if not
     offInput = socket.onInputSent((pane) => { if (pane === paneRef.current) term.refresh(); });
     offDisconnect = session.onDisconnect(() => {
-      // a reconnect is a new connection with no lease: none is assumed to survive
-      m.lease.drop();
       // the screen still shows what was parsed: its prompt decides what is kept of the typing the connection lost and
       // of what is typed while it is down. A watched prompt is asked for before retireOutput forgets which watched
       // frames were unread, and kept as the screen's prompt until the next connection's output is read

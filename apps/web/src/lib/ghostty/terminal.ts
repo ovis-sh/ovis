@@ -62,8 +62,10 @@ export interface GhosttyTerminalOptions {
   predictionLease?: () => PredictLease | null;
   /** where no lease is granted: another device views the pane (it may type into it) */
   predictionShared?: () => boolean;
-  /** where no lease is granted: a count the mount moves when input this page did not type left for the pane, or another client sized it */
+  /** where no lease is granted: a count the mount moves when another client sized the pane */
   predictionTypists?: () => number;
+  /** a count the mount moves when input this page did not type left for the pane (an input row's Enter, the composer) */
+  predictionUntyped?: () => number;
   /** why typing is drawn ahead of its echo or not, told at every frame (Settings shows the pane in use's) */
   onPredictionStatus?: (status: PredictStatus) => void;
 }
@@ -408,6 +410,7 @@ export class GhosttyTerminal {
       predictionLease: () => this.options.predictionLease?.() ?? null,
       predictionShared: () => this.options.predictionShared?.() ?? false,
       predictionTypists: () => this.options.predictionTypists?.() ?? 0,
+      predictionUntyped: () => this.options.predictionUntyped?.() ?? 0,
       lineEditorStarted: () => this.lineEditorStarted,
       macOptionClickForcesSelection: this.options.macOptionClickForcesSelection,
     });
@@ -797,7 +800,7 @@ export class GhosttyTerminal {
         if (this.inputLayer) this.inputLayer.disableStdin = this.options.disableStdin || this.broken;
         break;
       case "cursorBlink": case "cursorStyle": case "macOptionClickForcesSelection": case "secretUp":
-      case "predictiveEcho": case "predictiveEchoUnderline": case "predictionAllowed": case "predictionLease": case "predictionShared": case "predictionTypists": case "onPredictionStatus":
+      case "predictiveEcho": case "predictiveEchoUnderline": case "predictionAllowed": case "predictionLease": case "predictionShared": case "predictionTypists": case "predictionUntyped": case "onPredictionStatus":
       case "wordSeparator": break;
     }
   }
