@@ -273,9 +273,9 @@ function canonicalizeExistingOrNearest(path: string): string {
 
 function isNotFoundError(error: unknown): boolean {
   const err = error as NodeJS.ErrnoException | undefined;
-  if (err?.code === "ENOENT") return true;
+  if (err?.code === "ENOENT" || err?.code === "ENOTDIR") return true;
   const message = err?.message ?? "";
-  return /ENOENT|no such file|cannot find the (file|path)|0xc0000034|0xc000003a|0xc0000056/i.test(message);
+  return /ENOENT|ENOTDIR|no such file|cannot find the (file|path)|0xc0000034|0xc000003a|0xc0000056/i.test(message);
 }
 
 /**
@@ -395,7 +395,8 @@ function collectDirectoryIdentities(dirs: readonly string[], platform: NodeJS.Pl
  *
  * Fails CLOSED (`503 state_guard_unavailable`) if any existing state directory cannot be opened or
  * read completely (I/O error, permission error, or top-level entry sanity bound exceeded); only
- * missing paths (`ENOENT`) are skipped.
+ * missing paths (`ENOENT`/`ENOTDIR`), non-directory entries, and dangling symlinks/junctions are
+ * skipped.
  */
 export function collectStateFileIdentities(
   stateDirs: readonly string[],
@@ -489,21 +490,52 @@ export function collectStateFileIdentities(
       throw failGuard("Protected Ovis state directory could not be inspected.");
     }
     if (stateEntry === undefined) continue;
+
     let realState: string;
-    try {
-      realState = realpathSync(stateDir);
-    } catch (error) {
-      if (isNotFoundError(error)) continue;
-      throw failGuard("Protected Ovis state directory could not be resolved.");
+    if (stateEntry.isSymbolicLink()) {
+      let targetStat;
+      try {
+        targetStat = statSync(stateDir, { throwIfNoEntry: false });
+      } catch (error) {
+        if (isNotFoundError(error)) continue;
+        throw failGuard("Protected Ovis state directory could not be resolved.");
+      }
+      if (targetStat === undefined || !targetStat.isDirectory()) continue;
+      try {
+        realState = realpathSync(stateDir);
+      } catch (error) {
+        if (isNotFoundError(error)) continue;
+        throw failGuard("Protected Ovis state directory could not be resolved.");
+      }
+    } else {
+      if (!stateEntry.isDirectory()) continue;
+      if (platform === "win32") {
+        realState = stateDir;
+      } else {
+        try {
+          realState = realpathSync(stateDir);
+        } catch (error) {
+          if (isNotFoundError(error)) continue;
+          throw failGuard("Protected Ovis state directory could not be resolved.");
+        }
+      }
     }
+
     if (platform === "win32") {
       let held: Held | null = null;
       try {
         held = openDirectory(realState);
-        scanWindowsTopLevel(held, realState);
+        scanWindowsTopLevel(held, held.path() ?? realState);
       } catch (error) {
         if (error instanceof ScopedFileError) throw error;
         if (isNotFoundError(error)) continue;
+        let targetMissing = false;
+        try {
+          targetMissing = statSync(stateDir, { throwIfNoEntry: false }) === undefined;
+        } catch (statError) {
+          targetMissing = isNotFoundError(statError);
+        }
+        if (targetMissing) continue;
         throw failGuard("Protected Ovis state directory could not be opened for verification.");
       } finally {
         held?.close();

@@ -1448,4 +1448,110 @@ describe("scoped workspace file opener", () => {
       expect((posixErr as ScopedFileError).code).toBe("state_guard_unavailable");
     }
   });
+
+  it("skips a dangling symlink at a legacy/sibling stateDir while scanning live symlinked stateDirs and failing closed on unreadable stateDirs", async () => {
+    const base = tempDir("ovis-scoped-dangling-state-");
+    const activeStateDir = join(base, "active-state");
+    const realLegacyDir = join(base, "real-legacy-state");
+    const linkedLegacyDir = join(base, "linked-legacy-state");
+    const danglingLegacyDir = join(base, "dangling-legacy-state");
+    const vanishedDir = join(base, "vanished-during-open");
+    const homeDir = join(base, "home");
+    const wsDir = join(base, "ws");
+    for (const dir of [activeStateDir, realLegacyDir, vanishedDir, homeDir, wsDir]) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+    }
+    writeFileSync(join(activeStateDir, "devices.json"), "{}");
+    writeFileSync(join(realLegacyDir, "legacy-token.json"), "{}");
+    writeFileSync(join(wsDir, "hello.txt"), "hello-dangling-state");
+
+    symlinkSync(join(base, "does-not-exist-target"), danglingLegacyDir, "dir");
+    symlinkSync(realLegacyDir, linkedLegacyDir, "dir");
+
+    const activeHeld = openHeldDirectory(activeStateDir);
+    const legacyHeld = openHeldDirectory(realLegacyDir);
+    let activeDevicesId: string;
+    let legacyTokenId: string;
+    try {
+      activeDevicesId = activeHeld.statEntry("devices.json")!.identity;
+      legacyTokenId = legacyHeld.statEntry("legacy-token.json")!.identity;
+    } finally {
+      activeHeld.close();
+      legacyHeld.close();
+    }
+
+    // 1. Both POSIX and Windows scans skip a dangling symlink cleanly and still scan live symlinked stateDirs.
+    const openedWinDirs: string[] = [];
+    const winIds = collectStateFileIdentities([danglingLegacyDir, linkedLegacyDir, activeStateDir], "win32", 16_384, (dirPath) => {
+      openedWinDirs.push(dirPath);
+      return openHeldDirectory(dirPath);
+    });
+    expect(openedWinDirs.length).toBe(2);
+    expect(winIds.has(activeDevicesId)).toBe(true);
+    expect(winIds.has(legacyTokenId)).toBe(true);
+
+    const posixIds = collectStateFileIdentities([danglingLegacyDir, linkedLegacyDir, activeStateDir], "linux", 16_384);
+    expect(posixIds.has(activeDevicesId)).toBe(true);
+    expect(posixIds.has(legacyTokenId)).toBe(true);
+
+    // 2. On win32, if openDirectory rejects a reparse/vanished dir whose target is absent by statSync, it is skipped cleanly.
+    const winReparseIds = collectStateFileIdentities([vanishedDir, activeStateDir], "win32", 16_384, (dirPath) => {
+      if (dirPath === vanishedDir) {
+        rmSync(vanishedDir, { recursive: true, force: true });
+        throw new Error("not a plain entry");
+      }
+      return openHeldDirectory(dirPath);
+    });
+    expect(winReparseIds.has(activeDevicesId)).toBe(true);
+
+    // 3. End-to-end scopedRead succeeds when a dangling symlink sits at a sibling stateDir path.
+    const registry = new ScopedRootRegistry({
+      stateDir: activeStateDir,
+      siblingStateDirs: [danglingLegacyDir],
+      homeDir,
+      snapshot: async () => makeSnapshot([{ id: "ws-1", folder: wsDir }]),
+    });
+    cleanups.push(() => registry.stop());
+    const lease = await registry.acquire("ws-1");
+    try {
+      expect(Buffer.from(scopedRead(lease, "hello.txt").bytes).toString("utf8")).toBe("hello-dangling-state");
+    } finally {
+      lease.release();
+    }
+
+    // 4. Existing unreadable stateDir still fails closed (503 state_guard_unavailable) on both win32 and POSIX.
+    let winErr: unknown;
+    try {
+      collectStateFileIdentities([danglingLegacyDir, activeStateDir], "win32", 16_384, () => {
+        throw Object.assign(new Error("Access denied: 0xc0000022"), { code: "EACCES" });
+      });
+    } catch (error) {
+      winErr = error;
+    }
+    expect(winErr).toBeInstanceOf(ScopedFileError);
+    expect((winErr as ScopedFileError).status).toBe(503);
+    expect((winErr as ScopedFileError).code).toBe("state_guard_unavailable");
+
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      const unreadableStateDir = join(base, "unreadable-state-dangling");
+      mkdirSync(unreadableStateDir, { mode: 0o000 });
+      cleanups.push(() => {
+        try {
+          chmodSync(unreadableStateDir, 0o700);
+        } catch {
+          // ignore
+        }
+      });
+
+      let posixErr: unknown;
+      try {
+        collectStateFileIdentities([danglingLegacyDir, unreadableStateDir], process.platform, 16_384);
+      } catch (error) {
+        posixErr = error;
+      }
+      expect(posixErr).toBeInstanceOf(ScopedFileError);
+      expect((posixErr as ScopedFileError).status).toBe(503);
+      expect((posixErr as ScopedFileError).code).toBe("state_guard_unavailable");
+    }
+  });
 });
