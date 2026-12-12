@@ -209,16 +209,20 @@ const listenHost = (bind: string): string => bind.replace(/^\[(.*)\]$/, "$1");
 /**
  * A TCP listener on `bind`, on a port the system picks and this process holds from the start, that carries each connection
  * to the Unix socket at `path`: a shared connection's forward, whose port nothing else can take between being found free and
- * being listened on.
+ * being listened on. Each direction ends on its own, as ssh's channel does: one side's end of input ends the other's output once
+ * what it was sent has gone, so a request half-closed before its reply, or a reply its reader takes slowly, arrives whole. A
+ * pair is cut only on an error, or when the relay stops.
  */
 async function relayToSocket(bind: string, path: string): Promise<{ port: number; stop(): void }> {
   const sockets = new Set<Socket>();
-  const server = createServer((client) => {
-    const peer = connect({ path });
-    sockets.add(client).add(peer);
-    const end = () => { client.destroy(); peer.destroy(); sockets.delete(client); sockets.delete(peer); };
-    for (const side of [client, peer]) side.once("error", end).once("close", end);
-    client.pipe(peer).pipe(client);
+  const server = createServer({ allowHalfOpen: true }, (client) => {
+    const peer = connect({ path, allowHalfOpen: true });
+    for (const side of [client, peer]) { sockets.add(side); side.once("close", () => sockets.delete(side)); }
+    const cut = () => { client.destroy(); peer.destroy(); };
+    client.once("error", cut);
+    peer.once("error", cut);
+    client.pipe(peer);
+    peer.pipe(client);
   });
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, listenHost(bind), resolve); });
   return { port: (server.address() as AddressInfo).port, stop: () => { server.close(); for (const socket of sockets) socket.destroy(); } };
