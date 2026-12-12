@@ -589,4 +589,90 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     }
     expect(requests.length).toBe(beforeInvalid);
   });
+
+  it("encodes mid-UTF-8 slices and non-NUL invalid UTF-8 bytes as base64 while preserving valid multi-byte UTF-8", async () => {
+    const payloads: Record<string, { bytes: Uint8Array<ArrayBuffer>; size: number; truncated: string }> = {
+      "mid-utf8.txt": { bytes: new Uint8Array([0xc3]), size: 2, truncated: "1" },
+      "binary-no-nul.bin": { bytes: new Uint8Array([0xff, 0xfe]), size: 2, truncated: "0" },
+      "nul.bin": { bytes: new Uint8Array([0x41, 0x00, 0x42]), size: 3, truncated: "0" },
+      "multibyte.txt": { bytes: new TextEncoder().encode("café 한글"), size: 12, truncated: "0" },
+    };
+    const transport: OvisTransport = {
+      async fetch(path) {
+        const parsed = new URL(path, "http://127.0.0.1");
+        const relPath = parsed.searchParams.get("rel_path") ?? "";
+        const entry = payloads[relPath];
+        if (!entry) {
+          return new Response(JSON.stringify({ error: { code: "not_found", message: "missing" } }), { status: 404 });
+        }
+        return new Response(entry.bytes, {
+          status: 200,
+          headers: {
+            "content-type": "application/octet-stream",
+            "x-ovis-file-size": String(entry.size),
+            "x-ovis-offset": "0",
+            "x-ovis-truncated": entry.truncated,
+          },
+        });
+      },
+      openSocket() {
+        return new StubFapSocket();
+      },
+    };
+
+    await using client = createOvisClient({ transport });
+
+    const midUtf8 = await invokeSurface(
+      client,
+      "files.read",
+      { workspaceId: "ws-1", relPath: "mid-utf8.txt", offset: 0, maxBytes: 1 },
+      { readOnly: true },
+    );
+    expect(midUtf8).toMatchObject({
+      encoding: "base64",
+      content: "ww==",
+      bytesRead: 1,
+      size: 2,
+      truncated: true,
+    });
+
+    const binaryNoNul = await invokeSurface(
+      client,
+      "files.read",
+      { workspaceId: "ws-1", relPath: "binary-no-nul.bin" },
+      { readOnly: true },
+    );
+    expect(binaryNoNul).toMatchObject({
+      encoding: "base64",
+      content: "//4=",
+      bytesRead: 2,
+      truncated: false,
+    });
+
+    const withNul = await invokeSurface(
+      client,
+      "files.read",
+      { workspaceId: "ws-1", relPath: "nul.bin" },
+      { readOnly: true },
+    );
+    expect(withNul).toMatchObject({
+      encoding: "base64",
+      content: "QQBC",
+      bytesRead: 3,
+      truncated: false,
+    });
+
+    const validUtf8 = await invokeSurface(
+      client,
+      "files.read",
+      { workspaceId: "ws-1", relPath: "multibyte.txt" },
+      { readOnly: true },
+    );
+    expect(validUtf8).toMatchObject({
+      encoding: "utf8",
+      content: "café 한글",
+      bytesRead: 12,
+      truncated: false,
+    });
+  });
 });

@@ -1123,15 +1123,19 @@ export function scopedRead(root: BoundScopedRoot, relPath: string, options: Scop
     const toReadTotal = Math.min(limit, stat.size - offset);
     const out = Buffer.allocUnsafe(toReadTotal);
     let totalRead = 0;
+    let hitEof = false;
     while (totalRead < toReadTotal) {
       const chunk = Math.min(READ_CHUNK_BYTES, toReadTotal - totalRead);
       const got = leaf.read(out, totalRead, chunk, offset + totalRead);
-      if (got <= 0) break;
+      if (got <= 0) {
+        hitEof = true;
+        break;
+      }
       totalRead += got;
     }
 
-    let truncated = offset + totalRead < stat.size;
-    if (!truncated && totalRead === limit) {
+    let truncated = !hitEof && offset + totalRead < stat.size;
+    if (!hitEof && !truncated && totalRead === limit) {
       const probe = Buffer.allocUnsafe(1);
       if (leaf.read(probe, 0, 1, offset + totalRead) > 0) {
         truncated = true;

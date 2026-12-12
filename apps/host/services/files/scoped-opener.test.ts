@@ -205,6 +205,70 @@ describe("scoped workspace file opener", () => {
     }
   });
 
+  it("handles exact fileSize === maxBytes, exact EOF offset, maxBytes + 1 truncation, and held EOF probe cleanly", async () => {
+    const base = tempDir("ovis-scoped-eof-");
+    const stateDir = join(base, "state");
+    const homeDir = join(base, "home");
+    const wsDir = join(base, "repo");
+    mkdirSync(stateDir, { mode: 0o700 });
+    mkdirSync(homeDir, { mode: 0o700 });
+    mkdirSync(wsDir, { recursive: true });
+
+    writeFileSync(join(wsDir, "exact8.txt"), "12345678");
+    writeFileSync(join(wsDir, "nine9.txt"), "123456789");
+
+    const registry = new ScopedRootRegistry({
+      stateDir,
+      homeDir,
+      ownerServerId: () => "srv-eof",
+      snapshot: async () => makeSnapshot([{ id: "ws-1", folder: wsDir }]),
+    });
+    cleanups.push(() => registry.stop());
+
+    const lease = await registry.acquire("ws-1");
+    try {
+      // File size equals maxBytes: reads all 8 bytes and EOF probe returns truncated: false.
+      const exact = scopedRead(lease, "exact8.txt", { maxBytes: 8 });
+      expect(exact.size).toBe(8);
+      expect(exact.offset).toBe(0);
+      expect(Buffer.from(exact.bytes).toString("utf8")).toBe("12345678");
+      expect(exact.truncated).toBe(false);
+
+      // Offset read landing exactly on EOF also returns truncated: false.
+      const exactTail = scopedRead(lease, "exact8.txt", { offset: 4, maxBytes: 4 });
+      expect(exactTail.size).toBe(8);
+      expect(exactTail.offset).toBe(4);
+      expect(Buffer.from(exactTail.bytes).toString("utf8")).toBe("5678");
+      expect(exactTail.truncated).toBe(false);
+
+      // Read starting at exact EOF returns 0 bytes with truncated: false.
+      const atEof = scopedRead(lease, "exact8.txt", { offset: 8, maxBytes: 8 });
+      expect(atEof.size).toBe(8);
+      expect(atEof.offset).toBe(8);
+      expect(atEof.bytes.byteLength).toBe(0);
+      expect(atEof.truncated).toBe(false);
+
+      // File of maxBytes + 1 bytes returns maxBytes bytes with truncated: true.
+      const over = scopedRead(lease, "nine9.txt", { maxBytes: 8 });
+      expect(over.size).toBe(9);
+      expect(over.offset).toBe(0);
+      expect(Buffer.from(over.bytes).toString("utf8")).toBe("12345678");
+      expect(over.truncated).toBe(true);
+
+      // Direct held read at exact EOF and past EOF returns 0 without throwing on all platforms.
+      const opened = openRelativeFromHeld(lease, "exact8.txt");
+      try {
+        const probe = Buffer.alloc(1);
+        expect(opened.leaf.read(probe, 0, 1, 8)).toBe(0);
+        expect(opened.leaf.read(probe, 0, 1, 16)).toBe(0);
+      } finally {
+        opened.leaf.close();
+      }
+    } finally {
+      lease.release();
+    }
+  });
+
   it("refuses symlinks inside workspace pointing outside root or to stateDir/devices.json", async () => {
     const base = tempDir("ovis-scoped-symlink-");
     const stateDir = join(base, "state");

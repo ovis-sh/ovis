@@ -143,6 +143,7 @@ const OBJECT_ATTRIBUTES_SIZE = 48, UNICODE_STRING_SIZE = 16;
 const FILE_ATTRIBUTE_DIRECTORY = 0x10, FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
 const FILE_TYPE_DISK = 1;
 const INVALID_HANDLE_VALUE = -1n;
+const ERROR_HANDLE_EOF = 38;
 /** GetFinalPathNameByHandleW's room, in UTF-16 units: the longest path Windows has. */
 const FINAL_PATH_UNITS = 32_768;
 
@@ -153,6 +154,7 @@ const openKernel = () => dlopen(join(system32(), "kernel32.dll"), {
   GetFileInformationByHandleEx: { args: [FFIType.i64, FFIType.u32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
   GetFileType: { args: [FFIType.i64], returns: FFIType.u32 },
   GetFinalPathNameByHandleW: { args: [FFIType.i64, FFIType.ptr, FFIType.u32, FFIType.u32], returns: FFIType.u32 },
+  GetLastError: { args: [], returns: FFIType.u32 },
   ReadFile: { args: [FFIType.i64, FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
   CloseHandle: { args: [FFIType.i64], returns: FFIType.i32 },
 }).symbols;
@@ -255,6 +257,34 @@ function fullIdentity(handle: bigint): string | null {
 }
 
 /**
+ * Reads up to `length` bytes at `position` from a synchronous Windows file handle using OVERLAPPED.
+ * Reading at or past EOF returns `0` (matching POSIX `pread` / `readSync`) when `ReadFile` fails
+ * with `ERROR_HANDLE_EOF` (38); all other `ReadFile` failures still throw.
+ */
+export function readWindowsHandle(
+  kernel: {
+    ReadFile: (handle: bigint, buffer: Uint8Array, length: number, got: Uint8Array, overlapped: Uint8Array) => number;
+    GetLastError: () => number;
+  },
+  handle: bigint,
+  buffer: Buffer,
+  offset: number,
+  length: number,
+  position: number,
+): number {
+  // OVERLAPPED { Internal, InternalHigh, Offset, OffsetHigh, hEvent }: a synchronous handle reads there and returns when done
+  const overlapped = Buffer.alloc(32);
+  overlapped.writeUInt32LE(position % 2 ** 32, 16);
+  overlapped.writeUInt32LE(Math.floor(position / 2 ** 32), 20);
+  const got = Buffer.alloc(4);
+  if (kernel.ReadFile(handle, buffer.subarray(offset, offset + length), length, got, overlapped) === 0) {
+    if (kernel.GetLastError() === ERROR_HANDLE_EOF) return 0;
+    throw new Error("ReadFile failed");
+  }
+  return got.readUInt32LE(0);
+}
+
+/**
  * Windows: a handle opened on the link itself (FILE_FLAG_OPEN_REPARSE_POINT, FILE_OPEN_REPARSE_POINT),
  * refused when it is one (a junction, a symbolic link, any reparse point); an entry is opened by
  * NtCreateFile relative to the held directory's handle, and the handle is named by GetFinalPathNameByHandleW.
@@ -331,13 +361,7 @@ class WindowsHeld implements Held {
   }
 
   read(buffer: Buffer, offset: number, length: number, position: number): number {
-    // OVERLAPPED { Internal, InternalHigh, Offset, OffsetHigh, hEvent }: a synchronous handle reads there and returns when done
-    const overlapped = Buffer.alloc(32);
-    overlapped.writeUInt32LE(position % 2 ** 32, 16);
-    overlapped.writeUInt32LE(Math.floor(position / 2 ** 32), 20);
-    const got = Buffer.alloc(4);
-    if (windowsApi().kernel.ReadFile(this.handle, buffer.subarray(offset, offset + length), length, got, overlapped) === 0) throw new Error("ReadFile failed");
-    return got.readUInt32LE(0);
+    return readWindowsHandle(windowsApi().kernel, this.handle, buffer, offset, length, position);
   }
 
   close(): void { windowsApi().kernel.CloseHandle(this.handle); }

@@ -437,6 +437,18 @@ function readConfigValue(obj: Record<string, unknown>, key: string, toolName: st
 }
 
 
+function decodeSurfaceFileContent(bytes: Uint8Array): { encoding: "utf8" | "base64"; content: string } {
+  if (!bytes.includes(0)) {
+    try {
+      const content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      return { encoding: "utf8", content };
+    } catch {
+      // Invalid or mid-sequence UTF-8 must be returned as base64 rather than lossy replacement characters.
+    }
+  }
+  return { encoding: "base64", content: encodeBase64(bytes) };
+}
+
 /**
  * Validates and dispatches a declarative Ovis SDK tool invocation (for `ovis sdk` and `ovis mcp`).
  * Enforces `readOnly`, unknown tool names, unknown input keys, required arguments, and `machineId` scoping.
@@ -802,7 +814,7 @@ export async function invokeSurface(
         maxBytes: readNumber(args, "maxBytes", toolName),
         signal,
       });
-      const isBinary = result.bytes.includes(0);
+      const { encoding, content } = decodeSurfaceFileContent(result.bytes);
       return {
         workspaceId: result.workspaceId,
         relPath: result.relPath,
@@ -811,8 +823,8 @@ export async function invokeSurface(
         bytesRead: result.bytesRead,
         offset: result.offset,
         truncated: result.truncated,
-        encoding: isBinary ? "base64" : "utf8",
-        content: isBinary ? encodeBase64(result.bytes) : result.text(),
+        encoding,
+        content,
       };
     }
     case "files.search_conversation":
