@@ -585,6 +585,8 @@ export class SshConnection {
       };
     }
     const port = await unusedPort(bind);
+    // close() may have run while the port was found: it ended only the children it saw, so none may start after it
+    if (this.closed) throw new Error("SSH connection closed");
     const spec = `${bind}:${port}:${remoteHost}:${remotePort}`;
     const told = this.saysReady;
     if (requireReady && !told) throw new Error("This SSH client cannot confirm the port forward is listening");
