@@ -156,7 +156,7 @@ export class Connection {
 
   /**
    * The pane's own thread's model and effort as `thread/read` says them now, taken into its settings. A client the
-   * thread does not count as a subscriber hears no `thread/settings/updated`: on 0.171.0 a thread with no turn yet has no
+   * thread does not count as a subscriber hears no `thread/settings/updated`: on 0.171.0 and 0.177.3 a thread with no turn yet has no
    * rollout and refuses Ovis's thread/resume, so a change made from Ovis or from the TUI's /model reaches Ovis this way
    * only. Plan mode, which thread/read does not name, stays as last told. Nothing changes where the read fails, nor
    * where settings Codex told while the read was out are newer than its reply (as subscribe keeps them).
@@ -188,7 +188,7 @@ export class Connection {
 
   /**
    * A model or effort for the next turns of the pane's own thread `threadId`, as the TUI's /model sets it
-   * (`thread/settings/update`, measured on 0.171.0: it answers `{}` and tells its subscribers the new settings). It also
+   * (`thread/settings/update`, measured on 0.171.0 and 0.177.3: it answers `{}` and tells its subscribers the new settings). It also
    * holds for a turn the TUI starts itself. Only while that thread is the pane's and the only one loaded besides
    * subagents (a /resume or /new in the TUI loads another without telling Ovis which one it shows). `applied` once the
    * server took it, with the thread's settings read back after its answer (readSettings), `refused` on its error,
