@@ -545,7 +545,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (phase === "closed") return;
       if (typeof data === "string") throw new MuxProtocolError("protocol_error", "Expected binary mux frame");
       const bytes = new Uint8Array(data);
-      if (phase === "ready") { adapter.creditReceipt(bytes); mux?.receive(bytes); return; }
+      if (phase === "ready") { adapter.credit(bytes); mux?.receive(bytes); return; }
       const frame = decodeFrame(bytes);
       if (opensAll && phase === "welcome" && frame.type === FrameType.SESSION_ERROR && frame.payload.code === "unsupported_extension") throw new AccountOpenUnsupportedError();
       if (frame.type === FrameType.SESSION_ERROR) throw new MuxProtocolError(frame.payload.code, frame.payload.message, frame.payload.receipts, frame.payload.hold);
@@ -695,7 +695,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (answered) mux.receive(answered);
       if (challenge) mux.receive(challenge);
       mux.receive(bytes);
-      if (receipt) { adapter.creditReceipt(receipt); mux.receive(receipt); }
+      if (receipt) { adapter.credit(receipt); mux.receive(receipt); }
       mux.authenticate(admitted.device_id ?? frame.payload.device_id);
       phase = "ready";
       clearTimeout(deadline);

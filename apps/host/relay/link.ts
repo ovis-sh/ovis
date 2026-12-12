@@ -7,7 +7,6 @@ import type { SuiteRecord } from "../../../packages/crypto/suite-record.ts";
 import { PAIR_APPROVAL_MS } from "../../../packages/crypto/relay-pair-sas.ts";
 import { RelaySession } from "./session.ts";
 import { relayClock } from "./clock.ts";
-import type { RelaySocketHandlers } from "./virtual-socket.ts";
 import { appBuild } from "../services/updates/app-revision.ts";
 import { MIN_SUPPORTED_CLIENT_VERSION } from "./client-floor.ts";
 import { bytesToHex } from "@noble/hashes/utils.js";
@@ -93,7 +92,6 @@ function passNotice(value: unknown): RelayPassNotice | null {
 interface DataConnection {
   readonly socket: WebSocket;
   cancelTimeout: () => void;
-  readonly sockets: Set<Parameters<RelaySocketHandlers["open"]>[0]>;
   session?: RelaySession;
   cancelKeepalive?: () => void;
   /** Set once the client signed in or paired; until then the connection holds no session place. */
@@ -141,7 +139,11 @@ export class RelayLink {
     this.signedIn = options.sessions ?? new SignedInSessions(MAX_SESSIONS);
   }
 
-  get sessions(): number { return [...this.data.values()].filter((entry) => entry.deviceId && entry.session?.mux.active).length; }
+  /** The sessions whose last confirmed carrier came by this relay (RelaySession.carriedBy), held ones included. */
+  private readonly owned = new Set<RelaySession>();
+
+  /** The signed-in sessions this relay carries now, held ones apart. */
+  get sessions(): number { return [...this.owned].filter((session) => session.deviceId !== undefined && session.mux.active && !session.suspended).length; }
 
   start(): void { if (!this.stopped && !this.control) { this.armWake(); this.openControl(); } }
 
@@ -418,7 +420,7 @@ export class RelayLink {
       else if (entry.session?.pairing) entry.cancelTimeout = this.clock.setTimeout(deadline, PAIR_APPROVAL_MS);
       else retire();
     };
-    const entry: DataConnection = { socket, retire, sockets: new Set(), cancelTimeout: this.clock.setTimeout(deadline, 15_000) };
+    const entry: DataConnection = { socket, retire, cancelTimeout: this.clock.setTimeout(deadline, 15_000) };
     this.data.set(id, entry);
     // The relay refuses a client outright once 8 are answered, before this PC hears of it, so a room full
     // of clients that never sign in would turn everyone away. Keep a place free: the oldest client not
@@ -483,11 +485,11 @@ export class RelayLink {
             entry.cancelTimeout();
             entry.deviceId = deviceId;
           },
-          // confirmed here: the session is this connection's from now on, counted and named on this relay
+          // confirmed here: the session is carried by this relay from now on, counted and named on it
           adopted: (session) => {
-            if (this.data.get(id) !== entry) return;
-            entry.session = session;
+            session.carriedBy(this.owned);
             this.signedIn.moved(session.mux, "relay", this.options.relay);
+            if (this.stopped) session.shutdown("Relay stopped");
           },
         }),
       } : {},
@@ -495,7 +497,6 @@ export class RelayLink {
       if (channel === null) return;
       if (this.stopped || this.data.get(id) !== entry || !channel.isOpen()) { resumeKey?.fill(0); channel.close(); return; }
       secure = channel;
-      const handlers = this.options.services.core.socketHandlers;
       entry.session = new RelaySession({
         channel, services: this.options.services, port: this.options.port, serverId: this.options.identity.server_id,
         ...table && resumeKey ? { resumeTable: table, resumeKey } : {},
@@ -508,12 +509,9 @@ export class RelayLink {
         ...(this.options.relayHints ? { relayHints: this.options.relayHints } : {}),
         ...(this.options.directCarriers ? { directCarriers: this.options.directCarriers } : {}),
         ...(this.options.suiteRecord ? { suiteRecord: this.options.suiteRecord } : {}),
-        websocket: {
-          ...handlers,
-          open: (peer) => { entry.sockets.add(peer); return handlers.open(peer); },
-          close: (peer, code, reason) => { entry.sockets.delete(peer); handlers.close(peer, code, reason); },
-        },
+        websocket: this.options.services.core.socketHandlers,
       });
+      entry.session.carriedBy(this.owned);
     }).catch(() => retire());
   }
 
@@ -551,7 +549,7 @@ export class RelayLink {
     entry.deviceId = deviceId;
     const session = entry.session;
     const line = session ? { route: "relay" as const, relay: this.options.relay, since: Date.now(), mux: session.mux, suspended: () => session.suspended } : undefined;
-    const admission = this.signedIn.candidate(deviceId, () => entry.session?.close("resource_exhausted"), line);
+    const admission = this.signedIn.candidate(deviceId, () => session?.close("resource_exhausted"), line);
     entry.release = admission.release;
     entry.chosen = admission.chosen;
   }
@@ -566,18 +564,16 @@ export class RelayLink {
     this.endWarm();
     const control = this.control;
     this.control = undefined;
-    await Promise.all([...this.data.values()].map(async (entry) => {
+    // decided before anything is closed or awaited: every session last carried by this relay ends, held or live
+    const sessions = [...this.owned];
+    for (const session of sessions) session.shutdown("Relay stopped");
+    // their GOAWAY drains on their live carriers; then every connection goes. Each session gives its own place back as it ends
+    await Promise.all(sessions.map((session) => session.mux.flush()));
+    for (const entry of this.data.values()) {
       entry.cancelTimeout();
       entry.cancelKeepalive?.();
-      for (const socket of entry.sockets) socket.close(1001, "Relay stopped");
-      if (entry.session) {
-        await entry.session.mux.flush();
-        entry.session.mux.goAway("shutdown", 0);
-        await entry.session.mux.flush();
-      }
       entry.retire();
-      entry.release?.();
-    }));
+    }
     control?.close();
     this.data.clear();
   }

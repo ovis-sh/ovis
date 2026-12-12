@@ -254,8 +254,9 @@ test(`a waiting device's session whose carrier is lost while its last answer goe
   const key = await phone();
   const made = await pair(f, await f.tabCode(), key);
   if ("error" in made) throw new Error(`The pairing was refused: ${made.error}`);
-  const ended = deferred<void>();
-  const signed = await signIn(f, made.id, key, { clock: sessions, resumeTable: table, resumeKey: new Uint8Array(32).fill(7), onClose: () => ended.resolve() }, [E2EE_RESUME]);
+  const ended = deferred<string>();
+  let over = false;
+  const signed = await signIn(f, made.id, key, { clock: sessions, resumeTable: table, resumeKey: new Uint8Array(32).fill(7), onClose: (code) => { over = true; ended.resolve(code); } }, [E2EE_RESUME]);
   if ("error" in signed) throw new Error(`The sign-in was refused: ${signed.error}`);
   const row = signed.link;
   // a link whose body never comes; the stream makes the session one that is held for a resume
@@ -268,8 +269,10 @@ test(`a waiting device's session whose carrier is lost while its last answer goe
   // then its carrier goes: the session is held, and its own clock stands still
   row.channel.close();
   await bounded(suspended.promise);
-  sessions.advance(LEAVING_MS);
-  await bounded(ended.promise);
+  sessions.advance(LEAVING_MS - 1);
+  expect([over, table.size]).toEqual([false, 1]);
+  sessions.advance(1);
+  expect(await bounded(ended.promise)).toBe("auth_revoked");
   expect(table.size).toBe(0);
 });
 

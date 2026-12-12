@@ -103,6 +103,8 @@ export class RelaySession implements ResumeHost {
   private resumable = false;
   private registration: ResumeRegistration | undefined;
   private suspendedAtClose = false;
+  /** The sessions of the way in (a relay link, the direct carrier) this session's last confirmed carrier came by. */
+  private owner: Set<RelaySession> | undefined;
   /** The interval both ends switched to at HELLO (E2EE_REKEY): every resumed carrier keeps it. */
   rekeyEvery: number | undefined;
 
@@ -141,6 +143,8 @@ export class RelaySession implements ResumeHost {
       onEnding: () => this.forgetResume(),
       onClose: (error) => {
         this.forgetResume();
+        this.owner?.delete(this);
+        this.owner = undefined;
         this.adapter.end();
         // a session nobody ended, whose channel went away, is no error of this PC's: logged as `carrier_lost`, never as the
         // `internal_error` the mux stands in with for it (MuxEngine.carrierLost)
@@ -270,11 +274,26 @@ export class RelaySession implements ResumeHost {
   }
 
   /**
-   * This PC stops the way in the session runs on (direct connections turned off): the session leaves the resume table
-   * first, so the carrier's close that follows ends it instead of holding it, and the device is told to go.
+   * The way in that holds `sessions` carries this session now: its first carrier's, or the one a resume was confirmed
+   * on. It leaves the way in it was in at once, so that one no longer counts, closes or ends it. A held session stays
+   * with the way in of its last confirmed carrier until another is confirmed.
    */
-  shutdown(): void {
+  carriedBy(sessions: Set<RelaySession>): void {
+    this.owner?.delete(this);
+    this.owner = sessions;
+    sessions.add(this);
+  }
+
+  /**
+   * This PC stops the way in this session last ran on (direct connections turned off, the relay stopped), decided here
+   * before anything is closed or awaited: the session leaves the resume table first, so no close that follows and no
+   * resume elsewhere keeps it. A held one ends now; a live one's sockets are told `reason` and the device to go.
+   */
+  shutdown(reason: string): void {
+    const held = this.suspended;
     this.forgetResume();
+    if (held) { this.end(); return; }
+    for (const socket of this.sockets.values()) socket?.close(1001, reason);
     this.mux.goAway("shutdown", 0);
   }
 
@@ -296,7 +315,7 @@ export class RelaySession implements ResumeHost {
     const bytes = new Uint8Array(data);
     // a client that closes on purpose says so first: its session ends at the carrier's loss instead of waiting a window
     if (bytes[1] === FrameType.GOAWAY && this.resumable) this.forgetResume();
-    this.adapter.creditReceipt(bytes);
+    this.adapter.credit(bytes);
     this.mux.receive(bytes);
     for (const socket of this.sockets.values()) socket?.drain();
     if (this.mux.active) this.touch(bytes);

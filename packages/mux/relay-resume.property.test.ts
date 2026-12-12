@@ -133,7 +133,7 @@ it.each(Array.from({ length: 20 }, (_, seed) => seed + 1))("Receipt credit (prop
     const through = BigInt(Math.floor(random() * (Number(submitted) + (random() < 0.05 ? 3 : 1))));
     const before = end_.engine.stats.acknowledged;
     if (through > before && through <= submitted) advancing++;
-    if (end_.adapter.creditReceipt(receiptBytes(through))) credited++;
+    if (end_.adapter.credit(receiptBytes(through))) credited++;
     end_.engine.receive(receiptBytes(through));
   }
   expect(credited).toBe(advancing);

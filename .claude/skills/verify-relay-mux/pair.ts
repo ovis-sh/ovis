@@ -98,7 +98,7 @@ export class Pair {
   /** A counted record reaches the engine: a receipt that advances is credited first (session.ts receive, relay-channel.ts receive). */
   private engage(side: Side, bytes: Uint8Array): void {
     const port = this.ports[side];
-    port.adapter?.creditReceipt(bytes);
+    port.adapter?.credit(bytes);
     port.account.arriving(decodeFrame(bytes), this.app.streams(side));
     this.engines[side].receive(bytes);
   }

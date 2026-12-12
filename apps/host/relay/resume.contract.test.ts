@@ -2274,6 +2274,33 @@ describe("E-02 resume: Sol's final sign-off, the receive allowance at a resume",
     for (let n = 1; n <= LEFT + 100; n++) h.stream.send(`f${n}`);
     expect(await bounded(failed.promise, WAIT, "the PC's engine failing what came after the replay")).toBe("resource_exhausted");
   }, 30_000);
+
+  it("a replay allowance a lost proof left unused ends with that carrier: the next resume grants the same frames once, and what comes after them meets the normal limit", async () => {
+    const h = await setup();
+    h.print(1);
+    await h.line(1);
+    await h.quiet();
+    h.taps.at(-1)!.hold.toPc = true;
+    for (let n = 1; n <= 300; n++) h.stream.send(`c${n}`);
+    await bounded(h.channel.mux.flush(), WAIT, "the phone's sends");
+    spend(h.session.mux, LEFT);
+    await h.cut();
+    // the PC confirms and its proof never reaches the phone, which sends no replay; then that carrier is lost too
+    const confirmed = h.next("confirmed");
+    const lane = h.lane(h.attempt(), { setup: (tap) => { tap.swallow.toPhone = true; } });
+    await confirmed;
+    const again = h.next("suspended");
+    h.taps.at(-1)!.cut();
+    await again;
+    expect(await bounded(settle(lane), WAIT, "the first lane's end")).toBeInstanceOf(Error);
+    await bounded(h.lane(h.attempt()), WAIT, "the next resume");
+    await h.read("c300");
+    const failed = deferred<string>();
+    const fail = h.session.mux.fail.bind(h.session.mux);
+    h.session.mux.fail = (code, ...rest) => { failed.resolve(code); fail(code, ...rest); };
+    for (let n = 1; n <= LEFT + 100; n++) h.stream.send(`f${n}`);
+    expect(await bounded(failed.promise, WAIT, "the PC's engine failing what came after the replay")).toBe("resource_exhausted");
+  }, 30_000);
 });
 
 it("a phone that floods duplicate RECEIVED frames is failed by the normal limit: a receipt that acknowledges nothing new is charged", async () => {

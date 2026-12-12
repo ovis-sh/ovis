@@ -264,9 +264,22 @@ describe("the receive allowance at a resume", () => {
   it("takes exactly the frames a resume's counts grant on top of a spent allowance, and fails the next one", () => {
     const { adapter, engine } = spentEngine();
     adapter.grantReplay(5n);
-    // the proof or receipt and five replayed frames
-    for (let n = 0; n < 6; n++) engine.receive(receiptFrame(0n));
+    // the proof or receipt and five replayed frames, each paid by the replay as it reaches the engine
+    for (let n = 0; n < 6; n++) { adapter.credit(receiptFrame(0n)); engine.receive(receiptFrame(0n)); }
     expect(engine.active).toBe(true);
+    adapter.credit(receiptFrame(0n));
+    engine.receive(receiptFrame(0n));
+    expect(engine.active).toBe(false);
+  });
+
+  it("ends what is left of a replay's allowance with the carrier it came on: the next resume names its own, never the same frames twice", () => {
+    const { adapter, engine } = spentEngine();
+    adapter.grantReplay(5n);
+    // the receipt and one replayed frame came, then the carrier was lost
+    for (let n = 0; n < 2; n++) { adapter.credit(receiptFrame(0n)); engine.receive(receiptFrame(0n)); }
+    adapter.suspend();
+    adapter.resume(carrier(), 0n);
+    adapter.credit(receiptFrame(0n));
     engine.receive(receiptFrame(0n));
     expect(engine.active).toBe(false);
   });

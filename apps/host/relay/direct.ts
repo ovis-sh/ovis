@@ -33,7 +33,6 @@ import type { SuiteRecord } from "../../../packages/crypto/suite-record.ts";
 import { DirectMdnsAdvertiser } from "./mdns.ts";
 import { RelaySession } from "./session.ts";
 import { relayClock } from "./clock.ts";
-import type { RelaySocketHandlers } from "./virtual-socket.ts";
 import { appBuild } from "../services/updates/app-revision.ts";
 import { MIN_SUPPORTED_CLIENT_VERSION } from "./client-floor.ts";
 import type { DirectFirewall } from "../../../packages/protocol/protocol.ts";
@@ -153,7 +152,6 @@ interface Carrier {
   readonly socket: Bun.ServerWebSocket<SocketData>;
   readonly source: string;
   readonly transport: Transport;
-  readonly sockets: Set<Parameters<RelaySocketHandlers["open"]>[0]>;
   cancelTimeout: () => void;
   readonly order: number;
   /** when it opened, on the carrier's clock: a client gets GRACE_MS before a newer one may take its place */
@@ -212,6 +210,8 @@ export class DirectCarrier {
   private readonly connections = new Map<string, number>();
   private bound: { addresses: readonly string[]; port: number } | null = null;
   private readonly carriers = new Map<string, Carrier>();
+  /** The sessions whose last confirmed carrier came this way (RelaySession.carriedBy), held ones included. */
+  private readonly owned = new Set<RelaySession>();
   private stopped = false;
   private opened = 0;
   private cancelRefresh: (() => void) | undefined;
@@ -281,7 +281,8 @@ export class DirectCarrier {
 
   get port(): number | null { return this.bound?.port ?? null; }
 
-  get sessions(): number { return [...this.carriers.values()].filter((carrier) => carrier.deviceId && carrier.session?.mux.active).length; }
+  /** The signed-in sessions this way in carries now, held ones apart. */
+  get sessions(): number { return [...this.owned].filter((session) => session.deviceId !== undefined && session.mux.active && !session.suspended).length; }
 
   private bind(listed: readonly string[]): void {
     const addresses = [...new Set(listed)];
@@ -395,7 +396,7 @@ export class DirectCarrier {
     };
     const retire = (code?: number, reason = "Direct carrier retired"): void =>
       retireCarrier(transport, (closeCode, closeReason) => { if (closeCode === undefined) socket.close(); else socket.close(closeCode, closeReason); }, code, reason);
-    const carrier: Carrier = { socket, source, transport, retire, order: ++this.opened, openedAt: this.clock.now(), port: this.bound?.port, sockets: new Set(), cancelTimeout: this.clock.setTimeout(() => retire(), HANDSHAKE_MS) };
+    const carrier: Carrier = { socket, source, transport, retire, order: ++this.opened, openedAt: this.clock.now(), port: this.bound?.port, cancelTimeout: this.clock.setTimeout(() => retire(), HANDSHAKE_MS) };
     this.carriers.set(id, carrier);
     socket.send(JSON.stringify({ type: "assigned", connection_id: id }));
     const { identity, services } = this.options;
@@ -419,11 +420,11 @@ export class DirectCarrier {
             carrier.cancelTimeout();
             carrier.deviceId = deviceId;
           },
-          // confirmed here: the session is this carrier's from now on, counted, named on this route and ended with it
+          // confirmed here: the session is carried this way from now on, counted, named on this route and ended with it
           adopted: (session) => {
-            if (this.carriers.get(id) !== carrier) return;
-            carrier.session = session;
+            session.carriedBy(this.owned);
             this.signedIn.moved(session.mux, routeOf(carrier));
+            if (this.stopped) session.shutdown("Direct connections stopped");
           },
         }),
       } : {},
@@ -438,7 +439,6 @@ export class DirectCarrier {
         else retire();
       };
       carrier.cancelTimeout = this.clock.setTimeout(deadline, SIGN_IN_MS);
-      const handlers = services.core.socketHandlers;
       carrier.session = new RelaySession({
         channel, services, port: this.options.port, serverId: identity.server_id,
         serverVersion: this.options.serverVersion ?? appBuild.version(), minSupportedClient: this.options.minSupportedClient ?? MIN_SUPPORTED_CLIENT_VERSION,
@@ -449,12 +449,9 @@ export class DirectCarrier {
         ...(this.options.suiteRecord ? { suiteRecord: this.options.suiteRecord } : {}),
         onAuthenticated: (deviceId) => this.authenticated(id, carrier, deviceId),
         onChosen: () => carrier.chosen?.(),
-        websocket: {
-          ...handlers,
-          open: (peer) => { carrier.sockets.add(peer); return handlers.open(peer); },
-          close: (peer, code, reason) => { carrier.sockets.delete(peer); handlers.close(peer, code, reason); },
-        },
+        websocket: services.core.socketHandlers,
       });
+      carrier.session.carriedBy(this.owned);
     }).catch(() => retire());
   }
 
@@ -481,7 +478,7 @@ export class DirectCarrier {
     if (!inTailnet(carrier.source) && carrier.port !== undefined) this.provenPort = carrier.port;
     const session = carrier.session;
     const line = session ? { route: routeOf(carrier), since: Date.now(), mux: session.mux, suspended: () => session.suspended } : undefined;
-    const admission = this.signedIn.candidate(deviceId, () => carrier.session?.close("resource_exhausted"), line);
+    const admission = this.signedIn.candidate(deviceId, () => session?.close("resource_exhausted"), line);
     carrier.release = admission.release;
     carrier.chosen = admission.chosen;
   }
@@ -489,25 +486,22 @@ export class DirectCarrier {
   async stop(): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
+    // decided before anything is closed or awaited: every session last carried this way ends, whether it signed in here or
+    // a resume brought it here, held or live; none is held for a resume elsewhere. One a resume took elsewhere is not here
+    const sessions = [...this.owned];
+    for (const session of sessions) session.shutdown("Direct connections stopped");
     this.cancelRefresh?.();
     this.mdns?.stop();
     this.mdns = undefined;
     const listeners = this.listeners.splice(0);
     for (const listener of listeners) listener.stop(false);
     this.bound = null;
-    await Promise.all([...this.carriers.values()].map(async (carrier) => {
+    // their GOAWAY drains on their live carriers; then every carrier goes. Each session gives its own place back as it ends
+    await Promise.all(sessions.map((session) => session.mux.flush()));
+    for (const carrier of this.carriers.values()) {
       carrier.cancelTimeout();
-      for (const socket of carrier.sockets) socket.close(1001, "Direct connections stopped");
-      // a session on a direct carrier ends with direct connections, whether it signed in here or a resume brought it here:
-      // none is held for a resume over the relay
-      if (carrier.session) {
-        await carrier.session.mux.flush();
-        carrier.session.shutdown();
-        await carrier.session.mux.flush();
-      }
       carrier.retire();
-      carrier.release?.();
-    }));
+    }
     this.carriers.clear();
     for (const listener of listeners) listener.stop(true);
     void this.upstream?.stop(true);

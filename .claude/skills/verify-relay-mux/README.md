@@ -35,7 +35,9 @@ of a pump that submitted several frames.
 
 Each engine's `send` and clock are its end's `ResumeAdapter` (`packages/mux/relay-resume.ts`), wired as
 `apps/host/relay/session.ts` and `packages/mux/relay-channel.ts` wire them. Every record handed to an end goes
-through `inbound`, and then `creditReceipt`, before the engine. The steps the scenario adds, each one choice:
+through `inbound`, and then `credit`, before the engine: a record of a resume's replay, its first one included,
+is paid from the replay's own allowance that `grantReplay` opens and `suspend` ends. The steps the scenario adds,
+each one choice:
 
 * `cut carrier`: both FIFOs are emptied, and the carrier of each end swallows whatever is written to it
   later, as a dead socket does.
