@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.Rule;
 import org.junit.Test;
@@ -111,7 +112,7 @@ public class RegistryCheckTest {
     }
 
     /** The port of every registration the answer names (`D <json>`), in order: what the phone could pick from. */
-    private static List<Integer> ports(String answer) {
+    private static List<Integer> ports(String answer) throws JSONException {
         List<Integer> ports = new ArrayList<>();
         for (String line : answer.split("\n")) {
             if (line.startsWith("D ")) ports.add(new JSONObject(line.substring(2)).getInt("port"));
