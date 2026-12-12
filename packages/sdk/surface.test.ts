@@ -331,6 +331,7 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     const nulBytes = new Uint8Array([0x61, 0x00, 0x62]);
     const midUtf8Bytes = new TextEncoder().encode("한글").subarray(0, 2);
     const invalidUtf8Bytes = new Uint8Array([0xff, 0xfe, 0x80]);
+    const bomBytes = new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69]);
 
     const transport: OvisTransport = {
       async fetch(path) {
@@ -369,6 +370,9 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
         }
         if (path.includes("invalid-utf8.bin")) {
           return new Response(invalidUtf8Bytes, { status: 200, headers: { "content-type": "text/plain" } });
+        }
+        if (path.includes("bom.txt")) {
+          return new Response(bomBytes, { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
         }
         return new Response(utf8Text, { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
       },
@@ -427,6 +431,11 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       content: encodeBase64(invalidUtf8Bytes),
     });
 
+    // A leading UTF-8 BOM stays in the decoded text, so the bytes round-trip.
+    const bomRead = await invokeSurface(client, "files.read", { path: "/tmp/bom.txt" }) as { size: number; encoding: string; content: string };
+    expect(bomRead).toMatchObject({ size: bomBytes.byteLength, encoding: "utf8" });
+    expect(new TextEncoder().encode(bomRead.content)).toEqual(bomBytes);
+
     expect(seenPaths).toEqual([
       "/api/fs/stat?path=notes.txt&pane_id=w1%3Ap1",
       "/api/machines/pc-b/fs/stat?path=%2Frepo%2Fnotes.txt",
@@ -436,6 +445,7 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       "/api/machines/pc-b/fs/file?path=%2Fbin%2Fnul.bin",
       "/api/fs/file?path=%2Ftmp%2Fmid-utf8.bin",
       "/api/fs/file?path=%2Ftmp%2Finvalid-utf8.bin",
+      "/api/fs/file?path=%2Ftmp%2Fbom.txt",
     ]);
   });
 

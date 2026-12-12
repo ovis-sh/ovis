@@ -309,6 +309,36 @@ describe("createHttpTransport", () => {
     expect(pulls).toBeLessThanOrEqual(3);
   });
 
+  it("rejects files.read as aborted and cancels the body when the signal fires mid-stream on a transport that ignores it", async () => {
+    let cancelled = false;
+    let firstPull!: () => void;
+    const pulled = new Promise<void>((resolve) => { firstPull = resolve; });
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([65]));
+      },
+      pull() {
+        firstPull();
+        return new Promise<void>(() => {}); // the body never sends more
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }, { highWaterMark: 0 });
+    const transport: OvisTransport = {
+      // a custom transport that hands back the body without wiring the signal to it
+      fetch: async () => new Response(stream, { status: 200, headers: { "content-type": "text/plain" } }),
+      openSocket: () => new MockSocket(),
+    };
+    await using client = createOvisClient({ transport });
+    const controller = new AbortController();
+    const read = client.files.read({ path: "/slow.txt", signal: controller.signal });
+    await pulled;
+    controller.abort();
+    await expect(read).rejects.toMatchObject({ kind: "timeout", code: "aborted" });
+    expect(cancelled).toBe(true);
+  });
+
   it("routes passive terminals.list and workspaces.list to /api/session/passive and forwards AbortSignal", async () => {
     const calls: { path: string; signal: AbortSignal | null | undefined }[] = [];
     const transport: OvisTransport = {

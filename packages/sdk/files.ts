@@ -154,7 +154,24 @@ function fileTooLargeError(maxBytes: number): OvisError {
   });
 }
 
-async function readResponseBytesBounded(response: Response, maxBytes: number): Promise<Uint8Array> {
+function abortedReadError(cause: unknown): OvisError {
+  return new OvisError({ kind: "timeout", code: "aborted", message: "The request was aborted.", retryable: true, cause });
+}
+
+/**
+ * Reads at most `maxBytes` of the body. The abort signal is honoured here as well as by the
+ * transport: a custom transport may hand back a body that does not watch the signal, and an
+ * abort must never surface as a truncated success.
+ */
+async function readResponseBytesBounded(response: Response, maxBytes: number, signal?: AbortSignal): Promise<Uint8Array> {
+  if (signal?.aborted) {
+    try {
+      await response.body?.cancel();
+    } catch {
+      // ignore cancel failure
+    }
+    throw abortedReadError(signal.reason);
+  }
   const declared = response.headers.get("content-length");
   if (declared !== null) {
     const parsedLength = Number(declared);
@@ -179,10 +196,23 @@ async function readResponseBytesBounded(response: Response, maxBytes: number): P
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  let rejectAbort: ((error: OvisError) => void) | undefined;
+  const abortedRead = new Promise<never>((_resolve, reject) => {
+    rejectAbort = reject;
+  });
+  abortedRead.catch(() => {});
+  const onAbort = () => {
+    reader.cancel().catch(() => {});
+    rejectAbort?.(abortedReadError(signal?.reason));
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
     while (true) {
-      const step = await reader.read();
-      if (step.done) break;
+      const step = await Promise.race([reader.read(), abortedRead]);
+      if (step.done) {
+        if (signal?.aborted) throw abortedReadError(signal.reason);
+        break;
+      }
       const chunk = step.value;
       total += chunk.byteLength;
       if (total > maxBytes) {
@@ -196,7 +226,12 @@ async function readResponseBytesBounded(response: Response, maxBytes: number): P
       chunks.push(chunk);
     }
   } finally {
-    reader.releaseLock();
+    signal?.removeEventListener("abort", onAbort);
+    try {
+      reader.releaseLock();
+    } catch {
+      // a read still pending after an abort keeps the lock until the cancel settles
+    }
   }
 
   const combined = new Uint8Array(total);
@@ -266,7 +301,7 @@ export function createFilesApi(transport: OvisTransport, machineId?: string): Fi
       if (options.render === true) query.set("render", "1");
       const init: RequestInit = { method: "GET", ...(options.signal !== undefined ? { signal: options.signal } : {}) };
       const response = await transportFetch(transport, `${pathOf("/api/fs/file")}?${query.toString()}`, init);
-      const bytes = await readResponseBytesBounded(response, maxBytes);
+      const bytes = await readResponseBytesBounded(response, maxBytes, options.signal);
       const contentType = response.headers.get("content-type") ?? "application/octet-stream";
       let cachedText: string | undefined;
       return {

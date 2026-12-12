@@ -442,7 +442,8 @@ function decodeSurfaceFileRead(bytes: Uint8Array): { readonly encoding: "utf8" |
     try {
       return {
         encoding: "utf8",
-        content: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+        // ignoreBOM keeps a leading byte-order mark in the text, so the bytes round-trip
+        content: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
       };
     } catch {
       // Binary or truncated/invalid UTF-8 bytes must stay base64-encoded rather than mislabelled as utf8.

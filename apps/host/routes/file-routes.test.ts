@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createOvisClient } from "../../../packages/sdk/index.ts";
@@ -176,6 +176,7 @@ describe("file routes", () => {
 });
 
 describe("SDK files thin client against real host", () => {
+  const textSupported = platform() === "linux" || platform() === "darwin";
   let app: ReturnType<typeof createServer>;
   let stateDir: string;
   let paneDir: string;
@@ -246,6 +247,14 @@ describe("SDK files thin client against real host", () => {
         const absRead = await client.files.read({ path: outsideFile });
         expect(absRead.text()).toBe("outside secret\n");
 
+        if (!textSupported) {
+          // the host's text route is Linux and macOS only; elsewhere it refuses rather than guessing
+          await expect(client.files.text({ paneId: "w1:p1", path: "notes.txt" })).rejects.toMatchObject({
+            code: "unsupported_platform",
+            details: { status: 501 },
+          });
+          continue;
+        }
         const relText = await client.files.text({ paneId: "w1:p1", path: "notes.txt" });
         expect(relText).toMatchObject({
           path: realpathSync(insideFile),
