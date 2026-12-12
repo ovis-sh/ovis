@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { CipherState } from "../../../packages/crypto/vendor/paseo-e2ee/noise/cipher-state.ts";
 import { deriveServerId } from "../../../packages/crypto/relay-server-proof.ts";
-import { openRelayChannel, RelayResumeRefusedError } from "../../../packages/mux/relay-channel.ts";
+import { CLOSE_DRAIN_MS, openRelayChannel, RelayResumeRefusedError } from "../../../packages/mux/relay-channel.ts";
 import type { RelayChannel, RelaySocket } from "../../../packages/mux/relay-channel.ts";
 import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-device.ts";
 import { exportPublicKey, generateKeyPair, importPublicKey, MAX_CARRIER_BINARY_BYTES, openDaemonCarrier } from "../../../packages/mux/relay-e2ee.ts";
 import type { SecureChannel, Transport } from "../../../packages/mux/relay-e2ee.ts";
+import { MUX_FLIGHT } from "../../../packages/mux/relay-mux-engine.ts";
 import type { WsStream } from "../../../packages/mux/relay-mux-engine.ts";
 import { decodeFrame, E2EE_RESUME, FrameType, PC_CODE_ACCOUNT_ONLY } from "../../../packages/mux/relay-mux.ts";
 import { createHash } from "node:crypto";
@@ -21,7 +22,7 @@ import { nextResumeStep, RESUME_ANSWER_MS, RESUME_CONFIRM_MS, RESUME_MAX_FRAMES,
 import type { AttemptReport, ClientResumeAttempt, SuspensionUse } from "../../../packages/mux/relay-resume.ts";
 import { encodeResumeRequest, parseResumeRequest, ResumeCandidates, ResumeClient, RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION, ResumeTrafficKeys } from "../../../packages/crypto/resume-keys.ts";
 import { ResumeTable } from "./resume.ts";
-import { SEOUL_RELAY } from "../../../packages/protocol/relay-regions.ts";
+import { GLOBAL_RELAY, SEOUL_RELAY } from "../../../packages/protocol/relay-regions.ts";
 import { encodeFrame } from "../../../packages/mux/relay-mux.ts";
 import type { ResumeEvent } from "./resume.ts";
 import { RelaySession } from "./session.ts";
@@ -322,7 +323,10 @@ async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true, pane = fal
     }, () => {});
   };
 
+  /** Every address the phone opened a socket to, in order. */
+  const dialled: string[] = [];
   const socket = (url: string): RelaySocket => {
+    dialled.push(url);
     const plan = plans.shift() ?? {};
     const tap = new Tap(url.startsWith("ws://") ? "direct" : "relay", plan);
     plan.setup?.(tap);
@@ -353,7 +357,7 @@ async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true, pane = fal
   const harness = {
     /** Runs inside the phone's own handling of a lost carrier, in the task that lost it. */
     onLost: undefined as (() => void) | undefined,
-    fixture, device, offer, store, clock, table, events, sessions, taps, plans, channel, lines, lost, stream, socket, open,
+    fixture, device, offer, store, clock, table, events, sessions, taps, plans, channel, lines, lost, stream, socket, open, dialled,
     get session(): RelaySession { return sessions[0]!; },
     get wsOpens() { return wsOpens; },
     /** The first session closed. */
@@ -409,10 +413,10 @@ async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true, pane = fal
       return attempt;
     },
     /** A lane of `attempt`: the relay, or the direct carrier. */
-    lane(attempt: ClientResumeAttempt, plan: TapPlan & { direct?: boolean; race?: TapPlan; signal?: AbortSignal } = {}): Promise<RelayChannel> {
+    lane(attempt: ClientResumeAttempt, plan: TapPlan & { direct?: boolean; race?: TapPlan; signal?: AbortSignal; relay?: string } = {}): Promise<RelayChannel> {
       plans.push(plan);
       if (plan.race) plans.push(plan.race);
-      const lane = openRelayChannel(plan.race ? { ...offer, relay: SEOUL_RELAY } : offer,
+      const lane = openRelayChannel(plan.race ? { ...offer, relay: SEOUL_RELAY } : plan.relay ? { ...offer, relay: plan.relay } : offer,
         { store, socket, resume: attempt, ...plan.direct ? { direct: DIRECT } : {}, ...plan.race ? { race: true } : {}, ...plan.signal ? { signal: plan.signal } : {} });
       lane.catch(() => {});
       return lane;
@@ -1459,6 +1463,40 @@ describe("E-02 resume in the shared client: direct lanes and the attempt rule", 
     expect(h.table.size).toBe(0);
   });
 
+  it("Deliberate close behind a full control flight (E-12): the GOAWAY waits for its turn, and still goes before the socket closes", async () => {
+    const h = await setup();
+    h.print(1);
+    await h.line(1);
+    await h.quiet();
+    const engine = h.channel.mux as unknown as { controlFlight: number; kick(): void };
+    // every control byte the PC may hold unacknowledged is in flight: the GOAWAY does not fit, and the engine idles with it queued
+    engine.controlFlight = MUX_FLIGHT.control;
+    h.channel.close();
+    await bounded(h.channel.mux.flush(), WAIT, "the phone's engine idle, its GOAWAY queued");
+    expect(h.channel.mux.active).toBe(true);
+    engine.controlFlight = 0;
+    engine.kick();
+    await bounded(h.sessionClosed, WAIT, "the PC's session end");
+    expect(h.events.some((event) => event.type === "suspended")).toBe(false);
+    expect(h.table.size).toBe(0);
+  });
+
+  it("Deliberate close whose GOAWAY never gets its turn (E-12): the channel ends CLOSE_DRAIN_MS later, and the PC holds the session only for its window", async () => {
+    const h = await setup();
+    h.print(1);
+    await h.line(1);
+    await h.quiet();
+    (h.channel.mux as unknown as { controlFlight: number }).controlFlight = MUX_FLIGHT.control;
+    h.channel.close();
+    await bounded(h.channel.mux.flush(), WAIT, "the phone's engine idle, its GOAWAY queued");
+    h.clock.advance(CLOSE_DRAIN_MS - 1);
+    expect(h.channel.mux.active).toBe(true);
+    h.clock.advance(1);
+    expect(h.channel.mux.active).toBe(false);
+    expect(h.channel.carrierOpen).toBe(false);
+    expect(h.channel.resumable).toBe(false);
+  });
+
   it("Limits: 1000 bogus requests leave the table, the session's accepted generation and its carrier as they were", async () => {
     const h = await setup();
     await suspended(h);
@@ -1988,6 +2026,29 @@ describe("E-02 resume: the second Sol code review's findings", () => {
     await confirmed;
     expect(attempt.phase).toBe("provisional");
     expect(raced.map((tap) => tap.phone.readyState)).toEqual([3, 3]);
+  });
+
+  it("The caller's signal on the attempt's only lane (E-12): an abort after the lane took its place settles it as aborted, not as a missed resume", async () => {
+    const h = await setup();
+    await suspended(h);
+    const aborted = new AbortController();
+    const lane = h.lane(h.attempt(), { assigned: "manual", signal: aborted.signal });
+    aborted.abort();
+    const error = await bounded(settle(lane), WAIT, "the lane's end");
+    expect(error).toBeInstanceOf(DOMException);
+    expect((error as DOMException).name).toBe("AbortError");
+    expect(h.taps.at(-1)!.phone.readyState).toBe(3);
+  });
+
+  it("A lane that does not race (E-12): it dials the relay a fresh open would, one the PC still names, never one it dropped", async () => {
+    const h = await setup();
+    await suspended(h);
+    // the PC named only the global relay in its AUTH_OK; the offer still says Seoul
+    (h.channel.device as { relays?: readonly string[] }).relays = [GLOBAL_RELAY];
+    const dialled = h.dialled.length;
+    const lane = h.lane(h.attempt(), { relay: SEOUL_RELAY });
+    expect(await bounded(settle(lane), WAIT, "the resume")).toBe(h.channel);
+    expect(h.dialled.slice(dialled).map((url) => new URL(url).origin)).toEqual([GLOBAL_RELAY]);
   });
 
   it("H3 race and the caller's signal: a lane whose caller already aborted opens no relay socket", async () => {

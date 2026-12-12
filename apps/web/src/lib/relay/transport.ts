@@ -1485,9 +1485,9 @@ export class RelayTransport implements Transport {
     this.cancelRetry = undefined;
     this.endUpgrade();
     this.stopCarrierProbe();
-    this.abort.abort();
-    this.channel?.close();
+    this.channel?.close(); // says GOAWAY, which the abort below would cut short, and the PC would hold the session
     this.channel = undefined;
+    this.abort.abort();
     this.routeChanged();
     this.options.signal?.removeEventListener("abort", this.aborted);
     globalThis.removeEventListener?.("online", this.networkBack);

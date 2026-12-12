@@ -556,6 +556,16 @@ describe("E-02 through the web's RelayTransport", () => {
     expect([h.opened("e2ee_hello"), h.opened("e2ee_resume")]).toEqual([2, 1]);
   });
 
+  it("Deliberate close (E-12): the transport's close says GOAWAY before its carrier closes, and the PC ends the session instead of holding it for its window", async () => {
+    const h = await setup();
+    expect(h.table.size).toBe(1);
+    const live = h.live;
+    h.transport.close();
+    await until(() => !live.open, "the carrier's close");
+    expect(h.events.some((event) => event.type === "suspended")).toBe(false);
+    expect(h.table.size).toBe(0);
+  });
+
   it("a session that negotiated suite 2 resumes on it: the web transport reports suite 2 before the cut and again after the resume, with one hello", async () => {
     const h = await setup({ suite: 2 });
     expect(h.transport.security?.suite).toBe(2);
