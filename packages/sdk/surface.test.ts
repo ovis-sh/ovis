@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { createOvisLink } from "./fap.ts";
 import {
   DEFAULT_MAX_FILE_READ_BYTES,
   OVIS_SDK_SURFACE,
@@ -82,6 +83,63 @@ class StubFapSocket implements OvisWebSocketLike {
     this.onclose?.({});
   }
 }
+
+describe("optional Ovis operations on a FAP link", () => {
+  function fixture(access: "read" | "operate") {
+    const calls: unknown[] = [];
+    const transport: OvisTransport = {
+      async fetch(path, init) {
+        calls.push({ path, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
+        return Response.json({ applied: true });
+      },
+      openSocket(path) {
+        calls.push(path);
+        const socket = new StubFapSocket((op, params) => calls.push({ op, params }), access);
+        queueMicrotask(() => socket.open());
+        return socket;
+      },
+    };
+    return { calls, transport };
+  }
+
+  it("keeps native writes on the pane and standard thread calls on the original link", async () => {
+    const { calls, transport } = fixture("operate");
+    const link = createOvisLink({ transport, fapMode: "operate" });
+    const greeting = await link.hello();
+    if ("legacy" in greeting) throw new Error("Expected a versioned link");
+    expect(greeting.ops).toContain("ovis_session_set_model");
+    expect(greeting.ops).toContain("thread_send");
+    const input = { paneId: "p", model: "small" };
+    const change = link.call("ovis_session_set_model", input);
+    Object.assign(input, { paneId: "another", machineId: "pc2" });
+    expect(await change)
+      .toMatchObject({ kind: "ok", value: { applied: true } });
+    await link.call("thread_send", { thread: "t", message: "review" });
+    expect(await link.call("ovis_session_send", { paneId: "p", machineId: "pc2", message: "review" }))
+      .toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
+    expect(calls).toEqual([
+      "/ws/fap", { path: "/api/pane/model", body: { pane_id: "p", model: "small" } },
+      { op: "thread_send", params: { thread: "t", message: "review" } },
+    ]);
+    await link.close();
+    expect(await link.call("ovis_session_list", {})).toMatchObject({ kind: "error", error: { code: "device_unavailable", details: { reason: "link_closed" } } });
+    expect(calls).toHaveLength(3);
+  });
+
+  it("uses the access granted by the host even when a caller asked to operate", async () => {
+    for (const mode of [undefined, "operate"] as const) {
+      const { calls, transport } = fixture("read");
+      const link = createOvisLink({ transport, fapMode: mode });
+      const greeting = await link.hello();
+      if ("legacy" in greeting) throw new Error("Expected a versioned link");
+      expect(greeting.ops.filter(op => op.startsWith("ovis_"))).toEqual(["ovis_session_list", "ovis_session_read"]);
+      expect(await link.call("ovis_session_send", { paneId: "p", message: "review" }))
+        .toMatchObject({ kind: "error", error: { code: "scope_denied" } });
+      expect(calls).toEqual([mode ? "/ws/fap" : "/ws/fap?mode=read"]);
+      await link.close();
+    }
+  });
+});
 
 describe("OVIS_SDK_SURFACE and invokeSurface", () => {
   it("registers unique, schema-strict tools across all SDK categories", () => {

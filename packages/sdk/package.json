@@ -9,6 +9,7 @@
   "exports": {
     ".": "./index.ts",
     "./core": "./core.ts",
+    "./fap": "./fap.ts",
     "./local": "./local.ts"
   },
   "dependencies": {
