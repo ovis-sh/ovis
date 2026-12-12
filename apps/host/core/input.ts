@@ -158,7 +158,17 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         const allowed = () => current() && mayType(client) && connectionOf(client).roles === roles && typingGuards.herdrTyping(sighting.facts());
         void serialize(message.pane_id, async () => {
           current = captureLifetime();
-          if (await terminalAttach()) { inputFailed(); return; }
+          if (await terminalAttach()) {
+            // a mirror kept from a herdr that has since been replaced by one that attaches directly: typing through it
+            // would reach the replacement, so it is refused, and the person is told how to get a working terminal back
+            if (seen.mirror) {
+              if (clients.has(client)) send(client, { type: "error", code: "input_not_ready", message: "This terminal's server changed since it was opened. Close and reopen the pane to keep typing. Nothing was sent.", pane_id: message.pane_id });
+              receipt(false, "input_not_ready");
+              return;
+            }
+            inputFailed();
+            return;
+          }
           const shaped = await mirrorInput(text, () => paneAgentOf(message.pane_id));
           if (!current() || !typingGuards.herdrTyping(sighting.facts())) { inputFailed(); return; }
           // nothing typed outlives its connection
