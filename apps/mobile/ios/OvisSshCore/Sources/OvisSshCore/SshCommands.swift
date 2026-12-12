@@ -40,7 +40,7 @@ public enum SshCommands {
     public static func discovered(_ answer: String) throws -> Found {
         let whole = answer.hasSuffix("\n") ? String(answer.dropLast()) : answer
         guard whole == discoveryEnd || whole.hasSuffix("\n" + discoveryEnd) else {
-            throw SshFailure("discovery-incomplete", "The PC's answer was cut short, past the \(SshConnection.outputBytes / 1024) KiB the phone reads")
+            throw SshFailure("discovery-incomplete", "The PC's reply ended early (it may have been longer than the \(SshConnection.outputBytes / 1024) KiB the phone reads)")
         }
         try RegistryCheck.require(answer)
         return parseDiscovery(answer)

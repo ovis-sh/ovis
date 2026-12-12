@@ -364,7 +364,7 @@ final class SshLink {
     static Found discovered(String answer) throws SshFailure {
         String whole = answer.endsWith("\n") ? answer.substring(0, answer.length() - 1) : answer;
         if (!whole.equals(DISCOVERY_END) && !whole.endsWith("\n" + DISCOVERY_END)) {
-            throw new SshFailure("discovery-incomplete", "The PC's answer was cut short, past the " + OUTPUT_BYTES / 1024 + " KiB the phone reads");
+            throw new SshFailure("discovery-incomplete", "The PC's reply ended early (it may have been longer than the " + OUTPUT_BYTES / 1024 + " KiB the phone reads)");
         }
         RegistryCheck.require(answer);
         return parseDiscovery(answer);
