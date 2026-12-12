@@ -188,10 +188,19 @@ export async function handOverHeld<T>(hand: HandOff, write: () => Promise<T>, un
 }
 
 /**
- * `work` under an admission waited for at the gate, in the caller's own turn: its synchronous writes for the same writer
- * (handOver) find the gate open, as no other connection is granted the lease while it is held.
+ * A write decided at the gate, in the caller's own turn, in a fixed order: (1) admitted (waiting out another
+ * connection's typing lease: its revoke and ack, or its bound), (2) `decide` runs every check the write rests on (the
+ * screen, the prompt, what runs in front) and may refuse, returning its refusal, (3) `write` hands the bytes. The
+ * admission is held from (1) until `write` settled, so no lease is granted between the checks and the bytes, nor
+ * between the bytes of a write of several keys and the checks between them; a refusal releases it, written nothing.
+ * The sinks `write` calls (sendText, sendKeys, handOver) find the gate open for the same writer.
+ * input-ledger.ts `admitted` is this for a pane and its writer; a sink handed a HandOff (the herdr-core adapter) uses it.
  */
-export async function admitted<T>(hand: HandOff, work: () => Promise<T>): Promise<T> {
+export async function decided<T, R = never>(hand: HandOff, decide: () => Promise<R | undefined> | R | undefined, write: () => Promise<T>): Promise<T | R> {
   const admission = await hand.admit();
-  try { return await work(); } finally { admission.leave(); }
+  try {
+    const refusal = await decide();
+    if (refusal !== undefined) return refusal;
+    return await write();
+  } finally { admission.leave(); }
 }

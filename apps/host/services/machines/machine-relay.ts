@@ -20,6 +20,8 @@ const STAMP_AS_SENT = /^"writes":\{"through":\d+,"foreign":true(?:,"unknown":tru
 const OLD_BROWSER_FRAMES: ReadonlySet<string> = new Set(["browser-control", "browser-file-chooser", "browser-copied"]);
 
 const SERVICE_RESTART_CLOSE_CODE = 1012;
+/** Lease requests this hop keeps open for their answers: one per pane a browser types in, many times over. */
+const ASKED_KEPT = 1024;
 
 /** Unlinkable receipt identities for one connection server lifetime; no browser-controlled namespace crosses PCs or devices. */
 export class RelayReceiptIds {
@@ -82,10 +84,13 @@ export class MachineRelay {
   /** the typing leases the PC behind it granted through this hop and has not ended: pane to grant */
   private readonly leases = new Map<string, number>();
   /**
-   * the browser went away (its carrier suspended) and has not asked since: a grant answering what it asked before is
-   * passed on to no one
+   * each lease request passed on to the PC behind, by the id this hop gave it there: its pane, the browser's own id, and
+   * the browser's epoch it was asked in. An answer goes back only to the request it names, in the epoch it was asked in.
    */
-  private leasesRetired = false;
+  private readonly asked = new Map<number, { pane: string; id: number | undefined; epoch: number }>();
+  private askedIds = 0;
+  /** one more each time the browser went away (its carrier suspended): what it asked before is answered to no one */
+  private leaseEpoch = 0;
   readonly ready: Promise<void>;
 
   /**
@@ -135,7 +140,11 @@ export class MachineRelay {
    * to no one either. null: not told.
    */
   private told(raw: string): string | null {
-    if ((raw.includes('"lease-grant"') || raw.includes('"lease-end"')) && !this.noteLease(raw)) return null;
+    if (raw.includes('"lease-grant"') || raw.includes('"lease-end"')) {
+      const routed = this.routeLease(raw);
+      if (routed === null) return null;
+      raw = routed;
+    }
     const pasteDir = this.readOnly && raw.includes('"paste_dir"');
     const tabs = raw.includes('"browser-');
     const vouched = VOUCHED.filter((feature) => raw.includes(`"${feature}"`));
@@ -203,8 +212,15 @@ export class MachineRelay {
     let text = String(raw);
     try {
       const message = JSON.parse(text);
-      // the browser asks again: a new epoch, whose grants reach it
-      if (message?.type === "lease-request") this.leasesRetired = false;
+      // asked under an id of this hop's, so its answer is told by the request it answers (routeLease)
+      if (message?.type === "lease-request" && typeof message.pane_id === "string") {
+        const id = ++this.askedIds;
+        this.asked.set(id, { pane: message.pane_id, id: Number.isSafeInteger(message.id) ? message.id as number : undefined, epoch: this.leaseEpoch });
+        // a PC behind that never answers: the oldest requests are forgotten, their late answers then retired as stale
+        if (this.asked.size > ASKED_KEPT) this.asked.delete(this.asked.keys().next().value!);
+        message.id = id;
+        text = JSON.stringify(message);
+      }
       if (message?.type === "attach") {
         // The bridge authenticates this server's shared token, not the browser's device.
         // Only controlling clients receive a server-scoped receipt identity.
@@ -225,38 +241,52 @@ export class MachineRelay {
     this.upstream.send(text);
   }
   /**
-   * Notes a lease frame from the PC behind, and whether it goes on to the browser. While the browser's leases are
-   * retired, a grant is dropped: a renewal of one it holds runs out at the PC as the browser's own permission does,
-   * and a grant it never saw is given back, as nothing on this side can be drawing on it.
+   * A lease answer or ending from the PC behind, as the browser is to be told it, or null: told to no one. An answer
+   * (a grant, or an ending with no grant number: a refusal) goes back only to the request its id names (or, with no
+   * id, the pane's oldest open one), with the browser's own id, and only in the epoch it was asked in. One to a request
+   * from before the browser went away reaches no one, and a grant in it is retired at the PC behind (lease-leave):
+   * whether the browser ever drew on it, only it can say, so nothing here says it stopped. An ending with a grant number
+   * (expired, timeout, ended) goes on as it is.
    */
-  private noteLease(raw: string): boolean {
-    let frame: unknown;
-    try { frame = JSON.parse(raw); } catch { return true; }
-    if (typeof frame !== "object" || frame === null) return true;
-    const { type, pane_id: pane, seq } = frame as { type?: unknown; pane_id?: unknown; seq?: unknown };
-    if (typeof pane !== "string" || !Number.isSafeInteger(seq)) return true;
-    if (type === "lease-end") {
-      if (this.leases.get(pane) === seq) this.leases.delete(pane);
-      return true;
+  private routeLease(raw: string): string | null {
+    let frame: Record<string, unknown>;
+    try { frame = JSON.parse(raw) as Record<string, unknown>; } catch { return raw; }
+    if (typeof frame !== "object" || frame === null) return raw;
+    const { type, pane_id: pane, seq, id } = frame;
+    if (typeof pane !== "string") return raw;
+    const granted = Number.isSafeInteger(seq) ? seq as number : undefined;
+    if (type === "lease-end" && granted !== undefined && id === undefined) {
+      if (this.leases.get(pane) === granted) this.leases.delete(pane);
+      return raw;
     }
-    if (type !== "lease-grant") return true;
-    if (!this.leasesRetired) {
-      this.leases.set(pane, seq as number);
-      return true;
+    let key: number | undefined;
+    if (Number.isSafeInteger(id)) key = id as number;
+    else for (const [open, request] of this.asked) if (request.pane === pane) { key = open; break; }
+    const request = key === undefined ? undefined : this.asked.get(key);
+    if (key !== undefined) this.asked.delete(key);
+    if (request === undefined || request.epoch !== this.leaseEpoch || request.pane !== pane) {
+      if (type === "lease-grant" && granted !== undefined) this.leaveUpstream(pane, granted);
+      return null;
     }
-    if (this.leases.get(pane) !== seq && this.upstream.readyState === WebSocket.OPEN) {
-      this.upstream.send(JSON.stringify({ type: "lease-release", pane_id: pane, seq }));
-    }
-    return false;
+    if (type === "lease-grant" && granted !== undefined) this.leases.set(pane, granted);
+    if (request.id === undefined) delete frame["id"]; else frame["id"] = request.id;
+    return JSON.stringify(frame);
+  }
+
+  private leaveUpstream(pane: string, seq: number): void {
+    if (this.upstream.readyState === WebSocket.OPEN) this.upstream.send(JSON.stringify({ type: "lease-leave", pane_id: pane, seq }));
   }
 
   /**
-   * The browser went away for now (its relay carrier suspended): no grant in flight reaches it any more, until it asks
-   * again. Nothing is given back for a grant it holds: only it can say it stopped, else the PC behind waits for the
-   * grant to run out.
+   * The browser went away for now (its relay carrier suspended): what it asked before is answered to no one, and each
+   * grant it holds through this hop is retired at the PC behind (lease-leave), never renewed there again: a resumed
+   * browser asks afresh. Nothing is given back: only the browser can say it stopped, else the PC behind waits for the
+   * grant's bound.
    */
   retireLeases(): void {
-    this.leasesRetired = true;
+    this.leaseEpoch++;
+    for (const [pane, seq] of this.leases) this.leaveUpstream(pane, seq);
+    this.leases.clear();
   }
   close(code = 1000, reason = "Closed"): void {
     if (this.closed) return;

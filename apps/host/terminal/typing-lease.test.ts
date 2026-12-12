@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { LeaseServerFrame } from "../../../packages/protocol/typing-lease.ts";
-import { admitted, handOver, handOverHeld } from "../herdr/channel.ts";
+import { decided, handOver, handOverHeld } from "../herdr/channel.ts";
 import { InputLedger, ovisWriter, typingOf, type Writer } from "./input-ledger.ts";
 import { LEASE_MARGIN_MS, LEASE_TTL_MS, type LeaseClock, TypingLeases } from "./typing-lease.ts";
 
@@ -291,6 +291,24 @@ describe("TypingLeases: lifecycle", () => {
     expect(hold("c")).toBeGreaterThan(0);
   });
 
+  test("a grant its holder's forwarder retires (lease-leave) stops renewing and keeps others out until its bound; another grant's number retires nothing (r4 M4)", () => {
+    const { gate, time, told, tell, hold } = leases();
+    const seq = hold("c");
+    gate.retire("p", "c", seq + 1);
+    gate.retire("p", "d", seq);
+    gate.request("p", "c", tell("c"));
+    expect(told("c").at(-1)).toMatchObject({ type: "lease-grant", seq });
+    time.advance(1_000);
+    gate.retire("p", "c", seq);
+    expect(told("c").at(-1)).toEqual({ type: "lease-end", pane_id: "p", seq, reason: "ended" });
+    gate.request("p", "c", tell("c"));
+    expect(told("c").at(-1)).toEqual({ type: "lease-end", pane_id: "p", reason: "refused" });
+    expect(gate.opens("p", HTTP)).toBe(false);
+    // the bound runs from the renewal at 0, not from the retirement
+    time.advance(SURELY_OVER - 1_000);
+    expect(gate.opens("p", HTTP)).toBe(true);
+  });
+
   test("a host that just took its runtime fences every write until a predecessor's grant has surely run out (fast handover) (r3)", async () => {
     const time = fakeClock();
     const predecessor = new TypingLeases(time.clock);
@@ -351,7 +369,7 @@ describe("the ledger's hand-off goes through the gate", () => {
     const asked = admits(gate);
     const bytes: string[] = [];
     const hand = ledger.handOff("p", typingOf("d"));
-    const writing = admitted(hand, async () => handOver(hand, () => { bytes.push("x"); return true; }));
+    const writing = decided(hand, () => undefined, async () => handOver(hand, () => { bytes.push("x"); return true; }));
     expect(asked.map(settled)).toEqual([false]);
     expect(bytes).toEqual([]);
     gate.ack("p", "c", seq);
@@ -390,11 +408,25 @@ describe("the ledger's hand-off goes through the gate", () => {
     expect(told("c").at(-1)).toMatchObject({ type: "lease-end", reason: "refused" });
   });
 
+  test("a write decides only once admitted, and its refusal writes nothing and leaves the gate (r4)", async () => {
+    const { gate, hold } = leases();
+    const ledger = new InputLedger(gate);
+    const seq = hold("c");
+    const order: string[] = [];
+    const deciding = decided(ledger.handOff("p", HTTP), () => { order.push("decide"); return "refused"; }, async () => { order.push("write"); });
+    // the revoke is out: nothing is checked yet
+    expect(order).toEqual([]);
+    gate.ack("p", "c", seq);
+    expect(await deciding).toBe("refused");
+    expect(order).toEqual(["decide"]);
+    expect(hold("d")).toBeGreaterThan(0);
+  });
+
   test("a write refused at its sink after admission leaves the gate: the lease can be granted again", async () => {
     const { gate, hold } = leases();
     const ledger = new InputLedger(gate);
     const hand = ledger.handOff("p", HTTP);
-    await expect(admitted(hand, async () => { throw new Error("hc refused"); })).rejects.toThrow("hc refused");
+    await expect(decided(hand, () => undefined, async () => { throw new Error("hc refused"); })).rejects.toThrow("hc refused");
     expect(hold("c")).toBeGreaterThan(0);
   });
 });

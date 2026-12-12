@@ -19,7 +19,7 @@ import { OPENCODE_TOOL_REF } from "../agents/opencode/opencode.ts";
 import { openCodeFlagVersion, openCodeInstalledVersion } from "../agents/opencode/opencode-service.ts";
 import { DevinHistoryChanged } from "../agents/devin/devin.ts";
 import { agentRename, HerdrError, integrationList, layoutSetSplitRatio, paneClear, paneClose, paneFind, paneFocus, paneGet, paneMoveBeside, paneProcessInfo, paneRead, paneRename, paneResize, paneScroll, paneScrollInfo, paneSelectionRead, paneSplit, paneSwap, paneSwapWith, paneZoom } from "../herdr/client.ts";
-import { ovisWriter, sendKeys, sendText } from "../terminal/input-ledger.ts";
+import { admitted, ovisWriter, sendKeys, sendText } from "../terminal/input-ledger.ts";
 import { plainPosixShell } from "../platform/shell-quote.ts";
 import { paneContext, resolveAgent } from "../agents/common/pane-context.ts";
 import { versionSourceOf } from "../panes/pane-agent.ts";
@@ -461,22 +461,29 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
       try {
         return await serialize(paneId, async () => {
           await options.settleAfterTyping?.(paneId);
-          // text over Claude Code's rewind dialog would land in a Summarize row's add-context field
-          // (core/composer.ts); keys still go, so Esc can close it
-          const { agent } = await paneContext(paneId).catch(() => ({ agent: null }));
-          if (agent === "claude" && claudeRewindOpen((await paneRead({ paneId, source: "detection", format: "text" })).text)) {
-            return conflictResponse("rewind_dialog_open", CLAUDE_REWIND_OPEN_MESSAGE);
-          }
-          // pending's omp start guard counts typing before the first key lands
-          if (text) personTyped?.(paneId);
-          // a line typed into a shell ends with the Enter a person presses (CR), as Ovis's own start lines do
-          // (shell-agents.ts): herdr-core holds a send for up to a minute while a typed line has no CR, Ctrl+C or Ctrl+U,
-          // so one ended with LF, which the shell runs all the same, would hold the chat of the agent it started (#5525).
-          // Only a plain POSIX shell known to be in front: anything else (an agent, one behind ssh, a pane not read)
-          // keeps its bytes, as LF is Ctrl+J there, a new line in an agent's box
-          const front = agent === null ? (await paneProcessInfo(paneId).catch(() => null))?.foreground_processes?.[0]?.argv ?? undefined : undefined;
-          await sendText(ovisWriter("http"), paneId, front !== undefined && plainPosixShell(front) ? text.replace(/\r?\n/g, "\r") : text);
-          return jsonResponse({ ok: true });
+          // the looks the text rests on run once the pane's write gate admitted it, held until it is typed: a typing
+          // lease's holder could open a dialog or start a program meanwhile (apps/host/terminal/input-ledger.ts)
+          let front: string[] | undefined;
+          return await admitted(paneId, ovisWriter("http"), async () => {
+            // text over Claude Code's rewind dialog would land in a Summarize row's add-context field
+            // (core/composer.ts); keys still go, so Esc can close it
+            const { agent } = await paneContext(paneId).catch(() => ({ agent: null }));
+            if (agent === "claude" && claudeRewindOpen((await paneRead({ paneId, source: "detection", format: "text" })).text)) {
+              return conflictResponse("rewind_dialog_open", CLAUDE_REWIND_OPEN_MESSAGE);
+            }
+            // a line typed into a shell ends with the Enter a person presses (CR), as Ovis's own start lines do
+            // (shell-agents.ts): herdr-core holds a send for up to a minute while a typed line has no CR, Ctrl+C or Ctrl+U,
+            // so one ended with LF, which the shell runs all the same, would hold the chat of the agent it started (#5525).
+            // Only a plain POSIX shell known to be in front: anything else (an agent, one behind ssh, a pane not read)
+            // keeps its bytes, as LF is Ctrl+J there, a new line in an agent's box
+            front = agent === null ? (await paneProcessInfo(paneId).catch(() => null))?.foreground_processes?.[0]?.argv ?? undefined : undefined;
+            return undefined;
+          }, async () => {
+            // pending's omp start guard counts typing before the first key lands
+            if (text) personTyped?.(paneId);
+            await sendText(ovisWriter("http"), paneId, front !== undefined && plainPosixShell(front) ? text.replace(/\r?\n/g, "\r") : text);
+            return jsonResponse({ ok: true });
+          });
         });
       } catch (error) {
         return errorResponse(error);

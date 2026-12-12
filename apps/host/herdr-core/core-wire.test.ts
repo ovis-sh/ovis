@@ -21,7 +21,7 @@ import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 import { opencodeRootSessions, opencodeSessionsTitled } from "../agents/opencode/opencode.ts";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
 import { DRAFT_HOLD_MS, paintedScreen } from "./core-wire-parts.ts";
-import { inputLedger, ovisWriter, sendKeys, sendText, typingOf } from "../terminal/input-ledger.ts";
+import { inputLedger, ovisWriter, sendKeys, sendText, startAgent, typingOf } from "../terminal/input-ledger.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
 import type { LeaseServerFrame } from "../../../packages/protocol/typing-lease.ts";
 import { testGitEnv } from "../../../scripts/test-git.ts";
@@ -1911,6 +1911,30 @@ describe("herdr-core adapter, agents", () => {
     await expect(agentStart({ name: "amp-1", kind: "amp", paneId: "t1" }, failed.socket)).rejects.toMatchObject({ code: "agent_start_failed" });
   });
 
+  it("looks at the shell only once the write gate let the start go: a program the lease holder started meanwhile gets no line (r4 H2)", async () => {
+    const shell = { pid: 10, name: "bash" };
+    const record = terminal("t1", { pid: 10, argv: ["/bin/bash"], foreground: shell });
+    let front: { pid: number; name: string } = shell;
+    const { socket, cores } = await posix([record], { "terminal.get": () => ({ ...record, foreground: front }) });
+    const revoked = Promise.withResolvers<void>();
+    let seq = 0;
+    typingLeases.request("t1", "holder", (frame) => {
+      if (frame.type === "lease-grant") seq = frame.seq;
+      if (frame.type === "lease-revoke") revoked.resolve();
+    });
+    try {
+      const starting = startAgent(ovisWriter("agent"), { name: "claude-1", kind: "claude", paneId: "t1", timeoutMs: 2_000 }, socket);
+      await revoked.promise;
+      // the holder runs vim in that shell, then gives the lease back
+      front = { pid: 12, name: "vim" };
+      typingLeases.ack("t1", "holder", seq);
+      await expect(starting).rejects.toMatchObject({ code: "agent_pane_busy" });
+      expect(cores.flatMap((core) => core.typed)).toEqual([]);
+    } finally {
+      typingLeases.release("t1", "holder", seq);
+    }
+  });
+
   it("waits past programs a login shell still loading its rc files runs in front, before it reads the typed line (#5061)", async () => {
     const shell = { pid: 10, name: "zsh" };
     const record = terminal("t1", { pid: 10, argv: ["-zsh"], foreground: shell });
@@ -3390,6 +3414,27 @@ describe("herdr-core adapter, the typing lease's write gate", () => {
     const told: string[] = [];
     ask("other", (frame) => told.push(frame.type));
     expect(told).toEqual(["lease-end"]);
+  });
+
+  it("fails a typing whose stream hc closed as the attach answered, typing and recording nothing (r4 M5)", async () => {
+    const { cores } = await served([terminal("t1")], {
+      "terminal.attach": () => {
+        const core = cores.at(-1)!;
+        const channel = core.channel();
+        // the answer and hc's CLOSE in one read: the stream is over before the writer resumes
+        core.replyTail = encodeFrame(channel, FRAME_CLOSE, JSON.stringify({ reason: "exited" }));
+        return { channel, terminal: terminal("t1") };
+      },
+    });
+    const before = inputLedger.mark("t1");
+    const typing = sendText(ovisWriter("http"), "t1", "x").then(() => "typed", () => "failed");
+    expect(await typing).toBe("failed");
+    expect(cores.flatMap((core) => core.typed)).toEqual([]);
+    expect(inputLedger.mark("t1")).toBe(before);
+    // nothing of unknown outcome either: the pane still takes a lease
+    const told: string[] = [];
+    ask("other", (frame) => told.push(frame.type));
+    expect(told).toEqual(["lease-grant"]);
   });
 
   it("lets the holder's own typing through at once, with no revoke", async () => {

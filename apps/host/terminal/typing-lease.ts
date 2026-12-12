@@ -132,7 +132,7 @@ export class TypingLeases {
    * Ends the pane's lease without its holder's word: told at once and never renewed, but it keeps other writers out
    * until the holder's ack or release, or the bound, as its permission may still be live.
    */
-  private retire(paneId: string): void {
+  private retireHolder(paneId: string): void {
     const holder = this.gates.get(paneId)?.holder;
     if (holder == null || holder.retired) return;
     holder.retired = true;
@@ -160,6 +160,15 @@ export class TypingLeases {
     return holder?.connection === connection && holder.seq === seq;
   }
 
+  /**
+   * `connection` ends its grant `seq` without saying it stopped (lease-leave: a forwarding PC whose browser went away,
+   * which only that browser can speak for): as any ending but the holder's own word, never renewed, and others wait for
+   * its bound (`retireHolder`).
+   */
+  retire(paneId: string, connection: string, seq: number): void {
+    if (this.holds(paneId, connection, seq)) this.retireHolder(paneId);
+  }
+
   release(paneId: string, connection: string, seq: number): void {
     if (this.holds(paneId, connection, seq)) this.end(paneId, null);
   }
@@ -175,13 +184,13 @@ export class TypingLeases {
    */
   leave(connection: string, paneId?: string): void {
     for (const [pane, gate] of [...this.gates]) {
-      if ((paneId === undefined || pane === paneId) && gate.holder?.connection === connection) this.retire(pane);
+      if ((paneId === undefined || pane === paneId) && gate.holder?.connection === connection) this.retireHolder(pane);
     }
   }
 
   /** The pane's attach stopped taking input (restarting, held by another bridge, a fit being opened): its lease ends (`retire`). */
   endPane(paneId: string): void {
-    this.retire(paneId);
+    this.retireHolder(paneId);
   }
 
   /** A fresh attach of the pane is ready: what an earlier write of unknown outcome might still do no longer counts. */

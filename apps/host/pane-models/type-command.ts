@@ -8,8 +8,8 @@ import { HcError } from "../../../packages/hc/connection.ts";
 import type { Terminal } from "../../../packages/hc/hc-api.generated.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
 import { lostAtHc } from "../herdr-core/core-wire-parts.ts";
-import { admitted, handOverHeld } from "../herdr/channel.ts";
-import { inputLedger, ovisWriter, type Writer } from "../terminal/input-ledger.ts";
+import { handOverHeld } from "../herdr/channel.ts";
+import { admitted, inputLedger, ovisWriter, type Writer } from "../terminal/input-ledger.ts";
 import type { CommandRefusal, CommandRefusalCode } from "./model-control.ts";
 
 const FREE_INPUT_MS = 5_000;
@@ -67,41 +67,43 @@ export function typeTerminalCommand(pane: string, harness: string, text: string,
     const deps = activeDeps;
     if (deps === null) return refusal("unavailable", "The Ovis server did not answer.");
 
-    const t = await getTerminal(pane);
-    const program = t?.foreground?.pid;
-    if (!await runs() || await deps.inputEmpty(pane, harness) !== true) {
-      return refusal("busy", "The agent is not at its own prompt.");
-    }
-    if (!t || t.finished_ms != null) {
-      return refusal("unsupported", "The agent no longer runs in this pane.");
-    }
-    if (t.status?.state === "blocked" || deps.heldApprovals(pane).length > 0) {
-      return refusal("waiting_human", "A person must answer the agent first.");
-    }
     if (!hasNoControlCharacters(text) || /[\r\n]/.test(text) || text.length > MAX_FIRST_MESSAGE_CHARS) {
       return refusal("bad_request", "A terminal command must be one line without control characters.");
     }
-    if (t.status?.state !== "idle" && t.status?.state !== "done") {
-      return refusal("busy", "The agent is not at its prompt.");
-    }
-    try {
-      await deps.freeInput(pane, harness, null, Date.now() + FREE_INPUT_MS, () => activeDeps !== null);
-    } catch (error) {
-      const code = error instanceof Error && "code" in error ? String(error.code) : "";
-      if (code === "taken_over" || code === "input_draft") {
-        return refusal("taken_over", "The agent's input box holds text a person typed: it is theirs until they send or clear it.");
-      }
-      if (code === "rewind_dialog_open" || code === "agent_blocked") {
-        return refusal("waiting_human", "A person must answer the agent first.");
-      }
-      return refusal("unavailable", "The agent's input box could not be read.");
-    }
-
+    let idle = false;
     const hand = inputLedger.handOff(pane, writer);
     try {
-      // the last look at the agent after the write gate let the line go: another connection's typing lease can hold it
-      // there, and the foreground or the agent's state may change meanwhile
-      return await admitted(hand, async (): Promise<CommandRefusal | null> => {
+      // every look at the agent the line rests on runs once the write gate admitted it, the admission held until the
+      // line went: another connection's typing lease can hold it at the gate, and its holder may type into the box,
+      // open an approval or start another program meanwhile (apps/host/terminal/input-ledger.ts)
+      return await admitted(pane, writer, async (): Promise<CommandRefusal | undefined> => {
+        const t = await getTerminal(pane);
+        const program = t?.foreground?.pid;
+        if (!await runs() || await deps.inputEmpty(pane, harness) !== true) {
+          return refusal("busy", "The agent is not at its own prompt.");
+        }
+        if (!t || t.finished_ms != null) {
+          return refusal("unsupported", "The agent no longer runs in this pane.");
+        }
+        if (t.status?.state === "blocked" || deps.heldApprovals(pane).length > 0) {
+          return refusal("waiting_human", "A person must answer the agent first.");
+        }
+        if (t.status?.state !== "idle" && t.status?.state !== "done") {
+          return refusal("busy", "The agent is not at its prompt.");
+        }
+        try {
+          await deps.freeInput(pane, harness, null, Date.now() + FREE_INPUT_MS, () => activeDeps !== null);
+        } catch (error) {
+          const code = error instanceof Error && "code" in error ? String(error.code) : "";
+          if (code === "taken_over" || code === "input_draft") {
+            return refusal("taken_over", "The agent's input box holds text a person typed: it is theirs until they send or clear it.");
+          }
+          if (code === "rewind_dialog_open" || code === "agent_blocked") {
+            return refusal("waiting_human", "A person must answer the agent first.");
+          }
+          return refusal("unavailable", "The agent's input box could not be read.");
+        }
+        // the checks above take time: the same program, still at its prompt, right before the line
         const now = await getTerminal(pane);
         if (!now || now.finished_ms != null || program === undefined || now.foreground?.pid !== program) {
           return refusal("unsupported", "The agent no longer runs in this pane.");
@@ -109,7 +111,9 @@ export function typeTerminalCommand(pane: string, harness: string, text: string,
         if (now.status?.state !== "idle" && now.status?.state !== "done") {
           return refusal("busy", "The agent is not at its prompt.");
         }
-        const idle = now.status.state === "idle";
+        idle = now.status.state === "idle";
+        return undefined;
+      }, async (): Promise<null> => {
         await handOverHeld(hand, () => coreConnection().call("terminal.send", {
           terminal: pane,
           text,

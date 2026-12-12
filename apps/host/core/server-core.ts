@@ -123,6 +123,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
       "lease-request": leaseFrames["lease-request"],
       "lease-ack": leaseFrames["lease-ack"],
       "lease-release": leaseFrames["lease-release"],
+      "lease-leave": leaseFrames["lease-leave"],
     },
   });
   const websocket: WebSocketHandler<SocketData> = {

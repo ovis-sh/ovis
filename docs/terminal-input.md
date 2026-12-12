@@ -160,7 +160,8 @@ its runtime: it holds its herdr-core's lock (one Ovis per herdr-core, `apps/host
 herdr, where a second Ovis can serve the same runtime and write past this gate, the feature is not advertised and
 prediction stays opt-in. A server advertising `typing-lease` takes these frames (`packages/protocol/typing-lease.ts`):
 
-- client: `lease-request { pane_id, id? }` (also a renewal), `lease-ack { pane_id, seq }`, `lease-release { pane_id, seq }`
+- client: `lease-request { pane_id, id? }` (also a renewal), `lease-ack { pane_id, seq }`, `lease-release { pane_id, seq }`,
+  `lease-leave { pane_id, seq }` (a forwarding PC's, below)
 - server: `lease-grant { pane_id, seq, ttl_ms, id? }`, `lease-revoke { pane_id, seq }`,
   `lease-end { pane_id, seq?, reason, id? }`, with `reason` one of `refused`, `timeout`, `expired`, `ended`
 
@@ -184,10 +185,19 @@ ends otherwise (the holder left the pane, turned to observe mode or disconnected
 relay carrier went) is told `ended` at once and never renewed, but other writers still wait for the holder's ack or
 release, or the bound, as the browser may not have heard yet. That a `lease-end` was sent is never taken as proof the
 client stopped. Input never waits longer and is never dropped. A renewal asked while a revoke waits, after the lease
-ended, or while the pane is uncertain (below) is refused and moves nothing. A sender's own final checks run again once
-the gate admits it: a card's screen and its choice (its cursor, its ticked options), its asking still open and not
-cancelled, a model command's agent still in front at its prompt; one that no longer holds types nothing
-(`cancelled`). A reconnect is a new connection with no lease.
+ended, or while the pane is uncertain (below) is refused and moves nothing. A reconnect is a new connection with no
+lease.
+
+A sink decides its write at the gate, never before it: `admitted(pane, writer, decide, write)`
+(`apps/host/terminal/input-ledger.ts`; `decided` in `apps/host/herdr/channel.ts` for a sink handed a HandOff) admits
+the writer first (waiting out a lease), then `decide` runs every check the write rests on (a card's screen and choice,
+an editor's text, a model command's prompt, box and approvals, the shell in front of an agent launch, a dialog over a
+pasted text) and may refuse, writing nothing, then `write` hands the bytes. The admission is held until `write`
+settled, so no lease is granted between a check and its bytes, nor between the keys of a card's answer or a message's
+paste and Enter. Every sink that reads the pane before it writes runs on it: card answers and their moves between
+questions, Codex's queue keys, agent launches (herdr-core's and herdr's, installs and sign-ins), model commands,
+composer and pending messages, the HTTP text route, and the input lane's secrets and inserts.
+`apps/host/conventions.test.ts` fails a check of those sinks asked outside an admission.
 
 A server that just took its runtime's lock, at its start, holds every write and grant back for one bound (TTL plus
 margin): a predecessor that served the same herdr-core may have left a grant this server never saw.
@@ -208,8 +218,11 @@ holder was told and its permission given up or run out.
 A lease ends when its holder gives it back, leaves the pane, turns to observe mode or disconnects, when its relay
 carrier goes away (a resumed session asks again, and gets a new grant once the old one's bound passed or the device
 released it), when the pane's attach stops taking input (it restarts, another bridge holds it, a Windows fit opens) or
-ends, and when it expires. A forwarding PC whose browser's carrier went passes on no grant in flight until the browser
-asks again: a new grant the browser never saw is given back, a renewal of one it holds is left to run out.
+ends, and when it expires. A forwarding PC passes each of its browser's requests on under an id of its own and hands
+an answer back only to the request that id names (or, with no id, the pane's oldest open one), in the epoch it was
+asked in. When the browser's carrier goes, the epoch ends: answers to its earlier requests reach no one, and each grant
+it held or was answered with since is retired at the PC behind (`lease-leave`: never renewed there, others still wait
+for its bound). The forwarder never gives a grant back for the browser, which alone can say it stopped.
 The served runtime's own registration passes every call's hand-off on (`forwarding`, `apps/host/herdr/wire.ts`).
 `apps/host/conventions.test.ts` refuses a hand-off made outside the ledger (and the served runtime's re-asking
 wrapper), a direct call of the ledger's recorders, and a gateless `UNNAMED` fallback outside the sinks it lists.

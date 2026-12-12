@@ -72,16 +72,40 @@ it("types nothing once another program took the foreground, or the agent began w
   expect(sent).toEqual([]);
 });
 
-it("checks the agent again once another connection's typing lease let the line go: a program that took the foreground meanwhile gets nothing (r3 #4a)", async () => {
+it("looks at the agent only once another connection's typing lease let the line go: one that left the foreground meanwhile gets nothing (r3 #4a, r4 H3)", async () => {
   reads = [{ state: "idle", pid: 7 }];
+  let agentRuns = true;
+  const revoked = Promise.withResolvers<number>();
+  typingLeases.request("t1", "holder", (frame) => { if (frame.type === "lease-revoke") revoked.resolve(frame.seq); });
+  try {
+    const typing = typeTerminalCommand("t1", "claude", "/model x", async () => agentRuns, ovisWriter("composer", "viewer"));
+    const seq = await revoked.promise;
+    // the holder quits the agent and runs something else in the pane before giving the lease back
+    agentRuns = false;
+    reads = [{ state: "idle", pid: 8 }];
+    typingLeases.ack("t1", "holder", seq);
+    expect(await typing).toMatchObject({ code: "busy" });
+    expect(sent).toEqual([]);
+  } finally {
+    typingLeases.leave("holder");
+  }
+});
+
+it.each([
+  ["a draft typed into its box", "busy"],
+  ["an approval it now waits on", "waiting_human"],
+] as const)("reads the agent's prompt again once the write gate let the line go: %s at the revoke, same program and state, gets no command (r4 H3)", async (change, code) => {
+  reads = [{ state: "idle", pid: 7 }];
+  let empty = true;
+  useTerminalCommandDeps({ heldApprovals: () => held, freeInput: async () => {}, inputEmpty: async () => empty });
   const revoked = Promise.withResolvers<number>();
   typingLeases.request("t1", "holder", (frame) => { if (frame.type === "lease-revoke") revoked.resolve(frame.seq); });
   try {
     const typing = typeTerminalCommand("t1", "claude", "/model x", atPrompt, ovisWriter("composer", "viewer"));
     const seq = await revoked.promise;
-    reads = [{ state: "idle", pid: 8 }];
+    if (change === "a draft typed into its box") empty = false; else held = [{}];
     typingLeases.ack("t1", "holder", seq);
-    expect(await typing).toMatchObject({ code: "unsupported" });
+    expect(await typing).toMatchObject({ code });
     expect(sent).toEqual([]);
   } finally {
     typingLeases.leave("holder");

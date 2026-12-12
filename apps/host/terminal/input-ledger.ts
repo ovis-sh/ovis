@@ -1,5 +1,5 @@
 import { agentPrompt, agentStart, paneSendKeys, paneSendText } from "../herdr/client.ts";
-import type { Admission, HandOff } from "../herdr/channel.ts";
+import { type Admission, decided, type HandOff } from "../herdr/channel.ts";
 import type { WriteStamp } from "../../../packages/protocol/input-ledger.ts";
 import { ownWrite, type Pass, typingLeases, type TypingLeases } from "./typing-lease.ts";
 
@@ -140,6 +140,16 @@ export const inputLedger = new InputLedger();
 export interface LedgerHandOff extends HandOff {
   readonly paneId: string;
   readonly writer: Writer;
+}
+
+/**
+ * The one way a sink decides a write into `paneId` as `writer`: admitted at the pane's write gate first, then `decide`
+ * (every check the write rests on, which may refuse with its refusal), then `write`, the admission held throughout
+ * (channel.ts `decided`). No check of the write is asked before the admission: a typing lease's holder could change
+ * what it read while the write waited (apps/host/conventions.test.ts holds every sink to it).
+ */
+export function admitted<T, R = never>(paneId: string, writer: Writer, decide: () => Promise<R | undefined> | R | undefined, write: () => Promise<T>): Promise<T | R> {
+  return decided(inputLedger.handOff(paneId, writer), decide, write);
 }
 
 export interface SendOptions { guard?: (() => boolean) | undefined; confirm?: (() => Promise<boolean>) | undefined; automatic?: boolean | undefined }

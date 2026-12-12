@@ -816,6 +816,84 @@ describe("pane writes", () => {
   });
 });
 
+describe("a sink decides its write only once the write gate admitted it", () => {
+  /**
+   * The checks each sink decides its write by (a screen, a prompt, an agent's box or approvals, what runs in front): a
+   * typing lease's holder can change any of them while the write waits at the gate for its revoke. Each is asked inside
+   * an admitted(...) call (apps/host/terminal/input-ledger.ts, or channel.ts's decided for a sink handed a HandOff):
+   * in its decide, or in its write, where the admission is still held, so no lease is granted between them. A helper
+   * made of such checks is one itself.
+   */
+  const DECISIONS: Record<string, readonly string[]> = {
+    [`${host}/pane-models/type-command.ts`]: ["inputEmpty", "freeInput", "heldApprovals", "getTerminal"],
+    [`${host}/panes/prompt-answer.ts`]: ["verifyThenSend", "guardKey", "customEditorReady", "onRow"],
+    [`${host}/herdr-core/core-wire-answers.ts`]: ["startShellOf"],
+    [`${host}/core/composer.ts`]: ["claudeBoxReads", "freeClaudeBox", "freeAgentInput", "freeHermesInput", "freeCodexInput"],
+    [`${host}/core/pending-dispatch.ts`]: ["pendingContext", "freeClaudeBox", "freeAgentInput", "freeHermesInput"],
+    [`${host}/core/server-core.ts`]: ["claudeBoxReads", "freeClaudeBox", "freeAgentInput", "inputEmpty"],
+    [`${host}/core/input.ts`]: ["paneRead"],
+    [`${host}/routes/pane-routes.ts`]: ["claudeRewindOpen", "paneProcessInfo"],
+    [`${host}/agents/shell-agents.ts`]: ["plainPosixShell", "paneShell"],
+    [`${host}/services/usage/usage-login.ts`]: ["paneShell"],
+    [`${host}/panes/agent-catalog-install.ts`]: ["shellOf"],
+  };
+  /**
+   * The callbacks of an admission: admitted(pane, writer, decide, write), decided(hand, decide, write), and the input
+   * lane's gated(pane, writer, work), its admission in the lane's turn.
+   */
+  const ADMITTED: Record<string, readonly number[]> = { admitted: [2, 3], decided: [1, 2], gated: [2] };
+  const nameOf = (called: ts.Expression): string | null => ts.isIdentifier(called) ? called.text : ts.isPropertyAccessExpression(called) ? called.name.text : null;
+  /** The name a function is made under: `const x = async () => {}`, `function x() {}`, `x: () => {}`. */
+  const madeAs = (node: ts.Node): string | null => {
+    if (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) return node.name !== undefined && ts.isIdentifier(node.name) ? node.name.text : null;
+    if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && (ts.isVariableDeclaration(node.parent) || ts.isPropertyAssignment(node.parent)) && ts.isIdentifier(node.parent.name)) return node.parent.name.text;
+    return null;
+  };
+  const undecided = (file: string, code: string, names: readonly string[]): string[] => {
+    const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+    const found: string[] = [];
+    const admittedHere = (call: ts.CallExpression): boolean => {
+      for (let node: ts.Node = call; node.parent !== undefined; node = node.parent) {
+        const made = madeAs(node);
+        if (made !== null && names.includes(made)) return true;
+        const parent = node.parent;
+        if (ts.isCallExpression(parent) && (ts.isArrowFunction(node) || ts.isFunctionExpression(node))) {
+          const at = ADMITTED[nameOf(parent.expression) ?? ""];
+          if (at?.includes(parent.arguments.indexOf(node as ts.Expression))) return true;
+        }
+      }
+      return false;
+    };
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node)) {
+        const name = nameOf(node.expression);
+        if (name !== null && names.includes(name) && !admittedHere(node)) found.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}: ${name}`);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    return found;
+  };
+  const RULE = `A sink decides its write only once the pane's write gate admitted it: a typing lease's holder can change the screen, the prompt or what runs in front while the write waits for its revoke. Ask each such check inside an admitted(pane, writer, decide, write) call (${host}/terminal/input-ledger.ts): in decide before the first byte, or in write while the admission is held; never before it.`;
+
+  it("asks every check a sink decides its write by inside its admission", () => {
+    fail(Object.entries(DECISIONS).flatMap(([file, names]) => undecided(file, read(file), names)), RULE);
+  });
+
+  it("fails a check asked before the admission, and passes one asked in its decide or write, or in a check of its own", () => {
+    const names = ["inputEmpty", "screenSame"];
+    const x = `${host}/routes/x.ts`;
+    expect(undecided(x, "if (!await deps.inputEmpty(pane)) return refused;\nawait admitted(pane, writer, async () => undefined, write);", names)).toEqual([`${x}:1: inputEmpty`]);
+    expect(undecided(x, "await admitted(pane, writer, async () => await deps.inputEmpty(pane) ? undefined : refused, write);", names)).toEqual([]);
+    expect(undecided(x, "await admitted(pane, writer, async () => undefined, async () => { await keys(); if (await screenSame()) await keys(); });", names)).toEqual([]);
+    expect(undecided(x, "await decided(hand, async () => await screenSame() ? undefined : refused, write);", names)).toEqual([]);
+    expect(undecided(x, "const screenSame = async () => await inputEmpty(pane);\nawait screenSame();", names)).toEqual([`${x}:2: screenSame`]);
+    expect(undecided(x, "const core = { screenSame(pane) { return inputEmpty(pane); } };", names)).toEqual([]);
+    // passed as a value it is not asked there: only a call counts, wherever the callee runs it
+    expect(undecided(x, "await admitted(pane, writer, decideBy(inputEmpty), write);", names)).toEqual([]);
+  });
+});
+
 describe("herdr update", () => {
   const REAL = `${host}/index.ts`;
   const STAND_IN = /^new HerdrUpdater\(\s*\{(?:[^}]*,)?\s*bin\s*[:,}]/;

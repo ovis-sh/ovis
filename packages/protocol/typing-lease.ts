@@ -22,12 +22,15 @@
  * as its predecessor's grants are unknown to it.
  *
  * Client -> server: `lease-request` asks for the pane's lease, or renews it; `lease-ack` answers the revoke of grant
- * `seq` (the holder stopped drawing guesses first); `lease-release` gives grant `seq` back.
+ * `seq` (the holder stopped drawing guesses first); `lease-release` gives grant `seq` back. `lease-leave` (a forwarding
+ * PC's, for a browser of its that went away) ends grant `seq` without saying it stopped: never renewed, and other
+ * writers still wait for its bound.
  */
 export type LeaseClientFrame =
   | { type: "lease-request"; pane_id: string; id?: number }
   | { type: "lease-ack"; pane_id: string; seq: number }
-  | { type: "lease-release"; pane_id: string; seq: number };
+  | { type: "lease-release"; pane_id: string; seq: number }
+  | { type: "lease-leave"; pane_id: string; seq: number };
 
 /**
  * Why a lease ended without the holder giving it back: `refused` (asked for while another connection holds it, while

@@ -34,6 +34,9 @@ export function createLeaseFrames({ authority, clients, sight, mayType }: {
     "lease-ack"(client: Client, message: Frame<"lease-ack">): void {
       if (named(message, true)) typingLeases.ack(message.pane_id, client.data.connectionId, message.seq);
     },
+    "lease-leave"(client: Client, message: Frame<"lease-leave">): void {
+      if (named(message, true)) typingLeases.retire(message.pane_id, client.data.connectionId, message.seq);
+    },
     "lease-release"(client: Client, message: Frame<"lease-release">): void {
       if (named(message, true)) typingLeases.release(message.pane_id, client.data.connectionId, message.seq);
     },

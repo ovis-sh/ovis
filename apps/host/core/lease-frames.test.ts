@@ -31,6 +31,22 @@ it("grants a ready member the lease, with its TTL, only while this server holds 
   expect(plain.client.told).toEqual([{ type: "lease-end", pane_id: "p", reason: "refused" }]);
 });
 
+it("retires a grant its own connection names in lease-leave, and no other connection's (r4 M4)", () => {
+  const held = frames(true);
+  held.lease["lease-request"](held.client, { type: "lease-request", pane_id: "p" });
+  const seq = (held.client.told[0] as { seq: number }).seq;
+  const other = frames(true);
+  other.client.data.connectionId = "lease-frames-other";
+  other.lease["lease-leave"](other.client, { type: "lease-leave", pane_id: "p", seq });
+  expect(held.client.told).toHaveLength(1);
+  held.lease["lease-leave"](held.client, { type: "lease-leave", pane_id: "p", seq });
+  expect(held.client.told.at(-1)).toEqual({ type: "lease-end", pane_id: "p", seq, reason: "ended" });
+  // retired, not given back: the pane stays shut to others until the holder's word or the bound
+  expect(typingLeases.opens("p", { kind: "ovis", source: "http" })).toBe(false);
+  typingLeases.release("p", "lease-frames-test", seq);
+  expect(typingLeases.opens("p", { kind: "ovis", source: "http" })).toBe(true);
+});
+
 it("refuses a member whose attach is not ready or is held, though the server holds its core", () => {
   for (const facts of [{ ...READY, ready: false }, { ...READY, held: true }, { ...READY, member: false }]) {
     const { client, lease } = frames(true, facts);

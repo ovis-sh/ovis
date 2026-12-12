@@ -5,9 +5,8 @@ import type { TerminalSighting } from "./terminals.ts";
 import type { ClientMessage } from "../../../packages/protocol/protocol.ts";
 import { isMouseReport, isTerminalReply, typingGuards } from "../terminal/input-guard.ts";
 import { HerdrError, paneRead } from "../herdr/client.ts";
-import type { HandOff } from "../herdr/channel.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
-import { inputLedger, ovisWriter, sendKeys, sendText, typingOf, type Writer } from "../terminal/input-ledger.ts";
+import { admitted, inputLedger, ovisWriter, sendKeys, sendText, typingOf, type Writer } from "../terminal/input-ledger.ts";
 import { secretPrompt, validSecret } from "../../../packages/protocol/secret-prompt.ts";
 import { insertTextProblem } from "../../../packages/protocol/terminal-insert.ts";
 import { mirrorInput, needsMirrorPaste } from "../terminal/mirror-input.ts";
@@ -73,14 +72,17 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
    */
   const atGate = new Map<string, number>();
   /** `work` in the pane's turn, once the write gate admits `writer`: the wait counted in `atGate`. */
-  async function gated<T>(paneId: string, writer: Writer, work: () => Promise<T>): Promise<T> {
+  function gated<T>(paneId: string, writer: Writer, work: () => Promise<T>): Promise<T> {
     atGate.set(paneId, (atGate.get(paneId) ?? 0) + 1);
-    let admission: Awaited<ReturnType<HandOff["admit"]>>;
-    try { admission = await inputLedger.handOff(paneId, writer).admit(); } finally {
+    let waiting = true;
+    const admittedNow = (): undefined => {
+      if (!waiting) return undefined;
+      waiting = false;
       const left = (atGate.get(paneId) ?? 1) - 1;
       if (left > 0) atGate.set(paneId, left); else atGate.delete(paneId);
-    }
-    try { return await work(); } finally { admission.leave(); }
+      return undefined;
+    };
+    return admitted<T>(paneId, writer, admittedNow, work).finally(admittedNow);
   }
   /** Each connection's input waiting its turn on a pane: the holder of a typing lease skips the queue only while it has none. */
   const queuedBy = new Map<string, Map<Client, number>>();
@@ -477,6 +479,9 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
       await queueAs(client, message.pane_id, async () => {
         try {
           if (!seen.mirror) await settleAfterTyping(message.pane_id);
+          // the look at the screen runs once the pane's write gate admitted the text, held until it is typed: a typing
+          // lease's holder could bring up a password prompt meanwhile (apps/host/terminal/input-ledger.ts)
+          await gated(message.pane_id, ovisWriter("composer", client.data.connectionId), async () => {
           let lost = standing();
           if (lost) { refuse(lost); return; }
           // the live screen, not a scrolled-up one: a password prompt takes no pasted text
@@ -497,6 +502,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
           }
           poke(message.pane_id);
           result(true);
+          });
         } catch {
           result(false, "insert_failed", "The terminal did not confirm the text. Check it before inserting again.");
         }

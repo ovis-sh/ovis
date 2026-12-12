@@ -493,6 +493,31 @@ describe("the answer route moves between questions, one key at a time, each seen
     });
   });
 
+  test("omp: Next takes no Tab once the person moved the form to another question while it waited for a typing lease's holder (r4 H1)", async () => {
+    await withPane("omp", omp(0), async pane => {
+      follows(pane, omp, 4, "tab", "shift+tab");
+      typingLeases.fresh("p_1");
+      const prompt = await card();
+      const revoked = Promise.withResolvers<number>();
+      let seq = 0;
+      typingLeases.request("p_1", "holder", (frame) => {
+        if (frame.type === "lease-grant") seq = frame.seq;
+        if (frame.type === "lease-revoke") revoked.resolve(frame.seq);
+      });
+      try {
+        const moving = move(prompt.id, { step_next: true });
+        await revoked.promise;
+        // the same form, on its next question, before the holder gives the lease back
+        pane.screen = omp(1);
+        typingLeases.ack("p_1", "holder", seq);
+        expect((await moving).status).not.toBe(200);
+        expect(pane.sent).toEqual([]);
+      } finally {
+        typingLeases.release("p_1", "holder", seq);
+      }
+    });
+  });
+
   test("omp: the review draws no question of the call, so neither it nor a move onto it is offered", async () => {
     await withPane("omp", omp(2), async pane => {
       const last = await card();
@@ -1263,6 +1288,54 @@ describe("the answer route moves between questions, one key at a time, each seen
       expect(await move((await card()).id, { step_next: true, option_index: 0 })).toEqual({ status: 400, code: "invalid_answer" });
       expect(await move((await card()).id, { step_next: true })).toEqual({ status: 400, code: "invalid_answer" });
       expect(pane.sent).toEqual([]);
+    });
+  });
+
+  test("agy: no viewer is granted the typing lease between a write-in's keys, so none can change the editor before its paste (r4 H1)", async () => {
+    const screen = (cursor: number, writeIn: string | null): string => {
+      const rows = ["(Recommended) Bun test", "Vitest", "Write-in..."].map((label, idx) => `${idx === cursor ? "▸ " : "  "}${idx + 1}. ${label}`);
+      return writeIn !== null
+        ? `Question\n${"─".repeat(40)}\n\nQuestion 1/2: Which test runner should we use?\n\n${rows.join("\n")}\n\n  Your answer:\n  > ${writeIn}\n\nenter Submit · esc Back\n`
+        : `Question\n${"─".repeat(40)}\n\nQuestion 1/2: Which test runner should we use?\n\n${rows.join("\n")}\n\n↑/↓ Navigate · → Next · ${cursor === 2 ? "enter Write-in" : "enter Submit"} · esc Skip\n`;
+    };
+    await withPane("agy", screen(0, null), async (pane) => {
+      let cursor = 0;
+      let writeIn: string | null = null;
+      pane.onSent = (key) => {
+        if (key === "down") cursor += 1;
+        else if (key === "enter" && cursor === 2 && writeIn === null) writeIn = "";
+        else if (key.startsWith("text:") && writeIn !== null) writeIn += key.slice(5);
+        else if (key === "enter" && writeIn !== null) writeIn = null;
+        pane.screen = screen(cursor, writeIn);
+      };
+      // an earlier test's lost reply may have left the pane uncertain: this one starts with a fresh attach of it
+      typingLeases.fresh("p_1");
+      // a viewer asks for the lease at the moment the paste goes to the gate, once Enter opened the editor
+      const told: string[] = [];
+      const admit = typingLeases.admit.bind(typingLeases);
+      const spy = spyOn(typingLeases, "admit").mockImplementation((paneId, writer) => {
+        if (writeIn === "" && told.length === 0) {
+          typingLeases.request(paneId, "viewer", (frame) => {
+            told.push(frame.type);
+            // a viewer that got it types into the editor, then gives it back
+            if (frame.type === "lease-revoke") {
+              writeIn = "x";
+              pane.screen = screen(cursor, writeIn);
+              typingLeases.ack(paneId, "viewer", frame.seq);
+            }
+          });
+        }
+        return admit(paneId, writer);
+      });
+      try {
+        const answer = await move((await card()).id, { custom_text: "deno" });
+        expect(told[0]).toBe("lease-end");
+        expect(answer).toEqual({ status: 200, code: undefined });
+        expect(pane.sent).toEqual(["down", "down", "enter", "text:deno", "enter"]);
+      } finally {
+        spy.mockRestore();
+        typingLeases.leave("viewer");
+      }
     });
   });
 

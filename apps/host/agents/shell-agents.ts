@@ -11,7 +11,7 @@
  */
 import { isAbsolute } from "node:path";
 import { HerdrError, paneProcessInfo } from "../herdr/client.ts";
-import { ovisWriter, sendKeys, sendText } from "../terminal/input-ledger.ts";
+import { admitted, ovisWriter, sendKeys, sendText } from "../terminal/input-ledger.ts";
 import { isCmdProcess, type SHELL_AGENT_KINDS } from "../../../packages/hc/agent-identity.ts";
 import { isDshProcess } from "./dsh/dsh.ts";
 import { isGjcProcess } from "./gjc/gjc-runtime.ts";
@@ -183,7 +183,10 @@ export async function startShellAgent(kind: string, paneId: string, args: string
     }
     // through env(1), as the herdr-core adapter does: the shell's own `NAME=value` syntax differs between shells
     const env = options.env ? [shellCommandLine("posix", "/usr/bin/env", Object.entries(options.env).map(([name, value]) => `${name}=${value}`))] : [];
-    if (kind === "cmd") {
+    // the look at the shell runs once the pane's write gate admitted the line, held until it is typed: a typing lease's
+    // holder could start a program in that shell meanwhile (apps/host/terminal/input-ledger.ts)
+    await admitted(paneId, ovisWriter("agent"), async () => {
+      if (kind !== "cmd") return undefined;
       // Looking up the executable can run a login shell. Read the pane after that wait, just before writing.
       const info = await processInfo(paneId);
       const shellPid = info?.shell_pid;
@@ -193,16 +196,21 @@ export async function startShellAgent(kind: string, paneId: string, args: string
         || front?.pid !== shellPid || !plainPosixShell(front.argv ?? [])) {
         throw new HerdrError("agent_pane_busy", `pane ${paneId} has no idle shell in front`);
       }
-    }
+      return undefined;
     // ended by the Enter a person presses (CR), as the herdr-core adapter's own start line is: herdr-core reads a line
     // typed without it as a person's unsent draft, and holds every send behind it for up to a minute (`draft_wait`)
-    await sendText(ovisWriter("agent"), paneId, `${[...env, command, ...args.map(quote)].join(" ")}\r`);
+    }, () => sendText(ovisWriter("agent"), paneId, `${[...env, command, ...args.map(quote)].join(" ")}\r`));
   } else {
     const executable = await (options.locator ?? servicePathOnly).executable(kind);
     if (!executable) throw new Error(`${kind} is not on this server's PATH`);
-    const shell = paneShell((await processInfo(paneId))?.foreground_processes?.[0]?.argv?.[0] ?? "powershell.exe");
-    await sendText(ovisWriter("agent"), paneId, shellCommandLine(shell, executable, args));
-    await sendKeys(ovisWriter("agent"), paneId, ["Enter"]);
+    let shell: ReturnType<typeof paneShell> | null = null;
+    await admitted(paneId, ovisWriter("agent"), async () => {
+      shell = paneShell((await processInfo(paneId))?.foreground_processes?.[0]?.argv?.[0] ?? "powershell.exe");
+      return undefined;
+    }, async () => {
+      await sendText(ovisWriter("agent"), paneId, shellCommandLine(shell!, executable, args));
+      await sendKeys(ovisWriter("agent"), paneId, ["Enter"]);
+    });
   }
   const deadline = Date.now() + (options.timeoutMs ?? 60_000);
   while (Date.now() < deadline) {
