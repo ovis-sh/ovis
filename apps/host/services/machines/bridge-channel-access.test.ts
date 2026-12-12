@@ -17,13 +17,15 @@ afterEach(async () => { while (stops.length) await stops.pop()!(); });
  * A PC's own Ovis as it runs with no access token of its own, which lets in a plain local connection as its owner, with
  * its protected channel: what the app reaches over SSH with its bridge token.
  */
-function standalone(hostname = "127.0.0.1", token = "", port = 0) {
+function standalone(hostname = "127.0.0.1", token = "") {
   const stateDir = mkdtempSync(join(tmpdir(), "ovis-channel-access-"));
   const key = newBridgeKey();
-  const server = createServer({ port, hostname, stateDir, token, bridgeToken: BRIDGE_TOKEN, bridgeChannel: key.keyPair, machines: false, sidecar: false, tailscaleOwner: null });
-  stops.push(async () => { await server.stop(); rmSync(stateDir, { recursive: true, force: true }); });
+  const server = createServer({ port: 0, hostname, stateDir, token, bridgeToken: BRIDGE_TOKEN, bridgeChannel: key.keyPair, machines: false, sidecar: false, tailscaleOwner: null });
+  let closing: Promise<void> | undefined;
+  const close = () => closing ??= (async () => { await server.stop(); rmSync(stateDir, { recursive: true, force: true }); })();
+  stops.push(close);
   const descriptor: BridgeDescriptor = { managed_remote: false, port: server.port, token: BRIDGE_TOKEN, pid: process.pid, socket_path: "/s", bridge_protocol: 1, bundle_version: "61", bridge_key: key.publicKey, channel_port: server.bridgeChannelPort! };
-  return { server, descriptor };
+  return { server, descriptor, close };
 }
 
 const ssh = { whenClosed: (stop: () => void) => stops.push(stop), forward: async (remote: number) => {
@@ -91,11 +93,21 @@ describe("who the bridge's protected channel lets in", () => {
     // the server on IPv6's loopback alone, and another program on IPv4's at the same port number
     // a host with no IPv6 loopback cannot hold the case; one with it must start the server there
     try { Bun.listen({ hostname: "::1", port: 0, socket: { data() {} } }).stop(true); } catch { return; }
-    // the decoy takes a free IPv4 port first and holds it, then the server listens on that number on ::1: IPv4's loopback
-    // number may already be held (by another listener, or the local end of a connection), IPv6's is far less likely to be
-    const decoy = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("decoy") });
+    // the server takes a free number on ::1 and holds it, then the decoy takes that number on IPv4's loopback, so neither is
+    // ever let go before its holder has it; another socket may already hold the number on IPv4 (EADDRINUSE), and then the
+    // pair is closed and a fresh one started
+    let pair: { server: ReturnType<typeof standalone>; decoy: ReturnType<typeof Bun.serve> } | undefined;
+    for (let tries = 0; !pair && tries < 10; tries++) {
+      const candidate = standalone("::1");
+      try { pair = { server: candidate, decoy: Bun.serve({ hostname: "127.0.0.1", port: candidate.server.port, fetch: () => new Response("decoy") }) }; }
+      catch (error) {
+        if ((error as { code?: string }).code !== "EADDRINUSE") throw error;
+        await candidate.close();
+      }
+    }
+    if (!pair) throw new Error("No port number was free on both ::1 and 127.0.0.1 in 10 tries");
+    const { server, decoy } = pair;
     stops.push(() => decoy.stop(true));
-    const server = standalone("::1", "", decoy.port!);
     const endpoint = await provenTunnel(ssh, server.descriptor);
     const answer = await fetch(`${endpoint.url}/api/system`, { headers: { authorization: `Bearer ${endpoint.token}` } });
     expect(await answer.text()).not.toBe("decoy");
