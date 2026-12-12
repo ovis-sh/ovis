@@ -11,7 +11,7 @@ import type { SharedPreferences } from "../../../packages/protocol/preferences.t
 import type { AgentInfo, HerdrPane, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { expandMachineEvent, UNASKED_ROSTER_WIRE, type WireMachineEvent } from "../../../packages/protocol/compact-agents.ts";
 import type { MachineEvent } from "../../../packages/protocol/machines.ts";
-import { backlog, type Client, connectionData, connectionOf, createConnections, drainMachineEvents, send, setMachineEvents } from "./connections.ts";
+import { backlog, type Client, connectionData, connectionOf, createConnections, drainMachineEvents, ROSTER_GAUGE_MS, send, setMachineEvents } from "./connections.ts";
 import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
 
 const COMPACT = { ...UNASKED_ROSTER_WIRE, compact: true };
@@ -483,6 +483,33 @@ it("tells a connection that asked for notice each roster's revision, never the r
   const paired = { type: "device-paired", device: { device_id: "d1" } } as unknown as PairingEvent;
   document.join(paired);
   expect(sent).toEqual([{ type: "machines-changed", revision: 1 }, { type: "machines-changed", revision: 2 }, { type: "machine-event", event: paired }]);
+});
+
+it("holds a notice whose roster moved only a context meter, a status clock or a title's spinner frame, and sends the newest once the quiet ends", () => {
+  jest.useFakeTimers();
+  try {
+    let roster: (event: MachineEvent) => void = () => {};
+    const machineEvents: MachineEventDocument = { manager: { subscribe: (listener) => { roster = listener; return () => {}; }, list: () => [] } };
+    const tell = (pane: Record<string, unknown>) => roster({ type: "machines", machines: [{ id: "local", name: "PC", kind: "local", enabled: true, state: "connected", error: null, snapshot: { panes: [{ pane_id: "p1", ...pane }] } as unknown as SessionSnapshot }] });
+    const { client } = harness({ machineEvents });
+    const sent: unknown[] = [];
+    Object.assign(client, { send: (raw: string) => { sent.push(JSON.parse(raw)); return raw.length; } });
+    setMachineEvents(client, true, COMPACT, true);
+    const working = { agent_status: "working", title: "⠋ Review", terminal_title: "⠋ Review", context: { used: 1000, window: 200000 }, core_status_time: { state: "working", status_ms: 1 }, changed_at: 1 };
+    tell(working);
+    tell({ ...working, title: "⠹ Review", terminal_title: "⠹ Review", context: { used: 2000, window: 200000 }, core_status_time: { state: "working", status_ms: 2 }, changed_at: 2 });
+    tell({ ...working, context: { used: 3000, window: 200000 } });
+    expect(sent).toEqual([{ type: "machines-changed", revision: 1 }]);
+    jest.advanceTimersByTime(ROSTER_GAUGE_MS);
+    expect(sent).toEqual([{ type: "machines-changed", revision: 1 }, { type: "machines-changed", revision: 3 }]);
+    // anything else the roster says goes at once, in the quiet or not: a status, and a spinner that stops
+    tell({ ...working, agent_status: "idle" });
+    expect(sent.at(-1)).toEqual({ type: "machines-changed", revision: 4 });
+    tell({ ...working, agent_status: "idle", title: "Review", terminal_title: "Review" });
+    expect(sent.at(-1)).toEqual({ type: "machines-changed", revision: 5 });
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it("keeps a notice a full socket refused and sends the newest revision once the socket drains, never ending the subscription", () => {
