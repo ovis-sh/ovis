@@ -7,8 +7,9 @@ import XCTest
 /// SshConnection against a real sshd, as Android's SshFixtureTest: skipped unless OVIS_SSH_FIXTURE names one
 /// (`host:port:user:/path/to/private-key:http-port`, an HTTP server on that machine's loopback at http-port; a
 /// throwaway one: `sshd -D -f <config>` as yourself, with its own host key and authorized_keys file). The registry
-/// test writes in the account's own ~/.ovis/bridges, so it runs only where that home is a throwaway one too, marked by
-/// a file ~/.ovis-disposable-home.
+/// test writes its own registration naming http-port in the account's ~/.ovis/bridges, so it runs only where that home
+/// is a throwaway one too, marked by a file ~/.ovis-disposable-home; it also needs the server at http-port to answer
+/// GET /api/health?scope=bridge as an Ovis does (SshLink.answersAsOvis), e.g. a real Ovis bridge in that home.
 final class SshFixtureTests: XCTestCase {
     private struct Fixture {
         let host: String, port: Int, user: String, key: NIOSSHPrivateKey, httpPort: Int
