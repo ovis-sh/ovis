@@ -438,25 +438,10 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
         return jsonResponse({ ok: true, ...workspaceMoved() } satisfies WorkspaceMoved);
       } else {
         const closeGroup = payload.close_group === true;
-        let groupIds: string[] | null = null;
-        if (closeGroup && scopedRoots && scopedRoots.size > 0) {
-          try {
-            const snap = await sessionSnapshot();
-            const target = snap.workspaces.find((ws) => ws.workspace_id === payload.workspace_id);
-            const repoKey = target?.worktree?.repo_key;
-            if (repoKey) {
-              groupIds = snap.workspaces.filter((ws) => ws.worktree?.repo_key === repoKey).map((ws) => ws.workspace_id);
-              if (!groupIds.includes(payload.workspace_id)) groupIds.push(payload.workspace_id);
-            }
-          } catch {
-            groupIds = null;
-          }
-        }
         await workspaceClose(payload.workspace_id, undefined, closeGroup);
         if (scopedRoots) {
-          if (!closeGroup) scopedRoots.evict(payload.workspace_id);
-          else if (groupIds !== null) scopedRoots.evictMany(groupIds);
-          else scopedRoots.clear();
+          if (closeGroup) scopedRoots.clear();
+          else scopedRoots.evict(payload.workspace_id);
         }
       }
       // a closed workspace's panes send no exit: without this, clients learn of it only after

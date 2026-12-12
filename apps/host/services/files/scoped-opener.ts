@@ -2,27 +2,32 @@
  * Owning-machine, root-bound workspace file opener built directly on `apps/host/platform/held-open.ts`.
  *
  * Each bound workspace root holds an open directory descriptor (`Held`) anchored to the workspace
- * folder resolved from the owning host's live herdr snapshot, excluding Ovis state directories and
- * sensitive user credential directories by both canonical path and `(dev, ino)` ancestor identity.
+ * folder resolved for that single `workspace_id` without spawning `git`, excluding Ovis state
+ * directories and sensitive user credential directories by both canonical path and `(dev, ino)`
+ * ancestor identity.
  *
  * All relative reads walk component-by-component through the held root without following symlinks
  * or reparse points, open the leaf with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, and enforce:
  * - Single-link invariant (`leafStat.links > 1` refused `403`): closes hardlink escapes across all
  *   protected folders by construction.
- * - Same-device invariant (`entryStat.device !== rootStat.device` refused `403`) on every
- *   intermediate directory and the leaf file: blocks crossing mount boundaries.
- *   Residual: on Linux, a same-device bind mount shares `st_dev` with its source filesystem and is
- *   not distinguished by device id alone (protected directory identities are additionally checked).
+ * - Same-device AND same-mount invariants (`entryStat.device !== rootStat.device` refused `403`,
+ *   `entryStat.mountId === null || entryStat.mountId !== rootStat.mountId` refused `403`) on every
+ *   intermediate directory and the leaf file: blocks crossing filesystem and bind-mount boundaries.
+ * - Bind-mount root source verification on Linux via `/proc/self/mountinfo` (fail closed if the
+ *   source cannot be proven outside protected directories); macOS verifies mount identity via
+ *   `fstatfs` (`f_fsid` + `f_mntonname`), and Windows via `GetVolumePathNameW` + volume serial.
+ * - Real canonical long-name path verification on every opened intermediate directory and leaf
+ *   (fail closed if `path()` is unavailable), closing Windows 8.3 short-name aliases.
  * - Fail-closed state-folder `(dev, ino)` identity guard as defense-in-depth.
  * - Reference-counted root handle leases (`acquire` / `release`) so an in-use descriptor is never
  *   closed by LRU eviction, workspace close, or server stop.
  */
-import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 import type { ScopedFileStat } from "../../../../packages/protocol/files.ts";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
-import { sessionSnapshot } from "../../herdr/client.ts";
+import { workspaceFolder } from "../../herdr/client.ts";
 import { heldOpenPlatform, openHeldDirectory, type Held, type HeldStat } from "../../platform/held-open.ts";
 import { jsonResponse } from "../../platform/http.ts";
 import { stateDirNames } from "../../platform/update-state.ts";
@@ -71,16 +76,28 @@ export function scopedFileErrorResponse(error: ScopedFileError): Response {
 /**
  * Who may call scoped workspace file routes (`/api/fs/scoped/{stat,file}` and relayed
  * `/api/machines/:id/fs/scoped/{stat,file}`):
- * - The owner (`ownerAccess`: local owner, token, Tailscale owner, paired `drive` device), OR
- * - A paired `watch` device ONLY (`access.level === "full" && access.via === "device" && access.role === "watch"`).
+ * - The owner (`ownerAccess`: local owner, token, Tailscale owner, paired `drive` device direct
+ *   or over Relay), OR
+ * - A registered paired `watch` device, whether direct (`via === "device"`) or over Relay
+ *   (`via === "relay"`): requires a non-provisional `access.device`.
  *
- * Explicitly refuses open LAN visitors (`via === "open"`) and Portal visitors (`via === "portal"`,
- * whether `watch` or `drive`). A connection server reaching this PC's own local scoped route with
- * its bridge token has already verified its caller (`bridgeAuthorized && !proxied`).
+ * Explicitly refuses temporary/unpaired relay sessions (`access.device === undefined` or
+ * `provisional === true`), open LAN visitors (`via === "open"`), and Portal visitors
+ * (`via === "portal"`, whether `watch` or `drive`). A connection server reaching this PC's own
+ * local scoped route with its bridge token has already verified its caller
+ * (`bridgeAuthorized && !proxied`).
  */
 export function scopedFileAccessAllowed(access: Access, bridgeAuthorized = false, proxied = false): boolean {
   if (ownerAccess(access)) return true;
-  if (access.level === "full" && access.via === "device" && access.role === "watch") return true;
+  if (
+    access.level === "full" &&
+    access.role === "watch" &&
+    (access.via === "device" || access.via === "relay") &&
+    access.device !== undefined &&
+    access.device.provisional !== true
+  ) {
+    return true;
+  }
   return bridgeAuthorized && !proxied;
 }
 
@@ -276,6 +293,144 @@ function isNotFoundError(error: unknown): boolean {
   if (err?.code === "ENOENT" || err?.code === "ENOTDIR") return true;
   const message = err?.message ?? "";
   return /ENOENT|ENOTDIR|no such file|cannot find the (file|path)|0xc0000034|0xc000003a|0xc0000056/i.test(message);
+}
+
+function isUnfollowableSymlinkError(error: unknown): boolean {
+  const err = error as NodeJS.ErrnoException | undefined;
+  return err?.code === "ELOOP";
+}
+
+interface LinuxMountInfoEntry {
+  readonly mountId: string;
+  readonly majorMinor: string;
+  readonly mountRoot: string;
+  readonly mountPoint: string;
+}
+
+/** Unescapes octal sequences (`\040`, `\011`, `\012`, `\134`) from Linux `/proc/self/mountinfo`. */
+function unescapeMountInfoPath(raw: string): string {
+  return raw.replace(/\\([0-7]{3})/g, (_, oct: string) => String.fromCharCode(Number.parseInt(oct, 8)));
+}
+
+function parseLinuxMountInfo(text: string): LinuxMountInfoEntry[] {
+  const entries: LinuxMountInfoEntry[] = [];
+  for (const rawLine of text.split("\n")) {
+    const line = rawLine.trim();
+    if (line === "") continue;
+    const fields = line.split(" ");
+    if (fields.length < 7) continue;
+    const mountId = fields[0]!;
+    const majorMinor = fields[2]!;
+    const mountRoot = unescapeMountInfoPath(fields[3]!);
+    const mountPoint = unescapeMountInfoPath(fields[4]!);
+    if (!/^\d+$/.test(mountId) || !/^\d+:\d+$/.test(majorMinor)) continue;
+    entries.push({ mountId, majorMinor, mountRoot, mountPoint });
+  }
+  return entries;
+}
+
+/**
+ * Extracts the real canonical relative path segments of `openedPath` strictly under `rootRealPath`.
+ * Returns `null` if either path is unlinked, if `openedPath` is not strictly under `rootRealPath`,
+ * or if any resulting segment is empty, `.`, or `..`.
+ */
+function relativeSegmentsUnderRoot(
+  openedPath: string,
+  rootRealPath: string,
+  platform: NodeJS.Platform,
+): string[] | null {
+  if (isUnlinkedHeldPath(openedPath, platform) || isUnlinkedHeldPath(rootRealPath, platform)) {
+    return null;
+  }
+  const sepChar = platform === "win32" ? "\\" : "/";
+  const cleanRoot = platform === "win32" ? rootRealPath.replaceAll("/", "\\") : rootRealPath;
+  const cleanOpened = platform === "win32" ? openedPath.replaceAll("/", "\\") : openedPath;
+  const rootBase = cleanRoot.length > 1 ? cleanRoot.replace(/[\\/]+$/, "") : cleanRoot;
+  const prefix = rootBase.endsWith(sepChar) ? rootBase : `${rootBase}${sepChar}`;
+  const cmpOpened = platform === "win32" ? cleanOpened.toLowerCase() : cleanOpened;
+  const cmpPrefix = platform === "win32" ? prefix.toLowerCase() : prefix;
+  if (!cmpOpened.startsWith(cmpPrefix) || cleanOpened.length <= prefix.length) {
+    return null;
+  }
+  let rel = cleanOpened.slice(prefix.length);
+  if (rel.endsWith(sepChar)) {
+    rel = rel.slice(0, -1);
+  }
+  if (rel.length === 0) return null;
+  const parts = rel.split(sepChar);
+  if (parts.some((part) => part === "" || part === "." || part === "..")) {
+    return null;
+  }
+  return parts;
+}
+
+/**
+ * Verifies a workspace root's own mount at bind time.
+ * - All platforms require `rootStat.mountId !== null` (fail closed `403 mount_unverifiable`).
+ * - Linux additionally reads `/proc/self/mountinfo` to detect subtree bind mounts (`mountRoot !== "/"`):
+ *   when the root sits on a subtree bind mount, it reconstructs the true underlying source path via
+ *   the unambiguous root mount (`field3 === "/"` with the same `major:minor`) and runs
+ *   `isForbiddenRoot` on that source path, failing closed (`403 bind_mount_refused`) if the source
+ *   overlaps any protected directory or cannot be unambiguously proven.
+ * - macOS uses `fstatfs` (`f_fsid` + `f_mntonname`) and Windows uses `GetVolumePathNameW` + volume
+ *   serial (neither supports Linux-style arbitrary subtree bind mounts inside a single filesystem).
+ */
+function verifyRootMountAtBind(
+  rootStat: HeldStat,
+  heldPath: string,
+  excludedDirs: readonly string[],
+  platform: NodeJS.Platform,
+  readMountInfo: () => string,
+): void {
+  if (rootStat.mountId === null) {
+    throw new ScopedFileError(403, "mount_unverifiable", "Workspace root mount identity could not be verified.");
+  }
+  if (platform !== "linux") return;
+
+  let mountInfoText: string;
+  try {
+    mountInfoText = readMountInfo();
+  } catch {
+    throw new ScopedFileError(403, "mount_unverifiable", "Linux mount table could not be read to verify workspace root.");
+  }
+
+  const entries = parseLinuxMountInfo(mountInfoText);
+  const entry = entries.find((candidate) => candidate.mountId === rootStat.mountId);
+  if (!entry) {
+    throw new ScopedFileError(403, "mount_unverifiable", "Workspace root mount entry was not found in mountinfo.");
+  }
+
+  if (entry.mountRoot === "/") {
+    return;
+  }
+
+  // Subtree bind mount: reconstruct the underlying source path via the unambiguous `/` mount on the same major:minor.
+  if (!sameOrInside(heldPath, entry.mountPoint, "linux")) {
+    throw new ScopedFileError(403, "bind_mount_refused", "Bind-mounted workspace root does not match its mount point.");
+  }
+  const rootMounts = entries.filter(
+    (candidate) => candidate.majorMinor === entry.majorMinor && candidate.mountRoot === "/",
+  );
+  const uniqueRootMountPoints = [...new Set(rootMounts.map((candidate) => candidate.mountPoint))];
+  if (uniqueRootMountPoints.length !== 1) {
+    throw new ScopedFileError(
+      403,
+      "bind_mount_refused",
+      "Bind-mounted workspace root source could not be unambiguously verified.",
+    );
+  }
+  const relUnderMount = relative(entry.mountPoint, heldPath);
+  if (relUnderMount.startsWith("..") || relUnderMount.startsWith("/")) {
+    throw new ScopedFileError(403, "bind_mount_refused", "Bind-mounted workspace root relative path could not be verified.");
+  }
+  const sourcePath = join(uniqueRootMountPoints[0]!, entry.mountRoot, relUnderMount);
+  if (isForbiddenRoot(rootStat, sourcePath, sourcePath, excludedDirs, platform)) {
+    throw new ScopedFileError(
+      403,
+      "bind_mount_refused",
+      "Bind-mounted workspace root source overlaps a protected state or credential directory.",
+    );
+  }
 }
 
 /**
@@ -497,14 +652,14 @@ export function collectStateFileIdentities(
       try {
         targetStat = statSync(stateDir, { throwIfNoEntry: false });
       } catch (error) {
-        if (isNotFoundError(error)) continue;
+        if (isNotFoundError(error) || isUnfollowableSymlinkError(error)) continue;
         throw failGuard("Protected Ovis state directory could not be resolved.");
       }
       if (targetStat === undefined || !targetStat.isDirectory()) continue;
       try {
         realState = realpathSync(stateDir);
       } catch (error) {
-        if (isNotFoundError(error)) continue;
+        if (isNotFoundError(error) || isUnfollowableSymlinkError(error)) continue;
         throw failGuard("Protected Ovis state directory could not be resolved.");
       }
     } else {
@@ -580,6 +735,10 @@ interface PoolEntry {
   closed: boolean;
 }
 
+interface LookupToken {
+  invalidated: boolean;
+}
+
 export interface ScopedRootRegistryOptions {
   readonly stateDir: string;
   readonly siblingStateDirs?: readonly (string | null | undefined)[];
@@ -587,10 +746,15 @@ export interface ScopedRootRegistryOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly ownerServerId?: () => string;
   readonly platform?: NodeJS.Platform;
+  /** Single-workspace, zero-git folder resolver. Defaults to `herdr.workspaceFolder`. */
+  readonly resolveWorkspaceFolder?: (workspaceId: string) => Promise<string | null>;
+  /** Test convenience: derives `resolveWorkspaceFolder` from a snapshot when `resolveWorkspaceFolder` is omitted. */
   readonly snapshot?: () => Promise<ScopedWorkspaceSnapshot>;
   readonly maxHandles?: number;
   /** Test seam to wrap or instrument directory handle opens. Defaults to `openHeldDirectory`. */
   readonly openDirectory?: (path: string) => Held;
+  /** Test seam for reading Linux `/proc/self/mountinfo`. */
+  readonly readMountInfo?: () => string;
   /** Test/safety seam for maximum top-level state-directory entries walked before failing closed. */
   readonly stateWalkMaxEntries?: number;
 }
@@ -604,24 +768,34 @@ export interface ScopedRootRegistryOptions {
 export class ScopedRootRegistry {
   private readonly entries = new Map<string, PoolEntry>();
   private readonly draining = new Set<PoolEntry>();
-  private readonly workspaceGenerations = new Map<string, number>();
+  /** Transient per-workspace in-flight lookup tokens; keys are removed in `finally` when idle. */
+  private readonly inFlight = new Map<string, Set<LookupToken>>();
   private readonly stateDirs: readonly string[];
   private readonly excludedDirs: readonly string[];
   private readonly ownerServerId: () => string;
   private readonly platform: NodeJS.Platform;
-  private readonly snapshot: () => Promise<ScopedWorkspaceSnapshot>;
+  private readonly resolveWorkspaceFolder: (workspaceId: string) => Promise<string | null>;
   private readonly maxHandles: number;
   private readonly openDirectory: (path: string) => Held;
+  private readonly readMountInfo: () => string;
   private readonly stateWalkMaxEntries: number;
   private stopped = false;
-  private generation = 0;
+  private globalGeneration = 0;
 
   constructor(options: ScopedRootRegistryOptions) {
     this.platform = options.platform ?? process.platform;
     this.ownerServerId = options.ownerServerId ?? (() => "local");
-    this.snapshot = options.snapshot ?? (() => sessionSnapshot());
+    if (options.resolveWorkspaceFolder !== undefined) {
+      this.resolveWorkspaceFolder = options.resolveWorkspaceFolder;
+    } else if (options.snapshot !== undefined) {
+      const snapFn = options.snapshot;
+      this.resolveWorkspaceFolder = async (workspaceId) => workspaceRootFolder(await snapFn(), workspaceId);
+    } else {
+      this.resolveWorkspaceFolder = (workspaceId) => workspaceFolder(workspaceId);
+    }
     this.maxHandles = Math.max(1, options.maxHandles ?? MAX_SCOPED_ROOT_HANDLES);
     this.openDirectory = options.openDirectory ?? openHeldDirectory;
+    this.readMountInfo = options.readMountInfo ?? (() => readFileSync("/proc/self/mountinfo", "utf8"));
     this.stateWalkMaxEntries = Math.max(1, options.stateWalkMaxEntries ?? DEFAULT_STATE_WALK_MAX_ENTRIES);
 
     const home = options.homeDir ?? userHome();
@@ -651,6 +825,11 @@ export class ScopedRootRegistry {
     return this.entries.size + this.draining.size;
   }
 
+  /** Number of workspace keys currently tracked in the transient in-flight map (0 when idle). */
+  get pendingKeysSize(): number {
+    return this.inFlight.size;
+  }
+
   /**
    * Acquires a reference-counted lease on the workspace's bound root handle.
    * Callers MUST invoke `lease.release()` in a `finally` block.
@@ -667,125 +846,137 @@ export class ScopedRootRegistry {
 
     const owner = this.ownerServerId();
     const key = `${owner}:${trimmed}`;
-    const startGen = this.generation;
-    const startWsGen = this.workspaceGenerations.get(trimmed) ?? 0;
-
-    const snap = await this.snapshot();
-
-    if (this.stopped) {
-      throw new ScopedFileError(503, "registry_stopped", "Scoped workspace file registry has stopped.");
+    const startGen = this.globalGeneration;
+    const token: LookupToken = { invalidated: false };
+    let waiters = this.inFlight.get(trimmed);
+    if (!waiters) {
+      waiters = new Set();
+      this.inFlight.set(trimmed, waiters);
     }
-    if (this.generation !== startGen || (this.workspaceGenerations.get(trimmed) ?? 0) !== startWsGen) {
-      throw new ScopedFileError(409, "root_unavailable", "The workspace root was evicted while binding.");
-    }
-
-    const exists = snap.workspaces.some((ws) => ws.workspace_id === trimmed);
-    if (!exists) {
-      this.evictKey(key, trimmed);
-      throw new ScopedFileError(404, "workspace_not_found", "No such workspace on this host.");
-    }
-
-    const declaredFolder = workspaceRootFolder(snap, trimmed);
-    if (declaredFolder === null) {
-      this.evictKey(key, trimmed);
-      throw new ScopedFileError(409, "no_folder", "The workspace has no bound folder.");
-    }
-
-    const cached = this.entries.get(key);
-    if (cached !== undefined && !cached.closing) {
-      if (cached.declaredFolder === declaredFolder) {
-        const livePath = cached.held.path();
-        if (isUnlinkedHeldPath(livePath, this.platform)) {
-          this.evictKey(key, trimmed);
-          throw new ScopedFileError(409, "root_unavailable", "The workspace root is no longer available.");
-        }
-        // Refresh LRU recency.
-        this.entries.delete(key);
-        this.entries.set(key, cached);
-        return this.borrow(cached);
-      }
-      this.evictKey(key, trimmed);
-    }
-
-    // Ensure a handle slot is available BEFORE opening a new OS descriptor: evict only idle entries.
-    this.ensureSlotAvailable();
-
-    let canonicalRoot: string;
-    try {
-      canonicalRoot = realpathSync(declaredFolder);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "EACCES" || code === "EPERM") {
-        throw new ScopedFileError(403, "permission_denied", "Workspace folder is not accessible.");
-      }
-      throw new ScopedFileError(404, "root_not_found", "Workspace folder does not exist.");
-    }
-
-    let rootHeld: Held;
-    try {
-      rootHeld = this.openDirectory(canonicalRoot);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ELOOP") {
-        throw new ScopedFileError(403, "symlink_refused", "Workspace root cannot be a symbolic link.");
-      }
-      if (code === "EACCES" || code === "EPERM") {
-        throw new ScopedFileError(403, "permission_denied", "Workspace folder is not accessible.");
-      }
-      throw new ScopedFileError(404, "root_not_found", "Workspace folder could not be opened as a directory.");
-    }
+    waiters.add(token);
 
     try {
-      // Re-check stop/evict races in case a re-entrant callback changed state while opening.
+      const declaredFolder = await this.resolveWorkspaceFolder(trimmed);
+
       if (this.stopped) {
         throw new ScopedFileError(503, "registry_stopped", "Scoped workspace file registry has stopped.");
       }
-      if (this.generation !== startGen || (this.workspaceGenerations.get(trimmed) ?? 0) !== startWsGen) {
+      if (this.globalGeneration !== startGen || token.invalidated) {
         throw new ScopedFileError(409, "root_unavailable", "The workspace root was evicted while binding.");
       }
 
-      const heldPath = rootHeld.path();
-      if (isUnlinkedHeldPath(heldPath, this.platform) || !rootHeld.isAt(canonicalRoot)) {
-        throw new ScopedFileError(403, "root_moved", "Workspace root changed while binding.");
-      }
-      const rootStat = rootHeld.stat();
-      if (isForbiddenRoot(rootStat, canonicalRoot, heldPath!, this.excludedDirs, this.platform)) {
-        throw new ScopedFileError(
-          403,
-          "forbidden_root",
-          "Workspace root overlaps a protected Ovis state or credential directory.",
-        );
+      if (declaredFolder === null || declaredFolder === "") {
+        this.markClosing(key);
+        this.invalidateOtherInFlight(trimmed, token);
+        throw new ScopedFileError(404, "workspace_not_found", "No such workspace on this host.");
       }
 
+      const cached = this.entries.get(key);
+      if (cached !== undefined && !cached.closing) {
+        if (cached.declaredFolder === declaredFolder) {
+          const livePath = cached.held.path();
+          if (isUnlinkedHeldPath(livePath, this.platform)) {
+            this.markClosing(key);
+            this.invalidateOtherInFlight(trimmed, token);
+            throw new ScopedFileError(409, "root_unavailable", "The workspace root is no longer available.");
+          }
+          // Refresh LRU recency.
+          this.entries.delete(key);
+          this.entries.set(key, cached);
+          return this.borrow(cached);
+        }
+        // Folder changed for this workspace: retire the old entry directly and invalidate any earlier
+        // concurrent in-flight lookups WITHOUT invalidating this request's own lookup token.
+        this.markClosing(key);
+        this.invalidateOtherInFlight(trimmed, token);
+      }
+
+      // Ensure a handle slot is available BEFORE opening a new OS descriptor: evict only idle entries.
       this.ensureSlotAvailable();
 
-      const entry: PoolEntry = {
-        key,
-        ownerServerId: owner,
-        workspaceId: trimmed,
-        declaredFolder,
-        canonicalRoot,
-        held: rootHeld,
-        rootStat,
-        identity: rootStat.identity,
-        inUse: 0,
-        closing: false,
-        closed: false,
-      };
-      this.entries.set(key, entry);
-      return this.borrow(entry);
-    } catch (error) {
+      let canonicalRoot: string;
       try {
-        rootHeld.close();
-      } catch {
-        // ignore close error on refusal
+        canonicalRoot = realpathSync(declaredFolder);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "EACCES" || code === "EPERM") {
+          throw new ScopedFileError(403, "permission_denied", "Workspace folder is not accessible.");
+        }
+        throw new ScopedFileError(404, "root_not_found", "Workspace folder does not exist.");
       }
-      throw error;
+
+      let rootHeld: Held;
+      try {
+        rootHeld = this.openDirectory(canonicalRoot);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ELOOP") {
+          throw new ScopedFileError(403, "symlink_refused", "Workspace root cannot be a symbolic link.");
+        }
+        if (code === "EACCES" || code === "EPERM") {
+          throw new ScopedFileError(403, "permission_denied", "Workspace folder is not accessible.");
+        }
+        throw new ScopedFileError(404, "root_not_found", "Workspace folder could not be opened as a directory.");
+      }
+
+      try {
+        // Re-check stop/evict races in case a re-entrant callback changed state while opening.
+        if (this.stopped) {
+          throw new ScopedFileError(503, "registry_stopped", "Scoped workspace file registry has stopped.");
+        }
+        if (this.globalGeneration !== startGen || token.invalidated) {
+          throw new ScopedFileError(409, "root_unavailable", "The workspace root was evicted while binding.");
+        }
+
+        const heldPath = rootHeld.path();
+        if (isUnlinkedHeldPath(heldPath, this.platform) || !rootHeld.isAt(canonicalRoot)) {
+          throw new ScopedFileError(403, "root_moved", "Workspace root changed while binding.");
+        }
+        const rootStat = rootHeld.stat();
+        if (isForbiddenRoot(rootStat, canonicalRoot, heldPath!, this.excludedDirs, this.platform)) {
+          throw new ScopedFileError(
+            403,
+            "forbidden_root",
+            "Workspace root overlaps a protected Ovis state or credential directory.",
+          );
+        }
+        verifyRootMountAtBind(rootStat, heldPath!, this.excludedDirs, this.platform, this.readMountInfo);
+
+        this.ensureSlotAvailable();
+
+        const entry: PoolEntry = {
+          key,
+          ownerServerId: owner,
+          workspaceId: trimmed,
+          declaredFolder,
+          canonicalRoot,
+          held: rootHeld,
+          rootStat,
+          identity: rootStat.identity,
+          inUse: 0,
+          closing: false,
+          closed: false,
+        };
+        this.entries.set(key, entry);
+        return this.borrow(entry);
+      } catch (error) {
+        try {
+          rootHeld.close();
+        } catch {
+          // ignore close error on refusal
+        }
+        throw error;
+      }
+    } finally {
+      waiters.delete(token);
+      if (waiters.size === 0) {
+        this.inFlight.delete(trimmed);
+      }
     }
   }
 
   evict(workspaceId: string): void {
-    this.bumpWorkspaceGeneration(workspaceId);
+    this.invalidateAllInFlight(workspaceId);
     const suffix = `:${workspaceId}`;
     for (const key of [...this.entries.keys()]) {
       if (key.endsWith(suffix)) this.markClosing(key);
@@ -799,7 +990,7 @@ export class ScopedRootRegistry {
   }
 
   clear(): void {
-    this.generation += 1;
+    this.globalGeneration += 1;
     for (const key of [...this.entries.keys()]) {
       this.markClosing(key);
     }
@@ -814,8 +1005,20 @@ export class ScopedRootRegistry {
     this.stop();
   }
 
-  private bumpWorkspaceGeneration(workspaceId: string): void {
-    this.workspaceGenerations.set(workspaceId, (this.workspaceGenerations.get(workspaceId) ?? 0) + 1);
+  private invalidateAllInFlight(workspaceId: string): void {
+    const waiters = this.inFlight.get(workspaceId);
+    if (!waiters) return;
+    for (const token of waiters) {
+      token.invalidated = true;
+    }
+  }
+
+  private invalidateOtherInFlight(workspaceId: string, self: LookupToken): void {
+    const waiters = this.inFlight.get(workspaceId);
+    if (!waiters) return;
+    for (const token of waiters) {
+      if (token !== self) token.invalidated = true;
+    }
   }
 
   private borrow(entry: PoolEntry): HeldRootLease {
@@ -860,11 +1063,6 @@ export class ScopedRootRegistry {
       }
       this.markClosing(idleKey);
     }
-  }
-
-  private evictKey(key: string, workspaceId: string): void {
-    this.bumpWorkspaceGeneration(workspaceId);
-    this.markClosing(key);
   }
 
   private markClosing(key: string): void {
@@ -949,10 +1147,12 @@ export interface OpenedScopedFile {
 
 /**
  * Walks `relPath` component-by-component relative to `root.held` (`O_DIRECTORY | O_NOFOLLOW` for
- * directories, `O_RDONLY | O_NOFOLLOW | O_NONBLOCK` for the leaf), enforcing same-device on every
- * intermediate directory and leaf, single-link (`links <= 1`) on the leaf, closing every
- * intermediate handle immediately, and running fail-closed state-folder identity verification
- * before returning `leaf`. Caller MUST close `leaf` in a `finally` block.
+ * directories, `O_RDONLY | O_NOFOLLOW | O_NONBLOCK` for the leaf), enforcing same-device and
+ * same-mount (`mountId !== null && mountId === root.rootStat.mountId`) on every intermediate
+ * directory and leaf, canonical long-name sensitive-path checks (closing Windows 8.3 aliases),
+ * single-link (`links <= 1`) on the leaf, closing every intermediate handle immediately, and
+ * running fail-closed state-folder identity verification before returning `leaf`.
+ * Caller MUST close `leaf` in a `finally` block.
  */
 export function openRelativeFromHeld(root: BoundScopedRoot, relPath: string): OpenedScopedFile {
   assertSupportedScopedPlatform(root.platform);
@@ -960,6 +1160,40 @@ export function openRelativeFromHeld(root: BoundScopedRoot, relPath: string): Op
   if (isDeniedRelativePath(segments)) {
     throw new ScopedFileError(403, "sensitive_file", "Access to sensitive credential or configuration files is refused.");
   }
+  if (root.rootStat.mountId === null) {
+    throw new ScopedFileError(403, "cross_mount_refused", "Workspace root mount identity could not be verified.");
+  }
+
+  let rootRealPath = root.held.path();
+  if (rootRealPath === null) {
+    throw new ScopedFileError(403, "path_unverifiable", "Workspace root path could not be verified.");
+  }
+  if (isUnlinkedHeldPath(rootRealPath, root.platform)) {
+    throw new ScopedFileError(409, "root_unavailable", "The workspace root is no longer available.");
+  }
+
+  const realRelativeOrThrow = (openedPath: string | null): string[] => {
+    if (openedPath === null) {
+      throw new ScopedFileError(403, "path_unverifiable", "Opened handle path could not be verified.");
+    }
+    let relSegments = relativeSegmentsUnderRoot(openedPath, rootRealPath!, root.platform);
+    if (relSegments === null) {
+      // Re-read rootRealPath once in case the bound root directory was renamed concurrently.
+      const refreshedRoot = root.held.path();
+      if (refreshedRoot === null) {
+        throw new ScopedFileError(403, "path_unverifiable", "Workspace root path could not be verified.");
+      }
+      if (isUnlinkedHeldPath(refreshedRoot, root.platform)) {
+        throw new ScopedFileError(409, "root_unavailable", "The workspace root is no longer available.");
+      }
+      rootRealPath = refreshedRoot;
+      relSegments = relativeSegmentsUnderRoot(openedPath, rootRealPath, root.platform);
+    }
+    if (relSegments === null) {
+      throw new ScopedFileError(403, "path_unverifiable", "Opened handle path could not be verified under the workspace root.");
+    }
+    return relSegments;
+  };
 
   const excludedDirIds = collectDirectoryIdentities(root.excludedDirs, root.platform);
 
@@ -985,24 +1219,32 @@ export function openRelativeFromHeld(root: BoundScopedRoot, relPath: string): Op
         }
         throw classifyOpenError(error, cur, seg, false);
       }
-      // Same-device invariant blocks crossing mount points / separate filesystems inside a workspace.
-      // Residual: on Linux, a same-device bind mount shares st_dev with its source filesystem;
-      // protected directory identities are also checked below as defense-in-depth.
-      if (nextStat.device !== root.rootStat.device) {
+      try {
+        // Same-device and same-mount invariants block crossing filesystem and bind-mount boundaries.
+        if (nextStat.device !== root.rootStat.device) {
+          throw new ScopedFileError(403, "cross_device_refused", "Workspace file reads cannot cross filesystem or mount boundaries.");
+        }
+        if (nextStat.mountId === null || nextStat.mountId !== root.rootStat.mountId) {
+          throw new ScopedFileError(403, "cross_mount_refused", "Workspace file reads cannot cross mount boundaries.");
+        }
+        if (excludedDirIds.has(nextStat.identity)) {
+          throw new ScopedFileError(403, "forbidden_root", "Target path enters a protected state or credential directory.");
+        }
+        // Verify canonical long-name path on every opened intermediate directory (closes 8.3 aliases).
+        const realDirSegments = realRelativeOrThrow(next.path());
+        if (
+          isDeniedRelativePath(realDirSegments) ||
+          isDeniedRelativePath([...realDirSegments, ...segments.slice(i + 1)])
+        ) {
+          throw new ScopedFileError(403, "sensitive_file", "Access to sensitive credential or configuration files is refused.");
+        }
+      } catch (error) {
         try {
           next.close();
         } catch {
           // ignore close error
         }
-        throw new ScopedFileError(403, "cross_device_refused", "Workspace file reads cannot cross filesystem or mount boundaries.");
-      }
-      if (excludedDirIds.has(nextStat.identity)) {
-        try {
-          next.close();
-        } catch {
-          // ignore close error
-        }
-        throw new ScopedFileError(403, "forbidden_root", "Target path enters a protected state or credential directory.");
+        throw error;
       }
       if (cur !== root.held) cur.close();
       cur = next;
@@ -1033,13 +1275,27 @@ export function openRelativeFromHeld(root: BoundScopedRoot, relPath: string): Op
     if (leafStat.links > 1) {
       throw new ScopedFileError(403, "hardlink_refused", "Files with multiple hard links cannot be read in scoped workspace access.");
     }
-    // Same-device invariant on the leaf file.
+    // Same-device and same-mount invariants on the leaf file.
     if (leafStat.device !== root.rootStat.device) {
       throw new ScopedFileError(403, "cross_device_refused", "Workspace file reads cannot cross filesystem or mount boundaries.");
     }
-    const rootPath = root.held.path();
-    if (isUnlinkedHeldPath(rootPath, root.platform)) {
+    if (leafStat.mountId === null || leafStat.mountId !== root.rootStat.mountId) {
+      throw new ScopedFileError(403, "cross_mount_refused", "Workspace file reads cannot cross mount boundaries.");
+    }
+    const rootPathNow = root.held.path();
+    if (rootPathNow === null) {
+      throw new ScopedFileError(403, "path_unverifiable", "Workspace root path could not be verified.");
+    }
+    if (isUnlinkedHeldPath(rootPathNow, root.platform)) {
       throw new ScopedFileError(409, "root_unavailable", "The workspace root is no longer available.");
+    }
+    rootRealPath = rootPathNow;
+
+    // Verify canonical long-name path on the opened leaf handle (closes Windows 8.3 short-name aliases).
+    const leafPath = leaf.path();
+    const realLeafSegments = realRelativeOrThrow(leafPath);
+    if (isDeniedRelativePath(realLeafSegments)) {
+      throw new ScopedFileError(403, "sensitive_file", "Access to sensitive credential or configuration files is refused.");
     }
 
     // Fail-closed defense-in-depth top-level state-folder identity check.
@@ -1052,14 +1308,11 @@ export function openRelativeFromHeld(root: BoundScopedRoot, relPath: string): Op
       throw new ScopedFileError(403, "state_file_refused", "Target file matches a protected Ovis state file.");
     }
 
-    const leafPath = leaf.path();
-    if (leafPath !== null) {
-      for (const excluded of root.excludedDirs) {
-        if (!excluded) continue;
-        const excludedCanonical = canonicalizeExistingOrNearest(excluded);
-        if (sameOrInside(leafPath, excludedCanonical, root.platform)) {
-          throw new ScopedFileError(403, "forbidden_root", "Target file lies inside a protected state or credential directory.");
-        }
+    for (const excluded of root.excludedDirs) {
+      if (!excluded) continue;
+      const excludedCanonical = canonicalizeExistingOrNearest(excluded);
+      if (sameOrInside(leafPath!, excludedCanonical, root.platform)) {
+        throw new ScopedFileError(403, "forbidden_root", "Target file lies inside a protected state or credential directory.");
       }
     }
 

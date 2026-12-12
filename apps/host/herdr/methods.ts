@@ -13,6 +13,8 @@ export interface HerdrMethods {
   /** `automatic`: herdr-core's alone (client.ts paneSendText); herdr ignores it. */
   "pane.send_text": { params: PaneSendTextParams & { automatic?: boolean }; result: { type?: "ok" } };
   "pane.send_keys": { params: PaneSendKeysParams & { automatic?: boolean }; result: { type?: "ok" } };
+  /** herdr-core's single-workspace zero-git folder lookup (never runs git or enriches other workspaces). */
+  "workspace.folder": { params: { workspace_id: string }; result: { folder: string | null } };
 }
 
 export type HerdrMethod = keyof HerdrMethods;

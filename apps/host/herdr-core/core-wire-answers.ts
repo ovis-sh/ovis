@@ -10,7 +10,7 @@ import { foreignLayout, OVIS_LAYOUT_DOC, type PaneDirection } from "../../../pac
 import { AGENT_LABELS, isCmdProcess, isHermesInstalledLauncher, SHELL_AGENT_KINDS } from "../../../packages/hc/agent-identity.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { isRecord } from "../../../packages/hc/record.ts";
-import { agentInfoOf, agyPlanReview, coreHost, type FirstTurn, type SessionOf, type HcTerminal, hcKeyName, HERDR_PROTOCOL, keyBytes, LAYOUT_DOC, OTHER_WORKSPACE_ID, processInfoOf, runsCommandString, SPACE_LABEL, TAB_LABEL, WORKSPACE_NAME_LABEL } from "../../../packages/hc/snapshot.ts";
+import { agentInfoOf, agyPlanReview, buildSnapshot, coreHost, type FirstTurn, type SessionOf, type HcTerminal, hcKeyName, HERDR_PROTOCOL, keyBytes, LAYOUT_DOC, OTHER_WORKSPACE_ID, processInfoOf, runsCommandString, SPACE_LABEL, TAB_LABEL, WORKSPACE_NAME_LABEL } from "../../../packages/hc/snapshot.ts";
 import { restoreScreenSupported } from "./restore-screen.ts";
 import { AdapterError } from "../../../packages/hc/errors.ts";
 import { decided, type HandOff, handOverAs, handOverHeld, HerdrError, UNNAMED } from "../herdr/channel.ts";
@@ -421,6 +421,42 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     },
     async "session.snapshot"() {
       return { snapshot: await snapshot() };
+    },
+    async "workspace.folder"(params) {
+      const workspaceId = textOf(params, "workspace_id");
+      if (!workspaceId) throw new AdapterError("invalid_params", "workspace_id is required");
+      // Resolve ONLY this single workspace directly from hc's raw live terminal + layout state:
+      // NEVER call repositoryOf / git, NEVER enrich display metadata or touch unrelated workspaces.
+      const [list, app, ovis, hello] = await Promise.all([
+        hc.call("terminal.list", {}),
+        hc.call("doc.get", { name: LAYOUT_DOC }),
+        hc.call("doc.get", { name: OVIS_LAYOUT_DOC }),
+        hc.hello(),
+      ]);
+      const shown = buildSnapshot(
+        list.terminals,
+        app.value,
+        hello.version,
+        undefined,
+        ovis.value,
+        undefined,
+        coreHost(options.otherMachine, platform),
+      );
+      const workspace = shown.workspaces.find((entry) => entry.workspace_id === workspaceId);
+      if (!workspace) return { folder: null };
+      if (workspace.worktree?.checkout_path) {
+        return { folder: workspace.worktree.checkout_path };
+      }
+      const tabs = shown.tabs
+        .filter((tab) => tab.workspace_id === workspaceId)
+        .sort((a, b) => a.number - b.number);
+      for (const tab of tabs) {
+        const pane = shown.panes.find(
+          (entry) => entry.tab_id === tab.tab_id && typeof entry.cwd === "string" && entry.cwd !== "",
+        );
+        if (pane?.cwd) return { folder: pane.cwd };
+      }
+      return { folder: null };
     },
     async "pane.get"(params) {
       return { pane: await paneOf(paneIdOf(params)) };

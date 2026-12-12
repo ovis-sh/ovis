@@ -772,7 +772,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         const scopedFileHeaders: Record<string, string> = {};
         if (path === "fs/scoped/file" && response.ok) {
           scopedFileHeaders["content-disposition"] = "attachment";
-          for (const name of ["x-ovis-file-size", "x-ovis-offset", "x-ovis-truncated", "content-length"]) {
+          for (const name of ["x-ovis-file-size", "x-ovis-offset", "x-ovis-truncated", "content-range", "content-length"]) {
             const value = response.headers.get(name);
             if (value) scopedFileHeaders[name] = value;
           }

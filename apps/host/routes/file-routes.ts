@@ -153,6 +153,9 @@ async function scopedFileRoute(request: Request, url: URL, pathname: string, sco
       return jsonResponse(info, 200, { "cache-control": "no-store", "x-content-type-options": "nosniff" });
     }
     const result = scopedRead(lease, parsed.relPath, { offset: parsed.offset, maxBytes: parsed.maxBytes });
+    const contentRange = result.bytes.byteLength > 0
+      ? `bytes ${result.offset}-${result.offset + result.bytes.byteLength - 1}/${result.size}`
+      : `bytes */${result.size}`;
     const headers = new Headers({
       "content-type": "application/octet-stream",
       "cache-control": "no-store",
@@ -160,6 +163,7 @@ async function scopedFileRoute(request: Request, url: URL, pathname: string, sco
       "content-disposition": "attachment",
       "content-security-policy": "sandbox; default-src 'none'",
       "content-length": String(result.bytes.byteLength),
+      "content-range": contentRange,
       "x-ovis-file-size": String(result.size),
       "x-ovis-offset": String(result.offset),
       "x-ovis-truncated": result.truncated ? "1" : "0",

@@ -11,13 +11,29 @@
  * held handle as its root directory and GetFinalPathNameByHandleW, all through bun:ffi. fcntl(F_GETPATH)
  * is variadic, which arm64 passes on the stack where a fixed FFI signature does not put it, so it is not used.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readlinkSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 
+/**
+ * Metadata read directly from an open OS handle (`stat()`) or metadata-only lookup (`statEntry()`).
+ *
+ * `mountId` distinguishes mount boundaries even when two mounts share the same underlying device
+ * (such as Linux subtree bind mounts):
+ * - Linux: `mnt_id` from `/proc/self/fdinfo/<fd>` (unique per mount table entry, including bind mounts).
+ * - macOS: `<f_fsid[0]>:<f_fsid[1]>:<f_mntonname>` from `fstatfs` (`fstatfs$INODE64` on x86_64).
+ *   Note: macOS has no Linux-style arbitrary subtree bind mounts; `f_fsid` + `f_mntonname` distinguishes
+ *   mounted filesystems and volumes.
+ * - Windows: `<volumeSerial>:<lowercased volume mount path>` via `GetVolumePathNameW` on the handle's
+ *   canonical `GetFinalPathNameByHandleW` path; NTFS volume mount points are also refused during
+ *   traversal because `FILE_OPEN_REPARSE_POINT` refuses all reparse points.
+ * - `statEntry()` is metadata-only (`lstat` / `FILE_READ_ATTRIBUTES` without traversal) and returns `null`.
+ * Callers enforcing no-cross-mount invariants MUST fail closed whenever `mountId === null`.
+ */
 export interface HeldStat {
   identity: string;
   device: string;
+  mountId: string | null;
   links: number;
   file: boolean;
   size: number;
@@ -75,6 +91,7 @@ abstract class DescriptorHeld implements Held {
     return {
       identity: `${stat.dev}:${stat.ino}`,
       device: String(stat.dev),
+      mountId: null,
       links: Number(stat.nlink),
       file: stat.isFile(),
       size: Number(stat.size),
@@ -88,6 +105,7 @@ abstract class DescriptorHeld implements Held {
     return {
       identity: `${stat.dev}:${stat.ino}`,
       device: String(stat.dev),
+      mountId: null,
       links: Number(stat.nlink),
       file: stat.isFile(),
       size: Number(stat.size),
@@ -99,8 +117,25 @@ abstract class DescriptorHeld implements Held {
   close(): void { closeSync(this.fd); }
 }
 
+/** Reads Linux's per-mount identifier (`mnt_id`) directly from `/proc/self/fdinfo/<fd>`. */
+export function parseLinuxFdinfoMountId(fdinfoText: string): string | null {
+  const match = /^mnt_id:\s+(\d+)/m.exec(fdinfoText);
+  return match ? match[1]! : null;
+}
+
+function linuxMountId(fd: number): string | null {
+  try {
+    return parseLinuxFdinfoMountId(readFileSync(`/proc/self/fdinfo/${fd}`, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
 /** Linux: the held descriptor's /proc/self/fd link names it and leads into it. */
 class LinuxHeld extends DescriptorHeld {
+  override stat(): HeldStat {
+    return { ...super.stat(), mountId: linuxMountId(this.fd) };
+  }
   path(): string | null {
     try { return readlinkSync(`/proc/self/fd/${this.fd}`); } catch { return null; }
   }
@@ -113,6 +148,7 @@ class LinuxHeld extends DescriptorHeld {
     return {
       identity: `${stat.dev}:${stat.ino}`,
       device: String(stat.dev),
+      mountId: null,
       links: Number(stat.nlink),
       file: stat.isFile(),
       size: Number(stat.size),
@@ -127,20 +163,57 @@ const ATTR_BIT_MAP_COUNT = 5;
 const ATTR_CMN_FULLPATH = 0x0800_0000;
 /** Room for MAXPATHLEN (1024) bytes of path after the answer's length and its attrreference_t. */
 const FULLPATH_ANSWER = 4 + 8 + 1024;
+/** Darwin `struct statfs` (64-bit inode layout, arm64 `fstatfs` and x86_64 `fstatfs$INODE64`). */
+const DARWIN_STATFS_SIZE = 2168;
+const DARWIN_STATFS_FSID_OFFSET = 48;
+const DARWIN_STATFS_MNTONNAME_OFFSET = 88;
+const DARWIN_STATFS_MNTONNAME_LEN = 1024;
+
+/** Parses `f_fsid` (offset 48, two int32s) and NUL-terminated `f_mntonname` (offset 88, 1024 bytes) from Darwin `struct statfs`. */
+export function parseDarwinStatfs(buf: Buffer): string | null {
+  if (buf.byteLength < DARWIN_STATFS_MNTONNAME_OFFSET + DARWIN_STATFS_MNTONNAME_LEN) return null;
+  const fsid0 = buf.readInt32LE(DARWIN_STATFS_FSID_OFFSET);
+  const fsid1 = buf.readInt32LE(DARWIN_STATFS_FSID_OFFSET + 4);
+  const nul = buf.indexOf(0, DARWIN_STATFS_MNTONNAME_OFFSET);
+  const end = nul >= DARWIN_STATFS_MNTONNAME_OFFSET && nul < DARWIN_STATFS_MNTONNAME_OFFSET + DARWIN_STATFS_MNTONNAME_LEN
+    ? nul
+    : DARWIN_STATFS_MNTONNAME_OFFSET + DARWIN_STATFS_MNTONNAME_LEN;
+  const mntonname = buf.toString("utf8", DARWIN_STATFS_MNTONNAME_OFFSET, end);
+  if (mntonname.length === 0) return null;
+  return `${fsid0}:${fsid1}:${mntonname}`;
+}
 
 let libSystem: ReturnType<typeof openLibSystem> | undefined;
 
 function openLibSystem() {
   // openat's mode is variadic and read only with O_CREAT, which is never passed: the fixed arguments
-  // go in registers on arm64 and x86_64 alike
-  return dlopen("/usr/lib/libSystem.B.dylib", {
+  // go in registers on arm64 and x86_64 alike. fstatfs uses the 64-bit statfs struct directly on
+  // arm64 and the $INODE64 symbol on x86_64.
+  if (process.arch === "arm64") {
+    const symbols = dlopen("/usr/lib/libSystem.B.dylib", {
+      openat: { args: [FFIType.i32, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
+      fgetattrlist: { args: [FFIType.i32, FFIType.ptr, FFIType.ptr, FFIType.u64, FFIType.u64], returns: FFIType.i32 },
+      fstatfs: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
+    }).symbols;
+    return { openat: symbols.openat, fgetattrlist: symbols.fgetattrlist, fstatfs: symbols.fstatfs };
+  }
+  const symbols = dlopen("/usr/lib/libSystem.B.dylib", {
     openat: { args: [FFIType.i32, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
     fgetattrlist: { args: [FFIType.i32, FFIType.ptr, FFIType.ptr, FFIType.u64, FFIType.u64], returns: FFIType.i32 },
+    "fstatfs$INODE64": { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
   }).symbols;
+  return { openat: symbols.openat, fgetattrlist: symbols.fgetattrlist, fstatfs: symbols["fstatfs$INODE64"] };
 }
 
 /** macOS: openat(2) opens through the held descriptor, and fgetattrlist(2) names it. */
 class DarwinHeld extends DescriptorHeld {
+  override stat(): HeldStat {
+    const base = super.stat();
+    const symbols = libSystem ??= openLibSystem();
+    const buf = Buffer.alloc(DARWIN_STATFS_SIZE);
+    const mountId = symbols.fstatfs(this.fd, buf) === 0 ? parseDarwinStatfs(buf) : null;
+    return { ...base, mountId };
+  }
   path(): string | null {
     const symbols = libSystem ??= openLibSystem();
     const request = Buffer.alloc(24);
@@ -187,6 +260,7 @@ const openKernel = () => dlopen(join(system32(), "kernel32.dll"), {
   GetFileInformationByHandleEx: { args: [FFIType.i64, FFIType.u32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
   GetFileType: { args: [FFIType.i64], returns: FFIType.u32 },
   GetFinalPathNameByHandleW: { args: [FFIType.i64, FFIType.ptr, FFIType.u32, FFIType.u32], returns: FFIType.u32 },
+  GetVolumePathNameW: { args: [FFIType.ptr, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
   GetLastError: { args: [], returns: FFIType.u32 },
   ReadFile: { args: [FFIType.i64, FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
   CloseHandle: { args: [FFIType.i64], returns: FFIType.i32 },
@@ -376,14 +450,46 @@ export function statWindowsEntry(calls: WindowsStatEntryCalls, root: bigint, nam
     const file = !isDir && !isReparse && isDisk;
     if (identity === null) {
       if (isReparse || (!isDir && !isDisk)) {
-        return { identity: "", device, links, file: false, size };
+        return { identity: "", device, mountId: null, links, file: false, size };
       }
       throw new Error("no file index");
     }
-    return { identity, device, links, file, size };
+    return { identity, device, mountId: null, links, file, size };
   } finally {
     calls.close(handle);
   }
+}
+
+/**
+ * Resolves the Windows volume mount point for `finalPath` via `GetVolumePathNameW` and combines it
+ * with the handle's volume serial (`device`) into a normalized lowercase `mountId`. Returns `null`
+ * if `finalPath` is unavailable or `GetVolumePathNameW` fails (callers fail closed).
+ */
+export function windowsMountIdForPath(
+  kernel: { GetVolumePathNameW: (fileName: Uint8Array, volumePathName: Uint8Array, bufferLength: number) => number },
+  device: string,
+  finalPath: string | null,
+): string | null {
+  if (finalPath === null || finalPath.length === 0) return null;
+  const queryPath = finalPath.length >= 248 && !finalPath.startsWith("\\\\?\\")
+    ? (finalPath.startsWith("\\\\") ? `\\\\?\\UNC\\${finalPath.slice(2)}` : `\\\\?\\${finalPath}`)
+    : finalPath;
+  const input = Buffer.from(`${queryPath}\0`, "utf16le");
+  const out = Buffer.alloc(FINAL_PATH_UNITS * 2);
+  if (kernel.GetVolumePathNameW(input, out, FINAL_PATH_UNITS) === 0) return null;
+  let units = 0;
+  while (units < FINAL_PATH_UNITS && out.readUInt16LE(units * 2) !== 0) {
+    units += 1;
+  }
+  if (units === 0) return null;
+  const raw = out.toString("utf16le", 0, units * 2);
+  const normalized = raw.startsWith("\\\\?\\UNC\\")
+    ? `\\\\${raw.slice(8)}`
+    : raw.startsWith("\\\\?\\")
+      ? raw.slice(4)
+      : raw;
+  if (normalized.length === 0) return null;
+  return `${device}:${normalized.toLowerCase()}`;
 }
 
 /**
@@ -417,7 +523,8 @@ class WindowsHeld implements Held {
     // an index that names no one file proves no identity: refused, as every caller compares it
     if (identity === null) throw new Error("no file index");
     const file = (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) === 0 && windowsApi().kernel.GetFileType(this.handle) === FILE_TYPE_DISK;
-    return { identity, device, links, file, size };
+    const mountId = windowsMountIdForPath(windowsApi().kernel, device, this.path());
+    return { identity, device, mountId, links, file, size };
   }
 
   statEntry(name: string): HeldStat | null {

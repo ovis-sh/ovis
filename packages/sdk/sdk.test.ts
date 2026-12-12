@@ -1026,4 +1026,90 @@ describe("connectLocalHc (@ovis/sdk/local)", () => {
       });
     }
   });
+
+  it("throws invalid_response when scoped files.read lacks valid size/offset metadata and Content-Range, and preserves origin/main files.diff comparison query fields", async () => {
+    const requestedUrls: string[] = [];
+    const transport: OvisTransport = {
+      fetch: async (path) => {
+        requestedUrls.push(path);
+        if (path.startsWith("/api/fs/scoped/file") && path.includes("missing.txt")) {
+          return new Response("hello", {
+            status: 200,
+            headers: { "content-type": "application/octet-stream" },
+          });
+        }
+        if (path.startsWith("/api/fs/scoped/file") && path.includes("range-only.txt")) {
+          return new Response("45678", {
+            status: 200,
+            headers: {
+              "content-type": "application/octet-stream",
+              "content-range": "bytes 4-8/20",
+            },
+          });
+        }
+        if (path.startsWith("/api/fs/scoped/file") && path.includes("empty-eof.txt")) {
+          return new Response("", {
+            status: 200,
+            headers: {
+              "content-type": "application/octet-stream",
+              "content-range": "bytes */20",
+            },
+          });
+        }
+        if (path.startsWith("/api/workspace/diff/file")) {
+          return jsonResp({
+            path: "a.ts",
+            status: "modified",
+            binary: false,
+            truncated: false,
+            patch: "@@ -1 +1 @@\n-a\n+b\n",
+          });
+        }
+        return jsonResp({ ok: true });
+      },
+      openSocket: () => new MockSocket(),
+    };
+
+    await using client = createOvisClient({ transport });
+
+    // 1. Missing both x-ovis-* and Content-Range MUST throw invalid_response (never default to 0/0/false).
+    await expect(
+      client.files.read({ workspaceId: "w1", relPath: "missing.txt" }),
+    ).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+
+    // 2. Content-Range fallback preserves exact size/offset/truncated for both non-empty and empty slices.
+    const partial = await client.files.read({ workspaceId: "w1", relPath: "range-only.txt", offset: 4, maxBytes: 5 });
+    expect(partial.text()).toBe("45678");
+    expect(partial.size).toBe(20);
+    expect(partial.offset).toBe(4);
+    expect(partial.truncated).toBe(true);
+
+    const eof = await client.files.read({ workspaceId: "w1", relPath: "empty-eof.txt", offset: 20, maxBytes: 5 });
+    expect(eof.bytesRead).toBe(0);
+    expect(eof.size).toBe(20);
+    expect(eof.offset).toBe(20);
+    expect(eof.truncated).toBe(false);
+
+    // 3. files.diff comparison preserves origin/main's four explicit query params (never JSON comparison).
+    await client.files.diff({
+      paneId: "p1",
+      path: "a.ts",
+      comparison: {
+        repository_root: "/repo",
+        head_oid: "head123",
+        base_oid: "base456",
+        merge_base_oid: "merge789",
+      },
+    });
+    const diffReq = requestedUrls.find((u) => u.startsWith("/api/workspace/diff/file"));
+    expect(diffReq).toBeDefined();
+    const diffParams = new URL(`http://local${diffReq!}`).searchParams;
+    expect(diffParams.get("repository_root")).toBe("/repo");
+    expect(diffParams.get("head_oid")).toBe("head123");
+    expect(diffParams.get("base_oid")).toBe("base456");
+    expect(diffParams.get("merge_base_oid")).toBe("merge789");
+    expect(diffParams.get("comparison")).toBeNull();
+  });
 });

@@ -288,6 +288,59 @@ async function readResponseBytesBounded(response: Response, maxBytes: number): P
   return combined;
 }
 
+function parseNonNegativeHeaderInt(value: string | null): number | null {
+  if (value === null || !/^\d+$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function parseScopedReadMetadata(
+  headers: Headers,
+  bytesRead: number,
+  requestedOffset: number,
+): { size: number; offset: number; truncated: boolean } {
+  const headerSize = parseNonNegativeHeaderInt(headers.get("x-ovis-file-size"));
+  const headerOffset = parseNonNegativeHeaderInt(headers.get("x-ovis-offset"));
+  const rawTruncated = headers.get("x-ovis-truncated");
+  if (headerSize !== null && headerOffset !== null && (rawTruncated === "0" || rawTruncated === "1")) {
+    return { size: headerSize, offset: headerOffset, truncated: rawTruncated === "1" };
+  }
+
+  const contentRange = headers.get("content-range");
+  if (contentRange !== null) {
+    const sliceMatch = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(contentRange.trim());
+    if (sliceMatch) {
+      const start = Number(sliceMatch[1]);
+      const end = Number(sliceMatch[2]);
+      const total = Number(sliceMatch[3]);
+      if (
+        Number.isSafeInteger(start) &&
+        Number.isSafeInteger(end) &&
+        Number.isSafeInteger(total) &&
+        start >= 0 &&
+        end >= start &&
+        end < total &&
+        end - start + 1 === bytesRead
+      ) {
+        return { size: total, offset: start, truncated: end + 1 < total };
+      }
+    }
+    const emptyMatch = /^bytes \*\/(\d+)$/.exec(contentRange.trim());
+    if (emptyMatch && bytesRead === 0) {
+      const total = Number(emptyMatch[1]);
+      if (Number.isSafeInteger(total) && total >= 0) {
+        return { size: total, offset: requestedOffset, truncated: false };
+      }
+    }
+  }
+
+  throw new OvisError({
+    kind: "protocol",
+    code: "invalid_response",
+    message: "Scoped file response is missing valid size/offset metadata headers.",
+  });
+}
+
 /** Creates the HTTP-backed `FilesApi` for a local or machine-scoped client. */
 export function createFilesApi(transport: OvisTransport, machineId?: string): FilesApi {
   const pathOf = (path: string, overrideMachineId?: string) => machinePath(path, overrideMachineId ?? machineId);
@@ -320,11 +373,7 @@ export function createFilesApi(transport: OvisTransport, machineId?: string): Fi
     const response = await transportFetch(transport, `${pathOf("/api/fs/scoped/file", targetMachine)}?${query.toString()}`, init);
     const bytes = await readResponseBytesBounded(response, effectiveMax);
     const contentType = response.headers.get("content-type") ?? "application/octet-stream";
-    const declaredSize = Number(response.headers.get("x-ovis-file-size"));
-    const declaredOffset = Number(response.headers.get("x-ovis-offset"));
-    const size = Number.isFinite(declaredSize) && declaredSize >= 0 ? declaredSize : bytes.byteLength;
-    const offset = Number.isFinite(declaredOffset) && declaredOffset >= 0 ? declaredOffset : (options.offset ?? 0);
-    const truncated = response.headers.get("x-ovis-truncated") === "1";
+    const { size, offset, truncated } = parseScopedReadMetadata(response.headers, bytes.byteLength, options.offset ?? 0);
     let cachedText: string | undefined;
     return {
       workspaceId,
@@ -423,7 +472,10 @@ export function createFilesApi(transport: OvisTransport, machineId?: string): Fi
       if (patchOpts.status !== undefined) query.set("status", patchOpts.status);
       if (patchOpts.contextLines !== undefined) query.set("context_lines", String(patchOpts.contextLines));
       if (patchOpts.comparison !== undefined) {
-        query.set("comparison", JSON.stringify(patchOpts.comparison));
+        query.set("repository_root", patchOpts.comparison.repository_root);
+        query.set("head_oid", patchOpts.comparison.head_oid);
+        query.set("base_oid", patchOpts.comparison.base_oid);
+        query.set("merge_base_oid", patchOpts.comparison.merge_base_oid);
       }
     }
 

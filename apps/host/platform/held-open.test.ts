@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { openHeldDirectory, readWindowsHandle, statWindowsEntry } from "./held-open.ts";
+import { openHeldDirectory, parseDarwinStatfs, parseLinuxFdinfoMountId, readWindowsHandle, statWindowsEntry, windowsMountIdForPath } from "./held-open.ts";
 import { holdInFolder } from "./owner-guard.ts";
 
 const cleanups: Array<() => void> = [];
@@ -132,7 +132,7 @@ describe("held-open metadata-only statEntry", () => {
       1n,
       "herdr-core.own",
     );
-    expect(regular).toEqual({ identity: "42:999", device: "42", links: 1, file: true, size: 128 });
+    expect(regular).toEqual({ identity: "42:999", device: "42", mountId: null, links: 1, file: true, size: 128 });
     expect(openedOpts).toEqual([{ access: 0x10_0080, share: 0x7, as: "any", create: false }]);
     expect((openedOpts[0]!.access & 0x1) === 0).toBe(true); // FILE_READ_DATA must not be requested
     expect((openedOpts[0]!.access & 0x2) === 0).toBe(true); // FILE_WRITE_DATA must not be requested
@@ -149,7 +149,7 @@ describe("held-open metadata-only statEntry", () => {
       1n,
       "owner.sock",
     );
-    expect(reparse).toEqual({ identity: "", device: "42", links: 1, file: false, size: 0 });
+    expect(reparse).toEqual({ identity: "", device: "42", mountId: null, links: 1, file: false, size: 0 });
     expect(closed.at(-1)).toBe(102n);
 
     // Non-disk entry (named pipe): returns file: false.
@@ -163,7 +163,7 @@ describe("held-open metadata-only statEntry", () => {
       1n,
       "pipe-entry",
     );
-    expect(pipe).toEqual({ identity: "", device: "0", links: 1, file: false, size: 0 });
+    expect(pipe).toEqual({ identity: "", device: "0", mountId: null, links: 1, file: false, size: 0 });
     expect(closed.at(-1)).toBe(103n);
 
     // Missing and delete-pending entries return null without throwing.
@@ -223,7 +223,10 @@ describe("held-open metadata-only statEntry", () => {
       const heldFile = heldDir.open("note.txt", "file");
       try {
         const expected = heldFile.stat();
-        expect(heldDir.statEntry("note.txt")).toEqual(expected);
+        expect(typeof expected.mountId).toBe("string");
+        expect((expected.mountId ?? "").length).toBeGreaterThan(0);
+        expect(heldDir.stat().mountId).toBe(expected.mountId);
+        expect(heldDir.statEntry("note.txt")).toEqual({ ...expected, mountId: null });
       } finally {
         heldFile.close();
       }
@@ -253,5 +256,32 @@ describe("held-open metadata-only statEntry", () => {
     } finally {
       heldDir.close();
     }
+  });
+
+  it("parses Linux fdinfo mnt_id, Darwin statfs mountId, and Windows GetVolumePathNameW mountId cleanly", () => {
+    expect(parseLinuxFdinfoMountId("pos:\t0\nflags:\t02100000\nmnt_id:\t42\nino:\t123\n")).toBe("42");
+    expect(parseLinuxFdinfoMountId("pos:\t0\nflags:\t0\n")).toBeNull();
+
+    const statfsBuf = Buffer.alloc(2168);
+    statfsBuf.writeInt32LE(16777234, 48);
+    statfsBuf.writeInt32LE(26, 52);
+    Buffer.from("/System/Volumes/Data\0", "utf8").copy(statfsBuf, 88);
+    expect(parseDarwinStatfs(statfsBuf)).toBe("16777234:26:/System/Volumes/Data");
+    expect(parseDarwinStatfs(Buffer.alloc(2168))).toBeNull();
+    expect(parseDarwinStatfs(Buffer.alloc(100))).toBeNull();
+
+    const winMount = windowsMountIdForPath(
+      {
+        GetVolumePathNameW(_fileName, out) {
+          Buffer.from("\\\\?\\C:\\Mounted\\Vol\\\0", "utf16le").copy(Buffer.from(out.buffer, out.byteOffset, out.byteLength));
+          return 1;
+        },
+      },
+      "305419896",
+      "C:\\Mounted\\Vol\\repo\\file.txt",
+    );
+    expect(winMount).toBe("305419896:c:\\mounted\\vol\\");
+    expect(windowsMountIdForPath({ GetVolumePathNameW: () => 0 }, "305419896", "C:\\a")).toBeNull();
+    expect(windowsMountIdForPath({ GetVolumePathNameW: () => 1 }, "305419896", null)).toBeNull();
   });
 });

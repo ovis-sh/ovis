@@ -18,6 +18,11 @@ export function callRuntime(socketPath: string, id: string, method: string, para
   return served !== null ? wireCall(served, id, method, params, timeoutMs, guard, confirm, connected, handOff) : socketCall(socketPath, id, method, params, timeoutMs, guard, confirm, connected, handOff);
 }
 
+/** Whether `socketPath` is answered in-process by built-in `herdr-core` rather than a legacy external herdr socket. */
+export function isInProcessRuntime(socketPath: string): boolean {
+  return servedWire(socketPath) !== null;
+}
+
 /** The address a dial to `socketPath` reaches (legacy/socket.ts): what client.ts's focus queue keys a runtime by. */
 export function dialAddress(socketPath: string): string {
   return socketAddress(socketPath);
