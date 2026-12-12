@@ -13,6 +13,7 @@ import { createFilesApi } from "../../../../packages/sdk/files.ts";
 import * as herdr from "../../herdr/client.ts";
 import { serveWire } from "../../herdr/wire.ts";
 import { coreWire } from "../../herdr-core/core-wire.ts";
+import * as collector from "../../herdr-host/collector.ts";
 import { createServer } from "../../index.ts";
 import { openHeldDirectory, type Held } from "../../platform/held-open.ts";
 import { handleRequest } from "../../routes/dispatch.ts";
@@ -39,10 +40,59 @@ interface ApiError {
 const cleanups: Array<() => void | Promise<void>> = [];
 
 afterEach(async () => {
+  let firstError: unknown;
   for (const step of cleanups.splice(0).reverse()) {
-    await step();
+    try {
+      await step();
+    } catch (error) {
+      if (firstError === undefined) firstError = error;
+    }
   }
+  if (firstError !== undefined) throw firstError;
 });
+
+function stubBackgroundHerdr(): { verifyZeroHerdrRpcs: () => void } {
+  herdr.herdrRpcCountingForTests(true);
+  const spies = [
+    spyOn(collector, "startStatusCollector").mockImplementation(() => ({
+      ready: Promise.resolve(),
+      structureReady: Promise.resolve(),
+      focusReady: Promise.resolve(),
+      trackPane() {},
+      refresh() {},
+      stop() {},
+    })),
+    spyOn(herdr, "subscribeEvents").mockImplementation(() => ({ close() {} })),
+    spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({
+      version: "0.0.0-test",
+      protocol: 1,
+      workspaces: [],
+      tabs: [],
+      panes: [],
+      layouts: [],
+      agents: [],
+    })),
+    spyOn(herdr, "paneProcessInfo").mockImplementation(async () => undefined),
+    spyOn(herdr, "paneGet").mockImplementation(async (paneId) => {
+      throw new herdr.HerdrError("pane_not_found", `pane ${paneId} not found`);
+    }),
+    spyOn(herdr, "ping").mockImplementation(async () => ({
+      version: "0.0.0-test",
+      protocol: 1,
+      terminal_attach: false,
+    })),
+  ];
+  const verifyZeroHerdrRpcs = () => {
+    expect(herdr.herdrRpcCounts()).toEqual({});
+  };
+  cleanups.push(() => {
+    const counts = herdr.herdrRpcCounts();
+    for (const spy of spies) spy.mockRestore();
+    herdr.herdrRpcCountingForTests(false);
+    expect(counts).toEqual({});
+  });
+  return { verifyZeroHerdrRpcs };
+}
 
 function tempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -860,6 +910,7 @@ describe("scoped workspace file opener", () => {
     writeFileSync(join(ws2, "a.txt"), "2");
     writeFileSync(join(wsOther, "a.txt"), "3");
 
+    stubBackgroundHerdr();
     const folderMap: Record<string, string> = {
       "ws-1": ws1,
       "ws-2": ws2,
@@ -964,6 +1015,7 @@ describe("scoped workspace file opener", () => {
     mkdirSync(wsDir);
     writeFileSync(join(wsDir, "a.txt"), "hi");
 
+    stubBackgroundHerdr();
     const folderSpy = spyOn(herdr, "workspaceFolder").mockImplementation(async (id) => (id === "ws-1" ? wsDir : null));
     cleanups.push(() => folderSpy.mockRestore());
 
@@ -1011,6 +1063,7 @@ describe("scoped workspace file opener", () => {
     const portalWatchHeaders = { "x-portal-proof": "portal-proof", "x-portal-auth": "oidc", "x-portal-user": "watch@example.com" };
     const portalDriveHeaders = { "x-portal-proof": "portal-proof", "x-portal-auth": "oidc", "x-portal-user": "drive@example.com" };
 
+    stubBackgroundHerdr();
     let snapTarget: "A" | "B" = "A";
     const folderSpy = spyOn(herdr, "workspaceFolder").mockImplementation(async (id) =>
       snapTarget === "A" ? (id === "ws-a" ? wsA : null) : (id === "ws-b" ? wsB : null),
@@ -1639,7 +1692,7 @@ describe("scoped workspace file opener", () => {
     }
   });
 
-  it("verifies Linux bind-mount root sources via mountinfo and fails closed when protected or unverifiable", async () => {
+  it.skipIf(process.platform === "win32")("verifies Linux bind-mount root sources via mountinfo and fails closed when protected or unverifiable", async () => {
     const base = tempDir("ovis-scoped-bind-root-");
     const stateDir = join(base, "state");
     const homeDir = join(base, "home");
@@ -2066,6 +2119,7 @@ describe("scoped workspace file opener", () => {
     for (const dir of [stateDir, wsDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileSync(join(wsDir, "data.bin"), "0123456789abcdefghij"); // 20 bytes
 
+    stubBackgroundHerdr();
     const folderSpy = spyOn(herdr, "workspaceFolder").mockImplementation(async (id) => (id === "ws-1" ? wsDir : null));
     cleanups.push(() => folderSpy.mockRestore());
 

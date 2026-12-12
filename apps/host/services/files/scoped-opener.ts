@@ -23,7 +23,7 @@
  *   closed by LRU eviction, workspace close, or server stop.
  */
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, posix, resolve, sep } from "node:path";
 
 import type { ScopedFileStat } from "../../../../packages/protocol/files.ts";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
@@ -419,11 +419,11 @@ function verifyRootMountAtBind(
       "Bind-mounted workspace root source could not be unambiguously verified.",
     );
   }
-  const relUnderMount = relative(entry.mountPoint, heldPath);
+  const relUnderMount = posix.relative(entry.mountPoint, heldPath);
   if (relUnderMount.startsWith("..") || relUnderMount.startsWith("/")) {
     throw new ScopedFileError(403, "bind_mount_refused", "Bind-mounted workspace root relative path could not be verified.");
   }
-  const sourcePath = join(uniqueRootMountPoints[0]!, entry.mountRoot, relUnderMount);
+  const sourcePath = posix.join(uniqueRootMountPoints[0]!, entry.mountRoot, relUnderMount);
   if (isForbiddenRoot(rootStat, sourcePath, sourcePath, excludedDirs, platform)) {
     throw new ScopedFileError(
       403,
