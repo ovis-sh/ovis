@@ -33,6 +33,8 @@ export interface CommandSend {
   readonly terminalRequired?: true;
   /** Sent as data on a channel of the agent's own (command-data-send.ts) rather than typed. */
   path?: "live";
+  /** an older app's bare `/resume` (command-sends.ts olderAppResume): recorded as terminal-required and never typed */
+  readonly withheld?: true;
   countedCut?: boolean;
   dialogId?: string | undefined;
   dialogObserved?: true;
@@ -605,7 +607,8 @@ export function commandOutcome(paneId: string, sent: CommandSend, observation: O
     ...(preview ? { preview } : {}), ...(resultText ? { result_text: resultText } : {}), ...(catalogChanged ? { catalog_changed: true } : {}),
     ...(sent.note ? { note: sent.note } : {}),
     ...(sent.unattached?.length ? { unattached_skills: [...sent.unattached] } : {}),
-    path: sent.path ?? "typed",
+    // a withheld command went neither way: its chip claims no path
+    ...(sent.withheld ? {} : { path: sent.path ?? "typed" }),
     created_at: new Date(sent.at).toISOString(), updated_at: changed ? new Date(now).toISOString() : previous.updated_at,
   };
 }

@@ -863,22 +863,16 @@ export async function servedTurn(paneId: string, threadId: string, input: string
   return "unsent";
 }
 
-/** The models of the Codex server Ovis started in `paneId` and the ones its thread runs (Connection.modelState); null where there is none. */
-export async function servedModels(paneId: string): Promise<PaneModelState | null> {
+/**
+ * Ovis's open connection to the Codex server it started in `paneId`, or null: what a control binds to, so a request
+ * never goes through a connection to a launch that took the pane's place since.
+ */
+export function servedConnection(paneId: string): Connection | null {
   for (const servers of instances) {
     const connection = servers.connection(paneId);
-    if (connection) return await connection.modelState();
+    if (connection) return connection;
   }
   return null;
-}
-
-/** Sets the model or effort of thread `threadId` through the Codex server Ovis started in `paneId` (Connection.changeSettings). */
-export async function servedModelChange(paneId: string, threadId: string, change: { model: string } | { effort: string }, mayWrite: () => boolean = () => true): Promise<"applied" | "refused" | "unsent" | "unknown"> {
-  for (const servers of instances) {
-    const connection = servers.connection(paneId);
-    if (connection) return await connection.changeSettings(threadId, change, mayWrite);
-  }
-  return "unsent";
 }
 
 /**

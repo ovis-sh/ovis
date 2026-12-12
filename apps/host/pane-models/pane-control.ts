@@ -14,7 +14,8 @@
  * `admitted`): it waits out another connection's typing lease, checks its binding there, and is told to the input
  * ledger once, when its request goes. A change whose binding no longer holds sends nothing and is never typed instead.
  */
-import { servedModelChange, servedModels, servedStatus } from "../approvals/codex.ts";
+import { statSync } from "node:fs";
+import { servedConnection } from "../approvals/codex.ts";
 import { codexDisagrees } from "../panes/command-data-send.ts";
 import { omoPaneSocket } from "../panes/omo-pane-socket.ts";
 import { paneConversation } from "../panes/conversation.ts";
@@ -54,13 +55,29 @@ const AGENT_CHANGED = "The agent in this pane changed: pick again from its list"
 const sameTerminal = (pane: HerdrPane, now: HerdrPane | null, agents: readonly string[]): boolean =>
   now !== null && now.terminal_id === pane.terminal_id && agents.includes(now.agent ?? "");
 
-/** A Codex on the server Ovis started for it, bound to the thread the pane shows now. */
+/** The same terminal as `pane`, running the same session of `agent` as herdr reported it then. */
+const sameSession = (pane: HerdrPane, now: HerdrPane | null, agents: readonly string[]): boolean =>
+  sameTerminal(pane, now, agents) && JSON.stringify(now!.agent_session ?? null) === JSON.stringify(pane.agent_session ?? null);
+
+/**
+ * The file a socket path names now (device, inode and its change time to the nanosecond): a listener made again at the
+ * same path is another file, even where the file system gives it the inode number just freed.
+ */
+const socketFile = (path: string): string | null => {
+  try { const { dev, ino, ctimeNs } = statSync(path, { bigint: true }); return `${dev}:${ino}:${ctimeNs}`; } catch { return null; }
+};
+
+/**
+ * A Codex on the server Ovis started for it, bound to Ovis's connection to that server and the thread the pane shows
+ * now: a launch that took the pane's place since, even one resuming the same thread, is another connection.
+ */
 function codexLive(pane: HerdrPane): LiveControl | null {
-  const threadId = servedStatus(pane.pane_id)?.threadId;
-  if (threadId === undefined || codexDisagrees(pane, threadId)) return null;
+  const connection = servedConnection(pane.pane_id);
+  const threadId = connection?.status()?.threadId;
+  if (connection === null || threadId === undefined || codexDisagrees(pane, threadId)) return null;
   const binding: Binding = {
     holds: async () => {
-      if (servedStatus(pane.pane_id)?.threadId !== threadId) return false;
+      if (connection.closed || servedConnection(pane.pane_id) !== connection || connection.status()?.threadId !== threadId) return false;
       const now = await paneGet(pane.pane_id).catch(() => null);
       return sameTerminal(pane, now, ["codex"]) && !codexDisagrees(now!, threadId);
     },
@@ -69,24 +86,29 @@ function codexLive(pane: HerdrPane): LiveControl | null {
   return {
     binding,
     control: (mayWrite) => ({
-      read: async () => await binding.holds() ? await servedModels(pane.pane_id) : null,
+      read: async () => await binding.holds() ? await connection.modelState() : null,
       change: async (change) => {
-        const answer = await servedModelChange(pane.pane_id, threadId, change, mayWrite);
+        const answer = await connection.changeSettings(threadId, change, mayWrite);
         if (answer !== "applied") throw new ModelChangeFailed(codexWords[answer]);
       },
     }),
   };
 }
 
-/** An OmO or pi terminal through its control socket, else a plain pi through Ovis's pi extension, bound to its terminal. */
+/**
+ * An OmO or pi terminal through its control socket, bound to that socket's file, else a plain pi through Ovis's pi
+ * extension, bound to its terminal and session (piModelControl binds the process).
+ */
 async function socketLive(pane: HerdrPane): Promise<LiveControl | null> {
   const socket = await omoPaneSocket(pane);
   if (socket !== null) {
+    const file = socketFile(socket);
+    if (file === null) return null;
     // omoPaneSocket asks again for the same terminal and session, and the socket the same process listens on
-    return { binding: { holds: async () => await omoPaneSocket(pane) === socket, lost: AGENT_CHANGED }, control: (mayWrite) => omoModelControl(socket, mayWrite) };
+    return { binding: { holds: async () => await omoPaneSocket(pane) === socket && socketFile(socket) === file, lost: AGENT_CHANGED }, control: (mayWrite) => omoModelControl(socket, mayWrite) };
   }
   if (pane.agent !== "pi") return null;
-  const front = async () => sameTerminal(pane, await paneGet(pane.pane_id).catch(() => null), ["pi"]);
+  const front = async () => sameSession(pane, await paneGet(pane.pane_id).catch(() => null), ["pi"]);
   return {
     binding: { holds: front, lost: AGENT_CHANGED },
     // found again before each call, as long as the pane still shows the same terminal running pi
@@ -94,16 +116,20 @@ async function socketLive(pane: HerdrPane): Promise<LiveControl | null> {
   };
 }
 
+/** The pane's input lane (core/input.ts `serialize`): one write into a pane at a time, in the order they came. */
+export type PaneLane = <T>(paneId: string, task: () => Promise<T>) => Promise<T>;
+
 /**
- * A live control as the pane's other writers meet it: a change admitted at the pane's write gate as `writer`, its
- * binding checked there, and told to the input ledger when its request goes (a reply that refuses it after included).
+ * A live control as the pane's other writers meet it: a change takes its turn in the pane's input lane, is admitted at
+ * the pane's write gate as `writer` there, checks its binding, and is told to the input ledger when its request goes
+ * (a reply that refuses it after included).
  */
-function atTheGate(paneId: string, writer: Writer, live: LiveControl): ModelControl {
+function atTheGate(paneId: string, lane: PaneLane, writer: Writer, live: LiveControl): ModelControl {
   const control = live.control(() => liveRequest(paneId, writer));
   return {
     read: () => control.read(),
     change: async (change) => {
-      const lost = await admitted(paneId, writer, async () => await live.binding.holds() ? undefined : live.binding.lost, async () => { await control.change(change); });
+      const lost = await lane(paneId, () => admitted(paneId, writer, async () => await live.binding.holds() ? undefined : live.binding.lost, async () => { await control.change(change); }));
       if (typeof lost === "string") throw new ModelChangeFailed(lost);
     },
   };
@@ -143,11 +169,12 @@ export async function terminalModelReason(paneId: string): Promise<string | null
 
 /**
  * The controls of the agent in terminal pane `paneId`, resolved now, or null where it cannot be asked as data. A live
- * one changes as `writer` at the pane's write gate; Claude Code's typed `/model` goes through its own (type-command.ts).
+ * one changes as `writer` in the pane's input `lane`, at its write gate; Claude Code's typed `/model` goes through its
+ * own (type-command.ts).
  */
-export async function paneControl(paneId: string, confirm?: ConfirmModelSwitch, writer: Writer = ovisWriter("http")): Promise<ModelControl | null> {
+export async function paneControl(paneId: string, lane: PaneLane, confirm?: ConfirmModelSwitch, writer: Writer = ovisWriter("http")): Promise<ModelControl | null> {
   const pane = await paneGet(paneId);
   if (pane.agent === "claude") return canTypeTerminalCommand() ? claudeTerminalControl(paneId, confirm) : null;
   const live = pane.agent === "codex" ? codexLive(pane) : pane.agent === "omo" || pane.agent === "pi" ? await socketLive(pane) : null;
-  return live === null ? null : atTheGate(paneId, writer, live);
+  return live === null ? null : atTheGate(paneId, lane, writer, live);
 }

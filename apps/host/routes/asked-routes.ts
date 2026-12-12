@@ -128,7 +128,7 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
   }
 
   const promptOptions = (): PromptRequestOptions => ({ serialize, codexHome: options.codexHome, claudeTranscript: (paneId) => claudeAgents.sessionOf(paneId)?.path ?? null, readOnly, openCodeStateDir: options.openCodeStateDir, openCodeState, approvals, ...(options.telemetry ? { onAnswering: (paneId: string) => options.telemetry!.answering(paneId) } : {}) });
-  const modelResponse = await handlePaneModelRequest(request, url, pathname, { control: (paneId) => paneControl(paneId,
+  const modelResponse = await handlePaneModelRequest(request, url, pathname, { control: (paneId) => paneControl(paneId, serialize,
     (id, label, card) => confirmClaudeModelSwitch({ paneId: id, label, card, signal: request.signal }, promptOptions())), readOnly,
     inTerminal: (paneId) => terminalModelReason(paneId) });
   if (modelResponse) return modelResponse;

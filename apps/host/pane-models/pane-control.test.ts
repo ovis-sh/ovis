@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import type { PaneModelState } from "../../../packages/protocol/pane-model.ts";
 import type { LeaseServerFrame } from "../../../packages/protocol/typing-lease.ts";
@@ -9,7 +12,7 @@ import * as omoControl from "../agents/omo/omo-control.ts";
 import { handlePaneModelRequest } from "../panes/pane-model.ts";
 import { inputLedger } from "../terminal/input-ledger.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
-import { paneControl, terminalModelReason } from "./pane-control.ts";
+import { paneControl, type PaneLane, terminalModelReason } from "./pane-control.ts";
 
 const restores: (() => void)[] = [];
 afterEach(() => { for (const restore of restores.splice(0)) restore(); });
@@ -23,7 +26,7 @@ let paneSeq = 0;
 const freshPane = (): string => `w9:p${++paneSeq}-${crypto.randomUUID().slice(0, 8)}`;
 
 type PaneSeen = { agent: string; agent_session?: unknown };
-const showing = (thread: string): PaneSeen => ({ agent: "codex", agent_session: { agent: "codex", kind: "id", value: thread, source: "herdr:codex" } });
+const showing = (thread: string, agent = "codex"): PaneSeen => ({ agent, agent_session: { agent, kind: "id", value: thread, source: `herdr:${agent}` } });
 
 /** herdr's answer for each pane, which a test changes as the pane changes. */
 function panes(initial: Record<string, PaneSeen>) {
@@ -36,30 +39,53 @@ function panes(initial: Record<string, PaneSeen>) {
   return { set: (paneId: string, pane: PaneSeen) => now.set(paneId, pane) };
 }
 
+/** A pane's input lane as core/input.ts runs it: one task at a time, in the order they came. */
+function fifoLane(): PaneLane {
+  const tails = new Map<string, Promise<unknown>>();
+  return <T>(paneId: string, task: () => Promise<T>): Promise<T> => {
+    const run = (tails.get(paneId) ?? Promise.resolve()).then(task, task);
+    tails.set(paneId, run.catch(() => {}));
+    return run;
+  };
+}
+
 const STATE: PaneModelState = {
   via: "codex", models: [{ id: "m1", label: "M1" }, { id: "m2", label: "M2" }], efforts: [{ id: "low", label: "low" }, { id: "high", label: "high" }],
   current: { model: "m1", effort: "low" },
 };
 
-/** The Codex server Ovis started in the pane, as the model control asks it: which thread it names, and each change it got. */
-function codexServed(thread: { id: string }) {
+/**
+ * Ovis's connection to the Codex server it started in the pane, as a control meets it (approvals/codex.ts Connection):
+ * the thread it names, and each change it sent. The request goes only where `mayWrite` lets it, as changeSettings asks.
+ */
+function codexConnection(thread: { id: string }) {
   const changes: { threadId: string; change: unknown }[] = [];
   let answer: "applied" | "refused" | "unknown" = "applied";
-  spy(codex, "servedStatus", ((paneId: string) => ({ paneId, threadId: thread.id }) as unknown as ReturnType<typeof codex.servedStatus>) as typeof codex.servedStatus);
-  spy(codex, "servedModels", (async () => STATE) as typeof codex.servedModels);
-  spy(codex, "servedModelChange", (async (_paneId: string, threadId: string, change: unknown, mayWrite?: () => boolean) => {
-    // the request goes only where the gate lets it, right before its bytes (Connection.changeSettings)
-    if (mayWrite?.() === false) return "unsent";
-    changes.push({ threadId, change });
-    return answer;
-  }) as typeof codex.servedModelChange);
-  return { changes, answer: (next: typeof answer) => { answer = next; } };
+  const connection = {
+    closed: false,
+    status: () => ({ threadId: thread.id }),
+    modelState: async () => STATE,
+    changeSettings: async (threadId: string, change: unknown, mayWrite: () => boolean) => {
+      if (!mayWrite()) return "unsent";
+      changes.push({ threadId, change });
+      return answer;
+    },
+  };
+  return { connection: connection as unknown as codex.Connection, changes, answer: (next: typeof answer) => { answer = next; } };
 }
 
+/** The connection servedConnection names for every pane now, which a test replaces as a new launch would. */
+function served(first: ReturnType<typeof codexConnection>) {
+  let current: codex.Connection | null = first.connection;
+  spy(codex, "servedConnection", (() => current) as typeof codex.servedConnection);
+  return { replace: (next: codex.Connection | null) => { current = next; } };
+}
+
+const lane = fifoLane();
 const route = (paneId: string, body?: Record<string, unknown>, readOnly = false) => {
   const url = new URL(`http://x/api/pane/model${body ? "" : `?pane_id=${encodeURIComponent(paneId)}`}`);
   const request = new Request(url, body ? { method: "POST", body: JSON.stringify({ pane_id: paneId, ...body }), headers: { "content-type": "application/json" } } : {});
-  return handlePaneModelRequest(request, url, url.pathname, { control: (id) => paneControl(id), readOnly, inTerminal: terminalModelReason });
+  return handlePaneModelRequest(request, url, url.pathname, { control: (id) => paneControl(id, lane), readOnly, inTerminal: terminalModelReason });
 };
 
 const json = async (response: Response | null) => ({ status: response!.status, body: await response!.json() as Record<string, unknown> });
@@ -75,49 +101,57 @@ function leaseHeld(paneId: string, connection = `c-${crypto.randomUUID()}`) {
   return { revoked: revoked.promise, ack: () => typingLeases.ack(paneId, connection, grant.seq) };
 }
 
+const scratch: string[] = [];
+afterEach(() => { for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
 describe("a pane's model controls, as each agent offers them (today's paths, kept)", () => {
   it("asks and tells a Codex on the server Ovis started for it as data, on the thread the pane shows", async () => {
     const paneId = freshPane();
     panes({ [paneId]: { agent: "codex" } });
-    const served = codexServed({ id: "t1" });
+    const codexSide = codexConnection({ id: "t1" });
+    served(codexSide);
     expect(await json(await route(paneId))).toEqual({ status: 200, body: STATE as unknown as Record<string, unknown> });
-    const changed = await json(await route(paneId, { effort: "high" }));
-    expect(changed.status).toBe(200);
-    expect(served.changes).toEqual([{ threadId: "t1", change: { effort: "high" } }]);
+    expect((await route(paneId, { effort: "high" }))!.status).toBe(200);
+    expect(codexSide.changes).toEqual([{ threadId: "t1", change: { effort: "high" } }]);
   });
 
   it("names Codex's refusal, a change that may not have reached it, and refuses a choice it does not offer", async () => {
     const paneId = freshPane();
     panes({ [paneId]: { agent: "codex" } });
-    const served = codexServed({ id: "t1" });
-    served.answer("refused");
+    const codexSide = codexConnection({ id: "t1" });
+    served(codexSide);
+    codexSide.answer("refused");
     expect(await json(await route(paneId, { model: "m2" }))).toEqual({ status: 409, body: { error: { code: "model_change_failed", message: "Codex refused the change" } } });
-    served.answer("unknown");
+    codexSide.answer("unknown");
     expect(await json(await route(paneId, { model: "m2" }))).toEqual({ status: 409, body: { error: { code: "model_change_failed", message: "Codex did not answer the change; check its terminal" } } });
     expect((await route(paneId, { model: "nope" }))!.status).toBe(400);
-    expect(served.changes).toHaveLength(2);
+    expect(codexSide.changes).toHaveLength(2);
   });
 
   it("offers nothing for a Codex pane herdr says shows another conversation", async () => {
     const paneId = freshPane();
     panes({ [paneId]: showing("t2") });
-    codexServed({ id: "t1" });
+    served(codexConnection({ id: "t1" }));
     expect((await route(paneId))!.status).toBe(404);
   });
 
   it("leaves Claude Code's model to its terminal where Ovis cannot type safely, and an agent with no controls to none", async () => {
     const claude = freshPane(), hermes = freshPane();
     panes({ [claude]: { agent: "claude" }, [hermes]: { agent: "hermes" } });
-    expect(await paneControl(claude)).toBeNull();
+    expect(await paneControl(claude, lane)).toBeNull();
     expect(await json(await route(claude))).toEqual({ status: 404, body: { error: { code: "model_in_terminal", message: "Ovis types /model for Claude Code only on herdr-core: pick one in its terminal" } } });
-    expect(await paneControl(hermes)).toBeNull();
+    expect(await paneControl(hermes, lane)).toBeNull();
     expect((await json(await route(hermes))).body).toEqual({ error: { code: "no_model_control", message: "This pane's agent takes no model change from here" } });
   });
 
   it("asks and tells an OmO through its terminal's control socket", async () => {
     const paneId = freshPane();
     panes({ [paneId]: { agent: "omo" } });
-    spy(omoSocket, "omoPaneSocket", (async () => "/run/omo.sock") as typeof omoSocket.omoPaneSocket);
+    const dir = mkdtempSync(join(tmpdir(), "pane-control-"));
+    scratch.push(dir);
+    const socket = join(dir, "t-0123456789abcdef.sock");
+    writeFileSync(socket, "");
+    spy(omoSocket, "omoPaneSocket", (async () => socket) as typeof omoSocket.omoPaneSocket);
     const sent: Record<string, unknown>[] = [];
     spy(omoControl, "omoControlCall", (async (_socket: string, request: Record<string, unknown>, mayWrite?: () => boolean) => {
       if (request["type"] === "get_available_models") return { success: true, data: { models: [{ provider: "p", id: "a", supportedThinkingLevels: ["off", "low", "high"] }, { provider: "p", id: "b" }] } };
@@ -134,9 +168,10 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
   it("refuses a change from a device that may only watch, sending nothing", async () => {
     const paneId = freshPane();
     panes({ [paneId]: { agent: "codex" } });
-    const served = codexServed({ id: "t1" });
+    const codexSide = codexConnection({ id: "t1" });
+    served(codexSide);
     expect((await route(paneId, { effort: "high" }, true))!.status).toBe(403);
-    expect(served.changes).toEqual([]);
+    expect(codexSide.changes).toEqual([]);
   });
 });
 
@@ -144,30 +179,66 @@ describe("a model change at the pane's write gate", () => {
   it("waits while another connection holds the pane's typing lease, and goes once its holder acks", async () => {
     const paneId = freshPane();
     panes({ [paneId]: { agent: "codex" } });
-    const served = codexServed({ id: "t1" });
+    const codexSide = codexConnection({ id: "t1" });
+    served(codexSide);
     const lease = leaseHeld(paneId);
     // the change's own read goes first, unheld: a read writes nothing
-    const read = await route(paneId);
-    expect(read!.status).toBe(200);
+    expect((await route(paneId))!.status).toBe(200);
     const changing = route(paneId, { effort: "high" });
     // the holder is asked to give the pane back before anything goes
     await lease.revoked;
     expect(Bun.peek.status(changing)).toBe("pending");
-    expect(served.changes).toEqual([]);
+    expect(codexSide.changes).toEqual([]);
     lease.ack();
     expect((await changing)!.status).toBe(200);
-    expect(served.changes).toEqual([{ threadId: "t1", change: { effort: "high" } }]);
+    expect(codexSide.changes).toEqual([{ threadId: "t1", change: { effort: "high" } }]);
+  });
+
+  it("checks its binding once admitted: a thread the pane came to show while it waited for the holder gets nothing", async () => {
+    const paneId = freshPane();
+    const herdrPanes = panes({ [paneId]: { agent: "codex" } });
+    const thread = { id: "t1" };
+    const codexSide = codexConnection(thread);
+    served(codexSide);
+    const control = (await paneControl(paneId, lane))!;
+    const lease = leaseHeld(paneId);
+    const before = inputLedger.mark(paneId);
+    const changing = control.change({ model: "m2" });
+    await lease.revoked;
+    thread.id = "t2";
+    herdrPanes.set(paneId, showing("t2"));
+    lease.ack();
+    await expect(changing).rejects.toThrow("Codex shows another conversation in this pane now; change the model in its terminal");
+    expect(codexSide.changes).toEqual([]);
+    expect(inputLedger.mark(paneId)).toBe(before);
+  });
+
+  it("writes its request in its own turn of the pane's input lane, never beside another", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: { agent: "codex" } });
+    const codexSide = codexConnection({ id: "t1" });
+    served(codexSide);
+    const fifo = fifoLane();
+    const running: string[] = [];
+    const inLane: PaneLane = (id, task) => fifo(id, async () => { running.push(id); try { return await task(); } finally { running.pop(); } });
+    const sentIn: string[][] = [];
+    const changeSettings = codexSide.connection.changeSettings.bind(codexSide.connection);
+    codexSide.connection.changeSettings = async (threadId, change, mayWrite) => { sentIn.push([...running]); return await changeSettings(threadId, change, mayWrite); };
+    const control = (await paneControl(paneId, inLane))!;
+    await control.change({ effort: "high" });
+    expect(sentIn).toEqual([[paneId]]);
   });
 
   it("is told to the input ledger once, when the request goes, a refusal after it included; nothing when it never went", async () => {
     const paneId = freshPane();
     panes({ [paneId]: { agent: "codex" } });
-    const served = codexServed({ id: "t1" });
+    const codexSide = codexConnection({ id: "t1" });
+    served(codexSide);
     const before = inputLedger.mark(paneId);
     expect((await route(paneId, { effort: "high" }))!.status).toBe(200);
     expect(inputLedger.mark(paneId)).toBe(before + 1);
     // Codex answered no to this very request: it went, so it stays recorded, and nothing is typed instead
-    served.answer("refused");
+    codexSide.answer("refused");
     expect((await route(paneId, { effort: "low" }))!.status).toBe(409);
     expect(inputLedger.mark(paneId)).toBe(before + 2);
   });
@@ -176,15 +247,57 @@ describe("a model change at the pane's write gate", () => {
     const paneId = freshPane();
     const herdrPanes = panes({ [paneId]: { agent: "codex" } });
     const thread = { id: "t1" };
-    const served = codexServed(thread);
-    const control = (await paneControl(paneId))!;
+    const codexSide = codexConnection(thread);
+    served(codexSide);
+    const control = (await paneControl(paneId, lane))!;
     expect(await control.read()).toEqual(STATE);
     // the person resumes another conversation in the same TUI: herdr and the server name it from now on
     thread.id = "t2";
     herdrPanes.set(paneId, showing("t2"));
     const before = inputLedger.mark(paneId);
     await expect(control.change({ model: "m2" })).rejects.toThrow("Codex shows another conversation in this pane now; change the model in its terminal");
-    expect(served.changes).toEqual([]);
+    expect(codexSide.changes).toEqual([]);
+    expect(inputLedger.mark(paneId)).toBe(before);
+  });
+
+  it("sends nothing through a launch that took the pane's place, even one on the same thread", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: { agent: "codex" } });
+    const first = codexConnection({ id: "t1" });
+    const launches = served(first);
+    const control = (await paneControl(paneId, lane))!;
+    const second = codexConnection({ id: "t1" });
+    launches.replace(second.connection);
+    await expect(control.change({ effort: "high" })).rejects.toThrow("Codex shows another conversation");
+    expect([first.changes, second.changes]).toEqual([[], []]);
+  });
+
+  it("sends nothing to an OmO control socket made again at the same path", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: { agent: "omo" } });
+    const dir = mkdtempSync(join(tmpdir(), "pane-control-"));
+    scratch.push(dir);
+    const socket = join(dir, "t-0123456789abcdef.sock");
+    writeFileSync(socket, "");
+    spy(omoSocket, "omoPaneSocket", (async () => socket) as typeof omoSocket.omoPaneSocket);
+    const sent: unknown[] = [];
+    spy(omoControl, "omoControlCall", (async (_socket: string, request: Record<string, unknown>) => { sent.push(request); return { success: true }; }) as typeof omoControl.omoControlCall);
+    const control = (await paneControl(paneId, lane))!;
+    // another listener at the same path: a new file there, whatever herdr still says of the pane
+    writeFileSync(`${socket}.new`, "");
+    renameSync(`${socket}.new`, socket);
+    await expect(control.change({ effort: "high" })).rejects.toThrow("The agent in this pane changed: pick again from its list");
+    expect(sent).toEqual([]);
+  });
+
+  it("sends nothing to a pi whose session changed in the same terminal", async () => {
+    const paneId = freshPane();
+    const herdrPanes = panes({ [paneId]: showing("s1", "pi") });
+    spy(omoSocket, "omoPaneSocket", (async () => null) as typeof omoSocket.omoPaneSocket);
+    const control = (await paneControl(paneId, lane))!;
+    herdrPanes.set(paneId, showing("s2", "pi"));
+    const before = inputLedger.mark(paneId);
+    await expect(control.change({ effort: "high" })).rejects.toThrow("The agent in this pane changed: pick again from its list");
     expect(inputLedger.mark(paneId)).toBe(before);
   });
 });
