@@ -211,16 +211,22 @@ const listenHost = (bind: string): string => bind.replace(/^\[(.*)\]$/, "$1");
  * to the Unix socket at `path`: a shared connection's forward, whose port nothing else can take between being found free and
  * being listened on. Each direction ends on its own, as ssh's channel does: one side's end of input ends the other's output once
  * what it was sent has gone, so a request half-closed before its reply, or a reply its reader takes slowly, arrives whole. A
- * pair is cut only on an error, or when the relay stops.
+ * pair is cut only on an error, or when the relay stops. A socket it cannot reach at all means the master's forward is gone:
+ * `unreachable` hears so, while a client that drops cuts only its own pair.
  */
-async function relayToSocket(bind: string, path: string): Promise<{ port: number; stop(): void }> {
+async function relayToSocket(bind: string, path: string, unreachable: () => void): Promise<{ port: number; stop(): void }> {
   const sockets = new Set<Socket>();
   const server = createServer({ allowHalfOpen: true }, (client) => {
     const peer = connect({ path, allowHalfOpen: true });
+    let reached = false;
+    peer.once("connect", () => { reached = true; });
     for (const side of [client, peer]) { sockets.add(side); side.once("close", () => sockets.delete(side)); }
     const cut = () => { client.destroy(); peer.destroy(); };
     client.once("error", cut);
-    peer.once("error", cut);
+    peer.once("error", () => {
+      if (!reached) unreachable();
+      cut();
+    });
     client.pipe(peer);
     peer.pipe(client);
   });
@@ -558,7 +564,8 @@ export class SshConnection {
         throw error;
       }
       let relay: Awaited<ReturnType<typeof relayToSocket>>;
-      try { relay = await relayToSocket(bind, socket); }
+      // a socket the relay cannot reach ends this forward, so the next request for the port opens a working one
+      try { relay = await relayToSocket(bind, socket, () => { stop(); void cancel().catch(() => undefined); }); }
       catch (error) { await cancel().catch(() => undefined); throw error; }
       let open = true;
       const stop = () => {
