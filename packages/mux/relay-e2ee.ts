@@ -421,13 +421,10 @@ export function openDaemonCarrier(transport: Transport,
       key?.fill(0);
       return channel;
     }
+    let returned: unknown;
     try {
-      const returned: unknown = onResumeKey(key);
-      if (returned !== undefined) {
-        // an async hook's promise is never awaited: it is observed, so its rejection is not left unhandled, and refused
-        void Promise.resolve(returned).catch(() => undefined);
-        throw new TypeError("onResumeKey must take the key synchronously and return nothing");
-      }
+      returned = onResumeKey(key);
+      if (returned !== undefined) throw new TypeError("onResumeKey must take the key synchronously and return nothing");
     } catch (error) {
       // the hook did not take the key: it is zeroed, and the channel no caller will hold closes, its keys cleared first
       key.fill(0);
@@ -435,6 +432,15 @@ export function openDaemonCarrier(transport: Transport,
         channel.close();
       } catch {
         // the socket may be closing already; the hook's failure is the one this open reports
+      }
+      // An async hook's promise is never awaited. Only now, with all three keys gone, is it observed (its own `then` is
+      // the hook's code), in this same turn so its rejection is not left unhandled.
+      if (returned !== undefined) {
+        try {
+          void Promise.resolve(returned).catch(() => undefined);
+        } catch {
+          // a value whose promise machinery throws is refused all the same; the handoff failure is the one reported
+        }
       }
       throw error;
     }

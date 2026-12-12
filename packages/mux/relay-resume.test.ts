@@ -273,11 +273,21 @@ describe("the PC's end of a carrier", () => {
       const keys = generateKeyPair();
       const [clientPipe, pcPipe] = pipePair();
       let observed = false;
+      // the PC's three keys (resume, send, receive) as the open's rejection handler is attached: the hook's own code runs then
+      let atObservation: boolean[] | undefined;
       const later = (() => {
         // Never settles: only whether the open attached a rejection handler is read.
         const promise = new Promise<void>(() => {});
         const then = promise.then.bind(promise);
-        void Object.defineProperty(promise, "then", { value: (...args: Parameters<typeof then>) => { if (args[1]) observed = true; return then(...args); } });
+        void Object.defineProperty(promise, "then", { value: (...args: Parameters<typeof then>) => {
+          if (args[1]) {
+            observed = true;
+            const pc = splits[1];
+            // the first call: none of the hook's code may run with a key live
+            atObservation ??= pc ? [zeroed(pc.resume), zeroed(pc.send), zeroed(pc.receive)] : [];
+          }
+          return then(...args);
+        } });
         return promise;
       }) as unknown as (key: Uint8Array) => undefined;
       const opening = openDaemonCarrier(pcPipe, { daemonKeyPair: keys, onResumeKey: later, onResume: () => {} });
@@ -287,6 +297,8 @@ describe("the PC's end of a carrier", () => {
       expect(splits).toHaveLength(2);
       expect([zeroed(splits[1]!.resume), zeroed(splits[1]!.send), zeroed(splits[1]!.receive)]).toEqual([true, true, true]);
       expect([observed, pcPipe.closedWith !== undefined]).toEqual([true, true]);
+      // Astra r2: the refused hook's code ran only after all three keys were gone
+      expect(atObservation).toEqual([true, true, true]);
     });
   });
 
