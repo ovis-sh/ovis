@@ -161,77 +161,71 @@ function abortedReadError(cause: unknown): OvisError {
 /**
  * Reads at most `maxBytes` of the body. The abort signal is honoured here as well as by the
  * transport: a custom transport may hand back a body that does not watch the signal, and an
- * abort must never surface as a truncated success.
+ * abort must never surface as a truncated success or as the body's own error. Cancelling is
+ * requested but never awaited: a source whose cleanup never settles must not hold the read.
  */
 async function readResponseBytesBounded(response: Response, maxBytes: number, signal?: AbortSignal): Promise<Uint8Array> {
+  const requestCancel = (cancel: (() => Promise<void>) | undefined) => {
+    cancel?.().catch(() => {});
+  };
+  const body = response.body;
   if (signal?.aborted) {
-    try {
-      await response.body?.cancel();
-    } catch {
-      // ignore cancel failure
-    }
+    requestCancel(body ? () => body.cancel() : undefined);
     throw abortedReadError(signal.reason);
   }
   const declared = response.headers.get("content-length");
   if (declared !== null) {
     const parsedLength = Number(declared);
     if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
-      try {
-        await response.body?.cancel();
-      } catch {
-        // ignore cancel failure
-      }
+      requestCancel(body ? () => body.cancel() : undefined);
       throw fileTooLargeError(maxBytes);
     }
   }
 
-  if (response.body === null) {
-    const bytes = new Uint8Array(await response.arrayBuffer());
+  if (body === null) {
+    let buffer: ArrayBuffer;
+    try {
+      buffer = await response.arrayBuffer();
+    } catch (cause) {
+      if (signal?.aborted) throw abortedReadError(signal.reason);
+      throw cause;
+    }
+    if (signal?.aborted) throw abortedReadError(signal.reason);
+    const bytes = new Uint8Array(buffer);
     if (bytes.byteLength > maxBytes) {
       throw fileTooLargeError(maxBytes);
     }
     return bytes;
   }
 
-  const reader = response.body.getReader();
+  const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  let rejectAbort: ((error: OvisError) => void) | undefined;
-  const abortedRead = new Promise<never>((_resolve, reject) => {
-    rejectAbort = reject;
-  });
-  abortedRead.catch(() => {});
-  const onAbort = () => {
-    reader.cancel().catch(() => {});
-    rejectAbort?.(abortedReadError(signal?.reason));
-  };
+  // Cancelling the reader settles a pending read at once (done), whatever the source's cleanup does.
+  const onAbort = () => requestCancel(() => reader.cancel());
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
     while (true) {
-      const step = await Promise.race([reader.read(), abortedRead]);
-      if (step.done) {
+      let step: Awaited<ReturnType<typeof reader.read>>;
+      try {
+        step = await reader.read();
+      } catch (cause) {
         if (signal?.aborted) throw abortedReadError(signal.reason);
-        break;
+        throw cause;
       }
+      if (signal?.aborted) throw abortedReadError(signal.reason);
+      if (step.done) break;
       const chunk = step.value;
       total += chunk.byteLength;
       if (total > maxBytes) {
-        try {
-          await reader.cancel();
-        } catch {
-          // ignore cancel failure
-        }
+        requestCancel(() => reader.cancel());
         throw fileTooLargeError(maxBytes);
       }
       chunks.push(chunk);
     }
   } finally {
     signal?.removeEventListener("abort", onAbort);
-    try {
-      reader.releaseLock();
-    } catch {
-      // a read still pending after an abort keeps the lock until the cancel settles
-    }
+    reader.releaseLock();
   }
 
   const combined = new Uint8Array(total);

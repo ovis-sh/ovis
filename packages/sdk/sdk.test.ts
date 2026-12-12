@@ -339,6 +339,75 @@ describe("createHttpTransport", () => {
     expect(cancelled).toBe(true);
   });
 
+  it("settles files.read at once when the body's cleanup never finishes (already aborted, or over the cap)", async () => {
+    const stuckCleanup = (bytes: number) => new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(bytes).fill(66));
+      },
+      cancel() {
+        return new Promise<void>(() => {}); // the source's cleanup never settles
+      },
+    });
+    let body = stuckCleanup(1);
+    const transport: OvisTransport = {
+      fetch: async () => new Response(body, { status: 200, headers: { "content-type": "text/plain" } }),
+      openSocket: () => new MockSocket(),
+    };
+    await using client = createOvisClient({ transport });
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(client.files.read({ path: "/a.txt", signal: aborted.signal })).rejects.toMatchObject({ code: "aborted" });
+    body = stuckCleanup(200);
+    await expect(client.files.read({ path: "/b.txt", maxBytes: 100 })).rejects.toMatchObject({ code: "file_too_large" });
+  });
+
+  it("reports an abort, not a success or the body's own error, on every way a files.read can end", async () => {
+    // a body with no stream: the abort lands while its bytes are being collected
+    const controller = new AbortController();
+    let finishBytes!: () => void;
+    let collecting!: () => void;
+    const collectStarted = new Promise<void>((resolve) => { collecting = resolve; });
+    const bodyless = new Response(null, { status: 200, headers: { "content-type": "text/plain" } });
+    Object.defineProperty(bodyless, "arrayBuffer", {
+      value: () => new Promise<ArrayBuffer>((resolve) => {
+        finishBytes = () => resolve(new ArrayBuffer(0));
+        collecting();
+      }),
+    });
+    let next: () => Response = () => bodyless;
+    const transport: OvisTransport = {
+      fetch: async () => next(),
+      openSocket: () => new MockSocket(),
+    };
+    await using client = createOvisClient({ transport });
+    const first = client.files.read({ path: "/empty.txt", signal: controller.signal });
+    await collectStarted;
+    controller.abort();
+    finishBytes();
+    await expect(first).rejects.toMatchObject({ code: "aborted" });
+
+    // a transport that fails its own body on abort, before the SDK hears of it
+    const second = new AbortController();
+    let pulled!: () => void;
+    const waiting = new Promise<void>((resolve) => { pulled = resolve; });
+    next = () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(streamController) {
+          second.signal.addEventListener("abort", () => streamController.error(new Error("transport tore the body down")));
+        },
+        pull() {
+          pulled();
+          return new Promise<void>(() => {});
+        },
+      }, { highWaterMark: 0 });
+      return new Response(stream, { status: 200, headers: { "content-type": "text/plain" } });
+    };
+    const read = client.files.read({ path: "/torn.txt", signal: second.signal });
+    await waiting;
+    second.abort();
+    await expect(read).rejects.toMatchObject({ kind: "timeout", code: "aborted" });
+  });
+
   it("routes passive terminals.list and workspaces.list to /api/session/passive and forwards AbortSignal", async () => {
     const calls: { path: string; signal: AbortSignal | null | undefined }[] = [];
     const transport: OvisTransport = {
