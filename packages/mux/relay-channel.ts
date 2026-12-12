@@ -158,6 +158,8 @@ export const ADMISSION_MS = MUX_SETUP_MS;
  */
 export const WINDOW_SIGN_MS = 7_000;
 const PAIR_APPROVAL_GRACE_MS = 5_000;
+/** How long a deliberate close waits for its GOAWAY to be handed to the carrier before the socket closes anyway. */
+export const CLOSE_DRAIN_MS = 2_000;
 
 export interface RelaySocket {
   binaryType: WebSocket["binaryType"];
@@ -315,6 +317,7 @@ export interface RelayChannel {
   /**
    * False once the relay socket has left OPEN, possibly with no close event yet: a socket closed
    * under the page waits for the relay's answer to its close, and a browser drops what is sent meanwhile.
+   * False too from close() on: the carrier only drains the GOAWAY, and takes no new work.
    */
   readonly carrierOpen: boolean;
   readonly directCarriers?: readonly string[];
@@ -388,10 +391,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
   options.signal?.throwIfAborted();
   const socketFor = options.socket ?? ((address: string) => new WebSocket(address));
   const first = options.carrier ?? offer.relay;
-  const allowed = direct === undefined
-    ? relayCandidates([first, offer.relay, ...(options.race === true ? (options.extraRelays ?? []) : [])], stored.relays)
-    : [first];
-  const candidates = direct === undefined && options.race === true ? allowed : [allowed[0] ?? first];
+  const candidates = relayTargets(first, offer, options, stored.relays);
   let raced: RacedRelay | undefined;
   if (candidates.length > 1) {
     try { raced = await raceRelays(offer.server_id, candidates, socketFor, ASSIGNMENT_MS, options.signal, options.raceHeadStartMs, options.channel, options.onRelayHeard); }
@@ -476,6 +476,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
     let core: ClientResume | undefined;
     /** close() started: the channel is no longer resumable, whatever happens to its carrier. */
     let closing = false;
+    /** Cancels the bound on a deliberate close's GOAWAY drain. */
+    let cancelDrain: (() => void) | undefined;
     /** `from` is the carrier the channel speaks on now: its current socket, not held for a resume. */
     const attached = (from: RelaySocket): boolean => from === socket && core?.state !== "suspended";
     const isClosed = (): boolean => phase === "closed";
@@ -499,6 +501,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       const admitted = phase === "ready";
       phase = "closed";
       clearTimeout(deadline);
+      cancelDrain?.();
       options.signal?.removeEventListener("abort", aborted);
       ask?.fill(0);
       if (core) core.end();
@@ -512,7 +515,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (admitted) options.onClose?.(error);
       else reject(error);
     };
-    const aborted = (): void => stop(new DOMException("Relay connection aborted", "AbortError"));
+    // a deliberate close that is draining its GOAWAY ends by itself, within CLOSE_DRAIN_MS: an abort then must not cut it short
+    const aborted = (): void => { if (!closing) stop(new DOMException("Relay connection aborted", "AbortError")); };
     let deadline = setTimeout(() => stop(new RelayUnreachableError(null, true)), ASSIGNMENT_MS);
     let heardPc = false;
     let relayReportedAbsent = false;
@@ -723,8 +727,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       const channel: RelayChannel = { mux: engine, device: admitted, connectionId, sessionId: frame.payload.session_id, role: frame.payload.role, server,
         directCarriers: options.offerDirect ? frame.payload.direct ?? [] : [],
         ...(direct === undefined ? {} : { direct }),
-        // a retired session (no longer resumable) carries on over its live carrier: only a held one reads down
-        get carrierOpen() { return phase === "ready" && core?.state !== "suspended" && socket.readyState === OPEN; },
+        // a retired session (no longer resumable) carries on over its live carrier: only a held or closing one reads down
+        get carrierOpen() { return phase === "ready" && !closing && core?.state !== "suspended" && socket.readyState === OPEN; },
         epochs: () => secure?.epochs() ?? { send: 0, receive: 0 },
         get security() { return security; },
         historySaved: historySaved.promise,
@@ -732,6 +736,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         get resume() { return core?.state === "ended" ? undefined : core; },
         suspend: () => { stop(new MuxProtocolError("internal_error", "Relay carrier suspended"), 4000, socket); },
         close: () => {
+          if (closing) return;
           const closed = new MuxProtocolError("internal_error", "Relay channel closed");
           // from here the channel ends: a carrier lost while the GOAWAY drains ends it too, and is never resumed
           closing = true;
@@ -742,8 +747,13 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
           // only the live carrier's traffic cipher stays, for the drain
           wipeResume();
           // said before the socket closes: the PC ends the session instead of holding it for the window
-          engine.enqueueControl({ type: FrameType.GOAWAY, flags: 0, stream_id: 0, payload: { code: "shutdown", last_open_id: engine.stats.lastOpenId, drain_ms: 0 } });
-          void engine.flush().then(() => stop(closed));
+          // the socket closes once the GOAWAY was handed to it, not when the engine is first idle: behind a full control
+          // flight the engine idles with the GOAWAY still queued. A GOAWAY that never gets its turn is given CLOSE_DRAIN_MS.
+          cancelDrain = baseClock.setTimeout(() => stop(closed), CLOSE_DRAIN_MS);
+          // nothing new opens behind it: the carrier only drains what it already carries, and the GOAWAY
+          engine.stopOpening();
+          engine.enqueueControl({ type: FrameType.GOAWAY, flags: 0, stream_id: 0, payload: { code: "shutdown", last_open_id: engine.stats.lastOpenId, drain_ms: 0 } },
+            undefined, () => { void engine.flush().then(() => stop(closed)); });
         } };
       if (core) laneHosts.set(core, {
         channel, adapter, rekeyEvery: rekeyInterval,
@@ -1003,6 +1013,16 @@ function assignment(data: unknown): { readonly pcOnline?: boolean } | null {
 }
 
 /**
+ * The relays a channel or a resume lane dials, `first` (the one asked for) ahead: a direct carrier's own relay alone; else
+ * the ones `relayCandidates` allows by the PC's relays (`known`), every one of them in a race and the first otherwise.
+ */
+function relayTargets(first: string, offer: RelayOffer, options: RelayChannelOptions, known: readonly string[] | undefined): string[] {
+  if (options.direct !== undefined) return [first];
+  const allowed = relayCandidates([first, offer.relay, ...(options.race === true ? (options.extraRelays ?? []) : [])], known);
+  return options.race === true ? allowed : [allowed[0] ?? first];
+}
+
+/**
  * One lane of a resume attempt (2.5 "What each end does", the client's steps): the socket the options name, its
  * `assigned` read first, the attempt's request sent only then, and on the lane's answer the keys installed and the
  * receipt sent. The attempt (relay-resume.ts) decides every step; this only moves bytes. Resolves with the attempt's
@@ -1020,16 +1040,17 @@ function openResumeLane(offer: RelayOffer, options: RelayChannelOptions, attempt
   if (typeof offer.relay !== "string" || !isWssOrigin(offer.relay) || options.carrier !== undefined && !isWssOrigin(options.carrier)) return refuse(new UnsafeRelayDestinationError("relay"));
   const socketFor = options.socket ?? ((address: string) => new WebSocket(address));
   const first = options.carrier ?? offer.relay;
-  const candidates = direct === undefined && options.race === true
-    ? relayCandidates([first, offer.relay, ...options.extraRelays ?? []], host.channel.device.relays) : [first];
+  const candidates = relayTargets(first, offer, options, host.channel.device.relays);
   return new Promise<RelayChannel>((resolve, reject) => {
     let settled = false;
     let proven = false;
     // the caller's signal owns the whole pending lane, through its race, its assignment, its answer and its proof: an
-    // abort ends the lane first, so nothing of it signs, sends or installs afterwards, and then closes its socket
+    // abort ends the lane, so nothing of it signs, sends or installs afterwards, and then closes its socket. Its promise
+    // is settled as aborted just before: ending the attempt's only lane ends the attempt, whose hook would call it a miss,
+    // and settling runs nothing outside this function.
     const cancelled = (): void => {
-      lane.closed();
       done(new DOMException("Relay connection aborted", "AbortError"));
+      lane.closed();
     };
     options.signal?.addEventListener("abort", cancelled, { once: true });
     const done = (outcome: RelayChannel | Error): void => {
@@ -1141,7 +1162,7 @@ function openResumeLane(offer: RelayOffer, options: RelayChannelOptions, attempt
       return;
     }
     let socket: RelaySocket;
-    try { socket = socketFor(direct === undefined ? clientUrl(first, offer.server_id, options.channel) : new URL("/v1/ws?v=1", direct).href); }
+    try { socket = socketFor(direct === undefined ? clientUrl(candidates[0] ?? first, offer.server_id, options.channel) : new URL("/v1/ws?v=1", direct).href); }
     catch { lane.closed(); done(new RelayUnreachableError(null)); return; }
     serve(socket);
   });
