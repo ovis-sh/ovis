@@ -25,6 +25,10 @@ interface KeyHistory {
   readonly retired: Set<string>;
   /** the last admission stamp this client gave an observation of the key (admissionStamp) */
   lastStamp: number;
+  /** this run of the client: its observations carry it (SuiteObservation `run`), so its stamps are compared only with its own */
+  readonly run: string;
+  /** the stamp of the latest of this run's own observations the history applied (supersedes) */
+  newest?: number | undefined;
 }
 /**
  * How long a write of a PC key's suite history waits for this client's previous one before it goes anyway: one that never
@@ -52,8 +56,34 @@ export function keyHistory(history: SuiteHistory, key: string): KeyHistory {
   let byKey = keyHistories.get(history);
   if (!byKey) keyHistories.set(history, byKey = new Map());
   let kept = byKey.get(key);
-  if (!kept) byKey.set(key, kept = { tail: Promise.resolve(), pending: new Map(), inFlight: new Set(), waiting: new Map(), retired: new Set(), lastStamp: 0 });
+  if (!kept) byKey.set(key, kept = { tail: Promise.resolve(), pending: new Map(), inFlight: new Set(), waiting: new Map(), retired: new Set(), lastStamp: 0, run: crypto.randomUUID() });
   return kept;
+}
+/**
+ * Keeps `observation` until the history has it, and `done` for when it does. Past SUITE_PENDING_MAX, as on its row
+ * (admission), the oldest not being written go: each one's connection is told it with no notice, so its historySaved
+ * settles, and nothing of it is written.
+ */
+export function awaitObservation(kept: KeyHistory, observation: SuiteObservation, done: (outcome: Outcome) => void): void {
+  kept.waiting.set(observation.id, done);
+  kept.pending.set(observation.id, observation);
+  for (const id of kept.pending.keys()) {
+    if (kept.pending.size <= SUITE_PENDING_MAX) return;
+    if (kept.inFlight.has(id)) continue;
+    kept.pending.delete(id);
+    const dropped = kept.waiting.get(id);
+    kept.waiting.delete(id);
+    dropped?.({ notices: [] });
+  }
+}
+/**
+ * Whether `observation`, not applied yet, was admitted before one this run admitted and the history applied: one of
+ * this run's own that is stamped below it (this run's stamps only go up), or one of an earlier run (a client stops
+ * before it starts again). An observation of another run that a history of this run has not passed yet is applied: no
+ * fact this client keeps orders it, and a stamp from another run is never compared.
+ */
+function supersededBy(newest: number | undefined, observation: SuiteObservation, run: string): boolean {
+  return newest !== undefined && (observation.run !== run || observation.at < newest);
 }
 /** A store without a history by key keeps it on the PC's row, written through the same one-step update. */
 const rowHistories = new WeakMap<RelayDeviceStore, SuiteHistory>();
@@ -89,19 +119,25 @@ export function enqueue(kept: KeyHistory, serverId: string, step: () => Promise<
  *
  * The suite is the one the observation's connection negotiated (suite 1 for one saved before it said). A client that left
  * suite 2 out (`classical_only`) and ran suite 1 chose the weaker suite itself: no notice, and `best` stays (Q30).
+ *
+ * One that a later admission already applied (`superseded`, supersededBy) is applied as seen: `best`, the record and a
+ * pc_suite_off owed stay as that later one left them, and only what it says of its own connection (pc_older, or a
+ * record that did not verify) is said.
  */
-function applyObservation(value: RelayDevice["suite"], observation: SuiteObservation, serverId: string, claimed: boolean) {
+function applyObservation(value: RelayDevice["suite"], observation: SuiteObservation, serverId: string, claimed: boolean, superseded: boolean) {
   if (value?.applied?.includes(observation.id)) return { suite: value, outcome: { notices: [] }, claimed };
   const negotiated = observation.suite ?? 1;
-  const decided: { best: number; notice?: SuiteNotice } = observation.classical_only && negotiated === 1
+  const noticed: { best: number; notice?: SuiteNotice } = observation.classical_only && negotiated === 1
     ? { best: value?.best ?? negotiated } : suiteNotice(value?.best, negotiated, observation.checked);
-  const next = observation.checked ? nextSuiteRecord(value?.record, observation.record, serverId) : { record: value?.record };
+  const checked = observation.checked ? nextSuiteRecord(value?.record, observation.record, serverId) : { record: value?.record };
+  const decided = !superseded ? noticed : { best: value?.best ?? noticed.best, ...(noticed.notice === "pc_older" ? { notice: noticed.notice } : {}) };
+  const next = !superseded ? checked : { record: value?.record, ...(checked.change === "invalid" ? { change: checked.change } : {}) };
   const applied = [...value?.applied ?? [], observation.id].slice(-SUITE_APPLIED_MAX);
   const notices: SuiteNotice[] = [];
   let unshown = value?.unshown;
   let owns = claimed;
   if (decided.notice === "pc_suite_off") { unshown = decided.notice; notices.push(decided.notice); owns = true; }
-  else if (unshown !== undefined && !owns) { notices.push(unshown); owns = true; }
+  else if (unshown !== undefined && !owns && !superseded) { notices.push(unshown); owns = true; }
   let untold = value?.untold;
   if (decided.notice === "pc_older") { notices.push(decided.notice); untold = [...untold ?? [], observation.id].slice(-SUITE_APPLIED_MAX); }
   const suite: NonNullable<RelayDevice["suite"]> = { best: decided.best, ...(next.record === undefined ? {} : { record: next.record }),
@@ -118,7 +154,8 @@ function withoutIds(value: RelayDevice["suite"], ids: readonly string[], field: 
 /**
  * The order of this device's admissions to one PC key: the clock, but always past every stamp it gave before, in this run
  * (`kept`) or in an earlier one on this row (the row's `suite_stamp` and its pending observations). Two admissions on a
- * row never share a stamp and a clock set back never puts a later one first.
+ * row never share a stamp and a clock set back never puts a later one first. Only stamps of one run are compared
+ * (supersededBy); between runs the order is that a client stops before it starts again.
  */
 export function admissionStamp(kept: KeyHistory, row: RelayDevice): number {
   const last = Math.max(kept.lastStamp, row.suite_stamp ?? 0, ...(row.suite_pending ?? []).map((observation) => observation.at));
@@ -150,6 +187,7 @@ export function writeObservations(store: RelayDeviceStore, history: SuiteHistory
     const outcomes = new Map<string, Outcome>();
     // pc_older an earlier write applied and did not say: a client that stopped in between (RelayDevice suite `untold`)
     let owed: readonly string[] = [];
+    let newest = kept.newest;
     try {
       try {
         await history.update(serverId, serverPublicKey, (current) => {
@@ -158,8 +196,12 @@ export function writeObservations(store: RelayDeviceStore, history: SuiteHistory
           owed = base?.untold ?? [];
           let value = withoutIds(base, retiring) ?? base;
           let claimed = false;
+          newest = kept.newest;
           for (const observation of batch) {
-            const applied = applyObservation(value, observation, serverId, claimed);
+            const fresh = !value?.applied?.includes(observation.id);
+            const superseded = supersededBy(newest, observation, kept.run);
+            const applied = applyObservation(value, observation, serverId, claimed, superseded);
+            if (fresh && !superseded && observation.run === kept.run) newest = observation.at;
             value = applied.suite;
             claimed = applied.claimed;
             outcomes.set(observation.id, applied.outcome);
@@ -170,6 +212,8 @@ export function writeObservations(store: RelayDeviceStore, history: SuiteHistory
         console.warn(`Ovis: the suite history of PC ${serverId} was not saved; it goes with the next write`, error instanceof Error ? error.name : error);
         return;
       }
+      // only once the history has them: an observation is superseded by what the history applied, never by what it refused
+      kept.newest = newest;
       for (const id of retiring) kept.retired.delete(id);
       const written = new Set(batch.map((observation) => observation.id));
       for (const id of written) kept.pending.delete(id);

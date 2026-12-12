@@ -58,11 +58,13 @@ export interface RelayDevice {
  * One connection's observation: when it was made (an admission stamp: this device's clock, always past every stamp it gave
  * the same PC key before, so it orders admissions though the clock repeats or goes back), whether the PC stated the digest,
  * the record its final WELCOME carried, unchecked, the suite the connection negotiated (absent: suite 1, as every
- * observation saved before suite 2 ran), and whether this client left suite 2 out itself (`classical_only`).
+ * observation saved before suite 2 ran), whether this client left suite 2 out itself (`classical_only`), and the run of
+ * the client that admitted it (`run`: its stamps are compared only with that run's own; absent, an earlier one's).
  */
 export interface SuiteObservation {
   readonly id: string;
   readonly at: number;
+  readonly run?: string;
   readonly checked: boolean;
   readonly record?: unknown;
   readonly suite?: number;

@@ -9,7 +9,8 @@ import { deriveServerId } from "../../../packages/crypto/relay-server-proof.ts";
 import { signSuiteRecord, verifySuiteRecord } from "../../../packages/crypto/suite-record.ts";
 import type { SuiteRecord } from "../../../packages/crypto/suite-record.ts";
 import { ADMISSION_MS, OFFER_CHANGED_CLOSE, openRelayChannel, RelayAdmissionTimeoutError, SecurityOfferChangedError } from "../../../packages/mux/relay-channel.ts";
-import type { RelaySocket } from "../../../packages/mux/relay-channel.ts";
+import type { RelayChannel, RelaySocket } from "../../../packages/mux/relay-channel.ts";
+import { SUITE_PENDING_MAX } from "../../../packages/mux/relay-channel/suite-history.ts";
 import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-device.ts";
 import {
   exportPublicKey, generateKeyPair, helloDigest, openClientSecureChannel, openDaemonSecureChannel, PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE,
@@ -495,6 +496,89 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     expect(values.get(phone.key)?.record?.seq).toBe(104);
     expect(rowsA.get(phone.serverId)?.suite_pending).toEqual([]);
   });
+
+  // Astra, confirm 6 case 1 (E-11): an earlier run's observation that was never applied is older than one this run
+  // admitted and applied, whatever either one's stamp says
+  it.each([["below", 1], ["above", 5_000]] as const)("keeps a 105 row B saved after a restart over row A's earlier 104 that was never applied, with 104 stamped %s it", async (_, later) => {
+    const log = warnings();
+    const at = Date.now();
+    const phone = await onePhone();
+    const values = new Map<string, NonNullable<RelayDevice["suite"]>>();
+    const rowsA = new Map(phone.rows);
+    const rowsB = new Map(phone.rows);
+    const open = (rows: Map<string, RelayDevice>, suites: RelayDeviceStore["suites"], options: Parameters<typeof connect>[0]) =>
+      connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store: rowStore(rows, suites), ...options });
+    const first = keyedStore(values);
+    stillClock(at);
+    (await (await open(rowsA, first.suites, { record: () => signedBy(phone.keys, [1], 101) })).opened()).close();
+    (await (await open(rowsB, first.suites, { record: () => signedBy(phone.keys, [1], 103) })).opened()).close();
+    // a new run admits 104 on row A; its first keyed write is refused
+    stillClock(at + later);
+    const second = keyedStore(values);
+    second.failNext();
+    (await (await open(rowsA, second.suites, { record: () => signedBy(phone.keys, [1], 104) })).opened(false)).close();
+    await bounded(second.attempted(1), 10_000, "the write the store refuses");
+    expect(rowsA.get(phone.serverId)?.suite_pending).toHaveLength(1);
+    // the client starts again: row B with 105 first, then row A with a PC that brings no record
+    stillClock(at + 2);
+    const restarted = keyedStore(values);
+    (await (await open(rowsB, restarted.suites, { record: () => signedBy(phone.keys, [1], 105) })).opened()).close();
+    expect(values.get(phone.key)?.record?.seq).toBe(105);
+    expect([rowsA.get(phone.serverId)?.suite_pending?.[0]?.at, rowsB.get(phone.serverId)?.suite_stamp]).toEqual([at + later, at + 2]);
+    (await (await open(rowsA, restarted.suites, { editWelcome: asOlderPc })).opened()).close();
+    expect(values.get(phone.key)?.record?.seq).toBe(105);
+    expect(rowsA.get(phone.serverId)?.suite_pending).toEqual([]);
+    // retired, not left for a later run to apply
+    (await (await open(rowsA, keyedStore(values).suites, { editWelcome: asOlderPc })).opened()).close();
+    expect(values.get(phone.key)?.record?.seq).toBe(105);
+    expect(log().filter((line) => line.includes("lower_seq"))).toEqual([]);
+  });
+
+  // E-11: a write let go after HISTORY_ORDER_MS is not cancelled; landing after a later write of the same run, it changes
+  // nothing that later one superseded
+  it("keeps a later open's 102 when the earlier open's write of 101, passed after the order bound, lands after it", async () => {
+    const log = warnings();
+    const keys = generateKeyPair();
+    const key = `${deriveServerId(keys.publicKey)} ${exportPublicKey(keys.publicKey)}`;
+    const store = keyedStore();
+    const held = deferred<void>();
+    store.hold(held.promise);
+    const earlier = await (await connect({ keys, suites: store.suites, record: () => signedBy(keys, [1], 101) })).opened(false);
+    earlier.close();
+    const later = await (await connect({ keys, suites: store.suites, record: () => signedBy(keys, [1], 102) })).opened(false);
+    later.close();
+    await bounded(later.historySaved!, 10_000, "the later open's write, past the order bound");
+    expect(store.values.get(key)?.record?.seq).toBe(102);
+    held.resolve();
+    await bounded(earlier.historySaved!, 10_000, "the earlier open's write, landing last");
+    expect(store.values.get(key)?.record?.seq).toBe(102);
+    expect(log().filter((line) => line.includes("lower_seq"))).toEqual([]);
+  });
+
+  // E-11: storage trouble that outlasts SUITE_PENDING_MAX opens: the oldest observation goes from the client as from its
+  // row, its open's historySaved settles, and the rest are written once the history answers again
+  it("settles the historySaved of an open whose observation is dropped past SUITE_PENDING_MAX while the history refuses every write", async () => {
+    warnings();
+    const phone = await onePhone();
+    const keyed = keyedStore();
+    let down = true;
+    const suites: NonNullable<RelayDeviceStore["suites"]> = { update: (serverId, serverPublicKey, change) =>
+      down ? Promise.reject(new Error("the store is down")) : keyed.suites.update(serverId, serverPublicKey, change) };
+    const store = rowStore(phone.rows, suites);
+    const channels: RelayChannel[] = [];
+    for (let index = 0; index <= SUITE_PENDING_MAX; index++) {
+      const channel = await (await connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store, record: () => signedBy(phone.keys, [1], 200 + index) })).opened(false);
+      channel.close();
+      channels.push(channel);
+    }
+    await bounded(channels[0]!.historySaved!, 10_000, "the dropped observation's open");
+    expect(phone.rows.get(phone.serverId)?.suite_pending).toHaveLength(SUITE_PENDING_MAX);
+    down = false;
+    (await (await connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store, editWelcome: asOlderPc })).opened()).close();
+    await bounded(Promise.all(channels.slice(1).map((channel) => channel.historySaved!)), 10_000, "the kept observations' opens");
+    expect(keyed.values.get(phone.key)?.record?.seq).toBe(200 + SUITE_PENDING_MAX);
+    expect(phone.rows.get(phone.serverId)?.suite_pending).toEqual([]);
+  }, 30_000);
 
   // two records applied at one stamp: a copy of the first, found later, is still known as applied
   it("keeps the later of two records applied at one stamp when a copy of the earlier one is replayed", async () => {

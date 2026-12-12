@@ -12,7 +12,7 @@ import { ClientResume, isReceipt, ResumeAdapter } from "./relay-resume.ts";
 import type { ClientResumeAttempt } from "./relay-resume.ts";
 import { elapsedClock } from "./relay-wake.ts";
 import type { SuiteNotice } from "../crypto/suite-record.ts";
-import { admissionStamp, enqueue, keyHistory, logRecordChange, SUITE_PENDING_MAX, suiteHistory, writeObservations } from "./relay-channel/suite-history.ts";
+import { admissionStamp, awaitObservation, enqueue, keyHistory, logRecordChange, SUITE_PENDING_MAX, suiteHistory, writeObservations } from "./relay-channel/suite-history.ts";
 import type { SuiteHistory } from "./relay-channel/suite-history.ts";
 import { fromBase64Url, PAIR_APPROVAL_MS, pairCommitment, pairDigits, randomPairNonce, toBase64Url } from "../crypto/relay-pair-sas.ts";
 import type { SecureChannel, Transport } from "./relay-e2ee.ts";
@@ -319,7 +319,10 @@ export interface RelayChannel {
    * written. Every channel openRelayChannel makes has it; a stand-in may not.
    */
   readonly security?: { readonly suite: number; readonly notice?: SuiteNotice };
-  /** Settles once this connection's observation of the PC's suites is in the history; onSecurityNotice comes right after. */
+  /**
+   * Settles once this connection's observation of the PC's suites is in the history, onSecurityNotice right after; or,
+   * with no notice, once storage trouble outlasted SUITE_PENDING_MAX later observations and it was dropped.
+   */
   readonly historySaved?: Promise<void>;
   /** The PC selected E2EE_RESUME and admitted this channel by AUTH: it is kept through a lost carrier until its session ends. */
   readonly resumable?: boolean;
@@ -679,7 +682,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         const relays = hintedRelays(kept.relay, frame.payload.relays);
         // admission writes no history: the row's own suite only seeds a history by key that holds nothing yet.
         // A client that left suite 2 out chose the weaker suite itself: its observation says so (applyObservation)
-        const observation: SuiteObservation = { id: crypto.randomUUID(), at: admissionStamp(stamps, kept), checked: stated !== undefined,
+        const observation: SuiteObservation = { id: crypto.randomUUID(), at: admissionStamp(stamps, kept), run: stamps.run, checked: stated !== undefined,
           suite, ...(options.noHybrid ? { classical_only: true } : {}), ...(stated?.record === undefined ? {} : { record: stated.record }) };
         made.observation = observation;
         const pending = [...kept.suite_pending ?? [], observation];
@@ -784,12 +787,11 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
      */
     const observe = (observation: SuiteObservation): void => {
       const history = suiteHistory(options.store);
-      keyHistory(history, `${offer.server_id} ${device.server_public_key}`).waiting.set(observation.id, (outcome) => {
+      awaitObservation(keyHistory(history, `${offer.server_id} ${device.server_public_key}`), observation, (outcome) => {
         historySaved.resolve();
         logRecordChange(offer.server_id, outcome.change);
         for (const notice of outcome.notices) deliver(notice, history);
       });
-      keyHistory(history, `${offer.server_id} ${device.server_public_key}`).pending.set(observation.id, observation);
       writeObservations(options.store, history, offer.server_id, device.server_public_key);
     };
     const failed = (error: unknown): void => stop(error instanceof Error ? error : new Error(String(error)));
