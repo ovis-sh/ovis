@@ -84,12 +84,12 @@ class StubFapSocket implements OvisWebSocketLike {
 }
 
 describe("OVIS_SDK_SURFACE and invokeSurface", () => {
-  it("registers unique, schema-strict tools across all six SDK categories", () => {
+  it("registers unique, schema-strict tools across all SDK categories", () => {
     const names = OVIS_SDK_SURFACE.map((e) => e.name);
     expect(new Set(names).size).toBe(names.length);
 
     const categories = new Set(OVIS_SDK_SURFACE.map((e) => e.category));
-    expect(categories).toEqual(new Set(["machines", "agents", "terminals", "workspaces", "files", "usage"]));
+    expect(categories).toEqual(new Set(["machines", "sessions", "agents", "terminals", "workspaces", "files", "usage"]));
 
     for (const entry of OVIS_SDK_SURFACE) {
       expect(entry.description.length).toBeGreaterThan(0);
@@ -109,6 +109,8 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       "agents.read",
       "files.search_conversation",
       "machines.list",
+      "sessions.list",
+      "sessions.read",
       "terminals.list",
       "terminals.read",
       "workspaces.list",
@@ -153,8 +155,15 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
 
     await using client = createOvisClient({ transport });
 
-    // Every withheld read tool MUST be blocked under readOnly: true with zero host/socket calls.
+    // Withheld tools must be blocked before any host or socket call.
     const withheldCalls: Array<[string, Record<string, unknown>]> = [
+      ["sessions.commands", { paneId: "p1" }],
+      ["sessions.model", { paneId: "p1" }],
+      ["sessions.history", { workspaceId: "w1", agent: "pi" }],
+      ["sessions.resume", { workspaceId: "w1", agent: "pi", sessionId: "session-1" }],
+      ["sessions.send", { paneId: "p1", message: "hello" }],
+      ["sessions.set_model", { paneId: "p1", model: "model-1" }],
+      ["sessions.set_reasoning", { paneId: "p1", effort: "high" }],
       ["agents.models", { harness: "codex" }],
       ["agents.config_get", { threadId: "th-1" }],
       ["agents.sessions", { harness: "codex" }],
@@ -180,10 +189,11 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     expect(seenHttpPaths).toEqual([]);
     expect(seenSocketPaths).toEqual([]);
 
-    // Passive roster reads (terminals.list, workspaces.list) succeed under readOnly: true via /api/session/passive.
+    expect(await invokeSurface(client, "sessions.list", {}, { readOnly: true })).toEqual([]);
     expect(await invokeSurface(client, "terminals.list", {}, { readOnly: true })).toEqual([]);
     expect(await invokeSurface(client, "workspaces.list", {}, { readOnly: true })).toEqual([]);
-    expect(seenHttpPaths).toEqual(["/api/session/passive", "/api/session/passive"]);
+    expect(seenHttpPaths).toEqual(["/api/session/passive", "/api/session/passive", "/api/session/passive"]);
+    expect(seenSocketPaths).toEqual([]);
 
     // Opening an operate link first, then invoking a readOnly agent tool must open a SEPARATE mode=read socket.
     await invokeSurface(client, "agents.list", {});
@@ -205,6 +215,18 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       },
     };
     await using client = createOvisClient({ transport });
+
+    for (const prompts of [0, 1.5, 51]) {
+      await expect(invokeSurface(client, "sessions.read", { paneId: "p1", prompts })).rejects.toMatchObject({
+        code: "invalid_arguments",
+      });
+    }
+    await expect(invokeSurface(client, "sessions.history", { workspaceId: "w1", agent: "bash" }))
+      .rejects.toMatchObject({ code: "invalid_arguments" });
+    await expect(invokeSurface(client, "sessions.send", { paneId: "p1", message: "hello", delivery: "queue" }))
+      .rejects.toMatchObject({ code: "unknown_option" });
+    await expect(invokeSurface(client, "sessions.send", { paneId: "p1" }))
+      .rejects.toMatchObject({ code: "missing_argument" });
 
     // Integer / minimum / maximum / enum / exclusiveMinimum constraints:
     await expect(invokeSurface(client, "agents.read", { threadId: "t1", limit: 0 })).rejects.toMatchObject({
@@ -323,6 +345,39 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
 
     const usageAccounts = await invokeSurface(client, "usage.accounts", {});
     expect(usageAccounts).toEqual({ accounts: [], removed: [] });
+  });
+
+  it("routes native session history and the selected resume source to the same machine without FAP", async () => {
+    const requests: Array<{ url: URL; body: unknown }> = [];
+    const source = { pane_id: "w1:p1", store_key: "a".repeat(24) };
+    const id = "00112233-4455-4677-8899-aabbccddeeff";
+    const row = {
+      id, title: null, firstMessage: null, startedAt: null, updatedAt: "2026-12-12T00:00:00Z",
+      resume: { argv: ["claude", "--resume", id], source },
+    };
+    const history = { workspace_id: "w1", agent: "claude", cwd: "/repo", sessions: [row] };
+    const resumed = { action: "opened", workspace_id: "w1", pane_id: "w1:p2" };
+    await using client = createOvisClient({
+      transport: {
+        async fetch(path, init) {
+          const url = new URL(path, "http://ovis.test");
+          requests.push({ url, body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
+          return Response.json(url.pathname.endsWith("/history") ? history : resumed);
+        },
+        openSocket() { throw new Error("Session history and resume use HTTP"); },
+      },
+    });
+    const args = { machineId: "pc2", workspaceId: "w1", agent: "claude", paneId: source.pane_id };
+    expect(await invokeSurface(client, "sessions.history", args)).toEqual(history);
+    expect(await invokeSurface(client, "sessions.resume", { ...args, sessionId: row.id, storeKey: source.store_key }))
+      .toEqual(resumed);
+    expect(requests.map(({ url }) => url.pathname)).toEqual([
+      "/api/machines/pc2/sessions/history",
+      "/api/machines/pc2/sessions/history",
+      "/api/machines/pc2/sessions/resume",
+    ]);
+    expect(Object.fromEntries(requests[0]!.url.searchParams)).toEqual({ workspace_id: "w1", agent: "claude", pane_id: "w1:p1" });
+    expect(requests[2]!.body).toEqual({ workspace_id: "w1", agent: "claude", session_id: row.id, ...source });
   });
 
   it("dispatches files.stat, files.read, and files.text locally and by machineId with strict UTF-8 / base64 decoding", async () => {
