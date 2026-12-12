@@ -139,7 +139,7 @@ export interface DirectCarrierOptions {
   /** This PC's signed suite record, for a device that offers the strip check (RelaySessionOptions.suiteRecord). */
   readonly suiteRecord?: (suites: readonly number[]) => SuiteRecord | undefined;
   /** The resumable sessions, shared with the relay links: a session may come back here from the relay, or leave. */
-  readonly resumeTable?: ResumeTable;
+  readonly resumeTable?: ResumeTable<RelaySession>;
   /** The suites this PC accepts, read once per connection as its hello arrives (suites.ts pcSuites); suite 1 alone without it. */
   readonly suites?: () => readonly number[];
 }
@@ -160,6 +160,7 @@ interface Carrier {
   readonly openedAt: number;
   /** the port listened on when it opened */
   readonly port: number | undefined;
+  /** The session of its handshake, or the one a resume confirmed on it. */
   session?: RelaySession;
   deviceId?: string | undefined;
   release?: () => void;
@@ -195,6 +196,11 @@ export function admissionDrops<T extends { readonly source: string; readonly ope
     drops.push(oldest);
   }
   return drops;
+}
+
+/** The route a device on this carrier came in by. */
+function routeOf(carrier: Carrier): "lan" | "tailscale" {
+  return inTailnet(carrier.source) ? "tailscale" : "lan";
 }
 
 export class DirectCarrier {
@@ -407,10 +413,18 @@ export class DirectCarrier {
       ...table ? {
         onResumeKey: (key: Uint8Array) => { resumeKey = key; },
         // a resumed carrier adopts the session it names and holds that session's place, never a new one
-        onResume: (text: string) => table.request(text, transport, (deviceId) => {
-          if (this.carriers.get(id) !== carrier) return;
-          carrier.cancelTimeout();
-          carrier.deviceId = deviceId;
+        onResume: (text: string) => table.request(text, transport, {
+          accepted: (deviceId) => {
+            if (this.carriers.get(id) !== carrier) return;
+            carrier.cancelTimeout();
+            carrier.deviceId = deviceId;
+          },
+          // confirmed here: the session is this carrier's from now on, counted, named on this route and ended with it
+          adopted: (session) => {
+            if (this.carriers.get(id) !== carrier) return;
+            carrier.session = session;
+            this.signedIn.moved(session.mux, routeOf(carrier));
+          },
         }),
       } : {},
     }).then((channel) => {
@@ -466,7 +480,7 @@ export class DirectCarrier {
     carrier.deviceId = deviceId;
     if (!inTailnet(carrier.source) && carrier.port !== undefined) this.provenPort = carrier.port;
     const session = carrier.session;
-    const line = session ? { route: inTailnet(carrier.source) ? "tailscale" as const : "lan" as const, since: Date.now(), mux: session.mux, suspended: () => session.suspended } : undefined;
+    const line = session ? { route: routeOf(carrier), since: Date.now(), mux: session.mux, suspended: () => session.suspended } : undefined;
     const admission = this.signedIn.candidate(deviceId, () => carrier.session?.close("resource_exhausted"), line);
     carrier.release = admission.release;
     carrier.chosen = admission.chosen;
@@ -484,9 +498,11 @@ export class DirectCarrier {
     await Promise.all([...this.carriers.values()].map(async (carrier) => {
       carrier.cancelTimeout();
       for (const socket of carrier.sockets) socket.close(1001, "Direct connections stopped");
+      // a session on a direct carrier ends with direct connections, whether it signed in here or a resume brought it here:
+      // none is held for a resume over the relay
       if (carrier.session) {
         await carrier.session.mux.flush();
-        carrier.session.mux.goAway("shutdown", 0);
+        carrier.session.shutdown();
         await carrier.session.mux.flush();
       }
       carrier.retire();

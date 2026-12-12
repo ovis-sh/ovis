@@ -46,8 +46,8 @@ through `inbound`, and then `creditReceipt`, before the engine. The steps the sc
   `submitted` and the answer the PC's (nothing reaches either end while both are suspended, and a parked
   frame is not numbered, so they cannot move). The client writes its receipt, its first record on the new
   carrier.
-* `receive receipt` at the PC: `grantReplay` with the client's `submitted`, the proof written, then
-  `acknowledge` and `resume` with the client's count; only when `resume` installed the carrier is the
+* `receive receipt` at the PC: the proof written, then `acknowledge` and `resume` with the client's count;
+  only when `resume` installed the carrier does `grantReplay` take the client's `submitted` and is the
   receipt handed on like any record (session.ts `confirm`, resume.ts `record`).
 * `receive proof` at the client: `grantReplay` with the PC's `submitted`, `acknowledge`, the proof counted,
   `resume` with the PC's count, then the proof reaches the engine (relay-channel.ts `adopt`).

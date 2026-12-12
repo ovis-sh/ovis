@@ -25,6 +25,7 @@ import { SEOUL_RELAY } from "../../../packages/protocol/relay-regions.ts";
 import { encodeFrame } from "../../../packages/mux/relay-mux.ts";
 import type { ResumeEvent } from "./resume.ts";
 import { RelaySession } from "./session.ts";
+import { shellQuote } from "../services/access/machine-security.ts";
 import { bounded, deferred, relayConnection, relayDevice, relayFixture, TestClock } from "./test-helpers.ts";
 
 const cleanup: (() => unknown)[] = [];
@@ -1645,7 +1646,7 @@ describe("E-02 resume with a real pane of the test herdr", () => {
     const h = await setup({ pane: true });
     const file = join(h.fixture.stateDir, "pane-lines.txt");
     writeFileSync(file, "");
-    const paneId = await testPane(h.fixture.stateDir, `tail -n +1 -F ${file}`);
+    const paneId = await testPane(h.fixture.stateDir, `tail -n +1 -F ${shellQuote(file)}`);
     const core = h.fixture.app.context.services.core.socketHandlers;
     const received: string[] = [];
     const message = core.message;
@@ -2647,6 +2648,51 @@ for (const suite of [1, 2] as const) describe(`E-02 resume: the final review fol
     expect(seen).toEqual({ atSigner: { made: true, ended: true }, atStore: { made: true, ended: true } });
   });
 
+  it("D, a sign-in whose final WELCOME, after the provisional one it signed in on, did not select resume: the client's credentials end at that WELCOME, while the PC still checks the AUTH", async () => {
+    const ended = deferred<void>();
+    const client = ResumeClient.prototype as unknown as { end: (this: ResumeClient) => void };
+    const end = client.end;
+    const ending = spyOn(client, "end").mockImplementation(function (this: ResumeClient) { ended.resolve(); end.call(this); });
+    cleanup.push(() => ending.mockRestore());
+    const checking = deferred<void>();
+    const release = deferred<void>();
+    const opening = setup({ suite, pcResumes: false, prepare: (fixture) => {
+      const devices = fixture.app.context.services.devices;
+      const match = devices.matchRelay.bind(devices);
+      const verifier = spyOn(devices, "matchRelay").mockImplementation(async (...args: Parameters<typeof match>) => {
+        checking.resolve();
+        await release.promise;
+        return match(...args);
+      });
+      cleanup.push(() => verifier.mockRestore());
+    } });
+    await bounded(checking.promise, WAIT, "the PC checking the AUTH");
+    // the PC answered HELLO before it took the AUTH, and no AUTH_OK can exist while the check is held
+    await bounded(ended.promise, WAIT, "the credentials ending at the final WELCOME");
+    release.resolve();
+    const h = await opening;
+    expect(h.channel.resumable).toBe(false);
+  });
+
+  it("D, a sign-in whose PC sent only the provisional WELCOME, then AUTH_OK: the client's credentials end at AUTH_OK, before the device store is called", async () => {
+    const { seen, onStore } = watchClient();
+    const host = RelaySession.prototype as unknown as { welcome: (...args: unknown[]) => void };
+    const welcome = host.welcome;
+    // a PC that answers HELLO with no WELCOME of its own: the provisional one is the only one it sends
+    const sent: unknown[] = [];
+    const answer = spyOn(host, "welcome").mockImplementation(function (this: unknown, ...args: unknown[]) {
+      if (args[1] !== true) return;
+      sent.push(args[1]);
+      welcome.apply(this, args);
+    });
+    cleanup.push(() => answer.mockRestore());
+    const h = await setup({ suite, pcResumes: false, onStore });
+    // the PC would have answered HELLO, and did not: the provisional WELCOME is the only one that went out
+    expect([answer.mock.calls.length, sent]).toEqual([2, [true]]);
+    expect(h.channel.resumable).toBe(false);
+    expect(seen).toEqual({ atSigner: { made: true, ended: false }, atStore: { made: true, ended: true } });
+  });
+
   it("D, a HELLO that did not offer resume: the PC's resume candidates are ended before the device store verifies the AUTH", async () => {
     const made = spyOn(ResumeCandidates, "fromHandshake");
     cleanup.push(() => made.mockRestore());
@@ -2705,6 +2751,21 @@ for (const suite of [1, 2] as const) describe(`E-02 resume: the final review fol
     await h.line(4);
   });
 
+  it("E, a proof the PC's carrier drops in its send grants the device's replay nothing: the PC's receive allowance stands as it was", async () => {
+    const h = await setup({ suite });
+    await suspended(h);
+    // the device spent its allowance to the last token before the cut, and the PC's clock stands while it is held
+    const allowance = (h.session.mux as unknown as { frameBucket: { tokens: number } }).frameBucket;
+    allowance.tokens = 0;
+    const confirmed = h.next("confirmed");
+    const again = h.next("suspended");
+    const first = h.lane(h.attempt(), { setup: (tap) => dropRecords(tap, [1]) });
+    await confirmed;
+    await again;
+    expect(allowance.tokens).toBe(0);
+    await bounded(settle(first), WAIT, "the first lane's end");
+  });
+
   it("E, a replayed frame the PC's carrier drops in its send: the replay stops, time stays frozen and nothing parked is released", async () => {
     const h = await setup({ suite });
     h.print(1, 2, 3);
@@ -2718,13 +2779,18 @@ for (const suite of [1, 2] as const) describe(`E-02 resume: the final review fol
     const confirmed = h.next("confirmed");
     const again = h.next("suspended");
     // the proof goes, the first replayed frame is dropped
-    void h.lane(h.attempt(), { setup: (tap) => dropRecords(tap, [2]) });
+    const first = h.lane(h.attempt(), { setup: (tap) => dropRecords(tap, [2]) });
     await confirmed;
     await again;
     const adapter = (h.session as unknown as { adapter: { live: boolean; clock: { frozen: boolean } } }).adapter;
     const view = h.inspect()!;
     expect({ live: adapter.live, frozen: adapter.clock.frozen, carrier: view.carrier, held: view.deadline !== undefined })
       .toEqual({ live: false, frozen: true, carrier: undefined, held: true });
+    // the next carrier takes the session back, and the lines the drop held back arrive once, in order
+    await bounded(settle(first), WAIT, "the first lane's end");
+    await bounded(h.lane(h.attempt()), WAIT, "the next resume");
+    await h.line(5);
+    expect(h.lines).toEqual(linesUpTo(5));
   });
 });
 

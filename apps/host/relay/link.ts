@@ -67,7 +67,7 @@ export interface RelayLinkOptions {
   /** This PC's signed suite record, for a device that offers the strip check (RelaySessionOptions.suiteRecord). */
   readonly suiteRecord?: (suites: readonly number[]) => SuiteRecord | undefined;
   /** The resumable sessions, shared with the other links and the direct carriers like `sessions`. */
-  readonly resumeTable?: ResumeTable;
+  readonly resumeTable?: ResumeTable<RelaySession>;
   /** The suites this PC accepts, read once per connection as its hello arrives (suites.ts pcSuites); suite 1 alone without it. */
   readonly suites?: () => readonly number[];
 }
@@ -477,10 +477,18 @@ export class RelayLink {
       ...table ? {
         onResumeKey: (key: Uint8Array) => { resumeKey = key; },
         // a resumed carrier adopts the session it names: it holds that session's place, never a new one
-        onResume: (text: string) => table.request(text, transport, (deviceId) => {
-          if (this.data.get(id) !== entry) return;
-          entry.cancelTimeout();
-          entry.deviceId = deviceId;
+        onResume: (text: string) => table.request(text, transport, {
+          accepted: (deviceId) => {
+            if (this.data.get(id) !== entry) return;
+            entry.cancelTimeout();
+            entry.deviceId = deviceId;
+          },
+          // confirmed here: the session is this connection's from now on, counted and named on this relay
+          adopted: (session) => {
+            if (this.data.get(id) !== entry) return;
+            entry.session = session;
+            this.signedIn.moved(session.mux, "relay", this.options.relay);
+          },
         }),
       } : {},
     }).then((channel) => {

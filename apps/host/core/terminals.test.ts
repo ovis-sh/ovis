@@ -253,6 +253,50 @@ for (const [peers, core, name] of [
   });
 }
 
+it("keeps the pane paused for an away client that the stall of its only peer left alone, inside the reconcile that ended that peer", async () => {
+  const ended: string[] = [];
+  const flow: string[] = [];
+  const viewer = () => ({
+    data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN,
+    getBufferedAmount: () => 0, send: (text: string) => text.length, close() {},
+  });
+  const away = viewer();
+  const silent = viewer();
+  attachment = {
+    kind: "pty", ready: true, cols: 80, rows: 24, clients: new Set(), grids: new Map(), stalled: new Map(), replay: new ReplayBuffer(1024),
+    process: { exited: Promise.resolve(), pause() { flow.push("pause"); }, resume() { flow.push("resume"); }, resize() {}, winch() {}, kill() {}, write() {} } as unknown as Extract<PaneAttachment, { kind: "pty" }>["process"],
+  };
+  const registry = createTerminalRegistry({
+    options: {}, clients: new Set([away, silent]), stopped: () => false, terminalAttach: async () => true,
+    holdFor: 0, heldRetry: 0, retryFor: 0, relookupFor: 0,
+    holdPending() {}, holdPendingPane() {}, attached() {}, inputReady() {},
+    // as the server's (connections.ts end): a stalled client leaves every pane it watched at once, which reconciles them without it
+    end: (client, reason) => { ended.push(reason); registry.detachClaimed(client); registry.dropClaims(client); },
+  });
+  const start = Date.now();
+  try {
+    for (const client of [away, silent]) await registry.terminalFrames.attach(client, { type: "attach", pane_id: "p", cols: 80, rows: 24, keep_size: true, flow_control: "ack" });
+    // a relay device whose session waits for a resume: its pause holds the pane only while it is the pane's one client
+    away.data.away = true;
+    const window = away.data.output.get("p")!;
+    window.write(OUTPUT_HIGH_BYTES);
+    silent.data.output.get("p")!.write(OUTPUT_HIGH_BYTES);
+    let acknowledged = 0;
+    for (let at = 0; at <= OUTPUT_STALL_MS && ended.length === 0; at += OUTPUT_STALL_MS / 2) {
+      setSystemTime(start + at);
+      // the away client acknowledges a little each time, slow and never silent: its ACK runs the reconcile
+      registry.terminalFrames["pty-ack"](away, { type: "pty-ack", pane_id: "p", stream_id: window.id, offset: acknowledged += 1024 });
+    }
+    expect(ended).toEqual(["stalled"]);
+    expect(attachment.clients.size).toBe(1);
+    expect(flow.at(-1)).toBe("pause");
+  } finally {
+    setSystemTime();
+    registry.closeAttachment("p");
+    registry.conversations.stop();
+  }
+});
+
 for (const [how, name] of [
   ["detach", "delivers the letter and wheel reports a viewer was answered for, in order, before its own detach lets the attach go, and takes nothing after it"],
   ["disconnect", "ends the attach at once, with what it had not passed on, when its last viewer's connection is taken out"],

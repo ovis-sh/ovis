@@ -120,13 +120,13 @@ export class Pair {
       port.awaiting = undefined;
       const adapter = port.adapter!;
       if (awaiting.kind === "receipt") {
-        // PC step 8 (apps/host/relay/session.ts confirm, then resume.ts record): the peer's replay granted, the proof
-        // first, flight released, the buffer sent again, and only a carrier that is still installed hands the receipt on
-        // like any record
-        adapter.grantReplay(awaiting.peerSubmitted);
+        // PC step 8 (apps/host/relay/session.ts confirm, then resume.ts record): the proof first, flight released, the
+        // buffer sent again, and only on a carrier that is still installed the peer's replay granted and the receipt
+        // handed on like any record
         void awaiting.carrier.send(adapter.ownReceipt().slice().buffer);
         this.acknowledge(side, awaiting.peerReceived);
         if (!adapter.resume(awaiting.carrier, awaiting.peerReceived)) return;
+        adapter.grantReplay(awaiting.peerSubmitted);
         this.hand(side, bytes);
       } else {
         // client step 7 (packages/mux/relay-channel.ts adopt): the peer's replay granted, flight released, the proof

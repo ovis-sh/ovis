@@ -81,7 +81,9 @@ export class RelaySession implements ResumeHost {
   private serverTime = false;
   private unwatch: (() => void) | undefined;
   private sourceBytes = 0;
+  /** The session's clock, which stops while the session waits for a resume, and the base clock it runs on. */
   private readonly clock: MuxClock;
+  private readonly baseClock: MuxClock;
   private readonly activity = new Map<number, () => void>();
   private readonly sockets = new Map<WsStream, VirtualSocket | undefined>();
   private readonly requests = new Set<HttpStream>();
@@ -113,8 +115,9 @@ export class RelaySession implements ResumeHost {
     if (binding && options.resumeKey) this.candidates = ResumeCandidates.fromHandshake(options.resumeKey, binding);
     else options.resumeKey?.fill(0);
     this.carrier = options.channel;
+    this.baseClock = options.clock ?? relayClock;
     // the session's clock and the engine's stop while the session waits for a resume
-    this.adapter = new ResumeAdapter(options.clock ?? relayClock, this.candidates !== undefined, () => this.carrier.close(4000, "Relay carrier send failed"),
+    this.adapter = new ResumeAdapter(this.baseClock, this.candidates !== undefined, () => this.carrier.close(4000, "Relay carrier send failed"),
       // the frames to send again are gone: the next request gets 4011, and the device opens a fresh channel
       () => this.forgetResume());
     this.clock = this.adapter.clock;
@@ -247,14 +250,14 @@ export class RelaySession implements ResumeHost {
   }
 
   confirm(channel: SecureChannel, peerReceived: bigint, peerSubmitted: bigint): void {
-    // the receipt that confirmed and the device's replay, which its counts name, before either reaches the engine
-    this.adapter.grantReplay(peerSubmitted);
     // the proof: this end's first record on the carrier, before any frame of the engine
     void channel.send(this.adapter.ownReceipt().slice().buffer).catch(() => {});
     this.adapter.acknowledge(peerReceived);
     // a carrier that died in the proof's send or in the replay (a record dropped, retired by its owner, which held the
-    // session again) is never installed: the suspension that loss started stands
+    // session again) is never installed: the suspension that loss started stands, and the device's replay is granted nothing
     if (!channel.isOpen() || !this.adapter.resume(channel, peerReceived)) return;
+    // the receipt that confirmed and the device's replay, which its counts name, before either reaches the engine
+    this.adapter.grantReplay(peerSubmitted);
     this.carrier = channel;
     for (const socket of this.sockets.values()) if (socket) socket.data.away = false;
   }
@@ -264,6 +267,15 @@ export class RelaySession implements ResumeHost {
     this.carrierGone = true;
     this.adapter.end();
     this.mux.carrierLost();
+  }
+
+  /**
+   * This PC stops the way in the session runs on (direct connections turned off): the session leaves the resume table
+   * first, so the carrier's close that follows ends it instead of holding it, and the device is told to go.
+   */
+  shutdown(): void {
+    this.forgetResume();
+    this.mux.goAway("shutdown", 0);
   }
 
   /** The session leaves the resume table and its secrets are zeroed, whatever ends it. */
@@ -851,7 +863,8 @@ export class RelaySession implements ResumeHost {
     // its last wait would be on a clock that is stopped
     if (this.suspended) { this.close("auth_revoked"); return; }
     if (this.requests.size === 0) { this.close("auth_revoked"); return; }
-    this.leaving = this.clock.setTimeout(() => this.close("auth_revoked"), LEAVING_MS);
+    // on the base clock: a suspension that starts while the answers go out does not stretch the wait
+    this.leaving = this.baseClock.setTimeout(() => this.close("auth_revoked"), LEAVING_MS);
   }
 
   private choose(): void {
