@@ -430,20 +430,24 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
         return new Proxy(proc, { get: (target, key) => { if (key === "stderr") return stderr; const value: unknown = Reflect.get(target, key); return typeof value === "function" ? value.bind(target) : value; } });
       }) as unknown as typeof Bun.spawn);
       cleanups.push(() => spy.mockRestore());
-      // the read end of the pipe a process writes its stderr to, and whether this process still holds it
-      const stderrPipe = async (pid: number): Promise<string> => process.platform === "darwin"
+      // this process's end of what a process writes its stderr to (a pipe on Linux, a socket pair from Bun on macOS, named by
+      // the writer's peer address while it is connected), and whether this process still holds it
+      const stderrEnd = async (pid: number): Promise<string> => process.platform === "darwin"
         ? /^n->(0x[0-9a-f]+)$/m.exec(await Bun.$`lsof -a -p ${pid} -d 2 -F n`.text())![1]!
         : readlinkSync(`/proc/${pid}/fd/2`);
       const holds = async (end: string): Promise<boolean> => process.platform === "darwin"
-        ? (await Bun.$`lsof -a -p ${process.pid} -F d`.nothrow().text()).split("\n").includes(`d${end}`)
+        ? (await Bun.$`lsof -a -p ${process.pid} -F ftdn`.nothrow().text()).split("\n").includes(`d${end}`)
         : readdirSync("/proc/self/fd").some((fd) => { try { return readlinkSync(`/proc/self/fd/${fd}`) === end; } catch { return false; } });
       const answers = (port: number) => Bun.connect({ hostname: "127.0.0.1", port, socket: { open(socket) { socket.end(); }, data() {} } }).then(() => true, () => false);
       const inner = ssh as unknown as { probe: (port: number) => Promise<boolean>; tunnels: Set<{ exited: Promise<number> }> };
       let first = true;
+      let end = "";
       inner.probe = async (port) => {
         if (!first) return answers(port);
         first = false;
         await [...inner.tunnels][0]!.exited;
+        end = await stderrEnd(holderPid()!);
+        expect(await holds(end)).toBe(true);
         const answered = await answers(port);
         // closed once forward() is past this answer and reading what the exited ssh said
         setImmediate(() => ssh.close());
@@ -454,15 +458,13 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       // every platform: that stderr's reader was cancelled, and no other attempt started on it
       expect(cancelled).toBe(true);
       expect(opens).toBe(1);
-      const holder = holderPid();
-      expect(holder).not.toBeNull();
-      const end = await stderrPipe(holder!);
+      expect(holderPid()).not.toBeNull();
       // the holder, still alive, writes to that stderr
       await writeFile(join(root, "holder-go"), "\n");
       await wrote.promise;
       const result = readFileSync(join(root, "holder-wrote"), "utf8").trim();
       if (process.platform === "darwin") {
-        // Bun on macOS keeps the read end open while its writer lives: the line is written, and stays unread
+        // Bun on macOS disconnects its end but keeps it open while the writer lives: the line is written, and stays unread
         expect(result).toBe("ok");
         expect(await holds(end)).toBe(true);
       } else {
