@@ -26,10 +26,10 @@ function standalone(hostname = "127.0.0.1", token = "") {
   return { server, descriptor };
 }
 
-const ssh = { whenClosed: (stop: () => void) => stops.push(stop), forward: async (port: number, remote: number) => {
-  const forward = tcpForward(port, remote);
+const ssh = { whenClosed: (stop: () => void) => stops.push(stop), forward: async (remote: number) => {
+  const forward = tcpForward(remote);
   stops.push(() => forward.stop());
-  return { listening: () => true, close: async () => { forward.stop(); } };
+  return { port: forward.port, listening: () => true, close: async () => { forward.stop(); } };
 } } as unknown as SshConnection;
 
 /** one HTTP/1.1 request written raw through a channel this test opens itself, and the status line that comes back */

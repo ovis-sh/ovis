@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { provenTunnel } from "./bridge-proof.ts";
+import { squatReleasedPorts } from "./machine-tunnel.fixture.ts";
 import { openWebForward } from "./port-forward.ts";
 import { SshConnection } from "./ssh.ts";
 
@@ -93,35 +93,16 @@ describe.skipIf(process.platform === "win32")("an SSH forward over a shared conn
     return server;
   }
 
-  /**
-   * Another program on this PC that takes every TCP port the moment this process lets go of it. A forward whose port is
-   * found free, let go, and bound again later loses it in between; one that holds the port it listens on from the start
-   * does not.
-   */
-  function squatOnReleasedPorts() {
-    const close = Server.prototype.close;
-    const squatters: { stop(closeActive?: boolean): void }[] = [];
-    Server.prototype.close = function (this: Server, done?: (error?: Error) => void) {
-      const address = this.address();
-      return close.call(this, (error?: Error) => {
-        if (address && typeof address === "object") {
-          try { squatters.push(Bun.listen({ hostname: address.address, port: address.port, socket: { data() {} } })); } catch {}
-        }
-        done?.(error);
-      });
-    } as typeof Server.prototype.close;
-    cleanups.push(() => {
-      Server.prototype.close = close;
-      for (const squatter of squatters) squatter.stop(true);
-    });
-  }
+  // a forward whose port is found free, let go, and listened on again later loses it in between to another program; one
+  // that holds the port it listens on from the start does not
+  const squatOnReleasedPorts = () => cleanups.push(squatReleasedPorts());
 
   it("opens a browser's forward on a port nothing else can take before it listens", async () => {
     const ssh = await connected();
     const devServer = service("dev server");
     squatOnReleasedPorts();
     const runtime = { machine: { kind: "ssh" as const, state: "connected" as const }, ssh };
-    const port = await openWebForward(runtime, "pc", devServer.port, "127.0.0.1", 1, new AbortController().signal);
+    const port = await openWebForward(runtime, "pc", devServer.port!, "127.0.0.1", 1, new AbortController().signal);
     expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe("dev server");
   });
 
