@@ -1351,12 +1351,22 @@ export class MuxEngine {
     if (!this.active) return;
     this.state = "failing";
     this.fatal = new MuxProtocolError(code, message, receipts, hold);
-    this.options.onEnding?.();
+    const ended = this.ending();
     for (const stream of this.streams) this.reset(stream, "upstream_lost", false);
     this.urgent.length = 0;
     this.controlQueued = 0;
     this.timer(() => this.shutdown(this.fatal ?? new MuxProtocolError(code, message, receipts, hold)), 5000);
     this.kick();
+    ended();
+  }
+  /** Runs `onEnding`; the call it returns throws what that threw, once the caller's teardown is done. */
+  private ending(): () => void {
+    try {
+      this.options.onEnding?.();
+      return () => {};
+    } catch (error) {
+      return () => { throw error; };
+    }
   }
   /**
    * Takes an authenticated count of the peer's from outside the frame stream (a resume's counts): the flight up to it is
@@ -1389,7 +1399,7 @@ export class MuxEngine {
     if (this.state === "closed") return;
     const ending = this.state === "active";
     this.state = "closed";
-    if (ending) this.options.onEnding?.();
+    const ended = ending ? this.ending() : () => {};
     this.generation++;
     for (const resolve of this.idleWaiters.splice(0)) resolve();
     for (const resolve of this.rttWaiters.splice(0)) resolve(undefined);
@@ -1404,5 +1414,6 @@ export class MuxEngine {
     this.ordinaryFlight = this.bulkFlight = this.controlFlight = 0;
     this.options.close(4000);
     this.options.onClose?.(error);
+    ended();
   }
 }
