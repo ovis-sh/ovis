@@ -748,38 +748,6 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     },
   },
   {
-    name: "files.diff",
-    category: "files",
-    access: "read",
-    readOnly: true,
-    description: "List git changes or read a single file's patch inside a workspace root on its owning machine.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...MACHINE_ID_PROP,
-        workspaceId: { type: "string", minLength: 1, description: "Workspace id on the owning machine." },
-        scope: { type: "string", enum: ["workspace", "staged", "commit", "branch"] },
-        base: { type: "string" },
-        head: { type: "string" },
-        path: { type: "string", minLength: 1, description: "Optional relative file path for a single-file patch." },
-        oldPath: { type: "string", minLength: 1, description: "Optional previous relative path for a renamed or copied file." },
-        comparison: {
-          type: "object",
-          properties: {
-            repository_root: { type: "string" },
-            head_oid: { type: "string" },
-            base_oid: { type: "string" },
-            merge_base_oid: { type: "string" },
-          },
-          required: ["repository_root", "head_oid", "base_oid", "merge_base_oid"],
-          additionalProperties: false,
-        },
-      },
-      required: ["workspaceId"],
-      additionalProperties: false,
-    },
-  },
-  {
     name: "files.search_conversation",
     category: "files",
     access: "read",

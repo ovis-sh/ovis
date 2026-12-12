@@ -884,7 +884,7 @@ export function createServer(
       approvals.stop();
       useTerminalCommandDeps(null);
       agentDetector.close();
-      scopedRoots.dispose();
+      scopedRoots.stop();
       void server.stop(true);
       void ipv6?.stop(true);
       void ownerListener?.stop(true);

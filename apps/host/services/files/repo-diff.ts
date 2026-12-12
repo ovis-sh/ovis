@@ -22,13 +22,12 @@
 
 import { closeSync, constants, lstatSync, openSync, readSync } from "node:fs";
 import { lstat, open, readlink, type FileHandle } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 import type { RepoBranchComparison, RepoDiffFile, RepoDiffFileList, RepoDiffFilePatch, RepoDiffRefs, RepoDiffRepository, RepoDiffScope, RepoDiffStatus } from "../../../../packages/protocol/protocol.ts";
 import { gitEnvironment as buildGitEnvironment } from "../../../../packages/hc/worktrees.ts";
 import { jsonResponse } from "../../platform/http.ts";
 import { errorResponse } from "../../herdr/worded-errors.ts";
-import { assertHeldRootAt, isDeniedRelativePath, openRelativeFromHeld, ScopedFileError, validateRelativePath, type BoundScopedRoot } from "./scoped-opener.ts";
 
 export const REPO_DIFF_MAX_FILES = 2_000;
 export const REPO_DIFF_MAX_LIST_BYTES = 2 * 1024 * 1024;
@@ -54,12 +53,6 @@ export interface RepoDiffOptions {
    * an older commit in a blobless clone needs its contents fetched.
    */
   noLazyFetch?: boolean;
-  /**
-   * When present, binds diff execution to this held workspace root: verifies `isAt` before and
-   * after git runs, sets `GIT_CEILING_DIRECTORIES` to block upward `.git` discovery, filters/refuses
-   * sensitive credential paths, and routes untracked & working-tree reads through `openRelativeFromHeld`.
-   */
-  scopedRoot?: BoundScopedRoot | undefined;
 }
 
 /** A refusal in the API's own words: it never carries git's stderr. */
@@ -77,8 +70,6 @@ export interface Context {
   maxPatchBytes: number;
   maxRefs: number;
   noLazyFetch: boolean;
-  scopedRoot?: BoundScopedRoot | undefined;
-  ceilingDirectories?: string | undefined;
 }
 
 export function contextOf(options: RepoDiffOptions): Context {
@@ -90,35 +81,10 @@ export function contextOf(options: RepoDiffOptions): Context {
     maxPatchBytes: options.maxPatchBytes ?? REPO_DIFF_MAX_PATCH_BYTES,
     maxRefs: options.maxRefs ?? REPO_DIFF_MAX_REFS,
     noLazyFetch: options.noLazyFetch ?? false,
-    ...(options.scopedRoot !== undefined ? { scopedRoot: options.scopedRoot } : {}),
   };
 }
 
-const gitEnvironment = (noLazyFetch: boolean, ceilingDirectories?: string): Record<string, string> =>
-  buildGitEnvironment({ noLazyFetch, ceilingDirectories });
-
-function rethrowScopedError(error: unknown): never {
-  if (error instanceof ScopedFileError) {
-    throw new RepoDiffError(error.code, error.message, error.status);
-  }
-  throw error;
-}
-
-function verifyScopedRootBeforeGit(context: Context): string {
-  const scopedRoot = context.scopedRoot!;
-  try {
-    return assertHeldRootAt(scopedRoot);
-  } catch (error) {
-    rethrowScopedError(error);
-  }
-}
-
-function verifyScopedRepository(scopedRoot: BoundScopedRoot, repositoryRoot: string): void {
-  const normalized = scopedRoot.platform === "win32" ? repositoryRoot.replaceAll("/", "\\") : repositoryRoot;
-  if (!scopedRoot.held.isAt(normalized)) {
-    throw new RepoDiffError("outside_workspace", "Repository root does not match the bound workspace root", 403);
-  }
-}
+const gitEnvironment = (noLazyFetch: boolean): Record<string, string> => buildGitEnvironment({ noLazyFetch });
 
 /** One git process in `cwd`: stdout up to `maxBytes`, killed at the deadline or once it prints more. */
 export async function runGit(context: Context, cwd: string, args: string[], maxBytes: number): Promise<GitRun> {
@@ -126,7 +92,7 @@ export async function runGit(context: Context, cwd: string, args: string[], maxB
   const argv = [context.git, "--no-pager", "--no-optional-locks", "--literal-pathspecs", "-c", "core.quotePath=false", "-c", "core.fsmonitor=", "-c", "color.ui=never", "-C", cwd, ...args];
   let proc: Bun.Subprocess<"ignore", "pipe", "ignore">;
   try {
-    proc = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: gitEnvironment(context.noLazyFetch, context.ceilingDirectories) });
+    proc = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: gitEnvironment(context.noLazyFetch) });
   } catch {
     throw new RepoDiffError("git_unavailable", "git could not be started on this PC", 503);
   }
@@ -353,47 +319,6 @@ async function worktreeRevision(fullPath: string): Promise<string> {
   }
 }
 
-/** Fingerprint a working-tree file strictly through a held workspace root without following symlinks. */
-function scopedWorktreeRevision(scopedRoot: BoundScopedRoot, relPath: string): string {
-  try {
-    const { leaf, stat } = openRelativeFromHeld(scopedRoot, relPath);
-    try {
-      const toRead = Math.min(stat.size, REVISION_HASH_MAX_BYTES);
-      const buffer = Buffer.allocUnsafe(toRead);
-      let offset = 0;
-      while (offset < toRead) {
-        const got = leaf.read(buffer, offset, toRead - offset, offset);
-        if (got <= 0) break;
-        offset += got;
-      }
-      if (stat.size <= REVISION_HASH_MAX_BYTES) {
-        return `held:${stat.size}:${Bun.hash(buffer.subarray(0, offset)).toString(36)}`;
-      }
-      const tailLen = Math.min(REVISION_SAMPLE_BYTES, stat.size);
-      const tail = Buffer.allocUnsafe(tailLen);
-      let tailRead = 0;
-      const tailStart = stat.size - tailLen;
-      while (tailRead < tailLen) {
-        const got = leaf.read(tail, tailRead, tailLen - tailRead, tailStart + tailRead);
-        if (got <= 0) break;
-        tailRead += got;
-      }
-      return `held:${stat.size}:${Bun.hash(buffer.subarray(0, Math.min(offset, REVISION_SAMPLE_BYTES))).toString(36)}:${Bun.hash(tail.subarray(0, tailRead)).toString(36)}`;
-    } finally {
-      leaf.close();
-    }
-  } catch (error) {
-    if (error instanceof ScopedFileError && error.status === 404) return "missing";
-    return "refused";
-  }
-}
-
-function isDeniedDiffEntry(file: RepoDiffFile): boolean {
-  if (isDeniedRelativePath(file.path.split("/"))) return true;
-  if (file.old_path !== null && isDeniedRelativePath(file.old_path.split("/"))) return true;
-  return false;
-}
-
 interface PendingFile {
   readonly file: RepoDiffFile;
   readonly gitRevision: string;
@@ -463,43 +388,24 @@ async function changedFiles(context: Context, root: string, comparison: Comparis
       });
     }
   }
-  const filtered = context.scopedRoot
-    ? [...found.values()].filter(({ file }) => !isDeniedDiffEntry(file))
-    : [...found.values()];
-  const sorted = filtered.sort((left, right) => (left.file.path < right.file.path ? -1 : left.file.path > right.file.path ? 1 : 0));
+  const sorted = [...found.values()].sort((left, right) => (left.file.path < right.file.path ? -1 : left.file.path > right.file.path ? 1 : 0));
   const kept = limit === undefined ? sorted : sorted.slice(0, limit);
   const files: RepoDiffFile[] = [];
   for (let index = 0; index < kept.length; index += REVISION_CONCURRENCY) {
     const batch = kept.slice(index, index + REVISION_CONCURRENCY);
     files.push(...await Promise.all(batch.map(async ({ file, gitRevision, worktree }) => ({
       ...file,
-      revision: worktree
-        ? `${gitRevision}:wt:${context.scopedRoot ? scopedWorktreeRevision(context.scopedRoot, file.path) : await worktreeRevision(join(root, file.path))}`
-        : gitRevision,
+      revision: worktree ? `${gitRevision}:wt:${await worktreeRevision(join(root, file.path))}` : gitRevision,
     }))));
   }
   return { files, total: sorted.length, complete: !names.overflow && !others.overflow };
 }
 
 export async function repoDiffFiles(cwd: string, params: URLSearchParams, options: RepoDiffOptions = {}): Promise<RepoDiffFileList> {
-  const baseContext = contextOf(options);
-  // Residual window note for scoped workspace diffs:
-  // Tracked `git diff` still opens working-tree paths inside `verifiedPath` during the brief git
-  // subprocess run. This residual window is bounded by:
-  //   1. Pre- and post-execution `rootHeld.isAt(verifiedPath)` checks proving no concurrent swap at
-  //      or above the workspace root;
-  //   2. `GIT_CEILING_DIRECTORIES: dirname(verifiedPath)` preventing upward `.git` discovery;
-  //   3. Disabled external diff, textconv, fsmonitor, optional locks, and pathspec magic; and
-  //   4. `openRelativeFromHeld` for every untracked file read and working-tree verification.
-  const verifiedPath = baseContext.scopedRoot ? verifyScopedRootBeforeGit(baseContext) : cwd;
-  const context: Context = baseContext.scopedRoot
-    ? { ...baseContext, ceilingDirectories: dirname(verifiedPath) }
-    : baseContext;
-  const repository = await repositoryOf(context, verifiedPath);
-  if (context.scopedRoot) verifyScopedRepository(context.scopedRoot, repository.root);
+  const context = contextOf(options);
+  const repository = await repositoryOf(context, cwd);
   const comparison = await comparisonOf(context, repository, params, "files");
   const listing = await changedFiles(context, repository.root, comparison, [], context.maxFiles);
-  if (context.scopedRoot) verifyScopedRootBeforeGit(context);
   return {
     repository,
     scope: comparison.scope,
@@ -511,48 +417,6 @@ export async function repoDiffFiles(cwd: string, params: URLSearchParams, option
     truncated: !listing.complete || listing.total > context.maxFiles,
     limits: { max_files: context.maxFiles, max_list_bytes: context.maxListBytes },
   };
-}
-
-/**
- * Reads an untracked working-tree file strictly through the held workspace root (`openRelativeFromHeld`)
- * and builds its unified added-file patch from the descriptor bytes so symlinks, FIFOs, and hardlinked
- * state files are refused atomically before any bytes are read.
- */
-function scopedUntrackedPatch(scopedRoot: BoundScopedRoot, relPath: string, maxPatchBytes: number): { patch: string } | { unavailable: "binary" | "too_large" | "unsupported" } {
-  let opened;
-  try {
-    opened = openRelativeFromHeld(scopedRoot, relPath);
-  } catch (error) {
-    rethrowScopedError(error);
-  }
-  const { leaf, stat } = opened;
-  try {
-    if (stat.size > maxPatchBytes) return { unavailable: "too_large" };
-    const buffer = Buffer.allocUnsafe(stat.size);
-    let total = 0;
-    while (total < stat.size) {
-      const got = leaf.read(buffer, total, Math.min(64 * 1024, stat.size - total), total);
-      if (got <= 0) break;
-      total += got;
-    }
-    const bytes = buffer.subarray(0, total);
-    if (bytes.subarray(0, Math.min(total, SNIFF_BYTES)).includes(0) || bytes.includes(0)) {
-      return { unavailable: "binary" };
-    }
-    if (total === 0) {
-      return { patch: `diff --git a/${relPath} b/${relPath}\nnew file mode 100644\n` };
-    }
-    const text = bytes.toString("utf8");
-    const hasTrailingNewline = text.endsWith("\n");
-    const lines = (hasTrailingNewline ? text.slice(0, -1) : text).split("\n");
-    const range = lines.length === 1 ? "+1" : `+1,${lines.length}`;
-    const body = `${lines.map((line) => `+${line}`).join("\n")}\n${hasTrailingNewline ? "" : "\\ No newline at end of file\n"}`;
-    const patch = `diff --git a/${relPath} b/${relPath}\nnew file mode 100644\n--- /dev/null\n+++ b/${relPath}\n@@ -0,0 ${range} @@\n${body}`;
-    if (Buffer.byteLength(patch) > maxPatchBytes) return { unavailable: "too_large" };
-    return { patch };
-  } finally {
-    leaf.close();
-  }
 }
 
 /**
@@ -576,46 +440,11 @@ function untrackedKind(path: string, maxBytes: number): "text" | "binary" | "too
 }
 
 export async function repoDiffFile(cwd: string, params: URLSearchParams, options: RepoDiffOptions = {}): Promise<RepoDiffFilePatch> {
-  const baseContext = contextOf(options);
-  const rawPath = params.get("path") ?? "";
+  const context = contextOf(options);
+  const path = repositoryPath("path", params.get("path") ?? "");
   const oldParam = params.get("old_path");
-  let path: string;
-  let oldPath: string | null;
-  if (baseContext.scopedRoot) {
-    try {
-      const segments = validateRelativePath(rawPath);
-      if (isDeniedRelativePath(segments)) {
-        throw new RepoDiffError("sensitive_file", "Access to sensitive credential or configuration files is refused.", 403);
-      }
-      path = segments.join("/");
-      if (oldParam === null || oldParam === "") {
-        oldPath = null;
-      } else {
-        const oldSegments = validateRelativePath(oldParam);
-        if (isDeniedRelativePath(oldSegments)) {
-          throw new RepoDiffError("sensitive_file", "Access to sensitive credential or configuration files is refused.", 403);
-        }
-        oldPath = oldSegments.join("/");
-      }
-    } catch (error) {
-      if (error instanceof RepoDiffError) throw error;
-      rethrowScopedError(error);
-    }
-  } else {
-    path = repositoryPath("path", rawPath);
-    oldPath = oldParam === null || oldParam === "" ? null : repositoryPath("old_path", oldParam);
-  }
-  // Residual window note for scoped workspace diffs:
-  // Tracked `git diff` still opens working-tree paths inside `verifiedPath` during the brief git
-  // subprocess run. Pre/post `rootHeld.isAt(verifiedPath)`, `GIT_CEILING_DIRECTORIES`, disabled git
-  // hooks/external-diff/textconv/fsmonitor/optional-locks/pathspec-magic, pre-verification of
-  // working-tree entries via `openRelativeFromHeld`, and descriptor-only untracked reads bound it.
-  const verifiedPath = baseContext.scopedRoot ? verifyScopedRootBeforeGit(baseContext) : cwd;
-  const context: Context = baseContext.scopedRoot
-    ? { ...baseContext, ceilingDirectories: dirname(verifiedPath) }
-    : baseContext;
-  const repository = await repositoryOf(context, verifiedPath);
-  if (context.scopedRoot) verifyScopedRepository(context.scopedRoot, repository.root);
+  const oldPath = oldParam === null || oldParam === "" ? null : repositoryPath("old_path", oldParam);
+  const repository = await repositoryOf(context, cwd);
   const comparison = await comparisonOf(context, repository, params, "file");
   const pathspec = oldPath !== null && oldPath !== path ? [oldPath, path] : [path];
 
@@ -642,27 +471,12 @@ export async function repoDiffFile(cwd: string, params: URLSearchParams, options
 
     let run: GitRun;
     if (file.status === "untracked") {
-      if (context.scopedRoot) {
-        const built = scopedUntrackedPatch(context.scopedRoot, path, context.maxPatchBytes);
-        if ("unavailable" in built) {
-          return answer(null, built.unavailable, built.unavailable === "binary" ? { ...file, binary: true } : file);
-        }
-        return answer(built.patch, null, { ...file, binary: false });
-      }
       const kind = untrackedKind(join(repository.root, path), context.maxPatchBytes);
       if (kind === "binary") return answer(null, "binary", { ...file, binary: true });
       if (kind !== "text") return answer(null, kind, file);
       run = await runGit(context, repository.root, ["diff", "--no-index", ...DIFF_FLAGS, `-U${REPO_DIFF_CONTEXT_LINES}`, "--", "/dev/null", path], context.maxPatchBytes);
       if (!run.overflow && run.code !== 1 && run.code !== 0) throw new RepoDiffError("git_failed", "git could not read that file", 500);
     } else {
-      if (context.scopedRoot && file.status !== "deleted" && (comparison.scope === "workspace" || comparison.scope === "branch")) {
-        try {
-          const { leaf } = openRelativeFromHeld(context.scopedRoot, path);
-          leaf.close();
-        } catch (error) {
-          if (!(error instanceof ScopedFileError && error.status === 404)) rethrowScopedError(error);
-        }
-      }
       run = await runGit(context, repository.root, ["diff", ...DIFF_FLAGS, `-U${REPO_DIFF_CONTEXT_LINES}`, ...comparison.args, "--", ...pathspec], context.maxPatchBytes);
       if (!run.overflow && run.code !== 0) throw new RepoDiffError("git_failed", "git could not compare that file", 500);
     }
@@ -677,7 +491,7 @@ export async function repoDiffFile(cwd: string, params: URLSearchParams, options
   const pinned = comparison.comparison;
   const confirmPinned = async (): Promise<void> => {
     if (pinned === null) return;
-    const afterRoot = await resolveRoot(context, verifiedPath);
+    const afterRoot = await resolveRoot(context, cwd);
     if (afterRoot !== pinned.repository_root) {
       throw new RepoDiffError("comparison_changed", "the repository or its HEAD is no longer the one this comparison was made on; refresh the list", 409);
     }
@@ -696,7 +510,6 @@ export async function repoDiffFile(cwd: string, params: URLSearchParams, options
     throw error;
   }
   await confirmPinned();
-  if (context.scopedRoot) verifyScopedRootBeforeGit(context);
   return result;
 }
 

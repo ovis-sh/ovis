@@ -11,7 +11,6 @@ const EXPECTED_PASSIVE_READ_ONLY_TOOLS = [
   "agents.harnesses",
   "agents.list",
   "agents.read",
-  "files.diff",
   "files.read",
   "files.search_conversation",
   "files.stat",
@@ -23,7 +22,7 @@ const EXPECTED_PASSIVE_READ_ONLY_TOOLS = [
 ];
 
 /** Workspace-scoped host file tools enforced on the owning machine. */
-const SCOPED_FILE_TOOLS = ["files.diff", "files.read", "files.stat"];
+const SCOPED_FILE_TOOLS = ["files.read", "files.stat"];
 import {
   LOOPBACK_HOST,
   MCP_SERVER_NAME,
@@ -260,7 +259,6 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
     expect(readOnlyHandler.tools.some((tool) => tool.name === "usage.quotas")).toBe(false);
     expect(readOnlyHandler.tools.some((tool) => tool.name === "files.read")).toBe(true);
     expect(readOnlyHandler.tools.some((tool) => tool.name === "files.stat")).toBe(true);
-    expect(readOnlyHandler.tools.some((tool) => tool.name === "files.diff")).toBe(true);
 
     // Raw paths and traversal paths are blocked in read-only mode with zero host calls.
     const traversalBlocked = (await readOnlyHandler.handleMessage({

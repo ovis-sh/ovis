@@ -65,13 +65,11 @@ export interface ScopedFileStatOptions {
 }
 
 export interface FileDiffListOptions {
-  readonly workspaceId?: string | undefined;
   readonly paneId?: string | undefined;
   readonly directory?: string | undefined;
   readonly scope?: RepoDiffScope | undefined;
   readonly base?: string | undefined;
   readonly head?: string | undefined;
-  readonly machineId?: string | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -128,7 +126,6 @@ const SCOPED_READ_KEYS = ["workspaceId", "relPath", "offset", "maxBytes", "machi
 const STAT_KEYS = ["path", "paneId", "signal"] as const;
 const SCOPED_STAT_KEYS = ["workspaceId", "relPath", "machineId", "signal"] as const;
 const DIFF_KEYS = [
-  "workspaceId",
   "paneId",
   "directory",
   "scope",
@@ -139,7 +136,6 @@ const DIFF_KEYS = [
   "status",
   "comparison",
   "contextLines",
-  "machineId",
   "signal",
 ] as const;
 const SEARCH_KEYS = ["paneId", "query", "before", "historyId", "signal"] as const;
@@ -412,19 +408,7 @@ export function createFilesApi(transport: OvisTransport, machineId?: string): Fi
     if (options !== undefined) {
       assertKnownKeys(options as unknown as Record<string, unknown>, DIFF_KEYS, "files.diff");
     }
-    const targetMachine = resolveTargetMachineId(machineId, options?.machineId, "files.diff");
     const query = new URLSearchParams();
-    const isScoped = options?.workspaceId !== undefined;
-    if (isScoped) {
-      if (options.paneId !== undefined || options.directory !== undefined) {
-        throw new OvisError({
-          kind: "usage",
-          code: "conflicting_target",
-          message: "files.diff cannot combine workspaceId with paneId or directory.",
-        });
-      }
-      query.set("workspace_id", requireNonEmpty(options.workspaceId!, "workspaceId", "files.diff"));
-    }
     if (options?.paneId !== undefined) query.set("pane_id", options.paneId);
     if (options?.directory !== undefined) query.set("directory", options.directory);
     if (options?.scope !== undefined) query.set("scope", options.scope);
@@ -434,12 +418,8 @@ export function createFilesApi(transport: OvisTransport, machineId?: string): Fi
     const patchOpts = options !== undefined && "path" in options ? options : undefined;
     const isPatch = patchOpts !== undefined && typeof patchOpts.path === "string" && patchOpts.path.length > 0;
     if (isPatch) {
-      const validatedPath = isScoped ? assertValidRelativePath(patchOpts.path, "path", "files.diff") : patchOpts.path;
-      query.set("path", validatedPath);
-      if (patchOpts.oldPath !== undefined) {
-        const validatedOld = isScoped ? assertValidRelativePath(patchOpts.oldPath, "oldPath", "files.diff") : patchOpts.oldPath;
-        query.set("old_path", validatedOld);
-      }
+      query.set("path", patchOpts.path);
+      if (patchOpts.oldPath !== undefined) query.set("old_path", patchOpts.oldPath);
       if (patchOpts.status !== undefined) query.set("status", patchOpts.status);
       if (patchOpts.contextLines !== undefined) query.set("context_lines", String(patchOpts.contextLines));
       if (patchOpts.comparison !== undefined) {
@@ -449,7 +429,7 @@ export function createFilesApi(transport: OvisTransport, machineId?: string): Fi
 
     const endpoint = isPatch ? "/api/workspace/diff/file" : "/api/workspace/diff/files";
     const qs = query.toString();
-    const url = qs.length > 0 ? `${pathOf(endpoint, targetMachine)}?${qs}` : pathOf(endpoint, targetMachine);
+    const url = qs.length > 0 ? `${pathOf(endpoint)}?${qs}` : pathOf(endpoint);
     const init: RequestInit = { method: "GET", ...(options?.signal !== undefined ? { signal: options.signal } : {}) };
     return requestJson<RepoDiffFileList | RepoDiffFilePatch>(transport, url, init);
   }

@@ -650,8 +650,6 @@ describe("createOvisClient domain APIs", () => {
     expect(scopedReadRes.size).toBe(12);
     const scopedStatRes = await client.files.stat({ workspaceId: "w1", relPath: "src/a.ts", machineId: "east-1" });
     expect(scopedStatRes).toEqual({ workspaceId: "w1", relPath: "src/a.ts", size: 12, isFile: true });
-    const scopedDiffRes = await client.files.diff({ workspaceId: "w1" });
-    expect("files" in scopedDiffRes).toBe(true);
     const stat = await client.files.stat({ path: "/repo/a.ts" });
     expect(stat.name).toBe("a.ts");
     const diffList = await client.files.diff({ paneId: "p1" });

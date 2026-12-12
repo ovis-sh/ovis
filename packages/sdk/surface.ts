@@ -1,6 +1,5 @@
 import type { Json, JsonObject } from "../fap-link/link.ts";
 import type { PaneDirection, SplitPaneDirection } from "../protocol/pane-layout.ts";
-import type { RepoBranchComparison, RepoDiffScope } from "../protocol/repo-diff.ts";
 import type { ReadFormat, ReadSource } from "../protocol/runtime-api.ts";
 import type { UsageProviderId } from "../protocol/usage.ts";
 import {
@@ -815,18 +814,6 @@ export async function invokeSurface(
         encoding: isBinary ? "base64" : "utf8",
         content: isBinary ? encodeBase64(result.bytes) : result.text(),
       };
-    }
-    case "files.diff": {
-      const workspaceId = readString(args, "workspaceId", toolName, true);
-      const scope = readString(args, "scope", toolName) as RepoDiffScope | undefined;
-      const base = readString(args, "base", toolName);
-      const head = readString(args, "head", toolName);
-      const path = readString(args, "path", toolName);
-      const oldPath = readString(args, "oldPath", toolName);
-      const comparison = readObject(args, "comparison", toolName) as unknown as RepoBranchComparison | undefined;
-      return path !== undefined
-        ? target.files.diff({ workspaceId, scope, base, head, path, oldPath, comparison, signal })
-        : target.files.diff({ workspaceId, scope, base, head, signal });
     }
     case "files.search_conversation":
       return target.files.searchConversation({

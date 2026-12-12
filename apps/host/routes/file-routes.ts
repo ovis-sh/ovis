@@ -18,7 +18,7 @@ import { badRequest, isJsonObject, jsonResponse, setRequestRoute } from "../plat
 import { errorResponse } from "../herdr/worded-errors.ts";
 import { paneContext, resolveAgent } from "../agents/common/pane-context.ts";
 import { findProjectFavicon } from "../services/files/project-favicon.ts";
-import { ScopedFileError, type ScopedRootRegistry, scopedFileErrorResponse, scopedRead, scopedStat } from "../services/files/scoped-opener.ts";
+import { parseScopedFileQuery, ScopedFileError, type ScopedRootRegistry, scopedFileAccessAllowed, scopedFileErrorResponse, scopedRead, scopedStat } from "../services/files/scoped-opener.ts";
 
 /** Who asks, as the dispatcher's access gate worked it out. */
 export interface FileRequester { bridgeAuthorized: boolean; requestHost: string | null; forwarded: boolean; client: string | null; access: Access; scopedRoots?: ScopedRootRegistry }
@@ -38,6 +38,9 @@ export async function handleFileRequest(request: Request, url: URL, pathname: st
   if (pathname === "/api/fs/scoped/stat" || pathname === "/api/fs/scoped/file") {
     setRequestRoute(pathname);
     if (request.method !== "GET" && request.method !== "HEAD") return badRequest("method_not_allowed", "use GET");
+    if (!scopedFileAccessAllowed(access, bridgeAuthorized, false)) {
+      return jsonResponse({ error: { code: "scoped_file_forbidden", message: "Scoped workspace file access requires the owner or a paired device." } }, 403, { "cache-control": "no-store" });
+    }
     if (request.headers.get("sec-fetch-site") === "cross-site" || crossSiteFileRead(request)) {
       return jsonResponse({ error: { code: "cross_site", message: "Scoped workspace files are read from this app only" } }, 403);
     }
@@ -48,7 +51,7 @@ export async function handleFileRequest(request: Request, url: URL, pathname: st
       return await scopedFileRoute(request, url, pathname, scopedRoots);
     } catch (error) {
       if (error instanceof ScopedFileError) return scopedFileErrorResponse(error);
-      return errorResponse(error);
+      return jsonResponse({ error: { code: "scoped_file_error", message: "Scoped workspace file request failed." } }, 500, { "cache-control": "no-store" });
     }
   }
 
@@ -136,41 +139,33 @@ async function fileRoute(request: Request, url: URL, pathname: string, { bridgeA
   return pathname === "/api/fs/stat" ? jsonResponse(found.info) : await fileResponse(found.info, url.searchParams.get("download") === "1", url.searchParams.get("render") === "1", media, request, watch, found.within ?? null, access.level === "full" && access.via === "relay");
 }
 
-function parseOptionalIntParam(raw: string | null, code: string, label: string, min: number): number | undefined {
-  if (raw === null || raw === "") return undefined;
-  if (!/^\d+$/.test(raw)) throw new ScopedFileError(400, code, `${label} must be an integer >= ${min}.`);
-  const parsed = Number(raw);
-  if (!Number.isSafeInteger(parsed) || parsed < min) {
-    throw new ScopedFileError(400, code, `${label} must be an integer >= ${min}.`);
-  }
-  return parsed;
-}
-
 /** GET/HEAD /api/fs/scoped/stat and /api/fs/scoped/file: owning-host root-bound workspace reads. */
 async function scopedFileRoute(request: Request, url: URL, pathname: string, scopedRoots: ScopedRootRegistry): Promise<Response> {
-  const workspaceId = url.searchParams.get("workspace_id") ?? "";
-  const relPath = url.searchParams.get("rel_path") ?? "";
-  const root = await scopedRoots.resolve(workspaceId);
-  if (pathname === "/api/fs/scoped/stat") {
-    const info = scopedStat(root, relPath);
-    if (request.method === "HEAD") {
-      return new Response(null, { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+  const kind = pathname === "/api/fs/scoped/stat" ? "stat" : "file";
+  const parsed = parseScopedFileQuery(kind, url.searchParams);
+  const lease = await scopedRoots.acquire(parsed.workspaceId);
+  try {
+    if (kind === "stat") {
+      const info = scopedStat(lease, parsed.relPath);
+      if (request.method === "HEAD") {
+        return new Response(null, { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+      }
+      return jsonResponse(info, 200, { "cache-control": "no-store", "x-content-type-options": "nosniff" });
     }
-    return jsonResponse(info, 200, { "cache-control": "no-store", "x-content-type-options": "nosniff" });
+    const result = scopedRead(lease, parsed.relPath, { offset: parsed.offset, maxBytes: parsed.maxBytes });
+    const headers = new Headers({
+      "content-type": "application/octet-stream",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      "content-disposition": "attachment",
+      "content-security-policy": "sandbox; default-src 'none'",
+      "content-length": String(result.bytes.byteLength),
+      "x-ovis-file-size": String(result.size),
+      "x-ovis-offset": String(result.offset),
+      "x-ovis-truncated": result.truncated ? "1" : "0",
+    });
+    return new Response(request.method === "HEAD" ? null : result.bytes, { status: 200, headers });
+  } finally {
+    lease.release();
   }
-  const offset = parseOptionalIntParam(url.searchParams.get("offset"), "invalid_offset", "offset", 0);
-  const maxBytes = parseOptionalIntParam(url.searchParams.get("max_bytes"), "invalid_max_bytes", "max_bytes", 1);
-  const result = scopedRead(root, relPath, { offset, maxBytes });
-  const headers = new Headers({
-    "content-type": "application/octet-stream",
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-    "content-disposition": "attachment",
-    "content-security-policy": "sandbox; default-src 'none'",
-    "content-length": String(result.bytes.byteLength),
-    "x-ovis-file-size": String(result.size),
-    "x-ovis-offset": String(result.offset),
-    "x-ovis-truncated": result.truncated ? "1" : "0",
-  });
-  return new Response(request.method === "HEAD" ? null : result.bytes, { status: 200, headers });
 }

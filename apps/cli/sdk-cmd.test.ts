@@ -15,7 +15,6 @@ const EXPECTED_PASSIVE_READ_ONLY_TOOLS = [
   "agents.harnesses",
   "agents.list",
   "agents.read",
-  "files.diff",
   "files.read",
   "files.search_conversation",
   "files.stat",
@@ -205,7 +204,6 @@ describe("ovis sdk CLI", () => {
     expect(table.stdout).not.toContain("usage.quotas");
     expect(table.stdout).toContain("files.read");
     expect(table.stdout).toContain("files.stat");
-    expect(table.stdout).toContain("files.diff");
   });
 
   it("describes an existing tool and reports structured OvisError for unknown tools", async () => {

@@ -15,8 +15,16 @@ import { closeSync, constants, fstatSync, openSync, readlinkSync, readSync } fro
 import { join } from "node:path";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 
+export interface HeldStat {
+  identity: string;
+  device: string;
+  links: number;
+  file: boolean;
+  size: number;
+}
+
 export interface Held {
-  stat(): { identity: string; file: boolean; size: number };
+  stat(): HeldStat;
   path(): string | null;
   /**
    * Whether the held object is the one `path` names now: no link or other directory stands between.
@@ -56,9 +64,15 @@ abstract class DescriptorHeld implements Held {
   abstract path(): string | null;
   abstract open(name: string, as: "directory" | "file"): Held;
   isAt(path: string): boolean { return this.path() === path; }
-  stat() {
+  stat(): HeldStat {
     const stat = fstatSync(this.fd, { bigint: true });
-    return { identity: `${stat.dev}:${stat.ino}`, file: stat.isFile(), size: Number(stat.size) };
+    return {
+      identity: `${stat.dev}:${stat.ino}`,
+      device: String(stat.dev),
+      links: Number(stat.nlink),
+      file: stat.isFile(),
+      size: Number(stat.size),
+    };
   }
   read(buffer: Buffer, offset: number, length: number, position: number): number {
     return readSync(this.fd, buffer, offset, length, position);
@@ -201,15 +215,23 @@ function windowsPathParts(path: string): { root: string; names: string[] } | nul
 /** A 64-bit file index that names no one file: 0 (none kept) and all ones (none unique), MS-FSCC 2.1.9. */
 const NO_FILE_INDEX = new Set([0n, 0xffff_ffff_ffff_ffffn]);
 
-/** BY_HANDLE_FILE_INFORMATION: attributes, volume serial, size and file index, of the handle itself. */
-function handleInformation(handle: bigint): { attributes: number; identity: string | null; size: number } {
+/** BY_HANDLE_FILE_INFORMATION: attributes, volume serial, link count, size and file index, of the handle itself. */
+function handleInformation(handle: bigint): { attributes: number; device: string; links: number; identity: string | null; size: number } {
   const info = Buffer.alloc(52);
   if (windowsApi().kernel.GetFileInformationByHandle(handle, info) === 0) throw new Error("GetFileInformationByHandle failed");
+  const volumeSerial = info.readUInt32LE(28);
+  const links = info.readUInt32LE(40);
   const index = (BigInt(info.readUInt32LE(44)) << 32n) | BigInt(info.readUInt32LE(48));
   const size = (info.readUInt32LE(32) * 2 ** 32) + info.readUInt32LE(36);
   // the volume's serial and the file index, as a bigint stat gives them (st_dev, st_ino); none when
   // the file system gives no index of its own
-  return { attributes: info.readUInt32LE(0), identity: NO_FILE_INDEX.has(index) ? null : `${info.readUInt32LE(28)}:${index}`, size };
+  return {
+    attributes: info.readUInt32LE(0),
+    device: String(volumeSerial),
+    links,
+    identity: NO_FILE_INDEX.has(index) ? null : `${volumeSerial}:${index}`,
+    size,
+  };
 }
 
 /** FileIdInfo, the class GetFileInformationByHandleEx answers FILE_ID_INFO for. */
@@ -258,12 +280,12 @@ class WindowsHeld implements Held {
     return WindowsHeld.checked(handle, "directory");
   }
 
-  stat() {
-    const { attributes, identity, size } = handleInformation(this.handle);
+  stat(): HeldStat {
+    const { attributes, device, links, identity, size } = handleInformation(this.handle);
     // an index that names no one file proves no identity: refused, as every caller compares it
     if (identity === null) throw new Error("no file index");
     const file = (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) === 0 && windowsApi().kernel.GetFileType(this.handle) === FILE_TYPE_DISK;
-    return { identity, file, size };
+    return { identity, device, links, file, size };
   }
 
   path(): string | null {

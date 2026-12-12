@@ -1,26 +1,28 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { RepoDiffFileList, RepoDiffFilePatch } from "../../../../packages/protocol/repo-diff.ts";
 import type { ScopedFileStat } from "../../../../packages/protocol/files.ts";
 import * as herdr from "../../herdr/client.ts";
 import { createServer } from "../../index.ts";
+import { openHeldDirectory, type Held } from "../../platform/held-open.ts";
+import { handleRequest } from "../../routes/dispatch.ts";
 import { handleMachineRequest, MACHINE_PROXY_PATH } from "../../routes/machine-api.ts";
-import { DeviceStore } from "../access/devices.ts";
+import type { Access } from "../access/access.ts";
+import type { PortalService } from "../access/portal.ts";
 import type { MachineManager } from "../machines/machines.ts";
 import {
   DEFAULT_MAX_SCOPED_FILE_BYTES,
   ScopedFileError,
   ScopedRootRegistry,
   openRelativeFromHeld,
+  scopedFileAccessAllowed,
   scopedRead,
   scopedStat,
   validateRelativePath,
 } from "./scoped-opener.ts";
-import { repoDiffFile, repoDiffFiles } from "./repo-diff.ts";
 
 interface ApiError {
   error: { code: string; message: string };
@@ -40,39 +42,16 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
-function runGit(cwd: string, ...args: string[]): void {
-  const res = spawnSync("git", args, {
-    cwd,
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Ovis Test",
-      GIT_AUTHOR_EMAIL: "test@ovis.local",
-      GIT_COMMITTER_NAME: "Ovis Test",
-      GIT_COMMITTER_EMAIL: "test@ovis.local",
-    },
-    encoding: "utf8",
-  });
-  if (res.status !== 0) {
-    throw new Error(`git ${args.join(" ")} failed in ${cwd}: ${res.stderr}`);
-  }
-}
-
-function initGitRepo(dir: string): void {
-  runGit(dir, "init", "-q", "-b", "main");
-  runGit(dir, "config", "user.email", "test@ovis.local");
-  runGit(dir, "config", "user.name", "Ovis Test");
-}
-
-function makeSnapshot(workspaces: Array<{ id: string; folder: string; worktree?: boolean }>) {
+function makeSnapshot(workspaces: Array<{ id: string; folder: string; repoKey?: string }>) {
   return {
     workspaces: workspaces.map((ws) => ({
       workspace_id: ws.id,
       label: ws.id,
-      ...(ws.worktree
+      ...(ws.repoKey
         ? {
             worktree: {
-              repo_key: ws.id,
-              repo_name: ws.id,
+              repo_key: ws.repoKey,
+              repo_name: ws.repoKey,
               repo_root: ws.folder,
               checkout_path: ws.folder,
               is_linked_worktree: false,
@@ -92,6 +71,49 @@ function makeSnapshot(workspaces: Array<{ id: string; folder: string; worktree?:
       tab_id: `${ws.id}:t1`,
       cwd: ws.folder,
     })),
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function wrapHeld(
+  inner: Held,
+  hooks: {
+    onClose?: () => void;
+    overrideStat?: (raw: ReturnType<Held["stat"]>) => ReturnType<Held["stat"]>;
+    wrapChild?: (name: string, as: "directory" | "file", child: Held) => Held;
+  } = {},
+): Held {
+  return {
+    stat() {
+      const raw = inner.stat();
+      return hooks.overrideStat ? hooks.overrideStat(raw) : raw;
+    },
+    path() {
+      return inner.path();
+    },
+    isAt(path: string) {
+      return inner.isAt(path);
+    },
+    open(name: string, as: "directory" | "file") {
+      const child = inner.open(name, as);
+      return hooks.wrapChild ? hooks.wrapChild(name, as, child) : child;
+    },
+    read(buffer: Buffer, offset: number, length: number, position: number) {
+      return inner.read(buffer, offset, length, position);
+    },
+    close() {
+      hooks.onClose?.();
+      inner.close();
+    },
   };
 }
 
@@ -122,7 +144,7 @@ describe("scoped workspace file opener", () => {
     }
   });
 
-  it("supports normal stat, read, offset + 4 MiB byte cap, and diff inside a workspace root", async () => {
+  it("supports normal stat, read, offset + 4 MiB byte cap inside a workspace root with ref-counted lease", async () => {
     const base = tempDir("ovis-scoped-normal-");
     const stateDir = join(base, "state");
     const homeDir = join(base, "home");
@@ -131,12 +153,7 @@ describe("scoped workspace file opener", () => {
     mkdirSync(homeDir, { mode: 0o700 });
     mkdirSync(join(wsDir, "src"), { recursive: true });
 
-    initGitRepo(wsDir);
-    writeFileSync(join(wsDir, "src", "hello.txt"), "hello scoped world\n");
-    runGit(wsDir, "add", ".");
-    runGit(wsDir, "commit", "-q", "-m", "initial");
     writeFileSync(join(wsDir, "src", "hello.txt"), "hello scoped world updated\n");
-    writeFileSync(join(wsDir, "untracked.txt"), "brand new line\n");
 
     const largeSize = DEFAULT_MAX_SCOPED_FILE_BYTES + 1024;
     const largeBytes = Buffer.alloc(largeSize, 0x41);
@@ -149,50 +166,43 @@ describe("scoped workspace file opener", () => {
       ownerServerId: () => "srv-a",
       snapshot: async () => makeSnapshot([{ id: "ws-1", folder: wsDir }]),
     });
-    cleanups.push(() => registry.dispose());
+    cleanups.push(() => registry.stop());
 
-    const root = await registry.resolve("ws-1");
-    const st = scopedStat(root, "src/hello.txt");
-    expect(st).toEqual({
-      workspaceId: "ws-1",
-      relPath: "src/hello.txt",
-      size: Buffer.byteLength("hello scoped world updated\n"),
-      isFile: true,
-    });
+    const lease = await registry.acquire("ws-1");
+    try {
+      expect(lease.rootStat.device.length).toBeGreaterThan(0);
+      expect(lease.rootStat.links).toBeGreaterThanOrEqual(1);
 
-    const full = scopedRead(root, "src/hello.txt");
-    expect(full.truncated).toBe(false);
-    expect(full.offset).toBe(0);
-    expect(full.size).toBe(st.size);
-    expect(Buffer.from(full.bytes).toString("utf8")).toBe("hello scoped world updated\n");
+      const st = scopedStat(lease, "src/hello.txt");
+      expect(st).toEqual({
+        workspaceId: "ws-1",
+        relPath: "src/hello.txt",
+        size: Buffer.byteLength("hello scoped world updated\n"),
+        isFile: true,
+      });
 
-    const sliced = scopedRead(root, "src/hello.txt", { offset: 6, maxBytes: 6 });
-    expect(sliced.truncated).toBe(true);
-    expect(sliced.offset).toBe(6);
-    expect(Buffer.from(sliced.bytes).toString("utf8")).toBe("scoped");
+      const full = scopedRead(lease, "src/hello.txt");
+      expect(full.truncated).toBe(false);
+      expect(full.offset).toBe(0);
+      expect(full.size).toBe(st.size);
+      expect(Buffer.from(full.bytes).toString("utf8")).toBe("hello scoped world updated\n");
 
-    const capped = scopedRead(root, "large.bin", { maxBytes: largeSize + 500 });
-    expect(capped.bytes.byteLength).toBe(DEFAULT_MAX_SCOPED_FILE_BYTES);
-    expect(capped.size).toBe(largeSize);
-    expect(capped.truncated).toBe(true);
+      const sliced = scopedRead(lease, "src/hello.txt", { offset: 6, maxBytes: 6 });
+      expect(sliced.truncated).toBe(true);
+      expect(sliced.offset).toBe(6);
+      expect(Buffer.from(sliced.bytes).toString("utf8")).toBe("scoped");
 
-    const tail = scopedRead(root, "large.bin", { offset: largeSize - 4, maxBytes: 16 });
-    expect(Buffer.from(tail.bytes).toString("utf8")).toBe("TAIL");
-    expect(tail.truncated).toBe(false);
+      const capped = scopedRead(lease, "large.bin", { maxBytes: largeSize + 500 });
+      expect(capped.bytes.byteLength).toBe(DEFAULT_MAX_SCOPED_FILE_BYTES);
+      expect(capped.size).toBe(largeSize);
+      expect(capped.truncated).toBe(true);
 
-    const diffList = await repoDiffFiles(root.canonicalRoot, new URLSearchParams(), { scopedRoot: root });
-    expect(diffList.files.map((f) => [f.path, f.status])).toEqual([
-      ["large.bin", "untracked"],
-      ["src/hello.txt", "modified"],
-      ["untracked.txt", "untracked"],
-    ]);
-
-    const trackedPatch = await repoDiffFile(root.canonicalRoot, new URLSearchParams({ path: "src/hello.txt" }), { scopedRoot: root });
-    expect(trackedPatch.patch).toContain("+hello scoped world updated");
-
-    const untrackedPatch = await repoDiffFile(root.canonicalRoot, new URLSearchParams({ path: "untracked.txt" }), { scopedRoot: root });
-    expect(untrackedPatch.patch).toContain("diff --git a/untracked.txt b/untracked.txt");
-    expect(untrackedPatch.patch).toContain("+brand new line");
+      const tail = scopedRead(lease, "large.bin", { offset: largeSize - 4, maxBytes: 16 });
+      expect(Buffer.from(tail.bytes).toString("utf8")).toBe("TAIL");
+      expect(tail.truncated).toBe(false);
+    } finally {
+      lease.release();
+    }
   });
 
   it("refuses symlinks inside workspace pointing outside root or to stateDir/devices.json", async () => {
@@ -220,85 +230,44 @@ describe("scoped workspace file opener", () => {
       homeDir,
       snapshot: async () => makeSnapshot([{ id: "ws-1", folder: wsDir }]),
     });
-    cleanups.push(() => registry.dispose());
+    cleanups.push(() => registry.stop());
 
-    const root = await registry.resolve("ws-1");
-    for (const badPath of ["escape.txt", "state-link.txt", "linked-dir/secret.txt"]) {
-      expect(() => scopedStat(root, badPath)).toThrow(ScopedFileError);
-      expect(() => scopedRead(root, badPath)).toThrow(ScopedFileError);
+    const lease = await registry.acquire("ws-1");
+    try {
+      for (const badPath of ["escape.txt", "state-link.txt", "linked-dir/secret.txt"]) {
+        expect(() => scopedStat(lease, badPath)).toThrow(ScopedFileError);
+        expect(() => scopedRead(lease, badPath)).toThrow(ScopedFileError);
+      }
+    } finally {
+      lease.release();
     }
   });
 
-  it("stays anchored to original inode after concurrent directory swap on read/stat and refuses fail-closed on diff", async () => {
-    const base = tempDir("ovis-scoped-swap-");
-    const stateDir = join(base, "state");
-    const homeDir = join(base, "home");
-    const wsDir = join(base, "ws");
-    const movedDir = join(base, "ws-moved");
-    const attackerDir = join(base, "attacker");
-    mkdirSync(stateDir, { mode: 0o700 });
-    mkdirSync(homeDir, { mode: 0o700 });
-    mkdirSync(wsDir);
-    mkdirSync(attackerDir);
-
-    initGitRepo(wsDir);
-    writeFileSync(join(wsDir, "note.txt"), "original-workspace-content\n");
-    runGit(wsDir, "add", ".");
-    runGit(wsDir, "commit", "-q", "-m", "initial");
-    writeFileSync(join(wsDir, "note.txt"), "original-workspace-edited\n");
-
-    initGitRepo(attackerDir);
-    writeFileSync(join(attackerDir, "note.txt"), "ATTACKER-SWAPPED-CONTENT\n");
-    runGit(attackerDir, "add", ".");
-    runGit(attackerDir, "commit", "-q", "-m", "evil");
-    writeFileSync(join(attackerDir, "note.txt"), "ATTACKER-SWAPPED-EDITED\n");
-
-    const registry = new ScopedRootRegistry({
-      stateDir,
-      homeDir,
-      snapshot: async () => makeSnapshot([{ id: "ws-1", folder: wsDir }]),
-    });
-    cleanups.push(() => registry.dispose());
-
-    // Bind root BEFORE the directory swap.
-    const rootBefore = await registry.resolve("ws-1");
-    expect(Buffer.from(scopedRead(rootBefore, "note.txt").bytes).toString("utf8")).toBe("original-workspace-edited\n");
-
-    // Concurrent swap: move original directory aside and put attacker directory (or symlink) at wsDir.
-    renameSync(wsDir, movedDir);
-    symlinkSync(attackerDir, wsDir);
-
-    // Subsequent resolve returns the originally held root handle.
-    const rootAfter = await registry.resolve("ws-1");
-    expect(scopedStat(rootAfter, "note.txt").size).toBe(Buffer.byteLength("original-workspace-edited\n"));
-    expect(Buffer.from(scopedRead(rootAfter, "note.txt").bytes).toString("utf8")).toBe("original-workspace-edited\n");
-
-    // files.diff MUST detect isAt mismatch and refuse fail-closed!
-    await expect(repoDiffFiles(rootAfter.canonicalRoot, new URLSearchParams(), { scopedRoot: rootAfter }))
-      .rejects.toMatchObject({ status: 409, code: "root_moved" });
-    await expect(repoDiffFile(rootAfter.canonicalRoot, new URLSearchParams({ path: "note.txt" }), { scopedRoot: rootAfter }))
-      .rejects.toMatchObject({ status: 409, code: "root_moved" });
-  });
-
-  it("refuses hardlinks inside workspace pointing to stateDir/devices.json or legacy sibling state files", async () => {
+  it("enforces single-link invariant (links > 1 refused 403 for ANY hardlink: stateDir, ~/.ssh, or normal workspace file)", async () => {
     const base = tempDir("ovis-scoped-hardlink-");
     const stateDir = join(base, "state");
     const siblingDir = join(base, "legacy-state");
     const homeDir = join(base, "home");
+    const sshDir = join(homeDir, ".ssh");
     const wsDir = join(base, "ws");
-    mkdirSync(stateDir, { mode: 0o700 });
-    mkdirSync(siblingDir, { mode: 0o700 });
-    mkdirSync(homeDir, { mode: 0o700 });
-    mkdirSync(wsDir);
+    for (const dir of [stateDir, siblingDir, homeDir, sshDir, wsDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
 
     const devicesFile = join(stateDir, "devices.json");
     const siblingToken = join(siblingDir, "relay-identity.json");
+    const sshKey = join(sshDir, "id_test");
+    const normalPeer = join(wsDir, "peer.txt");
+    const singleFile = join(wsDir, "single.txt");
     writeFileSync(devicesFile, '{"secret":"active"}', { mode: 0o600 });
     writeFileSync(siblingToken, '{"secret":"legacy"}', { mode: 0o600 });
+    writeFileSync(sshKey, "PRIVATE-SSH-KEY-DATA", { mode: 0o600 });
+    writeFileSync(normalPeer, "peer-content");
+    writeFileSync(singleFile, "single-link-ok");
 
-    // Innocent-looking names hardlinked to protected state files.
-    linkSync(devicesFile, join(wsDir, "readme.txt"));
-    linkSync(siblingToken, join(wsDir, "notes.md"));
+    // Hardlinks to stateDir, sibling stateDir, ~/.ssh, AND another normal workspace file: ALL must fail 403!
+    linkSync(devicesFile, join(wsDir, "from-state.txt"));
+    linkSync(siblingToken, join(wsDir, "from-sibling.txt"));
+    linkSync(sshKey, join(wsDir, "from-ssh.txt"));
+    linkSync(normalPeer, join(wsDir, "from-peer.txt"));
 
     const registry = new ScopedRootRegistry({
       stateDir,
@@ -306,19 +275,242 @@ describe("scoped workspace file opener", () => {
       homeDir,
       snapshot: async () => makeSnapshot([{ id: "ws-1", folder: wsDir }]),
     });
-    cleanups.push(() => registry.dispose());
+    cleanups.push(() => registry.stop());
 
-    const root = await registry.resolve("ws-1");
-    for (const linked of ["readme.txt", "notes.md"]) {
+    const lease = await registry.acquire("ws-1");
+    try {
+      expect(Buffer.from(scopedRead(lease, "single.txt").bytes).toString("utf8")).toBe("single-link-ok");
+
+      for (const linked of ["from-state.txt", "from-sibling.txt", "from-ssh.txt", "from-peer.txt", "peer.txt"]) {
+        for (const fn of [() => scopedStat(lease, linked), () => scopedRead(lease, linked)]) {
+          let caught: unknown;
+          try {
+            fn();
+          } catch (err) {
+            caught = err;
+          }
+          expect(caught).toBeInstanceOf(ScopedFileError);
+          expect((caught as ScopedFileError).status).toBe(403);
+          expect((caught as ScopedFileError).code).toBe("hardlink_refused");
+        }
+      }
+    } finally {
+      lease.release();
+    }
+  });
+
+  it("enforces same-device invariant on EVERY intermediate directory and leaf file (device !== rootStat.device -> 403)", async () => {
+    const base = tempDir("ovis-scoped-device-");
+    const stateDir = join(base, "state");
+    const homeDir = join(base, "home");
+    const wsDir = join(base, "ws");
+    mkdirSync(stateDir, { mode: 0o700 });
+    mkdirSync(homeDir, { mode: 0o700 });
+    mkdirSync(join(wsDir, "sub", "deep"), { recursive: true });
+    writeFileSync(join(wsDir, "sub", "deep", "ok.txt"), "ok");
+    writeFileSync(join(wsDir, "sub", "deep", "foreign-leaf.txt"), "leaf");
+
+    let mismatchTarget: "none" | "dir" | "leaf" = "none";
+    const openDirectory = (path: string): Held => {
+      const real = openHeldDirectory(path);
+      const wrapTree = (held: Held): Held =>
+        wrapHeld(held, {
+          wrapChild(name, as, child) {
+            if (as === "directory" && name === "sub" && mismatchTarget === "dir") {
+              return wrapHeld(child, {
+                overrideStat: (raw) => ({ ...raw, device: `${raw.device}-other-fs` }),
+              });
+            }
+            if (as === "file" && name === "foreign-leaf.txt" && mismatchTarget === "leaf") {
+              return wrapHeld(child, {
+                overrideStat: (raw) => ({ ...raw, device: `${raw.device}-other-fs` }),
+              });
+            }
+            return as === "directory" ? wrapTree(child) : child;
+          },
+        });
+      return wrapTree(real);
+    };
+
+    const registry = new ScopedRootRegistry({
+      stateDir,
+      homeDir,
+      openDirectory,
+      snapshot: async () => makeSnapshot([{ id: "ws-1", folder: wsDir }]),
+    });
+    cleanups.push(() => registry.stop());
+
+    const lease = await registry.acquire("ws-1");
+    try {
+      mismatchTarget = "none";
+      expect(Buffer.from(scopedRead(lease, "sub/deep/ok.txt").bytes).toString("utf8")).toBe("ok");
+
+      mismatchTarget = "dir";
+      let dirErr: unknown;
+      try {
+        scopedRead(lease, "sub/deep/ok.txt");
+      } catch (err) {
+        dirErr = err;
+      }
+      expect(dirErr).toBeInstanceOf(ScopedFileError);
+      expect((dirErr as ScopedFileError).status).toBe(403);
+      expect((dirErr as ScopedFileError).code).toBe("cross_device_refused");
+
+      mismatchTarget = "leaf";
+      let leafErr: unknown;
+      try {
+        scopedRead(lease, "sub/deep/foreign-leaf.txt");
+      } catch (err) {
+        leafErr = err;
+      }
+      expect(leafErr).toBeInstanceOf(ScopedFileError);
+      expect((leafErr as ScopedFileError).status).toBe(403);
+      expect((leafErr as ScopedFileError).code).toBe("cross_device_refused");
+    } finally {
+      lease.release();
+    }
+  });
+
+  it("refuses state and credential folders, subfolders, containing parents, and symlinked/aliased subfolders by ancestor (dev, ino) at bind time", async () => {
+    const base = tempDir("ovis-scoped-excluded-");
+    const stateDir = join(base, "state");
+    const stateSub = join(stateDir, "sub");
+    const siblingDir = join(base, "legacy-state");
+    const homeDir = join(base, "home");
+    const sshDir = join(homeDir, ".ssh");
+    const sshSub = join(sshDir, "keys", "prod");
+    const awsDir = join(homeDir, ".aws");
+    const gnupgDir = join(homeDir, ".gnupg");
+    const claudeDir = join(homeDir, ".claude");
+    const codexDir = join(homeDir, ".codex");
+    const aliasArea = join(base, "aliases");
+    for (const dir of [stateDir, stateSub, siblingDir, homeDir, sshSub, awsDir, gnupgDir, claudeDir, codexDir, aliasArea]) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+    }
+
+    // Symlink aliases pointing to protected subfolders or protected parents (Astra Item 3).
+    const symlinkToSshSub = join(aliasArea, "ssh-prod-alias");
+    const symlinkToSsh = join(aliasArea, "ssh-parent-alias");
+    const symlinkToStateSub = join(aliasArea, "state-sub-alias");
+    symlinkSync(sshSub, symlinkToSshSub);
+    symlinkSync(sshDir, symlinkToSsh);
+    symlinkSync(stateSub, symlinkToStateSub);
+
+    const forbidden = [
+      ["ws-state", stateDir],
+      ["ws-state-sub", stateSub],
+      ["ws-sibling", siblingDir],
+      ["ws-parent-contains-state", base],
+      ["ws-home-contains-creds", homeDir],
+      ["ws-ssh", sshDir],
+      ["ws-ssh-sub", sshSub],
+      ["ws-ssh-sub-alias", symlinkToSshSub],
+      ["ws-ssh-parent-alias-sub", join(symlinkToSsh, "keys", "prod")],
+      ["ws-state-sub-alias", symlinkToStateSub],
+      ["ws-aws", awsDir],
+      ["ws-gnupg", gnupgDir],
+      ["ws-claude", claudeDir],
+      ["ws-codex", codexDir],
+    ] as const;
+
+    const registry = new ScopedRootRegistry({
+      stateDir,
+      siblingStateDirs: [siblingDir],
+      homeDir,
+      snapshot: async () => makeSnapshot(forbidden.map(([id, folder]) => ({ id, folder }))),
+    });
+    cleanups.push(() => registry.stop());
+
+    for (const [id] of forbidden) {
+      await expect(registry.acquire(id)).rejects.toMatchObject({ status: 403, code: "forbidden_root" });
+    }
+
+    // Also prove (dev, ino) ancestor binding catches an aliased path whose string does not share the protected prefix.
+    const innocentDir = join(base, "innocent");
+    mkdirSync(innocentDir, { mode: 0o700 });
+    const sshHeld = openHeldDirectory(sshDir);
+    const sshIdentity = sshHeld.stat().identity;
+    sshHeld.close();
+
+    const identityRegistry = new ScopedRootRegistry({
+      stateDir,
+      homeDir,
+      openDirectory: (path) =>
+        wrapHeld(openHeldDirectory(path), {
+          overrideStat: (raw) => ({ ...raw, identity: sshIdentity }),
+        }),
+      snapshot: async () => makeSnapshot([{ id: "ws-aliased-ino", folder: innocentDir }]),
+    });
+    cleanups.push(() => identityRegistry.stop());
+    await expect(identityRegistry.acquire("ws-aliased-ino")).rejects.toMatchObject({ status: 403, code: "forbidden_root" });
+  });
+
+  it("fails closed when the Ovis state folder cannot be inspected completely (unreadable dir or sanity bound exceeded)", async () => {
+    const base = tempDir("ovis-scoped-state-failclosed-");
+    const stateDir = join(base, "state");
+    const stateNested = join(stateDir, "locked");
+    const homeDir = join(base, "home");
+    const wsDir = join(base, "ws");
+    for (const dir of [stateDir, stateNested, homeDir, wsDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(wsDir, "hello.txt"), "hello");
+    writeFileSync(join(stateDir, "a.json"), "{}");
+    writeFileSync(join(stateDir, "b.json"), "{}");
+    writeFileSync(join(stateDir, "c.json"), "{}");
+
+    // 1. Sanity bound exceeded must fail closed (503 state_guard_unavailable), never silently truncate.
+    const boundedRegistry = new ScopedRootRegistry({
+      stateDir,
+      homeDir,
+      stateWalkMaxEntries: 2,
+      snapshot: async () => makeSnapshot([{ id: "ws-1", folder: wsDir }]),
+    });
+    cleanups.push(() => boundedRegistry.stop());
+    const boundedLease = await boundedRegistry.acquire("ws-1");
+    try {
       let caught: unknown;
       try {
-        scopedRead(root, linked);
+        scopedRead(boundedLease, "hello.txt");
       } catch (err) {
         caught = err;
       }
       expect(caught).toBeInstanceOf(ScopedFileError);
-      expect((caught as ScopedFileError).status).toBe(403);
-      expect((caught as ScopedFileError).code).toBe("state_file_refused");
+      expect((caught as ScopedFileError).status).toBe(503);
+      expect((caught as ScopedFileError).code).toBe("state_guard_unavailable");
+    } finally {
+      boundedLease.release();
+    }
+
+    // 2. Unreadable state subdirectory (chmod 0o000 on POSIX, non-root) must fail closed (503 state_guard_unavailable).
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      chmodSync(stateNested, 0o000);
+      cleanups.push(() => {
+        try {
+          chmodSync(stateNested, 0o700);
+        } catch {
+          // ignore
+        }
+      });
+
+      const unreadableRegistry = new ScopedRootRegistry({
+        stateDir,
+        homeDir,
+        snapshot: async () => makeSnapshot([{ id: "ws-1", folder: wsDir }]),
+      });
+      cleanups.push(() => unreadableRegistry.stop());
+      const lease = await unreadableRegistry.acquire("ws-1");
+      try {
+        let caught: unknown;
+        try {
+          scopedRead(lease, "hello.txt");
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(ScopedFileError);
+        expect((caught as ScopedFileError).status).toBe(503);
+        expect((caught as ScopedFileError).code).toBe("state_guard_unavailable");
+      } finally {
+        lease.release();
+      }
     }
   });
 
@@ -340,21 +532,25 @@ describe("scoped workspace file opener", () => {
       homeDir,
       snapshot: async () => makeSnapshot([{ id: "ws-1", folder: wsDir }]),
     });
-    cleanups.push(() => registry.dispose());
+    cleanups.push(() => registry.stop());
 
-    const root = await registry.resolve("ws-1");
-    let caught: unknown;
+    const lease = await registry.acquire("ws-1");
     try {
-      scopedRead(root, "pipe.fifo");
-    } catch (err) {
-      caught = err;
+      let caught: unknown;
+      try {
+        scopedRead(lease, "pipe.fifo");
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(ScopedFileError);
+      expect((caught as ScopedFileError).status).toBe(403);
+      expect((caught as ScopedFileError).code).toBe("not_a_file");
+    } finally {
+      lease.release();
     }
-    expect(caught).toBeInstanceOf(ScopedFileError);
-    expect((caught as ScopedFileError).status).toBe(403);
-    expect((caught as ScopedFileError).code).toBe("not_a_file");
   });
 
-  it("refuses sensitive credential filenames inside workspace on stat, read, and diff", async () => {
+  it("refuses sensitive credential filenames inside workspace on stat and read", async () => {
     const base = tempDir("ovis-scoped-secrets-");
     const stateDir = join(base, "state");
     const homeDir = join(base, "home");
@@ -362,11 +558,7 @@ describe("scoped workspace file opener", () => {
     mkdirSync(stateDir, { mode: 0o700 });
     mkdirSync(homeDir, { mode: 0o700 });
     mkdirSync(join(wsDir, "sub"), { recursive: true });
-
-    initGitRepo(wsDir);
-    writeFileSync(join(wsDir, "safe.txt"), "ok\n");
-    runGit(wsDir, "add", "safe.txt");
-    runGit(wsDir, "commit", "-q", "-m", "initial");
+    mkdirSync(join(wsDir, ".git"), { recursive: true });
 
     const sensitive = [
       ".env",
@@ -378,7 +570,7 @@ describe("scoped workspace file opener", () => {
       ".git/config",
     ];
     for (const rel of sensitive) {
-      if (rel !== ".git/config") writeFileSync(join(wsDir, rel), "TOP_SECRET=1\n");
+      writeFileSync(join(wsDir, rel), "TOP_SECRET=1\n");
     }
 
     const registry = new ScopedRootRegistry({
@@ -386,159 +578,274 @@ describe("scoped workspace file opener", () => {
       homeDir,
       snapshot: async () => makeSnapshot([{ id: "ws-1", folder: wsDir }]),
     });
-    cleanups.push(() => registry.dispose());
+    cleanups.push(() => registry.stop());
 
-    const root = await registry.resolve("ws-1");
-    for (const rel of sensitive) {
-      let caught: unknown;
-      try {
-        scopedRead(root, rel);
-      } catch (err) {
-        caught = err;
+    const lease = await registry.acquire("ws-1");
+    try {
+      for (const rel of sensitive) {
+        for (const fn of [() => scopedStat(lease, rel), () => scopedRead(lease, rel)]) {
+          let caught: unknown;
+          try {
+            fn();
+          } catch (err) {
+            caught = err;
+          }
+          expect(caught).toBeInstanceOf(ScopedFileError);
+          expect((caught as ScopedFileError).status).toBe(403);
+          expect((caught as ScopedFileError).code).toBe("sensitive_file");
+        }
       }
-      expect(caught).toBeInstanceOf(ScopedFileError);
-      expect((caught as ScopedFileError).status).toBe(403);
-      expect((caught as ScopedFileError).code).toBe("sensitive_file");
-
-      await expect(repoDiffFile(root.canonicalRoot, new URLSearchParams({ path: rel }), { scopedRoot: root }))
-        .rejects.toMatchObject({ status: 403, code: "sensitive_file" });
-    }
-
-    const list = await repoDiffFiles(root.canonicalRoot, new URLSearchParams(), { scopedRoot: root });
-    expect(list.files).toEqual([]);
-  });
-
-  it("refuses state and credential folders (or roots containing/inside them) at bind time", async () => {
-    const base = tempDir("ovis-scoped-excluded-");
-    const stateDir = join(base, "state");
-    const stateSub = join(stateDir, "sub");
-    const siblingDir = join(base, "legacy-state");
-    const homeDir = join(base, "home");
-    const sshDir = join(homeDir, ".ssh");
-    const awsDir = join(homeDir, ".aws");
-    const gnupgDir = join(homeDir, ".gnupg");
-    const claudeDir = join(homeDir, ".claude");
-    const codexDir = join(homeDir, ".codex");
-    for (const dir of [stateDir, stateSub, siblingDir, homeDir, sshDir, awsDir, gnupgDir, claudeDir, codexDir]) {
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-    }
-
-    const forbidden = [
-      ["ws-state", stateDir],
-      ["ws-state-sub", stateSub],
-      ["ws-sibling", siblingDir],
-      ["ws-parent-contains-state", base],
-      ["ws-home-contains-creds", homeDir],
-      ["ws-ssh", sshDir],
-      ["ws-aws", awsDir],
-      ["ws-gnupg", gnupgDir],
-      ["ws-claude", claudeDir],
-      ["ws-codex", codexDir],
-    ] as const;
-
-    const registry = new ScopedRootRegistry({
-      stateDir,
-      siblingStateDirs: [siblingDir],
-      homeDir,
-      snapshot: async () => makeSnapshot(forbidden.map(([id, folder]) => ({ id, folder }))),
-    });
-    cleanups.push(() => registry.dispose());
-
-    for (const [id] of forbidden) {
-      await expect(registry.resolve(id)).rejects.toMatchObject({ status: 403, code: "forbidden_root" });
+    } finally {
+      lease.release();
     }
   });
 
-  it("blocks upward .git discovery via GIT_CEILING_DIRECTORIES and refuses untracked symlinks/hardlinks in scoped diff", async () => {
-    const base = tempDir("ovis-scoped-ceiling-");
-    const stateDir = join(base, "state");
-    const homeDir = join(base, "home");
-    const parentRepo = join(base, "parent-repo");
-    const childWs = join(parentRepo, "child-ws");
-    const ownRepo = join(base, "own-repo");
-    const outsideFile = join(base, "outside.txt");
-    mkdirSync(stateDir, { mode: 0o700 });
-    mkdirSync(homeDir, { mode: 0o700 });
-    mkdirSync(childWs, { recursive: true });
-    mkdirSync(ownRepo, { recursive: true });
-    writeFileSync(outsideFile, "outside\n");
-    writeFileSync(join(stateDir, "devices.json"), '{"devices":[]}', { mode: 0o600 });
-
-    // Parent has .git, childWs does NOT have its own .git.
-    initGitRepo(parentRepo);
-    writeFileSync(join(childWs, "a.txt"), "hello\n");
-    runGit(parentRepo, "add", ".");
-    runGit(parentRepo, "commit", "-q", "-m", "parent");
-
-    // Own repo has untracked symlink & hardlink to stateDir/devices.json.
-    initGitRepo(ownRepo);
-    writeFileSync(join(ownRepo, "base.txt"), "base\n");
-    runGit(ownRepo, "add", ".");
-    runGit(ownRepo, "commit", "-q", "-m", "init");
-    symlinkSync(outsideFile, join(ownRepo, "evil-link.txt"));
-    linkSync(join(stateDir, "devices.json"), join(ownRepo, "evil-hardlink.txt"));
-
-    const registry = new ScopedRootRegistry({
-      stateDir,
-      homeDir,
-      snapshot: async () => makeSnapshot([
-        { id: "ws-child", folder: childWs },
-        { id: "ws-own", folder: ownRepo },
-      ]),
-    });
-    cleanups.push(() => registry.dispose());
-
-    const childRoot = await registry.resolve("ws-child");
-    await expect(repoDiffFiles(childRoot.canonicalRoot, new URLSearchParams(), { scopedRoot: childRoot }))
-      .rejects.toMatchObject({ status: 409, code: "not_a_repository" });
-
-    const ownRoot = await registry.resolve("ws-own");
-    await expect(repoDiffFile(ownRoot.canonicalRoot, new URLSearchParams({ path: "evil-link.txt" }), { scopedRoot: ownRoot }))
-      .rejects.toMatchObject({ status: 403, code: "symlink_refused" });
-    await expect(repoDiffFile(ownRoot.canonicalRoot, new URLSearchParams({ path: "evil-hardlink.txt" }), { scopedRoot: ownRoot }))
-      .rejects.toMatchObject({ status: 403, code: "state_file_refused" });
-  });
-
-  it("evicts LRU handles cleanly and evicts vanished workspaces", async () => {
-    const base = tempDir("ovis-scoped-lru-");
+  it("ref-counts handles: never closes an in-use handle on LRU pressure or stop(), returns 503 when all slots are in use, and handles mid-call directory swap", async () => {
+    const base = tempDir("ovis-scoped-pool-");
     const stateDir = join(base, "state");
     const homeDir = join(base, "home");
     const ws1 = join(base, "ws1");
     const ws2 = join(base, "ws2");
     const ws3 = join(base, "ws3");
-    for (const dir of [stateDir, homeDir, ws1, ws2, ws3]) mkdirSync(dir, { mode: 0o700 });
-    writeFileSync(join(ws1, "a.txt"), "1");
-    writeFileSync(join(ws2, "a.txt"), "2");
-    writeFileSync(join(ws3, "a.txt"), "3");
+    const movedWs1 = join(base, "ws1-moved");
+    const attackerDir = join(base, "attacker");
+    for (const dir of [stateDir, homeDir, ws1, ws2, ws3, attackerDir]) mkdirSync(dir, { mode: 0o700 });
+    writeFileSync(join(ws1, "note.txt"), "original-ws1");
+    writeFileSync(join(ws2, "note.txt"), "original-ws2");
+    writeFileSync(join(ws3, "note.txt"), "original-ws3");
+    writeFileSync(join(attackerDir, "note.txt"), "ATTACKER-SWAPPED");
 
-    let live = [
-      { id: "ws-1", folder: ws1 },
-      { id: "ws-2", folder: ws2 },
-      { id: "ws-3", folder: ws3 },
-    ];
+    const closeCounts = new Map<string, number>();
+    let openCount = 0;
+    const openDirectory = (path: string): Held => {
+      openCount += 1;
+      const real = openHeldDirectory(path);
+      return wrapHeld(real, {
+        onClose: () => closeCounts.set(path, (closeCounts.get(path) ?? 0) + 1),
+      });
+    };
+
     const registry = new ScopedRootRegistry({
       stateDir,
       homeDir,
       maxHandles: 2,
-      snapshot: async () => makeSnapshot(live),
+      openDirectory,
+      snapshot: async () =>
+        makeSnapshot([
+          { id: "ws-1", folder: ws1 },
+          { id: "ws-2", folder: ws2 },
+          { id: "ws-3", folder: ws3 },
+        ]),
     });
-    cleanups.push(() => registry.dispose());
+    cleanups.push(() => registry.stop());
 
-    await registry.resolve("ws-1");
-    await registry.resolve("ws-2");
+    // Acquire both slots and keep them in use.
+    const lease1 = await registry.acquire("ws-1");
+    const lease2 = await registry.acquire("ws-2");
     expect(registry.size).toBe(2);
-    await registry.resolve("ws-3");
-    expect(registry.size).toBe(2);
 
-    live = live.filter((ws) => ws.id !== "ws-2");
-    await expect(registry.resolve("ws-2")).rejects.toMatchObject({ status: 404, code: "workspace_not_found" });
-    expect(registry.size).toBe(1);
+    // Mid-call directory swap AFTER acquire() while request is between root bind and leaf open/read.
+    renameSync(ws1, movedWs1);
+    symlinkSync(attackerDir, ws1);
+    expect(Buffer.from(scopedRead(lease1, "note.txt").bytes).toString("utf8")).toBe("original-ws1");
 
-    registry.dispose();
-    expect(registry.size).toBe(0);
+    // Pool is full with all slots in use: acquiring ws-3 MUST fail 503 pool_exhausted and NEVER close ws-1 or ws-2!
+    await expect(registry.acquire("ws-3")).rejects.toMatchObject({ status: 503, code: "pool_exhausted" });
+    expect(closeCounts.get(lease1.canonicalRoot) ?? 0).toBe(0);
+    expect(closeCounts.get(lease2.canonicalRoot) ?? 0).toBe(0);
+    expect(Buffer.from(scopedRead(lease1, "note.txt").bytes).toString("utf8")).toBe("original-ws1");
+    expect(Buffer.from(scopedRead(lease2, "note.txt").bytes).toString("utf8")).toBe("original-ws2");
+
+    // Release lease1 (idempotently twice): now ws-1 is idle and can be evicted by ws-3.
+    lease1.release();
+    lease1.release();
+    expect(closeCounts.get(lease1.canonicalRoot) ?? 0).toBe(0);
+
+    const lease3 = await registry.acquire("ws-3");
+    expect(closeCounts.get(lease1.canonicalRoot)).toBe(1);
+    expect(closeCounts.get(lease2.canonicalRoot) ?? 0).toBe(0);
+    expect(Buffer.from(scopedRead(lease3, "note.txt").bytes).toString("utf8")).toBe("original-ws3");
+
+    // Release lease3 so ws-3 is idle while ws-2 remains in use, then call stop().
+    lease3.release();
+    registry.stop();
+    // Idle ws-3 closed immediately; in-use ws-2 stays open until lease2.release().
+    expect(closeCounts.get(lease3.canonicalRoot)).toBe(1);
+    expect(closeCounts.get(lease2.canonicalRoot) ?? 0).toBe(0);
+    expect(Buffer.from(scopedRead(lease2, "note.txt").bytes).toString("utf8")).toBe("original-ws2");
+
+    // New acquires after stop() fail cleanly.
+    await expect(registry.acquire("ws-3")).rejects.toMatchObject({ status: 503, code: "registry_stopped" });
+
+    // Releasing lease2 closes the deferred handle immediately.
+    lease2.release();
+    expect(closeCounts.get(lease2.canonicalRoot)).toBe(1);
+    expect(openCount).toBe(3);
   });
 
-  it("returns HTTP 501 with structured JSON error on unsupported platforms", async () => {
+  it("closes newly opened handles and registers nothing when stop() or evict() races an in-flight bind", async () => {
+    const base = tempDir("ovis-scoped-race-");
+    const stateDir = join(base, "state");
+    const homeDir = join(base, "home");
+    const ws1 = join(base, "ws1");
+    mkdirSync(stateDir, { mode: 0o700 });
+    mkdirSync(homeDir, { mode: 0o700 });
+    mkdirSync(ws1, { mode: 0o700 });
+
+    // 1. In-flight snapshot resolves AFTER stop().
+    const gateStop = deferred<ReturnType<typeof makeSnapshot>>();
+    let opensStop = 0;
+    let closesStop = 0;
+    const regStop = new ScopedRootRegistry({
+      stateDir,
+      homeDir,
+      openDirectory: (path) => {
+        opensStop += 1;
+        return wrapHeld(openHeldDirectory(path), { onClose: () => { closesStop += 1; } });
+      },
+      snapshot: () => gateStop.promise,
+    });
+    const pendingStop = regStop.acquire("ws-1");
+    regStop.stop();
+    gateStop.resolve(makeSnapshot([{ id: "ws-1", folder: ws1 }]));
+    await expect(pendingStop).rejects.toMatchObject({ status: 503, code: "registry_stopped" });
+    expect(regStop.size).toBe(0);
+    expect(closesStop).toBe(opensStop);
+
+    // 2. Re-entrant stop() triggered right as openDirectory runs still closes the opened handle and registers nothing.
+    let opensReentrant = 0;
+    let closesReentrant = 0;
+    let regReentrant!: ScopedRootRegistry;
+    regReentrant = new ScopedRootRegistry({
+      stateDir,
+      homeDir,
+      openDirectory: (path) => {
+        opensReentrant += 1;
+        const h = wrapHeld(openHeldDirectory(path), { onClose: () => { closesReentrant += 1; } });
+        regReentrant.stop();
+        return h;
+      },
+      snapshot: async () => makeSnapshot([{ id: "ws-1", folder: ws1 }]),
+    });
+    await expect(regReentrant.acquire("ws-1")).rejects.toMatchObject({ status: 503, code: "registry_stopped" });
+    expect(regReentrant.size).toBe(0);
+    expect(opensReentrant).toBe(1);
+    expect(closesReentrant).toBe(1);
+
+    // 3. In-flight snapshot resolves AFTER evict("ws-1").
+    const gateEvict = deferred<ReturnType<typeof makeSnapshot>>();
+    let opensEvict = 0;
+    let closesEvict = 0;
+    const regEvict = new ScopedRootRegistry({
+      stateDir,
+      homeDir,
+      openDirectory: (path) => {
+        opensEvict += 1;
+        return wrapHeld(openHeldDirectory(path), { onClose: () => { closesEvict += 1; } });
+      },
+      snapshot: () => gateEvict.promise,
+    });
+    cleanups.push(() => regEvict.stop());
+    const pendingEvict = regEvict.acquire("ws-1");
+    regEvict.evict("ws-1");
+    gateEvict.resolve(makeSnapshot([{ id: "ws-1", folder: ws1 }]));
+    await expect(pendingEvict).rejects.toMatchObject({ status: 409, code: "root_unavailable" });
+    expect(regEvict.size).toBe(0);
+    expect(closesEvict).toBe(opensEvict);
+  });
+
+  it("evicts handles cleanly on workspace close (including close_group: true) and worktree remove", async () => {
+    const base = tempDir("ovis-scoped-evict-routes-");
+    const stateDir = join(base, "state");
+    const ws1 = join(base, "ws1");
+    const ws2 = join(base, "ws2");
+    const wsOther = join(base, "ws-other");
+    for (const dir of [stateDir, ws1, ws2, wsOther]) mkdirSync(dir, { mode: 0o700 });
+    writeFileSync(join(ws1, "a.txt"), "1");
+    writeFileSync(join(ws2, "a.txt"), "2");
+    writeFileSync(join(wsOther, "a.txt"), "3");
+
+    const snapSpy = spyOn(herdr, "sessionSnapshot").mockResolvedValue(
+      makeSnapshot([
+        { id: "ws-1", folder: ws1, repoKey: "repo-alpha" },
+        { id: "ws-2", folder: ws2, repoKey: "repo-alpha" },
+        { id: "ws-other", folder: wsOther, repoKey: "repo-beta" },
+      ]) as unknown as Awaited<ReturnType<typeof herdr.sessionSnapshot>>,
+    );
+    const closeSpy = spyOn(herdr, "workspaceClose").mockResolvedValue(undefined);
+    const removeSpy = spyOn(herdr, "worktreeRemove").mockResolvedValue({
+      type: "worktree_removed",
+      workspace_id: "ws-other",
+      path: wsOther,
+      forced: false,
+    });
+    cleanups.push(() => {
+      snapSpy.mockRestore();
+      closeSpy.mockRestore();
+      removeSpy.mockRestore();
+    });
+
+    const server = createServer({
+      port: 0,
+      hostname: "127.0.0.1",
+      stateDir,
+      token: "tok-evict",
+      tailscaleOwner: null,
+      machines: false,
+      sidecar: false,
+    });
+    cleanups.push(() => server.stop());
+
+    const headers = {
+      authorization: "Bearer tok-evict",
+      "content-type": "application/json",
+      origin: `http://127.0.0.1:${server.port}`,
+    };
+
+    // Prime all three workspace handles via scoped stat.
+    for (const id of ["ws-1", "ws-2", "ws-other"]) {
+      const res = await fetch(`http://127.0.0.1:${server.port}/api/fs/scoped/stat?workspace_id=${id}&rel_path=a.txt`, { headers });
+      expect(res.status).toBe(200);
+    }
+    expect(server.context.services.scopedRoots.size).toBe(3);
+
+    // Batch close (close_group: true) evicts BOTH ws-1 and ws-2, leaving ws-other intact!
+    const closeGroupRes = await fetch(`http://127.0.0.1:${server.port}/api/workspace/close`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ workspace_id: "ws-1", close_group: true }),
+    });
+    expect(closeGroupRes.status).toBe(200);
+    expect(server.context.services.scopedRoots.size).toBe(1);
+
+    // Worktree remove evicts ws-other!
+    const removeRes = await fetch(`http://127.0.0.1:${server.port}/api/worktree/remove`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ workspace_id: "ws-other" }),
+    });
+    expect(removeRes.status).toBe(200);
+    expect(server.context.services.scopedRoots.size).toBe(0);
+  });
+
+  it("enforces scopedFileAccessAllowed strictly for owner and paired watch device ONLY (refuses open and portal)", () => {
+    expect(scopedFileAccessAllowed({ level: "full", via: "local", role: "drive" })).toBe(true);
+    expect(scopedFileAccessAllowed({ level: "full", via: "token", role: "drive" })).toBe(true);
+    expect(scopedFileAccessAllowed({ level: "full", via: "tailscale", role: "drive", login: "owner@example.com" })).toBe(true);
+    expect(scopedFileAccessAllowed({ level: "full", via: "device", role: "drive", device: { id: "d1", label: "D1", role: "drive" } })).toBe(true);
+    expect(scopedFileAccessAllowed({ level: "full", via: "device", role: "watch", device: { id: "d2", label: "W1", role: "watch" } })).toBe(true);
+    expect(scopedFileAccessAllowed({ level: "full", via: "relay", role: "drive", device: { id: "d3", label: "R1", role: "drive" } })).toBe(true);
+
+    // Refused: open LAN visitor, portal watch, portal drive, relay watch, unauthenticated.
+    expect(scopedFileAccessAllowed({ level: "full", via: "open", role: "drive" })).toBe(false);
+    expect(scopedFileAccessAllowed({ level: "full", via: "open", role: "watch" })).toBe(false);
+    expect(scopedFileAccessAllowed({ level: "full", via: "portal", role: "watch", portal: { user: "a@b.c", method: "oidc" } })).toBe(false);
+    expect(scopedFileAccessAllowed({ level: "full", via: "portal", role: "drive", portal: { user: "a@b.c", method: "oidc" } })).toBe(false);
+    expect(scopedFileAccessAllowed({ level: "full", via: "relay", role: "watch", device: { id: "d4", label: "RW", role: "watch" } })).toBe(false);
+    expect(scopedFileAccessAllowed({ level: "none", reason: "token_required" })).toBe(false);
+  });
+
+  it("returns HTTP 501 with structured JSON error on unsupported platforms (scoped stat/file only)", async () => {
     const base = tempDir("ovis-scoped-501-");
     const stateDir = join(base, "state");
     const wsDir = join(base, "ws");
@@ -567,65 +874,134 @@ describe("scoped workspace file opener", () => {
     for (const path of [
       "/api/fs/scoped/stat?workspace_id=ws-1&rel_path=a.txt",
       "/api/fs/scoped/file?workspace_id=ws-1&rel_path=a.txt",
-      "/api/workspace/diff/files?workspace_id=ws-1",
     ]) {
       const res = await fetch(`http://127.0.0.1:${server.port}${path}`, { headers });
       expect(res.status).toBe(501);
       expect(res.headers.get("content-type")).toContain("application/json");
-      const body = (await res.json()) as ApiError;
+      const raw = await res.text();
+      expect(raw).not.toContain(base);
+      const body = JSON.parse(raw) as ApiError;
       expect(body.error.code).toBe("unsupported_platform");
       expect(body.error.message).toContain("freebsd");
     }
   });
 
-  it("serves scoped HTTP routes to owner and watch devices, enforces headers & cross-site refusal, and proxies only (workspace_id, rel_path) to owning PC", async () => {
-    const base = tempDir("ovis-scoped-http-");
+  it("two-server relay (PC A -> PC B): enforces paired-watch-only auth, strips/rejects smuggled query params, refuses open/portal visitors, and never leaks absolute host paths", async () => {
+    const base = tempDir("ovis-scoped-two-server-");
     const stateA = join(base, "state-a");
     const stateB = join(base, "state-b");
+    const stateOpen = join(base, "state-open");
     const wsA = join(base, "ws-a");
     const wsB = join(base, "ws-b");
-    for (const dir of [stateA, stateB, wsA, wsB]) mkdirSync(dir, { mode: 0o700 });
+    for (const dir of [stateA, stateB, stateOpen, wsA, wsB]) mkdirSync(dir, { mode: 0o700 });
 
-    initGitRepo(wsA);
-    writeFileSync(join(wsA, "index.html"), "<script>alert(1)</script>\n");
-    runGit(wsA, "add", ".");
-    runGit(wsA, "commit", "-q", "-m", "a");
     writeFileSync(join(wsA, "index.html"), "<script>alert(2)</script>\n");
-
-    initGitRepo(wsB);
-    writeFileSync(join(wsB, "remote.txt"), "from-pc-b\n");
-    runGit(wsB, "add", ".");
-    runGit(wsB, "commit", "-q", "-m", "b");
     writeFileSync(join(wsB, "remote.txt"), "from-pc-b-edited\n");
 
-    const storeA = new DeviceStore(stateA);
-    const watchToken = storeA.pair(storeA.startPairing().code, "Watcher", "watch")!.token;
-    expect(storeA.match(watchToken)).not.toBeNull();
-    const watchHeaders = { cookie: `ovis_device=${watchToken}` };
     const ownerHeaders = { authorization: "Bearer tok-a" };
+    const portalWatchHeaders = { "x-portal-proof": "portal-proof", "x-portal-auth": "oidc", "x-portal-user": "watch@example.com" };
+    const portalDriveHeaders = { "x-portal-proof": "portal-proof", "x-portal-auth": "oidc", "x-portal-user": "drive@example.com" };
 
-    // PC B runs its own server with its own snapshot (ws-b only).
+    let snapTarget: "A" | "B" = "A";
     const snapSpy = spyOn(herdr, "sessionSnapshot").mockImplementation(async () =>
-      makeSnapshot([{ id: "ws-a", folder: wsA }]) as unknown as Awaited<ReturnType<typeof herdr.sessionSnapshot>>,
+      (snapTarget === "A"
+        ? makeSnapshot([{ id: "ws-a", folder: wsA }])
+        : makeSnapshot([{ id: "ws-b", folder: wsB }])) as unknown as Awaited<ReturnType<typeof herdr.sessionSnapshot>>,
     );
     cleanups.push(() => snapSpy.mockRestore());
 
+    const portalStub = {
+      authorize: () => {},
+      resume: async () => {},
+      vouches: (proof: string | null) => proof === "portal-proof",
+      roleFor: (user: string | null) => (user === "drive@example.com" ? "drive" : "watch"),
+      serves: () => false,
+      shutdown: async () => {},
+    } as unknown as PortalService;
+
+    // Real PC B server (owning ws-b).
+    const serverB = createServer({
+      port: 0,
+      hostname: "127.0.0.1",
+      stateDir: stateB,
+      token: "tok-b",
+      bridgeToken: "bridge-b-secret",
+      tailscaleOwner: null,
+      machines: false,
+      sidecar: false,
+    });
+    cleanups.push(() => serverB.stop());
+
+    // Spy proxy in front of PC B to record every exact forwarded URL without altering PC B's real handling.
+    const forwardedToB: string[] = [];
+    const spyB = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const u = new URL(req.url);
+        forwardedToB.push(`${u.pathname}${u.search}`);
+        return fetch(`http://127.0.0.1:${serverB.port}${u.pathname}${u.search}`, {
+          method: req.method,
+          headers: req.headers,
+        });
+      },
+    });
+    cleanups.push(() => spyB.stop(true));
+
+    // Real PC A server (with Portal enabled and pc-b registered via machines manager).
     const serverA = createServer({
       port: 0,
       hostname: "127.0.0.1",
       stateDir: stateA,
       token: "tok-a",
       tailscaleOwner: null,
-      machines: false,
+      machines: true,
+      portal: portalStub,
       sidecar: false,
     });
     cleanups.push(() => serverA.stop());
 
-    // Owner and watch device can stat, read, and diff scoped workspace routes.
+    const devicesA = serverA.context.services.devices;
+    const watchToken = devicesA.pair(devicesA.startPairing().code, "Watcher", "watch")!.token;
+    expect(devicesA.match(watchToken)).not.toBeNull();
+    const watchHeaders = { cookie: `ovis_device=${watchToken}` };
+
+    const endpointSpy = spyOn(serverA.context.services.core.machines!, "endpoint").mockImplementation((id: string) =>
+      id === "pc-b" ? { url: `http://127.0.0.1:${spyB.port}`, token: "bridge-b-secret" } : undefined,
+    );
+    cleanups.push(() => endpointSpy.mockRestore());
+
+    // Ungated open-LAN server for testing open LAN visitor refusal locally and over relay.
+    const serverOpen = createServer({
+      port: 0,
+      hostname: "127.0.0.1",
+      stateDir: stateOpen,
+      token: "",
+      tailscaleOwner: null,
+      machines: true,
+      sidecar: false,
+    });
+    cleanups.push(() => serverOpen.stop());
+    const openEndpointSpy = spyOn(serverOpen.context.services.core.machines!, "endpoint").mockImplementation((id: string) =>
+      id === "pc-b" ? { url: `http://127.0.0.1:${spyB.port}`, token: "bridge-b-secret" } : undefined,
+    );
+    cleanups.push(() => openEndpointSpy.mockRestore());
+
+    const assertNoAbsolutePath = (text: string) => {
+      expect(text).not.toContain(base);
+      expect(text).not.toContain(wsA);
+      expect(text).not.toContain(wsB);
+      expect(text).not.toContain(stateA);
+      expect(text).not.toContain(stateB);
+    };
+
+    // 1. Local PC A: Owner AND paired watch device succeed; headers & relative-only payload verified.
+    snapTarget = "A";
     for (const headers of [ownerHeaders, watchHeaders]) {
       const statRes = await fetch(`http://127.0.0.1:${serverA.port}/api/fs/scoped/stat?workspace_id=ws-a&rel_path=index.html`, { headers });
       expect(statRes.status).toBe(200);
-      const statBody = (await statRes.json()) as ScopedFileStat;
+      const statRaw = await statRes.text();
+      assertNoAbsolutePath(statRaw);
+      const statBody = JSON.parse(statRaw) as ScopedFileStat;
       expect(statBody).toEqual({
         workspaceId: "ws-a",
         relPath: "index.html",
@@ -633,119 +1009,191 @@ describe("scoped workspace file opener", () => {
         isFile: true,
       });
 
-      const fileRes = await fetch(`http://127.0.0.1:${serverA.port}/api/fs/scoped/file?workspace_id=ws-a&rel_path=index.html&render=1`, { headers });
+      const fileRes = await fetch(`http://127.0.0.1:${serverA.port}/api/fs/scoped/file?workspace_id=ws-a&rel_path=index.html`, { headers });
       expect(fileRes.status).toBe(200);
       expect(fileRes.headers.get("cache-control")).toBe("no-store");
       expect(fileRes.headers.get("x-content-type-options")).toBe("nosniff");
       expect(fileRes.headers.get("content-disposition")).toBe("attachment");
+      expect(fileRes.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
       expect(fileRes.headers.get("x-ovis-truncated")).toBe("0");
       expect(fileRes.headers.get("x-ovis-file-size")).toBe(String(statBody.size));
       expect(await fileRes.text()).toBe("<script>alert(2)</script>\n");
-
-      const diffRes = await fetch(`http://127.0.0.1:${serverA.port}/api/workspace/diff/files?workspace_id=ws-a`, { headers });
-      expect(diffRes.status).toBe(200);
-      const diffBody = (await diffRes.json()) as RepoDiffFileList;
-      expect(diffBody.files.map((f) => f.path)).toEqual(["index.html"]);
-
-      const patchRes = await fetch(`http://127.0.0.1:${serverA.port}/api/workspace/diff/file?workspace_id=ws-a&path=index.html`, { headers });
-      expect(patchRes.status).toBe(200);
-      const patchBody = (await patchRes.json()) as RepoDiffFilePatch;
-      expect(patchBody.patch).toContain("+<script>alert(2)</script>");
     }
 
-    // Watch device is STILL refused on legacy arbitrary file/diff routes.
+    // Watch device is STILL refused on legacy file and diff routes.
     expect((await fetch(`http://127.0.0.1:${serverA.port}/api/fs/file?path=${encodeURIComponent(join(wsA, "index.html"))}`, { headers: watchHeaders })).status).toBe(403);
     expect((await fetch(`http://127.0.0.1:${serverA.port}/api/workspace/diff/files?directory=${encodeURIComponent(wsA)}`, { headers: watchHeaders })).status).toBe(403);
+    expect((await fetch(`http://127.0.0.1:${serverA.port}/api/workspace/diff/files?workspace_id=ws-a`, { headers: watchHeaders })).status).toBe(403);
 
-    // Cross-site requests are refused with 403.
-    const crossSite = await fetch(`http://127.0.0.1:${serverA.port}/api/fs/scoped/file?workspace_id=ws-a&rel_path=index.html`, {
-      headers: { ...ownerHeaders, "sec-fetch-site": "cross-site" },
+    // 2. Portal visitors (both watch AND drive!) are REFUSED 403 locally on PC A AND over relay to PC B!
+    const callsBeforePortal = forwardedToB.length;
+    for (const headers of [portalWatchHeaders, portalDriveHeaders]) {
+      for (const path of [
+        "/api/fs/scoped/stat?workspace_id=ws-a&rel_path=index.html",
+        "/api/fs/scoped/file?workspace_id=ws-a&rel_path=index.html",
+        "/api/machines/pc-b/fs/scoped/stat?workspace_id=ws-b&rel_path=remote.txt",
+        "/api/machines/pc-b/fs/scoped/file?workspace_id=ws-b&rel_path=remote.txt",
+      ]) {
+        const res = await fetch(`http://127.0.0.1:${serverA.port}${path}`, {
+          headers: { ...headers, origin: `http://127.0.0.1:${serverA.port}` },
+        });
+        expect(res.status).toBe(403);
+        const raw = await res.text();
+        assertNoAbsolutePath(raw);
+      }
+    }
+    expect(forwardedToB.length).toBe(callsBeforePortal);
+
+    // 3. Open LAN visitor (via: "open") is REFUSED 403 locally AND over relay to PC B!
+    const callsBeforeOpen = forwardedToB.length;
+    for (const path of [
+      "/api/fs/scoped/stat?workspace_id=ws-a&rel_path=index.html",
+      "/api/fs/scoped/file?workspace_id=ws-a&rel_path=index.html",
+      "/api/machines/pc-b/fs/scoped/stat?workspace_id=ws-b&rel_path=remote.txt",
+      "/api/machines/pc-b/fs/scoped/file?workspace_id=ws-b&rel_path=remote.txt",
+    ]) {
+      const req = new Request(`http://192.168.1.5:${serverOpen.port}${path}`, {
+        headers: { host: `192.168.1.5:${serverOpen.port}`, origin: `http://192.168.1.5:${serverOpen.port}` },
+      });
+      const res = await handleRequest(req, {
+        ...serverOpen.context,
+        requestIP: () => ({ address: "192.168.1.99" }),
+      });
+      expect(res?.status).toBe(403);
+      assertNoAbsolutePath(await res!.text());
+    }
+    expect(forwardedToB.length).toBe(callsBeforeOpen);
+
+    // 4. Real PC A -> PC B relay: Owner and paired watch device succeed; exact allowlisted query forwarded!
+    snapTarget = "B";
+    for (const headers of [ownerHeaders, watchHeaders]) {
+      const statRes = await fetch(`http://127.0.0.1:${serverA.port}/api/machines/pc-b/fs/scoped/stat?workspace_id=ws-b&rel_path=remote.txt`, {
+        headers: { ...headers, origin: `http://127.0.0.1:${serverA.port}` },
+      });
+      expect(statRes.status).toBe(200);
+      const statRaw = await statRes.text();
+      assertNoAbsolutePath(statRaw);
+      expect(JSON.parse(statRaw)).toEqual({
+        workspaceId: "ws-b",
+        relPath: "remote.txt",
+        size: Buffer.byteLength("from-pc-b-edited\n"),
+        isFile: true,
+      });
+      expect(forwardedToB.at(-1)).toBe("/api/fs/scoped/stat?workspace_id=ws-b&rel_path=remote.txt");
+
+      const fileRes = await fetch(`http://127.0.0.1:${serverA.port}/api/machines/pc-b/fs/scoped/file?workspace_id=ws-b&rel_path=remote.txt&offset=5&max_bytes=4`, {
+        headers: { ...headers, origin: `http://127.0.0.1:${serverA.port}` },
+      });
+      expect(fileRes.status).toBe(200);
+      expect(fileRes.headers.get("content-disposition")).toBe("attachment");
+      expect(fileRes.headers.get("x-ovis-offset")).toBe("5");
+      expect(fileRes.headers.get("x-ovis-truncated")).toBe("1");
+      expect(await fileRes.text()).toBe("pc-b");
+      expect(forwardedToB.at(-1)).toBe("/api/fs/scoped/file?workspace_id=ws-b&rel_path=remote.txt&offset=5&max_bytes=4");
+    }
+
+    // 5. Smuggled/extra query parameters are REJECTED (400) and NEVER forwarded to PC B!
+    const callsBeforeSmuggle = forwardedToB.length;
+    const smuggledUrls = [
+      "/api/machines/pc-b/fs/scoped/file?workspace_id=ws-b&rel_path=remote.txt&render=1",
+      "/api/machines/pc-b/fs/scoped/file?workspace_id=ws-b&rel_path=remote.txt&path=/etc/passwd&extra=1",
+      "/api/machines/pc-b/fs/scoped/stat?workspace_id=ws-b&rel_path=remote.txt&offset=0",
+      "/api/machines/pc-b/fs/scoped/stat?workspace_id=ws-b&rel_path=remote.txt&extra=1",
+      "/api/fs/scoped/file?workspace_id=ws-b&rel_path=remote.txt&render=1&path=/etc/passwd",
+      "/api/fs/scoped/stat?workspace_id=ws-b&rel_path=remote.txt&extra=1",
+    ];
+    for (const path of smuggledUrls) {
+      const res = await fetch(`http://127.0.0.1:${serverA.port}${path}`, {
+        headers: { ...ownerHeaders, origin: `http://127.0.0.1:${serverA.port}` },
+      });
+      expect(res.status).toBe(400);
+      assertNoAbsolutePath(await res.text());
+    }
+    expect(forwardedToB.length).toBe(callsBeforeSmuggle);
+
+    // 6. Foreign workspace_id (ws-a) proxied to PC B is refused 404 by PC B without leaking paths!
+    const foreignRes = await fetch(`http://127.0.0.1:${serverA.port}/api/machines/pc-b/fs/scoped/stat?workspace_id=ws-a&rel_path=index.html`, {
+      headers: { ...watchHeaders, origin: `http://127.0.0.1:${serverA.port}` },
     });
-    expect(crossSite.status).toBe(403);
-    expect(((await crossSite.json()) as ApiError).error.code).toBe("cross_site");
+    expect(foreignRes.status).toBe(404);
+    const foreignRaw = await foreignRes.text();
+    assertNoAbsolutePath(foreignRaw);
+    expect((JSON.parse(foreignRaw) as ApiError).error.code).toBe("workspace_not_found");
 
-    // Machine proxy allowlist includes scoped file routes.
-    expect(MACHINE_PROXY_PATH.test("fs/scoped/stat")).toBe(true);
-    expect(MACHINE_PROXY_PATH.test("fs/scoped/file")).toBe(true);
-    expect(MACHINE_PROXY_PATH.test("fs/scoped/other")).toBe(false);
+    // 7. Cross-site requests are refused 403 locally and over relay.
+    for (const path of [
+      "/api/fs/scoped/file?workspace_id=ws-a&rel_path=index.html",
+      "/api/machines/pc-b/fs/scoped/file?workspace_id=ws-b&rel_path=remote.txt",
+    ]) {
+      const res = await fetch(`http://127.0.0.1:${serverA.port}${path}`, {
+        headers: { ...ownerHeaders, "sec-fetch-site": "cross-site" },
+      });
+      expect(res.status).toBe(403);
+    }
 
-    // Remote owning-machine forwarding: PC B resolves strictly against PC B's own ScopedRootRegistry.
-    const registryB = new ScopedRootRegistry({
-      stateDir: stateB,
-      ownerServerId: () => "pc-b",
-      snapshot: async () => makeSnapshot([{ id: "ws-b", folder: wsB }]),
-    });
-    cleanups.push(() => registryB.dispose());
-
-    const forwardedQueries: string[] = [];
-    const remoteB = Bun.serve({
-      port: 0,
-      async fetch(req) {
-        const u = new URL(req.url);
-        forwardedQueries.push(`${u.pathname}${u.search}`);
-        if (u.pathname === "/api/fs/scoped/stat" || u.pathname === "/api/fs/scoped/file") {
-          try {
-            const wsId = u.searchParams.get("workspace_id") ?? "";
-            const relPath = u.searchParams.get("rel_path") ?? "";
-            const root = await registryB.resolve(wsId);
-            if (u.pathname.endsWith("/stat")) {
-              return Response.json(scopedStat(root, relPath));
-            }
-            const read = scopedRead(root, relPath);
-            return new Response(read.bytes, {
-              headers: {
-                "content-type": "application/octet-stream",
-                "cache-control": "no-store",
-                "x-content-type-options": "nosniff",
-                "content-disposition": "attachment",
-                "x-ovis-file-size": String(read.size),
-                "x-ovis-offset": String(read.offset),
-                "x-ovis-truncated": read.truncated ? "1" : "0",
-              },
-            });
-          } catch (err) {
-            if (err instanceof ScopedFileError) {
-              return Response.json({ error: { code: err.code, message: err.message } }, { status: err.status });
-            }
-            throw err;
-          }
-        }
-        return new Response("not found", { status: 404 });
-      },
-    });
-    cleanups.push(() => remoteB.stop(true));
-
+    // 8. Direct handleMachineRequest call enforces scopedFileAccessAllowed(access) even without dispatch.ts!
     const manager = {
-      endpoint: (id: string) => (id === "pc-b" ? { url: `http://127.0.0.1:${remoteB.port}`, token: "bridge-b" } : null),
+      endpoint: (id: string) => (id === "pc-b" ? { url: `http://127.0.0.1:${spyB.port}`, token: "bridge-b-secret" } : null),
       trackTerminal: () => () => {},
       ownWindowDrives: () => false,
       list: () => [],
     } as unknown as MachineManager;
 
-    // Valid workspace on PC B succeeds via proxy and preserves scoped file headers.
-    const proxiedOk = await handleMachineRequest(
-      new Request("http://127.0.0.1/api/machines/pc-b/fs/scoped/file?workspace_id=ws-b&rel_path=remote.txt"),
-      manager,
+    const deniedAccesses: Array<Access | undefined> = [
       undefined,
-      undefined,
-      true, // watch/readOnly caller!
-    );
-    expect(proxiedOk.status).toBe(200);
-    expect(await proxiedOk.text()).toBe("from-pc-b-edited\n");
-    expect(proxiedOk.headers.get("content-disposition")).toBe("attachment");
-    expect(proxiedOk.headers.get("x-ovis-truncated")).toBe("0");
-    expect(forwardedQueries.at(-1)).toBe("/api/fs/scoped/file?workspace_id=ws-b&rel_path=remote.txt");
+      { level: "full", via: "open", role: "drive" },
+      { level: "full", via: "portal", role: "watch", portal: { user: "a@b.c", method: "oidc" } },
+      { level: "full", via: "portal", role: "drive", portal: { user: "a@b.c", method: "oidc" } },
+      { level: "full", via: "relay", role: "watch", device: { id: "r1", label: "R1", role: "watch" } },
+    ];
+    const callsBeforeDirect = forwardedToB.length;
+    for (const access of deniedAccesses) {
+      const res = await handleMachineRequest(
+        new Request("http://127.0.0.1/api/machines/pc-b/fs/scoped/stat?workspace_id=ws-b&rel_path=remote.txt"),
+        manager,
+        undefined,
+        undefined,
+        access?.level === "full" && access.role === "watch",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        false,
+        undefined,
+        undefined,
+        false,
+        access,
+      );
+      expect(res.status).toBe(403);
+    }
+    expect(forwardedToB.length).toBe(callsBeforeDirect);
 
-    // Foreign workspace_id (PC A's ws-a) proxied to PC B is refused with 404 by PC B's registry!
-    const proxiedForeign = await handleMachineRequest(
-      new Request("http://127.0.0.1/api/machines/pc-b/fs/scoped/stat?workspace_id=ws-a&rel_path=index.html"),
+    // Paired watch device succeeds via direct handleMachineRequest too!
+    const pairedWatchAccess: Access = { level: "full", via: "device", role: "watch", device: { id: "d1", label: "Watch", role: "watch" } };
+    const allowedDirect = await handleMachineRequest(
+      new Request("http://127.0.0.1/api/machines/pc-b/fs/scoped/stat?workspace_id=ws-b&rel_path=remote.txt"),
       manager,
       undefined,
       undefined,
       true,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      false,
+      undefined,
+      undefined,
+      false,
+      pairedWatchAccess,
     );
-    expect(proxiedForeign.status).toBe(404);
-    expect(((await proxiedForeign.json()) as ApiError).error.code).toBe("workspace_not_found");
+    expect(allowedDirect.status).toBe(200);
+
+    // Machine proxy allowlist includes scoped file routes only.
+    expect(MACHINE_PROXY_PATH.test("fs/scoped/stat")).toBe(true);
+    expect(MACHINE_PROXY_PATH.test("fs/scoped/file")).toBe(true);
+    expect(MACHINE_PROXY_PATH.test("fs/scoped/other")).toBe(false);
   });
 
   it("openRelativeFromHeld closes intermediate handles and rejects directories", async () => {
@@ -762,9 +1210,13 @@ describe("scoped workspace file opener", () => {
       homeDir,
       snapshot: async () => makeSnapshot([{ id: "ws-1", folder: wsDir }]),
     });
-    cleanups.push(() => registry.dispose());
+    cleanups.push(() => registry.stop());
 
-    const root = await registry.resolve("ws-1");
-    expect(() => openRelativeFromHeld(root, "sub")).toThrow(ScopedFileError);
+    const lease = await registry.acquire("ws-1");
+    try {
+      expect(() => openRelativeFromHeld(lease, "sub")).toThrow(ScopedFileError);
+    } finally {
+      lease.release();
+    }
   });
 });

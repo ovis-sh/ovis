@@ -105,7 +105,6 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       "agents.harnesses",
       "agents.list",
       "agents.read",
-      "files.diff",
       "files.read",
       "files.search_conversation",
       "files.stat",
@@ -119,22 +118,18 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     // Handoff tools belong to Part B and must not be registered in Part C.
     expect(getSurfaceEntry("agents.open_in_terminal")).toBeUndefined();
     expect(getSurfaceEntry("agents.release_handoff")).toBeUndefined();
-    // Scoped host file tools require workspaceId and never accept raw path, paneId, directory, or render.
+    // files.diff is not registered on the scoped surface.
+    expect(getSurfaceEntry("files.diff")).toBeUndefined();
+    // Scoped host file tools require workspaceId + relPath and never accept raw path, paneId, directory, or render.
     const readEntry = getSurfaceEntry("files.read");
     const statEntry = getSurfaceEntry("files.stat");
-    const diffEntry = getSurfaceEntry("files.diff");
     expect(readEntry?.readOnly).toBe(true);
     expect(statEntry?.readOnly).toBe(true);
-    expect(diffEntry?.readOnly).toBe(true);
     expect(readEntry?.inputSchema.required).toEqual(["workspaceId", "relPath"]);
     expect(statEntry?.inputSchema.required).toEqual(["workspaceId", "relPath"]);
-    expect(diffEntry?.inputSchema.required).toEqual(["workspaceId"]);
     for (const forbidden of ["path", "paneId", "directory", "render", "download"]) {
       expect(Object.hasOwn(readEntry!.inputSchema.properties, forbidden)).toBe(false);
       expect(Object.hasOwn(statEntry!.inputSchema.properties, forbidden)).toBe(false);
-    }
-    for (const forbidden of ["paneId", "directory", "render"]) {
-      expect(Object.hasOwn(diffEntry!.inputSchema.properties, forbidden)).toBe(false);
     }
   });
 
@@ -517,7 +512,7 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     ]);
   });
 
-  it("exposes scoped files.{read,stat,diff} in readOnly mode and rejects raw paths or traversal", async () => {
+  it("exposes scoped files.{read,stat} in readOnly mode and rejects raw paths, traversal, and files.diff", async () => {
     const requests: string[] = [];
     const transport: OvisTransport = {
       async fetch(path) {
@@ -538,22 +533,6 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
               "x-ovis-truncated": "0",
             },
           });
-        }
-        if (path.includes("/workspace/diff/files")) {
-          return new Response(
-            JSON.stringify({
-              repository: { root: "/ws", branch: "main", head: "a".repeat(40), detached: false, unborn: false },
-              scope: "workspace",
-              base: null,
-              head: null,
-              comparison: null,
-              files: [],
-              total: 0,
-              truncated: false,
-              limits: { max_files: 2000, max_list_bytes: 2097152 },
-            }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          );
         }
         return new Response(JSON.stringify({ error: { code: "not_found", message: "nope" } }), { status: 404 });
       },
@@ -585,15 +564,17 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       content: "hello world",
     });
 
-    await invokeSurface(client, "files.diff", { workspaceId: "ws-1", machineId: "pc-b" }, { readOnly: true });
-
     expect(requests).toEqual([
       "/api/fs/scoped/stat?workspace_id=ws-1&rel_path=src%2Fapp.ts",
       "/api/machines/pc-b/fs/scoped/file?workspace_id=ws-1&rel_path=src%2Fapp.ts&offset=0&max_bytes=1024",
-      "/api/machines/pc-b/workspace/diff/files?workspace_id=ws-1",
     ]);
 
     const beforeInvalid = requests.length;
+    // files.diff is not exposed on the surface.
+    await expect(invokeSurface(client, "files.diff", { workspaceId: "ws-1" }, { readOnly: true })).rejects.toMatchObject({
+      kind: "not_found",
+      code: "unknown_tool",
+    });
     // Raw paths, paneId, directory, render, traversal, and absolute relPath are refused with ZERO host calls!
     const badCalls: Array<[string, Record<string, unknown>]> = [
       ["files.read", { path: "/etc/passwd" }],
@@ -602,9 +583,6 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       ["files.read", { workspaceId: "ws-1", relPath: "/etc/passwd" }],
       ["files.stat", { path: "/etc/passwd" }],
       ["files.stat", { workspaceId: "ws-1", relPath: "C:secret.txt" }],
-      ["files.diff", { directory: "/etc" }],
-      ["files.diff", { paneId: "p1" }],
-      ["files.diff", { workspaceId: "ws-1", path: "../escape" }],
     ];
     for (const [tool, arg] of badCalls) {
       await expect(invokeSurface(client, tool, arg, { readOnly: true })).rejects.toMatchObject({ kind: "usage" });

@@ -20,7 +20,7 @@ import { paneContext } from "../agents/common/pane-context.ts";
 import { PullRequestError, mergeInputOf, mergePullRequest, pullRequestLog, pullRequestView } from "../services/files/pull-request.ts";
 import { repoDiffResponse } from "../services/files/repo-diff.ts";
 import { repoLogResponse } from "../services/files/repo-log.ts";
-import { ScopedFileError, type ScopedRootRegistry, scopedFileErrorResponse } from "../services/files/scoped-opener.ts";
+import type { ScopedRootRegistry } from "../services/files/scoped-opener.ts";
 import type { ShellAgentLocator } from "../agents/shell-agents.ts";
 
 async function routeFolder(paneId: string | null, directory: string): Promise<string | Response> {
@@ -122,25 +122,9 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     // file contents, like /api/fs/file: this app reads them, another site's page does not
     if (request.headers.get("sec-fetch-site") === "cross-site") return jsonResponse({ error: { code: "cross_site", message: "A repository's changes are read from this app" } }, 403);
-    const kind = pathname.endsWith("/files") ? "files" : pathname.endsWith("/refs") ? "refs" : "file";
-    if (kind !== "refs" && url.searchParams.has("workspace_id")) {
-      if (url.searchParams.has("pane_id") || url.searchParams.has("directory")) {
-        return badRequest("conflicting_target", "workspace_id cannot be combined with pane_id or directory");
-      }
-      if (!scopedRoots) {
-        return jsonResponse({ error: { code: "scoped_files_unavailable", message: "Scoped workspace diff is not enabled on this server" } }, 503);
-      }
-      try {
-        const root = await scopedRoots.resolve(url.searchParams.get("workspace_id") ?? "");
-        return await repoDiffResponse(kind, root.canonicalRoot, url.searchParams, { scopedRoot: root });
-      } catch (error) {
-        if (error instanceof ScopedFileError) return scopedFileErrorResponse(error);
-        return errorResponse(error);
-      }
-    }
     const cwd = await routeFolder(url.searchParams.get("pane_id"), (url.searchParams.get("directory") ?? "").trim());
     if (cwd instanceof Response) return cwd;
-    return repoDiffResponse(kind, cwd, url.searchParams);
+    return repoDiffResponse(pathname.endsWith("/files") ? "files" : pathname.endsWith("/refs") ? "refs" : "file", cwd, url.searchParams);
   }
 
   if (pathname === "/api/workspace/git/log" || pathname === "/api/workspace/git/branches" || pathname === "/api/workspace/git/show") {
@@ -344,6 +328,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
         const confirmed = { ...(expected_checkout === undefined ? {} : { expected_checkout }), ...(expected_git_id === undefined ? {} : { expected_git_id }) };
         removed = await worktreeRemove(payload.workspace_id, payload.force === true, undefined, Object.keys(confirmed).length === 0 ? undefined : confirmed);
       }
+      scopedRoots?.evict(payload.workspace_id);
       broadcastAll({ type: "session-changed" });
       return jsonResponse({ ok: true, path: removed.path, forced: removed.forced });
     } catch (error) {
@@ -452,8 +437,27 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
         await workspaceMove(payload.workspace_id, payload.insert_index as number);
         return jsonResponse({ ok: true, ...workspaceMoved() } satisfies WorkspaceMoved);
       } else {
-        await workspaceClose(payload.workspace_id, undefined, payload.close_group === true);
-        scopedRoots?.evict(payload.workspace_id);
+        const closeGroup = payload.close_group === true;
+        let groupIds: string[] | null = null;
+        if (closeGroup && scopedRoots && scopedRoots.size > 0) {
+          try {
+            const snap = await sessionSnapshot();
+            const target = snap.workspaces.find((ws) => ws.workspace_id === payload.workspace_id);
+            const repoKey = target?.worktree?.repo_key;
+            if (repoKey) {
+              groupIds = snap.workspaces.filter((ws) => ws.worktree?.repo_key === repoKey).map((ws) => ws.workspace_id);
+              if (!groupIds.includes(payload.workspace_id)) groupIds.push(payload.workspace_id);
+            }
+          } catch {
+            groupIds = null;
+          }
+        }
+        await workspaceClose(payload.workspace_id, undefined, closeGroup);
+        if (scopedRoots) {
+          if (!closeGroup) scopedRoots.evict(payload.workspace_id);
+          else if (groupIds !== null) scopedRoots.evictMany(groupIds);
+          else scopedRoots.clear();
+        }
       }
       // a closed workspace's panes send no exit: without this, clients learn of it only after
       // the collector's structure debounce, and the closed workspace stays on screen meanwhile

@@ -5,6 +5,7 @@ import type { AgentRowTokens } from "../../../packages/protocol/pane-tokens.ts";
 import type { SharedPreferences } from "../../../packages/protocol/preferences.ts";
 import type { PanePromptResponse, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import type { SeenFinish } from "../../../packages/protocol/seen.ts";
+import type { Access } from "../services/access/access.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
 import { MachineManager, PcUpdateRefused, WindowPcError } from "../services/machines/machines.ts";
 import { MachineActionRequired } from "../services/machines/machine-setup.ts";
@@ -18,6 +19,7 @@ import { canSendSecret, sameOrigin } from "../services/access/machine-security.t
 import { isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { updateRequestAllowed } from "../services/updates/update-api.ts";
 import { crossSiteFileRead, FILE_POLICY, pagePolicy } from "../services/files/file-view.ts";
+import { parseScopedFileQuery, ScopedFileError, scopedFileAccessAllowed, scopedFileErrorResponse } from "../services/files/scoped-opener.ts";
 import { snapshotWithoutHiddenTokens, withoutHiddenTokens } from "../herdr-host/herdr-sidebar.ts";
 import { parseJson, readCapped, REMOTE_LIMITS, RemoteResponseInvalid, RemoteResponseTooLarge } from "../platform/remote-json.ts";
 import { answerCode, moveAll, moveAllPlans, PC_MOVE_PATH, PC_UPDATE_REQUIRED, tooOldToMove } from "../services/machines/remote-move.ts";
@@ -212,7 +214,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
   owner = false,
   /** OVIS_ACCOUNT_OPENS_ALL is on here: only then does the roster carry a block to another PC's account records */
   accountOpensAll = false, source?: Pick<DeviceStore, "accountPolicyActive" | "accountError">,
-  ovisPort?: number, ownWindow = false): Promise<Response> {
+  ovisPort?: number, ownWindow = false, access?: Access): Promise<Response> {
   const url = new URL(request.url);
   const windowPc = WINDOW_PC_PATH.exec(url.pathname)?.[1];
   if (windowPc && !ownWindow) return windowPcOnly();
@@ -633,6 +635,22 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // a connection that may only watch is refused here as well as at the access check, by the same rule
       // (index.ts `mutating`): it writes nothing on another PC
       if (readOnly && !["GET", "HEAD", "OPTIONS"].includes(request.method)) return fail("read_only", "this device can only watch", 403);
+      const scopedFileRoute = path === "fs/scoped/stat" || path === "fs/scoped/file";
+      let scopedForwardedSearch: string | null = null;
+      if (scopedFileRoute) {
+        if (request.method !== "GET" && request.method !== "HEAD") return fail("method_not_allowed", "use GET", 405);
+        // Only the owner or a paired watch device may relay scoped file reads; open LAN and Portal visitors are refused.
+        if (!access || !scopedFileAccessAllowed(access)) {
+          return fail("scoped_file_forbidden", "Scoped workspace file access requires the owner or a paired device.", 403);
+        }
+        try {
+          const parsed = parseScopedFileQuery(path === "fs/scoped/stat" ? "stat" : "file", url.searchParams);
+          scopedForwardedSearch = `?${parsed.forwarded.toString()}`;
+        } catch (error) {
+          if (error instanceof ScopedFileError) return scopedFileErrorResponse(error);
+          throw error;
+        }
+      }
       // A passive roster read (a watching device's, the passive route, or `?passive=1`) is asked of the PC's passive
       // route, which reads it without delivering queued input there. A PC without that route (0.5.16) answers it 404 and
       // gives no roster, never an active read; nor does a passive read or any read of a watcher hurry a disconnected
@@ -697,7 +715,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // A watching device gets a plan card as the PC's screen shows it, never Claude's plan file:
       // the PC is asked for that (`plan=0`), and a PC that ignores the ask loses the file here.
       const watchedPrompt = readOnly && path === "pane/prompt";
-      const target = new URL(`${endpoint.url}/api/${passiveRoster ? "session/passive" : path}${url.search}`);
+      const target = new URL(`${endpoint.url}/api/${passiveRoster ? "session/passive" : path}${scopedForwardedSearch ?? url.search}`);
       if (watchedPrompt) target.searchParams.set("plan", "0");
       // nor has it the PC run its shell profile again: the PC sees this server's full token, not the watch
       if (readOnly && (path === "agent-catalog" || path === "agents")) {

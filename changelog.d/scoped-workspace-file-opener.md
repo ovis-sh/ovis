@@ -1,7 +1,7 @@
 ### Added
 - Owning-machine, root-bound workspace file opener (`/api/fs/scoped/stat`, `/api/fs/scoped/file`)
-  and workspace-scoped git diffs (`/api/workspace/diff/files?workspace_id=…`,
-  `/api/workspace/diff/file?workspace_id=…`) anchored to held directory descriptors with symlink,
-  FIFO, sensitive credential, and state-file hardlink protection.
-- Workspace-scoped `files.read`, `files.stat`, and `files.diff` support in `@ovis/sdk`, `ovis sdk`,
-  and `ovis mcp` (including read-only mode and owning-machine forwarding via `machineId`).
+  anchored to ref-counted held directory descriptors with single-link, same-device, symlink, FIFO,
+  sensitive credential, ancestor-identity, and fail-closed state-folder protection.
+- Workspace-scoped `files.read` and `files.stat` support in `@ovis/sdk`, `ovis sdk`, and
+  `ovis mcp` (including read-only mode for paired watch devices and allowlisted owning-machine
+  forwarding via `machineId`).

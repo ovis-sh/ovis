@@ -58,7 +58,7 @@ import { localRoutes, SESSION_PASSIVE_PATH } from "./local-routes.ts";
 import { askedRoutes } from "./asked-routes.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
 import { handleMachineFileRequest } from "../services/files/machine-files.ts";
-import type { ScopedRootRegistry } from "../services/files/scoped-opener.ts";
+import { scopedFileAccessAllowed, type ScopedRootRegistry } from "../services/files/scoped-opener.ts";
 import { bridgeIdentity } from "../services/machines/bridge.ts";
 import { discoverHerdrSessions } from "../herdr-host/herdr-discovery.ts";
 import type { MachineRoster } from "../../../packages/protocol/machines.ts";
@@ -401,9 +401,9 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   // What a watching device must not reach, spelled out rather than inferred from the
   // method: arbitrary file contents (those files include credentials) and a directory listing
   // (names and sizes are the shape of a repository the terminals never print), plus
-  // every mutation except the two below. Owning-machine workspace-scoped file reads/stats and
-  // workspace-scoped diffs (bound strictly to a live workspace_id via ScopedRootRegistry) are
-  // permitted for paired watch devices on visible workspaces.
+  // every mutation except the two below. Owning-machine workspace-scoped file reads/stats
+  // (bound strictly to a live workspace_id via ScopedRootRegistry) are permitted for paired
+  // watch devices only (enforced by scopedFileAccessAllowed below; open/Portal are refused).
   const scopedFileRead = /^\/api\/(?:machines\/[^/]+\/)?fs\/scoped\/(?:stat|file)$/.test(pathname);
   const fileRead = !scopedFileRead && /^\/api\/(?:machines\/[^/]+\/)?fs\//.test(pathname);
   const directoryListing = /^\/api\/(?:machines\/[^/]+\/)?workspace\/directories$/.test(pathname);
@@ -415,13 +415,8 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   // A watch device may report its own connection metadata, never terminal input or file data.
   const ownPreferences = pathname === "/api/auth" || pathname === "/api/push/subscribe" || pathname === "/api/push/status" || pathname === "/api/connection-diagnostics";
   // a repository's changes are file contents too: the patch of a credential file is that file; its
-  // history (commit messages, branch names) is read the same way. Scoped workspace diffs bound
-  // strictly to workspace_id (no pane_id or raw directory) are allowed for watch devices.
-  const scopedWorkspaceDiff = /^\/api\/(?:machines\/[^/]+\/)?workspace\/diff\/files?$/.test(pathname)
-    && (url.searchParams.get("workspace_id") ?? "").trim() !== ""
-    && !url.searchParams.has("pane_id")
-    && !url.searchParams.has("directory");
-  const repositoryDiff = !scopedWorkspaceDiff && /^\/api\/(?:machines\/[^/]+\/)?workspace\/(?:diff|git)\//.test(pathname);
+  // history (commit messages, branch names) is read the same way
+  const repositoryDiff = /^\/api\/(?:machines\/[^/]+\/)?workspace\/(?:diff|git)\//.test(pathname);
   // a pull request's review comments and job logs are the repository's contents as well
   const pullRequest = /^\/api\/(?:machines\/[^/]+\/)?workspace\/pr(?:\/|$)/.test(pathname);
   // earlier sessions carry their first prompts
@@ -462,6 +457,12 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   if (textEdit && !textEditAllowed(access, bridgeAuthorized, pathname.startsWith("/api/machines/"))) {
     setRequestRoute("drive-refusal");
     return jsonResponse({ error: { code: "drive_only", message: "Only a device that drives this PC can edit its files" } }, 403);
+  }
+  // Scoped workspace file routes are limited to the owner and paired watch devices only:
+  // open LAN visitors and Portal visitors (watch or drive) are always refused.
+  if (scopedFileRead && !scopedFileAccessAllowed(access, bridgeAuthorized, pathname.startsWith("/api/machines/"))) {
+    setRequestRoute("scoped-file-refusal");
+    return jsonResponse({ error: { code: "scoped_file_forbidden", message: "Scoped workspace file access requires the owner or a paired device." } }, 403);
   }
   // Portal visitors use the same watch checks above as paired watch devices. Even a Portal
   // identity explicitly given drive in local state cannot use these controls to leave access
@@ -654,7 +655,7 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
       const endsWith = deviceId ? (close: () => void) => devices.onRevoke(deviceId, close) : openAccess ? (close: () => void) => devices.endWithGate(close) : portalRecheckMs !== undefined ? (close: () => void) => { const timer = setTimeout(close, portalRecheckMs); return () => clearTimeout(timer); } : undefined;
       // and with a lock, when what let it in is a grant the lock refuses, or with a block of the tailnet node it came from
       const ends = untilRefused === undefined ? endsWith : (close: () => void) => { const stops = [untilRefused(close), endsWith?.(close)]; return () => { for (const stop of stops) stop?.(); }; };
-      const response = await handleMachineRequest(request, machines, ends, preferences, readOnly, herdrSidebar, seen, pairings, ctx.relayBodyBudget, ownerAccess(access), devices.opensAll(), devices, ctx.port, windowCredential);
+      const response = await handleMachineRequest(request, machines, ends, preferences, readOnly, herdrSidebar, seen, pairings, ctx.relayBodyBudget, ownerAccess(access), devices.opensAll(), devices, ctx.port, windowCredential, access);
       response.headers.set("cache-control", "no-store");
       if (issuedKey !== null && response.ok) response.headers.append("set-cookie", streamCookie(issuedKey, isSecureRequest(request)));
       return response;

@@ -88,7 +88,6 @@ const STRIPPED_GIT_VARS = new Set([
   "GIT_COMMON_DIR",
   "GIT_EXTERNAL_DIFF",
   "GIT_PAGER",
-  "GIT_CEILING_DIRECTORIES",
 ]);
 
 export interface GitEnvironmentOptions {
@@ -96,8 +95,6 @@ export interface GitEnvironmentOptions {
   readonly optionalLocks?: boolean;
   /** Set `GIT_NO_LAZY_FETCH=1` to avoid network fetches on partial clones. */
   readonly noLazyFetch?: boolean;
-  /** Set `GIT_CEILING_DIRECTORIES` so git never walks upward past this ceiling to discover a parent `.git`. */
-  readonly ceilingDirectories?: string | undefined;
 }
 
 /**
@@ -105,7 +102,7 @@ export interface GitEnvironmentOptions {
  * repository overrides inherited from a hook or test runner and disables interactive prompts.
  */
 export function gitEnvironment(options: GitEnvironmentOptions = {}): Record<string, string> {
-  const { optionalLocks = true, noLazyFetch = false, ceilingDirectories } = options;
+  const { optionalLocks = true, noLazyFetch = false } = options;
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(process.env)) {
     if (value === undefined || STRIPPED_GIT_VARS.has(name)) continue;
@@ -116,7 +113,6 @@ export function gitEnvironment(options: GitEnvironmentOptions = {}): Record<stri
     GIT_TERMINAL_PROMPT: "0",
     ...(optionalLocks ? { GIT_OPTIONAL_LOCKS: "0" } : {}),
     ...(noLazyFetch ? { GIT_NO_LAZY_FETCH: "1" } : {}),
-    ...(ceilingDirectories !== undefined ? { GIT_CEILING_DIRECTORIES: ceilingDirectories } : {}),
     LC_ALL: "C",
   };
 }
