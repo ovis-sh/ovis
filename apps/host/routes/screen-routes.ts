@@ -2,7 +2,7 @@ import { badRequest, jsonResponse, readJsonObject, setRequestRoute } from "../pl
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
 import { capabilities } from "../runtime/capabilities.ts";
-import { screenWrites, type ScreenWrites } from "../terminal/screen-writes.ts";
+import { SCREEN_WRITE_TTL_MS, type ScreenOutcome, screenWrites, type ScreenWrites } from "../terminal/screen-writes.ts";
 
 export const SCREEN_WRITE_PATH = "/api/screen/write";
 export const SCREEN_WRITTEN_PATH = "/api/screen/written";
@@ -14,6 +14,9 @@ export interface ScreenRouteDeps {
 }
 
 const servedCore = async (): Promise<string | null> => capabilities().attach === "hc" ? (await coreConnection().hello()).core.id : null;
+
+const OUTCOMES: readonly ScreenOutcome[] = ["handed", "unused", "lost"];
+const outcomeOf = (value: unknown): ScreenOutcome | null => OUTCOMES.find((outcome) => outcome === value) ?? null;
 
 const refuse = (code: string, message: string, status: number): Response => jsonResponse({ error: { code, message } }, status, { "cache-control": "no-store" });
 
@@ -28,16 +31,20 @@ export async function handleScreenRequest(request: Request, pathname: string, ow
   setRequestRoute(pathname);
   if (request.method !== "POST") return refuse("method_not_allowed", "use POST", 405);
   if (!ownWindow || !sameOrigin(request)) return refuse("local_required", "Only a screen on this PC writes through its gate.", 403);
-  const body = await readJsonObject<{ terminal?: unknown; core?: unknown; screen?: unknown; ticket?: unknown }>(request);
+  const body = await readJsonObject<{ terminal?: unknown; core?: unknown; screen?: unknown; ticket?: unknown; outcome?: unknown }>(request);
   if (body instanceof Response) return body;
   if (pathname === SCREEN_WRITTEN_PATH) {
-    if (typeof body.ticket !== "string") return badRequest("invalid_params", "ticket is required");
-    return await deps.writes.written(body.ticket) ? jsonResponse({ ok: true }, 200, { "cache-control": "no-store" }) : refuse("ticket_not_open", "No write of that ticket is open.", 404);
+    const { ticket, screen, core } = body;
+    const outcome = outcomeOf(body.outcome);
+    if (typeof ticket !== "string" || typeof screen !== "string" || typeof core !== "string" || outcome === null) {
+      return badRequest("invalid_params", "ticket, screen, core and outcome (handed, unused or lost) are required");
+    }
+    return await deps.writes.written(ticket, screen, core, outcome) ? jsonResponse({ ok: true }, 200, { "cache-control": "no-store" }) : refuse("ticket_not_open", "No write of that ticket is open.", 404);
   }
   const { terminal, core, screen } = body;
   if (typeof terminal !== "string" || !terminal || typeof core !== "string" || !core || typeof screen !== "string" || !screen) {
     return badRequest("invalid_params", "terminal, core and screen are required");
   }
   if (await deps.core() !== core) return refuse("core_not_served", "This server does not serve that core.", 409);
-  return jsonResponse({ ticket: await deps.writes.admit(terminal, screen) }, 200, { "cache-control": "no-store" });
+  return jsonResponse({ ticket: await deps.writes.admit(terminal, screen, core), ttl_ms: SCREEN_WRITE_TTL_MS }, 200, { "cache-control": "no-store" });
 }

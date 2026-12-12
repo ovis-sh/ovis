@@ -193,10 +193,14 @@ export class TypingLeases {
     this.retireHolder(paneId);
   }
 
-  /** A fresh attach of the pane is ready: what an earlier write of unknown outcome might still do no longer counts. */
+  /**
+   * A fresh attach of the pane is ready: what an earlier write of unknown outcome might still do no longer counts. Not
+   * while an Ovis TUI's write is admitted here: the TUI writes on an hc channel of its own, which this attach did not replace.
+   */
   fresh(paneId: string): void {
     const gate = this.gates.get(paneId);
     if (gate === undefined) return;
+    if ([...gate.passes].some((pass) => pass.writer.kind === "screen")) return;
     gate.unsure = false;
     this.tidy(paneId, gate);
   }

@@ -1,63 +1,153 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { FakeHcCore } from "../../../packages/hc/core.fake.ts";
+import type { Channel } from "../../../packages/hc/connection.ts";
+import { FRAME_CLOSE } from "../../../packages/hc/connection.ts";
+import { FakeHcCore, FEATURES_0_1_17, INPUT_KINDS } from "../../../packages/hc/core.fake.ts";
 import { Stage } from "../testing/pane-harness.ts";
-import type { ServerAnswer } from "./ovis-server.ts";
-import { RETRY_MS, writeGate } from "./write-gate.ts";
+import type { ServerAnswer, WriteOutcome } from "./ovis-server.ts";
+import { type GateOptions, type InputLoss, writeGate } from "./write-gate.ts";
 
-/** A server whose gate answers only when the test says: each admission asked, and the tickets told as gone. */
+type Admission = ServerAnswer<{ readonly ticket: string; readonly ttlMs: number }>;
+
+/** A server whose gate answers only when the test says: each admission asked, and each write told as ended. */
 function heldServer() {
-  const asked: { terminal: string; core: string; screen: string; answer: (answer: ServerAnswer<{ readonly ticket: string }>) => void }[] = [];
-  const gone: string[] = [];
-  const waiting: (() => void)[] = [];
-  const server = {
-    admitWrite: (terminal: string, core: string, screen: string) => new Promise<ServerAnswer<{ readonly ticket: string }>>((answer) => {
-      asked.push({ terminal, core, screen, answer });
-      for (const told of waiting.splice(0)) told();
-    }),
-    written: async (ticket: string): Promise<ServerAnswer<true>> => { gone.push(ticket); return { ok: true, value: true }; },
+  const asked: { terminal: string; core: string; screen: string; answer: (answer: Admission) => void }[] = [];
+  const told: string[] = [];
+  const waiting: { met: () => boolean; go: () => void }[] = [];
+  const heard = () => {
+    for (const waiter of [...waiting]) if (waiter.met()) { waiting.splice(waiting.indexOf(waiter), 1); waiter.go(); }
   };
-  /** settles once the gate asked for an admission */
-  const asking = () => new Promise<void>((told) => waiting.push(told));
-  return { asked, gone, server, asking };
+  const server = {
+    admitWrite: (terminal: string, core: string, screen: string) => new Promise<Admission>((answer) => {
+      asked.push({ terminal, core, screen, answer });
+      heard();
+    }),
+    written: async (ticket: string, core: string, screen: string, outcome: WriteOutcome): Promise<ServerAnswer<true>> => {
+      told.push(`${ticket} ${core} ${screen} ${outcome}`);
+      heard();
+      return { ok: true, value: true };
+    },
+  };
+  /** settles once `met` holds, checked at each word the gate says to the server (an admission asked, a write told as ended) */
+  const when = (met: () => boolean) => new Promise<void>((go) => { if (met()) go(); else waiting.push({ met, go }); });
+  return { asked, told, server, when };
 }
 
-const admitted = (ticket: string): ServerAnswer<{ readonly ticket: string }> => ({ ok: true, value: { ticket } });
+const admitted = (ticket: string, ttlMs = 2_000): Admission => ({ ok: true, value: { ticket, ttlMs } });
 
-describe("the screen's write gate", () => {
-  it("holds a terminal's writes until the PC admitted them, then hands them in the order sent and tells the ticket as gone", async () => {
-    const { asked, gone, server, asking } = heldServer();
-    const gate = writeGate({ server, core: async () => "c1", now: () => 0, screen: "s1" });
-    const log: string[] = [];
-    const asked1 = asking();
-    const last = new Promise<void>((done) => {
-      gate.send("t1", () => log.push("a"));
-      gate.send("t1", () => log.push("b"));
-      gate.send("t1", () => { log.push("c"); done(); });
-    });
-    await asked1;
-    expect([log, asked.map(({ terminal, core, screen }) => `${terminal} ${core} ${screen}`)]).toEqual([[], ["t1 c1 s1"]]);
-    asked[0]!.answer(admitted("7"));
-    await last;
-    expect([log, gone]).toEqual([["a", "b", "c"], ["7"]]);
+/** A channel that records what reached it, in order. */
+function recordingChannel(): { channel: Channel; got: string[] } {
+  const got: string[] = [];
+  const text = (bytes: Uint8Array | string) => typeof bytes === "string" ? bytes : new TextDecoder().decode(bytes);
+  const channel: Channel = {
+    id: 1, automaticInput: true,
+    write: (bytes) => { got.push(`data ${text(bytes)}`); },
+    writeAutomatic: (bytes) => { got.push(`automatic ${text(bytes)}`); },
+    focus: (focused) => { got.push(`focus ${focused ? 1 : 0}`); },
+    resize: (cols, rows) => { got.push(`resize ${cols}x${rows}`); },
+    credit: () => {}, facts: () => {},
+    close: async () => { got.push("close"); },
+  };
+  return { channel, got };
+}
+
+function gate(server: GateOptions["server"], clock = { now: 0 }) {
+  const losses: string[] = [];
+  const made = writeGate({
+    server, core: async () => "c1", now: () => clock.now, online: () => true, barrier: async () => true,
+    failed: (terminal: string, loss: InputLoss) => { losses.push(`${terminal} ${loss}`); }, screen: "s1",
+  });
+  return { gate: made, losses };
+}
+
+describe("an attach's outbox at the PC's write gate", () => {
+  it("holds the ops until admitted, hands them in order, and tells the write handed once the core has them", async () => {
+    const { asked, told, server, when } = heldServer();
+    const { gate: g } = gate(server);
+    const { channel, got } = recordingChannel();
+    const outbox = g.outbox("t1", channel);
+    outbox.send({ kind: "resize", cols: 80, rows: 24 }, { kind: "focus", focused: true }, { kind: "data", bytes: "x" });
+    await when(() => asked.length === 1);
+    // a reply that arrives while the key waits goes under the same admission, after it
+    outbox.send({ kind: "automatic", bytes: "r" });
+    expect([got, asked.map(({ terminal, core, screen }) => `${terminal} ${core} ${screen}`)]).toEqual([[], ["t1 c1 s1"]]);
+    asked[0]!.answer(admitted("k1"));
+    await when(() => told.length === 1);
+    expect([got, told]).toEqual([["resize 80x24", "focus 1", "data x", "automatic r"], ["k1 c1 s1 handed"]]);
   });
 
-  it("lets the writes go when the PC does not admit them, and for RETRY_MS every write goes at once before the PC is asked again", async () => {
-    let now = 0;
+  it("an immediate refusal of a setup the gate does not cover lets the ops go, and the next op asks again", async () => {
     const asked: string[] = [];
     const server = {
-      admitWrite: async (terminal: string): Promise<ServerAnswer<{ readonly ticket: string }>> => { asked.push(terminal); return { ok: false, code: "core_not_served", message: "" }; },
+      admitWrite: async (terminal: string): Promise<Admission> => { asked.push(terminal); return { ok: false, code: "core_not_served", message: "" }; },
       written: async (): Promise<ServerAnswer<true>> => ({ ok: true, value: true }),
     };
-    const gate = writeGate({ server, core: async () => "c1", now: () => now });
-    const log: string[] = [];
-    await new Promise<void>((done) => gate.send("t1", () => { log.push("a"); done(); }));
-    gate.send("t1", () => log.push("b"));
-    expect([log, asked]).toEqual([["a", "b"], ["t1"]]);
-    now += RETRY_MS;
-    const later = new Promise<void>((done) => gate.send("t1", () => { log.push("c"); done(); }));
-    expect(log).toEqual(["a", "b"]);
-    await later;
-    expect([log, asked]).toEqual([["a", "b", "c"], ["t1", "t1"]]);
+    const { gate: g, losses } = gate(server);
+    const { channel, got } = recordingChannel();
+    const outbox = g.outbox("t1", channel);
+    outbox.send({ kind: "data", bytes: "a" });
+    await outbox.close();
+    const again = g.outbox("t1", recordingChannel().channel);
+    again.send({ kind: "data", bytes: "b" });
+    await again.close();
+    expect([got, asked, losses]).toEqual([["data a", "close"], ["t1", "t1"], []]);
+  });
+
+  it("an answer that never came (a stalled request) types nothing: the ops are dropped, the owner told, and the next op asks again", async () => {
+    const { asked, told, server, when } = heldServer();
+    const { gate: g, losses } = gate(server);
+    const { channel, got } = recordingChannel();
+    const outbox = g.outbox("t1", channel);
+    outbox.send({ kind: "data", bytes: "a" });
+    await when(() => asked.length === 1);
+    asked[0]!.answer({ ok: false, code: "no_answer", message: "" });
+    await outbox.close();
+    expect([got, losses, told]).toEqual([["close"], ["t1 unanswered"], []]);
+    const again = g.outbox("t1", recordingChannel().channel);
+    again.send({ kind: "data", bytes: "b" });
+    await when(() => asked.length === 2);
+  });
+
+  it("an answer older than its life is given back unused and asked again: no op goes under it", async () => {
+    const { asked, told, server, when } = heldServer();
+    const clock = { now: 0 };
+    const { gate: g } = gate(server, clock);
+    const { channel, got } = recordingChannel();
+    const outbox = g.outbox("t1", channel);
+    outbox.send({ kind: "data", bytes: "a" });
+    await when(() => asked.length === 1);
+    // the screen consumes its answer 5 s after it asked: the server's bound has passed, the permission is gone
+    clock.now = 5_000;
+    asked[0]!.answer(admitted("old"));
+    await when(() => asked.length === 2);
+    expect([got, told]).toEqual([[], ["old c1 s1 unused"]]);
+    asked[1]!.answer(admitted("new"));
+    await when(() => told.length === 2);
+    expect([got, told]).toEqual([["data a"], ["old c1 s1 unused", "new c1 s1 handed"]]);
+  });
+
+  it("the attach's CLOSE goes after every op it accepted; a stream the core ended drops what waits and gives the admission back", async () => {
+    const { asked, told, server, when } = heldServer();
+    const { gate: g, losses } = gate(server);
+    const { channel, got } = recordingChannel();
+    const outbox = g.outbox("t1", channel);
+    outbox.send({ kind: "data", bytes: "a" });
+    await when(() => asked.length === 1);
+    outbox.send({ kind: "focus", focused: false });
+    const closed = outbox.close();
+    outbox.send({ kind: "data", bytes: "after close" });
+    expect(got).toEqual([]);
+    asked[0]!.answer(admitted("k1"));
+    await closed;
+    expect([got, told]).toEqual([["data a", "focus 0", "close"], ["k1 c1 s1 handed"]]);
+
+    const ending = recordingChannel();
+    const gone = g.outbox("t2", ending.channel);
+    gone.send({ kind: "data", bytes: "b" });
+    await when(() => asked.length === 2);
+    gone.ended();
+    asked[1]!.answer(admitted("k2"));
+    await when(() => told.length === 2);
+    expect([ending.got, told[1], losses]).toEqual([[], "k2 c1 s1 unused", ["t2 lost"]]);
   });
 });
 
@@ -66,34 +156,78 @@ afterEach(async () => {
   for (const stage of stages.splice(0)) await stage.close();
 });
 
-describe("a pane's writes at the PC's write gate", () => {
-  it("a keystroke and an automatic reply each wait for their own admission before their bytes reach the core", async () => {
-    const core = new FakeHcCore();
-    const stage = new Stage(core);
-    stages.push(stage);
-    const t = core.spawn().address;
-    const { asked, gone, server, asking } = heldServer();
-    const screen = await stage.screen({ gate: writeGate({ server, core: async () => "c1", now: () => stage.clock.now, screen: "s1" }) });
-    screen.panes.focus(t);
+/** A screen on a fake core whose panes' input waits at a held gate; the program asked for focus reports (mode 1004). */
+async function scene(legacy: boolean) {
+  const core = new FakeHcCore(legacy ? { version: "0.1.17", features: FEATURES_0_1_17 } : {});
+  const stage = new Stage(core);
+  stages.push(stage);
+  const t = core.spawn().address;
+  core.setPaint(t, { body: "\x1b[?1004h" });
+  const held = heldServer();
+  const screen = await stage.screen({ gate: writeGate({
+    server: held.server, core: async () => (await screen.link.hello()).core.id, now: () => stage.clock.now, screen: "s1",
+    online: () => screen.link.state.kind === "Online", barrier: () => screen.link.call("machine.list", {}).then(() => true, () => false), failed: () => {},
+  }) });
+  screen.panes.focus(t);
+  return { core, stage, screen, t, ...held };
+}
+const WITH_CLOSE = [...INPUT_KINDS, FRAME_CLOSE];
+
+describe("a pane's input at the PC's write gate", () => {
+  it("on a core without automatic input, the take (FOCUS 1 for mode 1004, then DATA) goes whole once admitted, never before", async () => {
+    const { stage, screen, t, asked, told, when } = await scene(true);
     await stage.live(screen, [t, 80, 24]);
-
-    const typed = asking();
     expect(screen.type("x")).toEqual([{ sent: true }]);
-    await typed;
+    await when(() => asked.length === 1);
     await stage.settle();
-    expect([screen.sent(t), asked.map(({ terminal }) => terminal)]).toEqual([[], [t]]);
-    asked[0]!.answer(admitted("1"));
+    expect([screen.sent(t), asked.map(({ terminal, core }) => `${terminal} ${core}`)]).toEqual([[], [`${t} fake0000`]]);
+    asked[0]!.answer(admitted("k1"));
+    await when(() => told.length === 1);
     await stage.settle();
-    expect([screen.sent(t), gone]).toEqual([["DATA 78"], ["1"]]);
+    expect([screen.sent(t), told]).toEqual([["FOCUS 1", "DATA 78"], ["k1 fake0000 s1 handed"]]);
+    // hidden: the focus-out waits for an admission of its own, and the CLOSE waits behind it
+    screen.show();
+    await when(() => asked.length === 2);
+    await stage.settle();
+    expect(screen.sent(t, WITH_CLOSE)).toEqual(["FOCUS 1", "DATA 78"]);
+    asked[1]!.answer(admitted("k2"));
+    await when(() => told.length === 2);
+    await stage.settle();
+    expect(screen.sent(t, WITH_CLOSE)).toEqual(["FOCUS 1", "DATA 78", "FOCUS 0", "CLOSE"]);
+  });
 
-    // a query the pane's emulator answers: the reply is nobody's typing, but a write into the pane all the same
-    const replied = asking();
-    core.program(t).output("\x1b[5n");
-    await replied;
+  it("on a core with automatic input, the focus-in report for mode 1004 waits for its admission too", async () => {
+    const { stage, screen, t, asked, told, when } = await scene(false);
+    await stage.live(screen, [t, 80, 24]);
+    await when(() => asked.length === 1);
+    expect(screen.sent(t)).toEqual([]);
+    asked[0]!.answer(admitted("k1"));
+    await when(() => told.length === 1);
     await stage.settle();
-    expect([screen.sent(t), asked.map(({ terminal }) => terminal)]).toEqual([["DATA 78"], [t, t]]);
-    asked[1]!.answer(admitted("2"));
+    expect(screen.sent(t)).toEqual(["AUTOMATIC_INPUT 1b5b49"]);
+    // hidden: the focus-out report waits for an admission of its own, and the CLOSE waits behind it
+    screen.show();
+    await when(() => asked.length === 2);
     await stage.settle();
-    expect([screen.sent(t), gone]).toEqual([["DATA 78", "AUTOMATIC_INPUT 1b5b306e"], ["1", "2"]]);
+    expect(screen.sent(t, WITH_CLOSE)).toEqual(["AUTOMATIC_INPUT 1b5b49"]);
+    asked[1]!.answer(admitted("k2"));
+    await when(() => told.length === 2);
+    await stage.settle();
+    expect(screen.sent(t, WITH_CLOSE)).toEqual(["AUTOMATIC_INPUT 1b5b49", "AUTOMATIC_INPUT 1b5b4f", "CLOSE"]);
+  });
+
+  it("a tab switch while a key waits: the key, then the focus-out, reach the core before the attach's CLOSE", async () => {
+    const { stage, screen, t, asked, told, when } = await scene(true);
+    await stage.live(screen, [t, 80, 24]);
+    screen.type("x");
+    await when(() => asked.length === 1);
+    // the tab no longer holds the pane: it is hidden while its key waits at the gate
+    screen.show();
+    await stage.settle();
+    expect(screen.sent(t, WITH_CLOSE)).toEqual([]);
+    asked[0]!.answer(admitted("k1"));
+    await when(() => told.length === 1);
+    await stage.settle();
+    expect([screen.sent(t, WITH_CLOSE), told, asked.length]).toEqual([["FOCUS 1", "DATA 78", "FOCUS 0", "CLOSE"], ["k1 fake0000 s1 handed"], 1]);
   });
 });

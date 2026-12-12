@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { InputLedger } from "../terminal/input-ledger.ts";
-import { ScreenWrites } from "../terminal/screen-writes.ts";
+import { SCREEN_WRITE_TTL_MS, ScreenWrites } from "../terminal/screen-writes.ts";
 import { TypingLeases } from "../terminal/typing-lease.ts";
 import { handleScreenRequest, SCREEN_WRITE_PATH, SCREEN_WRITTEN_PATH } from "./screen-routes.ts";
 
 const post = (path: string, body: unknown) => new Request(`http://127.0.0.1:7421${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 describe("the screen's write gate routes", () => {
-  test("only this PC's own window, for the core this server serves, gets a ticket; written ends it once", async () => {
+  test("only this PC's own window, for the core this server serves, gets a ticket and its life; only its screen and core end it, once", async () => {
     const ledger = new InputLedger(new TypingLeases());
     const deps = { writes: new ScreenWrites(ledger), core: async () => "c1" };
     const ask = { terminal: "t1", core: "c1", screen: "s1" };
@@ -18,10 +18,10 @@ describe("the screen's write gate routes", () => {
     expect(ledger.mark("t1")).toBe(0);
 
     const admitted = await handleScreenRequest(post(SCREEN_WRITE_PATH, ask), SCREEN_WRITE_PATH, true, deps);
-    const { ticket } = await admitted!.json() as { ticket: string };
-    expect(ledger.mark("t1")).toBe(1);
-    const written = () => handleScreenRequest(post(SCREEN_WRITTEN_PATH, { ticket }), SCREEN_WRITTEN_PATH, true, deps);
-    expect([statusOf(await written()), statusOf(await written())]).toEqual([200, 404]);
+    const { ticket, ttl_ms } = await admitted!.json() as { ticket: string; ttl_ms: number };
+    expect([ledger.mark("t1"), ttl_ms]).toEqual([1, SCREEN_WRITE_TTL_MS]);
+    const written = (body: Record<string, unknown>) => handleScreenRequest(post(SCREEN_WRITTEN_PATH, { ticket, screen: "s1", core: "c1", outcome: "handed", ...body }), SCREEN_WRITTEN_PATH, true, deps);
+    expect([statusOf(await written({ outcome: "maybe" })), statusOf(await written({ screen: "s2" })), statusOf(await written({})), statusOf(await written({}))]).toEqual([400, 404, 200, 404]);
     expect(await handleScreenRequest(post("/api/pane/input", ask), "/api/pane/input", true, deps)).toBeNull();
   });
 });

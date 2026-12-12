@@ -22,19 +22,28 @@ export interface OvisServer {
   createWorktree(workspace: string, branch: string, target?: WorktreeTarget): Promise<ServerAnswer<{ readonly workspace: string; readonly pane: string; readonly path: string }>>;
   /** the linked checkout the workspace is on removed with git, and its workspace closed */
   removeWorktree(workspace: string, target?: WorktreeTarget): Promise<ServerAnswer<{ readonly path: string }>>;
-  /** a write of screen `screen` into `terminal` of core `core` admitted at the PC's write gate: its ticket, once the bytes may go */
-  admitWrite(terminal: string, core: string, screen: string): Promise<ServerAnswer<{ readonly ticket: string }>>;
-  /** the bytes of the write `ticket` went (or never will) */
-  written(ticket: string): Promise<ServerAnswer<true>>;
+  /**
+   * A write of screen `screen` into `terminal` of core `core` admitted at the PC's write gate: its ticket, once the bytes
+   * may go, and its life (`ttlMs`), counted by the screen from when it asked. `no_answer`: none came in time, and the
+   * server may still hold an admission for it.
+   */
+  admitWrite(terminal: string, core: string, screen: string): Promise<ServerAnswer<{ readonly ticket: string; readonly ttlMs: number }>>;
+  /** how the write `ticket` of `screen` on `core` ended: its bytes handed (the core has them), never sent, or of unknown outcome */
+  written(ticket: string, core: string, screen: string, outcome: WriteOutcome): Promise<ServerAnswer<true>>;
 }
+
+export type WriteOutcome = "handed" | "unused" | "lost";
 
 /** A request's options with Bun's `proxy: false` (no proxy the environment names), which Bun's types do not list. */
 type DirectInit = RequestInit & { readonly proxy: false };
 
 /** How long a call may take: git can take a while on a large repository (the routes allow 75 s) */
 const CALL_MS = 80_000;
-/** How long a write may wait at the gate: another connection's revoke and ack, or its lease's bound (under 2 s) */
-const WRITE_MS = 10_000;
+/**
+ * How long a write may wait at the gate: past a server's fence on taking its core and another connection's lease bound
+ * (each under 2 s), the answer counts as never come (`no_answer`)
+ */
+const WRITE_MS = 5_000;
 
 function fields(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -66,8 +75,10 @@ export function ovisServer(
     let response: Response;
     try {
       response = await send(`${origin}${route}`, init);
-    } catch {
-      return { ok: false, code: "no_server", message: origin };
+    } catch (error) {
+      // past the time the request may take, the server may have taken it and still be working on it
+      const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+      return { ok: false, code: timedOut ? "no_answer" : "no_server", message: origin };
     }
     // a redirect would carry the request to another route or another server: it is not followed
     if (response.status >= 300 && response.status < 400) return { ok: false, code: "server_redirected", message: `${response.status}` };
@@ -95,9 +106,9 @@ export function ovisServer(
       return value["ok"] === true && path !== null && typeof value["forced"] === "boolean" ? { path } : null;
     }),
     admitWrite: (terminal, core, screen) => call(gate("write"), { terminal, core, screen }, (value) => {
-      const ticket = text(value["ticket"]);
-      return ticket === null ? null : { ticket };
+      const [ticket, ttlMs] = [text(value["ticket"]), value["ttl_ms"]];
+      return ticket === null || typeof ttlMs !== "number" || !(ttlMs > 0) ? null : { ticket, ttlMs };
     }, WRITE_MS),
-    written: (ticket) => call(gate("written"), { ticket }, (value) => value["ok"] === true ? true as const : null, WRITE_MS),
+    written: (ticket, core, screen, outcome) => call(gate("written"), { ticket, core, screen, outcome }, (value) => value["ok"] === true ? true as const : null, WRITE_MS),
   };
 }

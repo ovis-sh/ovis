@@ -269,16 +269,31 @@ own window, `hc attach` and `hc send` from an agent or a script, an Ovis TUI the
 machine bridge's writes through its machine-scoped hc connection to another machine's terminals (no lock of that
 machine is held).
 
-The Ovis TUI (`apps/tui`) types into its own hc channel, its terminal's automatic replies included, so this server
-never hands its bytes. When `ovis tui` names the server (`OVIS_TUI_SERVER`), each of the TUI's writes into a pane waits
-at this gate first (`apps/tui/core/write-gate.ts`, `apps/host/terminal/screen-writes.ts`): `POST /api/screen/write`
-admits it like any held hand-off (a lease holder's revoke and ack come first, and the ledger records it as the screen's
-writer before the TUI is answered), the TUI hands the bytes, and `POST /api/screen/written` ends it. A write whose
-`written` never comes within `SCREEN_WRITE_MS` ends with its outcome unknown. Only this PC's own window is admitted,
-and only for the core this server reaches over hc. Where no server is named, or it does not admit the write (another
-core, plain herdr, a refusal, no answer), the TUI's writes go ungated, for `RETRY_MS` after each such answer: that TUI
-stays a direct hc writer, the residual risk above. `apps/host/conventions.test.ts` refuses a TUI write to an hc
-channel outside the gate.
+The Ovis TUI (`apps/tui`) types into its own hc channel, so this server never hands its bytes. When `ovis tui` names
+the server (`OVIS_TUI_SERVER`), every input op of an attach goes through that attach's one outbox, in order
+(`apps/tui/core/write-gate.ts`): its bytes, its automatic replies, its focus reports (a program in mode 1004 reads them
+as `ESC [ I` and `ESC [ O`) and the size its take advertises. The attach's CLOSE is the outbox's last op, so a hide, a
+tab switch, a reattach or a quit sends what was accepted first, and nothing goes to a later attach; the screen closes
+its line only after its panes'.
+
+The unit at the gate is a batch: every op queued while an admission is asked goes under it. `POST /api/screen/write`
+admits it like any held hand-off (`apps/host/terminal/screen-writes.ts`): a lease holder's revoke and ack come first,
+and the ledger records the screen as the writer before the TUI is answered. The answer carries an opaque ticket,
+unique across server lifetimes and good only for that screen and core, and the admission's life
+(`SCREEN_WRITE_TTL_MS`), which the TUI counts from when it asked, as a lease's, so its permission ends first: an answer
+found older is given back unused and asked again, never typed under. The TUI hands the batch, makes one call on the
+same hc line to hear the core has it, and ends the write with `POST /api/screen/written` (`handed`, `unused` or
+`lost`). With no word by `SCREEN_WRITE_BOUND_MS` (the life plus `LEASE_MARGIN_MS`), or with `lost`, the outcome is
+unknown: no lease on the pane until a fresh attach, and a fresh attach does not clear that while another screen
+admission is open. Only this PC's own window is admitted, and only for the core this server reaches over hc.
+
+What the TUI does without an admission depends on why. A setup the gate does not cover (no server listening, another
+core, plain herdr, a server that wants a token, a refusal) leaves the batch ungated, asked again for the next one:
+that TUI is a direct hc writer, the residual risk above. An answer that never came (the request timed out, a server
+error) may hide an admission still waiting, so that batch is dropped, never typed, and the screen says so
+(`input_unanswered`); a line that went before the core had a batch is `input_lost`. Two residuals stay, as with the
+lease: a TUI stopped between its expiry check and the socket write, and hc reading the TUI's line more than
+`LEASE_MARGIN_MS` late. `apps/host/conventions.test.ts` refuses a TUI channel write, focus or resize outside the gate.
 
 Through another PC, a forwarding PC passes the lease frames on both ways unchanged and adds its mark,
 `typing_lease_hops`, to the features and snapshot frames when the PC behind it lists `typing-lease` (the same hop rule

@@ -261,6 +261,10 @@ export const STRINGS = {
         return `not_built: ${data["action"] ?? "action"} is not built in this screen`;
       case "input_refused":
         return `input_refused: pane is ${data["reason"] ?? "not ready"}`;
+      case "input_unanswered":
+        return "input_unanswered: the Ovis server did not answer, so what was typed was not sent; type it again";
+      case "input_lost":
+        return "input_lost: the terminal's line went before it had what was typed; check what reached it";
       case "copy_unavailable":
         return "Copy mode needs a live pane";
       case "copy_no_match":

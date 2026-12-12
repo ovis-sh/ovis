@@ -254,7 +254,22 @@ export function startLoop(options: LoopOptions): Loop {
 
   const panes = createPanes({
     link,
-    ...(options.gateWrites && options.server ? { gate: writeGate({ server: options.server, core: async () => (await link.hello()).core.id, now: () => clock.now() }) } : {}),
+    ...(options.gateWrites && options.server ? { gate: writeGate({
+      server: options.server,
+      core: async () => (await link.hello()).core.id,
+      now: () => clock.now(),
+      online: () => link.state.kind === "Online",
+      // hc reads a line in order: its answer to this call shows it has every frame sent before it
+      barrier: () => link.call("machine.list", {}).then(() => true, () => false),
+      failed: (_terminal, loss) => {
+        guard(() => {
+          dispatch({ type: "notice", code: `input_${loss}`, at: clock.now() });
+          reshow();
+          owePass();
+        });
+        arm();
+      },
+    }) } : {}),
     ...(options.createEmulator ? { createEmulator: options.createEmulator } : {}),
     now: () => clock.now(),
     notify: (notice) => {
@@ -1011,7 +1026,8 @@ export function startLoop(options: LoopOptions): Loop {
     // a first workspace this screen is opening is settled while the line is open: its claim in the layout document is
     // let go, or its shell's start answered (within the bound below, as every close is)
     const leaving = layout.leave();
-    const closes = Promise.allSettled([panes.close(), leaving === null ? link.close() : leaving.then(() => link.close())]);
+    // the line closes after the panes': each pane's CLOSE goes after the input it accepted (core/write-gate.ts)
+    const closes = Promise.allSettled([panes.close(), leaving ?? Promise.resolve()]).then(() => link.close());
     return new Promise<void>((resolve) => {
       let settled = false;
       const settle = () => {
