@@ -14,7 +14,9 @@ package sh.ovis.app;
  *   <li>the machine: `unreachable`, `timeout`, `unsupported` (not Linux or macOS), `no-ovis`,
  *       `bridge-only`, `not-started`, `not-ovis`, `registry-unsafe` (a bridge registration path another
  *       account could change: the message and `command` are that path), `home-unsafe` (the home folder other
- *       accounts may change: the message is its path, `command` what fixes it);</li>
+ *       accounts may change: the message is its path, `command` what fixes it), `registry-invalid` (a registration
+ *       that is too big, unreadable or names no session: the message and `command` are its path),
+ *       `discovery-incomplete` (the PC's answer was cut short);</li>
  *   <li>a first install from the phone: `install-unsupported`, `install-missing-tool`,
  *       `install-permission`, `install-disk`, `install-failed`;</li>
  *   <li>`tailscale-check`: Tailscale SSH asks to approve this phone again (`command` is its link);</li>

@@ -28,7 +28,23 @@ public enum SshCommands {
         "elif printf '%s\\n' \"$plugins\" | grep -q 'devswha.herdr-web-ui '; then echo launcher=plugin-legacy; " +
         "elif systemctl --user cat ovis.service >/dev/null 2>&1; then echo launcher=systemd; " +
         "elif test -f \"$HOME/Library/LaunchAgents/sh.ovis.server.plist\"; then echo launcher=launchd; " +
-        "else echo launcher=none; fi"
+        "else echo launcher=none; fi; echo " + discoveryEnd
+
+    /// `discover`'s last line: an answer without it was cut short.
+    public static let discoveryEnd = "ovis-discovery-end"
+
+    /// The PC's whole answer to `discover`, refused when it names a path another account could change (RegistryCheck).
+    /// An answer that does not end with `discoveryEnd` was cut short (past SshConnection.outputBytes, or the connection
+    /// ended): it fails with `discovery-incomplete`, as what it lacks could be the launcher line or the end of a
+    /// registration.
+    public static func discovered(_ answer: String) throws -> Found {
+        let whole = answer.hasSuffix("\n") ? String(answer.dropLast()) : answer
+        guard whole == discoveryEnd || whole.hasSuffix("\n" + discoveryEnd) else {
+            throw SshFailure("discovery-incomplete", "The PC's answer was cut short, past the \(SshConnection.outputBytes / 1024) KiB the phone reads")
+        }
+        try RegistryCheck.require(answer)
+        return parseDiscovery(answer)
+    }
 
     /// The Ovis of herdr's default session (its socket `.../herdr/herdr.sock`) first, else the first other one;
     /// never a bridge another PC's Ovis started (`managed_remote`), which serves that PC with a token the phone lacks.

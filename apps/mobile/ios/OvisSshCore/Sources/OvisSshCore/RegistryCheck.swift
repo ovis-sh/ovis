@@ -38,9 +38,9 @@ public enum RegistryCheck {
     public static let registrationBytes = 16 * 1024
 
     /// Refuses an answer the PC's own read would refuse (remote-host.ts parseDescriptors): first a home folder other
-    /// accounts may change (`HOMEUNSAFE`) as `home-unsafe` with the command that fixes it, then any other path (`UNSAFE`),
-    /// then a registration that is too big, no JSON object or names no slot (`socket_path`), each as `registry-unsafe`
-    /// with its path.
+    /// accounts may change (`HOMEUNSAFE`) as `home-unsafe` with the command that fixes it, then any other path (`UNSAFE`)
+    /// as `registry-unsafe`, then a registration that is too big, no JSON object or names no slot (`socket_path`) as
+    /// `registry-invalid`, each of those two with its path.
     public static func require(_ answer: String) throws {
         let lines = answer.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { String(String.UnicodeScalarView($0)) }
         if let home = marked(lines, "HOMEUNSAFE ") { throw SshFailure("home-unsafe", home, command: homeFix) }
@@ -51,7 +51,7 @@ public enum RegistryCheck {
             let at = rest.lastIndex(of: " ")
             let path = at.map { String(rest[..<$0]) } ?? ""
             let encoded = at.map { String(rest[rest.index(after: $0)...]) } ?? rest
-            if !registration(encoded) { throw SshFailure("registry-unsafe", path, command: path) }
+            if !registration(encoded) { throw SshFailure("registry-invalid", path, command: path) }
         }
     }
 

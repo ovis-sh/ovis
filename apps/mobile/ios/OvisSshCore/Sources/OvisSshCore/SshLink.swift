@@ -29,11 +29,8 @@ public enum SshLink {
         throw SshFailure("not-started", "Ovis did not start there within \(waitSeconds) seconds", command: command)
     }
 
-    /// The PC's answer to SshCommands.discover, refused (`registry-unsafe`) when it names a path another account could change.
     private static func discover(_ connection: SshConnection) async throws -> SshCommands.Found {
-        let answer = try await connection.run(SshCommands.discover, timeout: 20)
-        try RegistryCheck.require(answer)
-        return SshCommands.parseDiscovery(answer)
+        try SshCommands.discovered(try await connection.run(SshCommands.discover, timeout: 20))
     }
 
     public static func authorizeKey(_ connection: SshConnection, keyLine: String) async throws {

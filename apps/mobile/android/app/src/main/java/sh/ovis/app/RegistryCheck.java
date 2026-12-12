@@ -52,8 +52,9 @@ final class RegistryCheck {
 
     /**
      * Refuses an answer the PC's own read would refuse (remote-host.ts parseDescriptors): first a home folder other accounts
-     * may change (`HOMEUNSAFE`) as `home-unsafe` with the command that fixes it, then any other path (`UNSAFE`), then a
-     * registration that is too big, no JSON object or names no slot (`socket_path`), each as `registry-unsafe` with its path.
+     * may change (`HOMEUNSAFE`) as `home-unsafe` with the command that fixes it, then any other path (`UNSAFE`) as
+     * `registry-unsafe`, then a registration that is too big, no JSON object or names no slot (`socket_path`) as
+     * `registry-invalid`, each of those two with its path.
      */
     static void require(String answer) throws SshFailure {
         String[] lines = answer.split("\n", -1);
@@ -66,7 +67,7 @@ final class RegistryCheck {
             String rest = line.substring(5).replaceAll("\r$", "");
             int at = rest.lastIndexOf(' ');
             String where = at < 0 ? "" : rest.substring(0, at);
-            if (!registration(at < 0 ? rest : rest.substring(at + 1))) throw new SshFailure("registry-unsafe", where, where);
+            if (!registration(at < 0 ? rest : rest.substring(at + 1))) throw new SshFailure("registry-invalid", where, where);
         }
     }
 
