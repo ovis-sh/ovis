@@ -136,7 +136,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
       // Stop and arrows go through herdr itself, each in its turn behind a message in flight.
       // The turn is taken before herdr is asked what it can do: a message sent while
       // that answer is on its way must not overtake the typing.
-      if ((!seen.attached || seen.mirror) && (terminalAttachKnown() === false || (!seen.attached && terminalAttachKnown() === null))) {
+      if (seen.mirror || (!seen.attached && terminalAttachKnown() !== true)) {
         // an attach this client is not a member of owns this pane's screen, and typing
         // here would reach past it — the same refusal the pty branch below makes. A
         // pane with no attachment at all is left as it was: that is the key bar, and
