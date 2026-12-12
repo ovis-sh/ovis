@@ -68,8 +68,9 @@ if [ -n "$tunnel" ]; then
   [ -n "$verbose" ] && [ -n "$FAKE_JUMP" ] && printf 'debug1: Entering interactive session.\r\n' >&2
   # a ProxyCommand child that outlives ssh and keeps its stderr open
   if [ -n "$FAKE_HOLDER_WRITES" ]; then
-    # holds stderr until told, then writes a line there and records whether anything still reads it
-    ( trap '' PIPE; read -r _ < "$FAKE_DIR/holder-go"; if printf 'late\n' >&2; then echo ok; else echo failed; fi > "$FAKE_DIR/holder-wrote.tmp"; mv "$FAKE_DIR/holder-wrote.tmp" "$FAKE_DIR/holder-wrote" ) &
+    # holds stderr until told, then writes a line there and records whether anything still reads it; the write is a
+    # process of its own (env), since a shell's builtin printf (bash on macOS) keeps what it could not write and flushes it later
+    ( trap '' PIPE; read -r _ < "$FAKE_DIR/holder-go"; if env printf 'late\n' >&2; then result=ok; else result=failed; fi; echo "$result" > "$FAKE_DIR/holder-wrote.tmp"; mv "$FAKE_DIR/holder-wrote.tmp" "$FAKE_DIR/holder-wrote" ) &
     echo $! > "$FAKE_DIR/holder.pid"
   elif [ -n "$FAKE_HOLD_STDERR" ]; then sleep 600 & echo $! > "$FAKE_DIR/holder.pid"; fi
   [ -n "$FAKE_AUTH_GATE" ] && read -r _ < "$FAKE_AUTH_GATE"
