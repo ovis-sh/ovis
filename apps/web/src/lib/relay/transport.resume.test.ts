@@ -28,6 +28,7 @@ import { arrayBufferToBase64, base64ToArrayBuffer } from "../../../../../package
 import { directSocketFactory, type DirectBridge, type DirectEvent, type DirectFrame } from "./directSocket.ts";
 import { HerdrSocket, markTyped } from "../ws.ts";
 import { RESUME_ANSWER_MS } from "../../../../../packages/mux/relay-resume.ts";
+import { GLOBAL_RELAY, SEOUL_RELAY } from "../../../../../packages/protocol/relay-regions.ts";
 import { LATE_INPUT_MS, RelayTransport, RETRY_FIRST_MS } from "./transport.ts";
 
 const DIRECT = "ws://192.168.1.20:7444";
@@ -153,20 +154,22 @@ class Tap {
     for (const data of this.kept[direction].splice(0)) this.deliver(direction, data);
   }
 
-  /** The network under this carrier went: both ends hear a close, and what was kept is lost. */
-  cut(): void {
+  /** The network under this carrier went (`code` 1006), or the relay closed it (another code): both ends hear a close, and what was kept is lost. */
+  cut(code = 1006): void {
     if (!this.open || this.closing) return;
     this.closing = true;
     queueMicrotask(() => {
       this.open = false;
       this.pc.onclose?.(1001, "gone");
-      this.phone.onclose?.(new CloseEvent("close", { code: 1006, reason: "" }));
+      this.phone.onclose?.(new CloseEvent("close", { code, reason: "" }));
       signal();
     });
   }
 
   private pass(direction: Direction, data: string | ArrayBuffer): void {
     if (!this.open || this.closing) return;
+    // a relay answers a race's ping itself and passes nothing of it on (relay-channel.ts pingRelay)
+    if (this.route === "relay" && direction === "toPc" && data === '{"type":"ping"}') { this.push('{"type":"pong"}'); return; }
     if (typeof data === "string") this.texts.push({ from: direction === "toPc" ? "phone" : "pc", text: data });
     else this.records[direction]++;
     const verdict = this.rule?.(direction, data) ?? "pass";
@@ -274,8 +277,10 @@ class FakePlugin implements DirectBridge {
  * not count. `routed`: the socket reaches this PC through the shell's routed transport, as the page's own PC or as a
  * second PC the page routes to. `suite`: 2 has the PC accept the hybrid suite 2 as well, as a PC with suite 2 on does.
  */
-async function setup({ direct = false, carriers = [DIRECT], plugin = false, headStart = false, wall = false, routed, suite = 1, keysReceipt = true }: {
+async function setup({ direct = false, carriers = [DIRECT], plugin = false, headStart = false, wall = false, routed, suite = 1, keysReceipt = true, relay = "wss://relay.ovis.example" }: {
   direct?: boolean; carriers?: readonly string[]; plugin?: boolean; headStart?: boolean; wall?: boolean; routed?: "own" | "second"; suite?: 1 | 2;
+  /** the offer's relay: Ovis's regional one is raced against the global one it falls back to */
+  relay?: string;
   /** the PC's bridge answers named keys with an input-result; false, an older one, whose keys a pong confirms */
   keysReceipt?: boolean;
 } = {}) {
@@ -283,7 +288,7 @@ async function setup({ direct = false, carriers = [DIRECT], plugin = false, head
   cleanup.push(() => fixture.close());
   const device = await relayDevice(fixture);
   const keys = generateKeyPair();
-  const offer: RelayOffer = { v: 1, server_id: deriveServerId(keys.publicKey), server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.ovis.example" };
+  const offer: RelayOffer = { v: 1, server_id: deriveServerId(keys.publicKey), server_public_key: exportPublicKey(keys.publicKey), relay };
   let saved: RelayDevice | undefined = { server_id: offer.server_id, device_id: device.id, private_key: device.keys.privateKey,
     public_spki: device.publicKey, label: "Phone", server_public_key: offer.server_public_key, relay: offer.relay };
   const store: RelayDeviceStore = {
@@ -346,7 +351,8 @@ async function setup({ direct = false, carriers = [DIRECT], plugin = false, head
       events: { onmessage: (data) => { if (session) session.receive(data); else early.push(data); } },
       onResume: (text) => table.request(text, transport),
     }).then((channel) => {
-      if (!channel) return;
+      // a carrier that closed before its session could start (a lane cut right after the handshake) serves nothing
+      if (!channel?.isOpen()) return;
       session = new RelaySession({
         channel, services: fixture.app.context.services, port: fixture.app.port, serverId: offer.server_id,
         serverVersion: "0.5.17", minSupportedClient: "0.4.20", routingOverhead: 0, maxWireMessageBytes: 256 * 1024, clock,
@@ -705,6 +711,203 @@ describe("E-02 through the web's RelayTransport", () => {
       await shown;
       expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
     });
+
+    /**
+     * No carrier for the first attempt (cause `relay`), then 41 s offline; the network is back, with what `prepare` sets up,
+     * for the attempt after it, which starts at the case's next await.
+     */
+    const offline41 = async (h: Harness, prepare: () => void): Promise<void> => {
+      h.network.down = true;
+      h.live.cut();
+      await until(() => paused(h), "the first attempt's pause");
+      expect(h.transport.unreached).toBe("relay");
+      h.clock.advance(41_000);
+      prepare();
+      h.network.down = false;
+    };
+
+    it("Two relays (Astra cifix4, D1): one relay of a resume's race says it has nobody for the PC and answers its ping, the other's assignment pends: pc, never relay", async () => {
+      const h = await setup({ relay: SEOUL_RELAY });
+      let away: Tap | undefined;
+      await offline41(h, () => h.plans.relay.push({ pcOnline: false, setup: (tap) => { away = tap; } }, { assigned: "manual" }));
+      await until(() => away !== undefined && h.transport.unreached === "pc", "the first relay's word on the PC");
+      expect([h.transport.route, h.transport.unreached, away!.open]).toEqual([undefined, "pc", true]);
+      h.clock.advance(4_000);
+      expect([h.transport.route, h.transport.unreached, away!.open]).toEqual([undefined, "pc", true]);
+    });
+
+    it("Direct answer (Astra cifix4, D2): the relay says it has nobody for the PC, then the PC's direct carrier assigns and takes the request, its answer held: no cause", async () => {
+      const h = await setup({ direct: true });
+      let direct: Tap | undefined;
+      await offline41(h, () => {
+        h.plans.direct.push({ assigned: "manual", setup: (tap) => { direct = tap; holdAnswer(tap); } });
+        h.plans.relay.push({ pcOnline: false, setup: (tap) => { tap.rule = (to, data) => to === "toPc" && typeof data === "string" ? "swallow" : "pass"; } });
+      });
+      await until(() => direct !== undefined && h.transport.unreached === "pc", "the relay's word on the PC and the direct socket");
+      direct!.assign();
+      await until(() => direct!.opening === "e2ee_resume", "the request on the direct carrier");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
+      h.clock.advance(4_000);
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
+    });
+
+    it("Hint at the deadline (Astra cifix4, D3): the sole relay's assignment says the PC is there, read at the attempt's deadline: no request, and no cause", async () => {
+      const h = await setup();
+      let relay: Tap | undefined;
+      await offline41(h, () => h.plans.relay.push({ assigned: "manual", pcOnline: true, setup: (tap) => { relay = tap; } }));
+      await until(() => relay !== undefined, "the relay lane's socket");
+      const deadline = (h.transport as unknown as { channel: { resume: { current: ClientResumeAttempt } } }).channel.resume.current.deadline;
+      const due = withhold(h.clock, deadline);
+      h.clock.advance(deadline - h.clock.now());
+      relay!.assign();
+      await until(() => h.transport.unreached !== "relay", "the relay's word at the deadline");
+      for (const run of due) run();
+      await until(() => paused(h), "the attempt's pause");
+      expect([h.transport.route, h.transport.unreached, relay!.textsFrom("phone")]).toEqual([undefined, undefined, []]);
+    });
+
+    /** The 4011 sequence (cifix3): 41 s offline, the PC ends the session, and its 4011 on the sole relay lane ends it for a hello. */
+    const endedBy4011 = async (h: Harness): Promise<void> => {
+      await offline41(h, () => { h.table.endAll(); h.plans.relay.push({ pcOnline: false }); });
+      await until(() => h.disconnects === 1, "the PC's 4011 and the session's end");
+    };
+    /** The fresh hello after it: the PC's handshake response passes, its protected admission traffic is held. */
+    const freshHello = async (h: Harness, pcOnline: boolean | undefined): Promise<Tap> => {
+      let fresh: Tap | undefined;
+      h.plans.relay.push({ ...pcOnline === undefined ? {} : { pcOnline }, setup: (tap) => { fresh = tap; holdProof(tap); } });
+      h.clock.advance(0);
+      await until(() => fresh?.opening === "e2ee_hello" && fresh.records.toPc > 0, "the phone's first record on the fresh carrier");
+      return fresh!;
+    };
+
+    it.each([["omitted", undefined], ["false", false]] as const)("Fresh hello after the 4011 (Astra cifix4, D4): the relay's hint %s, then the PC's handshake response: no cause", async (_hint, pcOnline) => {
+      const h = await setup();
+      await endedBy4011(h);
+      await freshHello(h, pcOnline);
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
+    });
+
+    it("Fresh hello after the window (Astra cifix4, D4): 61 s offline ends the window with cause relay, then a relay that has the PC and the PC's handshake response: no cause", async () => {
+      const h = await setup();
+      h.network.down = true;
+      h.live.cut();
+      await until(() => paused(h), "the first attempt's pause");
+      h.clock.advance(61_000);
+      await until(() => h.disconnects === 1, "the window's end");
+      expect(h.transport.unreached).toBe("relay");
+      h.network.down = false;
+      await freshHello(h, true);
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
+    });
+
+    it.each([["true", true], ["omitted", undefined], ["false", false]] as const)("Fresh socket closed before admission (Astra cifix4, D5): the relay's hint %s, the PC answered, then the socket closes: no cause at the retry pause", async (_hint, pcOnline) => {
+      const h = await setup();
+      await endedBy4011(h);
+      const fresh = await freshHello(h, pcOnline);
+      fresh.cut();
+      await until(() => !fresh.open && paused(h), "the retry pause after the close");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
+    });
+
+    it("Renew while provisional (Astra cifix4, D6): the PC answered the resume, its proof held, and renew() closes the carrier: no cause", async () => {
+      const h = await setup();
+      const shown = h.provisional();
+      await offline41(h, () => h.plans.relay.push({ setup: holdProof }));
+      await shown;
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
+      void h.transport.renew();
+      await until(() => h.disconnects === 1, "the stream renew ends");
+      expect([h.transport.route, h.transport.unreached, h.opened("e2ee_hello")]).toEqual([undefined, undefined, 1]);
+    });
+
+    /** 61 s offline end the resume window (cause relay), and the network is back for the fresh hello's race. */
+    const windowEnded = async (h: Harness): Promise<void> => {
+      h.network.down = true;
+      h.live.cut();
+      await until(() => paused(h), "the first attempt's pause");
+      h.clock.advance(61_000);
+      await until(() => h.disconnects === 1, "the window's end");
+      expect(h.transport.unreached).toBe("relay");
+      h.network.down = false;
+    };
+
+    it("Exhausted wait (Astra round 1, 3): in one fresh race the PC answers on the direct lane, which closes before admission, and the relay with nobody for the PC runs out its wait: no cause", async () => {
+      const h = await setup({ direct: true });
+      await windowEnded(h);
+      let direct: Tap | undefined;
+      let relay: Tap | undefined;
+      h.plans.direct.push({ setup: (tap) => { direct = tap; holdProof(tap); } });
+      h.plans.relay.push({ pcOnline: false, setup: (tap) => { relay = tap; tap.rule = (to) => to === "toPc" ? "swallow" : "pass"; } });
+      h.clock.advance(0);
+      await until(() => direct?.opening === "e2ee_hello" && direct.records.toPc > 0 && relay?.opening === "e2ee_hello", "the PC's answer on the direct lane, and the relay holding its socket");
+      direct!.cut();
+      await until(() => !direct!.open, "the direct lane's close");
+      // the relay ends its hold for a PC it does not have (apps/relay/core.ts OFFLINE_WAIT_MS): 1013 after pc_online false
+      relay!.cut(1013);
+      await until(() => paused(h) && !relay!.open, "the retry pause after the relay's wait");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
+    });
+
+    it("Held assignment (Astra round 1, 4): the relay says the PC is there and closes before the PC answers while a direct lane pends, which then fails: not relay", async () => {
+      const h = await setup({ direct: true });
+      await windowEnded(h);
+      let direct: Tap | undefined;
+      let relay: Tap | undefined;
+      h.plans.direct.push({ assigned: "manual", setup: (tap) => { direct = tap; } });
+      h.plans.relay.push({ pcOnline: true, setup: (tap) => { relay = tap; tap.rule = (to) => to === "toPc" ? "swallow" : "pass"; } });
+      h.clock.advance(0);
+      await until(() => direct !== undefined && relay?.opening === "e2ee_hello", "the relay's assignment while the direct lane pends");
+      relay!.cut();
+      await until(() => !relay!.open, "the relay's close");
+      direct!.cut();
+      await until(() => paused(h) && !direct!.open, "the retry pause");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
+    });
+
+    it.each([[1013, "no cause", undefined], [1008, "no cause", undefined], [1006, "relay", "relay"]] as const)("Relay refusal (Astra round 1, 4): the sole relay closes %i before it assigns the socket: %s", async (code, _said, cause) => {
+      const h = await setup();
+      await endedBy4011(h);
+      let relay: Tap | undefined;
+      h.plans.relay.push({ assigned: "manual", setup: (tap) => { relay = tap; } });
+      h.clock.advance(0);
+      await until(() => relay !== undefined, "the relay's socket");
+      relay!.cut(code);
+      await until(() => paused(h) && !relay!.open, "the retry pause");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, cause]);
+    });
+
+    it("Fresh race (Astra round 1, 4): one raced relay has nobody for the PC, the other is unreachable, and the fallback to it fails before it assigns: pc, not relay", async () => {
+      const h = await setup({ relay: SEOUL_RELAY });
+      await windowEnded(h);
+      const before = h.taps.length;
+      h.plans.relay.push({ pcOnline: false }, { refuse: true }, { refuse: true });
+      h.clock.advance(0);
+      await until(() => paused(h) && h.taps.length === before + 3 && h.taps.slice(before).every((tap) => !tap.open), "the race, its fallback, and the retry pause");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, "pc"]);
+    });
+
+    it("Fresh race refusal (Astra round 1, 4): one raced relay refuses 1013 before it assigns, the other is unreachable, so the race finds no relay: no cause, not relay", async () => {
+      const h = await setup({ relay: SEOUL_RELAY });
+      await windowEnded(h);
+      const before = h.taps.length;
+      let refusing: Tap | undefined;
+      h.plans.relay.push({ assigned: "manual", setup: (tap) => { refusing = tap; } }, { refuse: true });
+      h.clock.advance(0);
+      await until(() => refusing !== undefined && h.taps.length === before + 2, "both raced relays' sockets");
+      refusing!.cut(1013);
+      await until(() => paused(h) && h.taps.slice(before).every((tap) => !tap.open), "the race's end and the retry pause");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
+    });
+  });
+
+  it("Resumed relay (#6122 E-12, D7): a resume the other raced relay carried makes that relay the transport's", async () => {
+    const h = await setup({ relay: SEOUL_RELAY });
+    const relay = (): string => (h.transport as unknown as { relay: string }).relay;
+    expect(relay()).toBe(SEOUL_RELAY);
+    h.plans.relay.push({ refuse: true }, {});
+    h.live.cut();
+    await h.resumed();
+    expect([h.transport.route, relay(), h.opened("e2ee_hello"), h.disconnects]).toEqual(["relay", GLOBAL_RELAY, 1, 0]);
   });
 
   describe("Late actions (B2)", () => {

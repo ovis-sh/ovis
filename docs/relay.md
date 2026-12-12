@@ -162,6 +162,10 @@ connection:
 | The phone left suite 2 out by its own choice | nothing | unchanged |
 | Anything else | nothing | the stronger of the two |
 
+The app keeps this history in best-effort order. When a write of it fails, two tabs save the same
+PC, or the app restarts before it retries, a later connection's record or notice can be lost, or an
+earlier one kept (issue #6502). It never refuses or downgrades a connection.
+
 **The notice** is one line in the page under the header, with an **OK** button. It doesn't cover
 the terminal or the composer, and it takes no focus. Only **OK** uses a notice up. The full sentence
 is in its alert and tooltip. For an older PC, OK hides the line for that connection only and saves
@@ -1070,7 +1074,11 @@ arrive, leaves the PC holding the session until its deadline or one of the ends 
 reload send nothing either; the PC holds those sessions for the window too, and the limit of 4
 sessions per device bounds how many. A suspended session keeps its place in the PC's session table and gives way before any live one is refused. Revoking the
 device, a role change, a link to another key or stopping the relay ends a suspended session at once,
-and a later resume gets `4011`.
+and a later resume gets `4011`. Turning direct connections off ends every session whose last confirmed carrier was a direct one, one a
+resume moved there and one held since that carrier was lost included: the PC drops its resume state before
+it closes anything, so a later resume over the relay gets `4011`. A session a resume had already moved to
+the relay stays. A session a resume moved to another route counts there
+and is shown on that route.
 
 **A pane that kept printing.** While a device is away its terminal sockets are marked away, so it
 never pauses a pane another viewer is watching. The pane arrives after the resume with no repaint
@@ -1668,7 +1676,8 @@ plugin; a browser stays on the relay.
   carriers in (used, one replaces its own oldest), three past every place for each such device at most, so another
   device's unused carriers never keep it from replacing its own sessions. Peers outside private IPv4 are refused before upgrade, and on the Tailscale address
   every peer outside Tailscale's range (each listener takes only its own network's peers). Removing a device, stopping
-  the relay, resetting its identity or turning direct connections off ends them.
+  the relay, resetting its identity or turning direct connections off ends them, and none is kept for a resume
+  ([Resuming a session](#resuming-a-session)); this covers a session a resume moved onto a direct carrier, and one held since its direct carrier was lost, too.
 - **The app moves on its own.** An app with a socket for it (`RelayTransport` `directSocket`)
   tries the PC's direct carriers first, two at a time (the plugins open no more), its first LAN and its
   Tailscale one first, all within 1.5 s, whenever it connects or

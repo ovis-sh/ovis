@@ -4,7 +4,7 @@
   "apps/host/core/terminals.ts#detach": "8f91cbdcbd42e2b08127b82b30094d8a13ba5892ab6d374f68134a952b972e2b",
   "apps/host/core/terminals.ts#closeAttachment": "534cb63f1813a04b0357b7cc7e0d825ff46274eaa70b9c8f431ba1183275ea6d",
   "apps/host/core/terminals.ts#dropOutput": "9d03a0c45de04831be52053eece26b9068d4f1fabb9683e0e3466e988918e934",
-  "apps/host/core/terminals.ts#reconcileOutput": "ca8583df6dd5d5bf34b6d0e545a810fbfd749928fd03e8bcb46783f6fbba751d",
+  "apps/host/core/terminals.ts#reconcileOutput": "38f32412dc1d1f4f557504019906501303d8fa792201b51fbcae894256a56c9a",
   "apps/host/core/terminals.ts#sendOutput": "85bf093c7ae88dfe5cc248ce0e40d5ec3c6685dd5a573b99e030432a0cfa90e5",
   "apps/host/core/terminals.ts#requestRepaint": "fdee7b681b24811cc26682f431829954b9851f1de1731539e8e51053ff83b35d",
   "apps/host/core/terminals.ts#drivePty": "c4176a26785e8eba6fbb20697a11a0b01e877c31ebb3247a2d722ff0497e0a79",

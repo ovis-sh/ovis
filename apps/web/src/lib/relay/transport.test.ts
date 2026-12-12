@@ -641,7 +641,7 @@ it("tries again a second after each attempt the relay held waiting for a PC that
   expect(f.fatal).toEqual([]);
 });
 
-it("says the relay is waiting for the PC even when assigned omits pc_online", async () => {
+it("says pc once a relay whose assigned omits pc_online held the attempt for the PC's whole wait, and no cause while it waits (an accurate unknown, as a resume tells it)", async () => {
   const f = await fixture({ dispatch: async () => Response.json({ ok: true }) });
   expect(f.transport.unreached).toBeUndefined();
   f.attempts.failures = 1;
@@ -654,7 +654,8 @@ it("says the relay is waiting for the PC even when assigned omits pc_online", as
   f.clock.advance(2 * RETRY_FIRST_MS);
   const held = f.transport.connect();
   await bounded(f.attempts.held.promise);
-  expect(f.transport.unreached).toBe("pc");
+  // the relay answered, which contradicts relay, and said nothing of the PC
+  expect(f.transport.unreached).toBeUndefined();
   f.attempts.stuck[0]!(new RelayPcOfflineError());
   await expect(held).rejects.toBeInstanceOf(RelayPcOfflineError);
   expect(f.transport.unreached).toBe("pc");

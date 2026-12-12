@@ -121,9 +121,14 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     return client.data.away !== true || clients === 1;
   }
 
+  /** The latest reconcile of each attachment: one that ends a client runs another inside it, whose verdict is the newer one. */
+  const reconciling = new WeakMap<PaneAttachment, object>();
+
   function reconcileOutput(paneId: string): void {
     const attachment = attachments.get(paneId);
     if (!attachment?.process) return;
+    const pass = {};
+    reconciling.set(attachment, pass);
     let paused = false;
     for (const client of attachment.clients) {
       const window = client.data.output.get(paneId);
@@ -152,7 +157,8 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
         paused = true;
       }
     }
-    if (attachments.get(paneId) !== attachment) return;
+    // a client ended above left the pane through detach, which reconciled the rest of its clients without it: that verdict stands
+    if (attachments.get(paneId) !== attachment || reconciling.get(attachment) !== pass) return;
     const stream = attachment.kind === "mirror" ? attachment.fit?.lease?.session : undefined;
     if (paused) { attachment.process.pause(); stream?.pause(); }
     else { attachment.process.resume(); stream?.resume(); }
