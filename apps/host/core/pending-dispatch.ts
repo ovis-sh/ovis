@@ -22,6 +22,7 @@ import type { PiReceiptCapacity, PiDeliveryAnchor, PiReceiptReservation } from "
 import type { CodexDeliveries, CodexDeliveryAnchor } from "../agents/codex/codex-delivery.ts";
 import { WINDOWS_CTRL_ENTER } from "../../../packages/protocol/herdr-input.ts";
 import { interruptCodexSteering } from "../agents/codex/codex-steering.ts";
+import { agyDeliveryAccepted, captureAgyDelivery } from "../agents/agy/agy-delivery.ts";
 import { startOpenCodeWatch, openCodeSkillsToType, type OpenCodeWatch, skillsNotAttached } from "../panes/opencode-native.ts";
 import { herdrSkillAttachIo, type PromptPiece, type SkillAttachIo, typeWithSkills } from "../agents/opencode/opencode-skill-attach.ts";
 import type { createPendingDelivery, PendingItem, PendingLease, PendingOwner, SubmitReply } from "./pending.ts";
@@ -301,7 +302,9 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
       // Status is deliberately not evidence: Pi can report idle/done while its TUI is staging an automatic-compaction input.
       const beforeCapturePid = beforeEnter.identity.processPid;
       const piAnchor = piTracked ? await preparePiReceipt(paneId, beforeEnter.identity).catch(() => null) : undefined;
-      if (piAnchor !== undefined) {
+      const agyTracked = interruptWorkingCodex && beforeEnter.identity.agent === "agy" && beforeEnter.working;
+      const agyAnchor = agyTracked ? await captureAgyDelivery(beforeEnter.pane) : null;
+      if (piAnchor !== undefined || agyTracked) {
         enterMark = pending.mark(paneId);
         beforeEnter = await pendingContext(owner, paneId, lease, identity, true, agentOnly).catch(enterRefused);
         if (automatic && (beforeEnter.working || queueHeld(paneId, false))) enterRefused(new HerdrError("pending_wait", "The agent started another turn before this queued message could be committed"));
@@ -367,6 +370,7 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
         try { recordPiTyped(owner, paneId, requestId, receiptText, beforeEnter.identity, piAnchor, piReservation, piTemplate); } catch {}
       }
       let statusAtRead = pending.current(paneId);
+      let steeringPane = beforeEnter.pane;
       const steeringOutcome = await interruptCodexSteering(interruptWorkingCodex, closeMention(text), { agent: beforeEnter.identity.agent, working: beforeEnter.working, screen: beforeEnter.screen }, {
         read: async () => {
           const status = pending.current(paneId);
@@ -374,8 +378,14 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
           // no key into a masked prompt that came up during the read's last process check
           await noMaskedPrompt(paneId, lease.sighting.facts().cols, identity);
           statusAtRead = status;
+          steeringPane = current.pane;
           return { agent: current.identity.agent, working: current.working, screen: current.screen };
         },
+        accepted: agyAnchor ? async () => {
+          const accepted = await agyDeliveryAccepted(steeringPane, agyAnchor, closeMention(sent));
+          authorizePending(owner, paneId, lease);
+          return accepted;
+        } : undefined,
         restarting: () => committing(true, true),
         // herdr has no compare-and-send: the screen can change between this read and the write, so the
         // write is refused when the lease, the deadline or the pane's status moved meanwhile
