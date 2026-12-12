@@ -180,7 +180,17 @@ that could be guessed at a line editor's prompt asks for the lease, and a guess 
 is held, at a prompt drawn after any key that went unguessed. Keys renew it once half its time went, one request at a
 time, and a pause of a second gives it back. A revoke is acked, and a lease the page ends is given back, only after a
 frame without the guesses was drawn. Page hidden, frozen or hidden away, a clock jump, the connection lost or replaced,
-and another pane shown end the permission at once. Output stamped `foreign` (known) ends the guesses as it arrives.
+and another pane shown end the permission at once.
+
+Stamps only end guesses, and which stamp ends them follows what it says. A known `foreign` stamp ends the guess line as
+its frame arrives. An `unknown` stamp alone ends nothing while the lease holds: the server stamps `unknown` whenever no
+other writer was recorded in the range, the holder's own echo included (`InputLedger.stamp`), and under the lease no
+other Ovis writer's bytes go in before the guesses are erased, so the lease, not the stamp, is the proof. The other
+cases `unknown` covers end the line through their own signals: a replay carries `replay: true` and ends it at receipt;
+an attach that restarts sends `lease-end` (`ended`), then `input-ready` false, and its first paint comes on a new
+stream; a reconnect is a new connection with no lease; and for a pane whose ledger record is missing or evicted, every
+Ovis write is still held at the gate while the lease holds (and the fence covers a predecessor's grants). This amends the design's rule that any `foreign` or
+`unknown` frame ends a line, which would end every line at its own first echo.
 
 The guarantee lives at the write gate, the ledger's hand-off. A sink gets its admission from the hand-off before its
 bytes go (`enter` now, or `admit`, which waits), and only that admission records the write in the ledger. While a
@@ -248,7 +258,11 @@ reads as unsupported. The lease covers Ovis's own writers only; the writers belo
 Writers that talk to hc or herdr directly are not in the ledger: herdr's own window, `hc attach`,
 `hc send` from an agent or a script, and the Ovis TUI (`apps/tui`), which writes to its own hc
 channel, its terminal's automatic replies included. hc does not report another client's input, so
-their writes reach a page's stamps as nothing.
+their writes reach a page's stamps as nothing. Nor does it report who is attached: its terminal record
+(`packages/hc/hc-api.generated.ts` `Terminal`), an attach's answer (`AttachResult`) and an events subscription
+(`SubscribeResult`) list no viewers, and `HolderInfo` is the core lock's holder, not a terminal's. So the PC cannot
+withhold a typing lease while another hc client is attached. A guess such a write contradicts is erased by the frame
+that shows the write (a cell the cursor passed shows something else); it is drawn only, and nothing is typed for it.
 
 ## Native input methods
 

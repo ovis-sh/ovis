@@ -48,6 +48,45 @@ describe("typing drawn ahead of its echo under the PC's typing lease", () => {
     expect(shown()).toEqual([]);
   });
 
+  it("output stamped unknown (no other writer recorded, the holder's own echo) ends nothing while the lease holds: the lease is the proof", async () => {
+    const { term, ws, shown } = await leasedLine();
+    await act(async () => { ws.receive({ type: "pty-data", pane_id: PANE, data: "x", writes: { through: 4, foreign: true, unknown: true } }); });
+    await new Promise<void>((resolve) => term.write("", resolve));
+    term.input("y");
+    flushRaf();
+    expect(shown()).toEqual(["y"]);
+  });
+
+  it("a replay (the attach's screen sent again) ends the epoch as it arrives, before it is parsed", async () => {
+    const { ws, shown } = await leasedLine();
+    await act(async () => { ws.receive({ type: "pty-data", pane_id: PANE, data: "x", replay: true, writes: { through: 4, foreign: true, unknown: true } }); });
+    flushRaf();
+    expect(shown()).toEqual([]);
+  });
+
+  // an attach restarting: the PC ends the lease (terminal-process.ts endPane), then takes input away
+  for (const signal of [
+    { type: "lease-end", pane_id: PANE, seq: 1, reason: "ended" },
+    { type: "input-ready", pane_id: PANE, ready: false },
+  ]) {
+    it(`an attach restarting ends the epoch at its ${signal.type} signal`, async () => {
+      const { ws, shown } = await leasedLine();
+      await act(async () => { ws.receive(signal); });
+      flushRaf();
+      expect(shown()).toEqual([]);
+    });
+  }
+
+  it("a write the PC never saw (hc-direct) that contradicts a guess is corrected by the frame that shows it, and nothing is typed for it", async () => {
+    const { term, ws, shown } = await leasedLine();
+    const typed = ws.sent.filter((frame) => frame.type === "input").length;
+    await act(async () => { ws.receive({ type: "pty-data", pane_id: PANE, data: "Q", writes: { through: 4, foreign: true, unknown: true } }); });
+    await new Promise<void>((resolve) => term.write("", resolve));
+    flushRaf();
+    expect([shown(), (term.element!.querySelectorAll(".ghostty-row")[1]?.textContent ?? "").trimEnd()]).toEqual([[], "$ sQ"]);
+    expect(ws.sent.filter((frame) => frame.type === "input").length).toBe(typed);
+  });
+
   it("a page frozen drops the lease: the next frame erases, and the lease goes back after it", async () => {
     const { shown, leaseFrames } = await leasedLine();
     document.dispatchEvent(new Event("freeze"));
