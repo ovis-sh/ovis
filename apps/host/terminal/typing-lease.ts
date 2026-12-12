@@ -194,6 +194,15 @@ export class TypingLeases {
   }
 
   /**
+   * Bytes reached the pane without passing this gate (an Ovis TUI's write whose admission went unanswered): its outcome
+   * is unknown until a fresh attach. Its holder is told at once (its guesses end) and never renewed, and no lease is granted.
+   */
+  unknown(paneId: string): void {
+    this.gate(paneId).unsure = true;
+    this.retireHolder(paneId);
+  }
+
+  /**
    * A fresh attach of the pane is ready: what an earlier write of unknown outcome might still do no longer counts. Not
    * while an Ovis TUI's write is admitted here: the TUI writes on an hc channel of its own, which this attach did not replace.
    */

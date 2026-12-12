@@ -14,8 +14,10 @@
  *
  * What the server answers decides the rest. A setup the gate does not cover (no server listening, another core, plain
  * herdr, a server that wants a token, a refusal) leaves the batch ungated, as hc-direct writers are (docs/terminal-input.md).
- * An answer that never came (`no_answer`, a server error) may hide an admission still waiting at the server, so its batch
- * is never typed: it is dropped, and the owner is told (`failed`).
+ * An answer that never came (`no_answer`, a server error, or one too late twice) still sends the batch, at once, in
+ * order and only once: the user's keys are never dropped (the lead's call on #6527). The server is told, best effort
+ * (`reportDirect`), so one that hears it leaves that pane unknown (no typing lease there until a fresh attach, and a
+ * browser's guesses on it end), and the owner is told (`failed`, `ungated`).
  */
 import type { Channel } from "../../../packages/hc/connection.ts";
 import type { OvisServer } from "./ovis-server.ts";
@@ -26,8 +28,8 @@ export type InputOp =
   | { readonly kind: "focus"; readonly focused: boolean }
   | { readonly kind: "resize"; readonly cols: number; readonly rows: number };
 
-/** Why accepted input did not reach a pane: the server never answered for it, or its line went before the core had it. */
-export type InputLoss = "unanswered" | "lost";
+/** What went wrong with accepted input: it was sent without the gate (no answer came), or its line went before the core had it. */
+export type InputLoss = "ungated" | "lost";
 
 /** One attach's input, in the order sent; `close` is its last op. */
 export interface Outbox {
@@ -61,11 +63,11 @@ export const UNGATED: WriteGate = {
   }),
 };
 
-/** The answers that may hide an admission still open at the server: never typed around. */
+/** The answers that may hide an admission still open at the server: the batch goes ungated and the pane is reported unknown. */
 const unanswered = (code: string): boolean => code === "no_answer" || /^http_5\d\d$/.test(code);
 
 export interface GateOptions {
-  readonly server: Pick<OvisServer, "admitWrite" | "written">;
+  readonly server: Pick<OvisServer, "admitWrite" | "written" | "reportDirect">;
   /** the id of the core the screen's link is on */
   readonly core: () => Promise<string>;
   /** the loop's clock, in ms */
@@ -95,19 +97,27 @@ export function writeGate(options: GateOptions): WriteGate {
         if (queue.splice(0).length > 0) failed(terminal, loss);
       };
 
+      /** Sends what waits now, at once, in order: no answer came for it. The server is told the pane is unknown. */
+      const unadmitted = (id: string) => {
+        if (over) return drop("lost");
+        for (const op of queue.splice(0)) apply(channel, op);
+        void server.reportDirect(terminal, id, screen);
+        failed(terminal, "ungated");
+      };
+
       /** One batch: admitted, handed and confirmed, or ungated, or dropped. A late answer is given back and asked again, once. */
       const batch = async (): Promise<void> => {
+        let id: string;
+        try {
+          id = await core();
+        } catch {
+          return drop("lost");
+        }
         for (let asked = 0; asked < 2; asked++) {
-          let id: string;
-          try {
-            id = await core();
-          } catch {
-            return drop("lost");
-          }
           const sentAt = now();
           const answer = await server.admitWrite(terminal, id, screen);
           if (!answer.ok) {
-            if (unanswered(answer.code)) return drop("unanswered");
+            if (unanswered(answer.code)) return unadmitted(id);
             if (!over) for (const op of queue.splice(0)) apply(channel, op);
             return;
           }
@@ -126,7 +136,7 @@ export function writeGate(options: GateOptions): WriteGate {
           if (!confirmed) failed(terminal, "lost");
           return;
         }
-        drop("unanswered");
+        unadmitted(id);
       };
 
       const drain = async (): Promise<void> => {

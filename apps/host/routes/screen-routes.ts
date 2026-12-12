@@ -6,6 +6,8 @@ import { SCREEN_WRITE_TTL_MS, type ScreenOutcome, screenWrites, type ScreenWrite
 
 export const SCREEN_WRITE_PATH = "/api/screen/write";
 export const SCREEN_WRITTEN_PATH = "/api/screen/written";
+export const SCREEN_DIRECT_PATH = "/api/screen/direct";
+const SCREEN_PATHS: readonly string[] = [SCREEN_WRITE_PATH, SCREEN_WRITTEN_PATH, SCREEN_DIRECT_PATH];
 
 export interface ScreenRouteDeps {
   readonly writes: ScreenWrites;
@@ -22,12 +24,13 @@ const refuse = (code: string, message: string, status: number): Response => json
 
 /**
  * An Ovis TUI's writes at this PC's write gate (screen-writes.ts): `write` waits until the pane's gate admits the
- * screen's write and answers its ticket, `written` ends it once the screen handed its bytes to its own hc channel. Only
+ * screen's write and answers its ticket, `written` ends it once the screen handed its bytes to its own hc channel, and
+ * `direct` says the screen typed without an admission (its answer never came), which leaves the pane unknown. Only
  * this PC's own window may ask (a TUI reaches its PC over loopback), and only for the core this server serves: a pane of
  * another core has another gate.
  */
 export async function handleScreenRequest(request: Request, pathname: string, ownWindow: boolean, deps: ScreenRouteDeps = { writes: screenWrites, core: servedCore }): Promise<Response | null> {
-  if (pathname !== SCREEN_WRITE_PATH && pathname !== SCREEN_WRITTEN_PATH) return null;
+  if (!SCREEN_PATHS.includes(pathname)) return null;
   setRequestRoute(pathname);
   if (request.method !== "POST") return refuse("method_not_allowed", "use POST", 405);
   if (!ownWindow || !sameOrigin(request)) return refuse("local_required", "Only a screen on this PC writes through its gate.", 403);
@@ -46,5 +49,9 @@ export async function handleScreenRequest(request: Request, pathname: string, ow
     return badRequest("invalid_params", "terminal, core and screen are required");
   }
   if (await deps.core() !== core) return refuse("core_not_served", "This server does not serve that core.", 409);
+  if (pathname === SCREEN_DIRECT_PATH) {
+    deps.writes.direct(terminal);
+    return jsonResponse({ ok: true }, 200, { "cache-control": "no-store" });
+  }
   return jsonResponse({ ticket: await deps.writes.admit(terminal, screen, core), ttl_ms: SCREEN_WRITE_TTL_MS }, 200, { "cache-control": "no-store" });
 }

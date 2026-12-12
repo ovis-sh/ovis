@@ -36,8 +36,11 @@ afterEach(async () => {
   for (const stage of stages.splice(0)) await stage.close();
 });
 
-/** A screen and a server on one fake core, a browser holding the pane's typing lease. */
-async function wired() {
+/**
+ * A screen and a server on one fake core, a browser holding the pane's typing lease. `stall`: every admission the screen
+ * asks for times out on its way (the server never sees it); its other requests reach the server.
+ */
+async function wired(stall = false) {
   const core = new FakeHcCore();
   const stage = new Stage(core);
   stages.push(stage);
@@ -48,7 +51,7 @@ async function wired() {
   const handOff = ledger.handOff.bind(ledger);
   const writers: Writer[] = [];
   ledger.handOff = (paneId, writer) => { writers.push(writer); return handOff(paneId, writer); };
-  const writes = new ScreenWrites(ledger, clock);
+  const writes = new ScreenWrites(ledger, clock, leases);
   const outcomes: ScreenOutcome[] = [];
   const settledOutcome: (() => void)[] = [];
   const written = writes.written.bind(writes);
@@ -60,7 +63,11 @@ async function wired() {
   };
   // the server's own line to the same core names it as the screen's does
   const deps = { writes, core: async () => (await screen.link.hello()).core.id };
-  const server = ovisServer("http://127.0.0.1:7421", async (url, init) => (await handleScreenRequest(new Request(url, init), new URL(url).pathname, true, deps))!);
+  const server = ovisServer("http://127.0.0.1:7421", async (url, init) => {
+    const path = new URL(url).pathname;
+    if (stall && path === "/api/screen/write") throw new DOMException("The operation timed out.", "TimeoutError");
+    return (await handleScreenRequest(new Request(url, init), path, true, deps))!;
+  });
   const screen = await stage.screen({ gate: writeGate({
     server, core: async () => (await screen.link.hello()).core.id, now: () => stage.clock.now, screen: "s1",
     online: () => screen.link.state.kind === "Online", barrier: () => screen.link.call("machine.list", {}).then(() => true, () => false), failed: () => {},
@@ -71,15 +78,19 @@ async function wired() {
   const frames: LeaseServerFrame[] = [];
   let revoked: () => void = () => {};
   const revoke = new Promise<void>((go) => { revoked = go; });
-  leases.request(t, "browser", (frame) => {
+  let endedLease: () => void = () => {};
+  const leaseEnded = new Promise<void>((go) => { endedLease = go; });
+  const browser = (frame: LeaseServerFrame) => {
     frames.push(frame);
     if (frame.type === "lease-revoke") revoked();
-  });
+    if (frame.type === "lease-end") endedLease();
+  };
+  leases.request(t, "browser", browser);
   const grant = frames[0];
   if (grant?.type !== "lease-grant") throw new Error(`the browser was not granted: ${JSON.stringify(grant)}`);
   /** settles once the screen told the server how its write ended */
   const ended = () => new Promise<void>((go) => settledOutcome.push(go));
-  return { core, stage, screen, t, clock, leases, ledger, writers, outcomes, revoke, seq: grant.seq, ended };
+  return { core, stage, screen, t, clock, leases, ledger, writers, outcomes, revoke, seq: grant.seq, ended, frames, leaseEnded, browser };
 }
 
 describe("the Ovis TUI's writes at the PC's write gate, wired end to end", () => {
@@ -112,5 +123,19 @@ describe("the Ovis TUI's writes at the PC's write gate, wired end to end", () =>
     await done;
     await stage.settle();
     expect([screen.sent(t), writers, outcomes]).toEqual([["DATA 78"], [screenWriter("s1")], ["handed"]]);
+  });
+
+  it("an admission whose answer never came: the keys reach the core once, in order, and the pane is unknown: the browser's guesses end, no renewal, no grant", async () => {
+    const { stage, screen, t, clock, leases, frames, leaseEnded, browser, seq } = await wired(true);
+    expect(screen.type("ab")).toEqual([{ sent: true }, { sent: true }]);
+    await leaseEnded;
+    await stage.settle();
+    // the frame a browser ends its epoch on, erasing every guess (apps/web/src/lib/useTerminalMount.lease.test.ts)
+    expect([screen.sent(t), frames.at(-1)]).toEqual([["DATA 61", "DATA 62"], { type: "lease-end", pane_id: t, seq, reason: "ended" }]);
+    leases.request(t, "browser", browser);
+    clock.advance(LEASE_TTL_MS + LEASE_MARGIN_MS);
+    const other: LeaseServerFrame[] = [];
+    leases.request(t, "other", (frame) => other.push(frame));
+    expect([frames.at(-1), other]).toEqual([{ type: "lease-end", pane_id: t, reason: "refused" }, [{ type: "lease-end", pane_id: t, reason: "refused" }]]);
   });
 });

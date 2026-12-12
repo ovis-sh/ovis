@@ -290,8 +290,13 @@ admission is open. Only this PC's own window is admitted, and only for the core 
 What the TUI does without an admission depends on why. A setup the gate does not cover (no server listening, another
 core, plain herdr, a server that wants a token, a refusal) leaves the batch ungated, asked again for the next one:
 that TUI is a direct hc writer, the residual risk above. An answer that never came (the request timed out, a server
-error) may hide an admission still waiting, so that batch is dropped, never typed, and the screen says so
-(`input_unanswered`); a line that went before the core had a batch is `input_lost`. Two residuals stay, as with the
+error, or one too late twice) never costs the user's keys (the lead's call on #6527): the batch goes at once, in order,
+only once, and the screen says so (`input_ungated`: input sent without the gate). The TUI then tells the server, best
+effort and checked as an admission is (this PC's own window, the core it serves), with `POST /api/screen/direct`; a
+server that hears it leaves the pane unknown (`TypingLeases.unknown`): its lease holder is told `lease-end ended` at
+once, so a browser's guesses there end, and no lease is granted or renewed until a fresh attach. An admission the
+server did give for that batch still ends at its own bound. A server that never hears the TUI's report is the
+uncovered-writer residual above. A line that went before the core had a batch is `input_lost`. Two residuals stay, as with the
 lease: a TUI stopped between its expiry check and the socket write, and hc reading the TUI's line more than
 `LEASE_MARGIN_MS` late. `apps/host/conventions.test.ts` refuses a TUI channel write, focus or resize outside the gate.
 

@@ -511,6 +511,22 @@ describe("an Ovis TUI's writes at the gate (screen-writes.ts)", () => {
     expect(hold("c")).toBeGreaterThan(0);
   });
 
+  test("a TUI that typed without an admission (no answer came) leaves the pane unknown: its holder's guesses end at once, no renewal or grant until a fresh attach", () => {
+    const { gate, time, told, tell, hold } = leases();
+    const writes = new ScreenWrites(new InputLedger(gate), time.clock, gate);
+    const seq = hold("b");
+    writes.direct("p");
+    // the frame a browser ends its epoch on, erasing every guess (apps/web/src/lib/useTerminalMount.lease.test.ts)
+    expect(told("b").at(-1)).toEqual({ type: "lease-end", pane_id: "p", seq, reason: "ended" });
+    gate.request("p", "b", tell("b"));
+    expect(told("b").at(-1)).toMatchObject({ type: "lease-end", reason: "refused" });
+    time.advance(SURELY_OVER);
+    gate.request("p", "c", tell("c"));
+    expect(told("c").at(-1)).toMatchObject({ type: "lease-end", reason: "refused" });
+    gate.fresh("p");
+    expect(hold("c")).toBeGreaterThan(0);
+  });
+
   test("a ticket settles only its own admission: not another screen's or core's, not across a server restart on the same address", async () => {
     const { gate, time, told, tell } = leases();
     const ledger = new InputLedger(gate);

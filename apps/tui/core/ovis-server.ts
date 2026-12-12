@@ -30,6 +30,8 @@ export interface OvisServer {
   admitWrite(terminal: string, core: string, screen: string): Promise<ServerAnswer<{ readonly ticket: string; readonly ttlMs: number }>>;
   /** how the write `ticket` of `screen` on `core` ended: its bytes handed (the core has them), never sent, or of unknown outcome */
   written(ticket: string, core: string, screen: string, outcome: WriteOutcome): Promise<ServerAnswer<true>>;
+  /** `screen` typed into `terminal` of core `core` without an admission, its answer never having come: the PC leaves that pane unknown */
+  reportDirect(terminal: string, core: string, screen: string): Promise<ServerAnswer<true>>;
 }
 
 export type WriteOutcome = "handed" | "unused" | "lost";
@@ -93,7 +95,7 @@ export function ovisServer(
   };
   const text = (value: unknown): string | null => typeof value === "string" ? value : null;
   const worktree = (route: "create" | "remove") => `/api/worktree/${route}-checked`;
-  const gate = (step: "write" | "written") => `/api/screen/${step}`;
+  const gate = (step: "write" | "written" | "direct") => `/api/screen/${step}`;
   return {
     // the create route's answer names the workspace, its pane, the checkout and the branch asked for
     createWorktree: (workspace, branch, target) => call(worktree("create"), { workspace_id: workspace, branch, expected_core: target?.core, expected_repo: target?.repository }, (value) => {
@@ -110,5 +112,6 @@ export function ovisServer(
       return ticket === null || typeof ttlMs !== "number" || !(ttlMs > 0) ? null : { ticket, ttlMs };
     }, WRITE_MS),
     written: (ticket, core, screen, outcome) => call(gate("written"), { ticket, core, screen, outcome }, (value) => value["ok"] === true ? true as const : null, WRITE_MS),
+    reportDirect: (terminal, core, screen) => call(gate("direct"), { terminal, core, screen }, (value) => value["ok"] === true ? true as const : null, WRITE_MS),
   };
 }

@@ -26,6 +26,11 @@ function heldServer() {
       heard();
       return { ok: true, value: true };
     },
+    reportDirect: async (terminal: string, core: string, screen: string): Promise<ServerAnswer<true>> => {
+      told.push(`direct ${terminal} ${core} ${screen}`);
+      heard();
+      return { ok: true, value: true };
+    },
   };
   /** settles once `met` holds, checked at each word the gate says to the server (an admission asked, a write told as ended) */
   const when = (met: () => boolean) => new Promise<void>((go) => { if (met()) go(); else waiting.push({ met, go }); });
@@ -80,6 +85,7 @@ describe("an attach's outbox at the PC's write gate", () => {
     const server = {
       admitWrite: async (terminal: string): Promise<Admission> => { asked.push(terminal); return { ok: false, code: "core_not_served", message: "" }; },
       written: async (): Promise<ServerAnswer<true>> => ({ ok: true, value: true }),
+      reportDirect: async (): Promise<ServerAnswer<true>> => ({ ok: true, value: true }),
     };
     const { gate: g, losses } = gate(server);
     const { channel, got } = recordingChannel();
@@ -92,16 +98,17 @@ describe("an attach's outbox at the PC's write gate", () => {
     expect([got, asked, losses]).toEqual([["data a", "close"], ["t1", "t1"], []]);
   });
 
-  it("an answer that never came (a stalled request) types nothing: the ops are dropped, the owner told, and the next op asks again", async () => {
+  it("an answer that never came (a stalled request) still sends the keys at once, in order, exactly once; the pane is reported unknown and the owner told", async () => {
     const { asked, told, server, when } = heldServer();
     const { gate: g, losses } = gate(server);
     const { channel, got } = recordingChannel();
     const outbox = g.outbox("t1", channel);
     outbox.send({ kind: "data", bytes: "a" });
     await when(() => asked.length === 1);
+    outbox.send({ kind: "data", bytes: "b" });
     asked[0]!.answer({ ok: false, code: "no_answer", message: "" });
     await outbox.close();
-    expect([got, losses, told]).toEqual([["close"], ["t1 unanswered"], []]);
+    expect([got, losses, told]).toEqual([["data a", "data b", "close"], ["t1 ungated"], ["direct t1 c1 s1"]]);
     const again = g.outbox("t1", recordingChannel().channel);
     again.send({ kind: "data", bytes: "b" });
     await when(() => asked.length === 2);

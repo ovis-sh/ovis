@@ -1,6 +1,6 @@
 import { handOverHeld } from "../herdr/channel.ts";
 import { inputLedger, type InputLedger, screenWriter } from "./input-ledger.ts";
-import { LEASE_MARGIN_MS, type LeaseClock, realClock } from "./typing-lease.ts";
+import { LEASE_MARGIN_MS, type LeaseClock, realClock, typingLeases, type TypingLeases } from "./typing-lease.ts";
 
 /**
  * An admission's life, told to the screen, which counts it from when it asked (before this server admitted it), so the
@@ -35,7 +35,11 @@ interface Open {
 export class ScreenWrites {
   private readonly open = new Map<string, Open>();
 
-  constructor(private readonly ledger: InputLedger = inputLedger, private readonly clock: Pick<LeaseClock, "after"> = realClock) {}
+  constructor(
+    private readonly ledger: InputLedger = inputLedger,
+    private readonly clock: Pick<LeaseClock, "after"> = realClock,
+    private readonly leases: TypingLeases = typingLeases,
+  ) {}
 
   /** Resolves with the write's ticket once it was admitted and told as begun: the screen may hand its bytes from then. */
   admit(paneId: string, screen: string, core: string): Promise<string> {
@@ -71,6 +75,15 @@ export class ScreenWrites {
     opened.end(outcome);
     await opened.ended;
     return true;
+  }
+
+  /**
+   * The screen typed into `paneId` without an admission, its answer never having come (the lead's call on #6527: keys
+   * are never dropped): the pane's outcome is unknown until a fresh attach (TypingLeases.unknown). A server that never
+   * hears this is the uncovered-writer residual (docs/terminal-input.md).
+   */
+  direct(paneId: string): void {
+    this.leases.unknown(paneId);
   }
 }
 
