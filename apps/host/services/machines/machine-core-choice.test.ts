@@ -523,12 +523,12 @@ it.skipIf(process.platform === "win32")("keeps why a chosen Ovis gave no channel
   const direct = new SshConnection({ destination: "pc" }, join(dir, "direct"), undefined, false, false);
   afterwards(() => direct.close());
   await direct.start();
-  const realForward = SshConnection.prototype.forward;
+  const directForward = direct.forward.bind(direct);
   let starts = 0;
   installed(spyOn(SshConnection.prototype, "start").mockResolvedValue(undefined));
   installed(spyOn(SshConnection.prototype, "close").mockImplementation(() => {}));
   installed(spyOn(SshConnection.prototype, "run").mockImplementation(async (command) => command.includes("head -c 16384") ? JSON.stringify(descriptor) : ""));
-  installed(spyOn(SshConnection.prototype, "forward").mockImplementation((remotePort, requireReady, bind) => realForward.call(direct, remotePort, requireReady, bind)));
+  installed(spyOn(SshConnection.prototype, "forward").mockImplementation((remotePort, requireReady, bind) => directForward(remotePort, requireReady, bind)));
   installed(spyOn(posixHost, "legacyDescriptors").mockResolvedValue([]));
   installed(spyOn(posixHost, "inspect").mockResolvedValue({ platform: "linux-x64", home: "/home/fixture", herdrPath: "", expectedSocket: "/home/fixture/.config/herdr/herdr.sock", bundleReady: true, bundleOlder: false, descriptors: [descriptor], runtimeDir: "/runtime", registryDir: "/registry" }));
   installed(spyOn(posixHost, "descriptors").mockResolvedValue([descriptor]));
