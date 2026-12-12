@@ -1,0 +1,1 @@
+Red before the fix: Android pen-cc-01 dori heavy RegistryCheckTest 14 tests, 2 failed (the two home-unsafe tests). iOS eamac swift test --filter RegistryCheckTests at a0f15ed: 15 tests, 9 failures (the two home-unsafe tests, and the safe read hit by the host script macOS /dev/fd bug).
