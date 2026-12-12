@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Socket } from "bun";
@@ -7,6 +7,7 @@ import { bridgeRegistry, descriptorLive, ensureBridgeRegistry, legacyRegistry, l
 import { homeUnsafe, registryUnsafe } from "./machine-setup.ts";
 import { guardLibrary, guardPath, OwnerGuardReleaseFailed } from "../../platform/owner-guard.ts";
 import { readProcessBirth } from "../../platform/process-owner.ts";
+import { claimStateFolder } from "../../platform/state-folder.ts";
 
 let root = "", path = "";
 const earlierBirth = { platform: process.platform, value: process.platform === "linux" ? `${readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()}:1` : process.platform === "darwin" ? "Thu Jan 1 00:00:00 1970" : "1" };
@@ -291,6 +292,109 @@ describe("the bridges' folders", () => {
     expect([readFileSync(legacyPath, "utf8"), alive(older.pid)]).toEqual([entry, true]);
     registration.close();
     expect(readFileSync(legacyPath, "utf8")).toBe(entry);
+  });
+
+  /** the entry of a live older bridge, as one would read it: a process of its own, of the birth it recorded */
+  const liveEntry = () => {
+    const older = other();
+    const reading = readProcessBirth(older.pid);
+    if (reading.state !== "identified") throw new Error(`no birth for ${older.pid}`);
+    return descriptor({ pid: older.pid, birth: reading.birth });
+  };
+
+  it.skipIf(process.platform === "win32")("takes an old entry that is a link for none, replacing the link and leaving what it points to", () => {
+    const { path: strict, legacyPath } = paths();
+    mkdirSync(dirname(strict), { recursive: true });
+    mkdirSync(dirname(legacyPath), { recursive: true });
+    // a live bridge's entry, reached only through a link: read through it, it would keep this bridge's entry out
+    const victim = join(root, "victim.json");
+    const entry = liveEntry();
+    writeFileSync(victim, entry);
+    symlinkSync(victim, legacyPath);
+    const registration = registerBridge(4242, "new-token", { path: strict, legacyPath });
+    expect([lstatSync(legacyPath).isFile(), JSON.parse(readFileSync(legacyPath, "utf8")).token, readFileSync(victim, "utf8")]).toEqual([true, "new-token", entry]);
+    registration.close();
+    expect(existsSync(legacyPath)).toBe(false);
+  });
+
+  it("takes an old entry over 16 KiB for none, as the app reads one", () => {
+    const { path: strict, legacyPath } = paths();
+    mkdirSync(dirname(strict), { recursive: true });
+    mkdirSync(dirname(legacyPath), { recursive: true });
+    // a live bridge's entry, padded past what is read of one
+    writeFileSync(legacyPath, liveEntry() + " ".repeat(16 * 1024), { mode: 0o600 });
+    const registration = registerBridge(4242, "new-token", { path: strict, legacyPath });
+    expect(JSON.parse(readFileSync(legacyPath, "utf8")).token).toBe("new-token");
+    registration.close();
+  });
+
+  it.skipIf(process.platform === "win32")("takes an old entry that is a FIFO for none, without waiting on it", async () => {
+    const { path: strict, legacyPath } = paths();
+    mkdirSync(dirname(strict), { recursive: true });
+    mkdirSync(dirname(legacyPath), { recursive: true });
+    expect(Bun.spawnSync(["mkfifo", legacyPath]).exitCode).toBe(0);
+    // a process of its own: a read that waits on the FIFO would hold this one
+    const script = `const { registerBridge } = await import(${JSON.stringify(join(import.meta.dir, "bridge.ts"))});
+const r = registerBridge(4242, "new-token", { path: ${JSON.stringify(strict)}, legacyPath: ${JSON.stringify(legacyPath)} });
+console.log(JSON.stringify({ registered: r.registered }));
+r.close();
+process.exit(0);`;
+    const run = Bun.spawn([process.execPath, "-e", script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 20_000 });
+    try {
+      const [out] = await Promise.all([new Response(run.stdout).text(), run.exited]);
+      expect({ code: run.exitCode, said: out.trim().split("\n").at(-1) }).toEqual({ code: 0, said: JSON.stringify({ registered: true }) });
+    } finally {
+      run.kill();
+      await run.exited;
+    }
+  }, 30_000);
+
+  it.skipIf(process.platform !== "linux")("keeps a registration made when the hold on the old folder is not let go of cleanly", () => {
+    const { path: strict, legacyPath } = paths();
+    mkdirSync(dirname(strict), { recursive: true });
+    mkdirSync(dirname(legacyPath), { recursive: true });
+    // a live older bridge's entry there: this bridge writes none, and lets go of its hold on the folder at once
+    writeFileSync(legacyPath, liveEntry(), { mode: 0o600 });
+    const held = dirname(dirname(legacyPath));
+    const said = spyOn(console, "error").mockImplementation(() => {});
+    guardLibrary.posix = (calls) => ({ ...calls, flock: (fd, operation) => {
+      let at = "";
+      try { at = readlinkSync(`/proc/self/fd/${fd}`); } catch {}
+      return operation === 8 && at === held ? -1 : calls.flock(fd, operation);
+    } });
+    try {
+      const registration = registerBridge(4242, "new-token", { path: strict, legacyPath });
+      expect(registration.registered).toBe(true);
+      expect(said.mock.calls.some((call) => String(call[0]).includes("was not let go of cleanly"))).toBe(true);
+      registration.close();
+    } finally {
+      delete guardLibrary.posix;
+      said.mockRestore();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("writes and removes the entry for older apps only in the folder held, though the link to it is moved meanwhile", () => {
+    const strict = paths().path;
+    mkdirSync(dirname(strict), { recursive: true });
+    // the state migration's link at the old name, to the server's own state folder, which it holds for its life
+    const own = join(root, "own"), elsewhere = join(root, "elsewhere"), link = join(root, "home", ".config", "herdr-web-ui");
+    for (const folder of [own, join(elsewhere, "bridges")]) mkdirSync(folder, { recursive: true, mode: 0o700 });
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(own, link);
+    const stateHold = claimStateFolder(own, { heldHere: false });
+    const legacyPath = join(link, "bridges", "socket.json");
+    const moveLink = () => { rmSync(link); symlinkSync(elsewhere, link); };
+    try {
+      // the link moved to another folder after the hold was checked, before anything is written
+      const registration = registerBridge(4242, "new-token", { path: strict, legacyPath, stateHold, sampled: moveLink });
+      expect(registration.registered).toBe(true);
+      expect(readdirSync(join(elsewhere, "bridges"))).toEqual([]);
+      // Linux writes through the folder held; elsewhere the entry is skipped, the folder being no longer the one held
+      const written = existsSync(join(own, "bridges", "socket.json"));
+      expect(written).toBe(process.platform === "linux");
+      registration.close();
+      expect([readdirSync(join(elsewhere, "bridges")), existsSync(join(own, "bridges", "socket.json"))]).toEqual([[], false]);
+    } finally { stateHold(); }
   });
 
   it("replaces this socket's stale entry in the old folder with its own", () => {
