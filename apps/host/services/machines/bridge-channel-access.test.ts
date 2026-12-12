@@ -17,10 +17,10 @@ afterEach(async () => { while (stops.length) await stops.pop()!(); });
  * A PC's own Ovis as it runs with no access token of its own, which lets in a plain local connection as its owner, with
  * its protected channel: what the app reaches over SSH with its bridge token.
  */
-function standalone(hostname = "127.0.0.1", token = "") {
+function standalone(hostname = "127.0.0.1", token = "", port = 0) {
   const stateDir = mkdtempSync(join(tmpdir(), "ovis-channel-access-"));
   const key = newBridgeKey();
-  const server = createServer({ port: 0, hostname, stateDir, token, bridgeToken: BRIDGE_TOKEN, bridgeChannel: key.keyPair, machines: false, sidecar: false, tailscaleOwner: null });
+  const server = createServer({ port, hostname, stateDir, token, bridgeToken: BRIDGE_TOKEN, bridgeChannel: key.keyPair, machines: false, sidecar: false, tailscaleOwner: null });
   stops.push(async () => { await server.stop(); rmSync(stateDir, { recursive: true, force: true }); });
   const descriptor: BridgeDescriptor = { managed_remote: false, port: server.port, token: BRIDGE_TOKEN, pid: process.pid, socket_path: "/s", bridge_protocol: 1, bundle_version: "61", bridge_key: key.publicKey, channel_port: server.bridgeChannelPort! };
   return { server, descriptor };
@@ -91,9 +91,11 @@ describe("who the bridge's protected channel lets in", () => {
     // the server on IPv6's loopback alone, and another program on IPv4's at the same port number
     // a host with no IPv6 loopback cannot hold the case; one with it must start the server there
     try { Bun.listen({ hostname: "::1", port: 0, socket: { data() {} } }).stop(true); } catch { return; }
-    const server = standalone("::1");
-    const decoy = Bun.serve({ hostname: "127.0.0.1", port: server.server.port, fetch: () => new Response("decoy") });
+    // the decoy takes a free IPv4 port first and holds it, then the server listens on that number on ::1: IPv4's loopback
+    // number may already be held (by another listener, or the local end of a connection), IPv6's is far less likely to be
+    const decoy = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("decoy") });
     stops.push(() => decoy.stop(true));
+    const server = standalone("::1", "", decoy.port!);
     const endpoint = await provenTunnel(ssh, server.descriptor);
     const answer = await fetch(`${endpoint.url}/api/system`, { headers: { authorization: `Bearer ${endpoint.token}` } });
     expect(await answer.text()).not.toBe("decoy");
