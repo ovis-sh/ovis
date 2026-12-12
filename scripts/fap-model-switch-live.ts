@@ -83,10 +83,13 @@ function check(harness: string, name: string, ok: boolean, detail: string): bool
 
 interface Sent { readonly path: string; readonly model?: string; readonly effort?: string; readonly markers: readonly string[]; readonly status: number }
 
-/** The key in a file holding either the bare key or one `NAME=value` line (comments and blank lines skipped). */
+/**
+ * The key in a file holding either the bare key or one `NAME=value` line (comments and blank lines skipped). A line is
+ * an assignment only when NAME is an upper-case variable name holding KEY or TOKEN, so a base64 key's `=` padding stays.
+ */
 function keyIn(file: string): string {
   const line = readFileSync(file, "utf8").split("\n").map((entry) => entry.trim()).find((entry) => entry !== "" && !entry.startsWith("#")) ?? "";
-  const assignment = /^(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*=(.*)$/.exec(line);
+  const assignment = /^(?:export\s+)?[A-Z][A-Z0-9_]*(?:KEY|TOKEN)[A-Z0-9_]*=(.*)$/.exec(line);
   return (assignment === null ? line : assignment[1]!).trim().replace(/^["']|["']$/g, "");
 }
 
@@ -275,7 +278,7 @@ async function waitTurn(client: OvisClient, thread: string, turnId: string): Pro
 
 function endedText(turn: Turn): string {
   if (turn.ended === undefined) return `no turn_ended within ${TURN_MS} ms`;
-  return `status=${turn.ended.status} response=${JSON.stringify(turn.ended.response.slice(0, 60))}${turn.ended.error === undefined ? "" : ` error=${JSON.stringify(turn.ended.error.slice(0, 160))}`}`;
+  return `status=${turn.ended.status} response=${JSON.stringify(masked(turn.ended.response).slice(0, 60))}${turn.ended.error === undefined ? "" : ` error=${JSON.stringify(masked(turn.ended.error).slice(0, 160))}`}`;
 }
 
 function turnIdOf(result: JsonObject): string {
@@ -310,13 +313,11 @@ async function rawCall(port: number, authorization: string, op: string, params: 
     }
   };
   try {
-    const opened = await Promise.race([
-      new Promise<boolean>((resolve) => {
-        ws.addEventListener("open", () => resolve(true), { once: true });
-        ws.addEventListener("error", () => resolve(false), { once: true });
-      }),
-      Bun.sleep(CALL_MS).then(() => false),
-    ]);
+    const opening = new Promise<boolean>((resolve) => {
+      ws.addEventListener("open", () => resolve(true), { once: true });
+      ws.addEventListener("error", () => resolve(false), { once: true });
+    });
+    const opened = await Promise.race([opening, Bun.sleep(CALL_MS).then(() => false)]);
     if (!opened) throw new Error("the raw /ws/fap socket did not open");
     ws.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } }));
     const hello = await next(1);
@@ -345,9 +346,12 @@ function pickModels(harness: string, listed: readonly { id: string }[]): [string
   return `fewer than two cheap models listed (${ids.join(", ")}); set FMS_MODELS_${harness.toUpperCase()}=A,B`;
 }
 
+/** The generation requests (not token counts or other side calls) that carried a turn's marker and named a model. */
 function wireFor(sent: readonly Sent[], marker: string): Sent[] {
-  return sent.filter((entry) => entry.markers.includes(marker) && entry.model !== undefined);
+  return sent.filter((entry) => GENERATE.test(entry.path) && entry.markers.includes(marker) && entry.model !== undefined);
 }
+
+const GENERATE = /^\/v1\/(?:messages|responses|chat\/completions)$/;
 
 const okStatus = (entry: Sent): boolean => entry.status >= 200 && entry.status < 300;
 const wireText = (wire: readonly Sent[]): string => JSON.stringify(wire.map((entry) => `${entry.path} ${entry.model} ${entry.effort ?? "-"} ${entry.status}`));
@@ -381,7 +385,12 @@ async function runHarness(ctx: Context, harness: string, entry: HarnessEntry): P
     report(harness, "models", unlisted ? "SKIP" : "FAIL", `agents.models refused: ${listed.code}`);
     return;
   }
-  const models = (listed.value["models"] as { id: string }[] | undefined) ?? [];
+  const list = listed.value["models"];
+  if (!Array.isArray(list) || list.length === 0 || !list.every((model) => typeof model === "object" && model !== null && typeof (model as { id?: unknown }).id === "string")) {
+    report(harness, "models", "FAIL", `agents.models answered no usable list: ${JSON.stringify(list)}`);
+    return;
+  }
+  const models = list as { id: string }[];
   console.log(`INFO ${harness} models: ${models.map((model) => model.id).join(", ")}${typeof listed.value["default"] === "string" ? ` (default ${listed.value["default"]})` : ""}`);
   const picked = pickModels(harness, models);
   if (typeof picked === "string") {
@@ -473,8 +482,10 @@ async function runHarness(ctx: Context, harness: string, entry: HarnessEntry): P
       check(harness, "unknown model stored by a free-name harness", unknown.ok, unknown.ok ? `models=${String(entry.capabilities?.models)}` : unknown.code);
       const turn3 = await waitTurn(owner, thread.id, turnIdOf(await thread.send({ message: `Reply with exactly this word and nothing else: ${marker3}`, signal: limit() })));
       const wire3 = wireFor(sent, marker3);
-      const refused = wire3.length > 0 && wire3.every((item) => item.model === unknownModel && item.status >= 400 && item.status < 500);
-      check(harness, "unknown model's turn fails on that name, never on another model", turn3.ended?.status === "error" && refused, `${endedText(turn3)} wire=${wireText(wire3)}`);
+      // refused for that model (400 or 404, the turn's error naming it), not rate limited or refused for another reason
+      const refused = wire3.length > 0 && wire3.every((item) => item.model === unknownModel && (item.status === 400 || item.status === 404));
+      const named = `${turn3.ended?.error ?? ""} ${turn3.ended?.response ?? ""}`.includes(unknownModel);
+      check(harness, "unknown model's turn fails on that name, never on another model", turn3.ended?.status === "error" && refused && named, `${endedText(turn3)} wire=${wireText(wire3)}`);
     }
   } finally {
     const closed = await attempt(() => thread.close({ force: true, signal: limit() }));
