@@ -334,7 +334,7 @@ export function matchCodexTranscript(screen: string, candidates: { path: string;
   const footed = blocks ? null : footedAnswer(screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v"))));
   const turn = footed === null ? null : footedTurnOwner(footed, candidates, displays, footerOwners);
   const footedOwner = turn !== null && footed!.prompts.includes(collapsed(turn.asked)) && !turn.askedElsewhere(false)
-    && (collapsed(turn.answer) === collapsed(footed!.text) || !turn.askedElsewhere(true) && footedAnswerMatches(turn.answer, footed!.text)) ? turn.path : null;
+    && footed!.texts.some((text) => collapsed(turn.answer) === collapsed(text) || !turn.askedElsewhere(true) && footedAnswerMatches(turn.answer, text)) ? turn.path : null;
   let shown: Said[] | undefined;
   const givenElsewhere = (index: number, { anchor, words }: Anchor) => (shown ??= parsed.map((turns, at) =>
     said.get(candidates[at]!.path) ?? { text: answersOf(turns).flatMap(saidText).join(""), ends: [] }))
@@ -344,7 +344,7 @@ export function matchCodexTranscript(screen: string, candidates: { path: string;
   for (const [index, candidate] of candidates.entries()) {
     if (candidate.path === footedOwner && answersOf(parsed[index]!).some((text) => {
       const substantial = normalizeDisplay(text);
-      return substantial.length >= 64 && new Set(substantial).size >= 12 && footedAnswerMatches(text, footed!.text);
+      return substantial.length >= 64 && new Set(substantial).size >= 12 && footed!.texts.some((shown) => footedAnswerMatches(text, shown));
     })) matching.add(candidate.path);
     const anchors = answersOf(parsed[index]!.slice(-100)).slice(-8).flatMap((text) => {
       const found = answerAnchor(text);
@@ -354,7 +354,7 @@ export function matchCodexTranscript(screen: string, candidates: { path: string;
           // completed-turn footer exists yet. A whole rendered message is the
           // same substantial evidence as a whole plain one, never just a suffix.
           || renderedBlocks.some((block) => block.letters.includes(found.anchor) && completedAnswerMatches(text, block.text))
-          || (candidate.path === footedOwner && footedAnswerMatches(text, footed!.text))) ? [found] : [];
+          || (candidate.path === footedOwner && footed!.texts.some((shown) => footedAnswerMatches(text, shown)))) ? [found] : [];
     });
     if (anchors.length === 0) continue;
     if (!scrutinized.has(candidate.path) || anchors.some((anchor) => !givenElsewhere(index, anchor))) matching.add(candidate.path);

@@ -205,6 +205,23 @@ export function idleTurnFooter(lines: readonly string[]): number | null {
   return index < 2 || lines[index - 1]!.trim() !== "" || lines[index - 2]!.trim() === "" ? null : index;
 }
 
+// Codex 0.174 draws this hint immediately below the last answer row (#5564).
+// Compare only at a verified turn footer: an indented tree row elsewhere can be tool output.
+export function beforeVoiceTip(lines: readonly string[], end: number): number {
+  const tip = "└ Tip: When voice is available, use /voice to start or stop a voice conversation.";
+  const compact = tip.replaceAll(" ", "");
+  let tail = "";
+  for (let at = end - 1; at >= 0; at--) {
+    const line = lines[at]!;
+    const row = line.trim();
+    if (!line.startsWith("  ") || row === "") break;
+    tail = row.replaceAll(" ", "") + tail;
+    if (!compact.endsWith(tail)) break;
+    if (line.startsWith("  └ Tip:") && completedRowsMatch(tip, lines.slice(at, end).join("\n"))) return at;
+  }
+  return end;
+}
+
 /**
  * The answer a screen shows Codex finished last (idleTurnFooter), with the prompt of its turn, both
  * whitespace-collapsed: an answer block (its "•" line and the indented lines it wraps onto) directly above
@@ -216,7 +233,7 @@ export function idleTurnFooter(lines: readonly string[]): number | null {
  * the conversation asked just that paragraph owned the turn of one asked all of it; read to the cell's end alone,
  * the one asked the prompt with those rows pasted under it did.
  */
-export function footedAnswer(screen: string): { text: string; prompts: string[]; rows: string[] } | null {
+export function footedAnswer(screen: string): { texts: string[]; prompts: string[]; rows: string[] } | null {
   const lines = screen.split("\n").map((line) => line.replace(/\r$/, ""));
   const index = idleTurnFooter(lines);
   if (index === null) return null;
@@ -231,7 +248,13 @@ export function footedAnswer(screen: string): { text: string; prompts: string[];
   const rows = lines.slice(prompt, end);
   rows[0] = rows[0]!.slice(1);
   const prompts = rows.flatMap((row, at) => row.trim() === "" ? [] : [collapsed(rows.slice(0, at + 1).join("\n"))]).filter((reading) => alnum(reading) !== "");
-  return { text: lines.slice(start, index - 1).join("\n").slice(2).trim(), prompts, rows };
+  const answerEnd = index - 1;
+  const textTo = (stop: number) => lines.slice(start, stop).join("\n").slice(2).trim();
+  const beforeTip = beforeVoiceTip(lines, answerEnd);
+  const texts = [textTo(answerEnd)];
+  // An answer can quote the hint literally. Both readings must compete for the same turn.
+  if (beforeTip < answerEnd && !CODEX_TOOL_CALL.test(lines[start]!)) texts.push(textTo(beforeTip));
+  return { texts, prompts, rows };
 }
 
 /** An answer without the fence lines of its code blocks, which Codex does not draw: the code between them shows as written. */

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { footedShortTranscript, footedTailTranscript } from "./codex-footed.ts";
 import { matchCodexTranscript } from "./codex.ts";
 
 const prompt = "Start the local development server.";
@@ -29,6 +30,36 @@ const screen = `› ${prompt}
 test("matches a complete linked reply with a native background-terminal notice", () => {
   expect(matchCodexTranscript(screen, [candidate("own")])).toBe("own");
   expect(matchCodexTranscript(screen.replace("  1 background terminal running · /ps to view · /stop to close\n", ""), [candidate("own")])).toBe("own");
+});
+
+test("reads the finished reply above the Codex voice tip (#5564)", () => {
+  const tip = "  └ Tip: When voice is available, use /voice to start or stop a voice conversation.";
+  const tipped = screen.replace("to sign in.", `to sign in.\n${tip}`);
+  const own = candidate("own");
+  const owners = new Set(["own"]);
+  expect(matchCodexTranscript(tipped, [own])).toBe("own");
+  expect(matchCodexTranscript(tipped.replace("start or stop", "start or\n    stop"), [own])).toBe("own");
+  expect(matchCodexTranscript(tipped, [own, candidate("other")])).toBeNull();
+  expect(matchCodexTranscript(tipped.replace("stop a voice", "record a voice"), [own])).toBeNull();
+  expect(matchCodexTranscript(tipped.replace("to sign in.", "to sign out."), [own])).toBeNull();
+
+  const short = candidate("own", "OK");
+  const brief = tipped.replace(/• The local[\s\S]*?to sign in\./, "• OK");
+  expect(footedShortTranscript(brief, [short], owners)).toBe("own");
+  const quoted = candidate("other", `OK\n${tip.trim()}`);
+  expect(footedShortTranscript(brief, [short, quoted], owners)).toBeNull();
+  expect(matchCodexTranscript(brief, [quoted])).toBe("other");
+  expect(matchCodexTranscript(brief, [short, quoted])).toBeNull();
+
+  const tail = "The ridge survey followed the old trail across the northern slopes, where the team counted eleven cairns.";
+  const clipped = brief.slice(brief.indexOf("• OK")).replace("• OK", `  ${tail}`);
+  const long = candidate("own", `First the team met at the bridge. ${tail}`);
+  expect(footedTailTranscript(clipped, [long], owners)).toBe("own");
+  const literal = candidate("own", `The survey started at dawn. ${tail}\n${tip.trim()}`);
+  expect(footedTailTranscript(clipped, [literal], owners)).toBe("own");
+  expect(footedTailTranscript(clipped, [literal, candidate("other", tail)], owners)).toBeNull();
+  expect(footedTailTranscript(clipped, [long, candidate("other", tail)], owners)).toBeNull();
+  expect(footedTailTranscript(clipped, [long, candidate("other", `${tail}\n${tip.trim()}`)], owners)).toBeNull();
 });
 
 test("recognizes every integer percentage from zero to 100 in either notice order", () => {
