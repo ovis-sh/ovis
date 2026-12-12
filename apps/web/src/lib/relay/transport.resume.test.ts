@@ -694,6 +694,27 @@ describe("E-02 through the web's RelayTransport", () => {
       expect([h.transport.route, h.transport.unreached, h.opened("e2ee_hello")]).toEqual([undefined, undefined, 1]);
     });
 
+    it("4011 on the relay, a direct socket that failed (E-12): one resume request, then the hello; no attempts back to back at one clock reading, and a pause after an attempt that reached nothing", async () => {
+      const h = await setup({ direct: true });
+      h.network.down = true;
+      h.live.cut();
+      // every lane fails without reaching the PC: the attempt waits the usual pause before the next one
+      await until(() => paused(h), "the first attempt's pause");
+      h.clock.advance(41_000);
+      // the PC ends the suspended session: what reaches it next gets 4011; the direct socket keeps failing
+      h.table.endAll();
+      h.network.down = false;
+      const resumes = h.opened("e2ee_resume");
+      const at = h.clock.now();
+      h.transport.reconnectNow();
+      await until(() => h.disconnects === 1, "the session's end after the PC's 4011");
+      expect(h.opened("e2ee_resume") - resumes).toBe(1);
+      expect(h.clock.now()).toBe(at);
+      h.clock.advance(RETRY_FIRST_MS);
+      await until(() => h.opened("e2ee_hello") === 2, "the fresh hello");
+      expect(h.opened("e2ee_resume") - resumes).toBe(1);
+    });
+
     it("No hint (Astra cifix 2b): an older relay gives no pc_online and the PC answers: no cause is told, before its answer arrives or while the proof is held", async () => {
       const h = await setup();
       const tap = await cutAndResume(h, { setup: holdAnswer });

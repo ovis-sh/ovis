@@ -72,6 +72,13 @@ export type ResumeStep = "every" | "direct" | "hello";
 
 const answered = (lane: LaneReport): boolean => lane.end.kind === "answered" || lane.end.kind === "proven";
 const opened = (report: AttemptReport): boolean => report.lanes.some((lane) => lane.route === "direct" && lane.direct === "open");
+/** A lane the PC heard on: its answer, its refusal, or a direct carrier's `assigned`. */
+const reachedPc = (lane: LaneReport): boolean => answered(lane) || lane.end.kind === "refused" || lane.route === "direct" && lane.direct === "open";
+/** Every lane that reached the PC got 4011, and one did: the PC knows no such session. A lane that never reached it says nothing. */
+const unknownSession = (report: AttemptReport): boolean => {
+  const reached = report.lanes.filter(reachedPc);
+  return reached.length > 0 && reached.every((lane) => lane.end.kind === "refused" && lane.end.code === RESUME_UNKNOWN_SESSION);
+};
 
 /** The attempt reached the PC: the relay's hint, a direct lane that read its `assigned`, or an answer that passed its checks. */
 export function attemptReached(report: AttemptReport): boolean {
@@ -105,9 +112,8 @@ export function nextResumeStep(input: {
   const misses = input.used.misses + (missed ? 1 : 0);
   const hello = { step: "hello" as const, used: { misses, recovery: input.used.recovery } };
   const recover = { step: "direct" as const, used: { misses, recovery: true } };
-  // 1. every lane said 4011: the PC knows no such session on any path. An attempt with no lane said nothing
-  if (last !== undefined && last.lanes.length > 0
-    && last.lanes.every((lane) => lane.end.kind === "refused" && lane.end.code === RESUME_UNKNOWN_SESSION)) return hello;
+  // 1. every lane that reached the PC said 4011, and at least one did: the PC knows no such session on any path
+  if (last !== undefined && unknownSession(last)) return hello;
   // 2. the window is over, no generation is left, or the application says no
   if (input.windowOver || !input.genLeft || !input.mayResume) return hello;
   // 3. the recovery attempt is a suspension's last

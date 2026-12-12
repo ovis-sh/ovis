@@ -1054,7 +1054,9 @@ session. An attempt that never reached the PC isn't a miss. After two misses the
 handshake, with one exception that comes first: one recovery attempt per suspension, over the
 direct carriers alone. It follows the first miss in which a direct socket opened, or a second miss
 that cut a direct lane still opening, and it's the suspension's last attempt. A single `4011` ends
-only its lane; the phone goes to a full handshake at once when every lane of an attempt got `4011`.
+only its lane; the phone goes to a full handshake at once when every lane of an attempt that reached
+the PC got `4011`, and at least one did. A lane that never reached it, such as a direct socket that
+failed, says nothing about the session.
 The wait before the recovery attempt is up to 5 s per missed attempt, so up to 10 s of attempt
 budgets when a direct socket first opens in the second miss, or when a direct open was cut twice.
 That's a latency, not a bound on the
@@ -1341,7 +1343,7 @@ side to the other, so a refusal the other end has to read also travels as a mess
 | `4002` | the phone or the PC | the protected handshake failed. The phone sends it on either suite, also for a ready that carries both answers or a suite the phone didn't offer. The PC's handshake guard sends it for a hello whose bytes it can't keep as they came, a handshake message over its size, or handshake traffic over its budget. A handshake the PC's Noise code refuses is a different path, which the phone sees as a failed open |
 | `4003` | the phone | a record failed its check |
 | `4010` | the PC, after `e2ee_resume_refused` | `stale_generation`: a genuine resume request that isn't newer than the last accepted one ([Resuming a session](#resuming-a-session)) |
-| `4011` | the PC, after `e2ee_resume_refused` | `unknown_session`: any other refused resume. It ends its lane; the phone does a full handshake when every lane of an attempt got it ([Resuming a session](#resuming-a-session)) |
+| `4011` | the PC, after `e2ee_resume_refused` | `unknown_session`: any other refused resume. It ends its lane; the phone does a full handshake when every lane of an attempt that reached the PC got it ([Resuming a session](#resuming-a-session)) |
 | `4012` | the phone | `offer_changed`: the PC's `hello_sha256` isn't the hello this phone sent ([The strip check](#the-strip-check)) |
 
 The relay closes the PC's own sockets with `4401` when its proof is missing, its key doesn't match
