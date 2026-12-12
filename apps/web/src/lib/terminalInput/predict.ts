@@ -80,7 +80,7 @@ export interface PredictScreen {
  */
 export interface PredictLease {
   held(): boolean;
-  typing(by: LeaseWant): void;
+  typing(by: LeaseWant, asks: boolean): void;
   echoed(by: LeaseWant): void;
   prompted(by: LeaseWant): void;
   recheck(): void;
@@ -206,8 +206,9 @@ export class EchoPredictor {
     }
     const edit = predictable ? editOf(data) : null;
     // a key that could be guessed asks for the lease, and any key at the prompt renews the one held; a key that goes
-    // unguessed while it is asked for leaves the line unknown, as any unguessed key does: the next starts at a new prompt
-    if (lease !== null && (edit !== null || lease.held())) this.want.sent(lease, edit === null);
+    // unguessed while it is asked for leaves the line unknown, as any unguessed key does: the next starts at a new prompt.
+    // Any key is a write the lease's wait follows, and it uses up the prompt's hold, asking or not
+    if (lease !== null) this.want.sent(lease, edit === null, edit !== null || lease.held());
     // a screen behind what arrived is no place to start a line from, nor to go on with one: output that arrived before
     // the key (a write this page never saw) may change cells the key's edit would take as settled
     const behind = this.screen.parsed() < this.screen.received();
@@ -281,7 +282,9 @@ export class EchoPredictor {
     }
     const epoch = this.state.kind === "epoch" ? this.state.epoch : null;
     if (lease !== null) this.want.tend(lease, at, epoch !== null && epoch.guesses.size === 0 && !epoch.cursorPending, this.promptAfter);
-    return patch;
+    // tending may have given the lease back within this draw: its release may already be on its way (nothing was shown
+    // when it went), so this frame draws the epoch's guesses only if the epoch outlived it
+    return this.state.kind === "epoch" && this.state.epoch === epoch ? patch : NO_PREDICTION;
   }
 
   /** why guesses are drawn or not, as the last frame found */
@@ -295,6 +298,9 @@ export class EchoPredictor {
    *  being guessed (Up to recall one starts none), the next line starts only at a prompt drawn after this */
   drop(): void {
     this.promptAfter = this.screen.received();
+    // no line starts at the prompt shown now: its unused hold goes too (a composition that starts and ends between two
+    // looks of the lease is still remembered)
+    this.want.retire();
     if (this.state.kind !== "epoch") return;
     this.end();
     this.screen.requestFrame();

@@ -39,17 +39,22 @@ export class LeaseDemand {
   /** `of`: the lease this is the demand for, the one each want is asked about */
   constructor(private readonly of: object) {}
 
-  /** `by` sent a key at `now`: false (and nothing wanted for it) when it cannot draw guesses. A prompt's hold is used up */
-  key(by: LeaseWant, now: number): boolean {
+  /**
+   * `by` sent a key at `now`: true when the lease may be asked for or renewed for it (`asks`, and it can draw guesses). A
+   * key that does not ask still counts for a want `by` already has (its prompt's hold is used up, and the echo awaited is
+   * this key's), but never makes one; one that cannot draw guesses ends `by`'s want.
+   */
+  key(by: LeaseWant, now: number, asks: boolean): boolean {
     if (!by.eligible(this.of, false)) {
       this.wants.delete(by);
       return false;
     }
-    const want = this.want(by);
+    const want = asks ? this.want(by) : this.wants.get(by);
+    if (want === undefined) return false;
     want.prompt = null;
     want.due = now;
     want.idle = Math.max(want.idle, now + LEASE_IDLE_MS);
-    return true;
+    return asks;
   }
 
   /** the echo of `by`'s latest key showed */

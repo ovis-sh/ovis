@@ -363,6 +363,148 @@ describe("the lease follows the pane: a slow echo, a pause, a prompt (step 4)", 
     expect([during.filter((frame) => frame.type === "lease-request"), during.some((frame) => frame.type === "lease-release")]).toEqual([[], true]);
   });
 
+  test("a draw that gives the lease back draws no guess: its release may already be gone, so the frame shows neither the guess nor its cursor (round 3)", async () => {
+    const { h, rig } = await leasedPrompt(1_500);
+    // 200: x, its echo and the next draw withheld
+    h.type("x");
+    // 750: the renewal, answered: it lasts to 2250
+    h.clock.advance(550);
+    rig.grant(1);
+    // 1700: the key's want ran out (1.5 s), its keeper not run yet; this draw is x's first
+    h.clock.skip(950);
+    const drawn = h.frame();
+    expect([rig.sent.at(-1), patchCells(drawn.patch), drawn.patch.cursor]).toEqual([{ type: "lease-release", pane_id: LEASE_PANE, seq: 1 }, [], null]);
+  });
+
+  test("Up before the prompt's grant uses its hold: the lease goes once Up's echo could no longer come, not after PROMPT_HOLD_MS", async () => {
+    const { h, rig } = await recognized();
+    const answer = answering(rig, 2);
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    h.type("\x1b[A", false);
+    h.clock.advance(50);
+    answer();
+    h.server("ls -la");
+    h.frame();
+    // the renewal leaves at 750 and is answered: only the wait for Up's echo keeps the lease, to 1500
+    h.clock.advance(750);
+    answer();
+    h.clock.advance(699);
+    expect(rig.sent.some((frame) => frame.type === "lease-release" && frame.seq === 2)).toBe(false);
+    h.clock.advance(1);
+    expect(rig.sent.at(-1)).toEqual({ type: "lease-release", pane_id: LEASE_PANE, seq: 2 });
+  });
+
+  test("a key typed at a known prompt before any draw of it uses its hold: the first draw puts none back, and the lease goes a second after the key's echo", async () => {
+    const { h, rig } = await leasedPrompt();
+    h.type("\r");
+    h.clock.advance(50);
+    h.server(`${RUN}${PROMPT}`);
+    h.type("x");
+    h.frame();
+    h.clock.advance(100);
+    h.server("x");
+    h.frame();
+    h.clock.advance(999);
+    expect(rig.sent.some((frame) => frame.type === "lease-release")).toBe(false);
+    h.clock.advance(1);
+    expect(rig.sent.at(-1)).toEqual({ type: "lease-release", pane_id: LEASE_PANE, seq: 1 });
+  });
+
+  test("a new prompt start retires the hold of the one before it, even when the new one does not qualify (bracketed paste on, `pass> `)", async () => {
+    const { h, rig } = await recognized();
+    const answer = answering(rig, 2);
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    answer();
+    const from = rig.sent.length;
+    h.server(`${RUN}\x1b[?2004hpass> `);
+    h.frame();
+    for (let waited = 0; waited < 3_000; waited += 50) {
+      h.clock.advance(50);
+      answer();
+    }
+    const after = rig.sent.slice(from);
+    expect([after.filter((frame) => frame.type === "lease-request"), after.some((frame) => frame.type === "lease-release" && frame.seq === 2)]).toEqual([[], true]);
+  });
+
+  test("a composition that starts and ends between two looks of the lease still retires the prompt's hold", async () => {
+    const { h, rig } = await recognized();
+    const answer = answering(rig, 2);
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    answer();
+    // compositionstart drops the guesses before the composition flag is set; the composition ends before any timer runs
+    h.predictor.drop();
+    h.state.closed = true;
+    h.state.closed = false;
+    const from = rig.sent.length;
+    for (let waited = 0; waited < 3_000; waited += 50) {
+      h.clock.advance(50);
+      answer();
+    }
+    const after = rig.sent.slice(from);
+    expect([after.filter((frame) => frame.type === "lease-request"), after.some((frame) => frame.type === "lease-release" && frame.seq === 2)]).toEqual([[], true]);
+  });
+
+  test("an Enter typed before the first grant is the write the lease waits on: its echo 1.2 s later finds the lease still held (no prompt drawn first)", async () => {
+    const h = await harness();
+    const rig = leaseRig(h);
+    h.server(PROMPT);
+    h.type("l");
+    h.clock.advance(400);
+    h.type("\r");
+    h.clock.advance(20);
+    h.server("l");
+    h.frame();
+    // 450: the grant, asked at 0; its renewal leaves at 1500 - max(750, 2 * 450) = 600 and is answered at 750
+    h.clock.advance(30);
+    rig.grant(1);
+    h.clock.advance(300);
+    rig.grant(1);
+    // 1600: the Enter's echo, 1.2 s after it
+    h.clock.advance(850);
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    expect(rig.sent.some((frame) => frame.type === "lease-release")).toBe(false);
+    h.type("s");
+    h.frame();
+    h.clock.advance(100);
+    h.server("s");
+    h.frame();
+    h.type("x");
+    const drawn = h.frame();
+    expect([drawn.rows[1], patchCells(drawn.patch)]).toEqual(["$ sx", ["1:3:x"]]);
+  });
+
+  test("an Enter typed after the previous Enter's answer arrived, but before it was parsed: that answer is not this Enter's echo", async () => {
+    const h = await harness();
+    const rig = leaseRig(h);
+    h.server(PROMPT);
+    h.type("l");
+    h.clock.advance(50);
+    rig.grant(1);
+    h.type("\r");
+    // 100: the first Enter's answer arrives, not parsed
+    h.clock.advance(50);
+    h.arrive(`l${RUN}${PROMPT}`);
+    // 110: the second Enter; 120: the answer parsed and drawn
+    h.clock.advance(10);
+    h.type("\r");
+    h.clock.advance(10);
+    h.parse();
+    h.frame();
+    // 750: the renewal, answered
+    h.clock.advance(630);
+    rig.grant(1);
+    // 1310: the second Enter's answer
+    h.clock.advance(560);
+    expect(rig.sent.some((frame) => frame.type === "lease-release")).toBe(false);
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    expect(h.state.lease!.held()).toBe(true);
+  });
+
   // a prompt is judged once, when it first shows: one that did not qualify then never asks later
   for (const [name, show, restore] of [
     ["output that draws no prompt", (h) => h.server("$ "), null],

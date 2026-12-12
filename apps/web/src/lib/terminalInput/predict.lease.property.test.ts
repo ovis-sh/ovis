@@ -200,7 +200,8 @@ test("a late first grant returned as stale never lets a later request's renewal 
   const { sent, foreignPassed } = runs[0]!;
   const [a, b] = sent.flatMap((frame) => (frame.type === "lease-request" ? [frame.id] : []));
   const returned = sent.findIndex((frame) => frame.type === "lease-release");
-  expect([a !== b, sent.findIndex((frame) => frame.type === "lease-request" && frame.id === b) < returned, sent[returned], foreignPassed])
+  const asked = sent.findIndex((frame) => frame.type === "lease-request" && frame.id === b);
+  expect([a !== undefined && b !== undefined && a !== b, 0 <= asked && asked < returned, sent[returned], foreignPassed])
     .toEqual([true, true, { type: "lease-release", pane_id: LEASE_PANE, seq: 1 }, 1]);
 });
 

@@ -95,10 +95,10 @@ export class TypingLease {
     return false;
   }
 
-  /** a key `by` sent that the line editor's guesses start or go on with: asks for the lease, or renews it */
-  typing(by: LeaseWant): void {
+  /** a key `by` sent: one that `asks` (the line editor's guesses start or go on with it) asks for the lease or renews it */
+  typing(by: LeaseWant, asks: boolean): void {
     const now = this.timers.now();
-    if (this.demand.key(by, now)) this.ask(now);
+    if (this.demand.key(by, now, asks)) this.ask(now);
     this.keep();
   }
 

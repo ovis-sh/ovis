@@ -189,10 +189,14 @@ IME composition), with prediction on. A prompt that did not qualify then never a
 
 How long the lease is wanted is kept per terminal (`leaseDemand.ts`, `leaseWant.ts`). A terminal wants it while the echo
 of its latest key is still due, at most a grant's life (1.5 s) after that key; for a second after its last key or that
-key's echo; and for `PROMPT_HOLD_MS` (10 s) after a prompt that asked, until its first key, which uses that hold up. An
-echo counts only when it shows what the key must change: for a key that ends the line (Enter, or any key not guessed as
-an edit), the line editor stopping or drawing a new prompt; for an edit, the guessed line having nothing left awaiting
-its echo. Output that merely came after the key proves nothing, as it may be an older key's echo. A terminal wants it
+key's echo; and for `PROMPT_HOLD_MS` (10 s) after a prompt that asked. That hold belongs to the prompt that earned it:
+the first key typed there uses it up (before any grant or draw included), and the next prompt, a composition or any
+other drop retires it, whether or not anything replaces it. Every key counts as the latest write for a want the terminal
+already has (an Enter before the grant included), but only a key that could be guessed, or one under a held lease,
+asks for it. An echo counts only when it shows what the key must change: for a key that ends the line (Enter, or any
+key not guessed as an edit), a new prompt drawn from output received after the key; for an edit, the guessed line
+having nothing left awaiting its echo. Output that merely came after the key proves nothing, as it may be an older
+key's echo, and neither does output that arrived before the key and was parsed after it. A terminal wants it
 only while it can draw that pane's guesses: prediction on, a screen open to guesses, the pane shown (and for a
 prompt's hold also the focus, a live view and a line editor), checked each time the lease weighs what wants it, so
 before every request that leaves without a key. One that stops qualifying (a composition, a masked or alternate screen,
@@ -226,7 +230,8 @@ What a guess line still cannot see, all of it display only (nothing predicted is
 - Output that arrives after the key but was written to the pty before it: the screen at the key cannot know it, and
   the first draw after it is parsed judges it.
 - Writers outside Ovis (below): the lease cannot hold them back. A guess drawn after such a write went in stays until
-  the screen contradicts it in a way the checks above can see, or it expires (four echo round trips at most, 2.5 s);
+  the screen contradicts it in a way the checks above can see, or it expires (after four echo round trips, but never
+  sooner than 250 ms or later than 2.5 s);
   a guess whose cell still shows what it covered, or whose cursor is still moving, may outlive the write's own frame.
   There is no bound of one link delay.
 - A pause longer than the lease is kept: more than `PROMPT_HOLD_MS` at a fresh prompt, or more than a second mid-line,

@@ -3970,7 +3970,7 @@ it("tells the typing leases the moment the relay carrier drops, before any close
     const erased: string[] = [];
     const detach = leases.attach({ pane: () => "w1:p1", lose: () => { erased.push("w1:p1"); } });
     const lease = leases.lease("w1:p1");
-    lease.typing(TYPIST);
+    lease.typing(TYPIST, true);
     const asked = socket.sent.filter((frame) => frame.type === "lease-request").at(-1);
     socket.receive({ type: "lease-grant", pane_id: "w1:p1", seq: 1, ttl_ms: 1_500, id: asked?.id });
     expect(lease.held()).toBe(true);
