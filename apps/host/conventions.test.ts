@@ -710,8 +710,8 @@ describe("pane writes", () => {
   const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart)\s*\(/;
   /** Where bytes reach a pane's owner: hc's channel, hc's own typing calls, an attach's input. */
   const SINK = /\bchannel!?\.(?:write|writeAutomatic)\s*\(|["']terminal\.(?:send|keys)["']\s*,|\.typeLiterally\s*\(|\b(?:process|session)[!?]*\.write\s*\(|\b(?:process|session)\s+as\s+[^)]*\)\s*\.write\s*\(/;
-  /** A sink's line that tells the input ledger: it hands over through handOver/handOverHeld, or passes a hand-off or a Writer on. */
-  const TOLD = /\bhand(?:Off|Over|OverHeld)?\b|\bwriter\b/;
+  /** A sink's line that tells the input ledger: it hands over through handOver/handOverAs/handOverHeld, or passes a hand-off or a Writer on. */
+  const TOLD = /\bhand(?:Off|Over|OverAs|OverHeld)?\b|\bwriter\b/;
   const UNTOLD: Record<string, number> = {
     [`${host}/core/terminal-process.ts`]: 1,
   };
@@ -749,7 +749,7 @@ describe("pane writes", () => {
     const from = source.lastIndexOf("\n", index) + 1;
     const to = source.indexOf("\n", index);
     const line = source.slice(from, to === -1 ? undefined : to)
-      .replace(/\bhandOver(?:Held)?\(\s*\w+\s*,\s*\(\)\s*=>\s*/g, "(").replace(/\binputLedger\.handOff\b/g, "nobody").replace(/\bhand(?:Off)?\b|\bwriter\b/g, "nobody");
+      .replace(/\bhandOver(?:Held|As)?\(\s*\w+\s*,\s*\(\)\s*=>\s*/g, "(").replace(/\binputLedger\.handOff\b/g, "nobody").replace(/\bhand(?:Off)?\b|\bwriter\b/g, "nobody");
     return source.slice(0, from) + line + (to === -1 ? "" : source.slice(to));
   };
 
@@ -764,7 +764,7 @@ describe("pane writes", () => {
       }
       // a hand-over on a line the sink pattern does not see (a new receiver, a cast) would leave that sink unguarded
       const sinkLines = new Set(sinks.map((sink) => lineOf(sink.code, sink.index)));
-      const unseen = matchesIn(file, source, /\bhandOver(?:Held)?\(/).filter((use) => !sinkLines.has(lineOf(use.code, use.index))).map((use) => use.at);
+      const unseen = matchesIn(file, source, /\bhandOver(?:Held|As)?\(/).filter((use) => !sinkLines.has(lineOf(use.code, use.index))).map((use) => use.at);
       expect(unseen).toEqual([]);
     }
     const x = `${host}/routes/x.ts`;
@@ -776,6 +776,127 @@ describe("pane writes", () => {
     // the move service's stop key is the server's own write like any: a raw one there is caught
     const move = `${host}/services/machines/runtime-move-service.ts`;
     expect(filesOf(rawCalls([move], () => "sendKeys: (paneId, keys, guard) => paneSendKeys(paneId, keys, undefined, guard),").offenders)).toEqual([move]);
+  });
+
+  /**
+   * Where a HandOff is made: UNNAMED's, the ledger's, which the typing lease's write gate admits
+   * (apps/host/terminal/typing-lease.ts), and the served runtime's, which asks the sender again after the ledger's admits.
+   */
+  const HAND_MAKERS: Record<string, number> = { [`${host}/herdr/channel.ts`]: 1, [LEDGER]: 1, [`${host}/herdr/wire.ts`]: 1 };
+  const HAND_MADE = /\benter\s*:\s*\(\s*\)\s*=>/;
+  /** The ledger's recorders, which only an Admission calls: called anywhere else, a write is told without passing the gate. */
+  const RECORDED = /\binputLedger\.(?:record|begin)\s*\(/;
+  /** A sink's fallback to UNNAMED, the hand-off of no writer and no gate: only where a test or a script at the PC drives it. */
+  const GATELESS: Record<string, number> = {
+    [`${host}/herdr-core/attach-session.ts`]: 2,
+    [`${host}/herdr-core/core-wire-answers.ts`]: 1,
+    [`${host}/terminal/windows-control.ts`]: 1,
+  };
+  const UNNAMED_USE = /(?:=|\?\?)\s*UNNAMED\b/;
+  const GATE_RULE = `Every write into a pane passes the typing lease's write gate before its bytes go: a sink gets its admission from a HandOff (enter or admit, ${host}/herdr/channel.ts), and only an Admission tells the ledger. Make hand-offs with inputLedger.handOff (${LEDGER}), never by hand, and never call its record or begin yourself.`;
+  const gateBypasses = (files: readonly string[], source: (file: string) => string) => {
+    const made = scan(files, source, HAND_MADE, (file, count) => HAND_MAKERS[file] === count);
+    const recorded = scan(files, source, RECORDED, (file) => file === LEDGER);
+    const gateless = scan(files, source, UNNAMED_USE, (file, count) => GATELESS[file] === count);
+    return {
+      offenders: [...made.offenders, ...recorded.offenders, ...gateless.offenders],
+      stale: [...staleEntries(HAND_MAKERS, (file, kept) => made.counts.get(file) === kept), ...staleEntries(GATELESS, (file, kept) => gateless.counts.get(file) === kept)],
+    };
+  };
+
+  it("records a write only through an admission the typing lease's write gate gave", () => {
+    const { offenders, stale } = gateBypasses(serverCode(), read);
+    fail(offenders, GATE_RULE);
+    fail(stale, `These files no longer make that many hand-offs or UNNAMED fallbacks: set their count in HAND_MAKERS or GATELESS in ${host}/conventions.test.ts.`);
+    const x = `${host}/routes/x.ts`;
+    expect(filesOf(gateBypasses([x], () => "const hand = { enter: () => open, admit: async () => open };").offenders)).toEqual([x]);
+    expect(filesOf(gateBypasses([x], () => "inputLedger.record(paneId, ovisWriter(\"http\"));").offenders)).toEqual([x]);
+    expect(filesOf(gateBypasses([x], () => "write(data: string, hand: HandOff = UNNAMED): boolean {").offenders)).toEqual([x]);
+    expect(filesOf(gateBypasses([x], () => "handOver(inputLedger.handOff(paneId, writer), () => channel.write(data));").offenders)).toEqual([]);
+  });
+});
+
+describe("a sink decides its write only once the write gate admitted it", () => {
+  /**
+   * The checks each sink decides its write by (a screen, a prompt, an agent's box or approvals, what runs in front): a
+   * typing lease's holder can change any of them while the write waits at the gate for its revoke. Each is asked inside
+   * an admitted(...) call (apps/host/terminal/input-ledger.ts, or channel.ts's decided for a sink handed a HandOff):
+   * in its decide, or in its write, where the admission is still held, so no lease is granted between them. A helper
+   * made of such checks is one itself.
+   */
+  const DECISIONS: Record<string, readonly string[]> = {
+    [`${host}/pane-models/type-command.ts`]: ["inputEmpty", "freeInput", "heldApprovals", "getTerminal"],
+    // the card's own read and its id check (a plan's revision included) decide every key-driven answer
+    [`${host}/panes/prompt-answer.ts`]: ["readPrompt", "withPlanFile", "verifyThenSend", "guardKey", "customEditorReady", "onRow"],
+    [`${host}/herdr-core/core-wire-answers.ts`]: ["startShellOf"],
+    [`${host}/core/composer.ts`]: ["claudeBoxReads", "freeClaudeBox", "freeAgentInput", "freeHermesInput", "freeCodexInput"],
+    [`${host}/core/pending-dispatch.ts`]: ["pendingContext", "freeClaudeBox", "freeAgentInput", "freeHermesInput"],
+    [`${host}/core/server-core.ts`]: ["claudeBoxReads", "freeClaudeBox", "freeAgentInput", "inputEmpty"],
+    [`${host}/core/input.ts`]: ["paneRead"],
+    [`${host}/routes/pane-routes.ts`]: ["claudeRewindOpen", "paneProcessInfo"],
+    [`${host}/agents/shell-agents.ts`]: ["plainPosixShell", "paneShell"],
+    [`${host}/services/usage/usage-login.ts`]: ["paneShell"],
+    [`${host}/panes/agent-catalog-install.ts`]: ["shellOf"],
+  };
+  /**
+   * The callbacks of an admission: admitted(pane, writer, decide, write), decided(hand, decide, write), and the input
+   * lane's gated(pane, writer, work), its admission in the lane's turn.
+   */
+  const ADMITTED: Record<string, readonly number[]> = { admitted: [2, 3], decided: [1, 2], gated: [2] };
+  const nameOf = (called: ts.Expression): string | null => ts.isIdentifier(called) ? called.text : ts.isPropertyAccessExpression(called) ? called.name.text : null;
+  /** The name a function is made under: `const x = async () => {}`, `function x() {}`, `x: () => {}`. */
+  const madeAs = (node: ts.Node): string | null => {
+    if (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) return node.name !== undefined && ts.isIdentifier(node.name) ? node.name.text : null;
+    if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && (ts.isVariableDeclaration(node.parent) || ts.isPropertyAssignment(node.parent)) && ts.isIdentifier(node.parent.name)) return node.parent.name.text;
+    return null;
+  };
+  const undecided = (file: string, code: string, names: readonly string[]): string[] => {
+    const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+    const found: string[] = [];
+    const admittedHere = (call: ts.CallExpression): boolean => {
+      for (let node: ts.Node = call; node.parent !== undefined; node = node.parent) {
+        const made = madeAs(node);
+        if (made !== null && names.includes(made)) return true;
+        const parent = node.parent;
+        if (ts.isCallExpression(parent) && (ts.isArrowFunction(node) || ts.isFunctionExpression(node))) {
+          const at = ADMITTED[nameOf(parent.expression) ?? ""];
+          if (at?.includes(parent.arguments.indexOf(node as ts.Expression))) return true;
+        }
+      }
+      return false;
+    };
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node)) {
+        const name = nameOf(node.expression);
+        if (name !== null && names.includes(name) && !admittedHere(node)) found.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}: ${name}`);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    return found;
+  };
+  const RULE = `A sink decides its write only once the pane's write gate admitted it: a typing lease's holder can change the screen, the prompt or what runs in front while the write waits for its revoke. Ask each such check inside an admitted(pane, writer, decide, write) call (${host}/terminal/input-ledger.ts): in decide before the first byte, or in write while the admission is held; never before it.`;
+
+  it("asks every check a sink decides its write by inside its admission", () => {
+    fail(Object.entries(DECISIONS).flatMap(([file, names]) => undecided(file, read(file), names)), RULE);
+  });
+
+  it("fails a check asked before the admission, and passes one asked in its decide or write, or in a check of its own", () => {
+    const names = ["inputEmpty", "screenSame"];
+    const x = `${host}/routes/x.ts`;
+    expect(undecided(x, "if (!await deps.inputEmpty(pane)) return refused;\nawait admitted(pane, writer, async () => undefined, write);", names)).toEqual([`${x}:1: inputEmpty`]);
+    expect(undecided(x, "await admitted(pane, writer, async () => await deps.inputEmpty(pane) ? undefined : refused, write);", names)).toEqual([]);
+    expect(undecided(x, "await admitted(pane, writer, async () => undefined, async () => { await keys(); if (await screenSame()) await keys(); });", names)).toEqual([]);
+    expect(undecided(x, "await decided(hand, async () => await screenSame() ? undefined : refused, write);", names)).toEqual([]);
+    expect(undecided(x, "const screenSame = async () => await inputEmpty(pane);\nawait screenSame();", names)).toEqual([`${x}:2: screenSame`]);
+    expect(undecided(x, "const core = { screenSame(pane) { return inputEmpty(pane); } };", names)).toEqual([]);
+    // the card's real list: its plan-revision check before the admission fails, the same inside the held callback passes
+    const card = `${host}/panes/prompt-answer.ts`;
+    const planCheck = "(await withPlanFile(prompt, transcript))!.id !== body.prompt_id";
+    expect(undecided(card, `if (${planCheck}) return promptChanged();\nreturn await admitted(pane, CARD, () => undefined, keys);`, DECISIONS[card]!)).toEqual([`${card}:1: withPlanFile`]);
+    expect(undecided(card, `return await admitted(pane, CARD, () => undefined, async () => { if (${planCheck}) return promptChanged(); return keys(); });`, DECISIONS[card]!)).toEqual([]);
+    // passed as a value it is not asked there: only a call counts, wherever the callee runs it
+    expect(undecided(x, "await admitted(pane, writer, decideBy(inputEmpty), write);", names)).toEqual([]);
   });
 });
 

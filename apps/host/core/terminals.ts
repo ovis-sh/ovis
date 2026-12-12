@@ -11,6 +11,7 @@ import { backlog, broadcastMessage, type Client, connectionOf, send } from "./co
 import { ATTACH_HELD_MESSAGE, ATTACH_READ_RACE_RE, ATTACH_RETRY_MAX_MS, ATTACH_RETRY_MS, createSpawnAttachment, type MirrorAttachment, type PaneAttachment, type PtyAttachment } from "./terminal-process.ts";
 import { WindowsControl } from "../terminal/windows-control.ts";
 import { inputLedger, type Read, typingOf } from "../terminal/input-ledger.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
 import { handOver } from "../herdr/channel.ts";
 
 const DETACHED_CONVERSATION_WATCHES = 32;
@@ -120,9 +121,14 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     return client.data.away !== true || clients === 1;
   }
 
+  /** The latest reconcile of each attachment: one that ends a client runs another inside it, whose verdict is the newer one. */
+  const reconciling = new WeakMap<PaneAttachment, object>();
+
   function reconcileOutput(paneId: string): void {
     const attachment = attachments.get(paneId);
     if (!attachment?.process) return;
+    const pass = {};
+    reconciling.set(attachment, pass);
     let paused = false;
     for (const client of attachment.clients) {
       const window = client.data.output.get(paneId);
@@ -151,7 +157,8 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
         paused = true;
       }
     }
-    if (attachments.get(paneId) !== attachment) return;
+    // a client ended above left the pane through detach, which reconciled the rest of its clients without it: that verdict stands
+    if (attachments.get(paneId) !== attachment || reconciling.get(attachment) !== pass) return;
     const stream = attachment.kind === "mirror" ? attachment.fit?.lease?.session : undefined;
     if (paused) { attachment.process.pause(); stream?.pause(); }
     else { attachment.process.resume(); stream?.resume(); }
@@ -284,6 +291,8 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     fit.epoch++;
     const valid = () => attachments.get(pane) === a && fit.lease === lease && a.clients.has(owner)
       && owner.data.attached.get(pane) === claim && !claim.keepSize && !connectionOf(owner).closing && connectionOf(owner).mode === "interact";
+    // every member's input is taken back while the fit opens: a typing lease on the pane ends with it
+    typingLeases.endPane(pane);
     for (const member of a.clients) {
       holdPending(member, pane);
       if (connectionOf(member).mode !== "interact") continue;
@@ -418,6 +427,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     // the "terminal ended" screen): a stale entry would read as a live claim in
     // releaseUnclaimed and keep a later, empty pty on this pane running
     for (const member of attachment.clients) member.data.attached.delete(paneId);
+    for (const member of attachment.clients) typingLeases.leave(member.data.connectionId, paneId);
     for (const member of attachment.clients) member.data.conversationInterests.delete(paneId);
     for (const member of attachment.clients) dropOutput(member, paneId);
     releaseConversation(paneId);
@@ -531,6 +541,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
   /** `own`: the client asked to leave (its `detach`), where a closed, stalled or revoked connection is taken out. */
   function detach(paneId: string, client: Client, own = false): void {
     holdPending(client, paneId);
+    typingLeases.leave(client.data.connectionId, paneId);
     client.data.conversationInterests.delete(paneId);
     dropOutput(client, paneId);
     releaseConversation(paneId);

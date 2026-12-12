@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { CompletionTracker } from "./panes/completion.ts";
@@ -25,8 +25,10 @@ async function remoteBridge(root: string, session: string, env: Record<string, s
   expect(herdr).not.toBeNull();
   const home = join(root, "home");
   const xdg = join(root, "xdg");
-  const bridges = join(home, ".config/herdr-web-ui/bridges");
+  // where a bridge registers: ~/.ovis/bridges, each folder the account's alone, as the bridge's own check requires
+  const bridges = join(home, ".ovis", "bridges");
   mkdirSync(bridges, { recursive: true, mode: 0o700 });
+  for (const folder of [home, join(home, ".ovis"), bridges]) chmodSync(folder, 0o700);
   const full = { PATH: "/usr/bin:/bin", HOME: home, XDG_CONFIG_HOME: xdg, XDG_STATE_HOME: join(root, "state"), HERDR_REMOTE_SESSION: session, HERDR_REMOTE_START_NEW: "1", OVIS_HERDR_BIN: herdr!, ...env };
   const socket = join(xdg, "herdr/sessions", session, "herdr.sock");
   const path = join(bridges, createHash("sha256").update(socket).digest("hex") + ".json");

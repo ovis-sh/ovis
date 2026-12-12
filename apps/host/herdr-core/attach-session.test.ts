@@ -1,6 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { TERMINAL_REPLAY_LINES } from "../../../packages/protocol/terminal-flow.ts";
 import { CoreAttachSession } from "./attach-session.ts";
+import type { HandOff } from "../herdr/channel.ts";
+import { InputLedger, typingOf } from "../terminal/input-ledger.ts";
+import { TypingLeases } from "../terminal/typing-lease.ts";
 import { encodeFrame, FRAME_AUTOMATIC_INPUT, FRAME_CLOSE, FRAME_CREDIT, FRAME_DATA, FRAME_FACTS, FRAME_FOCUS, FRAME_RESIZE, type Frame, HcConnection, type HcTransport, makeFrameReader } from "../../../packages/hc/connection.ts";
 
 const CHANNEL = 7;
@@ -15,6 +18,8 @@ class FakeCore implements HcTransport {
   readonly exited = Promise.withResolvers<unknown>().promise;
   readonly sent: Frame[] = [];
   killed = false;
+  /** set: every write from here on throws, as a pipe whose reader went away */
+  failWrites = false;
   attachParams: Record<string, unknown> | null = null;
   private controller!: ReadableStreamDefaultController<Uint8Array>;
   private plain = true;
@@ -44,6 +49,7 @@ class FakeCore implements HcTransport {
       this.controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ id: 0, jsonrpc: "2.0", result: { generation: 1, framed: true, version: "0.1.14", core: { id: "c1", name: "lab" }, features: this.options.features ?? ["framed", "attach"] } })}\n`));
       return;
     }
+    if (this.failWrites) throw new Error("the pipe broke");
     this.frames(bytes);
   }
 
@@ -499,10 +505,15 @@ describe("CoreAttachSession, automatic input", () => {
 
 describe("CoreAttachSession hand-over", () => {
   /** A hand-off that notes `label` when the session tells it the bytes reached hc's channel. */
-  const hand = (events: string[], label: string) => ({
-    now: () => { events.push(label); },
-    begin: (): (() => void) => { throw new Error("an attach write reaches hc's channel whole, never held"); },
-  });
+  const hand = (events: string[], label: string): HandOff => {
+    const admission = {
+      now: () => { events.push(label); },
+      begin: (): (() => void) => { throw new Error("an attach write reaches hc's channel whole, never held"); },
+      leave() {},
+      unsure() {},
+    };
+    return { enter: () => admission, admit: async () => admission };
+  };
 
   it("tells a write's hand-over when hc's channel takes it: a write queued while the attach opens, once the open flushes it", async () => {
     const { core, session } = attach(() => {}, { holdReply: true });
@@ -516,6 +527,32 @@ describe("CoreAttachSession hand-over", () => {
     expect(events).toEqual(["a", "b"]);
     session.write("c", false, hand(events, "c"));
     expect(events).toEqual(["a", "b", "c"]);
+  });
+
+  it("lets go of every queued write's admission when the flush that opens the attach fails, and ends: another connection can get the pane (#9)", async () => {
+    const gate = new TypingLeases();
+    const ledger = new InputLedger(gate);
+    const { core, session, exited } = attach(() => {}, { holdReply: true });
+    expect(session.write("a", false, ledger.handOff("t3", typingOf("d")))).toBe(true);
+    expect(session.typeLiterally("b", ledger.handOff("t3", typingOf("d")))).toBe(true);
+    await core.askedAttach;
+    core.failWrites = true;
+    core.reply();
+    await exited;
+    const told: string[] = [];
+    gate.request("t3", "c", (frame) => told.push(frame.type));
+    expect(told).toEqual(["lease-grant"]);
+  });
+
+  it("writes nothing, now or once the attach opens, while the pane's write gate is shut, and says so", async () => {
+    const { core, session } = attach(() => {}, { holdReply: true });
+    const shut: HandOff = { enter: () => null, admit: () => Promise.reject(new Error("a synchronous write never waits")) };
+    expect(session.write("queued", false, shut)).toBe(false);
+    await core.askedAttach;
+    core.reply();
+    await core.attached;
+    expect(session.typeLiterally("open", shut)).toBe(false);
+    expect(core.of(FRAME_DATA)).toEqual([]);
   });
 
   it("tells no hand-over for a write that types nothing: a report the session takes itself, or one after it closed", async () => {

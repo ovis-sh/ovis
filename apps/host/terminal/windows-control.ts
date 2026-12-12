@@ -1,7 +1,7 @@
 import { HERDR_MOUSE_SCROLL_LINES } from "../../../packages/protocol/herdr-input.ts";
 import { LEAVE_WITHIN_MS, terminalEnv, writeLine } from "../platform/child-io.ts";
 import { WatchStreamParser } from "./watch.ts";
-import { type HandOff, UNNAMED } from "../herdr/channel.ts";
+import { type HandOff, handOver, UNNAMED } from "../herdr/channel.ts";
 
 type Grid = { cols: number; rows: number };
 
@@ -49,12 +49,15 @@ export function controlCommands(text: string): object[] {
 
 /**
  * Sends `commands` in order until one is refused, and tells `hand` once if herdr took any: what it took reached the
- * pane, a prefix of a write it cut short too. true only when it took them all, so a cut-short write still fails.
+ * pane, a prefix of a write it cut short too. true only when it took them all, so a cut-short write still fails, and
+ * one the pane's write gate shut out (another connection's typing lease) took none.
  */
 export function sendCommands(commands: readonly object[], send: (command: object) => boolean, hand: HandOff): boolean {
   let taken = 0;
-  while (taken < commands.length && send(commands[taken]!)) taken++;
-  if (taken > 0) hand.now();
+  handOver(hand, () => {
+    while (taken < commands.length && send(commands[taken]!)) taken++;
+    return taken > 0;
+  });
   return taken === commands.length;
 }
 

@@ -50,6 +50,17 @@ describe("Attempt rule (Sol2 M1): the seven steps over schedules of attempts", (
     expect(schedule([every([relay(unknown), direct("open", unknown)])]).steps).toEqual(["every", "hello"]);
   });
 
+  it("gives the hello at once when every lane that reached the PC said 4011, a direct socket that failed or was never opened saying nothing (E-12)", () => {
+    expect(schedule([every([direct("failed"), relay(unknown)], false)]).steps).toEqual(["every", "hello"]);
+    expect(schedule([every([relay(unknown), direct("asked")], false)]).steps).toEqual(["every", "hello"]);
+  });
+
+  it("reads no 4011 into an attempt that reached the PC on no lane, or one whose other reached lane was not refused (E-12)", () => {
+    expect(schedule([unreached]).steps).toEqual(["every", "every"]);
+    // the direct socket that opened reached the PC and was not refused: no hello, the recovery attempt as before
+    expect(schedule([every([relay(unknown), direct("open", closed)])]).steps).toEqual(["every", "direct"]);
+  });
+
   it.each([["the window is over", { windowOver: true }], ["no generation is left", { genLeft: false }], ["mayResume says no", { mayResume: false }]] as const)(
     "gives the hello where the recovery attempt was due when %s", (_why, given) => {
       expect(nextResumeStep({ last: missOpened, used: { misses: 0, recovery: false }, ...facts, ...given }).step).toBe("hello");

@@ -11,7 +11,7 @@ import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import type { Client } from "./connections.ts";
 import type { AgentStatus, HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { HerdrError, paneRead, type ProcessInfo } from "../herdr/client.ts";
-import { ovisWriter, sendKeys, sendText } from "../terminal/input-ledger.ts";
+import { admitted, ovisWriter, sendKeys, sendText } from "../terminal/input-ledger.ts";
 import { bindCommandProcess, noteSubmitted, piRunsCommand, piListsTemplate, prepareCommandSend } from "../panes/command-sends.ts";
 import { CODEX_OWN_SCREEN_MESSAGE } from "../dialogs/codex.ts";
 import { ANSI_RE } from "../dialogs/shared.ts";
@@ -80,13 +80,18 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
     // a message for an agent alone pasted and then refused its Enter (#511): its text may sit in the input line, so it is
     // held for the user and never pasted again automatically
     let stranded = false;
-    let watch: OpenCodeWatch | null = null;
+    // set inside the admission's write: typed so its catch below still reads it
+    let watch = null as OpenCodeWatch | null;
     let piReservation: PiReceiptReservation<Client> | null = null;
     let mark = pending.mark(paneId);
     try {
       const typed = Date.now() - (lastTyped.get(paneId) ?? 0);
       // fixed wait: herdr holds a lone ESC typed into the pty ~150ms, so a Stop tapped just before reaches the pane first
       if (typed < TYPED_SETTLE_MS) await Bun.sleep(TYPED_SETTLE_MS - typed);
+      // every look at the pane, its agent and its box the message's bytes rest on, and the bytes, under one admission at
+      // the pane's write gate taken before the first look: a typing lease's holder can then change none of them in
+      // between (apps/host/terminal/input-ledger.ts)
+      return await admitted<SubmitReply>(paneId, writer, () => { authorizePending(owner, paneId, lease); return undefined; }, async (): Promise<SubmitReply> => {
       mark = pending.mark(paneId);
       let context = await pendingContext(owner, paneId, lease, identity);
       // omp draws its input box, and herdr shows it at rest, before it takes an Enter: typed then, the message stays in
@@ -389,6 +394,7 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
       noteSubmitted(paneId, sent, command, sentAt);
       if (command) watch?.commit(command, prompt, attached);
       return { ok: true };
+      });
     } catch (error) {
       watch?.cancel();
       if (wrote) row.uncertain?.();

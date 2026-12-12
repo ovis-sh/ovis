@@ -1,6 +1,7 @@
 import { agentPrompt, agentStart, paneSendKeys, paneSendText } from "../herdr/client.ts";
-import type { HandOff } from "../herdr/channel.ts";
+import { type Admission, decided, type HandOff } from "../herdr/channel.ts";
 import type { WriteStamp } from "../../../packages/protocol/input-ledger.ts";
+import { ownWrite, type Pass, typingLeases, type TypingLeases } from "./typing-lease.ts";
 
 /** The server's own writers, none of them a browser's typing. */
 export type OvisSource = "composer" | "pending" | "card" | "http" | "agent";
@@ -36,13 +37,14 @@ interface PaneWrites {
   writes: { seq: number; writer: Writer }[];
 }
 
-const own = (writer: Writer, connection: string): boolean => writer.kind === "typing" && writer.connection === connection;
-
 /**
  * Every write into every pane, numbered per pane in the order its bytes reached the pane's owner (hc, herdr, the PTY
- * host), with its writer. Every stamp goes through `stamp`.
+ * host), with its writer. Every stamp goes through `stamp`. Every hand-off goes through `leases`, the typing lease's
+ * write gate, before its bytes go: only an admission it gives records (handOff).
  */
 export class InputLedger {
+  constructor(private readonly leases: TypingLeases = typingLeases) {}
+
   private readonly panes = new Map<string, PaneWrites>();
   /** the last number of each forgotten pane, oldest first */
   private readonly retired = new Map<string, number>();
@@ -109,18 +111,26 @@ export class InputLedger {
    * `read`. The one rule: a frame is known foreign only when a write by someone other than `connection` was recorded
    * in its range (after, read]. Anything else is unknown: a range holding only this connection's own writes or none, a
    * replay or a paint, a pane with no record. No stamp says that only this connection wrote: that guarantee is the typing
-   * lease's, at the write gate (#6327 step 2).
+   * lease's, at the write gate (handOff).
    */
   stamp(paneId: string, after: number, read: Read, connection: string): WriteStamp {
     const through = Math.max(after, typeof read === "number" ? read : this.mark(paneId));
     const known = typeof read === "number"
-      && (this.panes.get(paneId)?.writes.some((write) => write.seq > after && write.seq <= read && !own(write.writer, connection)) ?? false);
+      && (this.panes.get(paneId)?.writes.some((write) => write.seq > after && write.seq <= read && !ownWrite(write.writer, connection)) ?? false);
     return known ? { through, foreign: true } : { through, foreign: true, unknown: true };
   }
 
-  /** A write into `paneId` by `writer`, told to this ledger where its bytes reach the pane's owner. */
+  /**
+   * A write into `paneId` by `writer`: admitted at the pane's write gate (TypingLeases), then told to this ledger where
+   * its bytes reach the pane's owner.
+   */
   handOff(paneId: string, writer: Writer): LedgerHandOff {
-    return { paneId, writer, now: () => this.record(paneId, writer), begin: () => this.begin(paneId, writer) };
+    const admission = (pass: Pass): Admission => ({ now: () => this.record(paneId, writer), begin: () => this.begin(paneId, writer), leave: () => pass.leave(), unsure: () => pass.unsure() });
+    return {
+      paneId, writer,
+      enter: () => { const pass = this.leases.enter(paneId, writer); return pass === null ? null : admission(pass); },
+      admit: async () => admission(await this.leases.admit(paneId, writer)),
+    };
   }
 }
 
@@ -130,6 +140,16 @@ export const inputLedger = new InputLedger();
 export interface LedgerHandOff extends HandOff {
   readonly paneId: string;
   readonly writer: Writer;
+}
+
+/**
+ * The one way a sink decides a write into `paneId` as `writer`: admitted at the pane's write gate first, then `decide`
+ * (every check the write rests on, which may refuse with its refusal), then `write`, the admission held throughout
+ * (channel.ts `decided`). No check of the write is asked before the admission: a typing lease's holder could change
+ * what it read while the write waited (apps/host/conventions.test.ts holds every sink to it).
+ */
+export function admitted<T, R = never>(paneId: string, writer: Writer, decide: () => Promise<R | undefined> | R | undefined, write: () => Promise<T>): Promise<T | R> {
+  return decided(inputLedger.handOff(paneId, writer), decide, write);
 }
 
 export interface SendOptions { guard?: (() => boolean) | undefined; confirm?: (() => Promise<boolean>) | undefined; automatic?: boolean | undefined }

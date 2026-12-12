@@ -11,7 +11,13 @@ import type { TelemetryIngress, TelemetrySurface } from "../../../packages/proto
 import type { MachineEvent } from "../../../packages/protocol/machines.ts";
 
 /** Whoever owns a socket in the core's place: it is handed the socket, each message and the close. Another PC's relay is one; an agent link session (services/fap) is another. */
-export interface SocketOwner { bind(client: ReturnType<typeof relayClient>): void; message(raw: string | Buffer): void; close(code?: number, reason?: string): void }
+export interface SocketOwner {
+  bind(client: ReturnType<typeof relayClient>): void;
+  message(raw: string | Buffer): void;
+  close(code?: number, reason?: string): void;
+  /** the browser behind it went away for now (its relay carrier suspended): no typing lease granted further on reaches it until it asks again */
+  retireLeases?(): void;
+}
 
 export interface SocketData {
   /** Only the connection server grants this document; remote terminal relays do not. */

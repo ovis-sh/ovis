@@ -3,7 +3,7 @@ import { LAUNCHED_BY_RUST } from "./platform/launcher-channel.ts";
 import { launcherUpdates } from "./services/updates/launcher-updates.ts";
 import { claimServerState, machineEngine, machineFailure, machineHerdrBinary, machineSnapshot, machineSocket, machineSocketRefusal, machineUnauthorized, MACHINE_DIRECT_CARRIER_ENABLED, ownerSocketPath } from "./services/machines/machine-profile.ts";
 import { ProfileFolderError, profileFolderRefusal } from "./platform/profile-marker.ts";
-import { holdForLife, OwnerGuardBusy, OwnerGuardUnavailable } from "./platform/owner-guard.ts";
+import { holdForLife, OwnerGuardBusy } from "./platform/owner-guard.ts";
 import { fleetPreview } from "./platform/preview.ts";
 import { createCore, type SocketData } from "./core/index.ts";
 import { ClientConnectionLog } from "./routes/client-connection-log.ts";
@@ -74,7 +74,7 @@ import { PcAccountState } from "./account/pc-binding.ts";
 import { savedServerId } from "./relay/identity.ts";
 import { snapshotPorts } from "./account/snapshot-ports.ts";
 import { mergeLocalRevokes, migrateAccountState } from "./account/legacy-state.ts";
-import { checkStateFolder, claimStateFolder, realStateDirectory, refuseStateSettings, StateFolderRefusal, stateFolderEntry, stateFolderRefusal } from "./platform/state-folder.ts";
+import { checkStateFolder, claimStateFolder, realStateDirectory, refuseStateSettings, type StateFolderHold, StateFolderRefusal, stateFolderEntry, stateFolderRefusal } from "./platform/state-folder.ts";
 import { deviceStoreRows } from "./account/device-store-rows.ts";
 import { mergeAccountState } from "./account/account-merge.ts";
 import { AccountMove } from "./account/account-move.ts";
@@ -93,7 +93,7 @@ import { UsageAccountList } from "./services/usage/usage-account-list.ts";
 import { PeerUsageSync } from "./services/usage/usage-peer.ts";
 import { VoiceService } from "./services/voice.ts";
 import { hostname as hostName } from "node:os";
-import { bridgeRegistry, loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
+import { loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
 import { cameThroughChannel, newBridgeKey, serveBridgeChannel } from "./services/machines/bridge-channel.ts";
 import { exportPublicKey, type KeyPair } from "../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
 import { PiSessionReader } from "./agents/pi/pi-session-metadata.ts";
@@ -207,27 +207,6 @@ function siblingStatus(dir: string): { use: boolean; refused: string | null } {
   catch (error) {
     if (!(error instanceof StateFolderRefusal)) throw error;
     return { use: false, refused: error.message };
-  }
-}
-
-/**
- * Whether this server may write its bridge registration (bridge.ts registerBridge) where the bridges' registry lives:
- * the install's legacy state folder (bridgeRegistry). Not while another Ovis serving herdr-core holds that folder, or its
- * hold cannot be checked; a folder that is not there yet, or this server's own state folder, is this server's to write.
- */
-function bridgeRegistryWritable(stateDir: string): boolean {
-  const folder = dirname(bridgeRegistry());
-  if (lstatSync(folder, { throwIfNoEntry: false }) === undefined) return true;
-  // the legacy name may be a link the state migration left to this server's own folder: that is this server's to write
-  // a link that cannot be followed (one that loops) is not known to be this server's folder: the check below refuses it
-  const follow = (path: string) => { try { return statSync(path, { throwIfNoEntry: false }); } catch { return undefined; } };
-  const [seen, own] = [follow(folder), follow(stateDir)];
-  if (seen !== undefined && own !== undefined && own.dev === seen.dev && own.ino === seen.ino) return true;
-  try { claimStateFolder(folder, { heldHere: false })(); return true; }
-  catch (error) {
-    if (!(error instanceof StateFolderRefusal) && !(error instanceof OwnerGuardUnavailable)) throw error;
-    console.warn(`[bridges] this server is not registered as a bridge in ${folder}: ${error.message}`);
-    return false;
   }
 }
 
@@ -816,7 +795,8 @@ export function createServer(
     websocket: core.websocket,
   }) : null;
   const bridgeChannel = channelKey && channelListener ? serveBridgeChannel(channelKey, channelListener.port ?? 0, { secret: channelSecret }) : null;
-  const registration = options.registerBridge && bridgeRegistryWritable(stateDir) ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, {
+  const registration = options.registerBridge ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, {
+    ...(options.stateFolderHold ? { stateHold: options.stateFolderHold } : {}),
     ...(recoverySocket ? { recoverSocket: recoverySocket.path } : {}),
     ...(bridgeChannel && channelKey ? { channel: { port: bridgeChannel.port, key: exportPublicKey(channelKey.publicKey) } } : {}),
   }) : null;
@@ -1023,8 +1003,12 @@ async function startServing(): Promise<void> {
   // the folder this server writes to from here on (telemetry.json first), checked as it is now, whichever runtime it
   // serves and after any fallback, and leased for this server's life (let go of as the process ends): a machine
   // profile's own folder was claimed above (claimServerState)
+  let stateFolderHold: StateFolderHold | undefined;
   if (!profile) {
-    try { claimStateFolder(stateDir, { heldHere: herdrCore?.held ?? false }); }
+    try {
+      const lease = claimStateFolder(stateDir, { heldHere: herdrCore?.held ?? false });
+      stateFolderHold = herdrCore?.held ?? lease;
+    }
     catch (err) {
       console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
       await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
@@ -1050,7 +1034,7 @@ async function startServing(): Promise<void> {
       ...(process.env["OVIS_DESKTOP_APP"] === "1" ? { herdrImport: { source: () => herdrImportSocket(startEnv), core: heldCoreEndpoint } } : {}),
       launchAccepted: () => launchAccepted,
       ...(serverRuntime ? { runtimeService: serverRuntime } : {}) }),
-      portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, siblingStateDir: siblingStateDir(stateDir),
+      portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, ...(stateFolderHold ? { stateFolderHold } : {}), siblingStateDir: siblingStateDir(stateDir),
       desktopActivity: process.env["OVIS_DESKTOP_APP"] === "1",
       ...(desktopOwnerFd !== null ? { desktopOwner: desktopOwnerFdChannel(desktopOwnerFd) } : {}),
       ...(lanConfig !== null && !("error" in lanConfig) ? { lanHttps: lanConfig } : {}) });

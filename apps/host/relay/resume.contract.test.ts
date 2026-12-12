@@ -20,13 +20,16 @@ import { VirtualSocket } from "./virtual-socket.ts";
 import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
 import { nextResumeStep, RESUME_ANSWER_MS, RESUME_CONFIRM_MS, RESUME_MAX_FRAMES, RESUME_WINDOW_MS } from "../../../packages/mux/relay-resume.ts";
 import type { AttemptReport, ClientResumeAttempt, SuspensionUse } from "../../../packages/mux/relay-resume.ts";
-import { encodeResumeRequest, parseResumeRequest, ResumeCandidates, ResumeClient, RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION, ResumeTrafficKeys } from "../../../packages/crypto/resume-keys.ts";
+import { AcceptedResume, encodeResumeRequest, parseResumeRequest, ResumeCandidates, ResumeClient, RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION, ResumeTrafficKeys } from "../../../packages/crypto/resume-keys.ts";
 import { ResumeTable } from "./resume.ts";
 import { GLOBAL_RELAY, SEOUL_RELAY } from "../../../packages/protocol/relay-regions.ts";
 import { encodeFrame } from "../../../packages/mux/relay-mux.ts";
 import type { ResumeEvent } from "./resume.ts";
 import { RelaySession } from "./session.ts";
+import { shellQuote } from "../services/access/machine-security.ts";
 import { bounded, deferred, relayConnection, relayDevice, relayFixture, TestClock } from "./test-helpers.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
+import type { LeaseServerFrame } from "../../../packages/protocol/typing-lease.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await step(); });
@@ -1686,7 +1689,7 @@ describe("E-02 resume with a real pane of the test herdr", () => {
     const h = await setup({ pane: true });
     const file = join(h.fixture.stateDir, "pane-lines.txt");
     writeFileSync(file, "");
-    const paneId = await testPane(h.fixture.stateDir, `tail -n +1 -F ${file}`);
+    const paneId = await testPane(h.fixture.stateDir, `tail -n +1 -F ${shellQuote(file)}`);
     const core = h.fixture.app.context.services.core.socketHandlers;
     const received: string[] = [];
     const message = core.message;
@@ -1789,6 +1792,43 @@ for i in itertools.count(): sys.stdout.write("\\033[H"+(str(i%10)*79+"\\n")*23);
     expect(away.state.replays).toBe(replaysAtCut);
     expect(reattached.state.replays).toBe(1);
   }, 40_000);
+});
+
+describe("E-02 resume: the typing lease of a suspended session (#7)", () => {
+  it("ends every lease of the session's sockets when its carrier goes, keeps the pane from others until the holder's own word, and the same socket resumed needs a fresh grant (r3)", async () => {
+    // the PC's own core serves the stream's /ws: its socket is the lease holder
+    const h = await setup({ pane: true });
+    // the server's socket on the stream exists once it sent its first frame (its features)
+    const spoke = deferred<void>();
+    h.stream.onMessage = () => spoke.resolve();
+    await bounded(spoke.promise, WAIT, "the server's first frame on the stream");
+    const sockets = [...(h.session as unknown as { sockets: Map<unknown, VirtualSocket | undefined> }).sockets.values()].filter((socket): socket is VirtualSocket => socket !== undefined);
+    expect(sockets.length).toBeGreaterThan(0);
+    const connection = sockets[0]!.data.connectionId;
+    const told: LeaseServerFrame[] = [];
+    try {
+      typingLeases.request("relay-pane", connection, (frame) => told.push(frame));
+      const grant = told.at(-1) as { type: string; seq: number };
+      expect(grant.type).toBe("lease-grant");
+      await h.cut();
+      expect(told.at(-1)).toEqual({ type: "lease-end", pane_id: "relay-pane", seq: grant.seq, reason: "ended" });
+      // the device may still be drawing on its grant: no other writer until it says it stopped or the grant ran out
+      expect(typingLeases.opens("relay-pane", { kind: "ovis", source: "http" })).toBe(false);
+      await bounded(h.lane(h.attempt()), WAIT, "the resume");
+      expect(sockets[0]!.data.connectionId).toBe(connection);
+      // resumed, it is no holder: asking again is refused while the old grant may still be live
+      typingLeases.request("relay-pane", connection, (frame) => told.push(frame));
+      expect(told.at(-1)).toMatchObject({ type: "lease-end", reason: "refused" });
+      // the device's own release of the old grant is the proof: the pane is open, and a new grant has a new number
+      typingLeases.release("relay-pane", connection, grant.seq);
+      expect(typingLeases.opens("relay-pane", { kind: "ovis", source: "http" })).toBe(true);
+      typingLeases.request("relay-pane", connection, (frame) => told.push(frame));
+      expect(told.at(-1)).toMatchObject({ type: "lease-grant" });
+      expect((told.at(-1) as { seq: number }).seq).toBeGreaterThan(grant.seq);
+    } finally {
+      typingLeases.leave(connection);
+    }
+  });
 });
 
 const ping = (): Uint8Array => encodeFrame({ type: FrameType.PING, flags: 0, stream_id: 0, payload: 7n });
@@ -2711,6 +2751,51 @@ for (const suite of [1, 2] as const) describe(`E-02 resume: the final review fol
     expect(seen).toEqual({ atSigner: { made: true, ended: true }, atStore: { made: true, ended: true } });
   });
 
+  it("D, a sign-in whose final WELCOME, after the provisional one it signed in on, did not select resume: the client's credentials end at that WELCOME, while the PC still checks the AUTH", async () => {
+    const ended = deferred<void>();
+    const client = ResumeClient.prototype as unknown as { end: (this: ResumeClient) => void };
+    const end = client.end;
+    const ending = spyOn(client, "end").mockImplementation(function (this: ResumeClient) { ended.resolve(); end.call(this); });
+    cleanup.push(() => ending.mockRestore());
+    const checking = deferred<void>();
+    const release = deferred<void>();
+    const opening = setup({ suite, pcResumes: false, prepare: (fixture) => {
+      const devices = fixture.app.context.services.devices;
+      const match = devices.matchRelay.bind(devices);
+      const verifier = spyOn(devices, "matchRelay").mockImplementation(async (...args: Parameters<typeof match>) => {
+        checking.resolve();
+        await release.promise;
+        return match(...args);
+      });
+      cleanup.push(() => verifier.mockRestore());
+    } });
+    await bounded(checking.promise, WAIT, "the PC checking the AUTH");
+    // the PC answered HELLO before it took the AUTH, and no AUTH_OK can exist while the check is held
+    await bounded(ended.promise, WAIT, "the credentials ending at the final WELCOME");
+    release.resolve();
+    const h = await opening;
+    expect(h.channel.resumable).toBe(false);
+  });
+
+  it("D, a sign-in whose PC sent only the provisional WELCOME, then AUTH_OK: the client's credentials end at AUTH_OK, before the device store is called", async () => {
+    const { seen, onStore } = watchClient();
+    const host = RelaySession.prototype as unknown as { welcome: (...args: unknown[]) => void };
+    const welcome = host.welcome;
+    // a PC that answers HELLO with no WELCOME of its own: the provisional one is the only one it sends
+    const sent: unknown[] = [];
+    const answer = spyOn(host, "welcome").mockImplementation(function (this: unknown, ...args: unknown[]) {
+      if (args[1] !== true) return;
+      sent.push(args[1]);
+      welcome.apply(this, args);
+    });
+    cleanup.push(() => answer.mockRestore());
+    const h = await setup({ suite, pcResumes: false, onStore });
+    // the PC would have answered HELLO, and did not: the provisional WELCOME is the only one that went out
+    expect([answer.mock.calls.length, sent]).toEqual([2, [true]]);
+    expect(h.channel.resumable).toBe(false);
+    expect(seen).toEqual({ atSigner: { made: true, ended: false }, atStore: { made: true, ended: true } });
+  });
+
   it("D, a HELLO that did not offer resume: the PC's resume candidates are ended before the device store verifies the AUTH", async () => {
     const made = spyOn(ResumeCandidates, "fromHandshake");
     cleanup.push(() => made.mockRestore());
@@ -2782,13 +2867,18 @@ for (const suite of [1, 2] as const) describe(`E-02 resume: the final review fol
     const confirmed = h.next("confirmed");
     const again = h.next("suspended");
     // the proof goes, the first replayed frame is dropped
-    void h.lane(h.attempt(), { setup: (tap) => dropRecords(tap, [2]) });
+    const first = h.lane(h.attempt(), { setup: (tap) => dropRecords(tap, [2]) });
     await confirmed;
     await again;
     const adapter = (h.session as unknown as { adapter: { live: boolean; clock: { frozen: boolean } } }).adapter;
     const view = h.inspect()!;
     expect({ live: adapter.live, frozen: adapter.clock.frozen, carrier: view.carrier, held: view.deadline !== undefined })
       .toEqual({ live: false, frozen: true, carrier: undefined, held: true });
+    // the next carrier takes the session back, and the lines the drop held back arrive once, in order
+    await bounded(settle(first), WAIT, "the first lane's end");
+    await bounded(h.lane(h.attempt()), WAIT, "the next resume");
+    await h.line(5);
+    expect(h.lines).toEqual(linesUpTo(5));
   });
 });
 
@@ -2824,5 +2914,68 @@ describe("E-02 resume on suite 2: the session keeps the suite and the binding in
     expect(h.channel.security).toEqual(security);
     // nothing new was rooted at the resume
     expect([binds.phone.length, binds.pc.length]).toEqual([1, 1]);
+  });
+});
+
+describe("E-12 resume on the PC: a carrier whose send throws or rejects", () => {
+  /** A table holding one suspended-to-be session on a stub host, and a valid first request for it. */
+  function heldSession() {
+    const ask = crypto.getRandomValues(new Uint8Array(32));
+    const bind = crypto.getRandomValues(new Uint8Array(32));
+    const zeroCounts = { acknowledged: 0n, received: 0n, submitted: 0n };
+    const host = { deviceId: "phone", rekeyEvery: undefined, counts: () => zeroCounts, suspend() {}, confirm() {}, receive() {}, end() {} };
+    const events: ResumeEvent[] = [];
+    const listeners = new Set<(event: ResumeEvent) => void>();
+    const table = new ResumeTable({ clock: new TestClock(), observe: (event) => { events.push(event); for (const listener of listeners) listener(event); } });
+    // each end reads, then zeroes, its own copy of the split's key
+    table.register(host, ResumeCandidates.fromHandshake(ask.slice(), bind), { close() {} } as unknown as SecureChannel);
+    const request = ResumeClient.fromHandshake(ask, bind).attempt()!.lane(zeroCounts).request;
+    return { table, host, events, listeners, request };
+  }
+
+  it.each(["throws", "rejects"] as const)("a send of the answer that %s retires that carrier, unresolved, and never reaches the caller", async (how) => {
+    const { table, host, events, listeners, request } = heldSession();
+    const unresolved = deferred<void>();
+    listeners.add((event) => { if (event.type === "unresolved") unresolved.resolve(); });
+    const closes: (number | undefined)[] = [];
+    const failure = new Error("send failed");
+    const transport: Transport = { send: how === "throws" ? () => { throw failure; } : () => Promise.reject(failure),
+      close: (code) => { closes.push(code); }, onmessage: null, onclose: null, onerror: null };
+    const accepted: (string | undefined)[] = [];
+    expect(() => { table.request(request, transport, { accepted: (deviceId) => { accepted.push(deviceId); }, adopted: () => {} }); }).not.toThrow();
+    await bounded(unresolved.promise, WAIT, "the carrier's retirement");
+    expect(events.map((event) => event.type)).toEqual(["retired", "suspended", "accepted", "unresolved"]);
+    // its channel closes it with the retirement's code first; the key handle's own retirement may close it again
+    expect(closes[0]).toBe(4000);
+    expect(table.inspect(host)?.carrier).toBeUndefined();
+    // the answer that never left is no accept the caller acts on
+    expect(accepted).toEqual(how === "throws" ? [] : ["phone"]);
+  });
+
+  it.each(["throws", "rejects"] as const)("Astra r1 (4): a send of the answer that %s, on a socket whose close throws too, still retires the carrier and its key handle", async (how) => {
+    const { table, host, events, listeners, request } = heldSession();
+    const unresolved = deferred<void>();
+    listeners.add((event) => { if (event.type === "unresolved") unresolved.resolve(); });
+    const retired = spyOn(AcceptedResume.prototype, "retire");
+    cleanup.push(() => retired.mockRestore());
+    const closes: (number | undefined)[] = [];
+    const failure = new Error("send failed");
+    const transport: Transport = { send: how === "throws" ? () => { throw failure; } : () => Promise.reject(failure),
+      close: (code) => { closes.push(code); throw new Error("close failed"); }, onmessage: null, onclose: null, onerror: null };
+    expect(() => { table.request(request, transport); }).not.toThrow();
+    await bounded(unresolved.promise, WAIT, "the carrier's retirement");
+    expect(events.map((event) => event.type)).toEqual(["retired", "suspended", "accepted", "unresolved"]);
+    expect(closes[0]).toBe(4000);
+    expect(table.inspect(host)?.carrier).toBeUndefined();
+    expect(retired).toHaveBeenCalled();
+  });
+
+  it("a refusal whose send throws still closes its carrier", () => {
+    const { table, events } = heldSession();
+    const closes: (number | undefined)[] = [];
+    const transport: Transport = { send: () => { throw new Error("send failed"); }, close: (code) => { closes.push(code); },
+      onmessage: null, onclose: null, onerror: null };
+    expect(() => { table.request("{\"type\":\"e2ee_resume\"}", transport); }).not.toThrow();
+    expect([events.map((event) => event.type), closes]).toEqual([["refused"], [RESUME_UNKNOWN_SESSION]]);
   });
 });

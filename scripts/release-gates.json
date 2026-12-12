@@ -26,10 +26,6 @@
     {
       "id": "SSH-1",
       "what": "The SSH bridge channel ships only with its hardening: registrations live in ~/.ovis/bridges, the account's own (0700 and 0600; an owner-only DACL on Windows), read only when every folder up to the home folder is the account's own and writable by no one else, the opened file the one checked and read; the old folder only as the fallback for an unpinned PC; each pin file created exclusively and flushed with its folders; a partial frame held within the process budget; and a Windows check error refusing with the path.",
-      "pending": {
-        "issue": 6336,
-        "until": "2027-01-08"
-      },
       "applies": [
         "host",
         "bridge",

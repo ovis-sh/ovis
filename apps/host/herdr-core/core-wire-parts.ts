@@ -5,7 +5,7 @@
  */
 import { cmdQuote, plainPosixShell, powershellNativeArgs, shellCommandLine } from "../platform/shell-quote.ts";
 import { PAINT_END } from "./attach-session.ts";
-import { HcError } from "../../../packages/hc/connection.ts";
+import { HcError, HcReplyError } from "../../../packages/hc/connection.ts";
 import { isRecord } from "../../../packages/hc/record.ts";
 import { onOtherMachine } from "../../../packages/hc/snapshot.ts";
 import type { HcEvent } from "../../../packages/hc/core-model.ts";
@@ -17,6 +17,13 @@ import type { PaneInfo } from "../../../packages/protocol/runtime-api.ts";
  * terminal's first `terminal.run`, so a move that cannot finish finds and ends exactly those.
  */
 export const MOVE_LABEL = "ovis.move";
+
+/**
+ * Whether a failed hc request leaves what it asked hc to type unknown: the line ended or the request timed out here
+ * after it was sent (hc's pending call is dropped, not cancelled). hc's own answer (HcReplyError), its cancel included,
+ * and a cancel before sending are known.
+ */
+export const lostAtHc = (error: unknown): boolean => error instanceof HcError && !(error instanceof HcReplyError) && error.kind !== "cancelled";
 export const moveLabel = (params: Record<string, unknown>): Record<string, string> => typeof params["move"] === "string" && params["move"] !== "" ? { [MOVE_LABEL]: params["move"] } : {};
 /** A new workspace's or tab's name asked for; an empty one is none. */
 export const shellName = (params: Record<string, unknown>): string | undefined => typeof params["label"] === "string" && params["label"] ? params["label"] : undefined;

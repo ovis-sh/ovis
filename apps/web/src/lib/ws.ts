@@ -4,7 +4,8 @@ import { ACCOUNT_OPENS_ALL_CAPABILITY } from "../../../../packages/protocol/acco
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/terminal-flow.ts";
 import { TERMINAL_ZSTD } from "../../../../packages/protocol/terminal-zstd.ts";
 import { MACHINE_ACTIONS } from "../../../../packages/protocol/machines.ts";
-import { inputLedgerReaches, type WriteStamp } from "../../../../packages/protocol/input-ledger.ts";
+import type { WriteStamp } from "../../../../packages/protocol/input-ledger.ts";
+import { reaches } from "../../../../packages/protocol/hop-marks.ts";
 import { forwardersTo } from "./relay/otherPcs.ts";
 import { ConnectionTrace } from "./connectionTrace.ts";
 import { abandonNativeReads, getTransport, type Transport, type WebSocketLike } from "./transport.ts";
@@ -792,7 +793,7 @@ export class HerdrSocket {
    */
   inputLedger(): boolean {
     const machine = new URL(this.url, "http://localhost").searchParams.get("machine_id");
-    return inputLedgerReaches({ features: [...this.conn.features], input_ledger_hops: this.conn.inputLedgerHops }, forwardersTo(machine));
+    return reaches({ features: [...this.conn.features], input_ledger_hops: this.conn.inputLedgerHops }, "input-ledger", forwardersTo(machine));
   }
 
   /** The stamp of the pane's last output frame (`input-ledger`), or undefined. */

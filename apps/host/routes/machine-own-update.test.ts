@@ -11,7 +11,7 @@ import { SshConnection } from "../services/machines/ssh.ts";
 import { CompletionTracker } from "../panes/completion.ts";
 import type { PushService } from "../services/notify/push-payload.ts";
 import type { HerdrProfileState } from "../services/machines/herdr-profile-state.ts";
-import { channelInFront, fixtureChannel } from "../services/machines/machine-tunnel.fixture.ts";
+import { registryLine, channelInFront, fixtureChannel } from "../services/machines/machine-tunnel.fixture.ts";
 
 // Nothing is installed, stopped or started on any PC, and no user's herdr or Ovis is touched.
 const MACHINE_ID = "00000000-0000-4000-8000-000000000001";
@@ -81,15 +81,17 @@ function pc(remote: Remote, options: { registered?: boolean; autoUpdate?: boolea
     destinations.push(this.target.destination);
     const runtime = remote.runtime === undefined ? "bundle-older" : remote.runtime;
     const elsewhere = remote.elsewhere && this.target.destination !== "fixture@pc.invalid";
-    const listed = elsewhere ? JSON.stringify({ ...descriptor, pid: 5151, managed_remote: true }) : away === "removed" ? "" : JSON.stringify(descriptor);
+    const listed = elsewhere ? registryLine({ ...descriptor, pid: 5151, managed_remote: true }) : away === "removed" ? "" : registryLine(descriptor);
+    if (script.startsWith("ovis_uid=")) {
+      if (restarted && ++listingsSinceRestart === 2) listedAfterRestart.resolve();
+      return listed;
+    }
     if (script.includes("uname")) return `Linux\nx86_64\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\n${runtime ? `${runtime}\n` : ""}${listed}\n`;
     if (script.includes("socket=")) return SOCKET;
     if (script.includes("--version")) return "herdr 0.9.3";
     if (script.includes("kill -0")) { probes.push(script); return elsewhere || away === "stale" ? "" : "live"; }
-    if (script.includes("ovis_unsafe()")) {
-      if (restarted && ++listingsSinceRestart === 2) listedAfterRestart.resolve();
-      return listed;
-    }
+    // the old folder, read only as the fallback: nothing there unless a test puts it there
+    if (script.includes(".config/herdr-web-ui/bridges/")) return "";
     // a stop, a start or anything else that changes the PC is not this app's to do there
     operations.push(script);
     throw new Error(`Unexpected remote command: ${script}`);

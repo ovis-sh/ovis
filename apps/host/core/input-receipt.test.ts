@@ -6,6 +6,8 @@ import { KEY_SETTLE_MS, TYPED_SETTLE_MS } from "../index.ts";
 import { CoreAttachSession } from "../herdr-core/attach-session.ts";
 import { WindowsControl } from "../terminal/windows-control.ts";
 import * as paneAgent from "../panes/pane-agent.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
+import { ovisWriter } from "../terminal/input-ledger.ts";
 
 afterEach(() => mock.restore());
 
@@ -218,4 +220,50 @@ it("answers typing written straight to the pty at once, a refusal with its code,
   notReady.inputFrames.input(notReady.phone, { type: "input", pane_id: "w:p1", text: "a", id: 2 });
   expect(notReady.typed).toEqual([]);
   expect(notReady.results()).toEqual([{ type: "input-result", id: 2, pane_id: "w:p1", ok: false, code: "input_not_ready" }]);
+});
+
+it("types the lease holder's own typing at once while another connection's typing waits for the holder to give the lease back (#8)", async () => {
+  const live = lane();
+  const pane = "w:p1";
+  const holder = live.phone.data.connectionId;
+  const revoked = Promise.withResolvers<number>();
+  typingLeases.request(pane, holder, (frame) => { if (frame.type === "lease-revoke") revoked.resolve(frame.seq); });
+  try {
+    live.inputFrames.input(live.other, { type: "input", pane_id: pane, text: "b" });
+    const seq = await revoked.promise;
+    live.inputFrames.input(live.phone, { type: "input", pane_id: pane, text: "a", id: 1 });
+    expect(live.typed).toEqual(["pty a"]);
+    expect(live.results()).toEqual([{ type: "input-result", id: 1, pane_id: pane, ok: true }]);
+    typingLeases.ack(pane, holder, seq);
+    await live.serialize(pane, () => {});
+    expect(live.typed).toEqual(["pty a", "pty b"]);
+  } finally {
+    typingLeases.leave(holder);
+  }
+});
+
+it("keeps the lease holder's typing behind an earlier turn that waits on something of its own, though a revoke of its lease is out (r3 #6)", async () => {
+  const live = lane();
+  const pane = "w:p1";
+  const holder = live.phone.data.connectionId;
+  let seq = 0;
+  typingLeases.request(pane, holder, (frame) => { if (frame.type === "lease-grant") seq = frame.seq; });
+  try {
+    // a turn ahead of the holder's key, held on its own read (a composer send, a secret's screen check)
+    const earlier = Promise.withResolvers<void>();
+    void live.serialize(pane, () => earlier.promise);
+    // another writer, outside the lane, asks the holder to give the lease back
+    const composer = typingLeases.admit(pane, ovisWriter("composer"));
+    expect(typingLeases.revoking(pane, holder)).toBe(true);
+    live.inputFrames.input(live.phone, { type: "input", pane_id: pane, text: "a", id: 1 });
+    expect(live.typed).toEqual([]);
+    earlier.resolve();
+    await live.serialize(pane, () => {});
+    // after the earlier turn, the way queued typing goes
+    expect(live.typed).toEqual(["text a"]);
+    typingLeases.ack(pane, holder, seq);
+    (await composer).leave();
+  } finally {
+    typingLeases.leave(holder);
+  }
 });

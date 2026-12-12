@@ -123,28 +123,84 @@ export interface Subscription {
 }
 
 /**
- * A write into one pane, told where its bytes reach the pane's owner (the input ledger, apps/host/terminal/input-ledger.ts,
- * numbers them there). `now`: handed over whole at this moment (an hc channel's write, the PTY host's stdin). `begin`:
- * handed to an owner that may still hold them (hc's `terminal.send` behind a typed draft, a herdr request until it
- * answers), ended by the function it returns once the owner answered, wrote or not.
+ * A write into one pane, at the pane's write gate (the typing lease, apps/host/terminal/typing-lease.ts) before its bytes
+ * go, and told where they reach the pane's owner (the input ledger, apps/host/terminal/input-ledger.ts, numbers them
+ * there). Only an Admission records, so no write is told that did not pass the gate. `enter`: admitted now, or null while
+ * another connection holds the pane's lease. `admit`: waits until admitted (the holder acked, left, or the bounded wait
+ * ran out). Either way the admission is held until `leave`: while it is, no other connection is granted the lease.
  */
 export interface HandOff {
-  now(): void;
-  begin(): () => void;
+  enter(): Admission | null;
+  admit(): Promise<Admission>;
 }
 
-/** A write whose caller named no writer (a test, a script at the PC): there is no one to tell. */
-export const UNNAMED: HandOff = { now() {}, begin: () => () => {} };
+/**
+ * `now`: handed over whole at this moment (an hc channel's write, the PTY host's stdin). `begin`: handed to an owner that
+ * may still hold them (hc's `terminal.send` behind a typed draft, a herdr request until it answers), ended by the
+ * function it returns once the owner answered, wrote or not. `leave`: done at the gate, handed or never to be; twice is once.
+ * `unsure`: done, but whether its owner will still type the bytes is unknown (a request whose answer was lost): no
+ * prediction lease on the pane until a fresh attach of it.
+ */
+export interface Admission {
+  now(): void;
+  begin(): () => void;
+  leave(): void;
+  unsure(): void;
+}
 
-/** A synchronous write: told right after it took the bytes, which nothing can come between (`false`: it took none). */
-export function handOver<T extends boolean | void>(hand: HandOff, write: () => T): T {
+const NOBODY: Admission = { now() {}, begin: () => () => {}, leave() {}, unsure() {} };
+
+/** A write whose caller named no writer (a test, a script at the PC): there is no one to tell or to gate. */
+export const UNNAMED: HandOff = { enter: () => NOBODY, admit: async () => NOBODY };
+
+/**
+ * A synchronous write, admitted now or not at all: told right after it took the bytes, which nothing can come between.
+ * `false`: it took none, or the gate is shut (another connection holds the lease: wait with `admitted` first).
+ */
+export function handOver<T extends boolean | void>(hand: HandOff, write: () => T): T | false {
+  const admission = hand.enter();
+  if (admission === null) return false;
+  try { return handOverAs(admission, write); } finally { admission.leave(); }
+}
+
+/** A synchronous write under an admission its caller holds (one taken before the attach it writes to opened). */
+export function handOverAs<T extends boolean | void>(admission: Admission, write: () => T): T {
   const took = write();
-  if (took !== false) hand.now();
+  if (took !== false) admission.now();
   return took;
 }
 
-/** A write whose owner answers once it is done: told as begun before the bytes go, and ended when it settles. */
-export async function handOverHeld<T>(hand: HandOff, write: () => Promise<T>): Promise<T> {
-  const end = hand.begin();
-  try { return await write(); } finally { end(); }
+/**
+ * A write whose owner answers once it is done: admitted first, told as begun before the bytes go, ended when it settles.
+ * `unknown`: whether a failure leaves its outcome unknown (the line to its owner lost, its answer never came), not
+ * refused by the owner.
+ */
+export async function handOverHeld<T>(hand: HandOff, write: () => Promise<T>, unknown: (error: unknown) => boolean = () => false): Promise<T> {
+  const admission = await hand.admit();
+  const end = admission.begin();
+  let lost = false;
+  try { return await write(); }
+  catch (error) { lost = unknown(error); throw error; }
+  finally {
+    end();
+    if (lost) admission.unsure(); else admission.leave();
+  }
+}
+
+/**
+ * A write decided at the gate, in the caller's own turn, in a fixed order: (1) admitted (waiting out another
+ * connection's typing lease: its revoke and ack, or its bound), (2) `decide` runs every check the write rests on (the
+ * screen, the prompt, what runs in front) and may refuse, returning its refusal, (3) `write` hands the bytes. The
+ * admission is held from (1) until `write` settled, so no lease is granted between the checks and the bytes, nor
+ * between the bytes of a write of several keys and the checks between them; a refusal releases it, written nothing.
+ * The sinks `write` calls (sendText, sendKeys, handOver) find the gate open for the same writer.
+ * input-ledger.ts `admitted` is this for a pane and its writer; a sink handed a HandOff (the herdr-core adapter) uses it.
+ */
+export async function decided<T, R = never>(hand: HandOff, decide: () => Promise<R | undefined> | R | undefined, write: () => Promise<T>): Promise<T | R> {
+  const admission = await hand.admit();
+  try {
+    const refusal = await decide();
+    if (refusal !== undefined) return refusal;
+    return await write();
+  } finally { admission.leave(); }
 }

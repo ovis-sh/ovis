@@ -246,13 +246,21 @@ function readProcHerdrSocket(pid: number): string | null {
   }
 }
 
-function bridgeRegistryDir(): string {
-  const legacy = join(platform() === "win32" ? homedir() : env["HOME"] || homedir(), ".config", "herdr-web-ui");
-  if (platform() !== "win32") return join(legacy, "bridges");
-  try {
-    if (lstatSync(legacy).isSymbolicLink()) return join(resolve(dirname(legacy), readlinkSync(legacy)), "bridges");
-  } catch {}
-  return join(legacy, "bridges");
+/**
+ * The bridges' folders, as apps/host/services/machines/bridge.ts names them: ~/.ovis/bridges, where a bridge registers,
+ * then the folder older releases used, where a bridge still writes its entry for older apps (#6362) and an older bridge
+ * has its only one.
+ */
+function bridgeRegistryDirs(): string[] {
+  const home = platform() === "win32" ? homedir() : env["HOME"] || homedir();
+  const legacy = join(home, ".config", "herdr-web-ui");
+  let legacyDir = join(legacy, "bridges");
+  if (platform() === "win32") {
+    try {
+      if (lstatSync(legacy).isSymbolicLink()) legacyDir = join(resolve(dirname(legacy), readlinkSync(legacy)), "bridges");
+    } catch {}
+  }
+  return [join(home, ".ovis", "bridges"), legacyDir];
 }
 
 function descriptorMatchesLiveProcess(pid: number, recordedBirth: unknown): boolean {
@@ -273,11 +281,8 @@ function descriptorMatchesLiveProcess(pid: number, recordedBirth: unknown): bool
 
 /** Bound herdr socket from a live bridge descriptor matching `targetPort` (covers standalone / systemd `ovis-server serve`). */
 function bridgeRegistryHerdrSocket(targetPort: number): string | null {
-  const dir = bridgeRegistryDir();
-  let entries: string[];
-  try { entries = readdirSync(dir); } catch { return null; }
   const matches = new Map<string, string>();
-  for (const name of entries) {
+  for (const dir of bridgeRegistryDirs()) for (const name of (() => { try { return readdirSync(dir); } catch { return []; } })()) {
     if (!name.endsWith(".json")) continue;
     const record = profileRecord(join(dir, name)) as { port?: unknown; pid?: unknown; birth?: unknown; socket_path?: unknown } | null;
     if (typeof record !== "object" || record === null) continue;

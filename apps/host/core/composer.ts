@@ -4,7 +4,7 @@ import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { displayWidth, secretPrompt } from "../../../packages/protocol/secret-prompt.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, FALLBACK_ENTER_WITHHELD_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, NO_AGENT_MESSAGE, submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
 import { HerdrError, paneGet, paneProcessInfo, paneRead, paneScrollInfo, type ProcessInfo, faultOf, type HerdrFailureView } from "../herdr/client.ts";
-import { ovisWriter, promptAgent, sendKeys, sendText, type Writer } from "../terminal/input-ledger.ts";
+import { admitted, ovisWriter, promptAgent, sendKeys, sendText, type Writer } from "../terminal/input-ledger.ts";
 import { mirrorInput } from "../terminal/mirror-input.ts";
 import { resolveAgent, typingRoots } from "../agents/common/pane-context.ts";
 import { paneAgentOf } from "../panes/pane-agent.ts";
@@ -571,7 +571,10 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
     // fixed wait: herdr holds a lone ESC typed through the attach pty and says nothing when it lets go
     if (typed < TYPED_SETTLE_MS) await Bun.sleep(TYPED_SETTLE_MS - typed);
     lastTyped.delete(paneId);
-    inTime();
+    // every look at the agent's box, screen and session the message's bytes rest on, and the bytes, under one admission
+    // at the pane's write gate taken before the first look: a typing lease's holder can then change none of them in
+    // between (apps/host/terminal/input-ledger.ts)
+    return await admitted(paneId, writer, () => { inTime(); return undefined; }, async () => {
     try {
       if (!fromTerminal) {
         let pane = await paneGet(paneId).catch((error: unknown) => {
@@ -915,6 +918,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
       }
       throw error;
     }
+    });
   }
   return submitText;
 }

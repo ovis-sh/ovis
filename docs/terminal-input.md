@@ -139,7 +139,7 @@ pane's write number at the PTY read the output came from.
   server ran, under another pane id, or by writers the ledger can't see), or the server has no record of the pane.
 
 No stamp says that only this connection wrote. A client treats both stamps as foreign and neither as proof that a write
-of its own reached the pane: that guarantee belongs to the typing lease at the write gate (#6327 step 2). The rule
+of its own reached the pane: that guarantee belongs to the typing lease at the write gate (below). The rule
 lives in one place, `InputLedger.stamp`. The bridge's own output (a question to the viewer's terminal) carries no
 stamp and moves no watermark. A page keeps a stamp only for a pane it has attached, drops it on detach, ignores output
 that arrives after the detach, and keeps the last stamp across a frame that carries none.
@@ -150,6 +150,92 @@ Through another PC, a forwarding PC passes the stamps on unchanged and adds its 
 route its socket takes: none for a paired PC's row, which opens that PC's own session, one for a
 machine reached through this PC. A forwarder from before the ledger passes the list on unmarked,
 so the path reads as unsupported.
+
+## Typing lease: holding other writers at the write gate
+
+A connection that wants to draw its own keys before the pane echoes them holds the pane's typing lease. The PC that
+owns the pane's attach grants it (`apps/host/terminal/typing-lease.ts`), one holder per pane, only to a connection that
+may type into the pane through a ready attach it is a member of, and only while that PC is the one Ovis writing into
+its runtime: it holds its herdr-core's lock (one Ovis per herdr-core, `apps/host/herdr-core/core-lock.ts`). On plain
+herdr, where a second Ovis can serve the same runtime and write past this gate, the feature is not advertised and
+prediction stays opt-in. A server advertising `typing-lease` takes these frames (`packages/protocol/typing-lease.ts`):
+
+- client: `lease-request { pane_id, id? }` (also a renewal), `lease-ack { pane_id, seq }`, `lease-release { pane_id, seq }`,
+  `lease-leave { pane_id, seq }` (a forwarding PC's, below)
+- server: `lease-grant { pane_id, seq, ttl_ms, id? }`, `lease-revoke { pane_id, seq }`,
+  `lease-end { pane_id, seq?, reason, id? }`, with `reason` one of `refused`, `timeout`, `expired`, `ended`
+
+A grant is a classic lease with a TTL (`LEASE_TTL_MS`, 1.5 s). The client counts it from when it sent the
+`lease-request` the grant answers and stops drawing guesses when it runs out; the holder renews by asking again while
+it types. The PC counts it from when it granted, which is later, plus `LEASE_MARGIN_MS` (0.25 s), so the client's
+permission always ends first. A lease nobody renews ends then (`expired`). A request's `id` comes back on its answer,
+so the client times a grant only from the send it answers, never from a later renewal; a client without ids keeps one
+request per pane outstanding. The client's clock is an elapsed one, its expiry is checked each time it would draw a
+guess, and it drops the permission whenever that clock may not have run (the page suspended or hidden, a jump): the
+margin covers a client clock running at least 6/7 as fast as the PC's, not a stopped one.
+
+The guarantee lives at the write gate, the ledger's hand-off. A sink gets its admission from the hand-off before its
+bytes go (`enter` now, or `admit`, which waits), and only that admission records the write in the ledger. While a
+lease is held, any other writer's hand-off (another connection's typing and its terminal's replies, composer, pending,
+card, http, agent launch, model change, a mirror's relay) first sends the holder `lease-revoke`, and its bytes go only
+after the holder acks (it erases its guesses first) or gives the lease back, or once the holder's permission has
+surely run out: its last grant or renewal plus the TTL and the margin, at most 1.75 s. Then the PC ends the lease
+itself (`timeout`) and the bytes go. Only the holder's own word or that bound lets another writer in: a lease the PC
+ends otherwise (the holder left the pane, turned to observe mode or disconnected, its attach stopped taking input, its
+relay carrier went) is told `ended` at once and never renewed, but other writers still wait for the holder's ack or
+release, or the bound, as the browser may not have heard yet. That a `lease-end` was sent is never taken as proof the
+client stopped. Input never waits longer and is never dropped. A renewal asked while a revoke waits, after the lease
+ended, or while the pane is uncertain (below) is refused and moves nothing. A reconnect is a new connection with no
+lease.
+
+A sink decides its write at the gate, never before it: `admitted(pane, writer, decide, write)`
+(`apps/host/terminal/input-ledger.ts`; `decided` in `apps/host/herdr/channel.ts` for a sink handed a HandOff) admits
+the writer first (waiting out a lease), then `decide` runs every check the write rests on (a card's screen and choice,
+an editor's text, a model command's prompt, box and approvals, the shell in front of an agent launch, a dialog over a
+pasted text) and may refuse, writing nothing, then `write` hands the bytes. The admission is held until `write`
+settled, so no lease is granted between a check and its bytes, nor between the keys of a card's answer or a message's
+paste and Enter. Every sink that reads the pane before it writes runs on it: card answers and their moves between
+questions, Codex's queue keys, agent launches (herdr-core's and herdr's, installs and sign-ins), model commands,
+composer and pending messages, the HTTP text route, and the input lane's secrets and inserts.
+`apps/host/conventions.test.ts` fails a check of those sinks asked outside an admission.
+
+A server that just took its runtime's lock, at its start, holds every write and grant back for one bound (TTL plus
+margin): a predecessor that served the same herdr-core may have left a grant this server never saw.
+
+The wait happens in the turn the sink already runs in: the herdr-core adapter's per-pane turn, the input lane's
+per-pane queue (typing that would go straight into the attach waits there as queued typing does), herdr's socket
+before the request's first byte. A synchronous sink that is not admitted writes nothing and says so. The holder's own
+typing never waits: it is admitted at once, and while a revoke of its lease is out its plain typing goes past the
+queue when the turn at its head is another writer waiting at the gate for that very ack (input of its own already
+queued keeps its place, and so does an earlier turn waiting on anything else, a composer send or a secret's screen
+check). No lease is
+granted while another connection's bytes are admitted and not yet handed, the holder's own included (held by hc or
+herdr until they answer included), nor on a pane where a write's outcome is unknown (its request timed out here, or
+the line to hc or herdr was lost after the bytes went, so they may still be typed) until a fresh attach of the pane
+is ready; such input still flows. So once a lease is granted no other Ovis writer's byte reaches the pane before its
+holder was told and its permission given up or run out.
+
+A lease ends when its holder gives it back, leaves the pane, turns to observe mode or disconnects, when its relay
+carrier goes away (a resumed session asks again, and gets a new grant once the old one's bound passed or the device
+released it), when the pane's attach stops taking input (it restarts, another bridge holds it, a Windows fit opens) or
+ends, and when it expires. A forwarding PC passes each of its browser's requests on under an id of its own and hands
+an answer back only to the request that id names (or, with no id, the pane's oldest open one), in the epoch it was
+asked in. When the browser's carrier goes, the epoch ends: answers to its earlier requests reach no one, and each grant
+it held or was answered with since is retired at the PC behind (`lease-leave`: never renewed there, others still wait
+for its bound). The forwarder never gives a grant back for the browser, which alone can say it stopped.
+The served runtime's own registration passes every call's hand-off on (`forwarding`, `apps/host/herdr/wire.ts`).
+`apps/host/conventions.test.ts` refuses a hand-off made outside the ledger (and the served runtime's re-asking
+wrapper), a direct call of the ledger's recorders, and a gateless `UNNAMED` fallback outside the sinks it lists.
+
+The guarantee covers the writes Ovis makes through this server's gate, in the one server that holds the runtime; it
+does not cover every write started from an Ovis UI. Writers that reach hc another way stay the residual risk: herdr's
+own window, `hc attach` and `hc send` from an agent or a script, the Ovis TUI (#6409), and a machine bridge's writes
+through its machine-scoped hc connection to another machine's terminals (no lock of that machine is held).
+
+Through another PC, a forwarding PC passes the lease frames on both ways unchanged and adds its mark,
+`typing_lease_hops`, to the features and snapshot frames when the PC behind it lists `typing-lease` (the same hop rule
+as `input-ledger`, `packages/protocol/hop-marks.ts`). A forwarder from before the lease leaves it unmarked, so the path
+reads as unsupported. The lease covers Ovis's own writers only; the writers below are outside it.
 
 Writers that talk to hc or herdr directly are not in the ledger: herdr's own window, `hc attach`,
 `hc send` from an agent or a script, and the Ovis TUI (`apps/tui`), which writes to its own hc

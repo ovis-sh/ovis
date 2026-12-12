@@ -13,13 +13,13 @@ import { isRecord } from "../../../packages/hc/record.ts";
 import { agentInfoOf, agyPlanReview, coreHost, type FirstTurn, type SessionOf, type HcTerminal, hcKeyName, HERDR_PROTOCOL, keyBytes, LAYOUT_DOC, OTHER_WORKSPACE_ID, processInfoOf, runsCommandString, SPACE_LABEL, TAB_LABEL, WORKSPACE_NAME_LABEL } from "../../../packages/hc/snapshot.ts";
 import { restoreScreenSupported } from "./restore-screen.ts";
 import { AdapterError } from "../../../packages/hc/errors.ts";
-import { type HandOff, handOver, handOverHeld, UNNAMED } from "../herdr/channel.ts";
+import { decided, type HandOff, handOverAs, handOverHeld, HerdrError, UNNAMED } from "../herdr/channel.ts";
 import { layoutCalls, LayoutStore, moveBesideEdit, newLayoutId, ownsLayout, ratioEdit, readCore, RESIZE_STEP, resizeEdit, swapEdit, zoomEdit } from "../../../packages/hc/layout-ops.ts";
 import { checkoutHolding, defaultCheckoutPath, factsOf, git, gitDirIdentity, labeledWorktree, realPath, type Checkout, type Repository, repositoryOf, type RepositoryReads, WORKTREE_LABEL, WorktreeError, worktreeFolder, worktreeLabel } from "../../../packages/hc/worktrees.ts";
 import type { PaneInfo, SessionSnapshot, WorkspaceWorktreeInfo } from "../../../packages/protocol/runtime-api.ts";
 import type { WorktreeInfo } from "../../../packages/hc/worktree-info.ts";
 import type { HerdrWorkspaceWorktree } from "../../../packages/protocol/protocol.ts";
-import { AGENT_COMMANDS, AGENT_START_MS, alternateScreenAt, CHECKOUT_FACTS_MS, CHECKOUT_FACTS_WAIT_MS, CONSOLE_HOSTS, cwdOf, DRAFT_HOLD_MS, envOf, herdrCode, moveLabel, namesAgent, PAINT_CLEAR, PAINT_MS, PAINT_START, paintedScreen, paneIdOf, type PanePlaces, REMOTE_CHECKOUT_FACTS_MS, shellName, startLine, startShellOf, windowsProgram } from "./core-wire-parts.ts";
+import { lostAtHc, AGENT_COMMANDS, AGENT_START_MS, alternateScreenAt, CHECKOUT_FACTS_MS, CHECKOUT_FACTS_WAIT_MS, CONSOLE_HOSTS, cwdOf, DRAFT_HOLD_MS, envOf, herdrCode, moveLabel, namesAgent, PAINT_CLEAR, PAINT_MS, PAINT_START, paintedScreen, paneIdOf, type PanePlaces, REMOTE_CHECKOUT_FACTS_MS, shellName, startLine, startShellOf, windowsProgram } from "./core-wire-parts.ts";
 import type { AdapterOptions } from "./core-wire.ts";
 
 interface Request { method: string; params: Record<string, unknown>; handOff?: HandOff | undefined }
@@ -209,17 +209,39 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
   /**
    * Bytes typed into the terminal, as a person at it would: over an attach at the grid hc says the
    * terminal has (a viewer that typed sets the size, so it must set this one), answered once hc
-   * took the close that follows them, so what the caller does next comes after the bytes. `hand` is told
+   * took the close that follows them, so what the caller does next comes after the bytes. `hand` is admitted at the
+   * pane's write gate first, in the pane's turn, and held until the bytes went (no lease is granted meanwhile), then told
    * where the channel takes them, once the attach opened.
    */
   const type = async (paneId: string, bytes: string, hand: HandOff, automatic = false): Promise<void> => {
-    const record = await terminal(paneId);
-    const { result, channel } = await hc.open("terminal.attach", { terminal: paneId, cols: record.cols, rows: record.rows }, { onData: () => {}, onClose: () => {} });
-    // resized since it was looked up: type at the size it has now
-    const now = result.terminal;
-    if (now && (now.cols !== record.cols || now.rows !== record.rows)) channel.resize(now.cols, now.rows);
-    handOver(hand, () => automatic ? channel.writeAutomatic(bytes) : channel.write(bytes));
-    await channel.close();
+    const admission = await hand.admit();
+    let lost = false;
+    let handed = false;
+    // the line to hc ended under this stream: its close then settles without hc having taken it
+    let lineLost = false;
+    // the stream is over (hc's CLOSE, which can come with its answer to the attach, or the line went): no byte goes
+    let ended = false;
+    try {
+      const record = await terminal(paneId);
+      const { result, channel } = await hc.open("terminal.attach", { terminal: paneId, cols: record.cols, rows: record.rows }, {
+        onData: () => {},
+        onClose: (reason) => { ended = true; if (reason?.["reason"] === "connection_lost") lineLost = true; },
+      });
+      if (ended) throw new HcError("closed", `hc ended the attach of ${paneId} before it took any typing`);
+      // resized since it was looked up: type at the size it has now
+      const now = result.terminal;
+      if (now && (now.cols !== record.cols || now.rows !== record.rows)) channel.resize(now.cols, now.rows);
+      handOverAs(admission, () => automatic ? channel.writeAutomatic(bytes) : channel.write(bytes));
+      handed = true;
+      await channel.close();
+      if (lineLost) throw new HcError("closed", `the line to hc ended before it took the typing into ${paneId}`);
+    } catch (error) {
+      // the bytes went and the line was lost before hc took the close behind them: they may still be typed
+      lost = handed && lostAtHc(error);
+      throw error;
+    } finally {
+      if (lost) admission.unsure(); else admission.leave();
+    }
   };
 
   /**
@@ -473,7 +495,10 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       // only into the pane's own shell, once hc has seen it in front: a running program would take
       // the line as its input (agent-launch.ts retries a busy pane while a new shell comes up). The
       // pane's input turn is held for the check and the typing only, so nothing typed after waits on the start.
-      await inTurn(paneId, async () => {
+      // the look at the shell runs once the write gate admitted the line, the admission held until it is typed: another
+      // connection's typing lease can hold it at the gate, and its holder may start a program in that shell meanwhile
+      let line = "";
+      await inTurn(paneId, () => decided(hand, async () => {
         const ready = await terminal(paneId);
         if (programsUnseen) throw new AdapterError("agent_pane_unsupported", `pane ${paneId} is on another machine, whose programs this PC cannot see`);
         // the terminal's own program must be a plain shell: one the app started as a program (`claude`)
@@ -488,7 +513,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         if ([own[0], frontArgv[0]].some((program) => /(?:^|\/)-?fish$/u.test(program ?? "")) && args.some((arg) => arg.includes("\\"))) throw new AdapterError("invalid_params", "fish would read a backslash in an argument differently");
         // Command Code's program is the agent itself; the Codex launcher already carries its args.
         const agentArgs = program === undefined || kind === "cmd" ? args : [];
-        const line = startLine(shell, run, agentArgs);
+        line = startLine(shell, run, agentArgs);
         // and a plain shell in front now: a program it runs, or one it `exec`ed (same pid, `exec bash -c …` too), would take the line
         if (!ready.pid || front?.pid !== ready.pid || startShellOf(frontArgv, platform) === null) throw new AdapterError("agent_pane_busy", `pane ${paneId} has no idle shell in front`);
         // on Windows the shell is in front whatever it runs: what it runs is below it
@@ -497,8 +522,8 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
           if (programs === null) throw new AdapterError("agent_pane_busy", `what runs in pane ${paneId} could not be read`);
           if (programs.length > 0) throw new AdapterError("agent_pane_busy", `pane ${paneId} has no idle shell in front`);
         }
-        await type(paneId, line, hand);
-      });
+        return undefined;
+      }, () => type(paneId, line, hand)));
       // started means the agent itself came up in front (hc samples it about twice a second), or
       // below the shell on Windows: a program or script named for the kind (`claude`,
       // `node …/claude-code/cli.js`, `codex-x86_64-…`, `claude.exe`). Not any program: a shell's
@@ -546,7 +571,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         const sendRun = async () => {
           if (typed) { await type(paneId, typed, hand, params["automatic"] === true); typed = ""; }
           // hc holds a named key until nobody has typed for a moment (#6311): held until it answers
-          if (named.length > 0) { await handOverHeld(hand, () => hc.call("terminal.keys", { terminal: paneId, keys: named })); named = []; }
+          if (named.length > 0) { await handOverHeld(hand, () => hc.call("terminal.keys", { terminal: paneId, keys: named }), lostAtHc); named = []; }
         };
         for (const key of keys) {
           const bytes = keyBytes(key);
@@ -573,7 +598,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         const draftHeld = new AbortController();
         const asked = setTimeout(() => draftHeld.abort(), DRAFT_HOLD_MS);
         try {
-          await handOverHeld(hand, () => hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, 30_000, draftHeld.signal));
+          await handOverHeld(hand, () => hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, 30_000, draftHeld.signal), lostAtHc);
         } catch (error) {
           if (error instanceof HcReplyError && error.kind === "cancelled") throw new AdapterError("input_draft", AGENT_INPUT_DRAFT_MESSAGE);
           throw error;
@@ -829,7 +854,8 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     try {
       return { result: await method(request.params, request.handOff ?? UNNAMED) };
     } catch (error) {
-      if (error instanceof AdapterError || error instanceof WorktreeError) return { error: { code: error.code, message: error.message } };
+      // a HerdrError is the caller's own refusal at the write gate (a card no longer asking, wire.ts): its code as it is
+      if (error instanceof AdapterError || error instanceof WorktreeError || error instanceof HerdrError) return { error: { code: error.code, message: error.message } };
       if (error instanceof HcError) return { error: { code: herdrCode(error, "pane_not_found"), message: error.message } };
       // what failed is the server's own business: its log has it, the caller a plain reason
       console.error(`herdr-core adapter: ${request.method} failed:`, error);

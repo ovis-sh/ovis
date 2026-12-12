@@ -99,6 +99,12 @@ export interface Machine {
    * asks the person to update Ovis there. Saved with the PC until its bridge opens the channel.
    */
   bridge_fallback?: true;
+  /**
+   * An older bridge of this app's, found only in the folder older releases used, left running on this SSH PC beside the
+   * new one (the app never stops a process it knows from that folder alone). `command` stops only it on that PC, by its
+   * pid once its start time and command line still match; null when none can be told, and a restart of that PC stops it.
+   */
+  leftover_bridge?: { command: string | null };
   enabled: boolean;
   state: MachineState;
   error: string | null;

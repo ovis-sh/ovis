@@ -16,6 +16,8 @@ import type { ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { LIMITS_V1 } from "../../../packages/mux/relay-mux.ts";
 import { TERMINAL_ZSTD, TERMINAL_ZSTD_MIN_BYTES, zstdStream } from "../../../packages/protocol/terminal-zstd.ts";
 import { inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
+import { LEASE_MARGIN_MS, LEASE_TTL_MS, typingLeases } from "../terminal/typing-lease.ts";
+import type { LeaseServerFrame } from "../../../packages/protocol/typing-lease.ts";
 
 /** What a replay's stamp says, whatever was written: the screen it draws holds writes no ledger here can name. */
 const REPLAYED = { through: expect.any(Number) as unknown as number, foreign: true as const, unknown: true as const };
@@ -252,6 +254,50 @@ for (const [peers, core, name] of [
     }
   });
 }
+
+it("keeps the pane paused for an away client that the stall of its only peer left alone, inside the reconcile that ended that peer", async () => {
+  const ended: string[] = [];
+  const flow: string[] = [];
+  const viewer = () => ({
+    data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN,
+    getBufferedAmount: () => 0, send: (text: string) => text.length, close() {},
+  });
+  const away = viewer();
+  const silent = viewer();
+  attachment = {
+    kind: "pty", ready: true, cols: 80, rows: 24, clients: new Set(), grids: new Map(), stalled: new Map(), replay: new ReplayBuffer(1024),
+    process: { exited: Promise.resolve(), pause() { flow.push("pause"); }, resume() { flow.push("resume"); }, resize() {}, winch() {}, kill() {}, write() {} } as unknown as Extract<PaneAttachment, { kind: "pty" }>["process"],
+  };
+  const registry = createTerminalRegistry({
+    options: {}, clients: new Set([away, silent]), stopped: () => false, terminalAttach: async () => true,
+    holdFor: 0, heldRetry: 0, retryFor: 0, relookupFor: 0,
+    holdPending() {}, holdPendingPane() {}, attached() {}, inputReady() {},
+    // as the server's (connections.ts end): a stalled client leaves every pane it watched at once, which reconciles them without it
+    end: (client, reason) => { ended.push(reason); registry.detachClaimed(client); registry.dropClaims(client); },
+  });
+  const start = Date.now();
+  try {
+    for (const client of [away, silent]) await registry.terminalFrames.attach(client, { type: "attach", pane_id: "p", cols: 80, rows: 24, keep_size: true, flow_control: "ack" });
+    // a relay device whose session waits for a resume: its pause holds the pane only while it is the pane's one client
+    away.data.away = true;
+    const window = away.data.output.get("p")!;
+    window.write(OUTPUT_HIGH_BYTES);
+    silent.data.output.get("p")!.write(OUTPUT_HIGH_BYTES);
+    let acknowledged = 0;
+    for (let at = 0; at <= OUTPUT_STALL_MS && ended.length === 0; at += OUTPUT_STALL_MS / 2) {
+      setSystemTime(start + at);
+      // the away client acknowledges a little each time, slow and never silent: its ACK runs the reconcile
+      registry.terminalFrames["pty-ack"](away, { type: "pty-ack", pane_id: "p", stream_id: window.id, offset: acknowledged += 1024 });
+    }
+    expect(ended).toEqual(["stalled"]);
+    expect(attachment.clients.size).toBe(1);
+    expect(flow.at(-1)).toBe("pause");
+  } finally {
+    setSystemTime();
+    registry.closeAttachment("p");
+    registry.conversations.stop();
+  }
+});
 
 for (const [how, name] of [
   ["detach", "delivers the letter and wheel reports a viewer was answered for, in order, before its own detach lets the attach go, and takes nothing after it"],
@@ -822,12 +868,71 @@ it("stamps the first paint, and a recovering attach's, unknown", async () => {
   expect(recovered.map((frame) => frame.writes)).toEqual(recovered.map(() => UNKNOWN));
 });
 
+/** A core pane past its first paint, ready for input, and the count of `input-ready` its viewer heard. */
+async function readyPane(pane: ReturnType<typeof corePane>) {
+  await pane.join();
+  pane.data("history");
+  jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
+  return () => pane.client.frames.filter((frame) => frame.type === "input-ready" && frame.ready !== false).length;
+}
+
+it("ends a pane's typing lease when its attach stops being ready, keeps others' writes out until its permission surely ran out, and grants again only once the new attach is (#7, r3)", async () => {
+  using pane = corePane();
+  const readies = await readyPane(pane);
+  expect(readies()).toBe(1);
+  const connection = pane.client.data.connectionId;
+  const told: LeaseServerFrame[] = [];
+  try {
+    typingLeases.request("p", connection, (frame) => told.push(frame));
+    const grant = told.at(-1)!;
+    expect(grant.type).toBe("lease-grant");
+    await pane.replace();
+    expect(told.at(-1)).toEqual({ type: "lease-end", pane_id: "p", seq: (grant as { seq: number }).seq, reason: "ended" });
+    // the browser may not have heard that yet: its grant still keeps other writers out until it surely ran out
+    expect(typingLeases.opens("p", ovisWriter("http"))).toBe(false);
+    jest.advanceTimersByTime(LEASE_TTL_MS + LEASE_MARGIN_MS);
+    expect(typingLeases.opens("p", ovisWriter("http"))).toBe(true);
+    pane.data("history again");
+    jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
+    expect(readies()).toBe(2);
+    typingLeases.request("p", connection, (frame) => told.push(frame));
+    expect(told.at(-1)).toMatchObject({ type: "lease-grant" });
+    expect((told.at(-1) as { seq: number }).seq).toBeGreaterThan((grant as { seq: number }).seq);
+  } finally {
+    // the holder's own word ends each grant now: leaving would keep the pane shut on a timer this test's clock owns
+    for (const frame of told) if (frame.type === "lease-grant") typingLeases.release("p", connection, frame.seq);
+  }
+});
+
+it("grants no lease on a pane after a write of unknown outcome until a fresh attach of it is ready (#3)", async () => {
+  using pane = corePane();
+  const readies = await readyPane(pane);
+  const connection = pane.client.data.connectionId;
+  const told: string[] = [];
+  const grants: number[] = [];
+  const tell = (frame: LeaseServerFrame) => { told.push(frame.type); if (frame.type === "lease-grant") grants.push(frame.seq); };
+  try {
+    (await typingLeases.admit("p", ovisWriter("http"))).unsure();
+    typingLeases.request("p", connection, tell);
+    expect(told).toEqual(["lease-end"]);
+    await pane.replace();
+    pane.data("history again");
+    jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
+    expect(readies()).toBe(2);
+    typingLeases.request("p", connection, tell);
+    expect(told).toEqual(["lease-end", "lease-grant"]);
+  } finally {
+    for (const seq of grants) typingLeases.release("p", connection, seq);
+    typingLeases.fresh("p");
+  }
+});
+
 // finding 8: the bridge's own question to the viewer's terminal is no PTY read
 it("sends the bridge's own display query unstamped, so it spends no hand-over's mark", async () => {
   using pane = corePane();
   await pane.join();
   const frames = streaming(pane);
-  inputLedger.handOff("p", ovisWriter("http")).now();
+  inputLedger.record("p", ovisWriter("http"));
   const before = frames().length;
   pane.registry.sight(pane.client, "p").write("\x1b[I", false);
   jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS * 2);
@@ -845,7 +950,7 @@ it("sends a first batch holding only the bridge's display query unstamped, so th
   await pane.join();
   const frames = streaming(pane);
   const before = frames().length;
-  inputLedger.handOff("p", ovisWriter("http")).now();
+  inputLedger.record("p", ovisWriter("http"));
   await pane.replace();
   jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
   pane.data("x");
@@ -879,7 +984,7 @@ it("stamps each chunk with the ledger's number at its PTY read, also one the bat
   pane.data("a");
   pane.data("old");
   const before = frames().length;
-  inputLedger.handOff("p", ovisWriter("http")).now();
+  inputLedger.record("p", ovisWriter("http"));
   jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
   pane.data("echo");
   jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);

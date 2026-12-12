@@ -408,22 +408,56 @@ export function openDaemonCarrier(transport: Transport,
   const { onResume, onResumeKey, ...rest } = options;
   // the split's resume key stays here until the channel is handed over: a handshake that fails after the split zeroes it
   let exported: Uint8Array | undefined;
+  const zeroKey = (): void => {
+    exported?.fill(0);
+    exported = undefined;
+  };
   const daemon: DaemonSecureChannelOptions = onResumeKey ? { ...rest, onResumeKey: (key) => { exported = key; } } : rest;
+  // the vendor's handoff rule, at the real handoff: the hook owns the key once it returns, and returns nothing
   const handOver = (channel: Channel | null): Channel | null => {
     const key = exported;
     exported = undefined;
-    if (key && channel && onResumeKey) onResumeKey(key);
-    else key?.fill(0);
+    if (!key || !channel || !onResumeKey) {
+      key?.fill(0);
+      return channel;
+    }
+    let returned: unknown;
+    try {
+      returned = onResumeKey(key);
+      if (returned !== undefined) throw new TypeError("onResumeKey must take the key synchronously and return nothing");
+    } catch (error) {
+      // the hook did not take the key: it is zeroed, and the channel no caller will hold closes, its keys cleared first
+      key.fill(0);
+      try {
+        channel.close();
+      } catch {
+        // the socket may be closing already; the hook's failure is the one this open reports
+      }
+      // An async hook's promise is never awaited. Only now, with all three keys gone, is it observed (its own `then` is
+      // the hook's code), in this same turn so its rejection is not left unhandled.
+      if (returned !== undefined) {
+        try {
+          void Promise.resolve(returned).catch(() => undefined);
+        } catch {
+          // a value whose promise machinery throws is refused all the same; the handoff failure is the one reported
+        }
+      }
+      throw error;
+    }
     return channel;
   };
   const wipe = (error: unknown): never => {
-    exported?.fill(0);
-    exported = undefined;
+    zeroKey();
     throw error;
   };
-  if (!onResume) return openDaemonSecureChannel(transport, daemon).then(handOver, wipe);
+  // The opener's end of the carrier. Every close the opener asks for before the channel is handed over ends this open,
+  // so the resume key nobody took is zeroed before the socket is: after the handover there is none left to zero.
   const hello: Transport = {
-    send: (data) => transport.send(data), close: (code, reason) => transport.close(code, reason),
+    send: (data) => transport.send(data),
+    close: (code, reason) => {
+      zeroKey();
+      transport.close(code, reason);
+    },
     onmessage: null, onclose: null, onerror: null,
   };
   let first = true;
@@ -431,15 +465,21 @@ export function openDaemonCarrier(transport: Transport,
   const taken = Promise.withResolvers<null>();
   transport.onmessage = (message) => {
     if (resumed) return;
-    if (first) {
+    if (first && onResume) {
       first = false;
       const text = resumeRequestText(message);
       if (text !== undefined) {
         resumed = true;
         // the hello handler never saw a byte: told the carrier is not its own, it lets go
         hello.onclose?.(4000, "resumed");
+        // the carrier is the hook's once it returns; a hook that throws fails this open, never the carrier's message
+        try {
+          onResume(text);
+        } catch (error) {
+          taken.reject(error);
+          return;
+        }
         taken.resolve(null);
-        onResume(text);
         return;
       }
     }
@@ -447,8 +487,9 @@ export function openDaemonCarrier(transport: Transport,
   };
   transport.onclose = (code, reason) => { if (!resumed) hello.onclose?.(code, reason); };
   transport.onerror = (error) => { if (!resumed) hello.onerror?.(error); };
+  // a resumed carrier settles as its hook did, whichever of the two the race reads first
   const opening = openDaemonSecureChannel(hello, daemon).catch((error: unknown) => {
-    if (resumed) return null;
+    if (resumed) return taken.promise;
     throw error;
   });
   return Promise.race([opening, taken.promise]).then(handOver, wipe);

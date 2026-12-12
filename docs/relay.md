@@ -162,6 +162,10 @@ connection:
 | The phone left suite 2 out by its own choice | nothing | unchanged |
 | Anything else | nothing | the stronger of the two |
 
+The app keeps this history in best-effort order. When a write of it fails, two tabs save the same
+PC, or the app restarts before it retries, a later connection's record or notice can be lost, or an
+earlier one kept (issue #6502). It never refuses or downgrades a connection.
+
 **The notice** is one line in the page under the header, with an **OK** button. It doesn't cover
 the terminal or the composer, and it takes no focus. Only **OK** uses a notice up. The full sentence
 is in its alert and tooltip. For an older PC, OK hides the line for that connection only and saves
@@ -1050,7 +1054,12 @@ session. An attempt that never reached the PC isn't a miss. After two misses the
 handshake, with one exception that comes first: one recovery attempt per suspension, over the
 direct carriers alone. It follows the first miss in which a direct socket opened, or a second miss
 that cut a direct lane still opening, and it's the suspension's last attempt. A single `4011` ends
-only its lane; the phone goes to a full handshake at once when every lane of an attempt got `4011`.
+only its lane; the phone goes to a full handshake at once when every lane of an attempt that reached
+the PC got `4011`, and at least one did. A lane that never reached it, such as a direct socket that
+failed, says nothing about the session. A lane that reached the PC is one with its answer, its
+refusal or a direct carrier's `assigned`; a relay's word that the PC is there doesn't count for this.
+An attempt that reached nothing waits the usual pause before the next one, even when a lane got a
+refusal (a refusal carries no proof of who sent it); only the hello this rule gives comes at once.
 The wait before the recovery attempt is up to 5 s per missed attempt, so up to 10 s of attempt
 budgets when a direct socket first opens in the second miss, or when a direct open was cut twice.
 That's a latency, not a bound on the
@@ -1070,7 +1079,11 @@ arrive, leaves the PC holding the session until its deadline or one of the ends 
 reload send nothing either; the PC holds those sessions for the window too, and the limit of 4
 sessions per device bounds how many. A suspended session keeps its place in the PC's session table and gives way before any live one is refused. Revoking the
 device, a role change, a link to another key or stopping the relay ends a suspended session at once,
-and a later resume gets `4011`.
+and a later resume gets `4011`. Turning direct connections off ends every session whose last confirmed carrier was a direct one, one a
+resume moved there and one held since that carrier was lost included: the PC drops its resume state before
+it closes anything, so a later resume over the relay gets `4011`. A session a resume had already moved to
+the relay stays. A session a resume moved to another route counts there
+and is shown on that route.
 
 **A pane that kept printing.** While a device is away its terminal sockets are marked away, so it
 never pauses a pane another viewer is watching. The pane arrives after the resume with no repaint
@@ -1337,7 +1350,7 @@ side to the other, so a refusal the other end has to read also travels as a mess
 | `4002` | the phone or the PC | the protected handshake failed. The phone sends it on either suite, also for a ready that carries both answers or a suite the phone didn't offer. The PC's handshake guard sends it for a hello whose bytes it can't keep as they came, a handshake message over its size, or handshake traffic over its budget. A handshake the PC's Noise code refuses is a different path, which the phone sees as a failed open |
 | `4003` | the phone | a record failed its check |
 | `4010` | the PC, after `e2ee_resume_refused` | `stale_generation`: a genuine resume request that isn't newer than the last accepted one ([Resuming a session](#resuming-a-session)) |
-| `4011` | the PC, after `e2ee_resume_refused` | `unknown_session`: any other refused resume. It ends its lane; the phone does a full handshake when every lane of an attempt got it ([Resuming a session](#resuming-a-session)) |
+| `4011` | the PC, after `e2ee_resume_refused` | `unknown_session`: any other refused resume. It ends its lane; the phone does a full handshake when every lane of an attempt that reached the PC got it ([Resuming a session](#resuming-a-session)) |
 | `4012` | the phone | `offer_changed`: the PC's `hello_sha256` isn't the hello this phone sent ([The strip check](#the-strip-check)) |
 
 The relay closes the PC's own sockets with `4401` when its proof is missing, its key doesn't match
@@ -1668,7 +1681,8 @@ plugin; a browser stays on the relay.
   carriers in (used, one replaces its own oldest), three past every place for each such device at most, so another
   device's unused carriers never keep it from replacing its own sessions. Peers outside private IPv4 are refused before upgrade, and on the Tailscale address
   every peer outside Tailscale's range (each listener takes only its own network's peers). Removing a device, stopping
-  the relay, resetting its identity or turning direct connections off ends them.
+  the relay, resetting its identity or turning direct connections off ends them, and none is kept for a resume
+  ([Resuming a session](#resuming-a-session)); this covers a session a resume moved onto a direct carrier, and one held since its direct carrier was lost, too.
 - **The app moves on its own.** An app with a socket for it (`RelayTransport` `directSocket`)
   tries the PC's direct carriers first, two at a time (the plugins open no more), its first LAN and its
   Tailscale one first, all within 1.5 s, whenever it connects or
