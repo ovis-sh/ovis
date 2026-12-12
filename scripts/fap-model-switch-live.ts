@@ -26,9 +26,11 @@
  * Environment:
  * - FMS_PROXY_URL      the model proxy (CLIProxyAPI or anything that speaks /v1/messages and /v1/responses), default
  *                      http://127.0.0.1:8318. It must already answer when the script starts.
- * - FMS_PROXY_KEY_FILE a file holding the proxy key: the bare key, or one NAME=value line. Without it no key is added
- *                      (the proxy, or a tunnel in front of it, supplies one). The key reaches the forwarder on its
- *                      stdin only, never an environment, and is masked in everything printed.
+ * - FMS_PROXY_KEY_FILE a file holding the proxy key: its first line, whole. Without it no key is added (the proxy, or
+ *                      a tunnel in front of it, supplies one). The key reaches the forwarder on its stdin only, never
+ *                      an environment, and is masked in everything printed.
+ * - FMS_PROXY_KEY_NAME read FMS_PROXY_KEY_FILE as an env file instead, and take the value of its NAME=value line
+ *                      (e.g. OVIS_TEAM_PROXY_KEY).
  * - FMS_SKILL          the omo-harness skill folder, default ~/.agents/skills/omo-harness of the real HOME. It is
  *                      linked into the isolated HOME, where the host's default `link serve` lookup finds it.
  * - FMS_TOOLS          a folder whose node_modules holds @anthropic-ai/claude-code, @openai/codex and
@@ -84,13 +86,15 @@ function check(harness: string, name: string, ok: boolean, detail: string): bool
 interface Sent { readonly path: string; readonly model?: string; readonly effort?: string; readonly markers: readonly string[]; readonly status: number }
 
 /**
- * The key in a file holding either the bare key or one `NAME=value` line (comments and blank lines skipped). A line is
- * an assignment only when NAME is an upper-case variable name holding KEY or TOKEN, so a base64 key's `=` padding stays.
+ * The key in a file: its first line that is neither blank nor a comment, taken whole, or, when `name` is given, the
+ * value of the `name=value` line (an env file). Nothing is guessed, so a key with `=` in it stays whole.
  */
-function keyIn(file: string): string {
-  const line = readFileSync(file, "utf8").split("\n").map((entry) => entry.trim()).find((entry) => entry !== "" && !entry.startsWith("#")) ?? "";
-  const assignment = /^(?:export\s+)?[A-Z][A-Z0-9_]*(?:KEY|TOKEN)[A-Z0-9_]*=(.*)$/.exec(line);
-  return (assignment === null ? line : assignment[1]!).trim().replace(/^["']|["']$/g, "");
+function keyIn(text: string, name?: string): string {
+  const lines = text.split("\n").map((entry) => entry.trim()).filter((entry) => entry !== "" && !entry.startsWith("#"));
+  if (name === undefined || name === "") return lines[0] ?? "";
+  const line = lines.map((entry) => entry.replace(/^export\s+/, "")).find((entry) => entry.startsWith(`${name}=`));
+  assert.ok(line !== undefined, `the key file has no ${name}= line`);
+  return line.slice(name.length + 1).trim().replace(/^(["'])(.*)\1$/, "$2");
 }
 
 /** The reasoning effort a request asked for, as Anthropic's Messages API or OpenAI's Responses API names it. */
@@ -499,7 +503,7 @@ async function outer(): Promise<number> {
   const skill = resolve(process.env["FMS_SKILL"] ?? join(realHome, ".agents", "skills", "omo-harness"));
   const tools = resolve(process.env["FMS_TOOLS"] ?? join(realHome, ".cache", "ovis-fms-tools"));
   const keyFile = process.env["FMS_PROXY_KEY_FILE"];
-  secret = keyFile === undefined || keyFile === "" ? undefined : keyIn(resolve(keyFile));
+  secret = keyFile === undefined || keyFile === "" ? undefined : keyIn(readFileSync(resolve(keyFile), "utf8"), process.env["FMS_PROXY_KEY_NAME"]);
   assert.ok(lstatSync(join(skill, "scripts", "cli.ts")).isFile(), `no omo-harness skill at ${skill}`);
   if (process.argv.includes("--install-tools")) await installTools(tools);
   const reach = await attempt(() => fetch(`${upstream.replace(/\/+$/, "")}/v1/models`, { signal: AbortSignal.timeout(10_000) }));
