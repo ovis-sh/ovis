@@ -503,13 +503,13 @@ class ClientSecureChannel implements SecureChannel {
   }
 
   /**
-   * The transport failed while this wrapper still owned its callbacks (handshaking): this client ends as at a close, and
-   * then the error is reported. Its close callbacks still wait for the transport's close. A hello whose send failed is
-   * only reported (see `sendHello`): a daemon restart moves the socket through CLOSING/CLOSED and the retry goes on.
+   * The transport failed while this wrapper still owned its callbacks (handshaking): this client ends as at a close, the
+   * error is reported, and the close callbacks run then, once, since no transport promises a close after its error. The
+   * transport's own close, if one comes, still reaches `events.onclose`. A hello whose send failed is only reported (see
+   * `sendHello`): a daemon restart moves the socket through CLOSING/CLOSED and the retry goes on.
    */
   private handleTransportError(error: Error): void {
-    this.commitEnd();
-    this.events.onerror?.(error);
+    this.notifyClosed(() => this.events.onerror?.(error));
   }
 
   /** The transport or the open channel closed: this client's end is committed, then `tell` and the close callbacks run. */
@@ -627,7 +627,12 @@ class ClientSecureChannel implements SecureChannel {
     this.onOpenCallbacks.push(cb);
   }
 
+  /** A callback added once this client told its close (an error during the hello's own send, say) runs at once. */
   onClose(cb: () => void): void {
+    if (this.closeNotified) {
+      cb();
+      return;
+    }
     this.onCloseCallbacks.push(cb);
   }
 }

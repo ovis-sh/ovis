@@ -278,8 +278,16 @@ export class ResumeTable {
    * socket, the first call that leaves this table, and then its key handle is retired.
    */
   private close(carrier: Attached, code: number | undefined, reason: string): void {
-    carrier.channel.close(code, reason);
-    carrier.resume?.retire();
+    // the channel's close first, so the code above is the socket's first; then the key handle's retirement, which drops
+    // the request bytes and lets the channel go before it closes that again
+    for (const step of [() => carrier.channel.close(code, reason), () => carrier.resume?.retire()]) {
+      try {
+        step();
+      } catch {
+        // only the socket's own close can throw here (it may be closing already): each step committed its state before
+        // asking, and the carrier is retired all the same
+      }
+    }
   }
 
   private detach(entry: Entry, carrier: Attached): void {

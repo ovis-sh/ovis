@@ -408,7 +408,12 @@ export function openDaemonCarrier(transport: Transport,
   const { onResume, onResumeKey, ...rest } = options;
   // the split's resume key stays here until the channel is handed over: a handshake that fails after the split zeroes it
   let exported: Uint8Array | undefined;
+  const zeroKey = (): void => {
+    exported?.fill(0);
+    exported = undefined;
+  };
   const daemon: DaemonSecureChannelOptions = onResumeKey ? { ...rest, onResumeKey: (key) => { exported = key; } } : rest;
+  // the vendor's handoff rule, at the real handoff: the hook owns the key once it returns, and returns nothing
   const handOver = (channel: Channel | null): Channel | null => {
     const key = exported;
     exported = undefined;
@@ -417,23 +422,36 @@ export function openDaemonCarrier(transport: Transport,
       return channel;
     }
     try {
-      onResumeKey(key);
+      const returned: unknown = onResumeKey(key);
+      if (returned !== undefined) {
+        // an async hook's promise is never awaited: it is observed, so its rejection is not left unhandled, and refused
+        void Promise.resolve(returned).catch(() => undefined);
+        throw new TypeError("onResumeKey must take the key synchronously and return nothing");
+      }
     } catch (error) {
       // the hook did not take the key: it is zeroed, and the channel no caller will hold closes, its keys cleared first
       key.fill(0);
-      channel.close();
+      try {
+        channel.close();
+      } catch {
+        // the socket may be closing already; the hook's failure is the one this open reports
+      }
       throw error;
     }
     return channel;
   };
   const wipe = (error: unknown): never => {
-    exported?.fill(0);
-    exported = undefined;
+    zeroKey();
     throw error;
   };
-  if (!onResume) return openDaemonSecureChannel(transport, daemon).then(handOver, wipe);
+  // The opener's end of the carrier. Every close the opener asks for before the channel is handed over ends this open,
+  // so the resume key nobody took is zeroed before the socket is: after the handover there is none left to zero.
   const hello: Transport = {
-    send: (data) => transport.send(data), close: (code, reason) => transport.close(code, reason),
+    send: (data) => transport.send(data),
+    close: (code, reason) => {
+      zeroKey();
+      transport.close(code, reason);
+    },
     onmessage: null, onclose: null, onerror: null,
   };
   let first = true;
@@ -441,7 +459,7 @@ export function openDaemonCarrier(transport: Transport,
   const taken = Promise.withResolvers<null>();
   transport.onmessage = (message) => {
     if (resumed) return;
-    if (first) {
+    if (first && onResume) {
       first = false;
       const text = resumeRequestText(message);
       if (text !== undefined) {

@@ -19,7 +19,7 @@ import { VirtualSocket } from "./virtual-socket.ts";
 import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
 import { nextResumeStep, RESUME_ANSWER_MS, RESUME_CONFIRM_MS, RESUME_MAX_FRAMES, RESUME_WINDOW_MS } from "../../../packages/mux/relay-resume.ts";
 import type { AttemptReport, ClientResumeAttempt, SuspensionUse } from "../../../packages/mux/relay-resume.ts";
-import { encodeResumeRequest, parseResumeRequest, ResumeCandidates, ResumeClient, RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION, ResumeTrafficKeys } from "../../../packages/crypto/resume-keys.ts";
+import { AcceptedResume, encodeResumeRequest, parseResumeRequest, ResumeCandidates, ResumeClient, RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION, ResumeTrafficKeys } from "../../../packages/crypto/resume-keys.ts";
 import { ResumeTable } from "./resume.ts";
 import { SEOUL_RELAY } from "../../../packages/protocol/relay-regions.ts";
 import { encodeFrame } from "../../../packages/mux/relay-mux.ts";
@@ -2796,6 +2796,24 @@ describe("E-12 resume on the PC: a carrier whose send throws or rejects", () => 
     expect(table.inspect(host)?.carrier).toBeUndefined();
     // the answer that never left is no accept the caller acts on
     expect(accepted).toEqual(how === "throws" ? [] : ["phone"]);
+  });
+
+  it.each(["throws", "rejects"] as const)("Astra r1 (4): a send of the answer that %s, on a socket whose close throws too, still retires the carrier and its key handle", async (how) => {
+    const { table, host, events, listeners, request } = heldSession();
+    const unresolved = deferred<void>();
+    listeners.add((event) => { if (event.type === "unresolved") unresolved.resolve(); });
+    const retired = spyOn(AcceptedResume.prototype, "retire");
+    cleanup.push(() => retired.mockRestore());
+    const closes: (number | undefined)[] = [];
+    const failure = new Error("send failed");
+    const transport: Transport = { send: how === "throws" ? () => { throw failure; } : () => Promise.reject(failure),
+      close: (code) => { closes.push(code); throw new Error("close failed"); }, onmessage: null, onclose: null, onerror: null };
+    expect(() => { table.request(request, transport); }).not.toThrow();
+    await bounded(unresolved.promise, WAIT, "the carrier's retirement");
+    expect(events.map((event) => event.type)).toEqual(["retired", "suspended", "accepted", "unresolved"]);
+    expect(closes[0]).toBe(4000);
+    expect(table.inspect(host)?.carrier).toBeUndefined();
+    expect(retired).toHaveBeenCalled();
   });
 
   it("a refusal whose send throws still closes its carrier", () => {
