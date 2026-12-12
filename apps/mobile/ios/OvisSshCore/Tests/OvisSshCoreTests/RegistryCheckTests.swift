@@ -29,6 +29,14 @@ final class RegistryCheckTests: XCTestCase {
         }
     }
 
+    func testRefusesAHomeFolderOthersMayChangeWithTheCommandThatFixesIt() {
+        let refused = refusal("Darwin\narm64\nHOMEUNSAFE /Users/me\nlauncher=launchd\n")
+        XCTAssertEqual(refused?.kind, "home-unsafe")
+        XCTAssertEqual(refused?.message, "/Users/me")
+        XCTAssertEqual(refused?.command, "chmod g-w,o-w ~")
+        XCTAssertEqual(refusal("UNSAFE \(bridges)\nHOMEUNSAFE /Users/me\n")?.kind, "home-unsafe")
+    }
+
     func testRefusesAPathTheAccountsGroupMayWrite() {
         XCTAssertEqual(refusal("Linux\nx86_64\nGROUPWRITE \(bridges)/a1.json\n")?.message, bridges + "/a1.json")
     }
@@ -89,6 +97,14 @@ final class RegistryCheckTests: XCTestCase {
     private let newLive = "printf '{\"port\":7400,\"pid\":%s,\"socket_path\":\"/h/.config/herdr/herdr.sock\"}\\n' \"$$\""
     private let newDead = "printf '{\"port\":7400,\"pid\":2147483646}\\n'"
     private let newUnsafe = "printf 'UNSAFE %s\\n' \"$HOME/.ovis/bridges\""
+    private let homeUnsafe = "printf 'HOMEUNSAFE %s\\n' \"$HOME\""
+
+    func testAHomeFolderOthersMayChangeRefusesAndTheOldPathIsNotTried() throws {
+        let answer = try read("true", RegistryCheck.reading(homeUnsafe))
+        XCTAssertEqual(refusal(answer)?.kind, "home-unsafe", answer)
+        XCTAssertEqual(refusal(answer)?.message, "~")
+        XCTAssertFalse(answer.contains("7317"), answer)
+    }
 
     func testTakesTheNewFoldersRegistrationAndNeverTheOldOne() throws {
         let answer = try read("true", RegistryCheck.reading(newLive))

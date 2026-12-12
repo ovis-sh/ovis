@@ -41,6 +41,16 @@ public class RegistryCheckTest {
     }
 
     @Test
+    public void refusesAHomeFolderOthersMayChangeWithTheCommandThatFixesIt() {
+        SshFailure refused = refusal("Linux\nx86_64\nHOMEUNSAFE /home/me\nlauncher=plugin\n");
+        assertNotNull(refused);
+        assertEquals("home-unsafe", refused.kind);
+        assertEquals("/home/me", refused.getMessage());
+        assertEquals("chmod g-w,o-w ~", refused.command);
+        assertEquals("home-unsafe", refusal("UNSAFE " + BRIDGES + "\nHOMEUNSAFE /home/me\n").kind);
+    }
+
+    @Test
     public void refusesAPathTheAccountsGroupMayWrite() {
         SshFailure refused = refusal("Linux\nx86_64\nGROUPWRITE " + BRIDGES + "/a1.json\n");
         assertNotNull(refused);
@@ -104,6 +114,16 @@ public class RegistryCheckTest {
     private static final String NEW_LIVE = "printf '{\"port\":7400,\"pid\":%s,\"socket_path\":\"/h/.config/herdr/herdr.sock\"}\\n' \"$$\"";
     private static final String NEW_DEAD = "printf '{\"port\":7400,\"pid\":2147483646}\\n'";
     private static final String NEW_UNSAFE = "printf 'UNSAFE %s\\n' \"$HOME/.ovis/bridges\"";
+    private static final String HOME_UNSAFE = "printf 'HOMEUNSAFE %s\\n' \"$HOME\"";
+
+    @Test
+    public void aHomeFolderOthersMayChangeRefusesAndTheOldPathIsNotTried() throws Exception {
+        String answer = read("true", RegistryCheck.reading(HOME_UNSAFE));
+        SshFailure refused = refusal(answer);
+        assertEquals("home-unsafe", refused.kind);
+        assertEquals("~", refused.getMessage());
+        assertFalse(answer, answer.contains("7317"));
+    }
 
     @Test
     public void takesTheNewFoldersRegistrationAndNeverTheOldOne() throws Exception {
