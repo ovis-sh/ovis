@@ -1,5 +1,5 @@
 import type { ConversationSearchResponse } from "../protocol/conversation-search.ts";
-import type { FileInfo } from "../protocol/files.ts";
+import type { EditableText, FileInfo } from "../protocol/files.ts";
 import type {
   RepoBranchComparison,
   RepoDiffFileList,
@@ -8,6 +8,8 @@ import type {
 } from "../protocol/repo-diff.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
 import { type OvisTransport, machinePath, requestJson, sendJson, transportFetch } from "./transport.ts";
+
+export type { EditableText };
 
 export const DEFAULT_MAX_FILE_READ_BYTES = 4 * 1024 * 1024;
 
@@ -31,6 +33,12 @@ export interface FileReadResult {
 export interface FileStatOptions {
   readonly path: string;
   readonly paneId?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
+export interface FileTextOptions {
+  readonly paneId: string;
+  readonly path: string;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -78,6 +86,7 @@ export interface UploadImageResult {
 export interface FilesApi {
   read(options: FileReadOptions): Promise<FileReadResult>;
   stat(options: FileStatOptions): Promise<FileInfo>;
+  text(options: FileTextOptions): Promise<EditableText>;
   diff(options: FileDiffPatchOptions): Promise<RepoDiffFilePatch>;
   diff(options?: FileDiffListOptions): Promise<RepoDiffFileList>;
   diff(options?: FileDiffOptions): Promise<RepoDiffFileList | RepoDiffFilePatch>;
@@ -87,6 +96,7 @@ export interface FilesApi {
 
 const READ_KEYS = ["path", "paneId", "download", "render", "maxBytes", "signal"] as const;
 const STAT_KEYS = ["path", "paneId", "signal"] as const;
+const TEXT_KEYS = ["paneId", "path", "signal"] as const;
 const DIFF_KEYS = [
   "paneId",
   "directory",
@@ -277,6 +287,14 @@ export function createFilesApi(transport: OvisTransport, machineId?: string): Fi
       if (options.paneId !== undefined) query.set("pane_id", options.paneId);
       const init: RequestInit = { method: "GET", ...(options.signal !== undefined ? { signal: options.signal } : {}) };
       return requestJson<FileInfo>(transport, `${pathOf("/api/fs/stat")}?${query.toString()}`, init);
+    },
+    text(options: FileTextOptions): Promise<EditableText> {
+      assertKnownKeys(options as unknown as Record<string, unknown>, TEXT_KEYS, "files.text");
+      requireNonEmpty(options.paneId, "paneId", "files.text");
+      requireNonEmpty(options.path, "path", "files.text");
+      const query = new URLSearchParams({ pane_id: options.paneId, path: options.path });
+      const init: RequestInit = { method: "GET", ...(options.signal !== undefined ? { signal: options.signal } : {}) };
+      return requestJson<EditableText>(transport, `${pathOf("/api/fs/text")}?${query.toString()}`, init);
     },
     diff,
     searchConversation(options: SearchConversationOptions): Promise<ConversationSearchResponse> {

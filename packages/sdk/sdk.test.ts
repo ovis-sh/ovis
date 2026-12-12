@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { HcError, type HcTransport, encodeFrame } from "@ovis/hc/connection.ts";
 import {
+  type EditableText,
+  type FileTextOptions,
   OvisError,
   type OvisTransport,
   type OvisWebSocketLike,
@@ -339,6 +341,59 @@ describe("createHttpTransport", () => {
       code: "aborted",
     });
     expect(calls[3]?.signal).toBe(c2.signal);
+  });
+
+  it("routes files.text locally and per machine, validating paneId, path, unknown keys, and AbortSignal", async () => {
+    const calls: { method: string; path: string; signal: AbortSignal | null | undefined }[] = [];
+    const sample: EditableText = {
+      path: "/repo/src/app.ts",
+      text: "export const ok = true;\n",
+      revision: "a".repeat(64),
+      line_endings: "lf",
+      size: 24,
+      modified: "2026-12-12T00:00:00Z",
+    };
+    const transport: OvisTransport = {
+      fetch: async (path, init) => {
+        calls.push({ method: init?.method ?? "GET", path, signal: init?.signal });
+        if (init?.signal?.aborted) {
+          throw new DOMException("Aborted", "AbortError");
+        }
+        return jsonResp(sample);
+      },
+      openSocket: () => new MockSocket(),
+    };
+
+    await using client = createOvisClient({ transport });
+    const c1 = new AbortController();
+    const localOpts: FileTextOptions = { paneId: "w1:p1", path: "src/app.ts", signal: c1.signal };
+    const localResult = await client.files.text(localOpts);
+    expect(localResult).toEqual(sample);
+
+    const remoteResult = await client.machine("pc-b").files.text({ paneId: "w2:p3", path: "README.md" });
+    expect(remoteResult).toEqual(sample);
+
+    expect(calls).toEqual([
+      { method: "GET", path: "/api/fs/text?pane_id=w1%3Ap1&path=src%2Fapp.ts", signal: c1.signal },
+      { method: "GET", path: "/api/machines/pc-b/fs/text?pane_id=w2%3Ap3&path=README.md", signal: undefined },
+    ]);
+
+    expect(() => client.files.text({ paneId: "", path: "src/app.ts" })).toThrow(OvisError);
+    expect(() => client.files.text({ paneId: "   ", path: "src/app.ts" })).toThrow(OvisError);
+    expect(() => client.files.text({ paneId: "w1:p1", path: "" })).toThrow(OvisError);
+    expect(() => client.files.text({ paneId: "w1:p1", path: "   " })).toThrow(OvisError);
+    expect(() => client.files.text({ paneId: "w1:p1", path: "src/app.ts", bogus: true } as never)).toThrow(
+      expect.objectContaining({ kind: "usage", code: "unknown_option" }),
+    );
+
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(client.files.text({ paneId: "w1:p1", path: "src/app.ts", signal: aborted.signal })).rejects.toMatchObject({
+      kind: "timeout",
+      code: "aborted",
+    });
+    expect(calls.length).toBe(3);
+    expect(calls[2]?.signal).toBe(aborted.signal);
   });
 });
 
