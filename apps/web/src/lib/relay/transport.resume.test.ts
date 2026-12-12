@@ -568,7 +568,7 @@ describe("E-02 through the web's RelayTransport", () => {
 
   it("Renew while its GOAWAY waits (E-12, Astra): from the close on the pane takes no input, and the GOAWAY still goes once it gets its turn", async () => {
     const h = await setup();
-    const channel = (h.transport as unknown as { channel: { carrierOpen: boolean; mux: { flush(): Promise<void> } } }).channel;
+    const channel = (h.transport as unknown as { channel: { carrierOpen: boolean; mux: { flush(): Promise<void>; stats: { lastOpenId: number } } } }).channel;
     const engine = channel.mux as unknown as { controlFlight: number; kick(): void };
     expect(h.socket.canInput(PANE)).toBe(true);
     const live = h.live;
@@ -579,9 +579,14 @@ describe("E-02 through the web's RelayTransport", () => {
     expect(live.open).toBe(true);
     expect(channel.carrierOpen).toBe(false);
     expect(h.socket.canInput(PANE)).toBe(false);
+    // and no new request opens on it: refused here, not sent and then failed by the close
+    const opened = channel.mux.stats.lastOpenId;
+    expect(await bounded(h.transport.fetch("/slow").catch((error: unknown) => error), WAIT, "the request's end")).toBeInstanceOf(CarrierDownError);
     engine.controlFlight = 0;
     engine.kick();
     await until(() => !live.open, "the old carrier's close");
+    expect(channel.mux.stats.lastOpenId).toBe(opened);
+    expect(h.http).not.toContain("GET /slow");
     expect(h.events.some((event) => event.type === "suspended")).toBe(false);
   });
 

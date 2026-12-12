@@ -1474,8 +1474,9 @@ describe("E-02 resume in the shared client: direct lanes and the attempt rule", 
     h.channel.close();
     await bounded(h.channel.mux.flush(), WAIT, "the phone's engine idle, its GOAWAY queued");
     expect(h.channel.mux.active).toBe(true);
-    // the carrier only drains the GOAWAY: it reads down, so the app hands it no new work
+    // the carrier only drains the GOAWAY: it reads down, and no new stream opens on it
     expect(h.channel.carrierOpen).toBe(false);
+    expect(() => h.channel.mux.openWs({ target: "/ws", headers: [], protocols: [] })).toThrow();
     engine.controlFlight = 0;
     engine.kick();
     await bounded(h.sessionClosed, WAIT, "the PC's session end");

@@ -740,6 +740,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
           // the socket closes once the GOAWAY was handed to it, not when the engine is first idle: behind a full control
           // flight the engine idles with the GOAWAY still queued. A GOAWAY that never gets its turn is given CLOSE_DRAIN_MS.
           cancelDrain = baseClock.setTimeout(() => stop(closed), CLOSE_DRAIN_MS);
+          // nothing new opens behind it: the carrier only drains what it already carries, and the GOAWAY
+          engine.stopOpening();
           engine.enqueueControl({ type: FrameType.GOAWAY, flags: 0, stream_id: 0, payload: { code: "shutdown", last_open_id: engine.stats.lastOpenId, drain_ms: 0 } },
             undefined, () => { void engine.flush().then(() => stop(closed)); });
         } };
