@@ -3,8 +3,12 @@
 // createPendingDelivery, PendingInputs and interruptCodexSteering, with herdr's client faked as in
 // pending-turn-gate.test.ts. `on.keys` is what herdr and agy do as a key lands; `on.read` runs at each screen read.
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as herdr from "../herdr/client.ts";
 import * as processStart from "../platform/process-start.ts";
+import * as agyStore from "../agents/agy/agy-store.ts";
 import { connectionData } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 
@@ -16,6 +20,7 @@ const agyScreen = (queued: string[]) => `● Running (sleep 15; echo two) (ctrl+
 const queuedRow = (text: string) => `▸ ${text} (alt+m to send immediately)`;
 
 function pane() {
+  spyOn(agyStore, "resolveAgyStore").mockResolvedValue(null);
   const typed: string[] = [];
   const now = { status: "working", screen: agyScreen([]) };
   const on: { keys?: ((keys: string[]) => void) | undefined; read?: (count: number) => void } = {};
@@ -80,6 +85,153 @@ function pane() {
 }
 
 describe("Send now on a working agy (#4325)", () => {
+  it.each([false, true])("confirms native explicit input accepted on Enter while background work keeps agy working (#6516, stale queued row: %s)", async (staleRow) => {
+    const root = mkdtempSync(join(tmpdir(), "agy-send-now-"));
+    const path = join(root, "transcript_full.jsonl");
+    const text = "큐 상태 체크";
+    const record = (index: number) => `${JSON.stringify({ step_index: index, type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE", content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nbackground timer active\n</ADDITIONAL_METADATA>` })}\n`;
+    try {
+      // An identical earlier prompt is not this send's receipt.
+      writeFileSync(path, record(0));
+      const d = pane();
+      spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session: "session", path, pid: 41001, started: "1000" });
+      d.event("working");
+      await d.queue(text);
+      d.on.keys = (keys) => {
+        if (keys.includes("Enter")) {
+          appendFileSync(path, record(1));
+          if (staleRow) d.now.screen = agyScreen([queuedRow(text)]);
+        }
+      };
+      await d.sendNow(text);
+      await d.settled();
+      expect(d.now.status).toBe("working");
+      expect(d.results.at(-1)).toEqual({ ok: true });
+      expect(d.rows()).toEqual([]);
+      expect(d.typed).toEqual([`paste:${text}`, "Enter"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("accepts the native receipt when completion changes status during the awaited receipt read", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agy-send-now-status-"));
+    const path = join(root, "transcript_full.jsonl");
+    try {
+      writeFileSync(path, "");
+      const d = pane();
+      const store = { root, session: "session", path, pid: 41001, started: "1000" };
+      let entered = false;
+      let receiptReads = 0;
+      spyOn(agyStore, "resolveAgyStore").mockImplementation(async () => {
+        if (entered && ++receiptReads === 2) {
+          // Completion lands at the post-suffix process/store recheck, not before the fresh screen read.
+          d.now.status = "idle";
+          d.event("idle");
+        }
+        return store;
+      });
+      d.event("working");
+      await d.queue("X");
+      d.on.keys = (keys) => {
+        if (keys.includes("Enter")) {
+          entered = true;
+          appendFileSync(path, `${JSON.stringify({ step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE", content: "X" })}\n`);
+        }
+      };
+      await d.sendNow("X");
+      await d.settled();
+      expect(d.now.status).toBe("idle");
+      expect(d.results.at(-1)).toEqual({ ok: true });
+      expect(d.rows()).toEqual([]);
+      expect(d.typed).toEqual(["paste:X", "Enter"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("withholds alt+m when a draft appears during the awaited native receipt probe", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agy-send-now-draft-race-"));
+    const path = join(root, "transcript_full.jsonl");
+    try {
+      writeFileSync(path, "");
+      const d = pane();
+      const store = { root, session: "session", path, pid: 41001, started: "1000" };
+      let entered = false;
+      spyOn(agyStore, "resolveAgyStore").mockImplementation(async () => {
+        // This runs after steering's fresh screen read. Status, process and lease do not change.
+        if (entered) d.now.screen = agyScreen([queuedRow("X")]).replace("\n>\n", "\n> another client's unfinished draft\n");
+        return store;
+      });
+      d.event("working");
+      await d.queue("X");
+      d.on.keys = (keys) => {
+        if (keys.includes("Enter")) {
+          entered = true;
+          d.now.screen = agyScreen([queuedRow("X")]);
+        }
+      };
+      await d.sendNow("X");
+      await d.settled();
+      expect(d.typed).toEqual(["paste:X", "Enter"]);
+      expect(d.results.at(-1)).toEqual({ ok: false, code: "agy_send_now_queued" });
+      expect(d.rows()).toEqual(["X uncertain"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("does not acknowledge an identical pre-existing native input without a new append", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agy-send-now-old-"));
+    const path = join(root, "transcript_full.jsonl");
+    try {
+      writeFileSync(path, `${JSON.stringify({ step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE", content: "X" })}\n`);
+      const d = pane();
+      spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session: "session", path, pid: 41001, started: "1000" });
+      d.event("working");
+      await d.queue("X");
+      await d.sendNow("X");
+      await d.settled();
+      expect(d.results.at(-1)).toEqual({ ok: false, code: "agy_send_now_queued" });
+      expect(d.rows()).toEqual(["X uncertain"]);
+      expect(d.typed).toEqual(["paste:X", "Enter"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("matches the literal submitted mention-closing space, not the unshaped display text", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agy-send-now-shaped-"));
+    const path = join(root, "transcript_full.jsonl");
+    try {
+      writeFileSync(path, "");
+      const d = pane();
+      spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session: "session", path, pid: 41001, started: "1000" });
+      d.event("working");
+      await d.queue("inspect @file");
+      d.on.keys = (keys) => {
+        if (keys.includes("Enter")) appendFileSync(path, `${JSON.stringify({ step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE", content: "<USER_REQUEST>\ninspect @file \n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>" })}\n`);
+      };
+      await d.sendNow("inspect @file");
+      await d.settled();
+      expect(d.results.at(-1)).toEqual({ ok: true });
+      expect(d.rows()).toEqual([]);
+      expect(d.typed).toEqual(["paste:inspect @file ", "Enter"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("rechecks the lease after awaited native capture before committing Enter", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agy-send-now-capture-"));
+    const path = join(root, "transcript_full.jsonl");
+    try {
+      writeFileSync(path, "");
+      const d = pane();
+      const store = { root, session: "session", path, pid: 41001, started: "1000" };
+      spyOn(agyStore, "resolveAgyStore").mockResolvedValueOnce(store).mockImplementationOnce(async () => {
+        d.delivery.holdPending(d.page as never, "p");
+        return store;
+      });
+      d.event("working");
+      await d.queue("X");
+      await d.sendNow("X");
+      await d.settled();
+      expect(d.results.at(-1)?.ok).toBe(false);
+      expect(d.typed).toEqual(["paste:X"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("types the message, its Enter, then alt+m once its queued row shows, and the next queued message waits for the turn", async () => {
     const d = pane();
     d.event("working");
