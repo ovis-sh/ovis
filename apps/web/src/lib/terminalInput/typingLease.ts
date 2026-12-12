@@ -36,10 +36,13 @@ export interface LeasePage {
 /** a terminal that may draw a pane's guesses: the pane it shows now, and the erase that `then` waits for */
 export interface LeaseDrawer { pane(): string | null; lose(then?: () => void): void }
 
-/** one connection: a frame for the PC sent now (false when it cannot go), and its lease frames and its end as they come */
+/**
+ * one connection: a frame for the PC sent now (false when it cannot go), and its lease frames and its end as they come:
+ * `closed` when the socket went (the next one is a new connection, whose PC may number grants anew), else its carrier
+ */
 export interface LeaseLink {
   send(frame: LeaseClientFrame): boolean;
-  listen(frame: (frame: LeaseServerFrame) => void, ended: () => void): () => void;
+  listen(frame: (frame: LeaseServerFrame) => void, ended: (closed?: boolean) => void): () => void;
 }
 
 /** how far the elapsed and wall clocks may part between a send and a use before the elapsed one is not trusted */
@@ -60,8 +63,13 @@ interface PanePorts { send(frame: LeaseClientFrame): boolean; lost(then?: () => 
 export class TypingLease {
   private asked: Sent | null = null;
   private grant: Grant | null = null;
-  /** the grant whose ack or release waits for the guesses' erase: nothing is asked meanwhile, and its late answers stay */
+  /** the grant whose ack or release waits for the guesses' erase: nothing is asked meanwhile */
   private going: number | null = null;
+  /**
+   * The highest grant this connection gave back (released, acked, or returned unasked): the PC renews a grant under the
+   * same seq and numbers new ones higher, so no grant at or below it is ever taken, whichever request it answers.
+   */
+  private given = 0;
   private expiry: unknown = null;
   private idle: unknown = null;
 
@@ -126,7 +134,7 @@ export class TypingLease {
     const sent = this.asked;
     if (sent !== null && frame.id === sent.id) {
       this.asked = null;
-      if (!this.slipped(sent)) {
+      if (!this.slipped(sent) && frame.seq > this.given) {
         this.disarm();
         const grant: Grant = { seq: frame.seq, from: sent, until: sent.at + frame.ttl_ms };
         this.grant = grant;
@@ -135,8 +143,13 @@ export class TypingLease {
         return;
       }
     }
-    // anything else grants nothing: a grant neither held here nor going back after an erase goes back now
-    if (frame.seq !== this.grant?.seq && frame.seq !== this.going) this.ports.send({ type: "lease-release", pane_id: this.pane, seq: frame.seq });
+    // anything else grants nothing. A grant neither held here nor given back already goes back now, and a request still
+    // open goes with it: the PC may renew this very seq for it before the release arrives, and the next request leaves
+    // after the release
+    if (frame.seq === this.grant?.seq || frame.seq <= this.given) return;
+    this.asked = null;
+    this.given = frame.seq;
+    this.ports.send({ type: "lease-release", pane_id: this.pane, seq: frame.seq });
   }
 
   /** this page ends its permission: the guesses go first, then the lease goes back to the PC */
@@ -149,6 +162,7 @@ export class TypingLease {
   /** `frame` (an ack or a release of grant `seq`) goes once the guesses are erased; nothing is asked until it went */
   private surrender(seq: number, frame: LeaseClientFrame): void {
     this.going = seq;
+    this.given = Math.max(this.given, seq);
     this.ports.lost(() => {
       if (this.going === seq) this.going = null;
       this.ports.send(frame);
@@ -181,7 +195,11 @@ export class SessionLeases {
   constructor(private readonly link: LeaseLink, private readonly timers: LeaseTimers, page: LeasePage, private readonly emptied: () => void = () => {}) {
     const hidden = (): void => { if (page.document.visibilityState === "hidden") this.drop(); };
     const away = (): void => this.drop();
-    const stop = link.listen((frame) => this.receive(frame), away);
+    const stop = link.listen((frame) => this.receive(frame), (closed) => {
+      this.drop();
+      // a new connection starts its leases afresh: what was given back on this one says nothing of its grants
+      if (closed === true) this.panes.clear();
+    });
     page.document.addEventListener("visibilitychange", hidden);
     page.document.addEventListener("freeze", away);
     page.window.addEventListener("pagehide", away);
@@ -245,12 +263,13 @@ export interface LeaseSocket {
   on(handler: (message: ServerMessage) => void): () => void;
   onDisconnect(handler: () => void): () => void;
   onCarrier(handler: (notice: CarrierNotice) => void): () => void;
+  onCarrierLost(handler: () => void): () => void;
 }
 
 const sessions = new WeakMap<LeaseSocket, SessionLeases>();
 
 /** The leases of `socket`'s connection, made by the first terminal that asks, with its clocks; let go of with the last. */
-export function sessionLeases(socket: LeaseSocket, timers: LeaseTimers = pageLeaseTimers): SessionLeases {
+export function sessionLeases(socket: LeaseSocket, timers: LeaseTimers = pageLeaseTimers, page?: LeasePage): SessionLeases {
   const known = sessions.get(socket);
   if (known !== undefined) return known;
   const link: LeaseLink = {
@@ -258,13 +277,14 @@ export function sessionLeases(socket: LeaseSocket, timers: LeaseTimers = pageLea
     listen: (frame, ended) => {
       const stops = [
         socket.on((message) => { if (message.type === "lease-grant" || message.type === "lease-revoke" || message.type === "lease-end") frame(message); }),
-        socket.onDisconnect(ended),
+        socket.onDisconnect(() => ended(true)),
+        socket.onCarrierLost(() => ended()),
         socket.onCarrier((notice) => { if (notice.state !== "up") ended(); }),
       ];
       return () => { for (const stop of stops) stop(); };
     },
   };
-  const leases = new SessionLeases(link, timers, { document, window }, () => { sessions.delete(socket); });
+  const leases = new SessionLeases(link, timers, page ?? { document, window }, () => { sessions.delete(socket); });
   sessions.set(socket, leases);
   return leases;
 }

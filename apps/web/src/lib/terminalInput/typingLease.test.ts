@@ -73,7 +73,7 @@ describe("asking and holding", () => {
     expect(r.sent.at(-1)).toEqual({ type: "lease-release", pane_id: PANE, seq: 7 });
   });
 
-  test("an answer is matched only to its own request: one naming another id, or none, grants nothing and goes back", () => {
+  test("an answer naming another request, or none, grants nothing, goes back, and takes the open request with it: the next key asks after the release", () => {
     const r = rig();
     r.lease.typing();
     const id = r.lastId();
@@ -81,8 +81,26 @@ describe("asking and holding", () => {
     r.receive({ type: "lease-grant", pane_id: PANE, seq: 4, ttl_ms: 1_500 });
     expect(r.lease.held()).toBe(false);
     expect(r.sent.slice(1)).toEqual([{ type: "lease-release", pane_id: PANE, seq: 3 }, { type: "lease-release", pane_id: PANE, seq: 4 }]);
-    // the request is still open: its own answer grants
-    r.grant(5, 1_500, id);
+    // the PC may have renewed seq 3 or 4 for the open request before a release reached it: its answer grants nothing
+    r.receive({ type: "lease-grant", pane_id: PANE, seq: 4, ttl_ms: 1_500, id });
+    expect(r.lease.held()).toBe(false);
+    r.lease.typing();
+    expect(r.sent.slice(3)).toEqual([{ type: "lease-request", pane_id: PANE, id: expect.any(Number) }]);
+    r.grant(5);
+    expect(r.lease.held()).toBe(true);
+  });
+
+  test("no grant at or below a seq this connection gave back is ever taken, whichever request it answers", () => {
+    const r = rig();
+    r.lease.typing();
+    r.grant(4);
+    r.clock.advance(1_000);
+    r.erased();
+    r.lease.typing();
+    r.grant(4);
+    expect(r.lease.held()).toBe(false);
+    r.lease.typing();
+    r.grant(7);
     expect(r.lease.held()).toBe(true);
   });
 

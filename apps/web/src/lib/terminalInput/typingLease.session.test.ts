@@ -46,6 +46,21 @@ test("a carrier lost (or the socket closed) ends every pane's permission at once
   expect(s.leases.lease("a").held()).toBe(false);
 });
 
+test("two terminals showing the same pane: a revoke is acked only once both drew their erase, whichever finishes first", () => {
+  const s = session();
+  const waiting: (() => void)[] = [];
+  for (let drawer = 0; drawer < 2; drawer++) s.leases.attach({ pane: () => "a", lose: (then) => { if (then) waiting.push(then); } });
+  s.leases.lease("a").typing();
+  const [id] = s.requests("a");
+  s.receive({ type: "lease-grant", pane_id: "a", seq: 6, ttl_ms: 1_500, id: id! });
+  s.receive({ type: "lease-revoke", pane_id: "a", seq: 6 });
+  const acks = () => s.sent.filter((frame) => frame.type === "lease-ack");
+  waiting[1]!();
+  expect(acks()).toEqual([]);
+  waiting[0]!();
+  expect(acks()).toEqual([{ type: "lease-ack", pane_id: "a", seq: 6 }]);
+});
+
 test("a frame for a pane nobody here asked for is answered as nobody holds it: a grant goes back, a revoke is acked at once", () => {
   const s = session();
   s.receive({ type: "lease-grant", pane_id: "z", seq: 4, ttl_ms: 1_500, id: 999_999 });

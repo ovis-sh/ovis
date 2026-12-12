@@ -151,6 +151,25 @@ test("a renewal answered after the lease ran out and was given back grants nothi
   ]);
 });
 
+test("a late first grant returned as stale never lets a later request's renewal of that seq grant (round 2: after an idle)", async () => {
+  await play([
+    K("\r"), U(1), D(1), K("l"), U(2), D(1), W(1000),
+    K("l"), U(2), D(1), U(1), D(2),
+    K("\r"), U(1), D(1), K("s"), U(1), D(1), F,
+    { kind: "foreign", key: "q" }, K("x"), F,
+  ]);
+});
+
+test("the same with the retry a request gets after 1500 ms unanswered, during continuous typing", async () => {
+  await play([
+    K("\r"), U(1), D(1), K("l"), U(2),
+    W(400), K("l"), U(1), W(400), K("l"), U(1), W(400), K("l"), U(1), W(300), K("l"), U(2),
+    D(2), U(1), D(5),
+    K("\r"), U(1), D(1), K("s"), U(1), D(1), F,
+    { kind: "foreign", key: "q" }, K("x"), F,
+  ]);
+});
+
 test("the interleavings reach the cases that matter: a guess drawn, a revoke acked, a foreign write let past on the bound", async () => {
   const seen = { drawn: false, acked: false, bound: false };
   // a fixed script for each: the property above must not pass for want of them

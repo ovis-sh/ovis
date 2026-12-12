@@ -585,6 +585,8 @@ export class HerdrSocket {
       // a resumed carrier: the stream never closed and reads OPEN again, which no socket event says (DESIGN 2.5)
       // a role set while the carrier was down (setMode sent nothing) goes first, before the proof's notice offers what waited
       else if (transport.route !== undefined && this.connected) { if (this.conn.hostMode !== this.conn.mode) this.sendRole(); this.tellCarrier({ state: "up" }); }
+      // the carrier went: the stream may read open until a resume is tried, but nothing it carries gets through now
+      else if (transport.route === undefined) for (const handler of [...this.conn.carrierLostHandlers]) handler();
     }), transport.onResumeNotice?.((notice) => this.tellCarrier(notice)),
     // what a resume after LATE_INPUT_MS would deliver late: typing, a password's keys, a submit or an action unconfirmed
     transport.onResumeCheck?.(() => this.conn.unconfirmed.size + this.conn.unconfirmedSecrets.size + this.conn.actions.size === 0)];
@@ -595,6 +597,12 @@ export class HerdrSocket {
   private get carrier(): Transport { return this.conn.routeWatch?.transport ?? getTransport(); }
 
   private tellCarrier(notice: CarrierNotice): void { for (const handler of [...this.conn.carrierHandlers]) handler(notice); }
+
+  /** The relay carrier under this connection went, as it goes: before any resume is tried, or a close comes. */
+  onCarrierLost(handler: () => void): () => void {
+    this.conn.carrierLostHandlers.add(handler);
+    return () => { this.conn.carrierLostHandlers.delete(handler); };
+  }
 
   /** The relay carrier under this connection: back up after a resume (`up`), or a resume's notice (Q23). */
   onCarrier(handler: (notice: CarrierNotice) => void): () => void {

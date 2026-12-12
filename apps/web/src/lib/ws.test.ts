@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { backoffDelay, HerdrSocket, markTyped } from "./ws.ts";
 import { sendInOrder } from "./sendInOrder.ts";
 import { nativeTransport, setTransport, type WebSocketLike } from "./transport.ts";
+import { sessionLeases } from "./terminalInput/typingLease.ts";
 import type { ClientConnectionTrace, PendingMessage } from "../../../../packages/protocol/protocol.ts";
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/terminal-flow.ts";
 import { RECONNECT_GRACE_MS } from "./reconnectGrace.ts";
@@ -3941,6 +3942,42 @@ it("reopens the app stream as soon as the relay carrier is back, not when its ba
     expect(FakeSocket.last).toBe(second);
     client.close();
     expect(routeListeners.size).toBe(0);
+  } finally {
+    client.close();
+    setTransport(nativeTransport);
+  }
+});
+
+it("tells the typing leases the moment the relay carrier drops, before any close or resume notice", () => {
+  const routeListeners = new Set<() => void>();
+  const relay = {
+    ...nativeTransport, kind: "relay" as const, route: undefined as "relay" | "direct" | undefined,
+    openSocket: (url: string) => new FakeSocket(url) as unknown as WebSocketLike,
+    onRouteChange: (listener: () => void) => { routeListeners.add(listener); return () => { routeListeners.delete(listener); }; },
+  };
+  setTransport(relay);
+  const client = new HerdrSocket("ws://test/ws");
+  client.trustFeatures(() => true);
+  const stopped = { now: () => 0, wall: () => 0, setTimeout: () => 0, clearTimeout: () => {} };
+  try {
+    relay.route = "relay";
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    socket.receive({ type: "features", connection: "c1", features: ["submit", "input-ledger", "typing-lease"] });
+    const leases = sessionLeases(client, stopped, { document: Object.assign(new EventTarget(), { visibilityState: "visible" as const }), window: new EventTarget() });
+    const erased: string[] = [];
+    const detach = leases.attach({ pane: () => "w1:p1", lose: () => { erased.push("w1:p1"); } });
+    const lease = leases.lease("w1:p1");
+    lease.typing();
+    const asked = socket.sent.filter((frame) => frame.type === "lease-request").at(-1);
+    socket.receive({ type: "lease-grant", pane_id: "w1:p1", seq: 1, ttl_ms: 1_500, id: asked?.id });
+    expect(lease.held()).toBe(true);
+    // the carrier drops: the stream stays open and no notice comes until a resume is tried
+    relay.route = undefined;
+    for (const listener of [...routeListeners]) listener();
+    expect([lease.held(), erased, socket.readyState]).toEqual([false, ["w1:p1"], FakeSocket.OPEN]);
+    detach();
   } finally {
     client.close();
     setTransport(nativeTransport);
