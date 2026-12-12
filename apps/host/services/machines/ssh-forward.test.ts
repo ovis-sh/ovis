@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,8 +11,11 @@ import { SshConnection } from "./ssh.ts";
 
 // A stand-in for OpenSSH with connection sharing (Linux, macOS): a master that makes its control socket, and `-O forward` /
 // `-O cancel` of a `-L` whose local end is a TCP address or a Unix socket path, relayed to the remote TCP address with each
-// direction's end passed on as OpenSSH's channels do. Every cancel is logged; FAKE_CANCEL_FAILS makes the first one fail,
-// FAKE_FORWARD_INTERRUPTED kills `-O forward` by a signal once its forward is bound.
+// direction's end passed on as OpenSSH's channels do. A cancel answers as OpenSSH 9.6 and 10.3 do: nothing on success, and for
+// a forward the master does not have "port not forwarded" with exit 0. Every cancel is logged. FAKE_CANCEL_FAILS makes the
+// first one fail without reaching the master, FAKE_CANCEL_REFUSED has the master refuse the first ("port not found", exit 0),
+// FAKE_CANCEL_LOST cancels and then dies before saying so, and FAKE_CANCEL_GATE holds a cancel at a FIFO.
+// FAKE_FORWARD_INTERRUPTED kills `-O forward` by a signal once its forward is bound ("before": before it binds).
 const FAKE_SSH = String.raw`#!/bin/sh
 ctl=""; op=""; spec=""; master=""; prev=""
 for a in "$@"; do
@@ -26,12 +29,24 @@ if [ -n "$master" ]; then : > "$ctl"; exec sleep 600; fi
 key=$(printf '%s' "$spec" | cksum | cut -d' ' -f1)
 if [ "$op" = cancel ]; then
   printf '%s\n' "$spec" >> "$FAKE_DIR/cancels"
+  if [ -n "$FAKE_CANCEL_GATE" ]; then : > "$FAKE_DIR/cancel-waiting"; read -r _ < "$FAKE_CANCEL_GATE"; fi
   if [ -n "$FAKE_CANCEL_FAILS" ] && [ ! -e "$FAKE_DIR/cancel-failed" ]; then
-    : > "$FAKE_DIR/cancel-failed"; echo "mux_client_forward: forwarding cancel failed" >&2; exit 255
+    : > "$FAKE_DIR/cancel-failed"; echo "Control socket connect($ctl): Connection refused" >&2; exit 255
   fi
-  kill "$(cat "$FAKE_DIR/fwd-$key")" 2>/dev/null; exit 0
+  pid=$(cat "$FAKE_DIR/fwd-$key" 2>/dev/null)
+  if [ -z "$pid" ]; then
+    printf 'mux_client_forward: forwarding request failed: port not forwarded\r\nmuxclient: master cancel forward request failed\r\n' >&2; exit 0
+  fi
+  if [ -n "$FAKE_CANCEL_REFUSED" ] && [ ! -e "$FAKE_DIR/cancel-refused" ]; then
+    : > "$FAKE_DIR/cancel-refused"
+    printf 'mux_client_forward: forwarding request failed: port not found\r\nmuxclient: master cancel forward request failed\r\n' >&2; exit 0
+  fi
+  kill "$pid" 2>/dev/null; rm -f "$FAKE_DIR/fwd-$key"
+  [ -n "$FAKE_CANCEL_LOST" ] && kill -KILL $$
+  exit 0
 fi
 if [ "$op" = forward ]; then
+  [ "$FAKE_FORWARD_INTERRUPTED" = before ] && kill -KILL $$
   ready="$FAKE_DIR/ready-$key"; rm -f "$ready"; mkfifo "$ready"
   "$FAKE_BUN" "$FAKE_DIR/relay.ts" "$spec" "$ready" </dev/null >/dev/null 2>&1 &
   echo $! > "$FAKE_DIR/fwd-$key"; echo $! >> "$FAKE_DIR/pids"
@@ -73,7 +88,7 @@ describe.skipIf(process.platform === "win32")("an SSH forward over a shared conn
     writeFileSync(join(root, "ssh"), FAKE_SSH);
     chmodSync(join(root, "ssh"), 0o755);
     writeFileSync(join(root, "relay.ts"), RELAY);
-    const keys = ["OVIS_SSH", "FAKE_DIR", "FAKE_BUN", "FAKE_CANCEL_FAILS", "FAKE_FORWARD_INTERRUPTED"];
+    const keys = ["OVIS_SSH", "FAKE_DIR", "FAKE_BUN", "FAKE_CANCEL_FAILS", "FAKE_CANCEL_REFUSED", "FAKE_CANCEL_LOST", "FAKE_CANCEL_GATE", "FAKE_FORWARD_INTERRUPTED"];
     const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
     Object.assign(process.env, { OVIS_SSH: join(root, "ssh"), FAKE_DIR: root, FAKE_BUN: process.execPath }, env);
     const ssh = new SshConnection({ destination: "pc" }, join(root, "state"), undefined, false, true);
@@ -90,7 +105,7 @@ describe.skipIf(process.platform === "win32")("an SSH forward over a shared conn
     const socketsInFolder = () => readdirSync((ssh as unknown as { dir: string }).dir).filter((name) => /^fwd-.*\.sock$/.test(name)).map((name) => join((ssh as unknown as { dir: string }).dir, name));
     const runtime: { machine: { kind: "ssh"; state: "connected" }; ssh: SshConnection; webForwards?: WebForwards } = { machine: { kind: "ssh", state: "connected" }, ssh };
     const browse = (remotePort: number) => openWebForward(runtime, "pc", remotePort, "127.0.0.1", 1, new AbortController().signal);
-    return { ssh, cancels, socketsInFolder, runtime, browse };
+    return { ssh, root, cancels, socketsInFolder, runtime, browse };
   }
 
   function service(answer: string) {
@@ -166,8 +181,9 @@ describe.skipIf(process.platform === "win32")("an SSH forward over a shared conn
     expect((await reply).equals(body)).toBe(true);
   });
 
-  it("cancels again at the next retirement after a cancel failed, and counts the forward against the cap until then", async () => {
-    const { runtime, browse, cancels } = await connected({ FAKE_CANCEL_FAILS: "1" });
+  // a cancel that never reached the master, and one the master refused with exit 0 while its forward still stood
+  for (const [how, env] of [["a cancel failed", { FAKE_CANCEL_FAILS: "1" }], ["the master refused a cancel", { FAKE_CANCEL_REFUSED: "1" }]] as const) it(`cancels again at the next retirement after ${how}, and counts the forward against the cap until then`, async () => {
+    const { runtime, browse, cancels } = await connected(env);
     for (let port = 20_001; port <= 20_008; port++) await browse(port);
     await expect(browse(20_009)).rejects.toMatchObject({ code: "forward_failed" });
     expect(cancels()).toHaveLength(1);
@@ -197,6 +213,39 @@ describe.skipIf(process.platform === "win32")("an SSH forward over a shared conn
     expect(cancels()).toHaveLength(2);
     expect(cancels().every((spec) => spec.endsWith(":localhost:20101"))).toBe(true);
     expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe("dev server");
+  });
+
+  // the master answers a cancel of a forward it does not have with "port not forwarded": that forward is settled
+  for (const [how, env, cancelled] of [
+    ["cut off before the master bound it", { FAKE_FORWARD_INTERRUPTED: "before" }, 1],
+    ["whose cancel took effect but whose reply was lost", { FAKE_FORWARD_INTERRUPTED: "1", FAKE_CANCEL_LOST: "1" }, 2],
+  ] as const) it(`settles an opening ${how}, and opens another port on the same connection`, async () => {
+    const { browse, cancels } = await connected(env);
+    await expect(browse(20_201)).rejects.toMatchObject({ code: "forward_failed" });
+    delete process.env["FAKE_FORWARD_INTERRUPTED"];
+    delete process.env["FAKE_CANCEL_LOST"];
+    const devServer = service("dev server");
+    const port = await browse(devServer.port!);
+    expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe("dev server");
+    expect(cancels()).toHaveLength(cancelled);
+    expect(cancels().every((spec) => spec.endsWith(":localhost:20201"))).toBe(true);
+  });
+
+  it("keeps no cancel for later once the connection closed while it was on its way", async () => {
+    const gates = mkdtempSync(join(tmpdir(), "herdr-cancel-gate-"));
+    cleanups.push(() => rmSync(gates, { recursive: true, force: true }));
+    const gate = join(gates, "gate");
+    await Bun.$`mkfifo ${gate}`;
+    const { ssh, root } = await connected({ FAKE_FORWARD_INTERRUPTED: "1", FAKE_CANCEL_GATE: gate });
+    const waiting = Promise.withResolvers<void>();
+    const watcher = watch(root, (_event, name) => { if (name === "cancel-waiting") waiting.resolve(); });
+    cleanups.push(() => watcher.close());
+    const forwarding = ssh.forward(7317);
+    forwarding.catch(() => {});
+    await waiting.promise;
+    ssh.close();
+    await expect(forwarding).rejects.toThrow();
+    expect((ssh as unknown as { unsettled: Map<string, unknown> }).unsettled.size).toBe(0);
   });
 
   it("retires a forward whose socket to the master is gone, and opens a working one for the next request", async () => {

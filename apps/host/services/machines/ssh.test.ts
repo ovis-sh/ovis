@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, watch, writeSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BridgeDescriptor } from "./bridge.ts";
@@ -389,6 +389,31 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       expect(await (await fetch(`http://127.0.0.1:${forward.port}/`)).text()).toBe("through");
     });
 
+    // what ssh said is read after it exited, but a child of ssh may hold its stderr open: close() still ends the opening
+    it("ends an opening at once when the connection closes while it reads the words of an ssh that exited", async () => {
+      const { root, ssh, ask } = fixture({ FAKE_HOLD_STDERR: "1" });
+      await ssh.start(ask("unused"));
+      ssh["saysReady"] = false;
+      const holderPid = (): number | null => {
+        try { const pid = Number(readFileSync(join(root, "holder.pid"), "utf8")); return Number.isInteger(pid) && pid > 0 ? pid : null; } catch { return null; }
+      };
+      cleanups.push(() => { const pid = holderPid(); if (pid !== null) try { process.kill(pid); } catch {} });
+      cleanups.push(squatReleasedPorts(() => {}, true));
+      const answers = (port: number) => Bun.connect({ hostname: "127.0.0.1", port, socket: { open(socket) { socket.end(); }, data() {} } }).then(() => true, () => false);
+      const inner = ssh as unknown as { probe: (port: number) => Promise<boolean>; tunnels: Set<{ exited: Promise<number> }> };
+      let first = true;
+      inner.probe = async (port) => {
+        if (!first) return answers(port);
+        first = false;
+        await [...inner.tunnels][0]!.exited;
+        const answered = await answers(port);
+        // closed once forward() is past this answer and reading what the exited ssh said
+        setImmediate(() => ssh.close());
+        return answered;
+      };
+      await expect(ssh.forward(7317)).rejects.toThrow("Connection cancelled");
+    }, 5_000);
+
     it("tries once when ssh's words only quote the port being taken and then fail another way", async () => {
       const { ssh, ask, calls } = fixture({ FAKE_FORWARD_SAYS: "channel 0: open failed: the server said Could not request local forwarding. while refusing" });
       await ssh.start(ask("unused"));
@@ -410,12 +435,24 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       const { root, ssh, ask } = fixture();
       await ssh.start(ask("unused"));
       ssh["saysReady"] = false;
+      // ssh still running with its bind result unknown: its bind waits until the handshake has reached the other program
+      // (an ssh that already exited is retried instead: the test after this one)
+      const gate = join(root, "bind");
+      await Bun.$`mkfifo ${gate}`;
+      process.env["FAKE_AUTH_GATE"] = gate;
+      let released = false;
+      const release = () => {
+        released = true;
+        const fd = openSync(gate, constants.O_WRONLY | constants.O_NONBLOCK);
+        try { writeSync(fd, "\n"); } finally { closeSync(fd); }
+      };
       const token = "b".repeat(64);
       let heard = "";
       const forward = ssh.forward.bind(ssh);
       ssh.forward = async (remotePort: number) => {
         cleanups.push(squatReleasedPorts((socket, data) => {
           heard += data.toString();
+          if (!released && heard.includes("e2ee_hello")) release();
           socket.end("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}");
         }, true));
         return forward(remotePort);
