@@ -512,10 +512,13 @@ it.skipIf(process.platform === "win32")("keeps why a chosen Ovis gave no channel
   writeFileSync(join(dir, "machines.json"), JSON.stringify([{ id, name: "fixture", enabled: false, target: { destination: "fixture-only", own_ovis: socket } }]));
   const descriptor = { socket_path: socket, pid: 4242, port: 12345, token: "a".repeat(64), bridge_protocol: BRIDGE_PROTOCOL, managed_remote: false, bundle_version: REMOTE_BUNDLE_VERSION, ...fixtureChannel(12345) };
   // the real direct-mode forward, run against the stand-in ssh
-  writeFileSync(join(dir, "ssh"), PORT_TAKEN_SSH);
-  chmodSync(join(dir, "ssh"), 0o755);
+  // beside the manager's own folders (its SSH state is <dir>/ssh)
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "ssh"), PORT_TAKEN_SSH);
+  chmodSync(join(bin, "ssh"), 0o755);
   const saved = process.env["OVIS_SSH"];
-  process.env["OVIS_SSH"] = join(dir, "ssh");
+  process.env["OVIS_SSH"] = join(bin, "ssh");
   afterwards(() => { if (saved === undefined) delete process.env["OVIS_SSH"]; else process.env["OVIS_SSH"] = saved; });
   const direct = new SshConnection({ destination: "pc" }, join(dir, "direct"), undefined, false, false);
   afterwards(() => direct.close());
