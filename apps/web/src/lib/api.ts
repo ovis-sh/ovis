@@ -27,6 +27,7 @@ import { uploadableImage } from "./composerImageMime.ts";
 import { t } from "./i18n.ts";
 import { chatReadDeadlineMs, withChatReadDeadline } from "./chatReadDeadline.ts";
 import { movingHerdrFocus } from "./followFocus.ts";
+import { closingPaneHere } from "./ownClose.ts";
 import { observeWaitingClock, waitingKey } from "./sentWaiting.ts";
 import type { UsageAccountRemoval, UsageLoginAccounts, UsageLoginCode, UsageLoginFollowed, UsageLoginPrompt, UsageLoginProvider, UsageLoginRequest, UsageLoginStarted } from "../../../../packages/protocol/usage-login.ts";
 import { PROVIDER_NAME } from "./usage-provider-names.ts";
@@ -1048,7 +1049,7 @@ export async function fetchPaneSelection(paneId: string, anchor: PaneTextPoint, 
 }
 
 export async function closePane(paneId: string, machineId = "local"): Promise<void> {
-  await sendJson(machinePath(machineId, "pane/close"), "POST", { pane_id: paneId });
+  await closingPaneHere(machineId, paneId, sendJson(machinePath(machineId, "pane/close"), "POST", { pane_id: paneId }));
 }
 
 /** POST /api/pane/focus: herdr brings this pane and its tab/workspace to the front. */
