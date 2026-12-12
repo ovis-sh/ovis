@@ -1474,6 +1474,8 @@ describe("E-02 resume in the shared client: direct lanes and the attempt rule", 
     h.channel.close();
     await bounded(h.channel.mux.flush(), WAIT, "the phone's engine idle, its GOAWAY queued");
     expect(h.channel.mux.active).toBe(true);
+    // the carrier only drains the GOAWAY: it reads down, so the app hands it no new work
+    expect(h.channel.carrierOpen).toBe(false);
     engine.controlFlight = 0;
     engine.kick();
     await bounded(h.sessionClosed, WAIT, "the PC's session end");
@@ -1481,7 +1483,7 @@ describe("E-02 resume in the shared client: direct lanes and the attempt rule", 
     expect(h.table.size).toBe(0);
   });
 
-  it("Deliberate close whose GOAWAY never gets its turn (E-12): the channel ends CLOSE_DRAIN_MS later, and the PC holds the session only for its window", async () => {
+  it("Deliberate close whose GOAWAY never gets its turn (E-12): the phone's channel ends CLOSE_DRAIN_MS later, not before", async () => {
     const h = await setup();
     h.print(1);
     await h.line(1);

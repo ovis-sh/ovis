@@ -307,6 +307,7 @@ export interface RelayChannel {
   /**
    * False once the relay socket has left OPEN, possibly with no close event yet: a socket closed
    * under the page waits for the relay's answer to its close, and a browser drops what is sent meanwhile.
+   * False too from close() on: the carrier only drains the GOAWAY, and takes no new work.
    */
   readonly carrierOpen: boolean;
   readonly directCarriers?: readonly string[];
@@ -716,8 +717,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       const channel: RelayChannel = { mux: engine, device: admitted, connectionId, sessionId: frame.payload.session_id, role: frame.payload.role, server,
         directCarriers: options.offerDirect ? frame.payload.direct ?? [] : [],
         ...(direct === undefined ? {} : { direct }),
-        // a retired session (no longer resumable) carries on over its live carrier: only a held one reads down
-        get carrierOpen() { return phase === "ready" && core?.state !== "suspended" && socket.readyState === OPEN; },
+        // a retired session (no longer resumable) carries on over its live carrier: only a held or closing one reads down
+        get carrierOpen() { return phase === "ready" && !closing && core?.state !== "suspended" && socket.readyState === OPEN; },
         epochs: () => secure?.epochs() ?? { send: 0, receive: 0 },
         get security() { return security; },
         historySaved: historySaved.promise,
