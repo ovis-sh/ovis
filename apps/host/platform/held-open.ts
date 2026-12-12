@@ -11,12 +11,42 @@
  * held handle as its root directory and GetFinalPathNameByHandleW, all through bun:ffi. fcntl(F_GETPATH)
  * is variadic, which arm64 passes on the stack where a fixed FFI signature does not put it, so it is not used.
  */
-import { closeSync, constants, fstatSync, openSync, readlinkSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 
+/**
+ * Metadata read directly from an open OS handle (`stat()`) or metadata-only lookup (`statEntry()`).
+ *
+ * `mountId` distinguishes mount boundaries even when two mounts share the same underlying device
+ * (such as Linux subtree bind mounts):
+ * - Linux: `mnt_id` from `/proc/self/fdinfo/<fd>` (unique per mount table entry, including bind mounts).
+ * - macOS: `<f_fsid[0]>:<f_fsid[1]>:<f_mntonname>` from `fstatfs` (`fstatfs$INODE64` on x86_64).
+ *   Note: macOS has no Linux-style arbitrary subtree bind mounts; `f_fsid` + `f_mntonname` distinguishes
+ *   mounted filesystems and volumes.
+ * - Windows: `<volumeSerial>:<lowercased volume mount path>` via `GetVolumePathNameW` on the handle's
+ *   canonical `GetFinalPathNameByHandleW` path; NTFS volume mount points are also refused during
+ *   traversal because `FILE_OPEN_REPARSE_POINT` refuses all reparse points.
+ * - `statEntry()` is metadata-only (`lstat` / `FILE_READ_ATTRIBUTES` without traversal) and returns `null`.
+ * Callers enforcing no-cross-mount invariants MUST fail closed whenever `mountId === null`.
+ */
+export interface HeldStat {
+  identity: string;
+  device: string;
+  mountId: string | null;
+  links: number;
+  file: boolean;
+  size: number;
+}
+
 export interface Held {
-  stat(): { identity: string; file: boolean; size: number };
+  stat(): HeldStat;
+  /**
+   * Metadata-only stat of entry `name` inside this held directory without following a link or
+   * reparse point and without requesting data read access (Windows `FILE_READ_ATTRIBUTES`, POSIX
+   * `lstat`). Returns `null` when the entry does not exist.
+   */
+  statEntry(name: string): HeldStat | null;
   path(): string | null;
   /**
    * Whether the held object is the one `path` names now: no link or other directory stands between.
@@ -56,9 +86,30 @@ abstract class DescriptorHeld implements Held {
   abstract path(): string | null;
   abstract open(name: string, as: "directory" | "file"): Held;
   isAt(path: string): boolean { return this.path() === path; }
-  stat() {
+  stat(): HeldStat {
     const stat = fstatSync(this.fd, { bigint: true });
-    return { identity: `${stat.dev}:${stat.ino}`, file: stat.isFile(), size: Number(stat.size) };
+    return {
+      identity: `${stat.dev}:${stat.ino}`,
+      device: String(stat.dev),
+      mountId: null,
+      links: Number(stat.nlink),
+      file: stat.isFile(),
+      size: Number(stat.size),
+    };
+  }
+  statEntry(name: string): HeldStat | null {
+    const base = this.path();
+    if (base === null) throw new Error("held directory path unavailable");
+    const stat = lstatSync(join(base, entryName(name)), { bigint: true, throwIfNoEntry: false });
+    if (stat === undefined) return null;
+    return {
+      identity: `${stat.dev}:${stat.ino}`,
+      device: String(stat.dev),
+      mountId: null,
+      links: Number(stat.nlink),
+      file: stat.isFile(),
+      size: Number(stat.size),
+    };
   }
   read(buffer: Buffer, offset: number, length: number, position: number): number {
     return readSync(this.fd, buffer, offset, length, position);
@@ -66,13 +117,42 @@ abstract class DescriptorHeld implements Held {
   close(): void { closeSync(this.fd); }
 }
 
+/** Reads Linux's per-mount identifier (`mnt_id`) directly from `/proc/self/fdinfo/<fd>`. */
+export function parseLinuxFdinfoMountId(fdinfoText: string): string | null {
+  const match = /^mnt_id:\s+(\d+)/m.exec(fdinfoText);
+  return match ? match[1]! : null;
+}
+
+function linuxMountId(fd: number): string | null {
+  try {
+    return parseLinuxFdinfoMountId(readFileSync(`/proc/self/fdinfo/${fd}`, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
 /** Linux: the held descriptor's /proc/self/fd link names it and leads into it. */
 class LinuxHeld extends DescriptorHeld {
+  override stat(): HeldStat {
+    return { ...super.stat(), mountId: linuxMountId(this.fd) };
+  }
   path(): string | null {
     try { return readlinkSync(`/proc/self/fd/${this.fd}`); } catch { return null; }
   }
   open(name: string, as: "directory" | "file"): Held {
     return new LinuxHeld(openSync(`/proc/self/fd/${this.fd}/${entryName(name)}`, as === "directory" ? DIRECTORY_FLAGS : FILE_FLAGS));
+  }
+  override statEntry(name: string): HeldStat | null {
+    const stat = lstatSync(`/proc/self/fd/${this.fd}/${entryName(name)}`, { bigint: true, throwIfNoEntry: false });
+    if (stat === undefined) return null;
+    return {
+      identity: `${stat.dev}:${stat.ino}`,
+      device: String(stat.dev),
+      mountId: null,
+      links: Number(stat.nlink),
+      file: stat.isFile(),
+      size: Number(stat.size),
+    };
   }
 }
 
@@ -83,20 +163,57 @@ const ATTR_BIT_MAP_COUNT = 5;
 const ATTR_CMN_FULLPATH = 0x0800_0000;
 /** Room for MAXPATHLEN (1024) bytes of path after the answer's length and its attrreference_t. */
 const FULLPATH_ANSWER = 4 + 8 + 1024;
+/** Darwin `struct statfs` (64-bit inode layout, arm64 `fstatfs` and x86_64 `fstatfs$INODE64`). */
+const DARWIN_STATFS_SIZE = 2168;
+const DARWIN_STATFS_FSID_OFFSET = 48;
+const DARWIN_STATFS_MNTONNAME_OFFSET = 88;
+const DARWIN_STATFS_MNTONNAME_LEN = 1024;
+
+/** Parses `f_fsid` (offset 48, two int32s) and NUL-terminated `f_mntonname` (offset 88, 1024 bytes) from Darwin `struct statfs`. */
+export function parseDarwinStatfs(buf: Buffer): string | null {
+  if (buf.byteLength < DARWIN_STATFS_MNTONNAME_OFFSET + DARWIN_STATFS_MNTONNAME_LEN) return null;
+  const fsid0 = buf.readInt32LE(DARWIN_STATFS_FSID_OFFSET);
+  const fsid1 = buf.readInt32LE(DARWIN_STATFS_FSID_OFFSET + 4);
+  const nul = buf.indexOf(0, DARWIN_STATFS_MNTONNAME_OFFSET);
+  const end = nul >= DARWIN_STATFS_MNTONNAME_OFFSET && nul < DARWIN_STATFS_MNTONNAME_OFFSET + DARWIN_STATFS_MNTONNAME_LEN
+    ? nul
+    : DARWIN_STATFS_MNTONNAME_OFFSET + DARWIN_STATFS_MNTONNAME_LEN;
+  const mntonname = buf.toString("utf8", DARWIN_STATFS_MNTONNAME_OFFSET, end);
+  if (mntonname.length === 0) return null;
+  return `${fsid0}:${fsid1}:${mntonname}`;
+}
 
 let libSystem: ReturnType<typeof openLibSystem> | undefined;
 
 function openLibSystem() {
   // openat's mode is variadic and read only with O_CREAT, which is never passed: the fixed arguments
-  // go in registers on arm64 and x86_64 alike
-  return dlopen("/usr/lib/libSystem.B.dylib", {
+  // go in registers on arm64 and x86_64 alike. fstatfs uses the 64-bit statfs struct directly on
+  // arm64 and the $INODE64 symbol on x86_64.
+  if (process.arch === "arm64") {
+    const symbols = dlopen("/usr/lib/libSystem.B.dylib", {
+      openat: { args: [FFIType.i32, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
+      fgetattrlist: { args: [FFIType.i32, FFIType.ptr, FFIType.ptr, FFIType.u64, FFIType.u64], returns: FFIType.i32 },
+      fstatfs: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
+    }).symbols;
+    return { openat: symbols.openat, fgetattrlist: symbols.fgetattrlist, fstatfs: symbols.fstatfs };
+  }
+  const symbols = dlopen("/usr/lib/libSystem.B.dylib", {
     openat: { args: [FFIType.i32, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
     fgetattrlist: { args: [FFIType.i32, FFIType.ptr, FFIType.ptr, FFIType.u64, FFIType.u64], returns: FFIType.i32 },
+    "fstatfs$INODE64": { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
   }).symbols;
+  return { openat: symbols.openat, fgetattrlist: symbols.fgetattrlist, fstatfs: symbols["fstatfs$INODE64"] };
 }
 
 /** macOS: openat(2) opens through the held descriptor, and fgetattrlist(2) names it. */
 class DarwinHeld extends DescriptorHeld {
+  override stat(): HeldStat {
+    const base = super.stat();
+    const symbols = libSystem ??= openLibSystem();
+    const buf = Buffer.alloc(DARWIN_STATFS_SIZE);
+    const mountId = symbols.fstatfs(this.fd, buf) === 0 ? parseDarwinStatfs(buf) : null;
+    return { ...base, mountId };
+  }
   path(): string | null {
     const symbols = libSystem ??= openLibSystem();
     const request = Buffer.alloc(24);
@@ -129,6 +246,10 @@ const OBJECT_ATTRIBUTES_SIZE = 48, UNICODE_STRING_SIZE = 16;
 const FILE_ATTRIBUTE_DIRECTORY = 0x10, FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
 const FILE_TYPE_DISK = 1;
 const INVALID_HANDLE_VALUE = -1n;
+const ERROR_HANDLE_EOF = 38;
+const STATUS_OBJECT_NAME_NOT_FOUND = 0xc000_0034;
+const STATUS_OBJECT_PATH_NOT_FOUND = 0xc000_003a;
+const STATUS_DELETE_PENDING = 0xc000_0056;
 /** GetFinalPathNameByHandleW's room, in UTF-16 units: the longest path Windows has. */
 const FINAL_PATH_UNITS = 32_768;
 
@@ -139,6 +260,8 @@ const openKernel = () => dlopen(join(system32(), "kernel32.dll"), {
   GetFileInformationByHandleEx: { args: [FFIType.i64, FFIType.u32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
   GetFileType: { args: [FFIType.i64], returns: FFIType.u32 },
   GetFinalPathNameByHandleW: { args: [FFIType.i64, FFIType.ptr, FFIType.u32, FFIType.u32], returns: FFIType.u32 },
+  GetVolumePathNameW: { args: [FFIType.ptr, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+  GetLastError: { args: [], returns: FFIType.u32 },
   ReadFile: { args: [FFIType.i64, FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
   CloseHandle: { args: [FFIType.i64], returns: FFIType.i32 },
 }).symbols;
@@ -150,12 +273,11 @@ const windowsApi = () => windows ??= { kernel: openKernel(), ntdll: openNtdll() 
 
 const FILE_OPEN_IF = 3;
 
-/**
- * Opens the entry `name` of the directory `root` is a handle on, by NtCreateFile relative to that handle, so no path is
- * looked up again and nothing put in the directory's place since reaches it; never through a reparse point (the entry
- * itself is opened, which a caller checks), a file made where there is none when `create` says so. Returns the handle.
- */
-export function openUnderWindowsDirectory(root: bigint, name: string, { access, share, as, create }: { access: number; share: number; as: "directory" | "file"; create: boolean }): bigint {
+function openUnderWindowsDirectoryRaw(
+  root: bigint,
+  name: string,
+  { access, share, as, create }: { access: number; share: number; as: "directory" | "file" | "any"; create: boolean },
+): { status: number; handle: bigint } {
   const units = Buffer.from(entryName(name), "utf16le");
   // one allocation, passed to the call itself, holds the structures and the name they point into:
   // a pointer written into a buffer keeps nothing alive, so a separate name could be collected first
@@ -172,13 +294,26 @@ export function openUnderWindowsDirectory(root: bigint, name: string, { access, 
   attributes.writeUInt16LE(units.byteLength, OBJECT_ATTRIBUTES_SIZE + 2);
   attributes.writeBigUInt64LE(base + BigInt(OBJECT_ATTRIBUTES_SIZE + UNICODE_STRING_SIZE), OBJECT_ATTRIBUTES_SIZE + 8);
   const opened = Buffer.alloc(8), status = Buffer.alloc(16);
-  const directory = as === "directory";
+  const typeOption = as === "directory" ? FILE_DIRECTORY_FILE : as === "file" ? FILE_NON_DIRECTORY_FILE : 0;
   const result = windowsApi().ntdll.NtCreateFile(opened, access, attributes, status, null, 0, share, create ? FILE_OPEN_IF : FILE_OPEN,
-    (directory ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE) | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT, null, 0);
-  const handle = opened.readBigInt64LE(0);
-  if (result !== 0) {
-    if (handle !== 0n) windowsApi().kernel.CloseHandle(handle);
-    throw new Error(`NtCreateFile refused ${name}: 0x${(result >>> 0).toString(16)}`);
+    typeOption | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT, null, 0);
+  return { status: result, handle: opened.readBigInt64LE(0) };
+}
+
+/**
+ * Opens the entry `name` of the directory `root` is a handle on, by NtCreateFile relative to that handle, so no path is
+ * looked up again and nothing put in the directory's place since reaches it; never through a reparse point (the entry
+ * itself is opened, which a caller checks), a file made where there is none when `create` says so. Returns the handle.
+ */
+export function openUnderWindowsDirectory(
+  root: bigint,
+  name: string,
+  options: { access: number; share: number; as: "directory" | "file" | "any"; create: boolean },
+): bigint {
+  const { status, handle } = openUnderWindowsDirectoryRaw(root, name, options);
+  if (status !== 0) {
+    if (handle !== 0n && handle !== INVALID_HANDLE_VALUE) windowsApi().kernel.CloseHandle(handle);
+    throw new Error(`NtCreateFile refused ${name}: 0x${(status >>> 0).toString(16)}`);
   }
   return handle;
 }
@@ -201,15 +336,23 @@ function windowsPathParts(path: string): { root: string; names: string[] } | nul
 /** A 64-bit file index that names no one file: 0 (none kept) and all ones (none unique), MS-FSCC 2.1.9. */
 const NO_FILE_INDEX = new Set([0n, 0xffff_ffff_ffff_ffffn]);
 
-/** BY_HANDLE_FILE_INFORMATION: attributes, volume serial, size and file index, of the handle itself. */
-function handleInformation(handle: bigint): { attributes: number; identity: string | null; size: number } {
+/** BY_HANDLE_FILE_INFORMATION: attributes, volume serial, link count, size and file index, of the handle itself. */
+function handleInformation(handle: bigint): { attributes: number; device: string; links: number; identity: string | null; size: number } {
   const info = Buffer.alloc(52);
   if (windowsApi().kernel.GetFileInformationByHandle(handle, info) === 0) throw new Error("GetFileInformationByHandle failed");
+  const volumeSerial = info.readUInt32LE(28);
+  const links = info.readUInt32LE(40);
   const index = (BigInt(info.readUInt32LE(44)) << 32n) | BigInt(info.readUInt32LE(48));
   const size = (info.readUInt32LE(32) * 2 ** 32) + info.readUInt32LE(36);
   // the volume's serial and the file index, as a bigint stat gives them (st_dev, st_ino); none when
   // the file system gives no index of its own
-  return { attributes: info.readUInt32LE(0), identity: NO_FILE_INDEX.has(index) ? null : `${info.readUInt32LE(28)}:${index}`, size };
+  return {
+    attributes: info.readUInt32LE(0),
+    device: String(volumeSerial),
+    links,
+    identity: NO_FILE_INDEX.has(index) ? null : `${volumeSerial}:${index}`,
+    size,
+  };
 }
 
 /** FileIdInfo, the class GetFileInformationByHandleEx answers FILE_ID_INFO for. */
@@ -230,6 +373,123 @@ function fullIdentity(handle: bigint): string | null {
   const id = info.subarray(8);
   if (id.every((byte) => byte === 0) || id.every((byte) => byte === 0xff)) return null;
   return `${info.readBigUInt64LE(0)}:${id.toString("hex")}`;
+}
+
+/**
+ * Reads up to `length` bytes at `position` from a synchronous Windows file handle using OVERLAPPED.
+ * Reading at or past EOF returns `0` (matching POSIX `pread` / `readSync`) when `ReadFile` fails
+ * with `ERROR_HANDLE_EOF` (38); all other `ReadFile` failures still throw.
+ */
+export function readWindowsHandle(
+  kernel: {
+    ReadFile: (handle: bigint, buffer: Uint8Array, length: number, got: Uint8Array, overlapped: Uint8Array) => number;
+    GetLastError: () => number;
+  },
+  handle: bigint,
+  buffer: Buffer,
+  offset: number,
+  length: number,
+  position: number,
+): number {
+  // OVERLAPPED { Internal, InternalHigh, Offset, OffsetHigh, hEvent }: a synchronous handle reads there and returns when done
+  const overlapped = Buffer.alloc(32);
+  overlapped.writeUInt32LE(position % 2 ** 32, 16);
+  overlapped.writeUInt32LE(Math.floor(position / 2 ** 32), 20);
+  const got = Buffer.alloc(4);
+  if (kernel.ReadFile(handle, buffer.subarray(offset, offset + length), length, got, overlapped) === 0) {
+    if (kernel.GetLastError() === ERROR_HANDLE_EOF) return 0;
+    throw new Error("ReadFile failed");
+  }
+  return got.readUInt32LE(0);
+}
+
+export interface WindowsStatEntryCalls {
+  openEntry(
+    root: bigint,
+    name: string,
+    options: { access: number; share: number; as: "directory" | "file" | "any"; create: boolean },
+  ): { status: number; handle: bigint };
+  readInfo(handle: bigint): { attributes: number; device: string; links: number; identity: string | null; size: number };
+  fileType(handle: bigint): number;
+  close(handle: bigint): void;
+}
+
+/**
+ * Metadata-only stat of `name` under a held Windows directory handle (`FILE_READ_ATTRIBUTES | SYNCHRONIZE`,
+ * never `FILE_READ_DATA`, with `FILE_OPEN_REPARSE_POINT` and no directory/non-directory filter). Because no
+ * data or delete access is requested, Windows does not check sharing modes, so exclusively locked files (such
+ * as Ovis's state-folder lock files) can be inspected without `STATUS_SHARING_VIOLATION` (`0xc0000043`).
+ * Returns `null` when the entry does not exist or is delete-pending; reparse points, directories, and
+ * non-disk handles return `file: false`.
+ */
+export function statWindowsEntry(calls: WindowsStatEntryCalls, root: bigint, name: string): HeldStat | null {
+  const checkedName = entryName(name);
+  const { status, handle } = calls.openEntry(root, checkedName, {
+    access: FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+    share: FILE_SHARE_ALL,
+    as: "any",
+    create: false,
+  });
+  if (status !== 0) {
+    if (handle !== 0n && handle !== INVALID_HANDLE_VALUE) calls.close(handle);
+    const ntstatus = status >>> 0;
+    if (
+      ntstatus === STATUS_OBJECT_NAME_NOT_FOUND ||
+      ntstatus === STATUS_OBJECT_PATH_NOT_FOUND ||
+      ntstatus === STATUS_DELETE_PENDING
+    ) {
+      return null;
+    }
+    throw new Error(`NtCreateFile refused ${checkedName}: 0x${ntstatus.toString(16)}`);
+  }
+  try {
+    const { attributes, device, links, identity, size } = calls.readInfo(handle);
+    const isReparse = (attributes & FILE_ATTRIBUTE_REPARSE_POINT) !== 0;
+    const isDir = (attributes & FILE_ATTRIBUTE_DIRECTORY) !== 0;
+    const isDisk = calls.fileType(handle) === FILE_TYPE_DISK;
+    const file = !isDir && !isReparse && isDisk;
+    if (identity === null) {
+      if (isReparse || (!isDir && !isDisk)) {
+        return { identity: "", device, mountId: null, links, file: false, size };
+      }
+      throw new Error("no file index");
+    }
+    return { identity, device, mountId: null, links, file, size };
+  } finally {
+    calls.close(handle);
+  }
+}
+
+/**
+ * Resolves the Windows volume mount point for `finalPath` via `GetVolumePathNameW` and combines it
+ * with the handle's volume serial (`device`) into a normalized lowercase `mountId`. Returns `null`
+ * if `finalPath` is unavailable or `GetVolumePathNameW` fails (callers fail closed).
+ */
+export function windowsMountIdForPath(
+  kernel: { GetVolumePathNameW: (fileName: Uint8Array, volumePathName: Uint8Array, bufferLength: number) => number },
+  device: string,
+  finalPath: string | null,
+): string | null {
+  if (finalPath === null || finalPath.length === 0) return null;
+  const queryPath = finalPath.length >= 248 && !finalPath.startsWith("\\\\?\\")
+    ? (finalPath.startsWith("\\\\") ? `\\\\?\\UNC\\${finalPath.slice(2)}` : `\\\\?\\${finalPath}`)
+    : finalPath;
+  const input = Buffer.from(`${queryPath}\0`, "utf16le");
+  const out = Buffer.alloc(FINAL_PATH_UNITS * 2);
+  if (kernel.GetVolumePathNameW(input, out, FINAL_PATH_UNITS) === 0) return null;
+  let units = 0;
+  while (units < FINAL_PATH_UNITS && out.readUInt16LE(units * 2) !== 0) {
+    units += 1;
+  }
+  if (units === 0) return null;
+  const raw = out.toString("utf16le", 0, units * 2);
+  const normalized = raw.startsWith("\\\\?\\UNC\\")
+    ? `\\\\${raw.slice(8)}`
+    : raw.startsWith("\\\\?\\")
+      ? raw.slice(4)
+      : raw;
+  if (normalized.length === 0) return null;
+  return `${device}:${normalized.toLowerCase()}`;
 }
 
 /**
@@ -258,12 +518,26 @@ class WindowsHeld implements Held {
     return WindowsHeld.checked(handle, "directory");
   }
 
-  stat() {
-    const { attributes, identity, size } = handleInformation(this.handle);
+  stat(): HeldStat {
+    const { attributes, device, links, identity, size } = handleInformation(this.handle);
     // an index that names no one file proves no identity: refused, as every caller compares it
     if (identity === null) throw new Error("no file index");
     const file = (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) === 0 && windowsApi().kernel.GetFileType(this.handle) === FILE_TYPE_DISK;
-    return { identity, file, size };
+    const mountId = windowsMountIdForPath(windowsApi().kernel, device, this.path());
+    return { identity, device, mountId, links, file, size };
+  }
+
+  statEntry(name: string): HeldStat | null {
+    return statWindowsEntry(
+      {
+        openEntry: openUnderWindowsDirectoryRaw,
+        readInfo: handleInformation,
+        fileType: (handle) => windowsApi().kernel.GetFileType(handle),
+        close: (handle) => { windowsApi().kernel.CloseHandle(handle); },
+      },
+      this.handle,
+      name,
+    );
   }
 
   path(): string | null {
@@ -309,13 +583,7 @@ class WindowsHeld implements Held {
   }
 
   read(buffer: Buffer, offset: number, length: number, position: number): number {
-    // OVERLAPPED { Internal, InternalHigh, Offset, OffsetHigh, hEvent }: a synchronous handle reads there and returns when done
-    const overlapped = Buffer.alloc(32);
-    overlapped.writeUInt32LE(position % 2 ** 32, 16);
-    overlapped.writeUInt32LE(Math.floor(position / 2 ** 32), 20);
-    const got = Buffer.alloc(4);
-    if (windowsApi().kernel.ReadFile(this.handle, buffer.subarray(offset, offset + length), length, got, overlapped) === 0) throw new Error("ReadFile failed");
-    return got.readUInt32LE(0);
+    return readWindowsHandle(windowsApi().kernel, this.handle, buffer, offset, length, position);
   }
 
   close(): void { windowsApi().kernel.CloseHandle(this.handle); }

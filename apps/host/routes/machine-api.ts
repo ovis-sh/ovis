@@ -5,6 +5,7 @@ import type { AgentRowTokens } from "../../../packages/protocol/pane-tokens.ts";
 import type { SharedPreferences } from "../../../packages/protocol/preferences.ts";
 import type { PanePromptResponse, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import type { SeenFinish } from "../../../packages/protocol/seen.ts";
+import type { Access } from "../services/access/access.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
 import { MachineManager, PcUpdateRefused, WindowPcError } from "../services/machines/machines.ts";
 import { MachineActionRequired } from "../services/machines/machine-setup.ts";
@@ -18,6 +19,7 @@ import { canSendSecret, sameOrigin } from "../services/access/machine-security.t
 import { isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { updateRequestAllowed } from "../services/updates/update-api.ts";
 import { crossSiteFileRead, FILE_POLICY, pagePolicy } from "../services/files/file-view.ts";
+import { parseScopedFileQuery, ScopedFileError, scopedFileAccessAllowed, scopedFileErrorResponse } from "../services/files/scoped-opener.ts";
 import { snapshotWithoutHiddenTokens, withoutHiddenTokens } from "../herdr-host/herdr-sidebar.ts";
 import { parseJson, readCapped, REMOTE_LIMITS, RemoteResponseInvalid, RemoteResponseTooLarge } from "../platform/remote-json.ts";
 import { answerCode, moveAll, moveAllPlans, PC_MOVE_PATH, PC_UPDATE_REQUIRED, tooOldToMove } from "../services/machines/remote-move.ts";
@@ -180,7 +182,7 @@ export const slowMachinePath = (path: string): boolean => path === "worktree/cre
 export const nonCanonicalPath = (pathname: string): boolean => pathname.includes("//") || (pathname.length > 1 && pathname.endsWith("/")) || /%2f|%5c/i.test(pathname);
 // account/status: a Disconnect here has that PC read its account now (removeDevice.ts refreshConnectedPcs), as the hosted
 // list does over its own session; read-only, and refused to a watching device below as that PC refuses one (account/routes.ts)
-export const MACHINE_PROXY_PATH = /^(?:session(?:\/passive)?|account\/status|sessions\/(?:history|resume)|agents(?:\/models)?|agent-catalog(?:\/(?:install|sign-in))?|integrations|system|usage\/statusline|pane\/(?:read|scroll|find|selection|conversation(?:\/image|\/tool-output)?|summary|commands|files|docs|omo-tasks|background-agent|plan|artifacts|btw|side-question(?:\/close)?|model|prompt|prompt\/answer|input|keys|close|rename|image|split|zoom|swap|move|resize|clear|focus)|workspace\/(?:create|rename|move|close|directories|diff\/files|diff\/file|diff\/refs|git\/log|git\/branches|git\/show|pr|pr\/log|pr\/merge)|worktree\/(?:create|list|inventory|open|remove)|tab\/(?:create|rename|close|move|move-to-workspace)|layout\/ratio|agent\/(?:rename|commands)|plugins\/actions|plugin\/action|fs\/(?:stat|file|favicon|text))$/;
+export const MACHINE_PROXY_PATH = /^(?:session(?:\/passive)?|account\/status|sessions\/(?:history|resume)|agents(?:\/models)?|agent-catalog(?:\/(?:install|sign-in))?|integrations|system|usage\/statusline|pane\/(?:read|scroll|find|selection|conversation(?:\/image|\/tool-output)?|summary|commands|files|docs|omo-tasks|background-agent|plan|artifacts|btw|side-question(?:\/close)?|model|prompt|prompt\/answer|input|keys|close|rename|image|split|zoom|swap|move|resize|clear|focus)|workspace\/(?:create|rename|move|close|directories|diff\/files|diff\/file|diff\/refs|git\/log|git\/branches|git\/show|pr|pr\/log|pr\/merge)|worktree\/(?:create|list|inventory|open|remove)|tab\/(?:create|rename|close|move|move-to-workspace)|layout\/ratio|agent\/(?:rename|commands)|plugins\/actions|plugin\/action|fs\/(?:stat|file|favicon|text|scoped\/(?:stat|file)))$/;
 
 
 function transportFailure(id: string, path: string, error: unknown): Response {
@@ -212,7 +214,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
   owner = false,
   /** OVIS_ACCOUNT_OPENS_ALL is on here: only then does the roster carry a block to another PC's account records */
   accountOpensAll = false, source?: Pick<DeviceStore, "accountPolicyActive" | "accountError">,
-  ovisPort?: number, ownWindow = false): Promise<Response> {
+  ovisPort?: number, ownWindow = false, access?: Access): Promise<Response> {
   const url = new URL(request.url);
   const windowPc = WINDOW_PC_PATH.exec(url.pathname)?.[1];
   if (windowPc && !ownWindow) return windowPcOnly();
@@ -223,6 +225,9 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
   if (!fileRead && !sameOrigin(request)) return fail("invalid_origin", "Use PC controls from this app", 403);
   // a navigation may open a PC's file from anywhere; another page loading it as a picture may not
   if (fileRead && crossSiteFileRead(request)) return fail("cross_site", "A file is read from this app or opened in a tab, not loaded by another page", 403);
+  if (/^\/api\/machines\/[^/]+\/fs\/scoped\/(?:stat|file)$/.test(url.pathname) && (request.headers.get("sec-fetch-site") === "cross-site" || crossSiteFileRead(request))) {
+    return fail("cross_site", "Scoped workspace files are read from this app only", 403);
+  }
   if (!["GET", "HEAD"].includes(request.method) && request.headers.get("x-herdr-machine") !== "1") return fail("invalid_machine_request", "Use PC controls from this app", 403);
   // an empty segment is never a route: dropping it would forward `<id>//fs/file` as `fs/file`
   if (nonCanonicalPath(url.pathname)) return fail("not_found", "not found", 404);
@@ -630,6 +635,22 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // a connection that may only watch is refused here as well as at the access check, by the same rule
       // (index.ts `mutating`): it writes nothing on another PC
       if (readOnly && !["GET", "HEAD", "OPTIONS"].includes(request.method)) return fail("read_only", "this device can only watch", 403);
+      const scopedFileRoute = path === "fs/scoped/stat" || path === "fs/scoped/file";
+      let scopedForwardedSearch: string | null = null;
+      if (scopedFileRoute) {
+        if (request.method !== "GET" && request.method !== "HEAD") return fail("method_not_allowed", "use GET", 405);
+        // Only the owner or a paired watch device may relay scoped file reads; open LAN and Portal visitors are refused.
+        if (!access || !scopedFileAccessAllowed(access)) {
+          return fail("scoped_file_forbidden", "Scoped workspace file access requires the owner or a paired device.", 403);
+        }
+        try {
+          const parsed = parseScopedFileQuery(path === "fs/scoped/stat" ? "stat" : "file", url.searchParams);
+          scopedForwardedSearch = `?${parsed.forwarded.toString()}`;
+        } catch (error) {
+          if (error instanceof ScopedFileError) return scopedFileErrorResponse(error);
+          throw error;
+        }
+      }
       // A passive roster read (a watching device's, the passive route, or `?passive=1`) is asked of the PC's passive
       // route, which reads it without delivering queued input there. A PC without that route (0.5.16) answers it 404 and
       // gives no roster, never an active read; nor does a passive read or any read of a watcher hurry a disconnected
@@ -694,7 +715,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // A watching device gets a plan card as the PC's screen shows it, never Claude's plan file:
       // the PC is asked for that (`plan=0`), and a PC that ignores the ask loses the file here.
       const watchedPrompt = readOnly && path === "pane/prompt";
-      const target = new URL(`${endpoint.url}/api/${passiveRoster ? "session/passive" : path}${url.search}`);
+      const target = new URL(`${endpoint.url}/api/${passiveRoster ? "session/passive" : path}${scopedForwardedSearch ?? url.search}`);
       if (watchedPrompt) target.searchParams.set("plan", "0");
       // nor has it the PC run its shell profile again: the PC sees this server's full token, not the watch
       if (readOnly && (path === "agent-catalog" || path === "agents")) {
@@ -748,10 +769,19 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
           const shown = answer.snapshot && snapshotWithoutHiddenTokens(herdrSidebar?.get() ?? null, answer.snapshot);
           if (shown && shown !== answer.snapshot) body = new TextEncoder().encode(JSON.stringify({ ...answer, snapshot: shown }));
         }
+        const scopedFileHeaders: Record<string, string> = {};
+        if (path === "fs/scoped/file" && response.ok) {
+          scopedFileHeaders["content-disposition"] = "attachment";
+          for (const name of ["x-ovis-file-size", "x-ovis-offset", "x-ovis-truncated", "content-range", "content-length"]) {
+            const value = response.headers.get(name);
+            if (value) scopedFileHeaders[name] = value;
+          }
+        }
         return new Response(body, { status: response.status, headers: {
-          "content-type": response.headers.get("content-type") ?? "application/json", "cache-control": "no-store", ...(etag ? { etag } : {}),
+          "content-type": path === "fs/scoped/file" && response.ok ? "application/octet-stream" : (response.headers.get("content-type") ?? "application/json"), "cache-control": "no-store", ...(etag ? { etag } : {}),
           // whatever type that PC names, its answer never runs as this app's origin
           "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'",
+          ...scopedFileHeaders,
           ...(retryAfter ? { "retry-after": retryAfter } : {}), ...(serverTime ? { "x-server-time": serverTime } : {}),
         } });
       } catch (error) {

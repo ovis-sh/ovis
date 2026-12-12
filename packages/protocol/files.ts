@@ -98,3 +98,14 @@ export interface ProjectFavicon {
   /** the image found; `path` opens it through /api/fs/file */
   icon: FileInfo | null;
 }
+
+/**
+ * GET /api/fs/scoped/stat?workspace_id=&rel_path=: metadata derived strictly from the open
+ * descriptor of a file inside a workspace root on its owning host, without leaking host paths.
+ */
+export interface ScopedFileStat {
+  readonly workspaceId: string;
+  readonly relPath: string;
+  readonly size: number;
+  readonly isFile: boolean;
+}

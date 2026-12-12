@@ -105,7 +105,9 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       "agents.harnesses",
       "agents.list",
       "agents.read",
+      "files.read",
       "files.search_conversation",
+      "files.stat",
       "machines.list",
       "terminals.list",
       "terminals.read",
@@ -116,8 +118,19 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     // Handoff tools belong to Part B and must not be registered in Part C.
     expect(getSurfaceEntry("agents.open_in_terminal")).toBeUndefined();
     expect(getSurfaceEntry("agents.release_handoff")).toBeUndefined();
-    // Host file reads wait for a grant enforced on the machine that opens the file: not tools yet.
-    for (const name of ["files.read", "files.stat", "files.diff"]) expect(getSurfaceEntry(name)).toBeUndefined();
+    // files.diff is not registered on the scoped surface.
+    expect(getSurfaceEntry("files.diff")).toBeUndefined();
+    // Scoped host file tools require workspaceId + relPath and never accept raw path, paneId, directory, or render.
+    const readEntry = getSurfaceEntry("files.read");
+    const statEntry = getSurfaceEntry("files.stat");
+    expect(readEntry?.readOnly).toBe(true);
+    expect(statEntry?.readOnly).toBe(true);
+    expect(readEntry?.inputSchema.required).toEqual(["workspaceId", "relPath"]);
+    expect(statEntry?.inputSchema.required).toEqual(["workspaceId", "relPath"]);
+    for (const forbidden of ["path", "paneId", "directory", "render", "download"]) {
+      expect(Object.hasOwn(readEntry!.inputSchema.properties, forbidden)).toBe(false);
+      expect(Object.hasOwn(statEntry!.inputSchema.properties, forbidden)).toBe(false);
+    }
   });
 
   it("withholds side-effecting reads, verifySourceBoot, and operate FAP links in readOnly mode", async () => {
@@ -497,5 +510,169 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       { op: "entity_cancel", params: { thread: "th-9", entity: "tool_call", entity_id: "tc-1" } },
       { op: "request_answer", params: { thread: "th-9", request_id: "req-1", option_id: "allow_once", comment: "looks good" } },
     ]);
+  });
+
+  it("exposes scoped files.{read,stat} in readOnly mode and rejects raw paths, traversal, and files.diff", async () => {
+    const requests: string[] = [];
+    const transport: OvisTransport = {
+      async fetch(path) {
+        requests.push(path);
+        if (path.startsWith("/api/fs/scoped/stat") || path.includes("/fs/scoped/stat")) {
+          return new Response(JSON.stringify({ workspaceId: "ws-1", relPath: "src/app.ts", size: 11, isFile: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (path.startsWith("/api/fs/scoped/file") || path.includes("/fs/scoped/file")) {
+          return new Response("hello world", {
+            status: 200,
+            headers: {
+              "content-type": "application/octet-stream",
+              "x-ovis-file-size": "11",
+              "x-ovis-offset": "0",
+              "x-ovis-truncated": "0",
+            },
+          });
+        }
+        return new Response(JSON.stringify({ error: { code: "not_found", message: "nope" } }), { status: 404 });
+      },
+      openSocket() {
+        return new StubFapSocket();
+      },
+    };
+
+    await using client = createOvisClient({ transport });
+
+    // Valid scoped calls work under readOnly: true (local and remote machineId).
+    const st = await invokeSurface(client, "files.stat", { workspaceId: "ws-1", relPath: "src/app.ts" }, { readOnly: true });
+    expect(st).toEqual({ workspaceId: "ws-1", relPath: "src/app.ts", size: 11, isFile: true });
+
+    const rd = await invokeSurface(
+      client,
+      "files.read",
+      { workspaceId: "ws-1", relPath: "src/app.ts", offset: 0, maxBytes: 1024, machineId: "pc-b" },
+      { readOnly: true },
+    );
+    expect(rd).toMatchObject({
+      workspaceId: "ws-1",
+      relPath: "src/app.ts",
+      size: 11,
+      bytesRead: 11,
+      offset: 0,
+      truncated: false,
+      encoding: "utf8",
+      content: "hello world",
+    });
+
+    expect(requests).toEqual([
+      "/api/fs/scoped/stat?workspace_id=ws-1&rel_path=src%2Fapp.ts",
+      "/api/machines/pc-b/fs/scoped/file?workspace_id=ws-1&rel_path=src%2Fapp.ts&offset=0&max_bytes=1024",
+    ]);
+
+    const beforeInvalid = requests.length;
+    // files.diff is not exposed on the surface.
+    await expect(invokeSurface(client, "files.diff", { workspaceId: "ws-1" }, { readOnly: true })).rejects.toMatchObject({
+      kind: "not_found",
+      code: "unknown_tool",
+    });
+    // Raw paths, paneId, directory, render, traversal, and absolute relPath are refused with ZERO host calls!
+    const badCalls: Array<[string, Record<string, unknown>]> = [
+      ["files.read", { path: "/etc/passwd" }],
+      ["files.read", { workspaceId: "ws-1", relPath: "a.txt", render: true }],
+      ["files.read", { workspaceId: "ws-1", relPath: "../secret" }],
+      ["files.read", { workspaceId: "ws-1", relPath: "/etc/passwd" }],
+      ["files.stat", { path: "/etc/passwd" }],
+      ["files.stat", { workspaceId: "ws-1", relPath: "C:secret.txt" }],
+    ];
+    for (const [tool, arg] of badCalls) {
+      await expect(invokeSurface(client, tool, arg, { readOnly: true })).rejects.toMatchObject({ kind: "usage" });
+    }
+    expect(requests.length).toBe(beforeInvalid);
+  });
+
+  it("encodes mid-UTF-8 slices and non-NUL invalid UTF-8 bytes as base64 while preserving valid multi-byte UTF-8", async () => {
+    const payloads: Record<string, { bytes: Uint8Array<ArrayBuffer>; size: number; truncated: string }> = {
+      "mid-utf8.txt": { bytes: new Uint8Array([0xc3]), size: 2, truncated: "1" },
+      "binary-no-nul.bin": { bytes: new Uint8Array([0xff, 0xfe]), size: 2, truncated: "0" },
+      "nul.bin": { bytes: new Uint8Array([0x41, 0x00, 0x42]), size: 3, truncated: "0" },
+      "multibyte.txt": { bytes: new TextEncoder().encode("café 한글"), size: 12, truncated: "0" },
+    };
+    const transport: OvisTransport = {
+      async fetch(path) {
+        const parsed = new URL(path, "http://127.0.0.1");
+        const relPath = parsed.searchParams.get("rel_path") ?? "";
+        const entry = payloads[relPath];
+        if (!entry) {
+          return new Response(JSON.stringify({ error: { code: "not_found", message: "missing" } }), { status: 404 });
+        }
+        return new Response(entry.bytes, {
+          status: 200,
+          headers: {
+            "content-type": "application/octet-stream",
+            "x-ovis-file-size": String(entry.size),
+            "x-ovis-offset": "0",
+            "x-ovis-truncated": entry.truncated,
+          },
+        });
+      },
+      openSocket() {
+        return new StubFapSocket();
+      },
+    };
+
+    await using client = createOvisClient({ transport });
+
+    const midUtf8 = await invokeSurface(
+      client,
+      "files.read",
+      { workspaceId: "ws-1", relPath: "mid-utf8.txt", offset: 0, maxBytes: 1 },
+      { readOnly: true },
+    );
+    expect(midUtf8).toMatchObject({
+      encoding: "base64",
+      content: "ww==",
+      bytesRead: 1,
+      size: 2,
+      truncated: true,
+    });
+
+    const binaryNoNul = await invokeSurface(
+      client,
+      "files.read",
+      { workspaceId: "ws-1", relPath: "binary-no-nul.bin" },
+      { readOnly: true },
+    );
+    expect(binaryNoNul).toMatchObject({
+      encoding: "base64",
+      content: "//4=",
+      bytesRead: 2,
+      truncated: false,
+    });
+
+    const withNul = await invokeSurface(
+      client,
+      "files.read",
+      { workspaceId: "ws-1", relPath: "nul.bin" },
+      { readOnly: true },
+    );
+    expect(withNul).toMatchObject({
+      encoding: "base64",
+      content: "QQBC",
+      bytesRead: 3,
+      truncated: false,
+    });
+
+    const validUtf8 = await invokeSurface(
+      client,
+      "files.read",
+      { workspaceId: "ws-1", relPath: "multibyte.txt" },
+      { readOnly: true },
+    );
+    expect(validUtf8).toMatchObject({
+      encoding: "utf8",
+      content: "café 한글",
+      bytesRead: 12,
+      truncated: false,
+    });
   });
 });

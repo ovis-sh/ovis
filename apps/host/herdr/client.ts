@@ -18,7 +18,7 @@ import type { HerdrIdentity } from "../../../packages/protocol/machines.ts";
 import { runtimeIdentity } from "../runtime/capabilities.ts";
 import type { WorktreeInfo } from "../../../packages/hc/worktree-info.ts";
 import { type HandOff, HerdrError, herdrSocketPath, type HerdrSubscription, markFailedCall, type SubscribeHandlers, type Subscription } from "./channel.ts";
-import { callRuntime, dialAddress, subscribeRuntime } from "./runtime-select.ts";
+import { callRuntime, dialAddress, isInProcessRuntime, subscribeRuntime } from "./runtime-select.ts";
 
 export { checkedHerdrSocket, checkHerdrSockets, type EventFrame, faultOf, HerdrError, type HerdrFailureView, herdrFault, herdrSocketPath, type HerdrSubscription, LARGE_REPLY_BYTES, LINE_BYTES, type SubscribeHandlers, type Subscription } from "./channel.ts";
 export { herdrAcceptsConnection, herdrMayListen } from "./runtime-select.ts";
@@ -156,6 +156,35 @@ export async function ping(socketPath?: string, timeoutMs?: number): Promise<Her
 export async function sessionSnapshot(socketPath?: string, timeoutMs?: number): Promise<SessionSnapshot> {
   const result = await herdrRpc<{ snapshot: SessionSnapshot }>("session.snapshot", {}, socketPath, timeoutMs);
   return result.snapshot;
+}
+
+/**
+ * Resolves the folder for a single `workspace_id` without spawning `git` or enriching unrelated
+ * workspaces. On built-in `herdr-core`, queries raw hc terminal/layout state directly
+ * (`workspace.folder`); on legacy external `herdr`, queries raw herdr state for that single
+ * `workspace_id`. Returns `null` when the workspace does not exist or has no bound folder.
+ */
+export async function workspaceFolder(
+  workspaceId: string,
+  socketPath: string = herdrSocketPath(),
+  timeoutMs?: number,
+): Promise<string | null> {
+  const trimmed = workspaceId.trim();
+  if (trimmed === "") return null;
+  if (isInProcessRuntime(socketPath)) {
+    const result = await herdrRpc("workspace.folder", { workspace_id: trimmed }, socketPath, timeoutMs);
+    return typeof result.folder === "string" && result.folder !== "" ? result.folder : null;
+  }
+  const snapshot = await sessionSnapshot(socketPath, timeoutMs);
+  const workspace = snapshot.workspaces.find((entry) => entry.workspace_id === trimmed);
+  if (!workspace) return null;
+  if (workspace.worktree?.checkout_path) return workspace.worktree.checkout_path;
+  const tabs = snapshot.tabs.filter((tab) => tab.workspace_id === trimmed).sort((a, b) => a.number - b.number);
+  for (const tab of tabs) {
+    const pane = snapshot.panes.find((entry) => entry.tab_id === tab.tab_id && typeof entry.cwd === "string" && entry.cwd !== "");
+    if (pane?.cwd) return pane.cwd;
+  }
+  return null;
 }
 
 /** One pane's metadata; an unknown pane rejects with herdr's `pane_not_found`. */

@@ -1,5 +1,5 @@
 import type { ConversationSearchResponse } from "../protocol/conversation-search.ts";
-import type { FileInfo } from "../protocol/files.ts";
+import type { FileInfo, ScopedFileStat } from "../protocol/files.ts";
 import type {
   RepoBranchComparison,
   RepoDiffFileList,
@@ -7,9 +7,11 @@ import type {
   RepoDiffScope,
 } from "../protocol/repo-diff.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
-import { type OvisTransport, machinePath, requestJson, sendJson, transportFetch } from "./transport.ts";
+import { type OvisTransport, assertValidMachineId, machinePath, requestJson, sendJson, transportFetch } from "./transport.ts";
 
 export const DEFAULT_MAX_FILE_READ_BYTES = 4 * 1024 * 1024;
+const MAX_REL_PATH_BYTES = 4_096;
+const MAX_REL_PATH_SEGMENTS = 128;
 
 export interface FileReadOptions {
   readonly path: string;
@@ -28,9 +30,37 @@ export interface FileReadResult {
   text(): string;
 }
 
+export interface ScopedFileReadOptions {
+  readonly workspaceId: string;
+  readonly relPath: string;
+  readonly offset?: number | undefined;
+  readonly maxBytes?: number | undefined;
+  readonly machineId?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
+export interface ScopedFileReadResult {
+  readonly workspaceId: string;
+  readonly relPath: string;
+  readonly contentType: string;
+  readonly size: number;
+  readonly bytesRead: number;
+  readonly offset: number;
+  readonly truncated: boolean;
+  readonly bytes: Uint8Array;
+  text(): string;
+}
+
 export interface FileStatOptions {
   readonly path: string;
   readonly paneId?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
+export interface ScopedFileStatOptions {
+  readonly workspaceId: string;
+  readonly relPath: string;
+  readonly machineId?: string | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -76,8 +106,14 @@ export interface UploadImageResult {
 }
 
 export interface FilesApi {
+  read(options: ScopedFileReadOptions): Promise<ScopedFileReadResult>;
   read(options: FileReadOptions): Promise<FileReadResult>;
+  read(options: ScopedFileReadOptions | FileReadOptions): Promise<ScopedFileReadResult | FileReadResult>;
+  readScoped(options: ScopedFileReadOptions): Promise<ScopedFileReadResult>;
+  stat(options: ScopedFileStatOptions): Promise<ScopedFileStat>;
   stat(options: FileStatOptions): Promise<FileInfo>;
+  stat(options: ScopedFileStatOptions | FileStatOptions): Promise<ScopedFileStat | FileInfo>;
+  statScoped(options: ScopedFileStatOptions): Promise<ScopedFileStat>;
   diff(options: FileDiffPatchOptions): Promise<RepoDiffFilePatch>;
   diff(options?: FileDiffListOptions): Promise<RepoDiffFileList>;
   diff(options?: FileDiffOptions): Promise<RepoDiffFileList | RepoDiffFilePatch>;
@@ -86,7 +122,9 @@ export interface FilesApi {
 }
 
 const READ_KEYS = ["path", "paneId", "download", "render", "maxBytes", "signal"] as const;
+const SCOPED_READ_KEYS = ["workspaceId", "relPath", "offset", "maxBytes", "machineId", "signal"] as const;
 const STAT_KEYS = ["path", "paneId", "signal"] as const;
+const SCOPED_STAT_KEYS = ["workspaceId", "relPath", "machineId", "signal"] as const;
 const DIFF_KEYS = [
   "paneId",
   "directory",
@@ -133,6 +171,58 @@ function requireNonEmpty(value: string, field: string, context: string): string 
     });
   }
   return value;
+}
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** Portable strict validation of a workspace-relative path (no Node/Bun runtime dependencies). */
+export function assertValidRelativePath(value: string, field: string, context: string): string {
+  requireNonEmpty(value, field, context);
+  if (new TextEncoder().encode(value).byteLength > MAX_REL_PATH_BYTES) {
+    throw new OvisError({
+      kind: "usage",
+      code: "invalid_arguments",
+      message: `${context} ${field} exceeds the maximum allowed length.`,
+    });
+  }
+  if (hasControlChar(value) || value.startsWith("/") || value.startsWith("\\") || value.includes("\\") || value.includes(":")) {
+    throw new OvisError({
+      kind: "usage",
+      code: "invalid_arguments",
+      message: `${context} ${field} must be a relative path without leading slashes, backslashes, colons, or control characters.`,
+    });
+  }
+  const segments = value.split("/");
+  if (segments.length > MAX_REL_PATH_SEGMENTS || segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
+    throw new OvisError({
+      kind: "usage",
+      code: "invalid_arguments",
+      message: `${context} ${field} must not contain empty, ".", or ".." path segments.`,
+    });
+  }
+  return value;
+}
+
+function resolveTargetMachineId(boundMachineId: string | undefined, optionMachineId: string | undefined, context: string): string | undefined {
+  const normalizedOption = optionMachineId === undefined || optionMachineId === "local" ? undefined : assertValidMachineId(optionMachineId);
+  if (boundMachineId !== undefined && normalizedOption !== undefined && boundMachineId !== normalizedOption) {
+    throw new OvisError({
+      kind: "usage",
+      code: "conflicting_machine_id",
+      message: `${context} cannot target machine "${normalizedOption}" from a client already scoped to "${boundMachineId}".`,
+    });
+  }
+  return normalizedOption ?? boundMachineId;
+}
+
+function isScopedOptions(options: unknown): options is { workspaceId: string } {
+  return typeof options === "object" && options !== null && "workspaceId" in options && (options as { workspaceId?: unknown }).workspaceId !== undefined;
 }
 
 function fileTooLargeError(maxBytes: number): OvisError {
@@ -198,9 +288,167 @@ async function readResponseBytesBounded(response: Response, maxBytes: number): P
   return combined;
 }
 
+function parseNonNegativeHeaderInt(value: string | null): number | null {
+  if (value === null || !/^\d+$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function parseScopedReadMetadata(
+  headers: Headers,
+  bytesRead: number,
+  requestedOffset: number,
+): { size: number; offset: number; truncated: boolean } {
+  const headerSize = parseNonNegativeHeaderInt(headers.get("x-ovis-file-size"));
+  const headerOffset = parseNonNegativeHeaderInt(headers.get("x-ovis-offset"));
+  const rawTruncated = headers.get("x-ovis-truncated");
+  if (headerSize !== null && headerOffset !== null && (rawTruncated === "0" || rawTruncated === "1")) {
+    return { size: headerSize, offset: headerOffset, truncated: rawTruncated === "1" };
+  }
+
+  const contentRange = headers.get("content-range");
+  if (contentRange !== null) {
+    const sliceMatch = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(contentRange.trim());
+    if (sliceMatch) {
+      const start = Number(sliceMatch[1]);
+      const end = Number(sliceMatch[2]);
+      const total = Number(sliceMatch[3]);
+      if (
+        Number.isSafeInteger(start) &&
+        Number.isSafeInteger(end) &&
+        Number.isSafeInteger(total) &&
+        start >= 0 &&
+        end >= start &&
+        end < total &&
+        end - start + 1 === bytesRead
+      ) {
+        return { size: total, offset: start, truncated: end + 1 < total };
+      }
+    }
+    const emptyMatch = /^bytes \*\/(\d+)$/.exec(contentRange.trim());
+    if (emptyMatch && bytesRead === 0) {
+      const total = Number(emptyMatch[1]);
+      if (Number.isSafeInteger(total) && total >= 0) {
+        return { size: total, offset: requestedOffset, truncated: false };
+      }
+    }
+  }
+
+  throw new OvisError({
+    kind: "protocol",
+    code: "invalid_response",
+    message: "Scoped file response is missing valid size/offset metadata headers.",
+  });
+}
+
 /** Creates the HTTP-backed `FilesApi` for a local or machine-scoped client. */
 export function createFilesApi(transport: OvisTransport, machineId?: string): FilesApi {
-  const pathOf = (path: string) => machinePath(path, machineId);
+  const pathOf = (path: string, overrideMachineId?: string) => machinePath(path, overrideMachineId ?? machineId);
+
+  async function readScoped(options: ScopedFileReadOptions): Promise<ScopedFileReadResult> {
+    assertKnownKeys(options as unknown as Record<string, unknown>, SCOPED_READ_KEYS, "files.read");
+    const workspaceId = requireNonEmpty(options.workspaceId, "workspaceId", "files.read");
+    const relPath = assertValidRelativePath(options.relPath, "relPath", "files.read");
+    const targetMachine = resolveTargetMachineId(machineId, options.machineId, "files.read");
+    if (options.offset !== undefined && (!Number.isInteger(options.offset) || options.offset < 0)) {
+      throw new OvisError({
+        kind: "usage",
+        code: "invalid_arguments",
+        message: "files.read expects offset to be a non-negative integer.",
+      });
+    }
+    const requestedMax = options.maxBytes ?? DEFAULT_MAX_FILE_READ_BYTES;
+    if (!Number.isInteger(requestedMax) || requestedMax < 1) {
+      throw new OvisError({
+        kind: "usage",
+        code: "invalid_arguments",
+        message: "files.read expects maxBytes to be a positive integer.",
+      });
+    }
+    const effectiveMax = Math.min(requestedMax, DEFAULT_MAX_FILE_READ_BYTES);
+    const query = new URLSearchParams({ workspace_id: workspaceId, rel_path: relPath });
+    if (options.offset !== undefined) query.set("offset", String(options.offset));
+    if (options.maxBytes !== undefined) query.set("max_bytes", String(effectiveMax));
+    const init: RequestInit = { method: "GET", ...(options.signal !== undefined ? { signal: options.signal } : {}) };
+    const response = await transportFetch(transport, `${pathOf("/api/fs/scoped/file", targetMachine)}?${query.toString()}`, init);
+    const bytes = await readResponseBytesBounded(response, effectiveMax);
+    const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+    const { size, offset, truncated } = parseScopedReadMetadata(response.headers, bytes.byteLength, options.offset ?? 0);
+    let cachedText: string | undefined;
+    return {
+      workspaceId,
+      relPath,
+      contentType,
+      size,
+      bytesRead: bytes.byteLength,
+      offset,
+      truncated,
+      bytes,
+      text(): string {
+        cachedText ??= new TextDecoder().decode(bytes);
+        return cachedText;
+      },
+    };
+  }
+
+  function statScoped(options: ScopedFileStatOptions): Promise<ScopedFileStat> {
+    assertKnownKeys(options as unknown as Record<string, unknown>, SCOPED_STAT_KEYS, "files.stat");
+    const workspaceId = requireNonEmpty(options.workspaceId, "workspaceId", "files.stat");
+    const relPath = assertValidRelativePath(options.relPath, "relPath", "files.stat");
+    const targetMachine = resolveTargetMachineId(machineId, options.machineId, "files.stat");
+    const query = new URLSearchParams({ workspace_id: workspaceId, rel_path: relPath });
+    const init: RequestInit = { method: "GET", ...(options.signal !== undefined ? { signal: options.signal } : {}) };
+    return requestJson<ScopedFileStat>(transport, `${pathOf("/api/fs/scoped/stat", targetMachine)}?${query.toString()}`, init);
+  }
+
+  async function read(options: ScopedFileReadOptions): Promise<ScopedFileReadResult>;
+  async function read(options: FileReadOptions): Promise<FileReadResult>;
+  async function read(options: ScopedFileReadOptions | FileReadOptions): Promise<ScopedFileReadResult | FileReadResult>;
+  async function read(options: ScopedFileReadOptions | FileReadOptions): Promise<ScopedFileReadResult | FileReadResult> {
+    if (isScopedOptions(options)) return readScoped(options);
+    assertKnownKeys(options as unknown as Record<string, unknown>, READ_KEYS, "files.read");
+    requireNonEmpty(options.path, "path", "files.read");
+    const maxBytes = options.maxBytes ?? DEFAULT_MAX_FILE_READ_BYTES;
+    if (!Number.isInteger(maxBytes) || maxBytes < 1) {
+      throw new OvisError({
+        kind: "usage",
+        code: "invalid_arguments",
+        message: "files.read expects maxBytes to be a positive integer.",
+      });
+    }
+    const query = new URLSearchParams({ path: options.path });
+    if (options.paneId !== undefined) query.set("pane_id", options.paneId);
+    if (options.download === true) query.set("download", "1");
+    if (options.render === true) query.set("render", "1");
+    const init: RequestInit = { method: "GET", ...(options.signal !== undefined ? { signal: options.signal } : {}) };
+    const response = await transportFetch(transport, `${pathOf("/api/fs/file")}?${query.toString()}`, init);
+    const bytes = await readResponseBytesBounded(response, maxBytes);
+    const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+    let cachedText: string | undefined;
+    return {
+      path: options.path,
+      contentType,
+      size: bytes.byteLength,
+      bytes,
+      text(): string {
+        cachedText ??= new TextDecoder().decode(bytes);
+        return cachedText;
+      },
+    };
+  }
+
+  function stat(options: ScopedFileStatOptions): Promise<ScopedFileStat>;
+  function stat(options: FileStatOptions): Promise<FileInfo>;
+  function stat(options: ScopedFileStatOptions | FileStatOptions): Promise<ScopedFileStat | FileInfo>;
+  function stat(options: ScopedFileStatOptions | FileStatOptions): Promise<ScopedFileStat | FileInfo> {
+    if (isScopedOptions(options)) return statScoped(options);
+    assertKnownKeys(options as unknown as Record<string, unknown>, STAT_KEYS, "files.stat");
+    requireNonEmpty(options.path, "path", "files.stat");
+    const query = new URLSearchParams({ path: options.path });
+    if (options.paneId !== undefined) query.set("pane_id", options.paneId);
+    const init: RequestInit = { method: "GET", ...(options.signal !== undefined ? { signal: options.signal } : {}) };
+    return requestJson<FileInfo>(transport, `${pathOf("/api/fs/stat")}?${query.toString()}`, init);
+  }
 
   async function diff(options: FileDiffPatchOptions): Promise<RepoDiffFilePatch>;
   async function diff(options?: FileDiffListOptions): Promise<RepoDiffFileList>;
@@ -239,45 +487,10 @@ export function createFilesApi(transport: OvisTransport, machineId?: string): Fi
   }
 
   return {
-    async read(options: FileReadOptions): Promise<FileReadResult> {
-      assertKnownKeys(options as unknown as Record<string, unknown>, READ_KEYS, "files.read");
-      requireNonEmpty(options.path, "path", "files.read");
-      const maxBytes = options.maxBytes ?? DEFAULT_MAX_FILE_READ_BYTES;
-      if (!Number.isInteger(maxBytes) || maxBytes < 1) {
-        throw new OvisError({
-          kind: "usage",
-          code: "invalid_arguments",
-          message: "files.read expects maxBytes to be a positive integer.",
-        });
-      }
-      const query = new URLSearchParams({ path: options.path });
-      if (options.paneId !== undefined) query.set("pane_id", options.paneId);
-      if (options.download === true) query.set("download", "1");
-      if (options.render === true) query.set("render", "1");
-      const init: RequestInit = { method: "GET", ...(options.signal !== undefined ? { signal: options.signal } : {}) };
-      const response = await transportFetch(transport, `${pathOf("/api/fs/file")}?${query.toString()}`, init);
-      const bytes = await readResponseBytesBounded(response, maxBytes);
-      const contentType = response.headers.get("content-type") ?? "application/octet-stream";
-      let cachedText: string | undefined;
-      return {
-        path: options.path,
-        contentType,
-        size: bytes.byteLength,
-        bytes,
-        text(): string {
-          cachedText ??= new TextDecoder().decode(bytes);
-          return cachedText;
-        },
-      };
-    },
-    stat(options: FileStatOptions): Promise<FileInfo> {
-      assertKnownKeys(options as unknown as Record<string, unknown>, STAT_KEYS, "files.stat");
-      requireNonEmpty(options.path, "path", "files.stat");
-      const query = new URLSearchParams({ path: options.path });
-      if (options.paneId !== undefined) query.set("pane_id", options.paneId);
-      const init: RequestInit = { method: "GET", ...(options.signal !== undefined ? { signal: options.signal } : {}) };
-      return requestJson<FileInfo>(transport, `${pathOf("/api/fs/stat")}?${query.toString()}`, init);
-    },
+    read,
+    readScoped,
+    stat,
+    statScoped,
     diff,
     searchConversation(options: SearchConversationOptions): Promise<ConversationSearchResponse> {
       assertKnownKeys(options as unknown as Record<string, unknown>, SEARCH_KEYS, "files.searchConversation");

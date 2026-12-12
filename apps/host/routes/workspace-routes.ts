@@ -20,6 +20,7 @@ import { paneContext } from "../agents/common/pane-context.ts";
 import { PullRequestError, mergeInputOf, mergePullRequest, pullRequestLog, pullRequestView } from "../services/files/pull-request.ts";
 import { repoDiffResponse } from "../services/files/repo-diff.ts";
 import { repoLogResponse } from "../services/files/repo-log.ts";
+import type { ScopedRootRegistry } from "../services/files/scoped-opener.ts";
 import type { ShellAgentLocator } from "../agents/shell-agents.ts";
 
 async function routeFolder(paneId: string | null, directory: string): Promise<string | Response> {
@@ -84,7 +85,8 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
   firstMessages: FirstMessages,
   workspaceMoved: () => MoveReceipt, shellAgents?: ShellAgentLocator,
   /** false: the folders are another machine's, which hc checks as it starts the shell there */
-  localFolders = true): Promise<Response | null> {
+  localFolders = true,
+  scopedRoots?: ScopedRootRegistry): Promise<Response | null> {
   if (pathname === "/api/workspace/directories" && request.method === "POST") {
     setRequestRoute(pathname);
     let payload: unknown;
@@ -326,6 +328,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
         const confirmed = { ...(expected_checkout === undefined ? {} : { expected_checkout }), ...(expected_git_id === undefined ? {} : { expected_git_id }) };
         removed = await worktreeRemove(payload.workspace_id, payload.force === true, undefined, Object.keys(confirmed).length === 0 ? undefined : confirmed);
       }
+      scopedRoots?.evict(payload.workspace_id);
       broadcastAll({ type: "session-changed" });
       return jsonResponse({ ok: true, path: removed.path, forced: removed.forced });
     } catch (error) {
@@ -433,7 +436,14 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       else if (pathname === "/api/workspace/move") {
         await workspaceMove(payload.workspace_id, payload.insert_index as number);
         return jsonResponse({ ok: true, ...workspaceMoved() } satisfies WorkspaceMoved);
-      } else await workspaceClose(payload.workspace_id, undefined, payload.close_group === true);
+      } else {
+        const closeGroup = payload.close_group === true;
+        await workspaceClose(payload.workspace_id, undefined, closeGroup);
+        if (scopedRoots) {
+          if (closeGroup) scopedRoots.clear();
+          else scopedRoots.evict(payload.workspace_id);
+        }
+      }
       // a closed workspace's panes send no exit: without this, clients learn of it only after
       // the collector's structure debounce, and the closed workspace stays on screen meanwhile
       if (pathname === "/api/workspace/close") broadcastAll({ type: "session-changed" });

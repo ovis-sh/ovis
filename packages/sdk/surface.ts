@@ -16,7 +16,7 @@ import {
 } from "./agents.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
 import type { FapLink } from "./fap-client.ts";
-import type { FilesApi } from "./files.ts";
+import { encodeBase64, type FilesApi } from "./files.ts";
 import type { MachineClient, MachinesApi } from "./machine-client.ts";
 import type { TerminalDelivery, TerminalsApi } from "./terminals.ts";
 import type { FapLinkMode, OvisTransport } from "./transport.ts";
@@ -437,6 +437,18 @@ function readConfigValue(obj: Record<string, unknown>, key: string, toolName: st
 }
 
 
+function decodeSurfaceFileContent(bytes: Uint8Array): { encoding: "utf8" | "base64"; content: string } {
+  if (!bytes.includes(0)) {
+    try {
+      const content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      return { encoding: "utf8", content };
+    } catch {
+      // Invalid or mid-sequence UTF-8 must be returned as base64 rather than lossy replacement characters.
+    }
+  }
+  return { encoding: "base64", content: encodeBase64(bytes) };
+}
+
 /**
  * Validates and dispatches a declarative Ovis SDK tool invocation (for `ovis sdk` and `ovis mcp`).
  * Enforces `readOnly`, unknown tool names, unknown input keys, required arguments, and `machineId` scoping.
@@ -788,6 +800,33 @@ export async function invokeSurface(
       });
 
     // files.*
+    case "files.stat":
+      return target.files.statScoped({
+        workspaceId: readString(args, "workspaceId", toolName, true),
+        relPath: readString(args, "relPath", toolName, true),
+        signal,
+      });
+    case "files.read": {
+      const result = await target.files.readScoped({
+        workspaceId: readString(args, "workspaceId", toolName, true),
+        relPath: readString(args, "relPath", toolName, true),
+        offset: readNumber(args, "offset", toolName),
+        maxBytes: readNumber(args, "maxBytes", toolName),
+        signal,
+      });
+      const { encoding, content } = decodeSurfaceFileContent(result.bytes);
+      return {
+        workspaceId: result.workspaceId,
+        relPath: result.relPath,
+        contentType: result.contentType,
+        size: result.size,
+        bytesRead: result.bytesRead,
+        offset: result.offset,
+        truncated: result.truncated,
+        encoding,
+        content,
+      };
+    }
     case "files.search_conversation":
       return target.files.searchConversation({
         paneId: readString(args, "paneId", toolName, true),

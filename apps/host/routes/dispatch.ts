@@ -58,6 +58,7 @@ import { localRoutes, SESSION_PASSIVE_PATH } from "./local-routes.ts";
 import { askedRoutes } from "./asked-routes.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
 import { handleMachineFileRequest } from "../services/files/machine-files.ts";
+import { scopedFileAccessAllowed, type ScopedRootRegistry } from "../services/files/scoped-opener.ts";
 import { bridgeIdentity } from "../services/machines/bridge.ts";
 import { discoverHerdrSessions } from "../herdr-host/herdr-discovery.ts";
 import type { MachineRoster } from "../../../packages/protocol/machines.ts";
@@ -127,6 +128,7 @@ export interface RequestServices {
   /** the state folder's fonts/, served to every device that may read this PC (apps/host/services/user-fonts.ts) */
   readonly fontsDir: string;
   readonly voice: VoiceService;
+  readonly scopedRoots: ScopedRootRegistry;
   readonly browserSnapshot: <S extends SessionSnapshot>(snapshot: S) => S;
   readonly core: ReturnType<typeof createCore>;
   readonly seen: SeenStore;
@@ -397,10 +399,13 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   // `/api/machines/<id>//fs/file` would pass as not a file read, `<id>/sessions/history/` as no history.
   if (pathname.startsWith("/api/") && nonCanonicalPath(pathname)) return jsonResponse({ error: { code: "not_found", message: "not found" } }, 404);
   // What a watching device must not reach, spelled out rather than inferred from the
-  // method: file contents (those files include credentials) and a directory listing
+  // method: arbitrary file contents (those files include credentials) and a directory listing
   // (names and sizes are the shape of a repository the terminals never print), plus
-  // every mutation except the two below.
-  const fileRead = /^\/api\/(?:machines\/[^/]+\/)?fs\//.test(pathname);
+  // every mutation except the two below. Owning-machine workspace-scoped file reads/stats
+  // (bound strictly to a live workspace_id via ScopedRootRegistry) are permitted for paired
+  // watch devices only (enforced by scopedFileAccessAllowed below; open/Portal are refused).
+  const scopedFileRead = /^\/api\/(?:machines\/[^/]+\/)?fs\/scoped\/(?:stat|file)$/.test(pathname);
+  const fileRead = !scopedFileRead && /^\/api\/(?:machines\/[^/]+\/)?fs\//.test(pathname);
   const directoryListing = /^\/api\/(?:machines\/[^/]+\/)?workspace\/directories$/.test(pathname);
   // Signing a device's own alerts in is a preference of that device, so `watch` keeps
   // it. The endpoint it registers is https-only (apps/host/services/notify/push-payload.ts), and that is the
@@ -452,6 +457,12 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   if (textEdit && !textEditAllowed(access, bridgeAuthorized, pathname.startsWith("/api/machines/"))) {
     setRequestRoute("drive-refusal");
     return jsonResponse({ error: { code: "drive_only", message: "Only a device that drives this PC can edit its files" } }, 403);
+  }
+  // Scoped workspace file routes are limited to the owner and paired watch devices only:
+  // open LAN visitors and Portal visitors (watch or drive) are always refused.
+  if (scopedFileRead && !scopedFileAccessAllowed(access, bridgeAuthorized, pathname.startsWith("/api/machines/"))) {
+    setRequestRoute("scoped-file-refusal");
+    return jsonResponse({ error: { code: "scoped_file_forbidden", message: "Scoped workspace file access requires the owner or a paired device." } }, 403);
   }
   // Portal visitors use the same watch checks above as paired watch devices. Even a Portal
   // identity explicitly given drive in local state cannot use these controls to leave access
@@ -623,7 +634,7 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
     if (pathname.startsWith("/api/machines/local/")) {
       if (!sameOrigin(request) || (request.method !== "GET" && request.headers.get("x-herdr-machine") !== "1")) return jsonResponse({ error: { code: "invalid_origin", message: "Use PC controls from this app" } }, 403);
       pathname = pathname.replace("/api/machines/local/", "/api/");
-      if (!/^\/api\/(session|agents|agent-catalog$|agent-catalog\/(?:install|sign-in)$|integrations|pane\/|workspace\/|worktree\/|tab\/|layout\/ratio$|agent\/(?:rename|commands)$|plugins\/actions$|plugin\/action$|sessions\/(?:history|resume)$)/.test(pathname)) return badRequest("invalid_route", "Unknown PC endpoint");
+      if (!/^\/api\/(session|agents|agent-catalog$|agent-catalog\/(?:install|sign-in)$|integrations|pane\/|workspace\/|worktree\/|tab\/|layout\/ratio$|agent\/(?:rename|commands)$|plugins\/actions$|plugin\/action$|sessions\/(?:history|resume)$|fs\/scoped\/(?:stat|file)$)/.test(pathname)) return badRequest("invalid_route", "Unknown PC endpoint");
       url.pathname = pathname;
       route.pathname = pathname;
     } else return (async () => {
@@ -644,7 +655,7 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
       const endsWith = deviceId ? (close: () => void) => devices.onRevoke(deviceId, close) : openAccess ? (close: () => void) => devices.endWithGate(close) : portalRecheckMs !== undefined ? (close: () => void) => { const timer = setTimeout(close, portalRecheckMs); return () => clearTimeout(timer); } : undefined;
       // and with a lock, when what let it in is a grant the lock refuses, or with a block of the tailnet node it came from
       const ends = untilRefused === undefined ? endsWith : (close: () => void) => { const stops = [untilRefused(close), endsWith?.(close)]; return () => { for (const stop of stops) stop?.(); }; };
-      const response = await handleMachineRequest(request, machines, ends, preferences, readOnly, herdrSidebar, seen, pairings, ctx.relayBodyBudget, ownerAccess(access), devices.opensAll(), devices, ctx.port, windowCredential);
+      const response = await handleMachineRequest(request, machines, ends, preferences, readOnly, herdrSidebar, seen, pairings, ctx.relayBodyBudget, ownerAccess(access), devices.opensAll(), devices, ctx.port, windowCredential, access);
       response.headers.set("cache-control", "no-store");
       if (issuedKey !== null && response.ok) response.headers.append("set-cookie", streamCookie(issuedKey, isSecureRequest(request)));
       return response;

@@ -11,7 +11,9 @@ const EXPECTED_PASSIVE_READ_ONLY_TOOLS = [
   "agents.harnesses",
   "agents.list",
   "agents.read",
+  "files.read",
   "files.search_conversation",
+  "files.stat",
   "machines.list",
   "terminals.list",
   "terminals.read",
@@ -19,8 +21,8 @@ const EXPECTED_PASSIVE_READ_ONLY_TOOLS = [
   "workspaces.worktrees_list",
 ];
 
-/** Host file reads wait for a grant enforced on the machine that opens the file: not tools yet. */
-const HOST_FILE_TOOLS = ["files.diff", "files.read", "files.stat"];
+/** Workspace-scoped host file tools enforced on the owning machine. */
+const SCOPED_FILE_TOOLS = ["files.read", "files.stat"];
 import {
   LOOPBACK_HOST,
   MCP_SERVER_NAME,
@@ -209,11 +211,11 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
     const list = (await handler.handleMessage({ jsonrpc: "2.0", id: 2, method: "tools/list" })) as JsonRpcSuccessResponse;
     const listedTools = (list.result as { tools: Array<{ name: string; description: string; inputSchema: unknown }> }).tools;
     expect(listedTools.map((t) => t.name)).toEqual(OVIS_SDK_SURFACE.map((e) => e.name));
-    for (const absent of HOST_FILE_TOOLS) {
-      expect(listedTools.some((t) => t.name === absent)).toBe(false);
+    for (const present of SCOPED_FILE_TOOLS) {
+      expect(listedTools.some((t) => t.name === present)).toBe(true);
     }
 
-    // A host file read is not a tool: calling one is refused as unknown.
+    // Raw paths without workspaceId + relPath are refused by strict schema validation.
     const fileBlocked = (await handler.handleMessage({
       jsonrpc: "2.0",
       id: 20,
@@ -222,7 +224,7 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
     })) as JsonRpcSuccessResponse;
     const fileBlockedRes = fileBlocked.result as { isError: boolean; content: Array<{ text: string }> };
     expect(fileBlockedRes.isError).toBe(true);
-    expect((JSON.parse(fileBlockedRes.content[0]!.text) as { error: { code: string } }).error.code).toBe("unknown_tool");
+    expect((JSON.parse(fileBlockedRes.content[0]!.text) as { error: { kind: string } }).error.kind).toBe("usage");
 
     const call = (await handler.handleMessage({
       jsonrpc: "2.0",
@@ -255,11 +257,20 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
     expect(readOnlyHandler.tools.some((tool) => tool.name === "terminals.list")).toBe(true);
     expect(readOnlyHandler.tools.some((tool) => tool.name === "workspaces.list")).toBe(true);
     expect(readOnlyHandler.tools.some((tool) => tool.name === "usage.quotas")).toBe(false);
-    expect(readOnlyHandler.tools.some((tool) => tool.name === "files.read")).toBe(false);
+    expect(readOnlyHandler.tools.some((tool) => tool.name === "files.read")).toBe(true);
+    expect(readOnlyHandler.tools.some((tool) => tool.name === "files.stat")).toBe(true);
 
-    // --only cannot bring back a host file read, in either mode.
-    expect(createMcpHandler({ client, readOnly: true, only: ["files.read"] }).tools).toEqual([]);
-    expect(createMcpHandler({ client, only: ["files.read"] }).tools).toEqual([]);
+    // Raw paths and traversal paths are blocked in read-only mode with zero host calls.
+    const traversalBlocked = (await readOnlyHandler.handleMessage({
+      jsonrpc: "2.0",
+      id: 19,
+      method: "tools/call",
+      params: { name: "files.read", arguments: { workspaceId: "ws-1", relPath: "../secret" } },
+    })) as JsonRpcSuccessResponse;
+    const traversalRes = traversalBlocked.result as { isError: boolean; content: Array<{ text: string }> };
+    expect(traversalRes.isError).toBe(true);
+    expect((JSON.parse(traversalRes.content[0]!.text) as { error: { kind: string } }).error.kind).toBe("usage");
+    expect(hostCalls).toBe(0);
 
     const writeBlocked = (await readOnlyHandler.handleMessage({
       jsonrpc: "2.0",
