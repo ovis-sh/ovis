@@ -114,7 +114,29 @@ test("says the work runs in the app once done, and waits for no restart", async 
   await open();
   expect(dialog()?.dataset["view"]).toBe("done");
   expect(text()).toContain("herdr's work now runs in the app.");
+  expect(dialog()?.querySelector("footer .btn-primary")).toBeNull();
   // a move's end follows the server's restart onto herdr-core (awaitRestart); nothing restarts for an import
   expect(restartState()).toBeNull();
   expect(text()).not.toContain("Restarting Ovis");
+});
+
+test("returns from a finished import to a fresh plan only after its terminals have ended", async () => {
+  answer = { available: true, mode: "import", plan, status: { state: "done" }, can_import_again: true };
+  await open();
+  const freshPlan = dialog()?.querySelector<HTMLButtonElement>("footer .btn-primary");
+  expect(freshPlan?.textContent).toBe("Bring in…");
+  await act(async () => { freshPlan!.click(); });
+  await until(() => dialog()?.dataset["view"] === "plan");
+  expect(button("Bring everything in once all work is done")).not.toBeNull();
+});
+
+test("keeps the completed import on screen if its refreshed plan no longer offers another import", async () => {
+  answer = { available: true, mode: "import", plan, status: { state: "done" }, can_import_again: true };
+  await open();
+  const freshPlan = dialog()?.querySelector<HTMLButtonElement>("footer .btn-primary");
+  expect(freshPlan).not.toBeNull();
+  answer = { available: true, mode: "import", plan, status: { state: "done" } };
+  await act(async () => { freshPlan!.click(); });
+  await until(() => dialog()?.querySelector("footer .btn-primary") === null);
+  expect(dialog()?.dataset["view"]).toBe("done");
 });

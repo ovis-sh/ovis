@@ -179,7 +179,9 @@ function RuntimeMoveDialog({ answer, mode, onAnswer, onClose, onSwitchOnly, onOp
   useSheetSwipe(surface, pending ? null : onClose);
   usePhoneSheetBack(() => { if (pending) return false; onClose(); });
   const { status } = answer;
-  const view: View = status.state === "waiting" || status.state === "moving" || status.state === "done" ? status.state
+  const canImportAgain = status.state === "done" && mode === "import" && answer.available && answer.can_import_again === true;
+  const view: View = status.state === "done" && acknowledged && canImportAgain ? "plan"
+    : status.state === "waiting" || status.state === "moving" || status.state === "done" ? status.state
     : (status.state === "rolled_back" || status.state === "interrupted") && !acknowledged ? "result" : "plan";
 
   useEffect(() => { if (pending) surface.current?.focus(); }, [pending]);
@@ -280,6 +282,7 @@ function RuntimeMoveDialog({ answer, mode, onAnswer, onClose, onSwitchOnly, onOp
               : <button type="button" className="btn btn-primary" disabled>{t("Waiting for work to finish…")}</button>}
           </>)}
           {(view === "moving" || view === "done") && <button ref={first} type="button" className="btn" onClick={onClose}>{t("Close")}</button>}
+          {view === "done" && canImportAgain && <button type="button" className="btn btn-primary" disabled={pending} onClick={() => void again()}>{t("Bring in…")}</button>}
           {view === "result" && <>
             <button ref={first} type="button" className="btn" disabled={pending} onClick={onClose}>{t("Close")}</button>
             {offer !== null && offer.panes.length > 0 && <button type="button" className="btn" disabled={pending} onClick={() => reopen(offer)}>{offer.panes.length === 1 ? t("Reopen 1 agent in herdr") : t("Reopen {n} agents in herdr", { n: offer.panes.length })}</button>}
