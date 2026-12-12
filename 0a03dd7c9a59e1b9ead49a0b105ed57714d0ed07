@@ -1,0 +1,36 @@
+Red and green (recorded 2026-12-12 via dori heavy; no commit rewritten). Red on the parent's bridge.ts, owner-guard.ts and state-folder.ts:
+== RED on 1af8052b7's product files
+-   true,
+-   "new-token",
++   false,
++   "old-bridge-secret",
+- Expected  - 2
++ Received  + 2
+(fail) the bridges' folders > takes an old entry that is a link for none, replacing the link and leaving what it points to [21.46ms]
+(fail) the bridges' folders > takes an old entry over 16 KiB for none, as the app reads one [4.40ms]
+-   "code": 0,
+-   "said": "{"registered":true}",
++   "code": null,
++   "said": "",
+- Expected  - 2
++ Received  + 2
+(fail) the bridges' folders > takes an old entry that is a FIFO for none, without waiting on it [20005.70ms]
+(fail) the bridges' folders > keeps a registration made when the hold on the old folder is not let go of cleanly [6.90ms]
+- []
++ [
++   "socket.json",
++   "socket.json.guard",
++ ]
+- Expected  - 1
++ Received  + 4
+(fail) the bridges' folders > writes and removes the entry for older apps only in the folder held, though the link to it is moved meanwhile [3.44ms]
+ 0 pass
+ 5 fail
+
+Green after fixing a lint finding (an unbound method) and the FIFO test's own cleanup:
+TYPECHECK-RC 0
+LINT-RC 0
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 31 pass
+EXIT 0
