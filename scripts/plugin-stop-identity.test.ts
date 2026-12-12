@@ -3,8 +3,8 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readProcessBirth } from "../apps/host/platform/process-owner.ts";
-import { terminateWindowsTree, tryWindowsProcessTable } from "../apps/host/platform/windows-processes.ts";
+import { readProcessBirth, windowsCimBirth } from "../apps/host/platform/process-owner.ts";
+import { terminateWindowsTree } from "../apps/host/platform/windows-processes.ts";
 
 /**
  * herdr plugin update builds the new version in a new installation folder while the server the old folder started
@@ -157,20 +157,42 @@ it.skipIf(process.platform !== "win32")("ends a process only through a handle wh
 }, 30_000);
 
 // the start reads its own birth and its server's, and the supervisor and the server their own, before Ovis answers: a
-// PowerShell WMI query for each took seconds, up to its 10 s limit on a busy runner, and the start gave up (#6529)
-it.skipIf(process.platform !== "win32")("reads a process's creation time through its handle, as the process table does, starting no PowerShell (#6529)", async () => {
+// PowerShell WMI query for each took seconds, up to its 10 s limit on a busy runner, and the start gave up (#6529). The
+// handle's time is the one CIM gave earlier versions (outside the hour repeated as daylight saving time ends, which
+// recordedBirthMatch covers), so a server an older start recorded is stopped, and the installer's read is the same
+it.skipIf(process.platform !== "win32")("reads a process's creation time through its handle, starting no PowerShell, and stops a server an older start recorded through CIM (#6529)", async () => {
   const server = spawn(process.execPath, ["-e", "setInterval(() => {}, 1 << 30)"], { detached: true, stdio: "ignore", windowsHide: true });
+  let scratch = "";
   try {
+    const exited = new Promise<void>((resolve) => server.once("exit", () => resolve()));
+    const pid = server.pid!;
+    const legacy = windowsCimBirth(pid);
+    expect(legacy, "the former CIM query reads the server's creation time").toMatch(/^\d+$/);
     const spawned = spyOn(Bun, "spawnSync");
     let birth: ReturnType<typeof readProcessBirth>;
-    try { birth = readProcessBirth(server.pid!); }
-    finally { spawned.mockRestore(); }
-    expect(spawned, "regression (fails on main): the birth was read by a PowerShell WMI query").not.toHaveBeenCalled();
-    const row = (await tryWindowsProcessTable())?.find((entry) => entry.pid === server.pid);
-    expect(row?.started).toBeNumber();
-    expect(birth).toEqual({ state: "identified", birth: { platform: "win32", value: String(row!.started) } });
-  } finally { server.kill("SIGKILL"); }
-}, 30_000);
+    let spawns: number;
+    try {
+      birth = readProcessBirth(pid);
+      spawns = spawned.mock.calls.length;
+    } finally { spawned.mockRestore(); }
+    expect(spawns, "regression (fails before #6529): the birth was read by a PowerShell WMI query").toBe(0);
+    expect(birth).toEqual({ state: "identified", birth: { platform: "win32", value: legacy! } });
+    // install.ps1 Get-RecordedServer reads the handle's time as StartTime
+    const installer = Bun.spawn(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+      `[DateTimeOffset]::new((Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime()).ToUnixTimeMilliseconds()`],
+    { stdout: "pipe", stderr: "pipe", windowsHide: true });
+    const [read, readError] = await Promise.all([new Response(installer.stdout).text(), new Response(installer.stderr).text(), installer.exited]);
+    expect(read.trim(), readError).toBe(legacy!);
+    scratch = scratchWithRecord(pid, { platform: "win32", value: legacy! });
+    const { code, out, err } = await runStop(scratch, "process.exitCode = await stop();");
+    expect(code, `${out}\n${err}`).toBe(0);
+    await exited;
+    expect(existsSync(join(scratch, "state", "server.pid"))).toBe(false);
+  } finally {
+    if (server.exitCode === null && server.signalCode === null) server.kill("SIGKILL");
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+  }
+}, 60_000);
 
 it("stops a real process recorded the way start records it, from another folder, on this platform", async () => {
   const server = spawn(process.execPath, ["-e", "setInterval(() => {}, 1 << 30)"], { detached: true, stdio: "ignore", windowsHide: true });
