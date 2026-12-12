@@ -665,10 +665,13 @@ export class SshConnection {
       // ssh's words, kept line by line while it runs; once it exited the rest is read up to this opening's deadline or a
       // close(), since a child of ssh (a ProxyCommand's) may hold its stderr open long after
       let said = "";
+      const reader = proc.stderr.getReader();
       const drained = (async () => {
         const decoder = new TextDecoder();
         let partial = "";
-        for await (const chunk of proc.stderr) {
+        for (;;) {
+          const { done, value: chunk } = await reader.read();
+          if (done) break;
           const lines = (partial + decoder.decode(chunk, { stream: true })).split("\n");
           partial = lines.pop()!.slice(-4096);
           for (const line of lines) said = (said + line.replace(/\r$/, "") + "\n").slice(-8192);
@@ -683,7 +686,12 @@ export class SshConnection {
         const timer = setTimeout(() => ended.resolve(), Math.max(0, until - Date.now()));
         this.pending.add(ended.reject);
         try { await Promise.race([drained, ended.promise]); }
-        finally { clearTimeout(timer); this.pending.delete(ended.reject); }
+        finally {
+          clearTimeout(timer);
+          this.pending.delete(ended.reject);
+          // the deadline or a close() won: what was read is kept, and the pipe let go though its writer lives on
+          void reader.cancel().catch(() => undefined);
+        }
         return said.trim();
       };
       // After every probe, an answer included, the exit ssh recorded decides: the port answering may be another program's on
