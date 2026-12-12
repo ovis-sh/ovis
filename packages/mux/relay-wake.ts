@@ -37,18 +37,21 @@ export interface WakeDetector {
 /**
  * Time as long as it really took: between any two readings, the more of what `base` and `wallNow` moved by. A sleep the
  * monotonic clock did not count is counted at the next reading, however short it was, and a wall clock set back counts
- * for nothing. Its timers are `base`'s: a decision a timer starts reads `now()` where it is made.
+ * for nothing. How far the wall clock is ahead is measured from one baseline, not added up between readings: the wall
+ * clock's whole milliseconds against `base`'s fractions would otherwise add up to time that never passed. Its timers are
+ * `base`'s: a decision a timer starts reads `now()` where it is made.
  */
 export function elapsedClock(base: MuxClock, wallNow: () => number): MuxClock {
-  let lastBase = base.now();
   let lastWall = wallNow();
+  let baseline = lastWall - base.now();
   let ahead = 0;
   return {
     now() {
       const at = base.now();
       const wall = wallNow();
-      ahead += Math.max(0, (wall - lastWall) - (at - lastBase));
-      lastBase = at;
+      // set back: the baseline moves with it, so what the wall clock moves from here counts as before
+      if (wall < lastWall) baseline = wall - at - ahead;
+      ahead = Math.max(ahead, wall - at - baseline);
       lastWall = wall;
       return at + ahead;
     },

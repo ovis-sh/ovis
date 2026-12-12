@@ -3980,6 +3980,35 @@ it("notifies the active transport to probe its carrier when a liveness probe dro
   }
 });
 
+it("E-12 (#6122 ws.ts:822): a carrier probe that comes back alive after the stream's own probe was answered drops nothing", async () => {
+  jest.useFakeTimers();
+  let found = (_found: "alive" | "lost"): void => {};
+  const carrierProbe = new Promise<"alive" | "lost">((resolve) => { found = resolve; });
+  setTransport({
+    ...nativeTransport,
+    kind: "relay",
+    resumable: true,
+    openSocket: (url) => new FakeSocket(url) as unknown as WebSocketLike,
+    probeCarrier: () => carrierProbe,
+  });
+  const { client, socket } = liveClient(["submit", "ping"]);
+  try {
+    client.wake();
+    // both pings go unanswered: the transport that resumes is asked, and the stream is kept meanwhile
+    jest.advanceTimersByTime(6_000);
+    expect(socket.readyState).toBe(1);
+    // the pong of the probe's last ping comes after all: that probe is over
+    socket.receive({ type: "pong", id: pings(socket).at(-1)!.id });
+    found("alive");
+    await carrierProbe;
+    expect([socket.readyState, FakeSocket.last === socket]).toEqual([1, true]);
+  } finally {
+    client.close();
+    setTransport(nativeTransport);
+    jest.useRealTimers();
+  }
+});
+
 // finding 10: a stamp is the attached pane's; detaching drops it, and output still on its way does not bring it back
 it("drops a pane's stamp on detach, and keeps output that comes after detach from setting it again", () => {
   const client = new HerdrSocket("ws://test/ws");

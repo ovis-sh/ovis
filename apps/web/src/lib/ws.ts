@@ -473,7 +473,11 @@ export class HerdrSocket {
     // probe's pong comes after the resume (DESIGN 2.5, drop)
     if (transport.resumable === true) {
       this.conn.probePaused = true;
-      void Promise.resolve(transport.probeCarrier?.()).then((found) => { if (found === "alive" && this.conn.socket === socket) this.dropNow(socket); });
+      // the answer is this probe's: a pong that ended it meanwhile leaves nothing to drop (a later probe asks again)
+      const probe = this.conn.probeDone;
+      void Promise.resolve(transport.probeCarrier?.()).then((found) => {
+        if (found === "alive" && this.conn.socket === socket && this.conn.probePaused && this.conn.probeDone === probe) this.dropNow(socket);
+      });
       return;
     }
     this.dropNow(socket);
