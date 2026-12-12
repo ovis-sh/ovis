@@ -59,9 +59,10 @@ export async function openWebForward(runtime: ForwardedPc | undefined, id: strin
   if (pending) return wait(pending);
   const reuse = () => {
     const existing = forwards.open.get(key);
-    if (existing?.retiring) return undefined;
-    if (existing?.ssh.listening()) return existing.port;
-    forwards.open.delete(key);
+    if (!existing || existing.retiring) return undefined;
+    if (existing.ssh.listening()) return existing.port;
+    // one that stopped still holds the master's forward until a retirement ends it, and counts against the cap until then
+    existing.retiring = true;
   };
   const existing = reuse();
   if (existing !== undefined) return existing;
@@ -74,8 +75,8 @@ export async function openWebForward(runtime: ForwardedPc | undefined, id: strin
     if (!current()) throw offline();
   };
   const retire = async (key: string, forward: WebForward) => {
-    // A failed cancellation may already have closed the listener. Keep counting it
-    // against the cap, but do not return it as a working forward.
+    // A failed cancellation keeps the entry: counted against the cap, never returned as a working forward, and cancelled
+    // again by the next retirement.
     forward.retiring = true;
     await forward.ssh.close();
     forwards.open.delete(key);

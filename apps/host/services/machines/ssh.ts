@@ -541,15 +541,19 @@ export class SshConnection {
       // socket, so no host config is needed; ClearAllForwardings would erase our -L.
       const control = [this.client.ssh, "-F", "none", "-S", this.control, "-O"];
       const args = ["-L", `${socket}:${remoteHost}:${remotePort}`, this.target.destination];
-      const cancel = async () => {
+      // The master's forward is ended apart from this process's relay: a cancel that fails leaves it standing, so the next
+      // close tries again, and it is done once the master took it or is gone (and its forwards with it).
+      let cancelling: Promise<void> | undefined;
+      const cancel = (): Promise<void> => cancelling ??= (async () => {
         try { if (this.connected()) await this.exec([...control, "cancel", ...args]); }
-        finally { rmSync(socket, { force: true }); }
-      };
+        catch (error) { cancelling = undefined; throw error; }
+        rmSync(socket, { force: true });
+      })();
       try { await this.exec([...control, "forward", ...args]); }
       catch (error) {
         // The master might have bound the socket without replying: cancel it once, best effort, rather than end the whole
         // connection (its terminals and bridge) over a clicked link, or leave an untracked forward.
-        if (requireReady && error instanceof SshCommandInterrupted) await cancel().catch(() => undefined);
+        if (error instanceof SshCommandInterrupted) await cancel().catch(() => undefined);
         else rmSync(socket, { force: true });
         throw error;
       }
@@ -557,14 +561,17 @@ export class SshConnection {
       try { relay = await relayToSocket(bind, socket); }
       catch (error) { await cancel().catch(() => undefined); throw error; }
       let open = true;
-      const stop = () => { open = false; relay.stop(); };
+      const stop = () => {
+        if (!open) return;
+        open = false;
+        this.closers.delete(stop);
+        relay.stop();
+      };
       this.whenClosed(stop);
       return {
         port: relay.port,
         listening: () => open && this.connected(),
         close: async () => {
-          if (!open) return;
-          this.closers.delete(stop);
           stop();
           await cancel();
         },
