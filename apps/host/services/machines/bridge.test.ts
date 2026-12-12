@@ -302,7 +302,7 @@ describe("the bridges' folders", () => {
     return descriptor({ pid: older.pid, birth: reading.birth });
   };
 
-  it.skipIf(process.platform === "win32")("takes an old entry that is a link for none, replacing the link and leaving what it points to", () => {
+  it("takes an old entry that is a link for none, replacing the link and leaving what it points to", () => {
     const { path: strict, legacyPath } = paths();
     mkdirSync(dirname(strict), { recursive: true });
     mkdirSync(dirname(legacyPath), { recursive: true });

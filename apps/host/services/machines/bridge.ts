@@ -303,15 +303,21 @@ const ENTRY_MAX = 16 * 1024;
  * A registration as this bridge reads it, in ~/.ovis/bridges and in the folder older releases used alike: opened once, no
  * link followed and no FIFO waited on (O_NOFOLLOW, O_NONBLOCK where the platform has them), a regular file by that open,
  * read through it, 16 KiB at most. Anything else (a link, a FIFO or device, a folder, one too large, one gone) is none: no
- * live bridge, and nothing close() removes.
+ * live bridge, and nothing close() removes. Windows has no O_NOFOLLOW: there the entry must be no link before the open,
+ * and the file opened the very one seen then (its device and inode).
  */
 function readDescriptor(path: string): { id: string; text: string } | null {
+  let seen: ReturnType<typeof lstatSync> | undefined;
+  if (process.platform === "win32") {
+    try { seen = lstatSync(path); } catch { return null; }
+    if (seen.isSymbolicLink() || !seen.isFile()) return null;
+  }
   let fd: number;
   try { fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); }
   catch { return null; }
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > ENTRY_MAX) return null;
+    if (!stat.isFile() || stat.size > ENTRY_MAX || (seen !== undefined && (stat.dev !== seen.dev || stat.ino !== seen.ino))) return null;
     const bytes = Buffer.alloc(ENTRY_MAX + 1);
     const read = readSync(fd, bytes, 0, bytes.length, 0);
     if (read > ENTRY_MAX) return null;
