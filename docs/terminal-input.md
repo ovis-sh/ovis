@@ -202,6 +202,12 @@ may start at, whatever stream it comes on; a reconnect is a new connection with 
 Ovis write is still held at the gate while the lease holds (and the fence covers a predecessor's grants). This amends the design's rule that any `foreign` or
 `unknown` frame ends a line, which would end every line at its own first echo.
 
+One residual remains in the paint mark. The attach batch's delivery deadline (`ATTACH_BATCH_MAX_MS`,
+`apps/host/core/attach-batch.ts`) can end the first paint before hc's `PAINT_END`, so history delayed past it goes out
+unmarked and reads as live output, and a bracketed-paste-on inside it can count as a live prompt. That affects only
+what is drawn and doesn't bypass the first-key witness. Fixing it changes the pinned `AttachBatch`, so it is a gate for
+turning prediction on by default and needs the owner's approval for that pin then.
+
 The guarantee lives at the write gate, the ledger's hand-off. A sink gets its admission from the hand-off before its
 bytes go (`enter` now, or `admit`, which waits), and only that admission records the write in the ledger. While a
 lease is held, any other writer's hand-off (another connection's typing and its terminal's replies, composer, pending,
