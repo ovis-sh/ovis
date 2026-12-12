@@ -590,6 +590,19 @@ describe("installing Ovis on a PC over SSH", () => {
     expect(pc.connects).toEqual([]);
   });
 
+  for (const mode of ["restart", "replace"] as const) it(`refuses a herdr-core ${mode} whose server is gone while an Ovis found only in the old folder runs on herdr's default socket, restarting nothing`, async () => {
+    const socket = "/home/fx/.local/state/ovis/herdr-core.sock";
+    // the Ovis on herdr's default socket is known from the folder older releases used alone, run by the launcher a
+    // restart would ask to restart
+    const pc = fixture({ descriptors: [{ ...descriptor(4242), socket_path: socket }], legacy: [descriptor(4300)], launcher: "systemd", restoreOff: true, ovisSocket: socket });
+    pc.alive.delete(4242);
+    const job = await pc.settled(pc.installer.start({ target, machine_id: "pc-1", plan: { mode, pid: 4242, socket } }));
+    expect(job).toMatchObject({ phase: "failed", error_code: "changed" });
+    expect(pc.commands.filter((command) => /systemctl --user (re)?start|kill -TERM/.test(command))).toEqual([]);
+    expect(installs(pc.commands)).toEqual([]);
+    expect([pc.alive.has(4300), pc.connects]).toEqual([true, []]);
+  });
+
   it("refuses to replace a herdr-core Ovis started by hand before stopping anything, through the card's install", async () => {
     const socket = "/home/fx/.local/state/ovis/herdr-core.sock";
     const token = "a".repeat(64);

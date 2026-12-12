@@ -429,7 +429,9 @@ export class PcInstaller {
         // still runs an Ovis server: a pid reused by another program since is never signalled
         const shown = owned.find((d) => d.pid === plan.pid && !d.managed_remote && (plan.token === undefined || d.token === plan.token));
         let besideDefault = false;
-        if (core) for (const d of registered) if (!d.legacy && d.socket_path === inspection.expectedSocket && Number.isSafeInteger(d.pid) && d.pid > 0 && await posixHost.alive(ssh, d.pid)) besideDefault = true;
+        // any live Ovis on herdr's default socket, one known from the old folder alone too: it only refuses the plan, which
+        // stops nothing; left out, a gone herdr-core server would have its launcher restarted, which may run that one
+        if (core) for (const d of registered) if (d.socket_path === inspection.expectedSocket && Number.isSafeInteger(d.pid) && d.pid > 0 && await posixHost.alive(ssh, d.pid)) besideDefault = true;
         gone = !shown && owned.length === 0 && !besideDefault;
         // which process it is (when it started, whose it is), read on both sides of its command line: the copy and the stop
         // below go ahead only while it is still this one, never a process that took its pid since
