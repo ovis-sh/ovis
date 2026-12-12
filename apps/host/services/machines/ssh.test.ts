@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,9 +68,10 @@ if [ -n "$tunnel" ]; then
   [ -n "$verbose" ] && [ -n "$FAKE_JUMP" ] && printf 'debug1: Entering interactive session.\r\n' >&2
   # a ProxyCommand child that outlives ssh and keeps its stderr open
   if [ -n "$FAKE_HOLDER_WRITES" ]; then
-    # holds stderr until told, then writes a line there and records whether anything still reads it; the write is a
-    # process of its own (env), since a shell's builtin printf (bash on macOS) keeps what it could not write and flushes it later
-    ( trap '' PIPE; read -r _ < "$FAKE_DIR/holder-go"; if env printf 'late\n' >&2; then result=ok; else result=failed; fi; echo "$result" > "$FAKE_DIR/holder-wrote.tmp"; mv "$FAKE_DIR/holder-wrote.tmp" "$FAKE_DIR/holder-wrote" ) &
+    # holds stderr until told, then writes a line there, records whether anything still reads it and holds on until told
+    # again; the write is a process of its own (env), since a shell's builtin printf (bash on macOS) keeps what it could not
+    # write and flushes it later
+    ( trap '' PIPE; read -r _ < "$FAKE_DIR/holder-go"; if env printf 'late\n' >&2; then result=ok; else result=failed; fi; echo "$result" > "$FAKE_DIR/holder-wrote.tmp"; mv "$FAKE_DIR/holder-wrote.tmp" "$FAKE_DIR/holder-wrote"; read -r _ < "$FAKE_DIR/holder-go" ) &
     echo $! > "$FAKE_DIR/holder.pid"
   elif [ -n "$FAKE_HOLD_STDERR" ]; then sleep 600 & echo $! > "$FAKE_DIR/holder.pid"; fi
   [ -n "$FAKE_AUTH_GATE" ] && read -r _ < "$FAKE_AUTH_GATE"
@@ -395,8 +396,8 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       expect(await (await fetch(`http://127.0.0.1:${forward.port}/`)).text()).toBe("through");
     });
 
-    // what ssh said is read after it exited, but a child of ssh may hold its stderr open: close() still ends the opening,
-    // and lets go of that stderr while the child still holds it
+    // what ssh said is read after it exited, but a child of ssh may hold its stderr open: close() still ends the opening and
+    // stops reading that stderr. Bun on Linux closes its read end at once; on macOS it stays open until the child exits.
     it("ends an opening at once when the connection closes while it reads the words of an ssh that exited, and lets go of them", async () => {
       const { root, ssh, ask } = fixture({ FAKE_HOLDER_WRITES: "1" });
       await ssh.start(ask("unused"));
@@ -410,6 +411,32 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       };
       cleanups.push(() => { const pid = holderPid(); if (pid !== null) try { process.kill(pid); } catch {} });
       cleanups.push(squatReleasedPorts(() => {}, true));
+      // the forward's ssh stderr, handed on through a stream that sees its cancel and counts what is read after the opening settled
+      const spawn = Bun.spawn;
+      let opens = 0, settled = false, cancelled = false, readAfter = 0;
+      const spy = spyOn(Bun, "spawn").mockImplementation(((cmd: string[], options: object) => {
+        const proc = spawn(cmd, options);
+        if (!cmd.includes("ExitOnForwardFailure=yes")) return proc;
+        opens++;
+        const source = (proc.stderr as ReadableStream<Uint8Array>).getReader();
+        const stderr = new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            const { done, value } = await source.read();
+            if (settled) readAfter += value?.length ?? 0;
+            if (done) controller.close(); else controller.enqueue(value);
+          },
+          cancel: (reason) => { cancelled = true; return source.cancel(reason); },
+        });
+        return new Proxy(proc, { get: (target, key) => { if (key === "stderr") return stderr; const value: unknown = Reflect.get(target, key); return typeof value === "function" ? value.bind(target) : value; } });
+      }) as unknown as typeof Bun.spawn);
+      cleanups.push(() => spy.mockRestore());
+      // the read end of the pipe a process writes its stderr to, and whether this process still holds it
+      const stderrPipe = async (pid: number): Promise<string> => process.platform === "darwin"
+        ? /^n->(0x[0-9a-f]+)$/m.exec(await Bun.$`lsof -a -p ${pid} -d 2 -F n`.text())![1]!
+        : readlinkSync(`/proc/${pid}/fd/2`);
+      const holds = async (end: string): Promise<boolean> => process.platform === "darwin"
+        ? (await Bun.$`lsof -a -p ${process.pid} -F d`.nothrow().text()).split("\n").includes(`d${end}`)
+        : readdirSync("/proc/self/fd").some((fd) => { try { return readlinkSync(`/proc/self/fd/${fd}`) === end; } catch { return false; } });
       const answers = (port: number) => Bun.connect({ hostname: "127.0.0.1", port, socket: { open(socket) { socket.end(); }, data() {} } }).then(() => true, () => false);
       const inner = ssh as unknown as { probe: (port: number) => Promise<boolean>; tunnels: Set<{ exited: Promise<number> }> };
       let first = true;
@@ -423,11 +450,30 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
         return answered;
       };
       await expect(ssh.forward(7317)).rejects.toThrow("Connection cancelled");
-      // the holder, still alive, writes to that stderr: nothing reads it any more
-      expect(holderPid()).not.toBeNull();
+      settled = true;
+      // every platform: that stderr's reader was cancelled, and no other attempt started on it
+      expect(cancelled).toBe(true);
+      expect(opens).toBe(1);
+      const holder = holderPid();
+      expect(holder).not.toBeNull();
+      const end = await stderrPipe(holder!);
+      // the holder, still alive, writes to that stderr
       await writeFile(join(root, "holder-go"), "\n");
       await wrote.promise;
-      expect(readFileSync(join(root, "holder-wrote"), "utf8").trim()).toBe("failed");
+      const result = readFileSync(join(root, "holder-wrote"), "utf8").trim();
+      if (process.platform === "darwin") {
+        // Bun on macOS keeps the read end open while its writer lives: the line is written, and stays unread
+        expect(result).toBe("ok");
+        expect(await holds(end)).toBe(true);
+      } else {
+        expect(result).toBe("failed");
+        expect(await holds(end)).toBe(false);
+      }
+      // once the holder exits, the read end is gone everywhere, and nothing was read after the opening settled
+      await writeFile(join(root, "holder-go"), "\n");
+      const deadline = Date.now() + 3_000;
+      while (await holds(end)) if (Date.now() > deadline) throw new Error("the read end outlived its writer");
+      expect(readAfter).toBe(0);
     }, 5_000);
 
     it("tries once when ssh's words only quote the port being taken and then fail another way", async () => {
