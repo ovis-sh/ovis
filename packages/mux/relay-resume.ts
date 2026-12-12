@@ -74,8 +74,11 @@ const answered = (lane: LaneReport): boolean => lane.end.kind === "answered" || 
 const opened = (report: AttemptReport): boolean => report.lanes.some((lane) => lane.route === "direct" && lane.direct === "open");
 /** A lane the PC heard on: its answer, its refusal, or a direct carrier's `assigned`. */
 const reachedPc = (lane: LaneReport): boolean => answered(lane) || lane.end.kind === "refused" || lane.route === "direct" && lane.direct === "open";
-/** Every lane that reached the PC got 4011, and one did: the PC knows no such session. A lane that never reached it says nothing. */
-const unknownSession = (report: AttemptReport): boolean => {
+/**
+ * Every lane that reached the PC got 4011, and one did: the PC knows no such session, and step 1 gives the hello. A lane
+ * that never reached it says nothing. The transport's pause after an attempt that reached nothing is skipped only for this.
+ */
+export const unknownSession = (report: AttemptReport): boolean => {
   const reached = report.lanes.filter(reachedPc);
   return reached.length > 0 && reached.every((lane) => lane.end.kind === "refused" && lane.end.code === RESUME_UNKNOWN_SESSION);
 };

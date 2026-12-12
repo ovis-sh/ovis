@@ -6,7 +6,7 @@ import { isOfferDirectCarrier } from "../../../../../packages/mux/relay-offer.ts
 import type { RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
 import type { ResumeNotice, Transport } from "../transport.ts";
 import { CarrierDownError } from "../transport.ts";
-import { attemptReached, nextResumeStep } from "../../../../../packages/mux/relay-resume.ts";
+import { attemptReached, nextResumeStep, unknownSession } from "../../../../../packages/mux/relay-resume.ts";
 import type { AttemptReport, ClientResumeAttempt, SuspensionUse } from "../../../../../packages/mux/relay-resume.ts";
 import { t } from "../i18n.ts";
 import { openRelayChannel, RelayNewSessionsRefusedError, RelayOverCapError, RelayPcOfflineError, SecurityOfferChangedError, UnsafeRelayDestinationError } from "./channel.ts";
@@ -1018,10 +1018,10 @@ export class RelayTransport implements Transport {
         if (attemptReached(report)) this.unreachedNow(undefined);
         else if (report.kind === "every") this.unreachedNow("relay");
       }
-      // a miss goes on at once, and so does an attempt a lane was refused in (something answered there) or the recovery
-      // attempt (the rule says hello next); an attempt on every lane whose lanes found nothing waits the usual pause
-      // (DESIGN 2.5 "What is counted")
-      if (report.kind === "every" && !attemptReached(report) && !report.lanes.some((lane) => lane.end.kind === "refused")) await this.pause(core.clock, (core.lostAt ?? now) + core.windowMs);
+      // a miss goes on at once, and so do the recovery attempt and a 4011 the rule's step 1 takes (both say hello next); an
+      // attempt on every lane that reached nothing waits the usual pause, a refusal with no other word included (DESIGN 2.5
+      // "What is counted"): a refusal proves nothing of who sent it, and going on at once could repeat at one clock reading
+      if (report.kind === "every" && !attemptReached(report) && !unknownSession(report)) await this.pause(core.clock, (core.lostAt ?? now) + core.windowMs);
     }
   }
 

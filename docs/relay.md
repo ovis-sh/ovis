@@ -1056,7 +1056,10 @@ direct carriers alone. It follows the first miss in which a direct socket opened
 that cut a direct lane still opening, and it's the suspension's last attempt. A single `4011` ends
 only its lane; the phone goes to a full handshake at once when every lane of an attempt that reached
 the PC got `4011`, and at least one did. A lane that never reached it, such as a direct socket that
-failed, says nothing about the session.
+failed, says nothing about the session. A lane that reached the PC is one with its answer, its
+refusal or a direct carrier's `assigned`; a relay's word that the PC is there doesn't count for this.
+An attempt that reached nothing waits the usual pause before the next one, even when a lane got a
+refusal (a refusal carries no proof of who sent it); only the hello this rule gives comes at once.
 The wait before the recovery attempt is up to 5 s per missed attempt, so up to 10 s of attempt
 budgets when a direct socket first opens in the second miss, or when a direct open was cut twice.
 That's a latency, not a bound on the
