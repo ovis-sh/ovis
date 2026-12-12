@@ -64,11 +64,13 @@ export function socketCall(socketPath: string, id: string, method: string, param
   let handedOver: (() => void) | undefined;
   let admission: Admission | undefined;
 
-  const finish = (fn: () => void) => {
+  /** `answered`: herdr's own answer settled it; anything else after the whole request went leaves its outcome unknown */
+  const finish = (fn: () => void, answered = false) => {
     if (settled) return;
     settled = true;
+    const lost = handedOver !== undefined && !answered;
     handedOver?.();
-    admission?.leave();
+    if (lost) admission?.unsure(); else admission?.leave();
     if (timer) clearTimeout(timer);
     try {
       socket?.end();
@@ -99,8 +101,8 @@ export function socketCall(socketPath: string, id: string, method: string, param
     }
     const reply = readReply(frame, id);
     if (typeof reply === "string") invalid(reply, bytes);
-    else if ("error" in reply) finish(() => reject(new HerdrError(reply.error.code, reply.error.message, true)));
-    else finish(() => resolve(reply.result));
+    else if ("error" in reply) finish(() => reject(new HerdrError(reply.error.code, reply.error.message, true)), true);
+    else finish(() => resolve(reply.result), true);
   };
 
   const limit = LARGE_REPLY_METHODS.has(method) ? LARGE_REPLY_BYTES : LINE_BYTES;

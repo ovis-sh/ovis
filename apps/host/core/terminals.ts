@@ -285,6 +285,8 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     fit.epoch++;
     const valid = () => attachments.get(pane) === a && fit.lease === lease && a.clients.has(owner)
       && owner.data.attached.get(pane) === claim && !claim.keepSize && !connectionOf(owner).closing && connectionOf(owner).mode === "interact";
+    // every member's input is taken back while the fit opens: a typing lease on the pane ends with it
+    typingLeases.endPane(pane);
     for (const member of a.clients) {
       holdPending(member, pane);
       if (connectionOf(member).mode !== "interact") continue;

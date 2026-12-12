@@ -221,8 +221,26 @@ export async function wireCall(served: Served, id: string, method: string, param
     // handed over
     if (performance.now() >= deadline) throw timeout;
     if (registrationAt(served.address) !== served.registration) throw new HerdrError("connect_failed", `cannot reach herdr at ${served.address}: it is no longer served`);
+    const refused = () => new HerdrError("cancelled", `herdr ${method} was not sent: the sender may no longer send`);
+    // the sender asked again once the pane's write gate admits it: a wait there (another's typing lease) can outlast
+    // the authority it had above, a card's question ending meanwhile
+    const asked = handOff === undefined || (!guard && !confirm) ? handOff : {
+      enter: () => {
+        const admission = handOff.enter();
+        if (admission !== null && guard && !guard()) { admission.leave(); throw refused(); }
+        return admission;
+      },
+      admit: async () => {
+        const admission = await handOff.admit();
+        let still = false;
+        try { still = (confirm ? await Promise.race([confirm(), timedOut]) : true) && (!guard || guard()); }
+        finally { if (!still) admission.leave(); }
+        if (!still) throw refused();
+        return admission;
+      },
+    };
     let reply: WireReply;
-    try { reply = await Promise.race([served.wire.call(method, handed, handOff), timedOut]); }
+    try { reply = await Promise.race([served.wire.call(method, handed, asked), timedOut]); }
     catch (error) { throw ours(error); }
     const limit = LARGE_REPLY_METHODS.has(method) ? LARGE_REPLY_BYTES : LINE_BYTES;
     const answer = lineOf("error" in reply ? { id, error: { code: String(reply.error.code), message: String(reply.error.message) } } : { id, result: reply.result });

@@ -10,10 +10,12 @@ const named = (message: { pane_id?: unknown; seq?: unknown }, seq: boolean): boo
 
 /**
  * The typing lease's frames (feature `typing-lease`, apps/host/terminal/typing-lease.ts). A lease goes only to a
- * connection that may type into the pane through an attach it is a ready member of; it ends when that stops
- * (terminals.ts `detach`, server-core's role and close).
+ * connection that may type into the pane through an attach it is a ready member of, and only while `authority` says
+ * this server is the one Ovis writing into its runtime (it holds its herdr-core's lock, S3): another Ovis on the same
+ * runtime would write past this gate. It ends when that stops (terminals.ts `detach`, server-core's role and close).
  */
-export function createLeaseFrames({ clients, sight, mayType }: {
+export function createLeaseFrames({ authority, clients, sight, mayType }: {
+  authority: () => boolean;
   clients: Set<Client>;
   sight: (client: Client, paneId: string) => TerminalSighting;
   mayType: (client: Client) => boolean;
@@ -22,7 +24,7 @@ export function createLeaseFrames({ clients, sight, mayType }: {
     "lease-request"(client: Client, message: Frame<"lease-request">): void {
       if (!named(message, false)) { send(client, { type: "error", code: "invalid_lease", message: "pane_id must be a pane's id" }); return; }
       const facts = sight(client, message.pane_id).facts();
-      if (connectionOf(client).mode === "observe" || !mayType(client) || !facts.member || !facts.ready || facts.held) {
+      if (!authority() || connectionOf(client).mode === "observe" || !mayType(client) || !facts.member || !facts.ready || facts.held) {
         send(client, { type: "lease-end", pane_id: message.pane_id, reason: "refused" });
         return;
       }

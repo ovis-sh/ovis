@@ -21,7 +21,7 @@ import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 import { opencodeRootSessions, opencodeSessionsTitled } from "../agents/opencode/opencode.ts";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
 import { DRAFT_HOLD_MS, paintedScreen } from "./core-wire-parts.ts";
-import { inputLedger, ovisWriter, typingOf } from "../terminal/input-ledger.ts";
+import { inputLedger, ovisWriter, sendKeys, sendText, typingOf } from "../terminal/input-ledger.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
 import { testGitEnv } from "../../../scripts/test-git.ts";
 
@@ -3236,18 +3236,107 @@ describe("herdr-core adapter, the typing lease's write gate", () => {
     });
     return { revoked: revoked.promise, ack: () => typingLeases.ack("t1", "holder", seq) };
   };
-  afterEach(() => typingLeases.leave("holder"));
+  const herdrSocket = process.env["HERDR_SOCKET"];
+  afterEach(() => {
+    for (const connection of ["holder", "other"]) typingLeases.leave(connection);
+    typingLeases.fresh("t1");
+    if (herdrSocket === undefined) delete process.env["HERDR_SOCKET"]; else process.env["HERDR_SOCKET"] = herdrSocket;
+  });
+  /** The adapter as the server's own writers reach it: the ledger's sendText and sendKeys, through herdr's client to HERDR_SOCKET. */
+  const served = async (...args: Parameters<typeof setup>) => {
+    const core = await setup(...args);
+    process.env["HERDR_SOCKET"] = core.socket;
+    return core;
+  };
+  const keysSent = (cores: { calls: { method: string }[] }[]) => cores.flatMap((core) => core.calls).filter((call) => call.method === "terminal.keys").length;
 
-  it("types no foreign byte into hc before the holder acks, then types it once", async () => {
-    const { socket, cores } = await setup([terminal("t1")]);
+  it("types no foreign byte into hc before the holder acks, then types it once, through the ledger's own sendText (#10)", async () => {
+    const { cores } = await served([terminal("t1")]);
     const lease = holding();
-    const sending = paneSendText("t1", "x", socket, undefined, undefined, undefined, inputLedger.handOff("t1", ovisWriter("http")));
+    const sending = sendText(ovisWriter("http"), "t1", "x");
     await lease.revoked;
     expect(cores.flatMap((core) => core.typed)).toEqual([]);
     expect(cores.flatMap((core) => core.calls).some((call) => call.method === "terminal.attach")).toBe(false);
     lease.ack();
     await sending;
     expect(cores[0]!.typed.map((write) => write.text)).toEqual(["x"]);
+  });
+
+  it("hands hc no named key before the holder acks and exactly one after, through the ledger's own sendKeys (#10)", async () => {
+    const { cores } = await served([terminal("t1")]);
+    const lease = holding();
+    const pressing = sendKeys(ovisWriter("card"), "t1", ["Escape"]);
+    await lease.revoked;
+    expect(keysSent(cores)).toBe(0);
+    lease.ack();
+    await pressing;
+    expect(keysSent(cores)).toBe(1);
+  });
+
+  it("grants no other connection while the holder's own typing waits for hc's attach, and types it once that opens (#1)", async () => {
+    const asked = Promise.withResolvers<void>();
+    const opened = Promise.withResolvers<void>();
+    const { cores } = await served([terminal("t1")], {
+      "terminal.attach": () => { asked.resolve(); return opened.promise.then(() => ({ channel: cores.at(-1)!.channel(), terminal: terminal("t1") })); },
+    });
+    let seq = 0;
+    typingLeases.request("t1", "holder", (frame) => { if (frame.type === "lease-grant") seq = frame.seq; });
+    const typing = sendText(typingOf("holder"), "t1", "own");
+    await asked.promise;
+    typingLeases.release("t1", "holder", seq);
+    const told: string[] = [];
+    typingLeases.request("t1", "other", (frame) => told.push(frame.type));
+    expect(told).toEqual(["lease-end"]);
+    opened.resolve();
+    await typing;
+    expect(cores[0]!.typed.map((write) => write.text)).toEqual(["own"]);
+    typingLeases.request("t1", "other", (frame) => told.push(frame.type));
+    expect(told).toEqual(["lease-end", "lease-grant"]);
+  });
+
+  for (const run of ["typed", "named"] as const) {
+    it(`hands no ${run} key of a card that went stale while the revoke was out, and says cancelled (#4)`, async () => {
+      const { socket, cores } = await setup([terminal("t1")]);
+      const lease = holding();
+      let live = true;
+      const keys = run === "typed" ? ["y"] : ["Escape"];
+      const pressing = paneSendKeys("t1", keys, socket, () => live, undefined, true, inputLedger.handOff("t1", ovisWriter("card")))
+        .then(() => null, (error: unknown) => (error instanceof HerdrError ? error.code : String(error)));
+      await lease.revoked;
+      live = false;
+      lease.ack();
+      expect(await pressing).toBe("cancelled");
+      expect([cores.flatMap((core) => core.typed), keysSent(cores)]).toEqual([[], 0]);
+    });
+  }
+
+  it("asks a card's confirmation again after the revoke: one refused then types nothing (#4)", async () => {
+    const { socket, cores } = await setup([terminal("t1")]);
+    const lease = holding();
+    let answers = 0;
+    const confirm = async () => ++answers === 1;
+    const sending = paneSendText("t1", "2", socket, undefined, confirm, true, inputLedger.handOff("t1", ovisWriter("card")))
+      .then(() => null, (error: unknown) => (error instanceof HerdrError ? error.code : String(error)));
+    await lease.revoked;
+    lease.ack();
+    expect(await sending).toBe("cancelled");
+    expect([answers, cores.flatMap((core) => core.typed)]).toEqual([2, []]);
+  });
+
+  it("grants no lease on a pane whose named key hc was given and the line then lost, until its attach is fresh (#3)", async () => {
+    const pressed = Promise.withResolvers<void>();
+    const { socket, cores } = await setup([terminal("t1")], { "terminal.keys": () => { pressed.resolve(); return new Promise(() => {}); } });
+    const pressing = paneSendKeys("t1", ["Escape"], socket, undefined, undefined, undefined, inputLedger.handOff("t1", ovisWriter("card")))
+      .then(() => null, () => "lost");
+    await pressed.promise;
+    cores[0]!.kill();
+    expect(await pressing).toBe("lost");
+    const told: string[] = [];
+    typingLeases.request("t1", "other", (frame) => told.push(frame.type));
+    expect(told).toEqual(["lease-end"]);
+    typingLeases.fresh("t1");
+    typingLeases.request("t1", "other", (frame) => told.push(frame.type));
+    expect(told).toEqual(["lease-end", "lease-grant"]);
   });
 
   it("hands hc no prompt before the holder acks", async () => {

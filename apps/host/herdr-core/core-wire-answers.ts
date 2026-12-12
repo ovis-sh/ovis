@@ -13,7 +13,7 @@ import { isRecord } from "../../../packages/hc/record.ts";
 import { agentInfoOf, agyPlanReview, coreHost, type FirstTurn, type SessionOf, type HcTerminal, hcKeyName, HERDR_PROTOCOL, keyBytes, LAYOUT_DOC, OTHER_WORKSPACE_ID, processInfoOf, runsCommandString, SPACE_LABEL, TAB_LABEL, WORKSPACE_NAME_LABEL } from "../../../packages/hc/snapshot.ts";
 import { restoreScreenSupported } from "./restore-screen.ts";
 import { AdapterError } from "../../../packages/hc/errors.ts";
-import { type HandOff, handOverAs, handOverHeld, UNNAMED } from "../herdr/channel.ts";
+import { type HandOff, handOverAs, handOverHeld, HerdrError, UNNAMED } from "../herdr/channel.ts";
 import { layoutCalls, LayoutStore, moveBesideEdit, newLayoutId, ownsLayout, ratioEdit, readCore, RESIZE_STEP, resizeEdit, swapEdit, zoomEdit } from "../../../packages/hc/layout-ops.ts";
 import { checkoutHolding, defaultCheckoutPath, factsOf, git, gitDirIdentity, labeledWorktree, realPath, type Checkout, type Repository, repositoryOf, type RepositoryReads, WORKTREE_LABEL, WorktreeError, worktreeFolder, worktreeLabel } from "../../../packages/hc/worktrees.ts";
 import type { PaneInfo, SessionSnapshot, WorkspaceWorktreeInfo } from "../../../packages/protocol/runtime-api.ts";
@@ -23,6 +23,12 @@ import { AGENT_COMMANDS, AGENT_START_MS, alternateScreenAt, CHECKOUT_FACTS_MS, C
 import type { AdapterOptions } from "./core-wire.ts";
 
 interface Request { method: string; params: Record<string, unknown>; handOff?: HandOff | undefined }
+
+/**
+ * Whether a failed hc request leaves what it asked hc to type unknown: the line ended or the request timed out here
+ * after it was sent. hc's own answer (HcReplyError), its cancel included, and a cancel before sending are known.
+ */
+const lostAtHc = (error: unknown): boolean => error instanceof HcError && !(error instanceof HcReplyError) && error.kind !== "cancelled";
 type Reply = { result: unknown } | { error: { code: string; message: string } };
 
 export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (live: ReadonlySet<string>) => void, options: AdapterOptions, layoutChanged: () => void, places: PanePlaces, sessionOf?: SessionOf): (request: Request) => Promise<Reply> {
@@ -215,6 +221,8 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
    */
   const type = async (paneId: string, bytes: string, hand: HandOff, automatic = false): Promise<void> => {
     const admission = await hand.admit();
+    let lost = false;
+    let handed = false;
     try {
       const record = await terminal(paneId);
       const { result, channel } = await hc.open("terminal.attach", { terminal: paneId, cols: record.cols, rows: record.rows }, { onData: () => {}, onClose: () => {} });
@@ -222,8 +230,15 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       const now = result.terminal;
       if (now && (now.cols !== record.cols || now.rows !== record.rows)) channel.resize(now.cols, now.rows);
       handOverAs(admission, () => automatic ? channel.writeAutomatic(bytes) : channel.write(bytes));
+      handed = true;
       await channel.close();
-    } finally { admission.leave(); }
+    } catch (error) {
+      // the bytes went and the line was lost before hc took the close behind them: they may still be typed
+      lost = handed && lostAtHc(error);
+      throw error;
+    } finally {
+      if (lost) admission.unsure(); else admission.leave();
+    }
   };
 
   /**
@@ -550,7 +565,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         const sendRun = async () => {
           if (typed) { await type(paneId, typed, hand, params["automatic"] === true); typed = ""; }
           // hc holds a named key until nobody has typed for a moment (#6311): held until it answers
-          if (named.length > 0) { await handOverHeld(hand, () => hc.call("terminal.keys", { terminal: paneId, keys: named })); named = []; }
+          if (named.length > 0) { await handOverHeld(hand, () => hc.call("terminal.keys", { terminal: paneId, keys: named }), lostAtHc); named = []; }
         };
         for (const key of keys) {
           const bytes = keyBytes(key);
@@ -577,7 +592,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         const draftHeld = new AbortController();
         const asked = setTimeout(() => draftHeld.abort(), DRAFT_HOLD_MS);
         try {
-          await handOverHeld(hand, () => hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, 30_000, draftHeld.signal));
+          await handOverHeld(hand, () => hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, 30_000, draftHeld.signal), lostAtHc);
         } catch (error) {
           if (error instanceof HcReplyError && error.kind === "cancelled") throw new AdapterError("input_draft", AGENT_INPUT_DRAFT_MESSAGE);
           throw error;
@@ -833,7 +848,8 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     try {
       return { result: await method(request.params, request.handOff ?? UNNAMED) };
     } catch (error) {
-      if (error instanceof AdapterError || error instanceof WorktreeError) return { error: { code: error.code, message: error.message } };
+      // a HerdrError is the caller's own refusal at the write gate (a card no longer asking, wire.ts): its code as it is
+      if (error instanceof AdapterError || error instanceof WorktreeError || error instanceof HerdrError) return { error: { code: error.code, message: error.message } };
       if (error instanceof HcError) return { error: { code: herdrCode(error, "pane_not_found"), message: error.message } };
       // what failed is the server's own business: its log has it, the caller a plain reason
       console.error(`herdr-core adapter: ${request.method} failed:`, error);

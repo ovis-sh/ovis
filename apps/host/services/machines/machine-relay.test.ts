@@ -369,6 +369,40 @@ describe("MachineRelay input-ledger hop rule", () => {
   });
 });
 
+describe("MachineRelay typing-lease frames", () => {
+  test("gives every lease the PC behind it granted through this hop back to it when its browser goes away, not one it ended (#7)", async () => {
+    const released: unknown[] = [];
+    const gotBoth = Promise.withResolvers<void>();
+    const upstream = Bun.serve({
+      port: 0, hostname: "127.0.0.1",
+      fetch(request, server) { return server.upgrade(request) ? undefined : new Response("no", { status: 400 }); },
+      websocket: {
+        open(socket) {
+          socket.send(JSON.stringify({ type: "lease-grant", pane_id: "p", seq: 4, ttl_ms: 1_500 }));
+          socket.send(JSON.stringify({ type: "lease-grant", pane_id: "q", seq: 5, ttl_ms: 1_500 }));
+          socket.send(JSON.stringify({ type: "lease-end", pane_id: "q", seq: 5, reason: "expired" }));
+        },
+        message(_socket, raw) { released.push(JSON.parse(String(raw))); gotBoth.resolve(); },
+      },
+    });
+    const manager = { endpoint: () => ({ url: `http://127.0.0.1:${upstream.port}`, token: "test" }), trackTerminal: () => () => {} } as unknown as MachineManager;
+    const relay = new MachineRelay(manager, "pc", false, (read: SessionSnapshot) => read);
+    const told: string[] = [];
+    const allTold = Promise.withResolvers<void>();
+    try {
+      await relay.ready;
+      relay.bind({ getBufferedAmount: () => 0, send: (sent: string) => { told.push(sent); if (told.length === 3) allTold.resolve(); return sent.length; }, close: () => {} });
+      await allTold.promise;
+      relay.releaseLeases();
+      await gotBoth.promise;
+      expect(released).toEqual([{ type: "lease-release", pane_id: "p", seq: 4 }]);
+    } finally {
+      relay.close();
+      await upstream.stop(true);
+    }
+  });
+});
+
 describe("MachineRelay typing-lease hop rule", () => {
   test("new forwarder, new PC: the lease reaches the browser, and each feature counts its own marks", async () => {
     expect(await readThrough(newForwarder, ["input-ledger", "typing-lease"], "typing-lease")).toEqual({ features: true, snapshot: true });

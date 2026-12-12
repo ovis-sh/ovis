@@ -125,7 +125,7 @@ export class InputLedger {
    * its bytes reach the pane's owner.
    */
   handOff(paneId: string, writer: Writer): LedgerHandOff {
-    const admission = (pass: Pass): Admission => ({ now: () => this.record(paneId, writer), begin: () => this.begin(paneId, writer), leave: () => pass.leave() });
+    const admission = (pass: Pass): Admission => ({ now: () => this.record(paneId, writer), begin: () => this.begin(paneId, writer), leave: () => pass.leave(), unsure: () => pass.unsure() });
     return {
       paneId, writer,
       enter: () => { const pass = this.leases.enter(paneId, writer); return pass === null ? null : admission(pass); },

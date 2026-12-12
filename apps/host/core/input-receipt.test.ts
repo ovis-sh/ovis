@@ -6,6 +6,7 @@ import { KEY_SETTLE_MS, TYPED_SETTLE_MS } from "../index.ts";
 import { CoreAttachSession } from "../herdr-core/attach-session.ts";
 import { WindowsControl } from "../terminal/windows-control.ts";
 import * as paneAgent from "../panes/pane-agent.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
 
 afterEach(() => mock.restore());
 
@@ -218,4 +219,24 @@ it("answers typing written straight to the pty at once, a refusal with its code,
   notReady.inputFrames.input(notReady.phone, { type: "input", pane_id: "w:p1", text: "a", id: 2 });
   expect(notReady.typed).toEqual([]);
   expect(notReady.results()).toEqual([{ type: "input-result", id: 2, pane_id: "w:p1", ok: false, code: "input_not_ready" }]);
+});
+
+it("types the lease holder's own typing at once while another connection's typing waits for the holder to give the lease back (#8)", async () => {
+  const live = lane();
+  const pane = "w:p1";
+  const holder = live.phone.data.connectionId;
+  const revoked = Promise.withResolvers<number>();
+  typingLeases.request(pane, holder, (frame) => { if (frame.type === "lease-revoke") revoked.resolve(frame.seq); });
+  try {
+    live.inputFrames.input(live.other, { type: "input", pane_id: pane, text: "b" });
+    const seq = await revoked.promise;
+    live.inputFrames.input(live.phone, { type: "input", pane_id: pane, text: "a", id: 1 });
+    expect(live.typed).toEqual(["pty a"]);
+    expect(live.results()).toEqual([{ type: "input-result", id: 1, pane_id: pane, ok: true }]);
+    typingLeases.ack(pane, holder, seq);
+    await live.serialize(pane, () => {});
+    expect(live.typed).toEqual(["pty a", "pty b"]);
+  } finally {
+    typingLeases.leave(holder);
+  }
 });

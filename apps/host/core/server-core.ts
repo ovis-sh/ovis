@@ -4,6 +4,7 @@ import type { DeviceStore } from "../services/access/devices.ts";
 import { ping, HerdrError } from "../herdr/client.ts";
 import { windowsControlBinary } from "../terminal/windows-control.ts";
 import { capabilities } from "../runtime/capabilities.ts";
+import { heldCoreEndpoint } from "../herdr-core/runtime.ts";
 import type { PreferenceStore } from "../services/preferences.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
 import type { OmpLookups } from "../panes/prompt-askings.ts";
@@ -87,7 +88,9 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
 
   const { mayType, chatConnected, authorizeSocket, admit, setRole, watchPane, unwatchPane, killWatches, end } = createConnections({ clients, present, pending: { close: closeConnection }, devices, detachClaimed,
     dropClaims: (client) => { dropClaims(client); promptWatch.drop(client); typingLeases.leave(client.data.connectionId); } });
-  const leaseFrames = createLeaseFrames({ clients, sight, mayType: (client) => mayType(client) });
+  // the one Ovis on its runtime: this server holds its herdr-core's lock (S3). On herdr, or a core another Ovis holds, none
+  const leaseAuthority = () => heldCoreEndpoint() !== null;
+  const leaseFrames = createLeaseFrames({ authority: leaseAuthority, clients, sight, mayType: (client) => mayType(client) });
   const status = createStatusHub({ options, devices, preferences, clients, present, pending, drainPending, holdPendingPane, usage, usageLogin,
     // the messages first: the old ID's terminal closing holds what it still leases
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); } });
@@ -96,6 +99,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
   const { push, alertWebhook, clientSnapshot, passiveSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector, waitTimer, hookTurn, contextChanged } = status;
   const socketHandlers = createSocket({
     chatLeft: options.chatLeft,
+    typingLease: leaseAuthority,
     herdrFailure: options.herdrFailure,
     accountEnabled: options.accountOpensAll,
     clients, present, stopped: () => stopped, admit, setRole: (client, mode) => { setRole(client, mode); if (mode === "observe") { releaseFit(client); typingLeases.leave(client.data.connectionId); } }, watchable: () => capabilities().attach === "pty-cli", terminalHistory: () => capabilities().attach !== "pty-cli", terminalModes: () => capabilities().attach === "hc", watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime: currentHerdrLifetime, browserSnapshot, countVisit, drainOutput,

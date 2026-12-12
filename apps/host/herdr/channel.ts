@@ -138,14 +138,17 @@ export interface HandOff {
  * `now`: handed over whole at this moment (an hc channel's write, the PTY host's stdin). `begin`: handed to an owner that
  * may still hold them (hc's `terminal.send` behind a typed draft, a herdr request until it answers), ended by the
  * function it returns once the owner answered, wrote or not. `leave`: done at the gate, handed or never to be; twice is once.
+ * `unsure`: done, but whether its owner will still type the bytes is unknown (a request whose answer was lost): no
+ * prediction lease on the pane until a fresh attach of it.
  */
 export interface Admission {
   now(): void;
   begin(): () => void;
   leave(): void;
+  unsure(): void;
 }
 
-const NOBODY: Admission = { now() {}, begin: () => () => {}, leave() {} };
+const NOBODY: Admission = { now() {}, begin: () => () => {}, leave() {}, unsure() {} };
 
 /** A write whose caller named no writer (a test, a script at the PC): there is no one to tell or to gate. */
 export const UNNAMED: HandOff = { enter: () => NOBODY, admit: async () => NOBODY };
@@ -167,11 +170,21 @@ export function handOverAs<T extends boolean | void>(admission: Admission, write
   return took;
 }
 
-/** A write whose owner answers once it is done: admitted first, told as begun before the bytes go, ended when it settles. */
-export async function handOverHeld<T>(hand: HandOff, write: () => Promise<T>): Promise<T> {
+/**
+ * A write whose owner answers once it is done: admitted first, told as begun before the bytes go, ended when it settles.
+ * `unknown`: whether a failure leaves its outcome unknown (the line to its owner lost, its answer never came), not
+ * refused by the owner.
+ */
+export async function handOverHeld<T>(hand: HandOff, write: () => Promise<T>, unknown: (error: unknown) => boolean = () => false): Promise<T> {
   const admission = await hand.admit();
   const end = admission.begin();
-  try { return await write(); } finally { end(); admission.leave(); }
+  let lost = false;
+  try { return await write(); }
+  catch (error) { lost = unknown(error); throw error; }
+  finally {
+    end();
+    if (lost) admission.unsure(); else admission.leave();
+  }
 }
 
 /**

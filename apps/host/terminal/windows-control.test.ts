@@ -24,7 +24,7 @@ it("records the commands herdr took, a prefix of a write it cut short too, and n
   const told = (taken: number, open = true) => {
     let recorded = 0;
     let sent = 0;
-    const admission = { now: () => { recorded++; }, begin: () => () => {}, leave() {} };
+    const admission = { now: () => { recorded++; }, begin: () => () => {}, leave() {}, unsure() {} };
     const ok = sendCommands([{ n: 1 }, { n: 2 }, { n: 3 }], () => sent++ < taken, { enter: () => open ? admission : null, admit: async () => admission });
     return { ok, recorded, sent };
   };

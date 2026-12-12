@@ -28,6 +28,7 @@ import { accountSignInRefusal } from "../account/account-signin.ts";
 import type { ServerContext } from "../routes/dispatch.ts";
 import type { EventStreamBudget } from "../routes/machine-api.ts";
 import { VirtualSocket } from "./virtual-socket.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
 import { logAccess } from "../platform/connection-diagnostics.ts";
 import { RELAY_ORIGIN, relayClock } from "./clock.ts";
 import type { RelaySessionOptions, RelayWebSocketRequest } from "./session-options.ts";
@@ -243,7 +244,13 @@ export class RelaySession implements ResumeHost {
 
   suspend(): void {
     this.adapter.suspend();
-    for (const socket of this.sockets.values()) if (socket) socket.data.away = true;
+    for (const socket of this.sockets.values()) {
+      if (!socket) continue;
+      socket.data.away = true;
+      // a typing lease needs a holder that can hear its revoke: it ends with the carrier, and a resume asks again
+      typingLeases.leave(socket.data.connectionId);
+      socket.data.relay?.releaseLeases?.();
+    }
   }
 
   confirm(channel: SecureChannel, peerReceived: bigint, peerSubmitted: bigint): void {

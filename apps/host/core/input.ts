@@ -67,6 +67,21 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
     return run;
   }
 
+  /** Each connection's input waiting its turn on a pane: the holder of a typing lease skips the queue only while it has none. */
+  const queuedBy = new Map<string, Map<Client, number>>();
+  function queueAs<T>(client: Client, paneId: string, task: () => T | Promise<T>): Promise<T> {
+    const counts = queuedBy.get(paneId) ?? new Map<Client, number>();
+    queuedBy.set(paneId, counts);
+    counts.set(client, (counts.get(client) ?? 0) + 1);
+    const run = serialize(paneId, task);
+    void run.finally(() => {
+      const left = (counts.get(client) ?? 1) - 1;
+      if (left > 0) counts.set(client, left); else counts.delete(client);
+      if (counts.size === 0 && queuedBy.get(paneId) === counts) queuedBy.delete(paneId);
+    }).catch(() => {});
+    return run;
+  }
+
   function typedIntoPty(paneId: string, text: string): void {
     lastTyped.set(paneId, Date.now());
     if (text.endsWith("\x1b")) typedEscape.add(paneId); else typedEscape.delete(paneId);
@@ -154,9 +169,12 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
       const windowsControl = sighting.pty instanceof WindowsControl;
       const shapePaste = windowsControl && message.automatic !== true && needsMirrorPaste(message.text);
       const own = typingOf(client.data.connectionId);
+      // a typing lease's holder asked to give it back types on at once: what waits in the pane's turn is another's write
+      // waiting for that very ack. Its own input already queued keeps its place, and what follows it too
+      const holderGoesOn = typingLeases.revoking(message.pane_id, client.data.connectionId) && !queuedBy.get(message.pane_id)?.has(client);
       // straight into the attach, unless something waits its turn; typing that another connection's typing lease holds
       // back waits in the pane's turn too (typing-lease.ts), at the gate, and then goes as it would have
-      const direct = !((paneQueues.has(message.pane_id) && !reply) || stop || namedKey() !== null || shapePaste);
+      const direct = !((paneQueues.has(message.pane_id) && !reply && !holderGoesOn) || stop || namedKey() !== null || shapePaste);
       if (!direct || !typingLeases.opens(message.pane_id, own)) {
         const text = message.text;
         // a click or a wheel (a click replayed behind a held arrow) is the attach's own mouse:
@@ -173,7 +191,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         // typed into the attach it saw: one that ended meanwhile (and was attached again) takes none of it
         const roles = connectionOf(client).roles;
         const allowed = () => mayType(client) && connectionOf(client).roles === roles && typingGuards.queuedTyping(sighting.facts());
-        void serialize(message.pane_id, () => admitted(inputLedger.handOff(message.pane_id, own), async () => {
+        void queueAs(client, message.pane_id, () => admitted(inputLedger.handOff(message.pane_id, own), async () => {
           if (stop || namedKey() !== null) await settleAfterTyping(message.pane_id);
           const shaped = shapePaste ? await mirrorInput(text, () => paneAgentOf(message.pane_id)) : text;
           if (!typingGuards.queuedTyping(sighting.facts())) { inputFailed(); return; }
@@ -271,7 +289,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         if (clients.has(client)) send(client, { type: "error", code: "input_failed", message: "Terminal input could not be confirmed. Check the terminal before typing again.", pane_id: message.pane_id });
         settle(false, "input_failed");
       };
-      const run = serialize(message.pane_id, () => admitted(inputLedger.handOff(message.pane_id, typingOf(client.data.connectionId)), async () => { try {
+      const run = queueAs(client, message.pane_id, () => admitted(inputLedger.handOff(message.pane_id, typingOf(client.data.connectionId)), async () => { try {
         // A key goes through herdr's RPC, around the attach pty that typing just went into: it
         // waits for that typing as a composer message does, or it overtakes it (a lone ESC is
         // held there ~150ms). The checks below run after the wait. Keys typed into the attach need none.
@@ -440,7 +458,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
       const refuse = (code: string): void => result(false, code, code === "insert_timeout" ? "The text waited too long behind earlier input; nothing was typed"
         : code === "attach_held" ? ATTACH_HELD_MESSAGE : code === "read_only" ? "This connection may no longer type into the pane; nothing was typed"
         : "The pane's terminal changed before the text was typed; nothing was typed");
-      await serialize(message.pane_id, async () => {
+      await queueAs(client, message.pane_id, async () => {
         try {
           if (!seen.mirror) await settleAfterTyping(message.pane_id);
           let lost = standing();

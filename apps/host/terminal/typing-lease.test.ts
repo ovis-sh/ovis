@@ -2,13 +2,14 @@ import { describe, expect, test } from "bun:test";
 import type { LeaseServerFrame } from "../../../packages/protocol/typing-lease.ts";
 import { admitted, handOver, handOverHeld } from "../herdr/channel.ts";
 import { InputLedger, ovisWriter, typingOf, type Writer } from "./input-ledger.ts";
-import { LEASE_ACK_MS, LEASE_IDLE_MS, type LeaseClock, TypingLeases } from "./typing-lease.ts";
+import { LEASE_MARGIN_MS, LEASE_TTL_MS, type LeaseClock, TypingLeases } from "./typing-lease.ts";
 
 /** A clock the test moves: timers run when it passes their time, in order, also those they set. */
-function fakeClock(): { clock: LeaseClock; advance(ms: number): void } {
+function fakeClock(): { clock: LeaseClock; advance(ms: number): void; now(): number } {
   let at = 0;
   const due: { at: number; run: () => void; live: boolean }[] = [];
   return {
+    now: () => at,
     clock: { now: () => at, after: (ms, run) => { const timer = { at: at + ms, run, live: true }; due.push(timer); return () => { timer.live = false; }; } },
     advance(ms) {
       const until = at + ms;
@@ -24,11 +25,14 @@ function fakeClock(): { clock: LeaseClock; advance(ms: number): void } {
   };
 }
 
-/** Whether `promise` settled once every queued microtask ran: no timer, no sleep. */
-async function settled(promise: Promise<unknown>): Promise<boolean> {
+/** Every callback already queued (the microtasks a settled promise starts, also those they start) has run: the event loop reached its next turn. */
+const drained = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/** Whether `promise` settled by the time everything already queued ran. */
+async function settledYet(promise: Promise<unknown>): Promise<boolean> {
   let done = false;
   void promise.then(() => { done = true; }, () => { done = true; });
-  for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+  await drained();
   return done;
 }
 
@@ -47,11 +51,14 @@ function leases() {
 }
 
 const HTTP: Writer = ovisWriter("http");
+/** Past it the client's permission from a grant or renewal at time 0 has surely run out. */
+const SURELY_OVER = LEASE_TTL_MS + LEASE_MARGIN_MS;
 
 describe("TypingLeases: one holder per pane", () => {
-  test("two connections cannot both hold a pane's lease; another pane's is its own", () => {
+  test("two connections cannot both hold a pane's lease; another pane's is its own; a grant names its TTL", () => {
     const { gate, told, tell, hold } = leases();
     hold("c");
+    expect(told("c")[0]).toEqual({ type: "lease-grant", pane_id: "p", seq: 1, ttl_ms: LEASE_TTL_MS });
     gate.request("p", "d", tell("d"));
     expect(told("d")).toEqual([{ type: "lease-end", pane_id: "p", reason: "refused" }]);
     expect(hold("d", "q")).toBeGreaterThan(0);
@@ -62,32 +69,42 @@ describe("TypingLeases: one holder per pane", () => {
     const { gate, hold } = leases();
     hold("c");
     expect(gate.enter("p", typingOf("c"))).not.toBeNull();
-    expect(await settled(gate.admit("p", typingOf("c")))).toBe(true);
+    expect(await settledYet(gate.admit("p", typingOf("c")))).toBe(true);
     void gate.admit("p", HTTP);
     expect(gate.enter("p", typingOf("c"))).not.toBeNull();
-    expect(await settled(gate.admit("p", typingOf("c")))).toBe(true);
+    expect(await settledYet(gate.admit("p", typingOf("c")))).toBe(true);
   });
 
-  test("a server write is foreign to the holder too: its own composer send revokes it", async () => {
+  test("a server write is foreign to the holder too: its own composer send revokes it", () => {
     const { gate, told, hold } = leases();
     const seq = hold("c");
     expect(gate.enter("p", ovisWriter("composer", "c"))).toBeNull();
     void gate.admit("p", ovisWriter("composer", "c"));
     expect(told("c").at(-1)).toEqual({ type: "lease-revoke", pane_id: "p", seq });
   });
+
+  test("own typing is admitted at once but held: no other connection is granted until its bytes were handed (#1)", () => {
+    const { gate, told, tell, hold } = leases();
+    const seq = hold("c");
+    const own = gate.enter("p", typingOf("c"))!;
+    gate.release("p", "c", seq);
+    gate.request("p", "d", tell("d"));
+    expect(told("d").at(-1)).toEqual({ type: "lease-end", pane_id: "p", reason: "refused" });
+    own.leave();
+    expect(hold("d")).toBeGreaterThan(seq);
+  });
 });
 
 describe("TypingLeases: another writer waits for the holder", () => {
   test("ack withheld: the write waits and the gate stays shut; the ack lets it go, once", async () => {
-    const { gate, time, told, hold } = leases();
+    const { gate, told, hold } = leases();
     const seq = hold("c");
     const waiting = gate.admit("p", HTTP);
     expect(told("c").at(-1)).toEqual({ type: "lease-revoke", pane_id: "p", seq });
-    time.advance(LEASE_ACK_MS - 1);
-    expect(await settled(waiting)).toBe(false);
+    expect(await settledYet(waiting)).toBe(false);
     expect(gate.enter("p", HTTP)).toBeNull();
     gate.ack("p", "c", seq);
-    expect(await settled(waiting)).toBe(true);
+    expect(await settledYet(waiting)).toBe(true);
     gate.ack("p", "c", seq);
     expect(told("c").filter((frame) => frame.type === "lease-revoke")).toHaveLength(1);
     expect(gate.opens("p", HTTP)).toBe(true);
@@ -100,7 +117,7 @@ describe("TypingLeases: another writer waits for the holder", () => {
     const second = gate.admit("p", typingOf("d"));
     expect(told("c").filter((frame) => frame.type === "lease-revoke")).toHaveLength(1);
     gate.ack("p", "c", seq);
-    expect([await settled(first), await settled(second)]).toEqual([true, true]);
+    expect([await settledYet(first), await settledYet(second)]).toEqual([true, true]);
   });
 
   test("an ack naming another grant, or from another connection, lets nothing go", async () => {
@@ -109,34 +126,75 @@ describe("TypingLeases: another writer waits for the holder", () => {
     const waiting = gate.admit("p", HTTP);
     gate.ack("p", "c", seq + 1);
     gate.ack("p", "d", seq);
-    expect(await settled(waiting)).toBe(false);
+    expect(await settledYet(waiting)).toBe(false);
   });
 
-  test("the holder leaving (a disconnect, a detach) lets the write go at once", async () => {
-    const { gate, hold } = leases();
-    hold("c");
-    const waiting = gate.admit("p", HTTP);
-    gate.leave("c");
-    expect(await settled(waiting)).toBe(true);
+  test("the holder leaving (a disconnect, a detach) or giving it back lets the write go at once", async () => {
+    const left = leases();
+    left.hold("c");
+    const afterLeave = left.gate.admit("p", HTTP);
+    left.gate.leave("c");
+    expect(await settledYet(afterLeave)).toBe(true);
+    const released = leases();
+    const seq = released.hold("c");
+    const afterRelease = released.gate.admit("p", HTTP);
+    released.gate.release("p", "c", seq);
+    expect(await settledYet(afterRelease)).toBe(true);
   });
 
-  test("the holder giving it back lets the write go", async () => {
-    const { gate, hold } = leases();
-    const seq = hold("c");
-    const waiting = gate.admit("p", HTTP);
-    gate.release("p", "c", seq);
-    expect(await settled(waiting)).toBe(true);
+  test("a revoke whose sending drops the holder at once (its socket closes) still lets the write go, and a fresh grant follows (#2)", async () => {
+    const { gate, hold, tell, told } = leases();
+    gate.request("p", "c", (frame) => { if (frame.type === "lease-revoke") gate.leave("c"); });
+    const pass = await gate.admit("p", HTTP);
+    expect(gate.opens("p", HTTP)).toBe(true);
+    pass.leave();
+    gate.request("p", "d", tell("d"));
+    expect(told("d").at(-1)?.type).toBe("lease-grant");
+    expect(hold("e", "q")).toBeGreaterThan(0);
   });
+});
 
-  test("timeout: the PC drops the lease, tells the holder, and the write goes; a late ack changes nothing", async () => {
+describe("TypingLeases: the TTL bounds every wait (#5)", () => {
+  test("ack missing: the write goes only once the client's permission has surely run out, never at the revoke's own deadline", async () => {
     const { gate, time, told, hold } = leases();
     const seq = hold("c");
+    time.advance(LEASE_TTL_MS - 100);
     const waiting = gate.admit("p", HTTP);
-    time.advance(LEASE_ACK_MS);
-    expect(await settled(waiting)).toBe(true);
+    time.advance(SURELY_OVER - time.now() - 1);
+    expect(await settledYet(waiting)).toBe(false);
+    time.advance(1);
+    expect(await settledYet(waiting)).toBe(true);
     expect(told("c").at(-1)).toEqual({ type: "lease-end", pane_id: "p", seq, reason: "timeout" });
     gate.ack("p", "c", seq);
     expect(told("c").at(-1)).toEqual({ type: "lease-end", pane_id: "p", seq, reason: "timeout" });
+  });
+
+  test("a renewal moves the bound to its own time; a renewal asked while a revoke waits moves nothing", async () => {
+    const { gate, time, tell, told, hold } = leases();
+    hold("c");
+    time.advance(1_000);
+    gate.request("p", "c", tell("c"));
+    expect(told("c").at(-1)).toMatchObject({ type: "lease-grant", ttl_ms: LEASE_TTL_MS });
+    const waiting = gate.admit("p", HTTP);
+    time.advance(200);
+    gate.request("p", "c", tell("c"));
+    expect(told("c").at(-1)).toMatchObject({ type: "lease-end", reason: "refused" });
+    time.advance(1_000 + SURELY_OVER - time.now() - 1);
+    expect(await settledYet(waiting)).toBe(false);
+    time.advance(1);
+    expect(await settledYet(waiting)).toBe(true);
+  });
+
+  test("a lease nobody renews ends once its TTL has surely run out, renewed it stays", () => {
+    const { gate, time, told, tell, hold } = leases();
+    const seq = hold("c");
+    time.advance(SURELY_OVER - 1);
+    gate.request("p", "c", tell("c"));
+    time.advance(SURELY_OVER - 1);
+    expect(told("c").at(-1)?.type).toBe("lease-grant");
+    time.advance(1);
+    expect(told("c").at(-1)).toEqual({ type: "lease-end", pane_id: "p", seq, reason: "expired" });
+    expect(gate.opens("p", HTTP)).toBe(true);
   });
 });
 
@@ -151,18 +209,6 @@ describe("TypingLeases: no grant while another writer's bytes may still reach th
     expect(hold("c")).toBeGreaterThan(0);
   });
 
-  test("the holder asking again after a timeout is refused while the write it let through still goes", async () => {
-    const { gate, time, told, tell, hold } = leases();
-    hold("c");
-    const waiting = gate.admit("p", HTTP);
-    time.advance(LEASE_ACK_MS);
-    const pass = await waiting;
-    gate.request("p", "c", tell("c"));
-    expect(told("c").at(-1)).toMatchObject({ type: "lease-end", reason: "refused" });
-    pass.leave();
-    expect(hold("c")).toBeGreaterThan(0);
-  });
-
   test("a connection's own typing in flight keeps no one but others from its lease", async () => {
     const { gate, tell, told } = leases();
     const pass = await gate.admit("p", typingOf("c"));
@@ -170,21 +216,24 @@ describe("TypingLeases: no grant while another writer's bytes may still reach th
     expect(told("c").at(-1)?.type).toBe("lease-grant");
     pass.leave();
   });
+
+  test("a write whose outcome is unknown keeps the pane from every grant, input still flowing, until its attach is fresh (#3)", async () => {
+    const { gate, told, tell, hold } = leases();
+    const pass = await gate.admit("p", HTTP);
+    pass.unsure();
+    gate.request("p", "c", tell("c"));
+    expect(told("c").at(-1)).toEqual({ type: "lease-end", pane_id: "p", reason: "refused" });
+    const next = gate.enter("p", typingOf("d"));
+    expect(next).not.toBeNull();
+    next!.leave();
+    gate.request("p", "d", tell("d"));
+    expect(told("d").at(-1)?.type).toBe("lease-end");
+    gate.fresh("p");
+    expect(hold("c")).toBeGreaterThan(0);
+  });
 });
 
-describe("TypingLeases: idle and reconnect", () => {
-  test("the PC ends a lease whose holder typed nothing for LEASE_IDLE_MS; typing keeps it", () => {
-    const { gate, time, told, hold } = leases();
-    const seq = hold("c");
-    time.advance(LEASE_IDLE_MS - 1);
-    gate.enter("p", typingOf("c"))?.leave();
-    time.advance(LEASE_IDLE_MS - 1);
-    expect(told("c").at(-1)?.type).toBe("lease-grant");
-    time.advance(1);
-    expect(told("c").at(-1)).toEqual({ type: "lease-end", pane_id: "p", seq, reason: "idle" });
-    expect(gate.opens("p", HTTP)).toBe(true);
-  });
-
+describe("TypingLeases: lifecycle", () => {
   test("a reconnect is a new connection: the old lease ended at the disconnect, and its frames name nothing now", () => {
     const { gate, told, hold } = leases();
     const old = hold("c");
@@ -194,16 +243,27 @@ describe("TypingLeases: idle and reconnect", () => {
     gate.ack("p", "c", old);
     gate.release("p", "c", old);
     expect(gate.opens("p", HTTP)).toBe(false);
-    expect(told("c2")).toEqual([{ type: "lease-grant", pane_id: "p", seq: fresh }]);
+    expect(told("c2")).toEqual([{ type: "lease-grant", pane_id: "p", seq: fresh, ttl_ms: LEASE_TTL_MS }]);
   });
 
-  test("leaving one pane ends that lease alone, told as ended", () => {
+  test("leaving one pane ends that lease alone, told as ended; a pane losing its ready attach ends its lease", () => {
     const { gate, told, hold } = leases();
     const p = hold("c", "p");
-    hold("c", "q");
+    const q = hold("c", "q");
     gate.leave("c", "p");
     expect(told("c").at(-1)).toEqual({ type: "lease-end", pane_id: "p", seq: p, reason: "ended" });
     expect(gate.opens("q", HTTP)).toBe(false);
+    gate.endPane("q");
+    expect(told("c").at(-1)).toEqual({ type: "lease-end", pane_id: "q", seq: q, reason: "ended" });
+    expect(gate.opens("q", HTTP)).toBe(true);
+  });
+
+  test("tells whether the holder is being asked to give its lease back", () => {
+    const { gate, hold } = leases();
+    hold("c");
+    expect(gate.revoking("p", "c")).toBe(false);
+    void gate.admit("p", HTTP);
+    expect([gate.revoking("p", "c"), gate.revoking("p", "d")]).toEqual([true, false]);
   });
 });
 
@@ -226,7 +286,7 @@ describe("the ledger's hand-off goes through the gate", () => {
     const bytes: string[] = [];
     const hand = ledger.handOff("p", typingOf("d"));
     const writing = admitted(hand, async () => handOver(hand, () => { bytes.push("x"); return true; }));
-    expect(await settled(writing)).toBe(false);
+    expect(await settledYet(writing)).toBe(false);
     expect(bytes).toEqual([]);
     gate.ack("p", "c", seq);
     expect(await writing).toBe(true);
@@ -239,11 +299,25 @@ describe("the ledger's hand-off goes through the gate", () => {
     const seq = hold("c");
     const sent: string[] = [];
     const held = handOverHeld(ledger.handOff("p", ovisWriter("card")), async () => { sent.push("Escape"); });
-    expect(await settled(held)).toBe(false);
+    expect(await settledYet(held)).toBe(false);
     expect([sent, ledger.mark("p")]).toEqual([[], 0]);
     gate.ack("p", "c", seq);
     await held;
     expect([sent, ledger.mark("p")]).toEqual([["Escape"], 2]);
+  });
+
+  test("a held write that failed with an unknown outcome leaves the pane uncertain; one its owner refused does not (#3)", async () => {
+    const { gate, tell, told } = leases();
+    const ledger = new InputLedger(gate);
+    const lost = new Error("the line ended");
+    const unknown = (error: unknown) => error === lost;
+    await expect(handOverHeld(ledger.handOff("p", HTTP), async () => { throw new Error("refused by its owner"); }, unknown)).rejects.toThrow("refused");
+    gate.request("p", "c", tell("c"));
+    expect(told("c").at(-1)?.type).toBe("lease-grant");
+    gate.leave("c");
+    await expect(handOverHeld(ledger.handOff("p", HTTP), async () => { throw lost; }, unknown)).rejects.toBe(lost);
+    gate.request("p", "c", tell("c"));
+    expect(told("c").at(-1)).toMatchObject({ type: "lease-end", reason: "refused" });
   });
 
   test("a write refused at its sink after admission leaves the gate: the lease can be granted again", async () => {

@@ -79,6 +79,8 @@ export class MachineRelay {
   private untrack: () => void;
   private timer: ReturnType<typeof setInterval>;
   private stall = new RelayStallClock();
+  /** the typing leases the PC behind it granted through this hop and has not ended: pane to grant */
+  private readonly leases = new Map<string, number>();
   readonly ready: Promise<void>;
 
   /**
@@ -128,6 +130,7 @@ export class MachineRelay {
    * to no one either. null: not told.
    */
   private told(raw: string): string | null {
+    if (raw.includes('"lease-grant"') || raw.includes('"lease-end"')) this.noteLease(raw);
     const pasteDir = this.readOnly && raw.includes('"paste_dir"');
     const tabs = raw.includes('"browser-');
     const vouched = VOUCHED.filter((feature) => raw.includes(`"${feature}"`));
@@ -213,6 +216,23 @@ export class MachineRelay {
     } catch {}
     if (this.upstream.bufferedAmount + Buffer.byteLength(text) > OUTPUT_HARD_BYTES) { this.close(OUTPUT_STALLED_CLOSE_CODE, "input overflow"); return; }
     this.upstream.send(text);
+  }
+  private noteLease(raw: string): void {
+    let frame: unknown;
+    try { frame = JSON.parse(raw); } catch { return; }
+    if (typeof frame !== "object" || frame === null) return;
+    const { type, pane_id: pane, seq } = frame as { type?: unknown; pane_id?: unknown; seq?: unknown };
+    if (typeof pane !== "string" || !Number.isSafeInteger(seq)) return;
+    if (type === "lease-grant") this.leases.set(pane, seq as number);
+    else if (type === "lease-end" && this.leases.get(pane) === seq) this.leases.delete(pane);
+  }
+
+  /** The browser went away for now: each lease the PC behind it still counts as held through this hop is given back. */
+  releaseLeases(): void {
+    for (const [pane, seq] of this.leases) {
+      if (this.upstream.readyState === WebSocket.OPEN) this.upstream.send(JSON.stringify({ type: "lease-release", pane_id: pane, seq }));
+    }
+    this.leases.clear();
   }
   close(code = 1000, reason = "Closed"): void {
     if (this.closed) return;

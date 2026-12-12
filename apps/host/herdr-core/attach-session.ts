@@ -253,14 +253,22 @@ export class CoreAttachSession {
         return;
       }
       this.channel = channel;
-      if (this.cols !== options.cols || this.rows !== options.rows) channel.resize(this.cols, this.rows);
-      for (const { data, automatic, admission } of this.typed.splice(0)) {
-        try { handOverAs(admission, () => automatic ? channel.writeAutomatic(data) : channel.write(data)); } finally { admission.leave(); }
+      const queued = this.typed.splice(0);
+      try {
+        if (this.cols !== options.cols || this.rows !== options.rows) channel.resize(this.cols, this.rows);
+        for (const { data, automatic, admission } of queued) handOverAs(admission, () => automatic ? channel.writeAutomatic(data) : channel.write(data));
+        this.settle();
+        this.report();
+        // the viewer's terminal answers through write(), as it answered `hc attach`
+        this.ask(true);
+      } catch (error) {
+        // a line that broke under the first writes: the session ends as on any lost line
+        console.error(`herdr-core attach for ${options.terminal} failed as it opened: ${error instanceof Error ? error.message : String(error)}`);
+        this.end(null);
+      } finally {
+        // every queued write is done at the gate, the ones never written too: none keeps the pane from a lease
+        for (const { admission } of queued) admission.leave();
       }
-      this.settle();
-      this.report();
-      // the viewer's terminal answers through write(), as it answered `hc attach`
-      this.ask(true);
     }, (error: unknown) => {
       // the old `hc attach` printed why in the pane; the server log is where it goes now
       console.error(`herdr-core attach for ${options.terminal} failed: ${error instanceof Error ? error.message : String(error)}`);

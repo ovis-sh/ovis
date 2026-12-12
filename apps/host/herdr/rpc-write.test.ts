@@ -4,6 +4,8 @@ import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HandOff } from "./channel.ts";
+import { InputLedger, ovisWriter } from "../terminal/input-ledger.ts";
+import { TypingLeases } from "../terminal/typing-lease.ts";
 import { HerdrError, herdrRpc } from "./client.ts";
 import { socketAddress } from "./legacy/socket.ts";
 
@@ -160,7 +162,7 @@ it("does not reconnect after the peer closes during a large request", async () =
 
 /** A hand-off that tells, in order, what herdr's client told it, its gate always open. */
 function recordedHand(events: string[], label: () => string): HandOff {
-  const admission = { now: () => { events.push(`now ${label()}`); }, begin: () => { events.push(`begin ${label()}`); return () => { events.push("end"); }; }, leave() {} };
+  const admission = { now: () => { events.push(`now ${label()}`); }, begin: () => { events.push(`begin ${label()}`); return () => { events.push("end"); }; }, leave() {}, unsure() { events.push("unsure"); } };
   return { enter: () => admission, admit: async () => admission };
 }
 
@@ -194,6 +196,28 @@ it("hands a request over once its last byte, the newline, is written, and holds 
     await call;
     expect(events).toEqual([`begin after write ${writes}`, "answered", "end"]);
   } finally { await fixture.close(); }
+});
+
+it("leaves the pane uncertain for a request herdr took whole and never answered, not for one it answered with a refusal (#3)", async () => {
+  const grantable = async (answer: (socket: Socket, id: string) => void): Promise<string> => {
+    const fixture = await peer((socket) => {
+      let line = "";
+      socket.on("data", (chunk: Buffer) => {
+        line += chunk.toString();
+        if (line.includes("\n")) answer(socket, (JSON.parse(line) as { id: string }).id);
+      });
+    });
+    try {
+      const gate = new TypingLeases();
+      const ledger = new InputLedger(gate);
+      await herdrRpc("pane.send_text", { pane_id: "p", text: "x" }, fixture.path, 2_000, undefined, undefined, ledger.handOff("p", ovisWriter("http"))).catch(() => {});
+      let told = "";
+      gate.request("p", "c", (frame) => { told = frame.type; });
+      return told;
+    } finally { await fixture.close(); }
+  };
+  expect(await grantable((socket) => socket.destroy())).toBe("lease-end");
+  expect(await grantable((socket, id) => socket.end(`${JSON.stringify({ id, error: { code: "pane_not_found", message: "no pane" } })}\n`))).toBe("lease-grant");
 });
 
 it("hands nothing over for a request whose guard refused it", async () => {

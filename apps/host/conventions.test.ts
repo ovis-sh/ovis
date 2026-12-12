@@ -778,8 +778,11 @@ describe("pane writes", () => {
     expect(filesOf(rawCalls([move], () => "sendKeys: (paneId, keys, guard) => paneSendKeys(paneId, keys, undefined, guard),").offenders)).toEqual([move]);
   });
 
-  /** Where a HandOff is made: UNNAMED's, and the ledger's, which the typing lease's write gate admits (apps/host/terminal/typing-lease.ts). */
-  const HAND_MAKERS: Record<string, number> = { [`${host}/herdr/channel.ts`]: 1, [LEDGER]: 1 };
+  /**
+   * Where a HandOff is made: UNNAMED's, the ledger's, which the typing lease's write gate admits
+   * (apps/host/terminal/typing-lease.ts), and the served runtime's, which asks the sender again after the ledger's admits.
+   */
+  const HAND_MAKERS: Record<string, number> = { [`${host}/herdr/channel.ts`]: 1, [LEDGER]: 1, [`${host}/herdr/wire.ts`]: 1 };
   const HAND_MADE = /\benter\s*:\s*\(\s*\)\s*=>/;
   /** The ledger's recorders, which only an Admission calls: called anywhere else, a write is told without passing the gate. */
   const RECORDED = /\binputLedger\.(?:record|begin)\s*\(/;
