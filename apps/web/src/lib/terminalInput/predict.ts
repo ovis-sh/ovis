@@ -384,10 +384,11 @@ export class EchoPredictor {
         }
       } else if (!catching || expired) wrong = true;
     }
-    // the line left of its first guess still waiting is on the screen already: a cell there that changed (a write this page
-    // never saw, a Backspace typed elsewhere) contradicts the line
-    const settled = epoch.guesses.size > 0 ? Math.min(...epoch.guesses.keys()) : epoch.anchor + epoch.cur;
-    for (let x = epoch.anchor; x < settled; x++) if (textAt(row, x) !== epoch.line[x - epoch.anchor]) wrong = true;
+    // every cell of the edited line not still awaiting an echo is on the screen already, wherever the cursor is: one that
+    // changed (a write this page never saw, a Backspace or a line erase typed elsewhere) contradicts the line
+    for (let i = 0; i < Math.max(epoch.end, epoch.cur); i++) {
+      if (!epoch.guesses.has(epoch.anchor + i) && textAt(row, epoch.anchor + i) !== epoch.line[i]) wrong = true;
+    }
     const cursorX = epoch.anchor + epoch.cur;
     if (epoch.cursorPending) {
       epoch.cursorExpires ??= now + expiry;

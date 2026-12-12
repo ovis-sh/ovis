@@ -57,7 +57,12 @@ let lastId = 0;
 
 interface Sent { readonly id: number; readonly at: number; readonly wall: number }
 interface Grant { readonly seq: number; readonly from: Sent; readonly until: number }
-interface PanePorts { send(frame: LeaseClientFrame): boolean; lost(then?: () => void): void }
+interface PanePorts {
+  send(frame: LeaseClientFrame): boolean;
+  /** a send bound to the connection open now: once it closed, the send goes nowhere, never on the next connection */
+  bound(): (frame: LeaseClientFrame) => boolean;
+  lost(then?: () => void): void;
+}
 
 /** one pane's lease on one connection (made by SessionLeases) */
 export class TypingLease {
@@ -118,8 +123,18 @@ export class TypingLease {
     }
   }
 
-  /** the connection or its carrier lost, the page put away: the permission ends now */
+  /** the carrier lost, the page put away: the permission ends now */
   drop(): void { this.giveBack(); }
+
+  /** the connection closed: the guesses go, and nothing is sent, as the PC already ended every lease of it */
+  closed(): void {
+    if (this.idle !== null) this.timers.clearTimeout(this.idle);
+    this.idle = null;
+    this.going = null;
+    const held = this.grant !== null;
+    this.forget();
+    if (held) this.ports.lost();
+  }
 
   /** nobody draws the pane's guesses any more: the lease goes back at once */
   dispose(): void {
@@ -163,9 +178,10 @@ export class TypingLease {
   private surrender(seq: number, frame: LeaseClientFrame): void {
     this.going = seq;
     this.given = Math.max(this.given, seq);
+    const send = this.ports.bound();
     this.ports.lost(() => {
       if (this.going === seq) this.going = null;
-      this.ports.send(frame);
+      send(frame);
     });
   }
 
@@ -191,14 +207,19 @@ export class SessionLeases {
   private readonly panes = new Map<string, TypingLease>();
   private readonly drawers = new Set<LeaseDrawer>();
   private readonly unlisten: () => void;
+  /** counts the connection's closes: a deferred send made before one goes nowhere */
+  private connection = 0;
 
   constructor(private readonly link: LeaseLink, private readonly timers: LeaseTimers, page: LeasePage, private readonly emptied: () => void = () => {}) {
     const hidden = (): void => { if (page.document.visibilityState === "hidden") this.drop(); };
     const away = (): void => this.drop();
     const stop = link.listen((frame) => this.receive(frame), (closed) => {
-      this.drop();
-      // a new connection starts its leases afresh: what was given back on this one says nothing of its grants
-      if (closed === true) this.panes.clear();
+      if (closed !== true) { this.drop(); return; }
+      // an ack or release still waiting for an erase was this connection's: it never goes on the next one, whose server
+      // may number grants anew. The guesses still go, and the next connection starts its leases afresh
+      this.connection++;
+      for (const lease of this.panes.values()) lease.closed();
+      this.panes.clear();
     });
     page.document.addEventListener("visibilitychange", hidden);
     page.document.addEventListener("freeze", away);
@@ -214,7 +235,11 @@ export class SessionLeases {
   lease(pane: string): TypingLease {
     let lease = this.panes.get(pane);
     if (lease === undefined) {
-      lease = new TypingLease(pane, { send: (frame) => this.link.send(frame), lost: (then) => this.lose(pane, then) }, this.timers);
+      lease = new TypingLease(pane, {
+        send: (frame) => this.link.send(frame),
+        bound: () => { const connection = this.connection; return (frame) => connection === this.connection && this.link.send(frame); },
+        lost: (then) => this.lose(pane, then),
+      }, this.timers);
       this.panes.set(pane, lease);
     }
     return lease;

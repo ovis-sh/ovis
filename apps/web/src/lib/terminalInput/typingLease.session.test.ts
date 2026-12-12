@@ -8,13 +8,13 @@ function session() {
   const clock = manualClock();
   const sent: LeaseClientFrame[] = [];
   let frames: (frame: LeaseServerFrame) => void = () => {};
-  let ended: () => void = () => {};
+  let ended: (closed?: boolean) => void = () => {};
   const leases = new SessionLeases({
     send: (frame) => { sent.push(frame); return true; },
     listen: (onFrame, onEnd) => { frames = onFrame; ended = onEnd; return () => { frames = () => {}; ended = () => {}; }; },
   }, clock.timers, fakePage());
   const requests = (pane: string) => sent.flatMap((frame) => (frame.type === "lease-request" && frame.pane_id === pane ? [frame.id] : []));
-  return { clock, sent, leases, requests, receive: (frame: LeaseServerFrame) => frames(frame), end: () => ended() };
+  return { clock, sent, leases, requests, receive: (frame: LeaseServerFrame) => frames(frame), end: () => ended(), close: () => ended(true) };
 }
 
 test("request ids are unique across the connection's panes and across a terminal mounted again", () => {
@@ -59,6 +59,26 @@ test("two terminals showing the same pane: a revoke is acked only once both drew
   expect(acks()).toEqual([]);
   waiting[0]!();
   expect(acks()).toEqual([{ type: "lease-ack", pane_id: "a", seq: 6 }]);
+});
+
+test("an erase still pending when the socket closes never sends its release on the next connection, whose server may grant seq 1 again", () => {
+  const s = session();
+  const waiting: (() => void)[] = [];
+  s.leases.attach({ pane: () => "a", lose: (then) => { if (then) waiting.push(then); } });
+  s.leases.lease("a").typing();
+  const [first] = s.requests("a");
+  s.receive({ type: "lease-grant", pane_id: "a", seq: 1, ttl_ms: 1_500, id: first! });
+  s.leases.lease("a").typing();
+  s.clock.advance(1_000);
+  expect(waiting.length).toBe(1);
+  s.close();
+  s.leases.lease("a").typing();
+  const asked = s.sent.length;
+  for (const then of waiting.splice(0)) then();
+  expect(s.sent.slice(asked).filter((frame) => frame.type !== "lease-request")).toEqual([]);
+  const second = s.requests("a").at(-1)!;
+  s.receive({ type: "lease-grant", pane_id: "a", seq: 1, ttl_ms: 1_500, id: second });
+  expect(s.leases.lease("a").held()).toBe(true);
 });
 
 test("a frame for a pane nobody here asked for is answered as nobody holds it: a grant goes back, a revoke is acked at once", () => {

@@ -186,9 +186,10 @@ went, one request at a time; a request unanswered for a grant's life is given up
 lost, a revoke) forgets the request still open, so its late answer grants nothing, and nothing is asked again until the
 ack or release went. A grant answering nothing open goes back and takes any newer request with it, and no grant at or
 below a seq the connection gave back is ever taken: the PC renews under the same seq. The carrier's loss is heard as the
-route goes, before any resume is tried. Input the page sends a pane outside its typing (an input row's Enter, the composer) ends the line
-too: the PC takes it as the holder's own, so the lease does not hold it back. A cell of the line's settled part that
-changes (a write the PC never saw) ends it like any guess the screen contradicts.
+route goes, before any resume is tried. A socket that closes ends its leases with it: an ack or release still waiting
+for an erase is that connection's and never goes on the next one, whose server may number grants anew. Input the page sends a pane outside its typing (an input row's Enter, the composer) ends the line
+too: the PC takes it as the holder's own, so the lease does not hold it back. A cell of the edited line not awaiting an
+echo that changes (a write the PC never saw), wherever the cursor is, ends it like any guess the screen contradicts.
 
 Stamps only end guesses, and which stamp ends them follows what it says. A known `foreign` stamp ends the guess line as
 its frame arrives. An `unknown` stamp alone ends nothing while the lease holds: the server stamps `unknown` whenever no

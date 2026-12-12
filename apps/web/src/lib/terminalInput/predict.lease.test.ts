@@ -100,6 +100,18 @@ describe("the lease is the permission", () => {
     expect(patchCells(h.frame().patch)).toEqual([]);
   });
 
+  test("a write the PC never saw that deletes the confirmed `s` right of the cursor (raw Left, then an erase to the end of the line) leaves nothing predicted", async () => {
+    const { h } = await leasedPrompt();
+    h.type("\x1b[D");
+    h.server("\b");
+    h.frame();
+    h.server("\x1b[K");
+    h.frame();
+    h.type("x");
+    const drawn = h.frame();
+    expect([drawn.rows[1], patchCells(drawn.patch), drawn.patch.cursor]).toEqual(["$", [], null]);
+  });
+
   test("a write the PC never saw that erases the confirmed part of the line (Backspace over `s`) erases the guesses in the frame that shows it", async () => {
     const { h } = await leasedPrompt();
     h.type("x");
