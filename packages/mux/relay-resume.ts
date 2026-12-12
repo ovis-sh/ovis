@@ -234,8 +234,6 @@ export class ResumeAdapter {
   private readonly parked: { resolve: () => void; reject: (error: Error) => void }[] = [];
   private keeping: boolean;
   private ended = false;
-  /** What is left of the replay the last resume's counts named, its first record included: paid apart from live traffic. */
-  private replayLeft = 0;
 
   /**
    * `keep`: copy counted frames from the start (an end that may make the session resumable); a session that is not
@@ -330,37 +328,28 @@ export class ResumeAdapter {
   /** The carrier is gone: nothing more is written, the engine's clock stops, and its next send waits. */
   suspend(): void {
     this.carrier = undefined;
-    // whatever of a replay did not come is not owed any more: the next resume names its own
-    this.replayLeft = 0;
     this.clock.freeze();
   }
 
   /**
    * At a resume, before the peer's proof or receipt reaches the engine: the peer sends that record and then every frame
    * it kept above this end's count, at once. Their number is known from the authenticated counts, at most
-   * RESUME_MAX_FRAMES: that many records are paid from an allowance of their own (credit), never put in the engine's,
-   * and a lost carrier ends what is left of it (suspend). The peer's live traffic after them meets the normal limit.
+   * RESUME_MAX_FRAMES, and the engine takes exactly that many on top of its balance; the peer's live traffic after them
+   * meets the normal limit.
    */
   grantReplay(peerSubmitted: bigint): void {
     const replay = peerSubmitted > this.receivedCount ? peerSubmitted - this.receivedCount : 0n;
-    this.replayLeft = 1 + Number(replay > BigInt(RESUME_MAX_FRAMES) ? BigInt(RESUME_MAX_FRAMES) : replay);
+    this.engine?.grantReceive(1 + Number(replay > BigInt(RESUME_MAX_FRAMES) ? BigInt(RESUME_MAX_FRAMES) : replay));
   }
 
   /**
-   * Before a record of the peer's reaches the engine. A record of a resume's replay is paid from the replay's own
-   * allowance (grantReplay): one token is granted for the one the engine takes. Else a RECEIVED frame that acknowledges
-   * frames this end sent and the peer had not acknowledged yet is not charged against the peer's receive allowance
-   * either. There is at most one such frame per frame this end sent, so it cannot add to the allowance; a duplicate,
-   * stale or impossible receipt and every other frame are charged as always. Returns whether it granted.
+   * Before a record of the peer's reaches the engine: a RECEIVED frame that acknowledges frames this end sent and the
+   * peer had not acknowledged yet is not charged against the peer's receive allowance (one token is granted for the one
+   * the engine takes). There is at most one such frame per frame this end sent, so it cannot add to the allowance; a
+   * duplicate, stale or impossible receipt and every other frame are charged as always. Returns whether it granted.
    */
-  credit(bytes: Uint8Array): boolean {
-    if (!this.engine) return false;
-    if (this.replayLeft > 0) {
-      this.replayLeft--;
-      this.engine.grantReceive(1);
-      return true;
-    }
-    if (bytes[1] !== FrameType.RECEIVED) return false;
+  creditReceipt(bytes: Uint8Array): boolean {
+    if (!this.engine || bytes[1] !== FrameType.RECEIVED) return false;
     let through: bigint;
     try {
       const frame = decodeFrame(bytes);

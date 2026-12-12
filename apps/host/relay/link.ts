@@ -489,7 +489,8 @@ export class RelayLink {
           adopted: (session) => {
             session.carriedBy(this.owned);
             this.signedIn.moved(session.mux, "relay", this.options.relay);
-            if (this.stopped) session.shutdown("Relay stopped");
+            // stopped meanwhile: it ends once its proof's write has installed the carrier or held it again, never mid-way
+            if (this.stopped) queueMicrotask(() => void session.shutdown("Relay stopped"));
           },
         }),
       } : {},
@@ -565,10 +566,10 @@ export class RelayLink {
     const control = this.control;
     this.control = undefined;
     // decided before anything is closed or awaited: every session last carried by this relay ends, held or live
-    const sessions = [...this.owned];
-    for (const session of sessions) session.shutdown("Relay stopped");
-    // their GOAWAY drains on their live carriers; then every connection goes. Each session gives its own place back as it ends
-    await Promise.all(sessions.map((session) => session.mux.flush()));
+    const ending = [...this.owned].map((session) => session.shutdown("Relay stopped"));
+    // their last stream data, then their GOAWAY, drain on their live carriers; then every connection goes. Each session
+    // gives its own place back as it ends
+    await Promise.all(ending);
     for (const entry of this.data.values()) {
       entry.cancelTimeout();
       entry.cancelKeepalive?.();

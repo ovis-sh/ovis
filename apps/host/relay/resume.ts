@@ -44,7 +44,10 @@ export type ResumeEvent =
 export interface ResumeCarrierOwner<H extends ResumeHost> {
   /** The request was accepted for the session of `deviceId`: the carrier holds that session's place, never a new one. */
   accepted(deviceId: string | undefined): void;
-  /** The resume was confirmed and `host` now runs on this carrier: the owner serves and ends it as its own. */
+  /**
+   * The resume was confirmed on this carrier, before its proof is written: `host`'s last confirmed carrier is this one,
+   * held again or not if that write fails, and the owner counts and ends it as its own.
+   */
   adopted(host: H): void;
 }
 
@@ -223,10 +226,12 @@ export class ResumeTable<H extends ResumeHost = ResumeHost> {
     carrier.cancelConfirm = undefined;
     carrier.confirmed = true;
     this.options.observe?.({ type: "confirmed", gen: carrier.gen });
+    // the session's last confirmed carrier is this one from here, whatever its proof's write does: the way in it came by
+    // takes the session now, held or not
+    carrier.owner?.adopted(entry.host);
     entry.host.confirm(carrier.channel, carrier.peerReceived, carrier.peerSubmitted);
     // a carrier that died in the proof or the replay was retired and the session is held again: its record goes nowhere
     if (entry.carrier !== carrier) return;
-    carrier.owner?.adopted(entry.host);
     entry.host.receive(data);
   }
 

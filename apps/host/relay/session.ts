@@ -254,14 +254,14 @@ export class RelaySession implements ResumeHost {
   }
 
   confirm(channel: SecureChannel, peerReceived: bigint, peerSubmitted: bigint): void {
+    // the receipt that confirmed and the device's replay, which its counts name, before either reaches the engine
+    this.adapter.grantReplay(peerSubmitted);
     // the proof: this end's first record on the carrier, before any frame of the engine
     void channel.send(this.adapter.ownReceipt().slice().buffer).catch(() => {});
     this.adapter.acknowledge(peerReceived);
     // a carrier that died in the proof's send or in the replay (a record dropped, retired by its owner, which held the
-    // session again) is never installed: the suspension that loss started stands, and the device's replay is granted nothing
+    // session again) is never installed: the suspension that loss started stands
     if (!channel.isOpen() || !this.adapter.resume(channel, peerReceived)) return;
-    // the receipt that confirmed and the device's replay, which its counts name, before either reaches the engine
-    this.adapter.grantReplay(peerSubmitted);
     this.carrier = channel;
     for (const socket of this.sockets.values()) if (socket) socket.data.away = false;
   }
@@ -285,16 +285,19 @@ export class RelaySession implements ResumeHost {
   }
 
   /**
-   * This PC stops the way in this session last ran on (direct connections turned off, the relay stopped), decided here
-   * before anything is closed or awaited: the session leaves the resume table first, so no close that follows and no
-   * resume elsewhere keeps it. A held one ends now; a live one's sockets are told `reason` and the device to go.
+   * This PC stops the way in this session last ran on (direct connections turned off, the relay stopped), decided in
+   * the call, before anything is awaited: the session leaves the resume table first, so no close that follows and no
+   * resume elsewhere keeps it, and a held one ends there. A live one's sockets are told `reason`; their last data and
+   * closes go out before the GOAWAY that tells the device to go, which a peer acts on at once.
    */
-  shutdown(reason: string): void {
+  async shutdown(reason: string): Promise<void> {
     const held = this.suspended;
     this.forgetResume();
     if (held) { this.end(); return; }
     for (const socket of this.sockets.values()) socket?.close(1001, reason);
+    await this.mux.flush();
     this.mux.goAway("shutdown", 0);
+    await this.mux.flush();
   }
 
   /** The session leaves the resume table and its secrets are zeroed, whatever ends it. */
@@ -315,7 +318,7 @@ export class RelaySession implements ResumeHost {
     const bytes = new Uint8Array(data);
     // a client that closes on purpose says so first: its session ends at the carrier's loss instead of waiting a window
     if (bytes[1] === FrameType.GOAWAY && this.resumable) this.forgetResume();
-    this.adapter.credit(bytes);
+    this.adapter.creditReceipt(bytes);
     this.mux.receive(bytes);
     for (const socket of this.sockets.values()) socket?.drain();
     if (this.mux.active) this.touch(bytes);

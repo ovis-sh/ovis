@@ -424,7 +424,8 @@ export class DirectCarrier {
           adopted: (session) => {
             session.carriedBy(this.owned);
             this.signedIn.moved(session.mux, routeOf(carrier));
-            if (this.stopped) session.shutdown("Direct connections stopped");
+            // stopped meanwhile: it ends once its proof's write has installed the carrier or held it again, never mid-way
+            if (this.stopped) queueMicrotask(() => void session.shutdown("Direct connections stopped"));
           },
         }),
       } : {},
@@ -488,16 +489,16 @@ export class DirectCarrier {
     this.stopped = true;
     // decided before anything is closed or awaited: every session last carried this way ends, whether it signed in here or
     // a resume brought it here, held or live; none is held for a resume elsewhere. One a resume took elsewhere is not here
-    const sessions = [...this.owned];
-    for (const session of sessions) session.shutdown("Direct connections stopped");
+    const ending = [...this.owned].map((session) => session.shutdown("Direct connections stopped"));
     this.cancelRefresh?.();
     this.mdns?.stop();
     this.mdns = undefined;
     const listeners = this.listeners.splice(0);
     for (const listener of listeners) listener.stop(false);
     this.bound = null;
-    // their GOAWAY drains on their live carriers; then every carrier goes. Each session gives its own place back as it ends
-    await Promise.all(sessions.map((session) => session.mux.flush()));
+    // their last stream data, then their GOAWAY, drain on their live carriers; then every carrier goes. Each session gives
+    // its own place back as it ends
+    await Promise.all(ending);
     for (const carrier of this.carriers.values()) {
       carrier.cancelTimeout();
       carrier.retire();

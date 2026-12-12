@@ -35,9 +35,7 @@ of a pump that submitted several frames.
 
 Each engine's `send` and clock are its end's `ResumeAdapter` (`packages/mux/relay-resume.ts`), wired as
 `apps/host/relay/session.ts` and `packages/mux/relay-channel.ts` wire them. Every record handed to an end goes
-through `inbound`, and then `credit`, before the engine: a record of a resume's replay, its first one included,
-is paid from the replay's own allowance that `grantReplay` opens and `suspend` ends. The steps the scenario adds,
-each one choice:
+through `inbound`, and then `creditReceipt`, before the engine. The steps the scenario adds, each one choice:
 
 * `cut carrier`: both FIFOs are emptied, and the carrier of each end swallows whatever is written to it
   later, as a dead socket does.
@@ -48,8 +46,8 @@ each one choice:
   `submitted` and the answer the PC's (nothing reaches either end while both are suspended, and a parked
   frame is not numbered, so they cannot move). The client writes its receipt, its first record on the new
   carrier.
-* `receive receipt` at the PC: the proof written, then `acknowledge` and `resume` with the client's count;
-  only when `resume` installed the carrier does `grantReplay` take the client's `submitted` and is the
+* `receive receipt` at the PC: `grantReplay` with the client's `submitted`, the proof written, then
+  `acknowledge` and `resume` with the client's count; only when `resume` installed the carrier is the
   receipt handed on like any record (session.ts `confirm`, resume.ts `record`).
 * `receive proof` at the client: `grantReplay` with the PC's `submitted`, `acknowledge`, the proof counted,
   `resume` with the PC's count, then the proof reaches the engine (relay-channel.ts `adopt`).

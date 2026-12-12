@@ -2274,33 +2274,6 @@ describe("E-02 resume: Sol's final sign-off, the receive allowance at a resume",
     for (let n = 1; n <= LEFT + 100; n++) h.stream.send(`f${n}`);
     expect(await bounded(failed.promise, WAIT, "the PC's engine failing what came after the replay")).toBe("resource_exhausted");
   }, 30_000);
-
-  it("a replay allowance a lost proof left unused ends with that carrier: the next resume grants the same frames once, and what comes after them meets the normal limit", async () => {
-    const h = await setup();
-    h.print(1);
-    await h.line(1);
-    await h.quiet();
-    h.taps.at(-1)!.hold.toPc = true;
-    for (let n = 1; n <= 300; n++) h.stream.send(`c${n}`);
-    await bounded(h.channel.mux.flush(), WAIT, "the phone's sends");
-    spend(h.session.mux, LEFT);
-    await h.cut();
-    // the PC confirms and its proof never reaches the phone, which sends no replay; then that carrier is lost too
-    const confirmed = h.next("confirmed");
-    const lane = h.lane(h.attempt(), { setup: (tap) => { tap.swallow.toPhone = true; } });
-    await confirmed;
-    const again = h.next("suspended");
-    h.taps.at(-1)!.cut();
-    await again;
-    expect(await bounded(settle(lane), WAIT, "the first lane's end")).toBeInstanceOf(Error);
-    await bounded(h.lane(h.attempt()), WAIT, "the next resume");
-    await h.read("c300");
-    const failed = deferred<string>();
-    const fail = h.session.mux.fail.bind(h.session.mux);
-    h.session.mux.fail = (code, ...rest) => { failed.resolve(code); fail(code, ...rest); };
-    for (let n = 1; n <= LEFT + 100; n++) h.stream.send(`f${n}`);
-    expect(await bounded(failed.promise, WAIT, "the PC's engine failing what came after the replay")).toBe("resource_exhausted");
-  }, 30_000);
 });
 
 it("a phone that floods duplicate RECEIVED frames is failed by the normal limit: a receipt that acknowledges nothing new is charged", async () => {
@@ -2776,21 +2749,6 @@ for (const suite of [1, 2] as const) describe(`E-02 resume: the final review fol
     await bounded(h.lane(h.attempt()), WAIT, "the next resume");
     h.print(4);
     await h.line(4);
-  });
-
-  it("E, a proof the PC's carrier drops in its send grants the device's replay nothing: the PC's receive allowance stands as it was", async () => {
-    const h = await setup({ suite });
-    await suspended(h);
-    // the device spent its allowance to the last token before the cut, and the PC's clock stands while it is held
-    const allowance = (h.session.mux as unknown as { frameBucket: { tokens: number } }).frameBucket;
-    allowance.tokens = 0;
-    const confirmed = h.next("confirmed");
-    const again = h.next("suspended");
-    const first = h.lane(h.attempt(), { setup: (tap) => dropRecords(tap, [1]) });
-    await confirmed;
-    await again;
-    expect(allowance.tokens).toBe(0);
-    await bounded(settle(first), WAIT, "the first lane's end");
   });
 
   it("E, a replayed frame the PC's carrier drops in its send: the replay stops, time stays frozen and nothing parked is released", async () => {
