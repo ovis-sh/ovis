@@ -826,7 +826,8 @@ describe("a sink decides its write only once the write gate admitted it", () => 
    */
   const DECISIONS: Record<string, readonly string[]> = {
     [`${host}/pane-models/type-command.ts`]: ["inputEmpty", "freeInput", "heldApprovals", "getTerminal"],
-    [`${host}/panes/prompt-answer.ts`]: ["verifyThenSend", "guardKey", "customEditorReady", "onRow"],
+    // the card's own read and its id check (a plan's revision included) decide every key-driven answer
+    [`${host}/panes/prompt-answer.ts`]: ["readPrompt", "withPlanFile", "verifyThenSend", "guardKey", "customEditorReady", "onRow"],
     [`${host}/herdr-core/core-wire-answers.ts`]: ["startShellOf"],
     [`${host}/core/composer.ts`]: ["claudeBoxReads", "freeClaudeBox", "freeAgentInput", "freeHermesInput", "freeCodexInput"],
     [`${host}/core/pending-dispatch.ts`]: ["pendingContext", "freeClaudeBox", "freeAgentInput", "freeHermesInput"],
@@ -889,6 +890,11 @@ describe("a sink decides its write only once the write gate admitted it", () => 
     expect(undecided(x, "await decided(hand, async () => await screenSame() ? undefined : refused, write);", names)).toEqual([]);
     expect(undecided(x, "const screenSame = async () => await inputEmpty(pane);\nawait screenSame();", names)).toEqual([`${x}:2: screenSame`]);
     expect(undecided(x, "const core = { screenSame(pane) { return inputEmpty(pane); } };", names)).toEqual([]);
+    // the card's real list: its plan-revision check before the admission fails, the same inside the held callback passes
+    const card = `${host}/panes/prompt-answer.ts`;
+    const planCheck = "(await withPlanFile(prompt, transcript))!.id !== body.prompt_id";
+    expect(undecided(card, `if (${planCheck}) return promptChanged();\nreturn await admitted(pane, CARD, () => undefined, keys);`, DECISIONS[card]!)).toEqual([`${card}:1: withPlanFile`]);
+    expect(undecided(card, `return await admitted(pane, CARD, () => undefined, async () => { if (${planCheck}) return promptChanged(); return keys(); });`, DECISIONS[card]!)).toEqual([]);
     // passed as a value it is not asked there: only a call counts, wherever the callee runs it
     expect(undecided(x, "await admitted(pane, writer, decideBy(inputEmpty), write);", names)).toEqual([]);
   });

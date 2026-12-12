@@ -635,18 +635,24 @@ describe("the answer route moves between questions, one key at a time, each seen
       });
     });
 
-    test("types nothing when the person moved the choice while the answer's key waited for a typing lease's holder (r3 #5)", async () => {
+    test("aims its keys from the form as it stands once a typing lease's holder let them go: the person moved the cursor meanwhile, and option 0 is still the one picked (r3 #5, r4b)", async () => {
       await withForm(async pane => {
+        const onRedis = formScreen.replace("❯ ◉ SQLite", "  ◉ SQLite").replace("  ○ Redis", "❯ ○ Redis");
+        pane.onSent = key => {
+          if (key === "up") pane.screen = formScreen;
+          if (key === "enter") pane.screen = readFileSync(new URL("../fixtures/omp-form-19.1.0-checkbox-100.txt", import.meta.url), "utf8");
+        };
         const revoked = Promise.withResolvers<number>();
         typingLeases.request("p_1", "holder", (frame) => { if (frame.type === "lease-revoke") revoked.resolve(frame.seq); });
         try {
           const answering = move((await card()).id, { option_index: 0 });
           const seq = await revoked.promise;
           // still the same open asking, the cursor now on another option
-          pane.screen = formScreen.replace("❯ ◉ SQLite", "  ◉ SQLite").replace("  ○ Redis", "❯ ○ Redis");
+          pane.screen = onRedis;
           typingLeases.ack("p_1", "holder", seq);
-          expect((await answering).status).not.toBe(200);
-          expect(pane.sent).toEqual([]);
+          expect(await answering).toEqual({ status: 200, code: undefined });
+          // read after the ack: one up from Redis to SQLite, then Enter; never an Enter on Redis
+          expect(pane.sent).toEqual(["up", "enter"]);
         } finally {
           typingLeases.leave("holder");
         }

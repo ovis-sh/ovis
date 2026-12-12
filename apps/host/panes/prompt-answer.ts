@@ -67,6 +67,11 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
     for (const listener of answeringListeners) answering.push(listener(body.pane_id));
     const response = await serialize(body.pane_id, async () => {
       if (request.signal.aborted) return promptChanged();
+      // the card's read, its id check (a plan's file revision included), every look its keys rest on and the keys, under
+      // one admission at the pane's write gate taken before the read: a typing lease's holder can change nothing the
+      // answer decided by before its bytes go (apps/host/terminal/input-ledger.ts). An answer that goes as data waits
+      // here too, at most one lease bound: it is decided by the same read
+      return await admitted<Response>(body.pane_id, CARD, () => undefined, async (): Promise<Response> => {
       const { now, sleep, until, lapsesIn, deadlineAt, deadline, left } = answerTime(options.clock, options.answerDeadlineMs ?? 4_000, request.signal);
       const keyGuard = options.beforeKey ?? beforeKey;
       const openCodeState = options.openCodeState ?? defaultOpenCodeState;
@@ -372,9 +377,9 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         let pressed = false;
         let done = false;
         try {
-          // the move's looks and keys under one admission at the pane's write gate, taken before the first look: a typing
-          // lease's holder can then change nothing between a look and its key (apps/host/terminal/input-ledger.ts)
-          return await admitted(body.pane_id, CARD, () => active() ? undefined : promptChanged(), async () => {
+          // under the answer's admission (above), taken before the card's read
+          if (!active()) return promptChanged();
+          {
             const send = async (key: string, from: (shown: ParsedPrompt) => boolean): Promise<void> => {
               const inTime = (): boolean => active() && now() < deadlineAt;
               if (!inTime()) throw new MoveLapsed();
@@ -406,7 +411,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
             done = true;
             if (askings.get(body.pane_id) === asking) asking.content = moved.id;
             return jsonResponse({ ok: true });
-          });
+          }
         } catch (error) {
           if (error instanceof KeyRefused) return promptChanged();
           throw error;
@@ -537,10 +542,9 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
       answersUnderWay.add(body.pane_id);
       answerTurns.set(body.pane_id, (answerTurns.get(body.pane_id) ?? 0) + 1);
       try {
-        // every look the answer's keys rest on, and the keys, under one admission at the pane's write gate taken before the
-        // first look: a typing lease's holder can then change nothing between a look and its key, nor between two keys
-        // (apps/host/terminal/input-ledger.ts)
-        const refused = await admitted(body.pane_id, CARD, () => request.signal.aborted || !asks() ? promptChanged() : undefined, async (): Promise<Response | undefined> => {
+        // under the answer's admission (above), taken before the card's read: nothing the keys rest on changes meanwhile
+        if (request.signal.aborted || !asks()) return promptChanged();
+        {
         if (opensQueue) {
           const opened = await openQueuedQuestion(body.pane_id, parsedByPublicPrompt.get(prompt)!, () => request.signal.aborted, (open) => { queueOpened = open; });
           // a queue it could not answer in it has closed again itself, or never opened: a
@@ -938,9 +942,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         const sent = chatSent.get(body.pane_id)?.commands.at(-1);
         if (committed && sent?.dialogId === prompt.id && sent.form?.dialog === parsed.responder
           && body.option_index !== parsed.rejectWithEscapeIndex) noteCommandEvidence(body.pane_id, sent.id, { kind: "dialog", at: Date.now() });
-        return undefined;
-        });
-        if (refused !== undefined) return refused;
+        }
       } catch (error) {
         if (error instanceof InvalidAnswer) return badRequest("invalid_answer", error.message);
         if (error instanceof KeyRefused) return promptChanged();
@@ -988,6 +990,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
       else if (responder === "claude-model" || responder === "claude-effort" || responder === "codex-model") form.still = sameContent(lastSeen ?? contentId(target));
       else if (form.record !== undefined) form.still = sameContent(contentId(target));
       return jsonResponse({ ok: true });
+      });
     });
     // the wait for the form's next step only reads the pane: after the pane's turn, so a message
     // queued for it meanwhile is not held up behind the polls
