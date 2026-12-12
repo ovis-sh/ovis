@@ -189,7 +189,9 @@ below a seq the connection gave back is ever taken: the PC renews under the same
 route goes, before any resume is tried. A socket that closes ends its leases with it: an ack or release still waiting
 for an erase is that connection's and never goes on the next one, whose server may number grants anew. Input the page sends a pane outside its typing (an input row's Enter, the composer) ends the line
 too: the PC takes it as the holder's own, so the lease does not hold it back. A cell of the edited line not awaiting an
-echo that changes (a write the PC never saw), wherever the cursor is, ends it like any guess the screen contradicts.
+echo that changes (a write the PC never saw), wherever the cursor is, ends it like any guess the screen contradicts;
+that is checked at each draw and before each key's edit, the blank an insert would claim included, so a key typed
+before the frame that shows such a write never takes the changed cells for its own.
 
 Stamps only end guesses, and which stamp ends them follows what it says. A known `foreign` stamp ends the guess line as
 its frame arrives. An `unknown` stamp alone ends nothing while the lease holds: the server stamps `unknown` whenever no

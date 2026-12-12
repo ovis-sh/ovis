@@ -112,6 +112,33 @@ describe("the lease is the permission", () => {
     expect([drawn.rows[1], patchCells(drawn.patch), drawn.patch.cursor]).toEqual(["$", [], null]);
   });
 
+  test("the same deletion, the next key typed before any frame showed it: the key's edit never claims the deleted cells", async () => {
+    const { h } = await leasedPrompt();
+    h.type("\x1b[D");
+    h.server("\b");
+    h.frame();
+    h.server("\x1b[K");
+    h.type("x");
+    const drawn = h.frame();
+    expect([drawn.rows[1], patchCells(drawn.patch), drawn.patch.cursor]).toEqual(["$", [], null]);
+  });
+
+  test("confirmed text deleted by a write the PC never saw leaves real blanks: an insert typed before the next frame never takes them for its own", async () => {
+    const { h } = await leasedPrompt();
+    h.type("t");
+    h.frame();
+    h.clock.advance(100);
+    h.server("t");
+    h.frame();
+    h.type("\x01");
+    h.server("\b\b");
+    h.frame();
+    h.server("\x1b[K");
+    h.type("x");
+    const drawn = h.frame();
+    expect([drawn.rows[1], patchCells(drawn.patch), drawn.patch.cursor]).toEqual(["$", [], null]);
+  });
+
   test("a write the PC never saw that erases the confirmed part of the line (Backspace over `s`) erases the guesses in the frame that shows it", async () => {
     const { h } = await leasedPrompt();
     h.type("x");

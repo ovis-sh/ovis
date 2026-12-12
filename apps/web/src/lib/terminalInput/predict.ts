@@ -187,15 +187,27 @@ export class EchoPredictor {
     // a key that could be guessed asks for the lease, and any key at the prompt renews the one held; a key that goes
     // unguessed while it is asked for leaves the line unknown, as any unguessed key does: the next starts at a new prompt
     if (lease !== null && (edit !== null || lease.held())) lease.typing();
-    const current = this.state.kind === "epoch" && this.live(this.state.epoch, lease) ? this.state.epoch : null;
-    // an epoch the screen, another typist or the lease made stale ends here, before a draw finds it: no replacement on the old prompt
-    if (this.state.kind === "epoch" && current === null) this.end();
+    const live = this.state.kind === "epoch" && this.live(this.state.epoch, lease) ? this.state.epoch : null;
+    const row = live === null ? null : this.screen.row(live.y);
+    // the key's edit may turn settled cells into guesses, which take what the screen shows there as their originals: the
+    // line's settled cells, and the blank an insert would claim, must still be on the parsed screen as the line holds them
+    const current = live !== null && row !== null && this.contradicted(live, row, 1) ? null : live;
+    // an epoch the screen, another typist or the lease made stale ends here, before a draw finds it: no replacement on the
+    // old prompt; one drawn and now contradicted stops all guessing until the next prompt, as a wrong guess does
+    if (this.state.kind === "epoch" && current === null) {
+      const shown = live !== null && live.confirmed;
+      this.end();
+      if (shown) {
+        this.state = { kind: "suspended", editorEnds: this.screen.lineEditorEnds() };
+        this.screen.requestFrame();
+      }
+    }
     // a screen behind what arrived is no place to start a line from
     // and a new line starts only at a prompt drawn after the last one ended: not on the previous command's late echo
     const fresh = this.screen.parsed() >= this.screen.received() && this.screen.lineEditorStarted() > this.promptAfter
       && (lease === null || lease.held());
     const epoch = edit === null ? null : current ?? (fresh ? this.begin(lease) : null);
-    if (edit === null || epoch === null || !this.apply(epoch, edit)) { this.drop(); return; }
+    if (edit === null || epoch === null || !this.apply(epoch, edit, row ?? this.screen.row(epoch.y))) { this.drop(); return; }
     this.screen.requestFrame();
   }
 
@@ -282,6 +294,19 @@ export class EchoPredictor {
       && epoch.leased === (lease !== null) && (lease === null ? epoch.typists === this.screen.typists() : lease.held());
   }
 
+  /**
+   * Every cell of the edited line not still awaiting an echo is on the screen already, wherever the cursor is, and so are
+   * the `claim` cells past it (the blank an insert takes): one the screen no longer shows as the line holds it was changed
+   * by a write this page never saw (a Backspace or a line erase typed elsewhere).
+   */
+  private contradicted(epoch: Epoch, row: readonly PredictCell[], claim: number): boolean {
+    const last = Math.min(epoch.line.length, Math.max(epoch.end, epoch.cur) + claim);
+    for (let i = 0; i < last; i++) {
+      if (!epoch.guesses.has(epoch.anchor + i) && textAt(row, epoch.anchor + i) !== epoch.line[i]) return true;
+    }
+    return false;
+  }
+
   private begin(lease: PredictLease | null): Epoch | null {
     const at = this.screen.cursor();
     if (at === null || !this.screen.open()) return null;
@@ -299,8 +324,8 @@ export class EchoPredictor {
     return epoch;
   }
 
-  /** false when the key cannot be guessed (a line about to wrap): the epoch ends */
-  private apply(epoch: Epoch, edit: Edit): boolean {
+  /** false when the key cannot be guessed (a line about to wrap): the epoch ends. `row` is the epoch's row as parsed now */
+  private apply(epoch: Epoch, edit: Edit, row: readonly PredictCell[]): boolean {
     const next = [...epoch.line];
     let end = epoch.end;
     const from = epoch.cur;
@@ -325,7 +350,6 @@ export class EchoPredictor {
     }
     const now = this.timers.now();
     const after = this.screen.received();
-    const row = this.screen.row(epoch.y);
     const first = epoch.edits++ === 0 && edit.kind === "insert";
     for (let i = 0; i < next.length; i++) {
       if (next[i] === epoch.line[i]) continue;
@@ -384,11 +408,7 @@ export class EchoPredictor {
         }
       } else if (!catching || expired) wrong = true;
     }
-    // every cell of the edited line not still awaiting an echo is on the screen already, wherever the cursor is: one that
-    // changed (a write this page never saw, a Backspace or a line erase typed elsewhere) contradicts the line
-    for (let i = 0; i < Math.max(epoch.end, epoch.cur); i++) {
-      if (!epoch.guesses.has(epoch.anchor + i) && textAt(row, epoch.anchor + i) !== epoch.line[i]) wrong = true;
-    }
+    if (this.contradicted(epoch, row, 0)) wrong = true;
     const cursorX = epoch.anchor + epoch.cur;
     if (epoch.cursorPending) {
       epoch.cursorExpires ??= now + expiry;
