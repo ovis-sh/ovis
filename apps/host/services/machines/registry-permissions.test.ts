@@ -324,7 +324,8 @@ describe("a PC's registry refusal past host detection", () => {
     expect(await detectHost(ssh).then(() => "detected", (error: Error) => error.message)).toBe(registryUnsafe(path));
   });
 
-  it("keeps a POSIX PC's refused home folder, never trying the Windows shell of a PC that answers both", async () => {
+  // a real POSIX shell's refusal: none on Windows
+  it.skipIf(process.platform === "win32")("keeps a POSIX PC's refused home folder, never trying the Windows shell of a PC that answers both", async () => {
     const { home } = pc();
     chmodSync(home, 0o775);
     let windowsAsked = false;
