@@ -49,7 +49,7 @@ function lane(ready = true, pty: unknown = "pty", typed: string[] = [], mirror =
   const refusal = { code: null as string | null };
   const { inputFrames, typedInto, personTyped, serialize } = createInputLane({
     TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight: () => sighting, poke: () => {},
-    terminalAttach: async () => false, terminalAttachKnown: () => mirror ? null : true, mayType: () => true,
+    terminalAttach: async () => false, terminalAttachKnown: () => mirror ? null : true, captureLifetime: () => () => true, mayType: () => true,
     authorizeSocket: () => { if (refusal.code !== null) throw new client.HerdrError(refusal.code, "this connection can only watch"); },
   });
   const results = () => told.filter((frame) => frame.type === "input-result");

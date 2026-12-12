@@ -175,3 +175,51 @@ for (const { name, oldDirect, direct, late, override } of replacements) it(name,
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("input whose pane lookup outlives its herdr never reaches the replacement", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ovis-attach-"));
+  const original = process.env["HERDR_SOCKET"];
+  const oldPath = join(root, "old.sock"), newPath = join(root, "new.sock");
+  // the old herdr holds the pane lookup a multi-line mirror paste makes before it is written
+  const held = deferred<() => void>();
+  const first = fixture(oldPath, (method, reply) => {
+    if (method === "pane.process_info") held.resolve(reply);
+    else reply();
+  });
+  let writes = 0;
+  const second = fixture(newPath, (method, reply) => {
+    if (method === "pane.send_text") writes++;
+    reply();
+  });
+  let app: ReturnType<typeof createServer> | undefined;
+  try {
+    process.env["HERDR_SOCKET"] = oldPath;
+    app = createServer({ port: 0, hostname: "127.0.0.1", token: "", machines: false, sidecar: true, registerBridge: false,
+      tailscaleOwner: null, stateDir: join(root, "state") });
+    const socket = app.context.services.core.socketHandlers;
+    const receipt = deferred<boolean>();
+    const client: Client = {
+      data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN, getBufferedAmount: () => 0, close() {},
+      send(raw) {
+        const frame = JSON.parse(String(raw)) as ServerMessage;
+        if (frame.type === "input-result" && frame.id === 1) receipt.resolve(frame.ok);
+        return 1;
+      },
+    };
+    await socket.open(client);
+    void socket.message(client, JSON.stringify({ type: "input", id: 1, pane_id: "w:p1", text: "a\nb" }));
+    const release = await bounded(held.promise, 2_000, "old herdr's pane lookup");
+    process.env["HERDR_SOCKET"] = newPath;
+    release();
+    expect(await bounded(receipt.promise, 2_000, "input receipt")).toBe(false);
+    expect(writes).toBe(0);
+    socket.close(client, 1000, "");
+  } finally {
+    await app?.stop();
+    first.stop(true);
+    second.stop(true);
+    if (original === undefined) delete process.env["HERDR_SOCKET"];
+    else process.env["HERDR_SOCKET"] = original;
+    rmSync(root, { recursive: true, force: true });
+  }
+});

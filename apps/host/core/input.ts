@@ -21,7 +21,7 @@ const INSERT_DEADLINE_MS = 45_000;
 type Frame<T extends ClientMessage["type"]> = Extract<ClientMessage, { type: T }>;
 type Receipt = (ok: boolean, code?: string) => void;
 
-export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, mayType, authorizeSocket }: {
+export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime, mayType, authorizeSocket }: {
   TYPED_SETTLE_MS: number;
   KEY_SETTLE_MS: number;
   clients: Set<Client>;
@@ -29,6 +29,8 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
   poke: (paneId: string) => void;
   terminalAttach: () => Promise<boolean>;
   terminalAttachKnown: () => boolean | null;
+  /** the herdr this host talks to now: the returned check turns false once it is replaced */
+  captureLifetime: () => () => boolean;
   mayType: (client: Client) => boolean;
   authorizeSocket: (client: Client) => void;
 }) {
@@ -151,11 +153,14 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         const roles = connectionOf(client).roles;
         // checked again right before herdr is written to: its connect is awaited (#545)
         // and into the same attach, or still none: one made while this waited is someone else's (#732)
-        const allowed = () => mayType(client) && connectionOf(client).roles === roles && typingGuards.herdrTyping(sighting.facts());
+        let current = () => true;
+        // and into the herdr the turn began with: a replacement during any await below takes none of it
+        const allowed = () => current() && mayType(client) && connectionOf(client).roles === roles && typingGuards.herdrTyping(sighting.facts());
         void serialize(message.pane_id, async () => {
+          current = captureLifetime();
           if (await terminalAttach()) { inputFailed(); return; }
           const shaped = await mirrorInput(text, () => paneAgentOf(message.pane_id));
-          if (!typingGuards.herdrTyping(sighting.facts())) { inputFailed(); return; }
+          if (!current() || !typingGuards.herdrTyping(sighting.facts())) { inputFailed(); return; }
           // nothing typed outlives its connection
           if (!clients.has(client)) return;
           authorizeSocket(client);
