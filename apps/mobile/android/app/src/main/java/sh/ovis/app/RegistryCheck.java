@@ -32,18 +32,35 @@ final class RegistryCheck {
     static String reading(String strict) {
         return "test -z \"${ZSH_VERSION:-}\" || setopt nonomatch; { " + strict + "; } | { ovis_seen=; while IFS= read -r l; do case \"$l\" in " +
             "'{'*) ovis_seen=1; pid=$(printf '%s' \"$l\" | sed -n 's/.*\"pid\":\\([0-9][0-9]*\\).*/\\1/p'); test -n \"$pid\" && kill -0 \"$pid\" 2>/dev/null && printf 'D %s\\n' \"$l\";; " +
-            "'UNSAFE '*|'GROUPWRITE '*) ovis_seen=1; printf '%s\\n' \"$l\";; " +
+            "'UNSAFE '*|'HOMEUNSAFE '*|'GROUPWRITE '*) ovis_seen=1; printf '%s\\n' \"$l\";; " +
             "*) printf '%s\\n' \"$l\";; esac; done; test -n \"$ovis_seen\" || " + LEGACY + "; }; ";
     }
 
-    /** Refuses an answer that names a path another account could change (`UNSAFE`, then `GROUPWRITE`, which the phone does not prove private): `registry-unsafe` with that path. */
+    /** What fixes a home folder other accounts may change, run on the PC (apps/host/services/machines/machine-setup.ts homeUnsafe). */
+    static final String HOME_FIX = "chmod g-w,o-w ~";
+
+    /**
+     * Refuses an answer that names a path another account could change: first a home folder (`HOMEUNSAFE`, as
+     * remote-host.ts refuseUnsafe orders them) as `home-unsafe` with the command that fixes it, then any other path
+     * (`UNSAFE`, then `GROUPWRITE`, which the phone does not prove private) as `registry-unsafe` with that path.
+     */
     static void require(String answer) throws SshFailure {
+        String[] lines = answer.split("\n", -1);
+        String home = marked(lines, "HOMEUNSAFE ");
+        if (home != null) throw new SshFailure("home-unsafe", home, HOME_FIX);
         for (String marker : new String[] { "UNSAFE ", "GROUPWRITE " }) {
-            for (String line : answer.split("\n", -1)) {
-                if (!line.startsWith(marker)) continue;
-                String path = line.substring(marker.length()).trim();
-                if (!path.isEmpty()) throw new SshFailure("registry-unsafe", path, path);
-            }
+            String path = marked(lines, marker);
+            if (path != null) throw new SshFailure("registry-unsafe", path, path);
         }
+    }
+
+    /** The path the first `marker` line with one names, or null. */
+    private static String marked(String[] lines, String marker) {
+        for (String line : lines) {
+            if (!line.startsWith(marker)) continue;
+            String path = line.substring(marker.length()).trim();
+            if (!path.isEmpty()) return path;
+        }
+        return null;
     }
 }

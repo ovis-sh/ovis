@@ -24,18 +24,30 @@ public enum RegistryCheck {
     public static func reading(_ strict: String) -> String {
         "test -z \"${ZSH_VERSION:-}\" || setopt nonomatch; { " + strict + "; } | { ovis_seen=; while IFS= read -r l; do case \"$l\" in " +
             "'{'*) ovis_seen=1; pid=$(printf '%s' \"$l\" | sed -n 's/.*\"pid\":\\([0-9][0-9]*\\).*/\\1/p'); test -n \"$pid\" && kill -0 \"$pid\" 2>/dev/null && printf 'D %s\\n' \"$l\";; " +
-            "'UNSAFE '*|'GROUPWRITE '*) ovis_seen=1; printf '%s\\n' \"$l\";; " +
+            "'UNSAFE '*|'HOMEUNSAFE '*|'GROUPWRITE '*) ovis_seen=1; printf '%s\\n' \"$l\";; " +
             "*) printf '%s\\n' \"$l\";; esac; done; test -n \"$ovis_seen\" || " + legacy + "; }; "
     }
 
-    /// Refuses an answer that names a path another account could change (`UNSAFE`, then `GROUPWRITE`, which the phone does not prove private): `registry-unsafe` with that path.
+    /// What fixes a home folder other accounts may change, run on the PC (apps/host/services/machines/machine-setup.ts homeUnsafe).
+    public static let homeFix = "chmod g-w,o-w ~"
+
+    /// Refuses an answer that names a path another account could change: first a home folder (`HOMEUNSAFE`, as
+    /// remote-host.ts refuseUnsafe orders them) as `home-unsafe` with the command that fixes it, then any other path
+    /// (`UNSAFE`, then `GROUPWRITE`, which the phone does not prove private) as `registry-unsafe` with that path.
     public static func require(_ answer: String) throws {
         let lines = answer.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { String(String.UnicodeScalarView($0)) }
+        if let home = marked(lines, "HOMEUNSAFE ") { throw SshFailure("home-unsafe", home, command: homeFix) }
         for marker in ["UNSAFE ", "GROUPWRITE "] {
-            for line in lines where line.utf8.starts(with: marker.utf8) {
-                let path = String(decoding: line.utf8.dropFirst(marker.utf8.count), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !path.isEmpty { throw SshFailure("registry-unsafe", path, command: path) }
-            }
+            if let path = marked(lines, marker) { throw SshFailure("registry-unsafe", path, command: path) }
         }
+    }
+
+    /// The path the first `marker` line with one names, or nil.
+    private static func marked(_ lines: [String], _ marker: String) -> String? {
+        for line in lines where line.utf8.starts(with: marker.utf8) {
+            let path = String(decoding: line.utf8.dropFirst(marker.utf8.count), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !path.isEmpty { return path }
+        }
+        return nil
     }
 }
