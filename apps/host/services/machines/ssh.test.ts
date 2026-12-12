@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, watch, writeSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BridgeDescriptor } from "./bridge.ts";
@@ -440,20 +441,21 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       const gate = join(root, "bind");
       await Bun.$`mkfifo ${gate}`;
       process.env["FAKE_AUTH_GATE"] = gate;
-      let released = false;
-      const release = () => {
-        released = true;
-        const fd = openSync(gate, constants.O_WRONLY | constants.O_NONBLOCK);
-        try { writeSync(fd, "\n"); } finally { closeSync(fd); }
-      };
+      // written once ssh reads the gate, which it may not have reached yet; one never read is let through at cleanup
+      let releasing: Promise<unknown> | undefined;
+      cleanups.push(async () => {
+        if (!releasing) return;
+        const reader = openSync(gate, constants.O_RDONLY | constants.O_NONBLOCK);
+        try { await releasing; } finally { closeSync(reader); }
+      });
       const token = "b".repeat(64);
       let heard = "";
       const forward = ssh.forward.bind(ssh);
       ssh.forward = async (remotePort: number) => {
         cleanups.push(squatReleasedPorts((socket, data) => {
           heard += data.toString();
-          if (!released && heard.includes("e2ee_hello")) release();
           socket.end("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}");
+          if (!releasing && heard.includes("e2ee_hello")) releasing = writeFile(gate, "\n").catch(() => undefined);
         }, true));
         return forward(remotePort);
       };
