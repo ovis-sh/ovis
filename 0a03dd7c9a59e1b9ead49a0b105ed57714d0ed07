@@ -34,3 +34,132 @@ lint: clean (each file at or under its ceiling)
  0 fail
  31 pass
 EXIT 0
+
+winvm and eamac (recorded 2026-12-12), proof of this commit's fixes as of 0c20ea7497:
+INSTALL-EXIT 0
+== GREEN bridge.test on Windows
+(pass) the bridges' folders > takes an old entry that is a link for none, replacing the link and leaving what it points to [1034.25ms]
+(pass) the bridges' folders > takes an old entry over 16 KiB for none, as the app reads one [424.78ms]
+ 2 pass
+ 0 fail
+== RED with red-link.patch (apply 0)
+(fail) the bridges' folders > takes an old entry that is a link for none, replacing the link and leaving what it points to [1158.56ms]
+ 0 pass
+ 1 fail
+   reverted (apply -R 0)
+== RED with red-reader.patch (apply 0)
+(fail) the bridges' folders > takes an old entry over 16 KiB for none, as the app reads one [1300.83ms]
+ 0 pass
+ 1 fail
+   reverted (apply -R 0)
+== RED with red-stop.patch (apply 0)
+(fail) writes the Windows bridge launcher and reads startup status with migration junction=false [2850.77ms]
+(fail) writes the Windows bridge launcher and reads startup status with migration junction=true [3332.35ms]
+ 0 pass
+ 2 fail
+   reverted (apply -R 0)
+CLONE-REMOVED True C:\Users\devswha\AppData\Local\Temp\ovis-proof-f9ab18d1
+EXIT 0
+
+--- winvm main round
+INSTALL-EXIT 0
+sshd {"pid":1492,"port":64307}
+client {"client":{"ssh":"C:\\Windows\\System32\\OpenSSH\\ssh.exe","sftp":"C:\\Windows\\System32\\OpenSSH\\sftp.exe","keygen":"C:\\Windows\\System32\\OpenSSH\\ssh-keygen.exe"},"saysReady":false}
+CHANNEL {"plainPort":401,"openMs":305,"withToken":200,"withoutToken":401,"perRequestMs":83}
+SQUATTER [{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true},{"told":"BRIDGE_PORT_TAKEN","squatterAsked":true}]
+CARRIER {"status":200,"sawHello":true,"sawToken":false,"sawBearer":false}
+REGISTRY-STRICT {"dacl":"protected=True S-1-5-18,S-1-5-32-544,S-1-5-21-1984017245-3788309751-3046433628-1000","safe":"read 1","userAce":"This PC's bridge registration at C:\\Users\\devswha\\AppData\\Local\\Temp\\ovis-profile-dEAuzz\\.ovis\\bridges is a link, or other users could change it, so Ovis d…
+OLDER-BRIDGE-OVER-SSH {"found":[{"legacy":true,"hasKey":false}],"unpinned":true,"reached":200}
+cleanup "profile removed"
+REAL-PROFILE {"inspected":"win32-x64"}
+CMD-SHELL {"defaultShell":"cmd.exe","shell":"C:WINDOWSsystem32cmd.exe","inspected":"win32-x64","overLimit":"failed: �������� �ʹ� ��ϴ�?"}
+cleanup {"defaultShellRestored":"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"}
+sshd-stopped 1492
+WINVM-PROOF PASS
+SCRIPT-EXIT 0
+
+COPY-WRITTEN-AND-REMOVED {"registered":true,"during":{"copy":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","takeable":false},"after":false,"ok":true}
+HELD-NOTHING-WRITTEN {"registered":true,"during":["bridges","herdr-core.own"],"before":["bridges","herdr-core.own"],"after":["bridges","herdr-core.own"],"ok":true}
+OLD-ENTRY-LINK {"registered":true,"during":{"isFile":true,"copy":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},"victimUntouched":true,"ok":true}
+OLD-ENTRY-OVERSIZED {"registered":true,"during":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","ok":true}
+STOP-LEGACY-REFUSED {"stopped":false,"sent":0,"entryKept":true,"processAlive":true,"ok":true}
+OLDER-BRIDGE {"found":1,"transport":"plain","withToken":200,"without":401,"ok":true}
+cleanup {"removed":true}
+OLDFOLDER-PROOF PASS
+== GREEN windows tests: link for none|over 16 KiB for none|not let go of cleanly|writes the Windows bridge launcher|migration junction's target|own profile folder|another account may read|Security module|creates the bridges' folder with a DACL|replaces every entry|junction, creating nothing|6427|rul…
+(pass) reads this account's own profile folder as Windows sets it, read-only entries included, and refuses a write right for another SID [1976.85ms]
+(pass) reads the old folder's registrations only as regular files, 16 KiB and a byte at most each, and only of the sockets asked for [682.40ms]
+(pass) starts a bridge only into a bridges folder of the account's own, writing nothing into one that is not (#6427) [4199.26ms]
+(pass) holds the profile folder and ~\.ovis to the rule the app reads them with, creating nothing below one another account may change [2447.29ms]
+(pass) refuses a ~\.ovis that is a junction, creating nothing where it points [578.98ms]
+(pass) replaces every entry of a bridges folder that was there before, an extra read entry another account would inherit included [2101.54ms]
+(pass) reads a registry whose Windows PowerShell cannot load the Security module (a PowerShell 7 module path first) [2645.03ms]
+(pass) refuses a bridges folder or a registration another account may read [3468.37ms]
+(pass) creates the bridges' folder with a DACL of this account, SYSTEM and Administrators alone, inheritance removed [1155.31ms]
+(pass) keeps the older releases' bridges in the migration junction's target, read without going through it (release QA 7c) [6.77ms]
+(pass) writes the Windows bridge launcher and reads startup status with migration junction=false [8691.98ms]
+(pass) writes the Windows bridge launcher and reads startup status with migration junction=true [5255.98ms]
+ 12 pass
+ 0 fail
+== GREEN again with PowerShell 7's modules first on PSModulePath (a hosted runner's condition)
+ 28 pass
+ 0 fail
+== RED windows tests on the parent's product code (apply 0)
+(pass) reads this account's own profile folder as Windows sets it, read-only entries included, and refuses a write right for another SID [1914.64ms]
+(pass) reads the old folder's registrations only as regular files, 16 KiB and a byte at most each, and only of the sockets asked for [599.78ms]
+(pass) starts a bridge only into a bridges folder of the account's own, writing nothing into one that is not (#6427) [2210.37ms]
+(pass) holds the profile folder and ~\.ovis to the rule the app reads them with, creating nothing below one another account may change [2265.26ms]
+(pass) refuses a ~\.ovis that is a junction, creating nothing where it points [675.30ms]
+(pass) replaces every entry of a bridges folder that was there before, an extra read entry another account would inherit included [2199.60ms]
+(pass) reads a registry whose Windows PowerShell cannot load the Security module (a PowerShell 7 module path first) [1974.81ms]
+(pass) refuses a bridges folder or a registration another account may read [3839.75ms]
+(pass) creates the bridges' folder with a DACL of this account, SYSTEM and Administrators alone, inheritance removed [1208.76ms]
+(pass) keeps the older releases' bridges in the migration junction's target, read without going through it (release QA 7c) [5.29ms]
+(pass) writes the Windows bridge launcher and reads startup status with migration junction=false [13126.78ms]
+(pass) writes the Windows bridge launcher and reads startup status with migration junction=true [5993.37ms]
+ 12 pass
+ 0 fail
+== RED again with PowerShell 7's modules first on PSModulePath
+(fail) reads a registry whose Windows PowerShell cannot load the Security module (a PowerShell 7 module path first) [30001.33ms]
+(fail) reads a registry whose Windows PowerShell cannot load the Security module (a PowerShell 7 module path first) [30001.33ms]
+ 27 pass
+ 1 fail
+CLONE-REMOVED True C:\Users\devswha\AppData\Local\Temp\ovis-proof-d79b3b05
+
+EXIT 1
+
+--- eamac (fresh /tmp clone of 0c20ea7497, deleted)
+## clone 0c20ea74 fix(machines): on Windows, take an old entry that is a link f
+install-exit 0
+## old-folder proof
+COPY-WRITTEN-AND-REMOVED {"registered":true,"during":{"copy":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","takeable":false},"after":false,"ok":true}
+HELD-NOTHING-WRITTEN {"registered":true,"during":["bridges"],"before":["bridges"],"after":["bridges"],"ok":true}
+OLD-ENTRY-LINK {"registered":true,"during":{"isFile":true,"copy":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},"victimUntouched":true,"ok":true}
+OLD-ENTRY-OVERSIZED {"registered":true,"during":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","ok":true}
+OLD-ENTRY-FIFO {"registered":true,"during":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","ms":119,"ok":true}
+MOVED-LINK {"registered":true,"during":{"elsewhere":[],"inOwn":null},"afterElsewhere":[],"afterOwn":false,"expected":"copy skipped","ok":true}
+STOP-LEGACY-REFUSED {"stopped":false,"sent":0,"entryKept":true,"processAlive":true,"ok":true}
+OLDER-BRIDGE {"found":1,"transport":"plain","withToken":200,"without":401,"ok":true}
+cleanup {"removed":true}
+OLDFOLDER-PROOF PASS
+## GREEN bridge tests on macOS
+(pass) the bridges' folders > refuses a ~/.ovis or bridges folder that is a link, creating nothing where it points [64.68ms]
+(pass) the bridges' folders > writes nothing into a bridges folder swapped after its check, the registration's guard included [119.73ms]
+(pass) the bridges' folders > takes an old entry that is a link for none, replacing the link and leaving what it points to [11.30ms]
+(pass) the bridges' folders > takes an old entry over 16 KiB for none, as the app reads one [9.80ms]
+(pass) the bridges' folders > takes an old entry that is a FIFO for none, without waiting on it [39.44ms]
+(skip) the bridges' folders > keeps a registration made when the hold on the old folder is not let go of cleanly
+(pass) the bridges' folders > writes and removes the entry for older apps only in the folder held, though the link to it is moved meanwhile [2.37ms]
+(skip) telling a bridge too old to prove itself from another process at its pid > is the process that registered it alone, read on the PC with no token
+(skip) telling a bridge too old to prove itself from another process at its pid > stops the bridge through a handle bound to the process it checked, and leaves another process at that pid running
+ 6 pass
+ 3 skip
+ 0 fail
+## RED: the same tests on 1af8052b7f's bridge.ts, owner-guard.ts, state-folder.ts
+(fail) the bridges' folders > takes an old entry that is a link for none, replacing the link and leaving what it points to [14.00ms]
+(fail) the bridges' folders > takes an old entry over 16 KiB for none, as the app reads one [9.30ms]
+(fail) the bridges' folders > takes an old entry that is a FIFO for none, without waiting on it [20012.02ms]
+(fail) the bridges' folders > writes and removes the entry for older apps only in the folder held, though the link to it is moved meanwhile [12.41ms]
+ 0 pass
+ 4 fail
+## clone removed: yes
