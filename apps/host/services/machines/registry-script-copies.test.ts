@@ -11,11 +11,11 @@ async function literal(file: string, declaration: string): Promise<string | unde
 }
 
 describe("the phone apps read a PC's bridge registry with the script Ovis on a PC reads it with", () => {
-  // a JSON string literal is a Java and a Swift literal of the same text while the text is printable ASCII
+  // a JSON string literal is a Java and a Swift literal of the same text while the text is printable ASCII and newlines
   const expected = JSON.stringify(POSIX_REGISTRATIONS);
 
-  it("is printable ASCII, so one literal spells it in Java and Swift alike", () => {
-    expect(POSIX_REGISTRATIONS).toMatch(/^[\x20-\x7e]+$/);
+  it("is printable ASCII and newlines, so one literal spells it in Java and Swift alike", () => {
+    expect(POSIX_REGISTRATIONS).toMatch(/^[\x20-\x7e\n]+$/);
   });
 
   it.each([

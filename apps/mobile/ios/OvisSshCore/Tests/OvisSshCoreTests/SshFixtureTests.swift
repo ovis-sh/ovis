@@ -152,7 +152,7 @@ final class SshFixtureTests: XCTestCase {
         XCTAssertEqual(port, f.httpPort)
         let answers = try await SshLink.answersAsOvis(connection, port: port)
         XCTAssertTrue(answers)
-        let registration = try await connection.run("f=$(ls \"$HOME\"/.config/herdr-web-ui/bridges/*.json | head -n 1); chmod 666 \"$f\"; printf %s \"$f\"", timeout: 10, mustSucceed: true)
+        let registration = try await connection.run("f=$(ls \"$HOME\"/.ovis/bridges/*.json | head -n 1); chmod 666 \"$f\"; printf %s \"$f\"", timeout: 10, mustSucceed: true)
         do {
             _ = try await SshLink.ovisPort(connection, waitSeconds: 0)
             XCTFail("a registration anyone may write was taken")
