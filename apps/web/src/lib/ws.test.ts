@@ -4047,7 +4047,10 @@ it("E-12 (Astra round 1, 2): an idle check while the transport decides on the ca
     // nothing comes on the third: idle pings at 20 and 32 s, the carrier asked at 44 s, an idle check at 45 s
     jest.advanceTimersByTime(44_000);
     expect(asks).toHaveLength(5);
+    // the idle check at 45 s sends no ping while the carrier's word is awaited
+    const pinged = pings(third).length;
     jest.advanceTimersByTime(1_000);
+    expect(pings(third)).toHaveLength(pinged);
     await alive();
     expect(FakeSocket.last).not.toBe(third);
   } finally {
