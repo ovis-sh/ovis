@@ -84,4 +84,12 @@ describe("native Ovis sessions", () => {
     await expect(createNativeClient({ transport }).sessions.get("p").setModel("small"))
       .rejects.toMatchObject({ kind: "outcome_unknown", retryable: false });
   });
+
+  it("treats a host failure after a model change was asked as an unknown outcome, never a retryable one", async () => {
+    const { transport } = nativeHost();
+    // the host answers 500 for an error thrown after the change may already have applied
+    transport.fetch = async () => new Response(JSON.stringify({ error: { code: "internal_error", message: "boom" } }), { status: 500, headers: { "content-type": "application/json" } });
+    await expect(createNativeClient({ transport }).sessions.get("p").setModel("small"))
+      .rejects.toMatchObject({ kind: "outcome_unknown", retryable: false });
+  });
 });

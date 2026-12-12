@@ -441,7 +441,8 @@ export async function sendSessionChange<T>(transport: OvisTransport, path: strin
   try {
     return await sendJson<T>(transport, "POST", path, body, signal);
   } catch (error) {
-    if (!(error instanceof OvisError) || !["unreachable", "timeout", "protocol"].includes(error.kind)) throw error;
+    // a host failure (5xx, "internal") can come after the change already applied, so it is as unknown as a lost reply
+    if (!(error instanceof OvisError) || !["unreachable", "timeout", "protocol", "internal"].includes(error.kind)) throw error;
     throw new OvisError({ kind: "outcome_unknown", code: error.code, message: "The host did not confirm the change. Check the session before retrying.", cause: error });
   }
 }
