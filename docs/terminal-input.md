@@ -193,8 +193,9 @@ its frame arrives. An `unknown` stamp alone ends nothing while the lease holds: 
 other writer was recorded in the range, the holder's own echo included (`InputLedger.stamp`), and under the lease no
 other Ovis writer's bytes go in before the guesses are erased, so the lease, not the stamp, is the proof. The other
 cases `unknown` covers end the line through their own signals: a replay carries `replay: true` and ends it at receipt;
-an attach that restarts sends `lease-end` (`ended`), then `input-ready` false, which end the line before its new paint
-(that paint carries no mark of its own yet, so a prompt inside it still counts as one); a reconnect is a new connection with no lease; and for a pane whose ledger record is missing or evicted, every
+an attach that restarts sends `lease-end` (`ended`), then `input-ready` false, which end the line before its new paint;
+every piece of a paint carries `paint: true` and, as a replay does, ends the line at receipt and draws no prompt a line
+may start at, whatever stream it comes on; a reconnect is a new connection with no lease; and for a pane whose ledger record is missing or evicted, every
 Ovis write is still held at the gate while the lease holds (and the fence covers a predecessor's grants). This amends the design's rule that any `foreign` or
 `unknown` frame ends a line, which would end every line at its own first echo.
 

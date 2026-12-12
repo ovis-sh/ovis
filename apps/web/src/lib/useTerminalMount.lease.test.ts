@@ -113,6 +113,28 @@ describe("typing drawn ahead of its echo under the PC's typing lease", () => {
     expect(shown()).toEqual([]);
   });
 
+  it("a paint's pieces on an unchanged stream start no line, though a later piece turns bracketed paste on", async () => {
+    const { term, ws, shown, receivePty } = await leasedLine();
+    term.input("\r");
+    for (const data of ["\x1b[?2004l\r\n", "\x1b[?2004h$ "]) {
+      await act(async () => { ws.receive({ type: "pty-data", pane_id: PANE, data, paint: true, writes: { through: 4, foreign: true, unknown: true } }); });
+      await new Promise<void>((resolve) => term.write("", resolve));
+    }
+    term.input("a");
+    flushRaf();
+    await receivePty("a");
+    term.input("b");
+    flushRaf();
+    expect(shown()).toEqual([]);
+  });
+
+  it("a paint piece ends the epoch as it arrives", async () => {
+    const { ws, shown } = await leasedLine();
+    await act(async () => { ws.receive({ type: "pty-data", pane_id: PANE, data: "", paint: true, writes: { through: 4, foreign: true, unknown: true } }); });
+    flushRaf();
+    expect(shown()).toEqual([]);
+  });
+
   // an attach restarting: the PC ends the lease (terminal-process.ts endPane), then takes input away
   for (const signal of [
     { type: "lease-end", pane_id: PANE, seq: 1, reason: "ended" },

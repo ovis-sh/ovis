@@ -973,6 +973,20 @@ it("stamps every piece of the first paint unknown, also the rest a mid-hold flus
   expect(frames.map((frame) => frame.writes)).toEqual(frames.map(() => UNKNOWN));
 });
 
+// a page cannot tell a paint's pieces from live output on the same stream by themselves: each piece says it is one
+it("marks every piece of the first paint `paint`, and no live output after it", async () => {
+  using pane = corePane();
+  await pane.join();
+  pane.data("h".repeat(16 * 1024));
+  pane.data("h".repeat(16 * 1024));
+  pane.data("t".repeat(16 * 1024 - coreAttach.PAINT_END.length - 1) + coreAttach.PAINT_END + "l");
+  pane.data("live");
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
+  const frames = coreOutput(pane.client.frames).filter((frame) => frame.replay !== true);
+  expect(frames.map((frame) => frame.paint === true)).toEqual([true, true, false]);
+  expect(frames.at(-1)!.data).toBe("live");
+});
+
 it("stamps each chunk with the ledger's number at its PTY read, also one the batch held past a hand-over, and calls only another's write foreign", async () => {
   using pane = corePane();
   await pane.join();

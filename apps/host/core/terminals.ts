@@ -185,6 +185,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
       type: "pty-data", pane_id: paneId, data: zstd === undefined ? data : "", ...(zstd === undefined ? {} : { zstd }),
       ...(window ? { flow: { stream_id: window.id, offset: window.write(bytes, zstd === undefined ? wireBytes(data) : zstd.length) } } : {}),
       ...(replay ? { replay: true as const } : {}),
+      ...(read === "paint" ? { paint: true as const } : {}),
       ...(writes ? { writes } : {}),
     });
   }
