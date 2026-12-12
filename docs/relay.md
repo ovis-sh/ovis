@@ -162,6 +162,10 @@ connection:
 | The phone left suite 2 out by its own choice | nothing | unchanged |
 | Anything else | nothing | the stronger of the two |
 
+The app keeps this history in best-effort order. When a write of it fails, two tabs save the same
+PC, or the app restarts before it retries, a later connection's record or notice can be lost, or an
+earlier one kept (issue #6502). It never refuses or downgrades a connection.
+
 **The notice** is one line in the page under the header, with an **OK** button. It doesn't cover
 the terminal or the composer, and it takes no focus. Only **OK** uses a notice up. The full sentence
 is in its alert and tooltip. For an older PC, OK hides the line for that connection only and saves

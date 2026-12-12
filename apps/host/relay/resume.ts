@@ -185,8 +185,20 @@ export class ResumeTable<H extends ResumeHost = ResumeHost> {
     if (entry.host.rekeyEvery !== undefined) carrier.channel.enableRekey(entry.host.rekeyEvery);
     entry.carrier = carrier;
     carrier.cancelConfirm = this.options.clock.setTimeout(() => this.confirmTimer(entry, carrier), RESUME_CONFIRM_MS);
-    void transport.send(resume.answer);
+    this.answer(entry, carrier, transport, resume.answer);
+    // an answer whose send threw retired its carrier already: nothing was accepted on it
+    if (entry.carrier !== carrier) return;
     owner?.accepted(entry.host.deviceId);
+  }
+
+  /** Sends an answer on `carrier`: a send that throws or rejects is that carrier's failure, as a dropped write is. */
+  private answer(entry: Entry<H>, carrier: Attached<H>, transport: Transport, text: string): void {
+    const failed = (error: unknown): void => this.carrierFailed(entry, carrier, error);
+    try {
+      void Promise.resolve(transport.send(text)).catch(failed);
+    } catch (error) {
+      failed(error);
+    }
   }
 
   /** Ends every session whose deadline is at or before `now`. */
@@ -203,7 +215,7 @@ export class ResumeTable<H extends ResumeHost = ResumeHost> {
     if (now >= carrier.cutoff) { this.retireUnconfirmed(entry, carrier); return; }
     const answer = carrier.resume.repeat(text);
     if (answer === null) { this.retireUnconfirmed(entry, carrier); return; }
-    void transport.send(answer);
+    this.answer(entry, carrier, transport, answer);
   }
 
   /** A record that authenticated on `carrier` (PC step 8): the first one on an unconfirmed carrier passes the gate and confirms. */
@@ -282,8 +294,16 @@ export class ResumeTable<H extends ResumeHost = ResumeHost> {
    * socket, the first call that leaves this table, and then its key handle is retired.
    */
   private close(carrier: Attached<H>, code: number | undefined, reason: string): void {
-    carrier.channel.close(code, reason);
-    carrier.resume?.retire();
+    // the channel's close first, so the code above is the socket's first; then the key handle's retirement, which drops
+    // the request bytes and lets the channel go before it closes that again
+    for (const step of [() => carrier.channel.close(code, reason), () => carrier.resume?.retire()]) {
+      try {
+        step();
+      } catch {
+        // only the socket's own close can throw here (it may be closing already): each step committed its state before
+        // asking, and the carrier is retired all the same
+      }
+    }
   }
 
   private detach(entry: Entry<H>, carrier: Attached<H>): void {
@@ -353,7 +373,12 @@ export class ResumeTable<H extends ResumeHost = ResumeHost> {
 
   private refuse(transport: Transport, code: ResumeRefusalCode): void {
     this.options.observe?.({ type: "refused", code });
-    void Promise.resolve(transport.send(encodeResumeRefusal(code))).catch(() => {});
+    // the carrier closes next whatever became of the refusal's send, so a send that throws or rejects ends nothing more
+    try {
+      void Promise.resolve(transport.send(encodeResumeRefusal(code))).catch(() => {});
+    } catch {
+      // closed below
+    }
     transport.close(code, code === RESUME_UNKNOWN_SESSION ? "unknown_session" : "stale_generation");
   }
 }
