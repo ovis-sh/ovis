@@ -6,7 +6,9 @@ import XCTest
 
 /// SshConnection against a real sshd, as Android's SshFixtureTest: skipped unless OVIS_SSH_FIXTURE names one
 /// (`host:port:user:/path/to/private-key:http-port`, an HTTP server on that machine's loopback at http-port; a
-/// throwaway one: `sshd -D -f <config>` as yourself, with its own host key and authorized_keys file).
+/// throwaway one: `sshd -D -f <config>` as yourself, with its own host key and authorized_keys file). The registry
+/// test writes in the account's own ~/.ovis/bridges, so it runs only where that home is a throwaway one too, marked by
+/// a file ~/.ovis-disposable-home.
 final class SshFixtureTests: XCTestCase {
     private struct Fixture {
         let host: String, port: Int, user: String, key: NIOSSHPrivateKey, httpPort: Int
@@ -142,25 +144,68 @@ final class SshFixtureTests: XCTestCase {
         }
     }
 
-    /// The fixture account's bridge registry names its Ovis at http-port and only it may write it: the PC opens there.
-    /// Once anyone may write the registration, the PC is refused with its path and no port is taken.
+    /// Registrations this test made in the fixture account's registry, and the process there that owns them: it removes
+    /// both when it ends, which `release` asks for and which happens by itself after two minutes.
+    private struct OwnRegistrations {
+        let owner: Int, safe: String, shared: String
+    }
+
+    /// Writes a registration of the fixture's Ovis (http-port) that only the account may write, owned by a process
+    /// started for it; the second path is the test's to fill. Skipped unless the account's home is a throwaway one
+    /// (`~/.ovis-disposable-home`), as the registry it writes to is that home's.
+    private func ownRegistrations(_ connection: SshConnection, _ f: Fixture) async throws -> OwnRegistrations {
+        let disposable = try await connection.run("test -f \"$HOME/.ovis-disposable-home\" && echo disposable", timeout: 10)
+        guard disposable.trimmingCharacters(in: .whitespacesAndNewlines) == "disposable" else {
+            throw XCTSkip("the fixture account's home is not marked as a throwaway one (~/.ovis-disposable-home)")
+        }
+        let id = UUID().uuidString.lowercased()
+        let made = try await connection.run(
+            "umask 077; mkdir -p \"$HOME/.ovis/bridges\" && d=$(cd -P \"$HOME/.ovis/bridges\" && pwd -P) || exit 1; " +
+            "safe=\"$d/ovis-fixture-\(id).json\"; shared=\"$d/ovis-fixture-\(id)-shared.json\"; " +
+            "nohup sh -c 'sleep 120 & s=$!; trap \"kill $s 2>/dev/null; rm -f \\\"$1\\\" \\\"$2\\\"; exit 0\" HUP INT TERM; wait $s; rm -f \"$1\" \"$2\"' sh \"$safe\" \"$shared\" </dev/null >/dev/null 2>&1 & owner=$!; " +
+            "printf '{\"port\":%s,\"pid\":%s,\"socket_path\":\"%s/herdr/herdr.sock\"}' \(f.httpPort) \"$owner\" \"$d/fixture-\(id)\" > \"$safe\" && printf '%s\\n%s\\n%s\\n' \"$owner\" \"$safe\" \"$shared\"",
+            timeout: 10, mustSucceed: true)
+        let parts = made.split(separator: "\n").map(String.init)
+        guard parts.count == 3, let owner = Int(parts[0]) else { throw SshFailure("internal", "The fixture's registrations were not made: \(made)") }
+        return OwnRegistrations(owner: owner, safe: parts[1], shared: parts[2])
+    }
+
+    /// Ends the owner of `own` over a connection of its own, the test's being possibly gone, which removes them; were
+    /// this to fail too, the owner removes them itself within two minutes.
+    private func release(_ own: OwnRegistrations, _ f: Fixture) async {
+        guard let connection = try? await SshConnection.open(host: f.host, port: f.port, check: try await confirmed(f), user: f.user, key: f.key) else { return }
+        defer { connection.close() }
+        _ = try? await connection.run("kill -TERM \(own.owner) 2>/dev/null; true", timeout: 10)
+    }
+
+    /// A registration this test made, of the fixture's Ovis and writable by its account alone, is read and its port
+    /// answers as Ovis; once a second one of the test's own may be written by anyone, the PC is refused with that path.
+    /// Nothing the test did not make is changed.
     func testOpensAPcWhoseRegistryOnlyItsAccountMayWriteAndRefusesOneAnyoneMay() async throws {
         let f = try fixture()
         let connection = try await SshConnection.open(host: f.host, port: f.port, check: try await confirmed(f), user: f.user, key: f.key)
         defer { connection.close() }
-        let port = try await SshLink.ovisPort(connection, waitSeconds: 0)
-        XCTAssertEqual(port, f.httpPort)
-        let answers = try await SshLink.answersAsOvis(connection, port: port)
-        XCTAssertTrue(answers)
-        let registration = try await connection.run("f=$(ls \"$(cd -P \"$HOME/.ovis/bridges\" && pwd -P)\"/*.json | head -n 1); chmod 666 \"$f\"; printf %s \"$f\"", timeout: 10, mustSucceed: true)
+        let own = try await ownRegistrations(connection, f)
+        var failed: Error?
         do {
-            _ = try await SshLink.ovisPort(connection, waitSeconds: 0)
-            XCTFail("a registration anyone may write was taken")
-        } catch let failure as SshFailure {
-            XCTAssertEqual(failure.kind, "registry-unsafe")
-            XCTAssertEqual(failure.message, registration)
+            let answer = try await connection.run(SshCommands.discover, timeout: 20)
+            XCTAssertNotEqual(try SshCommands.discovered(answer).port, 0)
+            XCTAssertTrue(answer.components(separatedBy: "\n").contains { $0.hasPrefix("D ") && $0.contains("\"pid\":\(own.owner),") && $0.contains("\"port\":\(f.httpPort),") }, answer)
+            let answers = try await SshLink.answersAsOvis(connection, port: f.httpPort)
+            XCTAssertTrue(answers)
+            try await connection.run("umask 077; printf '{}' > '\(own.shared)' && chmod 666 '\(own.shared)'", timeout: 10, mustSucceed: true)
+            do {
+                _ = try await SshLink.ovisPort(connection, waitSeconds: 0)
+                XCTFail("a registration anyone may write was taken")
+            } catch let failure as SshFailure {
+                XCTAssertEqual(failure.kind, "registry-unsafe")
+                XCTAssertEqual(failure.message, own.shared)
+            }
+        } catch {
+            failed = error
         }
-        try await connection.run("chmod 600 '\(registration)'", timeout: 10, mustSucceed: true)
+        await release(own, f)
+        if let failed { throw failed }
     }
 
     func testNothingAnswersOnAClosedPort() async throws {

@@ -52,7 +52,7 @@ final class RegistryCheckTests: XCTestCase {
         ]
         for line in lines {
             let refused = refusal("Darwin\narm64\n" + line + "\n")
-            XCTAssertEqual(refused?.kind, "registry-unsafe", line)
+            XCTAssertEqual(refused?.kind, "registry-invalid", line)
             XCTAssertTrue(line.hasPrefix("BODY \(refused?.message ?? "-") "), line)
         }
     }
@@ -89,24 +89,34 @@ final class RegistryCheckTests: XCTestCase {
 
     private func port(_ answer: String) -> Int { SshCommands.parseDiscovery("Darwin\narm64\n" + answer).port }
 
+    /// The port of every registration the answer names (`D <json>`), in order: what the phone could pick from.
+    private func ports(_ answer: String) -> [Int] {
+        answer.components(separatedBy: "\n").filter { $0.hasPrefix("D ") }.compactMap { line in
+            ((try? JSONSerialization.jsonObject(with: Data(line.dropFirst(2).utf8))) as? [String: Any])?["port"] as? Int
+        }
+    }
+
+    private func names(_ answer: String, _ line: String) -> Bool { answer.components(separatedBy: "\n").contains(line) }
+
     func testTakesTheNewFoldersRegistrationAndNeverTheOldOne() throws {
         let answer = try read("new")
         XCTAssertNil(refusal(answer), answer)
         XCTAssertEqual(port(answer), 7400, answer)
-        XCTAssertFalse(answer.contains("7317"), answer)
+        XCTAssertEqual(ports(answer), [7400], answer)
     }
 
     func testANewFolderWhoseBridgeIsGoneStillKeepsTheOldPathUnread() throws {
         let answer = try read("new 2147483646")
         XCTAssertNil(refusal(answer), answer)
-        XCTAssertEqual(port(answer), 0, answer)
-        XCTAssertFalse(answer.contains("7317"), answer)
+        XCTAssertTrue(answer.components(separatedBy: "\n").contains { $0.hasPrefix("BODY ~/.ovis/bridges/a1.json ") }, answer)
+        XCTAssertEqual(ports(answer), [], answer)
     }
 
     func testRefusesANewRegistrationAnyoneMayWriteAndNeverTriesTheOldPath() throws {
         let answer = try read("new; chmod 666 \"$n/a1.json\"")
         XCTAssertEqual(refusal(answer)?.message, "~/.ovis/bridges/a1.json", answer)
-        XCTAssertFalse(answer.contains("7317"), answer)
+        XCTAssertTrue(names(answer, "UNSAFE ~/.ovis/bridges/a1.json"), answer)
+        XCTAssertEqual(ports(answer), [], answer)
     }
 
     func testRefusesANewBridgesFolderAnyoneMayWrite() throws {
@@ -120,15 +130,64 @@ final class RegistryCheckTests: XCTestCase {
     }
 
     func testRefusesANewRegistrationThatIsNoneOrTooBig() throws {
-        XCTAssertEqual(refusal(try read("new; printf '[]' > \"$n/a1.json\""))?.message, "~/.ovis/bridges/a1.json")
-        XCTAssertEqual(refusal(try read("new; head -c 20000 /dev/zero | tr '\\0' ' ' > \"$n/a1.json\""))?.message, "~/.ovis/bridges/a1.json")
+        for contents in ["printf '[]'", "head -c 20000 /dev/zero | tr '\\0' ' '"] {
+            let refused = refusal(try read("new; " + contents + " > \"$n/a1.json\""))
+            XCTAssertEqual(refused?.kind, "registry-invalid", contents)
+            XCTAssertEqual(refused?.message, "~/.ovis/bridges/a1.json", contents)
+            XCTAssertEqual(refused?.command, "~/.ovis/bridges/a1.json", contents)
+        }
     }
 
     func testAHomeFolderOthersMayChangeRefusesAndTheOldPathIsNotTried() throws {
         let answer = try read("new; chmod 770 \"$HOME\"")
         XCTAssertEqual(refusal(answer)?.kind, "home-unsafe", answer)
         XCTAssertEqual(refusal(answer)?.message, "~")
-        XCTAssertFalse(answer.contains("7317"), answer)
+        XCTAssertEqual(ports(answer), [], answer)
+    }
+
+    /// The phone's whole discovery command (SshCommands.discover), run by this machine's sh with a fresh HOME after
+    /// `setup`, with a herdr there that lists the Ovis plugin: so the answer's last line names the launcher.
+    private func discovery(_ setup: String) throws -> String {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("ovis-registry-\(UUID().uuidString)")
+        let bin = home.appendingPathComponent(".local/bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try "#!/bin/sh\ntest \"$1\" = plugin && echo 'devswha.ovis 1.0'\nexit 0\n".write(to: bin.appendingPathComponent("herdr"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.appendingPathComponent("herdr").path)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "umask 077; chmod 700 \"$HOME\"; n=\"$HOME/.ovis/bridges\"; mkdir -p \"$n\"; " + setup + "; " + SshCommands.discover]
+        process.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        let out = Pipe()
+        process.standardOutput = out
+        try process.run()
+        let answer = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return answer
+    }
+
+    /// Forty registrations of bridges that are gone, each near the 16 KiB a registration may be: more than the phone keeps of an answer.
+    private let crowded = "i=0; while test $i -lt 40; do i=$((i + 1)); " +
+        "printf '{\"port\":%s,\"pid\":2147483646,\"socket_path\":\"/h/s%s/herdr.sock\",\"pad\":\"%s\"}' $((7400 + i)) $i \"$(head -c 13000 /dev/zero | tr '\\0' x)\" > \"$n/b$i.json\"; done"
+
+    func testReadsAWholeCrowdedAnswerToItsLauncherLine() throws {
+        let answer = try discovery(crowded)
+        XCTAssertGreaterThan(answer.utf8.count, SshConnection.outputBytes)
+        let found = try SshCommands.discovered(answer)
+        XCTAssertEqual(found.launcher, "plugin")
+        XCTAssertEqual(found.port, 0)
+    }
+
+    func testAnAnswerCutAtWhatThePhoneKeepsIsIncompleteNeverMissingOvisOrABrokenRegistration() throws {
+        let bytes = Array(try discovery(crowded).utf8)
+        // a cut inside a registration's line, and one just after a whole line: neither may pass for a complete answer
+        let insideALine = Array(bytes[..<SshConnection.outputBytes])
+        let atALineEnd = Array(insideALine[...(insideALine.lastIndex(of: 10) ?? 0)])
+        for cut in [insideALine, atALineEnd] {
+            XCTAssertThrowsError(try SshCommands.discovered(String(decoding: cut, as: UTF8.self))) { error in
+                XCTAssertEqual((error as? SshFailure)?.kind, "discovery-incomplete")
+            }
+        }
     }
 
     func testWithNoNewRegistrationTheOldPathIsReadWithTodaysChecks() throws {

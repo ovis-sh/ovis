@@ -1,16 +1,20 @@
 package sh.ovis.app;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
+import org.json.JSONObject;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -68,7 +72,7 @@ public class RegistryCheckTest {
         for (String line : bodies) {
             SshFailure refused = refusal("Linux\nx86_64\n" + line + "\n");
             assertNotNull(line, refused);
-            assertEquals("registry-unsafe", refused.kind);
+            assertEquals("registry-invalid", refused.kind);
             assertTrue(refused.getMessage(), line.startsWith("BODY " + refused.getMessage() + " "));
         }
     }
@@ -106,27 +110,43 @@ public class RegistryCheckTest {
         return SshLink.parseDiscovery("Linux\nx86_64\n" + answer).port;
     }
 
+    /** The port of every registration the answer names (`D <json>`), in order: what the phone could pick from. */
+    private static List<Integer> ports(String answer) {
+        List<Integer> ports = new ArrayList<>();
+        for (String line : answer.split("\n")) {
+            if (line.startsWith("D ")) ports.add(new JSONObject(line.substring(2)).getInt("port"));
+        }
+        return ports;
+    }
+
+    private static boolean names(String answer, String line) {
+        return Arrays.asList(answer.split("\n")).contains(line);
+    }
+
+    private static final String NEW_BODY = "BODY ~/.ovis/bridges/a1.json ";
+
     @Test
     public void takesTheNewFoldersRegistrationAndNeverTheOldOne() throws Exception {
         String answer = read("new");
         assertNull(answer, refusal(answer));
         assertEquals(answer, 7400, port(answer));
-        assertFalse(answer, answer.contains("7317"));
+        assertEquals(answer, List.of(7400), ports(answer));
     }
 
     @Test
     public void aNewFolderWhoseBridgeIsGoneStillKeepsTheOldPathUnread() throws Exception {
         String answer = read("new 2147483646");
         assertNull(answer, refusal(answer));
-        assertEquals(answer, 0, port(answer));
-        assertFalse(answer, answer.contains("7317"));
+        assertTrue(answer, Arrays.stream(answer.split("\n")).anyMatch((line) -> line.startsWith(NEW_BODY)));
+        assertEquals(answer, List.of(), ports(answer));
     }
 
     @Test
     public void refusesANewRegistrationAnyoneMayWriteAndNeverTriesTheOldPath() throws Exception {
         String answer = read("new; chmod 666 \"$n/a1.json\"");
         assertEquals("~/.ovis/bridges/a1.json", refusal(answer).getMessage());
-        assertFalse(answer, answer.contains("7317"));
+        assertTrue(answer, names(answer, "UNSAFE ~/.ovis/bridges/a1.json"));
+        assertEquals(answer, List.of(), ports(answer));
     }
 
     @Test
@@ -143,8 +163,12 @@ public class RegistryCheckTest {
 
     @Test
     public void refusesANewRegistrationThatIsNoneOrTooBig() throws Exception {
-        assertEquals("~/.ovis/bridges/a1.json", refusal(read("new; printf '[]' > \"$n/a1.json\"")).getMessage());
-        assertEquals("~/.ovis/bridges/a1.json", refusal(read("new; head -c 20000 /dev/zero | tr '\\0' ' ' > \"$n/a1.json\"")).getMessage());
+        for (String contents : new String[] { "printf '[]'", "head -c 20000 /dev/zero | tr '\\0' ' '" }) {
+            SshFailure refused = refusal(read("new; " + contents + " > \"$n/a1.json\""));
+            assertEquals(contents, "registry-invalid", refused.kind);
+            assertEquals(contents, "~/.ovis/bridges/a1.json", refused.getMessage());
+            assertEquals(contents, "~/.ovis/bridges/a1.json", refused.command);
+        }
     }
 
     @Test
@@ -153,8 +177,63 @@ public class RegistryCheckTest {
         SshFailure refused = refusal(answer);
         assertEquals("home-unsafe", refused.kind);
         assertEquals("~", refused.getMessage());
-        assertFalse(answer, answer.contains("7317"));
+        assertEquals(answer, List.of(), ports(answer));
     }
+
+    /**
+     * The phone's whole discovery command (SshLink.DISCOVER), run by this machine's sh with a fresh HOME after `setup`,
+     * with a herdr there that lists the Ovis plugin: so the answer's last line names the launcher.
+     */
+    private String discovery(String setup) throws IOException, InterruptedException {
+        Path home = homes.newFolder().toPath();
+        Path bin = Files.createDirectories(home.resolve(".local/bin"));
+        Files.write(bin.resolve("herdr"), "#!/bin/sh\ntest \"$1\" = plugin && echo 'devswha.ovis 1.0'\nexit 0\n".getBytes(StandardCharsets.UTF_8));
+        bin.resolve("herdr").toFile().setExecutable(true);
+        String script = "umask 077; chmod 700 \"$HOME\"; n=\"$HOME/.ovis/bridges\"; mkdir -p \"$n\"; " + setup + "; " + SshLink.DISCOVER;
+        ProcessBuilder builder = new ProcessBuilder("sh", "-c", script).redirectErrorStream(true);
+        builder.environment().put("HOME", home.toString());
+        Process sh = builder.start();
+        sh.getOutputStream().close();
+        String answer = new String(sh.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertTrue("the discovery did not end", sh.waitFor(60, TimeUnit.SECONDS));
+        return answer;
+    }
+
+    /** Forty registrations of bridges that are gone, each near the 16 KiB a registration may be: more than the phone keeps of an answer. */
+    private static final String CROWDED = "i=0; while test $i -lt 40; do i=$((i + 1)); " +
+        "printf '{\"port\":%s,\"pid\":2147483646,\"socket_path\":\"/h/s%s/herdr.sock\",\"pad\":\"%s\"}' $((7400 + i)) $i \"$(head -c 13000 /dev/zero | tr '\\0' x)\" > \"$n/b$i.json\"; done";
+
+    private static SshFailure discoveryFailure(String answer) {
+        try {
+            SshLink.discovered(answer);
+            return null;
+        } catch (SshFailure failed) {
+            return failed;
+        }
+    }
+
+    @Test
+    public void readsAWholeCrowdedAnswerToItsLauncherLine() throws Exception {
+        String answer = discovery(CROWDED);
+        assertTrue(answer.length() > SshLink.OUTPUT_BYTES);
+        SshLink.Found found = SshLink.discovered(answer);
+        assertEquals("plugin", found.launcher);
+        assertEquals(0, found.port);
+    }
+
+    @Test
+    public void anAnswerCutAtWhatThePhoneKeepsIsIncompleteNeverMissingOvisOrABrokenRegistration() throws Exception {
+        String answer = discovery(CROWDED);
+        // a cut inside a registration's line, and one just after a whole line: neither may pass for a complete answer
+        String insideALine = answer.substring(0, SshLink.OUTPUT_BYTES);
+        String atALineEnd = answer.substring(0, answer.lastIndexOf('\n', SshLink.OUTPUT_BYTES) + 1);
+        for (String cut : new String[] { insideALine, atALineEnd }) {
+            SshFailure failed = discoveryFailure(cut);
+            assertNotNull(failed);
+            assertEquals("discovery-incomplete", failed.kind);
+        }
+    }
+
 
     @Test
     public void withNoNewRegistrationTheOldPathIsReadWithTodaysChecks() throws Exception {
