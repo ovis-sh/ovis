@@ -47,6 +47,7 @@ import type { InputEvent } from "../input/decode.ts";
 import { type Deadlines, PAINT_QUIET_MS, PANE_REOPEN_LIMIT } from "../model/deadlines.ts";
 import type { CoreLink, LinkNotice } from "./link.ts";
 import type { PaneSet } from "./pane-set.ts";
+import type { WriteGate } from "./write-gate.ts";
 import { attachSent, attachSize, detached, newPaneSize, overtaken, type PaneSize, reattachDue, reattaching, rectangleChanged, refused, replied, sameSize, type Size, sizedBy, sizeHeard, sizeTold, took } from "./size.ts";
 import type { ProbeResult } from "../host/index.ts";
 import type { Reply } from "../host/probe.ts";
@@ -138,6 +139,8 @@ export interface PanesOptions {
   createEmulator?: (options: EmulatorOptions) => Promise<EmulatorResult<Emulator>>;
   /** the terminal this screen itself runs in, when the entry knows one: passed to every attach */
   caller?: string;
+  /** where every write into a pane waits for the PC's write gate (write-gate.ts); none: they go at once */
+  gate?: WriteGate;
 }
 
 /** The panes of one screen. */
@@ -530,8 +533,8 @@ export class Pane {
   private reply(attempt: Attempt, bytes: Uint8Array): void {
     const channel = attempt.channel;
     if (this.state.kind !== "Live" || !channel || this.covered) return;
-    if (channel.automaticInput) channel.writeAutomatic(bytes);
-    else if (this.set.owns(this) && attempt.focusSent && this.advertisesRectangle()) channel.write(bytes);
+    if (channel.automaticInput) this.set.options.gate.send(this.terminal, () => channel.writeAutomatic(bytes));
+    else if (this.set.owns(this) && attempt.focusSent && this.advertisesRectangle()) this.set.options.gate.send(this.terminal, () => channel.write(bytes));
   }
 
   /** The frame pass that drew the new picture is over, and what stdin still held was read: input counts from now. */
@@ -812,7 +815,8 @@ export class Pane {
     const modes = attempt.emulator!.modes();
     if (!modes.ok) return;
     this.inFocus = owner;
-    if (modes.value.focusReports) attempt.channel.writeAutomatic(owner ? "\x1b[I" : "\x1b[O");
+    const channel = attempt.channel;
+    if (modes.value.focusReports) this.set.options.gate.send(this.terminal, () => channel.writeAutomatic(owner ? "\x1b[I" : "\x1b[O"));
   }
 
   /** Whether DATA may leave as it is: it makes this viewer the active one with the size its channel advertises, which must be the rectangle. */
@@ -864,7 +868,7 @@ export class Pane {
       const hover = event.type === "mouse" && event.action === "motion" && event.button === undefined;
       const down = event.type === "key" ? attempt.keyDown : attempt.mouseDown;
       if ((!down && !hover) || !this.advertisesRectangle()) return { sent: false, code: "release", notice: false };
-      channel.write(encoded.value);
+      this.set.options.gate.send(this.terminal, () => channel.write(encoded.value));
       return { sent: true };
     }
     // the take: the one place a RESIZE leaves. DATA makes this viewer the active one with the size it advertises, so the rectangle is advertised first
@@ -874,7 +878,7 @@ export class Pane {
       channel.focus(true);
       attempt.focusSent = true;
     }
-    channel.write(encoded.value);
+    this.set.options.gate.send(this.terminal, () => channel.write(encoded.value));
     if (event.type === "key") attempt.keyDown = true;
     else if (event.type === "mouse") attempt.mouseDown = true;
     return { sent: true };

@@ -21,6 +21,7 @@ import { type LayoutDone, LayoutWrites } from "./core/layout.ts";
 import { type CoreLink, LINK_DOCS, type LinkNotice, type LinkState, openLink } from "./core/link.ts";
 import type { PaneInput, PaneNotice, Panes, PanesOptions, PaneView } from "./core/pane.ts";
 import { createPanes } from "./core/pane-set.ts";
+import { writeGate } from "./core/write-gate.ts";
 import type { Size } from "./core/size.ts";
 import { CoreWorld } from "./core/world.ts";
 import { errorCode } from "./crash.ts";
@@ -78,6 +79,8 @@ export interface LoopOptions {
   wall?: (() => number) | undefined;
   /** the Ovis server the launcher named, for herdr's New worktree and Delete worktree checkout...; none: they say to start it */
   server?: OvisServer | undefined;
+  /** whether every write into a pane waits for `server`'s write gate (core/write-gate.ts): only where the launcher named one */
+  gateWrites?: boolean | undefined;
 }
 
 export type { LoopEnd } from "./loop-end.ts";
@@ -251,6 +254,7 @@ export function startLoop(options: LoopOptions): Loop {
 
   const panes = createPanes({
     link,
+    ...(options.gateWrites && options.server ? { gate: writeGate({ server: options.server, core: async () => (await link.hello()).core.id, now: () => clock.now() }) } : {}),
     ...(options.createEmulator ? { createEmulator: options.createEmulator } : {}),
     now: () => clock.now(),
     notify: (notice) => {

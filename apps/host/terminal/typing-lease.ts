@@ -14,7 +14,7 @@ export const ownWrite = (writer: Writer, connection: string): boolean => writer.
 
 export interface LeaseClock { now(): number; after(ms: number, run: () => void): () => void }
 
-const realClock: LeaseClock = {
+export const realClock: LeaseClock = {
   now: () => performance.now(),
   after: (ms, run) => { const timer = setTimeout(run, ms); timer.unref?.(); return () => clearTimeout(timer); },
 };

@@ -3,6 +3,7 @@ import type { LeaseServerFrame } from "../../../packages/protocol/typing-lease.t
 import { decided, handOver, handOverHeld } from "../herdr/channel.ts";
 import { InputLedger, ovisWriter, typingOf, type Writer } from "./input-ledger.ts";
 import { LEASE_MARGIN_MS, LEASE_TTL_MS, type LeaseClock, TypingLeases } from "./typing-lease.ts";
+import { SCREEN_WRITE_MS, ScreenWrites } from "./screen-writes.ts";
 
 /** A clock the test moves: timers run when it passes their time, in order, also those they set. */
 function fakeClock(): { clock: LeaseClock; advance(ms: number): void; now(): number } {
@@ -428,5 +429,50 @@ describe("the ledger's hand-off goes through the gate", () => {
     const hand = ledger.handOff("p", HTTP);
     await expect(decided(hand, () => undefined, async () => { throw new Error("hc refused"); })).rejects.toThrow("hc refused");
     expect(hold("c")).toBeGreaterThan(0);
+  });
+});
+
+describe("an Ovis TUI's writes at the gate (screen-writes.ts)", () => {
+  test("a TUI write is the screen's in the ledger from before its bytes may go: another connection's frames read then are stamped foreign", async () => {
+    const { gate, time, told, tell, hold } = leases();
+    const ledger = new InputLedger(gate);
+    const writes = new ScreenWrites(ledger, time.clock);
+    const ticket = await writes.admit("p", "s1");
+    const read = ledger.mark("p");
+    expect([read, ledger.stamp("p", 0, read, "c")]).toEqual([1, { through: 1, foreign: true }]);
+    // its bytes may still be going: no lease is granted until the TUI says they went
+    gate.request("p", "c", tell("c"));
+    expect(told("c").at(-1)).toMatchObject({ type: "lease-end", reason: "refused" });
+    expect([writes.written(ticket), writes.written(ticket)]).toEqual([true, false]);
+    // the hand-off ends in its own promise callbacks: one turn of the event loop runs them all
+    await new Promise((turned) => setImmediate(turned));
+    expect(ledger.mark("p")).toBe(2);
+    expect(hold("c")).toBeGreaterThan(0);
+  });
+
+  test("with a browser holding the pane's lease, a TUI write is admitted only after its revoke and ack, recorded nothing before", async () => {
+    const { gate, time, told, hold } = leases();
+    const ledger = new InputLedger(gate);
+    const writes = new ScreenWrites(ledger, time.clock);
+    const seq = hold("b");
+    const admitting = writes.admit("p", "s1");
+    expect([settled(admitting), told("b").at(-1)?.type, ledger.mark("p")]).toEqual([false, "lease-revoke", 0]);
+    gate.ack("p", "b", seq);
+    const ticket = await admitting;
+    expect(ledger.mark("p")).toBe(1);
+    expect(writes.written(ticket)).toBe(true);
+  });
+
+  test("a TUI that never says its bytes went leaves the write's outcome unknown past the bound: no lease is granted on the pane", async () => {
+    const { gate, time, told, tell } = leases();
+    const ledger = new InputLedger(gate);
+    const writes = new ScreenWrites(ledger, time.clock);
+    const ticket = await writes.admit("p", "s1");
+    time.advance(SCREEN_WRITE_MS);
+    // the lost write settles through promise callbacks only: one turn of the event loop runs them all
+    await new Promise((turned) => setImmediate(turned));
+    expect(writes.written(ticket)).toBe(false);
+    gate.request("p", "c", tell("c"));
+    expect(told("c").at(-1)).toMatchObject({ type: "lease-end", reason: "refused" });
   });
 });
