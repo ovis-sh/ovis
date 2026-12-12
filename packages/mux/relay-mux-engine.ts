@@ -650,6 +650,8 @@ export class MuxEngine {
     this.setupTimer = this.timer(() => this.fail("timeout", "Mux setup timed out"), MUX_SETUP_MS);
   }
   get active(): boolean { return this.state === "active"; }
+  /** A new stream may open: active, and neither end said GOAWAY. */
+  get opening(): boolean { return this.active && !this.goaway; }
   /** The local failure being sent, even if the peer closes the carrier before the send returns. */
   get failureCode(): SessionError | undefined { return this.fatal?.code; }
   flush(): Promise<void> {
@@ -1290,10 +1292,14 @@ export class MuxEngine {
     stream.reservation = 0;
     queueMicrotask(() => { if (this.active) this.onStreamAvailable?.(); });
   }
-  goAway(code: "shutdown" | "id_exhausted" = "shutdown", drainMs = 5000): void {
-    if (!this.active) return;
+  /** No new stream opens from here, as this end's GOAWAY is about to go: one not opened yet is refused. */
+  stopOpening(): void {
     this.goaway = true;
     for (const stream of this.streams) if (stream.id === undefined) this.reset(stream, "refused", false);
+  }
+  goAway(code: "shutdown" | "id_exhausted" = "shutdown", drainMs = 5000): void {
+    if (!this.active) return;
+    this.stopOpening();
     this.enqueueControl({ type: FrameType.GOAWAY, flags: 0, stream_id: 0, payload: { code, last_open_id: this.lastOpenId, drain_ms: drainMs } });
     this.timer(() => this.carrierLost(new MuxProtocolError("timeout", "GOAWAY drained")), drainMs);
   }

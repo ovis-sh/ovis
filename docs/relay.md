@@ -1062,9 +1062,11 @@ No secret is exposed in any of these cases.
 
 A mux `GOAWAY` from the phone tells the PC not to hold the session: when the PC reads one, it drops
 the session's resume state, and the session ends with its carrier instead of waiting for the window
-(`apps/host/relay/session.ts`). The web app's own close doesn't send one today. It stops the channel
-on its own side first, attached carrier or not, so no `GOAWAY` goes out, and the PC holds the
-session for a resume until its deadline or one of the ends below. A closed tab, a killed app and a
+(`apps/host/relay/session.ts`). The web app's own close, and a renew, send one when the carrier is
+attached: the channel takes no new input or request from then on, and closes the socket once the
+`GOAWAY` went out, or after 2 s if it never gets its turn (`CLOSE_DRAIN_MS` in
+`packages/mux/relay-channel.ts`). A carrier that is already detached, or a `GOAWAY` that doesn't
+arrive, leaves the PC holding the session until its deadline or one of the ends below. A closed tab, a killed app and a
 reload send nothing either; the PC holds those sessions for the window too, and the limit of 4
 sessions per device bounds how many. A suspended session keeps its place in the PC's session table and gives way before any live one is refused. Revoking the
 device, a role change, a link to another key or stopping the relay ends a suspended session at once,

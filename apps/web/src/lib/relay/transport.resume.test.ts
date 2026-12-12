@@ -10,7 +10,7 @@ import type { RelaySocket } from "../../../../../packages/mux/relay-channel.ts";
 import type { RelayDevice, RelayDeviceStore } from "../../../../../packages/mux/relay-device.ts";
 import { exportPublicKey, generateKeyPair, openDaemonCarrier } from "../../../../../packages/mux/relay-e2ee.ts";
 import type { Transport as CarrierTransport } from "../../../../../packages/mux/relay-e2ee.ts";
-import type { WsStream } from "../../../../../packages/mux/relay-mux-engine.ts";
+import { MUX_FLIGHT, type WsStream } from "../../../../../packages/mux/relay-mux-engine.ts";
 import { E2EE_RESUME } from "../../../../../packages/mux/relay-mux.ts";
 import type { RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
 import { ResumeTable } from "../../../../host/relay/resume.ts";
@@ -554,6 +554,40 @@ describe("E-02 through the web's RelayTransport", () => {
     h.clock.advance(RETRY_FIRST_MS);
     await bounded(renewed, WAIT, "the renewed carrier");
     expect([h.opened("e2ee_hello"), h.opened("e2ee_resume")]).toEqual([2, 1]);
+  });
+
+  it("Deliberate close (E-12): the transport's close says GOAWAY before its carrier closes, and the PC ends the session instead of holding it for its window", async () => {
+    const h = await setup();
+    expect(h.table.size).toBe(1);
+    const live = h.live;
+    h.transport.close();
+    await until(() => !live.open, "the carrier's close");
+    expect(h.events.some((event) => event.type === "suspended")).toBe(false);
+    expect(h.table.size).toBe(0);
+  });
+
+  it("Renew while its GOAWAY waits (E-12, Astra): from the close on the pane takes no input, and the GOAWAY still goes once it gets its turn", async () => {
+    const h = await setup();
+    const channel = (h.transport as unknown as { channel: { carrierOpen: boolean; mux: { flush(): Promise<void>; stats: { lastOpenId: number } } } }).channel;
+    const engine = channel.mux as unknown as { controlFlight: number; kick(): void };
+    expect(h.socket.canInput(PANE)).toBe(true);
+    const live = h.live;
+    // every control byte the PC may hold unacknowledged is in flight: the GOAWAY waits behind it
+    engine.controlFlight = MUX_FLIGHT.control;
+    void h.transport.renew();
+    await bounded(channel.mux.flush(), WAIT, "the engine idle, its GOAWAY queued");
+    expect(live.open).toBe(true);
+    expect(channel.carrierOpen).toBe(false);
+    expect(h.socket.canInput(PANE)).toBe(false);
+    // and no new request opens on it: refused here, not sent and then failed by the close
+    const opened = channel.mux.stats.lastOpenId;
+    expect(await bounded(h.transport.fetch("/slow").catch((error: unknown) => error), WAIT, "the request's end")).toBeInstanceOf(CarrierDownError);
+    engine.controlFlight = 0;
+    engine.kick();
+    await until(() => !live.open, "the old carrier's close");
+    expect(channel.mux.stats.lastOpenId).toBe(opened);
+    expect(h.http).not.toContain("GET /slow");
+    expect(h.events.some((event) => event.type === "suspended")).toBe(false);
   });
 
   it("a session that negotiated suite 2 resumes on it: the web transport reports suite 2 before the cut and again after the resume, with one hello", async () => {

@@ -1265,7 +1265,7 @@ export class RelayTransport implements Transport {
 
   private mux() {
     // a carrier that is down or provisional refuses: a request made in a resume's gap never leaves late (DESIGN 2.5)
-    if (this.stopped || !this.channel?.mux.active || this.resuming) throw new CarrierDownError();
+    if (this.stopped || !this.channel?.mux.opening || this.resuming) throw new CarrierDownError();
     return this.channel.mux;
   }
 
@@ -1311,7 +1311,7 @@ export class RelayTransport implements Transport {
     const mux = this.mux();
     // a loss of that carrier before it opens fails it, a resume of the same session's included
     const suspension = this.suspensions;
-    const connected = (): void => { if (this.stopped || !mux.active || this.suspensions !== suspension) throw new CarrierDownError(); };
+    const connected = (): void => { if (this.stopped || !mux.opening || this.suspensions !== suspension) throw new CarrierDownError(); };
     // Firefox has no Request.body (undefined, where a request without one has null): its body is buffered below,
     // so one over the PC's request limit is refused before Request copies it, when its size is known
     const buffered = new Request("https://relay.ovis.invalid/").body === undefined;
@@ -1485,9 +1485,9 @@ export class RelayTransport implements Transport {
     this.cancelRetry = undefined;
     this.endUpgrade();
     this.stopCarrierProbe();
-    this.abort.abort();
-    this.channel?.close();
+    this.channel?.close(); // says GOAWAY, which the abort below would cut short, and the PC would hold the session
     this.channel = undefined;
+    this.abort.abort();
     this.routeChanged();
     this.options.signal?.removeEventListener("abort", this.aborted);
     globalThis.removeEventListener?.("online", this.networkBack);
