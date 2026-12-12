@@ -7,6 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { windowsProcessStarted } from "./windows-processes.ts";
 
 export interface ProcessBirth { platform: string; value: string }
 /** `generation` is fresh for every acquisition, so a later owner with the same PID is never mistaken for this one. */
@@ -52,9 +53,14 @@ function birthValue(pid: number): string | null {
       return ps.exitCode === 0 ? parseLstart(ps.stdout.toString()) : null;
     }
     if (process.platform === "win32") {
-      // the creation time Windows records for the process, read through CIM as windows-processes.ts
-      // reads it: CIM has it for every process, while Get-Process StartTime throws for one this user
-      // cannot open (a SYSTEM, elevated or other session's process) unless it runs elevated
+      // the creation time Windows records for the process, through its handle as the process table and the stop read it
+      // (windows-processes.ts). A PowerShell WMI query took seconds, and up to its 10 s limit on a busy PC, while the start,
+      // the supervisor and the server each waited on one before Ovis could answer (#6529)
+      let started: number | undefined;
+      try { started = windowsProcessStarted(pid); } catch {}
+      if (started !== undefined) return String(started);
+      // CIM has it also for a process this user cannot open (a SYSTEM, elevated or other session's process), which
+      // Get-Process StartTime throws for unless it runs elevated
       const ps = Bun.spawnSync(["powershell", "-NoProfile", "-NonInteractive", "-Command",
         `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction SilentlyContinue; if ($p -and $p.CreationDate) { ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() }`],
       { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 10_000, windowsHide: true });

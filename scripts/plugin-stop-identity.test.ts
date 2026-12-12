@@ -1,10 +1,10 @@
-import { expect, it } from "bun:test";
+import { expect, it, spyOn } from "bun:test";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readProcessBirth } from "../apps/host/platform/process-owner.ts";
-import { terminateWindowsTree } from "../apps/host/platform/windows-processes.ts";
+import { terminateWindowsTree, tryWindowsProcessTable } from "../apps/host/platform/windows-processes.ts";
 
 /**
  * herdr plugin update builds the new version in a new installation folder while the server the old folder started
@@ -154,6 +154,22 @@ it.skipIf(process.platform !== "win32")("ends a process only through a handle wh
     expect(ended.status, `the handle's creation time is the process table's, to the ms: ${ended.stderr}`).toBe(0);
     await exited;
   } finally { if (server.exitCode === null && server.signalCode === null) server.kill("SIGKILL"); }
+}, 30_000);
+
+// the start reads its own birth and its server's, and the supervisor and the server their own, before Ovis answers: a
+// PowerShell WMI query for each took seconds, up to its 10 s limit on a busy runner, and the start gave up (#6529)
+it.skipIf(process.platform !== "win32")("reads a process's creation time through its handle, as the process table does, starting no PowerShell (#6529)", async () => {
+  const server = spawn(process.execPath, ["-e", "setInterval(() => {}, 1 << 30)"], { detached: true, stdio: "ignore", windowsHide: true });
+  try {
+    const spawned = spyOn(Bun, "spawnSync");
+    let birth: ReturnType<typeof readProcessBirth>;
+    try { birth = readProcessBirth(server.pid!); }
+    finally { spawned.mockRestore(); }
+    expect(spawned, "regression (fails on main): the birth was read by a PowerShell WMI query").not.toHaveBeenCalled();
+    const row = (await tryWindowsProcessTable())?.find((entry) => entry.pid === server.pid);
+    expect(row?.started).toBeNumber();
+    expect(birth).toEqual({ state: "identified", birth: { platform: "win32", value: String(row!.started) } });
+  } finally { server.kill("SIGKILL"); }
 }, 30_000);
 
 it("stops a real process recorded the way start records it, from another folder, on this platform", async () => {

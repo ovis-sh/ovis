@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 
-import { nativeProcessRows, type WindowsProcessApi } from "./windows-processes.ts";
+import { nativeProcessRows, type WindowsProcessApi, windowsProcessStarted } from "./windows-processes.ts";
 
 interface FakeProcess { pid: number; parent: number; started: number; commandLine: string | null; listedParent?: number }
 
@@ -67,6 +67,14 @@ it("reads again a command line that could not be read, and only that one", () =>
   const rows = nativeProcessRows(api, known);
   expect(reads).toEqual([102]);
   expect(rows?.find((row) => row.pid === 102)?.commandLine).toBe("omo.exe");
+});
+
+it("reads one process's creation time from its handle alone, and none for a process it cannot open (#6529)", () => {
+  const { api, reads } = fakeWindows(panes(3));
+  expect(windowsProcessStarted(101, api)).toBe(1_001);
+  expect(reads).toEqual([]);
+  expect(windowsProcessStarted(999, api)).toBeUndefined();
+  expect(windowsProcessStarted(101, null)).toBeUndefined();
 });
 
 it("reads again a number Windows handed on to a new process", () => {

@@ -200,6 +200,13 @@ function windowsProcessApi(): WindowsProcessApi | null {
   };
 }
 
+/** When `pid` started, in ms since 1970, through its own handle as the table reads it: undefined when this user cannot open it. */
+export function windowsProcessStarted(pid: number, api: WindowsProcessApi | null = windowsProcessApi()): number | undefined {
+  const handle = api?.open(pid) ?? null;
+  if (handle === null) return undefined;
+  try { return handle.started(); } finally { handle.close(); }
+}
+
 /** The native read when there is one, else (or when it fails) PowerShell's; `command` replaces both. */
 export async function tryWindowsProcessTable(timeoutMs = 10_000, command?: string[]): Promise<ProcessRow[] | null> {
   if (command === undefined) {
