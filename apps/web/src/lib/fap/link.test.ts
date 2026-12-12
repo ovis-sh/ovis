@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import type { WebSocketLike } from "../transport.ts";
-import { LinkUnavailableError, socketLink, StreamEndedError } from "./link.ts";
-import { linkSupport } from "./support.ts";
+import type { Transport, WebSocketLike } from "../transport.ts";
+import { createWebOvisTransport, LinkUnavailableError, OvisError, socketLink, StreamEndedError } from "./link.ts";
+import { linkSupport, transportLinkSupport } from "./support.ts";
 
 /** A socket held in memory: the test opens or refuses it, reads what the link sent, and answers. */
 function fakeSocket() {
@@ -317,6 +317,60 @@ describe("the web's agent link", () => {
     expect(await fake.next()).toEqual({ jsonrpc: "2.0", method: "cancel", params: { id: 2 } });
   });
 
+  it("keeps socketLink strictly local on /ws/fap and refuses remote machineId cleanly", async () => {
+    const paths: string[] = [];
+    const localFake = fakeSocket();
+    const localLink = socketLink((path) => { paths.push(path); return localFake.socket; });
+    const localReady = localLink.hello();
+    localFake.open();
+    await localFake.next();
+    localFake.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    await localReady;
+    expect(paths).toEqual(["/ws/fap"]);
+    await localLink.close();
+
+    let caught: unknown;
+    try {
+      socketLink(() => fakeSocket().socket, { machineId: "pc-east" });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(OvisError);
+    expect(caught).toMatchObject({ kind: "unsupported", code: "remote_fap_unsupported" });
+  });
+
+  it("createWebOvisTransport attaches x-herdr-machine: 1 on /api/machines requests only", async () => {
+    const seen: { path: string; headers: Headers }[] = [];
+    const baseTransport: Transport = {
+      kind: "native",
+      async fetch(input, init) {
+        const path = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        seen.push({ path, headers: new Headers(init?.headers) });
+        return Response.json({ ok: true });
+      },
+      openSocket: () => fakeSocket().socket,
+      openEventSource: () => ({ readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener() {}, close() {} }),
+      resourceUrl: (path) => path,
+    };
+
+    const webTransport = createWebOvisTransport(baseTransport);
+    await webTransport.fetch("/api/session/passive", {
+      method: "GET",
+      headers: { accept: "application/json" },
+    });
+    await webTransport.fetch("/api/machines?compact=1");
+    await webTransport.fetch("/api/machines/pc-2/session?passive=1", {
+      method: "GET",
+      headers: { accept: "application/json" },
+    });
+
+    expect(seen[0]?.headers.get("x-herdr-machine")).toBeNull();
+    expect(seen[0]?.headers.get("accept")).toBe("application/json");
+    expect(seen[1]?.headers.get("x-herdr-machine")).toBe("1");
+    expect(seen[2]?.headers.get("x-herdr-machine")).toBe("1");
+    expect(seen[2]?.headers.get("accept")).toBe("application/json");
+  });
+
   it("closes the in-progress socket immediately and skips probe when connect() is aborted mid-hello (A4-1)", async () => {
     let probeCalls = 0;
     const sockets: ReturnType<typeof fakeSocket>[] = [];
@@ -446,4 +500,39 @@ describe("the web's agent link", () => {
     expect(listeners).toBe(0);
   });
 
+  it("shares one transportLinkSupport handle per Transport so remounts reuse cached not_offered without re-probing", async () => {
+    let opens = 0;
+    let probes = 0;
+    const transport: Transport = {
+      kind: "native",
+      async fetch(input) {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url === "/ws/fap") {
+          probes += 1;
+          return new Response("<html></html>", { status: 200 });
+        }
+        return new Response(null, { status: 404 });
+      },
+      openSocket() {
+        opens += 1;
+        const fake = fakeSocket();
+        queueMicrotask(() => fake.refuse());
+        return fake.socket;
+      },
+      openEventSource: () => ({ readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener() {}, close() {} }),
+      resourceUrl: (path) => path,
+    };
+
+    const firstHandle = transportLinkSupport(transport, () => true);
+    expect(await firstHandle.connect("boot-shared")).toEqual({ unavailable: { reason: "not_offered" } });
+    expect(opens).toBe(1);
+    expect(probes).toBe(1);
+
+    // Second view/remount acquires transportLinkSupport for the same transport and boot -> 0 extra probes or sockets.
+    const secondHandle = transportLinkSupport(transport, () => true);
+    expect(secondHandle).toBe(firstHandle);
+    expect(await secondHandle.connect("boot-shared")).toEqual({ unavailable: { reason: "not_offered" } });
+    expect(opens).toBe(1);
+    expect(probes).toBe(1);
+  });
 });

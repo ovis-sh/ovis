@@ -191,7 +191,7 @@ export function coreWire(hc: HcConnection, observeSeen?: SeenObserver, options: 
   const open = new Set<() => void>();
   return {
     wire: {
-      call: (method, params) => answers({ method, params }),
+      call: (method, params, handOff) => answers({ method, params, handOff }),
       subscribe: (subscriptions, handlers) => {
         let ended = false;
         let inner: Subscription | null = null;

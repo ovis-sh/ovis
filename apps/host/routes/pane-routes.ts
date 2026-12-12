@@ -18,7 +18,8 @@ import { searchConversationPages } from "../panes/conversation-search.ts";
 import { OPENCODE_TOOL_REF } from "../agents/opencode/opencode.ts";
 import { openCodeFlagVersion, openCodeInstalledVersion } from "../agents/opencode/opencode-service.ts";
 import { DevinHistoryChanged } from "../agents/devin/devin.ts";
-import { agentRename, HerdrError, integrationList, layoutSetSplitRatio, paneClear, paneClose, paneFind, paneFocus, paneGet, paneMoveBeside, paneProcessInfo, paneRead, paneRename, paneResize, paneScroll, paneScrollInfo, paneSelectionRead, paneSendKeys, paneSendText, paneSplit, paneSwap, paneSwapWith, paneZoom } from "../herdr/client.ts";
+import { agentRename, HerdrError, integrationList, layoutSetSplitRatio, paneClear, paneClose, paneFind, paneFocus, paneGet, paneMoveBeside, paneProcessInfo, paneRead, paneRename, paneResize, paneScroll, paneScrollInfo, paneSelectionRead, paneSplit, paneSwap, paneSwapWith, paneZoom } from "../herdr/client.ts";
+import { ovisWriter, sendKeys, sendText } from "../terminal/input-ledger.ts";
 import { plainPosixShell } from "../platform/shell-quote.ts";
 import { paneContext, resolveAgent } from "../agents/common/pane-context.ts";
 import { versionSourceOf } from "../panes/pane-agent.ts";
@@ -474,7 +475,7 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
           // Only a plain POSIX shell known to be in front: anything else (an agent, one behind ssh, a pane not read)
           // keeps its bytes, as LF is Ctrl+J there, a new line in an agent's box
           const front = agent === null ? (await paneProcessInfo(paneId).catch(() => null))?.foreground_processes?.[0]?.argv ?? undefined : undefined;
-          await paneSendText(paneId, front !== undefined && plainPosixShell(front) ? text.replace(/\r?\n/g, "\r") : text);
+          await sendText(ovisWriter("http"), paneId, front !== undefined && plainPosixShell(front) ? text.replace(/\r?\n/g, "\r") : text);
           return jsonResponse({ ok: true });
         });
       } catch (error) {
@@ -487,7 +488,7 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
       return await serialize(paneId, async () => {
         await options.settleAfterTyping?.(paneId);
         if (keys.length) personTyped?.(paneId);
-        await paneSendKeys(paneId, keys);
+        await sendKeys(ovisWriter("http"), paneId, keys);
         return jsonResponse({ ok: true });
       });
     } catch (error) {

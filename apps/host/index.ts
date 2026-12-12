@@ -41,7 +41,7 @@ import { agentCatalogFor } from "./routes/agent-catalog-routes.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-catalog.ts";
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
-import { coreConnection, coreHistoryBudget, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, heldCoreEndpoint, runtime, type RuntimeAgents, setRuntime, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
+import { coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, heldCoreEndpoint, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
 import { platformProcesses, ResumeReports } from "./agents/resume-report.ts";
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "./agents/opencode/opencode.ts";
 import { processEnvironment } from "./agents/letta/letta-store.ts";
@@ -339,21 +339,16 @@ export function createServer(
   const preferences = new PreferenceStore(stateDir);
   readOmpHeldFilesSetting(() => preferences.get().settings.ompHeldFiles === true);
   // hc's settings file is the person's own too: it takes only the choice they made here, and the one amount it names
-  // where they named none, the history hc keeps for each terminal (as much as a browser keeps; coreHistoryBudget)
-  try { coreHistoryBudget(); }
-  catch (error) { console.warn(`herdr-core: history_mb could not be written: ${error instanceof Error ? error.message : String(error)}`); }
+  // where they named none, the history hc keeps for each terminal (as much as a browser keeps). A choice made once is
+  // written again at each start (nothing when it says so already), so a write that failed, or an hc updated to take the
+  // key since, ends up as the switch shows; none of that by itself on a core the desktop app does not own (startCoreConfig)
   let restoreLostScreen = preferences.get().settings.restoreLostScreen;
-  const writeRestoreScreen = (on: unknown): void => {
-    if (typeof on === "boolean") coreRestoreScreen(on).catch((error: unknown) => console.warn(`herdr-core: restore_screen could not be written: ${error instanceof Error ? error.message : String(error)}`));
-  };
-  // a choice made once is kept in hc's file: written again at each start (nothing when it says so already), so a write
-  // that failed, or an hc updated to take the key since, ends up as the switch shows
-  writeRestoreScreen(restoreLostScreen);
+  void startCoreConfig(restoreLostScreen);
   preferences.subscribe((next) => {
     const on = next.settings.restoreLostScreen;
     if (on === restoreLostScreen) return;
     restoreLostScreen = on;
-    writeRestoreScreen(on);
+    if (typeof on === "boolean") coreRestoreScreen(on).catch((error: unknown) => console.warn(`herdr-core: restore_screen could not be written: ${error instanceof Error ? error.message : String(error)}`));
   });
   // a turn a hook tells of goes to the status of its pane, and a command it ran to the chat's send of it: no hook runs
   // before the core below starts an agent
@@ -701,6 +696,7 @@ export function createServer(
     runtimeMove: options.runtimeService ? moveService({
       stateDir, port: server.port ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),
       lock: { path: moveLockPath(herdrSocketPath()) },
+      herdrSocket: herdrSocketPath(),
       stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome, piReader },
       holdsPending: core.holdsPending,
       inputEmpty: core.inputEmpty,

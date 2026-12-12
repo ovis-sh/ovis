@@ -70,8 +70,31 @@ export interface SuspensionUse {
 
 export type ResumeStep = "every" | "direct" | "hello";
 
+/** What a relay's `assigned` said of the PC: there, absent, or nothing (an older relay gives no `pc_online`). */
+export type RelayHint = "online" | "absent" | "unknown";
+
+/**
+ * What the relays said of the PC so far (`was`), with one more `assigned`: a relay that has the PC outweighs one that has
+ * not, and a relay that has not outweighs an older relay's silence.
+ */
+export function relayHintOf(was: RelayHint | undefined, pcOnline: boolean | undefined): RelayHint {
+  const said: RelayHint = pcOnline === true ? "online" : pcOnline === false ? "absent" : "unknown";
+  const weight = { unknown: 0, absent: 1, online: 2 } as const;
+  return was !== undefined && weight[was] >= weight[said] ? was : said;
+}
+
 const answered = (lane: LaneReport): boolean => lane.end.kind === "answered" || lane.end.kind === "proven";
 const opened = (report: AttemptReport): boolean => report.lanes.some((lane) => lane.route === "direct" && lane.direct === "open");
+/** A lane the PC heard on: its answer, its refusal, or a direct carrier's `assigned`. */
+const reachedPc = (lane: LaneReport): boolean => answered(lane) || lane.end.kind === "refused" || lane.route === "direct" && lane.direct === "open";
+/**
+ * Every lane that reached the PC got 4011, and one did: the PC knows no such session, and step 1 gives the hello. A lane
+ * that never reached it says nothing. The transport's pause after an attempt that reached nothing is skipped only for this.
+ */
+export const unknownSession = (report: AttemptReport): boolean => {
+  const reached = report.lanes.filter(reachedPc);
+  return reached.length > 0 && reached.every((lane) => lane.end.kind === "refused" && lane.end.code === RESUME_UNKNOWN_SESSION);
+};
 
 /** The attempt reached the PC: the relay's hint, a direct lane that read its `assigned`, or an answer that passed its checks. */
 export function attemptReached(report: AttemptReport): boolean {
@@ -105,9 +128,8 @@ export function nextResumeStep(input: {
   const misses = input.used.misses + (missed ? 1 : 0);
   const hello = { step: "hello" as const, used: { misses, recovery: input.used.recovery } };
   const recover = { step: "direct" as const, used: { misses, recovery: true } };
-  // 1. every lane said 4011: the PC knows no such session on any path. An attempt with no lane said nothing
-  if (last !== undefined && last.lanes.length > 0
-    && last.lanes.every((lane) => lane.end.kind === "refused" && lane.end.code === RESUME_UNKNOWN_SESSION)) return hello;
+  // 1. every lane that reached the PC said 4011, and at least one did: the PC knows no such session on any path
+  if (last !== undefined && unknownSession(last)) return hello;
   // 2. the window is over, no generation is left, or the application says no
   if (input.windowOver || !input.genLeft || !input.mayResume) return hello;
   // 3. the recovery attempt is a suspension's last
@@ -444,6 +466,8 @@ export type LaneAnswer =
  */
 export class ClientResumeLane {
   role: "lane" | "observer" | "ended" = "lane";
+  /** The relay this lane's socket went through, once it has one; undefined for a direct lane. */
+  relay: string | undefined;
   private socket: LaneSocket | undefined;
   private named = false;
   private assignedRead = false;
@@ -482,6 +506,8 @@ export class ClientResumeLane {
    */
   assigned(pcOnline: boolean | undefined): string | null {
     if (!this.owns("lane")) return null;
+    // what it says of where the PC is counts whenever it came: the deadline decides only what is signed and sent
+    this.attempt.heard(this.route, pcOnline);
     // one reading decides both: at or after the deadline nothing is signed or sent (the PC must not accept, and retire its
     // carrier, for nothing), and a direct lane has not opened in time
     if (!this.attempt.before()) {
@@ -489,15 +515,16 @@ export class ClientResumeLane {
       return null;
     }
     this.assignedRead = true;
-    if (this.route === "relay") {
-      if (pcOnline === true) this.attempt.pcOnline = true;
-      this.attempt.relayHint = pcOnline === true ? "online" : pcOnline === false ? "absent" : "unknown";
-      this.attempt.found();
-    }
+    if (this.route === "relay" && pcOnline === true) this.attempt.pcOnline = true;
     if (this.route === "direct") this.openedInTime = true;
     if (this.attempt.phase !== "open") return null;
     this.requested = this.attempt.keys.lane(this.attempt.counts());
     return this.requested.request;
+  }
+
+  /** A relay this lane races assigned its socket, before the race picked one: only what it says of the PC is taken. */
+  raced(pcOnline: boolean | undefined): void {
+    if (this.owns("lane")) this.attempt.heard("relay", pcOnline);
   }
 
   /**
@@ -677,8 +704,10 @@ export class ClientResumeAttempt {
   phase: "open" | "provisional" | "over" = "open";
   readonly lanes: ClientResumeLane[] = [];
   pcOnline = false;
-  /** What a relay lane's `assigned` said of the PC: there, absent, or nothing (an older relay gives no `pc_online`). */
-  relayHint: "online" | "absent" | "unknown" | undefined;
+  /** What the relays' `assigned` said of the PC, a raced relay's too (relayHintOf). */
+  relayHint: RelayHint | undefined;
+  /** A direct lane read its `assigned`, which the PC itself sends, whatever the deadline then decided. */
+  directAssigned = false;
   /** A lane of this attempt read the PC's response to its request: an answer taken, or a refusal. */
   pcAnswered = false;
   taken: { readonly lane: ClientResumeLane; readonly keys: ResumeTrafficKeys } | undefined;
@@ -742,13 +771,20 @@ export class ClientResumeAttempt {
     else this.overHooks.push(hook);
   }
 
-  /** Runs each time a relay lane's `assigned` or the PC's response, an answer taken or a refusal, says where the PC is (`relayHint`, `pcAnswered`). */
+  /** Runs each time a lane's `assigned` (a raced relay's too) or the PC's response, an answer taken or a refusal, says where the PC is (`relayHint`, `directAssigned`, `pcAnswered`). */
   onFound(hook: () => void): void {
     if (this.phase !== "over") this.foundHooks.push(hook);
   }
 
   /** @internal */
   found(): void { for (const hook of [...this.foundHooks]) hook(); }
+
+  /** @internal An `assigned` read on a lane of this attempt, in time or not. */
+  heard(route: "relay" | "direct", pcOnline: boolean | undefined): void {
+    if (route === "direct") this.directAssigned = true;
+    else this.relayHint = relayHintOf(this.relayHint, pcOnline);
+    this.found();
+  }
 
   /** @internal An answer was taken on `lane`: every other lane leaves its place first, and only then are sockets closed. */
   took(lane: ClientResumeLane, keys: ResumeTrafficKeys): void {

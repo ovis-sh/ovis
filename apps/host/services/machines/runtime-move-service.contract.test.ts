@@ -11,6 +11,13 @@ import { HcConnection } from "../../../../packages/hc/connection.ts";
 import { spawnHcConnect } from "../../herdr-core/hc-connect.ts";
 import { planMove } from "./runtime-move.ts";
 import { runMove } from "./runtime-move-run.ts";
+import { archiveJournal, readJournal } from "./runtime-move-journal.ts";
+
+/** sets the last move's journal aside before the next, as start() does with the one it showed */
+const setAside = (stateDir: string, port: number): void => {
+  const last = readJournal(stateDir, port);
+  if (last) expect(archiveJournal(stateDir, port, { id: last.id, state: last.state })).toBe("archived");
+};
 import { coreDestination, herdrSource } from "./runtime-move-service.ts";
 import { startCoreWire } from "../../herdr-core/core-wire.ts";
 import type { HerdrRuntimeFacts } from "../../../../packages/protocol/machines.ts";
@@ -106,6 +113,8 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
 
     const destination = await coreDestination(stateDir, "kept-move", reservedCore());
     try {
+      // a new move sets the last one's journal aside first, as start() does: a move never writes over another's
+      setAside(stateDir, 7421);
       const journal = await runMove(stateDir, 7421, "kept-move", plan, herdrSource(() => false, async () => null, (_pane, task) => Promise.resolve(task())), destination, { switchRuntime: () => null });
       expect(journal.state).toBe("committed");
     } finally { destination.close(); }
@@ -258,6 +267,7 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
     const source = { pane: async () => null, holdsPending: () => false, inputEmpty: async () => true, sendExit: async () => { throw new Error("no exit is typed"); }, runsConversation: async () => false, start: async () => { throw new Error("nothing restarts in herdr"); } };
     const destination = await coreDestination(stateDir, move, reservedCore());
     try {
+      setAside(stateDir, 7421);
       const journal = await runMove(stateDir, 7421, move, plan, source, destination, { switchRuntime: () => null });
       const terminals = (await hc!.call("terminal.list", { labels: { "ovis.move": move }, all: true })).terminals;
       return { journal, terminals };

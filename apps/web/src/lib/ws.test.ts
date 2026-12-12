@@ -1612,6 +1612,69 @@ it("keeps a pane's scrollback on from a features frame it does not trust yet", (
   } finally { client.close(); }
 });
 
+it("reads the input ledger only where every forwarding PC on the way vouched for it, and keeps each pane's last stamp", () => {
+  const read = (url: string, frame: Record<string, unknown>) => {
+    const client = new HerdrSocket(url);
+    client.trustFeatures(() => true);
+    try {
+      client.connect();
+      FakeSocket.last.open();
+      FakeSocket.last.receive({ type: "features", connection: "c1", ...frame });
+      return client.inputLedger();
+    } finally { client.close(); }
+  };
+  expect(read("ws://test/ws", { features: ["submit", "input-ledger"] })).toBe(true);
+  expect(read("ws://test/ws?machine_id=local", { features: ["submit", "input-ledger"] })).toBe(true);
+  expect(read("ws://test/ws", { features: ["submit"] })).toBe(false);
+  // another PC through this one: only a forwarder that kept the feature marks its hop
+  expect(read("ws://test/ws?machine_id=pc2", { features: ["submit", "input-ledger"] })).toBe(false);
+  expect(read("ws://test/ws?machine_id=pc2", { features: ["submit", "input-ledger"], input_ledger_hops: 1 })).toBe(true);
+  // a paired PC's row is opened on that PC's own session, as its `local`: no forwarder between, so no mark is due
+  const paired = `ws://test/ws?machine_id=shell-pc-${"b".repeat(32)}`;
+  expect(read(paired, { features: ["submit", "input-ledger"] })).toBe(true);
+  expect(read(paired, { features: ["submit", "input-ledger"], input_ledger_hops: 1 })).toBe(false);
+
+  const client = new HerdrSocket("ws://test/ws");
+  try {
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    client.attach("w1:p1", 80, 24);
+    expect(client.paneWrites("w1:p1")).toBeUndefined();
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "a", writes: { through: 3, foreign: true, unknown: true } });
+    expect(client.paneWrites("w1:p1")).toEqual({ through: 3, foreign: true, unknown: true });
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "b", writes: { through: 5, foreign: true } });
+    expect(client.paneWrites("w1:p1")).toEqual({ through: 5, foreign: true });
+    // a stamp that is not one leaves the pane unknown, never trusted: a clean stamp is none
+    for (const writes of [{ through: "6", foreign: true }, { through: 6, foreign: false }]) {
+      socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "b", writes: { through: 5, foreign: true } });
+      socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "c", writes });
+      expect([writes, client.paneWrites("w1:p1")]).toEqual([writes, undefined]);
+    }
+  } finally { client.close(); }
+});
+
+// a stamp that is not one never reaches a listener: the frame goes on with its bytes and no `writes`
+it("delivers a frame whose writes is no stamp without it, and a stamp as it came", () => {
+  const client = new HerdrSocket("ws://test/ws");
+  const heard: unknown[] = [];
+  client.on((message) => { if (message.type === "pty-data") heard.push(message); });
+  try {
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    client.attach("w1:p1", 80, 24);
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "a", writes: { through: 6, foreign: false } });
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "b", writes: { through: 7, foreign: true } });
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "c", writes: { through: 8, foreign: true, unknown: false } });
+    expect(heard).toEqual([
+      { type: "pty-data", pane_id: "w1:p1", data: "a" },
+      { type: "pty-data", pane_id: "w1:p1", data: "b", writes: { through: 7, foreign: true } },
+      { type: "pty-data", pane_id: "w1:p1", data: "c" },
+    ]);
+  } finally { client.close(); }
+});
+
 it("types a plain arrow as xterm encodes it only for a server whose attach carries the program's modes", () => {
   const client = new HerdrSocket("ws://test/ws");
   let trusted = false;
@@ -3915,4 +3978,24 @@ it("notifies the active transport to probe its carrier when a liveness probe dro
     setTransport(nativeTransport);
     jest.useRealTimers();
   }
+});
+
+// finding 10: a stamp is the attached pane's; detaching drops it, and output still on its way does not bring it back
+it("drops a pane's stamp on detach, and keeps output that comes after detach from setting it again", () => {
+  const client = new HerdrSocket("ws://test/ws");
+  try {
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    client.attach("w1:p1", 80, 24);
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "a", writes: { through: 3, foreign: true } });
+    expect(client.paneWrites("w1:p1")).toEqual({ through: 3, foreign: true });
+    // output the bridge stamped nothing on says nothing: the last stamp stands
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "b" });
+    expect(client.paneWrites("w1:p1")).toEqual({ through: 3, foreign: true });
+    client.detach("w1:p1");
+    expect(client.paneWrites("w1:p1")).toBeUndefined();
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "late", writes: { through: 4, foreign: true } });
+    expect(client.paneWrites("w1:p1")).toBeUndefined();
+  } finally { client.close(); }
 });

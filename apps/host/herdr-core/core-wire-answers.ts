@@ -13,15 +13,16 @@ import { isRecord } from "../../../packages/hc/record.ts";
 import { agentInfoOf, agyPlanReview, coreHost, type FirstTurn, type SessionOf, type HcTerminal, hcKeyName, HERDR_PROTOCOL, keyBytes, LAYOUT_DOC, OTHER_WORKSPACE_ID, processInfoOf, runsCommandString, SPACE_LABEL, TAB_LABEL, WORKSPACE_NAME_LABEL } from "../../../packages/hc/snapshot.ts";
 import { restoreScreenSupported } from "./restore-screen.ts";
 import { AdapterError } from "../../../packages/hc/errors.ts";
+import { type HandOff, handOver, handOverHeld, UNNAMED } from "../herdr/channel.ts";
 import { layoutCalls, LayoutStore, moveBesideEdit, newLayoutId, ownsLayout, ratioEdit, readCore, RESIZE_STEP, resizeEdit, swapEdit, zoomEdit } from "../../../packages/hc/layout-ops.ts";
 import { checkoutHolding, defaultCheckoutPath, factsOf, git, gitDirIdentity, labeledWorktree, realPath, type Checkout, type Repository, repositoryOf, type RepositoryReads, WORKTREE_LABEL, WorktreeError, worktreeFolder, worktreeLabel } from "../../../packages/hc/worktrees.ts";
 import type { PaneInfo, SessionSnapshot, WorkspaceWorktreeInfo } from "../../../packages/protocol/runtime-api.ts";
 import type { WorktreeInfo } from "../../../packages/hc/worktree-info.ts";
 import type { HerdrWorkspaceWorktree } from "../../../packages/protocol/protocol.ts";
-import { AGENT_COMMANDS, AGENT_START_MS, alternateScreenAt, CHECKOUT_FACTS_MS, CHECKOUT_FACTS_WAIT_MS, CONSOLE_HOSTS, cwdOf, DRAFT_HOLD_MS, envOf, herdrCode, moveLabel, PAINT_CLEAR, PAINT_MS, PAINT_START, paintedScreen, paneIdOf, type PanePlaces, REMOTE_CHECKOUT_FACTS_MS, shellName, startLine, startShellOf, windowsProgram } from "./core-wire-parts.ts";
+import { AGENT_COMMANDS, AGENT_START_MS, alternateScreenAt, CHECKOUT_FACTS_MS, CHECKOUT_FACTS_WAIT_MS, CONSOLE_HOSTS, cwdOf, DRAFT_HOLD_MS, envOf, herdrCode, moveLabel, namesAgent, PAINT_CLEAR, PAINT_MS, PAINT_START, paintedScreen, paneIdOf, type PanePlaces, REMOTE_CHECKOUT_FACTS_MS, shellName, startLine, startShellOf, windowsProgram } from "./core-wire-parts.ts";
 import type { AdapterOptions } from "./core-wire.ts";
 
-interface Request { method: string; params: Record<string, unknown> }
+interface Request { method: string; params: Record<string, unknown>; handOff?: HandOff | undefined }
 type Reply = { result: unknown } | { error: { code: string; message: string } };
 
 export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (live: ReadonlySet<string>) => void, options: AdapterOptions, layoutChanged: () => void, places: PanePlaces, sessionOf?: SessionOf): (request: Request) => Promise<Reply> {
@@ -208,16 +209,16 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
   /**
    * Bytes typed into the terminal, as a person at it would: over an attach at the grid hc says the
    * terminal has (a viewer that typed sets the size, so it must set this one), answered once hc
-   * took the close that follows them, so what the caller does next comes after the bytes.
+   * took the close that follows them, so what the caller does next comes after the bytes. `hand` is told
+   * where the channel takes them, once the attach opened.
    */
-  const type = async (paneId: string, bytes: string, automatic = false): Promise<void> => {
+  const type = async (paneId: string, bytes: string, hand: HandOff, automatic = false): Promise<void> => {
     const record = await terminal(paneId);
     const { result, channel } = await hc.open("terminal.attach", { terminal: paneId, cols: record.cols, rows: record.rows }, { onData: () => {}, onClose: () => {} });
     // resized since it was looked up: type at the size it has now
     const now = result.terminal;
     if (now && (now.cols !== record.cols || now.rows !== record.rows)) channel.resize(now.cols, now.rows);
-    if (automatic) channel.writeAutomatic(bytes);
-    else channel.write(bytes);
+    handOver(hand, () => automatic ? channel.writeAutomatic(bytes) : channel.write(bytes));
     await channel.close();
   };
 
@@ -385,7 +386,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
   };
 
-  const methods: Record<string, (params: Record<string, unknown>) => Promise<unknown>> = {
+  const methods: Record<string, (params: Record<string, unknown>, hand: HandOff) => Promise<unknown>> = {
     async ping() {
       const [hello, doc, ovis] = await Promise.all([hc.hello(), hc.call("doc.get", { name: LAYOUT_DOC }), hc.call("doc.get", { name: OVIS_LAYOUT_DOC })]);
       const own = ownsLayout(doc.value);
@@ -451,7 +452,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         .map((agent) => ({ agent, source: "herdr-core", source_kind: "herdr-core", local_override_shadowing_remote: false }));
       return { manifests };
     },
-    async "agent.start"(params) {
+    async "agent.start"(params, hand) {
       const paneId = paneIdOf(params);
       const kind = params["kind"];
       if (typeof kind !== "string" || !/^[a-z][a-z0-9-]*$/.test(kind)) throw new AdapterError("invalid_params", "kind is required");
@@ -496,7 +497,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
           if (programs === null) throw new AdapterError("agent_pane_busy", `what runs in pane ${paneId} could not be read`);
           if (programs.length > 0) throw new AdapterError("agent_pane_busy", `pane ${paneId} has no idle shell in front`);
         }
-        await type(paneId, line);
+        await type(paneId, line, hand);
       });
       // started means the agent itself came up in front (hc samples it about twice a second), or
       // below the shell on Windows: a program or script named for the kind (`claude`,
@@ -514,7 +515,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
           const front = record.foreground;
           const started = kind === "cmd"
             ? !!front && isCmdProcess(front.argv?.length ? front.argv : [front.name])
-            : installedHermes || programs.flat().some((part) => part === command || part.startsWith(`${command}-`) || part.startsWith(`${command}.`));
+            : installedHermes || namesAgent(programs.flat(), kind);
           if (started) return { type: "agent_started", pane_id: paneId };
           // a shell still reading its rc files puts programs of its own in front (conda, brew, a prompt's git) before
           // it reads the typed line (#5061): only one the line ran, or a command-not-found handler named for it
@@ -527,14 +528,14 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         await Bun.sleep(100);
       }
     },
-    async "pane.send_text"(params) {
+    async "pane.send_text"(params, hand) {
       const text = params["text"];
       if (typeof text !== "string") throw new AdapterError("invalid_params", "text is required");
       const paneId = paneIdOf(params);
-      await inTurn(paneId, () => type(paneId, text, params["automatic"] === true));
+      await inTurn(paneId, () => type(paneId, text, hand, params["automatic"] === true));
       return { type: "ok" };
     },
-    async "pane.send_keys"(params) {
+    async "pane.send_keys"(params, hand) {
       const paneId = paneIdOf(params);
       const keys = Array.isArray(params["keys"]) ? params["keys"].filter((key): key is string => typeof key === "string") : [];
       await inTurn(paneId, async () => {
@@ -543,8 +544,9 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         let typed = "";
         let named: string[] = [];
         const sendRun = async () => {
-          if (typed) { await type(paneId, typed, params["automatic"] === true); typed = ""; }
-          if (named.length > 0) { await hc.call("terminal.keys", { terminal: paneId, keys: named }); named = []; }
+          if (typed) { await type(paneId, typed, hand, params["automatic"] === true); typed = ""; }
+          // hc holds a named key until nobody has typed for a moment (#6311): held until it answers
+          if (named.length > 0) { await handOverHeld(hand, () => hc.call("terminal.keys", { terminal: paneId, keys: named })); named = []; }
         };
         for (const key of keys) {
           const bytes = keyBytes(key);
@@ -556,7 +558,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       });
       return { type: "ok" };
     },
-    async "agent.prompt"(params) {
+    async "agent.prompt"(params, hand) {
       const paneId = paneIdOf(params, "target");
       const text = params["text"];
       if (typeof text !== "string") throw new AdapterError("invalid_params", "text is required");
@@ -571,7 +573,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         const draftHeld = new AbortController();
         const asked = setTimeout(() => draftHeld.abort(), DRAFT_HOLD_MS);
         try {
-          await hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, 30_000, draftHeld.signal);
+          await handOverHeld(hand, () => hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, 30_000, draftHeld.signal));
         } catch (error) {
           if (error instanceof HcReplyError && error.kind === "cancelled") throw new AdapterError("input_draft", AGENT_INPUT_DRAFT_MESSAGE);
           throw error;
@@ -825,7 +827,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     if (options.otherMachine && request.method.startsWith("worktree.")) return { error: { code: "unsupported", message: "worktrees open only on the PC that runs Ovis" } };
     if (!method) return { error: { code: "unsupported", message: `${request.method} is not available on herdr-core` } };
     try {
-      return { result: await method(request.params) };
+      return { result: await method(request.params, request.handOff ?? UNNAMED) };
     } catch (error) {
       if (error instanceof AdapterError || error instanceof WorktreeError) return { error: { code: error.code, message: error.message } };
       if (error instanceof HcError) return { error: { code: herdrCode(error, "pane_not_found"), message: error.message } };

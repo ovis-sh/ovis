@@ -1,6 +1,7 @@
 import { ACCOUNT_OPENS_ALL_CAPABILITY } from "../../../../packages/protocol/account-devices-api.ts";
 import type { ServerFeature, ServerMessage } from "../../../../packages/protocol/protocol.ts";
 import { opensZstdStream, zstdStream } from "../../../../packages/protocol/terminal-zstd.ts";
+import { parseWriteStamp } from "../../../../packages/protocol/input-ledger.ts";
 import { snapshotTimeoutMs } from "./snapshot.ts";
 import type { WebSocketLike } from "./transport.ts";
 import { confirmInput, fenceInput } from "./wsInput.ts";
@@ -127,6 +128,7 @@ const STEPS: readonly Step[] = [
     if (message.type === "features" && !conn.featuresTrusted(message)) return;
     const first = !conn.featuresKnown;
     conn.features = new Set(message.features ?? []);
+    conn.inputLedgerHops = message.input_ledger_hops ?? 0;
     conn.featuresKnown = true;
     conn.accountOpensAllSaid = conn.features.has(ACCOUNT_OPENS_ALL_CAPABILITY);
     // typing lost on another herdr, or on one never proven, is not this herdr's pane's, whatever its ID
@@ -190,6 +192,19 @@ const STEPS: readonly Step[] = [
     conn.watched.delete(message.pane_id);
   }),
   on(["pty-data"], (message, conn) => { conn.outputSeen.add(message.pane_id); }),
+  // a stamp is the attached pane's: output still on its way after a detach sets none. A frame with no stamp (output
+  // the bridge made itself) says nothing of the pane's writes; one that is no stamp leaves the pane unknown, and goes on
+  // to every later step and listener with its bytes but without it
+  on(["pty-data"], (message, conn, _ports, frame) => {
+    if (message.writes === undefined) return;
+    const stamp = parseWriteStamp(message.writes);
+    if (stamp === null) {
+      const { writes: _notStamp, ...bytes } = message;
+      frame.message = bytes;
+    }
+    if (!conn.attached.has(message.pane_id)) return;
+    if (stamp) conn.paneWrites.set(message.pane_id, stamp); else conn.paneWrites.delete(message.pane_id);
+  }),
   on(["input-ready", "pty-data"], (message, conn) => {
     if ((message.type === "input-ready" && message.ready !== false) || (message.type === "pty-data" && conn.featuresKnown && !conn.features.has("input-ready"))) {
       if (conn.attached.has(message.pane_id)) conn.inputReady.add(message.pane_id);

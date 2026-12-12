@@ -27,6 +27,9 @@
     },
     {
       "path": "../../packages/account/tsconfig.web.json"
+    },
+    {
+      "path": "../../packages/sdk/tsconfig.bun.json"
     }
   ],
   "include": [

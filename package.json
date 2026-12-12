@@ -25,7 +25,8 @@
     "packages/ghostty-wasm",
     "packages/hc",
     "packages/mux",
-    "packages/protocol"
+    "packages/protocol",
+    "packages/sdk"
   ],
   "scripts": {
     "dev": "bun --bun vite apps/web",

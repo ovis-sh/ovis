@@ -34,13 +34,15 @@ const SKILL_ATTACH_DECLS = new Set(["herdrSkillAttachIo", "typeWithSkills"]);
 /**
  * herdr's write, by the file that holds each part: the wrappers that hand it a typing guard (client.ts), the choice of
  * runtime (runtime-select.ts), a runtime served in this process (wireCall) and herdr's socket (socketCall, whose
- * writeRequest asks the guard before each write)
+ * writeRequest asks the guard before each write), and the input ledger's sinks every caller writes through, which
+ * hand herdr's client the caller's guard (input-ledger.ts)
  */
 export const HERDR_WRITE_DECLS: Readonly<Record<string, ReadonlySet<string>>> = {
   "apps/host/herdr/client.ts": new Set(["herdrRpc", "paneSendText", "paneSendKeys"]),
   "apps/host/herdr/runtime-select.ts": new Set(["callRuntime"]),
   "apps/host/herdr/wire.ts": new Set(["wireCall"]),
   "apps/host/herdr/legacy/socket.ts": new Set(["socketCall"]),
+  "apps/host/terminal/input-ledger.ts": new Set(["sendText", "sendKeys", "promptAgent"]),
 };
 
 /** Codex's own server: the steer and turn/start requests a pending message goes as, each asking its guard right before */
@@ -62,7 +64,7 @@ const PENDING_DELIVERY_CALLS: { pattern: RegExp; wholeDecls: ReadonlySet<string>
     // the queue going behind a turn Codex's own server tells the end of (SentAsTurn, DataBusy, TurnOver)
     "behindCodexTurn",
   ]),
-  pattern: /\b(?:pendingAuthorities|pendingLease|authorizePending|authorizeSocket|holdPending|holdPendingPane|holdRequested|closeConnection|askFirstMessage|queueFirstMessage|typists|paneSendText|paneSendKeys|typeWithSkills|freeClaudeBox|refusedFirstWrite|behindCodexTurn|createPendingTextDispatch|createPendingFrames|target\.send|pending\.(?:enqueue|next|claim|settle|discard|hold|holdItem|rehold|holdPane|move|close|awaitTurn|turnOver|waiting)|item\.lease|way\.(?:at|left)|arrived)\b/,
+  pattern: /\b(?:pendingAuthorities|pendingLease|authorizePending|authorizeSocket|holdPending|holdPendingPane|holdRequested|closeConnection|askFirstMessage|queueFirstMessage|typists|paneSendText|paneSendKeys|sendText|sendKeys|promptAgent|typeWithSkills|freeClaudeBox|refusedFirstWrite|behindCodexTurn|createPendingTextDispatch|createPendingFrames|target\.send|pending\.(?:enqueue|next|claim|settle|discard|hold|holdItem|rehold|holdPane|move|close|awaitTurn|turnOver|waiting)|item\.lease|way\.(?:at|left)|arrived)\b/,
 };
 
 export const CALLER_PATTERNS: ReadonlyArray<{ file: string; pattern: RegExp; wholeDecls?: ReadonlySet<string> }> = [

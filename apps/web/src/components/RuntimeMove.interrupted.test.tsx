@@ -11,9 +11,9 @@ const facts: HerdrRuntimeFacts = { serving: "herdr", source: "detected", tui: { 
 const CORE: HerdrCoreFacts = { version: "0.1.23", session: "default", running: false };
 const plan = { workspaces: [], panes: [], ready: true, revision: "r" };
 const left = [
-  { pane_id: "p1", agent: "codex", why: "running_on_herdr_core" },
-  { pane_id: "p2", agent: "claude", why: "running_on_herdr_core" },
-  { pane_id: "p3", agent: "pi", why: "running_on_herdr_core" },
+  { pane_id: "p1", agent: "codex", why: "unchecked" },
+  { pane_id: "p2", agent: "claude", why: "unchecked" },
+  { pane_id: "p3", agent: "pi", why: "unchecked" },
 ];
 const interrupted: MovePlanResponse = { available: true, plan, status: { state: "interrupted", reason: "core_taken", left } };
 // an earlier move's terminal still runs on herdr-core: a new move waits for it, the result does not

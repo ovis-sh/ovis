@@ -18,6 +18,7 @@ import { loadRelayIdentity, RelayIdentityError, rotateRelayIdentity, savedIdenti
 import type { RelayIdentity } from "./identity.ts";
 import { SignedInSessions } from "./admissions.ts";
 import { ResumeTable } from "./resume.ts";
+import type { RelaySession } from "./session.ts";
 import { relayClock } from "./clock.ts";
 import { DirectCarrier } from "./direct.ts";
 import type { DirectCarrierOptions } from "./direct.ts";
@@ -177,7 +178,7 @@ export class RelayService {
   /** signed-in sessions over the relay links and the direct carriers alike, against one set of limits */
   private readonly signedIn = new SignedInSessions();
   /** the sessions held through a lost carrier, over the same links and carriers, so one may come back on another route */
-  private readonly resumeTable = new ResumeTable({ clock: relayClock });
+  private readonly resumeTable = new ResumeTable<RelaySession>({ clock: relayClock });
   /** whether direct connections are on, read once from `relay/direct.json`: on unless turned off */
   private directOn: boolean | undefined;
 

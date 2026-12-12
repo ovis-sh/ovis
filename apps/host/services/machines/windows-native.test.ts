@@ -404,6 +404,21 @@ it.skipIf(!onWindows)("holds the profile folder and ~\\.ovis to the rule the app
   }
 }, 30_000);
 
+it.skipIf(!onWindows)("refuses a ~\\.ovis\\bridges that is a file, reading nothing there and leaving it unchanged", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-file-")));
+  const run = (script: string) => Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env(asSshSession(home)).nothrow().text();
+  try {
+    const bridges = join(home, ".ovis", "bridges");
+    mkdirSync(join(home, ".ovis"));
+    writeFileSync(bridges, "not a folder");
+    expect(() => ensureBridgeRegistry(bridges)).toThrow(registryUnsafe(bridges));
+    expect(await windowsHost.descriptors({ runPowerShell: run } as unknown as SshConnection).then(() => "read", (error: Error) => error.message)).toBe(registryUnsafe(bridges));
+    expect(readFileSync(bridges, "utf8")).toBe("not a folder");
+  } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+}, 30_000);
+
 it.skipIf(!onWindows)("refuses a ~\\.ovis that is a junction, creating nothing where it points", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-junction-")));
   try {

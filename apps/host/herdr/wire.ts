@@ -1,4 +1,4 @@
-import { checkedHerdrSocket, type EventFrame, HerdrError, type HerdrSubscription, isRecord, LARGE_REPLY_BYTES, LARGE_REPLY_METHODS, LINE_BYTES, refuseLiveHerdr, type SubscribeHandlers, type Subscription } from "./channel.ts";
+import { checkedHerdrSocket, type EventFrame, type HandOff, HerdrError, type HerdrSubscription, isRecord, LARGE_REPLY_BYTES, LARGE_REPLY_METHODS, LINE_BYTES, refuseLiveHerdr, type SubscribeHandlers, type Subscription } from "./channel.ts";
 
 /** A runtime's answer to one call, as herdr's socket carries it: the result, or the runtime's own refusal. */
 export type WireReply = { result: unknown } | { error: { code: string; message: string } };
@@ -8,7 +8,8 @@ export type WireReply = { result: unknown } | { error: { code: string; message: 
  * address it is served under, where herdr's own server is reached over its socket, so a caller names a runtime the
  * same way for both and never learns which one answers.
  *
- * `call` answers one request; a throw is a failure of the runtime itself, not its refusal. `subscribe` streams events
+ * `call` answers one request; a throw is a failure of the runtime itself, not its refusal. A write into a pane comes with
+ * its `handOff`, which the runtime tells where the bytes reach the pane, in the pane's input turn (HandOff). `subscribe` streams events
  * as herdr's `events.subscribe` does: `onStarted` once the stream is open, then `onEvent`, and an end is `onError`
  * (if it failed) then `onClose`. The client keeps the caller's side as it does over herdr's socket: the time limit,
  * the sender's confirm and guard only once the caller's code has returned, the copies of params, answers and events,
@@ -17,7 +18,7 @@ export type WireReply = { result: unknown } | { error: { code: string; message: 
  * one chunk do over the socket.
  */
 export interface HerdrWire {
-  call(method: string, params: Record<string, unknown>): Promise<WireReply>;
+  call(method: string, params: Record<string, unknown>, handOff?: HandOff): Promise<WireReply>;
   subscribe(subscriptions: HerdrSubscription[], handlers: SubscribeHandlers): Subscription;
 }
 
@@ -196,7 +197,7 @@ export function wireSubscription(served: Served, id: string, subscriptions: Herd
  * (`bad_frame`); the wire and the caller each hold their own copy; a refusal is a HerdrError from the reply, and any
  * other failure on the way `socket_error`, as on the socket.
  */
-export async function wireCall(served: Served, id: string, method: string, params: object, timeoutMs: number, guard: (() => boolean) | undefined, confirm: (() => Promise<boolean>) | undefined, connected: () => void): Promise<unknown> {
+export async function wireCall(served: Served, id: string, method: string, params: object, timeoutMs: number, guard: (() => boolean) | undefined, confirm: (() => Promise<boolean>) | undefined, connected: () => void, handOff?: HandOff): Promise<unknown> {
   const timeout = new HerdrError("timeout", `herdr ${method} timed out after ${timeoutMs}ms`);
   const { promise: timedOut, reject } = Promise.withResolvers<never>();
   const timer = setTimeout(() => reject(timeout), timeoutMs);
@@ -221,7 +222,7 @@ export async function wireCall(served: Served, id: string, method: string, param
     if (performance.now() >= deadline) throw timeout;
     if (registrationAt(served.address) !== served.registration) throw new HerdrError("connect_failed", `cannot reach herdr at ${served.address}: it is no longer served`);
     let reply: WireReply;
-    try { reply = await Promise.race([served.wire.call(method, handed), timedOut]); }
+    try { reply = await Promise.race([served.wire.call(method, handed, handOff), timedOut]); }
     catch (error) { throw ours(error); }
     const limit = LARGE_REPLY_METHODS.has(method) ? LARGE_REPLY_BYTES : LINE_BYTES;
     const answer = lineOf("error" in reply ? { id, error: { code: String(reply.error.code), message: String(reply.error.message) } } : { id, result: reply.result });

@@ -99,6 +99,63 @@ that recovered meanwhile and is the current screen. Queued input still waits for
 write failure; the UI displays it outside the terminal stream. These are not acknowledgements
 that the application consumed individual keystrokes. Failed input is never automatically retried.
 
+## Who wrote into a pane: the input ledger
+
+The PC that owns a pane's attach numbers every write into the pane, per pane, in one ledger
+(`apps/host/terminal/input-ledger.ts`), at the moment the bytes reach the pane's owner, never when
+the write was only allowed. Each sink tells the ledger itself through a hand-off
+(`apps/host/herdr/channel.ts`):
+
+- herdr-core's adapter, inside the pane's input turn, where hc's attach channel takes typed bytes
+  (once the attach has opened), and around hc's `terminal.send` and `terminal.keys`, which hc may
+  hold (behind a typed draft, until nobody types): while hc holds them, every read of the pane's
+  output counts the write as still coming.
+- legacy herdr's socket, once the request's last byte, its newline, is written, until herdr answers.
+- a browser's own attach: where `CoreAttachSession` writes to hc's channel (a write queued while the
+  attach opens counts when it is written; a reply or focus report the session keeps, and a write
+  after it closed, count as nothing), the PTY host's stdin, Windows control, and a mirror's
+  `pane.send_text`.
+
+Writers are a connection's own typing and its terminal's replies, or the server's, named for its
+source (composer, pending, card, http, agent) and the connection that asked, if any: a composer or
+queued send, its skill pieces and its Claude draft clearing are that send's. Agent launch lines and
+Claude Code's `/model` and `/effort` lines are recorded too. Server code writes through
+`sendText`, `sendKeys`, `promptAgent` and `startAgent`, which take a writer;
+`apps/host/conventions.test.ts` refuses a raw `paneSendText`, `paneSendKeys`, `agentPrompt` or
+`agentStart`, and a sink (an hc channel write, `terminal.send`, `terminal.keys`, an attach write)
+that tells no hand-off.
+
+A server advertising `input-ledger` stamps each `pty-data` frame with one of two stamps. `through` is the
+pane's write number at the PTY read the output came from.
+
+- `writes: { through, foreign: true }`: a write by someone other than this connection was handed to the pane since
+  the connection's previous frame. That's known. A server-side write counts as foreign even for the connection that
+  asked for it, because the composer types text that connection never saw as keystrokes. A held write (a
+  `terminal.send` hc may hold behind a typed draft, a herdr request until it answers) is recorded where it's handed
+  and again when the request settles here, so output read either side of the hold sees it. That second mark is local
+  settlement (a reply, a refusal, a timeout, a line that went), not the owner confirming the bytes went in.
+- `writes: { through, foreign: true, unknown: true }`: the server can't tell. No other writer's write was recorded
+  in the range, or the frame is a replay or a first paint (those draw the terminal's history, written before this
+  server ran, under another pane id, or by writers the ledger can't see), or the server has no record of the pane.
+
+No stamp says that only this connection wrote. A client treats both stamps as foreign and neither as proof that a write
+of its own reached the pane: that guarantee belongs to the typing lease at the write gate (#6327 step 2). The rule
+lives in one place, `InputLedger.stamp`. The bridge's own output (a question to the viewer's terminal) carries no
+stamp and moves no watermark. A page keeps a stamp only for a pane it has attached, drops it on detach, ignores output
+that arrives after the detach, and keeps the last stamp across a frame that carries none.
+
+Through another PC, a forwarding PC passes the stamps on unchanged and adds its mark,
+`input_ledger_hops`, to the features and snapshot frames when the PC behind it lists
+`input-ledger`. The page (`HerdrSocket.inputLedger()`) expects one mark per forwarder on the
+route its socket takes: none for a paired PC's row, which opens that PC's own session, one for a
+machine reached through this PC. A forwarder from before the ledger passes the list on unmarked,
+so the path reads as unsupported.
+
+Writers that talk to hc or herdr directly are not in the ledger: herdr's own window, `hc attach`,
+`hc send` from an agent or a script, and the Ovis TUI (`apps/tui`), which writes to its own hc
+channel, its terminal's automatic replies included. hc does not report another client's input, so
+their writes reach a page's stamps as nothing.
+
 ## Native input methods
 
 Synthetic composition events exercise event handling, not a real Samsung, Gboard or iOS IME.

@@ -3,7 +3,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MovePlan } from "../../../../packages/protocol/runtime-move.ts";
-import { journalStatus, readJournal, runMove, settleJournal, type MoveDestination, type MoveSource } from "./runtime-move-run.ts";
+import { runMove, type MoveDestination, type MoveSource } from "./runtime-move-run.ts";
+import { journalStatus, readJournal, settleJournal, type MoveJournal } from "./runtime-move-journal.ts";
+
+/** the journal a settle leaves, null for none or one set aside; one a live writer holds fails the test */
+const settled = (dir: string, port: number, serving: "herdr" | "herdr-core"): MoveJournal | null => {
+  const result = settleJournal(dir, port, serving);
+  if (result.kind === "pending" || result.kind === "unreadable") throw new Error(`journal ${result.kind}`);
+  return result.kind === "move" ? result.journal : null;
+};
 
 const root = mkdtempSync(join(tmpdir(), "ovis-runtime-move-run-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -208,7 +216,7 @@ describe("runMove, the desktop app's import", () => {
     expect(steps).not.toContain("switching");
     expect(readJournal(dir, PORT)?.state).toBe("committed");
     // the server serves that core already: the import is done there, never interrupted
-    expect(journalStatus(settleJournal(dir, PORT, "herdr-core"))).toEqual({ state: "done" });
+    expect(journalStatus(settled(dir, PORT, "herdr-core"))).toEqual({ state: "done" });
   });
 
   const shellsOnly: MovePlan = { ...plan, panes: plan.panes.map((pane) => ({ ...pane, verdict: { kind: "shell" } })) };
@@ -243,8 +251,8 @@ describe("settleJournal", () => {
     const dir = stateDir();
     const { source, destination, options } = fakes();
     await runMove(dir, PORT, "m1", plan, source, destination, options);
-    expect(settleJournal(dir, PORT, "herdr-core")?.state).toBe("done");
-    expect(settleJournal(dir, PORT, "herdr")).toBeNull();
+    expect(settled(dir, PORT, "herdr-core")?.state).toBe("done");
+    expect(settled(dir, PORT, "herdr")).toBeNull();
     expect(readJournal(dir, PORT)).toBeNull();
   });
 
@@ -255,18 +263,34 @@ describe("settleJournal", () => {
     const journal = readJournal(dir, PORT)!;
     journal.state = "switching";
     await Bun.write(join(dir, `runtime-move-${PORT}.json`), JSON.stringify(journal));
-    expect(settleJournal(dir, PORT, "herdr-core")?.state).toBe("done");
+    expect(settled(dir, PORT, "herdr-core")?.state).toBe("done");
   });
 
   it("never retries a move another server left mid-way, and names the agents it had ended", async () => {
     const dir = stateDir();
-    const { source, destination, options } = fakes();
-    const stopping = { ...destination, createWorkspace: () => new Promise<never>(() => undefined) };
-    void runMove(dir, PORT, "m1", plan, source, stopping, options);
-    for (let tries = 0; readJournal(dir, PORT)?.state !== "building" && tries < 100; tries++) await Promise.resolve();
-    const journal = settleJournal(dir, PORT, "herdr");
+    // a server stopped while it built: its journal mid-move, and no live writer holding it
+    const ended = [{ pane_id: "a", agent: "claude", argv: ["claude", "--resume", "s1"], session: "s1" }, { pane_id: "c", agent: "codex", argv: ["codex"], session: null }];
+    await Bun.write(join(dir, `runtime-move-${PORT}.json`), JSON.stringify({ id: "m1", state: "building", ended, left: [] }));
+    const journal = settled(dir, PORT, "herdr");
     expect(journal?.state).toBe("interrupted");
     expect(journal?.left.map((entry) => entry.pane_id)).toEqual(["a", "c"]);
+  });
+
+  it("leaves a move its live writer holds as it is, mid-way, and says it is in progress", async () => {
+    const dir = stateDir();
+    const { source, destination, options } = fakes();
+    const building = Promise.withResolvers<void>();
+    const go = Promise.withResolvers<void>();
+    const held: MoveDestination = { ...destination, createWorkspace: async (...args) => { building.resolve(); await go.promise; return destination.createWorkspace(...args); } };
+    const moving = runMove(dir, PORT, "m1", plan, source, held, options);
+    try {
+      await building.promise;
+      expect(settleJournal(dir, PORT, "herdr")).toMatchObject({ kind: "pending", status: { state: "moving", step: "building" } });
+      expect(readJournal(dir, PORT)?.state).toBe("building");
+    } finally {
+      go.resolve();
+      await moving;
+    }
   });
 
   it("names every conversation the move started on herdr-core when the server stopped at the switch, one the person had ended in herdr included", async () => {
@@ -277,7 +301,7 @@ describe("settleJournal", () => {
     const only: MovePlan = { ...plan, panes: plan.panes.map((pane) => pane.pane_id === "a" && pane.verdict.kind === "resume" ? { ...pane, verdict: { ...pane.verdict, ended: true } } : { ...pane, verdict: { kind: "shell" } }) };
     expect((await runMove(dir, PORT, "m1", only, source, destination, options)).state).toBe("committed");
     // the server the switch started never came up: this PC serves herdr again
-    const journal = settleJournal(dir, PORT, "herdr");
+    const journal = settled(dir, PORT, "herdr");
     expect(journalStatus(journal)).toEqual({ state: "interrupted", reason: "switch_not_started", left: [{ pane_id: "a", agent: "claude", why: "unchecked" }] });
   });
 
@@ -286,11 +310,11 @@ describe("settleJournal", () => {
     const ended = [{ pane_id: "p1", agent: "claude", argv: ["claude", "--resume", "s1"], session: "s1" }];
     // a move an older Ovis left asking to switch, with no record of where it went
     await Bun.write(join(dir, `runtime-move-${PORT}.json`), JSON.stringify({ id: "m1", state: "switching", ended, left: [] }));
-    expect(journalStatus(settleJournal(dir, PORT, "herdr"))).toEqual({ state: "interrupted", reason: "switch_not_started", left: [{ pane_id: "p1", agent: "claude", why: "unchecked" }] });
+    expect(journalStatus(settled(dir, PORT, "herdr"))).toEqual({ state: "interrupted", reason: "switch_not_started", left: [{ pane_id: "p1", agent: "claude", why: "unchecked" }] });
     // moves an older Ovis settled already, each row with a verdict it never checked
     for (const [reason, why] of [["switch_not_started", "running_on_herdr_core"], ["server_stopped", "server_stopped"]] as const) {
       await Bun.write(join(dir, `runtime-move-${PORT}.json`), JSON.stringify({ id: "m1", state: "interrupted", reason, ended, left: [{ pane_id: "p1", agent: "claude", why }] }));
-      expect(journalStatus(settleJournal(dir, PORT, "herdr"))).toEqual({ state: "interrupted", reason, left: [{ pane_id: "p1", agent: "claude", why: "unchecked" }] });
+      expect(journalStatus(settled(dir, PORT, "herdr"))).toEqual({ state: "interrupted", reason, left: [{ pane_id: "p1", agent: "claude", why: "unchecked" }] });
     }
   });
 });

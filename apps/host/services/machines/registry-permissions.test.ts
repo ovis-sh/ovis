@@ -244,7 +244,7 @@ describe.skipIf(process.platform === "win32")("starting a bridge only into a bri
   });
 });
 
-describe("the file system a Linux path is on, read from /proc/self/mountinfo", () => {
+describe.skipIf(process.platform === "win32")("the file system a Linux path is on, read from /proc/self/mountinfo", () => {
   const mountinfo = [
     "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw",
     "36 22 0:45 / /home rw,relatime shared:2 - xfs /dev/sdb1 rw",
@@ -262,7 +262,7 @@ describe("the file system a Linux path is on, read from /proc/self/mountinfo", (
   });
 });
 
-describe("a macOS ACL, read from ls -led as macOS prints it", () => {
+describe.skipIf(process.platform === "win32")("a macOS ACL, read from ls -led as macOS prints it", () => {
   // each listing as ls -led printed it on a Mac (macOS 27.0.1), owner ea
   const listings: [string, string, "safe" | "refused"][] = [
     ["a home folder, with the deny entry macOS puts on every one", "drwxr-x---+ 83 ea  staff  2656 Dec 11 09:48 /Users/ea\n 0: group:everyone deny delete", "safe"],
@@ -324,7 +324,8 @@ describe("a PC's registry refusal past host detection", () => {
     expect(await detectHost(ssh).then(() => "detected", (error: Error) => error.message)).toBe(registryUnsafe(path));
   });
 
-  it("keeps a POSIX PC's refused home folder, never trying the Windows shell of a PC that answers both", async () => {
+  // a real POSIX shell's refusal: none on Windows
+  it.skipIf(process.platform === "win32")("keeps a POSIX PC's refused home folder, never trying the Windows shell of a PC that answers both", async () => {
     const { home } = pc();
     chmodSync(home, 0o775);
     let windowsAsked = false;

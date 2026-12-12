@@ -1,0 +1,152 @@
+import { agentPrompt, agentStart, paneSendKeys, paneSendText } from "../herdr/client.ts";
+import type { HandOff } from "../herdr/channel.ts";
+import type { WriteStamp } from "../../../packages/protocol/input-ledger.ts";
+
+/** The server's own writers, none of them a browser's typing. */
+export type OvisSource = "composer" | "pending" | "card" | "http" | "agent";
+
+/**
+ * Who hands bytes to a pane: a browser connection's own typing and its terminal's replies, or the server for one of its
+ * sources, with the connection that asked for it when there is one (a composer send from X is X's, but no typing X saw).
+ */
+export type Writer =
+  | { readonly kind: "typing"; readonly connection: string }
+  | { readonly kind: "ovis"; readonly source: OvisSource; readonly origin?: string };
+
+export const typingOf = (connection: string): Writer => ({ kind: "typing", connection });
+export const ovisWriter = (source: OvisSource, origin?: string): Writer => origin === undefined ? { kind: "ovis", source } : { kind: "ovis", source, origin };
+
+/** Writes each pane keeps, for the stamps of frames read after them. */
+export const WRITES_KEPT = 256;
+/** Panes kept: past it the one written to longest ago is forgotten, never the one being written. */
+export const PANES_KEPT = 1024;
+/** Forgotten panes whose last number is kept, so one written again numbers on above it. */
+const RETIRED_KEPT = 8 * PANES_KEPT;
+
+/**
+ * Where a frame's output came from: the pane's number at the PTY read it came in (`mark`), `replay` for a screen
+ * replayed to a joining viewer, or `paint` for a first or recovery paint (the terminal's history). The last two hold
+ * writes this ledger never saw.
+ */
+export type Read = number | "replay" | "paint";
+
+interface PaneWrites {
+  /** the pane's newest number */
+  seq: number;
+  writes: { seq: number; writer: Writer }[];
+}
+
+const own = (writer: Writer, connection: string): boolean => writer.kind === "typing" && writer.connection === connection;
+
+/**
+ * Every write into every pane, numbered per pane in the order its bytes reached the pane's owner (hc, herdr, the PTY
+ * host), with its writer. Every stamp goes through `stamp`.
+ */
+export class InputLedger {
+  private readonly panes = new Map<string, PaneWrites>();
+  /** the last number of each forgotten pane, oldest first */
+  private readonly retired = new Map<string, number>();
+  /** the highest number of a forgotten pane no longer in `retired` */
+  private retiredFloor = 0;
+
+  private pane(paneId: string): PaneWrites {
+    let pane = this.panes.get(paneId);
+    if (pane === undefined) {
+      const start = this.retired.get(paneId) ?? this.retiredFloor;
+      this.retired.delete(paneId);
+      pane = { seq: start, writes: [] };
+    }
+    this.panes.delete(paneId);
+    this.panes.set(paneId, pane);
+    if (this.panes.size > PANES_KEPT) this.forgetOldest(paneId);
+    return pane;
+  }
+
+  /** Forgets the pane written to longest ago, never `keep` (the one being written), keeping its last number. */
+  private forgetOldest(keep: string): void {
+    for (const [id, gone] of this.panes) {
+      if (id === keep) continue;
+      this.panes.delete(id);
+      this.retired.set(id, gone.seq);
+      if (this.retired.size > RETIRED_KEPT) {
+        const [oldest, last] = this.retired.entries().next().value!;
+        this.retired.delete(oldest);
+        this.retiredFloor = Math.max(this.retiredFloor, last);
+      }
+      return;
+    }
+  }
+
+  /** Bytes `writer` handed to the pane's owner, now. */
+  record(paneId: string, writer: Writer): void {
+    const pane = this.pane(paneId);
+    pane.writes.push({ seq: ++pane.seq, writer });
+    if (pane.writes.length > WRITES_KEPT) pane.writes.shift();
+  }
+
+  /**
+   * Bytes `writer` handed to an owner that may still hold them: recorded now, so output read while it holds them
+   * counts the write, and again when the returned function is called, so output read after counts it too. That call is
+   * the request settling here (a reply, a refusal, a timeout, a line that went), not the owner confirming delivery.
+   */
+  begin(paneId: string, writer: Writer): () => void {
+    this.record(paneId, writer);
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      this.record(paneId, writer);
+    };
+  }
+
+  /** The pane's number now, taken where its output is read (Read). */
+  mark(paneId: string): number {
+    return this.panes.get(paneId)?.seq ?? this.retired.get(paneId) ?? this.retiredFloor;
+  }
+
+  /**
+   * What `connection` is told of the writes into `paneId` after number `after` (its previous frame's), for output from
+   * `read`. The one rule: a frame is known foreign only when a write by someone other than `connection` was recorded
+   * in its range (after, read]. Anything else is unknown: a range holding only this connection's own writes or none, a
+   * replay or a paint, a pane with no record. No stamp says that only this connection wrote: that guarantee is the typing
+   * lease's, at the write gate (#6327 step 2).
+   */
+  stamp(paneId: string, after: number, read: Read, connection: string): WriteStamp {
+    const through = Math.max(after, typeof read === "number" ? read : this.mark(paneId));
+    const known = typeof read === "number"
+      && (this.panes.get(paneId)?.writes.some((write) => write.seq > after && write.seq <= read && !own(write.writer, connection)) ?? false);
+    return known ? { through, foreign: true } : { through, foreign: true, unknown: true };
+  }
+
+  /** A write into `paneId` by `writer`, told to this ledger where its bytes reach the pane's owner. */
+  handOff(paneId: string, writer: Writer): LedgerHandOff {
+    return { paneId, writer, now: () => this.record(paneId, writer), begin: () => this.begin(paneId, writer) };
+  }
+}
+
+export const inputLedger = new InputLedger();
+
+/** A HandOff that names its pane and writer (InputLedger.handOff). */
+export interface LedgerHandOff extends HandOff {
+  readonly paneId: string;
+  readonly writer: Writer;
+}
+
+export interface SendOptions { guard?: (() => boolean) | undefined; confirm?: (() => Promise<boolean>) | undefined; automatic?: boolean | undefined }
+
+export function sendText(writer: Writer, paneId: string, text: string, options: SendOptions = {}): Promise<void> {
+  return paneSendText(paneId, text, undefined, options.guard, options.confirm, options.automatic, inputLedger.handOff(paneId, writer));
+}
+
+export function sendKeys(writer: Writer, paneId: string, keys: string[], options: SendOptions = {}): Promise<void> {
+  return paneSendKeys(paneId, keys, undefined, options.guard, options.confirm, options.automatic, inputLedger.handOff(paneId, writer));
+}
+
+export function promptAgent(writer: Writer, paneId: string, text: string, guard?: () => boolean): Promise<void> {
+  return agentPrompt(paneId, text, undefined, guard, inputLedger.handOff(paneId, writer));
+}
+
+/** herdr's agent.start, whose launch line is typed into the pane's shell (on herdr-core by the adapter's own typing). */
+export function startAgent(writer: Writer, options: Parameters<typeof agentStart>[0], socketPath?: string): ReturnType<typeof agentStart> {
+  return agentStart(options, socketPath, inputLedger.handOff(options.paneId, writer));
+}

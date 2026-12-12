@@ -9,7 +9,7 @@ import { processStart, processStartSync, runProcess, windowsProcessQuery, withou
 import { RENAMED } from "../../host/platform/legacy-env.ts";
 import { HC_POINTER, selectedHc } from "../../../packages/hc/app-hc.ts";
 import { sessionSocket } from "../../../packages/hc/core-socket.ts";
-import { choosePort, compareVersions, coreEnv, endLeftover, installCore, layout, openLog, portFree, processCommand, serverEnv, startAppCore, startCore, startServer, stopServer, writeSaved } from "./children.ts";
+import { choosePort, compareVersions, coreEnv, endLeftover, installCore, layout, openLog, portFree, processCommand, serverEnv, settleLaunch, startAppCore, startCore, startServer, stopServer, writeSaved } from "./children.ts";
 
 const dirs: string[] = [];
 const listeners: Server[] = [];
@@ -42,11 +42,12 @@ it("uses the staged server folder as the binary working directory", () => {
 });
 
 describe("environments", () => {
-  it("gives hc the app's own session unless one is named", () => {
-    expect(coreEnv({ PATH: "/bin" })["HC_SESSION"]).toBe("ovis");
-    expect(coreEnv({ HC_SESSION: " test-1 " })["HC_SESSION"]).toBe("test-1");
-    expect(coreEnv({ ELECTRON_RUN_AS_NODE: "1" })).not.toHaveProperty("ELECTRON_RUN_AS_NODE");
-    expect(coreEnv({ HC_SOCKET: "/run/user/1000/herdr-core/default.sock" })).not.toHaveProperty("HC_SOCKET");
+  it("gives hc the session the install chose unless HC_SESSION names one", () => {
+    expect(coreEnv({ PATH: "/bin" }, "default")["HC_SESSION"]).toBe("default");
+    expect(coreEnv({ PATH: "/bin" }, "ovis")["HC_SESSION"]).toBe("ovis");
+    expect(coreEnv({ HC_SESSION: " test-1 " }, "default")["HC_SESSION"]).toBe("test-1");
+    expect(coreEnv({ ELECTRON_RUN_AS_NODE: "1" }, "ovis")).not.toHaveProperty("ELECTRON_RUN_AS_NODE");
+    expect(coreEnv({ HC_SOCKET: "/run/user/1000/herdr-core/default.sock" }, "default")).not.toHaveProperty("HC_SOCKET");
   });
 
   it("keeps the AppImage's own settings out of hc and the terminals that outlive the app", () => {
@@ -57,7 +58,7 @@ describe("environments", () => {
       LD_LIBRARY_PATH: `${mount}/usr/lib`,
       XDG_DATA_DIRS: `${mount}/usr/share/:/usr/local/share:/usr/share:/usr/share/gnome:/usr/local/share/:/usr/share/`,
       GSETTINGS_SCHEMA_DIR: `${mount}/usr/share/glib-2.0/schemas:/opt/schemas`,
-    }, `${mount}/ovis`);
+    }, "ovis", `${mount}/ovis`);
     for (const name of ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "LD_LIBRARY_PATH"]) expect(env).not.toHaveProperty(name);
     // the user's own empty entry (the current folder) stays
     expect(env["PATH"]).toBe("/usr/bin::/bin");
@@ -67,10 +68,10 @@ describe("environments", () => {
 
   it("leaves the environment alone outside an AppImage", () => {
     const base = { PATH: "/usr/bin", LD_LIBRARY_PATH: "/opt/lib", XDG_DATA_DIRS: "/usr/share" };
-    expect(coreEnv(base, "/opt/Ovis/ovis")).toMatchObject(base);
+    expect(coreEnv(base, "ovis", "/opt/Ovis/ovis")).toMatchObject(base);
   });
 
-  const options = { hc: "/hc", stateDir: "/s", port: 1 };
+  const options = { hc: "/hc", stateDir: "/s", port: 1, session: "ovis" };
   const guiPath = "/usr/bin:/bin:/usr/sbin:/sbin";
 
   it("gives the macOS server the login shell PATH in its original order", async () => {
@@ -101,30 +102,37 @@ describe("environments", () => {
 
   it("keeps another AppImage's settings the app was only started under", () => {
     const base = { APPDIR: "/tmp/.mount_Other", APPIMAGE: "/home/u/Other.AppImage", PATH: "/tmp/.mount_Other/usr/bin:/usr/bin", LD_LIBRARY_PATH: "/tmp/.mount_Other/usr/lib" };
-    expect(coreEnv(base, "/opt/Ovis/ovis")).toMatchObject(base);
+    expect(coreEnv(base, "ovis", "/opt/Ovis/ovis")).toMatchObject(base);
   });
 
-  it("runs the server on herdr-core through the bundled hc, on loopback, in the app's state folder", async () => {
-    const env = await serverEnv({ PATH: "/bin", HOST: "0.0.0.0", HERDR_PLUGIN_ROOT: "/p", OVIS_MANAGED: "1", HERDR_SOCKET: "/s", OVIS_TOKEN: "t" }, { hc: "/app/bin/herdr-core", stateDir: "/data/server", port: 4321 });
-    expect(env).toMatchObject({ PATH: "/bin", OVIS_RUNTIME: "herdr-core", OVIS_HC_BIN: "/app/bin/herdr-core", OVIS_HC_BIN_BUNDLED: "1", OVIS_STATE_DIR: "/data/server", HOST: "127.0.0.1", PORT: "4321", HC_SESSION: "ovis", OVIS_DESKTOP_APP: "1" });
+  it("runs the server on herdr-core through the bundled hc, on the session the install chose, on loopback, in the app's state folder", async () => {
+    const env = await serverEnv({ PATH: "/bin", HOST: "0.0.0.0", HERDR_PLUGIN_ROOT: "/p", OVIS_MANAGED: "1", HERDR_SOCKET: "/s", OVIS_TOKEN: "t" }, { hc: "/app/bin/herdr-core", stateDir: "/data/server", port: 4321, session: "default" });
+    expect(env).toMatchObject({ PATH: "/bin", OVIS_RUNTIME: "herdr-core", OVIS_HC_BIN: "/app/bin/herdr-core", OVIS_HC_BIN_BUNDLED: "1", OVIS_STATE_DIR: "/data/server", HOST: "127.0.0.1", PORT: "4321", HC_SESSION: "default", OVIS_DESKTOP_APP: "1" });
     for (const name of ["HERDR_PLUGIN_ROOT", "OVIS_MANAGED", "HERDR_SOCKET", "OVIS_TOKEN"]) expect(env).not.toHaveProperty(name);
   });
 
+  it("hands the server none of a machine bridge's own overrides, so the session it serves is the one the switch probed and saves", async () => {
+    const inherited = { OVIS_HC_ENV: JSON.stringify({ HC_SESSION: "ovis", HC_SOCKET: "/run/user/1000/herdr-core/ovis.sock" }), OVIS_HC_MACHINE: "box", OVIS_HC_MACHINE_ID: "m1" };
+    const env = await serverEnv(inherited, { ...options, session: "default" });
+    expect({ session: env["HC_SESSION"], overrides: Object.keys(env).filter((name) => name.startsWith("OVIS_HC_") && name !== "OVIS_HC_BIN" && name !== "OVIS_HC_BIN_BUNDLED") })
+      .toEqual({ session: "default", overrides: [] });
+  });
+
   it("passes the terminal command folder when the app names one", async () => {
-    expect(await serverEnv({}, { hc: "/hc", stateDir: "/s", port: 1, commandDir: "/app/cli" })).toHaveProperty("OVIS_TERMINAL_COMMAND_DIR", "/app/cli");
+    expect(await serverEnv({}, { ...options, commandDir: "/app/cli" })).toHaveProperty("OVIS_TERMINAL_COMMAND_DIR", "/app/cli");
   });
 
   it("drops a token set under its name from before the rename, which the server would take back", async () => {
     const old = (name: string) => Object.keys(RENAMED).find((legacy) => RENAMED[legacy] === name)!;
-    const env = await serverEnv({ [old("OVIS_TOKEN")]: "t", [old("OVIS_TELEMETRY")]: "0" }, { hc: "/hc", stateDir: "/s", port: 1 });
+    const env = await serverEnv({ [old("OVIS_TOKEN")]: "t", [old("OVIS_TELEMETRY")]: "0" }, options);
     expect(env).not.toHaveProperty(old("OVIS_TOKEN"));
     expect(env).toHaveProperty(old("OVIS_TELEMETRY"), "0");
   });
 
   it("passes the own window's secret only when the app made one, never one it was started with", async () => {
     const inherited = { OVIS_WINDOW_SECRET: "from-elsewhere" };
-    expect(await serverEnv(inherited, { hc: "/hc", stateDir: "/s", port: 1 })).not.toHaveProperty("OVIS_WINDOW_SECRET");
-    expect(await serverEnv(inherited, { hc: "/hc", stateDir: "/s", port: 1, windowSecret: "this-launch" })).toHaveProperty("OVIS_WINDOW_SECRET", "this-launch");
+    expect(await serverEnv(inherited, options)).not.toHaveProperty("OVIS_WINDOW_SECRET");
+    expect(await serverEnv(inherited, { ...options, windowSecret: "this-launch" })).toHaveProperty("OVIS_WINDOW_SECRET", "this-launch");
   });
 });
 
@@ -435,6 +443,26 @@ describe("openLog", () => {
     const closed = new Promise<null>((resolve) => log.once("close", () => resolve(null)));
     log.end("after the folder went\n");
     expect(await Promise.race([failed, closed])).toBeNull();
+  });
+});
+
+describe("settleLaunch", () => {
+  it("leaves no start on its way: a retry whose port cannot be chosen again fails with its reason, each time", async () => {
+    let status = { server: "pending", detail: "" };
+    const seen: { server: string; detail: string }[] = [];
+    // as the app's launch: the status set to pending first, then choosePort rejecting
+    const launch = async () => {
+      status = { server: "pending", detail: "" };
+      throw new Error("listen EACCES: permission denied 127.0.0.1:7317");
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await settleLaunch(launch, (detail) => { status = { server: "failed", detail }; });
+      seen.push(status);
+    }
+    expect(seen).toEqual([
+      { server: "failed", detail: "listen EACCES: permission denied 127.0.0.1:7317" },
+      { server: "failed", detail: "listen EACCES: permission denied 127.0.0.1:7317" },
+    ]);
   });
 });
 

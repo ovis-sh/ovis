@@ -3,7 +3,8 @@ import { stripVTControlCharacters } from "node:util";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { displayWidth, secretPrompt } from "../../../packages/protocol/secret-prompt.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, FALLBACK_ENTER_WITHHELD_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, NO_AGENT_MESSAGE, submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
-import { agentPrompt, HerdrError, paneGet, paneProcessInfo, paneRead, paneScrollInfo, paneSendKeys, paneSendText, type ProcessInfo, faultOf, type HerdrFailureView } from "../herdr/client.ts";
+import { HerdrError, paneGet, paneProcessInfo, paneRead, paneScrollInfo, type ProcessInfo, faultOf, type HerdrFailureView } from "../herdr/client.ts";
+import { ovisWriter, promptAgent, sendKeys, sendText, type Writer } from "../terminal/input-ledger.ts";
 import { mirrorInput } from "../terminal/mirror-input.ts";
 import { resolveAgent, typingRoots } from "../agents/common/pane-context.ts";
 import { paneAgentOf } from "../panes/pane-agent.ts";
@@ -410,9 +411,10 @@ export const CLAUDE_DIALOG_WAIT_MS = 10 * 60_000;
  * that send, and the composer gets it back only from its next prompt read, seconds after the drain.
  * `authorize` throws once the sender may no longer send: it is asked before each Esc, and again
  * right before herdr is written to. A send with less than RESTORED_CLEAR_RESERVE_MS left before its
- * `deadline` clears nothing: it would erase the copy, then time out without sending.
+ * `deadline` clears nothing: it would erase the copy, then time out without sending. The Esc presses are `writer`'s, the
+ * send's own (a queued message's pending writer, a composer send's connection).
  */
-export async function freeClaudeBox(paneId: string, working: boolean, authorize: () => void, deadline: number, automatic = false, sent = lastChatSubmitted(paneId)): Promise<void> {
+export async function freeClaudeBox(writer: Writer, paneId: string, working: boolean, authorize: () => void, deadline: number, automatic = false, sent = lastChatSubmitted(paneId)): Promise<void> {
   let refused: unknown;
   const allowed = (): boolean => { try { authorize(); return true; } catch (error) { refused = error; return false; } };
   const refusal = (error: unknown): never => { throw refused ?? error; };
@@ -431,11 +433,11 @@ export async function freeClaudeBox(paneId: string, working: boolean, authorize:
   // the read proved the box holds the copy: a lone Esc on an EMPTY box would open Claude's
   // rewind dialog instead
   authorize();
-  await paneSendKeys(paneId, ["esc"], undefined, allowed).catch(refusal);
+  await sendKeys(writer, paneId, ["esc"], { guard: allowed }).catch(refusal);
   // fixed wait: Claude Code takes the second Esc only after a gap
   await Bun.sleep(RESTORED_CLEAR_GAP_MS);
   authorize();
-  await paneSendKeys(paneId, ["esc"], undefined, allowed).catch(refusal);
+  await sendKeys(writer, paneId, ["esc"], { guard: allowed }).catch(refusal);
   // fixed wait: the box redraws after the two Esc presses before it reads empty
   await Bun.sleep(RESTORED_CLEAR_SETTLE_MS);
   if (claudeInputDraft(...await claudeBoxReads(paneId))) throw new HerdrError("input_draft", CLAUDE_INPUT_DRAFT_MESSAGE);
@@ -501,7 +503,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
    */
   async function submitText(paneId: string, text: string, payload: string, arrivedAt: number, fromTerminal = false, authorize: () => void = () => {},
     clearDraft?: string, confirmation?: { draft: string | null; identity: PendingIdentity; box?: string | null }, sendAnyway = false, agentOnly = false,
-    sendNow = false, afterWriteFailure?: () => void): Promise<{ readonly over: Promise<boolean> } | void> {
+    sendNow = false, afterWriteFailure?: () => void, writer: Writer = ovisWriter("composer")): Promise<{ readonly over: Promise<boolean> } | void> {
     ({ text, payload } = submitFraming(text, payload, fromTerminal));
     let clearedDraft = false;
     let writeStarted = false;
@@ -561,7 +563,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
         },
         sendEnter: async () => {
           inTime();
-          await paneSendKeys(paneId, ["Enter"], undefined, mayType);
+          await sendKeys(writer, paneId, ["Enter"], { guard: mayType });
         },
       });
     };
@@ -610,7 +612,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
         if (claude && !sendAnyway) {
           if (clearDraft === undefined) {
             try {
-              await freeClaudeBox(paneId, pane?.agent_status === "working", authorize, arrivedAt + (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS));
+              await freeClaudeBox(writer, paneId, pane?.agent_status === "working", authorize, arrivedAt + (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS));
             } catch (error) {
               if (error instanceof InputDraftError) throw new InputDraftError(error.draft, identity ?? undefined, error.box, error.message);
               throw error;
@@ -657,7 +659,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
               try { inTime(reserve); clearedDraft = true; return true; } catch { return false; }
             };
             try {
-              await paneSendKeys(paneId, CLAUDE_CLEAR_INPUT_KEYS, undefined, allowed);
+              await sendKeys(writer, paneId, CLAUDE_CLEAR_INPUT_KEYS, { guard: allowed });
             } catch (error) {
               if (error instanceof HerdrError && error.code === "cancelled") inTime(reserve);
               throw error;
@@ -773,7 +775,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
           const allowed = (): boolean => {
             try { inTime(); return true; } catch (error) { refused = error; return false; }
           };
-          const io = herdrSkillAttachIo(paneId);
+          const io = herdrSkillAttachIo(paneId, writer);
           const writes: SkillAttachIo = {
             ...io,
             sendText: (piece, guard) => io.sendText(piece, () => guard() && (typed = true)),
@@ -788,7 +790,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
             await revalidate();
             if (!allowed()) throw new HerdrError("cancelled", "The message's sender may no longer type into this pane");
             const sentAt = Date.now();
-            await paneSendKeys(paneId, ["Enter"], undefined, allowed);
+            await sendKeys(writer, paneId, ["Enter"], { guard: allowed });
             const final = recorded(skillsNotAttached(command, missed));
             noteSubmitted(paneId, text, final, sentAt);
             watch?.commit(final, prompt, attached);
@@ -844,7 +846,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
         try {
           inTime();
           const sentAt = Date.now();
-          const delivery = agentPrompt(paneId, closeMention(sent), undefined, mayType).catch(firstWriteFailure);
+          const delivery = promptAgent(writer, paneId, closeMention(sent), mayType).catch(firstWriteFailure);
           bindCommandProcess(paneId, command, seen, pane);
           await delivery;
           // herdr's prompt already sent the Enter that queues a working Grok's follow-up. A failure
@@ -871,7 +873,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
         try {
           inTime();
           const sentAt = Date.now();
-          await agentPrompt(paneId, closeMention(sentText), undefined, mayType).catch(firstWriteFailure);
+          await promptAgent(writer, paneId, closeMention(sentText), mayType).catch(firstWriteFailure);
           noteSubmitted(paneId, sentText, recorded(command), sentAt);
           return;
         } catch (error) {
@@ -883,7 +885,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
       const shaped = await mirrorInput(closeMention(payload), async () => await terminalAttach() ? null : await paneAgentOf(paneId));
       const beforePaste = pickerAgent !== undefined && pickerAgent !== "codex" ? await freeAgentPicker(paneId, pickerAgent) : undefined;
       inTime();
-      await paneSendText(paneId, shaped, undefined, mayType).catch(firstWriteFailure);
+      await sendText(writer, paneId, shaped, { guard: mayType }).catch(firstWriteFailure);
       // fixed wait: a TUI busy with the paste takes an Enter in the same chunk for a newline (SUBMIT_DELAY_MS)
       await Bun.sleep(options.submitDelayMs ?? SUBMIT_DELAY_MS);
       if (pickerAgent !== undefined) {
@@ -903,7 +905,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
       }
       authorize();
       const sentAt = Date.now();
-      await paneSendKeys(paneId, ["Enter"], undefined, mayType).catch(refusal);
+      await sendKeys(writer, paneId, ["Enter"], { guard: mayType }).catch(refusal);
       if (!fromTerminal) await confirmGrokQueue(closeMention(sentText));
       noteSubmitted(paneId, sentText, recorded(command), sentAt);
     } catch (error) {

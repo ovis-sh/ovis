@@ -4,9 +4,19 @@ A desktop app that carries everything Ovis needs: the Ovis server, [herdr-core](
 (`hc`, which runs the terminals) and Bun (which runs the server). Nothing else has to be installed:
 no herdr, no plugin, no Bun on the PATH. Linux, macOS and Windows (x64).
 
-The app runs its own hc core (`HC_SESSION=ovis`) and starts the same Ovis server the installer runs,
-on `127.0.0.1` with its own state folder (`<user data>/server`). Quitting the app leaves hc, its
+The app runs its terminals on an hc core and starts the same Ovis server the installer runs, on
+`127.0.0.1` with its own state folder (`<user data>/server`). Quitting the app leaves hc, its
 terminals and their agents running. The logs are in `<user data>/logs/ovis.log`.
+
+A new install uses hc's shared session (`default`), the one hc's command line and the Herdr app use,
+so their terminals show in the app too. An install from before keeps the app's own session (`ovis`)
+until Settings → Runtime → Shared terminals switches it, after a confirm. A switch stops no core:
+the app first asks S3's lock whether another Ovis already serves `default` (`ovis-server core-free`)
+and changes nothing if one does; the terminals in `ovis` keep running, and Settings says so and
+offers the way back to an install that switched (the session it left is kept beside the choice). The choice is saved only once the app serves `default`,
+in `<user data>/core-session` (`src/coreSession.ts`); `HC_SESSION` overrides it. On `default` the
+app never updates, restarts or stops the core (it may be the user's own), writes nothing into hc's
+settings file by itself, and a second Ovis on that core is refused, as on any core.
 
 `<user data>` is Electron's: `~/.config/Ovis` on Linux, `~/Library/Application Support/Ovis` on macOS,
 `%APPDATA%\Ovis` on Windows.
@@ -43,7 +53,7 @@ terminals and their agents running. The logs are in `<user data>/logs/ovis.log`.
 ## Removing the app
 
 At each launch the app records the hc session it starts its core on in `<userData>/hc-session`
-(`ovis` unless `HC_SESSION` names another; `packages/hc/app-session.ts`). Removing the app (.deb or
+(`default` or `ovis`, as chosen above, unless `HC_SESSION` names another; `packages/hc/app-session.ts`). Removing the app (.deb or
 Windows) stops the herdr-core server of that session, with the terminals and agents in it, only
 when all of these hold:
 
@@ -59,8 +69,9 @@ when all of these hold:
   is not a server, and on Windows a listed pipe whose name differs from it only in case means
   nothing is stopped;
 - on Linux, exactly one listener is bound there, and every process holding it serves the session
-  by its own environment (`HC_SESSION`, and its `HC_SOCKET` or the socket hc derives from it). Windows
-  offers no such check here, so there the name of the pipe is all that is checked.
+  by its own environment (`HC_SESSION`, and its `HC_SOCKET` or the socket hc derives from it). On
+  Windows the pipe is opened once, the process serving that very connection must serve the session
+  by its own environment, and the stop is asked on that same connection.
 
 Then it asks hc to stop the server at exactly that address (`HC_SOCKET` set to it, so an inherited
 `HC_SOCKET` or a config cannot point elsewhere) and counts it as stopped only when hc says so. In

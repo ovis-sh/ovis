@@ -81,7 +81,9 @@ export class RelaySession implements ResumeHost {
   private serverTime = false;
   private unwatch: (() => void) | undefined;
   private sourceBytes = 0;
+  /** The session's clock, which stops while the session waits for a resume, and the base clock it runs on. */
   private readonly clock: MuxClock;
+  private readonly baseClock: MuxClock;
   private readonly activity = new Map<number, () => void>();
   private readonly sockets = new Map<WsStream, VirtualSocket | undefined>();
   private readonly requests = new Set<HttpStream>();
@@ -101,6 +103,8 @@ export class RelaySession implements ResumeHost {
   private resumable = false;
   private registration: ResumeRegistration | undefined;
   private suspendedAtClose = false;
+  /** The sessions of the way in (a relay link, the direct carrier) this session's last confirmed carrier came by. */
+  private owner: Set<RelaySession> | undefined;
   /** The interval both ends switched to at HELLO (E2EE_REKEY): every resumed carrier keeps it. */
   rekeyEvery: number | undefined;
 
@@ -113,8 +117,9 @@ export class RelaySession implements ResumeHost {
     if (binding && options.resumeKey) this.candidates = ResumeCandidates.fromHandshake(options.resumeKey, binding);
     else options.resumeKey?.fill(0);
     this.carrier = options.channel;
+    this.baseClock = options.clock ?? relayClock;
     // the session's clock and the engine's stop while the session waits for a resume
-    this.adapter = new ResumeAdapter(options.clock ?? relayClock, this.candidates !== undefined, () => this.carrier.close(4000, "Relay carrier send failed"),
+    this.adapter = new ResumeAdapter(this.baseClock, this.candidates !== undefined, () => this.carrier.close(4000, "Relay carrier send failed"),
       // the frames to send again are gone: the next request gets 4011, and the device opens a fresh channel
       () => this.forgetResume());
     this.clock = this.adapter.clock;
@@ -138,6 +143,8 @@ export class RelaySession implements ResumeHost {
       onEnding: () => this.forgetResume(),
       onClose: (error) => {
         this.forgetResume();
+        this.owner?.delete(this);
+        this.owner = undefined;
         this.adapter.end();
         // a session nobody ended, whose channel went away, is no error of this PC's: logged as `carrier_lost`, never as the
         // `internal_error` the mux stands in with for it (MuxEngine.carrierLost)
@@ -264,6 +271,33 @@ export class RelaySession implements ResumeHost {
     this.carrierGone = true;
     this.adapter.end();
     this.mux.carrierLost();
+  }
+
+  /**
+   * The way in that holds `sessions` carries this session now: its first carrier's, or the one a resume was confirmed
+   * on. It leaves the way in it was in at once, so that one no longer counts, closes or ends it. A held session stays
+   * with the way in of its last confirmed carrier until another is confirmed.
+   */
+  carriedBy(sessions: Set<RelaySession>): void {
+    this.owner?.delete(this);
+    this.owner = sessions;
+    sessions.add(this);
+  }
+
+  /**
+   * This PC stops the way in this session last ran on (direct connections turned off, the relay stopped), decided in
+   * the call, before anything is awaited: the session leaves the resume table first, so no close that follows and no
+   * resume elsewhere keeps it, and a held one ends there. A live one's sockets are told `reason`; their last data and
+   * closes go out before the GOAWAY that tells the device to go, which a peer acts on at once.
+   */
+  async shutdown(reason: string): Promise<void> {
+    const held = this.suspended;
+    this.forgetResume();
+    if (held) { this.end(); return; }
+    for (const socket of this.sockets.values()) socket?.close(1001, reason);
+    await this.mux.flush();
+    this.mux.goAway("shutdown", 0);
+    await this.mux.flush();
   }
 
   /** The session leaves the resume table and its secrets are zeroed, whatever ends it. */
@@ -851,7 +885,8 @@ export class RelaySession implements ResumeHost {
     // its last wait would be on a clock that is stopped
     if (this.suspended) { this.close("auth_revoked"); return; }
     if (this.requests.size === 0) { this.close("auth_revoked"); return; }
-    this.leaving = this.clock.setTimeout(() => this.close("auth_revoked"), LEAVING_MS);
+    // on the base clock: a suspension that starts while the answers go out does not stretch the wait
+    this.leaving = this.baseClock.setTimeout(() => this.close("auth_revoked"), LEAVING_MS);
   }
 
   private choose(): void {

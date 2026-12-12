@@ -224,7 +224,7 @@ ${POSIX_BRIDGES_READY(platform)} && printf 'READY %s\\n' "$ovis_ids"`;
 export const windowsBridgesChecked = (ownerOnly: string): string => `${WINDOWS_CHECKS}
 function Set-OvisAcl($o,$a){if($ovisX){$ovisX::SetAccessControl($o,$a)}else{$o.SetAccessControl($a)}}
 $ovisP=$env:USERPROFILE
-foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c;if(-not(Test-Path -LiteralPath $ovisP)){New-Item -ItemType Directory -Path $ovisP | Out-Null}};if($c -eq 'bridges'){$i=Get-Item -LiteralPath $ovisP -Force;if(($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($ovisO -notcontains (Get-OvisAcl $i).GetOwner($ovisT).Value)){Write-Output "UNSAFE $ovisP";return};$env:OVIS_BRIDGES=$ovisP;if((& ([ScriptBlock]::Create(${psQuote(ownerOnly)}))) -ne 'owner-only'){Write-Output "UNSAFE $ovisP";return}};if((Get-OvisState $ovisP ($c -eq 'bridges')) -ne 'ok'){Write-Output "UNSAFE $ovisP";return}}
+foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c;if(-not(Test-Path -LiteralPath $ovisP)){New-Item -ItemType Directory -Path $ovisP | Out-Null}};if($c -eq 'bridges'){$i=Get-Item -LiteralPath $ovisP -Force;if((($i.Attributes -band 1040) -ne 16) -or ($ovisO -notcontains (Get-OvisAcl $i).GetOwner($ovisT).Value)){Write-Output "UNSAFE $ovisP";return};$env:OVIS_BRIDGES=$ovisP;if((& ([ScriptBlock]::Create(${psQuote(ownerOnly)}))) -ne 'owner-only'){Write-Output "UNSAFE $ovisP";return}};if((Get-OvisState $ovisP ($c -eq 'bridges')) -ne 'ok'){Write-Output "UNSAFE $ovisP";return}}
 Write-Output 'READY'`;
 
 /** The file a socket's registration has in the folder older releases used, as bridge.ts legacyDescriptorPath names it. */
@@ -398,8 +398,8 @@ export const WINDOWS_REGISTRY = `$(
   Join-Path $registryRoot 'bridges'
 )`;
 // the registrations in ~/.ovis/bridges on Windows (bridge.ts creates it with a DACL of this account, SYSTEM and
-// Administrators alone), under one strict rule. The profile folder, ~\.ovis, the bridges folder and each registration
-// must be no link (reparse point) and pass Test-OvisOwnerOnly: owned by this account, SYSTEM or Administrators. The
+// Administrators alone), under one strict rule. The profile folder, ~\.ovis and the bridges folder must each be a folder,
+// and they and each registration no link (reparse point), and pass Test-OvisOwnerOnly: owned by this account, SYSTEM or Administrators. The
 // profile folder and ~\.ovis may hold no allow entry giving any other SID a right that changes them (0x500D0156: write
 // data, append, extended attributes, delete child, attributes, delete, permissions, owner, generic all and write); a
 // read-only one passes, as Windows gives every profile folder one, to an AppContainer capability, with traverse and
@@ -417,7 +417,7 @@ const WINDOWS_CHECKS = `$ovisMe=[Security.Principal.WindowsIdentity]::GetCurrent
 $ovisT=[Security.Principal.SecurityIdentifier];$ovisX='IO.FileSystemAclExtensions'-as[type]
 function Get-OvisAcl($o){if($ovisX){$ovisX::GetAccessControl($o)}else{$o.GetAccessControl()}}
 function Test-OvisOwnerOnly($a,$x){if($ovisO -notcontains $a.GetOwner($ovisT).Value){return $false};foreach($r in $a.GetAccessRules($true,$true,$ovisT)){if($r.AccessControlType -eq 'Allow' -and $ovisO -notcontains $r.IdentityReference.Value -and ($x -or ([int64]$r.FileSystemRights -band 0x500D0156))){return $false}};$true}
-function Get-OvisState($p,$x){try{$i=Get-Item -LiteralPath $p -Force -ea Stop}catch [Management.Automation.ItemNotFoundException]{return 'absent'}catch{return 'unsafe'};try{if($i.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'unsafe'};if(Test-OvisOwnerOnly (Get-OvisAcl $i) $x){'ok'}else{'unsafe'}}catch{'unsafe'}}`;
+function Get-OvisState($p,$x){try{$i=Get-Item -LiteralPath $p -Force -ea Stop}catch [Management.Automation.ItemNotFoundException]{return 'absent'}catch{return 'unsafe'};try{if(($i.Attributes -band 1040) -ne 16){return 'unsafe'};if(Test-OvisOwnerOnly (Get-OvisAcl $i) $x){'ok'}else{'unsafe'}}catch{'unsafe'}}`;
 
 const WINDOWS_DESCRIPTORS = `${WINDOWS_CHECKS}
 $ovisP=$env:USERPROFILE;$ovisDir=$null

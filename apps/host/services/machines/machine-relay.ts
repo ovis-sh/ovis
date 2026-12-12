@@ -8,6 +8,10 @@ import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/termina
 import type { MachineManager } from "./machines.ts";
 import type { ServerMessage, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { LARGE_REPLY_BYTES } from "../../herdr/client.ts";
+import { parseWriteStamp } from "../../../../packages/protocol/input-ledger.ts";
+
+/** A `writes` this server's own InputLedger.stamp makes, as JSON.stringify writes it: one passes unread. */
+const STAMP_AS_SENT = /^"writes":\{"through":\d+,"foreign":true(?:,"unknown":true)?\}/;
 
 /** What a PC from before the built-in browser's removal says of the agents' browser tabs; no connection is told it. */
 const OLD_BROWSER_FRAMES: ReadonlySet<string> = new Set(["browser-control", "browser-file-chooser", "browser-copied"]);
@@ -115,17 +119,32 @@ export class MachineRelay {
    * A frame as the browser is told it: a frame that names `tokens` anywhere is read, whatever its key
    * order, and a snapshot among them re-written where a value leaves; a watch-only browser's features frame
    * leaves its `paste_dir`; the agents' browser tabs of a PC from before the built-in browser's removal are told to
-   * no one (`OLD_BROWSER_FRAMES`); the rest pass unread. A snapshot this server cannot read for those values is told to
-   * no one either. null: not told.
+   * no one (`OLD_BROWSER_FRAMES`); a features or snapshot frame that lists `input-ledger` gets this hop's mark, as
+   * this server passes the PC's stamps on unchanged (inputLedgerReaches), and a `writes` that is no stamp leaves an
+   * output frame, its bytes going on; the rest pass unread. A snapshot this server cannot read for those values is told
+   * to no one either. null: not told.
    */
   private told(raw: string): string | null {
     const pasteDir = this.readOnly && raw.includes('"paste_dir"');
     const tabs = raw.includes('"browser-');
-    if (!raw.includes('"tokens"') && !pasteDir && !tabs) return raw;
+    const ledger = raw.includes('"input-ledger"');
+    // a key is unescaped only outside a JSON string: this finds the frame's own `writes`, never one in its data
+    const writesAt = raw.indexOf('"writes":');
+    const oddStamp = writesAt >= 0 && !STAMP_AS_SENT.test(raw.slice(writesAt));
+    if (!raw.includes('"tokens"') && !pasteDir && !tabs && !ledger && !oddStamp) return raw;
     let message: ServerMessage;
     try { message = JSON.parse(raw) as ServerMessage; } catch { return raw; }
     if (typeof message !== "object" || message === null || Array.isArray(message)) return raw;
     if (message.type === "snapshot" && remoteSnapshot(message.snapshot) === null) return null;
+    if (message.type === "pty-data" && message.writes !== undefined && parseWriteStamp(message.writes) === null) {
+      const { writes: _notStamp, ...bytes } = message;
+      return JSON.stringify(bytes);
+    }
+    let marked = false;
+    if ((message.type === "features" || message.type === "snapshot") && message.features?.includes("input-ledger")) {
+      message = { ...message, input_ledger_hops: (message.input_ledger_hops ?? 0) + 1 };
+      marked = true;
+    }
     if (tabs) {
       const { type, features } = message as { type?: unknown; features?: unknown };
       if (typeof type === "string" && OLD_BROWSER_FRAMES.has(type)) return null;
@@ -137,9 +156,9 @@ export class MachineRelay {
     }
     // a watch-only browser is not told the PC's upload folder (server/core/socket.ts), whatever its bridge says
     if (message.type === "features" && pasteDir) { const { paste_dir: _folder, ...features } = message; return JSON.stringify(features); }
-    if (message.type !== "snapshot") return raw;
+    if (message.type !== "snapshot") return marked ? JSON.stringify(message) : raw;
     const snapshot = this.browserSnapshot(message.snapshot);
-    return snapshot === message.snapshot && !tabs ? raw : JSON.stringify({ ...message, snapshot });
+    return snapshot === message.snapshot && !tabs && !marked ? raw : JSON.stringify({ ...message, snapshot });
   }
   tick(now = Date.now()): void {
     if (this.closed) return;
