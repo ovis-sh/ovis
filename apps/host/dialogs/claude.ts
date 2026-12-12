@@ -304,6 +304,20 @@ function parseClaudeQuestion(screen: string): ParsedPrompt | null {
         { text }, ...keySteps(multiSelect ? [KEY.down, KEY.enter] : [KEY.enter]),
       ],
     } : {}),
+    // one 2.1.340 multiple choice, no tab bar: → only takes the cursor to its Submit row (measured on 2.1.346, the
+    // choice left unsent), so the ticks end with Enter on that row, the last
+    ...(submit && ask !== null && tabs === null ? {
+      multiSteps: (choices: number[]) => {
+        const keys: string[] = [];
+        let cursor = selectedIndex;
+        optionRows.forEach((row, index) => {
+          if (choices.includes(index) === Boolean(row.checked)) return;
+          keys.push(...navigationKeys(index - cursor), KEY.enter);
+          cursor = index;
+        });
+        return keySteps([...keys, ...navigationKeys(rows.length - cursor), KEY.enter]);
+      },
+    } : {}),
   }, { steps: undefined, can_step_back: undefined });
   // Claude opens the box on the first option's row: a box drawn higher up is no option's
   const box = preview ? previewBox(raw, rows[0]!.lineIndex, rows[0]!.lineIndex) : null;

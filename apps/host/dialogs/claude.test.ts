@@ -631,7 +631,8 @@ describe("Claude Code 2.1.340's question panel", () => {
     const shown = parseInteractivePrompt("claude", askPanel("multi"));
     expect(shown).toMatchObject({ kind: "question", title: "Checks", question: "Which checks should run before the release?", multi_select: true, custom_option_index: 3 });
     expect(shown?.options.map((option) => option.label)).toEqual(["Lint", "Types", "Unit"]);
-    expect(answerKeys(shown!, { option_indices: [0, 2] })).toEqual([{ keys: ["enter"] }, { keys: ["down"] }, { keys: ["down"] }, { keys: ["enter"] }, { keys: ["right"] }]);
+    // → only moves to Submit on one question without tabs (2.1.346): Enter there sends the ticks
+    expect(answerKeys(shown!, { option_indices: [0, 2] })).toEqual([{ keys: ["enter"] }, { keys: ["down"] }, { keys: ["down"] }, { keys: ["enter"] }, { keys: ["down"] }, { keys: ["down"] }, { keys: ["enter"] }]);
     const onSubmit = parseInteractivePrompt("claude", askPanel("multi-submit"));
     expect(onSubmit).toMatchObject({ kind: "question", title: "Checks", multi_select: true });
     expect(onSubmit?.options.map((option) => option.label)).toEqual(["Lint", "Types", "Unit"]);
