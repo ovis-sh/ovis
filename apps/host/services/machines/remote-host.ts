@@ -227,7 +227,7 @@ $ovisP=$env:USERPROFILE
 foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c;if(-not(Test-Path -LiteralPath $ovisP)){New-Item -ItemType Directory -Path $ovisP | Out-Null}};if($c -eq 'bridges'){$i=Get-Item -LiteralPath $ovisP -Force;if(($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($ovisO -notcontains (Get-OvisAcl $i).GetOwner($ovisT).Value)){Write-Output "UNSAFE $ovisP";return};$env:OVIS_BRIDGES=$ovisP;if((& ([ScriptBlock]::Create(${psQuote(ownerOnly)}))) -ne 'owner-only'){Write-Output "UNSAFE $ovisP";return}};if((Get-OvisState $ovisP ($c -eq 'bridges')) -ne 'ok'){Write-Output "UNSAFE $ovisP";return}}
 Write-Output 'READY'`;
 
-/** The file a socket's registration has in the folder older releases used: the SHA-256 of its socket, as they name it. */
+/** The file a socket's registration has in the folder older releases used, as bridge.ts legacyDescriptorPath names it. */
 const legacyName = (socket: string): string => `${createHash("sha256").update(socket).digest("hex")}.json`;
 
 /** the old folder's registrations of these sockets alone, with today's checks (a file, not a link), for the fallback alone */

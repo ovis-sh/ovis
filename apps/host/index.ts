@@ -74,7 +74,7 @@ import { PcAccountState } from "./account/pc-binding.ts";
 import { savedServerId } from "./relay/identity.ts";
 import { snapshotPorts } from "./account/snapshot-ports.ts";
 import { mergeLocalRevokes, migrateAccountState } from "./account/legacy-state.ts";
-import { checkStateFolder, claimStateFolder, realStateDirectory, refuseStateSettings, StateFolderRefusal, stateFolderEntry, stateFolderRefusal } from "./platform/state-folder.ts";
+import { checkStateFolder, claimStateFolder, realStateDirectory, refuseStateSettings, type StateFolderHold, StateFolderRefusal, stateFolderEntry, stateFolderRefusal } from "./platform/state-folder.ts";
 import { deviceStoreRows } from "./account/device-store-rows.ts";
 import { mergeAccountState } from "./account/account-merge.ts";
 import { AccountMove } from "./account/account-move.ts";
@@ -793,6 +793,7 @@ export function createServer(
   }) : null;
   const bridgeChannel = channelKey && channelListener ? serveBridgeChannel(channelKey, channelListener.port ?? 0, { secret: channelSecret }) : null;
   const registration = options.registerBridge ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, {
+    ...(options.stateFolderHold ? { stateHold: options.stateFolderHold } : {}),
     ...(recoverySocket ? { recoverSocket: recoverySocket.path } : {}),
     ...(bridgeChannel && channelKey ? { channel: { port: bridgeChannel.port, key: exportPublicKey(channelKey.publicKey) } } : {}),
   }) : null;
@@ -998,8 +999,12 @@ async function startServing(): Promise<void> {
   // the folder this server writes to from here on (telemetry.json first), checked as it is now, whichever runtime it
   // serves and after any fallback, and leased for this server's life (let go of as the process ends): a machine
   // profile's own folder was claimed above (claimServerState)
+  let stateFolderHold: StateFolderHold | undefined;
   if (!profile) {
-    try { claimStateFolder(stateDir, { heldHere: herdrCore?.held ?? false }); }
+    try {
+      const lease = claimStateFolder(stateDir, { heldHere: herdrCore?.held ?? false });
+      stateFolderHold = herdrCore?.held ?? lease;
+    }
     catch (err) {
       console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
       await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
@@ -1025,7 +1030,7 @@ async function startServing(): Promise<void> {
       ...(process.env["OVIS_DESKTOP_APP"] === "1" ? { herdrImport: { source: () => herdrImportSocket(startEnv), core: heldCoreEndpoint } } : {}),
       launchAccepted: () => launchAccepted,
       ...(serverRuntime ? { runtimeService: serverRuntime } : {}) }),
-      portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, siblingStateDir: siblingStateDir(stateDir),
+      portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, ...(stateFolderHold ? { stateFolderHold } : {}), siblingStateDir: siblingStateDir(stateDir),
       desktopActivity: process.env["OVIS_DESKTOP_APP"] === "1",
       ...(desktopOwnerFd !== null ? { desktopOwner: desktopOwnerFdChannel(desktopOwnerFd) } : {}),
       ...(lanConfig !== null && !("error" in lanConfig) ? { lanHttps: lanConfig } : {}) });

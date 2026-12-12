@@ -42,6 +42,14 @@
         },
         {
           "path": "apps/host/services/machines/bridge.ts",
+          "contains": "writeLegacyRegistration("
+        },
+        {
+          "path": "apps/host/services/machines/bridge.ts",
+          "contains": "migrateLegacyRegistrations("
+        },
+        {
+          "path": "apps/host/services/machines/bridge.ts",
           "contains": "SetAccessRuleProtection($true, $false)"
         },
         {

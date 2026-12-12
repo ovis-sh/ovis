@@ -3,7 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Socket } from "bun";
-import { bridgeRegistry, descriptorLive, ensureBridgeRegistry, loopbackRelay, registerBridge, RELAY_CLIENT_AHEAD_BYTES, relayTarget, stillChecked, type BridgeDescriptor } from "./bridge.ts";
+import { bridgeRegistry, descriptorLive, ensureBridgeRegistry, legacyRegistry, loopbackRelay, registerBridge, RELAY_CLIENT_AHEAD_BYTES, relayTarget, stillChecked, type BridgeDescriptor } from "./bridge.ts";
 import { homeUnsafe, registryUnsafe } from "./machine-setup.ts";
 import { guardLibrary, guardPath, OwnerGuardReleaseFailed } from "../../platform/owner-guard.ts";
 import { readProcessBirth } from "../../platform/process-owner.ts";
@@ -188,11 +188,12 @@ describe("bridge registration", () => {
 
 describe("the bridges' folders", () => {
   const mode = (path: string) => statSync(path).mode & 0o777;
-  /** this socket's entry where this app reads it, as a bridge in `root` writes it */
-  const strictPath = () => join(root, "home", ".ovis", "bridges", "socket.json");
+  /** this socket's entry where this app reads it and where older apps read it, as a bridge in `root` writes them */
+  const paths = () => ({ path: join(root, "home", ".ovis", "bridges", "socket.json"), legacyPath: join(root, "home", ".config", "herdr-web-ui", "bridges", "socket.json") });
 
-  it("is ~/.ovis/bridges", () => {
+  it("is ~/.ovis/bridges, with the folder older releases used beside it", () => {
     expect(bridgeRegistry()).toBe(join(homedir(), ".ovis", "bridges"));
+    if (process.platform !== "win32") expect(legacyRegistry()).toBe(join(homedir(), ".config", "herdr-web-ui", "bridges"));
   });
 
   it.skipIf(process.platform === "win32")("makes the folder and ~/.ovis the account's own, a wider ~/.ovis that was there before too", () => {
@@ -204,15 +205,16 @@ describe("the bridges' folders", () => {
     expect([mode(ovis), mode(join(ovis, "bridges"))]).toEqual([0o700, 0o700]);
   });
 
-  it("registers where this app reads it (0600), and removes it on close", () => {
-    const strict = strictPath();
+  it("registers where this app reads it and in full where older apps read it (0600 each), and removes both on close", () => {
+    const { path: strict, legacyPath } = paths();
     mkdirSync(dirname(strict), { recursive: true });
-    const registration = registerBridge(4242, "new-token", { path: strict });
+    const registration = registerBridge(4242, "new-token", { path: strict, legacyPath });
     expect(registration.registered).toBe(true);
-    if (process.platform !== "win32") expect(mode(strict)).toBe(0o600);
+    if (process.platform !== "win32") expect([mode(strict), mode(legacyPath)]).toEqual([0o600, 0o600]);
+    expect(readFileSync(legacyPath, "utf8")).toBe(readFileSync(strict, "utf8"));
     expect(JSON.parse(readFileSync(strict, "utf8"))).toMatchObject({ port: 4242, token: "new-token", pid: process.pid });
     registration.close();
-    expect(existsSync(strict)).toBe(false);
+    expect([existsSync(strict), existsSync(legacyPath)]).toEqual([false, false]);
   });
 
   it.skipIf(process.platform === "win32")("refuses a ~/.ovis or bridges folder that is a link, creating nothing where it points", () => {
@@ -253,22 +255,50 @@ describe("the bridges' folders", () => {
     rmSync(bridges, { recursive: true });
     renameSync(`${bridges}-checked`, bridges);
     // the same swap between the check and the write, as registerBridge meets it
-    const registration = registerBridge(4242, "new-token", { registry: bridges, sampled: swap });
+    const registration = registerBridge(4242, "new-token", { registry: bridges, legacyPath: join(root, "old", "socket.json"), sampled: swap });
     expect(registration.registered).toBe(false);
     expect([readdirSync(bridges), readdirSync(`${bridges}-checked`)]).toEqual([[], []]);
   });
 
-  it.skipIf(process.platform === "win32")("writes the registration through a file of its own, never through a link planted at a temporary name", () => {
-    const strict = strictPath();
+  it.skipIf(process.platform === "win32")("writes each registration through a file of its own, never through a link planted at a temporary name", () => {
+    const { path: strict, legacyPath } = paths();
     mkdirSync(dirname(strict), { recursive: true });
+    mkdirSync(dirname(legacyPath), { recursive: true });
     const victim = join(root, "victim");
     writeFileSync(victim, "untouched");
-    // the temporary name an older writer used, a link to another file
+    // the temporary names an older writer used, each a link to another file
     symlinkSync(victim, `${strict}.${process.pid}.tmp`);
-    const registration = registerBridge(4242, "new-token", { path: strict });
+    symlinkSync(victim, `${legacyPath}.${process.pid}.tmp`);
+    const registration = registerBridge(4242, "new-token", { path: strict, legacyPath });
     expect(readFileSync(victim, "utf8")).toBe("untouched");
-    expect(lstatSync(strict).isFile()).toBe(true);
+    expect([lstatSync(strict).isFile(), lstatSync(legacyPath).isFile()]).toEqual([true, true]);
     expect(JSON.parse(readFileSync(strict, "utf8"))).toMatchObject({ token: "new-token" });
+    registration.close();
+  });
+
+  it("registers in its own folder beside an older bridge still serving this socket from the old folder, leaving that one's entry and process", () => {
+    const { path: strict, legacyPath } = paths();
+    mkdirSync(dirname(strict), { recursive: true });
+    const older = other();
+    const reading = readProcessBirth(older.pid);
+    if (reading.state !== "identified") throw new Error(`no birth for ${older.pid}`);
+    mkdirSync(dirname(legacyPath), { recursive: true });
+    const entry = descriptor({ pid: older.pid, birth: reading.birth });
+    writeFileSync(legacyPath, entry, { mode: 0o600 });
+    const registration = registerBridge(4242, "new-token", { path: strict, legacyPath });
+    expect(registration.registered).toBe(true);
+    expect(JSON.parse(readFileSync(strict, "utf8"))).toMatchObject({ port: 4242, token: "new-token", pid: process.pid });
+    expect([readFileSync(legacyPath, "utf8"), alive(older.pid)]).toEqual([entry, true]);
+    registration.close();
+    expect(readFileSync(legacyPath, "utf8")).toBe(entry);
+  });
+
+  it("replaces this socket's stale entry in the old folder with its own", () => {
+    const { path: strict, legacyPath } = paths();
+    mkdirSync(dirname(legacyPath), { recursive: true });
+    writeFileSync(legacyPath, descriptor({ pid: other().pid, generation: "crashed", birth: earlierBirth }), { mode: 0o600 });
+    const registration = registerBridge(4242, "new-token", { path: strict, legacyPath });
+    expect(JSON.parse(readFileSync(legacyPath, "utf8"))).toMatchObject({ port: 4242, token: "new-token", pid: process.pid });
     registration.close();
   });
 });

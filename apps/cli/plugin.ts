@@ -246,7 +246,8 @@ function readProcHerdrSocket(pid: number): string | null {
 
 /**
  * The bridges' folders, as apps/host/services/machines/bridge.ts names them: ~/.ovis/bridges, where a bridge registers,
- * then the folder older releases used, where an older bridge has its only one.
+ * then the folder older releases used, where a bridge still writes its entry for older apps (#6362) and an older bridge
+ * has its only one.
  */
 function bridgeRegistryDirs(): string[] {
   const home = platform() === "win32" ? homedir() : env["HOME"] || homedir();
