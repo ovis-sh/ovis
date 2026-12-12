@@ -10,11 +10,11 @@ import { isCoreAdapterSocket } from "../../herdr-core/pipe.ts";
 import { shellQuote } from "../access/machine-security.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { bridgeAdapter, BridgeChannelRefused, openBridgeChannel } from "./bridge-channel.ts";
-import { BRIDGE_ANSWER_MS, BRIDGE_CHANNEL_GONE, BridgePortTaken, bridgeUnreachable, MachineActionRequired, UPDATE_BRIDGE } from "./machine-setup.ts";
+import { BRIDGE_ANSWER_MS, BRIDGE_CHANNEL_GONE, BRIDGE_LEGACY_CHANNEL, BridgePortTaken, bridgeUnreachable, MachineActionRequired, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { freePort } from "./port-forward.ts";
 import { parseBirth, type ProcessBirth } from "../../platform/process-owner.ts";
-import { registeredAs, registeredIn, runs } from "./pc-install.ts";
-import { BUNDLE_DIR, type RemoteHost, WINDOWS_REGISTRY } from "./remote-host.ts";
+import { bornAs, posixRegistry, registeredAs, registeredIn, runs } from "./pc-install.ts";
+import { BUNDLE_DIR, type RemoteHost, WINDOWS_BRIDGES, WINDOWS_REGISTRY } from "./remote-host.ts";
 import type { SshConnection } from "./ssh.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { type BridgePins, remotePin } from "./bridge-pins.ts";
@@ -47,17 +47,29 @@ const NO_PC: PcChannelState = { channelPinned: true, channelBundle: false };
  *   a rolled-back bridge alike (no downgrade);
  * - a bridge this app started, which this build can update with a bundle that answers the channel, is updated first, never
  *   reached without it (prepare-run.ts routes it there; here it is refused);
+ * - a registration from the folder older releases used (legacy) is refused for a slot that has advertised the channel, and
+ *   refused when it names a channel itself (that folder is the fallback for bridges without one, so such an entry was not
+ *   written by one); otherwise it is reached as before the channel, never pinning anything;
  * - anything else, a bridge too old for the channel that this build cannot update, is reached as before the channel
  *   (plainTunnel): the fallback, which the caller records and the PC's row names, until remote-v61 replaces it.
+ *
+ * So no token goes to an unproven peer on a pinned PC or with a channel-capable bridge. An older bridge on a PC that has
+ * never advertised the channel is reached exactly as before it, its token on the forward, as on main.
  *
  * The registration is trusted: it is read only from paths the SSH account (or root) alone can change, checked in the same
  * command (remote-host.ts POSIX_REGISTRATIONS, WINDOWS_DESCRIPTORS). So its say steers the first contact (no channel named,
  * or unmanaged or unstoppable: the fallback), the pin is a flag while the key comes from the registration each time, and a
  * stop trusts its pid and start time: whoever can write that file is that account already, and owns the bridge and its
  * token, so none of these is worse than before the channel for any PC. What the channel closes is another account on this
- * computer squatting on the forwarded port.
+ * computer squatting on the forwarded port. A registration found only in the old folder steers nothing past that: it is
+ * never stopped (prepare-run.ts starts a new bridge beside it) and never pins.
  */
 export function bridgeTransport(descriptor: BridgeDescriptor, pc: PcChannelState): "channel" | "plain" {
+  if (descriptor.legacy) {
+    if (pc.channelPinned) throw new Error(BRIDGE_CHANNEL_GONE);
+    if (channelReady(descriptor)) throw new Error(BRIDGE_LEGACY_CHANNEL);
+    return "plain";
+  }
   if (channelReady(descriptor)) return "channel";
   if (pc.channelPinned) throw new Error(BRIDGE_CHANNEL_GONE);
   if (descriptor.managed_remote !== false && pc.channelBundle) throw new MachineActionRequired(UPDATE_BRIDGE, "update_bridge");
@@ -100,11 +112,12 @@ export async function provenTunnel(ssh: SshConnection, descriptor: BridgeDescrip
  * be saved throws, and nothing is sent. A PC reached without the channel is recorded as a fallback PC
  * (Machine.bridge_fallback), with a line in the log that names no secret.
  */
-export async function reachBridge(ssh: SshConnection, descriptor: BridgeDescriptor, pc: { machine: Machine; channelUpdate?: (descriptor: BridgeDescriptor) => boolean; remoteIdentity?: string } | undefined,
+export async function reachBridge(ssh: SshConnection, descriptor: BridgeDescriptor, pc: { machine: Machine; channelUpdate?: ((descriptor: BridgeDescriptor) => boolean) | undefined; remoteIdentity?: string | undefined } | undefined,
   pins: BridgePins, changed: () => void): Promise<{ url: string; token: string }> {
   const machine = pc?.machine;
   const pin = pc?.remoteIdentity && typeof descriptor.socket_path === "string" ? remotePin(pc.remoteIdentity, descriptor.socket_path) : undefined;
-  if (pin && channelReady(descriptor)) pins.add(pin);
+  // only a registration from this app's own folder pins: one from the old folder never does
+  if (pin && channelReady(descriptor) && !descriptor.legacy) pins.add(pin);
   const { transport, ...endpoint } = await provenTunnel(ssh, descriptor, machine && pin ? { channelPinned: pins.has(pin), channelBundle: pc!.channelUpdate?.(descriptor) === true } : undefined);
   if (!machine) return endpoint;
   if (transport === "channel" && machine.bridge_fallback) {
@@ -143,9 +156,9 @@ export async function registeredBridge(ssh: SshConnection, kind: RemoteHost["kin
   const { pid } = descriptor;
   const birth = pinnedBirth(descriptor, kind);
   if (!Number.isSafeInteger(pid) || pid <= 0 || typeof descriptor.socket_path !== "string" || !birth) return false;
-  if (kind === "posix") return (await ssh.run(`${registeredAs(pid, { socket_path: descriptor.socket_path, birth })} && ${runs(pid)} && printf registered || true`)) === "registered";
+  if (kind === "posix") return (await ssh.run(`${registeredAs(pid, { socket_path: descriptor.socket_path, birth, ...(descriptor.legacy ? { legacy: true as const } : {}) })} && ${runs(pid)} && printf registered || true`)) === "registered";
   const answer = await ssh.runPowerShell([
-    `$f = Join-Path "${WINDOWS_REGISTRY}" '${createHash("sha256").update(descriptor.socket_path).digest("hex")}.json'`,
+    `$f = Join-Path "${descriptor.legacy ? WINDOWS_REGISTRY : WINDOWS_BRIDGES}" '${createHash("sha256").update(descriptor.socket_path).digest("hex")}.json'`,
     `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction SilentlyContinue`,
     "if ($p -and $p.CreationDate -and (Test-Path -LiteralPath $f -PathType Leaf)) {",
     "  $item = Get-Item -LiteralPath $f -Force",
@@ -155,6 +168,20 @@ export async function registeredBridge(ssh: SshConnection, kind: RemoteHost["kin
     "}",
   ].join("\n"));
   return answer.trim() === "registered";
+}
+
+/**
+ * The one command a person can run on that PC to stop an older bridge left running beside the new one (prepare-run.ts):
+ * it stops only the process at that registration's pid, and only while it is still that bridge, by the start time it
+ * recorded and an ovis-server remote command line. Never by name. Null when it recorded no start time this PC can read
+ * back: then only a restart of that PC is offered.
+ */
+export function leftoverStopCommand(descriptor: Pick<BridgeDescriptor, "pid" | "birth">, kind: RemoteHost["kind"]): string | null {
+  const birth = pinnedBirth(descriptor, kind);
+  if (!birth || !Number.isSafeInteger(descriptor.pid) || descriptor.pid <= 0) return null;
+  const pid = descriptor.pid;
+  if (kind === "windows") return `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; if ($p -and ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() -eq ${birth.value} -and $p.CommandLine -like '*ovis-server*remote*') { Stop-Process -Id ${pid} }`;
+  return `${bornAs(pid, birth)} && case "$(ps -o args= -p ${pid})" in *ovis-server*remote*) kill ${pid};; esac`;
 }
 
 /**
@@ -171,12 +198,14 @@ export function stoppable(descriptor: Pick<BridgeDescriptor, "birth">, kind: Rem
  * on that handle: on Linux a pidfd, by the server of the bundle just installed (`remote --stop-pinned`,
  * platform/pinned-stop.ts); on Windows a process handle. A process that took the pid is never signalled. True once that
  * bridge is gone (stopped now, or already ended); false for a registration that is not `stoppable`, or another process at
- * its pid. On Windows, where the bridge cannot withdraw its own registration, the files naming that pid go too.
+ * its pid, and for one read from the folder older releases used, which this app only reads: a process known from there
+ * alone is never stopped from here, nor anything in that folder removed. On Windows, where the bridge cannot withdraw its
+ * own registration, the files in ~\.ovis\bridges naming that pid go too.
  */
 export async function stopRegisteredBridge(ssh: SshConnection, kind: RemoteHost["kind"], descriptor: BridgeDescriptor, platform: string): Promise<boolean> {
   const { pid } = descriptor;
   const birth = pinnedBirth(descriptor, kind);
-  if (!Number.isSafeInteger(pid) || pid <= 0 || !birth || !stoppable(descriptor, kind, platform)) return false;
+  if (descriptor.legacy || !Number.isSafeInteger(pid) || pid <= 0 || !birth || !stoppable(descriptor, kind, platform)) return false;
   if (kind === "posix") {
     const said = await ssh.run(`"$HOME/${BUNDLE_DIR}/ovis-server" remote --stop-pinned ${pid} ${shellQuote(birth.value)}`);
     return said.trim() === "gone" || said.trim() === "stopped";
@@ -205,7 +234,7 @@ export async function stopRegisteredBridge(ssh: SshConnection, kind: RemoteHost[
     "}",
     "'@",
     `$said = [OvisPinnedStop]::Stop(${pid}, ${birth.value})`,
-    `if ($said -ne 'another' -and (Test-Path -LiteralPath "${WINDOWS_REGISTRY}")) { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json | ForEach-Object { try { if ((Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).pid -eq ${pid}) { Remove-Item -LiteralPath $_.FullName -Force } } catch {} } }`,
+    `if ($said -ne 'another' -and (Test-Path -LiteralPath "${WINDOWS_BRIDGES}")) { Get-ChildItem -LiteralPath "${WINDOWS_BRIDGES}" -Filter *.json | ForEach-Object { try { if ((Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).pid -eq ${pid}) { Remove-Item -LiteralPath $_.FullName -Force } } catch {} } }`,
     "Write-Output $said",
   ].join("\n"));
   return said.trim() === "gone" || said.trim() === "stopped";
@@ -221,7 +250,7 @@ export async function ownedRegistration(ssh: SshConnection, descriptor: BridgeDe
   if (!Number.isSafeInteger(descriptor.pid) || descriptor.pid <= 0 || typeof descriptor.socket_path !== "string" || !descriptor.socket_path.startsWith("/") || descriptor.socket_path.length > 4096
     || !Number.isInteger(descriptor.port) || descriptor.port < 1 || descriptor.port > 65535 || typeof descriptor.token !== "string" || !/^[a-f0-9]{64}$/.test(descriptor.token)) return false;
   const name = createHash("sha256").update(descriptor.socket_path).digest("hex") + ".json";
-  const text = await ssh.run(`f="$HOME/.config/herdr-web-ui/bridges/${name}"; uid=$(id -u); test ! -L "$f" && test -f "$f" && test "$(stat -c %u "$f" 2>/dev/null || stat -f %u "$f")" = "$uid" && test "$(ps -o uid= -p ${descriptor.pid} | tr -d ' ')" = "$uid" && kill -0 ${descriptor.pid} 2>/dev/null && ${registeredIn(descriptor.pid, descriptor.birth)} && head -c 16384 "$f" || true`);
+  const text = await ssh.run(`f="${posixRegistry(descriptor)}/${name}"; uid=$(id -u); test ! -L "$f" && test -f "$f" && test "$(stat -c %u "$f" 2>/dev/null || stat -f %u "$f")" = "$uid" && test "$(ps -o uid= -p ${descriptor.pid} | tr -d ' ')" = "$uid" && kill -0 ${descriptor.pid} 2>/dev/null && ${registeredIn(descriptor.pid, descriptor.birth)} && head -c 16384 "$f" || true`);
   try {
     const current: unknown = JSON.parse(text);
     return !!current && typeof current === "object" && "pid" in current && current.pid === descriptor.pid && "token" in current && current.token === descriptor.token

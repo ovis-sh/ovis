@@ -11,7 +11,7 @@ import { SshConnection } from "../services/machines/ssh.ts";
 import { CompletionTracker } from "../panes/completion.ts";
 import type { PushService } from "../services/notify/push-payload.ts";
 import type { HerdrProfileState } from "../services/machines/herdr-profile-state.ts";
-import { channelInFront, fixtureChannel } from "../services/machines/machine-tunnel.fixture.ts";
+import { registryLine, channelInFront, fixtureChannel } from "../services/machines/machine-tunnel.fixture.ts";
 
 // Nothing is installed, stopped or started on any PC, and no user's herdr or Ovis is touched.
 const MACHINE_ID = "00000000-0000-4000-8000-000000000001";
@@ -24,7 +24,8 @@ const OLD_TOKEN = "a".repeat(64), NEW_TOKEN = "b".repeat(64);
  */
 async function reachedWith(endpoint: { url: string; token: string } | undefined): Promise<boolean> {
   if (!endpoint || endpoint.token === OLD_TOKEN || endpoint.token === NEW_TOKEN) return false;
-  return (await fetch(`${endpoint.url}/api/bridge`, { headers: { authorization: `Bearer ${endpoint.token}` } })).status !== 401;
+  // the stand-in's own answer, never one the adapter makes before any channel opens (a 503 at its budget, say)
+  return (await fetch(`${endpoint.url}/api/bridge`, { headers: { authorization: `Bearer ${endpoint.token}` } })).status === 200;
 }
 const REGISTERED_PORT = 29431, OWN_PORT = 7317;
 
@@ -80,15 +81,17 @@ function pc(remote: Remote, options: { registered?: boolean; autoUpdate?: boolea
     destinations.push(this.target.destination);
     const runtime = remote.runtime === undefined ? "bundle-older" : remote.runtime;
     const elsewhere = remote.elsewhere && this.target.destination !== "fixture@pc.invalid";
-    const listed = elsewhere ? JSON.stringify({ ...descriptor, pid: 5151, managed_remote: true }) : away === "removed" ? "" : JSON.stringify(descriptor);
+    const listed = elsewhere ? registryLine({ ...descriptor, pid: 5151, managed_remote: true }) : away === "removed" ? "" : registryLine(descriptor);
+    if (script.startsWith("ovis_uid=")) {
+      if (restarted && ++listingsSinceRestart === 2) listedAfterRestart.resolve();
+      return listed;
+    }
     if (script.includes("uname")) return `Linux\nx86_64\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\n${runtime ? `${runtime}\n` : ""}${listed}\n`;
     if (script.includes("socket=")) return SOCKET;
     if (script.includes("--version")) return "herdr 0.9.3";
     if (script.includes("kill -0")) { probes.push(script); return elsewhere || away === "stale" ? "" : "live"; }
-    if (script.includes("ovis_check()")) {
-      if (restarted && ++listingsSinceRestart === 2) listedAfterRestart.resolve();
-      return listed;
-    }
+    // the old folder, read only as the fallback: nothing there unless a test puts it there
+    if (script.includes(".config/herdr-web-ui/bridges/")) return "";
     // a stop, a start or anything else that changes the PC is not this app's to do there
     operations.push(script);
     throw new Error(`Unexpected remote command: ${script}`);
@@ -137,10 +140,10 @@ function pc(remote: Remote, options: { registered?: boolean; autoUpdate?: boolea
       if (path === "/api/session" && heldSessions.has(at)) {
         const held = heldSessions.get(at)!; heldSessions.delete(at); held.reached.resolve();
         const answer = await held.gate.promise;
-        if (typeof answer === "object") return Response.json({ snapshot: answer });
+        if (typeof answer === "object") return Response.json({ snapshot: { agents: [], ...answer } });
         if (answer !== 200) return new Response("unavailable", { status: answer });
       }
-      if (path === "/api/session") return Response.json({ snapshot: rosters.get(at) ?? { panes: [], workspaces: [], fixture_at: at, finish_epoch: `run@${at}` } });
+      if (path === "/api/session") return Response.json({ snapshot: { agents: [], ...rosters.get(at) ?? { panes: [], workspaces: [], fixture_at: at, finish_epoch: `run@${at}` } } });
       if (path === "/ws" && server.upgrade(request, { data: undefined })) return;
       return new Response("not found", { status: 404 });
     }, websocket: { open(ws) { if (away) ws.close(); else sockets.add(ws); }, close(ws) { sockets.delete(ws); }, message() {} } });

@@ -18,7 +18,7 @@ function* orders(graph: Graph, prefix: Event[] = []): Generator<Event[]> {
   }
 }
 type Scenario = "create" | "failure" | "stream" | "recovery" | "repaint" | "repaint-recovery" | "repaint-held" | "mixed" | "pressure";
-type Case = { scenario: Scenario; backend: Backend; watch?: boolean; actor?: Id; compress?: Id };
+type Case = { scenario: Scenario; backend: Backend; watch?: boolean; actor?: Id; compress?: Id | undefined };
 const graphs: Record<Scenario, Graph> = {
   create: { A: [], B: [], resolve: [], resize: [], detach: [] },
   failure: { A: [], B: [], resolve: ["A", "B"], retry: ["resolve"] },

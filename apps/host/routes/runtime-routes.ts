@@ -114,7 +114,7 @@ export function runtimeRoutes(route: RouteRequest): RouteAnswer | Promise<RouteA
     try {
       if (token === undefined) {
         const offer = await move.prepareStopAll();
-        return offer === "not_waiting" ? jsonResponse({ error: { code: offer, message: stopRefusalText(offer) } }, 409) : jsonResponse(offer);
+        return typeof offer === "string" ? jsonResponse({ error: { code: offer, message: stopRefusalText(offer) } }, 409) : jsonResponse(offer);
       }
       const refused = await move.stopAll(token);
       if (refused === null) return jsonResponse({ ok: true });
@@ -165,7 +165,7 @@ export function runtimeRoutes(route: RouteRequest): RouteAnswer | Promise<RouteA
       if (refused === "locked") return jsonResponse({ error: { code: "already_moving", message: "Another Ovis on this PC is moving this herdr session already: its own page, or a connection server reaching it. Wait for that move to end; a holder that stopped lets go on its own." } }, 409);
       // why the lock cannot be taken here, in MoveLockUnsafe's own words (none names a path)
       if (typeof refused === "object") return jsonResponse({ error: { code: "move_lock_unsafe", message: refused.lock_unsafe } }, 409);
-      return jsonResponse({ error: { code: refused, message: refused === "plan_changed" ? "the panes changed since the plan was shown: look again" : refused === "already_moving" ? "a move is already waiting or running" : refused === "runtime_switching" ? "the server is switching its runtime: try again once it is back" : refused === "previous_move_running" ? "an earlier move's terminals still run on herdr-core: end them first, so nothing is built there twice" : refused === "previous_move_unknown" ? "herdr-core could not be asked whether an earlier move's terminals still run there: try again once it answers" : "no move to herdr-core is offered here" } }, 409);
+      return jsonResponse({ error: { code: refused, message: refused === "plan_changed" ? "the panes changed since the plan was shown: look again" : refused === "already_moving" ? "a move is already waiting or running" : refused === "runtime_switching" ? "the server is switching its runtime: try again once it is back" : refused === "previous_move_running" ? "an earlier move's terminals still run on herdr-core: end them first, so nothing is built there twice" : refused === "previous_move_unknown" ? "herdr-core could not be asked whether an earlier move's terminals still run there: try again once it answers" : refused === "core_served" ? "another Ovis already serves herdr-core on this PC: close it, or open that one, then move" : refused === "core_not_held" ? "this server holds no herdr-core to bring herdr's work into: restart the app" : "no move to herdr-core is offered here" } }, 409);
     } catch (error) {
       return errorResponse(error);
     }
@@ -194,5 +194,6 @@ function stopRefusalText(refused: StopRefusal): string {
     case "own_group_unknown": return "Ovis cannot tell its own process group here, so it ends nothing";
     case "not_tried": return "send Ctrl+C first, and force only once it has had a few seconds";
     case "not_local": return "this PC does not show that command in front of its shell, so Ovis does not signal it";
+    case "read_only": return "bringing herdr's work into the app ends nothing in herdr: end it there";
   }
 }

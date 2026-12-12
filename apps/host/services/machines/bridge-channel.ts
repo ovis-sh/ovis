@@ -45,12 +45,12 @@ function charge(bytes: number): boolean {
 function refund(bytes: number): void { queuedTotal -= bytes; }
 const TEXT = 0, BINARY = 1;
 /**
- * The bridge channel's own Noise prologue: a PC's own Ovis keys its channel with the same static key its relay answers
- * with, and this binds each handshake to its use, so one end of either never completes the other's
+ * The bridge channel's own Noise prologue: it binds each handshake to this use, so a bridge channel's handshake never
+ * completes another Noise exchange of this app's (the relay's) nor one of those completes it
  */
 export const BRIDGE_PROLOGUE = new TextEncoder().encode("ovis-bridge-channel/1");
 /** the longest request head the adapter reads before it decides on a caller */
-const HEAD_BYTES = 32 * 1024;
+export const HEAD_BYTES = 32 * 1024;
 
 /** A bridge's channel key: its public half as its registration names it, the pair only the bridge holds. */
 export function newBridgeKey(): { keyPair: KeyPair; publicKey: string } {
@@ -62,8 +62,9 @@ export function newBridgeKey(): { keyPair: KeyPair; publicKey: string } {
  * Writes in order to a Bun socket, holding what it could not take until it drains: within the process's total, past which
  * `overflow` ends its connection. `onLow` hears when what it holds falls back to LOW_WATER.
  */
-class Writer {
-  private queue: Uint8Array[] = [];
+export class Writer {
+  /** each chunk in a buffer of its own (owned), counted whole until all of it is written; `at`: how much of it is */
+  private queue: { bytes: Uint8Array; at: number }[] = [];
   private queued = 0;
   private ending = false;
   onLow: (() => void) | undefined;
@@ -75,18 +76,20 @@ class Writer {
       if (written === bytes.byteLength) return;
       bytes = bytes.subarray(written);
     }
-    if (!charge(bytes.byteLength)) { this.overflow(); return; }
-    this.queue.push(bytes);
-    this.queued += bytes.byteLength;
+    const kept = owned(bytes);
+    if (!charge(kept.byteLength)) { this.overflow(); return; }
+    this.queue.push({ bytes: kept, at: 0 });
+    this.queued += kept.byteLength;
   }
   drain(): void {
     while (this.queue.length) {
       const head = this.queue[0]!;
-      const written = Math.max(this.socket.write(head), 0);
+      const written = Math.max(this.socket.write(head.bytes.subarray(head.at)), 0);
       this.queued -= written;
-      refund(written);
-      if (written < head.byteLength) { this.queue[0] = head.subarray(written); return; }
+      head.at += written;
+      if (head.at < head.bytes.byteLength) return;
       this.queue.shift();
+      refund(head.bytes.byteLength);
     }
     if (this.ending) this.socket.end();
     if (this.queued <= LOW_WATER) this.onLow?.();
@@ -97,10 +100,18 @@ class Writer {
   }
   /** its connection ended: what it held is let go */
   discard(): void {
-    refund(this.queued);
+    for (const { bytes } of this.queue) refund(bytes.byteLength);
     this.queued = 0;
     this.queue = [];
   }
+}
+
+/**
+ * `bytes` in a buffer of their own: a part of a larger buffer (a socket's chunk, what follows a head in it) is copied, so
+ * what is held keeps alive exactly the bytes counted for it, not the whole buffer behind them.
+ */
+function owned(bytes: Uint8Array): Uint8Array {
+  return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : new Uint8Array(bytes);
 }
 
 /** The secure channel's transport over one TCP connection: each message a frame of u32 length, a kind byte and its bytes. */
@@ -263,7 +274,7 @@ function channelHead(head: Uint8Array, secret: string): Uint8Array {
 }
 
 interface Held { held: Uint8Array[]; heldBytes: number }
-interface BridgeSide extends Held { transport?: FramedTransport; pipe?: ChannelPipe; target?: Socket<unknown>; head?: Held }
+interface BridgeSide extends Held { transport?: FramedTransport; pipe?: ChannelPipe; target?: Socket<unknown>; head?: Held | undefined }
 
 /**
  * The bridge's end: a listener on the PC's 127.0.0.1 that takes the app's handshake with `keyPair` on each connection, then
@@ -315,7 +326,8 @@ export function serveBridgeChannel(keyPair: KeyPair, target: number | (() => num
                 if (hold(head, bytes)) { release(head); socket.end(); return; }
                 const joined = Buffer.concat(head.held);
                 const end = headEnd(joined);
-                if (end < 0) { if (head.heldBytes > HEAD_BYTES) { release(head); socket.end(); } return; }
+                if (headPastLimit(joined, end)) { release(head); socket.end(); return; }
+                if (end < 0) return;
                 release(head);
                 socket.data.head = undefined;
                 bytes = Buffer.concat([channelHead(joined.subarray(0, end), options.secret!), joined.subarray(end + 4)]);
@@ -365,8 +377,10 @@ export function openBridgeChannel(port: number, bridgeKey: string, signal: Abort
   signal.addEventListener("abort", aborted, { once: true });
   void Bun.connect<ClientSide>({ hostname: "127.0.0.1", port, socket: {
     open(socket) {
-      outer = socket;
       socket.data = {};
+      // the deadline refused this attempt while its connect was still on its way: nothing will close what opens now
+      if (opened) { socket.terminate(); return; }
+      outer = socket;
       const transport = new FramedTransport(socket as Socket<unknown>);
       socket.data.transport = transport;
       // as on the bridge: the channel is handed out once its opener returned it and its handshake finished, in either order
@@ -427,6 +441,48 @@ function admitted(head: Uint8Array, secret: string, token: string): Uint8Array |
   return Buffer.from(`${kept.join("\r\n")}\r\n\r\n`, "latin1");
 }
 
+/** What the adapter does with the bridge's answer read so far (readAnswer). */
+type AnswerRead =
+  /** no whole head yet, and none past its limit: hold the bytes */
+  | { kind: "wait" }
+  /** a head past HEAD_BYTES, or one with a folded line (RFC 9112 5.2 obs-fold), which it would not rewrite safely */
+  | { kind: "end" }
+  /** hand `out` on; `rest`, after an interim (1xx) head, is read again for the next head, null once the final one is out */
+  | { kind: "on"; out: Uint8Array; rest: Uint8Array | null };
+
+const ANSWER_START = Buffer.from("HTTP/");
+
+/**
+ * The bridge's answer to an admitted request, as the adapter hands it to its caller: the final head ends the connection
+ * (`connection: close`), as the connection carries that one request alone (admitted), so the caller sends no next request
+ * on it that the adapter's close would reset. An interim head (100 Continue, 103 Early Hints) is handed on as it is and
+ * the final one read after it; a WebSocket's switch (101) and what does not begin as an HTTP answer are handed on as they
+ * are, with all that follows. A head is judged by where it ends, whatever parts it came in.
+ */
+export function readAnswer(bytes: Buffer): AnswerRead {
+  const start = bytes.subarray(0, ANSWER_START.length);
+  if (!ANSWER_START.subarray(0, start.length).equals(start)) return { kind: "on", out: bytes, rest: null };
+  const end = headEnd(bytes);
+  if (headPastLimit(bytes, end)) return { kind: "end" };
+  if (end < 0) return { kind: "wait" };
+  const [status, ...fields] = bytes.subarray(0, end).toString("latin1").split("\r\n");
+  if (fields.some((line) => line.startsWith(" ") || line.startsWith("\t"))) return { kind: "end" };
+  const code = /^HTTP\/1\.[01] (\d{3})(?: |$)/.exec(status!)?.[1];
+  if (code === "101") return { kind: "on", out: bytes, rest: null };
+  if (code?.startsWith("1")) return { kind: "on", out: bytes.subarray(0, end + 4), rest: bytes.subarray(end + 4) };
+  const kept = fields.filter((line) => !/^(connection|keep-alive)\s*:/i.test(line));
+  return { kind: "on", out: Buffer.concat([Buffer.from(`${[status, ...kept, "connection: close"].join("\r\n")}\r\n\r\n`, "latin1"), bytes.subarray(end + 4)]), rest: null };
+}
+
+/**
+ * Whether a head read so far, `bytes` with its terminator at `end` (-1: none yet), is past HEAD_BYTES, by one rule whatever
+ * parts it came in: a whole head by where it ends; one not yet whole only once no terminator could still start within the
+ * limit (at HEAD_BYTES at the latest, its 3 bytes after it still on their way).
+ */
+function headPastLimit(bytes: Uint8Array, end: number): boolean {
+  return end < 0 ? bytes.byteLength > HEAD_BYTES + 3 : end > HEAD_BYTES;
+}
+
 /** where `\r\n\r\n` starts in `bytes`, or -1 */
 function headEnd(bytes: Uint8Array): number {
   for (let at = 0; at + 3 < bytes.length; at++) if (bytes[at] === 13 && bytes[at + 1] === 10 && bytes[at + 2] === 13 && bytes[at + 3] === 10) return at;
@@ -442,16 +498,16 @@ interface AdapterSide { pipe?: ChannelPipe; held: Uint8Array[]; heldBytes: numbe
  * Holds `bytes` for a connection until its channel opens, within the connection's `held` limit and the process's total;
  * otherwise, and nothing held, the limit it would pass: the caller closes the connection.
  */
-function hold(side: Held, bytes: Uint8Array): "held" | "total" | null {
+export function hold(side: Held, bytes: Uint8Array): "held" | "total" | null {
   if (side.heldBytes + bytes.byteLength > channelLimits.held) return "held";
   if (!charge(bytes.byteLength)) return "total";
-  side.held.push(bytes);
+  side.held.push(owned(bytes));
   side.heldBytes += bytes.byteLength;
   return null;
 }
 /** the answer to a caller refused at a limit */
 const pastLimit = (limit: "held" | "total"): [number, string] => limit === "held" ? [413, "Content Too Large"] : [503, "Service Unavailable"];
-function release(side: Held): Uint8Array[] {
+export function release(side: Held): Uint8Array[] {
   const held = side.held;
   refund(side.heldBytes);
   side.held = [];
@@ -483,9 +539,9 @@ export function bridgeAdapter(forwardPort: number, bridgeKey: string, token: str
         // the head being read is held too, the body bytes that came with it included, within both limits
         const past = hold(side, new Uint8Array(chunk));
         if (past) { refuse(pastLimit(past)); return; }
-        if (headEnd(Buffer.concat(side.held)) < 0 && side.heldBytes > HEAD_BYTES) { refuse([431, "Request Header Fields Too Large"]); return; }
         const head = Buffer.concat(side.held);
         const end = headEnd(head);
+        if (headPastLimit(head, end)) { refuse([431, "Request Header Fields Too Large"]); return; }
         if (end < 0) return;
         release(side);
         const rewritten = admitted(head.subarray(0, end), secret, token);
@@ -496,9 +552,34 @@ export function bridgeAdapter(forwardPort: number, bridgeKey: string, token: str
         if (over) { refuse(pastLimit(over)); return; }
         local.pause();
         let pipe: ChannelPipe | undefined;
+        // the answer's heads are read whole, within the limits like any held bytes, until its final one (readAnswer); the
+        // rest as it comes
+        let answerHead: Held | null = { held: [], heldBytes: 0 };
+        const answered = (data: string | ArrayBuffer | Uint8Array) => {
+          const head = answerHead;
+          if (!head) { pipe?.fromChannel(data); return; }
+          let bytes: Uint8Array = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
+          for (;;) {
+            if (bytes.byteLength && hold(head, bytes)) { release(head); answerHead = null; pipe?.close(); return; }
+            const read = readAnswer(Buffer.concat(head.held));
+            switch (read.kind) {
+              case "wait": return;
+              case "end": release(head); answerHead = null; pipe?.close(); return;
+              case "on":
+                release(head);
+                pipe?.fromChannel(read.out);
+                if (read.rest === null) { answerHead = null; return; }
+                // an interim head is out: what came after it is read again, for the next head
+                bytes = read.rest;
+                break;
+              default: { const unread: never = read; throw new Error(`unread answer ${JSON.stringify(unread)}`); }
+            }
+          }
+        };
         void openBridgeChannel(forwardPort, bridgeKey, AbortSignal.timeout(openMs), {
-          onMessage: (data) => pipe?.fromChannel(data),
-          onClose: () => pipe?.close(),
+          onMessage: answered,
+          // the bridge ended before what it sent could be judged: that is handed on as it came
+          onClose: () => { if (answerHead) { const held = release(answerHead); answerHead = null; if (held.length) pipe?.fromChannel(Buffer.concat(held)); } pipe?.close(); },
         }).then((channel) => {
           if (side.closed) { channel.close(); return; }
           pipe = new ChannelPipe(channel, local as Socket<unknown>, transports.get(channel)!);

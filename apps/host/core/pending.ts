@@ -34,7 +34,7 @@ import { secretPrompt } from "../../../packages/protocol/secret-prompt.ts";
 import { PendingInputs, samePendingIdentity, type FirstMessageAsk, type PendingIdentity, type PendingRecord } from "../panes/pending-input.ts";
 import { processStartedAtAsync } from "../platform/process-start.ts";
 import { agentProcessInFront } from "../panes/agent-process.ts";
-import { agentProcesses } from "../panes/conversation.ts";
+import { agentProcesses } from "../panes/transcript-paths.ts";
 import { isShellAgentKind, SHELL_AGENTS } from "../agents/shell-agents.ts";
 import { capturePiDeliveryAnchorRetrying, matchPiDeliveries, PiReceiptCapacity, piRecordText, type PiDeliveryAnchor, type PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
 import { isPiProcess, piTranscriptPath, piUnwrittenHeaderId } from "../agents/pi/pi.ts";
@@ -49,7 +49,7 @@ import { createPendingFrames } from "./pending-frames.ts";
 
 export type Frame<T extends ClientMessage["type"]> = Extract<ClientMessage, { type: T }>;
 
-export type PendingLease = { sighting: TerminalSighting; authority: object; current?: () => boolean };
+export type PendingLease = { sighting: TerminalSighting; authority: object; current?: (() => boolean) | undefined };
 export type FirstMessageOwner = { readonly firstMessages: true };
 export const FIRST_MESSAGE_OWNER: FirstMessageOwner = { firstMessages: true };
 export type PendingOwner = Client | FirstMessageOwner;
@@ -95,7 +95,7 @@ function codexScreenRefusal(screen: string, card: { title: string | null } | nul
   if (card === null || registry.waits("codex", screen)) return new CodexOwnScreenRefusal();
   return herdr === "rest" && (CODEX_FOLDER_QUESTION_RE.test(card.title ?? "")) ? new CodexOwnScreenRefusal() : waiting();
 }
-export type PiTypedReceipt = { owner: Client; resumeKey?: string; message: PendingMessage; match: string; template: boolean; identity: PendingIdentity; anchor: PiDeliveryAnchor | null };
+export type PiTypedReceipt = { owner: Client; resumeKey?: string | undefined; message: PendingMessage; match: string; template: boolean; identity: PendingIdentity; anchor: PiDeliveryAnchor | null };
 const FIRST_MESSAGE_RETRY_CODES = new Set(["input_not_ready", "pending_lease_lost", "disconnected", "read_only"]);
 const FIRST_MESSAGE_UNATTENDED = { code: "first_message_unattended", message: "The page that sent this first message is gone; send it now or discard it" };
 /**

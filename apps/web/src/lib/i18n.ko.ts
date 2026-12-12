@@ -20,6 +20,7 @@ import { PALETTE_KO } from "./i18n/palette.ko.ts";
 import { RELAY_KO } from "./i18n/relay.ko.ts";
 import { DASHBOARD_KO } from "./i18n/dashboard.ko.ts";
 import { RUNTIME_MOVE_KO } from "./i18n/runtime-move.ko.ts";
+import { MOVE_SUGGESTION_KO } from "./i18n/move-suggestion.ko.ts";
 import { APP_NAMES_KO } from "./i18n/app-names.ts";
 
 /**
@@ -215,8 +216,10 @@ const BASE: Record<string, string> = {
   "The Ovis chosen on this PC serves herdr-core from a socket that is not this SSH account's own, so it was not used. Choose again, or start a new herdr here.": "이 PC에서 선택한 Ovis가 이 SSH 계정의 것이 아닌 소켓으로 herdr-core를 제공하므로 사용하지 않았습니다. 다시 선택하거나, 여기에서 새 herdr를 시작하세요.",
   "Choosing this PC's Ovis server over SSH requires Linux or macOS": "SSH로 이 PC의 Ovis 서버를 선택하려면 Linux 또는 macOS가 필요합니다",
   "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.": "이 컴퓨터의 다른 프로그램이 Ovis가 이 PC와의 SSH 연결용으로 연 포트에서 응답해서, Ovis는 그 프로그램에 이 PC의 접속 키를 보내지 않았습니다. 다시 연결해 다른 포트로 시도하세요. 계속 이러면 그 프로그램을 닫으세요.",
+  "This PC's bridge registration in the folder older releases used offers a protected connection, which only Ovis's own folder may do, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "이전 버전이 쓰던 폴더에 있는 이 PC의 브리지 등록이 보호된 연결을 제공한다고 하는데, 이는 Ovis 자체 폴더만 할 수 있어서 Ovis가 키를 보내지 않았습니다. 그 PC의 Ovis를 업데이트하고, 직접 바꾼 적이 없다면 그곳에서 무엇이 실행 중인지 확인하세요.",
   "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "이 PC의 브리지는 전에는 보호된 연결을 썼는데 지금은 제공하지 않아서, Ovis가 키를 보내지 않았습니다. 그 PC의 Ovis를 업데이트하고, 직접 바꾼 적이 없다면 그곳에서 무엇이 실행 중인지 확인하세요.",
   "This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.": "이 PC의 브리지 등록 파일 {path}이(가) 링크이거나 다른 사용자가 바꿀 수 있어서, Ovis가 신뢰하지 않았습니다. {path}의 권한을 고치세요: 내 소유이고, 그룹이나 다른 사용자가 쓸 수 없으며, 링크가 아니어야 합니다.",
+  "This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.": "이 PC의 홈 폴더 {path}을(를) 다른 계정이 바꿀 수 있어서, Ovis가 신뢰하지 않았습니다. 그 PC에서 chmod g-w,o-w ~ 를 실행한 뒤 다시 시도하세요.",
   "Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.": "Ovis는 이 PC의 이전 브리지를 여기서 안전하게 멈출 수 없습니다. 멈추려는 프로그램이 그 브리지인지 확신할 수 없기 때문입니다. 그 PC에서 브리지를 멈춘 뒤 다시 연결하세요. herdr 세션은 계속 돕니다.",
   "Browse files": "파일 찾아보기",
   "Copy link": "링크 복사",
@@ -741,6 +744,8 @@ const BASE: Record<string, string> = {
   "Last checked {when}": "마지막 확인: {when}",
   "Security downgraded. Update Ovis on {name}.": "보안 수준이 낮아졌어요. {name} PC의 Ovis를 업데이트하세요.",
   "Update Ovis on {name} for a safer connection.": "더 안전한 연결을 위해 {name} PC의 Ovis를 업데이트하세요.",
+  "An older Ovis helper is still running on {name}. It stops when that PC restarts, or run {command} there. An Ovis on another computer may be out of date; update it.": "{name}에서 이전 Ovis 도우미가 아직 실행 중입니다. 그 PC를 다시 시작하면 멈추며, 그 PC에서 {command} 를 실행해도 됩니다. 다른 컴퓨터의 Ovis가 오래된 버전일 수 있으니 업데이트해 주세요.",
+  "An older Ovis helper is still running on {name}. It stops when that PC restarts. An Ovis on another computer may be out of date; update it.": "{name}에서 이전 Ovis 도우미가 아직 실행 중입니다. 그 PC를 다시 시작하면 멈춥니다. 다른 컴퓨터의 Ovis가 오래된 버전일 수 있으니 업데이트해 주세요.",
   "Security downgraded: {name} turned its stronger encryption off.": "보안 수준이 낮아졌어요. {name} PC에서 더 강한 암호화를 껐어요.",
   "{name} turned off stronger encryption.": "{name}에서 강화 암호화를 껐습니다.",
 };
@@ -764,6 +769,7 @@ export const KO_PARTS: Record<string, Record<string, string>> = {
   relay: RELAY_KO,
   dashboard: DASHBOARD_KO,
   "runtime-move": RUNTIME_MOVE_KO,
+  "move-suggestion": MOVE_SUGGESTION_KO,
 };
 
 export const KO: Record<string, string> = Object.assign({}, ...Object.values(KO_PARTS));

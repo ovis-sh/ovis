@@ -22,8 +22,7 @@ import { bundleFile, type InstallStage } from "./remote-bundle.ts";
 import type { SshConnection } from "./ssh.ts";
 import { psQuote } from "../../platform/powershell.ts";
 import { WAITING_FOR_WINDOWS_LOGIN } from "../../herdr-host/windows-herdr-start.ts";
-import { RegistryUnsafe } from "./machine-setup.ts";
-import { privateGroup } from "../../platform/harmless-groups.ts";
+import { HomeUnsafe, RegistryUnsafe } from "./machine-setup.ts";
 
 export const REMOTE_PATH = 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; ';
 export const BUNDLE_DIR = `.local/share/herdr-web-ui/remote-v${REMOTE_BUNDLE_VERSION}`;
@@ -93,7 +92,7 @@ export interface HostInspection {
   hostKeys?: string[];
   login?: string;
 }
-export interface StartOptions { session?: string; herdrPath: string; inspection: HostInspection; headless?: boolean; herdr_socket?: string; start_new_herdr?: boolean }
+export interface StartOptions { session?: string | undefined; herdrPath: string; inspection: HostInspection; headless?: boolean; herdr_socket?: string; start_new_herdr?: boolean }
 export function installLockOwner(stateDir: string, target: Pick<SshTarget, "destination" | "port"> = { destination: "" }): string {
   return createHash("sha256").update(`${hostname()}\0${stateDir}\0${target.destination}\0${target.port ?? ""}`).digest("hex");
 }
@@ -133,24 +132,107 @@ export interface RemoteHost {
   chosenSocketStatus?(ssh: SshConnection, inspection: HostInspection, socket: string): Promise<"usable" | "gone" | "refused" | null>;
   discoverSessions?(ssh: SshConnection, inspection: HostInspection): Promise<FoundHerdrSession[]>;
   descriptors(ssh: SshConnection): Promise<BridgeDescriptor[]>;
+  /**
+   * The registrations in the folder older releases used (bridge.ts legacyRegistry) for `sockets` alone, each read from the
+   * one file its socket names there (legacyName), with no more checks than they had (a file, not a link): read only as the
+   * fallback (legacyRegistrations), each marked `legacy`. No other file there is read.
+   */
+  legacyDescriptors(ssh: SshConnection, sockets: readonly string[]): Promise<BridgeDescriptor[]>;
 }
 
 /**
- * The PC's bridge registrations, each read only once the paths to it are the SSH account's own (or root's) and writable by
- * no other account, in the same command that reads them. Every folder that could redirect the path is checked: from the
- * real path of $HOME, ~/.config and ~/.config/herdr-web-ui (links to such a folder allowed, as dotfiles keep them) and the
- * bridges folder (no link), each folder up to the home folder, or up to / for a link's target outside it, as OpenSSH's own
- * path check stops at the home folder. Each registration (no link) is opened once (fd 3), checked through that open file
- * (/dev/fd/3), and read from it only while its path still names the same file (device and inode): what is read is what
- * was checked, and with every folder above it the account's own, no other account can swap it in between. Write for others is never allowed, nor an extended ACL
- * \`ls\` marks (\`+\`, as macOS and GNU ls do: a macOS ACL grants rights whatever the mode). Write for the group is printed as
- * \`GROUPWRITE <path>\` when the group is the account's primary group and the path is proven to have no POSIX ACL (getfacl,
- * else python3's listxattr; no tool, or an answer that is not a clear none, is taken as one: on Linux an ACL grants others
- * write only through its mask, which is this group bit), and allowed only once the account files sent with it prove that
- * group the account's own (parseDescriptors, harmless-groups.ts privateGroup): the user private groups of a umask 002, as
- * OpenSSH's own path checks allow them on Debian and Ubuntu. The first path that is not allowed is printed as \`UNSAFE <path>\`, and nothing after it is read.
+ * The PC's bridge registrations in ~/.ovis/bridges (bridge.ts bridgeRegistry), read under one strict rule, in the same
+ * command that reads them. The home folder (its real path; above it is trusted, as OpenSSH's own path check stops there),
+ * ~/.ovis, the bridges folder and each registration must be no link, owned by the account or root, and writable by no
+ * group or other account. On Linux that mode rule is the whole proof, since a POSIX ACL grants named accounts no more than
+ * its mask, the group bits; an NFSv4 mount, whose ACLs follow no mode bits, is refused. On macOS, whose ACLs grant rights
+ * whatever the mode, ls -led must answer and its ACL give no one but the owner a right that changes the path (MACOS_ACL;
+ * an @ is extended attributes, not rights). A missing ~/.ovis or bridges folder is an empty registry only where the folder
+ * above it can be listed and its listing has no such name (ovis_absent); a bridges folder that cannot be listed, a home
+ * folder that is itself a link, and anything else that cannot be checked are refused. Each
+ * registration is opened once (fd 3) under the resolved path, its open file's device, inode, mode and owner read the way
+ * each platform reads an open file (ovis_fdstat), and read from it only while its path names that same file, its body
+ * sent as BODY <path> <base64>, 16 KiB at most (one larger, or not a registration, is refused with its path). The first path refused is printed as \`UNSAFE <path>\` (\`HOMEUNSAFE <path>\` for
+ * the home folder), and nothing after it is read.
  */
-export const POSIX_REGISTRATIONS = `ovis_uid=$(id -u); ovis_gid=$(id -g); ovis_stop=; ovis_grp=; ovis_acl() { if command -v getfacl >/dev/null 2>&1; then o=$(getfacl -p -- "$1" 2>/dev/null) || return 0; printf '%s\\n' "$o" | grep -Eq '^(user|group):[^:]+:|^mask::'; return $?; fi; if command -v python3 >/dev/null 2>&1; then o=$(python3 -c 'import os,sys; a=os.listxattr(sys.argv[1]) if hasattr(os,"listxattr") else None; print("unknown" if a is None else ("acl" if any(x.startswith("system.posix_acl") for x in a) else "none"))' "$1" 2>/dev/null); test "$o" != none; return $?; fi; return 0; }; ovis_check() { if test -z "$(find -L "$1" -maxdepth 0 \\( -user "$ovis_uid" -o -user 0 \\) -print 2>/dev/null)" || test -n "$(find -L "$1" -maxdepth 0 -perm -002 -print 2>/dev/null)" || ls -ldL "$1" 2>/dev/null | cut -c11 | grep -q '+'; then printf 'UNSAFE %s\\n' "$2"; ovis_stop=1; return 1; fi; if test -n "$(find -L "$1" -maxdepth 0 -perm -020 -print 2>/dev/null)"; then if test "$(stat -L -c %g "$1" 2>/dev/null || stat -L -f %g "$1")" = "$ovis_gid" && ! ovis_acl "$1"; then printf 'GROUPWRITE %s\\n' "$2"; ovis_grp=1; else printf 'UNSAFE %s\\n' "$2"; ovis_stop=1; return 1; fi; fi; }; ovis_home=$(cd -P "$HOME" 2>/dev/null && pwd -P); ovis_chain() { p=$1; while :; do ovis_check "$p" "$p" || return 1; test "$p" = "$ovis_home" && return 0; test "$p" = / && return 0; p=$(dirname "$p"); done; }; ovis_read() { ovis_check /dev/fd/3 "$1" || return 1; if test "$(stat -L -c %d:%i /dev/fd/3 2>/dev/null || stat -L -f %d:%i /dev/fd/3)" != "$(stat -c %d:%i "$1" 2>/dev/null || stat -f %d:%i "$1")"; then printf 'UNSAFE %s\\n' "$1"; ovis_stop=1; return 1; fi; cat <&3; printf '\\n'; }; r="$HOME/.config/herdr-web-ui/bridges"; if test -d "$r" && test -n "$ovis_home"; then if test -L "$r"; then printf 'UNSAFE %s\\n' "$r"; ovis_stop=1; else for d in "$HOME" "$HOME/.config" "$HOME/.config/herdr-web-ui" "$r"; do ovis_chain "$(cd -P "$d" && pwd -P)" || break; done; fi; if test -z "$ovis_stop"; then for f in "$r/"*.json; do test -e "$f" || test -L "$f" || continue; if test -L "$f" || ! test -f "$f"; then printf 'UNSAFE %s\\n' "$f"; ovis_stop=1; break; fi; ovis_read "$f" 3<"$f" || { test -n "$ovis_stop" || { printf 'UNSAFE %s\\n' "$f"; ovis_stop=1; }; break; }; done; fi; if test -n "$ovis_grp" && test -z "$ovis_stop"; then printf 'GROUPOWNER %s %s\\n' "$(id -un)" "$ovis_gid"; for e in group passwd nsswitch.conf; do printf 'ACCOUNTS %s %s\\n' "$e" "$(head -c 1048577 "/etc/$e" 2>/dev/null | base64 | tr -d '\\n')"; done; fi; fi`;
+/**
+ * Whether a macOS `ls -led` listing (its first line the file's, as ls -l prints it, then one line per ACL entry) shows no
+ * right others may use to change the path: exit 0 only then. Every right named must be one macOS knows (man chmod), and an
+ * allow entry for anyone but the owner may hold only those that change nothing (reading, listing, searching, executing,
+ * and the inheritance flags). An allow entry, inherited or carrying inheritance flags, that gives anyone but the
+ * file's owner a right that writes, appends, deletes, adds an entry, or changes attributes, permissions or the owner is
+ * refused; a deny entry grants nothing (macOS puts `group:everyone deny delete` on every home folder); a line that is not
+ * a well-formed entry, or no listing at all (ls failed), is refused.
+ */
+/**
+ * The type of the file system `p` is on, read from /proc/self/mountinfo: the mount point that is the longest prefix of
+ * `p` (the kernel writes a space, tab, newline or backslash in it as \\040, \\011, \\012, \\134, decoded here before
+ * comparing), its type the field after the "-". Prints nothing when no mount point matches: the caller refuses then.
+ */
+export const LINUX_MOUNT_TYPE = "function oct(t) { return substr(t, 1, 1) * 64 + substr(t, 2, 1) * 8 + substr(t, 3, 1) } function dec(s, out) { out = \"\"; while (match(s, /\\\\[0-7][0-7][0-7]/)) { out = out substr(s, 1, RSTART - 1) sprintf(\"%c\", oct(substr(s, RSTART + 1, 3))); s = substr(s, RSTART + 4) } return out s } { t = \"\"; for (i = 7; i <= NF; i++) if ($i == \"-\") { t = $(i + 1); break } m = dec($5); if ((p == m || index(p, (m == \"/\" ? \"/\" : m \"/\")) == 1) && length(m) >= best) { best = length(m); ty = t } } END { print ty }";
+
+export const MACOS_ACL = "NR == 1 { if ($0 !~ /^[-bcdlps][-rwxsStT]{9}[+@]* +[0-9]+ +[^ ]+ /) bad = 1; owner = $3; next } { if ($0 !~ /^ *[0-9]+: (user|group):[^ ]+ (inherited )?(allow|deny) [a-z_,]+$/) { bad = 1; next } who = $2; kind = ($3 == \"inherited\") ? $4 : $3; n = split($NF, rights, \",\"); for (i = 1; i <= n; i++) { r = rights[i]; harmless = r ~ /^(read|readattr|readextattr|readsecurity|list|search|execute|file_inherit|directory_inherit|limit_inherit|only_inherit)$/; known = harmless || r ~ /^(write|append|delete|delete_child|writeattr|writeextattr|writesecurity|chown|add_file|add_subdirectory)$/; if (!known || (kind == \"allow\" && who != \"user:\" owner && !harmless)) bad = 1 } } END { exit (NR >= 1 && !bad) ? 0 : 1 }";
+
+/**
+ * The checks both the registry read and the bridge's start make, as shell functions: a path's own stat line (no link
+ * followed) and an open file's, the macOS ACL and Linux mount check, the strict rule (ovis_ok: the account's or root's,
+ * no group or other write, nothing granted through an ACL), a confirmed absence, and the home folder (ovis_home_ok: not a
+ * link, and itself held to the rule). One copy: whatever writes into ~/.ovis/bridges checks it as the read does. Each
+ * user sets ovis_os (uname -s, or the platform the inspection read) before calling them.
+ */
+const POSIX_CHECKS = `ovis_uid=$(id -u); ovis_stop=
+ovis_pathstat() { if test "$ovis_os" = Darwin; then stat -f '%d:%i %Lp %u' "$1" 2>/dev/null; else stat -c '%d:%i %a %u' "$1" 2>/dev/null; fi; }
+ovis_fdstat() { if test "$ovis_os" = Darwin; then stat -f '%d:%i %Lp %u' <&3 2>/dev/null; else stat -L -c '%d:%i %a %u' /dev/fd/3 2>/dev/null; fi; }
+ovis_acl() { if test "$ovis_os" = Darwin; then ovis_l=$(ls -led "$1" 2>/dev/null) || return 1; printf '%s\n' "$ovis_l" | awk '${MACOS_ACL}'; return $?; fi; ovis_t=$(awk -v p="$1" '${LINUX_MOUNT_TYPE}' /proc/self/mountinfo 2>/dev/null); test -n "$ovis_t" && test "$ovis_t" != nfs4; }
+ovis_ok() { set -- $1 "$2"; test $# = 4 || return 1; case "$1" in [0-9]*:[0-9]*) ;; *) return 1;; esac; case "$1$2$3" in *[!0-9:]*) return 1;; esac; test "$3" = "$ovis_uid" || test "$3" = 0 || return 1; case "$2" in *[2367][0-7]|*[2367]) return 1;; esac; ovis_acl "$4"; }
+ovis_absent() { ovis_l=$(ls -A "$1" 2>/dev/null) || return 1; ! printf '%s\n' "$ovis_l" | grep -qxF "$2"; }
+ovis_unsafe() { printf 'UNSAFE %s\n' "$1"; ovis_stop=1; }
+ovis_home_ok() { ovis_home=$(cd -P "$HOME" 2>/dev/null && pwd -P); if test -L "\${HOME%/}" || test -z "$ovis_home"; then ovis_unsafe "$HOME"; return 1; fi; ovis_s=$(ovis_pathstat "$ovis_home"); ovis_ids=\${ovis_s%% *}; ovis_ok "$ovis_s" "$ovis_home" && return 0; printf 'HOMEUNSAFE %s\n' "$ovis_home"; ovis_stop=1; return 1; }`;
+
+const POSIX_REGISTRATIONS = `${POSIX_CHECKS}
+ovis_os=$(uname -s)
+ovis_read() { ovis_b=$(ovis_fdstat); ovis_a=$(ovis_pathstat "$1"); test -n "$ovis_a" && test "$(printf '%s' "$ovis_a" | cut -d ' ' -f 1)" = "$(printf '%s' "$ovis_b" | cut -d ' ' -f 1)" || return 1; ovis_ok "$ovis_b" "$1" || return 1; printf 'BODY %s %s\n' "$1" "$(head -c 16385 <&3 | base64 | tr -d '\n')"; }
+if ovis_home_ok; then ovis_p=$ovis_home; for ovis_c in .ovis bridges; do ovis_q="$ovis_p/$ovis_c"; if test -L "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; if ! test -e "$ovis_q"; then ovis_absent "$ovis_p" "$ovis_c" || ovis_unsafe "$ovis_q"; ovis_stop=1; break; fi; if ! test -d "$ovis_q" || ! ovis_ok "$(ovis_pathstat "$ovis_q")" "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; ovis_p=$ovis_q; done
+  if test -z "$ovis_stop" && ! ls -A "$ovis_p" >/dev/null 2>&1; then ovis_unsafe "$ovis_p"; fi
+  if test -z "$ovis_stop"; then for ovis_f in "$ovis_p/"*.json; do test -e "$ovis_f" || test -L "$ovis_f" || continue; if test -L "$ovis_f" || ! test -f "$ovis_f"; then ovis_unsafe "$ovis_f"; break; fi; ovis_read "$ovis_f" 3<"$ovis_f" || { ovis_unsafe "$ovis_f"; break; }; done; fi
+fi`;
+
+/**
+ * Before the bridge's start opens its log or the bridge writes anything: the home folder, ~/.ovis and the bridges folder
+ * held to the same rule as the read (POSIX_CHECKS), only a missing folder made (0700, the umask of 077), never a link or a
+ * folder another account could change. Prints the refusal as the read does, and nothing more, when one fails.
+ */
+const POSIX_BRIDGES_READY = (platform: string): string => `${POSIX_CHECKS}
+ovis_os=${platform.startsWith("darwin") ? "Darwin" : "Linux"}
+if ovis_home_ok; then ovis_p=$ovis_home; for ovis_c in .ovis bridges; do ovis_q="$ovis_p/$ovis_c"; if test -L "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; test -e "$ovis_q" || mkdir "$ovis_q" 2>/dev/null; ovis_s=$(ovis_pathstat "$ovis_q"); if test -L "$ovis_q" || ! test -d "$ovis_q" || ! ovis_ok "$ovis_s" "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; ovis_ids="$ovis_ids \${ovis_s%% *}"; ovis_p=$ovis_q; done; fi
+test -z "$ovis_stop"`;
+
+/**
+ * The same walk for the bridge's own writer (bridge.ts ensureBridgeRegistry), run on that PC before it creates or writes
+ * anything in ~/.ovis/bridges: POSIX_BRIDGES_READY under a umask of 077, then, once every folder passed, the device and
+ * inode it checked of each, home folder first, as `READY <home> <.ovis> <bridges>`, so each write can be bound to them.
+ */
+export const posixBridgesChecked = (platform: string): string => `umask 077
+${POSIX_BRIDGES_READY(platform)} && printf 'READY %s\\n' "$ovis_ids"`;
+
+/**
+ * The writer's walk on Windows (bridge.ts ensureBridgeRegistry), by the read's own checks (WINDOWS_CHECKS): the profile
+ * folder, then ~\\.ovis (made where missing) held to the rule for them, no other SID's right that changes them; then the
+ * bridges folder, made where missing, refused when it is a link or not owned by this account, SYSTEM or Administrators,
+ * given exactly the owner-only DACL (`ownerOnly`, bridge.ts) and held to the exact rule. READY once all passed.
+ */
+export const windowsBridgesChecked = (ownerOnly: string): string => `${WINDOWS_CHECKS}
+function Set-OvisAcl($o,$a){if($ovisX){$ovisX::SetAccessControl($o,$a)}else{$o.SetAccessControl($a)}}
+$ovisP=$env:USERPROFILE
+foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c;if(-not(Test-Path -LiteralPath $ovisP)){New-Item -ItemType Directory -Path $ovisP | Out-Null}};if($c -eq 'bridges'){$i=Get-Item -LiteralPath $ovisP -Force;if(($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($ovisO -notcontains (Get-OvisAcl $i).GetOwner($ovisT).Value)){Write-Output "UNSAFE $ovisP";return};$env:OVIS_BRIDGES=$ovisP;if((& ([ScriptBlock]::Create(${psQuote(ownerOnly)}))) -ne 'owner-only'){Write-Output "UNSAFE $ovisP";return}};if((Get-OvisState $ovisP ($c -eq 'bridges')) -ne 'ok'){Write-Output "UNSAFE $ovisP";return}}
+Write-Output 'READY'`;
+
+/** The file a socket's registration has in the folder older releases used, as bridge.ts legacyDescriptorPath names it. */
+const legacyName = (socket: string): string => `${createHash("sha256").update(socket).digest("hex")}.json`;
+
+/** the old folder's registrations of these sockets alone, with today's checks (a file, not a link), for the fallback alone */
+const posixLegacy = (sockets: readonly string[]): string =>
+  `for n in ${sockets.map(legacyName).join(" ")}; do f="$HOME/.config/herdr-web-ui/bridges/$n"; test -f "$f" && test ! -L "$f" || continue; printf 'BODY %s %s\\n' "$f" "$(head -c 16385 "$f" | base64 | tr -d '\\n')"; done`;
 
 const DISCOVERY_OUTPUT_BYTES = 256 * 1024;
 
@@ -160,37 +242,51 @@ function identityLines(lines: string[]): Pick<HostInspection, "hostKeys" | "logi
   return { hostKeys: lines.filter((line) => line.startsWith("hostkey ")).map((line) => line.slice(8).trim()), ...(login ? { login } : {}) };
 }
 
-/** the most of an account file (/etc/group, /etc/passwd, /etc/nsswitch.conf) read to prove a group private: past it, not proven */
-const ACCOUNT_FILE_BYTES = 1024 * 1024;
-
-function parseDescriptors(lines: string[]): BridgeDescriptor[] {
-  // a path the registrations may not be trusted from: none of them is read, and the PC is refused
+/** Throws the refusal a check printed (POSIX_CHECKS, or the Windows ones): a home folder others may change, or another path. */
+export function refuseUnsafe(lines: string[]): void {
+  const home = lines.find((line) => line.startsWith("HOMEUNSAFE "))?.slice(11).trim();
+  if (home) throw new HomeUnsafe(home);
   const unsafe = lines.find((line) => line.startsWith("UNSAFE "))?.slice(7).trim();
   if (unsafe) throw new RegistryUnsafe(unsafe);
-  // a path the account's primary group may write: allowed only where the account files prove that group its own alone
-  const groupWrite = lines.find((line) => line.startsWith("GROUPWRITE "))?.slice(11).trim();
-  if (groupWrite && !privateGroupProven(lines)) throw new RegistryUnsafe(groupWrite);
-  return lines.flatMap((line) => { try { return [JSON.parse(line) as BridgeDescriptor]; } catch { return []; } });
 }
 
+/** the most a registration's body may be (its JSON); one past it is dropped, never parsed */
+const REGISTRATION_BYTES = 16 * 1024;
+
 /**
- * Whether the account files the PC sent (`ACCOUNTS <file> <base64>`) prove its primary group (`GROUPOWNER <login> <gid>`)
- * the account's own, by the rule this app holds its own files to (harmless-groups.ts privateGroup): named after it, no
- * other member, no other account's primary group, and accounts from local files alone. A file missing or past
- * ACCOUNT_FILE_BYTES proves nothing.
+ * The registrations a registry read sent (BODY <path> <base64>), or the refusal it printed: a home folder others may change
+ * (HomeUnsafe), or a path that is a link, another account's or writable by one (RegistryUnsafe). Bodies only ever come
+ * base64-encoded, so no line of one can pass for a status line.
  */
-function privateGroupProven(lines: string[]): boolean {
-  const [login, gid] = lines.find((line) => line.startsWith("GROUPOWNER "))?.slice(11).trim().split(" ") ?? [];
-  if (!login || !gid || !/^\d+$/.test(gid)) return false;
-  const file = (name: string): string | null => {
-    const text = lines.find((line) => line.startsWith(`ACCOUNTS ${name} `))?.slice(10 + name.length).trim();
-    if (text === undefined) return null;
-    const bytes = Buffer.from(text, "base64");
-    return bytes.byteLength > ACCOUNT_FILE_BYTES ? null : bytes.toString("utf8");
-  };
-  const [groups, passwd, nsswitch] = [file("group"), file("passwd"), file("nsswitch.conf")];
-  if (groups === null || passwd === null || nsswitch === null) return false;
-  return privateGroup(login, Number(gid), groups, passwd, nsswitch) === Number(gid);
+function parseDescriptors(lines: string[]): BridgeDescriptor[] {
+  refuseUnsafe(lines);
+  // one there that is too big or not a registration is refused with its path: an older one must never stand in for it.
+  // A registration in the strict folder never passes for one of the old folder's.
+  return bodies(lines).map(({ path, descriptor }) => {
+    // and one that names no slot (no socket_path) would shadow nothing while passing for a registration
+    if (!descriptor || typeof descriptor.socket_path !== "string" || descriptor.socket_path === "") throw new RegistryUnsafe(path);
+    delete descriptor.legacy;
+    return descriptor;
+  });
+}
+/** The registrations of the old folder (legacyDescriptors), each marked as read from there; one that does not parse is left out, as before. */
+function parseLegacy(lines: string[]): BridgeDescriptor[] {
+  return bodies(lines).flatMap(({ descriptor }) => descriptor ? [{ ...descriptor, legacy: true as const }] : []);
+}
+/** Each `BODY <path> <base64>` line: the registration it carries, or null for one too big or not a JSON object. */
+function bodies(lines: string[]): { path: string; descriptor: BridgeDescriptor | null }[] {
+  return lines.flatMap((line) => {
+    if (!line.startsWith("BODY ")) return [];
+    // the base64 is the last field, empty for an empty file: the space before it stays
+    const rest = line.slice(5).replace(/\r$/, ""), at = rest.lastIndexOf(" ");
+    const path = at < 0 ? "" : rest.slice(0, at);
+    const bytes = Buffer.from(at < 0 ? rest : rest.slice(at + 1), "base64");
+    if (bytes.byteLength > REGISTRATION_BYTES) return [{ path, descriptor: null }];
+    try {
+      const descriptor: unknown = JSON.parse(bytes.toString("utf8"));
+      return [{ path, descriptor: descriptor && typeof descriptor === "object" && !Array.isArray(descriptor) ? descriptor as BridgeDescriptor : null }];
+    } catch { return [{ path, descriptor: null }]; }
+  });
 }
 
 /** sha256 asset upload, both-sides verification, extraction, atomic activation: shared by both hosts. */
@@ -204,7 +300,7 @@ async function fetchBundle(platform: string, signal: AbortSignal, options: Insta
 export const posixHost: RemoteHost = {
   kind: "posix",
   bundleDescription: "Private web bridge bundle (the Ovis server and its PTY host; no build tools needed)",
-  logHint: "~/.config/herdr-web-ui/bridges/bridge.log",
+  logHint: "~/.ovis/bridges/bridge.log",
   async inspect(ssh, session, socket) {
     const inspection = await ssh.run(REMOTE_PATH + `printf '%s\\n' "$(uname -s)" "$(uname -m)" "$(cd -P "$HOME" && pwd -P)" "\${XDG_CONFIG_HOME:-$HOME/.config}" "$(command -v herdr || true)"; test -x "$HOME/${BUNDLE_DIR}/ovis-server" && printf 'bundle-ready\\n' || true; for d in "$HOME/.local/share/herdr-web-ui/remote-v"*; do if test -x "$d/ovis-server" || test -x "$d/bin/bun"; then printf 'bundle-older\\n'; break; fi; done; for k in /etc/ssh/ssh_host_*_key.pub; do test -r "$k" && printf 'hostkey %s\\n' "$(cut -d ' ' -f 1-2 "$k")"; done; printf 'login %s\\n' "$(id -un)"; ${POSIX_REGISTRATIONS}`);
     const [os, arch, home, xdgConfig, herdrPath, ...lines] = inspection.split("\n");
@@ -222,7 +318,7 @@ export const posixHost: RemoteHost = {
       home, herdrPath: herdrPath ?? "", expectedSocket, defaultSocket,
       bundleReady: lines.includes("bundle-ready"), bundleOlder: lines.includes("bundle-older"),
       descriptors: parseDescriptors(lines), ...identityLines(lines),
-      runtimeDir: `${home}/${BUNDLE_DIR}`, registryDir: `${home}/.config/herdr-web-ui/bridges`,
+      runtimeDir: `${home}/${BUNDLE_DIR}`, registryDir: `${home}/.ovis/bridges`,
     };
   },
   herdrVersion: (ssh, herdrPath) => ssh.run(`${shellQuote(herdrPath)} --version`),
@@ -240,7 +336,7 @@ export const posixHost: RemoteHost = {
     const remoteHerdr = shellQuote(herdrPath || `${inspection.home}/${BUNDLE_DIR}/bin/herdr`);
     if (herdr_socket !== undefined && !validHerdrSocket(herdr_socket)) throw new Error("Invalid herdr socket path");
     inspection.startupResult = `${inspection.registryDir}/startup-${randomUUID()}.result`;
-    await ssh.run(REMOTE_PATH + `umask 077; mkdir -p "$HOME/.config/herdr-web-ui/bridges"; HERDR_REMOTE_SESSION=${shellQuote(session ?? "")} HERDR_REMOTE_SOCKET=${shellQuote(herdr_socket ?? "")} HERDR_REMOTE_START_NEW=${shellQuote(start_new_herdr ? "1" : "")} HERDR_REMOTE_RESULT=${shellQuote(inspection.startupResult)} OVIS_HERDR_BIN=${remoteHerdr} nohup "$HOME/${BUNDLE_DIR}/ovis-server" remote </dev/null >>"$HOME/.config/herdr-web-ui/bridges/bridge.log" 2>&1 &`);
+    refuseUnsafe((await ssh.run(REMOTE_PATH + `umask 077; ${POSIX_BRIDGES_READY(inspection.platform)} || exit 0; HERDR_REMOTE_SESSION=${shellQuote(session ?? "")} HERDR_REMOTE_SOCKET=${shellQuote(herdr_socket ?? "")} HERDR_REMOTE_START_NEW=${shellQuote(start_new_herdr ? "1" : "")} HERDR_REMOTE_RESULT=${shellQuote(inspection.startupResult)} OVIS_HERDR_BIN=${remoteHerdr} nohup "$HOME/${BUNDLE_DIR}/ovis-server" remote </dev/null >>"$ovis_p/bridge.log" 2>&1 &`)).split("\n"));
   },
   async foundSessions(ssh, inspection) {
     if (!inspection.startupResult) return null;
@@ -268,6 +364,9 @@ export const posixHost: RemoteHost = {
   async descriptors(ssh) {
     return parseDescriptors((await ssh.run(POSIX_REGISTRATIONS)).split("\n"));
   },
+  async legacyDescriptors(ssh, sockets) {
+    return sockets.length ? parseLegacy((await ssh.run(posixLegacy(sockets))).split("\n")) : [];
+  },
 };
 
 export { psQuote };
@@ -289,35 +388,68 @@ export function windowsBridgeFiles(session?: string): { log: string; launcher: s
 
 const WINDOWS_BUNDLE = `${WINDOWS_BUNDLE_BASE}\\remote-v${REMOTE_BUNDLE_VERSION}`;
 // Windows PowerShell's .NET file APIs can reject the migration junction as an untrusted mount point.
+/** the bridges' folder on Windows (bridge.ts bridgeRegistry), a PowerShell string: where a bridge registers, logs and reports */
+export const WINDOWS_BRIDGES = "$env:USERPROFILE\\.ovis\\bridges";
+/** the folder older releases register bridges in on Windows (bridge.ts legacyRegistry), read only as the fallback */
 export const WINDOWS_REGISTRY = `$(
   $registryRoot = "$env:USERPROFILE\\.config\\herdr-web-ui"
   $registryItem = Get-Item -LiteralPath $registryRoot -Force -ErrorAction SilentlyContinue
   if ($registryItem.LinkType -eq 'Junction') { $registryRoot = @($registryItem.Target)[0] }
   Join-Path $registryRoot 'bridges'
 )`;
-// a script's exit code follows its last statement: a listing of a registry not there yet must
-// not count as a failure, so the directory is checked first
-// -Encoding UTF8: the bridge writes these files as UTF-8 without a BOM, which Windows PowerShell 5.1
-// reads in the ANSI code page, so a profile such as C:\Users\홍길동 broke its socket_path (#3852)
-// the same rule on Windows. Every folder that could redirect the path is checked: from the registry (the migration
-// junction's target, when there is one) up to the profile folder, or up to below the drive's root for a target outside it, and
-// the folder holding the junction up to the profile folder. Each must be owned by this account, SYSTEM or Administrators,
-// be no link, and have no Allow entry giving Everyone, Users or Authenticated Users a right that writes (file or folder
-// data, attributes, deletion, permissions, ownership, or the generic write and all rights); SIDs, so any system language.
-// Each registration is opened once, without delete sharing so it cannot be swapped while open, and checked and read through
-// that handle. Any error reading an item, an ACL or the folder's list refuses that path: it is never taken for safe.
-const WINDOWS_DESCRIPTORS = `$ovisMe = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $ovisOwners = @($ovisMe, 'S-1-5-18', 'S-1-5-32-544'); $ovisBroad = @('S-1-1-0', 'S-1-5-32-545', 'S-1-5-11'); $ovisWrites = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000
-function Test-OvisAcl($acl) { if ($ovisOwners -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $true }; foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) { if ($rule.AccessControlType -eq 'Allow' -and $ovisBroad -contains $rule.IdentityReference.Value -and ([int64]$rule.FileSystemRights -band $ovisWrites)) { return $true } }; return $false }
-function Test-OvisUnsafe($path) { try { $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop; if ($item.LinkType) { return $true }; return (Test-OvisAcl (Get-Acl -LiteralPath $path -ErrorAction Stop)) } catch { return $true } }
-function Get-OvisUnsafeChain($start) { $ovisProfile = [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\\'); $p = [IO.Path]::GetFullPath($start); while ($p -and [IO.Path]::GetDirectoryName($p)) { if (Test-OvisUnsafe $p) { return $p }; if ($p.TrimEnd('\\') -ieq $ovisProfile) { return $null }; $p = [IO.Path]::GetDirectoryName($p) }; return $null }
-function Read-OvisRegistration($path) { $fs = $null; try { if ((Get-Item -LiteralPath $path -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }; $fs = [IO.File]::Open($path, 'Open', 'Read', 'Read'); if (Test-OvisAcl $fs.GetAccessControl()) { return $null }; if ((Get-Item -LiteralPath $path -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }; return (New-Object IO.StreamReader($fs, (New-Object Text.UTF8Encoding($false)))).ReadToEnd() } catch { return $null } finally { if ($fs) { $fs.Dispose() } } }
-$ovisDir = "${WINDOWS_REGISTRY}"
-if (Test-Path -LiteralPath $ovisDir) { $ovisBad = Get-OvisUnsafeChain $ovisDir; if (-not $ovisBad) { $ovisBad = Get-OvisUnsafeChain (Join-Path $env:USERPROFILE '.config') }; if ($ovisBad) { Write-Output "UNSAFE $ovisBad" } else { $ovisFiles = $null; try { $ovisFiles = @(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force -ErrorAction Stop) } catch { Write-Output "UNSAFE $ovisDir" }; foreach ($f in @($ovisFiles)) { if ($null -eq $f) { continue }; $text = Read-OvisRegistration $f.FullName; if ($null -eq $text) { Write-Output "UNSAFE $($f.FullName)"; break }; Write-Output $text } } }; Write-Output ''`;
+// the registrations in ~/.ovis/bridges on Windows (bridge.ts creates it with a DACL of this account, SYSTEM and
+// Administrators alone), under one strict rule. The profile folder, ~\.ovis, the bridges folder and each registration
+// must be no link (reparse point) and pass Test-OvisOwnerOnly: owned by this account, SYSTEM or Administrators. The
+// profile folder and ~\.ovis may hold no allow entry giving any other SID a right that changes them (0x500D0156: write
+// data, append, extended attributes, delete child, attributes, delete, permissions, owner, generic all and write); a
+// read-only one passes, as Windows gives every profile folder one, to an AppContainer capability, with traverse and
+// synchronize alone. The bridges folder and each registration hold tokens, so there ($x) no other SID may have any allow
+// entry at all, explicit or inherited: exactly the DACL the bridge sets (bridge.ts ensureBridgeRegistry). SIDs, so any
+// system language. A missing ~\.ovis or bridges folder is an empty registry
+// only when Get-Item says so (ItemNotFoundException) below a folder that passed; any other error reading an item, its ACL
+// or the folder's list refuses that path. Each registration is opened once, without delete sharing so it cannot be
+// swapped while open, its ACL checked and its bytes read through that handle, 16 KiB at most, sent as BODY <path> <base64>. The
+// script stays short: it goes on cmd.exe's command line (8191 characters) when that is the account's shell.
+// Every ACL is read (and the writer's set) through .NET alone (Get-OvisAcl, Set-OvisAcl: FileSystemAclExtensions where it
+// exists, PowerShell 7; the object's own method in Windows PowerShell 5.1), never Get-Acl: Windows PowerShell started with
+// PowerShell 7's modules first on PSModulePath (from a pwsh session) cannot load Get-Acl's module, and that check would refuse.
+const WINDOWS_CHECKS = `$ovisMe=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$ovisO=@($ovisMe,'S-1-5-18','S-1-5-32-544')
+$ovisT=[Security.Principal.SecurityIdentifier];$ovisX='IO.FileSystemAclExtensions'-as[type]
+function Get-OvisAcl($o){if($ovisX){$ovisX::GetAccessControl($o)}else{$o.GetAccessControl()}}
+function Test-OvisOwnerOnly($a,$x){if($ovisO -notcontains $a.GetOwner($ovisT).Value){return $false};foreach($r in $a.GetAccessRules($true,$true,$ovisT)){if($r.AccessControlType -eq 'Allow' -and $ovisO -notcontains $r.IdentityReference.Value -and ($x -or ([int64]$r.FileSystemRights -band 0x500D0156))){return $false}};$true}
+function Get-OvisState($p,$x){try{$i=Get-Item -LiteralPath $p -Force -ea Stop}catch [Management.Automation.ItemNotFoundException]{return 'absent'}catch{return 'unsafe'};try{if($i.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'unsafe'};if(Test-OvisOwnerOnly (Get-OvisAcl $i) $x){'ok'}else{'unsafe'}}catch{'unsafe'}}`;
 
-export const windowsHost: RemoteHost = {
+const WINDOWS_DESCRIPTORS = `${WINDOWS_CHECKS}
+$ovisP=$env:USERPROFILE;$ovisDir=$null
+foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c};$s=Get-OvisState $ovisP ($c -eq 'bridges');if($s -eq 'absent' -and $c){break};if($s -ne 'ok'){"UNSAFE $ovisP";break};if($c -eq 'bridges'){$ovisDir=$ovisP}}
+if($ovisDir){try{$fl=@(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force -ea Stop)}catch{$fl=@();"UNSAFE $ovisDir"};foreach($f in $fl){$b=$null;$fs=$null;try{if(-not($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){$fs=[IO.File]::Open($f.FullName,'Open','Read','Read');if(Test-OvisOwnerOnly (Get-OvisAcl $fs) 1){$n=[Math]::Min($fs.Length,16385);$b=New-Object byte[] $n;[void]$fs.Read($b,0,$n)}}}catch{$b=$null}finally{if($fs){$fs.Dispose()}};if($null -eq $b){"UNSAFE $($f.FullName)";break};'BODY '+$f.FullName+' '+[Convert]::ToBase64String($b)}};''`;
+
+/**
+ * The old folder's registrations of these sockets alone (legacyName), with today's checks, for the fallback alone: regular
+ * files only (no reparse point), each read through one handle, 16 KiB and a byte at most, so the app tells one too big
+ * without the PC reading all of it.
+ */
+const windowsLegacy = (sockets: readonly string[]): string => `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { $ovisR = "${WINDOWS_REGISTRY}"; @(${sockets.map((socket) => `'${legacyName(socket)}'`).join(", ")}) | ForEach-Object { Get-Item -LiteralPath (Join-Path $ovisR $_) -Force -ErrorAction SilentlyContinue } | Where-Object { -not $_.PSIsContainer -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { $fs = $null; try { $fs = [IO.File]::OpenRead($_.FullName); $n = [Math]::Min($fs.Length, 16385); $b = New-Object byte[] $n; [void]$fs.Read($b, 0, $n); Write-Output ('BODY ' + $_.FullName + ' ' + [Convert]::ToBase64String($b)) } catch {} finally { if ($fs) { $fs.Dispose() } } } }; Write-Output ''`;
+
+/**
+ * The registrations read from the folder older releases used, for the herdr sockets this connect is for (`targets`): the
+ * fallback path, which promises no more and no less than before this app's own folder. Decided per target socket: one whose
+ * bridge slot has advertised the protected channel (`pinned`), or that the strict folder (`strict`) already has an entry
+ * for, takes nothing from the old folder, and the old folder is not read at all when no target is left. Only entries for
+ * the targets left are kept, each marked `legacy`, so every later check looks for it in that folder and bridgeTransport
+ * knows where it came from.
+ */
+export async function legacyRegistrations(ssh: SshConnection, host: Pick<RemoteHost, "legacyDescriptors">, strict: readonly BridgeDescriptor[], targets: readonly string[], pinned: (socket: string) => boolean): Promise<BridgeDescriptor[]> {
+  const known = new Set(strict.map((descriptor) => descriptor.socket_path));
+  const open = new Set(targets.filter((socket) => !known.has(socket) && !pinned(socket)));
+  if (open.size === 0) return [];
+  return (await host.legacyDescriptors(ssh, [...open])).filter((descriptor) => open.has(descriptor.socket_path));
+}
+
+export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice">> = {
   kind: "windows",
   bundleDescription: "Private web bridge bundle (the Ovis server only: herdr owns every terminal on Windows)",
-  logHint: "%USERPROFILE%\\.config\\herdr-web-ui\\bridges\\bridge.log (bridge-<session>.log for a named session)",
+  logHint: "%USERPROFILE%\\.ovis\\bridges\\bridge.log (bridge-<session>.log for a named session)",
   async inspect(ssh, session) {
     const inspection = await ssh.runPowerShell([
       "$ErrorActionPreference = 'Continue'",
@@ -346,7 +478,7 @@ export const windowsHost: RemoteHost = {
       expectedSocket: session ? win32.join(herdrDir, "sessions", session, "herdr.sock") : win32.join(herdrDir, "herdr.sock"),
       bundleReady: lines.includes("bundle-ready"), bundleOlder: lines.includes("bundle-older"),
       descriptors: parseDescriptors(lines), ...identityLines(lines),
-      runtimeDir: `${localAppData}\\herdr-web-ui\\remote-v${REMOTE_BUNDLE_VERSION}`, registryDir: `${home}\\.config\\herdr-web-ui\\bridges`,
+      runtimeDir: `${localAppData}\\herdr-web-ui\\remote-v${REMOTE_BUNDLE_VERSION}`, registryDir: `${home}\\.ovis\\bridges`,
     };
   },
   herdrVersion: (ssh, herdrPath) => ssh.runPowerShell(`& ${psQuote(herdrPath)} --version`),
@@ -449,13 +581,18 @@ export const windowsHost: RemoteHost = {
       `set "OVIS_WINDOWS_HEADLESS_START=${headless ? "1" : ""}"`,
       `set "OVIS_HERDR_BIN=${cmdValue(herdrPath)}"`,
       `cd /d "${cmdValue(inspection.home)}" || exit /b 1`,
-      // the log beside this launcher (%~dp0, the folder it was started in): the registry's resolved folder, never the
-      // legacy path, whose migration junction cmd.exe refuses to traverse when an SSH session started it
+      // the log beside this launcher (%~dp0, the folder it was started in): the bridges' folder (~\\.ovis\\bridges), never
+      // the legacy path, whose migration junction cmd.exe refuses to traverse when an SSH session started it
       `"${cmdValue(`${inspection.runtimeDir}\\ovis-server.exe`)}" remote >> "%~dp0${cmdValue(files.log)}" 2>&1`,
     ];
-    await ssh.runPowerShell([
+    refuseUnsafe((await ssh.runPowerShell([
       "$ErrorActionPreference = 'Stop'",
-      `$dir = "${WINDOWS_REGISTRY}"; New-Item -ItemType Directory -Force $dir | Out-Null`,
+      // the profile folder, ~\\.ovis and the bridges folder held to the read's rule (WINDOWS_CHECKS) before anything is written
+      // there: a missing one made (a new bridges folder has no entry of its own, so removing inheritance and granting the three
+      // leaves exactly the owner-only DACL), one that fails refused (#6427)
+      WINDOWS_CHECKS,
+      `$ovisP=$env:USERPROFILE;foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c};$st=Get-OvisState $ovisP ($c -eq 'bridges');if($st -eq 'absent' -and $c){New-Item -ItemType Directory -Path $ovisP | Out-Null;if($c -eq 'bridges'){icacls $ovisP /inheritance:r /grant:r "*$($ovisMe):(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null};$st=Get-OvisState $ovisP ($c -eq 'bridges')};if($st -ne 'ok'){Write-Output "UNSAFE $ovisP";return}}`,
+      "$dir = $ovisP",
       // one literal per line: WriteAllLines ends each with the CRLF cmd expects
       `[IO.File]::WriteAllLines("$dir\\${files.launcher}", [string[]]@(${launcher.map(psQuote).join(", ")}), (New-Object Text.UTF8Encoding $false))`,
       // the previous attempt's startup status must not answer for this one: the new bridge
@@ -465,12 +602,12 @@ export const windowsHost: RemoteHost = {
       // Keep the resolved path out of cmd's command line: even quoted %NAME% would expand.
       `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${psQuote(`cmd.exe /d /c ".\\${files.launcher}"`)}; CurrentDirectory = $dir }`,
       "if ($r.ReturnValue -ne 0) { throw \"Could not start the bridge (Win32_Process.Create returned $($r.ReturnValue))\" }",
-    ].join("\n"));
+    ].join("\n"))).split("\n"));
   },
   async startupNotice(ssh, session) {
     const suffix = session ? `-${session}` : "";
     const name = psQuote(`bridge${suffix}.startup`);
-    const result = await ssh.runPowerShell(`$status = Join-Path "${WINDOWS_REGISTRY}" ${name}; if (Test-Path -LiteralPath $status) { [IO.File]::ReadAllText($status) }`);
+    const result = await ssh.runPowerShell(`$status = Join-Path "${WINDOWS_BRIDGES}" ${name}; if (Test-Path -LiteralPath $status) { [IO.File]::ReadAllText($status) }`);
     const status = result.trim();
     if (status === "waiting_login") return WAITING_FOR_WINDOWS_LOGIN;
     if (status.startsWith("interactive_failed: ")) return status.slice("interactive_failed: ".length);
@@ -478,6 +615,9 @@ export const windowsHost: RemoteHost = {
   },
   async descriptors(ssh) {
     return parseDescriptors((await ssh.runPowerShell(WINDOWS_DESCRIPTORS)).split("\n"));
+  },
+  async legacyDescriptors(ssh, sockets) {
+    return sockets.length ? parseLegacy((await ssh.runPowerShell(windowsLegacy(sockets))).split("\n")) : [];
   },
 };
 
@@ -488,15 +628,16 @@ export const windowsHost: RemoteHost = {
  */
 export async function detectHost(ssh: SshConnection, session?: string, socket?: string): Promise<{ host: RemoteHost; inspection: HostInspection }> {
   let posixError: unknown;
-  // a registry refused on either kind of PC is that PC's answer, its path the one to fix: never hidden behind the other's error
+  // a permission refusal on either kind of PC (its home folder, or a registry path) is that PC's answer, its path the one
+  // to fix: final, never hidden behind the other shell's answer or error
   try { return { host: posixHost, inspection: await posixHost.inspect(ssh, session, socket) }; }
   catch (error) {
-    if (error instanceof RegistryUnsafe) throw error;
+    if (error instanceof RegistryUnsafe || error instanceof HomeUnsafe) throw error;
     posixError = error;
   }
   try { return { host: windowsHost, inspection: await windowsHost.inspect(ssh, session) }; }
   catch (error) {
-    if (error instanceof RegistryUnsafe) throw error;
+    if (error instanceof RegistryUnsafe || error instanceof HomeUnsafe) throw error;
     if (error instanceof Error && error.message === UNSUPPORTED_HOST) throw error;
     throw posixError instanceof Error ? posixError : new Error(String(posixError));
   }

@@ -1,6 +1,7 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
+    "exactOptionalPropertyTypes": true,
     "lib": [
       "ES2022",
       "ES2024.Promise",
@@ -25,7 +26,7 @@
       "path": "../../packages/crypto/vendor/paseo-e2ee"
     },
     {
-      "path": "../../packages/tsconfig.web.json"
+      "path": "../../packages/account/tsconfig.web.json"
     },
     {
       "path": "../../packages/ghostty-wasm/tsconfig.web.json"

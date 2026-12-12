@@ -9,7 +9,10 @@ import { CopilotActivity } from "../../panes/copilot-activity.ts";
 import * as copilotForeground from "./copilot-foreground.ts";
 import * as copilotStore from "./copilot-store.ts";
 import { copilotProcessSession, copilotTranscriptFile as selectedTranscriptFile, copilotUnwrittenSession as selectedUnwrittenSession, heldSessions, readCopilotProcessSession } from "./copilot-store.ts";
-import { ConversationUnavailable, forgetTranscriptState, HistoryChanged, paneConversation, readToldSessions, toolOutput, transcriptPage, transcriptToolOutput } from "../../panes/conversation.ts";
+import { ConversationUnavailable, HistoryChanged, paneConversation, toolOutput, transcriptToolOutput } from "../../panes/conversation.ts";
+import { forgetTranscriptState } from "../../panes/transcript-state.ts";
+import { readToldSessions } from "../../panes/transcript-paths.ts";
+import { transcriptPage } from "../../panes/transcript-pages.ts";
 import { parseConversationMetadata } from "../../panes/conversation-metadata.ts";
 import * as herdr from "../../herdr/client.ts";
 import * as omo from "../omo/omo.ts";
@@ -246,7 +249,7 @@ for (const archive of ["continued", "continued past large older copies", "unregi
 function foreignOwner(file: string) {
   const identity = fs.statSync(file, { bigint: true });
   const realFstat = fs.fstatSync;
-  function ownerStat(fd: number, options?: fs.StatOptions & { bigint?: false }): fs.Stats;
+  function ownerStat(fd: number, options?: fs.StatOptions & { bigint?: false | undefined }): fs.Stats;
   function ownerStat(fd: number, options: fs.StatOptions & { bigint: true }): fs.BigIntStats;
   function ownerStat(fd: number, options?: fs.StatOptions): fs.Stats | fs.BigIntStats;
   function ownerStat(fd: number, options?: fs.StatOptions): fs.Stats | fs.BigIntStats {
@@ -756,7 +759,7 @@ it.skipIf(process.platform !== "linux")("reads the log again when it rotates whi
 function oneFileClockTick(file: string) {
   const now = fs.statSync(file, { bigint: true });
   const realFstat = fs.fstatSync;
-  function tickStat(fd: number, options?: fs.StatOptions & { bigint?: false }): fs.Stats;
+  function tickStat(fd: number, options?: fs.StatOptions & { bigint?: false | undefined }): fs.Stats;
   function tickStat(fd: number, options: fs.StatOptions & { bigint: true }): fs.BigIntStats;
   function tickStat(fd: number, options?: fs.StatOptions): fs.Stats | fs.BigIntStats;
   function tickStat(fd: number, options?: fs.StatOptions): fs.Stats | fs.BigIntStats {
@@ -2102,7 +2105,7 @@ for (const registered of [false, true]) {
     const realStat = fs.statSync;
     const clock = spyOn(Date, "now");
     let fail = false;
-    function currentStat(path: fs.PathLike, options?: fs.StatOptions & { bigint?: false }): fs.Stats;
+    function currentStat(path: fs.PathLike, options?: fs.StatOptions & { bigint?: false | undefined }): fs.Stats;
     function currentStat(path: fs.PathLike, options: fs.StatOptions & { bigint: true }): fs.BigIntStats;
     function currentStat(path: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats;
     function currentStat(path: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats {
@@ -2236,7 +2239,7 @@ it.skipIf(process.platform !== "linux")("bypasses unchanged metadata after a fai
   const timestamps = fixedLogTimestamps(log, now - 5000);
   const realStat = fs.statSync;
   let fail = false;
-  function currentStat(path: fs.PathLike, options?: fs.StatOptions & { bigint?: false }): fs.Stats;
+  function currentStat(path: fs.PathLike, options?: fs.StatOptions & { bigint?: false | undefined }): fs.Stats;
   function currentStat(path: fs.PathLike, options: fs.StatOptions & { bigint: true }): fs.BigIntStats;
   function currentStat(path: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats;
   function currentStat(path: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats {
@@ -2351,7 +2354,7 @@ it.skipIf(process.platform !== "linux")("reuses unchanged lifecycle log checks w
 function fixedLogTimestamps(log: string, mtime: number, ctime = mtime) {
   const identity = fs.statSync(log, { bigint: true });
   const realFstat = fs.fstatSync;
-  function tickStat(fd: number, options?: fs.StatOptions & { bigint?: false }): fs.Stats;
+  function tickStat(fd: number, options?: fs.StatOptions & { bigint?: false | undefined }): fs.Stats;
   function tickStat(fd: number, options: fs.StatOptions & { bigint: true }): fs.BigIntStats;
   function tickStat(fd: number, options?: fs.StatOptions): fs.Stats | fs.BigIntStats;
   function tickStat(fd: number, options?: fs.StatOptions): fs.Stats | fs.BigIntStats {

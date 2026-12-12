@@ -287,7 +287,7 @@ describe("herdr socket", () => {
     [`${host}/approvals/relay.ts`]: "an agent's approval hook reaching the approval hub's own socket or pipe, not herdr's",
     [`${host}/approvals/extension.ts`]: "the generated pi, omp and omo extension reaching the approval hub's own socket or pipe for live stream deltas, not herdr's",
     [`${host}/platform/presence.ts`]: "a liveness probe of herdr-core's presence (or a previous version's adapter) before startup: sends no request",
-    [`${host}/herdr-core/runtime.ts`]: "a liveness probe of herdr-core's socket, not herdr's: connects and closes, sends nothing",
+    [within(hc, "core-socket.ts")]: "a liveness probe of herdr-core's socket, not herdr's: connects and closes, sends nothing",
     [`${host}/services/machines/runtime-move-lock.ts`]: "the herdr-core move's own lock socket, not herdr's: asks which Ovis server holds it",
     [`${host}/agents/omo/omo-control.ts`]: "OmO's own terminal-control socket, the one the pane's OmO process listens on, not herdr's: one request per connection",
   };
@@ -417,7 +417,7 @@ describe("runtime gates", () => {
     [`${host}/services/machines/runtime-move-run.ts`]: "the move goes from herdr to herdr-core",
     [`${host}/services/machines/runtime-move-service.ts`]: "the move goes from herdr to herdr-core",
     [`${host}/services/machines/prepare-run.ts`]: "a remote PC's own Ovis is taken by the runtime its identity names",
-    [`${host}/panes/conversation.ts`]: "the name of hc's program in an attach client's argv",
+    [`${host}/panes/transcript-claude.ts`]: "the name of hc's program in an attach client's argv",
     [`${host}/routes/agents-routes.ts`]: "herdr itself starts two agent kinds without a manifest",
     [`${host}/services/updates/herdr-update.ts`]: "`herdr update` updates herdr, no other runtime",
   };

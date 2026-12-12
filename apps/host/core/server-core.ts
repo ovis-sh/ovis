@@ -31,7 +31,7 @@ type CoreOptions = Parameters<typeof createTerminalRegistry>[0]["options"] & Par
     attachRetryForMs?: number;
     attachHeldRetryMs?: number;
     attachRelookupForMs?: number;
-    attachHoldMs?: number;
+    attachHoldMs?: number | undefined;
     accountOpensAll?: boolean;
   };
 
@@ -89,7 +89,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); } });
   // the hub's one herdr lifetime: a pane ID the herdr before used names no pane of the next one
   status.onHerdrReplaced(() => { watchedOpenCode = new OpenCodePromptState(); watchedOmp = new Map(); promptWatch.replaced(); });
-  const { push, alertWebhook, clientSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector, waitTimer, hookTurn, contextChanged } = status;
+  const { push, alertWebhook, clientSnapshot, passiveSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector, waitTimer, hookTurn, contextChanged } = status;
   const socketHandlers = createSocket({
     chatLeft: options.chatLeft,
     herdrFailure: options.herdrFailure,
@@ -125,7 +125,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
 
   return {
     readPaneServices: () => { status.captureLifetime(); return status; },
-    sidecar, serialize, settleAfterTyping, personTyped, push, alertWebhook, logPushError, clientSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn,
+    sidecar, serialize, settleAfterTyping, personTyped, push, alertWebhook, logPushError, clientSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn,
     chatConnected,
     /**
      * Readies an agent's input box before typing a command (such as Claude Code's `/model` switch).

@@ -18,6 +18,12 @@ import type { MovePlanResponse, MoveStatus } from "../../../../packages/protocol
 import type { RuntimeService } from "../../herdr-core/runtime-choice.ts";
 import { createServer } from "../../index.ts";
 import { herdrRpc } from "../../herdr/client.ts";
+import { coreEndpoint } from "../../herdr-core/core-lock.ts";
+import { hcEnv } from "../../herdr-core/runtime.ts";
+import { coreSocket } from "../../../../packages/hc/core-socket.ts";
+
+/** the core a move reserves and builds on: the one this run's hc settings name, resolved as the reservation resolves it */
+const reservedCore = (): string => coreEndpoint(coreSocket({ env: hcEnv() ?? process.env }).path).path;
 
 const bin = process.env["OVIS_TEST_HC_BIN"];
 const TEST_MS = 60_000;
@@ -91,14 +97,14 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
     };
     const moved = async (id: string) => (await hc!.call("terminal.list", { labels: { "ovis.move": id }, all: true })).terminals.filter((terminal) => terminal.state === "live");
 
-    const refusedDestination = await coreDestination(stateDir, "refused-move");
+    const refusedDestination = await coreDestination(stateDir, "refused-move", reservedCore());
     try {
       const journal = await runMove(stateDir, 7421, "refused-move", plan, herdrSource(() => false, async () => null, (_pane, task) => Promise.resolve(task())), refusedDestination, { switchRuntime: () => "locked" });
       expect([journal.state, journal.reason]).toEqual(["rolled_back", "switch_refused: locked"]);
       expect(await moved("refused-move")).toEqual([]);
     } finally { refusedDestination.close(); }
 
-    const destination = await coreDestination(stateDir, "kept-move");
+    const destination = await coreDestination(stateDir, "kept-move", reservedCore());
     try {
       const journal = await runMove(stateDir, 7421, "kept-move", plan, herdrSource(() => false, async () => null, (_pane, task) => Promise.resolve(task())), destination, { switchRuntime: () => null });
       expect(journal.state).toBe("committed");
@@ -193,6 +199,46 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
       expect(pane).not.toBe("");
     }), TEST_MS);
 
+    // the desktop app's server: herdr-core, locked, with HERDR_SOCKET naming another herdr (a stand-in for its own
+    // adapter); the import reads the herdr whose socket it is given
+    it("imports herdr's own session into the desktop app's core with no switch, and builds no second copy", async () => {
+      const desktop: HerdrRuntimeFacts = { serving: "herdr-core", source: "env", tui: { installed: true, running: true }, app_installed: false, switch_to: null, locked: "desktop" };
+      const asked: unknown[] = [];
+      const runtimeService: RuntimeService = { facts: () => desktop, request: (target) => { asked.push(target); return { ok: false, status: 409, code: "runtime_locked", message: "the desktop app always serves its own herdr-core" }; } };
+      const work = join(root, "imported");
+      mkdirSync(work);
+      const created = await workspaceCreate({ cwd: work, label: "imported" }, own!.socket);
+      const ownPanes = (await sessionSnapshot(own!.socket)).panes.length;
+      const server = createServer({ port: 0, hostname: "127.0.0.1", token: "test-import", stateDir: mkdtempSync(join(root, "import-")), runtimeService, herdrImport: { source: () => own!.socket, core: reservedCore } });
+      const headers = { authorization: "Bearer test-import", "content-type": "application/json", "x-herdr-update": "1" };
+      const url = `http://127.0.0.1:${server.port}/api/runtime/move`;
+      const read = async () => (await (await fetch(url, { headers })).json()) as Extract<MovePlanResponse, { available: true }> & { mode?: string };
+      const before = new Set((await live()).map((terminal) => terminal.address));
+      try {
+        const shown = await read();
+        expect([shown.available, shown.mode]).toEqual([true, "import"]);
+        expect(shown.plan.workspaces.map((workspace) => workspace.name)).toContain("imported");
+        expect(shown.plan.panes.length).toBe(ownPanes);
+        expect((await fetch(url, { method: "POST", headers, body: JSON.stringify({ revision: shown.plan.revision }) })).status).toBe(202);
+        // each read is a round trip to the server, which runs the import meanwhile: read until it says done, bounded
+        for (const deadline = Date.now() + 30_000; (await read()).status.state !== "done";) {
+          if (Date.now() > deadline) throw new Error(`the import's status stayed ${JSON.stringify((await read()).status)}`);
+        }
+        expect(asked).toEqual([]);
+        const built = (await live()).filter((terminal) => !before.has(terminal.address));
+        expect(built.length).toBe(ownPanes);
+        expect(built.map((terminal) => terminal.cwd)).toContain(work);
+        // herdr is read only: its panes are where they were
+        expect((await sessionSnapshot(own!.socket)).panes.length).toBe(ownPanes);
+        const again = await fetch(url, { method: "POST", headers, body: JSON.stringify({ revision: (await read()).plan.revision }) });
+        expect([again.status, ((await again.json()) as { error?: { code: string } }).error?.code]).toEqual([409, "previous_move_running"]);
+        await endBuilt(built.map((terminal) => terminal.address));
+      } finally {
+        await server.stop();
+        await workspaceClose(created.workspace.workspace_id, own!.socket).catch(() => undefined);
+      }
+    }, TEST_MS);
+
   });
 
   // a resumed agent in a split whose folder is gone: its shell starts home, not in the first pane's folder,
@@ -210,7 +256,7 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
       ],
     };
     const source = { pane: async () => null, holdsPending: () => false, inputEmpty: async () => true, sendExit: async () => { throw new Error("no exit is typed"); }, runsConversation: async () => false, start: async () => { throw new Error("nothing restarts in herdr"); } };
-    const destination = await coreDestination(stateDir, move);
+    const destination = await coreDestination(stateDir, move, reservedCore());
     try {
       const journal = await runMove(stateDir, 7421, move, plan, source, destination, { switchRuntime: () => null });
       const terminals = (await hc!.call("terminal.list", { labels: { "ovis.move": move }, all: true })).terminals;
@@ -250,7 +296,7 @@ describe.skipIf(!bin)("move of herdr's session to a real herdr-core", () => {
         return { ready: true, revision: "r", workspaces: [{ workspace_id: move, name: move, tabs: [{ tab_id: `${move}-t`, name: "1", root: tree }] }], panes: ids.map((pane_id, index) => ({ pane_id, cwd: cwds[index]!, name: null, verdict: { kind: "shell" } })) };
       };
       const commit = async (state: string, port: number, move: string, cwds: string[]) => {
-        const destination = await coreDestination(state, move);
+        const destination = await coreDestination(state, move, reservedCore());
         try {
           const source = herdrSource(() => false, async () => null, (_pane, task) => Promise.resolve(task()));
           expect((await runMove(state, port, move, shellsPlan(move, cwds), source, destination, { switchRuntime: () => null })).state).toBe("committed");

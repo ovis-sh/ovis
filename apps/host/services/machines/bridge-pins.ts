@@ -10,9 +10,9 @@
  * passed: such a PC is reached as one never seen, by the rule for a first contact (bridge-proof.ts bridgeTransport).
  */
 import { createHash } from "node:crypto";
-import { closeSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
+import { ftruncateSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { syncDirectory } from "../../platform/private-state.ts";
+import { privateStateFs, syncDirectory, writeAll } from "../../platform/private-state.ts";
 
 /**
  * Who an SSH PC is, for its pins: the public host keys its sshd answers with, read over the session SSH authenticated
@@ -53,21 +53,26 @@ export class BridgePins {
     const file = this.file(pin);
     mkdirSync(this.directory, { recursive: true, mode: 0o700 });
     let fd: number;
-    try {
-      fd = openSync(file, "wx", 0o600);
-      writeSync(fd, pin);
-    } catch (error) {
+    try { fd = privateStateFs.openSync(file, "wx+", 0o600); }
+    catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      fd = openSync(file, "r+");
-      if (readFileSync(fd, "utf8") !== pin) { ftruncateSync(fd, 0); writeSync(fd, pin, 0); }
+      fd = privateStateFs.openSync(file, "r+");
     }
-    try { fsyncSync(fd); } finally { closeSync(fd); }
+    // the file is closed whatever happens to its write or its flush
+    try {
+      if (readFileSync(fd, "utf8") !== pin) { ftruncateSync(fd, 0); writeAll(fd, Buffer.from(pin), file, 0); }
+      privateStateFs.fsyncSync(fd);
+    } finally { privateStateFs.closeSync(fd); }
     this.flushFolders();
   }
 
   /**
    * Flushes the pins' folder (it holds the new file's entry) and the folder above it (it holds the pins' folder's entry,
-   * new on the first pin). A flush that fails throws. Windows cannot flush a folder, and NTFS journals its entries.
+   * new on the first pin). A flush that fails throws. On Windows the pin's own bytes are flushed (fsync is FlushFileBuffers
+   * there), but its name cannot be made durable by a process that is not elevated: flushing the folder returns success and
+   * writes no metadata, and only the volume root's flush does, which needs elevation
+   * (https://learn.microsoft.com/en-in/answers/questions/6078290). After a power cut there, a pin saved moments before may
+   * be gone, and that PC is taken for one that never advertised the channel until its bridge advertises it again.
    */
   private flushFolders(): void {
     if (process.platform === "win32") return;

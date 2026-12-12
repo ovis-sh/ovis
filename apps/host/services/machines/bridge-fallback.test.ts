@@ -6,11 +6,11 @@ import { BRIDGE_PROTOCOL, type Machine, REMOTE_BUNDLE_VERSION } from "../../../.
 import { CompletionTracker } from "../../panes/completion.ts";
 import type { PushService } from "../notify/push-payload.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
-import { channelReady } from "./bridge-proof.ts";
-import { BRIDGE_CHANNEL_GONE, registryUnsafe } from "./machine-setup.ts";
-import { channelInFront, fixtureChannel, tcpForward } from "./machine-tunnel.fixture.ts";
+import { bridgeTransport, channelReady, leftoverStopCommand } from "./bridge-proof.ts";
+import { BRIDGE_CHANNEL_GONE, BRIDGE_LEGACY_CHANNEL, registryUnsafe } from "./machine-setup.ts";
+import { registryLine, channelInFront, fixtureChannel, tcpForward } from "./machine-tunnel.fixture.ts";
 import { MachineManager } from "./machines.ts";
-import { posixHost } from "./remote-host.ts";
+import { legacyRegistrations, posixHost, type RemoteHost } from "./remote-host.ts";
 import { SshConnection } from "./ssh.ts";
 
 const SOCKET = "/home/fixture/.config/herdr/herdr.sock";
@@ -26,12 +26,19 @@ function pcs() {
   const bridges = new Map<string, BridgeDescriptor>();
   const heard = new Map<string, string[]>();
   const forwards: string[] = [];
+  /** what each forward ever opened carried, in the order they were opened (never cleared): whose request is whose */
+  const carried: string[][] = [];
   /** each PC's sshd host key, by destination: a PC reached at another address answers with the same one */
   const hostKeys = new Map<string, string>();
   /** destinations whose forward something else answers with bytes no channel speaks */
   const junk = new Set<string>();
   /** destinations whose registry path the PC says is not safe to read (remote-host.ts POSIX_REGISTRATIONS) */
   const unsafe = new Map<string, string>();
+  /** what each PC's folder older releases used holds (remote-host.ts legacyDescriptors), and which PCs were asked for it */
+  const legacy = new Map<string, BridgeDescriptor>();
+  const legacyAsked: string[] = [];
+  /** every command the PCs were asked */
+  const asked: string[] = [];
   /** how many pins the store held when each PC's bridge was first asked something */
   const pinsAtFirstAsk = new Map<string, number>();
   let pinsFile = "";
@@ -42,20 +49,30 @@ function pcs() {
   ];
   cleanups.push(() => { for (const mock of mocks) mock.mockRestore(); });
   mocks.push(spyOn(SshConnection.prototype, "run").mockImplementation(async function (this: SshConnection, script: string) {
+    asked.push(script);
     const descriptor = bridges.get(this.target.destination)!;
     const key = hostKeys.get(this.target.destination) ?? `ssh-ed25519 AAAA${this.target.destination}`;
-    const registrations = unsafe.has(this.target.destination) ? `UNSAFE ${unsafe.get(this.target.destination)}` : JSON.stringify(descriptor);
+    const registrations = unsafe.has(this.target.destination) ? `UNSAFE ${unsafe.get(this.target.destination)}` : descriptor ? registryLine(descriptor) : "";
+    if (script.includes(".config/herdr-web-ui/bridges/")) {
+      legacyAsked.push(this.target.destination);
+      const old = legacy.get(this.target.destination);
+      return old ? registryLine(old) : "";
+    }
+    if (script.startsWith("ovis_uid=")) return descriptor ? registryLine(descriptor) : "";
     if (script.includes("uname")) return `Linux\nx86_64\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\nbundle-ready\nhostkey ${key}\nlogin fixture\n${registrations}\n`;
     if (script.includes("socket=")) return SOCKET;
     if (script.includes("--version")) return "herdr 0.9.3";
     if (script.includes("kill -0")) return "live";
-    if (script.includes("ovis_check()")) return JSON.stringify(descriptor);
     throw new Error(`Unexpected remote command: ${script}`);
   }));
   mocks.push(spyOn(SshConnection.prototype, "forward").mockImplementation(async function (this: SshConnection, local: number) {
     const at = this.target.destination;
-    const descriptor = bridges.get(at)!;
-    forwards.push(`${at} ${channelReady(descriptor) ? "channel" : "plain"}`);
+    // a registration only the old folder has is reached the plain way, whatever channel it names
+    const descriptor = bridges.get(at) ?? legacy.get(at)!;
+    const channel = channelReady(descriptor) && bridges.has(at);
+    forwards.push(`${at} ${channel ? "channel" : "plain"}`);
+    const thisForward: string[] = [];
+    carried.push(thisForward);
     if (junk.has(at)) {
       const squatter = Bun.listen({ hostname: "127.0.0.1", port: local, socket: { data(socket) { socket.write("\x00\x00\x00\x05\x09junk"); } } });
       cleanups.push(() => squatter.stop(true));
@@ -65,18 +82,20 @@ function pcs() {
       if (pinsFile && !pinsAtFirstAsk.has(at)) pinsAtFirstAsk.set(at, existsSync(pinsFile) ? readdirSync(pinsFile).length : 0);
       const authorization = request.headers.get("authorization") ?? "";
       (heard.get(at) ?? heard.set(at, []).get(at)!).push(authorization);
+      thisForward.push(authorization);
       if (authorization !== `Bearer ${descriptor.token}`) return new Response("unauthorized", { status: 401 });
       const path = new URL(request.url).pathname;
       if (path === "/api/bridge") return Response.json({ ...descriptor, socket_id: "fixture:1", herdr: { version: "0.9.3", protocol: 22 } });
-      if (path === "/api/session") return Response.json({ snapshot: { panes: [], workspaces: [] } });
+      // a bridge's session as it sends one: panes and agents, both lists (remote-frames.ts remoteSnapshot)
+      if (path === "/api/session") return Response.json({ snapshot: { panes: [], agents: [], workspaces: [] } });
       if (path === "/ws" && server.upgrade(request)) return;
       return new Response("not found", { status: 404 });
     }, websocket: { message() {} } });
-    const front = channelReady(descriptor) ? channelInFront(http.port!, local) : tcpForward(local, http.port!);
+    const front = channel ? channelInFront(http.port!, local) : tcpForward(local, http.port!);
     cleanups.push(() => http.stop(true), () => front.stop());
     return { listening: () => true, close: async () => { front.stop(); } };
   }));
-  return { bridges, heard, forwards, hostKeys, junk, unsafe, pinsAtFirstAsk, watchPins: (dir: string) => { pinsFile = join(dir, "bridge-pins"); } };
+  return { bridges, heard, forwards, carried, hostKeys, junk, unsafe, legacy, legacyAsked, asked, pinsAtFirstAsk, watchPins: (dir: string) => { pinsFile = join(dir, "bridge-pins"); } };
 }
 
 /** a bridge this app started, of this app's version, with or without a protected channel */
@@ -128,7 +147,7 @@ describe("the protected channel's fallback for bridges too old for it", () => {
   it("refuses a registration without the channel once the PC's bridge has opened it, after a restart too, and sends it nothing", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ovis-bridge-pinned-"));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-    const { bridges, heard, forwards } = pcs();
+    const { bridges, forwards, carried } = pcs();
     const token = "b".repeat(64);
     bridges.set("pinned-pc", bridge(31002, token, true));
     const first = manager(dir);
@@ -140,7 +159,9 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     expect(readdirSync(join(dir, "bridge-pins"))).toHaveLength(1);
     // the PC now registers a bridge without the channel: a rolled-back bridge, or a registration someone else wrote
     bridges.set("pinned-pc", bridge(31002, token, false));
-    heard.clear();
+    // the first manager's own channel may still deliver a request it sent before it stopped: only what the restarted one
+    // opens counts here
+    const openedBefore = carried.length;
     forwards.length = 0;
     const again = manager(dir);
     const refused = await until(again, (all) => pc(all, id)?.error === BRIDGE_CHANNEL_GONE);
@@ -148,7 +169,7 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     expect(pc(refused, id)?.bridge_fallback).toBeUndefined();
     expect(again.fallbackPcs()).toEqual([]);
     expect(forwards).toEqual([]);
-    expect([...heard.values()].flat()).toEqual([]);
+    expect(carried.slice(openedBefore).flat()).toEqual([]);
   });
 
   it("lists exactly the PCs reached through the fallback", async () => {
@@ -251,14 +272,15 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     const made = manager(dir);
     // the PC as herdr lists it, and no longer as a PC added here
     made.remove(savedId);
-    fixture.heard.clear();
+    // only what this manager opens counts: the first one's channel may still deliver a request it sent before it stopped
+    const openedBefore = fixture.carried.length;
     made.watchHerdrProfiles(async () => [{ id: "herdr-profile-1", label: "From herdr", enabled: true, target: { destination: "profile-pc" } }], 60_000);
     // herdr's PC waits for the person's first connect, which is what connects it here
     const listed = (await until(made, (all) => all.some((machine) => machine.herdr_profile_id === "herdr-profile-1"))).find((machine) => machine.herdr_profile_id === "herdr-profile-1")!;
     const job = made.setup({ destination: "profile-pc", machine_id: listed.id });
     await until(made, () => ["failed", "connected"].includes(made.job(job.id)?.phase ?? ""));
     expect(made.job(job.id)).toMatchObject({ phase: "failed", error: BRIDGE_CHANNEL_GONE });
-    expect([...fixture.heard.values()].flat()).toEqual([]);
+    expect(fixture.carried.slice(openedBefore).flat()).toEqual([]);
   });
 
   it("keeps the pin when an older release rewrites the list of PCs, or another manager writes a stale one", async () => {
@@ -276,7 +298,8 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     const saved = JSON.parse(readFileSync(join(dir, "machines.json"), "utf8")) as { id: string; name: string; enabled: boolean; target: unknown }[];
     writeFileSync(join(dir, "machines.json"), JSON.stringify(saved.map(({ id: savedId, name, enabled, target }) => ({ id: savedId, name, enabled, target }))));
     fixture.bridges.set("rewritten-pc", bridge(31010, token, false));
-    fixture.heard.delete("rewritten-pc");
+    // only what the restarted manager opens counts, as above
+    const openedBefore = fixture.carried.length;
     const again = manager(dir);
     if (saved.some((row) => row.id === id)) {
       // still listed: it reconnects by itself when the app starts
@@ -286,7 +309,7 @@ describe("the protected channel's fallback for bridges too old for it", () => {
       await until(again, () => ["failed", "connected"].includes(again.job(retry.id)?.phase ?? ""));
       expect(again.job(retry.id)).toMatchObject({ phase: "failed", error: BRIDGE_CHANNEL_GONE });
     }
-    expect(fixture.heard.get("rewritten-pc") ?? []).toEqual([]);
+    expect(fixture.carried.slice(openedBefore).flat()).toEqual([]);
   });
 
   it("refuses a PC whose registrations another account could change, with the path, taking no fallback and sending no token", async () => {
@@ -301,5 +324,143 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     expect(made.job(job.id)).toMatchObject({ phase: "failed", error: registryUnsafe(path) });
     expect(made.fallbackPcs()).toEqual([]);
     expect([fixture.forwards, [...fixture.heard.values()].flat()]).toEqual([[], []]);
+  });
+
+  it("reaches an older bridge registered only in the old folder, on a PC that never advertised the channel, as before", async () => {
+    const dir = temporary("legacy-only");
+    const fixture = pcs();
+    const token = "7".repeat(64);
+    fixture.legacy.set("older-pc", bridge(31015, token, false));
+    const made = manager(dir);
+    const { machine_id: id } = made.setup({ destination: "older-pc" });
+    await until(made, (all) => pc(all, id)?.state === "connected");
+    expect(fixture.legacyAsked).toContain("older-pc");
+    expect(made.fallbackPcs()).toEqual([id]);
+    expect(fixture.heard.get("older-pc")).toContain(`Bearer ${token}`);
+  });
+
+  it("never reads the old folder on a PC whose bridge advertised the channel, and sends nothing to what is there", async () => {
+    const dir = temporary("legacy-pinned");
+    const fixture = pcs();
+    await pinnedOnce(dir, fixture, "pinned-legacy-pc", "8".repeat(64));
+    fixture.bridges.delete("pinned-legacy-pc");
+    // the old folder's entry has a token of its own, so nothing the pinning connection sent can pass for it
+    const oldToken = "5".repeat(64);
+    fixture.legacy.set("pinned-legacy-pc", bridge(31010, oldToken, false));
+    fixture.legacyAsked.length = 0;
+    const made = manager(dir);
+    const job = made.setup({ destination: "pinned-legacy-pc" });
+    // with nothing in this app's folder it goes on to start a bridge of its own, which waits for the person's approval
+    await until(made, () => ["approval", "failed", "connected"].includes(made.job(job.id)?.phase ?? ""));
+    expect(made.job(job.id)?.phase).not.toBe("connected");
+    expect([fixture.legacyAsked, [...fixture.heard.values()].flat().filter((sent) => sent === `Bearer ${oldToken}`)]).toEqual([[], []]);
+  });
+
+  it("takes this app's own folder over the old folder's entry for the same socket, whose token is never sent", async () => {
+    const dir = temporary("legacy-shadowed");
+    const fixture = pcs();
+    const strictToken = "9".repeat(64), oldToken = "6".repeat(64);
+    fixture.bridges.set("both-pc", bridge(31016, strictToken, true));
+    fixture.legacy.set("both-pc", bridge(31017, oldToken, false));
+    const made = manager(dir);
+    const { machine_id: id } = made.setup({ destination: "both-pc" });
+    await until(made, (all) => pc(all, id)?.state === "connected");
+    expect(made.fallbackPcs()).toEqual([]);
+    expect([...fixture.heard.values()].flat().filter((sent) => sent === `Bearer ${oldToken}`)).toEqual([]);
+  });
+
+  it("reads the old folder only for target sockets whose slot never advertised the channel, and keeps only their entries", async () => {
+    const asked: string[] = [];
+    const entry = (socket: string): BridgeDescriptor => ({ ...bridge(31020, "a".repeat(64), false), socket_path: socket, legacy: true });
+    const host = { legacyDescriptors: async () => { asked.push("read"); return [entry("/a"), entry("/b"), entry("/c")]; } } as unknown as RemoteHost;
+    const read = (targets: string[], pinned: string[], strict: string[] = []) => legacyRegistrations({} as SshConnection, host, strict.map(entry), targets, (socket) => pinned.includes(socket));
+    expect((await read(["/a", "/b"], ["/a"])).map((d) => d.socket_path)).toEqual(["/b"]);
+    expect((await read(["/a", "/b"], [], ["/b"])).map((d) => d.socket_path)).toEqual(["/a"]);
+    asked.length = 0;
+    expect(await read(["/a"], ["/a"])).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
+  it("holds both halves of the rule: no token to an unproven peer on a pinned PC or with a channel-capable bridge", async () => {
+    const old = bridge(31021, "b".repeat(64), false), capable = bridge(31022, "c".repeat(64), true);
+    // a pinned PC never reaches a bridge without the channel, whatever folder its registration came from
+    for (const descriptor of [old, { ...old, legacy: true as const }]) expect(() => bridgeTransport(descriptor, { channelPinned: true, channelBundle: false })).toThrow(BRIDGE_CHANNEL_GONE);
+    // a channel-capable bridge is reached through its channel alone, pinned or not
+    for (const channelPinned of [true, false]) expect(bridgeTransport(capable, { channelPinned, channelBundle: false })).toBe("channel");
+    // an old bridge on a PC that never advertised the channel keeps today's path
+    expect(bridgeTransport(old, { channelPinned: false, channelBundle: false })).toBe("plain");
+    // and a registration only the old folder has that names a channel is refused, pinned or not: that folder is for bridges without one
+    for (const channelPinned of [true, false]) expect(() => bridgeTransport({ ...capable, legacy: true }, { channelPinned, channelBundle: false })).toThrow(channelPinned ? BRIDGE_CHANNEL_GONE : BRIDGE_LEGACY_CHANNEL);
+    const dir = temporary("capable");
+    const fixture = pcs();
+    fixture.bridges.set("capable-pc", capable);
+    const made = manager(dir);
+    const { machine_id: id } = made.setup({ destination: "capable-pc" });
+    await until(made, (all) => pc(all, id)?.state === "connected");
+    expect(fixture.forwards.every((forward) => forward.endsWith(" channel"))).toBe(true);
+  });
+
+  it("refuses an old-folder entry that names a channel on an unpinned PC: no forward, no token, no pin", async () => {
+    const dir = temporary("legacy-key");
+    const fixture = pcs();
+    fixture.legacy.set("legacy-key-pc", bridge(31023, "d".repeat(64), true));
+    const made = manager(dir);
+    const job = made.setup({ destination: "legacy-key-pc" });
+    await until(made, () => ["failed", "connected"].includes(made.job(job.id)?.phase ?? ""));
+    expect(made.job(job.id)).toMatchObject({ phase: "failed", error: BRIDGE_LEGACY_CHANNEL });
+    expect([fixture.forwards, [...fixture.heard.values()].flat(), made.fallbackPcs()]).toEqual([[], [], []]);
+    expect(existsSync(join(dir, "bridge-pins")) ? readdirSync(join(dir, "bridge-pins")) : []).toEqual([]);
+  });
+
+  it("starts a new bridge beside an older one found only in the old folder, uses the new one, never stops the older one, and says so once", async () => {
+    const dir = temporary("beside");
+    const fixture = pcs();
+    // a bridge of this app's from a bundle older than this build's: it needs updating
+    const older = { ...bridge(31024, "e".repeat(64), false), bundle_version: String(Number(REMOTE_BUNDLE_VERSION) - 1) };
+    fixture.legacy.set("beside-pc", older);
+    const started: unknown[] = [];
+    const mocks = [
+      spyOn(posixHost, "installBundle").mockResolvedValue(undefined as never),
+      spyOn(posixHost, "start").mockImplementation(async (..._args) => { started.push(1); fixture.bridges.set("beside-pc", bridge(31025, "f".repeat(64), true)); }),
+    ];
+    cleanups.push(() => { for (const mock of mocks) mock.mockRestore(); });
+    const warned: string[] = [];
+    const warn = spyOn(console, "warn").mockImplementation((...args: unknown[]) => { warned.push(String(args[0])); });
+    cleanups.push(() => warn.mockRestore());
+    const made = manager(dir);
+    // the person approves what the setup shows (a new bridge beside the older one) the moment it asks
+    const approved = spyOn(made as unknown as { wait(job: unknown): Promise<string> }, "wait").mockResolvedValue("approve");
+    cleanups.push(() => approved.mockRestore());
+    // the setup that updates this PC's bridge, as the update a person taps runs it
+    const first = made.setup({ destination: "beside-pc", update_remote: true }, { auto: true });
+    await until(made, () => ["failed", "connected"].includes(made.job(first.id)?.phase ?? ""));
+    expect(made.job(first.id)?.phase).toBe("connected");
+    const row = pc(made.list(), first.machine_id)!;
+    expect(started).toHaveLength(1);
+    expect(fixture.forwards.at(-1)).toBe("beside-pc channel");
+    // the older one: still registered where it was, never asked to stop
+    expect(fixture.legacy.get("beside-pc")).toEqual(older);
+    expect(fixture.asked.filter((script) => /--stop-pinned|kill -TERM|kill \d|Stop-Process/.test(script))).toEqual([]);
+    expect(row.leftover_bridge).toEqual({ command: leftoverStopCommand(older, "posix") });
+    // a reconnect connects to the new bridge: the notice is not raised again
+    const second = made.setup({ destination: "beside-pc", machine_id: first.machine_id }, { auto: true });
+    await until(made, () => ["failed", "connected"].includes(made.job(second.id)?.phase ?? ""));
+    expect(warned.filter((line) => line.startsWith("ssh_bridge_left_running"))).toHaveLength(1);
+  });
+
+  it("gives the one command that stops only that older bridge, by its pid, start time and command line", () => {
+    const linux = { pid: 4321, birth: { platform: "linux", value: "1b4e28ba-2fa1-41d2-883f-0016d3cca427:987" } };
+    const posix = leftoverStopCommand(linux, "posix")!;
+    expect(posix).toContain("/proc/$born_of/stat");
+    expect(posix).toContain("1b4e28ba-2fa1-41d2-883f-0016d3cca427:987");
+    expect(posix).toMatch(/\*ovis-server\*remote\*\) kill 4321;;/);
+    // the one signal it sends, to that pid alone
+    expect([...posix.matchAll(/\bkill\S* [^;]*/g)].map((match) => match[0])).toEqual(["kill 4321"]);
+    const windows = leftoverStopCommand({ pid: 4321, birth: { platform: "win32", value: "1734000000000" } }, "windows")!;
+    expect(windows).toContain("ProcessId=4321");
+    expect(windows).toContain("ToUnixTimeMilliseconds() -eq 1734000000000");
+    expect(windows).toContain("Stop-Process -Id 4321");
+    // no start time it can check: no command, only a restart
+    expect(leftoverStopCommand({ pid: 4321 }, "posix")).toBeNull();
   });
 });

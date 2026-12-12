@@ -19,6 +19,8 @@ const diffAsked: { path: string; search: string; authorization: string | null; c
 const catalogAsked: string[] = [];
 const summaryAsked: { search: string; authorization: string | null }[] = [];
 const statusAsked: { search: string; authorization: string | null; cookie: string | null }[] = [];
+const sessionAsked: string[] = [];
+const SESSION = { snapshot: { workspaces: [], tabs: [], panes: [{ pane_id: "w1:p1", workspace_id: "w1", tab_id: "t1", agent: "claude", tokens: { quota: "off · private", eta: "soon" } }], agents: [] } };
 const remote = Bun.serve({
   port: 0,
   fetch(request) {
@@ -50,7 +52,10 @@ const remote = Bun.serve({
     // a file may be larger than any answer this server holds
     if (path === "/api/fs/file" && new URL(request.url).searchParams.get("path")?.endsWith("big.bin")) return new Response(new Uint8Array(LARGE_DOWNLOAD), { headers: { "content-type": "application/octet-stream", "content-disposition": "attachment; filename*=UTF-8''big.bin" } });
     if (path === "/api/fs/file") return new Response("%PDF-1.7", { headers: { "content-type": "application/pdf" } });
-    if (path === "/api/session") return Response.json({ snapshot: { workspaces: [], tabs: [], panes: [{ pane_id: "w1:p1", workspace_id: "w1", tab_id: "t1", agent: "claude", tokens: { quota: "off · private", eta: "soon" } }], agents: [] } });
+    if (path === "/api/session" || path === "/api/session/passive") {
+      sessionAsked.push(path);
+      return Response.json(SESSION);
+    }
     if (path === "/api/sessions/history") {
       historyAsked.push(request.headers.get("authorization"));
       return Response.json({ workspace_id: "w1", agent: "pi", cwd: "/work", sessions: [{ id: "s1", title: null, firstMessage: "a private prompt", startedAt: null, updatedAt: "2026-10-01T00:00:00.000Z", resume: null }] });
@@ -110,6 +115,18 @@ const remote = Bun.serve({
   },
 });
 afterAll(() => remote.stop());
+/** An older PC (0.5.16): its session route always reads actively, and it has no passive one. */
+const oldSessionAsked: string[] = [];
+const oldRemote = Bun.serve({
+  port: 0,
+  fetch(request) {
+    const path = new URL(request.url).pathname;
+    oldSessionAsked.push(path);
+    if (path === "/api/session") return Response.json(SESSION);
+    return Response.json({ error: { code: "not_found", message: `unknown endpoint ${path}` } }, { status: 404 });
+  },
+});
+afterAll(() => oldRemote.stop());
 
 const manager = {
   endpoint: () => ({ url: `http://127.0.0.1:${remote.port}`, token: "remote-token" }),
@@ -441,4 +458,47 @@ it("passes a PC's session on without the token values this server's sidebar rows
   expect((await handleMachineRequest(new Request("http://127.0.0.1/api/machines/pc1/session", { method: "HEAD" }), manager, undefined, undefined, true, sidebar)).status).toBe(200);
   const whole = await handleMachineRequest(new Request("http://127.0.0.1/api/machines/pc1/session"), manager, undefined, undefined, true, { get: () => null, subscribe: () => () => undefined });
   expect(await whole.text()).toContain("off · private");
+});
+
+it("asks a PC for its roster passively for a watching device, and refuses rather than reading it actively on a PC that cannot (A3-1)", async () => {
+  const before = sessionAsked.length;
+  const url = "http://127.0.0.1/api/machines/pc1/session";
+  expect((await handleMachineRequest(new Request(url), manager, undefined, undefined, true)).status).toBe(200);
+  expect((await handleMachineRequest(new Request(url), manager, undefined, undefined, false)).status).toBe(200);
+  // the watcher's read takes the passive route; a driver's keeps the active one
+  expect(sessionAsked.slice(before)).toEqual(["/api/session/passive", "/api/session"]);
+
+  const oldManager = { endpoint: () => ({ url: `http://127.0.0.1:${oldRemote.port}`, token: "remote-token" }), trackTerminal: () => () => undefined } as unknown as MachineManager;
+  const refused = await handleMachineRequest(new Request(url), oldManager, undefined, undefined, true);
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({ error: { code: "watch_roster_unsupported" } });
+  // the older PC was never asked its active session route on the watcher's behalf
+  expect(oldSessionAsked).toEqual(["/api/session/passive"]);
+});
+
+it("has no watching device hurry a disconnected PC's reconnect for its roster, nor prove its boot (A3-1)", async () => {
+  const retried: string[] = [];
+  const verified: string[] = [];
+  const offline = {
+    endpoint: () => null,
+    retryNow: (id: string) => { retried.push(id); },
+    verifySourceBoot: async (id: string) => { verified.push(id); return { refused: "unverified" }; },
+    list: () => [],
+    ownWindowDrives: () => false,
+    trackTerminal: () => () => undefined,
+  } as unknown as MachineManager;
+  const roster = "http://127.0.0.1/api/machines/pc1/session";
+  expect((await handleMachineRequest(new Request(roster), offline, undefined, undefined, true)).status).toBe(503);
+  // nor any other read of a watcher: the reconnect it would hurry reads that PC's session actively
+  expect((await handleMachineRequest(new Request("http://127.0.0.1/api/machines/pc1/agents"), offline, undefined, undefined, true)).status).toBe(503);
+  expect(retried).toEqual([]);
+  // a driver's read still asks for the reconnect at once
+  expect((await handleMachineRequest(new Request(roster), offline, undefined, undefined, false)).status).toBe(503);
+  expect(retried).toEqual(["pc1"]);
+
+  // a boot proof can start an active read of that PC's session: a watcher is refused before any is asked
+  const proof = await handleMachineRequest(new Request("http://127.0.0.1/api/machines?verify_source_boot=pc1"), offline, undefined, undefined, true);
+  expect(proof.status).toBe(403);
+  expect(await proof.json()).toMatchObject({ error: { code: "read_only" } });
+  expect(verified).toEqual([]);
 });

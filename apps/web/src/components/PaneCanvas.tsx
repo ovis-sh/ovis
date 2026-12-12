@@ -48,13 +48,13 @@ interface Props {
   onSelect: (paneId: string, focusInput?: boolean) => void;
   onChanged: () => void;
   renderPane: (pane: HerdrPane | null, active: boolean, split: boolean) => ReactNode;
-  actionsRef?: MutableRefObject<PaneActions | null>;
-  onOpenInHalf?: (paneId: string, side: SplitSide) => void;
+  actionsRef?: MutableRefObject<PaneActions | null> | undefined;
+  onOpenInHalf?: ((paneId: string, side: SplitSide) => void) | undefined;
   mirrored?: boolean;
   onRecoverUnsent?: (target: HerdrPane) => void;
   onSearchConversation?: (target: HerdrPane) => (() => void) | null;
-  onNewTab?: () => void;
-  onNewTerminal?: () => Promise<void>;
+  onNewTab?: (() => void) | undefined;
+  onNewTerminal?: (() => Promise<void>) | undefined;
   onMoveToWorkspace?: (tabId: string, workspaceId: string) => Promise<void>;
   renameRequest?: RenameRequest | null;
   closeTabRequest?: RenameRequest | null;
@@ -64,7 +64,7 @@ interface Props {
   /** a watching device sends no settings: it sees a locked pane's Unlock and cannot use it, as in the Agents list */
   watching?: boolean;
 }
-type Menu = { paneId: string; anchor: HTMLElement; point?: { x: number; y: number }; previousFocus: HTMLElement | null };
+type Menu = { paneId: string; anchor: HTMLElement; point?: { x: number; y: number } | undefined; previousFocus: HTMLElement | null };
 interface Drag {
   split: PaneLayoutSplit;
   layout: PaneLayoutSnapshot;
@@ -115,7 +115,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
   const [renamingTab, setRenamingTab] = useState<HerdrTab | null>(null);
   const renameDrafts = useRef(new Map<string, string>());
   const [movingTab, setMovingTab] = useState<{ tab: HerdrTab; anchor: HTMLElement } | null>(null);
-  const [bringing, setBringing] = useState<{ target: HerdrPane; anchor: HTMLElement; point?: { x: number; y: number } } | null>(null);
+  const [bringing, setBringing] = useState<{ target: HerdrPane; anchor: HTMLElement; point?: { x: number; y: number } | undefined } | null>(null);
   const [closingTab, setClosingTab] = useState<HerdrTab | null>(null);
   const [closing, setClosing] = useState<HerdrPane | null>(null);
   const [error, setError] = useState<UserError | null>(null);

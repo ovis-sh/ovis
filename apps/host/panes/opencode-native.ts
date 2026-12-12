@@ -8,7 +8,7 @@
  */
 import type { HerdrPane, SlashCommand } from "../../../packages/protocol/protocol.ts";
 import { resolveAgent, typingRoots } from "../agents/common/pane-context.ts";
-import { paneProcessRoots } from "./conversation.ts";
+import { paneProcessRoots } from "./transcript-paths.ts";
 import { CATALOG_SOURCE_BUDGET_MS, registerCatalogSource } from "../agents/common/catalog-sources.ts";
 import { builtinCommands, cachedPaneCommands } from "./commands.ts";
 import { opencodeSessionId } from "../agents/opencode/opencode.ts";
@@ -55,7 +55,7 @@ export function openCodeVerificationCheckpoint(): number { return verificationGe
 type Verification = { cancelled: boolean; started: number };
 const inFlight = new Set<Verification>();
 const inFlightByPane = new Map<string, Set<Verification>>();
-const paneTrackers = new Map<(paneId: string) => void, { handed: Set<string>; refresh: () => void; capture?: () => () => boolean }>();
+const paneTrackers = new Map<(paneId: string) => void, { handed: Set<string>; refresh: () => void; capture?: (() => () => boolean) | undefined }>();
 function handOver(track: (paneId: string) => void, handed: Set<string>, paneId: string): void {
   if (handed.has(paneId)) return;
   handed.add(paneId);

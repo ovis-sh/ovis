@@ -8,7 +8,7 @@ import type { UpdateService } from "../services/updates/update-api.ts";
 import type { HerdrUpdater } from "../services/updates/herdr-update.ts";
 import type { HerdrCoreFacts } from "../../../packages/protocol/machines.ts";
 import type { RuntimeService } from "../herdr-core/runtime-choice.ts";
-import type { HcInstaller } from "../services/machines/runtime-move-service.ts";
+import type { HcInstaller, ImportFrom } from "../services/machines/runtime-move-service.ts";
 import type { PortalService } from "../services/access/portal.ts";
 import type { RelayService } from "../relay/service.ts";
 import type { Telemetry } from "../services/telemetry.ts";
@@ -24,18 +24,26 @@ import type { BackgroundAgentDeps } from "../panes/background-agent.ts";
 import type { ShellAgentLocator } from "../agents/shell-agents.ts";
 import type { AgentDetector } from "../panes/agent-catalog-detect.ts";
 import type { KeyPair } from "../../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
+import type { StateFolderHold } from "../platform/state-folder.ts";
 
 export type ServerOptions = {
   profile?: "machine";
   machineEngine?: string;
   machineRefusal?: () => string | null | Promise<string | null>;
-  port?: number;
+  port?: number | undefined;
   hostname?: string;
   ipv6Loopback?: boolean;
-  lanHttps?: LanHttpsConfig;
+  lanHttps?: LanHttpsConfig | undefined;
   token?: string;
   /** where VAPID keys and push subscriptions persist; tests pass a temp dir */
-  stateDir?: string;
+  stateDir?: string | undefined;
+  /**
+   * serve() checked and holds `stateDir` (claimStateFolder, or herdr-core's hold): createServer checks it no second time.
+   * Unset (a bridge, a test), createServer checks the folder itself before it writes there.
+   */
+  stateFolderClaimed?: boolean | undefined;
+  /** the lease serve() holds on `stateDir` for this server's life (its own, or herdr-core's hold); none from a check let go of */
+  stateFolderHold?: StateFolderHold | undefined;
   siblingStateDir?: string | null;
   /** the built web client this server serves; unset, dist/ under OVIS_ASSETS or the checkout (static.ts). Tests pass a synthetic build. */
   distDir?: string;
@@ -56,13 +64,15 @@ export type ServerOptions = {
   openCodeStateDir?: string;
   devinDbPath?: string;
   hermesHome?: string;
-  updates?: UpdateService;
-  herdrUpdate?: HerdrUpdater;
-  herdrCoreFacts?: () => HerdrCoreFacts | undefined;
-  runtimeService?: RuntimeService;
-  herdrCoreInstaller?: HcInstaller;
+  updates?: UpdateService | undefined;
+  herdrUpdate?: HerdrUpdater | undefined;
+  herdrCoreFacts?: (() => HerdrCoreFacts | undefined) | undefined;
+  runtimeService?: RuntimeService | undefined;
+  herdrCoreInstaller?: HcInstaller | undefined;
+  /** the desktop app's server: herdr's own socket on this PC and the core this server holds, for the import (runtime-move-service.ts ImportFrom) */
+  herdrImport?: ImportFrom | undefined;
   launchAccepted?: () => boolean;
-  portal?: PortalService;
+  portal?: PortalService | undefined;
   relay?: RelayService | (() => RelayService);
   accountService?: { url: string; fetch?: (request: Request) => Promise<Response> };
   /** the desktop app's per-launch secret for its own window; unset, OVIS_WINDOW_SECRET (packages/protocol/machines.ts) */
@@ -88,6 +98,8 @@ export type ServerOptions = {
   bridgeOnly?: boolean;
   /** false: the panes' files are on another machine (apps/host/machine-entry.ts), so no route reads or makes files on this disk for them */
   localFiles?: boolean;
+  /** true: this server is an hc-only machine proxy (apps/host/machine-entry.ts) and does not expose `/ws/fap` */
+  fapDisabled?: boolean;
   /** with `localFiles: false`, the core that reads that machine's files there (herdr-core/machine-files.ts); without it they are all refused */
   machineFiles?: () => MachineHc;
   herdrProfiles?: () => Promise<HerdrMachineProfile[]>;
@@ -123,8 +135,8 @@ export type ServerOptions = {
   attachRetryForMs?: number;
   attachHeldRetryMs?: number;
   attachRelookupForMs?: number;
-  attachHoldMs?: number;
-  piSessionDeadlineMs?: number;
+  attachHoldMs?: number | undefined;
+  piSessionDeadlineMs?: number | undefined;
   terminalAttach?: boolean | (() => Promise<boolean>);
   backgroundAgentRead?: BackgroundAgentDeps["read"];
   sidecar?: boolean | (() => boolean);

@@ -1,5 +1,5 @@
 /**
- * The hosted app's other PCs as trees in its sidebar (docs/account.md, "The hosted app and the phone apps"): the page
+ * The hosted app's other PCs as trees in its sidebar (docs/guide.md, "The account's other PCs"): the page
  * opens one relay session of its own to each PC this device is paired with whose row is unfolded, with the key it holds
  * for that PC, and lists that PC's own workspaces under its row as it lists its own PC's. Nothing goes through the PC
  * whose page this is: its requests, sockets and event stream go straight to that PC (routedTransport).
@@ -168,7 +168,7 @@ export class OtherPcs {
   /** failed as removed by what this device kept (removedPcs), not by a try on this page: only Check again tries them */
   private readonly kept = new Set<string>();
   /** opens of a row that failed in a row, and the pending try after the last */
-  private readonly retries = new Map<string, { count: number; cancel: (() => void) | null; away?: Machine }>();
+  private readonly retries = new Map<string, { count: number; cancel: (() => void) | null; away?: Machine | undefined }>();
   private inUse: string | null = null;
   private readonly listeners = new Set<() => void>();
   private readonly messageListeners = new Set<MachineMessageListener>();

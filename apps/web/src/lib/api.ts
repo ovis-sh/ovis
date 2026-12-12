@@ -9,7 +9,7 @@ import type { ConversationSearchResponse } from "../../../../packages/protocol/c
 import { resumeConnectionTraces } from "./connectionTrace.ts";
 import type { SystemReport } from "../../../../packages/protocol/system.ts";
 import type { PaneModelChange, PaneModelChanged, PaneModelState } from "../../../../packages/protocol/pane-model.ts";
-import type { MoveEndPreviousOffer, MoveEndPreviousRequest, MoveEndPreviousResponse, MovePlanResponse, MoveStartRequest, MoveStopAllOffer, MoveStopAllRequest, MoveStopRequest } from "../../../../packages/protocol/runtime-move.ts";
+import { MOVE_SUGGESTION_PATH, type MoveEndPreviousOffer, type MoveEndPreviousRequest, type MoveEndPreviousResponse, type MovePlanResponse, type MoveStartRequest, type MoveStopAllOffer, type MoveStopAllRequest, type MoveStopRequest, type MoveSuggestionFacts } from "../../../../packages/protocol/runtime-move.ts";
 import type { PaneDocuments } from "../../../../packages/protocol/files.ts";
 import { parseSystemReport } from "./systemReport.ts";
 import { TAILNET_NODE_ROUTES, type TailnetNodesAnswer } from "../../../../packages/protocol/tailnet-nodes.ts";
@@ -155,6 +155,17 @@ export async function fetchMovePlan(signal?: AbortSignal): Promise<MovePlanRespo
     if (error instanceof DOMException && error.name === "TimeoutError") throw new DOMException(t("The move's details did not come in time. Try again."), "TimeoutError");
     throw error;
   }
+}
+
+/** whether this PC's suggestion to move was answered, and whether a move was ever journaled here */
+export async function fetchMoveSuggestion(signal?: AbortSignal): Promise<MoveSuggestionFacts> {
+  return getJson<MoveSuggestionFacts>(MOVE_SUGGESTION_PATH, { cache: "no-store", ...(signal ? { signal } : {}) });
+}
+
+/** marks the suggestion answered on this PC; kept alive, so an answer given as the page goes still leaves */
+export async function answerMoveSuggestion(signal?: AbortSignal): Promise<void> {
+  const response = await apiFetch(MOVE_SUGGESTION_PATH, { method: "POST", keepalive: true, ...(signal ? { signal } : {}) });
+  if (!response.ok) throw await errorFrom(MOVE_SUGGESTION_PATH, response);
 }
 
 export async function startMove(revision: string): Promise<void> {
@@ -533,10 +544,10 @@ export async function fetchPaneTranscript(paneId: string, lines: number, machine
 
 export type ConversationPageQuery = {
   before?: string; since?: string; from?: string;
-  history_id?: string;
-  prompts?: number;
+  history_id?: string | undefined;
+  prompts?: number | undefined;
   fresh?: boolean;
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
 };
 
 /**
@@ -735,7 +746,7 @@ export function prefetchPaneConversation(paneId: string, machineId: string, prom
   setTimeout(() => { if (pressReads.get(url) === pressed) pressReads.delete(url); }, PRESS_READ_MS);
 }
 
-export async function searchPaneConversation(paneId: string, query: string, machineId = "local", page: { before?: string; historyId?: string; signal?: AbortSignal } = {}): Promise<ConversationSearchResponse> {
+export async function searchPaneConversation(paneId: string, query: string, machineId = "local", page: { before?: string | undefined; historyId?: string | undefined; signal?: AbortSignal } = {}): Promise<ConversationSearchResponse> {
   const params = new URLSearchParams({ pane_id: paneId, q: query });
   if (page.before !== undefined) params.set("before", page.before);
   if (page.historyId !== undefined) params.set("history_id", page.historyId);
@@ -1180,7 +1191,7 @@ export async function fetchPaneArtifacts(paneId: string, machineId = "local"): P
 }
 
 export async function fetchPaneBtw(paneId: string, machineId = "local", signal?: AbortSignal): Promise<OmpBtwHistory> {
-  const answer = await getJson<Partial<OmpBtwHistory>>(machinePath(machineId, `pane/btw?pane_id=${encodeURIComponent(paneId)}`), { signal });
+  const answer = await getJson<Partial<OmpBtwHistory>>(machinePath(machineId, `pane/btw?pane_id=${encodeURIComponent(paneId)}`), { signal } as RequestInit);
   return { topics: answer.topics ?? [], more: answer.more === true };
 }
 
@@ -1216,7 +1227,7 @@ export async function fetchPaneFiles(paneId: string, query: string, limit = 20, 
 }
 
 export async function fetchPaneDocuments(paneId: string, machineId = "local", signal?: AbortSignal): Promise<PaneDocuments> {
-  return getJson<PaneDocuments>(machinePath(machineId, `pane/docs?pane_id=${encodeURIComponent(paneId)}`), { signal });
+  return getJson<PaneDocuments>(machinePath(machineId, `pane/docs?pane_id=${encodeURIComponent(paneId)}`), { signal } as RequestInit);
 }
 
 export async function fetchPanePrompt(paneId: string, machineId = "local"): Promise<InteractivePrompt | null> {
@@ -1273,7 +1284,7 @@ export async function fetchPushSubscriptionStatus(subscription: PushSubscription
 
 export function fetchBridgeHealth(): Promise<BridgeHealth> { return getJson("/api/health?scope=bridge"); }
 export async function fetchMachines(signal?: AbortSignal, full = false): Promise<Machine[]> {
-  const response = await apiFetch(full ? `/api/machines?${MACHINE_ACTIONS_QUERY}` : `/api/machines?compact_agents=1&${MACHINE_ACTIONS_QUERY}`, { signal });
+  const response = await apiFetch(full ? `/api/machines?${MACHINE_ACTIONS_QUERY}` : `/api/machines?compact_agents=1&${MACHINE_ACTIONS_QUERY}`, { signal } as RequestInit);
   if (!response.ok) throw await errorFrom("/api/machines", response);
   if (full) return ((await response.json()) as { machines: Machine[] }).machines;
   const { machines } = (await response.json()) as { machines: WireMachine[] };
@@ -1350,7 +1361,7 @@ export const addAddressPc = (address: string, code: string) => machineRequest<{ 
 export interface AccountPcEntry { readonly server_id: string; readonly server_public_key: string; readonly relay: string; readonly name: string }
 const ACCOUNT_PC_RELAY = "/api/machines/relay/account";
 
-export function openAccountPc(pc: Omit<AccountPcEntry, "name"> & { readonly direct?: readonly string[]; readonly name?: string }, publicKey: string, signal: AbortSignal, refusedPairing?: string, pressed = false): Promise<{ machine: Machine }> {
+export function openAccountPc(pc: Omit<AccountPcEntry, "name"> & { readonly direct?: readonly string[] | undefined; readonly name?: string | undefined }, publicKey: string, signal: AbortSignal, refusedPairing?: string, pressed = false): Promise<{ machine: Machine }> {
   return getJson(`${ACCOUNT_PC_RELAY}/open`, {
     method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" },
     body: JSON.stringify({ pc, public_key: publicKey, refused_pairing: refusedPairing, ...(pressed ? { pressed } : {}), actions: MACHINE_ACTIONS }), signal,

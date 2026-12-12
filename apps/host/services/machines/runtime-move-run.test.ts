@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MovePlan } from "../../../../packages/protocol/runtime-move.ts";
-import { readJournal, runMove, settleJournal, type MoveDestination, type MoveSource } from "./runtime-move-run.ts";
+import { journalStatus, readJournal, runMove, settleJournal, type MoveDestination, type MoveSource } from "./runtime-move-run.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ovis-runtime-move-run-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -195,6 +195,49 @@ describe("runMove, before anything is ended", () => {
   });
 });
 
+describe("runMove, the desktop app's import", () => {
+  it("builds everything and starts the agents on the core it is given, asks no switch, and commits", async () => {
+    const dir = stateDir();
+    const { world, source, destination, options } = fakes();
+    const { switchRuntime: _switch, ...imports } = options;
+    const steps: string[] = [];
+    const journal = await runMove(dir, PORT, "i1", plan, source, destination, { ...imports, onStep: (status) => { if (status.state === "moving") steps.push(status.step); } });
+    expect([journal.state, journal.reason]).toEqual(["committed", undefined]);
+    expect(world.calls).not.toContain("switch");
+    expect(world.calls.at(-1)).toBe("core start P3 codex");
+    expect(steps).not.toContain("switching");
+    expect(readJournal(dir, PORT)?.state).toBe("committed");
+    // the server serves that core already: the import is done there, never interrupted
+    expect(journalStatus(settleJournal(dir, PORT, "herdr-core"))).toEqual({ state: "done" });
+  });
+
+  const shellsOnly: MovePlan = { ...plan, panes: plan.panes.map((pane) => ({ ...pane, verdict: { kind: "shell" } })) };
+
+  it("says what may still run on the destination when its build fails and the move's terminals cannot be ended there", async () => {
+    const dir = stateDir();
+    const { world, source, destination, options } = fakes();
+    const { switchRuntime: _switch, ...imports } = options;
+    destination.split = async () => { throw new Error("split failed"); };
+    destination.endMove = async () => { throw new Error("terminals still running"); };
+    const journal = await runMove(dir, PORT, "i2", shellsOnly, source, destination, imports);
+    expect([journal.state, journal.reason]).toEqual(["rolled_back", "failed: split failed"]);
+    expect(world.calls).toContain("core workspace ovis /a");
+    // no agent was ended in the source, and still the result names what was left on the destination
+    expect(journal.ended).toEqual([]);
+    expect(journalStatus(journal)).toEqual({ state: "rolled_back", reason: "failed: split failed", left: [], uncleared: true });
+  });
+
+  it("acts on no source at all for an import: an agent to end stops the run before anything is built", async () => {
+    const dir = stateDir();
+    const { world, destination, options } = fakes();
+    const { switchRuntime: _switch, ...imports } = options;
+    const journal = await runMove(dir, PORT, "i3", plan, null, destination, imports);
+    expect([journal.state, journal.reason]).toEqual(["rolled_back", "read_only"]);
+    expect(journal.ended).toEqual([]);
+    expect(world.calls.filter((call) => call.startsWith("herdr") || call.startsWith("core workspace"))).toEqual([]);
+  });
+});
+
 describe("settleJournal", () => {
   it("sets a finished move aside once the PC serves herdr again, so another can go", async () => {
     const dir = stateDir();
@@ -224,5 +267,30 @@ describe("settleJournal", () => {
     const journal = settleJournal(dir, PORT, "herdr");
     expect(journal?.state).toBe("interrupted");
     expect(journal?.left.map((entry) => entry.pane_id)).toEqual(["a", "c"]);
+  });
+
+  it("names every conversation the move started on herdr-core when the server stopped at the switch, one the person had ended in herdr included", async () => {
+    const dir = stateDir();
+    const { world, source, destination, options } = fakes();
+    world.herdr.set("a", { agent: null, status: "unknown", session: "s1", shellInFront: true });
+    // the only conversation that moves: one the person ended in herdr before, reopened on herdr-core
+    const only: MovePlan = { ...plan, panes: plan.panes.map((pane) => pane.pane_id === "a" && pane.verdict.kind === "resume" ? { ...pane, verdict: { ...pane.verdict, ended: true } } : { ...pane, verdict: { kind: "shell" } }) };
+    expect((await runMove(dir, PORT, "m1", only, source, destination, options)).state).toBe("committed");
+    // the server the switch started never came up: this PC serves herdr again
+    const journal = settleJournal(dir, PORT, "herdr");
+    expect(journalStatus(journal)).toEqual({ state: "interrupted", reason: "switch_not_started", left: [{ pane_id: "a", agent: "claude", why: "unchecked" }] });
+  });
+
+  it("claims nothing about where an interrupted move's agents are, for an older switching journal and for one already settled", async () => {
+    const dir = stateDir();
+    const ended = [{ pane_id: "p1", agent: "claude", argv: ["claude", "--resume", "s1"], session: "s1" }];
+    // a move an older Ovis left asking to switch, with no record of where it went
+    await Bun.write(join(dir, `runtime-move-${PORT}.json`), JSON.stringify({ id: "m1", state: "switching", ended, left: [] }));
+    expect(journalStatus(settleJournal(dir, PORT, "herdr"))).toEqual({ state: "interrupted", reason: "switch_not_started", left: [{ pane_id: "p1", agent: "claude", why: "unchecked" }] });
+    // moves an older Ovis settled already, each row with a verdict it never checked
+    for (const [reason, why] of [["switch_not_started", "running_on_herdr_core"], ["server_stopped", "server_stopped"]] as const) {
+      await Bun.write(join(dir, `runtime-move-${PORT}.json`), JSON.stringify({ id: "m1", state: "interrupted", reason, ended, left: [{ pane_id: "p1", agent: "claude", why }] }));
+      expect(journalStatus(settleJournal(dir, PORT, "herdr"))).toEqual({ state: "interrupted", reason, left: [{ pane_id: "p1", agent: "claude", why: "unchecked" }] });
+    }
   });
 });

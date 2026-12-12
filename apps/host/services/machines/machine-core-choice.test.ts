@@ -125,7 +125,7 @@ it.each(["connect", "default bridge", "default herdr", "default herdr chosen", "
   const workBridge = { ...bridge, socket_path: join(dir, ".config/herdr/sessions/work/herdr.sock"), port: 34567, ...fixtureChannel(34567), token: randomBytes(32).toString("hex") };
   afterwards(() => { for (const own of [descriptor, bridge, workBridge]) retired.add(own.token); });
   const listedHere = beside ? [bridge, workBridge, descriptor] : bridged ? [bridge, descriptor] : [descriptor];
-  const registry = join(dir, ".config/herdr-web-ui/bridges");
+  const registry = join(dir, ".ovis/bridges");
   mkdirSync(registry, { recursive: true });
   const registration = join(registry, createHash("sha256").update(socket).digest("hex") + ".json");
   writeFileSync(registration, JSON.stringify(descriptor), { mode: 0o600 });
@@ -158,6 +158,7 @@ it.each(["connect", "default bridge", "default herdr", "default herdr chosen", "
     return out;
   }));
   installed(spyOn(posixHost, "herdrVersion").mockResolvedValue("herdr 0.9.0"));
+  installed(spyOn(posixHost, "legacyDescriptors").mockResolvedValue([]));
   installed(spyOn(posixHost, "inspect").mockImplementation(async (_ssh, session, chosen) => {
     const own = session ? join(dir, ".config/herdr/sessions", session, "herdr.sock") : bridge.socket_path;
     return { platform: "linux-x64", home: dir, herdrPath: "/fixture/herdr", expectedSocket: chosen ?? own, defaultSocket: own, bundleReady: outcome !== "unbridged herdr" && !bare, bundleOlder: false, descriptors: listedHere, runtimeDir: bare ? join(dir, "no-runtime") : runtimeDir, registryDir: registry };
@@ -190,7 +191,7 @@ it.each(["connect", "default bridge", "default herdr", "default herdr chosen", "
         return Response.json({ ...descriptor, pid: selected && outcome === "wrong pid" ? process.pid + 1 : process.pid, managed_remote: selected && outcome === "managed", socket_id: selected && outcome === "other socket id" ? "1:2" : socketId(), herdr: { protocol: 22, version: "0.1.17", runtime: selected && outcome === "wrong runtime" ? "herdr" : "herdr-core" }, ...(older ? {} : { found_herdr_sessions: sessions }),
           ...(selected && outcome === "newer bundle" && !discovering ? { bundle_version: String(Number(REMOTE_BUNDLE_VERSION) + 1) } : {}) });
       }
-      if (path === "/api/session") return Response.json({ snapshot: { panes: [], workspaces: [{ id: "core-work", name: "Existing core work" }] } });
+      if (path === "/api/session") return Response.json({ snapshot: { panes: [], agents: [], workspaces: [{ id: "core-work", name: "Existing core work" }] } });
       if (path === "/ws" && server.upgrade(request, { data: undefined })) return;
       return new Response(null, { status: 404 });
     }, websocket: { message() {} } });
@@ -352,14 +353,14 @@ it.each(["connect", "default bridge", "default herdr", "default herdr chosen", "
     if (outcome === "open folder") chmodSync(stateDir, 0o755);
     // the account's own folder, but outside its home (and no runtime dir): a parent it does not control could swap it
     // (its registration is still found: that home's .config is the fixture's)
-    if (outcome === "outside home") { home = join(dir, "home"); mkdirSync(home); symlinkSync(join(dir, ".config"), join(home, ".config")); }
+    if (outcome === "outside home") { home = join(dir, "home"); mkdirSync(home); symlinkSync(join(dir, ".config"), join(home, ".config")); symlinkSync(join(dir, ".ovis"), join(home, ".ovis")); }
     if (outcome === "writable parent") chmodSync(shared, 0o777);
     // another account owns the folder above
     if (outcome === "foreign parent") foreign = shared;
     // or the folder above the account's home itself (the root): it could rename that root and put another in its place
     if (outcome === "foreign root parent") foreign = dirname(dir);
     // an XDG_RUNTIME_DIR of the account's own that is not /run/user/<uid> is no root of its own
-    if (outcome === "runtime dir") { home = join(dir, "home"); mkdirSync(home); symlinkSync(join(dir, ".config"), join(home, ".config")); xdgRuntime = dir; }
+    if (outcome === "runtime dir") { home = join(dir, "home"); mkdirSync(home); symlinkSync(join(dir, ".config"), join(home, ".config")); symlinkSync(join(dir, ".ovis"), join(home, ".ovis")); xdgRuntime = dir; }
     for (const attach of [() => run({ destination: "fixture-only", own_ovis: socket }), reconnect]) {
       retries.mockClear();
       const settled = await attach();
@@ -427,6 +428,7 @@ it.each(["registration removed", "process stopped"])("retries a saved PC whose c
   installed(spyOn(SshConnection.prototype, "start").mockResolvedValue(undefined));
   installed(spyOn(SshConnection.prototype, "close").mockImplementation(() => {}));
   installed(spyOn(SshConnection.prototype, "run").mockRejectedValue(new Error("no command is expected on that PC")));
+  installed(spyOn(posixHost, "legacyDescriptors").mockResolvedValue([]));
   installed(spyOn(posixHost, "inspect").mockResolvedValue({ platform: "linux-x64", home: "/home/fixture", herdrPath: "", expectedSocket: "/home/fixture/.config/herdr/herdr.sock", bundleReady: true, bundleOlder: false, descriptors: listed, runtimeDir: "/runtime", registryDir: "/registry" }));
   installed(spyOn(posixHost, "descriptors").mockResolvedValue(listed));
   installed(spyOn(posixHost, "alive").mockResolvedValue(false));
@@ -459,6 +461,7 @@ it("keeps why a chosen Ovis gave no channel instead of calling it unanswered: an
       squatters.push(squatter);
       return { listening: () => true, close: async () => { await squatter.stop(true); } };
     }),
+    spyOn(posixHost, "legacyDescriptors").mockResolvedValue([]),
     spyOn(posixHost, "inspect").mockResolvedValue({ platform: "linux-x64", home: "/home/fixture", herdrPath: "", expectedSocket: "/home/fixture/.config/herdr/herdr.sock", bundleReady: true, bundleOlder: false, descriptors: [descriptor], runtimeDir: "/runtime", registryDir: "/registry" }),
     spyOn(posixHost, "descriptors").mockResolvedValue([descriptor]),
     spyOn(posixHost, "alive").mockResolvedValue(true),
@@ -498,6 +501,7 @@ it.each(["connection dropped", "discovery unavailable"])("tells why the choice c
   installed(spyOn(SshConnection.prototype, "close").mockImplementation(() => {}));
   installed(spyOn(SshConnection.prototype, "connected").mockImplementation(() => !dropped));
   installed(spyOn(SshConnection.prototype, "run").mockRejectedValue(new Error("no command is expected on that PC")));
+  installed(spyOn(posixHost, "legacyDescriptors").mockResolvedValue([]));
   installed(spyOn(posixHost, "inspect").mockResolvedValue({ platform: "linux-x64", home: "/home/fixture", herdrPath: "", expectedSocket: "/home/fixture/.config/herdr/herdr.sock", bundleReady: true, bundleOlder: false, descriptors: [], runtimeDir: "/runtime", registryDir: "/registry" }));
   installed(spyOn(posixHost, "discoverSessions").mockRejectedValue(new Error(dropped ? "Connection to fixture-only closed by remote host." : "SSH command failed (1)")));
   installed(spyOn(posixHost, "start").mockImplementation(async () => { starts++; }));
@@ -520,7 +524,9 @@ it("asks for a new choice instead of retrying when a saved Windows PC is set to 
   installed(spyOn(SshConnection.prototype, "start").mockResolvedValue(undefined));
   installed(spyOn(SshConnection.prototype, "close").mockImplementation(() => {}));
   installed(spyOn(SshConnection.prototype, "run").mockRejectedValue(new Error("no command is expected on that PC")));
+  installed(spyOn(posixHost, "legacyDescriptors").mockResolvedValue([]));
   installed(spyOn(posixHost, "inspect").mockRejectedValue(new Error("not a POSIX shell")));
+  installed(spyOn(windowsHost, "legacyDescriptors").mockResolvedValue([]));
   installed(spyOn(windowsHost, "inspect").mockResolvedValue({ platform: "win32-x64", home: "C:\\Users\\fixture", herdrPath: "", expectedSocket: "\\\\.\\pipe\\herdr", bundleReady: true, bundleOlder: false, descriptors: [], runtimeDir: "C:\\runtime", registryDir: "C:\\registry" }));
   installed(spyOn(windowsHost, "start").mockImplementation(async () => { throw new Error("must not start herdr"); }));
   const manager = managed(new MachineManager(dir, { seed() {} } as unknown as PushService, new CompletionTracker(null), async () => { throw new Error("isolated"); }));

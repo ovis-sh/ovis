@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
-import { BRIDGE_PROLOGUE, bridgeAdapter, BridgeChannelRefused, channelLimits, channelQueuedBytes, newBridgeKey, openBridgeChannel, serveBridgeChannel } from "./bridge-channel.ts";
+import { BRIDGE_PROLOGUE, bridgeAdapter, BridgeChannelRefused, channelLimits, channelQueuedBytes, HEAD_BYTES, hold, newBridgeKey, openBridgeChannel, readAnswer, release, serveBridgeChannel, Writer } from "./bridge-channel.ts";
 import { provenTunnel } from "./bridge-proof.ts";
 import { BRIDGE_PORT_TAKEN } from "./machine-setup.ts";
 import { tcpForward } from "./machine-tunnel.fixture.ts";
@@ -74,6 +74,26 @@ describe("the bridge's protected channel", () => {
     ws.close();
   });
 
+  // the adapter carries one request a connection (bridge-channel.ts admitted): a caller told nothing of it keeps the
+  // connection for its next request and, when the end has not reached it yet, loses that request to a reset
+  it("tells its caller that a connection ends with its answer, so no next request is sent on it", async () => {
+    const { descriptor } = bridge();
+    const adapter = bridgeAdapter(descriptor.channel_port!, descriptor.bridge_key!, TOKEN, 5_000);
+    stops.push(() => adapter.stop());
+    let answer = "";
+    const ended = Promise.withResolvers<void>();
+    await Bun.connect({ hostname: "127.0.0.1", port: adapter.port, socket: {
+      open(socket) { socket.write(`GET /x HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer ${adapter.secret}\r\n\r\n`); },
+      data(_socket, chunk) { answer += Buffer.from(chunk).toString("latin1"); },
+      close() { ended.resolve(); },
+      error() { ended.resolve(); },
+    } });
+    await ended.promise;
+    const head = answer.slice(0, answer.indexOf("\r\n\r\n")).split("\r\n");
+    expect(head[0]).toBe("HTTP/1.1 200 OK");
+    expect(head.filter((line) => /^(connection|keep-alive):/i.test(line))).toEqual(["connection: close"]);
+  });
+
   it("leaves a program that carries its bytes nothing to read: the token never crosses it in the clear", async () => {
     const { descriptor } = bridge();
     let carrier: ReturnType<typeof relay> | undefined;
@@ -123,6 +143,19 @@ describe("the bridge's protected channel", () => {
     expect((refusal as BridgeChannelRefused).answered).toBe(true);
   });
 
+  it("closes a connection that opens only after its deadline refused it, so nothing is left open behind the refusal", async () => {
+    const [opened, closed] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const listener = kept(Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { open() { opened.resolve(); }, data() {}, close() { closed.resolve(); } } }));
+    const deadline = new AbortController();
+    const attempt = openBridgeChannel(listener.port, newBridgeKey().publicKey, deadline.signal).then(() => "opened", (error: unknown) => error instanceof BridgeChannelRefused ? "refused" : String(error));
+    // the deadline passes while the connect is still on its way: it lands after the refusal
+    deadline.abort();
+    expect(await attempt).toBe("refused");
+    await opened.promise;
+    const gone = await Promise.race([closed.promise.then(() => "closed"), new Promise<string>((resolve) => AbortSignal.timeout(5_000).addEventListener("abort", () => resolve("still open"), { once: true }))]);
+    expect(gone).toBe("closed");
+  });
+
   it("tells a listener that says nothing from one that answers wrong", async () => {
     const { descriptor } = bridge();
     const silent = kept(Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }));
@@ -130,6 +163,141 @@ describe("the bridge's protected channel", () => {
     const refusal = await openBridgeChannel(silent.port, descriptor.bridge_key!, AbortSignal.timeout(300)).then(() => null, (error: unknown) => error);
     expect(refusal).toBeInstanceOf(BridgeChannelRefused);
     expect((refusal as BridgeChannelRefused).answered).toBe(false);
+  });
+});
+
+/**
+ * What a caller of the adapter receives when the bridge answers by `answer`'s steps, its socket written to as they say:
+ * `seen(text)` holds a step until the caller has received `text`, so an answer can arrive in two parts for certain.
+ */
+async function answeredThrough(answer: (bridge: { write(text: string): void; end(): void }, seen: (text: string) => Promise<void>) => Promise<void>): Promise<string> {
+  let received = "";
+  const waits: { text: string; resolve(): void }[] = [];
+  const settle = () => { for (const wait of [...waits]) if (received.includes(wait.text)) { waits.splice(waits.indexOf(wait), 1); wait.resolve(); } };
+  const seen = (text: string) => new Promise<void>((resolve) => { waits.push({ text, resolve }); settle(); });
+  let asked = false;
+  const source = kept(Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data(socket) {
+    if (asked) return;
+    asked = true;
+    void answer({ write: (text) => { socket.write(text); }, end: () => { socket.end(); } }, seen);
+  } } }));
+  const key = newBridgeKey();
+  const channel = serveBridgeChannel(key.keyPair, source.port);
+  stops.push(() => channel.stop());
+  const adapter = bridgeAdapter(channel.port, key.publicKey, TOKEN, 5_000);
+  stops.push(() => adapter.stop());
+  const ended = Promise.withResolvers<void>();
+  const client = await Bun.connect({ hostname: "127.0.0.1", port: adapter.port, socket: {
+    open(socket) { socket.write(`GET /x HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer ${adapter.secret}\r\n\r\n`); },
+    data(_socket, chunk) { received += Buffer.from(chunk).toString("latin1"); settle(); },
+    close() { ended.resolve(); },
+    error() { ended.resolve(); },
+  } });
+  stops.push(() => client.terminate());
+  await ended.promise;
+  return received;
+}
+
+/** the connection and keep-alive lines of each answer head in `text`, by its status line */
+const connectionLines = (text: string) => text.split("\r\n\r\n").filter((part) => part.startsWith("HTTP/"))
+  .map((head) => { const [status, ...lines] = head.split("\r\n"); return [status, lines.filter((line) => /^(connection|keep-alive):/i.test(line))]; });
+
+describe("the answer the adapter hands its caller", () => {
+  const FINAL = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok";
+
+  it("puts the close on the final answer after an interim one, whether the two come together or apart", async () => {
+    const together = await answeredThrough(async (bridge) => { bridge.write(`HTTP/1.1 100 Continue\r\n\r\n${FINAL}`); bridge.end(); });
+    expect(connectionLines(together)).toEqual([["HTTP/1.1 100 Continue", []], ["HTTP/1.1 200 OK", ["connection: close"]]]);
+    expect(together.endsWith("\r\n\r\nok")).toBe(true);
+    const apart = await answeredThrough(async (bridge, seen) => {
+      bridge.write("HTTP/1.1 103 Early Hints\r\nlink: </a.css>; rel=preload\r\n\r\nHTTP/1.1 200 OK\r\ncontent-le");
+      await seen("rel=preload\r\n\r\n");
+      bridge.write("ngth: 2\r\nconnection: keep-alive\r\n\r\nok");
+      bridge.end();
+    });
+    expect(connectionLines(apart)).toEqual([["HTTP/1.1 103 Early Hints", []], ["HTTP/1.1 200 OK", ["connection: close"]]]);
+    expect(apart).toContain("content-length: 2\r\n");
+  });
+
+  it("hands a WebSocket's switch on as the bridge sent it", async () => {
+    const switched = "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n";
+    expect(await answeredThrough(async (bridge) => { bridge.write(switched); bridge.end(); })).toBe(switched);
+  });
+
+  it("ends the connection on a head with a folded line, a connection line's or any other's", async () => {
+    for (const folded of ["connection: keep-alive,\r\n close", "x-note: one\r\n\ttwo"]) {
+      expect(await answeredThrough(async (bridge) => { bridge.write(`HTTP/1.1 200 OK\r\n${folded}\r\ncontent-length: 2\r\n\r\nok`); bridge.end(); })).toBe("");
+    }
+  });
+
+  it("ends the connection on a head past its limit, though it ends in the last of its parts", async () => {
+    const big = `HTTP/1.1 200 OK\r\nx-big: ${"a".repeat(33_000)}\r\ncontent-length: 2\r\n\r\nok`;
+    expect(await answeredThrough(async (bridge) => { bridge.write(big); bridge.end(); })).toBe("");
+  });
+
+  it("hands on what it held when the bridge ends before the bytes could be an answer head", async () => {
+    expect(await answeredThrough(async (bridge) => { bridge.write("HTT"); bridge.end(); })).toBe("HTT");
+  });
+});
+
+describe("what the channel holds is what it charges", () => {
+  // a view into a larger buffer would keep all of it alive while only the view's bytes are counted
+  it("holds a part of a larger buffer in one of its own", () => {
+    const before = channelQueuedBytes();
+    const side = { held: [] as Uint8Array[], heldBytes: 0 };
+    const tail = new Uint8Array(1000).subarray(990);
+    expect(hold(side, tail)).toBeNull();
+    expect(side.held.map((bytes) => bytes.buffer.byteLength)).toEqual([10]);
+    expect(channelQueuedBytes() - before).toBe(10);
+    release(side);
+    expect(channelQueuedBytes()).toBe(before);
+  });
+
+  it("queues the unwritten part of a write in a buffer of its own, and counts a chunk until all of it is written", () => {
+    const before = channelQueuedBytes();
+    let takes = 10;
+    const socket = { write: (bytes: Uint8Array) => Math.min(bytes.byteLength, takes), end() {} };
+    const writer = new Writer(socket as never, () => {});
+    writer.write(new Uint8Array(1000).subarray(900));
+    // the 90 bytes it could not write, in a buffer of their own: nothing of the 1000 behind them
+    expect(channelQueuedBytes() - before).toBe(90);
+    takes = 30;
+    writer.drain();
+    // 30 more written, but the chunk they were part of is still held whole, and counted whole
+    expect(writer.backlog).toBe(60);
+    expect(channelQueuedBytes() - before).toBe(90);
+    takes = 1000;
+    writer.drain();
+    expect(writer.backlog).toBe(0);
+    expect(channelQueuedBytes()).toBe(before);
+  });
+});
+
+describe("an answer head at the limit", () => {
+  /** an answer head of `size` bytes before its terminator, and its body */
+  const answer = (size: number) => {
+    const start = "HTTP/1.1 200 OK\r\nx-pad: ";
+    return Buffer.from(`${start}${"a".repeat(size - start.length)}\r\n\r\nok`, "latin1");
+  };
+  /** what the adapter does with `bytes` read in the parts `cuts` makes: the first judgement that is not to wait */
+  const judged = (bytes: Buffer, cuts: number[]) => {
+    for (const cut of [...cuts, bytes.byteLength]) {
+      const read = readAnswer(bytes.subarray(0, cut));
+      if (read.kind !== "wait") return read.kind;
+    }
+    return "wait";
+  };
+
+  it("judges a head that ends at the limit the same, whole or split inside its terminator", () => {
+    const bytes = answer(HEAD_BYTES);
+    expect(judged(bytes, [])).toBe("on");
+    for (const inside of [1, 2, 3]) expect(judged(bytes, [HEAD_BYTES + inside])).toBe("on");
+  });
+
+  it("refuses a head one byte past the limit, whole or split inside its terminator", () => {
+    const bytes = answer(HEAD_BYTES + 1);
+    expect(judged(bytes, [])).toBe("end");
+    for (const inside of [1, 2, 3]) expect(judged(bytes, [HEAD_BYTES + 1 + inside])).toBe("end");
   });
 });
 

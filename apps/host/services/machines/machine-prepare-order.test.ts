@@ -115,7 +115,7 @@ afterEach(() => { mock.restore(); rmSync(dir, { recursive: true, force: true });
 afterAll(() => mock.restore());
 
 /** one SSH command by what it asks, never its text: a command reworded keeps its row */
-const asked = (command: string) => command.includes(" remote --stop-pinned ") ? "pinned stop" : command.includes("herdr-web-ui/bridges") ? "registration" : command.includes("confined()") ? "confined socket" : command.includes("test -S") ? "served socket" : "other";
+const asked = (command: string) => command.includes(" remote --stop-pinned ") ? "pinned stop" : command.includes("herdr-web-ui/bridges") || command.includes(".ovis/bridges") ? "registration" : command.includes("confined()") ? "confined socket" : command.includes("test -S") ? "served socket" : "other";
 /**
  * A remote step that is still under way when its call returns, as an SSH command is: it ends once the caller's own code
  * has run on, so a caller that does not wait for it shows its next step before the step's "done".
@@ -138,6 +138,7 @@ async function connect(name: string): Promise<string[]> {
   const host: RemoteHost = {
     kind: scenario.kind ?? "posix", bundleDescription: "bundle", logHint: "log",
     inspect: async () => inspection,
+    legacyDescriptors: async () => [],
     herdrVersion: async () => { steps.push("host.herdrVersion"); return "herdr 0.9.3"; },
     alive: async (_ssh, pid) => { steps.push(`host.alive ${pid}`); return alive.has(pid); },
     authorizeKey: async () => { steps.push("host.authorizeKey"); },
