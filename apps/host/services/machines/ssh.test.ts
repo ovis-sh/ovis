@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, watch, writeFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BridgeDescriptor } from "./bridge.ts";
@@ -330,27 +329,18 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
     }, 5_000);
 
     // A direct-mode forward lets go of the port it found free before ssh binds it (ssh.ts unusedPort), and another process
-    // on this PC may take it in between: the bridge's token must never reach that process. A ProxyJump's ssh enters its own
-    // session before this ssh has even authenticated.
+    // on this PC may take it in between, here every port it is given: the bridge's token must never reach that process, and
+    // the forward gives up after its tries with ssh's own words. A ProxyJump's ssh enters its own session before this ssh
+    // has even authenticated.
     for (const [how, extra] of [["", {}], [", behind a ProxyJump", { FAKE_JUMP: "1" }], [", with LogVerbose", { FAKE_LOG_VERBOSE: "1" }]] as const) it(`never hands the bridge token to a process that took the port before ssh bound it${how}`, async () => {
       const { root, ssh, ask } = fixture({ ...extra });
       await ssh.start(ask("unused"));
-      const gate = join(root, "auth");
-      await Bun.$`mkfifo ${gate}`;
-      process.env["FAKE_AUTH_GATE"] = gate;
       const token = "b".repeat(64);
       let heard = "";
-      const forward = ssh.forward.bind(ssh);
-      ssh.forward = async (remotePort: number) => {
-        cleanups.push(squatReleasedPorts((socket, data) => {
-          heard += data.toString();
-          socket.end("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}");
-        }, true));
-        // ssh's refusal can come back before the gate's write does: the forward is awaited from the start, never left
-        // unobserved, or its rejection is an unhandled one
-        const [opened] = await Promise.all([forward(remotePort), writeFile(gate, "\n")]);
-        return opened;
-      };
+      cleanups.push(squatReleasedPorts((socket, data) => {
+        heard += data.toString();
+        socket.end("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}");
+      }));
       const manager = new MachineManager(join(root, "manager"), {} as PushService, {} as CompletionTracker);
       cleanups.push(() => manager.stop());
       const descriptor = { port: 7317, token, pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "", ...fixtureChannel(7317) } as BridgeDescriptor;
@@ -358,6 +348,29 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       const told = await verify(ssh, descriptor, "/s").then(() => "verified", (error: Error) => error.message);
       expect(heard).not.toContain(token);
       expect(told).toContain("Could not request local forwarding.");
+    });
+
+    it("listens on a fresh port when another program took the first one before ssh bound it", async () => {
+      const { ssh, ask, calls } = fixture({ FAKE_RELAY: "1" });
+      await ssh.start(ask("unused"));
+      const service = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("through") });
+      cleanups.push(() => service.stop(true));
+      const taken: number[] = [];
+      cleanups.push(squatReleasedPorts(() => {}, true));
+      cleanups.push(onPortRelease((address) => taken.push(address.port), true));
+      const forward = await ssh.forward(service.port!);
+      expect(forward.port).not.toBe(taken[0]);
+      expect(await (await fetch(`http://127.0.0.1:${forward.port}/`)).text()).toBe("through");
+      expect(calls().filter((call) => call.includes("ExitOnForwardFailure=yes"))).toHaveLength(2);
+      expect(ssh.connected()).toBe(true);
+    });
+
+    it("gives up with the reason once every port it tried was taken before ssh bound it", async () => {
+      const { ssh, ask, calls } = fixture();
+      await ssh.start(ask("unused"));
+      cleanups.push(squatReleasedPorts());
+      await expect(ssh.forward(7317)).rejects.toThrow("took each of the 3 local ports");
+      expect(calls().filter((call) => call.includes("ExitOnForwardFailure=yes"))).toHaveLength(3);
     });
 
     // Windows' own OpenSSH says nothing of its forward on a pipe, so the first listener on the port is taken for it: a
@@ -417,10 +430,10 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
     it("starts no ssh once the connection closed while the forward was finding its port", async () => {
       const { ssh, ask, calls } = fixture();
       await ssh.start(ask("unused"));
-      const before = calls().length;
-      cleanups.push(onPortRelease(() => ssh.close(), true));
+      let atClose = 0;
+      cleanups.push(onPortRelease(() => { atClose = calls().length; ssh.close(); }, true));
       await expect(ssh.forward(7317)).rejects.toThrow();
-      expect(calls().slice(before)).toEqual([]);
+      expect(calls()).toHaveLength(atClose);
     });
   });
 
