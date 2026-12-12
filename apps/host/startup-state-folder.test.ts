@@ -144,7 +144,7 @@ it.skipIf(process.platform === "win32")("exits, writing nothing through it, when
   }
 }, 90_000);
 
-// a launcher from before the rename hands on the old name of the state folder, which 0.4.x-0.5.15 left as a link to its
+// a launcher from before the rename hands on the old name of the state folder, which 0.4.x-0.5.16 left as a link to its
 // new one (#5776): an update from such an install failed its health check here
 it.skipIf(process.platform === "win32")("serves from the state folder when given the link its move left under the old name, and refuses any other link there", async () => {
   const { dir, port, env } = pc();

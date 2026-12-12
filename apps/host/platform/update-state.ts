@@ -39,7 +39,7 @@ export function releaseIn(stateDir: string, directory: string): string | null {
 }
 
 /**
- * Whether `legacy` is the link the move of the state dir to its Ovis name left in its place (0.4.x-0.5.15's
+ * Whether `legacy` is the link the move of the state dir to its Ovis name left in its place (0.4.x-0.5.16's
  * moveLegacyStateDir wrote `symlinkSync(next, legacy)`). A launcher from before the rename still hands that link on as
  * OVIS_STATE_DIR, where every check of the state folder refuses a link (#5776); the folder it stands for is the one used
  * with no OVIS_STATE_DIR. Only that very link stands for `next`: one of this account's whose target is `next` as written,

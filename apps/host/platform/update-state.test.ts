@@ -44,7 +44,7 @@ describe("defaultStateDir", () => {
   });
 });
 
-// 0.4.x-0.5.15 moved ~/.config/herdr-web-ui to ~/.config/ovis and left a link in its place, and a launcher from before
+// 0.4.x-0.5.16 moved ~/.config/herdr-web-ui to ~/.config/ovis and left a link in its place, and a launcher from before
 // the rename still hands that link on as OVIS_STATE_DIR (#5776)
 describe.skipIf(process.platform === "win32")("the link the state dir's move left under its old name", () => {
   const moved = () => {
