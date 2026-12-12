@@ -8,7 +8,6 @@ import type { FileSink, Subprocess } from "bun";
 import type { SshTarget } from "../../../../packages/protocol/machines.ts";
 import { entryCommand } from "../../platform/entries.ts";
 import { shellQuote } from "../access/machine-security.ts";
-import { BridgePortTaken } from "./machine-setup.ts";
 import { chunksOf } from "./remote-bundle.ts";
 
 export interface StreamInput { path: string; onProgress?(done: number): void; onUploaded?(): void }
@@ -238,7 +237,7 @@ async function relayToSocket(bind: string, path: string, unreachable: () => void
 /**
  * A port free on `bind` for a direct-mode forward, which ssh itself must bind: OpenSSH refuses a local forward on port 0, and
  * Windows' ssh cannot forward to a Unix socket this process could hold the port in front of. Another program may take it
- * before ssh binds it; forward() then refuses it (ExitOnForwardFailure, and the bridge's protected channel).
+ * before ssh binds it, as with the free port its callers found before: the bridge's protected channel refuses that program.
  */
 async function unusedPort(bind: string): Promise<number> {
   const server = createServer();
@@ -257,16 +256,12 @@ export interface SshForward {
 
 class SshCommandInterrupted extends Error {}
 
-/** what ssh says, with ExitOnForwardFailure, when its local forward's port was taken: the one failure a direct forward retries */
-const FORWARD_PORT_TAKEN = "Could not request local forwarding.";
-const DIRECT_FORWARD_TRIES = 3;
 /**
  * The master's answer to a cancel, which comes with exit 0 either way (OpenSSH 9.6 and 10.3): saying nothing, it cancelled;
  * "port not forwarded", it has no such forward, which is as settled; any other refusal leaves the forward standing.
  */
 const CANCEL_ABSENT = /forwarding request failed: port not forwarded$/m;
 const CANCEL_REFUSED = /forwarding request failed: |master cancel forward request failed/;
-class ForwardPortTaken extends Error {}
 
 /**
  * One SSH destination for a setup or a connected PC.
@@ -293,8 +288,6 @@ export class SshConnection {
   private master: Subprocess | null = null;
   private children = new Set<Subprocess>();
   private tunnels = new Set<Subprocess>();
-  /** whether something answers on a direct forward's port, where ssh says nothing of its forward */
-  private probe = listening;
   /**
    * the master's forwards whose opening failed after the master may have bound them and whose cancel failed too: kept until a
    * cancel succeeds or the master is gone, and cancelled before any other forward is admitted
@@ -623,26 +616,10 @@ export class SshConnection {
     if (CONFIG_FORWARD.test(await this.exec([this.client.ssh, "-G", ...this.options(false), this.target.destination]))) {
       throw new Error(`The SSH config for ${this.target.destination} sets LocalForward, RemoteForward or DynamicForward, which the web UI on Windows cannot switch off. Use a host alias without them.`);
     }
-    // ssh binds the local port itself, so another program may take it after it was found free (unusedPort): with
-    // ExitOnForwardFailure ssh then says so and exits, and that failure alone is tried again, on a fresh port, a few times
-    let lost: ForwardPortTaken | undefined;
-    for (let attempt = 0; attempt < DIRECT_FORWARD_TRIES; attempt++) {
-      const port = await unusedPort(bind);
-      // close() may have run while the port was found: it ended only the children it saw, so none may start after it
-      if (this.closed) throw new Error("SSH connection closed");
-      try { return await this.directForward(port, remoteHost, remotePort, bind, requireReady, told); }
-      catch (error) {
-        if (!(error instanceof ForwardPortTaken)) throw error;
-        lost = error;
-      }
-    }
-    throw new BridgePortTaken(`Another program on this PC took each of the ${DIRECT_FORWARD_TRIES} local ports picked for this SSH forward before ssh could listen on it. ssh said: ${lost!.message}`);
-  }
-  /** One direct-mode `ssh -N -L` on `port`; a port another program took first ends it with ForwardPortTaken. */
-  private async directForward(port: number, remoteHost: string, remotePort: number, bind: string, requireReady: boolean, told: boolean): Promise<SshForward> {
+    const port = await unusedPort(bind);
+    // close() may have run while the port was found: it ended only the children it saw, so none may start after it
+    if (this.closed) throw new Error("SSH connection closed");
     const spec = `${bind}:${port}:${remoteHost}:${remotePort}`;
-    // ssh's own diagnostic line, whole: a longer line that only quotes it is another failure
-    const taken = (said: string): Error => said.split(/\r?\n/).some((line) => line === FORWARD_PORT_TAKEN) ? new ForwardPortTaken(said) : new Error(said || "SSH port forward failed");
     const proc = Bun.spawn([...this.direct(undefined, false), ...(told ? ["-v"] : []), "-N", "-T", "-o", "ExitOnForwardFailure=yes", "-L", spec, this.target.destination], { stdin: "ignore", stdout: "ignore", stderr: "pipe", env: this.askEnv() });
     this.tunnels.add(proc);
     const stop = async () => {
@@ -654,59 +631,22 @@ export class SshConnection {
       listening: () => !this.closed && this.tunnels.has(proc) && proc.exitCode === null && proc.signalCode === null,
       close: stop,
     };
-    // only a bridge forward that stood ends the connection when it ends; one that failed to stand says so to its caller
-    let stood = false;
     void proc.exited.then(() => {
-      if (!this.tunnels.delete(proc) || this.closed || requireReady || !stood) return;
+      if (!this.tunnels.delete(proc) || this.closed || requireReady) return;
       this.broken = true;
       this.onExit?.();
     });
     if (!told) {
-      // ssh's words, kept line by line while it runs; once it exited the rest is read up to this opening's deadline or a
-      // close(), since a child of ssh (a ProxyCommand's) may hold its stderr open long after
-      let said = "";
-      const reader = proc.stderr.getReader();
-      const drained = (async () => {
-        const decoder = new TextDecoder();
-        let partial = "";
-        for (;;) {
-          const { done, value: chunk } = await reader.read();
-          if (done) break;
-          const lines = (partial + decoder.decode(chunk, { stream: true })).split("\n");
-          partial = lines.pop()!.slice(-4096);
-          for (const line of lines) said = (said + line.replace(/\r$/, "") + "\n").slice(-8192);
-        }
-        if (partial) said = (said + partial.replace(/\r$/, "") + "\n").slice(-8192);
-      })().catch(() => undefined);
+      const stderr = new Response(proc.stderr).text();
       // ssh opens the local port only once it authenticated and the forward stands, but another program here may have
       // taken the port first: what answers proves it holds the bridge's token before it is sent (MachineManager.tunnel)
       const until = Date.now() + 25_000;
-      const words = async (): Promise<string> => {
-        const ended = Promise.withResolvers<void>();
-        const timer = setTimeout(() => ended.resolve(), Math.max(0, until - Date.now()));
-        this.pending.add(ended.reject);
-        try { await Promise.race([drained, ended.promise]); }
-        finally {
-          clearTimeout(timer);
-          this.pending.delete(ended.reject);
-          // the deadline or a close() won: what was read is kept, and the pipe let go though its writer lives on
-          // (Bun's stderr is a socket pair on Linux and macOS alike: its end here closes, and a writer that lives on gets EPIPE)
-          void reader.cancel().catch(() => undefined);
-        }
-        return said.trim();
-      };
-      // After every probe, an answer included, the exit ssh recorded decides: the port answering may be another program's on
-      // a port ssh already lost to it. While ssh still runs, whether it or another program answers stays for the bridge's
-      // protected channel to tell (bridge-proof.ts provenTunnel).
-      for (;;) {
-        const answered = await this.probe(port);
+      while (!(await listening(port))) {
         if (this.closed) throw new Error("Connection cancelled");
-        if (proc.exitCode !== null || proc.signalCode !== null) { this.tunnels.delete(proc); throw taken(await words()); }
-        if (answered) break;
-        if (Date.now() > until) { await stop(); throw new Error("SSH port forward timed out"); }
+        if (proc.exitCode !== null || proc.signalCode !== null) throw new Error((await stderr).trim() || "SSH port forward failed");
+        if (Date.now() > until) { proc.kill(); throw new Error("SSH port forward timed out"); }
         await Bun.sleep(100);
       }
-      stood = true;
       return forward;
     }
     // Something listening on the port proves nothing: another process on this PC may have taken it
@@ -744,12 +684,11 @@ export class SshConnection {
     this.pending.add(ready.reject);
     try { await ready.promise; }
     catch (error) {
-      await stop();
+      if (requireReady) await stop();
       if (this.closed) throw new Error("Connection cancelled");
       if (timedOut) throw new Error("SSH port forward timed out");
-      throw taken((error as Error).message);
+      throw error;
     } finally { clearTimeout(timer); this.pending.delete(ready.reject); }
-    stood = true;
     return forward;
   }
   /**
