@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { openHeldDirectory, readWindowsHandle } from "./held-open.ts";
+import { openHeldDirectory, readWindowsHandle, statWindowsEntry } from "./held-open.ts";
+import { holdInFolder } from "./owner-guard.ts";
 
 const cleanups: Array<() => void> = [];
 
@@ -99,6 +100,155 @@ describe("held-open Windows ReadFile EOF handling", () => {
         expect(heldFile.read(probe, 0, 1, 64)).toBe(0);
       } finally {
         heldFile.close();
+      }
+    } finally {
+      heldDir.close();
+    }
+  });
+});
+
+describe("held-open metadata-only statEntry", () => {
+  it("opens Windows entries with FILE_READ_ATTRIBUTES only, classifies files/reparse points/pipes, and closes handles", () => {
+    const openedOpts: Array<{ access: number; share: number; as: string; create: boolean }> = [];
+    const closed: bigint[] = [];
+
+    // Regular disk file: requests FILE_READ_ATTRIBUTES | SYNCHRONIZE (never FILE_READ_DATA), FILE_SHARE_ALL, as: "any".
+    const regular = statWindowsEntry(
+      {
+        openEntry(_root, _name, options) {
+          openedOpts.push(options);
+          return { status: 0, handle: 101n };
+        },
+        readInfo() {
+          return { attributes: 0x20, device: "42", links: 1, identity: "42:999", size: 128 };
+        },
+        fileType() {
+          return 1; // FILE_TYPE_DISK
+        },
+        close(handle) {
+          closed.push(handle);
+        },
+      },
+      1n,
+      "herdr-core.own",
+    );
+    expect(regular).toEqual({ identity: "42:999", device: "42", links: 1, file: true, size: 128 });
+    expect(openedOpts).toEqual([{ access: 0x10_0080, share: 0x7, as: "any", create: false }]);
+    expect((openedOpts[0]!.access & 0x1) === 0).toBe(true); // FILE_READ_DATA must not be requested
+    expect((openedOpts[0]!.access & 0x2) === 0).toBe(true); // FILE_WRITE_DATA must not be requested
+    expect(closed).toEqual([101n]);
+
+    // Reparse point (symlink / junction / AF_UNIX socket): returns file: false even without a file index.
+    const reparse = statWindowsEntry(
+      {
+        openEntry: () => ({ status: 0, handle: 102n }),
+        readInfo: () => ({ attributes: 0x400, device: "42", links: 1, identity: null, size: 0 }),
+        fileType: () => 1,
+        close: (handle) => { closed.push(handle); },
+      },
+      1n,
+      "owner.sock",
+    );
+    expect(reparse).toEqual({ identity: "", device: "42", links: 1, file: false, size: 0 });
+    expect(closed.at(-1)).toBe(102n);
+
+    // Non-disk entry (named pipe): returns file: false.
+    const pipe = statWindowsEntry(
+      {
+        openEntry: () => ({ status: 0, handle: 103n }),
+        readInfo: () => ({ attributes: 0x80, device: "0", links: 1, identity: null, size: 0 }),
+        fileType: () => 3, // FILE_TYPE_PIPE
+        close: (handle) => { closed.push(handle); },
+      },
+      1n,
+      "pipe-entry",
+    );
+    expect(pipe).toEqual({ identity: "", device: "0", links: 1, file: false, size: 0 });
+    expect(closed.at(-1)).toBe(103n);
+
+    // Missing and delete-pending entries return null without throwing.
+    for (const status of [0xc000_0034 | 0, 0xc000_003a | 0, 0xc000_0056 | 0]) {
+      const missing = statWindowsEntry(
+        {
+          openEntry: () => ({ status, handle: 0n }),
+          readInfo: () => { throw new Error("should not read info"); },
+          fileType: () => 1,
+          close: (handle) => { closed.push(handle); },
+        },
+        1n,
+        "gone.tmp",
+      );
+      expect(missing).toBeNull();
+    }
+
+    // Permission / I/O errors still throw (fail closed).
+    expect(() =>
+      statWindowsEntry(
+        {
+          openEntry: () => ({ status: 0xc000_0022 | 0, handle: 0n }),
+          readInfo: () => { throw new Error("should not read info"); },
+          fileType: () => 1,
+          close: () => {},
+        },
+        1n,
+        "denied.lock",
+      ),
+    ).toThrow("0xc0000022");
+
+    // Disk regular file without a file index throws and still closes the handle.
+    expect(() =>
+      statWindowsEntry(
+        {
+          openEntry: () => ({ status: 0, handle: 104n }),
+          readInfo: () => ({ attributes: 0x20, device: "42", links: 1, identity: null, size: 5 }),
+          fileType: () => 1,
+          close: (handle) => { closed.push(handle); },
+        },
+        1n,
+        "no-index.txt",
+      ),
+    ).toThrow("no file index");
+    expect(closed.at(-1)).toBe(104n);
+  });
+
+  it("stats regular files, directories, symlinks, and missing entries via native Held.statEntry", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "held-open-stat-entry-")));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(join(dir, "sub"));
+    writeFileSync(join(dir, "note.txt"), "hello world");
+    symlinkSync(join(dir, "note.txt"), join(dir, "link.txt"));
+
+    const heldDir = openHeldDirectory(dir);
+    try {
+      const heldFile = heldDir.open("note.txt", "file");
+      try {
+        const expected = heldFile.stat();
+        expect(heldDir.statEntry("note.txt")).toEqual(expected);
+      } finally {
+        heldFile.close();
+      }
+
+      const subStat = heldDir.statEntry("sub");
+      expect(subStat).not.toBeNull();
+      expect(subStat?.file).toBe(false);
+
+      const linkStat = heldDir.statEntry("link.txt");
+      expect(linkStat).not.toBeNull();
+      expect(linkStat?.file).toBe(false);
+
+      expect(heldDir.statEntry("does-not-exist.txt")).toBeNull();
+      expect(() => heldDir.statEntry("../escape")).toThrow("not an entry name");
+
+      if (process.platform === "win32") {
+        const release = holdInFolder(dir, "herdr-core.own", "exclusive");
+        try {
+          const lockedStat = heldDir.statEntry("herdr-core.own");
+          expect(lockedStat).not.toBeNull();
+          expect(lockedStat?.file).toBe(true);
+          expect(lockedStat?.identity.length).toBeGreaterThan(0);
+        } finally {
+          release();
+        }
       }
     } finally {
       heldDir.close();

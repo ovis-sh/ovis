@@ -17,6 +17,7 @@ import {
   DEFAULT_MAX_SCOPED_FILE_BYTES,
   ScopedFileError,
   ScopedRootRegistry,
+  collectStateFileIdentities,
   openRelativeFromHeld,
   scopedFileAccessAllowed,
   scopedRead,
@@ -89,13 +90,18 @@ function wrapHeld(
   hooks: {
     onClose?: () => void;
     overrideStat?: (raw: ReturnType<Held["stat"]>) => ReturnType<Held["stat"]>;
+    overrideStatEntry?: (name: string, fallback: () => ReturnType<Held["statEntry"]>) => ReturnType<Held["statEntry"]>;
     wrapChild?: (name: string, as: "directory" | "file", child: Held) => Held;
+    onOpen?: (name: string, as: "directory" | "file") => void;
   } = {},
 ): Held {
   return {
     stat() {
       const raw = inner.stat();
       return hooks.overrideStat ? hooks.overrideStat(raw) : raw;
+    },
+    statEntry(name: string) {
+      return hooks.overrideStatEntry ? hooks.overrideStatEntry(name, () => inner.statEntry(name)) : inner.statEntry(name);
     },
     path() {
       return inner.path();
@@ -104,6 +110,7 @@ function wrapHeld(
       return inner.isAt(path);
     },
     open(name: string, as: "directory" | "file") {
+      hooks.onOpen?.(name, as);
       const child = inner.open(name, as);
       return hooks.wrapChild ? hooks.wrapChild(name, as, child) : child;
     },
@@ -509,19 +516,34 @@ describe("scoped workspace file opener", () => {
     await expect(identityRegistry.acquire("ws-aliased-ino")).rejects.toMatchObject({ status: 403, code: "forbidden_root" });
   });
 
-  it("fails closed when the Ovis state folder cannot be inspected completely (unreadable dir or sanity bound exceeded)", async () => {
+  it("ignores deep runtime/cache subdirs inside stateDir while failing closed when stateDir itself is unreadable or exceeds the top-level bound", async () => {
     const base = tempDir("ovis-scoped-state-failclosed-");
     const stateDir = join(base, "state");
-    const stateNested = join(stateDir, "locked");
+    const deepRuntimeDir = join(stateDir, "releases", "r1", "a", "b", "c", "d", "e", "f");
     const homeDir = join(base, "home");
     const wsDir = join(base, "ws");
-    for (const dir of [stateDir, stateNested, homeDir, wsDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    for (const dir of [stateDir, deepRuntimeDir, homeDir, wsDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileSync(join(wsDir, "hello.txt"), "hello");
     writeFileSync(join(stateDir, "a.json"), "{}");
     writeFileSync(join(stateDir, "b.json"), "{}");
     writeFileSync(join(stateDir, "c.json"), "{}");
+    writeFileSync(join(deepRuntimeDir, "runtime.bin"), "runtime-payload");
 
-    // 1. Sanity bound exceeded must fail closed (503 state_guard_unavailable), never silently truncate.
+    // 1. Deep (>5 levels) runtime/cache subdirectory inside stateDir does NOT cause a false 503.
+    const normalRegistry = new ScopedRootRegistry({
+      stateDir,
+      homeDir,
+      snapshot: async () => makeSnapshot([{ id: "ws-1", folder: wsDir }]),
+    });
+    cleanups.push(() => normalRegistry.stop());
+    const normalLease = await normalRegistry.acquire("ws-1");
+    try {
+      expect(Buffer.from(scopedRead(normalLease, "hello.txt").bytes).toString("utf8")).toBe("hello");
+    } finally {
+      normalLease.release();
+    }
+
+    // 2. Top-level sanity bound exceeded must fail closed (503 state_guard_unavailable), never silently truncate.
     const boundedRegistry = new ScopedRootRegistry({
       stateDir,
       homeDir,
@@ -544,12 +566,12 @@ describe("scoped workspace file opener", () => {
       boundedLease.release();
     }
 
-    // 2. Unreadable state subdirectory (chmod 0o000 on POSIX, non-root) must fail closed (503 state_guard_unavailable).
+    // 3. Unreadable stateDir itself (chmod 0o000 on POSIX, non-root) must fail closed (503 state_guard_unavailable).
     if (process.platform !== "win32" && process.getuid?.() !== 0) {
-      chmodSync(stateNested, 0o000);
+      chmodSync(stateDir, 0o000);
       cleanups.push(() => {
         try {
-          chmodSync(stateNested, 0o700);
+          chmodSync(stateDir, 0o700);
         } catch {
           // ignore
         }
@@ -869,7 +891,8 @@ describe("scoped workspace file opener", () => {
     // Prime all three workspace handles via scoped stat.
     for (const id of ["ws-1", "ws-2", "ws-other"]) {
       const res = await fetch(`http://127.0.0.1:${server.port}/api/fs/scoped/stat?workspace_id=${id}&rel_path=a.txt`, { headers });
-      expect(res.status).toBe(200);
+      const body = await res.text();
+      expect({ status: res.status, body }).toMatchObject({ status: 200 });
     }
     expect(server.context.services.scopedRoots.size).toBe(3);
 
@@ -1062,8 +1085,8 @@ describe("scoped workspace file opener", () => {
     snapTarget = "A";
     for (const headers of [ownerHeaders, watchHeaders]) {
       const statRes = await fetch(`http://127.0.0.1:${serverA.port}/api/fs/scoped/stat?workspace_id=ws-a&rel_path=index.html`, { headers });
-      expect(statRes.status).toBe(200);
       const statRaw = await statRes.text();
+      expect({ status: statRes.status, body: statRaw }).toMatchObject({ status: 200 });
       assertNoAbsolutePath(statRaw);
       const statBody = JSON.parse(statRaw) as ScopedFileStat;
       expect(statBody).toEqual({
@@ -1074,14 +1097,15 @@ describe("scoped workspace file opener", () => {
       });
 
       const fileRes = await fetch(`http://127.0.0.1:${serverA.port}/api/fs/scoped/file?workspace_id=ws-a&rel_path=index.html`, { headers });
-      expect(fileRes.status).toBe(200);
+      const fileRaw = await fileRes.text();
+      expect({ status: fileRes.status, body: fileRaw }).toMatchObject({ status: 200 });
       expect(fileRes.headers.get("cache-control")).toBe("no-store");
       expect(fileRes.headers.get("x-content-type-options")).toBe("nosniff");
       expect(fileRes.headers.get("content-disposition")).toBe("attachment");
       expect(fileRes.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
       expect(fileRes.headers.get("x-ovis-truncated")).toBe("0");
       expect(fileRes.headers.get("x-ovis-file-size")).toBe(String(statBody.size));
-      expect(await fileRes.text()).toBe("<script>alert(2)</script>\n");
+      expect(fileRaw).toBe("<script>alert(2)</script>\n");
     }
 
     // Watch device is STILL refused on legacy file and diff routes.
@@ -1134,8 +1158,8 @@ describe("scoped workspace file opener", () => {
       const statRes = await fetch(`http://127.0.0.1:${serverA.port}/api/machines/pc-b/fs/scoped/stat?workspace_id=ws-b&rel_path=remote.txt`, {
         headers: { ...headers, origin: `http://127.0.0.1:${serverA.port}` },
       });
-      expect(statRes.status).toBe(200);
       const statRaw = await statRes.text();
+      expect({ status: statRes.status, body: statRaw }).toMatchObject({ status: 200 });
       assertNoAbsolutePath(statRaw);
       expect(JSON.parse(statRaw)).toEqual({
         workspaceId: "ws-b",
@@ -1148,11 +1172,12 @@ describe("scoped workspace file opener", () => {
       const fileRes = await fetch(`http://127.0.0.1:${serverA.port}/api/machines/pc-b/fs/scoped/file?workspace_id=ws-b&rel_path=remote.txt&offset=5&max_bytes=4`, {
         headers: { ...headers, origin: `http://127.0.0.1:${serverA.port}` },
       });
-      expect(fileRes.status).toBe(200);
+      const fileRaw = await fileRes.text();
+      expect({ status: fileRes.status, body: fileRaw }).toMatchObject({ status: 200 });
       expect(fileRes.headers.get("content-disposition")).toBe("attachment");
       expect(fileRes.headers.get("x-ovis-offset")).toBe("5");
       expect(fileRes.headers.get("x-ovis-truncated")).toBe("1");
-      expect(await fileRes.text()).toBe("pc-b");
+      expect(fileRaw).toBe("pc-b");
       expect(forwardedToB.at(-1)).toBe("/api/fs/scoped/file?workspace_id=ws-b&rel_path=remote.txt&offset=5&max_bytes=4");
     }
 
@@ -1282,5 +1307,72 @@ describe("scoped workspace file opener", () => {
     } finally {
       lease.release();
     }
+  });
+
+  it("scanWindowsTopLevel inspects top-level state files via metadata-only statEntry without FILE_READ_DATA or subdir recursion, skips non-files, and fails closed on genuine errors", () => {
+    const base = tempDir("ovis-scoped-win-walk-");
+    const stateDir = join(base, "state");
+    const deepRuntimeDir = join(stateDir, "releases", "r1", "a", "b", "c", "d", "e", "f");
+    mkdirSync(deepRuntimeDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(stateDir, "herdr-core.own"), "");
+    writeFileSync(join(stateDir, "devices.json"), "{}");
+    writeFileSync(join(stateDir, "reparse.sock"), "");
+    writeFileSync(join(stateDir, "vanished.tmp"), "");
+    writeFileSync(join(deepRuntimeDir, "runtime.bin"), "runtime-payload");
+
+    const statEntryCalls: string[] = [];
+    const openCalls: Array<{ name: string; as: string }> = [];
+    let failOnEntry: string | null = null;
+
+    const wrapStateDir = (held: Held): Held =>
+      wrapHeld(held, {
+        onOpen(name, as) {
+          openCalls.push({ name, as });
+          throw new Error(`NtCreateFile refused ${name}: 0xc0000043`);
+        },
+        overrideStatEntry(name, fallback) {
+          statEntryCalls.push(name);
+          if (failOnEntry === name) {
+            throw new Error(`NtCreateFile refused ${name}: 0xc0000022`);
+          }
+          if (name === "reparse.sock") {
+            return { identity: "0:0", device: "0", links: 1, file: false, size: 0 };
+          }
+          if (name === "vanished.tmp") {
+            return null;
+          }
+          return fallback();
+        },
+      });
+
+    const openStateDir = (dirPath: string): Held => wrapStateDir(openHeldDirectory(dirPath));
+
+    const ids = collectStateFileIdentities([stateDir], "win32", 16_384, openStateDir);
+    expect(openCalls).toEqual([]);
+    expect(statEntryCalls).toContain("herdr-core.own");
+    expect(statEntryCalls).toContain("devices.json");
+    expect(statEntryCalls).not.toContain("runtime.bin");
+
+    // Top-level regular state files (including held lock files) are recorded; reparse/vanished entries are skipped cleanly.
+    const rootHeld = openHeldDirectory(stateDir);
+    try {
+      expect(ids.has(rootHeld.statEntry("herdr-core.own")!.identity)).toBe(true);
+      expect(ids.has(rootHeld.statEntry("devices.json")!.identity)).toBe(true);
+      expect(ids.has("0:0")).toBe(false);
+    } finally {
+      rootHeld.close();
+    }
+
+    // Genuine permission/I/O error on a top-level state file still fails closed (503 state_guard_unavailable).
+    failOnEntry = "devices.json";
+    let caught: unknown;
+    try {
+      collectStateFileIdentities([stateDir], "win32", 16_384, openStateDir);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ScopedFileError);
+    expect((caught as ScopedFileError).status).toBe(503);
+    expect((caught as ScopedFileError).code).toBe("state_guard_unavailable");
   });
 });

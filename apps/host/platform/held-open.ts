@@ -11,7 +11,7 @@
  * held handle as its root directory and GetFinalPathNameByHandleW, all through bun:ffi. fcntl(F_GETPATH)
  * is variadic, which arm64 passes on the stack where a fixed FFI signature does not put it, so it is not used.
  */
-import { closeSync, constants, fstatSync, openSync, readlinkSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readlinkSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 
@@ -25,6 +25,12 @@ export interface HeldStat {
 
 export interface Held {
   stat(): HeldStat;
+  /**
+   * Metadata-only stat of entry `name` inside this held directory without following a link or
+   * reparse point and without requesting data read access (Windows `FILE_READ_ATTRIBUTES`, POSIX
+   * `lstat`). Returns `null` when the entry does not exist.
+   */
+  statEntry(name: string): HeldStat | null;
   path(): string | null;
   /**
    * Whether the held object is the one `path` names now: no link or other directory stands between.
@@ -74,6 +80,19 @@ abstract class DescriptorHeld implements Held {
       size: Number(stat.size),
     };
   }
+  statEntry(name: string): HeldStat | null {
+    const base = this.path();
+    if (base === null) throw new Error("held directory path unavailable");
+    const stat = lstatSync(join(base, entryName(name)), { bigint: true, throwIfNoEntry: false });
+    if (stat === undefined) return null;
+    return {
+      identity: `${stat.dev}:${stat.ino}`,
+      device: String(stat.dev),
+      links: Number(stat.nlink),
+      file: stat.isFile(),
+      size: Number(stat.size),
+    };
+  }
   read(buffer: Buffer, offset: number, length: number, position: number): number {
     return readSync(this.fd, buffer, offset, length, position);
   }
@@ -87,6 +106,17 @@ class LinuxHeld extends DescriptorHeld {
   }
   open(name: string, as: "directory" | "file"): Held {
     return new LinuxHeld(openSync(`/proc/self/fd/${this.fd}/${entryName(name)}`, as === "directory" ? DIRECTORY_FLAGS : FILE_FLAGS));
+  }
+  override statEntry(name: string): HeldStat | null {
+    const stat = lstatSync(`/proc/self/fd/${this.fd}/${entryName(name)}`, { bigint: true, throwIfNoEntry: false });
+    if (stat === undefined) return null;
+    return {
+      identity: `${stat.dev}:${stat.ino}`,
+      device: String(stat.dev),
+      links: Number(stat.nlink),
+      file: stat.isFile(),
+      size: Number(stat.size),
+    };
   }
 }
 
@@ -144,6 +174,9 @@ const FILE_ATTRIBUTE_DIRECTORY = 0x10, FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
 const FILE_TYPE_DISK = 1;
 const INVALID_HANDLE_VALUE = -1n;
 const ERROR_HANDLE_EOF = 38;
+const STATUS_OBJECT_NAME_NOT_FOUND = 0xc000_0034;
+const STATUS_OBJECT_PATH_NOT_FOUND = 0xc000_003a;
+const STATUS_DELETE_PENDING = 0xc000_0056;
 /** GetFinalPathNameByHandleW's room, in UTF-16 units: the longest path Windows has. */
 const FINAL_PATH_UNITS = 32_768;
 
@@ -166,12 +199,11 @@ const windowsApi = () => windows ??= { kernel: openKernel(), ntdll: openNtdll() 
 
 const FILE_OPEN_IF = 3;
 
-/**
- * Opens the entry `name` of the directory `root` is a handle on, by NtCreateFile relative to that handle, so no path is
- * looked up again and nothing put in the directory's place since reaches it; never through a reparse point (the entry
- * itself is opened, which a caller checks), a file made where there is none when `create` says so. Returns the handle.
- */
-export function openUnderWindowsDirectory(root: bigint, name: string, { access, share, as, create }: { access: number; share: number; as: "directory" | "file"; create: boolean }): bigint {
+function openUnderWindowsDirectoryRaw(
+  root: bigint,
+  name: string,
+  { access, share, as, create }: { access: number; share: number; as: "directory" | "file" | "any"; create: boolean },
+): { status: number; handle: bigint } {
   const units = Buffer.from(entryName(name), "utf16le");
   // one allocation, passed to the call itself, holds the structures and the name they point into:
   // a pointer written into a buffer keeps nothing alive, so a separate name could be collected first
@@ -188,13 +220,26 @@ export function openUnderWindowsDirectory(root: bigint, name: string, { access, 
   attributes.writeUInt16LE(units.byteLength, OBJECT_ATTRIBUTES_SIZE + 2);
   attributes.writeBigUInt64LE(base + BigInt(OBJECT_ATTRIBUTES_SIZE + UNICODE_STRING_SIZE), OBJECT_ATTRIBUTES_SIZE + 8);
   const opened = Buffer.alloc(8), status = Buffer.alloc(16);
-  const directory = as === "directory";
+  const typeOption = as === "directory" ? FILE_DIRECTORY_FILE : as === "file" ? FILE_NON_DIRECTORY_FILE : 0;
   const result = windowsApi().ntdll.NtCreateFile(opened, access, attributes, status, null, 0, share, create ? FILE_OPEN_IF : FILE_OPEN,
-    (directory ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE) | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT, null, 0);
-  const handle = opened.readBigInt64LE(0);
-  if (result !== 0) {
-    if (handle !== 0n) windowsApi().kernel.CloseHandle(handle);
-    throw new Error(`NtCreateFile refused ${name}: 0x${(result >>> 0).toString(16)}`);
+    typeOption | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT, null, 0);
+  return { status: result, handle: opened.readBigInt64LE(0) };
+}
+
+/**
+ * Opens the entry `name` of the directory `root` is a handle on, by NtCreateFile relative to that handle, so no path is
+ * looked up again and nothing put in the directory's place since reaches it; never through a reparse point (the entry
+ * itself is opened, which a caller checks), a file made where there is none when `create` says so. Returns the handle.
+ */
+export function openUnderWindowsDirectory(
+  root: bigint,
+  name: string,
+  options: { access: number; share: number; as: "directory" | "file" | "any"; create: boolean },
+): bigint {
+  const { status, handle } = openUnderWindowsDirectoryRaw(root, name, options);
+  if (status !== 0) {
+    if (handle !== 0n && handle !== INVALID_HANDLE_VALUE) windowsApi().kernel.CloseHandle(handle);
+    throw new Error(`NtCreateFile refused ${name}: 0x${(status >>> 0).toString(16)}`);
   }
   return handle;
 }
@@ -284,6 +329,63 @@ export function readWindowsHandle(
   return got.readUInt32LE(0);
 }
 
+export interface WindowsStatEntryCalls {
+  openEntry(
+    root: bigint,
+    name: string,
+    options: { access: number; share: number; as: "directory" | "file" | "any"; create: boolean },
+  ): { status: number; handle: bigint };
+  readInfo(handle: bigint): { attributes: number; device: string; links: number; identity: string | null; size: number };
+  fileType(handle: bigint): number;
+  close(handle: bigint): void;
+}
+
+/**
+ * Metadata-only stat of `name` under a held Windows directory handle (`FILE_READ_ATTRIBUTES | SYNCHRONIZE`,
+ * never `FILE_READ_DATA`, with `FILE_OPEN_REPARSE_POINT` and no directory/non-directory filter). Because no
+ * data or delete access is requested, Windows does not check sharing modes, so exclusively locked files (such
+ * as Ovis's state-folder lock files) can be inspected without `STATUS_SHARING_VIOLATION` (`0xc0000043`).
+ * Returns `null` when the entry does not exist or is delete-pending; reparse points, directories, and
+ * non-disk handles return `file: false`.
+ */
+export function statWindowsEntry(calls: WindowsStatEntryCalls, root: bigint, name: string): HeldStat | null {
+  const checkedName = entryName(name);
+  const { status, handle } = calls.openEntry(root, checkedName, {
+    access: FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+    share: FILE_SHARE_ALL,
+    as: "any",
+    create: false,
+  });
+  if (status !== 0) {
+    if (handle !== 0n && handle !== INVALID_HANDLE_VALUE) calls.close(handle);
+    const ntstatus = status >>> 0;
+    if (
+      ntstatus === STATUS_OBJECT_NAME_NOT_FOUND ||
+      ntstatus === STATUS_OBJECT_PATH_NOT_FOUND ||
+      ntstatus === STATUS_DELETE_PENDING
+    ) {
+      return null;
+    }
+    throw new Error(`NtCreateFile refused ${checkedName}: 0x${ntstatus.toString(16)}`);
+  }
+  try {
+    const { attributes, device, links, identity, size } = calls.readInfo(handle);
+    const isReparse = (attributes & FILE_ATTRIBUTE_REPARSE_POINT) !== 0;
+    const isDir = (attributes & FILE_ATTRIBUTE_DIRECTORY) !== 0;
+    const isDisk = calls.fileType(handle) === FILE_TYPE_DISK;
+    const file = !isDir && !isReparse && isDisk;
+    if (identity === null) {
+      if (isReparse || (!isDir && !isDisk)) {
+        return { identity: "", device, links, file: false, size };
+      }
+      throw new Error("no file index");
+    }
+    return { identity, device, links, file, size };
+  } finally {
+    calls.close(handle);
+  }
+}
+
 /**
  * Windows: a handle opened on the link itself (FILE_FLAG_OPEN_REPARSE_POINT, FILE_OPEN_REPARSE_POINT),
  * refused when it is one (a junction, a symbolic link, any reparse point); an entry is opened by
@@ -316,6 +418,19 @@ class WindowsHeld implements Held {
     if (identity === null) throw new Error("no file index");
     const file = (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) === 0 && windowsApi().kernel.GetFileType(this.handle) === FILE_TYPE_DISK;
     return { identity, device, links, file, size };
+  }
+
+  statEntry(name: string): HeldStat | null {
+    return statWindowsEntry(
+      {
+        openEntry: openUnderWindowsDirectoryRaw,
+        readInfo: handleInformation,
+        fileType: (handle) => windowsApi().kernel.GetFileType(handle),
+        close: (handle) => { windowsApi().kernel.CloseHandle(handle); },
+      },
+      this.handle,
+      name,
+    );
   }
 
   path(): string | null {

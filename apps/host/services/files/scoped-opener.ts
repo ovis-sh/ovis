@@ -33,7 +33,6 @@ export const MAX_SCOPED_ROOT_HANDLES = 64;
 const MAX_REL_PATH_BYTES = 4_096;
 const MAX_REL_PATH_SEGMENTS = 128;
 const READ_CHUNK_BYTES = 64 * 1024;
-const DEFAULT_STATE_WALK_MAX_DEPTH = 16;
 const DEFAULT_STATE_WALK_MAX_ENTRIES = 16_384;
 
 export interface ScopedWorkspaceSnapshot {
@@ -276,7 +275,7 @@ function isNotFoundError(error: unknown): boolean {
   const err = error as NodeJS.ErrnoException | undefined;
   if (err?.code === "ENOENT") return true;
   const message = err?.message ?? "";
-  return /0xc0000034|0xc000003a/i.test(message);
+  return /0xc0000034|0xc000003a|0xc0000056/i.test(message);
 }
 
 /**
@@ -387,16 +386,22 @@ function collectDirectoryIdentities(dirs: readonly string[], platform: NodeJS.Pl
 }
 
 /**
- * Defense-in-depth scan of Ovis state folders collecting every regular file's `(dev, ino)`
- * identity. Fails CLOSED (`503 state_guard_unavailable`) if any existing state directory cannot be
- * read completely (I/O error, permission error, or sanity depth/entry bound exceeded); only
+ * Defense-in-depth scan of Ovis state folders collecting top-level regular files' `(dev, ino)`
+ * identities directly inside each `stateDir` (depth 0, where `devices.json`, identity, token,
+ * account, relay, and machine files live). Never recurses into subdirectories (releases, runtimes,
+ * logs, caches): hardlinks at any depth are already refused by construction (`leafStat.links > 1`),
+ * mount crossings are refused by `entryStat.device !== rootStat.device`, and protected directory
+ * subtrees are refused by `isForbiddenRoot` and intermediate directory identity checks.
+ *
+ * Fails CLOSED (`503 state_guard_unavailable`) if any existing state directory cannot be opened or
+ * read completely (I/O error, permission error, or top-level entry sanity bound exceeded); only
  * missing paths (`ENOENT`) are skipped.
  */
-function collectStateFileIdentities(
+export function collectStateFileIdentities(
   stateDirs: readonly string[],
   platform: NodeJS.Platform,
-  maxDepth: number,
   maxEntries: number,
+  openDirectory: (path: string) => Held = openHeldDirectory,
 ): Set<string> {
   const ids = new Set<string>();
   const visitedDirs = new Set<string>();
@@ -404,20 +409,16 @@ function collectStateFileIdentities(
 
   const failGuard = (reason: string): ScopedFileError => new ScopedFileError(503, "state_guard_unavailable", reason);
 
-  const walkPosix = (dir: string, depth: number): void => {
-    if (depth > maxDepth) {
-      throw failGuard("Protected Ovis state directory exceeded maximum verification depth.");
-    }
+  const scanPosixTopLevel = (dir: string): void => {
     let dirStat;
     try {
       dirStat = lstatSync(dir, { bigint: true });
     } catch (error) {
-      if (depth > 0 && isNotFoundError(error)) return;
+      if (isNotFoundError(error)) return;
       throw failGuard("Protected Ovis state directory could not be inspected.");
     }
     if (!dirStat.isDirectory()) {
-      if (depth === 0) throw failGuard("Protected Ovis state path is not a directory.");
-      return;
+      throw failGuard("Protected Ovis state path is not a directory.");
     }
     const dirId = `${dirStat.dev}:${dirStat.ino}`;
     if (visitedDirs.has(dirId)) return;
@@ -426,8 +427,7 @@ function collectStateFileIdentities(
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
-    } catch (error) {
-      if (depth > 0 && isNotFoundError(error)) return;
+    } catch {
       throw failGuard("Protected Ovis state directory could not be read completely.");
     }
     for (const entry of entries) {
@@ -435,26 +435,19 @@ function collectStateFileIdentities(
       if (seen > maxEntries) {
         throw failGuard("Protected Ovis state directory exceeded maximum verification entry count.");
       }
-      if (entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink() || !entry.isFile()) continue;
       const full = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walkPosix(full, depth + 1);
-      } else if (entry.isFile()) {
-        try {
-          const st = lstatSync(full, { bigint: true });
-          if (st.isFile()) ids.add(`${st.dev}:${st.ino}`);
-        } catch (error) {
-          if (isNotFoundError(error)) continue;
-          throw failGuard("Protected Ovis state file could not be verified.");
-        }
+      try {
+        const st = lstatSync(full, { bigint: true });
+        if (st.isFile()) ids.add(`${st.dev}:${st.ino}`);
+      } catch (error) {
+        if (isNotFoundError(error)) continue;
+        throw failGuard("Protected Ovis state file could not be verified.");
       }
     }
   };
 
-  const walkWindows = (dirHeld: Held, dirPath: string, depth: number): void => {
-    if (depth > maxDepth) {
-      throw failGuard("Protected Ovis state directory exceeded maximum verification depth.");
-    }
+  const scanWindowsTopLevel = (dirHeld: Held, dirPath: string): void => {
     let dirId: string;
     try {
       dirId = dirHeld.stat().identity;
@@ -467,8 +460,7 @@ function collectStateFileIdentities(
     let entries;
     try {
       entries = readdirSync(dirPath, { withFileTypes: true });
-    } catch (error) {
-      if (depth > 0 && isNotFoundError(error)) return;
+    } catch {
       throw failGuard("Protected Ovis state directory could not be read completely.");
     }
     for (const entry of entries) {
@@ -476,31 +468,13 @@ function collectStateFileIdentities(
       if (seen > maxEntries) {
         throw failGuard("Protected Ovis state directory exceeded maximum verification entry count.");
       }
-      if (entry.isSymbolicLink()) continue;
-      if (entry.isDirectory()) {
-        let child: Held | null = null;
-        try {
-          child = dirHeld.open(entry.name, "directory");
-          walkWindows(child, join(dirPath, entry.name), depth + 1);
-        } catch (error) {
-          if (error instanceof ScopedFileError) throw error;
-          if (isNotFoundError(error) || /not a plain entry/i.test(String(error))) continue;
-          throw failGuard("Protected Ovis state subdirectory could not be inspected.");
-        } finally {
-          child?.close();
-        }
-      } else if (entry.isFile()) {
-        let child: Held | null = null;
-        try {
-          child = dirHeld.open(entry.name, "file");
-          const st = child.stat();
-          if (st.file) ids.add(st.identity);
-        } catch (error) {
-          if (isNotFoundError(error) || /not a plain entry/i.test(String(error))) continue;
-          throw failGuard("Protected Ovis state file could not be verified.");
-        } finally {
-          child?.close();
-        }
+      if (entry.isSymbolicLink() || !entry.isFile()) continue;
+      try {
+        const st = dirHeld.statEntry(entry.name);
+        if (st !== null && st.file) ids.add(st.identity);
+      } catch (error) {
+        if (isNotFoundError(error) || /not a plain entry/i.test(String(error))) continue;
+        throw failGuard("Protected Ovis state file could not be verified.");
       }
     }
   };
@@ -517,8 +491,8 @@ function collectStateFileIdentities(
     if (platform === "win32") {
       let held: Held | null = null;
       try {
-        held = openHeldDirectory(realState);
-        walkWindows(held, realState, 0);
+        held = openDirectory(realState);
+        scanWindowsTopLevel(held, realState);
       } catch (error) {
         if (error instanceof ScopedFileError) throw error;
         if (isNotFoundError(error)) continue;
@@ -527,7 +501,7 @@ function collectStateFileIdentities(
         held?.close();
       }
     } else {
-      walkPosix(realState, 0);
+      scanPosixTopLevel(realState);
     }
   }
   return ids;
@@ -544,7 +518,6 @@ export interface BoundScopedRoot {
   readonly stateDirs: readonly string[];
   readonly excludedDirs: readonly string[];
   readonly platform: NodeJS.Platform;
-  readonly stateWalkMaxDepth: number;
   readonly stateWalkMaxEntries: number;
 }
 
@@ -578,9 +551,7 @@ export interface ScopedRootRegistryOptions {
   readonly maxHandles?: number;
   /** Test seam to wrap or instrument directory handle opens. Defaults to `openHeldDirectory`. */
   readonly openDirectory?: (path: string) => Held;
-  /** Test/safety seam for maximum state-directory walk depth before failing closed. */
-  readonly stateWalkMaxDepth?: number;
-  /** Test/safety seam for maximum state-directory entries walked before failing closed. */
+  /** Test/safety seam for maximum top-level state-directory entries walked before failing closed. */
   readonly stateWalkMaxEntries?: number;
 }
 
@@ -601,7 +572,6 @@ export class ScopedRootRegistry {
   private readonly snapshot: () => Promise<ScopedWorkspaceSnapshot>;
   private readonly maxHandles: number;
   private readonly openDirectory: (path: string) => Held;
-  private readonly stateWalkMaxDepth: number;
   private readonly stateWalkMaxEntries: number;
   private stopped = false;
   private generation = 0;
@@ -612,7 +582,6 @@ export class ScopedRootRegistry {
     this.snapshot = options.snapshot ?? (() => sessionSnapshot());
     this.maxHandles = Math.max(1, options.maxHandles ?? MAX_SCOPED_ROOT_HANDLES);
     this.openDirectory = options.openDirectory ?? openHeldDirectory;
-    this.stateWalkMaxDepth = Math.max(1, options.stateWalkMaxDepth ?? DEFAULT_STATE_WALK_MAX_DEPTH);
     this.stateWalkMaxEntries = Math.max(1, options.stateWalkMaxEntries ?? DEFAULT_STATE_WALK_MAX_ENTRIES);
 
     const home = options.homeDir ?? userHome();
@@ -823,7 +792,6 @@ export class ScopedRootRegistry {
       stateDirs: this.stateDirs,
       excludedDirs: this.excludedDirs,
       platform: this.platform,
-      stateWalkMaxDepth: this.stateWalkMaxDepth,
       stateWalkMaxEntries: this.stateWalkMaxEntries,
       release: () => {
         if (released) return;
@@ -1034,11 +1002,10 @@ export function openRelativeFromHeld(root: BoundScopedRoot, relPath: string): Op
       throw new ScopedFileError(409, "root_unavailable", "The workspace root is no longer available.");
     }
 
-    // Fail-closed defense-in-depth state-folder identity check.
+    // Fail-closed defense-in-depth top-level state-folder identity check.
     const stateIdentities = collectStateFileIdentities(
       root.stateDirs,
       root.platform,
-      root.stateWalkMaxDepth,
       root.stateWalkMaxEntries,
     );
     if (stateIdentities.has(leafStat.identity)) {
