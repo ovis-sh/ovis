@@ -198,12 +198,14 @@ export function stoppable(descriptor: Pick<BridgeDescriptor, "birth">, kind: Rem
  * on that handle: on Linux a pidfd, by the server of the bundle just installed (`remote --stop-pinned`,
  * platform/pinned-stop.ts); on Windows a process handle. A process that took the pid is never signalled. True once that
  * bridge is gone (stopped now, or already ended); false for a registration that is not `stoppable`, or another process at
- * its pid. On Windows, where the bridge cannot withdraw its own registration, the files naming that pid go too.
+ * its pid, and for one read from the folder older releases used, which this app only reads: a process known from there
+ * alone is never stopped from here, nor anything in that folder removed. On Windows, where the bridge cannot withdraw its
+ * own registration, the files in ~\.ovis\bridges naming that pid go too.
  */
 export async function stopRegisteredBridge(ssh: SshConnection, kind: RemoteHost["kind"], descriptor: BridgeDescriptor, platform: string): Promise<boolean> {
   const { pid } = descriptor;
   const birth = pinnedBirth(descriptor, kind);
-  if (!Number.isSafeInteger(pid) || pid <= 0 || !birth || !stoppable(descriptor, kind, platform)) return false;
+  if (descriptor.legacy || !Number.isSafeInteger(pid) || pid <= 0 || !birth || !stoppable(descriptor, kind, platform)) return false;
   if (kind === "posix") {
     const said = await ssh.run(`"$HOME/${BUNDLE_DIR}/ovis-server" remote --stop-pinned ${pid} ${shellQuote(birth.value)}`);
     return said.trim() === "gone" || said.trim() === "stopped";
@@ -232,7 +234,7 @@ export async function stopRegisteredBridge(ssh: SshConnection, kind: RemoteHost[
     "}",
     "'@",
     `$said = [OvisPinnedStop]::Stop(${pid}, ${birth.value})`,
-    `if ($said -ne 'another' -and (Test-Path -LiteralPath "${descriptor.legacy ? WINDOWS_REGISTRY : WINDOWS_BRIDGES}")) { Get-ChildItem -LiteralPath "${descriptor.legacy ? WINDOWS_REGISTRY : WINDOWS_BRIDGES}" -Filter *.json | ForEach-Object { try { if ((Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).pid -eq ${pid}) { Remove-Item -LiteralPath $_.FullName -Force } } catch {} } }`,
+    `if ($said -ne 'another' -and (Test-Path -LiteralPath "${WINDOWS_BRIDGES}")) { Get-ChildItem -LiteralPath "${WINDOWS_BRIDGES}" -Filter *.json | ForEach-Object { try { if ((Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).pid -eq ${pid}) { Remove-Item -LiteralPath $_.FullName -Force } } catch {} } }`,
     "Write-Output $said",
   ].join("\n"));
   return said.trim() === "gone" || said.trim() === "stopped";

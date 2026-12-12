@@ -572,9 +572,16 @@ for (const migrated of [false, true]) {
       writeFileSync(join(registry, "fixture[1].json"), JSON.stringify(descriptor));
       expect(await windowsHost.descriptors(ssh)).toEqual([descriptor]);
       expect((await windowsHost.inspect(ssh, session)).descriptors).toEqual([descriptor]);
-      // no process holds that pid: the bridge is gone, and the registration it could not withdraw goes too
+      // one read from the folder older releases used is never stopped from here, and nothing there is removed, though no
+      // process holds its pid either
+      const oldEntry = join(oldRegistry, `${createHash("sha256").update(descriptor.socket_path).digest("hex")}.json`);
+      writeFileSync(oldEntry, JSON.stringify(descriptor));
+      expect(await stopRegisteredBridge(ssh, "windows", { ...descriptor, legacy: true }, "win32-x64")).toBe(false);
+      expect(existsSync(oldEntry)).toBe(true);
+      // no process holds that pid: the bridge is gone, and the registration it could not withdraw goes too, from
+      // ~\.ovis\bridges alone
       expect(await stopRegisteredBridge(ssh, "windows", descriptor, "win32-x64")).toBe(true);
-      expect(existsSync(join(registry, "fixture[1].json"))).toBe(false);
+      expect([existsSync(join(registry, "fixture[1].json")), existsSync(oldEntry)]).toEqual([false, true]);
       mkdirSync(inspection.runtimeDir, { recursive: true });
       const standIn = join(home, "stand-in.ts");
       const startedPath = join(home, "started.json");

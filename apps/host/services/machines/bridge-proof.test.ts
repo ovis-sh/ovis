@@ -109,6 +109,8 @@ describe.skipIf(process.platform !== "linux")("telling a bridge too old to prove
     expect(await stopRegisteredBridge(ssh, "posix", { ...registration, birth: { platform: "win32", value: "1" } }, "linux-x64")).toBe(false);
     // a Mac has no handle bound to a process to stop it through: nothing is run there
     expect(await stopRegisteredBridge(ssh, "posix", registration, "darwin-arm64")).toBe(false);
+    // one read from the folder older releases used is never stopped from here, its birth recorded or not
+    expect(await stopRegisteredBridge(ssh, "posix", { ...registration, legacy: true }, "linux-x64")).toBe(false);
     expect(commands.length).toBe(asked);
     expect(bridge.exitCode).toBeNull();
     expect(await stopRegisteredBridge(ssh, "posix", registration, "linux-x64")).toBe(true);
