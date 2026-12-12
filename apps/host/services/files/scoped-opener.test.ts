@@ -1375,4 +1375,77 @@ describe("scoped workspace file opener", () => {
     expect((caught as ScopedFileError).status).toBe(503);
     expect((caught as ScopedFileError).code).toBe("state_guard_unavailable");
   });
+
+  it("skips a missing stateDir whose parent directory also does not exist while an existing unreadable stateDir still fails closed", async () => {
+    const base = tempDir("ovis-scoped-missing-parent-");
+    const activeStateDir = join(base, "active-state");
+    const missingNestedStateDir = join(base, "nonexistent-parent", "herdr-web-ui");
+    const homeDir = join(base, "home-without-config");
+    const wsDir = join(base, "ws");
+    for (const dir of [activeStateDir, homeDir, wsDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(activeStateDir, "devices.json"), "{}");
+    writeFileSync(join(wsDir, "hello.txt"), "hello-missing-parent");
+
+    // 1. Both POSIX and Windows scans skip a missing stateDir whose parent directory also does not exist.
+    const openedWinDirs: string[] = [];
+    const winIds = collectStateFileIdentities([missingNestedStateDir, activeStateDir], "win32", 16_384, (dirPath) => {
+      openedWinDirs.push(dirPath);
+      return openHeldDirectory(dirPath);
+    });
+    expect(openedWinDirs.length).toBe(1);
+    expect(winIds.size).toBeGreaterThanOrEqual(1);
+
+    const posixIds = collectStateFileIdentities([missingNestedStateDir, activeStateDir], "linux", 16_384);
+    expect(posixIds.size).toBeGreaterThanOrEqual(1);
+
+    // 2. End-to-end scopedRead succeeds when sibling/default stateDirs sit under missing parent directories.
+    const registry = new ScopedRootRegistry({
+      stateDir: activeStateDir,
+      siblingStateDirs: [missingNestedStateDir],
+      homeDir,
+      snapshot: async () => makeSnapshot([{ id: "ws-1", folder: wsDir }]),
+    });
+    cleanups.push(() => registry.stop());
+    const lease = await registry.acquire("ws-1");
+    try {
+      expect(Buffer.from(scopedRead(lease, "hello.txt").bytes).toString("utf8")).toBe("hello-missing-parent");
+    } finally {
+      lease.release();
+    }
+
+    // 3. Existing unreadable stateDir still fails closed (503 state_guard_unavailable) on both win32 and POSIX.
+    let winErr: unknown;
+    try {
+      collectStateFileIdentities([missingNestedStateDir, activeStateDir], "win32", 16_384, () => {
+        throw Object.assign(new Error("Access denied: 0xc0000022"), { code: "EACCES" });
+      });
+    } catch (error) {
+      winErr = error;
+    }
+    expect(winErr).toBeInstanceOf(ScopedFileError);
+    expect((winErr as ScopedFileError).status).toBe(503);
+    expect((winErr as ScopedFileError).code).toBe("state_guard_unavailable");
+
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      const unreadableStateDir = join(base, "unreadable-state");
+      mkdirSync(unreadableStateDir, { mode: 0o000 });
+      cleanups.push(() => {
+        try {
+          chmodSync(unreadableStateDir, 0o700);
+        } catch {
+          // ignore
+        }
+      });
+
+      let posixErr: unknown;
+      try {
+        collectStateFileIdentities([missingNestedStateDir, unreadableStateDir], process.platform, 16_384);
+      } catch (error) {
+        posixErr = error;
+      }
+      expect(posixErr).toBeInstanceOf(ScopedFileError);
+      expect((posixErr as ScopedFileError).status).toBe(503);
+      expect((posixErr as ScopedFileError).code).toBe("state_guard_unavailable");
+    }
+  });
 });

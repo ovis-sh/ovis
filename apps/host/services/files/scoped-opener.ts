@@ -275,7 +275,7 @@ function isNotFoundError(error: unknown): boolean {
   const err = error as NodeJS.ErrnoException | undefined;
   if (err?.code === "ENOENT") return true;
   const message = err?.message ?? "";
-  return /0xc0000034|0xc000003a|0xc0000056/i.test(message);
+  return /ENOENT|no such file|cannot find the (file|path)|0xc0000034|0xc000003a|0xc0000056/i.test(message);
 }
 
 /**
@@ -481,6 +481,14 @@ export function collectStateFileIdentities(
 
   for (const stateDir of stateDirs) {
     if (!stateDir) continue;
+    let stateEntry;
+    try {
+      stateEntry = lstatSync(stateDir, { throwIfNoEntry: false });
+    } catch (error) {
+      if (isNotFoundError(error)) continue;
+      throw failGuard("Protected Ovis state directory could not be inspected.");
+    }
+    if (stateEntry === undefined) continue;
     let realState: string;
     try {
       realState = realpathSync(stateDir);
