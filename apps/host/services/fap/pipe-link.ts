@@ -241,7 +241,8 @@ export function pipeLink(pipe: LinePipe, { helloMs = AGENT_HELLO_MS, callMs = 12
     const waitMs = typeof wait === "number" ? wait + 5_000 : 0;
     const reply = await request({ jsonrpc: "2.0", id: nextId++, method: "call", params: frame }, Math.max(callMs, waitMs), limits?.signal);
     const write = RETRY[op] !== "read";
-    const mayHaveRun = (why: string) => transport(linkFailure("delivery_unknown", "unanswered", `${why}: read the thread before calling again.`, { prior_effect: true }));
+    const mayHaveRun = (why: string, details: JsonObject = {}) =>
+      transport(linkFailure("delivery_unknown", "unanswered", `${why}: read the thread before calling again.`, { ...details, prior_effect: true }));
     if ("result" in reply) {
       if (wellFormedResult(reply.result)) return reply.result as unknown as Result;
       broken();
@@ -251,7 +252,10 @@ export function pipeLink(pipe: LinePipe, { helloMs = AGENT_HELLO_MS, callMs = 12
     if ("error" in reply) {
       return reply.error.code === 2
         ? transport(linkFailure("not_dispatched", "not_reached", "The agent host had said goodbye and ran none of this call."))
-        : transport(linkFailure("host_error", "unanswered", "The agent host failed this call.", { output: reply.error.message }));
+        // a failure the host reports after taking the call says nothing of what ran before it failed
+        : write
+          ? mayHaveRun("The agent host failed this call", { output: reply.error.message })
+          : transport(linkFailure("host_error", "unanswered", "The agent host failed this call.", { output: reply.error.message }));
     }
     if ("unsent" in reply) return transport(linkFailure("not_sent", "not_reached", "The link to the agent host had ended before this call was sent."));
     if ("aborted" in reply) return write ? mayHaveRun("The call was stopped after it was sent") : transport(linkFailure("aborted", "unanswered", "The call was stopped after it was sent."));

@@ -294,6 +294,8 @@ export function fromFapError(error: FapError, fallbackKind?: OvisErrorKind): Ovi
   const phase = typeof rawPhase === "string" && ALLOWED_LINK_PHASES.has(rawPhase) ? rawPhase : undefined;
   const rawRoute = linkInfo !== undefined ? ownProperty(linkInfo, "route") : undefined;
   const route = typeof rawRoute === "string" && ALLOWED_LINK_ROUTES.has(rawRoute) ? rawRoute : undefined;
+  // the host's word that a write may already have run (`delivery_unknown`, `prior_effect`): never sent again unseen
+  const mayHaveRun = reason === "delivery_unknown" || (rawDetails !== undefined && ownProperty(rawDetails, "prior_effect") === true);
 
   let kind: OvisErrorKind;
   let retryable: boolean | undefined;
@@ -335,7 +337,7 @@ export function fromFapError(error: FapError, fallbackKind?: OvisErrorKind): Ovi
       if (reason === "protocol_error") {
         kind = "protocol";
         retryable = false;
-      } else if (phase === "unanswered" && (reason === "aborted" || reason === "link_lost")) {
+      } else if (mayHaveRun || (phase === "unanswered" && (reason === "aborted" || reason === "link_lost"))) {
         kind = "outcome_unknown";
         retryable = false;
       } else if (reason === "busy") {

@@ -149,6 +149,29 @@ describe("OvisError", () => {
     expect(outcomeUnknown.kind).toBe("outcome_unknown");
     expect(outcomeUnknown.retryable).toBe(false);
 
+    // a write the host says may already have run is never offered for a retry (apps/host/services/fap/pipe-link.ts)
+    const mayHaveRun = fromFapError({
+      code: "device_unavailable",
+      message: "The agent host did not answer in time: read the thread before calling again.",
+      details: { reason: "delivery_unknown", prior_effect: true, link: { phase: "unanswered", route: "pipe" } },
+    });
+    expect(mayHaveRun.kind).toBe("outcome_unknown");
+    expect(mayHaveRun.retryable).toBe(false);
+    // the host's prior_effect flag holds whatever reason it comes with
+    const flagged = fromFapError({
+      code: "device_unavailable",
+      message: "x",
+      details: { reason: "host_error", prior_effect: true, link: { phase: "unanswered", route: "pipe" } },
+    });
+    expect(flagged.kind).toBe("outcome_unknown");
+    expect(flagged.retryable).toBe(false);
+    // a call that ran nothing stays safe to send again
+    for (const reason of ["not_sent", "not_dispatched"]) {
+      const ranNothing = fromFapError({ code: "device_unavailable", message: "x", details: { reason, link: { phase: "not_reached", route: "pipe" } } });
+      expect(ranNothing.kind).toBe("unreachable");
+      expect(ranNothing.retryable).toBe(true);
+    }
+
     const protocolErr = fromFapError({
       code: "device_unavailable",
       message: "Malformed frame",
