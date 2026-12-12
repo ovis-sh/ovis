@@ -372,9 +372,12 @@ function sameModel(asked: string, wire: string | undefined): boolean {
   return !/\d/.test(a) && w.split(/[-_.]/).includes(a);
 }
 
-/** A turn ran on `model`: some request of it was answered 2xx, and every request of it named that model and succeeded. */
+/**
+ * A turn ran on `model`: some request of it was answered 2xx, and every request of it named that model and, rate
+ * limiting (429, which the harness retries) aside, succeeded.
+ */
 function ranOn(wire: readonly Sent[], model: string): boolean {
-  return wire.some(okStatus) && wire.every((entry) => okStatus(entry) && sameModel(model, entry.model));
+  return wire.some(okStatus) && wire.every((entry) => sameModel(model, entry.model) && (okStatus(entry) || entry.status === 429));
 }
 
 interface HarnessEntry { readonly id: string; readonly available?: boolean; readonly capabilities?: { readonly models?: string; readonly reasoning?: readonly string[] }; readonly surfaces?: readonly { readonly id: string; readonly available?: boolean; readonly reason?: string }[] }
@@ -405,6 +408,10 @@ async function runHarness(ctx: Context, harness: string, entry: HarnessEntry): P
   report(harness, "models", "PASS", `A=${modelA} B=${modelB}`);
   const levels = entry.capabilities?.reasoning ?? [];
   const reasoning = levels.includes("low") && levels.includes("high");
+  if (!reasoning && EFFORT_ON_THE_WIRE.has(harness)) {
+    report(harness, "reasoning levels", "FAIL", `capabilities.reasoning lacks low or high: ${JSON.stringify(levels)}`);
+    return;
+  }
 
   const nonce = crypto.randomUUID().replace(/-/g, "").slice(0, 10);
   const marker1 = `fms-turn-${nonce}a`;
