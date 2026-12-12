@@ -200,11 +200,14 @@ export class EchoPredictor {
     const lease = this.screen.lease();
     if (this.screen.mode() === "off" || !this.screen.lineEditor() || (lease === null && this.screen.shared())) { this.drop(); return; }
     this.resume();
+    const edit = predictable ? editOf(data) : null;
     switch (this.state.kind) {
-      case "suspended": return;
+      // nothing is guessed until the line editor starts again, but the key is still a write the lease's wait follows
+      case "suspended":
+        if (lease !== null) this.want.sent(lease, edit === null, false);
+        return;
       case "idle": case "epoch": break;
     }
-    const edit = predictable ? editOf(data) : null;
     // a key that could be guessed asks for the lease, and any key at the prompt renews the one held; a key that goes
     // unguessed while it is asked for leaves the line unknown, as any unguessed key does: the next starts at a new prompt.
     // Any key is a write the lease's wait follows, and it uses up the prompt's hold, asking or not

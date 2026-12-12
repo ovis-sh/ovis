@@ -192,10 +192,12 @@ of its latest key is still due, at most a grant's life (1.5 s) after that key; f
 key's echo; and for `PROMPT_HOLD_MS` (10 s) after a prompt that asked. That hold belongs to the prompt that earned it:
 the first key typed there uses it up (before any grant or draw included), and the next prompt, a composition or any
 other drop retires it, whether or not anything replaces it. Every key counts as the latest write for a want the terminal
-already has (an Enter before the grant included), but only a key that could be guessed, or one under a held lease,
-asks for it. An echo counts only when it shows what the key must change: for a key that ends the line (Enter, or any
-key not guessed as an edit), a new prompt drawn from output received after the key; for an edit, the guessed line
-having nothing left awaiting its echo. Output that merely came after the key proves nothing, as it may be an older
+already has (an Enter before the grant included, and a key typed while guessing is suspended on a contradicted line),
+but only a key that could be guessed, or one under a held lease, asks for it. An echo counts only when it shows what
+the key must change: for a key that ends the line (Enter, or any key not guessed as an edit), a new prompt drawn from
+output received after the key, once the line editor stopped as many times as such keys are still outstanding (with two
+Enters in flight, the first one's prompt is not the second's echo); for an edit, the guessed line having nothing left
+awaiting its echo. Output that merely came after the key proves nothing, as it may be an older
 key's echo, and neither does output that arrived before the key and was parsed after it. A terminal wants it
 only while it can draw that pane's guesses: prediction on, a screen open to guesses, the pane shown (and for a
 prompt's hold also the focus, a live view and a line editor), checked each time the lease weighs what wants it, so

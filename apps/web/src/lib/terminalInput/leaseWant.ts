@@ -1,9 +1,10 @@
 /**
  * One terminal's want of its pane's typing lease (leaseDemand.ts), as the screen shows it:
  * - A key's echo is proven only by what that key must change: a line ended (Enter, Ctrl+C, any key not guessed as an
- *   edit) by a new prompt drawn from output received after the key; an edit by the guessed line having nothing left
- *   awaiting its echo. Output that merely came after the key proves nothing: it may be an older key's echo, and so may
- *   output that arrived before the key but was parsed after it.
+ *   edit) by a new prompt drawn from output received after the key, once the line editor stopped as many times as such
+ *   keys are still outstanding (with two Enters in flight, the first one's prompt is not the second one's); an edit by
+ *   the guessed line having nothing left awaiting its echo. Output that merely came after the key proves nothing: it may
+ *   be an older key's echo, and so may output that arrived before the key but was parsed after it.
  * - A prompt asks for the lease ahead of its first key only if it is one this terminal saw the line editor echo at (a
  *   line confirmed there, on the same screen lifetime: bracketed paste going on alone does not show a program echoes),
  *   and only when it first shows: parsed, live (not a replay or a paint), in the view that has the keyboard's focus and
@@ -18,8 +19,11 @@ const promptLeftOf = (screen: PredictScreen, at: { readonly x: number; readonly 
   screen.row(at.y).slice(0, at.x).map((cell) => cell.text || " ").join("");
 
 export class TerminalWant implements LeaseWant {
-  /** the latest key's echo still to show: a line's end (the receive number when it went), or an edit's */
-  private awaiting: { readonly line: true; readonly after: number } | { readonly line: false } | null = null;
+  /**
+   * The latest key's echo still to show: an edit's, or the end of a line, with the receive number when the latest such key
+   * went, how many are outstanding, and the line editor's stops when the first of them went.
+   */
+  private awaiting: { readonly line: true; readonly after: number; readonly count: number; readonly ends: number } | { readonly line: false } | null = null;
   /** the last prompt (lineEditorStarted) judged, by a frame or by a key typed at it */
   private promptSeen = 0;
   /** the prompt (lineEditorStarted) whose unused hold this terminal has, or null */
@@ -44,7 +48,10 @@ export class TerminalWant implements LeaseWant {
   sent(lease: PredictLease, line: boolean, asks: boolean): void {
     this.hold = null;
     this.promptSeen = this.screen.lineEditorStarted();
-    this.awaiting = line ? { line, after: this.screen.received() } : { line };
+    const prior = this.awaiting?.line === true ? this.awaiting : null;
+    this.awaiting = line
+      ? { line, after: this.screen.received(), count: (prior?.count ?? 0) + 1, ends: prior?.ends ?? this.screen.lineEditorEnds() }
+      : { line };
     lease.typing(this, asks);
   }
 
@@ -65,7 +72,9 @@ export class TerminalWant implements LeaseWant {
   tend(lease: PredictLease, at: { readonly x: number; readonly y: number } | null, settled: boolean, promptAfter: number): void {
     const screen = this.screen;
     const awaiting = this.awaiting;
-    if (awaiting !== null && (awaiting.line ? screen.lineEditorStarted() > awaiting.after : settled)) {
+    if (awaiting !== null && (awaiting.line
+      ? screen.lineEditorStarted() > awaiting.after && screen.lineEditorEnds() - awaiting.ends >= awaiting.count
+      : settled)) {
       this.awaiting = null;
       lease.echoed(this);
     }

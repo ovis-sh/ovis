@@ -505,6 +505,67 @@ describe("the lease follows the pane: a slow echo, a pause, a prompt (step 4)", 
     expect(h.state.lease!.held()).toBe(true);
   });
 
+  /** `l` at 0, the grant at 50, Enter at 50 and again at 110; the first Enter's answer arrives at 120, after the second
+   *  key, and is drawn; the renewal is answered at 750 */
+  async function twoEnters() {
+    const h = await harness();
+    const rig = leaseRig(h);
+    h.server(PROMPT);
+    h.type("l");
+    h.clock.advance(50);
+    rig.grant(1);
+    h.type("\r");
+    h.clock.advance(60);
+    h.type("\r");
+    h.clock.advance(10);
+    h.server(`l${RUN}${PROMPT}`);
+    h.frame();
+    h.clock.advance(630);
+    rig.grant(1);
+    return { h, rig, released: () => rig.sent.some((frame) => frame.type === "lease-release") };
+  }
+
+  test("two Enters in flight: the first one's prompt, received after the second key, is not the second's echo, and the lease waits for the second (round 4)", async () => {
+    const { h, released } = await twoEnters();
+    // 1120: a second after the first answer
+    h.clock.advance(370);
+    expect(released()).toBe(false);
+    // 1310: the second answer, 1.2 s after its key
+    h.clock.advance(190);
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    expect([released(), h.state.lease!.held()]).toEqual([false, true]);
+  });
+
+  test("two Enters in flight whose second answer never comes: the lease goes back at the second Enter's bound, 1.5 s after it (round 4)", async () => {
+    const { h, rig, released } = await twoEnters();
+    h.clock.advance(859);
+    expect(released()).toBe(false);
+    h.clock.advance(1);
+    expect(rig.sent.at(-1)).toEqual({ type: "lease-release", pane_id: LEASE_PANE, seq: 1 });
+  });
+
+  test("Enter typed while guessing is suspended still counts as the write the lease waits on: no guess on the contradicted line, and the lease is held until its slow prompt (round 4)", async () => {
+    const { h, rig } = await leasedPrompt(1_500);
+    // 300: a direct Left over `s` suspends guessing on this line
+    h.clock.advance(100);
+    h.server("\b");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+    // 400: Enter on that line
+    h.clock.advance(100);
+    h.type("\r");
+    const drawn = h.frame();
+    expect([patchCells(drawn.patch), drawn.patch.cursor]).toEqual([[], null]);
+    // 750: the renewal, answered; 1600: the prompt, 1.2 s after the Enter
+    h.clock.advance(350);
+    rig.grant(1);
+    h.clock.advance(850);
+    expect(rig.sent.some((frame) => frame.type === "lease-release")).toBe(false);
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    expect(h.state.lease!.held()).toBe(true);
+  });
+
   // a prompt is judged once, when it first shows: one that did not qualify then never asks later
   for (const [name, show, restore] of [
     ["output that draws no prompt", (h) => h.server("$ "), null],
