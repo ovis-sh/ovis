@@ -22,7 +22,7 @@
  * - Reference-counted root handle leases (`acquire` / `release`) so an in-use descriptor is never
  *   closed by LRU eviction, workspace close, or server stop.
  */
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, posix, resolve, sep } from "node:path";
 
 import type { ScopedFileStat } from "../../../../packages/protocol/files.ts";
@@ -553,6 +553,59 @@ function collectDirectoryIdentities(dirs: readonly string[], platform: NodeJS.Pl
  * missing paths (`ENOENT`/`ENOTDIR`), non-directory entries, and dangling symlinks/junctions are
  * skipped.
  */
+const MAX_STATE_LINK_HOPS = 16;
+
+function normalizeWindowsLinkTarget(linkPath: string, rawTarget: string): string {
+  let target = rawTarget;
+  if (target.startsWith("\\\\?\\UNC\\") || target.startsWith("\\??\\UNC\\")) {
+    target = `\\\\${target.slice(8)}`;
+  } else if (target.startsWith("\\\\?\\") || target.startsWith("\\??\\")) {
+    target = target.slice(4);
+  }
+  return resolve(dirname(linkPath), target);
+}
+
+/**
+ * Resolves a Windows symlink or NTFS directory junction (`<JUNCTION>`) via `readlinkSync` + `lstatSync`.
+ * Bun on Windows throws `EUNKNOWN` (-4094) from `statSync`/`realpathSync` on live NTFS junctions while
+ * `readlinkSync` returns the junction target cleanly. Bounds hops and detects cycles (returning `null`
+ * like `ELOOP`), skips dangling/non-directory targets (`null`), and fails closed on genuine I/O errors.
+ */
+function resolveWindowsStateLinkTarget(
+  stateDir: string,
+  failGuard: (reason: string) => ScopedFileError,
+): string | null {
+  let cursor = stateDir;
+  const seen = new Set<string>([cursor.toLowerCase()]);
+  for (let hop = 0; hop < MAX_STATE_LINK_HOPS; hop += 1) {
+    let rawTarget: string;
+    try {
+      rawTarget = readlinkSync(cursor, "utf8");
+    } catch (error) {
+      if (isNotFoundError(error) || isUnfollowableSymlinkError(error)) return null;
+      throw failGuard("Protected Ovis state directory could not be resolved.");
+    }
+    const next = normalizeWindowsLinkTarget(cursor, rawTarget);
+    const key = next.toLowerCase();
+    if (seen.has(key)) return null;
+    seen.add(key);
+
+    let nextEntry;
+    try {
+      nextEntry = lstatSync(next, { throwIfNoEntry: false });
+    } catch (error) {
+      if (isNotFoundError(error) || isUnfollowableSymlinkError(error)) return null;
+      throw failGuard("Protected Ovis state directory could not be resolved.");
+    }
+    if (nextEntry === undefined) return null;
+    if (!nextEntry.isSymbolicLink()) {
+      return nextEntry.isDirectory() ? next : null;
+    }
+    cursor = next;
+  }
+  return null;
+}
+
 export function collectStateFileIdentities(
   stateDirs: readonly string[],
   platform: NodeJS.Platform,
@@ -648,19 +701,25 @@ export function collectStateFileIdentities(
 
     let realState: string;
     if (stateEntry.isSymbolicLink()) {
-      let targetStat;
-      try {
-        targetStat = statSync(stateDir, { throwIfNoEntry: false });
-      } catch (error) {
-        if (isNotFoundError(error) || isUnfollowableSymlinkError(error)) continue;
-        throw failGuard("Protected Ovis state directory could not be resolved.");
-      }
-      if (targetStat === undefined || !targetStat.isDirectory()) continue;
-      try {
-        realState = realpathSync(stateDir);
-      } catch (error) {
-        if (isNotFoundError(error) || isUnfollowableSymlinkError(error)) continue;
-        throw failGuard("Protected Ovis state directory could not be resolved.");
+      if (platform === "win32") {
+        const resolved = resolveWindowsStateLinkTarget(stateDir, failGuard);
+        if (resolved === null) continue;
+        realState = resolved;
+      } else {
+        let targetStat;
+        try {
+          targetStat = statSync(stateDir, { throwIfNoEntry: false });
+        } catch (error) {
+          if (isNotFoundError(error) || isUnfollowableSymlinkError(error)) continue;
+          throw failGuard("Protected Ovis state directory could not be resolved.");
+        }
+        if (targetStat === undefined || !targetStat.isDirectory()) continue;
+        try {
+          realState = realpathSync(stateDir);
+        } catch (error) {
+          if (isNotFoundError(error) || isUnfollowableSymlinkError(error)) continue;
+          throw failGuard("Protected Ovis state directory could not be resolved.");
+        }
       }
     } else {
       if (!stateEntry.isDirectory()) continue;
@@ -686,7 +745,7 @@ export function collectStateFileIdentities(
         if (isNotFoundError(error)) continue;
         let targetMissing = false;
         try {
-          targetMissing = statSync(stateDir, { throwIfNoEntry: false }) === undefined;
+          targetMissing = lstatSync(realState, { throwIfNoEntry: false }) === undefined;
         } catch (statError) {
           targetMissing = isNotFoundError(statError);
         }

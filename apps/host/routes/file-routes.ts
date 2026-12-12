@@ -13,7 +13,7 @@ import { MAX_TEXT_SAVE_BODY_BYTES, readCappedText, saveEditableText, TextEditRef
 import { fileTask } from "../platform/file-pool.ts";
 import { fileResponse, findFile, crossSiteFileRead, pageMediaSource, PAGE_MEDIA_PATH } from "../services/files/file-view.ts";
 import { pageMediaResponse, watchPageMedia } from "../services/files/file-page.ts";
-import { paneGet } from "../herdr/client.ts";
+import { HerdrError, paneGet } from "../herdr/client.ts";
 import { badRequest, isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 import { paneContext, resolveAgent } from "../agents/common/pane-context.ts";
@@ -51,6 +51,7 @@ export async function handleFileRequest(request: Request, url: URL, pathname: st
       return await scopedFileRoute(request, url, pathname, scopedRoots);
     } catch (error) {
       if (error instanceof ScopedFileError) return scopedFileErrorResponse(error);
+      if (error instanceof HerdrError) return errorResponse(error);
       return jsonResponse({ error: { code: "scoped_file_error", message: "Scoped workspace file request failed." } }, 500, { "cache-control": "no-store" });
     }
   }

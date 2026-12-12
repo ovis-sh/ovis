@@ -558,7 +558,12 @@ const OWN: Record<string, Record<string, string>> = {
   "/api/pane/move": { side: "right" }, "/api/pane/model": { model: "opus" },
   "/api/worktree/create-checked": { expected_core: "c1", expected_repo: "/repo/.git" },
   "/api/worktree/remove-checked": { expected_core: "c1", expected_repo: "/repo/.git", expected_checkout: "/checkout", expected_git_id: "1:2:3" },
+  "/api/fs/scoped/file": { workspace_id: "w1", rel_path: "a.txt" },
+  "/api/fs/scoped/stat": { workspace_id: "w1", rel_path: "a.txt" },
 };
+const EXACT_QUERY = new Set(["/api/fs/scoped/file", "/api/fs/scoped/stat"]);
+const queryFor = (path: string, own: Record<string, string>) =>
+  EXACT_QUERY.has(path) ? `?${new URLSearchParams(own).toString()}` : `${walkQuery}&${new URLSearchParams(own).toString()}`;
 const NOT_WALKED = /^(?:(?:GET|POST|PUT) \/api\/(?:usage\/login|agent-catalog\/(?:install|sign-in)|fs\/favicon|workspace\/directories|agent\/commands)|PUT \/api\/fs\/text|POST \/api\/(?:layout\/ratio|pane\/image|pane\/prompt\/answer|pane\/scroll|pane\/swap|tab\/move|workspace\/move|workspace\/pr\/merge|worktree\/create|worktree\/open|tab\/create|workspace\/create|sessions\/resume)|(?:GET|POST|PUT) \/api\/pane\/(?:selection|conversation\/image)|GET \/api\/plugin\/action)(?:$|\?|\/)/;
 
 async function walk(ask: (path: string, init: RequestInit) => Promise<Response>, calls: () => number) {
@@ -567,7 +572,7 @@ async function walk(ask: (path: string, init: RequestInit) => Promise<Response>,
     for (const method of ["GET", "POST", "PUT"]) {
       const before = calls();
       const own = OWN[path] ?? {};
-      const response = await ask(`${path}${walkQuery}&${new URLSearchParams(own).toString()}`, { method, headers: { ...headers, origin: "http://localhost", "content-type": "application/json" },
+      const response = await ask(`${path}${queryFor(path, own)}`, { method, headers: { ...headers, origin: "http://localhost", "content-type": "application/json" },
         ...(method === "GET" ? {} : { body: JSON.stringify({ ...walkBody, ...own }) }), signal: AbortSignal.timeout(10_000) });
       const text = await response.text();
       let code: string | null = null;
@@ -607,7 +612,7 @@ it.each(["refusing every call", "answering only its snapshot and panes", "not li
     for (const answer of worded.filter((each) => each.route !== "GET /api/machines" && each.route !== "GET /api/pc-links")) {
       const [method, path] = answer.route.split(" ") as [string, string];
       const own = OWN[path] ?? {};
-      const response = await fetch(`${ordinary}${path}${walkQuery}&${new URLSearchParams(own).toString()}`, { method, headers: { ...headers, origin: ordinary, "content-type": "application/json" },
+      const response = await fetch(`${ordinary}${path}${queryFor(path, own)}`, { method, headers: { ...headers, origin: ordinary, "content-type": "application/json" },
         ...(method === "GET" ? {} : { body: JSON.stringify({ ...walkBody, ...own }) }), signal: AbortSignal.timeout(10_000) });
       const body = await response.json() as { error?: unknown };
       expect([answer.route, response.status, body.error, response.headers.get("cache-control")]).toEqual([answer.route, answer.status, { code: marker, message: `${marker} at ${socket}` }, null]);

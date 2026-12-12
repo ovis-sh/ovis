@@ -2210,4 +2210,84 @@ describe("scoped workspace file opener", () => {
       lease.release();
     }
   });
+
+  it("resolves a live NTFS junction/symlinked stateDir and collects its top-level file identities while skipping dangling junctions", async () => {
+    const base = tempDir("ovis-scoped-junction-state-");
+    const targetDir = join(base, "real-ovis");
+    const liveJunction = join(base, "legacy-herdr-web-ui");
+    const danglingJunction = join(base, "dangling-legacy");
+    const missingTarget = join(base, "missing-target");
+    const homeDir = join(base, "home");
+    const wsDir = join(base, "ws");
+    for (const dir of [targetDir, homeDir, wsDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(targetDir, "devices.json"), "{\"devices\":[]}");
+    writeFileSync(join(wsDir, "ok.txt"), "junction-ok");
+
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    symlinkSync(targetDir, liveJunction, linkType);
+    symlinkSync(missingTarget, danglingJunction, linkType);
+
+    const directIds = collectStateFileIdentities([targetDir], process.platform, 16_384);
+    expect(directIds.size).toBe(1);
+
+    const junctionIds = collectStateFileIdentities([liveJunction, danglingJunction], process.platform, 16_384);
+    expect([...junctionIds]).toEqual([...directIds]);
+
+    const registry = new ScopedRootRegistry({
+      stateDir: liveJunction,
+      siblingStateDirs: [danglingJunction],
+      homeDir,
+      resolveWorkspaceFolder: async (id) => (id === "ws-1" ? wsDir : null),
+    });
+    cleanups.push(() => registry.stop());
+    const lease = await registry.acquire("ws-1");
+    try {
+      expect(Buffer.from(scopedRead(lease, "ok.txt").bytes).toString("utf8")).toBe("junction-ok");
+    } finally {
+      lease.release();
+    }
+  });
+
+  it("delegates HerdrError from workspaceFolder to errorResponse on /api/fs/scoped/{stat,file}", async () => {
+    const base = tempDir("ovis-scoped-herdr-err-");
+    const stateDir = join(base, "state");
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+
+    stubBackgroundHerdr();
+    let mode: "connect_failed" | "refused" = "connect_failed";
+    const folderSpy = spyOn(herdr, "workspaceFolder").mockImplementation(async () => {
+      if (mode === "connect_failed") {
+        throw new herdr.HerdrError("connect_failed", "socket unavailable", false, true);
+      }
+      throw new herdr.HerdrError("custom_refusal", "refused by herdr", true, true);
+    });
+    cleanups.push(() => folderSpy.mockRestore());
+
+    const server = createServer({
+      port: 0,
+      hostname: "127.0.0.1",
+      stateDir,
+      token: "tok-herdr-err",
+      tailscaleOwner: null,
+      machines: false,
+      sidecar: false,
+    });
+    cleanups.push(() => server.stop());
+
+    const headers = { authorization: "Bearer tok-herdr-err" };
+    for (const path of [
+      "/api/fs/scoped/stat?workspace_id=w1&rel_path=a.txt",
+      "/api/fs/scoped/file?workspace_id=w1&rel_path=a.txt",
+    ]) {
+      mode = "connect_failed";
+      const down = await fetch(`http://127.0.0.1:${server.port}${path}`, { headers });
+      expect(down.status).toBe(502);
+      expect(await down.json()).toEqual({ error: { code: "connect_failed", message: "socket unavailable" } });
+
+      mode = "refused";
+      const refused = await fetch(`http://127.0.0.1:${server.port}${path}`, { headers });
+      expect(refused.status).toBe(404);
+      expect(await refused.json()).toEqual({ error: { code: "custom_refusal", message: "refused by herdr" } });
+    }
+  });
 });
