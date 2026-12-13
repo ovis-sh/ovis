@@ -228,6 +228,9 @@ export function extractInputSerializeSlice(code: string): string {
   return chunks.join("\n---\n");
 }
 
+/** Properties that hand the gate a function: the baseline handler, and the snapshot a send's gate reads (AgentController.delivery) */
+const GATE_PROPERTIES = new Set(["onBaseline", "clientSnapshot", "deliverySnapshot"]);
+
 export function extractCallerGateSlice(file: string, code: string): string {
   const sf = parseSource(file, code);
   const hits: string[] = [];
@@ -248,7 +251,7 @@ export function extractCallerGateSlice(file: string, code: string): string {
       }
     } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && GATE_CALL_PATTERN.test(node.name.text) && node.initializer && !ts.isCallExpression(node.initializer)) {
       hits.push(`${controlContextPath(node, sf)} => decl:${node.name.text} = ${elideBlockBodies(node.initializer, sf)}`);
-    } else if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === "onBaseline") {
+    } else if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && GATE_PROPERTIES.has(node.name.text)) {
       hits.push(`${controlContextPath(node, sf)} => prop:${elideBlockBodies(node, sf)}`);
     } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "gate" && node.initializer) {
       // the hub's gate the collector's handlers call through (status.ts), whole: an await or async added inside it would
