@@ -259,6 +259,16 @@ describe("agent-only chat submit", () => {
       }
     });
   }
+
+  it("reports a submit frame the closing socket never took as not sent", async () => {
+    const { transport, receive, sent, ws } = fixture();
+    const result = submitAgentMessageNow(transport, undefined, pane, "hi");
+    receive({ type: "features", features });
+    ws.readyState = ws.CLOSING;
+    receive(ready);
+    await expect(result).rejects.toMatchObject({ kind: "unreachable", code: "socket_closed", retryable: true });
+    expect(sent).toHaveLength(1);
+  });
 });
 
 it("preserves ordinary terminal queue and hold frames and receipts", async () => {
@@ -309,7 +319,10 @@ it("never advises retry of a lost raw write or of text already accepted before a
     };
     const terminal = createTerminalsApi(transport).get(pane);
     const result = terminal.send(failure === "key-only" ? "" : "hi", { key: "Enter", signal: controller.signal });
-    await expect(result).rejects.toMatchObject({ kind: "outcome_unknown", retryable: false });
+    await expect(result).rejects.toMatchObject({
+      kind: "outcome_unknown", retryable: false,
+      ...(failure === "key" || failure === "refusal" ? { code: "input_incomplete" } : {}),
+    });
     expect(paths).toEqual(failure === "key-only" ? ["/api/pane/keys"]
       : failure === "text" || failure === "abort" ? ["/api/pane/input"] : ["/api/pane/input", "/api/pane/keys"]);
   }

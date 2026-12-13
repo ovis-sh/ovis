@@ -195,10 +195,11 @@ function submitOverWebSocket(
       } else if (frame.type === "role-ack" && frame.mode === "observe") {
         fail(new OvisError({ kind: phase === "receipt" ? "outcome_unknown" : "forbidden", code: "read_only", message: "This connection can only observe." }));
       } else if (phase === "ready" && frame.type === "input-ready" && frame.pane_id === paneId && inputReady(frame)) {
-        phase = "receipt";
         clearTimeout(deadline);
         deadline = setTimeout(() => lost("timeout"), SUBMIT_TIMEOUT_MS);
+        // a frame the socket refused never left: only one it took can have reached the pane
         send(submitFrame(requestId, paneId, text, mode));
+        if (phase === "ready") phase = "receipt";
       } else if (pendingId !== undefined && frame.type === "pending-messages" && frame.pane_id === paneId) {
         const removed = frame.removed?.find(row => row.id === pendingId);
         const state = frame.messages.find(row => row.id === pendingId)?.state;
