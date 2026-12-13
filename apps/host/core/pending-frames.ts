@@ -45,7 +45,7 @@ export type PendingFramesContext = {
   requestBook: (client: Client) => PendingRequestBook<SubmitReply>;
   requestFingerprint: (message: Frame<"submit">, agentOnly: boolean) => string;
   pendingLease: (owner: Client, paneId: string) => PendingLease;
-  pendingContext: (owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted?: boolean, agentOnly?: boolean, acceptWaitingCard?: boolean) => Promise<PendingContextRead & { lifetime: string | undefined }>;
+  pendingContext: (owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted?: boolean, agentOnly?: boolean, acceptWaitingCard?: boolean) => Promise<PendingContextRead>;
   pinPiSession: (paneId: string, identity: PendingIdentity) => Promise<typeof PI_SESSION_UNKNOWN | undefined>;
   typedWhileOmpStarted: (paneId: string) => boolean;
   dispatchPendingText: (owner: Client, paneId: string, text: string, lease: PendingLease, identity: PendingIdentity, automatic: boolean, arrivedAt: number, committing?: (working: boolean, restarting?: boolean, readMark?: number) => void, interruptWorkingCodex?: boolean, requestId?: number, agentOnly?: boolean, queued?: boolean, row?: { withdrawn?: () => boolean; waiting?: (waits: boolean) => void; uncertain?: () => void; }, nativeItem?: PendingItem) => Promise<SubmitReply>;
@@ -211,7 +211,7 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
             const context = await pendingContext(client, message.pane_id, lease!, undefined, false, false, acceptWaitingCard);
             const requireTarget = () => {
               if (message.pending_target !== undefined && (context.identity.codexSelection === undefined
-                || sessionBinding(context.pane, context.lifetime) !== message.pending_target || !codexSelectionCurrent(context.pane))) {
+                || sessionBinding(context.pane, options.currentLifetime?.()) !== message.pending_target || !codexSelectionCurrent(context.pane))) {
                 throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
               }
             };
