@@ -39,7 +39,6 @@ export function fixture(load: ReturnType<typeof compile>, backend: Backend, watc
   const active = new Set<object>();
   let maximum = 0, failed = 0, failNext = false, paused = false;
   let session: { data(text: string): void; exit(code: number): void } | undefined;
-  // The observing channel shares the terminal, never its input or resize authority.
   const observers = new Set<(bytes: Uint8Array) => void>();
   // A viewer may arrive after a resize but before X. Its screen is still blank.
   let lastPaint = "\x1b[2J\x1b[H\x1b[?9001l";

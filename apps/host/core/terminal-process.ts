@@ -173,7 +173,7 @@ export interface PtyAttachment extends AttachmentState {
   process: HerdrAttach | CoreAttachSession;
   history?: AttachBatch;
   /** A truncated hc replay cannot reconstruct a terminal. These clients have their own ordered output. */
-  screens?: Map<Client, { ready: boolean; flow(paused: boolean): void; stop(flush?: boolean): void }>;
+  screens?: Map<Client, { ready: boolean; readonly exited: Promise<void>; flow(paused: boolean): void; stop(flush?: boolean): void }>;
   takeOver?: (client: Client) => void;
   resizes?: number;
   resizedTo?: string[];
@@ -478,13 +478,10 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
           }, relookupFor);
         }
       };
-      const ended = (code: number | null): void => {
+      const ended = (code: number | null, terminalFinished = false): void => {
         if (endedOnce) return;
         endedOnce = true;
         history?.end();
-        // A replacement stream supplies a new full paint for every client.
-        for (const screen of attachment.screens?.values() ?? []) screen.stop(true);
-        attachment.screens?.clear();
         trying = false;
         clearTimeout(holdTimer);
         clearTimeout(tailTimer);
@@ -608,8 +605,21 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
             retryLookup();
           });
         };
-        if (firstRecovery) relookup();
-        else retryLookup();
+        const screens = attachment.screens;
+        const recover = () => {
+          if (attachments.get(paneId) !== attachment) return;
+          clearTimeout(attachment.relookup);
+          for (const screen of screens?.values() ?? []) screen.stop(true);
+          screens?.clear();
+          if (firstRecovery) relookup();
+          else retryLookup();
+        };
+        // hc can finish one channel before the last DATA frame on another.
+        // Drain each viewer within the same recovery deadline.
+        if (terminalFinished && screens?.size) {
+          attachment.relookup = setTimeout(recover, Math.max(0, deadline - Date.now()));
+          void Promise.all([...screens.values()].map(screen => screen.exited)).then(recover);
+        } else recover();
       };
       // herdr-core shares a terminal among its viewers: `hc attach` has no slot to take over
       const command = onCore ? hcBin() : process.env["OVIS_HERDR_BIN"] || "herdr";

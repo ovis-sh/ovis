@@ -154,7 +154,7 @@ export interface CoreAttachOptions {
   onData: (data: string, source?: "display-query") => void;
   /** hc's first paint is all in onData now (its PAINT_END came): what follows is the program's live output */
   onPaintEnd: () => void;
-  onExit: (code: number | null) => void;
+  onExit: (code: number | null, terminalFinished?: boolean) => void;
   /** A joiner's private output stream. The original channel still owns all typing and size changes. */
   observer?: { onResize(cols: number, rows: number): void };
 }
@@ -187,7 +187,7 @@ export class CoreAttachSession {
   private readonly ask: (focusOn?: boolean) => void;
   private cols: number;
   private rows: number;
-  private readonly end: (code: number | null) => void;
+  private readonly end: CoreAttachOptions["onExit"];
   /**
    * The program's keyboard modes as hc's stream last said. The viewer's terminal learns them a link's round trip
    * later: a key typed in between was encoded in the old modes.
@@ -214,14 +214,14 @@ export class CoreAttachSession {
     let first = true;
     /** the stream's last bytes while the first paint lasts, as a PAINT_END split across hc's frames needs them */
     let paintTail: string | null = "";
-    this.end = (code) => {
+    this.end = (code, terminalFinished) => {
       if (ended) return;
       ended = true;
       this.closed = true;
       for (const { admission } of this.typed.splice(0)) admission.leave();
       const tail = decoder.decode();
       if (tail) options.onData(tail);
-      options.onExit(code);
+      options.onExit(code, terminalFinished);
       resolve();
     };
     const { observer } = options;
@@ -268,7 +268,8 @@ export class CoreAttachSession {
           this.ask(focusOn);
         }
       },
-      onClose: (reason) => this.end(typeof reason?.["exit_code"] === "number" ? reason["exit_code"] : null),
+      onClose: (reason) => this.end(typeof reason?.["exit_code"] === "number" ? reason["exit_code"] : null,
+        reason != null && "finished_ms" in reason),
     }).then(({ channel }) => {
       if (this.closed) {
         void channel.close().then(() => this.end(null));
@@ -304,7 +305,7 @@ export class CoreAttachSession {
 
   /** hc queues a snapshot and every subsequent byte on one channel. A separate
    * terminal.read followed by the shared stream would have no common byte offset. */
-  observe(view: Pick<CoreAttachOptions, "onData" | "onPaintEnd" | "onExit"> & { onResize(cols: number, rows: number): void }): Pick<CoreAttachSession, "pause" | "resume" | "kill"> {
+  observe(view: Pick<CoreAttachOptions, "onData" | "onPaintEnd" | "onExit"> & { onResize(cols: number, rows: number): void }): Pick<CoreAttachSession, "pause" | "resume" | "kill" | "exited"> {
     return new CoreAttachSession({
       hc: this.options.hc, terminal: this.options.terminal, cols: this.cols, rows: this.rows,
       observer: view, onData: view.onData, onPaintEnd: view.onPaintEnd, onExit: view.onExit,

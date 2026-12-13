@@ -154,7 +154,7 @@ describe.skipIf(!bin || process.platform === "win32")("a herdr-core attach where
       await registry.terminalFrames.attach(a.client, { type: "attach", pane_id: pane, cols: 80, rows: 24, flow_control: "ack" });
       await Promise.race([a.ready, late.promise]);
       const text = `printf '${alternate ? "\\033[?1049h" : ""}\\033[2J\\033[HSTATIONARY-%s' TITLE; `
-        + "awk 'BEGIN {for(i=0;i<24000;i++) printf \"\\033[2;1Hx\"}'; printf '\\033[3;1HFILL-%s' DONE; read line; printf '\\033[4;1HAFTER-%s' JOIN; exec sleep 90";
+        + "awk 'BEGIN {for(i=0;i<24000;i++) printf \"\\033[2;1Hx\"}'; printf '\\033[3;1HFILL-%s' DONE; read line; printf '\\033[4;1HAFTER-%s' JOIN; exit 0";
       await hc.call("terminal.send", { terminal: pane, text });
       await Promise.race([a.filled, late.promise]);
       expect(a.output().length).toBeGreaterThan(128 * 1024);

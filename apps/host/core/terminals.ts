@@ -201,8 +201,6 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     client.data.output.delete(paneId);
   }
 
-  /** A late viewer gets a read-only channel on the same hc terminal, from its
-   * first paint through detach. The shared attach remains the only driver. */
   function joinCoreScreen(paneId: string, attachment: PtyAttachment, primary: CoreAttachSession, client: Client): void {
     const screens = attachment.screens ??= new Map();
     const current = () => attachments.get(paneId) === attachment && attachment.process === primary
@@ -216,6 +214,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     });
     const screen = {
       ready: false,
+      get exited() { return stream?.exited ?? Promise.resolve(); },
       flow(paused: boolean) { if (paused) stream?.pause(); else stream?.resume(); },
       stop(flush = false) {
         if (flush) batch.end();
@@ -239,20 +238,19 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
         if (!current()) return;
         batch.end();
         painting = false;
-        if (current() && !screen.ready) {
+        if (current() && attachment.ready && !screen.ready) {
           screen.ready = true;
           send(client, { type: "input-ready", pane_id: paneId });
+          inputReady(paneId);
         }
       },
-      onExit() {
-        // A shared line closing retires all its channels together. Let the
-        // primary's normal recovery take over in that case.
-        queueMicrotask(() => {
-          if (!current()) return;
-          batch.end();
-          if (!current()) return;
-          // Release the claim, output window and typing lease together, just as
-          // when this viewer closes the pane. Other panes keep their sockets.
+      onExit(_code, terminalFinished) {
+        if (!current()) return;
+        batch.end();
+        screen.ready = false;
+        if (terminalFinished) return;
+        queueMicrotask(function detachIfStillCurrent() {
+          if (!current() || !attachment.ready) return;
           terminalFrames.detach(client, { type: "detach", pane_id: paneId });
           send(client, { type: "input-ready", pane_id: paneId, ready: false });
           send(client, { type: "error", code: "terminal_screen_unavailable", pane_id: paneId, message: "Terminal screen unavailable. Reopen the pane." });
@@ -593,7 +591,9 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     clearTimeout(attachment.repaint);
     attachment.repaint = undefined;
     attachment.repaintedAt = Date.now();
-    broadcast(paneId, { type: "pane-geometry", pane_id: paneId, cols, rows });
+    for (const client of attachment.clients) {
+      if (!attachment.screens?.has(client)) send(client, { type: "pane-geometry", pane_id: paneId, cols, rows });
+    }
   }
 
   function ensureAttachment(paneId: string, cols: number, rows: number, forObserver: boolean): Promise<PaneAttachment> {
@@ -788,7 +788,6 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
         attachment.fit!.passiveMirrors.add(client);
         attachment.process.suspendScreen(false);
       }
-      // A passive viewer first needs the size the program drew for.
       const drives = connectionOf(client).mode === "interact" && !claim.keepSize;
       if (attachment.kind !== "mirror" && !drives) send(client, { type: "pane-geometry", pane_id: message.pane_id, cols: attachment.cols, rows: attachment.rows });
       // the members heard `input-ready: false` when the stream ended; a newcomer is told the replay
@@ -804,7 +803,6 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
       } else if (!alreadyAttached) {
         const tail = attachment.kind === "mirror" && (!fitting?.granted || attachment.fit?.passiveMirrors.has(client))
           ? attachment.process.current ?? "" : attachment.replay.text();
-        // During recovery the previous screen is all that exists until the replacement paints.
         const clear = attachment.kind === "pty" && attachment.replay.truncated && "replayPrefix" in attachment.process ? attachment.process.replayPrefix : "";
         const alternate = attachment.kind === "pty" && attachment.replay.alternateScreen;
         const replay = !tail || !clear ? tail : alternate ? tail.replace("\x1b[?1049l", clear) : clear + tail;
