@@ -579,6 +579,21 @@ describe("Ovis on the pane's Codex server", () => {
     await codex.next((message) => message["method"] === "thread/resume" && (message["params"] as Message)["threadId"] === id);
   }
 
+  it("retires the old approval even if the same Codex thread returns before the next snapshot", async () => {
+    const { hub, codex, held } = launched();
+    const thread = RECORDED.params["threadId"] as string;
+    await running(codex, thread);
+    const holding = held();
+    codex.send(RECORDED);
+    await holding;
+    const [card] = hub.held("w1:p1");
+    await running(codex, "other");
+    codex.send({ method: "thread/started", params: { thread: { id: thread } } });
+    await read(codex);
+    expect(hub.settle("w1:p1", card!.id, "allow")).toBe(false);
+    expect(codex.received.some(message => message["id"] === RECORDED.id && "result" in message)).toBe(false);
+  });
+
   it("reports a terminal usage limit on a resumed main thread whose turn started before attachment", async () => {
     const { codex, failures } = launched("0.171.0", ["t1"]);
     codex.resumeWith("t1", { id: "t1", parentThreadId: null, ephemeral: false, status: { type: "active", activeFlags: [] } });
