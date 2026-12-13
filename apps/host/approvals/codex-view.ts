@@ -2,7 +2,7 @@ import type { ServerWebSocket } from "bun";
 import { lstatSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { socketHandler } from "../platform/socket-handler.ts";
-import { createViewerSelection } from "./codex-selection.ts";
+import { createViewerSelection } from "./codex.ts";
 import { CONNECT_MS, launchFolder, PLAIN_PATH, privateFolder, serverSocket, SOCKET_NAME } from "./codex-server-wire.ts";
 
 // A resume can carry the whole conversation. A stalled reader must still have a limit.

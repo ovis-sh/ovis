@@ -27,7 +27,7 @@
  */
 import { watch, type FSWatcher } from "node:fs";
 import type { PaneContext } from "../../../packages/protocol/protocol.ts";
-import { VIEW_CHOICE, viewerSelection, type ViewerChoice } from "./codex-selection.ts";
+import { VIEW_CHOICE, parseViewerMessage, publishChoice, validViewerId, viewerSelection, type ViewerChoice } from "./codex-selection.ts";
 import { askOf, tokenContext, type CodexAsk, type ServedStatus, type ServedThreadSettings } from "./codex-status.ts";
 import { modelPage, type CodexModel } from "./codex-models.ts";
 import type { PaneModelState } from "../../../packages/protocol/pane-model.ts";
@@ -36,6 +36,53 @@ import { publishConversationDelta } from "../agents/common/conversation-delta.ts
 import { APPROVAL_METHODS, codexAnswer, codexCard, COMMAND_MS, COMPLETED_KEPT, isObject, MODEL_PAGES, runsTurn, SOURCE, supportsCodexServer, tellOutside, text, type FileChange, type Json, type ServedTurn, type ThreadBinding, type TurnEnd } from "./codex-server-wire.ts";
 import type { CodexServers } from "./codex-servers.ts";
 import { socketHandler } from "../platform/socket-handler.ts";
+
+/** The private TUI's own requests distinguish an idle /resume from the
+ * observer's subscriptions. Keep only the pending RPC id and the last choice. */
+export function createViewerSelection(dir: string) {
+  let pending: { request: string | number; resume?: string; fresh: boolean } | null = null;
+  let current: string | null = null;
+  const publish = (choice: ViewerChoice | null) => {
+    current = choice?.threadId ?? null;
+    publishChoice(dir, choice);
+  };
+  return {
+    request(text: string) {
+      const packet = parseViewerMessage(text);
+      const method = packet?.["method"];
+      const request = packet?.["id"];
+      if (typeof request !== "number" && typeof request !== "string") return;
+      const params = packet?.["params"];
+      if (!isObject(params)) return;
+      if (method === "thread/unsubscribe" && current && params["threadId"] === current) {
+        publish(null);
+        return;
+      }
+      if (method !== "thread/start" && method !== "thread/resume" && method !== "thread/fork") return;
+      if (params["ephemeral"] === true || (params["threadSource"] != null && params["threadSource"] !== "user")) return;
+      const resume = params["threadId"];
+      pending = { request, fresh: method === "thread/start", ...(method === "thread/resume" && validViewerId(resume) ? { resume } : {}) };
+      publish(null);
+    },
+    response(text: string) {
+      if (!pending) return;
+      const packet = parseViewerMessage(text);
+      if (!packet || packet["method"] !== undefined || packet["id"] !== pending.request) return;
+      const which = pending;
+      pending = null;
+      const result = packet["result"];
+      const thread = isObject(result) ? result["thread"] : null;
+      if (packet["error"] || !isObject(thread) || thread["ephemeral"] === true || thread["parentThreadId"] != null) return;
+      const threadId = thread["id"];
+      if (!validViewerId(threadId) || (which.resume && which.resume !== threadId)) return;
+      publish({ threadId, selection: crypto.randomUUID(), fresh: which.fresh });
+    },
+    close() {
+      pending = null;
+      publish(null);
+    },
+  };
+}
 
 /** Ovis's connection to one pane's Codex server. */
 export class Connection {

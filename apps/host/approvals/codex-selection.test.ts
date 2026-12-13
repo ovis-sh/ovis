@@ -2,7 +2,8 @@ import { expect, it } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
-import { createViewerSelection, viewerSelection, VIEW_CHOICE } from "./codex-selection.ts";
+import { createViewerSelection } from "./codex.ts";
+import { viewerSelection, VIEW_CHOICE } from "./codex-selection.ts";
 
 const unix = it.skipIf(process.platform === "win32");
 unix("the TUI selects a new generation on resume without storing message text or taking a title thread", () => {
