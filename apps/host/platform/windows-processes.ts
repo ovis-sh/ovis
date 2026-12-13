@@ -13,6 +13,8 @@ export interface ProcessRow {
   pid: number; parent: number; path: string | null; commandLine: string | null;
   /** when the process started, in ms since 1970: Windows hands a finished process's number to the next one */
   started?: number;
+  /** `started` came from CIM (the PowerShell table), not the process's handle (process-owner.ts ProcessBirth source) */
+  startedFromCim?: true;
 }
 
 /** A Windows command line as argv: double quotes group, nothing else is special here. */
@@ -64,7 +66,7 @@ export function parseProcessTable(json: string): ProcessRow[] {
     const started = row["Started"];
     return [{
       pid, parent, path: typeof row["ExecutablePath"] === "string" ? row["ExecutablePath"] : null, commandLine: typeof row["CommandLine"] === "string" ? row["CommandLine"] : null,
-      ...(typeof started === "number" ? { started } : {}),
+      ...(typeof started === "number" ? { started, startedFromCim: true as const } : {}),
     }];
   });
 }

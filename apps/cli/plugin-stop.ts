@@ -1,7 +1,7 @@
 /**
  * `ovis stop`, and how a stop tells this plugin's server from another process.
  */
-import { parseBirth, recordedBirthMatch } from "../host/platform/process-owner.ts";
+import { parseBirth, recordedBirthMatch, type ProcessBirth } from "../host/platform/process-owner.ts";
 import { ENTRIES, entryCommand } from "../host/platform/entries.ts";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -130,12 +130,12 @@ function pidReused(pid: number): number {
 }
 
 /** The owner record start wrote for `pid` on Windows: its creation time, or that it has none, and when it was written. */
-function recordedWindowsOwner(pid: number): { birth: number | null; birthless: boolean; recordedAt: number } | null {
+function recordedWindowsOwner(pid: number): { birth: ProcessBirth | null; birthless: boolean; recordedAt: number } | null {
   try {
     const owner = JSON.parse(readFileSync(OWNER_FILE, "utf8")) as { pid?: unknown; birth?: unknown; birth_unknown?: unknown };
     if (owner.pid !== pid) return null;
     const birth = parseBirth(owner.birth);
-    return { birth: birth?.platform === "win32" ? Number(birth.value) : null, birthless: owner.birth_unknown === true, recordedAt: statSync(OWNER_FILE).mtimeMs };
+    return { birth: birth?.platform === "win32" ? birth : null, birthless: owner.birth_unknown === true, recordedAt: statSync(OWNER_FILE).mtimeMs };
   } catch { return null; }
 }
 
@@ -156,9 +156,9 @@ async function stopInTurn(dependencies: StopDependencies): Promise<number> {
     // folder runs this stop: herdr plugin update builds the new version in a new one while the old server runs on.
     const record = recordedWindowsOwner(pid);
     const birth = record?.birth ?? null;
-    // the table's time is the handle's; a birth an older start recorded through CIM is checked against CIM's reading too
+    // the native table's time is the handle's, its PowerShell fallback's CIM's: recordedBirthMatch compares like with like
     const match = birth !== null && owner?.started !== undefined
-      ? recordedBirthMatch(pid, { platform: "win32", value: String(birth) }, { state: "identified", birth: { platform: "win32", value: String(owner.started) } })
+      ? recordedBirthMatch(pid, birth, { state: "identified", birth: { platform: "win32", value: String(owner.started), source: owner.startedFromCim ? "cim" : "handle" } })
       : null;
     const identified = owner?.started !== undefined && (birth !== null
       ? match === "same"

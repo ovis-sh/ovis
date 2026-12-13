@@ -988,7 +988,10 @@ function Get-RecordedServer([string]$OnlyDir) {
             }
             $birth = @($handle, $cim) | Where-Object { $_ -and "$($_.ToUnixTimeMilliseconds())" -eq "$($owner.birth.value)" } | Select-Object -First 1
             $verified = [bool]$birth
-            $reused = -not $verified -and [bool]$cim
+            # a handle time recorded and only CIM's read now (the process cannot be opened now) proves another process only
+            # more than an hour apart (recordedBirthMatch)
+            $unsure = $owner.birth.source -eq 'handle' -and -not $handle -and $cim -and [Math]::Abs($cim.ToUnixTimeMilliseconds() - [long]$owner.birth.value) -le 3600000
+            $reused = -not $verified -and [bool]$cim -and -not $unsure
             if (-not $birth) { $birth = if ($handle) { $handle } else { $cim } }
         }
         [pscustomobject]@{ Id = [int]$recorded; Verified = $verified; Reused = $reused; Birth = $birth; File = $file; ByHand = $dir -in $handDirs }

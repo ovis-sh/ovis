@@ -176,7 +176,7 @@ it.skipIf(process.platform !== "win32")("reads a process's creation time through
       spawns = spawned.mock.calls.length;
     } finally { spawned.mockRestore(); }
     expect(spawns, "regression (fails before #6529): the birth was read by a PowerShell WMI query").toBe(0);
-    expect(birth).toEqual({ state: "identified", birth: { platform: "win32", value: legacy! } });
+    expect(birth).toEqual({ state: "identified", birth: { platform: "win32", value: legacy!, source: "handle" } });
     // install.ps1 Get-RecordedServer reads the handle's time as StartTime
     const installer = Bun.spawn(["powershell", "-NoProfile", "-NonInteractive", "-Command",
       `[DateTimeOffset]::new((Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime()).ToUnixTimeMilliseconds()`],
