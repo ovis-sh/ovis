@@ -119,6 +119,64 @@ describe.skipIf(!bin || process.platform === "win32")("a herdr-core attach where
     }
   }, TEST_MS);
 
+  for (const alternate of [false, true]) it(`a late viewer sees stationary cells and live updates on the ${alternate ? "alternate" : "main"} screen after 128 KiB`, async () => {
+    const { root_pane: { pane_id: pane } } = await workspaceCreate({ cwd: join(root, "home"), label: "late-view" });
+    const hc = coreConnection();
+    const viewer = (readOnly: boolean) => {
+      let output = "";
+      const ready = Promise.withResolvers<void>(), filled = Promise.withResolvers<void>(), live = Promise.withResolvers<void>();
+      const client = {
+        data: connectionData({ deviceId: undefined, readOnly }), readyState: WebSocket.OPEN, getBufferedAmount: () => 0,
+        send(raw: string) {
+          const frame = JSON.parse(raw) as ServerMessage;
+          if (frame.type === "input-ready" && frame.ready !== false) ready.resolve();
+          if (frame.type === "pty-data") {
+            output += frame.data;
+            if (frame.flow) registry.terminalFrames["pty-ack"](client, { type: "pty-ack", pane_id: pane, ...frame.flow });
+            if (output.includes("FILL-DONE")) filled.resolve();
+            if (output.includes("AFTER-JOIN")) live.resolve();
+          }
+          return raw.length;
+        },
+        close() {},
+      };
+      return { client, ready: ready.promise, filled: filled.promise, live: live.promise, output: () => output };
+    };
+    const a = viewer(false), b = viewer(true);
+    const registry = createTerminalRegistry({
+      options: {}, clients: new Set([a.client, b.client]), stopped: () => false, terminalAttach: async () => true,
+      holdFor: 0, heldRetry: 0, retryFor: 0, relookupFor: WAIT_MS,
+      holdPending() {}, holdPendingPane() {}, attached() {}, inputReady() {}, end() {},
+    });
+    const late = Promise.withResolvers<never>();
+    const timer = setTimeout(() => late.reject(new Error(`missing paint or live data (A ${a.output().length}, B ${b.output().length})`)), WAIT_MS);
+    try {
+      await registry.terminalFrames.attach(a.client, { type: "attach", pane_id: pane, cols: 80, rows: 24, flow_control: "ack" });
+      await Promise.race([a.ready, late.promise]);
+      const text = `printf '${alternate ? "\\033[?1049h" : ""}\\033[2J\\033[HSTATIONARY-%s' TITLE; `
+        + "awk 'BEGIN {for(i=0;i<24000;i++) printf \"\\033[2;1Hx\"}'; printf '\\033[3;1HFILL-%s' DONE; read line; printf '\\033[4;1HAFTER-%s' JOIN; exec sleep 90";
+      await hc.call("terminal.send", { terminal: pane, text });
+      await Promise.race([a.filled, late.promise]);
+      expect(a.output().length).toBeGreaterThan(128 * 1024);
+      await registry.terminalFrames.attach(b.client, { type: "attach", pane_id: pane, cols: 31, rows: 12, keep_size: true, flow_control: "ack" });
+      await Promise.race([b.ready, late.promise]);
+      expect(b.output().includes("STATIONARY-TITLE")).toBe(true);
+      expect(b.output().includes("FILL-DONE")).toBe(true);
+      expect(await hc.call("terminal.get", { terminal: pane })).toMatchObject({ cols: 80, rows: 24 });
+      expect(registry.sight(b.client, pane).pty).toBe(registry.sight(a.client, pane).pty);
+      registry.sight(a.client, pane).write("\r");
+      await Promise.race([Promise.all([a.live, b.live]), late.promise]);
+      for (const view of [a, b]) {
+        expect(view.output().match(/STATIONARY-TITLE/g)).toHaveLength(1);
+        expect(view.output().match(/AFTER-JOIN/g)).toHaveLength(1);
+      }
+    } finally {
+      clearTimeout(timer);
+      registry.closeAttachments();
+      registry.conversations.stop();
+    }
+  }, TEST_MS);
+
   it("opens a terminal with all the history hc keeps, past the 2,000 lines an attach once replayed", async () => {
     // at 80 columns hc's default 5 MiB keeps about 7,000 rows: all 5,000 lines are still there
     const { address } = await coreConnection().call("terminal.run", { argv: ["sh", "-c", "read go; seq -f 'L%05g' 1 5000; echo printed-5000; exec sleep 900"] });

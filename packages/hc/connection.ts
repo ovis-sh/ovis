@@ -193,6 +193,8 @@ export function makeFrameReader(onFrame: (frame: Frame) => void, onInvalid: (rea
 
 export interface ChannelHandlers {
   onData: (payload: Uint8Array) => void;
+  /** On an observing terminal stream, hc sends the grid before the paint for it. */
+  onResize?: (cols: number, rows: number) => void;
   /** the stream is over: hc's JSON reason when it sent one, or this side's when the line went */
   onClose: (reason: Record<string, unknown> | null) => void;
   credit?: "auto" | "manual";
@@ -491,6 +493,9 @@ export class HcConnection {
         if (open.handlers.credit !== "manual") line.transport.write(encodeFrame(frame.channel, FRAME_CREDIT, credit(frame.payload.length)));
         open.handlers.onData(frame.payload);
       }
+    } else if (frame.kind === FRAME_RESIZE && !open.closing && frame.payload.length === 4) {
+      const grid = new DataView(frame.payload.buffer, frame.payload.byteOffset, 4);
+      open.handlers.onResize?.(grid.getUint16(0, true), grid.getUint16(2, true));
     } else if (frame.kind === FRAME_CLOSE) {
       line.channels.delete(frame.channel);
       open.closing?.();

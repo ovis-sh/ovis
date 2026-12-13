@@ -288,10 +288,12 @@ export function createSessionListeners(m: TerminalMount) {
           setConnected(socket.connected);
           return;
         }
-        if (message.code === "output_stalled" || message.code === "attach_conflict") {
+        if (message.code === "output_stalled" || message.code === "attach_conflict" || message.code === "terminal_screen_unavailable") {
+          if (message.pane_id !== undefined && message.pane_id !== paneRef.current) return;
           invalidateArrowModes();
           if (message.code === "output_stalled") stalledRef.current = true;
-          setOutputError(message.message);
+          setOutputError(message.code === "terminal_screen_unavailable"
+            ? t("This terminal could not be drawn. Reload the page to try again.") : message.message);
           setEnded(true);
           setConnected(false);
           term.options.disableStdin = true;

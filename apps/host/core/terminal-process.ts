@@ -172,6 +172,8 @@ export interface PtyAttachment extends AttachmentState {
   readonly kind: "pty";
   process: HerdrAttach | CoreAttachSession;
   history?: AttachBatch;
+  /** A truncated hc replay cannot reconstruct a terminal. These clients have their own ordered output. */
+  screens?: Map<Client, { ready: boolean; flow(paused: boolean): void; stop(flush?: boolean): void }>;
   takeOver?: (client: Client) => void;
   resizes?: number;
   resizedTo?: string[];
@@ -316,7 +318,9 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
     const forward = (data: string, read: Read | null): void => {
       if (attachments.get(paneId) !== attachment) return;
       attachment.replay.append(data);
-      for (const client of attachment.clients) sendOutput(client, paneId, data, read);
+      for (const client of attachment.clients) {
+        if (!attachment.screens?.has(client)) sendOutput(client, paneId, data, read);
+      }
       reconcileOutput(paneId);
     };
     let retries = 0;
@@ -478,6 +482,9 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
         if (endedOnce) return;
         endedOnce = true;
         history?.end();
+        // A replacement stream supplies a new full paint for every client.
+        for (const screen of attachment.screens?.values() ?? []) screen.stop(true);
+        attachment.screens?.clear();
         trying = false;
         clearTimeout(holdTimer);
         clearTimeout(tailTimer);

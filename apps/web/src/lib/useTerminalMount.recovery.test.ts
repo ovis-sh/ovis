@@ -4,6 +4,18 @@ import { PANE, terminalMountHarness } from "./useTerminalMount.fixture.ts";
 describe("useTerminalMount output recovery", () => {
   const { mountTerminal } = terminalMountHarness();
 
+  it("only stops the pane whose fresh terminal screen could not be opened", async () => {
+    const errors: unknown[] = [];
+    const { ws, term } = await mountTerminal({ deps: { setOutputError: error => { errors.push(error); } } });
+    const failed = { type: "error", code: "terminal_screen_unavailable", message: "failed" };
+    errors.length = 0;
+    ws.receive({ ...failed, pane_id: "another" });
+    expect(errors).toEqual([]);
+    ws.receive({ ...failed, pane_id: PANE });
+    expect(errors).toHaveLength(1);
+    expect(term.options.disableStdin).toBe(true);
+  });
+
   async function mountPane() {
     let ready = false;
     let target: string | undefined;

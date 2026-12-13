@@ -155,6 +155,8 @@ export interface CoreAttachOptions {
   /** hc's first paint is all in onData now (its PAINT_END came): what follows is the program's live output */
   onPaintEnd: () => void;
   onExit: (code: number | null) => void;
+  /** A joiner's private output stream. The original channel still owns all typing and size changes. */
+  observer?: { onResize(cols: number, rows: number): void };
 }
 
 /**
@@ -198,7 +200,7 @@ export class CoreAttachSession {
   /** an ask that came while hc's stream stood inside a sequence (whether it turns focus reports on), made once it ends */
   private askWaiting: boolean | null = null;
 
-  constructor(options: CoreAttachOptions) {
+  constructor(private readonly options: CoreAttachOptions) {
     this.cols = options.cols;
     this.rows = options.rows;
     this.ask = (focusOn = false) => {
@@ -222,15 +224,34 @@ export class CoreAttachSession {
       options.onExit(code);
       resolve();
     };
-    options.hc.open("terminal.attach", { terminal: options.terminal, cols: options.cols, rows: options.rows, history: TERMINAL_REPLAY_LINES }, {
+    const { observer } = options;
+    options.hc.open("terminal.attach", {
+      terminal: options.terminal, cols: options.cols, rows: options.rows, history: TERMINAL_REPLAY_LINES,
+      ...(observer && { observe: true, resize_notifications: true }),
+    }, {
       credit: "manual",
+      ...(observer && { onResize: (cols: number, rows: number) => {
+        if (this.closed) return;
+        paintTail = "";
+        observer.onResize(cols, rows);
+      } }),
       onData: (payload) => {
+        if (this.closed) return;
         this.owed += payload.length;
         this.settle();
         let text = decoder.decode(payload, { stream: true });
         this.trackCursorMode(text);
         this.sequence = sequenceAfter(this.sequence, text);
-        const painted = paintTail !== null && PAINT_ENDED.test(paintTail + text);
+        const end = paintTail === null ? null : PAINT_ENDED.exec(paintTail + text);
+        const painted = end !== null;
+        // A channel frame can contain the end of the paint and live bytes.
+        // Do not discard a live clipboard event as part of the joiner's replay.
+        let after = "";
+        if (observer && end) {
+          const boundary = end.index + end[0].length - (paintTail?.length ?? 0);
+          after = text.slice(boundary);
+          text = text.slice(0, boundary);
+        }
         if (paintTail !== null) paintTail = painted ? null : (paintTail + text).slice(-PAINT_END.length);
         if (text && first) {
           first = false;
@@ -240,6 +261,7 @@ export class CoreAttachSession {
         // insert right after FOCUS_OFF so a trailing incomplete escape sequence at a 16 KiB chunk boundary stays intact
         if (text) options.onData(text.includes(FOCUS_OFF) ? text.replaceAll(FOCUS_OFF, FOCUS_OFF + FOCUS_ON) : text);
         if (painted) options.onPaintEnd();
+        if (after && !this.closed) options.onData(after.includes(FOCUS_OFF) ? after.replaceAll(FOCUS_OFF, FOCUS_OFF + FOCUS_ON) : after);
         if (this.askWaiting !== null && this.sequence === "ground") {
           const focusOn = this.askWaiting;
           this.askWaiting = null;
@@ -253,6 +275,10 @@ export class CoreAttachSession {
         return;
       }
       this.channel = channel;
+      if (observer) {
+        this.settle();
+        return;
+      }
       const queued = this.typed.splice(0);
       try {
         if (this.cols !== options.cols || this.rows !== options.rows) channel.resize(this.cols, this.rows);
@@ -273,6 +299,15 @@ export class CoreAttachSession {
       // the old `hc attach` printed why in the pane; the server log is where it goes now
       console.error(`herdr-core attach for ${options.terminal} failed: ${error instanceof Error ? error.message : String(error)}`);
       this.end(null);
+    });
+  }
+
+  /** hc queues a snapshot and every subsequent byte on one channel. A separate
+   * terminal.read followed by the shared stream would have no common byte offset. */
+  observe(view: Pick<CoreAttachOptions, "onData" | "onPaintEnd" | "onExit"> & { onResize(cols: number, rows: number): void }): Pick<CoreAttachSession, "pause" | "resume" | "kill"> {
+    return new CoreAttachSession({
+      hc: this.options.hc, terminal: this.options.terminal, cols: this.cols, rows: this.rows,
+      observer: view, onData: view.onData, onPaintEnd: view.onPaintEnd, onExit: view.onExit,
     });
   }
 
