@@ -39,7 +39,7 @@ import { agentProcessInFront } from "../panes/agent-process.ts";
 import { agentProcesses } from "../panes/transcript-paths.ts";
 import { isShellAgentKind, SHELL_AGENTS } from "../agents/shell-agents.ts";
 import { capturePiDeliveryAnchorRetrying, matchPiDeliveries, PiReceiptCapacity, piRecordText, type PiDeliveryAnchor, type PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
-import { checkPiTarget, piTarget } from "./pi-target.ts";
+import { checkPiTarget, piTarget, submittedPi } from "./pi-target.ts";
 import { isPiProcess, piTranscriptPath, piUnwrittenHeaderId, processArgv } from "../agents/pi/pi.ts";
 import { PendingRequestBook } from "../panes/pending-requests.ts";
 import { captureCodexDelivery, CodexDeliveries, type CodexDeliveryAnchor } from "../agents/codex/codex-delivery.ts";
@@ -363,18 +363,16 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     const expected = piUnwrittenHeaderId(path);
     return expected === null ? null : capturePiDeliveryAnchorRetrying(path, true, expected);
   };
-  async function pinPiSession(submitted: ReturnType<typeof piTarget>, identity: PendingIdentity): Promise<typeof PI_SESSION_UNKNOWN | undefined> {
-    // Discovery starts at submission. Only a Pi or an unidentified writer needs to wait for it.
-    if (identity.agent !== null && identity.agent !== "pi") {
-      // A positive result can still arrive after enqueue. Keep it on the original identity through drain and steer.
-      void submitted.then(pi => { if (pi) identity.piConflict = true; });
+  async function pinPiSession(submitted: ReturnType<typeof submittedPi> | undefined, identity: PendingIdentity, confirmed: boolean): Promise<typeof PI_SESSION_UNKNOWN | undefined> {
+    if (!submitted) return identity.agent === "pi" ? PI_SESSION_UNKNOWN : undefined;
+    if (identity.agent !== "pi") {
+      // A label alone cannot rule out Pi. A confirmed writer can proceed, subject to later foreground evidence.
+      if (!confirmed) await submitted.target;
+      if (identity.agent === null && identity.processPid == null) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+      submitted.watchNonPi(identity);
       return undefined;
     }
-    const pi = await submitted;
-    if (identity.agent === null) {
-      if (pi || identity.processPid == null) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
-      return undefined;
-    }
+    const pi = await submitted.target;
     if (pi === undefined) return PI_SESSION_UNKNOWN;
     if (identity.piSession) checkPiTarget(identity.piSession, pi);
     else identity.piSession = pi;
@@ -625,14 +623,14 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     };
     const inFront = (info: ProcessInfo | undefined, pid: number | null): boolean =>
       pid === null ? (info?.foreground_processes ?? []).length === 0 : (info?.foreground_processes ?? []).some((entry) => entry.pid === pid);
-    let info = await readForeground(paneId, base.agent);
+    let info = await readForeground(paneId, base.agent ?? kind);
     for (let attempt = 1; ; attempt++) {
       const { pid, held } = await pick(info);
       const processBirth = pid === null ? null : await processStartedAtAsync(pid);
       const choice = localClaude(base.agent) ? await foregroundChoice(paneId, info ?? null) : null;
       const claudeSession = localClaude(base.agent) ? choice?.value ?? null
         : base.agent === "claude" ? await claudeForegroundSession(info?.foreground_processes ?? []) : null;
-      const after = await readForeground(paneId, base.agent);
+      const after = await readForeground(paneId, base.agent ?? kind);
       const settled = inFront(after, pid);
       if (settled || attempt === 3) {
         const processPid = settled ? pid : (await pick(after)).pid;
@@ -1030,7 +1028,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
       if (current && !current()) throw new HerdrError("connect_failed", "herdr changed before the first message could be queued");
       if (ask.fault?.code === PANE_GONE) throw new HerdrError(ask.fault.code, ask.fault.message);
     };
-    const submitted = kind === "pi" ? piTarget(paneId) : Promise.resolve(undefined);
+    const submitted = kind === "pi" ? submittedPi(paneId) : undefined;
     const message = await serialize(paneId, async () => {
       ended();
       // bound to the terminal and the kind launched there, and to the process the launch left in front when
@@ -1047,7 +1045,8 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
         ? { session: identity.session, codexSelection: identity.codexSelection, claudeSelection: submittedClaude,
           omoSession: identity.omoSession ?? null, claudeSession: identity.claudeSession ?? null } : { session: null };
       const target: PendingIdentity = { agent: kind, terminalId: pane.terminal_id, ...sessions, ...launchedProcess };
-      const noPiSession = await pinPiSession(submitted, target);
+      const noPiSession = kind === "pi" && identity.agent === null
+        ? PI_SESSION_UNKNOWN : await pinPiSession(submitted, target, false);
       // After the last await, a pane that ended has nothing left to discard this message later.
       ended();
       const attended = page !== undefined && present(page) && !ask.left;
@@ -1093,7 +1092,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     const items = launchBoundIn(paneId);
     if (items.length === 0) return;
     for (const item of items) {
-      const { identity, shellPid, processes, held } = await currentIdentity(paneId, item.identity.processPid ?? null);
+      const { identity, shellPid, processes, held } = await currentIdentity(paneId, item.identity.processPid ?? null, item.identity.agent === "pi" ? "pi" : null);
       if (launchGone(item, identity, shellPid, processes)) holdFor(item, LAUNCH_GONE);
       else if (identity.processBirth == null && item.identity.processBirth != null && identity.processPid === item.identity.processPid) continue;
       else if (targetChanged(item, identity)) holdFor(item, TARGET_CHANGED);
@@ -1102,7 +1101,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
   }
   async function bindLaunched(item: PendingItem): Promise<"bound" | "wait" | "ended"> {
     if (!launchBound.has(item)) return "bound";
-    const { identity, shellPid, processes, held } = await currentIdentity(item.paneId, item.identity.processPid ?? null);
+    const { identity, shellPid, processes, held } = await currentIdentity(item.paneId, item.identity.processPid ?? null, item.identity.agent === "pi" ? "pi" : null);
     if (launchGone(item, identity, shellPid, processes)) return "ended";
     if (identity.terminalId === item.identity.terminalId && identity.agent === null) return "wait";
     learn(item, identity, shellPid, processes, held);

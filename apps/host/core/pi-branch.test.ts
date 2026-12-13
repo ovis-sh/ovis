@@ -187,7 +187,7 @@ unix.each(["missing", "changed"] as const)("holds an immediate Pi send when its 
 });
 
 unix.each((["immediate", "queue"] as const).flatMap(route => ["empty", "node", "replacement"].map(front => [route, front] as const)))(
-  "holds a %s for a stale label during late Pi discovery (%s)", async (route, front) => {
+  "holds the %s send for a stale label during late Pi discovery (%s)", async (route, front) => {
     const f = await fixture();
     f.pane.agent_status = "idle";
     const writes: string[] = [];
@@ -245,12 +245,44 @@ unix.each(["omp", "codex", "agy"])("a confirmed %s writer does not wait for the 
   } finally { gate.resolve(null); }
 });
 
+unix("holds a replacement writer when Pi appears after enqueue and branch discovery is still pending", async () => {
+  const f = await fixture();
+  const writes: string[] = [];
+  const pending = Promise.withResolvers<null>();
+  const foreground = Promise.withResolvers<() => void>();
+  f.lookup.mockImplementation(async (_id, _dir, options) => {
+    if (options?.onForegroundPi) foreground.resolve(options.onForegroundPi);
+    return pending.promise;
+  });
+  spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000,
+    foreground_processes: [{ pid: 41002, name: "agy", argv: ["agy"] }] });
+  const { delivery, owner, serialize } = writer(writes, async () => ({
+    ...await f.snapshot(), panes: [{ ...f.pane, agent: "agy", agent_session: null }],
+  }));
+  cleanup.push(piHandoff(f.path, { attach: async () => {}, write: enter => writes.push(enter ? "Enter" : "paste") }));
+  try {
+    await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "x", payload: "x", delivery: "queue" });
+    expect(delivery.pending.list(owner, "p")[0]?.state).toBe("queued");
+    (await foreground.promise)();
+    f.pane.agent_status = "idle";
+    delivery.pending.status("p", "idle");
+    delivery.drainPending("p");
+    await serialize("p", () => {});
+    expect(writes).toEqual([]);
+    expect(delivery.pending.list(owner, "p")[0]?.state).toBe("held");
+  } finally { pending.resolve(null); }
+});
+
 unix("an admission that proves Pi after enqueue still vetoes the replacement writer", async () => {
   const f = await fixture();
   const writes: string[] = [];
   const pending = Promise.withResolvers<void>();
-  const seen = Promise.withResolvers<void>();
-  f.after = async () => { seen.resolve(); await pending.promise; };
+  // Delay the foreground observation itself, so the row exists before any Pi evidence arrives.
+  const lookup = f.lookup.getMockImplementation()!;
+  f.lookup.mockImplementationOnce(async (...args) => {
+    await pending.promise;
+    return lookup(...args);
+  });
   spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000,
     foreground_processes: [{ pid: 41002, name: "gjc", argv: ["gjc"] }] });
   const { delivery, owner, serialize } = writer(writes, async () => ({
@@ -259,7 +291,6 @@ unix("an admission that proves Pi after enqueue still vetoes the replacement wri
   cleanup.push(piHandoff(f.path, { attach: async () => {}, write: enter => writes.push(enter ? "Enter" : "paste") }));
   await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "x", payload: "x", delivery: "queue" });
   expect(delivery.pending.list(owner, "p")[0]?.state).toBe("queued");
-  await seen.promise;
   pending.resolve();
   await f.lookup.mock.results[0]?.value;
   f.pane.agent_status = "idle";
