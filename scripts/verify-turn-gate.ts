@@ -2,7 +2,7 @@
  * Targeted AST pin for `.claude/skills/verify-turn-gate`: hashes only the covered turn-gate
  * declarations in `apps/host/panes/pending-input.ts`, `apps/host/agents/codex/codex-steering.ts`, `apps/host/panes/completion.ts`
  * and `apps/host/core/input.ts` plus the call sites and control-flow guards in
- * `apps/host/core/{pending,pending-dispatch,pending-frames,status,status-collector,server-core}.ts` and `apps/host/herdr-host/collector.ts` that read or mutate the
+ * `apps/host/core/{pending,pending-dispatch,pending-frames,status,status-collector,server-core,session-manager,agent-controller}.ts` and `apps/host/herdr-host/collector.ts` that read or mutate the
  * turn gate, with comments stripped. Unrelated edits in those shared files leave the pin unchanged,
  * while an unverified turn-gate change fails `scripts/verify-turn-gate.test.ts` in `check fast`.
  */
@@ -37,6 +37,8 @@ const CALLER_FILES = [
   "apps/host/core/status.ts",
   "apps/host/core/status-collector.ts",
   "apps/host/core/server-core.ts",
+  "apps/host/core/session-manager.ts",
+  "apps/host/core/agent-controller.ts",
   "apps/host/herdr-host/collector.ts",
 ] as const;
 
