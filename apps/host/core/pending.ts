@@ -658,12 +658,16 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
    */
   async function stillInFront(paneId: string, current: number | null | undefined, pinned: PendingIdentity | null = null, agentOnly = false): Promise<void> {
     const pid = pinned?.processPid ?? current;
+    const needsMatch = !!pinned?.piChecks;
     const inFront = async (): Promise<NonNullable<ProcessInfo["foreground_processes"]>> => {
-      if (agentOnly) {
+      if (agentOnly || needsMatch) {
         // a message for an agent alone (#511): by this last read too, the PID it was checked against runs the agent's
         // own program, by the identity check its send started with (currentIdentity's `recognized`). Anything else
         // there, a shell, another program or one not known, is no agent
         const now = await currentIdentity(paneId, pid ?? null);
+        if (needsMatch && (pid == null || now.identity.processPid !== pid || now.identity.agent !== pinned?.agent || !now.recognized)) {
+          throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+        }
         if (pid == null || now.identity.processPid !== pid || !agentRuns(now.identity, now.recognized)) throw new HerdrError(AGENT_NOT_READY.code, AGENT_NOT_READY.message);
         return now.processes?.foreground_processes ?? [];
       }
@@ -677,7 +681,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     // rewritten), and the process is then asked for again, as one that left the front still alive keeps its record
     // (#2279). Neither can be compared in the write's own call: a switch during that last herdr read is not seen
     const session = pinned?.agent === "claude" ? pinned.claudeSession ?? null : null;
-    if (pid == null && session === null && !agentOnly) return;
+    if (pid == null && session === null && !agentOnly && !needsMatch) return;
     const foreground = await inFront();
     if (session !== null) {
       const live = localClaude(pinned?.agent) ? (await foregroundChoice(paneId))?.value : await claudeForegroundSession(foreground);
@@ -731,7 +735,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     if (unknown()) ({ pane, identity: current, processes, held: holder, recognized } = await currentIdentity(paneId, identity?.processPid ?? null));
     const lost = unknown();
     const lostPi = identity?.agent === "pi" && identity.session !== null && current.session === null;
-    if (identity && (!samePendingIdentity(identity, current) || lost || lostPi)) {
+    if (identity && (!samePendingIdentity(identity, current) || lost || lostPi || (identity.piChecks && !recognized))) {
       throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
     }
     if (identity) {

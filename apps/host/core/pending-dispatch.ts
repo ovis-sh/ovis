@@ -82,9 +82,10 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
     // herdr can wait for a connection after the screen check. Confirm inside that connection
     // before its synchronous lease guard, independently for each half of a Pi submission.
     let refusedPi: unknown;
-    const confirmPi = identity.agent === "pi" ? async () => {
+    const confirmPi = identity.agent === "pi" || identity.piChecks ? async () => {
       try {
-        await noMaskedPrompt(paneId, lease.sighting.facts().cols, identity);
+        if (identity.agent === "pi") await noMaskedPrompt(paneId, lease.sighting.facts().cols, identity);
+        else if (identity.piChecks) await stillInFront(paneId, identity.processPid, identity);
         return true;
       } catch (error) {
         refusedPi = error;
