@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { definitionOf, DIMENSIONS, METRICS, metricIds, meetsTarget, type Dimension, type DimensionRecord, type Pair } from "./definition.ts";
+import recorded from "./baseline.json";
 import { parseDimension, printDimension, sameFolder } from "./dimension.ts";
 import { loadRecord, overLoaded, runningTasks, steadyPair } from "./machine.ts";
 import { baselineOf, pairedNoise, stable, summaryMarkdown, type BenchResult } from "./report.ts";
@@ -229,5 +230,11 @@ describe("a baseline", () => {
     const later = { ...run(41, 0), commit: { ...run(41, 0).commit, sha: "f".repeat(40) } };
     expect(() => baselineOf([run(40, 0), elsewhere], "2026-12-14")).toThrow(/more than one commit or machine/);
     expect(() => baselineOf([run(40, 0), later], "2026-12-14")).toThrow(/more than one commit or machine/);
+  });
+
+  it("is recorded from at least five runs, for metrics the definition holds, each with its gate mark", () => {
+    expect(recorded.runs).toBeGreaterThanOrEqual(5);
+    expect(Object.keys(recorded.metrics).filter((id) => definitionOf(id) === undefined)).toEqual([]);
+    expect(Object.entries(recorded.metrics).filter(([, entry]) => entry.gate !== "stable" && entry.gate !== "noisy").map(([id]) => id)).toEqual([]);
   });
 });

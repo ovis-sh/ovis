@@ -127,6 +127,9 @@ the method: the smallest change one paired run can show.
 
 A metric is called stable when every steady pair of two same-code trees lies within 10%, or, where no pairs were
 measured, when the runs themselves stay within 10% of each other or differ by no more than rounding; a count must not
-move at all. The baseline records
-that mark for each metric as `gate`, and only a stable metric is a candidate for a gate. A baseline is one commit
-measured on one machine: runs of several are refused.
+move at all. The baseline records that mark for each metric as `gate`, and only a stable metric is a candidate for a
+gate. A baseline is one commit measured on one machine: runs of several are refused.
+
+The recorded baseline is `scripts/bench/baseline.json`. Its `commit`, `machine` and `runs` say what it was measured
+on; its times are that machine's, so compare a change in pairs against its own base and read the baseline for the
+counts, the shares and the gate marks.
