@@ -7,6 +7,7 @@ export interface PendingIdentity {
   session: string | null;
   /** Once observed, losing the host's selection also invalidates a queued send. */
   codexSelection?: string | undefined;
+  readonly claudeSelection?: string | undefined;
   pendingTarget?: string | undefined;
   processPid?: number | null | undefined;
   processBirth?: number | null | undefined;
@@ -15,8 +16,8 @@ export interface PendingIdentity {
   omoSessionHeld?: boolean | undefined;
   /** the session Claude's PID record names: it changes with /clear and /resume in the same process, hook or not */
   claudeSession?: string | null | undefined;
-  /** Pi's extension-verified file when the backend does not report the session. */
-  piSession?: { readonly path: string; readonly fileIdentity: string | null };
+  /** Pi can navigate within a file without changing the backend session or inode. */
+  piSession?: { readonly path: string; readonly fileIdentity: string | null; readonly selection?: string | undefined };
 }
 
 /** Whether two reads of a process's start name the same process. macOS allows a second: its birth was once read from
@@ -33,6 +34,7 @@ export function samePendingIdentity(before: PendingIdentity, after: PendingIdent
   const changed = <T>(a: T | null | undefined, b: T | null | undefined) => a != null && b != null && a !== b;
   return before.agent === after.agent && before.terminalId === after.terminalId
     && (before.codexSelection === undefined || before.codexSelection === after.codexSelection)
+    && before.claudeSelection === after.claudeSelection
     && !changed(before.session, after.session) && !changed(before.omoSession, after.omoSession)
     && !changed(before.claudeSession, after.claudeSession)
     && !changed(before.processPid, after.processPid)
