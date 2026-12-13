@@ -132,7 +132,7 @@ function networkInformation(): NetworkInformationLike | undefined {
 /** A direct carrier admitted beside the relay for an upgrade, and how its close is told to the attempt that adopts it. */
 interface AdmittedBeside { readonly channel: RelayChannel; bind(onClose: (error: Error) => void): void }
 /** One attempt `opening` runs: its abort, and whether the page was hidden at any time since it began. */
-interface Attempt { readonly abort: AbortController; hidden: boolean }
+interface Attempt { readonly abort: AbortController; hidden: boolean; pendingApproval?: true }
 
 function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void; readonly reject: (error: unknown) => void } {
   let resolve = (): void => {};
@@ -234,8 +234,8 @@ export class RelayTransport implements Transport {
   private opening: Opening | undefined;
   /**
    * The attempt `opening` runs: its own abort, and whether the page was hidden at any time since it began. Such an
-   * attempt may have been frozen with its socket still connecting: showing the page drops it (wake), and its failure
-   * says nothing of the relay, so it never falls back to the other one.
+   * attempt may have frozen while connecting. Wake replaces it unless the PC is already waiting for approval
+   * on this connection. A hidden attempt's failure never triggers a fallback to a different relay.
    */
   private attempt: Attempt | undefined;
   private stopped = false;
@@ -315,6 +315,7 @@ export class RelayTransport implements Transport {
     // the PC refused for a changed security offer: a wake neither ends the one direct try under way nor starts another
     if (this.standsDown()) return;
     if (this.opening) {
+      if (this.attempt?.pendingApproval) return;
       ++this.generation;
       this.attempt?.abort.abort();
       this.cancelRetry?.();
@@ -366,7 +367,7 @@ export class RelayTransport implements Transport {
     }
     // its socket may still be connecting from before a freeze, and would fail only seconds from now: start again at once
     if (this.standsDown()) return;
-    if (!this.stopped && this.opening && this.attempt?.hidden) {
+    if (!this.stopped && this.opening && this.attempt?.hidden && !this.attempt.pendingApproval) {
       ++this.generation;
       this.attempt.abort.abort();
       this.cancelRetry?.();
@@ -456,8 +457,14 @@ export class RelayTransport implements Transport {
     const first = this.known === undefined;
     const { code, ...savedOffer } = this.offer;
     const offer = first ? this.offer : savedOffer;
+    const keyProof = this.options.keyProof;
     const options: RelayChannelOptions & { readonly signal: AbortSignal } = {
       ...this.options, signal: AbortSignal.any([this.abort.signal, attempt.abort.signal]),
+      ...(keyProof ? { keyProof: (fingerprint: string) => {
+        if (this.attempt !== attempt) return;
+        attempt.pendingApproval = true;
+        keyProof(fingerprint);
+      } } : {}),
       ...(first ? {} : { pcAnswerMs: RECONNECT_PC_ANSWER_MS }),
       // a sign-in offers resume (DESIGN 2.5): a lost carrier is then held for a resume, not reported closed
       resumable: true,
