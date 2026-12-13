@@ -984,10 +984,10 @@ describe("createOvisClient domain APIs", () => {
           ws.open();
           // Send features and an early frame BEFORE snapshot to verify snapshot-first ordering.
           ws.receive({ type: "features", features: ["ping"], connection: "conn-1" });
-          ws.receive({ type: "pane-status", pane_id: "p1", agent_status: "working" });
+          ws.receive({ type: "pane-status", pane_id: "p1", agent_status: "working", changed_at: 2 });
           ws.receive({
             type: "snapshot",
-            snapshot: { protocol: 22, version: "initial", workspaces: [], tabs: [], panes: [], agents: [], layouts: [] },
+            snapshot: { protocol: 22, version: "initial", workspaces: [], tabs: [], panes: [{ pane_id: "p1", agent_status: "idle", changed_at: 1 }], agents: [], layouts: [] },
           });
         });
         return ws;
@@ -1007,7 +1007,7 @@ describe("createOvisClient domain APIs", () => {
     }
 
     const second = await iter.next();
-    expect(second.value?.kind).toBe("frame");
+    expect(second.value).toMatchObject({ kind: "frame", frame: { agent_status: "working", changed_at: 2 } });
 
     // Overflow the bounded queue (maxQueue=2) while consumer isn't reading.
     ws.receive({ type: "session-changed" });
