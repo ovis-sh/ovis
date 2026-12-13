@@ -15,8 +15,10 @@ export function draftThread(key: string): string | undefined {
 }
 
 function draftOf(text: string | null, sending: boolean, thread: string | null | undefined): Draft {
-  return { text: text ?? "", sending, ...(text && thread ? { codexThread: thread } : {}) };
+  return { text: text ?? "", sending, ...(text && thread != null ? { codexThread: thread } : {}) };
 }
+
+const originPrefix = (text: string) => bytesToHex(sha256(utf8ToBytes(text))) + ":";
 
 /**
  * Who wrote a draft, so the composer knows what its upload places (#3216) still point into: "box" is
@@ -117,7 +119,11 @@ export class ComposerDraftStore {
   private storedDraft(key: string): { text: string | null; thread: string | null } {
     const storage = this.storage();
     const text = storage.getItem(key);
-    return { text, thread: text ? storage.getItem(DRAFT_THREAD_PREFIX + key) : null };
+    const mark = text ? storage.getItem(DRAFT_THREAD_PREFIX + key) : null;
+    if (!text || !mark) return { text, thread: null };
+    // Storage can stop between two writes. An empty origin holds the mismatched text until an edit.
+    const prefix = originPrefix(text);
+    return { text, thread: mark.startsWith(prefix) ? mark.slice(prefix.length) : "" };
   }
   read(key: string): Draft {
     let draft = this.drafts.get(key);
@@ -175,13 +181,13 @@ export class ComposerDraftStore {
     this.drafts.set(key, next);
     if (!text) this.agentOnly.delete(key);
     try {
-      if (next.codexThread) this.storage().setItem(DRAFT_THREAD_PREFIX + key, next.codexThread);
-      else if (draft.codexThread) this.storage().removeItem(DRAFT_THREAD_PREFIX + key);
+      if (next.codexThread !== undefined) this.storage().setItem(DRAFT_THREAD_PREFIX + key, originPrefix(text) + next.codexThread);
       if (text) {
         // an agent-only draft is stored only with its mark: another tab or a reload never reads it unmarked
         if (this.agentOnly.has(key)) this.storage().setItem(agentOnlyKey(key), "1");
         this.storage().setItem(key, text);
       } else { this.storage().removeItem(key); this.storage().removeItem(agentOnlyKey(key)); }
+      if (next.codexThread === undefined && draft.codexThread !== undefined) this.storage().removeItem(DRAFT_THREAD_PREFIX + key);
       this.saved.set(key, text || null);
       this.unsaved.delete(key);
     } catch { this.unsaved.add(key); }

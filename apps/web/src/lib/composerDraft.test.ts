@@ -14,6 +14,28 @@ function fixture() {
   const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); }, removeItem: (key: string) => { data.delete(key); } };
   return { data, storage, store: new ComposerDraftStore(() => storage) };
 }
+it("keeps a draft held if storage only saved the new Codex origin before the page closed", () => {
+  const { data, storage, store } = fixture();
+  const key = "ovis:composer-draft:local-incomplete";
+  const observe = (value: string) => observePaneSessions([{ id: "local", snapshot: {
+    herdr_lifetime: "runtime", panes: [{ pane_id: "local-incomplete", terminal_id: "term", agent: "codex",
+      agent_session: { agent: "codex", kind: "id", source: "ovis:codex", value, selection: value } }],
+  } }]);
+  try {
+    observe("a");
+    store.set(key, "original", "box");
+    observe("b");
+    store.set(key, "edited", "box");
+    data.set(key, "original");
+    const reloaded = new ComposerDraftStore(() => storage);
+    expect(reloaded.read(key).text).toBe("original");
+    expect(reloaded.claim(key, "original")).toBe(false);
+    reloaded.set(key, "explicit edit", "box");
+    expect(reloaded.claim(key, "explicit edit")).toBe(true);
+    reloaded.end(key);
+  } finally { observePaneSessions([{ id: "local", snapshot: { panes: [] } }]); }
+});
+
 it("restores a Codex draft and its receipt key only to the same thread until edited", () => {
   const { store, storage } = fixture();
   const key = "ovis:composer-draft:local-codex";
