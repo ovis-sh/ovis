@@ -8,6 +8,7 @@ import { ApprovalHub } from "../approvals/hub.ts";
 import { relay } from "../approvals/relay.ts";
 import * as herdr from "../herdr/client.ts";
 import { claudeTranscriptPath } from "./transcript-claude.ts";
+import { foregroundChoice } from "./claude-selection.ts";
 
 const pane = "claude-selection";
 const original = crypto.randomUUID();
@@ -125,14 +126,21 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     expect(await answer).toBe("{}");
   });
 
-  it.each(["switched", "unchanged"])("rechecks the record before returning a decision: %s", async state => {
-    const switched = state === "switched";
+  it.each(["switched", "returned", "unchanged"])("rechecks the record before returning a decision: %s", async state => {
+    const switched = state !== "unchanged";
     const { approvals, held, ask } = launch();
     const answer = ask(original);
     await held;
     const card = approvals.shown(pane, { command });
     if (!card) throw new Error("No approval for the selected session");
     if (switched) select(next);
+    if (state === "returned") {
+      expect((await foregroundChoice(pane))?.value).toBe(next);
+      select(original);
+      expect((await foregroundChoice(pane))?.value).toBe(original);
+      expect(approvals.shown(pane, { command })).toBeNull();
+      expect(approvals.holds(pane, { command }, card.id)).toBe(false);
+    }
     approvals.answer(pane, { command }, card.id, "allow");
     expect(JSON.parse(await answer ?? "null")).toEqual(switched ? {} : {
       hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } },

@@ -5,6 +5,7 @@
  * the same objects its queue, leases and receipts live in, so a message typed here is one the delivery holds.
  */
 import { servedSelection, servedStatus } from "../approvals/codex.ts";
+import { claudeGeneration } from "../panes/claude-selection.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
 import { codexDisagrees } from "../agents/codex/codex-send.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
@@ -97,7 +98,8 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
       mark = pending.mark(paneId);
       let context = await pendingContext(owner, paneId, lease, identity);
       const requireSelection = () => {
-        if (identity.codexSelection !== undefined && servedSelection(paneId)?.selection !== identity.codexSelection) {
+        if ((identity.codexSelection !== undefined && servedSelection(paneId)?.selection !== identity.codexSelection)
+          || (identity.claudeSelection !== undefined && claudeGeneration(paneId) !== identity.claudeSelection)) {
           throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
         }
       };

@@ -7,7 +7,10 @@ import { forgetTranscriptState } from "../../panes/transcript-state.ts";
 import { claudePaneSession } from "../../panes/transcript-claude.ts";
 import { claudeProjectDir } from "./claude-store.ts";
 import { startFakePushService } from "../../services/notify/push.fake.ts";
-import { herdrRpc, workspaceClose, workspaceCreate } from "../../herdr/client.ts";
+import { herdrRpc, paneGet, sessionSnapshot, workspaceClose, workspaceCreate } from "../../herdr/client.ts";
+import { pendingIdentity } from "../../core/composer.ts";
+import { samePendingIdentity } from "../../panes/pending-input.ts";
+import { selectionCurrent } from "../../panes/selection-current.ts";
 import type { ConversationResponse, HerdrPane, OmoActivity, PanePlan, ServerMessage, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 
 const root = mkdtempSync(join(tmpdir(), "herdr-claude-session-"));
@@ -354,6 +357,26 @@ it.skipIf(!NATIVE)("reads a Claude pane's task list as its plan, and pushes its 
   } finally {
     socket.close();
   }
+});
+
+it.skipIf(!NATIVE)("invalidates the previous target even after returning to the same Claude session", async () => {
+  const original = await paneGet(first.pane);
+  expect(original.agent_session).toMatchObject({ source: "ovis:claude", value: FIRST, selection: expect.any(String) });
+  const listed = (await sessionSnapshot()).panes.find(pane => pane.pane_id === first.pane);
+  expect(listed?.agent_session).toEqual(original.agent_session);
+  const queued = pendingIdentity(original);
+  const path = join(root, ".claude", "sessions", `${first.pid}.json`);
+  const previous = readFileSync(path, "utf8");
+  try {
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(previous), sessionId: NEXT }));
+    expect((await paneGet(first.pane)).agent_session?.value).toBe(NEXT);
+  } finally { writeFileSync(path, previous); }
+  const returned = await paneGet(first.pane);
+  expect(returned.agent_session?.value).toBe(FIRST);
+  expect(selectionCurrent(original)).toBe(false);
+  expect(selectionCurrent(returned)).toBe(true);
+  expect(samePendingIdentity(queued, pendingIdentity(returned))).toBe(false);
+  expect(samePendingIdentity(queued, pendingIdentity({ ...original, agent_session: null }))).toBe(false);
 });
 
 it.skipIf(!NATIVE)("follows the current PID record without retaining a previous session", async () => {

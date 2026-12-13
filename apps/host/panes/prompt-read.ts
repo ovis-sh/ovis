@@ -37,7 +37,7 @@ import { SUGGESTION_READ_MS, claudeHeldIsGrey, claudeInputBoxContent, viewportSh
 import { OMO_FORM_RE, omoAskOf, omoAsksFor } from "../agents/omo/omo-questions.ts";
 import type { AnswerClock } from "./answer-time.ts";
 import { codexQueuedPrompt, queuedQuestionCount } from "../agents/codex/codex-queue.ts";
-import { codexSelectionCurrent } from "../agents/codex/codex-send.ts";
+import { selectionCurrent } from "./selection-current.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
 import { approvalHub, chatSent, heldCandidate, heldCandidates } from "./command-sends.ts";
 import { agyAskSeen, answersUnderWay, answerTurns, appliedClaudeReads, asked, askings, contentId, defaultOpenCodeState, FALLBACK_LOGGED_MAX, fallbackLogged, FORM_SETTLE_MS, formsAnswered, type OmpLookups, ompLookups, openCodeClosed, promptEpoch, QUEUE_ROLLOUT_MS, queueFronts, queueRollouts, trustsAnswered, waitingAskingId } from "./prompt-askings.ts";
@@ -101,7 +101,7 @@ export async function readPrompt(paneId: string, codexHome?: string, openCodeSta
   const known = await readKnownPrompt(paneId, pane, agent, codexHome, panes, openCodeStateDir, openCodeState, signal, true);
   if (epoch !== promptEpoch || known.stale) return { agent, status, prompt: null, pane, panes, snapshot, stale: true };
   const fallback = await fallbackCard(paneId, agent, status, known);
-  if (epoch !== promptEpoch || !codexSelectionCurrent(pane)) return { agent, status, prompt: null, pane, panes, snapshot, stale: true };
+  if (epoch !== promptEpoch || !selectionCurrent(pane)) return { agent, status, prompt: null, pane, panes, snapshot, stale: true };
   if (claudeRead !== 0) {
     let obsolete = signal?.aborted === true;
     if (!obsolete && claudeRead < (appliedClaudeReads.get(paneId) ?? 0)) {
@@ -628,7 +628,7 @@ export async function readKnownPrompt(
   if (!rollout || rollout.selection !== selection || Date.now() - rollout.at > QUEUE_ROLLOUT_MS) {
     const store = await paneCodexHomePlaced(paneId, codexHome);
     const path = (await codexTranscriptPath(paneId, pane.cwd, store.home, undefined, false, store.placed && !codexHome))?.path ?? null;
-    if (!codexSelectionCurrent({ ...pane, pane_id: paneId })) return { prompt: null, stale: true };
+    if (!selectionCurrent({ ...pane, pane_id: paneId })) return { prompt: null, stale: true };
     if (rollout?.selection !== selection) queueFronts.delete(paneId);
     rollout = { path, at: Date.now(), selection };
     queueRollouts.set(paneId, rollout);

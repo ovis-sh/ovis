@@ -155,12 +155,22 @@ export async function ping(socketPath?: string, timeoutMs?: number): Promise<Her
 
 export async function sessionSnapshot(socketPath?: string, timeoutMs?: number): Promise<SessionSnapshot> {
   const result = await herdrRpc<{ snapshot: SessionSnapshot }>("session.snapshot", {}, socketPath, timeoutMs);
-  return result.snapshot;
+  const { snapshot } = result;
+  if (socketPath !== undefined || process.env["OVIS_HC_MACHINE"]) return snapshot;
+  const { forgetAbsentClaudePanes, selectedClaudePane } = await import("../panes/claude-selection.ts");
+  forgetAbsentClaudePanes(snapshot.panes);
+  if (!snapshot.panes.some(pane => pane.agent === "claude")) return snapshot;
+  const panes = await Promise.all(snapshot.panes.map(pane => pane.agent === "claude" ? selectedClaudePane(pane) : Promise.resolve(pane)));
+  return { ...snapshot, panes };
 }
 
 /** One pane's metadata; an unknown pane rejects with herdr's `pane_not_found`. */
 export async function paneGet(paneId: string, socketPath?: string, timeoutMs?: number): Promise<PaneInfo> {
   const result = await herdrRpc<{ pane: PaneInfo }>("pane.get", { pane_id: paneId }, socketPath, timeoutMs);
+  if (socketPath === undefined && !process.env["OVIS_HC_MACHINE"] && result.pane.agent === "claude") {
+    const { selectedClaudePane } = await import("../panes/claude-selection.ts");
+    return selectedClaudePane(result.pane);
+  }
   return result.pane;
 }
 

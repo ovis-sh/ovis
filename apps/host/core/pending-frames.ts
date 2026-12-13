@@ -17,7 +17,7 @@ import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
 import type { PiReceiptCapacity, PiDeliveryAnchor, PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
 import type { PendingRequestBook } from "../panes/pending-requests.ts";
 import { codexConsumedReplay } from "../agents/codex/codex-consumed.ts";
-import { codexSelectionCurrent } from "../agents/codex/codex-send.ts";
+import { selectionCurrent } from "../panes/selection-current.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { RECEIPT_RESUME_ID } from "../../../packages/protocol/receipt-resume.ts";
 import { AGENT_NOT_READY, type PendingContextRead, TARGET_CHANGED } from "./pending-dispatch.ts";
@@ -211,7 +211,7 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
             const context = await pendingContext(client, message.pane_id, lease!, undefined, false, false, acceptWaitingCard);
             const requireTarget = () => {
               if (message.pending_target !== undefined && (context.identity.codexSelection === undefined
-                || sessionBinding(context.pane, options.currentLifetime?.()) !== message.pending_target || !codexSelectionCurrent(context.pane))) {
+                || sessionBinding(context.pane, options.currentLifetime?.()) !== message.pending_target || !selectionCurrent(context.pane))) {
                 throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
               }
             };
@@ -309,7 +309,7 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
             const stored = pending.resendTarget(message.resend_id);
             if ((stored !== undefined && stored !== message.pending_target)
               || (message.pending_target !== undefined && (!current || current.identity.codexSelection === undefined
-                || sessionBinding(current.pane, options.currentLifetime?.()) !== message.pending_target || !codexSelectionCurrent(current.pane)))) {
+                || sessionBinding(current.pane, options.currentLifetime?.()) !== message.pending_target || !selectionCurrent(current.pane)))) {
               throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
             }
           }

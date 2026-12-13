@@ -31,7 +31,7 @@ import { gjcCustomEditorMatches, parseFallbackPrompt } from "../dialogs/fallback
 import { withRecord } from "../dialogs/record.ts";
 import { recordFor, recordRequest, recordSettled, type RecordOutcome } from "./record-cards.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
-import { codexSelectionCurrent } from "../agents/codex/codex-send.ts";
+import { selectionCurrent } from "./selection-current.ts";
 import { answerOmoPending } from "../agents/omo/omo-answer.ts";
 import { answerTime } from "./answer-time.ts";
 import { omoPaneSocket } from "./omo-pane-socket.ts";
@@ -81,7 +81,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
       const firstRead = await Promise.race([first, until(deadlineAt).then(() => null)]);
       if (!firstRead || now() > deadlineAt) return promptChanged();
       const { prompt, agent, pane, panes, inputUnverified } = firstRead;
-      const selected = () => codexSelectionCurrent(pane);
+      const selected = () => selectionCurrent(pane);
       if (inputUnverified || !prompt) return promptChanged();
       // a plan card's id carries its plan file's revision: the file as it is now must match too. A command approval's
       // can carry the held hook request it showed: that request must still be held, and still the one on the screen

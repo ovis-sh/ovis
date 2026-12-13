@@ -133,7 +133,8 @@ export interface HeldApproval extends ApprovalRequest {
 /** What an agent's adapter fills in. Every method may refuse (null): the request is then the terminal's. */
 export interface ApprovalAdapter {
   /** A verified foreground conversation for a sealed hook, or null to leave it to the terminal. */
-  selection?(paneId: string, pid: number, event: unknown): Promise<string | null>;
+  selection?: (paneId: string, pid: number, event: unknown) => Promise<string | null>;
+  generation?(paneId: string): string | undefined;
   /** the agent kind it serves, as herdr names it */
   readonly kind: string;
   /** its hook only tells (turns, the session) and never answers an approval: Copilot's */
@@ -460,7 +461,7 @@ export class ApprovalHub {
    * (herdr may name the pane otherwise: an OmO waiting on its user, pi), or null for one that goes as keys.
    */
   decision(paneId: string, id: string, label: string): ApprovalDecision | null {
-    const entry = (this.pending.get(paneId) ?? []).find((candidate) => idOf(candidate) === id);
+    const entry = this.currentRequests(paneId).find((candidate) => idOf(candidate) === id);
     // a question's option is its answer, whatever its words: a "Yes" of it is no approval
     return entry === undefined || entry.question !== undefined ? null : entry.adapter.decision(label);
   }
@@ -842,7 +843,16 @@ export class ApprovalHub {
 
   /** The requests `paneId` holds, oldest first. */
   held(paneId: string): HeldApproval[] {
-    return (this.pending.get(paneId) ?? []).map(publicOf);
+    return this.currentRequests(paneId).map(publicOf);
+  }
+
+  /** A runtime read can observe a switch even if the next hook hasn't arrived. */
+  private currentRequests(paneId: string): Pending[] {
+    for (const entry of this.pending.get(paneId) ?? []) {
+      const launch = entry.launch;
+      if (launch?.selection && launch.adapter.generation?.(paneId) !== launch.selection.key) entry.settle(null);
+    }
+    return this.pending.get(paneId) ?? [];
   }
 
   /** Losing the last viewer hands only Chat-first requests back to the terminal. */
@@ -856,7 +866,7 @@ export class ApprovalHub {
 
   /** Settles the request of `paneId` whose id is `id` (null: no decision). False when no such request is held. */
   settle(paneId: string, id: string, decision: ApprovalDecision | null, answered?: QuestionAnswer): boolean {
-    const entry = (this.pending.get(paneId) ?? []).find((candidate) => idOf(candidate) === id);
+    const entry = this.currentRequests(paneId).find((candidate) => idOf(candidate) === id);
     entry?.settle(decision, answered);
     return entry !== undefined;
   }
@@ -869,7 +879,7 @@ export class ApprovalHub {
   private open(paneId: string, dialog: ApprovalDialog | null): Pending[] {
     if (dialog === null) return [];
     const { command, kind } = dialog;
-    const open = (this.pending.get(paneId) ?? []).filter((entry) => entry.dialog === kind && (command === null || shows(command, subjectOf(entry))));
+    const open = this.currentRequests(paneId).filter((entry) => entry.dialog === kind && (command === null || shows(command, subjectOf(entry))));
     return command === null && open.length > 1 && open.some((entry) => entry.pinned) ? [] : open;
   }
 

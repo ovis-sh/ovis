@@ -18,8 +18,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 
 import { meetsMinVersion } from "../../../packages/protocol/agent-catalog.ts";
-import { claudeForegroundSession, SESSION_ID } from "../agents/claude/claude-sessions.ts";
-import { claudeProcesses } from "../panes/transcript-claude.ts";
+import { SESSION_ID } from "../agents/claude/claude-sessions.ts";
+import { foregroundChoice } from "../panes/claude-selection.ts";
 import { settingsFile } from "../agents/claude/claude-settings-file.ts";
 import { configuredStatusLine, shellQuote, type SettingSource } from "../agents/claude/statusline-install.ts";
 import type { ApprovalAdapter, ApprovalDecision, ApprovalRequest } from "./hub.ts";
@@ -84,9 +84,8 @@ export function permissionDecision(label: string): ApprovalDecision | null {
 export async function claudeHookSelection(paneId: string, pid: number, event: unknown): Promise<string | null> {
   if (!event || typeof event !== "object" || !("session_id" in event)
     || typeof event.session_id !== "string" || !SESSION_ID.test(event.session_id)) return null;
-  const front = await claudeProcesses(paneId);
-  if (front.length !== 1 || front[0]?.pid !== pid || await claudeForegroundSession(front) !== event.session_id) return null;
-  return `${pid}:${event.session_id}`;
+  const current = await foregroundChoice(paneId);
+  return current?.pid === pid && current.value === event.session_id ? current.selection : null;
 }
 
 export const claudeApprovals: ApprovalAdapter = {
