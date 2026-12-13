@@ -11,7 +11,7 @@ import { AgentController, SessionManager, type PaneProcesses, workspaceFolder } 
 import { handleSessionHistoryRequest, handleSessionResumeRequest, RESUME_BUDGET_S } from "../routes/session-history-routes.ts";
 import { darwinProcess } from "../platform/darwin-process.ts";
 import { claudeProjectDir, claudeStoreOf, forgetClaudeSessions } from "../agents/claude/claude-store.ts";
-import { slowMachinePath } from "../routes/machine-api.ts";
+import { slowMachinePath } from "../services/machines/machine-routing.ts";
 import type { ProcessRow } from "../platform/windows-processes.ts";
 import rolloutHeaders from "../fixtures/codex-rollout-headers.json";
 import { codexRolloutPath } from "../agents/codex/codex-rollout-paths.ts";
