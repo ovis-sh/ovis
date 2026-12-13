@@ -12,6 +12,7 @@
  */
 
 import type { HcMethod, HcMethods } from "./hc-api.generated.ts";
+import { isRecord } from "./record.ts";
 import { logoutWarning } from "../protocol/logout-warning.ts";
 
 export type HcStreamMethod = "terminal.attach" | "events.subscribe";
@@ -231,6 +232,7 @@ interface PendingCall {
   /** armed once the transport is ready (HcTransport.ready) */
   timer: ReturnType<typeof setTimeout> | undefined;
   channel?: ChannelHandlers;
+  requireResizeNotifications?: boolean;
 }
 
 interface OpenChannel {
@@ -373,6 +375,7 @@ export class HcConnection {
     const { promise, resolve, reject } = Promise.withResolvers<T>();
     let waitingHello = true;
     const pending: PendingCall = { resolve: resolve as (result: unknown) => void, reject, timer: undefined, ...(channel ? { channel } : {}) };
+    if (method === "terminal.attach" && params["observe"] === true && params["resize_notifications"] === true) pending.requireResizeNotifications = true;
     const expire = () => {
       if (waitingHello) {
         this.end(line, "timeout", `hc hello timed out after ${timeoutMs}ms`);
@@ -513,18 +516,23 @@ export class HcConnection {
     }
     if (typeof message !== "object" || message === null || !("id" in message) || typeof message.id !== "number") return;
     const call = line.pending.get(message.id);
-    const answered = "result" in message && typeof message.result === "object" && message.result !== null && "channel" in message.result ? message.result.channel : undefined;
-    if (!call) {
-      // a stream whose call gave up waiting: nobody reads it, so hc is told to end it
-      if (typeof answered === "number") {
-        line.early.delete(answered);
-        line.abandoned.add(answered);
-        line.transport.write(encodeFrame(answered, FRAME_CLOSE, new Uint8Array(0)));
+    const result = "result" in message ? message.result : null;
+    const reply = isRecord(result) ? result : null;
+    const channel = reply?.["channel"];
+    if (call) {
+      line.pending.delete(message.id);
+      clearTimeout(call.timer);
+    }
+    // Early frames can complete the first paint before open() resolves. Refuse the stream before delivering any.
+    if (!call || (call.requireResizeNotifications && typeof channel === "number" && reply?.["resize_notifications"] !== true)) {
+      call?.reject(new HcError("unavailable", "hc did not grant observer resize notifications"));
+      if (typeof channel === "number") {
+        line.early.delete(channel);
+        line.abandoned.add(channel);
+        line.transport.write(encodeFrame(channel, FRAME_CLOSE, new Uint8Array(0)));
       }
       return;
     }
-    line.pending.delete(message.id);
-    clearTimeout(call.timer);
     if ("error" in message && typeof message.error === "object" && message.error !== null) {
       const error = message.error;
       const data = "data" in error && typeof error.data === "object" && error.data !== null ? error.data : null;
@@ -532,8 +540,6 @@ export class HcConnection {
       call.reject(new HcReplyError(kind, "message" in error && typeof error.message === "string" ? error.message : "hc refused the call"));
       return;
     }
-    const result = "result" in message ? message.result : null;
-    const channel = typeof result === "object" && result !== null && "channel" in result ? result.channel : undefined;
     if (call.channel && typeof channel === "number") {
       line.channels.set(channel, { handlers: call.channel });
       const early = line.early.get(channel) ?? [];
