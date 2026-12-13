@@ -344,7 +344,7 @@ for (const delivery of ["queue", "hold"] as const) {
     expect(ws.readyState).toBe(ws.OPEN);
     receive(live);
     expect(ws.readyState).toBe(ws.OPEN);
-    const held = { ...pending, state: "held" };
+    const held = { ...pending, state: "held" as const };
     receive({ ...live, messages: [held] });
     receive({ ...receipt, pending: held });
     await expect(result).resolves.toEqual({ ok: true, pending: held });
