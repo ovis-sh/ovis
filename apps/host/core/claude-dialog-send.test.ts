@@ -320,3 +320,41 @@ it.skipIf(!linux)("withholds immediate Enter when /resume switches the foregroun
   await expect(submit()("w:p1", "hello", "hello", Date.now())).rejects.toMatchObject({ code: "submit_partial" });
   expect(typed().map(call => call.method)).toEqual(["pane.send_text"]);
 });
+
+it.skipIf(!linux).each(["at submit", "at paste"])("withholds both writes when a verified Claude is not ready %s", async timing => {
+  record("idle");
+  await foregroundChoice("w:p1");
+  screen = "";
+  if (timing === "at submit") status = "unknown";
+  else onCall = call => { if (call.method === "pane.read") status = "unknown"; };
+  await expect(submit()("w:p1", "/help", "/help", Date.now(), false, undefined, { agentOnly: true }))
+    .rejects.toMatchObject({ code: "agent_not_ready" });
+  expect(typed()).toEqual([]);
+  onCall = () => {};
+  status = "idle";
+  screen = [RULE, "❯ ", RULE].join("\n");
+  await sends("/help");
+});
+
+it.skipIf(!linux)("requires the live Claude box when hc has no status for a verified session", async () => {
+  const serving = spyOn(served, "capabilities").mockReturnValue(served.HERDR_CORE);
+  try {
+    record("idle");
+    await foregroundChoice("w:p1");
+    status = "unknown";
+    screen = "Starting Claude";
+    await expect(submit()("w:p1", "/help", "/help", Date.now())).rejects.toMatchObject({ code: "agent_not_ready" });
+    expect(typed()).toEqual([]);
+    screen = [RULE, "❯ ", RULE].join("\n");
+    let readBox = false;
+    onCall = call => {
+      if (call.method === "pane.read") readBox = true;
+      if (readBox && call.method === "pane.get") screen = "Starting Claude";
+    };
+    await expect(submit()("w:p1", "/help", "/help", Date.now())).rejects.toMatchObject({ code: "agent_not_ready" });
+    expect(typed()).toEqual([]);
+    onCall = () => {};
+    screen = [RULE, "❯ ", RULE].join("\n");
+    await sends("/help");
+  } finally { serving.mockRestore(); }
+});

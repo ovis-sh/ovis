@@ -9,6 +9,7 @@ import { claudeGeneration, claudeWriteTarget, localClaude, selectedPane as paneG
 import { ovisWriter, type Writer, admitted, inputController } from "../terminal/input-ledger.ts";
 import { mirrorInput } from "../terminal/mirror-input.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
+import { capabilities } from "../runtime/capabilities.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
 import { selectionCurrent } from "../panes/selection-current.ts";
 import { resolveAgent, typingRoots } from "../agents/common/pane-context.ts";
@@ -21,7 +22,7 @@ import { commandDataRoute, sendCommandAsData } from "../panes/command-data-send.
 import { processStartedAt } from "../platform/process-start.ts";
 import { isOmpProcess, ompLoadsIntegration } from "../agents/omp/omp.ts";
 import { processEnviron } from "../platform/process-env.ts";
-import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeInputBoxContent, claudeInputDraft, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, historyEndShowsLive, viewportShowsLive } from "../agents/claude/claude-input.ts";
+import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeInputBoxContent, claudeInputDraft, isClaudeHeld, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, historyEndShowsLive, viewportShowsLive } from "../agents/claude/claude-input.ts";
 import { hermesInputDraft } from "../agents/hermes/hermes-input.ts";
 import { bindCommandProcess, heldCandidate, lastChatSubmitted, noteCommandEvidence, noteSubmitted, prepareCommandSend } from "../panes/command-sends.ts";
 import { codexQuestionsCollapsed, parseInteractivePrompt } from "../panes/prompt-read.ts";
@@ -428,10 +429,33 @@ export async function freeClaudeBox(writer: Writer, paneId: string, working: boo
   if (claudeInputDraft(...await claudeBoxReads(paneId))) throw new HerdrError("input_draft", CLAUDE_INPUT_DRAFT_MESSAGE);
 }
 
-export async function claudeInputReady(paneId: string, cols: number | undefined, allowDraft: boolean): Promise<boolean> {
+async function visibleClaudePrompt(paneId: string, screen: string): Promise<boolean> {
+  return claudeInputBoxContent(screen)?.startsWith("❯") === true && await claudeBoxLive(paneId, screen)
+    && (await paneRead({ paneId, source: "detection", format: "text" })).text === screen;
+}
+
+async function claudeInputFault(pane: HerdrPane): Promise<HerdrError | undefined> {
+  if (pane.agent_status === "blocked") return new HerdrError("agent_blocked", "Claude is waiting for an answer in the terminal.");
+  if (["idle", "working", "done"].includes(pane.agent_status)) return undefined;
+  // Claude 2.1.284 and 2.1.286 can leave hc at unknown even after drawing their input box.
+  if (pane.agent_status === "unknown" && capabilities().agents === "reported") {
+    const screen = (await paneRead({ paneId: pane.pane_id, source: "detection", format: "text" })).text;
+    if (await visibleClaudePrompt(pane.pane_id, screen)) return undefined;
+  }
+  return new HerdrError("agent_not_ready", "Wait for Claude to finish starting before sending.");
+}
+
+export async function claudeInputReady(paneId: string, cols: number | undefined, { pasted, sendAnyway, requireBox }: {
+  pasted?: string | undefined; sendAnyway?: boolean; requireBox?: boolean;
+}): Promise<boolean> {
   const [screen, colors] = await claudeBoxReads(paneId);
-  return (allowDraft || !claudeInputDraft(screen, colors)) && secretPrompt(screen, cols) === null
-    && parseInteractivePrompt("claude", screen) === null && !registry.waits("claude", screen);
+  if (secretPrompt(screen, cols) !== null || registry.waits("claude", screen)) return false;
+  if (pasted === undefined && !sendAnyway && claudeInputDraft(screen, colors)) return false;
+  const prompt = parseInteractivePrompt("claude", screen);
+  // Claude can leave its old invisible-character hint over our paste. Only our exact draft may take Enter.
+  if (prompt && !(pasted !== undefined && isClaudeHeld(prompt) && prompt.body === pasted
+    && claudeClearableDraft(screen, colors) === pasted)) return false;
+  return !requireBox || await visibleClaudePrompt(paneId, screen);
 }
 
 /** The chat's own last message, which Claude put back folded into one paste placeholder, by Claude's own records (#3563). */
@@ -477,6 +501,13 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
   DRAFT_CLEAR_POLL_MS: number;
   SUBMIT_DELAY_MS: number;
 }) {
+  async function settlePaste<T>(delivery: Promise<T>): Promise<T> {
+    const result = await delivery;
+    // fixed wait: a TUI busy with the paste takes an Enter in the same chunk for a newline (SUBMIT_DELAY_MS)
+    await Bun.sleep(options.submitDelayMs ?? SUBMIT_DELAY_MS);
+    return result;
+  }
+
   /**
    * Types a composer message and submits it, with its own Enter after the text: arriving
    * in the same chunk as the paste, a TUI still busy with it (turning an image path into
@@ -631,6 +662,8 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         seen = claudeRoots?.processes;
         // the process lookup waited on herdr: the device may have lost its access meanwhile
         inTime();
+        const fault = target && pane && await claudeInputFault(pane);
+        if (fault) throw fault;
         if (claude && !sendAnyway) {
           if (clearDraft === undefined) {
             try {
@@ -817,9 +850,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           try {
             const typing = typeWithSkills(text, skills, allowed, writes, revalidate, noMaskedPrompt);
             bindCommandProcess(paneId, command, seen, pane);
-            const { attached, missed, prompt } = await typing;
-            // fixed wait: a TUI busy with the typing takes an Enter in the same chunk for a newline (SUBMIT_DELAY_MS)
-            await Bun.sleep(options.submitDelayMs ?? SUBMIT_DELAY_MS);
+            const { attached, missed, prompt } = await settlePaste(typing);
             await revalidate();
             if (!allowed()) throw new HerdrError("cancelled", "The message's sender may no longer type into this pane");
             const sentAt = Date.now();
@@ -881,7 +912,6 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         }
         if (target && pane) {
           // agent.prompt owns its delayed Enter. Claude can switch the conversation in that gap.
-          if (pane.agent_status === "blocked") throw new HerdrError("agent_blocked", "Claude is waiting for an answer in the terminal.");
           const selected = pane;
           const allowed = () => {
             try { requireTarget(selected); } catch (error) { refused = error; return false; }
@@ -891,8 +921,11 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
             const live = await paneGet(paneId);
             requireTarget(live);
             if (live.terminal_id !== selected.terminal_id || live.agent !== "claude") return false;
-            if (live.agent_status === "blocked" || !await claudeInputReady(paneId, attachments.get(paneId)?.cols, pasted || sendAnyway)) {
-              refused = new HerdrError("agent_blocked", "Check Claude's input in the terminal.");
+            const liveFault = await claudeInputFault(live);
+            if (liveFault || !await claudeInputReady(paneId, attachments.get(paneId)?.cols, {
+              pasted: pasted ? closeMention(sent) : undefined, sendAnyway, requireBox: live.agent_status === "unknown",
+            })) {
+              refused = liveFault ?? new HerdrError("agent_blocked", "Check Claude's input in the terminal.");
               return false;
             }
             return true;
@@ -900,14 +933,14 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           inTime();
           bindCommandProcess(paneId, command, seen, pane);
           const paste = `\u001b[200~${closeMention(sent)}\u001b[201~`;
-          await inputController.sendText(writer, paneId, paste, { confirm: () => confirm(false), guard: allowed }).catch((error: unknown) => {
+          const delivery = inputController.sendText(writer, paneId, paste, { confirm: () => confirm(false), guard: allowed }).catch((error: unknown) => {
             if (error instanceof HerdrError && error.code === "cancelled" && refused === undefined) {
               refused = new HerdrError("pending_target_changed", "Check Claude's conversation in the terminal.");
             }
             firstWriteFailure(error);
           });
+          await settlePaste(delivery);
           writeStarted = true;
-          await Bun.sleep(options.submitDelayMs ?? SUBMIT_DELAY_MS);
           const sentAt = Date.now();
           try { await inputController.sendKeys(writer, paneId, ["Enter"], { confirm: () => confirm(true), guard: allowed }); }
           catch { throw new HerdrError("submit_partial", FALLBACK_ENTER_WITHHELD_MESSAGE); }
@@ -962,9 +995,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
       const shaped = await mirrorInput(closeMention(payload), async () => await terminalAttach() ? null : await paneAgentOf(paneId));
       const beforePaste = pickerAgent !== undefined && pickerAgent !== "codex" ? await freeAgentPicker(paneId, pickerAgent) : undefined;
       inTime();
-      await inputController.sendText(writer, paneId, shaped, { guard: mayType }).catch(firstWriteFailure);
-      // fixed wait: a TUI busy with the paste takes an Enter in the same chunk for a newline (SUBMIT_DELAY_MS)
-      await Bun.sleep(options.submitDelayMs ?? SUBMIT_DELAY_MS);
+      await settlePaste(inputController.sendText(writer, paneId, shaped, { guard: mayType }).catch(firstWriteFailure));
       if (pickerAgent !== undefined) {
         try {
           if (pickerAgent === "codex") await freeCodexInput(paneId);

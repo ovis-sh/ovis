@@ -98,9 +98,6 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
       mark = pending.mark(paneId);
       let context = await pendingContext(owner, paneId, lease, identity);
       const claude = localClaude(identity.agent) ? claudeWriteTarget(paneId, identity.claudeSelection) : undefined;
-      const confirm = (pasted: boolean) => claude
-        ? () => claude.confirm(() => claudeInputReady(paneId, lease.sighting.facts().cols, pasted)).catch(() => false)
-        : undefined;
       const requireSelection = () => {
         if ((identity.codexSelection !== undefined && servedSelection(paneId)?.selection !== identity.codexSelection)
           || claude?.current() === false) {
@@ -142,6 +139,9 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
       if (agentOnly && !context.agentInFront) throw new HerdrError(AGENT_NOT_READY.code, AGENT_NOT_READY.message);
       if (agentOnly && context.collapsed) throw new HerdrError("agent_blocked", "The agent is waiting for an answer in the terminal");
       const sent = closeBackslash(context.identity.agent, modelSwitchText(context.identity.agent, text));
+      const confirm = (pasted: boolean) => claude
+        ? () => claude.confirm(() => claudeInputReady(paneId, lease.sighting.facts().cols, { pasted: pasted ? closeMention(sent) : undefined })).catch(() => false)
+        : undefined;
       const piTracked = context.identity.agent !== "pi" || !piRunsCommand(text);
       piReservation = piTracked ? reservePiReceipt(owner, context.identity) : null;
       const receiptText = piTracked ? piReceiptText(context.identity, text) : undefined;
