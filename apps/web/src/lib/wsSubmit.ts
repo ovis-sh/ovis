@@ -36,7 +36,9 @@ export function submit(conn: SocketState, ports: SocketPorts, paneId: string, te
     const options = {
       delivery: delivery === "immediate" ? undefined : delivery,
       payload, typed, clearDraft, sendAnyway, resendId, generation, commandKey,
-      agentOnly: agentOnly || selection?.expectedTarget !== undefined, expectedTarget: selection?.expectedTarget,
+      agentOnly: agentOnly || selection?.expectedTarget !== undefined,
+      expectedTarget: delivery === "immediate" ? selection?.expectedTarget : undefined,
+      pendingTarget: delivery !== "immediate" ? selection?.expectedTarget : undefined,
     };
     const missing = missingSubmitFeature(conn.features, options);
     if (missing && selection?.expectedTarget !== undefined) return { ok: false, code: "session_target_unsupported", message: "This PC cannot send to the selected conversation. Nothing was sent." };

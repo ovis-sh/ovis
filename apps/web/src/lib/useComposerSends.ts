@@ -140,8 +140,13 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       // a PC that cannot hold refuses a hold rather than queuing it to go on its own (HerdrSocket `holdOnly`)
       const draftKey = pane === null ? null : composerDraftKey(paneStorageId(machineId, pane));
       const command = draftKey === null ? undefined : composerDrafts.commandKey(draftKey, text);
-      const expectedTarget = codexTarget !== null && delivery === "immediate" && clearDraft === undefined && !sendAnyway && isPlainCodexText(composerMessage(text))
-        ? codexTarget : undefined;
+      let expectedTarget: string | undefined;
+      if (codexTarget !== null) {
+        const message = composerMessage(text);
+        if (delivery !== "immediate" || (clearDraft === undefined && !sendAnyway && (isPlainCodexText(message) || /^\/plan\s*$/u.test(message)))) {
+          expectedTarget = codexTarget;
+        }
+      }
       const selection = agent === "codex" ? { expectedTarget, current } : undefined;
       const result = submitComposerMessage(text, delivery, delivery === "immediate" ? clearDraft : undefined, sendAnyway, undefined, undefined, agentOnly, hold, command, selection);
       return result === null ? false : result.then((answer) => {

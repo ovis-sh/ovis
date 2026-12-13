@@ -17,6 +17,7 @@ interface SubmitOptions {
   delivery?: SubmitDelivery | undefined;
   agentOnly?: boolean;
   expectedTarget?: string | undefined;
+  pendingTarget?: string | undefined;
   typed?: boolean;
   payload?: string;
   clearDraft?: string | undefined;
@@ -33,6 +34,7 @@ export function submitFrame(id: number, paneId: string, text: string, options: S
     ...(options.delivery !== undefined ? { delivery: options.delivery } : {}),
     ...(options.agentOnly ? { agent_only: true } : {}),
     ...(options.expectedTarget !== undefined ? { expected_target: options.expectedTarget } : {}),
+    ...(options.pendingTarget !== undefined ? { pending_target: options.pendingTarget } : {}),
     ...(options.typed ? { typed: true } : {}),
     ...(options.clearDraft !== undefined ? { clear_draft: options.clearDraft } : {}),
     ...(options.sendAnyway ? { send_anyway: true } : {}),
@@ -43,12 +45,13 @@ export function submitFrame(id: number, paneId: string, text: string, options: S
 
 export function missingSubmitFeature(
   features: ReadonlySet<ServerFeature>,
-  options: Pick<SubmitOptions, "delivery" | "agentOnly" | "expectedTarget">,
+  options: Pick<SubmitOptions, "delivery" | "agentOnly" | "expectedTarget" | "pendingTarget">,
   requireReady = false,
 ): ServerFeature | undefined {
   if (!features.has("submit")) return "submit";
   if (options.agentOnly && !features.has("agent-only")) return "agent-only";
   if (options.expectedTarget !== undefined && !features.has("session-target")) return "session-target";
+  if (options.pendingTarget !== undefined && !features.has("pending-target")) return "pending-target";
   if (options.delivery === "queue" && !features.has("pending-input")) return "pending-input";
   if (options.delivery === "hold" && !features.has("pending-hold")) return "pending-hold";
   if (requireReady && !features.has("input-ready")) return "input-ready";

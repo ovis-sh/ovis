@@ -3903,10 +3903,8 @@ it.each(["queue", "hold"] as const)("negotiates the selection guard for a Codex 
     socket.receive(snapshot(features));
     const send = () => client.submit("w1:p1", "hello", "hello", false, delivery, undefined, false, undefined, undefined, false, false,
       undefined, undefined, { expectedTarget: "selected", current: () => true });
-    const refused = send();
-    await new Promise(setImmediate);
+    expect(await send()).toMatchObject({ ok: false, code: "session_target_unsupported" });
     expect(submissions(socket)).toEqual([]);
-    expect(await refused).toMatchObject({ ok: false, code: "session_target_unsupported" });
     const next = reconnectSocket(client, socket);
     next.receive(snapshot([...features, "pending-target"]));
     const frame = next.nextSubmission();

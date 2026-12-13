@@ -17,6 +17,8 @@ import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
 import type { PiReceiptCapacity, PiDeliveryAnchor, PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
 import type { PendingRequestBook } from "../panes/pending-requests.ts";
 import { codexConsumedReplay } from "../agents/codex/codex-consumed.ts";
+import { codexSelectionCurrent } from "../agents/codex/codex-send.ts";
+import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { RECEIPT_RESUME_ID } from "../../../packages/protocol/receipt-resume.ts";
 import { AGENT_NOT_READY, type PendingContextRead, TARGET_CHANGED } from "./pending-dispatch.ts";
 import type { Asked, FirstMessageOwner, Frame, PI_SESSION_UNKNOWN, PendingItem, PendingLease, PendingOwner, PiTypedReceipt, SubmitReply, createPendingDelivery } from "./pending.ts";
@@ -43,7 +45,7 @@ export type PendingFramesContext = {
   requestBook: (client: Client) => PendingRequestBook<SubmitReply>;
   requestFingerprint: (message: Frame<"submit">, agentOnly: boolean) => string;
   pendingLease: (owner: Client, paneId: string) => PendingLease;
-  pendingContext: (owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted?: boolean, agentOnly?: boolean, acceptWaitingCard?: boolean) => Promise<PendingContextRead>;
+  pendingContext: (owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted?: boolean, agentOnly?: boolean, acceptWaitingCard?: boolean) => Promise<PendingContextRead & { lifetime: string | undefined }>;
   pinPiSession: (paneId: string, identity: PendingIdentity) => Promise<typeof PI_SESSION_UNKNOWN | undefined>;
   typedWhileOmpStarted: (paneId: string) => boolean;
   dispatchPendingText: (owner: Client, paneId: string, text: string, lease: PendingLease, identity: PendingIdentity, automatic: boolean, arrivedAt: number, committing?: (working: boolean, restarting?: boolean, readMark?: number) => void, interruptWorkingCodex?: boolean, requestId?: number, agentOnly?: boolean, queued?: boolean, row?: { withdrawn?: () => boolean; waiting?: (waits: boolean) => void; uncertain?: () => void; }, nativeItem?: PendingItem) => Promise<SubmitReply>;
@@ -110,6 +112,11 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
         result(false, "invalid_delivery", "A session target requires an immediate agent-only message");
         return;
       }
+      if (message.pending_target !== undefined &&
+          (typeof message.pending_target !== "string" || !message.pending_target || message.agent_only !== true || !waits)) {
+        result(false, "invalid_delivery", "A pending target requires a queued or held agent-only message");
+        return;
+      }
       if (message.command_key !== undefined && (typeof message.command_key !== "string" || !RECEIPT_RESUME_ID.test(message.command_key)
         || message.typed === true || message.resend_id !== undefined)) {
         result(false, "invalid_delivery", "Use a command key only for a chat draft, as a UUID");
@@ -173,7 +180,7 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
         if (scope) {
           authorizeSocket(client);
           const key = JSON.stringify([scope, message.pane_id, message.command_key]);
-          const hash = new Bun.CryptoHasher("sha256").update(JSON.stringify([message.text, message.expected_target])).digest("hex");
+          const hash = new Bun.CryptoHasher("sha256").update(JSON.stringify([message.text, message.expected_target ?? message.pending_target])).digest("hex");
           const receipt = commands.get(key);
           if (receipt && elapsed() - receipt.at < PI_RESUME_MS) {
             if (receipt.hash !== hash) throw new HerdrError("invalid_submit_id", "This command key belongs to another draft");
@@ -202,6 +209,13 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
             const mark = pending.mark(message.pane_id);
             const acceptWaitingCard = capabilities().agents === "reported" || message.delivery === "hold" || cardWaiting(message.pane_id);
             const context = await pendingContext(client, message.pane_id, lease!, undefined, false, false, acceptWaitingCard);
+            const requireTarget = () => {
+              if (message.pending_target !== undefined && (context.identity.codexSelection === undefined
+                || sessionBinding(context.pane, context.lifetime) !== message.pending_target || !codexSelectionCurrent(context.pane))) {
+                throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+              }
+            };
+            requireTarget();
             // an older app's bare /resume (command-sends.ts olderAppResume): answered as pane-only, never queued or typed
             const withheld = prepareCommandSend(context.pane, text, context.screen);
             if (withheld?.withheld) { noteSubmitted(message.pane_id, text, withheld); return { ok: true }; }
@@ -230,6 +244,7 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
             // waiting card while herdr already reports the agent at rest is also held so clearing the card cannot
             // auto-type it into a turn resumed by answering the card (verified by verify-turn-gate).
             const holdRow = message.delivery === "hold" || (cardBlocked && !context.working);
+            requireTarget();
             const item = pending.enqueue(client, message.pane_id, message.id, text, lease!, context.identity, holdRow, agentOnly, noPiSession);
             // the lease was last checked before the awaits above (pinPiSession, a send put off): a page that left the pane
             // meanwhile was held by holdPending before this row existed, so it is held now as that would have held it

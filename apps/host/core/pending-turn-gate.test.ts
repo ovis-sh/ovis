@@ -88,9 +88,12 @@ function pane(argv: string[] = ["codex"], options: Record<string, unknown> = {})
 const selectedThread = (selection: string) => ({ agent: "codex", source: "ovis:codex", kind: "id", value: "thread", selection });
 const selectedTarget = (selection: string) => sessionBinding({ pane_id: "p", terminal_id: "p", agent: "codex", agent_session: selectedThread(selection) }, "runtime")!;
 
-it.each(["queue", "hold"] as const)("rejects a Codex %s if the selection changes before the pane's serialized turn", async delivery => {
+it.each([
+  { delivery: "queue", status: "working" }, { delivery: "queue", status: "idle" }, { delivery: "hold", status: "working" },
+] as const)("rejects a Codex $delivery if the selection changes before the pane's serialized turn ($status)", async ({ delivery, status }) => {
   const d = pane();
   let selection = "first";
+  d.now.status = status;
   d.now.session = selectedThread(selection);
   spyOn(codexRuntime, "servedSelection").mockImplementation(() => ({ threadId: "thread", selection }));
   const frame = { type: "submit" as const, id: 1, pane_id: "p", text: "follow-up", payload: "follow-up", delivery, agent_only: true as const, pending_target: selectedTarget(selection) };
@@ -101,6 +104,16 @@ it.each(["queue", "hold"] as const)("rejects a Codex %s if the selection changes
   expect(d.frames.find(frame => frame.type === "submit-result")).toMatchObject({ ok: false, code: "pending_target_changed" });
   expect(d.rows()).toEqual([]);
   expect(d.typed).toEqual([]);
+});
+
+it("rejects a held Codex message when the live selection has moved ahead of the snapshot", async () => {
+  const d = pane();
+  d.now.session = selectedThread("first");
+  spyOn(codexRuntime, "servedSelection").mockReturnValue({ threadId: "thread", selection: "resumed" });
+  await d.delivery.pendingFrames.submit(d.page as never, { type: "submit", id: 1, pane_id: "p", text: "hold", payload: "hold",
+    delivery: "hold", agent_only: true, pending_target: selectedTarget("first") });
+  expect(d.frames.find(frame => frame.type === "submit-result")).toMatchObject({ ok: false, code: "pending_target_changed" });
+  expect(d.rows()).toEqual([]);
 });
 
 it("keeps a guarded Codex queue receipt with its original selection through Send now", async () => {
@@ -117,6 +130,22 @@ it("keeps a guarded Codex queue receipt with its original selection through Send
   expect(d.frames.at(-1)).toMatchObject({ type: "submit-result", ok: false, code: "invalid_submit_id" });
   await d.sendNow("follow-up");
   expect(d.frames.find(frame => frame.type === "pending-result")).toMatchObject({ ok: false, code: "pending_target_changed" });
+  expect(d.typed).toEqual([]);
+});
+
+it("replays a held command on an immediate retry only for the original selection", async () => {
+  const d = pane();
+  d.now.session = selectedThread("first");
+  spyOn(codexRuntime, "servedSelection").mockReturnValue({ threadId: "thread", selection: "first" });
+  d.page.data.deviceId = "device";
+  d.page.data.commandBrowser = crypto.randomUUID();
+  const frame = { type: "submit" as const, command_key: crypto.randomUUID(), pane_id: "p", text: "continue", payload: "continue", agent_only: true as const };
+  await d.delivery.pendingFrames.submit(d.page as never, { ...frame, id: 1, delivery: "hold", pending_target: selectedTarget("first") });
+  await d.delivery.pendingFrames.submit(d.page as never, { ...frame, id: 2, expected_target: selectedTarget("first") });
+  await d.delivery.pendingFrames.submit(d.page as never, { ...frame, id: 3, expected_target: selectedTarget("resumed") });
+  expect(d.frames.filter(frame => frame.type === "submit-result")).toMatchObject([
+    { ok: true, pending: { state: "held" } }, { ok: true, replayed: true, pending: { state: "held" } }, { ok: false, code: "invalid_submit_id" },
+  ]);
   expect(d.typed).toEqual([]);
 });
 
