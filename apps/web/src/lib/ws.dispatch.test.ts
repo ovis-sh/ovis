@@ -12,6 +12,9 @@ class FakeSocket {
   private readonly listeners = new Map<string, ((event: any) => void)[]>();
   constructor(readonly url: string) { FakeSocket.last = this; }
   addEventListener(type: string, listener: (event: any) => void): void { this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]); }
+  removeEventListener(type: string, listener: (event: any) => void): void {
+    this.listeners.set(type, (this.listeners.get(type) ?? []).filter(current => current !== listener));
+  }
   send(data: string): void { const frame = JSON.parse(data); this.sent.push(frame); this.emit("sent", frame); }
   next(type: string): Promise<{ id: number; [key: string]: unknown }> {
     return new Promise((resolve, reject) => {
