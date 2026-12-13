@@ -82,6 +82,7 @@ export interface ComposerProps {
   active?: boolean;
   agent: string | null;
   agentStatus?: AgentStatus | undefined;
+  codexTarget?: string | null;
   backgroundTasks?: number;
   plan?: PlanSummary | null;
   backgroundWait?: boolean;
@@ -144,6 +145,7 @@ export function Composer({
   active = true,
   agent,
   agentStatus,
+  codexTarget = null,
   backgroundTasks = 0,
   plan = null,
   backgroundWait = false,
@@ -207,9 +209,11 @@ export function Composer({
   const text = useMemo(() => boxed(saved), [boxed, saved, draftKey]);
   // what Send checks against the cap: each image's label goes out as its longer path
   const outgoing = useMemo(() => drafted(text), [drafted, text, saved, draftKey]);
-  // each time the terminal disconnects: a send that waited for the lock goes only on the connection it was pressed on (#2369)
+  // A delayed tap belongs to the connection and Codex selection it was pressed on.
   const drops = useRef(0);
   const wasConnected = useRef(connected);
+  const lastTarget = useRef(codexTarget);
+  if (lastTarget.current !== codexTarget) { drops.current++; lastTarget.current = codexTarget; }
   if (wasConnected.current !== connected) { if (!connected) drops.current++; wasConnected.current = connected; }
   // the box's own writes: its upload places (below) move with them, so they are no replacement
   const setText = useCallback((value: string | ((previous: string) => string), how?: BoxEdit) => composerDrafts.set(draftKey, (previous) => {
@@ -698,7 +702,7 @@ export function Composer({
   sendRef.current = send;
   const connectedRef = useRef(connected);
   connectedRef.current = connected;
-  const { commitWait, sendTapped, sendCommitted } = useCommitWait({ connected, send, sendRef, connectedRef, textRef, textareaRef, composingRef, setNote });
+  const { commitWait, sendTapped, sendCommitted } = useCommitWait({ connected, drops, send, sendRef, connectedRef, textRef, textareaRef, composingRef, setNote });
 
   const sendBeside = useCallback((deliver: () => ReturnType<typeof onSend>, draft?: string) => {
     if (!connected || sending) return;
@@ -838,7 +842,7 @@ export function Composer({
   const dictating = dictation.voice.state === "starting" || dictation.voice.state === "recording";
   useEffect(() => { if (dictating) tally(() => usageCounters.paneUse("composer_voice", machineId)); }, [dictating, machineId]);
   const hint = composerStatusHint({ uploading, connected, text: outgoing, noRoom: roomless !== undefined });
-  const paneModel = usePaneModel(paneId, agent, metadata, !viewOnly && agent !== null, agentStatus);
+  const paneModel = usePaneModel(paneId, agent, metadata, !viewOnly && agent !== null, agentStatus, codexTarget);
   const { model: shownModel, effort: shownEffort } = paneModel.shown;
   const listedModel = paneModel.state?.models.find((choice) => choice.id === shownModel);
   const model = !shownModel ? null : listedModel ? { text: listedModel.label, named: listedModel.label !== shownModel } : reportedModelName(shownModel, paneModel.state?.models ?? []);

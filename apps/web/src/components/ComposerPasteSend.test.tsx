@@ -127,6 +127,7 @@ it("says to paste by hand where the clipboard cannot be read", async () => {
 it.each([
   ["another pane is shown", (base: ComposerProps) => <Composer {...base} paneId={otherPane} />, otherKey],
   ["the connection drops", (base: ComposerProps) => <Composer {...base} connected={false} />, draftKey],
+  ["Codex selects a conversation", (base: ComposerProps) => <Composer {...base} agent="codex" codexTarget="selected" />, draftKey],
   ["the box gets a draft", null, draftKey],
 ])("sends nothing when %s while the clipboard is read", async (_name, change, key) => {
   const sent: unknown[][] = [];
@@ -192,6 +193,28 @@ it("clears a sent paste with CRLF line breaks when an IME that changed nothing e
   await act(async () => { acknowledge(true); });
   expect(composerDrafts.read(draftKey).text).toBe("");
   expect(note()).toBeNull();
+});
+
+it("withdraws a Send tap that was waiting for an IME commit when Codex switches conversations", async () => {
+  const sent: unknown[][] = [];
+  const render = (target: string) => page.render(<Composer {...props(sent)} agent="codex" codexTarget={target} />);
+  await render("first");
+  const box = page.one<HTMLTextAreaElement>("textarea.composer-text");
+  await page.type(box, "안녕");
+  await act(async () => {
+    box.dispatchEvent(new page.window.CompositionEvent("compositionstart", { bubbles: true }) as unknown as Event);
+    page.one<HTMLButtonElement>(".composer-send").click();
+  });
+  expect(sent).toEqual([]);
+  await render("resumed");
+  await act(async () => {
+    box.dispatchEvent(new page.window.CompositionEvent("compositionend", { bubbles: true }) as unknown as Event);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(sent).toEqual([]);
+  expect(composerDrafts.read(draftKey).text).toBe("안녕");
+  await act(async () => page.one<HTMLButtonElement>(".composer-send").click());
+  expect(sent.map((args) => args[0])).toEqual(["안녕"]);
 });
 
 // #5285: the prompt's frame is parsed before React takes the composer away for the masked field
