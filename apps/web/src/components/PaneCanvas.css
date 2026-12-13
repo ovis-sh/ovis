@@ -122,7 +122,7 @@
 .pane-canvas-error { position: absolute; z-index: var(--z-modal); top: var(--space-2); right: var(--space-2); max-width: min(30rem, 90%); padding: var(--space-2); background: var(--bg-elevated); color: var(--status-blocked); border: var(--hairline) solid var(--border); }
 .pane-rename-form { display: flex; flex-direction: column; gap: var(--space-3); }
 .pane-rename-form .field { margin-bottom: 0; }
-@media (max-width: 768px) {
+@media (max-width: 768px), (max-height: 500px) {
   .pane-frame { border: 0; }
 }
 

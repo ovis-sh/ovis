@@ -105,7 +105,7 @@ describe("pane cards and 3-level surface hierarchy", () => {
     expect(paneCanvasCss).toContain("border: var(--hairline) solid var(--border-hairline);");
     expect(paneCanvasCss).not.toMatch(/\.pane-frame\.is-current\s*\{[^}]*border-color:\s*var\(--accent\)/);
     expect(paneCanvasCss).toMatch(/\.pane-frame\.is-current[^{]*\{[^}]*border-color:\s*var\(--border-hairline-active\)/);
-    expect(stylesCss).toMatch(/@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*--pane-gutter:\s*0px;/);
+    expect(stylesCss).toMatch(/@media\s*\(max-width:\s*768px\),\s*\(max-height:\s*500px\)\s*\{[\s\S]*--pane-gutter:\s*0px;/);
     expect(stylesCss).toMatch(/\.terminal-host\s*\{[^}]*background:\s*var\(--term-bg\);/);
     expect(paneTerminalCss).toContain(".pane-canvas[data-backdrop] > .pane-frame[data-backdrop-pane]::before");
   });
@@ -120,8 +120,8 @@ describe("pane cards and 3-level surface hierarchy", () => {
     expect(paneCanvasCss).toContain(".pane-divider.is-horizontal::before { left: 0; right: 0; top: calc(50% - var(--split-hit-w) / 2); height: var(--split-hit-w); }");
     expect(paneCanvasCss).toMatch(/\.pane-divider::after\s*\{[^}]*inset:\s*0;[^}]*pointer-events:\s*auto;/);
     // Phone/narrow media blocks must never shrink --pointer-target or .pane-divider below the pointer target.
-    const narrowBlocks = [...stylesCss.matchAll(/@media\s*\(max-width:\s*768px\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1] ?? "");
-    const narrowCanvasBlocks = [...paneCanvasCss.matchAll(/@media\s*\(max-width:\s*768px\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1] ?? "");
+    const narrowBlocks = [...stylesCss.matchAll(/@media\s*\(max-width:\s*768px\)[^{]*\{([\s\S]*?)\n\}/g)].map((m) => m[1] ?? "");
+    const narrowCanvasBlocks = [...paneCanvasCss.matchAll(/@media\s*\(max-width:\s*768px\)[^{]*\{([\s\S]*?)\n\}/g)].map((m) => m[1] ?? "");
     for (const block of [...narrowBlocks, ...narrowCanvasBlocks]) {
       expect(block).not.toMatch(/--pointer-target\s*:/);
       expect(block).not.toMatch(/\.pane-divider\b/);

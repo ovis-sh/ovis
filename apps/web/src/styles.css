@@ -3867,11 +3867,14 @@ button {
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 768px), (max-height: 500px) {
   :root {
     --pane-gutter: 0px;
     --pane-card-radius: 0px;
   }
+}
+
+@media (max-width: 768px) {
 
   .app.has-glass-header {
     --header-over: calc(var(--header-h) + env(safe-area-inset-top, 0px));
