@@ -8,7 +8,6 @@ import { createTab, resumeSession, sessionHistory, type SessionHistoryOptions } 
 import { assertKnownKeys, OvisError } from "./errors.ts";
 import { assertValidMachineId, readSnapshot, requestJson, sendSessionChange, type OvisTransport } from "./transport.ts";
 
-export type { SessionHistoryOptions } from "./session-requests.ts";
 
 export interface SessionResumeOptions extends SessionHistoryOptions {
   readonly sessionId: string;

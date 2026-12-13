@@ -1,6 +1,7 @@
 import { describe, expect, it, setSystemTime } from "bun:test";
 import type { SessionHistoryAgent } from "../protocol/session-history.ts";
-import { createSessionHistoryApi, type SessionHistoryOptions } from "./session-history.ts";
+import { createSessionHistoryApi } from "./session-history.ts";
+import type { SessionHistoryOptions } from "./session-requests.ts";
 import type { OvisTransport } from "./transport.ts";
 
 const id = "12345678-abcd-4000-8000-123456789abc";
