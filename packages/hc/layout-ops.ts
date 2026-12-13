@@ -276,7 +276,7 @@ export interface ReadOptions {
   /** finished terminals too (`terminal.list` with `all`), each through `shown` before the snapshot groups it */
   all?: boolean;
   /** the terminals as the caller shows them; unset, as listed */
-  shown?: (terminals: Terminal[]) => HcTerminal[] | Promise<HcTerminal[]>;
+  shown?: (terminals: Terminal[]) => HcTerminal[];
 }
 
 // Hello is shared by reads on one connection; null remembers a successful read with no warning.
@@ -312,7 +312,7 @@ export async function readCore(hc: Pick<HcConnection, "call" | "hello">, read: R
     helloAnswer,
     protection(),
   ]);
-  const terminals = read.shown ? await read.shown(list.terminals) : list.terminals;
+  const terminals = read.shown ? read.shown(list.terminals) : list.terminals;
   // MachineScopedConnection also removes times when the remote core is too old.
   const timed = statusTimeSupported(hello.version);
   const shown = buildSnapshot(timed ? terminals : terminals.map(({ status_ms: _time, ...terminal }) => terminal), app.value, hello.version, read.firstTurn, ovis.value, read.sessionOf, read.host);

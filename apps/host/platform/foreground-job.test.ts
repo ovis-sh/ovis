@@ -9,7 +9,7 @@ function fixture(parent = 10) {
     ["/proc/12/stat", stat("codex", parent, 12, 20)],
     ["/proc/12/cmdline", "codex\0--remote\0unix:///tmp/example/codex.sock\0"],
   ]);
-  const read = async (file: string) => {
+  const read = (file: string) => {
     const value = files.get(file);
     if (value === undefined) throw new Error(file);
     return value;
@@ -17,14 +17,14 @@ function fixture(parent = 10) {
   return { files, read };
 }
 
-it.each([10, 11])("reads the foreground leader from the shell's terminal even through a launcher (parent %i)", async parent => {
+it.each([10, 11])("reads the foreground leader from the shell's terminal even through a launcher (parent %i)", parent => {
   const { read } = fixture(parent);
-  expect(await linuxForegroundJob(10, read)).toEqual({
+  expect(linuxForegroundJob(10, read)).toEqual({
     pid: 12, name: "codex", argv: ["codex", "--remote", "unix:///tmp/example/codex.sock"],
   });
 });
 
-it.each(["other tty", "other session", "background", "pid reused", "shell changed", "unreadable"])("ignores an uncertain foreground job: %s", async reason => {
+it.each(["other tty", "other session", "background", "pid reused", "shell changed", "unreadable"])("ignores an uncertain foreground job: %s", reason => {
   const { read, files } = fixture();
   const file = "/proc/12/stat";
   const job = files.get(file)!;
@@ -32,10 +32,10 @@ it.each(["other tty", "other session", "background", "pid reused", "shell change
   if (reason === "other session") files.set(file, job.replace("10 34817", "11 34817"));
   if (reason === "background") files.set(file, job.replace("34817 12", "34817 13"));
   if (reason === "unreadable") files.delete("/proc/12/cmdline");
-  expect(await linuxForegroundJob(10, async path => {
+  expect(linuxForegroundJob(10, path => {
     if (path.endsWith("/cmdline")) {
       if (reason === "pid reused") files.set(file, job.replace("20 0", "22 0"));
-      if (reason === "shell changed") files.set("/proc/10/stat", (await read("/proc/10/stat")).replace("34817 12", "34817 13"));
+      if (reason === "shell changed") files.set("/proc/10/stat", read("/proc/10/stat").replace("34817 12", "34817 13"));
     }
     return read(path);
   })).toBeNull();
