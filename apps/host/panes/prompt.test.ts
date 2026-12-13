@@ -7206,6 +7206,44 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
       });
     });
 
+    test.each(["[ ] ", "[x] "])("keeps %s in the text of a single-select write-in", async (prefix) => {
+      const text = "only the newest month";
+      for (const requested of [text, prefix + text]) {
+        await withPane("claude", "blocked", panel("one-custom"), async (pane) => {
+          const prompt = (await card())!;
+          pane.onSent = (key) => {
+            if (key.startsWith("text:")) pane.screen = panel("one-typed").replace(text, prefix + text);
+            if (key === "enter") pane.screen = "❯";
+          };
+          const result = await answer(prompt.id, { custom_text: requested });
+          const matches = requested === prefix + text;
+          expect(pane.sent).toEqual([`text:${requested}`, ...(matches ? ["enter"] : [])]);
+          expect(result.status).toBe(matches ? 200 : 409);
+        });
+      }
+    });
+
+    test.each(["unchanged", "answered", "row only", "other tab", "after moving"])("rechecks Claude answer marks before each key (%s)", async (change) => {
+      const initial = panel("tabs-second");
+      await withPane("claude", "blocked", initial, async (pane) => {
+        const prompt = (await card())!;
+        const beforeKey = async () => {
+          if (change === "after moving" && pane.sent.length === 1) pane.screen = row(panel("tabs-back"), 2);
+          if (pane.sent.length) return;
+          if (change === "answered") pane.screen = panel("tabs-back");
+          if (change === "row only") pane.screen = initial.replace("1. main", "1. main ✔");
+          if (change === "other tab") pane.screen = initial.replace("Checks ✔", "Checks");
+        };
+        pane.onSent = (key) => {
+          if (key === "down") pane.screen = row(pane.screen, 2);
+          if (key === "enter") pane.screen = panel("tabs-review").replace("Branch:  main", "Branch:  next");
+        };
+        const result = await answer(prompt.id, { option_index: 1 }, { beforeKey });
+        expect(pane.sent).toEqual(change === "unchanged" ? ["down", "enter"] : change === "after moving" ? ["down"] : []);
+        expect(result.status).toBe(change === "unchanged" ? 200 : 409);
+      });
+    });
+
     test.each([true, false])("verifies the entire editor before Enter (extra paragraph: %s)", async (extra) => {
       await withPane("claude", "blocked", plain("one-custom"), async (pane) => {
         const prompt = (await card())!;
