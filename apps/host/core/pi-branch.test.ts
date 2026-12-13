@@ -245,6 +245,39 @@ unix.each(["omp", "codex", "agy"])("a confirmed %s writer does not wait for the 
   } finally { gate.resolve(null); }
 });
 
+unix.each(["drain", "paste", "Enter", "stable"])("rechecks the non-Pi foreground while discovery is pending at %s", async change => {
+  const f = await fixture();
+  const discovery = Promise.withResolvers<null>();
+  f.lookup.mockReturnValue(discovery.promise);
+  // The same PID and birth remain in front. Only the executable changes.
+  let name = "agy";
+  spyOn(client, "paneProcessInfo").mockImplementation(async () => ({
+    pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name, argv: [name] }],
+  }));
+  const writes: string[] = [];
+  const { delivery, owner, serialize } = writer(writes, async () => ({
+    ...await f.snapshot(), panes: [{ ...f.pane, agent: "agy", agent_session: null }],
+  }));
+  cleanup.push(piHandoff(f.path, {
+    async attach() {
+      if (change === (writes.length ? "Enter" : "paste")) name = "node";
+    },
+    write: enter => writes.push(enter ? "Enter" : "paste"),
+  }));
+  try {
+    await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "x", payload: "x", delivery: "queue" });
+    expect(delivery.pending.list(owner, "p")[0]?.state).toBe("queued");
+    if (change === "drain") name = "node";
+    await f.select(f.b);
+    f.pane.agent_status = "idle";
+    delivery.pending.status("p", "idle");
+    delivery.drainPending("p");
+    await serialize("p", () => {});
+    expect(writes).toEqual(change === "stable" ? ["paste", "Enter"] : change === "Enter" ? ["paste"] : []);
+    expect(delivery.pending.list(owner, "p")[0]?.state).toBe(change === "stable" ? undefined : change === "Enter" ? "uncertain" : "held");
+  } finally { discovery.resolve(null); }
+});
+
 unix("holds a replacement writer when Pi appears after enqueue and branch discovery is still pending", async () => {
   const f = await fixture();
   const writes: string[] = [];
