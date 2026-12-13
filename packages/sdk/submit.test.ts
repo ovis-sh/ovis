@@ -260,6 +260,24 @@ describe("agent-only chat submit", () => {
     });
   }
 
+  for (const code of ["aborted", "socket_error"]) {
+    it(`reports an unknown outcome on ${code} after the socket takes the submit`, async () => {
+      const { transport, receive, sent, ws } = fixture();
+      const controller = new AbortController();
+      const result = submitAgentMessageNow(transport, undefined, pane, "hi", { signal: controller.signal });
+      receive({ type: "features", features });
+      const write = ws.send.bind(ws);
+      ws.send = raw => {
+        write(raw);
+        if (code === "aborted") controller.abort();
+        else throw new Error("Lost confirmation");
+      };
+      receive(ready);
+      expect(sent).toEqual([expect.objectContaining({ type: "attach" }), expect.objectContaining({ type: "submit" })]);
+      await expect(result).rejects.toMatchObject({ kind: "outcome_unknown", code, retryable: false });
+    });
+  }
+
   it("reports a submit frame the closing socket never took as not sent", async () => {
     const { transport, receive, sent, ws } = fixture();
     const result = submitAgentMessageNow(transport, undefined, pane, "hi");
