@@ -15,7 +15,17 @@ import { OVIS_CODEX_SOURCE } from "../../../packages/protocol/live-session.ts";
 import type { AgentSessionInfo } from "../../../packages/protocol/runtime-api.ts";
 import { Connection, instances, type Done } from "./codex.ts";
 
-interface Served { record?: ReturnType<typeof launchRecord>; pid?: number; viewer?: boolean; pane: string; dir: string; connection: Connection | null; stopWaiting: () => void; done: Done[] }
+interface Served {
+  record?: ReturnType<typeof launchRecord>;
+  reconnect?: boolean;
+  pid?: number;
+  viewer?: boolean;
+  pane: string;
+  dir: string;
+  connection: Connection | null;
+  stopWaiting: () => void;
+  done: Done[];
+}
 
 function watchLaunch(dir: string, changed: (name: string | null) => void, failed: () => void): () => void {
   const watcher = watch(dir, (_event, name) => changed(name));
@@ -91,6 +101,11 @@ export class CodexServers {
     }
     served.pid = pid;
     served.viewer = viewer;
+    // Only a previously initialized observer gets another attempt, on a fresh foreground read.
+    if (served.reconnect && served.record?.live()) {
+      served.reconnect = false;
+      this.await(served, join(dir, SOCKET_NAME));
+    }
     if (!viewer) return null;
     served.connection?.trackViewer(dir);
     const active = served.connection?.selection();
@@ -112,7 +127,11 @@ export class CodexServers {
       clearTimeout(timer);
       clearTimeout(look);
       if (connect && this.panes.get(served.pane) === served && (!served.record || served.record.live())) {
-        served.connection = new Connection(socket, served.pane, this.hub, () => { if (served.connection?.closed) served.connection = null; }, served.done);
+        served.connection = new Connection(socket, served.pane, this.hub, (wasReady) => {
+          if (!served.connection?.closed) return;
+          served.connection = null;
+          served.reconnect = wasReady;
+        }, served.done);
         if (served.viewer) served.connection.trackViewer(served.dir);
       }
     };

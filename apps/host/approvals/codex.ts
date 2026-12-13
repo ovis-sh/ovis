@@ -207,7 +207,7 @@ export class Connection {
    * `done`: the questions of this pane answered lately, by Ovis or the terminal, and when, newest last (at most
    * DONE_KEPT); the pane's, so they outlast this connection.
    */
-  constructor(path: string, private paneId: string, private readonly hub: ApprovalHub, private readonly onClose: () => void,
+  constructor(path: string, private paneId: string, private readonly hub: ApprovalHub, private readonly onClose: (wasReady: boolean) => void,
     private readonly done: Done[] = []) {
     this.socket = new WebSocket(`ws+unix://${path}:/`);
     const failed = () => this.close();
@@ -933,7 +933,7 @@ export class Connection {
     if (this.thread !== null) changed(this.paneId);
     for (const resolve of this.calls.values()) resolve({ error: { message: "closed" }, closed: true });
     this.calls.clear();
-    this.onClose();
+    this.onClose(this.ready);
   }
 
   close(): void {

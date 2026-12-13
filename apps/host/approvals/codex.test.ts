@@ -774,6 +774,27 @@ describe("Ovis on the pane's Codex server", () => {
     }
   });
 
+  it("reconnects a dropped observer only after the same TUI is seen again", async () => {
+    const hub = new ApprovalHub(join(root(), "h"), []);
+    const servers = new CodexServers(hub, { tmp: root(), stateDir: root() });
+    cleanups.push(() => { servers.stop(); hub.stop(); });
+    const program = servers.launch("p", ["resume", MAIN], "0.177.3")!;
+    const argv = ["codex", "--remote", `unix://${dirname(program)}/codex.sock`, "resume", MAIN];
+    const codex = codexServer(program, "0.177.3", [MAIN], { [MAIN]: { thread: { id: MAIN, path: "current.jsonl" } } });
+    await codex.next(message => message["method"] === "thread/resume");
+    servers.foreground("p", process.pid, argv);
+    const prior = servers.connection("p")!;
+    prior.close();
+    await codex.closed;
+    codex.received.length = 0;
+    expect(await servers.conversations("p", argv)).toBe("unknown");
+    servers.foreground("p", process.pid, argv);
+    await codex.next(message => message["method"] === "thread/resume");
+    expect(servers.connection("p")).not.toBe(prior);
+    expect(await servers.conversations("p", argv)).toEqual([{ threadId: MAIN, path: "current.jsonl", running: false }]);
+    expect(codex.received.some(message => message["method"] === "turn/start")).toBe(false);
+  });
+
   it("refuses a replacement socket at the old launch path, including during reconnect", async () => {
     const stateDir = root();
     const hub = new ApprovalHub(join(root(), "h"), []);
