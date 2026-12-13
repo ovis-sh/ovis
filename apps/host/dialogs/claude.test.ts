@@ -692,6 +692,8 @@ describe("Claude Code 2.1.340's question panel", () => {
       expect(parsed, `${state}-${width}`).not.toBeNull();
       expect(promptTailIsActive(parsed!, screen), `${state}-${width}`).toBe(true);
       expect(promptTailIsActive(parsed!, `${screen.trimEnd()}\nSome output after the panel.\n`), `${state}-${width}`).toBe(false);
+      expect(registry.waits("claude", screen)).toBe(true);
+      expect(registry.waits("claude", `${screen.trimEnd()}\nSome output after the panel.\n──────────\n❯ \n──────────\n`)).toBe(false);
     }
   });
 

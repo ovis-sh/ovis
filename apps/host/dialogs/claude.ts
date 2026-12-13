@@ -693,7 +693,9 @@ function parseClaudeSubmit(screen: string): ParsedPrompt | null {
 export function claudeAskWaits(screen: string): boolean {
   const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
   const hint = findLastIndex(lines, (line) => CLAUDE_ASK_KEYS_RE.test(cleanLine(line)));
-  return hint >= 0 && claudeAskHead(lines, hint) !== null;
+  if (hint < 0 || !claudeAskHead(lines, hint)) return false;
+  const tail = lines.slice(hint).map(cleanLine).filter(line => line && !isDivider(line));
+  return withoutClaudeTasks(tail, (_, end) => end === 1).length === 1;
 }
 
 /**
