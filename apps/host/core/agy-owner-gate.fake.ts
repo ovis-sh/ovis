@@ -149,6 +149,7 @@ function fixture(dir: string) {
     switch (method) {
       case "session.snapshot": return { snapshot };
       case "pane.get": return { pane };
+      case "agent.get": return { agent: pane };
       case "pane.process_info": return { process_info: { pane_id: id, shell_pid: process.ppid,
         foreground_processes: [{ pid: process.pid, name: "agy", argv: ["agy"] }] } };
       case "pane.read": {
