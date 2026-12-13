@@ -20,6 +20,21 @@ let next: typeof screens | undefined;
 let reads: number;
 let calls: { method: string; params: Record<string, unknown> }[];
 
+interface Peer { buffer: string; reply?: Uint8Array }
+
+// A full ANSI screen can exceed the Unix socket buffer on macOS.
+function flush(socket: { data: Peer; write(bytes: Uint8Array): number; end(): void }) {
+  const { reply } = socket.data;
+  if (!reply) return;
+  const written = socket.write(reply);
+  if (written < reply.byteLength) {
+    socket.data.reply = reply.subarray(Math.max(0, written));
+    return;
+  }
+  delete socket.data.reply;
+  socket.end();
+}
+
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "ovis-agent-input-"));
   calls = [];
@@ -29,10 +44,11 @@ beforeEach(() => {
   socketBefore = process.env["HERDR_SOCKET"];
   const socket = join(root, "herdr.sock");
   process.env["HERDR_SOCKET"] = socket;
-  listener = Bun.listen<{ buffer: string }>({
+  listener = Bun.listen<Peer>({
     unix: socket,
     socket: {
       open(socket) { socket.data = { buffer: "" }; },
+      drain: flush,
       data(socket, chunk) {
         socket.data.buffer += chunk.toString();
         if (!socket.data.buffer.includes("\n")) return;
@@ -47,7 +63,8 @@ beforeEach(() => {
           : request.method === "agent.prompt" ? {}
           : null;
         if (result === null) throw new Error(`unexpected RPC ${request.method}`);
-        socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
+        socket.data.reply = Buffer.from(`${JSON.stringify({ id: request.id, result })}\n`);
+        flush(socket);
       },
     },
   });
