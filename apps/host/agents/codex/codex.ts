@@ -11,7 +11,7 @@ import { resolveAgent } from "../common/pane-context.ts";
 import { codexStartScreenUnused } from "../common/start-screen.ts";
 import { windowsHeldFile } from "../../platform/windows-held-file.ts";
 import { type RecordValue, record, string, UUID, contentText, parseCodexTranscript } from "./codex-transcript-parser.ts";
-import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedAnswerMatches, idleTurnFooter, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
+import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedAnswerMatches, CODEX_TURN_FOOTER, idleTurnFooter, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
 import { type CodexFirstExchangeCandidate, normalizePrompt, codexExchanges, displayedFirstExchange, matchingCodexExchanges } from "./codex-first-exchange.ts";
 import { HELD_THREAD_LIMIT, heldThreadIds, tailSaid, scanSaid, HISTORY_BYTES, shownAnswers } from "./codex-held-threads.ts";
 import { rolloutHeader, ROLLOUT_NAME, codexPeersIn, storedCwdCondition, storeRolloutPath, compressedRollout, codexRolloutPath } from "./codex-rollout-paths.ts";
@@ -317,19 +317,26 @@ export function codexHistoryTail(path: string, budget: number, home = defaultCod
  * answer counts only inside one of its blocks: Codex shows one answer as one block, so text that
  * runs across blocks is answers side by side, another conversation's. */
 export function matchCodexTranscript(screen: string, candidates: { path: string; text: string }[], scrutinized: ReadonlySet<string> = new Set(), said: ReadonlyMap<string, Said> = new Map(), blocks = false, footerOwners: ReadonlySet<string> | null = null): string | null {
-  const partsOf = (text: string) => {
-    const lastHeader = text.lastIndexOf("OpenAI Codex (v");
-    return blocks ? text.split(/\n(?=\u2022)/)
-      : codexScreenParts(lastHeader >= 0 ? text.slice(lastHeader) : text).filter((part) => !part.prompt && !part.tool).map((part) => part.text);
-  };
-  const answerParts = partsOf(screen);
-  const texts = blocks ? answerParts : [answerParts.join("\n")];
-  const displays = texts.map(normalizeDisplay);
-  const screenBlocks = answerParts.flatMap(shownBlocks);
+  const lastHeader = screen.lastIndexOf("OpenAI Codex (v");
+  const parts = blocks ? screen.split(/\n(?=\u2022)/).map((text) => ({ text, prompt: false, tool: false }))
+    : codexScreenParts(lastHeader >= 0 ? screen.slice(lastHeader) : screen);
+  // Codex 0.177 can collapse the work above an answer and draw web links as just their labels.
+  let collapsedWork = false;
+  const answerParts: string[] = [];
+  const screenBlocks = parts.flatMap((part) => {
+    if (part.prompt) collapsedWork = false;
+    if (part.prompt || part.tool) return [];
+    answerParts.push(part.text);
+    return shownBlocks(part.text).map((block) => {
+      if (!blocks && !block.bulleted && block.text.startsWith("▸ ") && CODEX_TURN_FOOTER.test(block.text.slice(2).trimEnd())) collapsedWork = true;
+      return { ...block, webLabels: collapsedWork };
+    });
+  });
+  const displays = (blocks ? answerParts : [answerParts.join("\n")]).map(normalizeDisplay);
   const wholeBlocks = screenBlocks.map((block) => markedDisplay(block.text));
   // a rendered answer counts from its bullet only: indented rows a read begins with may be the rest of a prompt or of a
   // tool's output whose first row the read cut. Each block's letters first: rendering an answer parses all its markdown
-  const renderedBlocks = screenBlocks.flatMap((block) => block.bulleted ? [{ text: block.text, letters: normalizeDisplay(block.text) }] : []);
+  const renderedBlocks = screenBlocks.flatMap((block) => block.bulleted ? [{ ...block, letters: normalizeDisplay(block.text) }] : []);
   const parsed = candidates.map(turnsOf);
   const footed = blocks ? null : footedAnswer(screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v"))));
   const turn = footed === null ? null : footedTurnOwner(footed, candidates, displays, footerOwners);
@@ -353,7 +360,8 @@ export function matchCodexTranscript(screen: string, candidates: { path: string;
           // Commentary may contain Markdown while tools are still running, so no
           // completed-turn footer exists yet. A whole rendered message is the
           // same substantial evidence as a whole plain one, never just a suffix.
-          || renderedBlocks.some((block) => block.letters.includes(found.anchor) && completedAnswerMatches(text, block.text))
+          || renderedBlocks.some((block) => block.letters.includes(found.anchor) && (completedAnswerMatches(text, block.text)
+            || block.webLabels && text.includes("](") && completedAnswerMatches(text, block.text, "web")))
           || (candidate.path === footedOwner && footedAnswerMatches(text, footed!.text))) ? [found] : [];
     });
     if (anchors.length === 0) continue;

@@ -102,12 +102,14 @@ export function completedRowsMatch(answer: string, screen: string): boolean {
 }
 
 /** Codex repeats a bare URL's destination even when its label is already that URL. */
-function codexShownText(nodes: InlineNode[], documentLabels?: ReadonlySet<string>): string | null {
+function codexShownText(nodes: InlineNode[], hiddenTargets?: ReadonlySet<string> | "web"): string | null {
   const rendered = (node: InlineNode): InlineNode => {
     if (node.type === "link" || node.type === "file") {
       const label = shownText(node.children);
       const target = node.type === "link" ? node.href : node.written ?? node.path;
-      if (node.type === "file" && label?.trim() && documentLabels?.has(target)) return { type: "text", value: label };
+      if (label?.trim() && (hiddenTargets === "web"
+        ? node.type === "link" && label !== target && /^https?:\/\//i.test(target)
+        : node.type === "file" && hiddenTargets?.has(target))) return { type: "text", value: label };
       if (label === target) return { type: "text", value: `${label} (${target})` };
     }
     if (node.type === "strong" || node.type === "em" || node.type === "del") return { ...node, children: node.children.map(rendered) };
@@ -116,28 +118,28 @@ function codexShownText(nodes: InlineNode[], documentLabels?: ReadonlySet<string
   return shownText(nodes.map(rendered), true);
 }
 
-export function completedAnswerMatches(answer: string, screen: string, documentLabels?: ReadonlySet<string>): boolean {
+export function completedAnswerMatches(answer: string, screen: string, hiddenTargets?: ReadonlySet<string> | "web"): boolean {
   if (completedRowsMatch(answer, screen)) return true;
   const words: string[] = [];
   let table = false;
   for (const block of parseMarkdown(answer)) {
     if (block.type === "paragraph") {
       for (const line of block.lines) {
-        const text = codexShownText(line, documentLabels);
+        const text = codexShownText(line, hiddenTargets);
         if (text === null) return false;
         words.push(text);
       }
     } else if (block.type === "table") {
       table = true;
       for (const row of [block.header, ...block.rows]) {
-        const cells = row.map((cell) => codexShownText(cell, documentLabels));
+        const cells = row.map((cell) => codexShownText(cell, hiddenTargets));
         if (cells.some((cell) => cell === null)) return false;
         words.push(cells.join(" "));
       }
     } else if (block.type === "list" && block.ordered) {
       for (const [index, item] of block.items.entries()) {
         if (item.checked !== undefined || item.blocks?.length) return false;
-        const text = codexShownText(item.content, documentLabels);
+        const text = codexShownText(item.content, hiddenTargets);
         if (text === null) return false;
         words.push(`${(block.start ?? 1) + index}. ${text}`);
       }

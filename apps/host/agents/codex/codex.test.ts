@@ -858,6 +858,20 @@ describe("Codex rollout resolution", () => {
     ]) expect(matchCodexTranscript(shown, [own])).toBeNull();
   });
 
+  it("recognizes web links shown as labels after a collapsed Codex work summary", () => {
+    const answer = (url: string) => `**I checked [the report](${url}).** The latest run covered all the pending changes.\n\nThe remaining checks will finish after the next scheduled build.`;
+    const candidate = (path: string) => ({ path, text: jsonl(message("assistant", answer(`https://example.org/${path}`), "final_answer")) });
+    const shown = "I checked the report. The latest run covered all the pending changes.\n\n  The remaining checks will finish after the next scheduled build.";
+    const screen = `› Check progress\n\n▸ Worked for 7s • 09:55\n\n• ${shown}\n\n› Ask Codex to do anything`;
+    const own = candidate("own");
+    expect(matchCodexTranscript(screen, [own])).toBe("own");
+    expect(matchCodexTranscript(screen, [own, candidate("another")])).toBeNull();
+    expect(matchCodexTranscript(screen, [own, { path: "plain", text: jsonl(message("assistant", shown)) }])).toBeNull();
+    expect(matchCodexTranscript(screen.replace("• I checked", "› Next question\n• I checked"), [own])).toBeNull();
+    expect(matchCodexTranscript(screen.replace("remaining", "previous"), [own])).toBeNull();
+    expect(matchCodexTranscript(screen.replace("• I checked", "• Ran echo\n  └ I checked"), [own])).toBeNull();
+  });
+
   it("matches an answer that links a file, which Codex shows as the label and a path relative to the cwd", () => {
     const linked = `${answer} [The report](/home/user/repo/output/test/REPORT.md)`;
     const candidates = [{ path: "linked", text: jsonl(message("assistant", linked, "final_answer")) }];
