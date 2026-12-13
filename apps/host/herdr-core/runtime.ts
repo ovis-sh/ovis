@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { accessSync, constants, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { type AdapterOptions, coreWire } from "./core-wire.ts";
-import { serveWire } from "../herdr/wire.ts";
+import { forwarding, serveWire } from "../herdr/wire.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
 import { holdPresence, type Presence } from "../platform/presence.ts";
 import { HcConnection, HcError, HcReplyError } from "../../../packages/hc/connection.ts";
 import { spawnHcConnect } from "./hc-connect.ts";
@@ -341,6 +342,8 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
       const letGoOfCore = takeCoreLock(named, platform);
       // the holder named as its record says, read over the socket itself: nothing here starts a core
       if (letGoOfCore === null) throw new CoreLockRefusal(refusalText(await readServer(named.path), named.path));
+      // a predecessor's typing leases on this core are unknown here: no write until they have surely run out
+      typingLeases.fence();
       endpoint = named;
       const letGoOfFolder = release;
       release = () => {
@@ -406,17 +409,11 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     // server of the previous version, which takes no folder lock, out: its probe (POSIX) or its bind (a Windows pipe)
     // finds it held
     presence = await holdPresence(address, platform);
-    const answering = core.wire;
-    unserve = serveWire(address, {
-      call: (method, params) => {
-        const call = answering.call(method, params);
-        handed.add(call);
-        const done = () => handed.delete(call);
-        call.then(done, done);
-        return call;
-      },
-      subscribe: (subscriptions, handlers) => answering.subscribe(subscriptions, handlers),
-    });
+    unserve = serveWire(address, forwarding(core.wire, (call) => {
+      handed.add(call);
+      const done = () => handed.delete(call);
+      call.then(done, done);
+    }));
     // how its Claude or Codex comes back after hc lost a kept terminal, read off this PC's processes: another machine's are not here
     resumes = hcMachine() === null ? agents.resumeReports(hc, platform) : null;
     if (herdrSocketBefore === null || process.env["HERDR_SOCKET"] !== adapterSocket) herdrSocketBefore = { HERDR_SOCKET: process.env["HERDR_SOCKET"] };

@@ -75,6 +75,7 @@ export interface SetupPorts {
   retryLater(runtime: Runtime): void;
   /** the PC an SSH connection reaches, for the bridge tunnel's rule (machines.ts tunnel) */
   trackSsh(ssh: SshConnection, runtime: Runtime): void;
+  bridgePinned: PrepareManager["bridgePinned"];
 }
 
 /**
@@ -402,6 +403,7 @@ export class MachineSetups {
       wait: (job) => manager.wait(job),
       runOwnUpdate: (job, ssh, host, descriptor, expectedSocket, offer) => manager.runOwnUpdate(job, ssh, host, descriptor, expectedSocket, offer),
       mayManageBridge: (runtime) => manager.mayManageBridge(runtime),
+      bridgePinned: (pin) => manager.bridgePinned(pin),
       cancelJob: (id, timedOut, asked) => manager.cancelJob(id, timedOut, asked),
       pause: (signal) => manager.pause(signal),
     };

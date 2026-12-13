@@ -400,14 +400,14 @@ test("a frame drawn for the native scroller tells the input layer it was drawn, 
   const priv = term as unknown as {
     vt: GhosttyVt;
     renderer: { drawNative(): boolean; setPatch(): void; shift(): void; dispose(): void };
-    inputLayer: { drawn(): void; predictFrame(): PredictionPatch; predictionStatus(): PredictStatus; dispose(): void };
+    inputLayer: { drawn(): void; predictFrame(): PredictionPatch; predictionPainted(): void; predictionStatus(): PredictStatus; dispose(): void };
     nativeScrollOn: boolean;
     written: boolean;
     draw(): void;
   };
   priv.vt = vt;
   priv.renderer = { drawNative: () => true, setPatch() {}, shift() {}, dispose() {} };
-  priv.inputLayer = { drawn, predictFrame: () => NO_PREDICTION, predictionStatus: () => "off", dispose() {} };
+  priv.inputLayer = { drawn, predictFrame: () => NO_PREDICTION, predictionPainted() {}, predictionStatus: () => "off", dispose() {} };
   priv.nativeScrollOn = true;
   vt.write("\uc548");
   priv.written = true;

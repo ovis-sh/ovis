@@ -2,7 +2,7 @@ import { TERMINAL_REPLAY_LINES } from "../../../packages/protocol/terminal-flow.
 import type { Channel, HcConnection } from "../../../packages/hc/connection.ts";
 import { encodeKey } from "./key-encoding.ts";
 import { KeyModeTracker } from "./key-modes.ts";
-import { type HandOff, handOver, UNNAMED } from "../herdr/channel.ts";
+import { type Admission, type HandOff, handOver, handOverAs, UNNAMED } from "../herdr/channel.ts";
 
 /** Asks the viewer's terminal for its colours, cursor colour and cell size; DA1 marks the end (as `hc attach` asks). */
 const ASK_DISPLAY = "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]12;?\x1b\\\x1b[16t\x1b[c";
@@ -173,7 +173,8 @@ export class CoreAttachSession {
   private closed = false;
   private paused = false;
   private owed = 0;
-  private typed: { data: string; automatic: boolean; hand: HandOff }[] = [];
+  /** writes made while the attach opens, each admitted at the pane's write gate when it was made (HandOff) */
+  private typed: { data: string; automatic: boolean; admission: Admission }[] = [];
   private display: Display = {};
   private sentDisplay = "{}";
   /**
@@ -215,6 +216,7 @@ export class CoreAttachSession {
       if (ended) return;
       ended = true;
       this.closed = true;
+      for (const { admission } of this.typed.splice(0)) admission.leave();
       const tail = decoder.decode();
       if (tail) options.onData(tail);
       options.onExit(code);
@@ -251,13 +253,22 @@ export class CoreAttachSession {
         return;
       }
       this.channel = channel;
-      if (this.cols !== options.cols || this.rows !== options.rows) channel.resize(this.cols, this.rows);
-      for (const { data, automatic, hand } of this.typed) this.send(data, automatic, hand);
-      this.typed = [];
-      this.settle();
-      this.report();
-      // the viewer's terminal answers through write(), as it answered `hc attach`
-      this.ask(true);
+      const queued = this.typed.splice(0);
+      try {
+        if (this.cols !== options.cols || this.rows !== options.rows) channel.resize(this.cols, this.rows);
+        for (const { data, automatic, admission } of queued) handOverAs(admission, () => automatic ? channel.writeAutomatic(data) : channel.write(data));
+        this.settle();
+        this.report();
+        // the viewer's terminal answers through write(), as it answered `hc attach`
+        this.ask(true);
+      } catch (error) {
+        // a line that broke under the first writes: the session ends as on any lost line
+        console.error(`herdr-core attach for ${options.terminal} failed as it opened: ${error instanceof Error ? error.message : String(error)}`);
+        this.end(null);
+      } finally {
+        // every queued write is done at the gate, the ones never written too: none keeps the pane from a lease
+        for (const { admission } of queued) admission.leave();
+      }
     }, (error: unknown) => {
       // the old `hc attach` printed why in the pane; the server log is where it goes now
       console.error(`herdr-core attach for ${options.terminal} failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -270,7 +281,8 @@ export class CoreAttachSession {
    * The tag comes from a client, so it holds only for what a reply looks like: escape sequences with
    * no line break. Anything else (a command and its Enter) goes as typing, whatever the client says.
    * `hand` is told when the bytes reach hc's channel (a write queued while the attach opens, once it opened), never
-   * for what the session took as the viewer's own reply or focus, nor for a write after it closed.
+   * for what the session took as the viewer's own reply or focus, nor for a write after it closed. false: nothing went,
+   * also when the pane's write gate is shut (another connection holds its typing lease).
    */
   write(data: string, automatic = false, hand: HandOff = UNNAMED): boolean {
     if (this.closed) return false;
@@ -285,9 +297,7 @@ export class CoreAttachSession {
     // a lone cursor key goes in the form the program reads now, whichever the viewer's terminal still believed in
     const key = automatic ? null : CURSOR_KEY.exec(rest);
     const typed = key ? `${this.keyModes.applicationCursor ? "\x1bO" : "\x1b["}${key[1]}` : rest;
-    if (this.channel) this.send(typed, automatic, hand);
-    else this.typed.push({ data: typed, automatic, hand });
-    return true;
+    return this.send(typed, automatic, hand);
   }
 
   /**
@@ -316,9 +326,7 @@ export class CoreAttachSession {
    */
   typeLiterally(bytes: string, hand: HandOff = UNNAMED): boolean {
     if (this.closed) return false;
-    if (this.channel) this.send(bytes, false, hand);
-    else this.typed.push({ data: bytes, automatic: false, hand });
-    return true;
+    return this.send(bytes, false, hand);
   }
 
   /** Follows the program's keyboard modes in hc's stream (KeyModeTracker). */
@@ -326,8 +334,14 @@ export class CoreAttachSession {
     this.keyModes.feed(text);
   }
 
-  private send(data: string, automatic: boolean, hand: HandOff): void {
-    handOver(hand, () => automatic ? this.channel!.writeAutomatic(data) : this.channel!.write(data));
+  /** Writes now, or queues the write admitted while the attach opens. */
+  private send(data: string, automatic: boolean, hand: HandOff): boolean {
+    const channel = this.channel;
+    if (channel) return handOver(hand, () => automatic ? channel.writeAutomatic(data) : channel.write(data)) !== false;
+    const admission = hand.enter();
+    if (admission === null) return false;
+    this.typed.push({ data, automatic, admission });
+    return true;
   }
 
   resize(cols: number, rows: number): void {

@@ -12,6 +12,7 @@ import { backlog, broadcastMessage, type Client, connectionOf, send } from "./co
 import { ATTACH_HELD_MESSAGE, ATTACH_READ_RACE_RE, ATTACH_RETRY_MAX_MS, ATTACH_RETRY_MS, createSpawnAttachment, type MirrorAttachment, type PaneAttachment, type PtyAttachment } from "./terminal-process.ts";
 import { WindowsControl } from "../terminal/windows-control.ts";
 import { inputLedger, type Read, typingOf } from "../terminal/input-ledger.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
 import { handOver } from "../herdr/channel.ts";
 
 const REPAINT_COALESCE_MS = 50;
@@ -183,6 +184,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
       type: "pty-data", pane_id: paneId, data: zstd === undefined ? data : "", ...(zstd === undefined ? {} : { zstd }),
       ...(window ? { flow: { stream_id: window.id, offset: window.write(bytes, zstd === undefined ? wireBytes(data) : zstd.length) } } : {}),
       ...(replay ? { replay: true as const } : {}),
+      ...(read === "paint" ? { paint: true as const } : {}),
       ...(writes ? { writes } : {}),
     });
   }
@@ -289,6 +291,8 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     fit.epoch++;
     const valid = () => attachments.get(pane) === a && fit.lease === lease && a.clients.has(owner)
       && owner.data.attached.get(pane) === claim && !claim.keepSize && !connectionOf(owner).closing && connectionOf(owner).mode === "interact";
+    // every member's input is taken back while the fit opens: a typing lease on the pane ends with it
+    typingLeases.endPane(pane);
     for (const member of a.clients) {
       holdPending(member, pane);
       if (connectionOf(member).mode !== "interact") continue;
@@ -423,6 +427,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     // the "terminal ended" screen): a stale entry would read as a live claim in
     // releaseUnclaimed and keep a later, empty pty on this pane running
     for (const member of attachment.clients) member.data.attached.delete(paneId);
+    for (const member of attachment.clients) typingLeases.leave(member.data.connectionId, paneId);
     for (const member of attachment.clients) member.data.conversationInterests.delete(paneId);
     for (const member of attachment.clients) dropOutput(member, paneId);
     releaseConversation(paneId);
@@ -536,6 +541,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
   /** `own`: the client asked to leave (its `detach`), where a closed, stalled or revoked connection is taken out. */
   function detach(paneId: string, client: Client, own = false): void {
     holdPending(client, paneId);
+    typingLeases.leave(client.data.connectionId, paneId);
     client.data.conversationInterests.delete(paneId);
     dropOutput(client, paneId);
     releaseConversation(paneId);

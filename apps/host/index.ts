@@ -3,7 +3,7 @@ import { LAUNCHED_BY_RUST } from "./platform/launcher-channel.ts";
 import { launcherUpdates } from "./services/updates/launcher-updates.ts";
 import { claimServerState, machineEngine, machineFailure, machineHerdrBinary, machineSnapshot, machineSocket, machineSocketRefusal, machineUnauthorized, MACHINE_DIRECT_CARRIER_ENABLED, ownerSocketPath } from "./services/machines/machine-profile.ts";
 import { ProfileFolderError, profileFolderRefusal } from "./platform/profile-marker.ts";
-import { holdForLife, OwnerGuardBusy, OwnerGuardUnavailable } from "./platform/owner-guard.ts";
+import { holdForLife, OwnerGuardBusy } from "./platform/owner-guard.ts";
 import { fleetPreview } from "./platform/preview.ts";
 import { createCore, type SocketData } from "./core/index.ts";
 import { createForkServices, withForkSockets, type ForkSocketData } from "./fork/routes/services.ts";
@@ -75,7 +75,7 @@ import { PcAccountState } from "./account/pc-binding.ts";
 import { savedServerId } from "./relay/identity.ts";
 import { snapshotPorts } from "./account/snapshot-ports.ts";
 import { mergeLocalRevokes, migrateAccountState } from "./account/legacy-state.ts";
-import { checkStateFolder, claimStateFolder, realStateDirectory, refuseStateSettings, StateFolderRefusal, stateFolderEntry, stateFolderRefusal } from "./platform/state-folder.ts";
+import { checkStateFolder, claimStateFolder, realStateDirectory, refuseStateSettings, type StateFolderHold, StateFolderRefusal, stateFolderEntry, stateFolderRefusal } from "./platform/state-folder.ts";
 import { deviceStoreRows } from "./account/device-store-rows.ts";
 import { mergeAccountState } from "./account/account-merge.ts";
 import { AccountMove } from "./account/account-move.ts";
@@ -94,7 +94,7 @@ import { UsageAccountList } from "./services/usage/usage-account-list.ts";
 import { PeerUsageSync } from "./services/usage/usage-peer.ts";
 import { VoiceService } from "./services/voice.ts";
 import { hostname as hostName } from "node:os";
-import { bridgeRegistry, loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
+import { loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
 import { cameThroughChannel, newBridgeKey, serveBridgeChannel } from "./services/machines/bridge-channel.ts";
 import { exportPublicKey, type KeyPair } from "../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
 import { PiSessionReader } from "./agents/pi/pi-session-metadata.ts";
@@ -207,27 +207,6 @@ function siblingStatus(dir: string): { use: boolean; refused: string | null } {
   catch (error) {
     if (!(error instanceof StateFolderRefusal)) throw error;
     return { use: false, refused: error.message };
-  }
-}
-
-/**
- * Whether this server may write its bridge registration (bridge.ts registerBridge) where the bridges' registry lives:
- * the install's legacy state folder (bridgeRegistry). Not while another Ovis serving herdr-core holds that folder, or its
- * hold cannot be checked; a folder that is not there yet, or this server's own state folder, is this server's to write.
- */
-function bridgeRegistryWritable(stateDir: string): boolean {
-  const folder = dirname(bridgeRegistry());
-  if (lstatSync(folder, { throwIfNoEntry: false }) === undefined) return true;
-  // the legacy name may be a link the state migration left to this server's own folder: that is this server's to write
-  // a link that cannot be followed (one that loops) is not known to be this server's folder: the check below refuses it
-  const follow = (path: string) => { try { return statSync(path, { throwIfNoEntry: false }); } catch { return undefined; } };
-  const [seen, own] = [follow(folder), follow(stateDir)];
-  if (seen !== undefined && own !== undefined && own.dev === seen.dev && own.ino === seen.ino) return true;
-  try { claimStateFolder(folder, { heldHere: false })(); return true; }
-  catch (error) {
-    if (!(error instanceof StateFolderRefusal) && !(error instanceof OwnerGuardUnavailable)) throw error;
-    console.warn(`[bridges] this server is not registered as a bridge in ${folder}: ${error.message}`);
-    return false;
   }
 }
 
@@ -615,56 +594,75 @@ export function createServer(
     services,
     server: bunServer,
   });
-  const server = Bun.serve<SocketData | ForkSocketData>({
-    port: options.port ?? (envPort ? Number(envPort) : DEFAULT_PORT),
-    hostname,
-    maxRequestBodySize: BUN_BODY_CEILING,
+  const forkWebsocket = withForkSockets(core.websocket, forkServices);
+  const listeners: Bun.Server<SocketData | ForkSocketData>[] = [];
+  async function stopHost(stopBridges?: () => void): Promise<void> {
+    void forkServices.speech.stop();
+    accountMove?.stop();
+    accountMailbox.stop();
+    accountRows?.stop();
+    devices.stop();
+    void ovisRelay.shutdown();
+    settlePortalStartup({ ok: false, error: new Error("Server stopped before Portal startup cleanup completed") });
+    const stoppingMachines = core.stop(() => {
+      clearInterval(draftTimer);
+      openCodeState.clear();
+      stopBridges?.();
+    });
+    piReader.close();
+    stopPinBridge?.stop();
+    void usageLogin.stopAll();
+    void shellAgents.stop();
+    useApprovalHub(null);
+    codexServers.stop();
+    approvals.stop();
+    agentDetector.close();
+    for (const listener of listeners) void listener.stop(true);
+    await Promise.all([seen.close(), stoppingMachines]);
+  }
 
-    fetch: (request, bunServer) => handleRequest(request, socketContext(bunServer)),
-
-    websocket: withForkSockets(core.websocket, forkServices),
-  });
-  let ipv6: Bun.Server<SocketData | ForkSocketData> | null = null;
-  if (ipv6Loopback) {
-    try {
-      ipv6 = Bun.serve<SocketData | ForkSocketData>({
+  let server: Bun.Server<SocketData | ForkSocketData>;
+  try {
+    server = Bun.serve<SocketData | ForkSocketData>({
+      port: options.port ?? (envPort ? Number(envPort) : DEFAULT_PORT),
+      hostname,
+      maxRequestBodySize: BUN_BODY_CEILING,
+      fetch: (request, bunServer) => handleRequest(request, socketContext(bunServer)),
+      websocket: forkWebsocket,
+    });
+    listeners.push(server);
+    if (ipv6Loopback) {
+      listeners.push(Bun.serve<SocketData | ForkSocketData>({
         hostname: "::1", port: server.port!, maxRequestBodySize: BUN_BODY_CEILING,
         fetch: (request, bunServer) => handleRequest(request, socketContext(bunServer)),
-        websocket: withForkSockets(core.websocket, forkServices),
-      });
-    } catch (error) {
-      void server.stop(true);
-      core.stop(() => clearInterval(draftTimer))?.catch((stopError: unknown) => console.warn(`machines: not stopped after a failed start: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
-      piReader.close();
-      throw error;
+        websocket: forkWebsocket,
+      }));
     }
-  }
-  // the machine profile's local owner: the caller on <state folder>/serve.sock, which only this account (and
-  // root) can connect to. Bun gives a socket the umask's mode: it is made under 077, the owner's umask comes
-  // back for everything made afterwards, and the file is 0600 before anything is served
-  let ownerListener: Bun.Server<SocketData | ForkSocketData> | null = null;
-  if (options.profile === "machine") {
-    const path = ownerSocketPath(stateDir);
-    const umask = process.umask(0o077);
-    try {
-      ownerListener = Bun.serve<SocketData | ForkSocketData>({
-        unix: path, maxRequestBodySize: BUN_BODY_CEILING,
-        // a request with no Host (HTTP/1.0) names no host at all: refused like any other that is not exactly localhost
-        fetch: (request, bunServer) => request.headers.has("host")
-          ? handleRequest(request, { ...socketContext(bunServer), get port() { return server.port; }, ownerSocket: true })
-          : machineUnauthorized(new URL(request.url, "http://localhost").pathname),
-        websocket: withForkSockets(core.websocket, forkServices),
-      });
-      chmodSync(path, 0o600);
-    } catch (error) {
-      void ownerListener?.stop(true);
-      void server.stop(true);
-      core.stop(() => clearInterval(draftTimer))?.catch((stopError: unknown) => console.warn(`machines: not stopped after a failed start: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
-      piReader.close();
-      throw new Error(`The machine profile cannot serve its owner on ${path} (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error))})`, { cause: error });
-    } finally {
-      process.umask(umask);
+    // the machine profile's local owner: the caller on <state folder>/serve.sock, which only this account (and
+    // root) can connect to. Bun gives a socket the umask's mode: it is made under 077, the owner's umask comes
+    // back for everything made afterwards, and the file is 0600 before anything is served
+    if (options.profile === "machine") {
+      const path = ownerSocketPath(stateDir);
+      const umask = process.umask(0o077);
+      try {
+        listeners.push(Bun.serve<SocketData | ForkSocketData>({
+          unix: path, maxRequestBodySize: BUN_BODY_CEILING,
+          // a request with no Host (HTTP/1.0) names no host at all: refused like any other that is not exactly localhost
+          fetch: (request, bunServer) => request.headers.has("host")
+            ? handleRequest(request, { ...socketContext(bunServer), get port() { return server.port; }, ownerSocket: true })
+            : machineUnauthorized(new URL(request.url, "http://localhost").pathname),
+          websocket: forkWebsocket,
+        }));
+        chmodSync(path, 0o600);
+      } catch (error) {
+        throw new Error(`The machine profile cannot serve its owner on ${path} (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error))})`, { cause: error });
+      } finally {
+        process.umask(umask);
+      }
     }
+  } catch (error) {
+    void stopHost().catch((stopError: unknown) => console.warn("Host cleanup failed after a listen error:", stopError));
+    throw error;
   }
 
   // listening: the runtime's default is read now, or once the launcher has taken this server (index.ts calls up again)
@@ -812,7 +810,8 @@ export function createServer(
     websocket: core.websocket,
   }) : null;
   const bridgeChannel = channelKey && channelListener ? serveBridgeChannel(channelKey, channelListener.port ?? 0, { secret: channelSecret }) : null;
-  const registration = options.registerBridge && bridgeRegistryWritable(stateDir) ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, {
+  const registration = options.registerBridge ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, {
+    ...(options.stateFolderHold ? { stateHold: options.stateFolderHold } : {}),
     ...(recoverySocket ? { recoverSocket: recoverySocket.path } : {}),
     ...(bridgeChannel && channelKey ? { channel: { port: bridgeChannel.port, key: exportPublicKey(channelKey.publicKey) } } : {}),
   }) : null;
@@ -854,16 +853,7 @@ export function createServer(
     },
     stop() {
       services.runtimeMove?.stop();
-      void forkServices.speech.stop();
-      accountMove?.stop();
-      accountMailbox.stop();
-      accountRows?.stop();
-      devices.stop();
-      void ovisRelay.shutdown();
-      settlePortalStartup({ ok: false, error: new Error("Server stopped before Portal startup cleanup completed") });
-      const stoppingMachines = core.stop(() => {
-        clearInterval(draftTimer);
-        openCodeState.clear();
+      const stopped = stopHost(() => {
         void options.portal?.shutdown();
         registration?.close();
         bridgeChannel?.stop();
@@ -872,18 +862,7 @@ export function createServer(
         closeCodexDaemonSources();
         releaseOpenCodeNative();
       });
-      piReader.close();
-      stopPinBridge?.stop();
-      void usageLogin.stopAll();
-      void shellAgents.stop();
-      useApprovalHub(null);
-      codexServers.stop();
-      approvals.stop();
       useTerminalCommandDeps(null);
-      agentDetector.close();
-      void server.stop(true);
-      void ipv6?.stop(true);
-      void ownerListener?.stop(true);
       stopBindingWatch?.();
       stopRelayAccountWatch?.();
       confirmListener?.stop();
@@ -893,7 +872,7 @@ export function createServer(
       releaseFilePool();
       releaseCommandHistory();
       requestLog.close();
-      return Promise.all([seen.close(), stoppingMachines]).then(() => undefined);
+      return stopped;
     },
   };
 }
@@ -1019,8 +998,12 @@ async function startServing(): Promise<void> {
   // the folder this server writes to from here on (telemetry.json first), checked as it is now, whichever runtime it
   // serves and after any fallback, and leased for this server's life (let go of as the process ends): a machine
   // profile's own folder was claimed above (claimServerState)
+  let stateFolderHold: StateFolderHold | undefined;
   if (!profile) {
-    try { claimStateFolder(stateDir, { heldHere: herdrCore?.held ?? false }); }
+    try {
+      const lease = claimStateFolder(stateDir, { heldHere: herdrCore?.held ?? false });
+      stateFolderHold = herdrCore?.held ?? lease;
+    }
     catch (err) {
       console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
       await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
@@ -1046,7 +1029,7 @@ async function startServing(): Promise<void> {
       ...(process.env["OVIS_DESKTOP_APP"] === "1" ? { herdrImport: { source: () => herdrImportSocket(startEnv), core: heldCoreEndpoint } } : {}),
       launchAccepted: () => launchAccepted,
       ...(serverRuntime ? { runtimeService: serverRuntime } : {}) }),
-      portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, siblingStateDir: siblingStateDir(stateDir),
+      portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, ...(stateFolderHold ? { stateFolderHold } : {}), siblingStateDir: siblingStateDir(stateDir),
       desktopActivity: process.env["OVIS_DESKTOP_APP"] === "1",
       ...(desktopOwnerFd !== null ? { desktopOwner: desktopOwnerFdChannel(desktopOwnerFd) } : {}),
       ...(lanConfig !== null && !("error" in lanConfig) ? { lanHttps: lanConfig } : {}) });

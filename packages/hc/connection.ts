@@ -307,7 +307,8 @@ export class HcConnection {
     const result = await this.request<HcMethods[M]["result"]>(method, { ...params }, timeoutMs, handlers, line);
     // framed mode always answers with a channel (only plain mode's subscribe has none)
     const id = result.channel as number;
-    const live = () => !line.dead && line.channels.get(id)?.closing === undefined;
+    // a stream hc already ended (its CLOSE took the entry away, also one that came with this answer) is not live
+    const live = () => !line.dead && line.channels.has(id) && line.channels.get(id)!.closing === undefined;
     const features = (await line.hello).features;
     const automaticInput = features.includes(AUTOMATIC_INPUT_FEATURE) && (result as { automatic_input?: unknown }).automatic_input === true;
     return {

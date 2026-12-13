@@ -4,6 +4,7 @@ import type { DeviceStore } from "../services/access/devices.ts";
 import { ping, HerdrError } from "../herdr/client.ts";
 import { windowsControlBinary } from "../terminal/windows-control.ts";
 import { capabilities } from "../runtime/capabilities.ts";
+import { heldCoreEndpoint } from "../herdr-core/runtime.ts";
 import type { PreferenceStore } from "../services/preferences.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
 import type { OmpLookups } from "../panes/prompt-askings.ts";
@@ -16,6 +17,8 @@ import { ovisWriter } from "../terminal/input-ledger.ts";
 import { claudeInputEmpty } from "../agents/claude/claude-input.ts";
 import { type Client, createConnections, type SocketData } from "./connections.ts";
 import { createInputLane } from "./input.ts";
+import { createLeaseFrames } from "./lease-frames.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { createPromptWatch } from "./prompt-watch.ts";
 import { createSocket } from "./socket.ts";
@@ -52,12 +55,19 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
   DRAFT_CLEAR_POLL_MS: number;
 }) {
   const sidecar = typeof options.sidecar === "function" ? options.sidecar() : options.sidecar ?? (options.terminalAttach === undefined ? sidecarAvailable() : options.terminalAttach !== false);
-  let terminalAttachKnown: boolean | null = typeof options.terminalAttach === "boolean" ? options.terminalAttach : null;
+  let probedAttach: { supported: boolean; current: () => boolean } | undefined;
+  const terminalAttachKnown = (): boolean | null => {
+    if (typeof options.terminalAttach === "boolean") return options.terminalAttach;
+    return probedAttach?.current() ? probedAttach.supported : null;
+  };
   const terminalAttach = async (): Promise<boolean> => {
-    if (terminalAttachKnown === null) {
-      terminalAttachKnown = typeof options.terminalAttach === "function" ? await options.terminalAttach() : attachableIdentity(await ping(), sidecar).terminal_attach !== false;
-    }
-    return terminalAttachKnown;
+    const known = terminalAttachKnown();
+    if (known !== null) return known;
+    const current = status.captureLifetime();
+    const supported = typeof options.terminalAttach === "function" ? await options.terminalAttach() : attachableIdentity(await ping(), sidecar).terminal_attach !== false;
+    if (!current()) throw new HerdrError("connect_failed", "herdr changed while checking terminal support");
+    probedAttach = { supported, current };
+    return supported;
   };
   const retryFor = options.attachRetryForMs ?? ATTACH_RETRY_FOR_MS;
   const heldRetry = options.attachHeldRetryMs ?? ATTACH_HELD_RETRY_MS;
@@ -71,7 +81,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
   const { attachments, conversations, notifyConversation, notifyConversationDelta, reconcileOutput, closeAttachments, paneMoved, detachClaimed, dropClaims, releaseFit, sight, poke, drainOutput, terminalFrames } = createTerminalRegistry({ options, clients, stopped: () => stopped, terminalAttach, nativeControl, holdFor, heldRetry, retryFor, relookupFor, holdPending: (owner, paneId) => holdPending(owner, paneId), holdPendingPane: (paneId, fault) => holdPendingPane(paneId, fault), attached: (client, paneId) => attached(client, paneId), transcriptChanged: (paneId) => { void Promise.all([reconcilePiDeliveries(paneId), reconcileCodexDeliveries(paneId)]); }, inputReady: (paneId) => drainPending(paneId), end: (client, reason) => end(client, reason) });
   const stopConversationDeltas = onConversationDelta(notifyConversationDelta);
 
-  const { serialize, settleAfterTyping, lastTyped, typedInto, personTyped, inputFrames } = createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown: () => terminalAttachKnown, mayType: (client) => mayType(client), authorizeSocket: (client) => authorizeSocket(client) });
+  const { serialize, settleAfterTyping, lastTyped, typedInto, personTyped, inputFrames } = createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime: () => status.captureLifetime(), mayType: (client) => mayType(client), authorizeSocket: (client) => authorizeSocket(client) });
 
   const submitText = createSubmitText({ options, lastTyped, attachments, terminalAttach, SUBMIT_DEADLINE_MS, TYPED_SETTLE_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS, SUBMIT_DELAY_MS });
 
@@ -84,7 +94,10 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
   });
 
   const { mayType, chatConnected, authorizeSocket, admit, setRole, watchPane, unwatchPane, killWatches, end } = createConnections({ clients, present, pending: { close: closeConnection }, devices, detachClaimed,
-    dropClaims: (client) => { dropClaims(client); promptWatch.drop(client); } });
+    dropClaims: (client) => { dropClaims(client); promptWatch.drop(client); typingLeases.leave(client.data.connectionId); } });
+  // the one Ovis on its runtime: this server holds its herdr-core's lock (S3). On herdr, or a core another Ovis holds, none
+  const leaseAuthority = () => heldCoreEndpoint() !== null;
+  const leaseFrames = createLeaseFrames({ authority: leaseAuthority, clients, sight, mayType: (client) => mayType(client) });
   const status = createStatusHub({ options, devices, preferences, clients, present, pending, drainPending, holdPendingPane, usage, usageLogin,
     // the messages first: the old ID's terminal closing holds what it still leases
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); } });
@@ -93,9 +106,10 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
   const { push, alertWebhook, clientSnapshot, passiveSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector, waitTimer, hookTurn, contextChanged } = status;
   const socketHandlers = createSocket({
     chatLeft: options.chatLeft,
+    typingLease: leaseAuthority,
     herdrFailure: options.herdrFailure,
     accountEnabled: options.accountOpensAll,
-    clients, present, stopped: () => stopped, admit, setRole: (client, mode) => { setRole(client, mode); if (mode === "observe") releaseFit(client); }, watchable: () => capabilities().attach === "pty-cli", terminalHistory: () => capabilities().attach !== "pty-cli", terminalModes: () => capabilities().attach === "hc", watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime: currentHerdrLifetime, browserSnapshot, countVisit, drainOutput,
+    clients, present, stopped: () => stopped, admit, setRole: (client, mode) => { setRole(client, mode); if (mode === "observe") { releaseFit(client); typingLeases.leave(client.data.connectionId); } }, watchable: () => capabilities().attach === "pty-cli", terminalHistory: () => capabilities().attach !== "pty-cli", terminalModes: () => capabilities().attach === "hc", watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime: currentHerdrLifetime, browserSnapshot, countVisit, drainOutput,
     // each frame type by name, with the handler of the module that owns it: anything else on a frame object never
     // becomes a frame a client can send, and a type named twice fails the build instead of replacing a handler
     frames: {
@@ -113,6 +127,10 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
       insert: inputFrames.insert,
       submit: pendingFrames.submit,
       "pending-action": pendingFrames["pending-action"],
+      "lease-request": leaseFrames["lease-request"],
+      "lease-ack": leaseFrames["lease-ack"],
+      "lease-release": leaseFrames["lease-release"],
+      "lease-leave": leaseFrames["lease-leave"],
     },
   });
   const websocket: WebSocketHandler<SocketData> = {

@@ -6,7 +6,7 @@ import type { UsageProviderId } from "../../../../packages/protocol/protocol.ts"
 import type { UsageLoginFollowed, UsageLoginPrompt, UsageLoginStarted } from "../../../../packages/protocol/usage-login.ts";
 import { knownUsageProviders } from "../../../../packages/protocol/usage.ts";
 import { paneClose, paneProcessInfo, sessionSnapshot, tabCreate, workspaceCreate } from "../../herdr/client.ts";
-import { ovisWriter, sendKeys, sendText } from "../../terminal/input-ledger.ts";
+import { admitted, ovisWriter, sendKeys, sendText } from "../../terminal/input-ledger.ts";
 import { loginPrompt, screenText, type PromptProvider } from "./usage-login-prompt.ts";
 import { homeBefore, loginAccount, type LoginAccount, type LoginTarget } from "./usage-login-account.ts";
 import { isSecureRequest, parseCookies } from "../access/auth.ts";
@@ -650,12 +650,18 @@ export class UsageLoginService {
       if (this.logins.get(home) === launch) this.logins.set(home, opened);
       // All variable argv are quoted by the bridge's existing POSIX shell encoder.
       if (process.platform === "win32") {
-        const info = await paneProcessInfo(paneId);
-        const shell = paneShell(info?.foreground_processes?.[0]?.argv?.[0] ?? "powershell.exe");
-        const command = `${place || asDefault ? credentialHomePrefix(shell, homeVariable, againHome) : ""}${shellCommandLine(shell, executable, args)}`;
-        await sendText(ovisWriter("agent"), paneId, `${command}${shell === "cmd" ? " & exit" : "; exit $LASTEXITCODE"}`);
-        unusedCredentialHome = null;
-        await sendKeys(ovisWriter("agent"), paneId, ["Enter"]);
+        // the look at the tab's shell runs once the pane's write gate admitted the line, held until it is typed
+        // (apps/host/terminal/input-ledger.ts)
+        let shell: ReturnType<typeof paneShell> | null = null;
+        await admitted(paneId, ovisWriter("agent"), async () => {
+          shell = paneShell((await paneProcessInfo(paneId))?.foreground_processes?.[0]?.argv?.[0] ?? "powershell.exe");
+          return undefined;
+        }, async () => {
+          const command = `${place || asDefault ? credentialHomePrefix(shell!, homeVariable, againHome) : ""}${shellCommandLine(shell!, executable, args)}`;
+          await sendText(ovisWriter("agent"), paneId, `${command}${shell === "cmd" ? " & exit" : "; exit $LASTEXITCODE"}`);
+          unusedCredentialHome = null;
+          await sendKeys(ovisWriter("agent"), paneId, ["Enter"]);
+        });
       } else {
         await sendText(ovisWriter("agent"), paneId, `${manual ? "printf 'Type /login in Claude to sign in.\\n'; " : ""}exec ${place || asDefault ? credentialHomePrefix("posix", homeVariable, againHome) : ""}${shellCommandLine("posix", executable, args)}\r`);
         unusedCredentialHome = null;

@@ -1,6 +1,6 @@
 import type { InteractivePrompt, PromptAnswer } from "../../../packages/protocol/protocol.ts";
 import { HerdrError, paneRead } from "../herdr/client.ts";
-import { ovisWriter, sendKeys, sendText } from "../terminal/input-ledger.ts";
+import { admitted, ovisWriter, sendKeys, sendText } from "../terminal/input-ledger.ts";
 
 const CARD = ovisWriter("card");
 import { kiroRecordStillOpenInFile } from "../agents/kiro/kiro.ts";
@@ -67,6 +67,11 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
     for (const listener of answeringListeners) answering.push(listener(body.pane_id));
     const response = await serialize(body.pane_id, async () => {
       if (request.signal.aborted) return promptChanged();
+      // the card's read, its id check (a plan's file revision included), every look its keys rest on and the keys, under
+      // one admission at the pane's write gate taken before the read: a typing lease's holder can change nothing the
+      // answer decided by before its bytes go (apps/host/terminal/input-ledger.ts). An answer that goes as data waits
+      // here too, at most one lease bound: it is decided by the same read
+      return await admitted<Response>(body.pane_id, CARD, () => undefined, async (): Promise<Response> => {
       const { now, sleep, until, lapsesIn, deadlineAt, deadline, left } = answerTime(options.clock, options.answerDeadlineMs ?? 4_000, request.signal);
       const keyGuard = options.beforeKey ?? beforeKey;
       const openCodeState = options.openCodeState ?? defaultOpenCodeState;
@@ -370,39 +375,43 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         answersUnderWay.add(body.pane_id);
         answerTurns.set(body.pane_id, (answerTurns.get(body.pane_id) ?? 0) + 1);
         let pressed = false;
-        const send = async (key: string, from: (shown: ParsedPrompt) => boolean): Promise<void> => {
-          const inTime = (): boolean => active() && now() < deadlineAt;
-          if (!inTime()) throw new MoveLapsed();
-          const { sending } = await verifyThenSend(deadline, deadlineAt, deadlineAt,
-            (shown) => shown !== null && from(shown) && inTime(),
-            () => ({ sending: sendKeys(CARD, body.pane_id, [key], { guard: inTime, automatic: true }) })).catch((error: unknown) => {
-            throw error instanceof KeyRefused ? new MoveLapsed() : error;
-          });
-          sending.catch(() => undefined);
-          let sent: boolean;
-          try { sent = await Promise.race([sending.then(() => true), sleep(left()).then(() => false)]); }
-          catch (error) {
-            const before = error instanceof HerdrError && (error.code === "cancelled" || error.code === "connect_failed");
-            if (!before) pressed = true;
-            throw error instanceof HerdrError && error.code === "cancelled" ? new MoveLapsed() : error;
-          }
-          pressed = true;
-          if (!sent) throw new MoveLapsed();
-        };
-        const read = async (): Promise<Awaited<ReturnType<typeof readPrompt>> | null> => {
-          if (!active()) return null;
-          const reading = readPrompt(body.pane_id, options.codexHome, options.openCodeStateDir, openCodeState, deadline);
-          reading.catch(() => undefined);
-          const live = await Promise.race([reading, sleep(left()).then(() => null)]);
-          return live && active() ? live : null;
-        };
         let done = false;
         try {
-          const moved = await navigate({ active, send, read });
-          if (!moved) return promptChanged();
-          done = true;
-          if (askings.get(body.pane_id) === asking) asking.content = moved.id;
-          return jsonResponse({ ok: true });
+          // under the answer's admission (above), taken before the card's read
+          if (!active()) return promptChanged();
+          {
+            const send = async (key: string, from: (shown: ParsedPrompt) => boolean): Promise<void> => {
+              const inTime = (): boolean => active() && now() < deadlineAt;
+              if (!inTime()) throw new MoveLapsed();
+              const { sending } = await verifyThenSend(deadline, deadlineAt, deadlineAt,
+                (shown) => shown !== null && from(shown) && inTime(),
+                () => ({ sending: sendKeys(CARD, body.pane_id, [key], { guard: inTime, automatic: true }) })).catch((error: unknown) => {
+                throw error instanceof KeyRefused ? new MoveLapsed() : error;
+              });
+              sending.catch(() => undefined);
+              let sent: boolean;
+              try { sent = await Promise.race([sending.then(() => true), sleep(left()).then(() => false)]); }
+              catch (error) {
+                const before = error instanceof HerdrError && (error.code === "cancelled" || error.code === "connect_failed");
+                if (!before) pressed = true;
+                throw error instanceof HerdrError && error.code === "cancelled" ? new MoveLapsed() : error;
+              }
+              pressed = true;
+              if (!sent) throw new MoveLapsed();
+            };
+            const read = async (): Promise<Awaited<ReturnType<typeof readPrompt>> | null> => {
+              if (!active()) return null;
+              const reading = readPrompt(body.pane_id, options.codexHome, options.openCodeStateDir, openCodeState, deadline);
+              reading.catch(() => undefined);
+              const live = await Promise.race([reading, sleep(left()).then(() => null)]);
+              return live && active() ? live : null;
+            };
+            const moved = await navigate({ active, send, read });
+            if (!moved) return promptChanged();
+            done = true;
+            if (askings.get(body.pane_id) === asking) asking.content = moved.id;
+            return jsonResponse({ ok: true });
+          }
         } catch (error) {
           if (error instanceof KeyRefused) return promptChanged();
           throw error;
@@ -533,7 +542,9 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
       answersUnderWay.add(body.pane_id);
       answerTurns.set(body.pane_id, (answerTurns.get(body.pane_id) ?? 0) + 1);
       try {
-        if (request.signal.aborted) return promptChanged();
+        // under the answer's admission (above), taken before the card's read: nothing the keys rest on changes meanwhile
+        if (request.signal.aborted || !asks()) return promptChanged();
+        {
         if (opensQueue) {
           const opened = await openQueuedQuestion(body.pane_id, parsedByPublicPrompt.get(prompt)!, () => request.signal.aborted, (open) => { queueOpened = open; });
           // a queue it could not answer in it has closed again itself, or never opened: a
@@ -931,6 +942,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         const sent = chatSent.get(body.pane_id)?.commands.at(-1);
         if (committed && sent?.dialogId === prompt.id && sent.form?.dialog === parsed.responder
           && body.option_index !== parsed.rejectWithEscapeIndex) noteCommandEvidence(body.pane_id, sent.id, { kind: "dialog", at: Date.now() });
+        }
       } catch (error) {
         if (error instanceof InvalidAnswer) return badRequest("invalid_answer", error.message);
         if (error instanceof KeyRefused) return promptChanged();
@@ -978,6 +990,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
       else if (responder === "claude-model" || responder === "claude-effort" || responder === "codex-model") form.still = sameContent(lastSeen ?? contentId(target));
       else if (form.record !== undefined) form.still = sameContent(contentId(target));
       return jsonResponse({ ok: true });
+      });
     });
     // the wait for the form's next step only reads the pane: after the pane's turn, so a message
     // queued for it meanwhile is not held up behind the polls

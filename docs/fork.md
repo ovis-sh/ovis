@@ -1,6 +1,20 @@
 # Fork boundaries
 
-This fork is `ricardofelixb/ovis`. Its upstream moved from `devswha/ovis` to `ovis-sh/ovis` and is now merged through `79465e1dad4ba5b5de95e29c0672565a391d8610`. The starting-file inventory and older verification entries below describe earlier syncs and use paths from those revisions.
+This fork is `ricardofelixb/ovis`. Its upstream moved from `devswha/ovis` to `ovis-sh/ovis` and is now merged through `4887660233809744f3e4dc4c7e243274c3a72cd1`. The starting-file inventory and older verification entries below describe earlier syncs and use paths from those revisions.
+
+## Upstream sync to 488766023
+
+Upstream adds SSH forwarding between PCs, limits who can type into a relayed pane, and adds live sessions and saved history to the SDK. The host now cleans up after a listener fails to start.
+
+| Conflict | Resolution |
+| --- | --- |
+| `apps/host/core/input-receipt.test.ts` | Keep the detached Escape-settle tests alongside the upstream mirror capability tests. |
+| `apps/host/index.ts` | Keep the fork WebSocket handler on all three host listeners and stop fork speech in the shared teardown from `b75035cf3`. |
+| `apps/host/relay/session.ts` | Retire pane typing leases on suspension without treating Pi voice as a pane socket. |
+| `apps/host/services/machines/bridge.ts` | Keep the fork bundle revision with the upstream SSH registry checks. |
+| `apps/host/services/machines/windows-native.test.ts` | Keep the fork bundle revision in the Windows fixtures alongside upstream's registry tests. |
+
+No fork feature was retired.
 
 ## Upstream sync to 79465e1da
 

@@ -24,6 +24,8 @@ import { ompCustomEditorMatches } from "../dialogs/omp.ts";
 import { ANSI_RE, parsedByPublicPrompt, type TypedEditorAnswer } from "../dialogs/shared.ts";
 import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 import * as recordCards from "./record-cards.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
+import { inputLedger } from "../terminal/input-ledger.ts";
 
 const EARLIER_BRIDGE_CARD_ID = "cb779b7d598a";
 
@@ -3633,7 +3635,10 @@ Claude has written up a plan and is ready to execute. Would you like to proceed?
      shift+tab to approve with this feedback
 `;
 
+  /** the keys and text the plan fixture's herdr was asked to type, in order */
+  const planTyped: unknown[] = [];
   async function planHerdr(run: (transcript: string, planFile: string) => Promise<void>): Promise<void> {
+    planTyped.length = 0;
     const root = mkdtempSync(join(tmpdir(), "herdr-prompt-plan-"));
     const path = join(root, "herdr.sock");
     mkdirSync(join(root, "claude", "projects", "-work"), { recursive: true });
@@ -3655,6 +3660,10 @@ Claude has written up a plan and is ready to execute. Would you like to proceed?
         const answer = (result: unknown) => socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
         if (request.method === "session.snapshot") {
           return answer({ snapshot: { panes: [{ pane_id: "p_1", agent: "claude", agent_status: "blocked" }], layouts: [] } });
+        }
+        if (request.method === "pane.send_keys" || request.method === "pane.send_text") {
+          planTyped.push((request as unknown as { params: unknown }).params);
+          return answer({});
         }
         if (request.method !== "pane.read") throw new Error(`unexpected fixture RPC: ${request.method}`);
         answer({ read: { text: SCREEN } });
@@ -3729,6 +3738,37 @@ Claude has written up a plan and is ready to execute. Would you like to proceed?
       }), url, { claudeTranscript });
       expect(response!.status).toBe(409);
       expect(((await response!.json()) as { error: { code: string } }).error.code).toBe("prompt_changed");
+    });
+  }, 4_000);
+
+  test("refuses an answer to a plan revision rewritten off-screen while another connection's typing lease held its key, typing and recording nothing (r4b)", async () => {
+    await planHerdr(async (transcript, planFile) => {
+      const claudeTranscript = () => transcript;
+      typingLeases.fresh("p_1");
+      const before = await poll(claudeTranscript);
+      const revoked = Promise.withResolvers<number>();
+      typingLeases.request("p_1", "holder", (frame) => { if (frame.type === "lease-revoke") revoked.resolve(frame.seq); });
+      const mark = inputLedger.mark("p_1");
+      const url = new URL("http://127.0.0.1/api/pane/prompt/answer");
+      const answering = handlePromptRequest(new Request(url, {
+        method: "POST",
+        body: JSON.stringify({ pane_id: "p_1", prompt_id: before!.id, option_index: 0 }),
+      }), url, { claudeTranscript });
+      const seq = await revoked.promise;
+      // an off-screen step rewritten: the question and the selection the pane shows are the same
+      writeFileSync(planFile, "# Plan\n\n1. A different first step, off the pane.\n4. The last step that fits the pane.\n");
+      typingLeases.ack("p_1", "holder", seq);
+      const response = (await answering)!;
+      expect(response.status).toBe(409);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe("prompt_changed");
+      expect(planTyped).toEqual([]);
+      expect(inputLedger.mark("p_1")).toBe(mark);
+      // the refusal released its pass: another connection is granted at once
+      const told: string[] = [];
+      let granted = 0;
+      typingLeases.request("p_1", "other", (frame) => { told.push(frame.type); if (frame.type === "lease-grant") granted = frame.seq; });
+      expect(told).toEqual(["lease-grant"]);
+      typingLeases.release("p_1", "other", granted);
     });
   }, 4_000);
 

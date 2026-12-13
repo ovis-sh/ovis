@@ -5,7 +5,7 @@ import { ompTranscriptPath, paneRunsOmo } from "./transcript-paths.ts";
 import { ConversationNotStarted } from "../agents/common/conversation-shared.ts";
 import { codexTranscriptPath, paneCodexHomePlaced, unansweredCodexQuestions } from "../agents/codex/codex.ts";
 import { HerdrError, paneRead, paneScrollInfo } from "../herdr/client.ts";
-import { ovisWriter, sendKeys } from "../terminal/input-ledger.ts";
+import { admitted, ovisWriter, sendKeys } from "../terminal/input-ledger.ts";
 import { piTranscriptPath } from "../agents/pi/pi.ts";
 import type { OmoAsks } from "../agents/common/omo-ask.ts";
 import { ompCallPrompt, ompFormPrompt, ompMarkdownPrompt, ompStepPrompt } from "../agents/omp/omp-ask.ts";
@@ -673,19 +673,22 @@ export async function readKnownPrompt(
  */
 export async function closeQueue(paneId: string, answered: string): Promise<void> {
   const since = Date.now();
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    await Bun.sleep(100);
-    const screen = await liveScreen(paneId);
-    const shown = parsePrompt("codex", screen);
-    if (shown?.responder === "codex-async-question") {
-      // the question just answered, a moment ago; still there after 600ms, it is its twin
-      // (Codex takes the Enter at once, and questions may repeat a title and options)
-      if (shown.id === answered && Date.now() - since < 600) continue;
-      await sendKeys(ovisWriter("card"), paneId, [KEY.closeQueue]);
-      return;
+  // its looks and its key under one admission at the pane's write gate (apps/host/terminal/input-ledger.ts)
+  await admitted(paneId, ovisWriter("card"), () => undefined, async () => {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await Bun.sleep(100);
+      const screen = await liveScreen(paneId);
+      const shown = parsePrompt("codex", screen);
+      if (shown?.responder === "codex-async-question") {
+        // the question just answered, a moment ago; still there after 600ms, it is its twin
+        // (Codex takes the Enter at once, and questions may repeat a title and options)
+        if (shown.id === answered && Date.now() - since < 600) continue;
+        await sendKeys(ovisWriter("card"), paneId, [KEY.closeQueue]);
+        return;
+      }
+      if (queuedQuestionCount(screen) > 0 || shown === null) return;
     }
-    if (queuedQuestionCount(screen) > 0 || shown === null) return;
-  }
+  });
 }
 
 /**
@@ -695,7 +698,8 @@ export async function closeQueue(paneId: string, answered: string): Promise<void
  * guess behind), and the queue is closed again.
  */
 export async function openQueuedQuestion(paneId: string, queued: ParsedPrompt, givenUp: () => boolean = () => false, opens: (open: boolean) => void = () => undefined): Promise<InteractivePrompt | null> {
-  if (queuedQuestionCount(await liveScreen(paneId)) === 0 || givenUp()) return null;
+  // the look that lets the queue open, and what follows, under one admission at the pane's write gate
+  return await admitted(paneId, ovisWriter("card"), async () => queuedQuestionCount(await liveScreen(paneId)) === 0 || givenUp() ? null : undefined, async () => {
   // told before the key goes: it may be pressed and its reply still be lost
   opens(true);
   await sendKeys(ovisWriter("card"), paneId, [KEY.openQueue]);
@@ -717,11 +721,12 @@ export async function openQueuedQuestion(paneId: string, queued: ParsedPrompt, g
   opens(false);
   await closeOpenQuestion(paneId);
   return null;
+  });
 }
 
 export async function closeOpenQuestion(paneId: string): Promise<void> {
-  const screen = await liveScreen(paneId);
-  if (parsePrompt("codex", screen)?.responder === "codex-async-question") await sendKeys(ovisWriter("card"), paneId, [KEY.closeQueue]);
+  await admitted(paneId, ovisWriter("card"), async () => parsePrompt("codex", await liveScreen(paneId))?.responder === "codex-async-question" ? undefined : null,
+    () => sendKeys(ovisWriter("card"), paneId, [KEY.closeQueue]));
 }
 
 export const SETTLE_MS = 1_500;
