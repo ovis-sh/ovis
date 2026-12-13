@@ -12,6 +12,8 @@ import { composerDrafts } from "../lib/composerDraft.ts";
 import { MAX_COMPOSER_CHARS } from "../lib/compose.ts";
 import { formatChars } from "../lib/composerLength.ts";
 import { paneLifetimes } from "../lib/paneLifetime.ts";
+import { observePaneSessions, currentCodexTarget } from "../lib/liveSessions.ts";
+import { replyComments, replyCommentsKey } from "../lib/replyComments.ts";
 
 const pane = "paste-pane", draftKey = `ovis:composer-draft:${pane}`;
 const otherPane = "paste-other", otherKey = `ovis:composer-draft:${otherPane}`;
@@ -193,6 +195,33 @@ it("clears a sent paste with CRLF line breaks when an IME that changed nothing e
   await act(async () => { acknowledge(true); });
   expect(composerDrafts.read(draftKey).text).toBe("");
   expect(note()).toBeNull();
+});
+
+it("keeps reply comments with the Codex conversation they quote across a switch and a resume", async () => {
+  const sent: unknown[][] = [];
+  const render = (value: string, selection: string) => {
+    observePaneSessions([{ id: "local", snapshot: { herdr_lifetime: "runtime", panes: [
+      { pane_id: pane, terminal_id: "term", agent: "codex", agent_session: { agent: "codex", kind: "id", source: "ovis:codex", value, selection } },
+    ] } }]);
+    return page.render(<Composer {...props(sent)} agent="codex" codexTarget={currentCodexTarget(pane, "local")} />);
+  };
+  const key = replyCommentsKey(pane);
+  try {
+    await render("first", "1");
+    await act(async () => { replyComments.add(key, "first's reply", "my comment"); });
+    await render("second", "2");
+    const box = page.one<HTMLTextAreaElement>("textarea.composer-text");
+    await page.type(box, "for second");
+    await act(async () => page.one<HTMLButtonElement>(".composer-send").click());
+    expect(sent.map(call => call[0])).toEqual(["for second"]);
+    await render("first", "3");
+    await act(async () => page.one<HTMLButtonElement>(".composer-send").click());
+    expect(sent.map(call => call[0])).toEqual(["for second", "> first's reply\nmy comment"]);
+    expect(replyComments.read(key)).toEqual([]);
+  } finally {
+    await act(async () => { replyComments.clear(key); });
+    observePaneSessions([{ id: "local", snapshot: { panes: [] } }]);
+  }
 });
 
 it("withdraws a Send tap that was waiting for an IME commit when Codex switches conversations", async () => {

@@ -259,7 +259,25 @@ describe("PaneTerminal output overload banner visibility (#5298)", () => {
       await act(async () => socket.receive({ type: "submit-result", id: messages()[0]!.id, pane_id: "p1", ok: false, code: "pending_target_changed", message: "changed" }));
       expect(messages()).toHaveLength(1);
       expect(box.value).toBe("check the tests");
-      await page.type(box, "");
+      const other = { ...item, agent_session: { ...item.agent_session, value: "other", selection: "second" } };
+      const second = sessionBinding(other, snapshot.herdr_lifetime);
+      observePaneSessions([{ id: "local", snapshot: { ...snapshot, panes: [other] } }]);
+      await renderCodex(second, "idle");
+      expect(page.one("textarea.composer-text")).toBe(box);
+      const enter = () => act(async () => {
+        box.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, keyCode: 13 }) as unknown as Event);
+      });
+      await enter();
+      expect(messages()).toHaveLength(1);
+      expect(box.value).toBe("check the tests");
+      expect(page.one(".composer-note-text").textContent).toContain("edit");
+      await page.type(box, "check the other tests");
+      await enter();
+      expect(messages()).toHaveLength(2);
+      expect(messages()[1]).toMatchObject({ type: "submit", text: "check the other tests", expected_target: second });
+      expect(messages()[1]!.command_key).not.toBe(messages()[0]!.command_key);
+      await act(async () => socket.receive({ type: "submit-result", id: messages()[1]!.id, pane_id: "p1", ok: true }));
+      expect(box.value).toBe("");
     } finally { observePaneSessions([{ id: "local", snapshot: { panes: [] } }]); }
   });
 
