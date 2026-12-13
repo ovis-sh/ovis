@@ -91,7 +91,7 @@ describe("pane events", () => {
   it("cleans up when opening the transport synchronously aborts the stream", async () => {
     const { transport, sockets } = host();
     const control = new AbortController();
-    const open = transport.openSocket;
+    const open = transport.openSocket.bind(transport);
     transport.openSocket = path => {
       control.abort();
       return open(path);
