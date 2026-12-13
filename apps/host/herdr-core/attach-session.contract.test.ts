@@ -9,6 +9,7 @@ import { createTerminalRegistry } from "../core/terminals.ts";
 import { ping, workspaceCreate } from "../herdr/client.ts";
 import { resetPtyHostForTests, rustSidecar } from "../pty/host.ts";
 import { attachableIdentity, sidecarAvailable } from "../herdr/legacy/sidecar.ts";
+import { admitted, typingOf } from "../terminal/input-ledger.ts";
 import { CoreAttachSession } from "./attach-session.ts";
 import { hcVersion } from "./discovery.ts";
 import { coreConnection, type RuntimeAgents, startRuntime } from "./runtime.ts";
@@ -164,7 +165,9 @@ describe.skipIf(!bin || process.platform === "win32")("a herdr-core attach where
       expect(b.output().includes("FILL-DONE")).toBe(true);
       expect(await hc.call("terminal.get", { terminal: pane })).toMatchObject({ cols: 80, rows: 24 });
       expect(registry.sight(b.client, pane).pty).toBe(registry.sight(a.client, pane).pty);
-      registry.sight(a.client, pane).write("\r");
+      const writer = typingOf(a.client.data.connectionId);
+      const sent = await admitted(pane, writer, () => undefined, async () => registry.sight(a.client, pane).write("\r"));
+      expect(sent).toBe(true);
       await Promise.race([Promise.all([a.live, b.live]), late.promise]);
       for (const view of [a, b]) {
         expect(view.output().match(/STATIONARY-TITLE/g)).toHaveLength(1);
