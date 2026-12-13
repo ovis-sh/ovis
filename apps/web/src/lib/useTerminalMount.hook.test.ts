@@ -248,7 +248,9 @@ describe("useTerminalMount follow-cursor typing re-engagement (#3329)", () => {
     textarea.selectionStart = textarea.selectionEnd = 1;
     compose("compositionupdate");
     compose("compositionend");
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // the commit's deferred send, then the frame it asks for
+    term.flushCommits();
+    flushRaf();
     // what a folded view shows: its rows and what is drawn over them (the rows' renderer, .ghostty-layer, is hidden)
     const shown = () => [...host.querySelectorAll<HTMLElement>(".terminal-fold, .composition-echo")]
       .filter((element) => element.style.display !== "none").map((element) => element.textContent ?? "").join("");

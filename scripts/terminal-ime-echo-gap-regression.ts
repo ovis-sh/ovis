@@ -132,9 +132,8 @@ await withLiveBrowser({ tempPrefix: "ovis-ime-echo-gap-" }, async ({ root, origi
     const commitsAt = run.commits.map((t) => `${Math.round(t - run.commits[0]!)}ms`).join(", ");
     assert.deepEqual(missing, [], `a committed syllable was on no layer in ${missing.length} of ${after} frames at an ${ECHO_DELAY_MS} ms echo (commits at ${commitsAt})`);
     console.log(`ok ${typed}: every committed syllable shown in all ${after} frames at an ${ECHO_DELAY_MS} ms echo`);
-    // past the longest hold (2.5 s from a send), nothing held is drawn: the rows show the shell's own echo, once
-    await new Promise((resolve) => setTimeout(resolve, 2_600));
-    assert.equal(await rowsNow(), prompt + typed, "the shell's echo shows the line once nothing is held");
+    // once every echo is in, the rows show the shell's own line, once: no held text drawn beside or after it
+    await rowsBecome("is", prompt + typed);
 
     // a masked prompt echoes nothing: none of what is typed there is drawn
     // the line typed above is cleared through the page, the command goes to herdr directly: it waits for the clear
