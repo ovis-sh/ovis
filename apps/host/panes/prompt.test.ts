@@ -7206,6 +7206,16 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
       });
     });
 
+    test.each(["[ ] ", "[x] "])("withholds a paste when the original placeholder acquired a literal %s prefix", async (prefix) => {
+      await withPane("claude", "blocked", panel("one-custom"), async (pane) => {
+        const prompt = (await card())!;
+        const beforeKey = async () => { pane.screen = panel("one-custom").replace("Type something else", prefix + "Type something else"); };
+        const result = await answer(prompt.id, { custom_text: "new" }, { beforeKey });
+        expect(result.status).toBe(409);
+        expect(pane.sent).toEqual([]);
+      });
+    });
+
     test.each(["[ ] ", "[x] "])("keeps %s in the text of a single-select write-in", async (prefix) => {
       const text = "only the newest month";
       for (const requested of [text, prefix + text]) {

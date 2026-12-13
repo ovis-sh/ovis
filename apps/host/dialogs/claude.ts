@@ -290,9 +290,9 @@ function parseClaudeQuestion(screen: string): ParsedPrompt | null {
   let customIndex = ask === null ? rows.findIndex((row) => /^Type something\.?$/i.test(row.label)) : rows.length - 1;
   // Typed into, the row shows the draft instead of "Type something." (2.1.295).
   // The rule before "Chat about this" identifies the custom row even without a chip or tabs.
-  const drafted = ask !== null ? !/^Type something else$/i.test(rows.at(-1)!.label) : customIndex < 0 && !preview && chatIndex > 1
+  const legacyDraft = ask === null && customIndex < 0 && !preview && chatIndex > 1
     && lines.slice(rows[chatIndex - 1]!.lineIndex + 1, rows[chatIndex]!.lineIndex).some((line) => isDivider(line));
-  if (drafted && ask === null) customIndex = chatIndex - 1;
+  if (legacyDraft) customIndex = chatIndex - 1;
   if (ask !== null) {
     if (customIndex < 1) return null;
   } else if (preview) {
@@ -325,6 +325,7 @@ function parseClaudeQuestion(screen: string): ParsedPrompt | null {
   const editor = rows[customIndex];
   const input = ask && editor ? askEditorRows(raw, editor.lineIndex, end, multiSelect) : null;
   if (ask && (!input || (multiSelect && !submit))) return null;
+  const drafted = input ? input.length !== 1 || input[0] !== "Type something else" : legacyDraft;
   const action = submitLine?.replace(SELECTED_RE, "") ?? null;
   const parsed = finishPrompt("claude", {
     kind: "question", title, question, body: null,
@@ -334,7 +335,7 @@ function parseClaudeQuestion(screen: string): ParsedPrompt | null {
     ...(nav ? { steps: nav.steps, can_step_back: nav.index > 0 } : {}),
   }, {
     responder: "claude-question",
-    ...(ask && input ? { claudeAsk: { editor: drafted || input.length > 1 ? input.join("\n") : null, submit: action, tabbed: !!tabs } } : {}),
+    ...(ask && input ? { claudeAsk: { editor: drafted ? input.join("\n") : null, submit: action, tabbed: !!tabs } } : {}),
     ...(nav ? { claudeTabs: { identity: nav.identity, index: nav.index } } : {}),
     // one question, no tab bar: the request Claude's hook holds for it is bound by its words (approvals/claude.ts)
     ...(tabs === null ? { approvalCommand: question, approvalKind: "question" } : {}),
