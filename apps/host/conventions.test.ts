@@ -839,10 +839,10 @@ describe("a sink decides its write only once the write gate admitted it", () => 
   const DECISIONS: Record<string, readonly string[]> = {
     [`${host}/pane-models/type-command.ts`]: ["inputEmpty", "freeInput", "heldApprovals", "getTerminal"],
     // the card's own read and its id check (a plan's revision included) decide every key-driven answer
-    [`${host}/panes/prompt-answer.ts`]: ["readPrompt", "withPlanFile", "verifyThenSend", "guardKey", "customEditorReady", "onRow"],
+    [`${host}/panes/prompt-answer.ts`]: ["readPrompt", "withPlanFile", "verifyDialog", "verifyThenSend", "guardKey", "customEditorReady", "onRow"],
     [`${host}/herdr-core/core-wire-answers.ts`]: ["startShellOf"],
-    [`${host}/core/composer.ts`]: ["claudeBoxReads", "freeClaudeBox", "freeAgentInput", "freeHermesInput", "freeCodexInput"],
-    [`${host}/core/pending-dispatch.ts`]: ["pendingContext", "freeClaudeBox", "freeAgentInput", "freeHermesInput"],
+    [`${host}/core/composer.ts`]: ["claudeBoxReads", "claudeInputReady", "freeClaudeBox", "freeAgentInput", "freeHermesInput", "freeCodexInput"],
+    [`${host}/core/pending-dispatch.ts`]: ["pendingContext", "claudeInputReady", "freeClaudeBox", "freeAgentInput", "freeHermesInput"],
     [`${host}/core/server-core.ts`]: ["claudeBoxReads", "freeClaudeBox", "freeAgentInput", "inputEmpty"],
     [`${host}/core/input.ts`]: ["paneRead"],
     [`${host}/core/agent-controller.ts`]: ["claudeRewindOpen", "paneProcessInfo"],
