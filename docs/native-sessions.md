@@ -60,9 +60,17 @@ agent and executes the operation.
 | A prompt ID | The question on screen when the answer arrives |
 | A saved conversation ID | The agent's history and resume rules, including Claude's source store |
 
-An unconfirmed agent session has no `target`. A send without one follows the pane's
-current agent. A delayed client can require a confirmed selection by passing the
-original target. See [session examples](sdk-sessions.md).
+By default, a send follows the pane's current agent. To keep a confirmed selection
+across a delay, first check that the host advertises `session-target`. Put the original
+[session binding](../packages/protocol/live-session.ts) in `expected_target` on an
+immediate, agent-only [`submit` frame](../packages/protocol/socket-frames.ts).
+An unconfirmed session has no binding. If the host cannot address the selected
+conversation directly, stop and report the limitation. Never retry automatically
+without the binding.
+
+When a model picker receives a `binding` from `GET /api/pane/model`, it sends that value
+back with the chosen model or effort. A host that supplies bindings rejects a stale
+selection with HTTP 409. Older hosts can omit the field.
 
 The [web client](../apps/web/src/lib/liveSessions.ts) tracks the runtime, terminal and
 reported conversation for each pane. Commands also depend on the working directory.
