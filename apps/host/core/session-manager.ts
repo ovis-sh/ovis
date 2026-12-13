@@ -116,11 +116,6 @@ export class SessionManager {
 
   /** Never carry a newly created pane or a pending move over to a replacement runtime. */
   async create({ workspaceId, ...options }: NewPane, current = this.captureLifetime()) {
-    // A tab joins a workspace through labels alone. Check who may place it now, not
-    // when the client last read the roster. Legacy herdr owns its tabs directly.
-    if (workspaceId !== undefined && (await ping()).layout?.move === false) {
-      throw new HerdrError("unsupported", "The Herdr app manages this workspace. Create the tab there.");
-    }
     const created = workspaceId === undefined ? await workspaceCreate(options, undefined, current) : await tabCreate({ ...options, workspaceId }, undefined, current);
     if (!current()) throw new HerdrError("connect_failed", "The previous herdr created a pane, but its IDs are no longer current");
     return { workspace_id: created.tab.workspace_id, pane_id: created.root_pane.pane_id };
