@@ -14,6 +14,7 @@ import type { StatusCollectorDeps } from "../herdr-host/collector.ts";
 import * as gjc from "../agents/gjc/gjc-status.ts";
 import * as herdr from "../herdr/client.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
+import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { PendingInputs } from "../panes/pending-input.ts";
 import * as processStart from "../platform/process-start.ts";
 import { connectionData } from "./connections.ts";
@@ -50,7 +51,7 @@ function pane(argv: string[] = ["codex"], options: Record<string, unknown> = {})
       ready: true, held: false, currentHeld: false, mirror: false, cols: 80 }), write: () => {} }),
     submitText: async () => { typed.push("immediate"); return on.submit?.(); },
     authorizeSocket: () => {},
-    clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "codex", agent_status: now.status, agent_session: now.session, focused: false, revision: 0 }] }),
+    clientSnapshot: async () => ({ herdr_lifetime: "runtime", panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "codex", agent_status: now.status, agent_session: now.session, focused: false, revision: 0 }] }),
     omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
   } as unknown as Parameters<typeof createPendingDelivery>[0]);
   const settled = async () => {
@@ -85,6 +86,39 @@ function pane(argv: string[] = ["codex"], options: Record<string, unknown> = {})
 }
 
 const selectedThread = (selection: string) => ({ agent: "codex", source: "ovis:codex", kind: "id", value: "thread", selection });
+const selectedTarget = (selection: string) => sessionBinding({ pane_id: "p", terminal_id: "p", agent: "codex", agent_session: selectedThread(selection) }, "runtime")!;
+
+it.each(["queue", "hold"] as const)("rejects a Codex %s if the selection changes before the pane's serialized turn", async delivery => {
+  const d = pane();
+  let selection = "first";
+  d.now.session = selectedThread(selection);
+  spyOn(codexRuntime, "servedSelection").mockImplementation(() => ({ threadId: "thread", selection }));
+  const frame = { type: "submit" as const, id: 1, pane_id: "p", text: "follow-up", payload: "follow-up", delivery, agent_only: true as const, pending_target: selectedTarget(selection) };
+  const sending = d.delivery.pendingFrames.submit(d.page as never, frame);
+  selection = "resumed";
+  d.now.session = selectedThread(selection);
+  await sending;
+  expect(d.frames.find(frame => frame.type === "submit-result")).toMatchObject({ ok: false, code: "pending_target_changed" });
+  expect(d.rows()).toEqual([]);
+  expect(d.typed).toEqual([]);
+});
+
+it("keeps a guarded Codex queue receipt with its original selection through Send now", async () => {
+  const d = pane();
+  let selection = "first";
+  d.now.session = selectedThread(selection);
+  spyOn(codexRuntime, "servedSelection").mockImplementation(() => ({ threadId: "thread", selection }));
+  const frame = { type: "submit" as const, id: 1, pane_id: "p", text: "follow-up", payload: "follow-up", delivery: "hold" as const, agent_only: true as const, pending_target: selectedTarget(selection) };
+  await d.delivery.pendingFrames.submit(d.page as never, frame);
+  expect(d.rows()).toEqual(["follow-up held"]);
+  selection = "resumed";
+  d.now.session = selectedThread(selection);
+  await d.delivery.pendingFrames.submit(d.page as never, { ...frame, pending_target: selectedTarget(selection) });
+  expect(d.frames.at(-1)).toMatchObject({ type: "submit-result", ok: false, code: "invalid_submit_id" });
+  await d.sendNow("follow-up");
+  expect(d.frames.find(frame => frame.type === "pending-result")).toMatchObject({ ok: false, code: "pending_target_changed" });
+  expect(d.typed).toEqual([]);
+});
 
 it.each(["unchanged", "resumed", "unknown", "paste", "key", "learned before Enter", "native"])("keeps a queued message with its Codex selection (%s)", async when => {
   const d = pane();

@@ -46,7 +46,7 @@ function sends(pane: string, answer: SubmitResult, shown: string[], extra: Parti
   return actions;
 }
 
-it("targets only plain immediate messages to the selected Codex thread and ignores old receipts on resume", async () => {
+it("targets native and pending sends to the selected Codex thread and ignores old receipts on resume", async () => {
   const pane = "codex-target", shown: string[] = [];
   const observe = (selection: string) => {
     const item = { pane_id: pane, terminal_id: "term", agent: "codex", agent_session: { agent: "codex", kind: "id", source: "ovis:codex", value: "thread", selection } };
@@ -67,11 +67,14 @@ it("targets only plain immediate messages to the selected Codex thread and ignor
   try {
     const idle = make("idle");
     expect(await idle.composerSend("hello")).toContain("terminal");
+    await idle.composerSend("/plan");
+    await idle.composerSend("/plan later");
     await idle.composerSend("/new");
     await idle.composerSend("see @file");
     await idle.composerSend("draft", "draft");
     await idle.composerSend("hold", undefined, false, false, false, true);
     await make("working").composerSend("queue");
+    await make("working").composerSend("see @file");
     const pending = idle.composerSend("late");
     observe("resumed");
     late.resolve({ ok: true });
@@ -79,8 +82,9 @@ it("targets only plain immediate messages to the selected Codex thread and ignor
     expect(await idle.composerSend("stale")).not.toBe(true);
     expect(shown).toEqual([]);
     expect(calls).toEqual([
-      ["hello", "immediate", target], ["/new", "immediate", undefined], ["see @file", "immediate", undefined],
-      ["draft", "immediate", undefined], ["hold", "hold", undefined], ["queue", "queue", undefined], ["late", "immediate", target],
+      ["hello", "immediate", target], ["/plan", "immediate", target], ["/plan later", "immediate", undefined],
+      ["/new", "immediate", undefined], ["see @file", "immediate", undefined], ["draft", "immediate", undefined],
+      ["hold", "hold", target], ["queue", "queue", target], ["see @file", "queue", target], ["late", "immediate", target],
     ]);
   } finally { observePaneSessions([{ id: "local", snapshot: { panes: [] } }]); }
 });

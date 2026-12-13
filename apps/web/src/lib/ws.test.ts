@@ -3893,6 +3893,33 @@ it.each([[], ["submit"], ["submit", "agent-only"]].map((features) => ({ features
   } finally { client.close(); }
 });
 
+it.each(["queue", "hold"] as const)("negotiates the selection guard for a Codex %s separately from immediate delivery", async delivery => {
+  const client = new HerdrSocket("ws://test/ws");
+  try {
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    const features = ["submit", "agent-only", "pending-input", "pending-hold", "session-target"];
+    socket.receive(snapshot(features));
+    const send = () => client.submit("w1:p1", "hello", "hello", false, delivery, undefined, false, undefined, undefined, false, false,
+      undefined, undefined, { expectedTarget: "selected", current: () => true });
+    const refused = send();
+    await new Promise(setImmediate);
+    expect(submissions(socket)).toEqual([]);
+    expect(await refused).toMatchObject({ ok: false, code: "session_target_unsupported" });
+    const next = reconnectSocket(client, socket);
+    next.receive(snapshot([...features, "pending-target"]));
+    const frame = next.nextSubmission();
+    const sent = send();
+    const request = await frame;
+    expect(request).toMatchObject({ type: "submit", delivery, agent_only: true, pending_target: "selected" });
+    expect(request).not.toHaveProperty("expected_target");
+    next.receive({ type: "submit-result", id: request.id, pane_id: "w1:p1", ok: false, code: "pending_target_changed" });
+    expect(await sent).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(submissions(next)).toHaveLength(1);
+  } finally { client.close(); }
+});
+
 it("checks the selection after the socket wait and never replays a targeted message after disconnect", async () => {
   const client = new HerdrSocket("ws://test/ws");
   try {
