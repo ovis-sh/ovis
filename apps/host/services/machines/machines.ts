@@ -714,22 +714,30 @@ export class MachineManager {
   }
   /** Wait for the upstream before handing a socket to the browser. A failed open releases its registration. */
   async openTerminal(id: string, options: {
+    readonly signal: AbortSignal;
     readonly readOnly: boolean;
     readonly browserSnapshot: (snapshot: SessionSnapshot) => SessionSnapshot;
     readonly receiptIds: RelayReceiptIds;
     readonly principal: string | undefined;
     readonly browser: string | undefined;
   }): Promise<MachineRelay | undefined> {
+    const { signal } = options;
+    signal.throwIfAborted();
     let relay: MachineRelay | undefined;
+    const abort = () => relay?.close();
     try {
       relay = new MachineRelay(this, id, options.readOnly, options.browserSnapshot,
         (browser) => options.receiptIds.scope(id, options.principal, browser), options.browser);
+      signal.addEventListener("abort", abort, { once: true });
       await relay.ready;
+      signal.throwIfAborted();
       return relay;
     } catch (error) {
       relay?.close();
       if (error instanceof MachineOffline) return undefined;
       throw error;
+    } finally {
+      signal.removeEventListener("abort", abort);
     }
   }
   /** a PC the own window opened (openAccountPc): only that window drives it, and only that window is shown it */

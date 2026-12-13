@@ -58,9 +58,16 @@ let clock = 0;
 beforeEach(() => { clock = 0; machineEventsClock.now = () => clock; });
 afterEach(() => { machineEventsClock.now = realNow; });
 
-function managerStandIn() {
+function managerStandIn(initial?: MachineEvent) {
   const listeners = new Set<(event: MachineEvent) => void>();
-  const manager = { subscribe: (listener: (event: MachineEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, ownWindowDrives: () => false } as unknown as MachineManager;
+  const manager = {
+    subscribe(listener: (event: MachineEvent) => void) {
+      listeners.add(listener);
+      if (initial) listener(initial);
+      return () => { listeners.delete(listener); };
+    },
+    ownWindowDrives: () => false,
+  } as unknown as MachineManager;
   return {
     manager, emit: (event: MachineEvent) => { for (const listener of [...listeners]) listener(event); }, listening: () => listeners.size,
     newest: () => { const listener = [...listeners].at(-1); return () => listener !== undefined && listeners.has(listener); },
@@ -170,6 +177,24 @@ describe("the machine events stream", () => {
     await stream.close();
     expect(released).toBe(1);
     expect(listening()).toBe(0);
+  });
+
+  it("unsubscribes when the relay refuses the initial roster before subscribe returns", async () => {
+    const { manager, listening } = managerStandIn({ type: "machines", machines: [] });
+    const request = new Request("http://127.0.0.1:7317/api/machines/events");
+    let refused = 0;
+    const response = await handleMachineRequest(request, manager, {
+      relayBudget: { reserve(bytes) { refused += bytes; return false; }, release() {} },
+    });
+    const reader = response.body!.getReader();
+    try {
+      expect(refused).toBeGreaterThan(0);
+      await expect(reader.read()).rejects.toThrow("machine events: stream ended");
+      expect(listening()).toBe(0);
+      expect(machineEventsQueuedBytes()).toBe(0);
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
   });
 
   it("ends a revoked device's stream cleanly while it keeps up, and drops what waits for one that stopped reading", async () => {

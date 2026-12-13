@@ -131,10 +131,11 @@ async function terminalSocket(route: RouteRequest, machineId: string | null): Pr
     let relay: MachineRelay | undefined;
     try {
       relay = await machines?.openTerminal(machineId, {
-        readOnly, browserSnapshot, receiptIds: ctx.services.relayReceiptIds,
+        signal: request.signal, readOnly, browserSnapshot, receiptIds: ctx.services.relayReceiptIds,
         principal: permissions.receiptPrincipal(), browser: commandBrowser,
       });
       if (!relay) return jsonResponse({ error: { code: "machine_offline", message: "This PC is disconnected" } }, 503);
+      request.signal.throwIfAborted();
       const upgraded = ctx.upgrade(request, { headers, data: connectionData({ relay, ...permissions.terminalGrant(false) }) });
       if (upgraded) return undefined;
       relay.close();

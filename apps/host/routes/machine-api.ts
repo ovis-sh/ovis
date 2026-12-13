@@ -21,8 +21,6 @@ import { withoutHiddenTokens } from "../herdr-host/herdr-sidebar.ts";
 import { moveAll, moveAllPlans } from "../services/machines/remote-move.ts";
 import { ADDRESS_PC_WORDS, AddressPcError } from "../services/machines/address-pc.ts";
 
-export { MACHINE_PROXY_PATH, slowMachinePath } from "../services/machines/machine-routing.ts";
-
 const fail = (code: string, message: string, status: number) => jsonResponse({ error: { code, message } }, status);
 
 /**

@@ -8,7 +8,8 @@ import type { PanePromptResponse } from "../../../../packages/protocol/protocol.
 import { paneNotificationTag } from "../../../../packages/protocol/notify-policy.ts";
 import { BRIDGE_PROTOCOL, machinePath, paneStorageId, REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
 import { canSendSecret, sameOrigin, shellQuote, validateTarget } from "../access/machine-security.ts";
-import { handleMachineRequest, MACHINE_PROXY_PATH } from "../../routes/machine-api.ts";
+import { handleMachineRequest } from "../../routes/machine-api.ts";
+import { MACHINE_PROXY_PATH } from "./machine-routing.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { registryLine, channelInFront, fixtureChannel } from "./machine-tunnel.fixture.ts";
 import { createServer } from "../../index.ts";
