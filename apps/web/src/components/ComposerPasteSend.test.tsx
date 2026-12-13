@@ -210,6 +210,8 @@ it("keeps reply comments with the Codex conversation they quote across a switch 
     await render("first", "1");
     await act(async () => { replyComments.add(key, "first's reply", "my comment"); });
     await render("second", "2");
+    await act(async () => { replyComments.add(key, "second's reply", "remove me"); });
+    await act(async () => page.one<HTMLButtonElement>(".reply-comments-clear").click());
     const box = page.one<HTMLTextAreaElement>("textarea.composer-text");
     await page.type(box, "for second");
     await act(async () => page.one<HTMLButtonElement>(".composer-send").click());

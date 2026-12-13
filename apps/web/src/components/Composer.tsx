@@ -27,6 +27,7 @@ import { skillSyntax } from "../../../../packages/protocol/skill-syntax.ts";
 import { labelledAgent } from "../../../../packages/protocol/supported-agents.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { composerDraftKey, composerDrafts, underSendLock } from "../lib/composerDraft.ts";
+import { currentCodexThread } from "../lib/liveSessions.ts";
 import { tally, usageCounters, useShownCount } from "../lib/usageCounters.ts";
 import { onQuoted } from "../lib/chatQuote.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
@@ -197,7 +198,8 @@ export function Composer({
     (listener: () => void) => composerDrafts.subscribe(draftKey, listener),
     [draftKey],
   );
-  const { text: saved, sending } = useSyncExternalStore(subscribeDraft, () => composerDrafts.read(draftKey));
+  const { text: saved, sending, codexThread: origin } = useSyncExternalStore(subscribeDraft, () => composerDrafts.read(draftKey));
+  const thread = currentCodexThread(paneId, machineId);
   const draftKeyRef = useRef(draftKey);
   draftKeyRef.current = draftKey;
   /** the draft's images as `[Image #n]` labels (lib/imageLabels.ts): the box shows the label, the saved draft and the send hold the path */
@@ -220,9 +222,10 @@ export function Composer({
     // a field's text has the field's LF lines, and so has its edit: its labels are followed in them
     const from = boxed(typeof value === "string" ? fieldText(previous) : previous);
     return drafted(typeof value === "string" ? value : value(from), from, how);
-  }, "box"), [boxed, draftKey, drafted]);
+  }, "box", thread ?? null), [boxed, draftKey, drafted, thread]);
   const commentsKey = replyCommentsKey(paneStorageId(machineId, paneId));
-  const comments = useReplyComments(commentsKey);
+  const storedComments = useReplyComments(commentsKey);
+  const comments = useMemo(() => storedComments.filter(item => item.codexThread === undefined || item.codexThread === thread), [storedComments, thread]);
   const commentsHeld = comments.length > 0 && commentsWait(text, answerHint !== null);
   const reservation = useSyncExternalStore(replyComments.subscribe, replyComments.reservation);
   const free = useMemo(() => replyComments.unreserved(comments), [comments, reservation]);
@@ -584,6 +587,10 @@ export function Composer({
   const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false): boolean => {
     if (composingRef.current) return false;
     if (viewOnly || !connected || uploading || roomless || sending || (text.trim().length === 0 && carried.length === 0)) return false;
+    if (origin !== undefined && origin !== thread) {
+      setNote(t("This draft belongs to another Codex conversation. Switch back or edit it to send it here."));
+      return false;
+    }
     if (/^\/resume$/iu.test(text.trim()) && onOpenHistory && commands.some((row) => commandListed(row) && (row.trigger ?? "/") === "/" && row.source === "builtin" && row.name === "resume")) { setMenuDismissed(true); onOpenHistory(); return true; }
     // `/btw <question>` asks beside the conversation and never enters it; OMP answers its own /btw in its terminal
     const side = agent !== null && kind !== "omp" ? sideQuestionOf(text) : null;
@@ -686,7 +693,7 @@ export function Composer({
     return underSendLock(draftKey, () => {
       try { return claim(); } finally { release(); }
     });
-  }, [agent, askSideQuestion, attachments, boxed, closeSideQuestion, carried, commands, commentsKey, connected, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, movePlaces, onClaim, onOpenHistory, onSend, paneId, releasePreview, replaceText, roomless, sending, syncPlaces, t, text, uploading, viewOnly]);
+  }, [agent, askSideQuestion, attachments, boxed, closeSideQuestion, carried, commands, commentsKey, connected, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, movePlaces, onClaim, onOpenHistory, onSend, origin, paneId, releasePreview, replaceText, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
   /** a side question's answer put in the box, quoted, after what is there: the person sends it, or not */
   const addToMessage = useCallback((quoted: string) => {
     const current = textRef.current.trimEnd();

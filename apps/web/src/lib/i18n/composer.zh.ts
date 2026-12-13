@@ -7,6 +7,7 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const COMPOSER_ZH: Record<string, string> = {
+  "This draft belongs to another Codex conversation. Switch back or edit it to send it here.": "这份草稿属于另一个 Codex 对话。请切回原对话，或编辑草稿后在此发送。",
   "Deny": "拒绝",
   "Next question": "下一个问题",
   "Edit queued message": "编辑排队消息",
