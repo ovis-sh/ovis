@@ -12,7 +12,9 @@
  * also brings back any request already waiting). Codex sends an approval to every subscribed client, the TUI draws its
  * own dialog for it, and whichever answers first wins: the server tells both with `serverRequest/resolved`, which
  * releases the card's held request, and a later answer is ignored (measured on 0.169.0, 0.171.0, 0.172.0 and 0.173.0; on 0.174.0
- * the request, Ovis's answer from its card with the TUI on the server, and `serverRequest/resolved`). The held request
+ * the request, Ovis's answer from its card with the TUI on the server, and `serverRequest/resolved`; on 0.175.0, 0.176.1 and
+ * 0.177.3 the request reached both the TUI's dialog and Ovis, Ovis's answer ended the turn, and `serverRequest/resolved`
+ * came). The held request
  * goes through the approval hub (hub.ts `hold`): its card is the dialog the screen reader finds (dialogs/codex.ts),
  * with the command as Codex runs it, its `/bin/bash -lc` taken off, where the screen may have cut or wrapped it.
  * A turn's end comes from `turn/completed` (servedTurnEnd; ServedTurn for the chat queue), a subagent's aside. What the
@@ -154,7 +156,7 @@ export class Connection {
 
   /**
    * The pane's own thread's model and effort as `thread/read` says them now, taken into its settings. A client the
-   * thread does not count as a subscriber hears no `thread/settings/updated`: on 0.171.0 a thread with no turn yet has no
+   * thread does not count as a subscriber hears no `thread/settings/updated`: on 0.171.0 and 0.177.3 a thread with no turn yet has no
    * rollout and refuses Ovis's thread/resume, so a change made from Ovis or from the TUI's /model reaches Ovis this way
    * only. Plan mode, which thread/read does not name, stays as last told. Nothing changes where the read fails, nor
    * where settings Codex told while the read was out are newer than its reply (as subscribe keeps them).
@@ -186,20 +188,21 @@ export class Connection {
 
   /**
    * A model or effort for the next turns of the pane's own thread `threadId`, as the TUI's /model sets it
-   * (`thread/settings/update`, measured on 0.171.0: it answers `{}` and tells its subscribers the new settings). It also
+   * (`thread/settings/update`, measured on 0.171.0 and 0.177.3: it answers `{}` and tells its subscribers the new settings). It also
    * holds for a turn the TUI starts itself. Only while that thread is the pane's and the only one loaded besides
    * subagents (a /resume or /new in the TUI loads another without telling Ovis which one it shows). `applied` once the
    * server took it, with the thread's settings read back after its answer (readSettings), `refused` on its error,
-   * `unsent` when nothing went, `unknown` when it went and no answer came.
+   * `unsent` when nothing went (any of that not known, or `mayWrite` saying no right before the request), `unknown`
+   * when it went and no answer came.
    */
-  async changeSettings(threadId: string, change: { model: string } | { effort: string }): Promise<"applied" | "refused" | "unsent" | "unknown"> {
+  async changeSettings(threadId: string, change: { model: string } | { effort: string }, mayWrite: () => boolean = () => true): Promise<"applied" | "refused" | "unsent" | "unknown"> {
     const ready = (): boolean => !this.closed && this.sure && this.thread === threadId;
     if (!ready()) return "unsent";
     const loaded = await this.within("thread/loaded/list", {});
     // a list with more pages may hold another main thread: only a whole list shows the thread alone
     const ids = loaded !== "unknown" && isObject(loaded["result"]) && loaded["result"]["nextCursor"] == null && Array.isArray(loaded["result"]["data"]) ? loaded["result"]["data"] : null;
     const alone = ids !== null && ids.includes(threadId) && ids.every((id) => id === threadId || (typeof id === "string" && this.subagents.has(id)));
-    if (!alone || !ready()) return "unsent";
+    if (!alone || !ready() || !mayWrite()) return "unsent";
     const answer = await this.within("thread/settings/update", { threadId, ...change });
     if (answer === "unknown") return "unknown";
     if (answer["error"] !== undefined) return "refused";
@@ -862,22 +865,16 @@ export async function servedTurn(paneId: string, threadId: string, input: string
   return "unsent";
 }
 
-/** The models of the Codex server Ovis started in `paneId` and the ones its thread runs (Connection.modelState); null where there is none. */
-export async function servedModels(paneId: string): Promise<PaneModelState | null> {
+/**
+ * Ovis's open connection to the Codex server it started in `paneId`, or null: what a control binds to, so a request
+ * never goes through a connection to a launch that took the pane's place since.
+ */
+export function servedConnection(paneId: string): Connection | null {
   for (const servers of instances) {
     const connection = servers.connection(paneId);
-    if (connection) return await connection.modelState();
+    if (connection) return connection;
   }
   return null;
-}
-
-/** Sets the model or effort of thread `threadId` through the Codex server Ovis started in `paneId` (Connection.changeSettings). */
-export async function servedModelChange(paneId: string, threadId: string, change: { model: string } | { effort: string }): Promise<"applied" | "refused" | "unsent" | "unknown"> {
-  for (const servers of instances) {
-    const connection = servers.connection(paneId);
-    if (connection) return await connection.changeSettings(threadId, change);
-  }
-  return "unsent";
 }
 
 /**

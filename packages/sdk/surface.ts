@@ -1,6 +1,7 @@
 import type { Json, JsonObject } from "../fap-link/link.ts";
 import type { PaneDirection, SplitPaneDirection } from "../protocol/pane-layout.ts";
 import type { ReadFormat, ReadSource } from "../protocol/runtime-api.ts";
+import type { SessionHistoryAgent } from "../protocol/session-history.ts";
 import type { UsageProviderId } from "../protocol/usage.ts";
 import {
   type AgentsApi,
@@ -15,11 +16,12 @@ import {
   createAgentsApi,
 } from "./agents.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
-import type { FapLink } from "./fap-client.ts";
-import type { FilesApi } from "./files.ts";
+import type { FapLink, FapLinkMode } from "./fap-client.ts";
+import { type FilesApi, encodeBase64 } from "./files.ts";
 import type { MachineClient, MachinesApi } from "./machine-client.ts";
+import type { SessionsApi } from "./sessions.ts";
 import type { TerminalDelivery, TerminalsApi } from "./terminals.ts";
-import type { FapLinkMode, OvisTransport } from "./transport.ts";
+import type { OvisTransport } from "./transport.ts";
 import type { UsageApi } from "./usage.ts";
 import type { WorkspaceAgentLaunch, WorkspacesApi } from "./workspaces.ts";
 import {
@@ -49,6 +51,7 @@ export interface OvisSurfaceClient {
   fapLink?(machineId?: string, mode?: FapLinkMode): FapLink;
   readonly machines: MachinesApi;
   machine(id: string): MachineClient;
+  readonly sessions: SessionsApi;
   readonly agents: AgentsApi;
   readonly terminals: TerminalsApi;
   readonly workspaces: WorkspacesApi;
@@ -437,6 +440,24 @@ function readConfigValue(obj: Record<string, unknown>, key: string, toolName: st
 }
 
 
+function decodeSurfaceFileRead(bytes: Uint8Array): { readonly encoding: "utf8" | "base64"; readonly content: string } {
+  if (!bytes.includes(0)) {
+    try {
+      return {
+        encoding: "utf8",
+        // ignoreBOM keeps a leading byte-order mark in the text, so the bytes round-trip
+        content: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+      };
+    } catch {
+      // Binary or truncated/invalid UTF-8 bytes must stay base64-encoded rather than mislabelled as utf8.
+    }
+  }
+  return {
+    encoding: "base64",
+    content: encodeBase64(bytes),
+  };
+}
+
 /**
  * Validates and dispatches a declarative Ovis SDK tool invocation (for `ovis sdk` and `ovis mcp`).
  * Enforces `readOnly`, unknown tool names, unknown input keys, required arguments, and `machineId` scoping.
@@ -475,8 +496,7 @@ export async function invokeSurface(
     ? readString(args, "machineId", toolName)
     : undefined;
   const scopeId = machineId !== undefined && machineId !== "local" ? machineId : undefined;
-  const target: Pick<OvisSurfaceClient, "agents" | "terminals" | "workspaces" | "files" | "usage"> =
-    scopeId !== undefined ? client.machine(scopeId) : client;
+  const target = scopeId !== undefined ? client.machine(scopeId) : client;
   // A read-only call goes over a read-mode agent link the host restricts; a client that cannot open one is refused,
   // never served over its ordinary operate link.
   const agentsTarget = (): AgentsApi => {
@@ -507,6 +527,45 @@ export async function invokeSurface(
         verifySourceBoot,
         compact: readBoolean(args, "compact", toolName),
         signal,
+      });
+    }
+
+    case "sessions.list":
+      return target.sessions.list({ signal });
+    case "sessions.read":
+      return target.sessions.get(readString(args, "paneId", toolName, true)).read({
+        prompts: readNumber(args, "prompts", toolName),
+        before: readString(args, "before", toolName),
+        since: readString(args, "since", toolName),
+        from: readString(args, "from", toolName),
+        signal,
+      });
+    case "sessions.commands":
+      return target.sessions.get(readString(args, "paneId", toolName, true)).commands({ signal });
+    case "sessions.model":
+      return target.sessions.get(readString(args, "paneId", toolName, true)).model({ signal });
+    case "sessions.set_model":
+      return target.sessions.get(readString(args, "paneId", toolName, true))
+        .setModel(readString(args, "model", toolName, true), { signal });
+    case "sessions.set_reasoning":
+      return target.sessions.get(readString(args, "paneId", toolName, true))
+        .setReasoning(readString(args, "effort", toolName, true), { signal });
+    case "sessions.send":
+      return target.sessions.get(readString(args, "paneId", toolName, true))
+        .send(readString(args, "message", toolName, true), { signal });
+    case "sessions.history":
+    case "sessions.resume": {
+      const source = {
+        workspaceId: readString(args, "workspaceId", toolName, true),
+        agent: readString(args, "agent", toolName, true) as SessionHistoryAgent,
+        paneId: readString(args, "paneId", toolName),
+        signal,
+      };
+      if (toolName === "sessions.history") return target.sessions.history(source);
+      return target.sessions.resume({
+        ...source,
+        sessionId: readString(args, "sessionId", toolName, true),
+        storeKey: readString(args, "storeKey", toolName),
       });
     }
 
@@ -788,6 +847,34 @@ export async function invokeSurface(
       });
 
     // files.*
+    case "files.stat":
+      return target.files.stat({
+        path: readString(args, "path", toolName, true),
+        paneId: readString(args, "paneId", toolName),
+        signal,
+      });
+    case "files.read": {
+      const result = await target.files.read({
+        path: readString(args, "path", toolName, true),
+        paneId: readString(args, "paneId", toolName),
+        maxBytes: readNumber(args, "maxBytes", toolName),
+        signal,
+      });
+      const decoded = decodeSurfaceFileRead(result.bytes);
+      return {
+        path: result.path,
+        contentType: result.contentType,
+        size: result.size,
+        encoding: decoded.encoding,
+        content: decoded.content,
+      };
+    }
+    case "files.text":
+      return target.files.text({
+        paneId: readString(args, "paneId", toolName, true),
+        path: readString(args, "path", toolName, true),
+        signal,
+      });
     case "files.search_conversation":
       return target.files.searchConversation({
         paneId: readString(args, "paneId", toolName, true),

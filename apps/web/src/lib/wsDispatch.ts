@@ -128,7 +128,7 @@ const STEPS: readonly Step[] = [
     if (message.type === "features" && !conn.featuresTrusted(message)) return;
     const first = !conn.featuresKnown;
     conn.features = new Set(message.features ?? []);
-    conn.inputLedgerHops = message.input_ledger_hops ?? 0;
+    conn.hopMarks = { input_ledger_hops: message.input_ledger_hops ?? 0, typing_lease_hops: message.typing_lease_hops ?? 0 };
     conn.featuresKnown = true;
     conn.accountOpensAllSaid = conn.features.has(ACCOUNT_OPENS_ALL_CAPABILITY);
     // typing lost on another herdr, or on one never proven, is not this herdr's pane's, whatever its ID

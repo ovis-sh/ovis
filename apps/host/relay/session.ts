@@ -31,6 +31,7 @@ import { forkRelayVoice } from "../fork/routes/services.ts";
 import type { PiVoiceSocketData } from "../fork/services/pi-voice.ts";
 import type { SocketData } from "../core/index.ts";
 import { VirtualSocket } from "./virtual-socket.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
 import { logAccess } from "../platform/connection-diagnostics.ts";
 import { RELAY_ORIGIN, relayClock } from "./clock.ts";
 import type { RelaySessionOptions, RelayWebSocketRequest } from "./session-options.ts";
@@ -258,7 +259,14 @@ export class RelaySession implements ResumeHost {
 
   suspend(): void {
     this.adapter.suspend();
-    for (const socket of this.sockets.values()) if (socket && !("piVoice" in socket.data)) socket.data.away = true;
+    for (const socket of this.sockets.values()) {
+      if (!socket || "piVoice" in socket.data) continue;
+      socket.data.away = true;
+      // a typing lease needs a holder that can hear its revoke: it ends with the carrier (others still kept out until the
+      // device's own word or the grant's bound), and a resume asks again
+      typingLeases.leave(socket.data.connectionId);
+      socket.data.relay?.retireLeases?.();
+    }
   }
 
   confirm(channel: SecureChannel, peerReceived: bigint, peerSubmitted: bigint): void {

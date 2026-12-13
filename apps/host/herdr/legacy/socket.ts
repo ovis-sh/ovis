@@ -1,5 +1,5 @@
 import { makeLineReader } from "../../../../packages/hc/line-reader.ts";
-import { checkedHerdrSocket, type EventFrame, type HandOff, HerdrError, type HerdrSubscription, isRecord, LARGE_REPLY_BYTES, LARGE_REPLY_METHODS, LINE_BYTES, refuseLiveHerdr, type SubscribeHandlers, type Subscription } from "../channel.ts";
+import { type Admission, checkedHerdrSocket, type EventFrame, type HandOff, HerdrError, type HerdrSubscription, isRecord, LARGE_REPLY_BYTES, LARGE_REPLY_METHODS, LINE_BYTES, refuseLiveHerdr, type SubscribeHandlers, type Subscription } from "../channel.ts";
 
 /**
  * The client of herdr's own socket: legacy herdr, the runtime herdr-core replaces. The runtime selector
@@ -50,8 +50,9 @@ function readReply(frame: unknown, id: string): Reply | string {
 /**
  * One request over herdr's socket, for herdrRpc (client.ts): one request, one connection. The herdr server closes the
  * connection after a single response, so a pooled or reused socket would never see a second reply. `connected` is
- * told once the connect has settled with a socket. `handOff` begins once the request's last byte, its newline, is
- * written, when herdr can act on it, and ends when the call settles: herdr may still be typing until it answers.
+ * told once the connect has settled with a socket. `handOff` is admitted at the pane's write gate before the first byte
+ * (the sender's authority is asked after that wait), begins once the request's last byte, its newline, is written,
+ * when herdr can act on it, and ends when the call settles: herdr may still be typing until it answers.
  */
 export function socketCall(socketPath: string, id: string, method: string, params: object, timeoutMs: number, guard: (() => boolean) | undefined, confirm: (() => Promise<boolean>) | undefined, connected: () => void, handOff?: HandOff): Promise<unknown> {
   return new Promise<unknown>((resolve, reject) => {
@@ -61,11 +62,15 @@ export function socketCall(socketPath: string, id: string, method: string, param
   let request: Buffer | null = null;
   let written = 0;
   let handedOver: (() => void) | undefined;
+  let admission: Admission | undefined;
 
-  const finish = (fn: () => void) => {
+  /** `answered`: herdr's own answer settled it; anything else after the whole request went leaves its outcome unknown */
+  const finish = (fn: () => void, answered = false) => {
     if (settled) return;
     settled = true;
+    const lost = handedOver !== undefined && !answered;
     handedOver?.();
+    if (lost) admission?.unsure(); else admission?.leave();
     if (timer) clearTimeout(timer);
     try {
       socket?.end();
@@ -96,8 +101,8 @@ export function socketCall(socketPath: string, id: string, method: string, param
     }
     const reply = readReply(frame, id);
     if (typeof reply === "string") invalid(reply, bytes);
-    else if ("error" in reply) finish(() => reject(new HerdrError(reply.error.code, reply.error.message, true)));
-    else finish(() => resolve(reply.result));
+    else if ("error" in reply) finish(() => reject(new HerdrError(reply.error.code, reply.error.message, true)), true);
+    else finish(() => resolve(reply.result), true);
   };
 
   const limit = LARGE_REPLY_METHODS.has(method) ? LARGE_REPLY_BYTES : LINE_BYTES;
@@ -109,6 +114,10 @@ export function socketCall(socketPath: string, id: string, method: string, param
     if (writing || settled || socket === null || request !== null && written === request.length) return;
     writing = true;
     try {
+      if (handOff && admission === undefined) {
+        admission = await handOff.admit();
+        if (settled) { admission.leave(); return; }
+      }
       // The sender's authority is asked before every write. Before the first byte a revoked
       // sender cancels. Once a frame has started it is never changed or replayed; if authority
       // lapses mid-frame the connection ends with the frame cut short, which herdr cannot act
@@ -130,7 +139,7 @@ export function socketCall(socketPath: string, id: string, method: string, param
         return;
       }
       written += accepted;
-      if (written === request.length && handOff) handedOver = handOff.begin();
+      if (written === request.length && admission) handedOver = admission.begin();
     } catch (error) {
       // A connected failure must not be mistaken for proof that no request was sent:
       // prompt answers treat connect_failed as permission to retry the same asking.

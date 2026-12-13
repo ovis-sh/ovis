@@ -3,6 +3,7 @@ import { AttachOutputTail, AttachReverseVideo, AttachStartupProbes, isTakeoverEx
 import { AttachBatch } from "./attach-batch.ts";
 import { checkedHerdrSocket, faultOf, HerdrError, type HerdrFailureView, herdrSocketPath, paneRead, sessionSnapshot } from "../herdr/client.ts";
 import { inputLedger, type Read, sendText } from "../terminal/input-ledger.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
 import type { WindowsControl } from "../terminal/windows-control.ts";
 import { CoreAttachSession } from "../herdr-core/attach-session.ts";
 import { coreConnection, HC_MOVED, hcBin } from "../herdr-core/runtime.ts";
@@ -455,6 +456,8 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
         }
         attachment.ready = true;
         attachment.recovering = false;
+        // a fresh attach: an earlier write of unknown outcome no longer keeps the pane from a typing lease
+        typingLeases.fresh(paneId);
         broadcast(paneId, { type: "input-ready", pane_id: paneId });
         inputReady(paneId);
         release();
@@ -484,6 +487,8 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
         if (attachments.get(paneId) !== attachment) return;
         if (code !== 0 && (ATTACH_REFUSING_RE.test(output) || isTakeoverExit(output))) guarded = "";
         else flushGuard();
+        // no attach takes input now: a typing lease granted on the old one ends, and only the next one grants again
+        typingLeases.endPane(paneId);
         if (attachment.ready) {
           attachment.recovering = true;
           broadcast(paneId, { type: "input-ready", pane_id: paneId, ready: false });
