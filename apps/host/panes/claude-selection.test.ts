@@ -7,7 +7,7 @@ import { claudeProjectDir, forgetClaudeSessions } from "../agents/claude/claude-
 import type { ApprovalHub } from "../approvals/hub.ts";
 import * as herdr from "../herdr/client.ts";
 import { claudeQueue } from "../core/claude-queue.fake.ts";
-import { readPrompt } from "./prompt-read.ts";
+import { parseInteractivePrompt, readPrompt, withHeldPermission } from "./prompt-read.ts";
 import { answerPrompt } from "./prompt-answer.ts";
 import { claudeTranscriptPath } from "../agents/claude/transcript-claude.ts";
 import { claudeGeneration, foregroundChoice, forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
@@ -142,6 +142,42 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     expect(queue.list()).toMatchObject([{ state: step === "paste" ? "held" : "uncertain" }]);
   });
 
+  it("never retargets a saved copy without its original selection to the current conversation", async () => {
+    select(next);
+    await foregroundChoice(pane);
+    const queue = claudeQueue(pane, Promise.resolve());
+    expect(await queue.resend()).toEqual([]);
+  });
+
+  it.each(["paste", "Enter"])("withholds a queued %s when a permission replaces the input box at the write", async step => {
+    await foregroundChoice(pane);
+    const dialog = `● Bash(touch other.txt)\n${"─".repeat(80)}\n Bash command\n   touch other.txt\n   Create the file\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel · Tab to amend\n`;
+    const queue = claudeQueue(pane, Promise.resolve(), at => at === step ? dialog : "");
+    await queue.submit();
+    expect(await queue.drain()).toEqual(step === "paste" ? [] : ["paste"]);
+    expect(queue.list()).toMatchObject([{ state: step === "paste" ? "held" : "uncertain" }]);
+  });
+
+  it("does not join a draft that appeared after the write gate admitted the paste", async () => {
+    await foregroundChoice(pane);
+    const draft = ["─".repeat(60), "❯ my own draft", "─".repeat(60)].join("\n");
+    const queue = claudeQueue(pane, Promise.resolve(), step => step === "paste" ? draft : "");
+    await queue.submit();
+    expect(await queue.drain()).toEqual([]);
+    expect(queue.list()).toMatchObject([{ state: "held" }]);
+  });
+
+  it("binds the first message before waiting for the pane lane", async () => {
+    await foregroundChoice(pane);
+    const lane = Promise.withResolvers<void>();
+    const queue = claudeQueue(pane, lane.promise);
+    const first = queue.first();
+    select(next);
+    lane.resolve();
+    await first;
+    expect(await queue.drain()).toEqual([]);
+  });
+
   it("transcript ABA queue", async () => {
     const queue = claudeQueue(pane, Promise.resolve());
     await queue.submit();
@@ -192,6 +228,40 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     expect(response.status).toBe(409);
   });
 
+  it("refuses Enter if the PID record changes during the last screen read without another poll", async () => {
+    const writes = await screenPermission(pane, { duringLastScreen: () => select(next) });
+    const { prompt } = await readPrompt(pane);
+    if (prompt?.kind !== "approval") throw new Error("Expected the Bash approval");
+    const response = await answerPrompt({ signal: new AbortController().signal },
+      { pane_id: pane, prompt_id: prompt.id, option_index: 0 }, { beforeKey: async () => {} });
+    expect(writes).toEqual([]);
+    expect(response.status).toBe(409);
+  });
+
+  it.each([false, true])("leaves a clipped command without a held request to the terminal (marker: %p)", async marker => {
+    const initial = [" │ echo visible tail", "╌".repeat(80), ...(marker ? [" This command requires approval"] : []),
+      " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel"].join("\n");
+    const writes = await screenPermission(pane, { initial });
+    const { prompt } = await readPrompt(pane);
+    if (prompt?.kind !== "approval") throw new Error("Expected a clipped approval");
+    expect(withHeldPermission(pane, prompt, undefined)).toBeNull();
+    const response = await answerPrompt({ signal: new AbortController().signal },
+      { pane_id: pane, prompt_id: prompt.id, option_index: 0 }, { beforeKey: async () => {} });
+    expect(response.status).toBe(409);
+    expect(writes).toEqual([]);
+  });
+
+  it("distinguishes marked Bash commands with identical final lines", () => {
+    const approval = (first: string) => parseInteractivePrompt("claude", [
+      "─".repeat(80), " Bash command", "╌".repeat(80), " │ " + first, ...Array(10).fill(" │ echo waiting"), "╌".repeat(80),
+      " This command requires approval", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel",
+    ].join("\n"));
+    const a = approval("touch made.txt"), b = approval("touch other.txt");
+    expect(a?.kind).toBe("approval");
+    expect(b?.kind).toBe("approval");
+    expect(a?.id).not.toBe(b?.id);
+  });
+
   it.each(["command", "cursor", "unchanged"])("checks the dialog after the final foreground read: %s", async change => {
     const writes = await screenPermission(pane, { duringConfirm: screen => {
       if (change === "command") return screen.replaceAll("touch made.txt", "touch other.txt");
@@ -204,6 +274,26 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       { pane_id: pane, prompt_id: prompt.id, option_index: 0 }, { beforeKey: async () => {} });
     expect(writes).toEqual(change === "unchanged" ? ["enter"] : []);
     expect(response.status).toBe(change === "unchanged" ? 200 : 409);
+  });
+
+  it.each([false, true])("rechecks the screen before replying to the held request (changed: %s)", async changed => {
+    const { approvals, held, ask } = launch();
+    const reply = ask(original);
+    await held;
+    const writes = await screenPermission(pane);
+    const frame = await herdr.paneRead({ paneId: pane, source: "detection" });
+    const shown = { ...frame, text: frame.text.replaceAll("touch made.txt", command) };
+    const screens = spyOn(herdr, "paneRead").mockResolvedValue(shown);
+    const card = withHeldPermission(pane, (await readPrompt(pane)).prompt, approvals);
+    if (!card?.id.includes(".")) throw new Error("Expected a hook-bound card");
+    if (changed) screens.mockResolvedValue({ ...frame, text: frame.text.replaceAll("touch made.txt", "touch other.txt") }).mockResolvedValueOnce(shown);
+    const response = await answerPrompt({ signal: new AbortController().signal },
+      { pane_id: pane, prompt_id: card.id, option_index: 0 }, { approvals });
+    expect(response.status).toBe(changed ? 409 : 200);
+    expect(writes).toEqual([]);
+    expect(JSON.parse(await reply ?? "null")).toEqual(changed ? {} : {
+      hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } },
+    });
   });
 
   it.each(["A", "B", "B without another A poll"])("rejects a delayed A1 hook in A2 after caching %s", async cached => {
