@@ -3,11 +3,12 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../../index.ts";
-import { claudePaneSession, forgetTranscriptState } from "../../panes/conversation.ts";
+import { forgetTranscriptState } from "../../panes/transcript-state.ts";
+import { claudePaneSession } from "../../panes/transcript-claude.ts";
 import { claudeProjectDir } from "./claude-store.ts";
 import { startFakePushService } from "../../services/notify/push.fake.ts";
 import { herdrRpc, workspaceClose, workspaceCreate } from "../../herdr/client.ts";
-import type { ConversationResponse, HerdrPane, OmoActivity, PanePlan, ServerMessage, SessionSnapshot } from "../../../../shared/protocol.ts";
+import type { ConversationResponse, HerdrPane, OmoActivity, PanePlan, ServerMessage, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 
 const root = mkdtempSync(join(tmpdir(), "herdr-claude-session-"));
 const originalHome = process.env["HOME"];

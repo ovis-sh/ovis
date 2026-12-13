@@ -3,8 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "./index.ts";
-import { paneRead, paneSendKeys, paneSendText, workspaceClose, workspaceCreate } from "./herdr/client.ts";
-import type { ApiError, PaneLayoutSnapshot, PaneResized, PaneSplit, PaneSwapped, PaneZoomed, SessionSnapshot } from "../../shared/protocol.ts";
+import { paneRead, paneSendKeys, paneSendText, workspaceCreate } from "./herdr/client.ts";
+import type { ApiError, PaneLayoutSnapshot, PaneResized, PaneSplit, PaneSwapped, PaneZoomed, SessionSnapshot } from "../../packages/protocol/protocol.ts";
+import { closeTestWorkspaces } from "../../scripts/test-herdr.ts";
 
 let server: { port: number; stop: () => void };
 const stateDir = mkdtempSync(join(tmpdir(), "ovis-layout-contract-"));
@@ -20,8 +21,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   server?.stop();
-  if (workspaceId) await workspaceClose(workspaceId).catch(() => undefined);
-  rmSync(stateDir, { recursive: true, force: true });
+  try { await closeTestWorkspaces([workspaceId]); }
+  finally {
+    rmSync(stateDir, { recursive: true, force: true });
+  }
 });
 
 const base = () => `http://localhost:${server.port}`;
@@ -80,7 +83,7 @@ describe("pane layout routes: validation", () => {
       ["resize", { pane_id: root, direction: "wider" }, "invalid_direction"],
       ["resize", { pane_id: root, direction: "left", amount: 0 }, "invalid_amount"],
       ["resize", { pane_id: root, direction: "left", amount: 1.5 }, "invalid_amount"],
-      // herdr would quietly take half of this: refused instead (shared/protocol.ts)
+      // herdr would quietly take half of this: refused instead (packages/protocol/protocol.ts)
       ["resize", { pane_id: root, direction: "left", amount: 0.75 }, "invalid_amount"],
       ["resize", { pane_id: root, direction: "left", amount: "0.1" }, "invalid_amount"],
     ] as const) {

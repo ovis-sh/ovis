@@ -1,8 +1,8 @@
 import { expect } from "bun:test";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { accountDeviceId, exportAccountKey } from "../../../shared/account-records.ts";
-import { FakeAccountService } from "../../../shared/account-service-fake.ts";
-import { importPublicKey } from "../../../shared/relay-e2ee.ts";
+import { accountDeviceId, exportAccountKey } from "../../../packages/crypto/account-records.ts";
+import { FakeAccountService } from "../../../packages/mux/account-service-fake.ts";
+import { importPublicKey } from "../../../packages/mux/relay-e2ee.ts";
 import { rotateRelayIdentity } from "../relay/identity.ts";
 import { pressOnce, type PressServices } from "./one-press.ts";
 import { relayAccountFixture, relayFixture, type TestClock } from "../relay/test-helpers.ts";
@@ -38,7 +38,7 @@ export async function pressInto(service: FakeAccountService, services: PressServ
 }
 
 /** A PC that can apply its first snapshot once the fixture has established the account binding. */
-export function memberSnapshotPc(options: Parameters<typeof relayFixture>[1] = {}) {
+export function memberSnapshotPc(options: Parameters<typeof relayFixture>[1] = {}): { fixture: ReturnType<typeof relayFixture>; firstRead(): Promise<void> } {
   const service = new FakeAccountService();
   service.opensAll = true;
   const fixture = relayFixture(false, { ...options, accountOpensAll: true, accountService: { url: "https://account.test", fetch: service.fetch } });
@@ -49,10 +49,14 @@ export function memberSnapshotPc(options: Parameters<typeof relayFixture>[1] = {
 }
 
 /** A bound PC whose whole read has admitted one account row. */
-export async function createListedPc(onClose: (close: () => void | Promise<void>) => void, clock?: TestClock, intercept?: (request: Request) => Response | undefined) {
+export async function createListedPc(onClose: (close: () => void | Promise<void>) => void, clock?: TestClock, intercept?: (request: Request) => Response | undefined,
+  options: NonNullable<Parameters<typeof relayFixture>[1]> = {}): Promise<{
+  fixture: ReturnType<typeof relayFixture>; member: Awaited<ReturnType<typeof relayAccountFixture>>["member"];
+  device: { keys: CryptoKeyPair; publicKey: string; id: string }; service: FakeAccountService; serverId: string;
+}> {
   const service = new FakeAccountService();
   service.opensAll = true;
-  const { fixture, member } = await relayAccountFixture("drive", ACCOUNT, { accountOpensAll: true, accountService: { url: "https://account.test", fetch: async req => intercept?.(req) ?? service.fetch(req) } });
+  const { fixture, member } = await relayAccountFixture("drive", ACCOUNT, { ...options, accountOpensAll: true, accountService: { url: "https://account.test", fetch: async req => intercept?.(req) ?? service.fetch(req) } });
   onClose(() => fixture.close());
   const serverId = await registerSnapshotPc(service, fixture);
   const { services } = fixture.app.context;

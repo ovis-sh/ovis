@@ -6,16 +6,17 @@
  * /compact, the compaction it asked for), and the permission and question form
  * events that tell a prompt watch to read the pane's requests and forms again.
  */
-import type { HerdrPane, SlashCommand } from "../../../shared/protocol.ts";
+import type { HerdrPane, SlashCommand } from "../../../packages/protocol/protocol.ts";
 import { resolveAgent, typingRoots } from "../agents/common/pane-context.ts";
-import { paneProcessRoots } from "./conversation.ts";
+import { paneProcessRoots } from "./transcript-paths.ts";
 import { CATALOG_SOURCE_BUDGET_MS, registerCatalogSource } from "../agents/common/catalog-sources.ts";
-import { builtinCommands, cachedPaneCommands } from "./commands.ts";
+import { cachedPaneCommands } from "./commands.ts";
+import { builtinCommands } from "./command-catalog.ts";
 import { opencodeSessionId } from "../agents/opencode/opencode.ts";
 import { listOpenCodeCatalog, openCodeHasSession, openCodeService, subscribeOpenCodeEvents, type OpenCodeEvent, type OpenCodeService } from "../agents/opencode/opencode-service.ts";
 import { skillTokens, type PromptPiece } from "../agents/opencode/opencode-skill-attach.ts";
-import { AGENT_SOURCES } from "../skills/index.ts";
-import { commandSendFrom, noteCommandEvidence } from "./prompt.ts";
+import { agentDriver } from "../agents/agent-driver.ts";
+import { commandSendFrom, noteCommandEvidence } from "./command-sends.ts";
 import type { CommandSend } from "./outcome.ts";
 import { publishConversationDelta, type ConversationDeltaEvent } from "../agents/common/conversation-delta.ts";
 
@@ -55,7 +56,7 @@ export function openCodeVerificationCheckpoint(): number { return verificationGe
 type Verification = { cancelled: boolean; started: number };
 const inFlight = new Set<Verification>();
 const inFlightByPane = new Map<string, Set<Verification>>();
-const paneTrackers = new Map<(paneId: string) => void, { handed: Set<string>; refresh: () => void }>();
+const paneTrackers = new Map<(paneId: string) => void, { handed: Set<string>; refresh: () => void; capture?: (() => () => boolean) | undefined }>();
 function handOver(track: (paneId: string) => void, handed: Set<string>, paneId: string): void {
   if (handed.has(paneId)) return;
   handed.add(paneId);
@@ -84,9 +85,9 @@ function stopRecheck(): void {
   recheck = null;
 }
 
-export function trackVerifiedOpenCodePanes(track: (paneId: string) => void, refresh: () => void): () => void {
+export function trackVerifiedOpenCodePanes(track: (paneId: string) => void, refresh: () => void, capture?: () => () => boolean): () => void {
   const handed = new Set<string>();
-  paneTrackers.set(track, { handed, refresh });
+  paneTrackers.set(track, { handed, refresh, capture });
   for (const paneId of verifiedPanes.keys()) handOver(track, handed, paneId);
   return () => { paneTrackers.delete(track); };
 }
@@ -231,7 +232,13 @@ function forwardOpenCodeDelta(key: string, event: OpenCodeEvent): void {
   }
 }
 
+function verificationLifetime(): () => boolean {
+  const lifetimes = [...paneTrackers.values()].flatMap(({ capture }) => capture ? [capture()] : []);
+  return () => lifetimes.every(current => current());
+}
+
 function ensureStream(service: OpenCodeService): Stream {
+  const current = verificationLifetime();
   const key = JSON.stringify(service.config);
   if (stream?.key === key) return stream;
   stream?.close();
@@ -240,8 +247,9 @@ function ensureStream(service: OpenCodeService): Stream {
   for (const [paneId, entry] of verifiedPanes) if (entry.key !== key) verifiedPanes.delete(paneId);
   const next: Stream = { key, connected: false, close: () => {} };
   const subscription = subscribeOpenCodeEvents(service.config, {
-    onOpen: () => { catalogs.clear(); next.connected = true; if (stream === next) wakePanes(key); },
+    onOpen: () => { if (!current()) return; catalogs.clear(); next.connected = true; if (stream === next) wakePanes(key); },
     onClose: () => {
+      if (!current() || stream !== next) return;
       catalogs.clear();
       next.connected = false;
       for (const [paneId, entry] of verifiedPanes) {
@@ -251,8 +259,8 @@ function ensureStream(service: OpenCodeService): Stream {
       for (let index = watches.length - 1; index >= 0; index--) if (watches[index]!.compact !== undefined) watches.splice(index, 1);
     },
     onEvent: (event) => {
+      if (!current() || stream !== next) return;
       onEvent(event);
-      if (stream !== next) return;
       forwardOpenCodeDelta(key, event);
       if (!PROMPT_EVENTS.has(event.type)) return;
       const sessionID = promptEventSession(event);
@@ -287,11 +295,12 @@ export function closeOpenCodeNative(): void {
   inFlight.clear();
   inFlightByPane.clear();
   for (const { handed } of paneTrackers.values()) handed.clear();
-  stream?.close();
+  const old = stream;
   stream = null;
+  verifiedPanes.clear();
+  old?.close();
   catalogs.clear();
   watches.length = 0;
-  verifiedPanes.clear();
   stopRecheck();
 }
 
@@ -322,6 +331,7 @@ export function openCodePanePid(paneId: string): number | null {
 
 /** The verified service a pane's exact session lives in, or null (scan rows and screen paths stay). */
 export async function openCodePaneService(pane: Pick<HerdrPane, "agent" | "agent_session"> & { pane_id?: string }, signal?: AbortSignal, stateDir?: string): Promise<{ service: OpenCodeService; sessionID: string } | null> {
+  const current = verificationLifetime();
   const label = resolveAgent(pane).agent;
   if (label !== "opencode") return null;
   const paneId = pane.pane_id;
@@ -353,7 +363,7 @@ export async function openCodePaneService(pane: Pick<HerdrPane, "agent" | "agent
     own?.delete(verification);
     if (own?.size === 0) inFlightByPane.delete(paneId!);
   }
-  if (verification.cancelled || released) return null;
+  if (!current() || verification.cancelled || released) return null;
   // a newer verification already bound the pane: this older one neither releases it nor replaces its session, its
   // process or its stream
   const superseded = paneId !== undefined && (verifiedPanes.get(paneId)?.started ?? 0) > verification.started;
@@ -382,7 +392,7 @@ export async function openCodeCatalogRows(service: OpenCodeService, directory: s
   if (cached) return cached;
   const catalog = await listOpenCodeCatalog(service.config, directory, signal);
   if (!catalog) return null;
-  const builtins = new Set(AGENT_SOURCES["opencode"]?.builtins ?? []);
+  const builtins = new Set(agentDriver("opencode").source?.builtins ?? []);
   const rows: SlashCommand[] = [
     ...catalog.commands.map((command): SlashCommand => ({
       name: command.name, description: command.description ?? "", source: builtins.has(command.name) ? "builtin" : "user",

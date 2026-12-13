@@ -8,7 +8,7 @@
  *   HERDR_SOCKET_PATH naming the herdr this server talks to. herdr asks before it stops a
  *   server only on a terminal; without one it never stops any (a server too old for a handoff
  *   fails the update before the download, and a failed handoff keeps the old server:
- *   herdr 0.9.3, src/update.rs). The socket variable makes that one herdr the update's only
+ *   herdr 0.9.3, apps/web/src/update.rs). The socket variable makes that one herdr the update's only
  *   target: without it herdr plans every session it finds, and one stale session whose status
  *   does not answer fails the whole update.
  * - then `herdr server live-handoff`, when herdr's own status says the installed binary is
@@ -18,7 +18,7 @@
  * A live handoff keeps every pane and its processes; open terminals attach again (index.ts).
  * Windows has no live handoff: its herdr updates through an installer, and the app offers nothing.
  */
-import type { HerdrUpdateStatus } from "../../../../shared/update.ts";
+import type { HerdrUpdateStatus } from "../../../../packages/protocol/update.ts";
 import { herdrSocketPath } from "../../herdr/client.ts";
 import { capabilities } from "../../runtime/capabilities.ts";
 import { jsonResponse } from "../../platform/http.ts";

@@ -3,10 +3,10 @@ import * as nodeFs from "node:fs";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
-import { paneCommands } from "../panes/commands.ts";
+import { paneCommands } from "../panes/command-catalog.ts";
 import { adminSkillsRoot, source } from "./codex.ts";
 import { MAX_WALK_FOLDERS } from "./walk.ts";
-import type { CommandForm } from "../../../shared/protocol.ts";
+import type { CommandForm } from "../../../packages/protocol/protocol.ts";
 
 // Copied from codex-rs/tui/src/slash_command.rs at rust-v0.163.0 (commit 83086188ae0614bd882818ff1aa23f3194962012):
 // the SlashCommand enum in presentation order, as built_in_slash_commands() lists it.

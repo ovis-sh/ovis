@@ -41,7 +41,7 @@ test("says Vary: accept-encoding on the plain answer and a 304 too, not only on 
 
 test("an /api answer is never served from another answer's gzip, even when their hashes collide", async () => {
   // Bun.hash is not collision-resistant: two different answers that hash alike must still come back as their own
-  const hash = spyOn(Bun, "hash").mockReturnValue(1);
+  const hash = spyOn(Bun, "hash").mockReturnValue(1n);
   try {
     for (const turns of ["a", "b"]) {
       const response = (await compressResponse(asks(), new Response(JSON.stringify({ turns: turns.repeat(5_000) }), { headers: { "content-type": "application/json" } })))!;
@@ -63,7 +63,7 @@ test("an /api answer is gzipped as tightly as a static file, small or past the o
   let seed = 7;
   const word = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) % 1e9).toString(36);
   for (const files of [300, 3000]) {
-    const body = JSON.stringify({ files: Array.from({ length: files }, () => ({ path: `src/${word()}/${word()}.ts`, size: seed % 1e6, note: `${word()} ${word()}` })) });
+    const body = JSON.stringify({ files: Array.from({ length: files }, () => ({ path: `apps/web/src/${word()}/${word()}.ts`, size: seed % 1e6, note: `${word()} ${word()}` })) });
     const gzipped = async (path: string) => new Uint8Array(await (await compressResponse(asks(path), new Response(body, { headers: { "content-type": "application/json" } })))!.arrayBuffer());
     const api = await gzipped("/api/files");
     const plain = await gzipped(`/static/files-${files}.json`);

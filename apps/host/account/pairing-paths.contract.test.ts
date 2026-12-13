@@ -1,11 +1,11 @@
 /**
  * Pairing through the relay and the first account link, at the wire: a code started on the PC and carried by a
  * relay offer, the join of a signed-in app through the relay tab's code, the first link of a paired device, and
- * this PC's own access (docs/account.md, "Who may admit a device").
+ * this PC's own access (docs/relay.md, "Who gets in").
  */
 import { afterEach, expect, test } from "bun:test";
-import type { RelayDevice, RelayDeviceStore } from "../../../shared/relay-device.ts";
-import { linkThisDevice, needsLink, pcAccountStatus } from "../../../src/lib/account/join.ts";
+import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-device.ts";
+import { linkThisDevice, needsLink, pcAccountStatus } from "../../web/src/lib/account/join.ts";
 import { handleRequest } from "../routes/dispatch.ts";
 import { ask, ended, linkRecord, memberRow, pair, pairingPc, phone, sendLink, SERVER_ID, setUpFor, signedInWith, vouchFor, type Link, type Pc } from "./pairing.test-helpers.ts";
 

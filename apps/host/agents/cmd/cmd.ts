@@ -3,11 +3,11 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import slugify from "@sindresorhus/slugify";
 
-import type { PaneProcessInfoProcess } from "../../../../shared/herdr-api.generated.ts";
+import type { PaneProcessInfoProcess } from "../../../../packages/protocol/runtime-api.ts";
 import type { ToldSession } from "../../approvals/hub.ts";
 import { readProcessBirth } from "../../platform/process-owner.ts";
 import { processStartedAt } from "../../platform/process-start.ts";
-import { reportedAgent } from "../../../../server/agent-identity.ts";
+import { reportedAgent } from "../../../../packages/hc/agent-identity.ts";
 import { agentGet, paneProcessInfo } from "../../herdr/client.ts";
 import { transcriptInStore as cmdTranscriptInStore, unwrittenSession } from "../common/transcript-store.ts";
 export { transcriptInStore as cmdTranscriptInStore, unwrittenSession } from "../common/transcript-store.ts";
@@ -38,7 +38,7 @@ const CMD_SESSION_DIRECTORY = "ovis";
 
 type CmdTranscriptOptions = {
   agent?: Awaited<ReturnType<typeof agentGet>> | null;
-  processes?: readonly PaneProcessInfoProcess[];
+  processes?: readonly PaneProcessInfoProcess[] | undefined;
   told?: ToldSession | null;
 };
 

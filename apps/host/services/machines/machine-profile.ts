@@ -6,13 +6,14 @@
 import { closeSync, constants, type Dirent, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { LOCAL_MACHINE, type Machine, type MachineRoster } from "../../../../shared/machines.ts";
-import type { SessionSnapshot } from "../../../../shared/protocol.ts";
+import { LOCAL_MACHINE, type Machine, type MachineRoster } from "../../../../packages/protocol/machines.ts";
+import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { trustRefusal } from "../../herdr-core/discovery.ts";
 import { discoverPinnableHerdrSessions, heldHerdrSocketStatus, type HerdrSocketPlace, pinnedHerdrSocketStatus, profileGroups, validHerdrSocket } from "../../herdr-host/herdr-discovery.ts";
 import { checkHerdrSockets, HerdrError, herdrSocketPath, ping } from "../../herdr/client.ts";
-import { errorResponse, isJsonObject, jsonResponse, setRequestRoute } from "../../platform/http.ts";
-import { acquireOwnerDirectory, holdForLife, liveOwner, OwnerGuardBusy } from "../../platform/owner-guard.ts";
+import { isJsonObject, jsonResponse, setRequestRoute } from "../../platform/http.ts";
+import { errorResponse } from "../../herdr/worded-errors.ts";
+import { acquireOwnerDirectory, holdFolderForLife, holdForLife, liveOwner, OwnerGuardBusy } from "../../platform/owner-guard.ts";
 import { writePrivateState } from "../../platform/private-state.ts";
 import { MARKER, markedByProfile } from "../../platform/profile-marker.ts";
 import { stateDirNames } from "../../platform/update-state.ts";
@@ -110,6 +111,20 @@ export function claimServerState(told: string | undefined) {
     throw new MachineProfileError(`The machine profile's socket ${named} would be longer than ${SOCKET_PATH_MAX} bytes, so no server was started; name a shorter folder with OVIS_STATE_DIR`);
   }
   const stateDir = walkedStateDir(told);
+  // a server serving herdr-core from this folder holds it (holdStateFolder) and keeps the profile out; this shared lease,
+  // held for the profile's life, keeps such a start out in turn. Taken before anything is written here
+  let folderLease: () => void;
+  try { folderLease = holdFolderForLife(stateDir, "shared"); }
+  catch (error) {
+    if (error instanceof OwnerGuardBusy) throw new MachineProfileError(`Another Ovis owns this state directory: ${stateDir} is held by a server serving herdr-core, so no server was started; quit that Ovis first, or ${own}`);
+    throw new MachineProfileError(`The machine profile cannot hold its state folder, so no server was started (${error instanceof Error ? error.message : String(error)})`);
+  }
+  try { return claimLeased(stateDir, own, folderLease); }
+  catch (error) { folderLease(); throw error; }
+}
+
+/** claimServerState's claim of a folder it walked and leased: nothing in it changes before these checks pass. */
+function claimLeased(stateDir: string, own: string, folderLease: () => void) {
   const updates = join(stateDir, "updates");
   let ids: Dirent[] = [];
   try { ids = readdirSync(updates, { withFileTypes: true }); }
@@ -162,7 +177,7 @@ export function claimServerState(told: string | undefined) {
   const socket = ownerSocketPath(stateDir);
   rmSync(socket, { force: true });
   // `door`: this lease's server takes its local owner on `socket` alone, and answers only liveness on TCP
-  return { stateDir, socket, release: lease.release, listening: (port: number, hostname: string) => lease.amend((lock) => writePrivateState(join(lock, "http.json"), { port, hostname, socket, door: 1 })) };
+  return { stateDir, socket, release: () => { lease.release(); folderLease(); }, listening: (port: number, hostname: string) => lease.amend((lock) => writePrivateState(join(lock, "http.json"), { port, hostname, socket, door: 1 })) };
 }
 
 export function machineHerdrBinary(): string {
@@ -317,7 +332,7 @@ export const machineRosterPath = (path: string): boolean => path === "/api/machi
  * gives (`refusal` as health is handed it) and no terminals. A read that fails while the engine answers is that read's
  * failure, thrown and answered as /api/session answers it (machineReadError), so the app keeps the list it has.
  * `?verify_source_boot=local` proves this server's own boot, as the manager proves its local PC's
- * (src/lib/workspaceOrder.ts asks it after a move).
+ * (apps/web/src/lib/workspaceOrder.ts asks it after a move).
  */
 export async function machineRoster(url: URL, read: () => Promise<SessionSnapshot>, ids: { bootId: string; serverId: string | undefined },
   engine: string, refusal: string | null | undefined): Promise<MachineRoster> {

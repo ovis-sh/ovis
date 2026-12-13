@@ -3,14 +3,14 @@
  * it, and binds itself to that account. Shared by the PC's own window (POST /api/account/one-press) and by another PC of
  * its owner that adds it over SSH, through this PC's recovery socket (docs/account.md, "Adding a PC over SSH").
  */
-import type { AccountAddRelay } from "../../../shared/machines.ts";
+import type { AccountAddRelay } from "../../../packages/protocol/machines.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
-import type { RelayService } from "../relay/service.ts";
+import type { OnePressRelay } from "./relay-port.ts";
 import { AccountServiceRefusal, type AccountMailbox } from "./mailbox.ts";
 
 export interface PressServices {
   readonly devices: DeviceStore;
-  readonly relay: RelayService;
+  readonly relay: OnePressRelay;
   readonly accountMailbox: AccountMailbox;
 }
 
@@ -125,7 +125,7 @@ export async function takeForAccount(services: PressServices, account: string, s
  * never set is turned on. Nothing else is turned on, and a relay that may not run here is reported as it stands; nothing
  * here throws, so a bind already made is never answered as a failure.
  */
-async function relayForAdd(relay: RelayService, account: string, within: number, firstBind: boolean): Promise<AccountAddRelay> {
+async function relayForAdd(relay: OnePressRelay, account: string, within: number, firstBind: boolean): Promise<AccountAddRelay> {
   try { relay.setRelayAccount(account); }
   catch (error) { console.warn("[account] the account an added PC asks its relay pass under was not saved", error instanceof Error ? error.message : error); }
   let status = relay.status();

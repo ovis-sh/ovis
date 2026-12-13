@@ -2,8 +2,8 @@ import "./platform/adopt-legacy-env.ts";
 import { dropDesktopOwnerFd } from "./account/local-confirm.ts";
 import { mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { DEFAULT_PORT } from "../../shared/protocol.ts";
-import { readUpdateIpcRequest } from "../../shared/update.ts";
+import { DEFAULT_PORT } from "../../packages/protocol/protocol.ts";
+import { readUpdateIpcRequest } from "../../packages/protocol/update.ts";
 import { restoreRuntime } from "./herdr-core/runtime-file.ts";
 import { defaultStateDir, HANDOVER_EXIT, updateStateDir } from "./platform/update-state.ts";
 import { herdrMayListen, herdrSocketPath } from "./herdr/client.ts";
@@ -11,6 +11,7 @@ import { COMPILED, entryCommand, ROOT } from "./platform/entries.ts";
 import { installedBinaryAt, pluginBinaryOf } from "./services/updates/updater.ts";
 import { acquireOwnerDirectory } from "./platform/owner-guard.ts";
 import { profileFolderRefusal } from "./platform/profile-marker.ts";
+import { stateFolderRefusal } from "./platform/state-folder.ts";
 import { updateChannel, Updater, type Release } from "./services/updates/updater.ts";
 import { boundedStop, installMissingRustHost } from "./services/updates/rust-host-install.ts";
 
@@ -30,7 +31,15 @@ export async function runSupervisor(root = ROOT) {
     console.error(marked);
     process.exit(1);
   }
-  const appStateDir = resolve(defaultStateDir(process.env, supervisor));
+  // the server's own check of the folder, on its spelling before anything resolves it, before this supervisor writes
+  // anything there (its update folder and lock)
+  const given = defaultStateDir(process.env, supervisor);
+  const refused = stateFolderRefusal(given, process.env);
+  if (refused !== null) {
+    console.error(refused);
+    process.exit(1);
+  }
+  const appStateDir = resolve(given);
   const socketPath = resolve(herdrSocketPath());
   const stateDir = updateStateDir(root, port, appStateDir);
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });

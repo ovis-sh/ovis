@@ -1,11 +1,11 @@
 /** The authorized machine event document, shared by SSE and the terminal WebSocket. */
-import type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, PendingRedemptionsEvent, Machine, MachineEvent, RelayPairingsEvent, RemotePairingsEvent } from "../../../../shared/machines.ts";
-import type { AgentRowTokens } from "../../../../shared/pane-tokens.ts";
-import type { SharedPreferences } from "../../../../shared/preferences.ts";
-import type { SeenFinish } from "../../../../shared/seen.ts";
+import type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, PendingRedemptionsEvent, Machine, MachineEvent, RelayPairingsEvent, RemotePairingsEvent } from "../../../../packages/protocol/machines.ts";
+import type { AgentRowTokens } from "../../../../packages/protocol/pane-tokens.ts";
+import type { SharedPreferences } from "../../../../packages/protocol/preferences.ts";
+import type { SeenFinish } from "../../../../packages/protocol/seen.ts";
 import type { MachineManager } from "./machines.ts";
 import { decidedRowTokens, reportedTokenValues, snapshotWithoutHiddenTokens, withoutHiddenTokens } from "../../herdr-host/herdr-sidebar.ts";
-import { windowPcId } from "../../../../shared/machines.ts";
+import { windowPcId } from "../../../../packages/protocol/machines.ts";
 
 /** Apply after access filtering: only a viewer who can see the open window tunnel sees it instead of the refusal. */
 export function shownPairings(machines: Machine[]): Machine[] {
@@ -16,16 +16,22 @@ export function shownPairings(machines: Machine[]): Machine[] {
 
 export interface MachineEventDocument {
   manager: Pick<MachineManager, "subscribe" | "list">;
-  preferences?: { get(): SharedPreferences; subscribe(listener: (preferences: SharedPreferences) => void): () => void };
-  herdrSidebar?: { get(): AgentRowTokens | null; subscribe(listener: (agents: AgentRowTokens | null) => void): () => void };
-  seen?: { list(): SeenFinish[]; subscribe(listener: (finish: SeenFinish) => void): () => void };
+  preferences?: { get(): SharedPreferences; subscribe(listener: (preferences: SharedPreferences) => void): () => void } | undefined;
+  herdrSidebar?: { get(): AgentRowTokens | null; subscribe(listener: (agents: AgentRowTokens | null) => void): () => void } | undefined;
+  seen?: { list(): SeenFinish[]; subscribe(listener: (finish: SeenFinish) => void): () => void } | undefined;
   /** Filtered for the authenticated device and browser at the transport's admission boundary. */
-  pairings?: { subscribe(listener: (event: DevicePairedEvent | DevicePairedSeenEvent | DeviceRemovedEvent | RelayPairingsEvent | RemotePairingsEvent | PendingRedemptionsEvent) => void): () => void };
+  pairings?: { subscribe(listener: (event: DevicePairedEvent | DevicePairedSeenEvent | DeviceRemovedEvent | RelayPairingsEvent | RemotePairingsEvent | PendingRedemptionsEvent) => void): () => void } | undefined;
   /**
    * PCs this document never names: for anyone but the desktop app's own window, the account PCs that window opened
    * (MachineManager.ownWindowDrives). Its rows and their messages are left out.
    */
   hidden?: (machineId: string) => boolean;
+}
+
+/** The desktop window's private PCs stay hidden across roster reads, SSE, and terminal subscriptions.
+ * Recheck on every event. The window may open or close a tunnel after the subscription begins. */
+export function machineVisibility(manager: Pick<MachineManager, "ownWindowDrives">, windowCredential: boolean): Pick<MachineEventDocument, "hidden"> {
+  return windowCredential ? {} : { hidden: (id) => manager.ownWindowDrives(id) };
 }
 
 /** Initial documents and subsequent invalidations use exactly the same redaction on either transport. */

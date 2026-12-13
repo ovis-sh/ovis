@@ -9,15 +9,15 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exportAccountKey, newRecordId, signAccountRecord } from "../../../shared/account-records.ts";
-import { FakeAccountService } from "../../../shared/account-service-fake.ts";
-import { importPublicKey } from "../../../shared/relay-e2ee.ts";
-import type { HttpRequest } from "../../../shared/relay-mux-engine.ts";
-import { FrameType, KEY_PROOF_FEATURE, type MuxFrame, type SessionError } from "../../../shared/relay-mux.ts";
-import { pairFingerprint, signPairProof } from "../../../shared/pair-fingerprint.ts";
-import { decodeOffer } from "../../../shared/relay-offer.ts";
-import { GLOBAL_APP } from "../../../shared/relay-regions.ts";
-import { readDeviceRegistry } from "../services/access/devices.ts";
+import { exportAccountKey, newRecordId, signAccountRecord } from "../../../packages/crypto/account-records.ts";
+import { FakeAccountService } from "../../../packages/mux/account-service-fake.ts";
+import { importPublicKey } from "../../../packages/mux/relay-e2ee.ts";
+import type { HttpRequest } from "../../../packages/mux/relay-mux-engine.ts";
+import { FrameType, KEY_PROOF_FEATURE, type MuxFrame, type SessionError } from "../../../packages/mux/relay-mux.ts";
+import { pairFingerprint, signPairProof } from "../../../packages/protocol/pair-fingerprint.ts";
+import { decodeOffer } from "../../../packages/mux/relay-offer.ts";
+import { GLOBAL_APP } from "../../../packages/protocol/relay-regions.ts";
+import { readDeviceRegistry } from "../services/access/device-registry.ts";
 import { createServer } from "../index.ts";
 import { RelayService } from "../relay/service.ts";
 import { bounded, deferred, relayConnection, TestClock } from "../relay/test-helpers.ts";
@@ -88,7 +88,7 @@ export async function memberRow(account: string) {
 /**
  * `accountFetch`: what the PC's calls to the account service reach, given the test account service; that service
  * itself by default. `accountService`: OVIS_ACCOUNT_SERVICE_URL's value (`off` turns it off). `server`: further options
- * of createServer. `relayPort`: a relay the test runs on this machine (relay/bun.ts), which its relay links to and comes
+ * of createServer. `relayPort`: a relay the test runs on this machine (apps/relay/bun.ts), which its relay links to and comes
  * online on, over plain ws at its `wss://` name, in place of a socket that never opens.
  */
 export async function pairingPc(options: { rows?: readonly { created_at: string }[]; accountFetch?: (request: Request, service: FakeAccountService) => Promise<Response>; accountService?: string; server?: Partial<Parameters<typeof createServer>[0]>; prepare?: (stateDir: string) => void; startRelay?: boolean; relayPort?: number; relayPass?: boolean } = {}) {
@@ -168,7 +168,7 @@ export async function setUpFor(pc: Pc, account: string): Promise<void> {
 
 /**
  * What an app signed in to `account` does before it pairs with a code whose offer carries the mark: it lists the PC in
- * its account and posts an admission for `device`'s key at it, quiet or ringing (docs/account.md, "The account's word").
+ * its account and posts an admission for `device`'s key at it, quiet or ringing (docs/relay.md, "Who gets in").
  * `server`: the PC it names, this one by default. On a PC whose clock a test moves by hand, that clock is moved on to
  * when the PC may next read the account service, so a link sent after this is judged at once.
  */

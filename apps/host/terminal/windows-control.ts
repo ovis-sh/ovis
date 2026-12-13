@@ -1,6 +1,7 @@
-import { HERDR_MOUSE_SCROLL_LINES } from "../../../shared/herdr-input.ts";
-import { LEAVE_WITHIN_MS, terminalEnv, writeLine } from "../pty/session.ts";
+import { HERDR_MOUSE_SCROLL_LINES } from "../../../packages/protocol/herdr-input.ts";
+import { LEAVE_WITHIN_MS, terminalEnv, writeLine } from "../platform/child-io.ts";
 import { WatchStreamParser } from "./watch.ts";
+import { type HandOff, handOver, UNNAMED } from "../herdr/channel.ts";
 
 type Grid = { cols: number; rows: number };
 
@@ -26,14 +27,14 @@ export async function windowsControlBinary(daemon: { version: string; protocol: 
   } catch { return null; }
 }
 
-/** One or more plain SGR wheel reports (64 up, 65 down) and nothing else: what the browser sends for a wheel (src/lib/wheelSteps.ts). */
+/** One or more plain SGR wheel reports (64 up, 65 down) and nothing else: what the browser sends for a wheel (apps/web/src/lib/wheelSteps.ts). */
 const WHEEL_REPORTS = /^(?:\x1b\[<6[45];\d{1,5};\d{1,5}M)+$/;
 /** herdr's `terminal.scroll` takes a cell as u16s: a report is 1-based, and a number past that is no cell the browser's grid has. */
 const CELL_MAX = 0xffff;
 
 /**
  * The control session's commands for what the browser typed. A write made only of wheel reports goes as herdr's own wheel
- * event, the `terminal.scroll` its attach client makes of such a report (herdr's src/client/attach.rs, attach_scroll_action): herdr
+ * event, the `terminal.scroll` its attach client makes of such a report (herdr's apps/web/src/client/attach.rs, attach_scroll_action): herdr
  * routes it as it routes a wheel over the pane in its own window, as one report in the program's own mouse mode, as arrow
  * keys under alternate scroll, or through its own history. `terminal.input` would type the report's bytes into the program
  * whatever it asked for: a program that asked for no mouse reports would read them as text. Anything else is typed.
@@ -44,6 +45,20 @@ export function controlCommands(text: string): object[] {
     type: "terminal.scroll", direction: button === "64" ? "up" : "down", lines: HERDR_MOUSE_SCROLL_LINES, source: "wheel",
     column: Math.min(CELL_MAX, Math.max(0, Number(column) - 1)), row: Math.min(CELL_MAX, Math.max(0, Number(row) - 1)),
   }));
+}
+
+/**
+ * Sends `commands` in order until one is refused, and tells `hand` once if herdr took any: what it took reached the
+ * pane, a prefix of a write it cut short too. true only when it took them all, so a cut-short write still fails, and
+ * one the pane's write gate shut out (another connection's typing lease) took none.
+ */
+export function sendCommands(commands: readonly object[], send: (command: object) => boolean, hand: HandOff): boolean {
+  let taken = 0;
+  handOver(hand, () => {
+    while (taken < commands.length && send(commands[taken]!)) taken++;
+    return taken > 0;
+  });
+  return taken === commands.length;
 }
 
 export interface WindowsControlOptions extends Grid {
@@ -62,7 +77,7 @@ export class WindowsControl {
   private live = true;
   private granted = false;
   private leaving?: ReturnType<typeof setTimeout>;
-  private resumeRead?: ReturnType<typeof Promise.withResolvers<void>>;
+  private resumeRead?: ReturnType<typeof Promise.withResolvers<void>> | undefined;
   private readonly opening: ReturnType<typeof setTimeout>;
   constructor(options: WindowsControlOptions) {
     // Herdr derives its client socket from the API path and adds the pipe prefix itself.
@@ -114,7 +129,7 @@ export class WindowsControl {
     return this.live && this.granted && !this.leaving && writeLine(this.child.stdin, `${JSON.stringify(frame)}\n`);
   }
   resize(cols: number, rows: number): boolean { return this.send({ type: "terminal.resize", cols, rows }); }
-  write(text: string): boolean { return controlCommands(text).every((command) => this.send(command)); }
+  write(text: string, hand: HandOff = UNNAMED): boolean { return sendCommands(controlCommands(text), (command) => this.send(command), hand); }
   pause(): void { this.resumeRead ??= Promise.withResolvers<void>(); }
   resume(): void { this.resumeRead?.resolve(); this.resumeRead = undefined; }
   leave(): void {

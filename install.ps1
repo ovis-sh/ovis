@@ -469,7 +469,7 @@ function Test-OvisLauncher([string]$Path) {
 }
 # The Ovis launcher (plugin start runs it in place of the Bun launcher), optional: kept in $Release\bin only when its
 # own signed ovis-launcher-server.json names it for this very ovis-server.json and version, as install.sh and
-# scripts/install-keeper.ts check it. Any problem leaves it out and says so; the server installs as before.
+# scripts/install-launcher.ts check it. Any problem leaves it out and says so; the server installs as before.
 function Install-OvisLauncher([string]$At, [string]$Release, [string]$Version) {
     $name = 'ovis-launcher-server.json'
     $without = 'the plugin keeps Ovis running with its Bun launcher'
@@ -671,7 +671,7 @@ command = ["herdr", "plugin", "pane", "open", "--plugin", "$pluginId", "--entryp
 }
 
 # herdr's start at this account's sign-in, Windows' counterpart of the LaunchAgent install.sh sets up on a Mac: the value
-# Ovis under HKCU's Run key, the one the Ovis app sets (app/windows/src/LoginItem.cs), so there is one start whichever of
+# Ovis under HKCU's Run key, the one the Ovis app sets (apps/mobile/windows/src/LoginItem.cs), so there is one start whichever of
 # the two wrote it. It needs no administrator, runs inside the signed-in desktop, so herdr's terminals have it, and shows
 # in Task Manager's Startup apps, where it can be turned off. Ours runs start-herdr.ps1 (Write-HerdrLauncher) in a hidden
 # Windows PowerShell; the app's runs Ovis.exe --start, which does the same with no console, and is left as it is.
@@ -2065,7 +2065,7 @@ function Read-Answer {
 }
 # The add, with the account named (-Account): run with no terminal and an empty input, as install.sh runs it, only where
 # the add of the release that runs checks that account (an older one would not); at a terminal without it, `ovis add`
-# itself, whose answers are read only once its question shows (apps/cli/plugin-link.ts, askLine); anywhere else, the
+# itself, whose answers are read only once its question shows (apps/cli/plugin-link-answers.ts, askLine); anywhere else, the
 # command to run. $addResult: done, failed, old (a release whose add does not do it), waits (Ovis is not running), the
 # terminal it lacks (terminal), or other: the add said done, yet the PC is in another account than -Account names (the
 # add refuses that itself since `ovis join`'s release; `ovis status --json` is asked once more where it answers, and a

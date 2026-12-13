@@ -1,17 +1,17 @@
 /**
  * @eko24ive/pi-ask's ask_user form as a chat card (#1202), through the web UI's pi extension
- * (apps/host/integrations/pi-ask.ts, shared/pi-ask-bridge.ts). pi-ask draws its own widget, which no screen
+ * (apps/host/integrations/pi-ask.ts, packages/protocol/pi-ask-bridge.ts). pi-ask draws its own widget, which no screen
  * reader follows, and its only supported answer channel is its `pi.events` submit event: the card
  * is read from the extension and answered through it, never with keys.
  *
  * A card is shown only when every fact agrees: the pane's one foreground process with a bridge
  * socket answers for its own pid, writes the session file herdr reports for the pane, has exactly
  * one form open, and that form's ask_user call is still open in that session file (pi-ask's own
- * rule, src/pending-ask.ts). Anything else, and pi without the extension, keeps the terminal.
+ * rule, apps/web/src/pending-ask.ts). Anything else, and pi without the extension, keeps the terminal.
  * Windows has no socket: the terminal there too.
  *
  * pi-ask takes every answer at once, so the card asks one question per step and keeps the earlier
- * steps' answers here until the last one is given, as OpenCode's form does (prompt.ts).
+ * steps' answers here until the last one is given, as OpenCode's form does (prompt-answer.ts).
  */
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -22,8 +22,8 @@ import {
   type PiAskRemoteAnswer,
   type PiAskSubmitReply,
   type PiAskSubmitRequest,
-} from "../../../../shared/pi-ask-bridge.ts";
-import type { PromptAnswer } from "../../../../shared/protocol.ts";
+} from "../../../../packages/protocol/pi-ask-bridge.ts";
+import type { PromptAnswer } from "../../../../packages/protocol/protocol.ts";
 import { finishPrompt, own, type ParsedPrompt, type PromptDraft } from "../../dialogs/shared.ts";
 import { paneProcessInfo } from "../../herdr/client.ts";
 import { badRequest, jsonResponse } from "../../platform/http.ts";
@@ -202,7 +202,7 @@ export function piAskUserPrompt(paneId: string, transcript: string, bound: Bound
     label: option.recommended === true ? `${option.label} (Recommended)` : option.label,
     description: [option.description, option.preview].filter((text) => !!text).join("\n") || null,
   }));
-  // pi-ask adds "Type your own" to every question (src/state/create.ts)
+  // pi-ask adds "Type your own" to every question (apps/web/src/state/create.ts)
   options.push({ label: own("Type your own answer"), description: null });
   const custom = options.length - 1;
   const saved = Object.hasOwn(draft.answers, question.id) ? draft.answers[question.id] : undefined;

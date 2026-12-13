@@ -3,10 +3,10 @@ import { loadRelayIdentity } from "./identity.ts";
 import { RelayLink } from "./link.ts";
 import type { RelayLinkOptions } from "./link.ts";
 import { bounded, deferred, relayFixture, relayPhone, TestClock } from "./test-helpers.ts";
-import { serverChallenge, SERVER_PROOF_CLOSE, SERVER_PROOF_REQUIRED } from "../../../shared/relay-server-proof.ts";
-import { importPublicKey } from "../../../shared/relay-e2ee.ts";
-import type { Transport } from "../../../shared/relay-e2ee.ts";
-import { signRelayPass } from "../../../shared/relay-pass.ts";
+import { serverChallenge, SERVER_PROOF_CLOSE, SERVER_PROOF_REQUIRED } from "../../../packages/crypto/relay-server-proof.ts";
+import { importPublicKey } from "../../../packages/mux/relay-e2ee.ts";
+import type { Transport } from "../../../packages/mux/relay-e2ee.ts";
+import { signRelayPass } from "../../../packages/protocol/relay-pass.ts";
 
 const fixtures: ReturnType<typeof relayFixture>[] = [];
 const stops: (() => Promise<unknown>)[] = [];
@@ -449,7 +449,7 @@ it("holds a renewal that follows another within the relay's minute, then sends t
   pass = "pass-1";
   relay.link.renewPass(pass);
   expect(renewals()).toEqual(["pass-1"]);
-  // the relay would drop these two without a word and keep the PC to pass-1 (relay/core.ts RENEWAL_GAP_MS)
+  // the relay would drop these two without a word and keep the PC to pass-1 (apps/relay/core.ts RENEWAL_GAP_MS)
   pass = "pass-2";
   relay.link.renewPass(pass);
   pass = "pass-3";

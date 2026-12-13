@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { accountDeviceId, newRecordId, signAccountRecord } from "../../../shared/account-records.ts";
-import { ACCOUNT_OPENS_ALL_FEATURE } from "../../../shared/relay-mux.ts";
-import { FakeAccountService } from "../../../shared/account-service-fake.ts";
+import { accountDeviceId, newRecordId, signAccountRecord } from "../../../packages/crypto/account-records.ts";
+import { ACCOUNT_OPENS_ALL_FEATURE } from "../../../packages/mux/relay-mux.ts";
+import { FakeAccountService } from "../../../packages/mux/account-service-fake.ts";
 import { DEVICE_COOKIE } from "../services/access/auth.ts";
 import { DeviceStore } from "../services/access/devices.ts";
 import { relayIdentityPath, rotateRelayIdentity } from "../relay/identity.ts";
@@ -39,8 +39,10 @@ async function upgrade(options: { bound?: boolean; created?: number; established
   const identity = rotateRelayIdentity(stateDir);
   const serverId = await registerSnapshotPc(service, { stateDir }, identity);
   const device = { id: row.id, keys: member.key.keys, publicKey: member.key.spki };
-  return { stateDir, row, device, service, token, start(fetch = service.fetch, options?: Parameters<typeof relayFixture>[1]) {
-    const fixture = relayFixture(false, { stateDir, accountOpensAll: true, token: "owner-only",
+  // accountOpensAll "unset": the PC starts with no accountOpensAll at all, as OVIS_ACCOUNT_OPENS_ALL decides
+  return { stateDir, row, device, service, token, start(fetch = service.fetch,
+    { accountOpensAll = true, ...options }: Omit<NonNullable<Parameters<typeof relayFixture>[1]>, "accountOpensAll"> & { readonly accountOpensAll?: boolean | "unset" } = {}) {
+    const fixture = relayFixture(false, { stateDir, ...(accountOpensAll === "unset" ? {} : { accountOpensAll }), token: "owner-only",
       accountService: { url: "https://account.test", fetch }, ...options });
     closes.push(async () => {
       for (const close of fixture.closes.splice(0)) close();
@@ -281,7 +283,7 @@ test("install opt-out still lets a local code pair after a Step 2 legacy clock f
   const prior = process.env["OVIS_ACCOUNT_OPENS_ALL"];
   process.env["OVIS_ACCOUNT_OPENS_ALL"] = "0";
   try {
-    const { devices } = pc.start(offline, { accountOpensAll: undefined });
+    const { devices } = pc.start(offline, { accountOpensAll: "unset" });
     expect(devices.opensAll()).toBe(true);
     expect(devices.match(pc.token)?.id).toBe(pc.device.id);
 

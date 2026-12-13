@@ -1,20 +1,30 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DeviceStore } from "../access/devices.ts";
 import { createServer } from "../../index.ts";
-import { MACHINE_PROXY_PATH } from "../../routes/machine-api.ts";
+import { MACHINE_PROXY_PATH } from "../machines/machine-routing.ts";
 import { PullRequestError, mergePullRequest, pullRequestLog, pullRequestView } from "./pull-request.ts";
-import { PULL_REQUEST_LOG_LINES } from "../../../../shared/pull-request.ts";
+import { PULL_REQUEST_LOG_LINES } from "../../../../packages/protocol/pull-request.ts";
+
+/** A process's command line, from /proc or, without it, from ps; "" when neither tells. */
+const readCommand = (pid: number): string => {
+  try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " "); } catch {}
+  const ps = Bun.spawnSync(["ps", "-o", "args=", "-p", String(pid)], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  return ps.exitCode === 0 ? ps.stdout.toString() : "";
+};
 
 type Answer = { stdout?: string; stderr?: string; code?: number; hold?: boolean };
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "ovis-pull-request-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => string[][] } {
+function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => string[][]; holders: () => number[]; release: () => void } {
   const dir = mkdtempSync(join(scratch, "gh-"));
+  const held = join(dir, "held.pids");
+  // on each holder's command line, so that release() ends only a holder of this stand-in, whatever reuses its pid
+  const mark = `gh-holder-${crypto.randomUUID()}`;
   writeFileSync(join(dir, "scenario.json"), JSON.stringify(scenario));
   writeFileSync(join(dir, "gh.ts"), `
     import { appendFileSync, readFileSync } from "node:fs";
@@ -24,8 +34,10 @@ function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => 
     const key = args[0] === "api" ? (args[1] === "graphql" ? (args.some((arg) => arg.startsWith("after=")) ? "graphql after" : "graphql") : "log") : args[0] + " " + args[1];
     const answer = scenario[key] ?? { code: 1, stderr: "unexpected call" };
     if (answer.hold) {
-      // a child that keeps gh's pipes open after gh itself is gone, as a hung git would
-      Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 3000)"], { stdout: "inherit", stderr: "inherit" });
+      // a child that keeps gh's pipes open after gh itself is gone, as a hung git would; release() ends it by its pid
+      const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 3000)", ${JSON.stringify(mark)}], { stdout: "inherit", stderr: "inherit" });
+      // one whole line a holder, with its command, so that release() ends this process and no other given its pid
+      appendFileSync(${JSON.stringify(held)}, child.pid + "\\n");
       await new Promise((done) => setTimeout(done, 3000));
     }
     process.stdout.write(answer.stdout ?? "");
@@ -35,6 +47,15 @@ function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => 
   return {
     gh: [process.execPath, join(dir, "gh.ts")],
     calls: () => { try { return readFileSync(join(dir, "calls.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]); } catch { return []; } },
+    /** The holders' pids: whole lines only (a last line without its end is still being written), positive ones only. */
+    holders: (): number[] => existsSync(held) ? readFileSync(held, "utf8").split("\n").slice(0, -1).filter((line) => /^[1-9]\d*$/.test(line)).map(Number) : [],
+    release(): void {
+      for (const pid of this.holders()) {
+        // only a holder this stand-in started, by the mark on its command line: a pid given to another process is left alone
+        if (!readCommand(pid).includes(mark)) continue;
+        try { process.kill(pid, "SIGKILL"); } catch {}
+      }
+    },
   };
 }
 
@@ -51,8 +72,8 @@ const prJson = (overrides: Record<string, unknown> = {}) => JSON.stringify({
   ...overrides,
 });
 const graphqlJson = (method = "SQUASH", mergeQueue: { id: string } | null = null) => JSON.stringify({ data: { repository: { viewerDefaultMergeMethod: method, mergeQueue, pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: "c1" }, nodes: [
-  { isResolved: false, isOutdated: false, path: "src/a.ts", line: 7, comments: { totalCount: 2, nodes: [{ author: { login: "rev" }, body: "Rename this.", url: "https://github.com/acme/widgets/pull/12#discussion_r1" }] } },
-  { isResolved: true, isOutdated: false, path: "src/b.ts", line: 3, comments: { totalCount: 1, nodes: [{ author: { login: "rev" }, body: "Done already.", url: null }] } },
+  { isResolved: false, isOutdated: false, path: "apps/web/src/a.ts", line: 7, comments: { totalCount: 2, nodes: [{ author: { login: "rev" }, body: "Rename this.", url: "https://github.com/acme/widgets/pull/12#discussion_r1" }] } },
+  { isResolved: true, isOutdated: false, path: "apps/web/src/b.ts", line: 3, comments: { totalCount: 1, nodes: [{ author: { login: "rev" }, body: "Done already.", url: null }] } },
 ] } } } } });
 
 describe("reading a branch's pull request through gh", () => {
@@ -61,7 +82,7 @@ describe("reading a branch's pull request through gh", () => {
     const view = await pullRequestView(scratch, { gh: fake.gh });
     expect(view).toMatchObject({ number: 12, state: "open", draft: false, head_ref: "fix/thing", base_ref: "main", head_oid: HEAD, merge_state: "blocked", mergeable: false, merge_method: "squash", threads_truncated: false });
     expect(view.checks.map((check) => [check.name, check.state, check.job_id])).toEqual([["test", "fail", "103"], ["ci/external", "fail", null], ["build", "pending", "102"], ["lint", "pass", "101"]]);
-    expect(view.threads).toEqual([{ path: "src/a.ts", line: 7, outdated: false, author: "rev", body: "Rename this.", comments: 2, url: "https://github.com/acme/widgets/pull/12#discussion_r1" }]);
+    expect(view.threads).toEqual([{ path: "apps/web/src/a.ts", line: 7, outdated: false, author: "rev", body: "Rename this.", comments: 2, url: "https://github.com/acme/widgets/pull/12#discussion_r1" }]);
     const graphql = fake.calls().find((args) => args[1] === "graphql")!;
     expect(graphql).toEqual(expect.arrayContaining(["number=12", "base=main"]));
   });
@@ -90,21 +111,28 @@ describe("reading a branch's pull request through gh", () => {
   });
 
   it("reads past pages of resolved threads to the open ones", async () => {
-    const resolved = Array.from({ length: 100 }, (_, index) => ({ isResolved: true, isOutdated: false, path: `src/${index}.ts`, line: 1, comments: { totalCount: 1, nodes: [] } }));
+    const resolved = Array.from({ length: 100 }, (_, index) => ({ isResolved: true, isOutdated: false, path: `apps/web/src/${index}.ts`, line: 1, comments: { totalCount: 1, nodes: [] } }));
     const page = (nodes: unknown[], next: boolean) => JSON.stringify({ data: { repository: { viewerDefaultMergeMethod: "MERGE", pullRequest: { reviewThreads: { pageInfo: { hasNextPage: next, endCursor: next ? "page-1" : null }, nodes } } } } });
-    const fake = fakeGh({ "pr view": { stdout: prJson() }, graphql: { stdout: page(resolved, true) }, "graphql after": { stdout: page([{ isResolved: false, isOutdated: true, path: "src/late.ts", line: null, comments: { totalCount: 1, nodes: [{ author: null, body: "Still open.", url: null }] } }], false) } });
+    const fake = fakeGh({ "pr view": { stdout: prJson() }, graphql: { stdout: page(resolved, true) }, "graphql after": { stdout: page([{ isResolved: false, isOutdated: true, path: "apps/web/src/late.ts", line: null, comments: { totalCount: 1, nodes: [{ author: null, body: "Still open.", url: null }] } }], false) } });
     const view = await pullRequestView(scratch, { gh: fake.gh });
-    expect(view.threads.map((thread) => [thread.path, thread.body, thread.outdated])).toEqual([["src/late.ts", "Still open.", true]]);
+    expect(view.threads.map((thread) => [thread.path, thread.body, thread.outdated])).toEqual([["apps/web/src/late.ts", "Still open.", true]]);
     expect(view.threads_truncated).toBe(false);
     expect(fake.calls().find((args) => args.includes("after=page-1"))).toBeDefined();
   });
 
   it("answers within its deadline even while a child of gh holds its output open", async () => {
     const fake = fakeGh({ "pr view": { hold: true } });
-    const started = performance.now();
-    const error = await pullRequestView(scratch, { gh: fake.gh, deadlineMs: 300 }).catch((caught: unknown) => caught);
-    expect((error as PullRequestError).code).toBe("gh_timeout");
-    expect(performance.now() - started).toBeLessThan(2_000);
+    try {
+      const started = performance.now();
+      // long enough for the stand-in to start its holder on a loaded runner, well short of the 3 s the holder keeps the output
+      const error = await pullRequestView(scratch, { gh: fake.gh, deadlineMs: 1_500 }).catch((caught: unknown) => caught);
+      expect((error as PullRequestError).code).toBe("gh_timeout");
+      expect(performance.now() - started).toBeLessThan(2_900);
+      // the case under test happened: a holder had the output when the deadline came
+      expect(fake.holders().length).toBe(1);
+    } finally {
+      fake.release();
+    }
   });
 
   it("says why there is nothing to show: no gh, signed out, no pull request", async () => {

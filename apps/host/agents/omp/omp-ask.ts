@@ -1,9 +1,9 @@
-import { askedQuestions, type AskedQuestion } from "../../../../shared/askQuestions.ts";
-import type { InteractivePrompt } from "../../../../shared/protocol.ts";
-import { parseInline, parseMarkdown, shownText, type InlineNode, type MarkdownBlock } from "../../../../shared/markdown.ts";
+import { askedQuestions, type AskedQuestion } from "../../../../packages/protocol/askQuestions.ts";
+import type { InteractivePrompt } from "../../../../packages/protocol/protocol.ts";
+import { parseInline, parseMarkdown, shownText, type InlineNode, type MarkdownBlock } from "../../../../packages/protocol/markdown.ts";
 import { parsedByPublicPrompt, publicPrompt, type ParsedPrompt } from "../../dialogs/shared.ts";
 import { bindFormChoiceGroup, bindLegacyFormChoiceGroup, wrappedRowsMatch } from "../../dialogs/omp-form.ts";
-import type { OmoAsks } from "../omo/omo-ask.ts";
+import type { OmoAsks } from "../common/omo-ask.ts";
 
 export function ompOpenCall(open: OmoAsks, session: string): string | null {
   return open.length === 1 && session ? JSON.stringify([session, open[0]!.id]) : null;
@@ -12,7 +12,7 @@ export function ompOpenCall(open: OmoAsks, session: string): string | null {
 /**
  * An omp card read under the pane's one open ask call names that call (`ompCall`): omp asking again with the same
  * questions draws them alike, and a card read under the first call must not answer the next one, so another call
- * starts another asking (prompt.ts asked). The id stays the screen's, so a read that proves no call (it was answered,
+ * starts another asking (prompt-askings.ts asked). The id stays the screen's, so a read that proves no call (it was answered,
  * a lookup failed) and the same call read again keep the card's id. With no call proved, nothing tells such cards
  * apart but the screen.
  *
@@ -219,7 +219,7 @@ export function shows(screen: string, drawn: string | null, cut = false): boolea
 
 /**
  * `markdown` as omp draws it, when the card draws the same characters: the card's Markdown scanner
- * (shared/markdown.ts, the chat's) is not CommonMark. It takes `*.log and *.tmp` for emphasis and keeps
+ * (packages/protocol/markdown.ts, the chat's) is not CommonMark. It takes `*.log and *.tmp` for emphasis and keeps
  * a backslash before an escaped mark, so the card would show other words than omp, and an option could
  * read as another one. Where they part, null: the card stays as drawn.
  */
@@ -243,7 +243,7 @@ function cardBlock(block: MarkdownBlock): string {
     case "paragraph": return block.lines.map((line) => cardInline(line, true)).join("\n");
     case "heading": return `${block.level > 2 ? `${"#".repeat(block.level)} ` : ""}${cardInline(block.content, true)}`;
     // the chat draws a ```mermaid fence as a diagram, a ```svg one as a figure and a ```math one as a formula
-    // (src/components/Markdown.tsx), not the code omp shows (#2233). It reads the language as the first word of the
+    // (apps/web/src/components/Markdown.tsx), not the code omp shows (#2233). It reads the language as the first word of the
     // fence's info string, which may go on to a title
     case "code": {
       const language = block.language.split(/\s/, 1)[0]!;

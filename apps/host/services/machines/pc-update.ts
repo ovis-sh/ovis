@@ -1,6 +1,7 @@
-import type { PcUpdateOffer } from "../../../../shared/machines.ts";
-import { REVISION, type UpdateStatus, INSTALL_ID } from "../../../../shared/update.ts";
+import type { PcUpdateOffer } from "../../../../packages/protocol/machines.ts";
+import { REVISION, type UpdateStatus, INSTALL_ID } from "../../../../packages/protocol/update.ts";
 import { discard, readCappedJson, REMOTE_LIMITS } from "../../platform/remote-json.ts";
+import { releaseVersion } from "../../platform/build-version.ts";
 
 
 export const OWN_UPDATE_LIMIT_MS = 15 * 60_000;
@@ -9,7 +10,6 @@ const BRIDGE_ANSWER_MS = 15_000;
 const CHANGED = "That PC offers another release now than the one shown. Look at it again, then update.";
 
 type Endpoint = { url: string; token: string };
-export const releaseVersion = (value: unknown): string | null => typeof value === "string" && /^\d{1,6}\.\d{1,6}\.\d{1,6}(-beta\.\d{1,6})?$/.test(value) ? value : null;
 const words = (value: unknown): string | null => typeof value === "string" && value.trim() !== "" ? value.trim().replace(/\s+/g, " ").slice(0, 300) : null;
 const installing = (status: Partial<UpdateStatus> | null): boolean => status?.phase === "building" || status?.phase === "restarting";
 
@@ -37,7 +37,7 @@ export interface OwnUpdateOptions {
   endpoint(): Endpoint | undefined;
   refused?(): string | null;
   /** the release the person was shown (its latest_revision): another one on offer now is refused, not installed */
-  revision?: string;
+  revision?: string | undefined;
   signal: AbortSignal;
   /** whether the abort was a cancel asked for here (never this server stopping): only then is that PC asked to stop */
   cancelled?(): boolean;

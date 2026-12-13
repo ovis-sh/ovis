@@ -2,9 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ClientMessage, PanePromptResponse, ServerMessage } from "../../../shared/protocol.ts";
+import type { ClientMessage, PanePromptResponse, ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { createServer } from "../index.ts";
 import { herdrRpc } from "../herdr/client.ts";
+import { closeTestWorkspaces } from "../../../scripts/test-herdr.ts";
 
 /**
  * Each pane runs Claude's folder-trust menu under the name `claude`, reported idle: `c` closes the menu and `o` draws it
@@ -95,8 +96,10 @@ beforeAll(() => {
 afterAll(async () => {
   for (const ws of sockets) ws.close();
   server?.stop();
-  for (const id of workspaces) await herdrRpc("workspace.close", { workspace_id: id }).catch(() => undefined);
-  rmSync(root, { recursive: true, force: true });
+  try { await closeTestWorkspaces(workspaces); }
+  finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 describe("prompt watches", () => {

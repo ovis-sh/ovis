@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exportAccountKey } from "../../../shared/account-records.ts";
+import { exportAccountKey } from "../../../packages/crypto/account-records.ts";
 import { DeviceStore } from "../services/access/devices.ts";
 import { privateStateFs } from "../platform/private-state.ts";
 import { loadRelayIdentity } from "../relay/identity.ts";
@@ -114,7 +114,6 @@ describe("the PC's account binding holds through upgrades, siblings and failures
     expect(pcFile(dir).others_ever).toBe(false);
     await linked(devices);
     expect(pcFile(dir).others_ever).toBe(true);
-    expect(PcAccountState.open(dir).othersEver()).toBe(true);
     // a flag-off PC whose every device was revoked: its gate stays closed, so it has had devices
     const used = stateDir();
     const before = new DeviceStore(used);

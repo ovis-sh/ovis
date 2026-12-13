@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import { chmodSync, existsSync, fstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
-import type { UsageLoginStarted } from "../../../../shared/usage-login.ts";
+import type { UsageLoginStarted } from "../../../../packages/protocol/usage-login.ts";
 import { createServer } from "../../index.ts";
 import { DEVICE_COOKIE } from "../access/auth.ts";
 import { DeviceStore } from "../access/devices.ts";
@@ -13,7 +13,9 @@ import * as collector from "../../herdr-host/collector.ts";
 import { isJsonObject } from "../../platform/http.ts";
 import { privateStateFs } from "../../platform/private-state.ts";
 import { UsageLoginService } from "./usage-login.ts";
-import { UsageService, USAGE_PROVIDERS, type UsageContext } from "./usage.ts";
+import { UsageService, USAGE_PROVIDERS } from "./usage.ts";
+import type { UsageContext } from "./usage-read.ts";
+import { closeTestWorkspaces } from "../../../../scripts/test-herdr.ts";
 
 const root = mkdtempSync(join(tmpdir(), "usage-login-'quoted-"));
 const bin = join(root, "bin");
@@ -496,7 +498,7 @@ it("starts one sign-in again when two arrive at once for an account, also once i
     openedPanes.push((await again.json() as UsageLoginStarted).pane_id);
     expect(create).toHaveBeenCalledTimes(2);
     await launched(1);
-  } finally { create.mockRestore(); await workspaceClose(elsewhere).catch(() => undefined); }
+  } finally { create.mockRestore(); await closeTestWorkspaces([elsewhere]); }
 });
 
 async function finishLoginInHerdr(paneId: string): Promise<void> {

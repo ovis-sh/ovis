@@ -1,8 +1,8 @@
 import { statSync } from "node:fs";
-import type { Machine } from "../../../shared/machines.ts";
-import type { SessionSnapshot } from "../../../shared/protocol.ts";
-import { herdrConfigPath, MAX_CONFIG_BYTES, readHerdrConfig } from "../../../server/herdr-core/config-file.ts";
-import { isBackgroundRole, PANE_TOKEN_NAME, paneTokenRuleMatches, paneTokenSpecs, type AgentRowTokens, type PaneTokenRule, type PaneTokenSpec, ROLE_TOKEN } from "../../../shared/pane-tokens.ts";
+import type { Machine } from "../../../packages/protocol/machines.ts";
+import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
+import { herdrConfigPath, MAX_CONFIG_BYTES, readHerdrConfig } from "../../../packages/hc/config-file.ts";
+import { isBackgroundRole, PANE_TOKEN_NAME, paneTokenRuleMatches, paneTokenSpecs, type AgentRowTokens, type PaneTokenRule, type PaneTokenSpec, ROLE_TOKEN } from "../../../packages/protocol/pane-tokens.ts";
 
 const POLL_MS = 5_000;
 /** herdr's canonical agent ids (`rows_by_agent` keys): `claude`, `codex`, `pi` */
@@ -83,7 +83,7 @@ function hiddenEverywhere(specs: PaneTokenSpec[], name: string, value: unknown):
  * The PCs as browsers are told them (#1349): without the token values herdr's rows hide wherever
  * they name them, so no roster, streamed or polled, holds a value the user chose to hide, whatever
  * rows a browser holds when it lands. A row's tokens are its pane's, else its agent's, under its
- * pane's agent, else its agent record's (src/lib/sidebarAgents.ts, src/components/AgentSidebar.tsx).
+ * pane's agent, else its agent record's (apps/web/src/lib/sidebarAgents.ts, apps/web/src/components/AgentSidebar.tsx).
  * The machines are copied where a value leaves, never changed: the manager keeps them.
  */
 export function withoutHiddenTokens(layout: AgentRowTokens | null, machines: Machine[]): Machine[] {
@@ -144,7 +144,7 @@ export function reportedTokenValues(machines: readonly Machine[]): Map<string, S
  * or of several): an `equals` rule that shows each such value the place draws, then one that hides
  * any other (`contains: ""` matches every value). The rules' own operands (a literal no pane
  * reports, a number's bound) stay on this PC, while a browser, an older one too, draws the same
- * tokens for those values (shared/pane-tokens.ts paneTokenValues). A value the server has not
+ * tokens for those values (packages/protocol/pane-tokens.ts paneTokenValues). A value the server has not
  * decided, as one a browser kept from a roster told under other rows, is hidden there: a decision
  * that lands out of step with a roster can hide a value for a moment, never show one.
  */

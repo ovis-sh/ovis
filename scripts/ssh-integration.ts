@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "../apps/host/index.ts";
 import { herdrRpc } from "../apps/host/herdr/client.ts";
-import type { Machine, MachineForwardResponse, SetupJob, SetupRequest } from "../shared/machines.ts";
-import type { ServerMessage, SessionSnapshot, WorkspaceCreated } from "../shared/protocol.ts";
+import type { Machine, MachineForwardResponse, SetupJob, SetupRequest } from "../packages/protocol/machines.ts";
+import type { ServerMessage, SessionSnapshot, WorkspaceCreated } from "../packages/protocol/protocol.ts";
 import { shellQuote } from "../apps/host/services/access/machine-security.ts";
 
 const root = mkdtempSync(join(tmpdir(), "herdr-ssh-qa-"));
@@ -261,8 +261,7 @@ try {
     const socket = join(remoteHome, ".config/herdr/sessions", name, "herdr.sock");
     try { await herdrRpc("server.stop", {}, socket, 1000); } catch {}
   }
-  const descriptors = join(remoteHome, ".config/herdr-web-ui/bridges");
-  if (!passwordMode && existsSync(descriptors)) for (const file of readdirSync(descriptors).filter((f) => f.endsWith(".json"))) { try { const d = JSON.parse(readFileSync(join(descriptors, file), "utf8")); if (passwordMode) command(["sudo", "-n", "kill", String(d.pid)]); else process.kill(d.pid, "SIGTERM"); } catch {} }
+  for (const descriptors of [join(remoteHome, ".ovis/bridges"), join(remoteHome, ".config/herdr-web-ui/bridges")]) if (!passwordMode && existsSync(descriptors)) for (const file of readdirSync(descriptors).filter((f) => f.endsWith(".json"))) { try { const d = JSON.parse(readFileSync(join(descriptors, file), "utf8")); if (passwordMode) command(["sudo", "-n", "kill", String(d.pid)]); else process.kill(d.pid, "SIGTERM"); } catch {} }
   await stopSshd();
   if (passwordMode) { Bun.spawnSync(["sudo", "-n", "pkill", "-u", username]); Bun.spawnSync(["sudo", "-n", "userdel", username]); }
   if (initialSocket === undefined) delete process.env["HERDR_SOCKET"]; else process.env["HERDR_SOCKET"] = initialSocket;

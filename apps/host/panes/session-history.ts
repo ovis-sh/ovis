@@ -26,20 +26,22 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import type { SessionHistoryAgent, SessionHistoryRow } from "../../../shared/protocol.ts";
+import type { SessionHistoryAgent, SessionHistoryRow } from "../../../packages/protocol/protocol.ts";
+import { agentDriver } from "../agents/agent-driver.ts";
 import { agyUserText } from "../agents/agy/agy.ts";
 import { claudeProjectDir } from "../agents/claude/claude-store.ts";
 import { cmdSlug } from "../agents/cmd/cmd.ts";
 import { codexIndexedNames, codexStoredLabels } from "../agents/codex/codex-session-labels.ts";
 import { grokSessionGroups } from "../agents/grok/grok-store.ts";
-import { directoryKey, interactiveCodexRollout, storedCwds, withoutVerbatimPrefix } from "../agents/codex/codex.ts";
+import { directoryKey, storedCwds, withoutVerbatimPrefix } from "../platform/directory-key.ts";
 import { hermesHome } from "../agents/hermes/hermes-home.ts";
 import { ompStoreLayout } from "../agents/omp/omp.ts";
 import { opencodeDatabasePath } from "../agents/opencode/opencode.ts";
-import { environmentHome } from "../../../server/user-home.ts";
+import { environmentHome } from "../../../packages/protocol/user-home.ts";
 import { defaultPiSessionReader, PI_CACHE_ENTRIES, PI_HEADER_DEADLINE_MS, PiMetadataBusy, PiMetadataDeadline, type PiSessionReader } from "../agents/pi/pi-session-metadata.ts";
 import type { PiLabel } from "../agents/pi/pi-session-label.ts";
-import { STORED_SESSION_ARG, STORED_SESSION_ID } from "./session-resume.ts";
+import { STORED_SESSION_ID } from "../../../packages/protocol/session-history.ts";
+import { interactiveCodexRollout } from "../agents/codex/codex-rollout-paths.ts";
 
 export const HEAD_BYTES = 64 * 1024;
 export const TAIL_BYTES = 64 * 1024;
@@ -57,20 +59,18 @@ const TITLE_CHARS = 200;
 const MESSAGE_CHARS = 2000;
 const BUSY_TIMEOUT_MS = 250;
 
-export const SESSION_HISTORY_AGENTS = ["claude", "codex", "pi", "omp", "gjc", "cmd", "omo", "opencode", "hermes", "grok", "agy", "devin"] as const satisfies readonly SessionHistoryAgent[];
-
 export function isSessionHistoryAgent(value: string): value is SessionHistoryAgent {
-  return (SESSION_HISTORY_AGENTS as readonly string[]).includes(value);
+  return agentDriver(value).resume !== undefined;
 }
 
 export interface SessionHistoryOptions {
   home?: string;
   env?: Record<string, string | undefined>;
-  /** The folder under Claude's `projects/` the pane's Claude names (CLAUDE_CODE_PROJECT_DIR_NAME, claude-store.ts claudeProjectDirName), listed beside its cwd's. */
+  /** The folder under Claude's `projects/` the pane's Claude names (CLAUDE_CODE_PROJECT_DIR_NAME, claude-sessions.ts claudeProjectDirName), listed beside its cwd's. */
   claudeProjectName?: string | null;
-  codexHome?: string;
-  opencodeDb?: string;
-  hermesHome?: string;
+  codexHome?: string | undefined;
+  opencodeDb?: string | undefined;
+  hermesHome?: string | undefined;
   piReader?: PiSessionReader;
   /** Reads at most `max` bytes from the start of a checked non-Pi file (tests count bytes): descriptor only. */
   readHead?: (fd: number, max: number) => Buffer;
@@ -114,13 +114,14 @@ function iso(value: unknown, unit: "ms" | "s" = "ms"): string | null {
 }
 
 function row(agent: SessionHistoryAgent, id: string, fields: { title?: string | null; firstMessage?: string | null; startedAt?: string | null; updatedAt: string }): Row {
+  const argv = agentDriver(agent).resume?.argv(id);
   return {
     id,
     title: clip(fields.title ?? null, TITLE_CHARS),
     firstMessage: clip(fields.firstMessage ?? null, MESSAGE_CHARS),
     startedAt: fields.startedAt ?? null,
     updatedAt: fields.updatedAt,
-    resume: STORED_SESSION_ID.test(id) ? { argv: [agent, STORED_SESSION_ARG[agent], id] } : null,
+    resume: argv ? { argv } : null,
   };
 }
 
@@ -413,7 +414,7 @@ export function piSessionFolder(cwd: string, platform: NodeJS.Platform = process
 }
 
 /**
- * omp's folders for a cwd (@oh-my-pi/pi-coding-agent 17.4.1 src/session/session-paths.ts:62-90): a
+ * omp's folders for a cwd (@oh-my-pi/pi-coding-agent 17.4.1 apps/web/src/session/session-paths.ts:62-90): a
  * folder below home is `-<relative>`, below the temp dir `-tmp-<relative>`, anywhere else pi's legacy
  * name, which older sessions keep. gjc lays its store out alike. omp compares canonical paths, so each
  * of the cwd, home and temp dir comes in every spelling the listing knows (given and canonical: a
@@ -437,7 +438,7 @@ export function ompSessionFolders(cwds: readonly string[], homes: readonly strin
 
 /**
  * The header versions pi's format has had: none (1), 2 and 3 (pi-coding-agent 0.86.0
- * dist/core/session-manager.js:77-83 migrates them; pi, omp 17.4.1 src/session/session-entries.ts:6
+ * dist/core/session-manager.js:77-83 migrates them; pi, omp 17.4.1 apps/web/src/session/session-entries.ts:6
  * and senpi dist/core/session-manager.js:108 write CURRENT_SESSION_VERSION = 3). Any other layout
  * is not one this reader knows, so it lists nothing from it.
  */

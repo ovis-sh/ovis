@@ -3,9 +3,10 @@
  * one (POST /api/plugin/action) and how a run stands (GET /api/plugin/action). The dispatcher in
  * index.ts runs the access gate first.
  */
-import type { PluginActionsResponse } from "../../../shared/plugins.ts";
+import type { PluginActionsResponse } from "../../../packages/protocol/plugins.ts";
 import { HerdrError, pluginActionInvoke, pluginActionList, pluginList, pluginLogList, type PluginInvocationContext, sessionSnapshot } from "../herdr/client.ts";
-import { badRequest, errorResponse, jsonResponse, readJsonObject, setRequestRoute } from "../platform/http.ts";
+import { badRequest, jsonResponse, readJsonObject, setRequestRoute } from "../platform/http.ts";
+import { errorResponse } from "../herdr/worded-errors.ts";
 import { PLUGIN_LOG_LIMIT, pluginActionResult, pluginLogEntry, pluginPaneContext, waitForPluginAction } from "../services/plugin-actions.ts";
 
 /** How herdr's plugin manifests name the platform this server (and so its herdr) runs on. */

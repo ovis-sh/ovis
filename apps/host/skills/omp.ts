@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import type { CommandForm, SlashCommand } from "../../../shared/protocol.ts";
+import type { CommandForm, SlashCommand } from "../../../packages/protocol/protocol.ts";
 import type { AgentCommandContext, AgentCommandSource } from "./index.ts";
 import { SkillIgnore } from "../agents/common/skill-ignore.ts";
 import { description, environRecord, plainObject, readFrontmatter, readSkillText, walkSkills } from "./walk.ts";
@@ -122,7 +122,7 @@ interface Root {
   readonly level: Level;
   readonly provider: string;
   readonly origin?: "plugin";
-  readonly plugin?: string;
+  readonly plugin?: string | undefined;
 }
 
 function discover(ctx: AgentCommandContext): SlashCommand[] {

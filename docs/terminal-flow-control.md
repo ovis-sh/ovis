@@ -16,7 +16,7 @@ The limits named below are constants in `apps/host/terminal/output-window.ts` un
    and a chunk after a quiet spell goes out at once, so typing echo waits for nothing
    (`ATTACH_STREAM_COALESCE_MS` and `ATTACH_FRAME_BYTES` in `apps/host/core/attach-batch.ts`). A frame's
    envelope counts against the transport budget but not against the flow window.
-2. Only the terminal's parse callback sends `pty-ack` (`outputAcknowledgement` in `src/lib/ws.ts`).
+2. Only the terminal's parse callback sends `pty-ack` (`outputAcknowledgement` in `apps/web/src/lib/ws.ts`).
    An ACK acknowledges parsing, not painting. Callbacks capture both the connection and the pane
    subscription, so a stale callback cannot acknowledge a new attach. ACKs are never queued while
    disconnected.
@@ -56,12 +56,12 @@ compatibility and the transport cap, but have no parse credit.
 
 The browser parses every byte as it comes, but does not draw every animation frame of a flood: a
 run of frames that each followed a large output paces the next draw by what drawing cost
-(`src/lib/ghostty/drawPace.ts`). A key the user types ends the pause at once, and a scroll, resize
+(`apps/web/src/lib/ghostty/drawPace.ts`). A key the user types ends the pause at once, and a scroll, resize
 or selection is drawn in the next frame. ACKs follow parsing, so the pause never holds the stream
 back. On a herdr-core stream the screen is read for a masked prompt on a throttle while no prompt
 has been seen; any key, paste, composition or press on the page, and a dropped connection, first
 runs a read still waiting, so nothing typed is judged on an older screen than the one parsed
-(`throttledReads` in `src/lib/secretScreen.ts`).
+(`throttledReads` in `apps/web/src/lib/secretScreen.ts`).
 
 The replay tail (`MAX_REPLAY_BYTES` in `apps/host/core/terminal-process.ts`) is half the high
 watermark, so a join does not block the joiner's window by itself. It avoids splitting a code
@@ -79,7 +79,7 @@ real herdr traffic in owned `ovis-test-*` workspaces.
 An app offers `compress: "zstd"` on each `attach`. A server that knows the offer keeps one zstd
 stream per attachment stream, that is per client, pane and `stream_id`, and sends a frame of
 `TERMINAL_ZSTD_MIN_BYTES` or more as `zstd` (base64) with an empty `data` (`apps/host/terminal/output-zstd.ts`,
-`shared/terminal-zstd.ts`). Each frame is flushed, so it decodes on arrival, while later frames
+`packages/protocol/terminal-zstd.ts`). Each frame is flushed, so it decodes on arrival, while later frames
 still refer back to everything before them. The app decodes synchronously in the WebSocket message
 handler, before any listener sees the frame, so an exit or a geometry after it keeps its order. A
 new `stream_id` starts a new stream on both ends. Each compressed frame must decode to exactly the

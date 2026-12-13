@@ -10,7 +10,7 @@
  */
 import { lstatSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { latestTag, REVISION } from "../../../../shared/update.ts";
+import { latestTag, REVISION } from "../../../../packages/protocol/update.ts";
 import { stampedRevision } from "../../platform/build-version.ts";
 import { COMPILED, ROOT } from "../../platform/entries.ts";
 import { manifestVersion, runCommand, type BinaryUpdates } from "./updater.ts";
@@ -48,7 +48,7 @@ export interface BinaryUpdateOptions {
   /** the folder of the release that runs (apps/host/platform/entries.ts ROOT, its real path) */
   running: string;
   /** the release the launcher would go back to while an update is on trial (OVIS_ROLLBACK_RELEASE): kept by a download */
-  rollback?: string;
+  rollback?: string | undefined;
   remote?: string;
   releases?: string;
   /** a test's own key; a server passes none, so only RELEASE_PUBLIC_KEY is trusted */

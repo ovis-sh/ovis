@@ -2,13 +2,13 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Machine } from "../../../../shared/machines.ts";
-import type { ServerMessage, SessionSnapshot } from "../../../../shared/protocol.ts";
+import type { Machine } from "../../../../packages/protocol/machines.ts";
+import type { ServerMessage, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { CompletionTracker } from "../../panes/completion.ts";
 import { handleMachineRequest } from "../../routes/machine-api.ts";
 import { bridgeAgentNews, MachineManager, SOURCE_CHECK_INTERVAL_MS } from "./machines.ts";
 import { privateStateFs } from "../../platform/private-state.ts";
-import type { PushService } from "../notify/push.ts";
+import type { PushService } from "../notify/push-payload.ts";
 import { REMOTE_LIMITS, RemoteResponseTooLarge } from "../../platform/remote-json.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -1333,7 +1333,7 @@ it("shows a connected PC's move to herdr-core on its roster, one read at a time,
   answer = { available: true, plan: { workspaces: [], panes: [], ready: true, revision: "r2" }, status: { state: "rolled_back", reason: `could not start ${secret}`, left: [{ pane_id: "w1:p1", agent: "claude", why: `${secret} is gone` }] } };
   await until(() => f.runtime.machine.runtime_move?.status.state === "rolled_back");
   expect(f.runtime.machine.runtime_move?.status).toEqual({ state: "rolled_back", left: 1 });
-  const watched = await handleMachineRequest(new Request("http://127.0.0.1/api/machines"), f.manager, undefined, undefined, true);
+  const watched = await handleMachineRequest(new Request("http://127.0.0.1/api/machines"), f.manager, { readOnly: true });
   expect(await watched.text()).not.toContain("secret-project");
   // a reason this version does not know is not carried: it could be any words of that PC's
   answer = { available: false, reason: `cannot move ${secret}`, status: { state: "idle" } };

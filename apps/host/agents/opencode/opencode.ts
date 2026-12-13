@@ -24,8 +24,8 @@ import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
-import type { ConversationMetadata, ConversationPart, ConversationTurn, HerdrPane, SkillActivity } from "../../../../shared/protocol.ts";
-import { OPENCODE_LAST_SEEN_SOURCE } from "../../../../shared/opencode-session.ts";
+import type { ConversationMetadata, ConversationPart, ConversationTurn, HerdrPane, SkillActivity } from "../../../../packages/protocol/protocol.ts";
+import { OPENCODE_LAST_SEEN_SOURCE } from "../../../../packages/protocol/opencode-session.ts";
 import { paneProcessInfo } from "../../herdr/client.ts";
 import { processStartIdentity, processStartLowerBound } from "../../platform/process-start.ts";
 import { opencodeSkillInvocation } from "../../skill-invocations/opencode.ts";
@@ -197,7 +197,7 @@ function toolText(state: Row, name: string): string {
 }
 
 /**
- * A call's `state.status` as the transcript's outcome (shared/protocol.ts): not answered yet (1.x `pending`,
+ * A call's `state.status` as the transcript's outcome (packages/protocol/protocol.ts): not answered yet (1.x `pending`,
  * 2.x `streaming` while the model still writes its input, then `running`), answered, or failed.
  */
 function toolState(status: unknown): Extract<ConversationPart, { kind: "tool" }>["state"] {
@@ -330,7 +330,7 @@ export function opencodeTurns(records: readonly (OpencodeRecord | null)[]): Conv
   return turns.filter((turn) => turn.parts.length > 0);
 }
 
-export interface RowMeta { id: string; seq: number; type: string; updated: number; size: number; partsUpdated?: string | null; partsMaxUpdated?: number | null }
+export interface RowMeta { id: string; seq: number; type: string; updated: number; size: number; partsUpdated?: string | null | undefined; partsMaxUpdated?: number | null }
 
 export function pageStart(rows: Iterable<RowMeta>, floor: number, widen: boolean, window = OPENCODE_WINDOW_BYTES, pagePrompts = MAX_PAGE_PROMPTS): number {
   let bytes = 0;
@@ -349,7 +349,7 @@ export function pageStart(rows: Iterable<RowMeta>, floor: number, widen: boolean
   return floor;
 }
 
-export type OpencodePage = { before?: string; since?: string; from?: string; prompts?: number };
+export type OpencodePage = { before?: string | undefined; since?: string | undefined; from?: string | undefined; prompts?: number | undefined };
 
 function pagePrompts(page: OpencodePage): number {
   const asked = page.prompts;

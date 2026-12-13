@@ -5,16 +5,18 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import webpush from "web-push";
 
-import { paneAlertsMuted, type AlertPrefs } from "../../../../shared/notify-policy.ts";
-import { paneStorageId } from "../../../../shared/machines.ts";
-import type { AgentStatus, HerdrPane, InteractivePrompt, SessionSnapshot } from "../../../../shared/protocol.ts";
+import { paneAlertsMuted, type AlertPrefs } from "../../../../packages/protocol/notify-policy.ts";
+import { paneStorageId } from "../../../../packages/protocol/machines.ts";
+import type { AgentStatus, HerdrPane, InteractivePrompt, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { CompletionTracker } from "../../panes/completion.ts";
 import { handlePreferencesRequest, PreferenceStore } from "../preferences.ts";
 import { DeviceStore } from "../access/devices.ts";
-import { createPushService, handlePushRequest, parseSubscription, RELAY_MAX_BODY_BYTES, type PushService } from "./push.ts";
+import { createPushService } from "./push.ts";
+import { parseSubscription, RELAY_MAX_BODY_BYTES, type PushService } from "./push-payload.ts";
+import { handlePushRequest } from "./push-requests.ts";
 import { startFakePushService, type FakePushService } from "./push.fake.ts";
 import { privateStateFs } from "../../platform/private-state.ts";
-import { parseInteractivePrompt } from "../../panes/prompt.ts";
+import { parseInteractivePrompt } from "../../panes/prompt-read.ts";
 
 /**
  * The server half of web push, end to end against a fake push service that decrypts
@@ -1633,7 +1635,7 @@ it("names the window of a pane that moved while its title was read", async () =>
   expect(fake.received.map(({ payload }) => [payload.title, payload.pane_id])).toEqual([["distark_config · ovis", "w2:p1"]]);
 });
 
-describe("the shared pane mute (shared/preferences.ts muted_panes)", () => {
+describe("the shared pane mute (packages/protocol/preferences.ts muted_panes)", () => {
   function mutable(timing = { short: 0, long: 0, longTurn: 0 }) {
     const list: string[] = [];
     const push = createPushService({ loopbackHttp: true, stateDir, timing, muted: (machineId, paneId) => paneAlertsMuted(list, machineId, paneId) });

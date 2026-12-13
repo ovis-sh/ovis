@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { paneCommands } from "../panes/commands.ts";
+import { paneCommands } from "../panes/command-catalog.ts";
 import { source } from "./hermes.ts";
 
 const temporary: string[] = [];
@@ -19,7 +19,7 @@ function fixture() {
   const home = join(root, "home");
   const profile = join(home, "profile");
   const repo = join(home, "repo");
-  const cwd = join(repo, "src", "nested");
+  const cwd = join(repo, "apps", "web", "src", "nested");
   mkdirSync(cwd, { recursive: true });
   put(join(repo, ".git"), "gitdir: /unused/worktree\n");
   const config = (skills: Record<string, unknown> = {}, quick_commands: Record<string, unknown> = {}) =>

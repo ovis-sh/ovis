@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { paneCommands } from "../panes/commands.ts";
-import type { CommandForm } from "../../../shared/protocol.ts";
+import { paneCommands } from "../panes/command-catalog.ts";
+import type { CommandForm } from "../../../packages/protocol/protocol.ts";
 import { source } from "./gjc.ts";
 
 const roots: string[] = [];

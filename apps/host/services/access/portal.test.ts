@@ -2,8 +2,8 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, spyOn } from "bu
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PortalStatus } from "../../../../shared/protocol.ts";
-import { NO_PORTAL_AUTH, PORTAL_AUTH_PROBLEMS, type PortalAuth } from "../../../../shared/portal.ts";
+import type { PortalStatus } from "../../../../packages/protocol/protocol.ts";
+import { NO_PORTAL_AUTH, PORTAL_AUTH_PROBLEMS, type PortalAuth } from "../../../../packages/protocol/portal.ts";
 import { atLeast, authArgs, handlePortalRequest, PortalService, proofMatches, readyUrl, relayOrigin, shortReadyUrl } from "./portal.ts";
 
 const root = mkdtempSync(join(tmpdir(), "herdr-portal-"));
@@ -893,7 +893,7 @@ describe("who may open the address", () => {
     ] as const) {
       for (const auth of [credential(), undefined]) {
         const service = new PortalService({ stateDir: mkdtempSync(join(root, "state-")), bin, fetch: relay() });
-        service.start({ relay: RELAY, port: 7317, auth, ...open });
+        service.start({ relay: RELAY, port: 7317, ...(auth === undefined ? {} : { auth }), ...open });
         const status = await until(service, (s) => s.phase !== "starting", "the start ended");
         expect(status.phase).toBe("error");
         expect(status.error).toStartWith(said);
@@ -999,7 +999,7 @@ describe("who may open the address", () => {
 describe("the proof of a Portal with a sign-in", () => {
   const PROOF = /^[0-9a-f]{64}$/;
   const started = async (service: PortalService, auth: PortalAuth | undefined) => {
-    service.start({ relay: RELAY, port: 7317, auth, ...open });
+    service.start({ relay: RELAY, port: 7317, ...(auth === undefined ? {} : { auth }), ...open });
     await until(service, (s) => s.phase === "running", "Portal was ready");
   };
 
@@ -1138,7 +1138,7 @@ describe("private links", () => {
     const portal = standIn(options);
     const stateDir = mkdtempSync(join(root, "state-"));
     const service = new PortalService({ stateDir, bin: portal.path, fetch: relay() });
-    service.start({ relay: RELAY, port: 7317, auth, ...open });
+    service.start({ relay: RELAY, port: 7317, ...(auth === undefined ? {} : { auth }), ...open });
     await until(service, (s) => s.phase === "running", "Portal was ready");
     return { portal, service, stateDir };
   };

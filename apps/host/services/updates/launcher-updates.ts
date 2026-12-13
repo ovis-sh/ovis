@@ -10,8 +10,8 @@
  */
 import { readdirSync, realpathSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { DEFAULT_PORT } from "../../../../shared/protocol.ts";
-import { readUpdateIpcRequest } from "../../../../shared/update.ts";
+import { DEFAULT_PORT } from "../../../../packages/protocol/protocol.ts";
+import { readUpdateIpcRequest } from "../../../../packages/protocol/update.ts";
 import { installedBinaryUpdates } from "./binary-updates.ts";
 import { COMPILED, ROOT } from "../../platform/entries.ts";
 import { installMissingRustHost } from "./rust-host-install.ts";
@@ -62,7 +62,7 @@ export function dropOtherReleases(stateDir: string, keep: (string | undefined)[]
 export function launcherUpdates(env: Env = process.env): SupervisorChannel {
   const root = resolve(env["OVIS_SOURCE_ROOT"] || ROOT);
   const port = Number(env["PORT"] || DEFAULT_PORT);
-  const appStateDir = resolve(env["OVIS_STATE_DIR"] || defaultStateDir(env));
+  const appStateDir = resolve(defaultStateDir(env));
   const stateDir = updateStateDir(root, port, appStateDir);
   const listeners: ((message: unknown) => void)[] = [];
   const publish = () => {

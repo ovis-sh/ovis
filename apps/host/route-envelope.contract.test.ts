@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "./index.ts";
 import { DeviceStore } from "./services/access/devices.ts";
-import type { DirectoryListing, FileInfo, ProjectFavicon } from "../../shared/protocol.ts";
+import type { DirectoryListing, FileInfo, ProjectFavicon } from "../../packages/protocol/protocol.ts";
 
 /**
  * The answer every JSON route gives before it reaches herdr: the wrong method, a body that is not
@@ -107,7 +107,7 @@ describe("a read that succeeds on this PC", () => {
   });
 
   it("answers a folder's project icon in one request, and a folder without one with null rather than a 404", async () => {
-    const site = join(root, "site");
+    const site = join(root, "apps", "web", "site");
     mkdirSync(join(site, "public"), { recursive: true });
     writeFileSync(join(site, "public", "favicon.svg"), "<svg/>");
     writeFileSync(join(site, "logo.png"), "png");

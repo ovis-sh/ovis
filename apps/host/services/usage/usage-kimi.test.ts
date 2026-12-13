@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { handleUsageRequest, UsageService, type UsageContext } from "./usage.ts";
+import { handleUsageRequest, UsageService } from "./usage.ts";
+import type { UsageContext } from "./usage-read.ts";
 import { kimiUsage } from "./usage-kimi.ts";
 
 const NOW = Date.parse("2026-09-29T12:00:00Z");
@@ -25,7 +26,7 @@ function context(env: Record<string, string | undefined> = {}): UsageContext {
       const reply = replies.get(url);
       if (!reply) throw new Error(`unexpected request ${url}`);
       if (reply.error) throw reply.error;
-      return new Response(reply.raw ?? JSON.stringify(reply.body ?? {}), { status: reply.status ?? 200, headers: reply.headers });
+      return new Response(reply.raw ?? JSON.stringify(reply.body ?? {}), { status: reply.status ?? 200, headers: reply.headers ?? {} });
     },
     keychain: async () => ({ status: "missing" }),
     run: async () => null,

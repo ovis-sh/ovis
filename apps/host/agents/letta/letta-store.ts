@@ -26,8 +26,8 @@
 import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { type FileHandle, lstat, open, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize } from "node:path";
-import type { ConversationMetadata, HerdrPane } from "../../../../shared/protocol.ts";
-import { darwinProcess } from "../claude/claude-store.ts";
+import type { ConversationMetadata, HerdrPane } from "../../../../packages/protocol/protocol.ts";
+import { darwinProcess } from "../../platform/darwin-process.ts";
 import { paneProcessInfo, type ProcessInfo } from "../../herdr/client.ts";
 import { processStartIdentity, processStartLowerBound, processStartUpperBound } from "../../platform/process-start.ts";
 

@@ -4,8 +4,10 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import type { UsageReport } from "../../../../shared/protocol.ts";
-import { FRESH_MS, handleStatuslineRequest, handleUsageRequest, MAX_READ_BYTES, MIN_REFRESH_MS, RETRY_MS, runCommand, USAGE_PROVIDERS, UsageHttpError, UsageService, type KeychainRead, type UsageContext, type UsageProvider } from "./usage.ts";
+import type { UsageReport } from "../../../../packages/protocol/protocol.ts";
+import { handleStatuslineRequest, handleUsageRequest, MIN_REFRESH_MS, RETRY_MS, USAGE_PROVIDERS, UsageService } from "./usage.ts";
+import { runCommand } from "./usage-system.ts";
+import { FRESH_MS, MAX_READ_BYTES, UsageHttpError, type KeychainRead, type UsageContext, type UsageProvider } from "./usage-read.ts";
 import { installStatusline } from "../../agents/claude/statusline-install.ts";
 import { STALE_MS } from "../../agents/claude/statusline.ts";
 import { UsageLoginService } from "./usage-login.ts";
@@ -39,7 +41,7 @@ function context(platform: NodeJS.Platform = "linux"): UsageContext {
       if (!reply) throw new Error(`unexpected request ${url}`);
       await reply.gate;
       if (reply.error) throw reply.error;
-      return new Response(reply.raw ?? JSON.stringify(reply.body ?? {}), { status: reply.status ?? 200, headers: reply.headers });
+      return new Response(reply.raw ?? JSON.stringify(reply.body ?? {}), { status: reply.status ?? 200, headers: reply.headers ?? {} });
     },
     keychain: async (service, account) => keychain.get(`${service}|${account ?? ""}`) ?? { status: "missing" },
     run: async (argv) => {
@@ -1781,7 +1783,7 @@ trap '' TERM
 /bin/sleep 0.4
 echo past-deadline`);
   const child = Bun.spawn([process.execPath, "-e", `
-    import { systemUsageContext } from ${JSON.stringify(join(import.meta.dir, "usage.ts"))};
+    import { systemUsageContext } from ${JSON.stringify(join(import.meta.dir, "usage-system.ts"))};
     const ctx = systemUsageContext();
     const answer = await ctx.run(["agy", "--print", "/usage"]);
     const late = await ctx.run(["agy", "--print", "/usage-test-timeout"], 100);
@@ -1800,7 +1802,7 @@ it.skipIf(process.platform === "win32")("runs Antigravity usage from the catalog
   write(executable, '#!/bin/sh\n[ "$1" = "--print" ] && [ "$2" = "/usage" ] && echo "installed outside PATH"\n');
   chmodSync(executable, 0o700);
   const child = Bun.spawn([process.execPath, "-e", `
-    import { systemUsageContext } from ${JSON.stringify(join(import.meta.dir, "usage.ts"))};
+    import { systemUsageContext } from ${JSON.stringify(join(import.meta.dir, "usage-system.ts"))};
     console.log(JSON.stringify(await systemUsageContext().run(["agy", "--print", "/usage"])));
   `], {
     cwd: home, env: { PATH: join(home, "empty-path"), HOME: home, SHELL: "/bin/false" },
@@ -1823,7 +1825,8 @@ esac
 `);
   chmodSync(executable, 0o700);
   const child = Bun.spawn([process.execPath, "-e", `
-    import { systemUsageContext, UsageService, USAGE_PROVIDERS } from ${JSON.stringify(join(import.meta.dir, "usage.ts"))};
+    import { UsageService, USAGE_PROVIDERS } from ${JSON.stringify(join(import.meta.dir, "usage.ts"))};
+    import { systemUsageContext } from ${JSON.stringify(join(import.meta.dir, "usage-system.ts"))};
     const service = new UsageService(systemUsageContext(), USAGE_PROVIDERS.filter((provider) => provider.id === "antigravity"));
     console.log(JSON.stringify((await service.report()).providers));
   `], {
@@ -2502,7 +2505,7 @@ describe("accounts across reads (review fixes)", () => {
         .run(rowId, "Work", JSON.stringify({ type: "oauth", access: token, expires: NOW + HOUR, metadata }));
       db.close();
     };
-    const { isSharedUsageKey, isPeerDiscoverableUsageKey } = await import("../../../../shared/usage.ts");
+    const { isSharedUsageKey, isPeerDiscoverableUsageKey } = await import("../../../../packages/protocol/usage.ts");
     replies.set("https://opencode.ai/zen/go/v1/usage", { body: { usage: { weekly: { percent: 15 } } } });
 
     // Member 1: orgID present, accountID missing -> MUST be place-scoped (`opencode@...`), never shared `opencode:wrk_1`

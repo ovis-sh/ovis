@@ -31,7 +31,7 @@ describe("licences", () => {
       installed: [
         { name: "react", version: "19.3.0", license: "MIT" },
         { name: "khroma", version: "2.1.0", license: null },
-        { name: "elkjs", version: "0.9.3", license: "EPL-2.0" },
+        { name: "elkjs", version: "0.12.2", license: "EPL-2.0 OR GPL-3.0-or-later" },
         { name: "web-push", version: "3.6.7", license: "MPL-2.0" },
         { name: "lightningcss", version: "1.33.0", license: "MPL-2.0" },
         { name: "lightningcss-darwin-arm64", version: "1.33.0", license: "MPL-2.0" },
@@ -64,27 +64,27 @@ describe("licences", () => {
 
     it("refuses a patch of an exception, in a manifest and as a patch file", () => {
       const tree = clean();
-      tree.manifests[0]!.patchedDependencies = { "elkjs@0.9.3": "patches/elkjs@0.9.3.patch" };
-      tree.tracked.push("patches/elkjs@0.9.3.patch");
+      tree.manifests[0]!.patchedDependencies = { "elkjs@0.12.2": "patches/elkjs@0.12.2.patch" };
+      tree.tracked.push("patches/elkjs@0.12.2.patch");
       expect(licenceProblems(tree, policy)).toEqual([
-        "package.json patches elkjs@0.9.3, an exception under EPL-2.0 that Ovis may only ship unmodified: drop the patch, or get the lead to review publishing the changed files.",
-        "patches/elkjs@0.9.3.patch is a patch of elkjs, an exception under EPL-2.0 that Ovis may only ship unmodified: delete it.",
+        "package.json patches elkjs@0.12.2, an exception under EPL-2.0 OR GPL-3.0-or-later that Ovis may only ship unmodified: drop the patch, or get the lead to review publishing the changed files.",
+        "patches/elkjs@0.12.2.patch is a patch of elkjs, an exception under EPL-2.0 OR GPL-3.0-or-later that Ovis may only ship unmodified: delete it.",
       ]);
     });
 
     it("refuses a vendored copy of an exception", () => {
       const tree = clean();
-      tree.tracked.push("shared/vendor/web-push/index.js");
+      tree.tracked.push("packages/crypto/vendor/web-push/index.js");
       expect(licenceProblems(tree, policy)).toEqual([
-        "shared/vendor/web-push/index.js sits in a folder named after web-push, which looks like a vendored copy of an exception under MPL-2.0: Ovis uses it only as installed, unmodified.",
+        "packages/crypto/vendor/web-push/index.js sits in a folder named after web-push, which looks like a vendored copy of an exception under MPL-2.0: Ovis uses it only as installed, unmodified.",
       ]);
     });
 
     it("refuses a vendored copy of an exception's platform package", () => {
       const tree = clean();
-      tree.tracked.push("shared/vendor/lightningcss-linux-x64-gnu/index.js");
+      tree.tracked.push("packages/crypto/vendor/lightningcss-linux-x64-gnu/index.js");
       expect(licenceProblems(tree, policy)).toEqual([
-        "shared/vendor/lightningcss-linux-x64-gnu/index.js sits in a folder named after lightningcss, which looks like a vendored copy of an exception under MPL-2.0: Ovis uses it only as installed, unmodified.",
+        "packages/crypto/vendor/lightningcss-linux-x64-gnu/index.js sits in a folder named after lightningcss, which looks like a vendored copy of an exception under MPL-2.0: Ovis uses it only as installed, unmodified.",
       ]);
     });
 

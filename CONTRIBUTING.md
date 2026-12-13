@@ -12,15 +12,29 @@ project, with its license.
 ## Set up
 
 - Linux (x64, arm64), macOS or Windows x64. Windows uses the screen mirror and needs no terminal addon; Alpine and 32-bit ARM have no addon build.
-- Bun 1.4 or newer, and herdr 0.9.0 or newer for the integration tests. Terminals in a checkout run on
-  the Rust PTY host: `cargo build --release --manifest-path crates/pty-sidecar/Cargo.toml`, or
-  `bun scripts/pty-sidecar.ts install` on a release tag. CI's versions are pinned in
-  [.github/actions/setup-ci/action.yml](.github/actions/setup-ci/action.yml).
+- Bun 1.4.4 (the `packageManager` in package.json), and herdr 0.9.0 or newer for the integration tests.
+- Rust's `cargo` ([rustup](https://rustup.rs)) to build the Rust PTY host that terminals in a checkout run on.
+- CI's versions are pinned in [.github/actions/setup-ci/action.yml](.github/actions/setup-ci/action.yml).
 
 ```bash
 git clone https://github.com/ovis-sh/ovis.git
 cd ovis
+```
+
+Then install the dependencies and start the server and the web app:
+
+```bash from-zero
 bun install
+```
+
+Build the Rust PTY host, and build it again after a change to `crates/pty-sidecar` (on a release tag,
+`bun scripts/pty-sidecar.ts install` fetches the release's instead):
+
+```bash from-zero
+cargo build --release --manifest-path crates/pty-sidecar/Cargo.toml
+```
+
+```bash
 bun run server   # API + WebSocket on :7317
 bun run dev      # Vite on :5173, proxies /api and /ws; run it in a second terminal
 ```
@@ -45,11 +59,11 @@ Neither command updates itself; only `bun run start` and an installed Ovis run t
 **Integration and browser** job, on a herdr of its own apart from the one you work in. To run one
 step of **Fast checks** alone:
 
-```bash
+```bash from-zero
 bun run generate:types --check
 bun run generate:themes --check
 bun run typecheck
-bun run lint                    # after typecheck, which builds the declarations it reads
+bun run lint                    # builds the declarations it reads itself
 bun run build
 bun run test:unit
 ```
@@ -62,6 +76,9 @@ bun run test:ui                 # then: herdr --session ovis-test server stop
 bun scripts/browser-checks.ts
 bun scripts/verify-ui.ts
 ```
+
+Blocks tagged `from-zero` run in order, as written, on a fresh runner every night
+([.github/workflows/from-zero.yml](.github/workflows/from-zero.yml)): keep them working from a clean clone.
 
 `bun test` runs the unit and integration suites together. Remote-PC changes also have
 `bun run test:ssh`. Native Windows pane-fit QA has its steps at the top of
@@ -78,7 +95,7 @@ for Ovis's code, with a link to the place that defines each one.
 | **Tab** | A herdr tab: one or more panes split inside one workspace, as herdr's prefix+c makes. Not a browser tab. | [Quick start](docs/guide.md#quick-start), [Features](docs/guide.md#features) |
 | **Workspace** | A herdr workspace: a project's group of tabs and their panes, one sidebar row each. | [Quick start](docs/guide.md#quick-start) |
 | **PC** | This computer or a remote one reached over SSH, each through its own herdr socket. The sidebar groups PC → workspace → pane, and drafts, held messages, recent panes and notifications name the PC together with the pane. | [Remote PCs](docs/remote-pcs.md), [Disconnects and updates](docs/remote-pcs.md#disconnects-and-updates) |
-| **Agent session** | An agent's own conversation: its ID and history in that agent's store. A resumable session-history row can reopen it; not every row carries resume data. Not a pane, a workspace or a herdr session. | `SessionHistoryRow` in [shared/session-history.ts](shared/session-history.ts), [How it works](docs/guide.md#how-it-works) |
+| **Agent session** | An agent's own conversation: its ID and history in that agent's store. A resumable session-history row can reopen it; not every row carries resume data. Not a pane, a workspace or a herdr session. | `SessionHistoryRow` in [packages/protocol/session-history.ts](packages/protocol/session-history.ts), [How it works](docs/guide.md#how-it-works) |
 
 A **browser tab** is the browser tab showing Ovis; it shows herdr tabs but is not one. A
 **herdr session** is a running herdr server, picked by its socket
@@ -90,13 +107,13 @@ the context does not make it clear. The dialog that makes a workspace is
 
 ## What a change needs
 
-- **HTTP or WebSocket contract:** change both sides through `shared/protocol.ts` and cover it with a
+- **HTTP or WebSocket contract:** change both sides through `packages/protocol/protocol.ts` and cover it with a
   contract test (`apps/host/api.contract.test.ts` for endpoints). A test that needs a live herdr is named
   `*.contract.test.ts`.
 - **Stored formats:** a change to the structure of a stored browser record or state-directory
   file follows the [stored-format rules](docs/development.md#stored-format-changes).
 - **A built-in theme herdr ships:** start from `bun scripts/herdr-theme-proposal.ts`, write its block in
-  `src/styles.css` by hand, record each role that differs from herdr's mapping in
+  `apps/web/src/styles.css` by hand, record each role that differs from herdr's mapping in
   `scripts/herdr-theme-overrides.ts`, then run `bun run generate:themes`. A theme can also be a
   [theme file](docs/themes.md) its users import.
 - **Changelog:** a change users notice gets a small file in [changelog.d/](changelog.d/README.md)

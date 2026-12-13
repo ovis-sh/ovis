@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { RuntimeName as Runtime } from "../../../shared/machines.ts";
+import type { RuntimeName as Runtime } from "../../../packages/protocol/machines.ts";
 
 export function runtimeFile(port: number): string {
   return `runtime-${port}.json`;
@@ -10,7 +10,7 @@ export function runtimeFile(port: number): string {
 export interface SavedRuntime {
   runtime: Runtime;
   previous: Runtime | null;
-  id?: string;
+  id?: string | undefined;
   previous_detected?: boolean;
 }
 

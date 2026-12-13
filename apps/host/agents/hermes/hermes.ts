@@ -4,21 +4,21 @@ import { existsSync, readFileSync, readlinkSync, realpathSync, statSync } from "
 import { isAbsolute, join } from "node:path";
 import { stat } from "node:fs/promises";
 
-import type { ConversationMetadata, ConversationPart, ConversationTurn, HerdrPane } from "../../../../shared/protocol.ts";
+import type { ConversationMetadata, ConversationPart, ConversationTurn, HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { agentGet, paneProcessInfo } from "../../herdr/client.ts";
 import { envEntry, psEnvironmentLine, readLinuxEnviron } from "../../platform/process-env.ts";
 import { answerVersion, ConversationNotStarted, ConversationUnavailable, type ConversationPage, HistoryChanged, type RecognizedConversation, TRANSCRIPT_WINDOW_BYTES } from "../common/conversation-shared.ts";
 import type { HermesMessage } from "../../dialogs/hermes-record.ts";
 import { readSqliteSnapshot, SnapshotUnavailable } from "../../platform/sqlite-snapshot.ts";
-import { FileBusyError, fileTask } from "../../platform/file-pool.ts";
+import { FileBusyError, fileTask, type FileOperation } from "../../platform/file-pool.ts";
 import { toolSummary } from "../common/transcript-records.ts";
 import { TOOL_OUTPUT_CHARS, trimOutput } from "../common/tool-output.ts";
 import { darwinTerminal } from "../../platform/darwin-process.ts";
 import { processStartedAt } from "../../platform/process-start.ts";
 import { hermesSkillPrompt } from "../common/skill-activity.ts";
 import { hermesHome } from "./hermes-home.ts";
-import { userHome } from "../../../../server/user-home.ts";
-import { isHermesInstalledLauncher } from "../../../../server/agent-identity.ts";
+import { userHome } from "../../../../packages/protocol/user-home.ts";
+import { isHermesInstalledLauncher } from "../../../../packages/hc/agent-identity.ts";
 
 export interface HermesMessageRow {
   id: number;
@@ -624,9 +624,11 @@ export function hermesPendingMessages(dbPath: string, sessionId: string): Hermes
   ).all(sessionId, HERMES_PENDING_ROWS).reverse(), null, HERMES_PENDING_BYTES, undefined, "always");
 }
 
+export type HermesPendingOperation = FileOperation<"hermes-pending", { readonly path: string; readonly session: string }, HermesMessage[]>;
+
 /** `hermesPendingMessages` on a file thread: copying state.db must not hold the server's thread. */
 export async function hermesPendingMessagesOffThread(dbPath: string, sessionId: string): Promise<HermesMessage[]> {
-  try { return await fileTask<HermesMessage[]>({ op: "hermes-pending", path: dbPath, session: sessionId }); }
+  try { return await fileTask({ op: "hermes-pending", path: dbPath, session: sessionId }); }
   catch (error) { throw error instanceof FileBusyError ? error : new SnapshotUnavailable(); }
 }
 
@@ -755,7 +757,7 @@ const markdownPath = (path: string): string => path.split("/").map((segment) => 
  * line per picture, then the `[screenshot]` Hermes's store writes for each picture it attached), split into
  * its caption and a Markdown image of each local file, as Hermes's own history reads the block
  * (tui_gateway/session_history.py), though a picture sent with Hermes's default caption is shown too: the chat shows each through the file API as any local Markdown image
- * (src/lib/markdownImages.ts), or keeps the link. Null, and the text left as written, unless every hint
+ * (apps/web/src/lib/markdownImages.ts), or keeps the link. Null, and the text left as written, unless every hint
  * names an absolute POSIX path and each has its `[screenshot]` (words alone attach nothing). The images go
  * before the words, as the chat shows other agents' prompt pictures, so nothing in the words (an open code
  * fence) can take them in.
@@ -907,4 +909,10 @@ export function parseHermesRows(rows: readonly HermesMessageRow[], identity?: st
       && !(turnContinues && turn === turns.at(-1))) last.phase = "final_answer";
   }
   return turns;
+}
+
+declare module "../../platform/file-pool.ts" {
+  interface FileOperations {
+    "hermes-pending": HermesPendingOperation;
+  }
 }

@@ -2,10 +2,11 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ServerMessage } from "../../../shared/protocol.ts";
+import type { ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { startStatusCollector } from "./collector.ts";
 import { createServer } from "../index.ts";
 import { herdrRpc, sessionSnapshot, subscribeEvents, workspaceClose, workspaceCreate } from "../herdr/client.ts";
+import { closeTestWorkspaces } from "../../../scripts/test-herdr.ts";
 
 describe("socket lifecycle changes reach WebSocket clients", () => {
   let app: ReturnType<typeof createServer>;
@@ -142,7 +143,8 @@ describe("completion replay across a moved subscription key", () => {
       },
     });
     try {
-      await collector.ready;
+      // herdr sends pane_moved only to a lifecycle subscription that has started: ready waits for the status one alone
+      await Promise.all([collector.ready, collector.structureReady]);
       await herdrRpc("pane.report_agent", { pane_id: workspace.root_pane.pane_id, source: "manual", agent: "codex", state: "working" });
       await queued.promise;
       expect(statuses).toEqual([]);
@@ -222,9 +224,10 @@ describe("a pane moved to another workspace outside this server (#1503)", () => 
     } finally {
       for (const ws of sockets) ws.close();
       await app?.stop();
-      if (target) await workspaceClose(target.workspace.workspace_id).catch(() => {});
-      if (source) await workspaceClose(source.workspace.workspace_id).catch(() => {});
-      rmSync(stateDir, { recursive: true, force: true });
+      try { await closeTestWorkspaces([target?.workspace.workspace_id, source?.workspace.workspace_id]); }
+      finally {
+        rmSync(stateDir, { recursive: true, force: true });
+      }
     }
   }, 20000);
 });

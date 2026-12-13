@@ -2,19 +2,19 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { accountDeviceId, exportAccountKey, newRecordId, signAccountRecord, type AccountRecord, type UnsignedAccountRecord } from "../../../shared/account-records.ts";
-import { FakeAccountService } from "../../../shared/account-service-fake.ts";
-import { ACCOUNT_FEATURE, FrameType } from "../../../shared/relay-mux.ts";
-import { DeviceStore, readDeviceRegistry } from "../services/access/devices.ts";
+import { accountDeviceId, exportAccountKey, newRecordId, signAccountRecord, type AccountRecord, type UnsignedAccountRecord } from "../../../packages/crypto/account-records.ts";
+import { FakeAccountService } from "../../../packages/mux/account-service-fake.ts";
+import { ACCOUNT_FEATURE, FrameType } from "../../../packages/mux/relay-mux.ts";
+import { DeviceStore } from "../services/access/devices.ts";
+import { readDeviceRegistry } from "../services/access/device-registry.ts";
 import { mergeRegistries } from "../services/state-merge.ts";
 import { rotateRelayIdentity } from "../relay/identity.ts";
 import { bounded, deferred, relayAccountFixture, relayConnection, relayDevice, relayFixture, TestClock } from "../relay/test-helpers.ts";
-import { AccountHolds } from "./holds.ts";
 import { registerSnapshotPc } from "./listed-pc.test-helpers.ts";
 import { AccountMailbox, MAILBOX_PULL_MS, SIGN_IN_PULL_GAP_MS, SIGN_IN_PULL_MS } from "./mailbox.ts";
-import { exportPublicKey, generateKeyPair, importPublicKey } from "../../../shared/relay-e2ee.ts";
+import { exportPublicKey, generateKeyPair, importPublicKey } from "../../../packages/mux/relay-e2ee.ts";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { deriveServerId } from "../../../shared/relay-server-proof.ts";
+import { deriveServerId } from "../../../packages/crypto/relay-server-proof.ts";
 import { applyAccountRecords } from "./records.ts";
 import { createServer } from "../index.ts";
 import { pullForRefusedSignIn } from "../relay/refused-signin.ts";
@@ -48,7 +48,6 @@ async function accountKey(): Promise<AccountKey> {
 }
 
 const issued = () => new Date().toISOString();
-const SPKI_HELD = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEohc9drfTsvgAQFPdfyJRNVK8kwTU5TT1EGzwz2pYouZoYlXQEUOwFcKAsplXf9r8jjWDrG4tVcnnqT2-bIq4Ig";
 
 const sign = (record: UnsignedAccountRecord, key: AccountKey) => signAccountRecord(record, key.keys.privateKey);
 
@@ -312,20 +311,6 @@ test("a retry after an enrollment and a mailbox pull at the same time never lose
   expect(f.app.context.services.devices.hasKey(target.spki)).toBe(false);
 });
 
-test("a barrier file that cannot be read never lets the held keys be written over", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ovis-holds-"));
-  try {
-    const [enrollingPath, heldPath] = [join(dir, "account-enrolling.json"), join(dir, "account-held.json")];
-    new AccountHolds({ heldPath }).hold([SPKI_HELD]);
-    writeFileSync(enrollingPath, "{not json", { mode: 0o600 });
-    const broken = new AccountHolds({ enrollingPath, heldPath });
-    expect(broken.holds("any")).toBe(true);
-    expect(() => broken.hold([])).toThrow();
-    rmSync(enrollingPath);
-    expect(new AccountHolds({ enrollingPath, heldPath }).holds(SPKI_HELD)).toBe(true);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-});
-
 test("enrollment accepts only true or false for last", async () => {
   const { link } = await member(fixture());
   expect((await post(link, "/api/account/enroll", { account: ACCOUNT, records: [], last: "false" })).body.error?.code).toBe("record_invalid");
@@ -366,19 +351,6 @@ test("fresh requests at the same time share one mailbox pull", async () => {
   const mailbox = new AccountMailbox({ devices: f.app.context.services.devices, identity: () => identity, service: "https://account.test", fetch: counting });
   expect(await Promise.all(Array.from({ length: 5 }, () => mailbox.freshen()))).toEqual([true, true, true, true, true]);
   expect(pulls).toBe(2);
-});
-
-test("the first link that succeeds keeps the barrier: a later link cannot take it over", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ovis-holds-"));
-  try {
-    const enrollingPath = join(dir, "account-enrolling.json");
-    const holds = new AccountHolds({ enrollingPath });
-    holds.startEnrolling("first");
-    holds.confirmEnrolling("first");
-    holds.startEnrolling("second");
-    holds.confirmEnrolling("second");
-    expect(new AccountHolds({ enrollingPath }).enrollingMember()).toBe("first");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("a watch device reaches none of the account routes", async () => {

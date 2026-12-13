@@ -1,8 +1,9 @@
 import type { DialogReader } from "./registry.ts";
-import { dialogReader, KEY, plainLines, stepsPickerInteraction, type ParsedPrompt, findLastIndex, finishPrompt, keySteps, navigationKeys, normalizeText, own } from "./shared.ts";
+import { dialogReader, KEY, plainLines, type ParsedPrompt, findLastIndex, finishPrompt, keySteps, navigationKeys, normalizeText, own } from "./shared.ts";
+import { stepsPickerInteraction } from "./interaction-plan.ts";
 
 /**
- * Letta Code's `/model` picker, as letta-code 0.34.31 draws it (src/cli/components/ModelSelector.tsx):
+ * Letta Code's `/model` picker, as letta-code 0.34.31 draws it (apps/web/src/cli/components/ModelSelector.tsx):
  *
  *   Swap your agent's model
  *
@@ -37,7 +38,7 @@ const LETTA_MODEL_NO_MATCH = "No models match your search.";
 const LETTA_MODEL_NOTES = new Set(["Refreshing list...", "Warning: Could not fetch available models. Showing all models."]);
 
 /**
- * The reasoning step that follows a pick (src/cli/components/ModelReasoningSelector.tsx):
+ * The reasoning step that follows a pick (apps/web/src/cli/components/ModelReasoningSelector.tsx):
  *
  *   Set your model's reasoning settings
  *

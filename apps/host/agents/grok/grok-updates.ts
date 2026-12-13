@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { legacyEditText } from "../../../../shared/edit-output.ts";
-import type { ConversationPart, ConversationTurn, SkillActivity } from "../../../../shared/protocol.ts";
+import { legacyEditText } from "../../../../packages/protocol/edit-output.ts";
+import type { ConversationPart, ConversationTurn, SkillActivity } from "../../../../packages/protocol/protocol.ts";
 import { inlineImageType } from "../common/codex-images.ts";
 import { skillDocument } from "../common/skill-activity.ts";
 import { grokPromptSkill } from "../../skill-invocations/grok.ts";
@@ -14,7 +14,7 @@ export const digestOf = (data: string): string => createHash("sha256").update(Bu
 export interface UpdateEvent { update: RecordValue; ts: string | null }
 export interface Picture { mediaType: string; data: string }
 interface ProjectionOptions {
-  wholeCall?: string;
+  wholeCall?: string | undefined;
   imageRef(picture: Picture): string;
   outputRef(id: string, output: string): string;
 }

@@ -1,12 +1,12 @@
-import type { ConversationMetadata, HerdrPane, PaneContext, PlanStep, PlanSummary } from "../../../shared/protocol.ts";
+import type { ConversationMetadata, HerdrPane, PaneContext, PlanStep, PlanSummary } from "../../../packages/protocol/protocol.ts";
 import type { ServedStatus } from "../approvals/codex-status.ts";
 import { rolloutThread } from "../agents/codex/codex.ts";
-import { planSummary } from "../../../shared/plans.ts";
-import { plain } from "../agents/claude/claude-subagents.ts";
+import { planSummary } from "../../../packages/protocol/plans.ts";
 import { PLAN_BUDGET, planState, readPlan, type PlanSource } from "./session-plan-reader.ts";
+import { plain } from "../agents/claude/claude-subagent-files.ts";
 export { forgetPlans, readPlan, type PlanSource } from "./session-plan-reader.ts";
 
-export { planSummary } from "../../../shared/plans.ts";
+export { planSummary } from "../../../packages/protocol/plans.ts";
 
 export interface SessionPlanDeps {
   claudePath: (paneId: string) => string | null;

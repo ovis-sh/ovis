@@ -2,10 +2,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { type BigIntStats, closeSync, constants, fchmodSync, fchownSync, fstatSync, fsyncSync, openSync, readlinkSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, sep } from "node:path";
 
-import { MAX_EDITABLE_TEXT_BYTES, type EditableText, type TextSaved } from "../../../../shared/files.ts";
+import { MAX_EDITABLE_TEXT_BYTES, type EditableText, type TextSaved } from "../../../../packages/protocol/files.ts";
 import type { Access } from "../access/access.ts";
+import type { FileOperation } from "../../platform/file-pool.ts";
 import { copyFileAttributes } from "../../platform/file-attributes.ts";
-import { openAuthorized, ownedFolders, release, resolveFilePath } from "./file-view.ts";
+import { resolveFilePath } from "./file-view.ts";
+import { openAuthorized, ownedFolders, release } from "./file-page.ts";
 
 /**
  * Editing a text file from the file viewer (#771): a Markdown note or a JSON file an agent wrote,
@@ -27,6 +29,12 @@ import { openAuthorized, ownedFolders, release, resolveFilePath } from "./file-v
  * when it is answered, never still running after a timeout. It is at most 1 MiB written to the
  * disk the file was just read from; a disk that stalls during it holds the server for that long.
  */
+
+/** A text file read to edit, or why not: a refusal crosses the thread as plain fields, not as the error. */
+export type TextTaskResult = { done: EditableText } | { refused: { status: number; code: string; message: string; revision?: string } };
+
+/** a text file in the pane's folder `cwd` read to edit (`file-edit.ts`; its save runs on the server's thread) */
+export type TextReadOperation = FileOperation<"text-read", { readonly path: string; readonly cwd: string }, TextTaskResult>;
 
 export class TextEditRefused extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly revision?: string) { super(message); }
@@ -122,7 +130,7 @@ function decode(bytes: Uint8Array): { text: string; lineEndings: "lf" | "crlf" }
   return crlf > 0 ? { text: text.replaceAll("\r\n", "\n"), lineEndings: "crlf" } : { text, lineEndings: "lf" };
 }
 
-/** GET /api/fs/text: the file `input` names in the pane's folder `cwd`, to edit (shared/files.ts). */
+/** GET /api/fs/text: the file `input` names in the pane's folder `cwd`, to edit (packages/protocol/files.ts). */
 export function readEditableText(input: string, cwd: string): EditableText {
   const { root, requested } = locate(input, cwd);
   const current = readCurrent(requested, root);
@@ -148,7 +156,7 @@ function refusedWrite(error: unknown): unknown {
   return code === "EACCES" || code === "EPERM" || code === "EROFS" ? new TextEditRefused(403, "not_writable", "This file can't be written here") : error;
 }
 
-/** PUT /api/fs/text: `text` in place of the file `input` names, when that file still has `revision` (shared/files.ts). */
+/** PUT /api/fs/text: `text` in place of the file `input` names, when that file still has `revision` (packages/protocol/files.ts). */
 export function saveEditableText(input: string, cwd: string, revision: string, text: string): TextSaved {
   if (!/^[0-9a-f]{64}$/.test(revision)) throw new TextEditRefused(400, "invalid_revision", "revision is the SHA-256 the file was read with");
   if (text.includes("\r") || text.includes("\0") || LONE_SURROGATE.test(text)) throw new TextEditRefused(400, "invalid_text", "text has LF line endings and no NUL or unpaired surrogate");
@@ -237,4 +245,10 @@ export async function readCappedText(request: Request, limit: number): Promise<s
     chunks.push(value);
   }
   return Buffer.concat(chunks).toString("utf8");
+}
+
+declare module "../../platform/file-pool.ts" {
+  interface FileOperations {
+    "text-read": TextReadOperation;
+  }
 }

@@ -1,11 +1,11 @@
 /**
- * How a device joined the PC's account (docs/account.md, "How a device joined"): the mark a link leaves on the row,
+ * How a device joined the PC's account: the mark a link leaves on the row,
  * the members /api/account/status lists under `own_word`, and the two groups the PC's own health answer tells its
  * owner. No test sleeps: the clock a waiting device is bounded on is moved by hand, and nothing here moves it.
  */
 import { randomBytes } from "node:crypto";
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { decodeOffer } from "../../../shared/relay-offer.ts";
+import { decodeOffer } from "../../../packages/mux/relay-offer.ts";
 import { DeviceStore } from "../services/access/devices.ts";
 import * as herdr from "../herdr/client.ts";
 import { TestClock } from "../relay/test-helpers.ts";

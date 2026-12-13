@@ -3,15 +3,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { ApiError, RepoBranches, RepoCommitDetail, RepoDiffFileList, RepoLog } from "../../../../shared/protocol.ts";
+import type { ApiError, RepoBranches, RepoCommitDetail, RepoDiffFileList, RepoLog } from "../../../../packages/protocol/protocol.ts";
 import { DeviceStore } from "../access/devices.ts";
 import { createServer } from "../../index.ts";
-import { MACHINE_PROXY_PATH } from "../../routes/machine-api.ts";
+import { MACHINE_PROXY_PATH } from "../machines/machine-routing.ts";
 import { repoDiffFile, repoDiffFiles } from "./repo-diff.ts";
 import { REPO_LOG_MAX_LIMIT, repoBranches, repoCommit, repoLog } from "./repo-log.ts";
-
-process.env["GIT_CONFIG_GLOBAL"] = "/dev/null";
-process.env["GIT_CONFIG_NOSYSTEM"] = "1";
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "ovis-repo-log-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));

@@ -8,10 +8,10 @@ it("the demo relabels automatic tab names by place and leaves custom numeric nam
     const storage = new Map<string, string>();
     (globalThis as any).location = new URL("http://demo.test/demo/app/");
     (globalThis as any).window = {
-      fetch, WebSocket, EventSource: class {},
+      fetch, WebSocket, EventSource: class {}, __ovisDemoHoldTurn: true,
       localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) },
     };
-    const transport = "../site/demo/transport.ts?tabs";
+    const transport = "../apps/web/site/demo/transport.ts?tabs";
     await import(transport);
     const demo = (globalThis as any).window;
     const post = async (url: string, body: unknown) => (await demo.fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
@@ -61,10 +61,10 @@ it("the demo moves a one-pane tab to another workspace without stale tab or work
     const storage = new Map<string, string>();
     (globalThis as any).location = new URL("http://demo.test/demo/app/");
     (globalThis as any).window = {
-      fetch, WebSocket, EventSource: class {},
+      fetch, WebSocket, EventSource: class {}, __ovisDemoHoldTurn: true,
       localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) },
     };
-    const transport = "../site/demo/transport.ts?move-to-workspace";
+    const transport = "../apps/web/site/demo/transport.ts?move-to-workspace";
     await import(transport);
     const demo = (globalThis as any).window;
     const post = async (url: string, body: unknown) => (await demo.fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
@@ -123,10 +123,10 @@ it("the demo reads a resumed session from an agent's own resume flag, never from
     const storage = new Map<string, string>();
     (globalThis as any).location = new URL("http://demo.test/demo/app/");
     (globalThis as any).window = {
-      fetch, WebSocket, EventSource: class {},
+      fetch, WebSocket, EventSource: class {}, __ovisDemoHoldTurn: true,
       localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) },
     };
-    const transport = "../site/demo/transport.ts?resume";
+    const transport = "../apps/web/site/demo/transport.ts?resume";
     await import(transport);
     const demo = (globalThis as any).window;
     const post = async (url: string, body: unknown) => (await demo.fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();

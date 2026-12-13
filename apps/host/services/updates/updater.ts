@@ -1,11 +1,10 @@
 import { spawn } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { CHECKOUT_CHANGED_REASON, latestTag, noInstalledNotes, readUpdateChannel, tagVersion, type UpdateChannel, noUpdateNotes, unmanagedUpdateStatus, type InstalledNotes, type UpdateCommand, type UpdateNotes, type UpdateStatus } from "../../../../shared/update.ts";
+import { CHECKOUT_CHANGED_REASON, latestTag, noInstalledNotes, readUpdateChannel, tagVersion, type UpdateChannel, noUpdateNotes, unmanagedUpdateStatus, type InstalledNotes, type UpdateCommand, type UpdateNotes, type UpdateStatus } from "../../../../packages/protocol/update.ts";
 import { compareVersions, releaseNotes, releaseSummaries, SUMMARIES_FILE } from "./release-notes.ts";
-import { releaseVersion } from "../machines/pc-update.ts";
 import { releaseIn } from "../../platform/update-state.ts";
-import { builtVersion, packageVersion } from "../../platform/build-version.ts";
+import { builtVersion, packageVersion, releaseVersion } from "../../platform/build-version.ts";
 
 export interface Release {
   directory: string; revision: string; source_revision: string;
@@ -229,12 +228,12 @@ export class Updater {
     pluginCheckout?: boolean;
     /** The herdr plugin checkout whose launcher runs this compiled server, and its version: its updates come from
      * `herdr plugin update`, so the app offers none and says so (the binary's own updates are todo 7's). */
-    pluginBinary?: { checkout: string; version: string };
+    pluginBinary?: { checkout: string; version: string } | undefined;
     /** an installed compiled server whose updates the installer alone brings (Windows, or no launcher that swaps it in) */
     installedBinary?: boolean;
-    binary?: BinaryUpdates;
+    binary?: BinaryUpdates | undefined;
     afterInstall?: (release: Release) => void | Promise<void>;
-    notice?: string;
+    notice?: string | undefined;
     activate: (release: Release, commit: () => void) => Promise<void>;
     publish: (status: UpdateStatus) => void;
     channel?: () => UpdateChannel;

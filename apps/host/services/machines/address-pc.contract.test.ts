@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HerdrIdentity, Machine, MachineEvent } from "../../../../shared/machines.ts";
-import type { SessionSnapshot } from "../../../../shared/protocol.ts";
+import type { HerdrIdentity, Machine, MachineEvent } from "../../../../packages/protocol/machines.ts";
+import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { addressOrigin, type AddressPcError, checkAddressTarget, loadAddressPcToken, openAddressPcForward, pairAddressPc } from "./address-pc.ts";
 import { createServer } from "../../index.ts";
 import { bounded, deferred } from "../../relay/test-helpers.ts";
@@ -253,7 +253,9 @@ it("passes a 401 of one of that PC's routes on, and stays while that PC still ta
   const upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
     const { pathname } = new URL(request.url);
     asked.push(pathname);
-    if (pathname === "/api/session") { checked.resolve(); return Response.json({ snapshot: null }); }
+    // the credential check asks the passive roster, which delivers nothing there
+    if (pathname === "/api/session/passive") { checked.resolve(); return Response.json({ snapshot: null }); }
+    if (pathname === "/api/session") return Response.json({ snapshot: null });
     return Response.json({ error: { code: "unauthorized" } }, { status: 401 });
   } });
   cleanup.push(() => upstream.stop(true));
@@ -264,7 +266,7 @@ it("passes a 401 of one of that PC's routes on, and stays while that PC still ta
   expect((await fetch(`${forward.endpoint.url}/api/machines/x/session`, { headers: auth })).status).toBe(401);
   await bounded(checked.promise);
   expect((await fetch(`${forward.endpoint.url}/api/session`, { headers: auth })).status).toBe(200);
-  expect(asked).toEqual(["/api/machines/x/session", "/api/session", "/api/session"]);
+  expect(asked).toEqual(["/api/machines/x/session", "/api/session/passive", "/api/session"]);
   expect(lost).toEqual([]);
 });
 

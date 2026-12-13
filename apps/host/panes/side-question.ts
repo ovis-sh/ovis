@@ -37,19 +37,20 @@ import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, sep } from "node:path";
-import { AGENT_CATALOG, catalogPlatform } from "../../../shared/agent-catalog.ts";
-import type { ConversationTurn, HerdrPane, SideQuestionAnswer } from "../../../shared/protocol.ts";
+import { AGENT_CATALOG, catalogPlatform } from "../../../packages/protocol/agent-catalog.ts";
+import type { ConversationTurn, HerdrPane, SideQuestionAnswer } from "../../../packages/protocol/protocol.ts";
 import { parseAgyTranscript } from "../agents/agy/agy.ts";
 import { captureAgentCommand, type AgentDetector, type VersionRun } from "./agent-catalog-detect.ts";
 import type { AgyStore } from "../agents/agy/agy-store.ts";
-import type { NativeTranscript } from "./conversation.ts";
-import { badRequest, errorResponse, jsonResponse, readJsonObject, setRequestRoute } from "../platform/http.ts";
+import type { NativeTranscript } from "./transcript-paths.ts";
+import { badRequest, jsonResponse, readJsonObject, setRequestRoute } from "../platform/http.ts";
+import { errorResponse } from "../herdr/worded-errors.ts";
 
 export const SIDE_QUESTION_PATH = "/api/pane/side-question";
 export const SIDE_QUESTION_CLOSE_PATH = "/api/pane/side-question/close";
 export const MAX_QUESTION_CHARS = 4000;
 const MAX_ASKING = 4;
-/** under the 165 s another PC's request is waited for (machine-api.ts slowMachinePath) */
+/** under the 165 s another PC's request is waited for (machine-routing.ts slowMachinePath) */
 const ANSWER_MS = 150_000;
 const OUTPUT_BYTES = 16 * 1024 * 1024;
 const MAX_ANSWER_CHARS = 32_000;

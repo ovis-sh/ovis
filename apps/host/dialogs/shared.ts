@@ -1,9 +1,9 @@
-import { type CardText, type InteractivePrompt, type InteractivePromptOption, type InteractivePromptStep } from "../../../shared/protocol.ts";
-import { type CardTextKey } from "../../../shared/card-text.ts";
+import { type CardText, type InteractivePrompt, type InteractivePromptOption, type InteractivePromptStep } from "../../../packages/protocol/protocol.ts";
+import { type CardTextKey } from "../../../packages/protocol/card-text.ts";
 import { type OpenCodeFormFieldOption, type OpenCodeFormInfo, type OpenCodePermissionDecision, type OpenCodePermissionRequest } from "../agents/opencode/opencode-service.ts";
 import { createHash } from "node:crypto";
 import type { ReaderContext } from "./registry.ts";
-import { pickerPlan, type InteractionPlan } from "./interaction-plan.ts";
+import type { InteractionPlan } from "./interaction-plan.ts";
 import type { PiAskUserForm } from "../agents/pi/pi-ask-bridge.ts";
 import type { NativeSteps } from "./step-navigate.ts";
 import type { RecordRequest } from "./record.ts";
@@ -32,23 +32,6 @@ export function dialogReader(
       return parsed?.responder === id ? parsed : null;
     },
   };
-}
-
-/** Standard arrow-key picker interaction verifying the option label under the cursor before Enter. */
-export function menuPickerInteraction(parse: (screen: string) => ParsedPrompt | null): (parsed: ParsedPrompt) => InteractionPlan {
-  return (parsed) => pickerPlan(
-    parsed, parse,
-    parsed.options.map((_, index) => keySteps([...navigationKeys(index - parsed.selectedIndex), KEY.enter])),
-    (shown, cursor) => shown.options[cursor]?.label,
-  );
-}
-
-/** Picker interaction driven by `parsed.optionSteps`, verifying a label function under the cursor. */
-export function stepsPickerInteraction(
-  parse: (screen: string) => ParsedPrompt | null,
-  label: (shown: ParsedPrompt, cursor: number, toggles: number) => string | undefined = (shown, cursor) => shown.menuLabels[cursor],
-): (parsed: ParsedPrompt) => InteractionPlan {
-  return (parsed) => pickerPlan(parsed, parse, parsed.optionSteps ?? [], label);
 }
 
 export function onePerPass<T>(parse: (screen: string, ctx: ReaderContext) => T): (screen: string, ctx: ReaderContext) => T {
@@ -171,13 +154,13 @@ export type ParsedPrompt = InteractivePrompt & {
   resultText?: string;
   catalogChanged?: true;
   responder: Responder;
-  omoQuestion?: { call: string; index: number };
+  omoQuestion?: { call: string; index: number } | undefined;
   /**
    * An OmO question its call asks alone, and does not wait on: the key OmO files its answer under and its options' labels
    * as OmO keeps them (trimmed, as its ask-user schema does), for an answer sent as data on the pane's control socket (omo-answer.ts).
    */
-  omoData?: { key: string; labels: string[] };
-  nativeSteps?: NativeSteps;
+  omoData?: { key: string; labels: string[] } | undefined;
+  nativeSteps?: NativeSteps | undefined;
   openCodeForm?: {
     formId: string;
     fieldKey: string;
@@ -249,9 +232,9 @@ export type ParsedPrompt = InteractivePrompt & {
   customMenuIndex: number | null;
   rejectWithEscapeIndex: number | null;
   optionSteps?: AnswerStep[][];
-  customSteps?: (text: string, choices?: number[]) => AnswerStep[];
+  customSteps?: ((text: string, choices?: number[]) => AnswerStep[]) | undefined;
   customEditorMatches?: (answer: TypedEditorAnswer, cursor: "editor" | "submit") => boolean;
-  multiSteps?: (choices: number[]) => AnswerStep[];
+  multiSteps?: ((choices: number[]) => AnswerStep[]) | undefined;
   rowKey?: AnswerStep | null;
 };
 
@@ -407,7 +390,7 @@ export type PromptDraft = Omit<InteractivePrompt, "id" | "agent" | "title" | "qu
   question: CardWords;
   body: CardWords | null;
   options: (Omit<InteractivePromptOption, "label" | "description"> & { label: CardWords; description: CardWords | null })[];
-  steps?: (Omit<InteractivePromptStep, "label"> & { label: CardWords })[];
+  steps?: (Omit<InteractivePromptStep, "label"> & { label: CardWords })[] | undefined;
 };
 
 function ownByIndex(words: readonly (CardWords | null)[]): Record<number, CardText> | undefined {
@@ -426,7 +409,7 @@ export function finishPrompt(
   agent: string,
   draft: PromptDraft,
   internal: PromptInternal,
-  hashed: Partial<Pick<InteractivePrompt, "title" | "question" | "body" | "steps" | "can_step_back" | "can_step_next" | "default_option_index" | "default_option_indices" | "default_custom_text">> & { call?: string } = {},
+  hashed: { [K in "title" | "question" | "body" | "steps" | "can_step_back" | "can_step_next" | "default_option_index" | "default_option_indices" | "default_custom_text"]?: InteractivePrompt[K] | undefined } & { call?: string | undefined } = {},
 ): ParsedPrompt {
   const input: Omit<InteractivePrompt, "id" | "agent"> = {
     ...draft,
@@ -726,7 +709,7 @@ export interface OpenCodePromptEntry {
   available: boolean;
   /** the permission requests the latest read listed (null: none read), so an older read finishing later shows none it no longer lists */
   permissions?: OpenCodePermissionRequest[] | null;
-  draft?: OpenCodeFormDraft;
+  draft?: OpenCodeFormDraft | undefined;
   revision: number;
   issued: number;
   applied: number;

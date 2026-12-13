@@ -1,7 +1,7 @@
 /**
  * The PC's side of pairing with a typed code (shared/relay-pair-code.ts, docs/relay.md "Pairing
  * with a typed code"). Minting a code starts a fresh six-digit pairing code, holds the code's
- * nameplate on the relay (relay/pair-room.ts) and answers each device that joins with one CPace
+ * nameplate on the relay (apps/relay/pair-room.ts) and answers each device that joins with one CPace
  * exchange. A device that knew the code gets the pairing offer the QR code shows, with that
  * six-digit code in it, and pairs with it as a scanned QR code does (DeviceStore.pairRelay): the
  * typed code only delivers the offer, it admits nobody.
@@ -13,19 +13,20 @@
  * next device is worked out ahead of time, so the relay cannot time it against a device's arrival.
  */
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { importPublicKey, importSecretKey } from "../../../shared/relay-e2ee.ts";
-import { PairCodeHost, PairCodeProtocolError, PAIR_ATTEMPT_BYTES as ATTEMPT_BYTES, PAIR_CLOSE, PAIR_CODE_TRIES, formatPairCode, randomPairCode, splitPairCode } from "../../../shared/relay-pair-code.ts";
-import { RELAY_PASS_HEADER } from "../../../shared/relay-pass.ts";
-import type { RelayOffer } from "../../../shared/relay-offer.ts";
-import type { AccountPairing } from "../../../shared/protocol.ts";
-import { answerServerChallenge } from "../../../shared/relay-server-proof.ts";
+import { importPublicKey, importSecretKey } from "../../../packages/mux/relay-e2ee.ts";
+import { PairCodeHost, PairCodeProtocolError, PAIR_ATTEMPT_BYTES as ATTEMPT_BYTES, PAIR_CLOSE, PAIR_CODE_TRIES, formatPairCode, randomPairCode, splitPairCode } from "../../../packages/crypto/relay-pair-code.ts";
+import { RELAY_PASS_HEADER } from "../../../packages/protocol/relay-pass.ts";
+import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
+import type { AccountPairing } from "../../../packages/protocol/protocol.ts";
+import { answerServerChallenge } from "../../../packages/crypto/relay-server-proof.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
 import type { RelayIdentity } from "./identity.ts";
+import { socketHandler } from "../platform/socket-handler.ts";
 
 export const PAIR_CODE_ATTEMPT_MS = 20_000;
 const NAMEPLATE_TRIES = 5;
 const REOPEN_MS = 1000;
-/** under the relay's 120 s idle close (relay/core.ts IDLE_MS), so a code nobody tries keeps its nameplate */
+/** under the relay's 120 s idle close (apps/relay/room-wire.ts IDLE_MS), so a code nobody tries keeps its nameplate */
 const KEEPALIVE_MS = 30_000;
 const PAIR_CODE_HOLD_MS = 60_000;
 const KEEPALIVE_PING = '{"type":"ping"}';
@@ -36,13 +37,13 @@ export interface RelayPairCodesOptions {
   readonly relay: string;
   readonly devices: DeviceStore;
   readonly offer: (code: string) => RelayOffer;
-  /** this PC's relay key, which it proves to hold a nameplate (relay/pair-room.ts) */
+  /** this PC's relay key, which it proves to hold a nameplate (apps/relay/pair-room.ts) */
   readonly identity: () => RelayIdentity;
   /** this PC's relay pass, sent in a header on Ovis's relays only */
   readonly pass?: () => string | null;
-  readonly connect?: (url: string, headers?: Record<string, string>) => WebSocket;
+  readonly connect?: ((url: string, headers?: Record<string, string>) => WebSocket) | undefined;
   readonly attemptMs?: number;
-  readonly keepaliveMs?: number;
+  readonly keepaliveMs?: number | undefined;
 }
 
 interface Attempt { id: string; exchange: PairCodeHost; timer: ReturnType<typeof setTimeout> }
@@ -154,7 +155,8 @@ export class RelayPairCodes {
       const socket = connect(this.url(current.nameplate, identity), pass === null ? undefined : { [RELAY_PASS_HEADER]: pass });
       socket.binaryType = "arraybuffer";
       current.socket = socket;
-      socket.addEventListener("message", (event) => {
+      const failed = () => socket.close();
+      socket.addEventListener("message", socketHandler((event: MessageEvent) => {
         if (current.done || current.socket !== socket) return;
         if (typeof event.data === "string") {
           let message: { type?: unknown; attempt?: unknown };
@@ -174,8 +176,8 @@ export class RelayPairCodes {
           return;
         }
         this.answer(current, new Uint8Array(event.data as ArrayBuffer));
-      });
-      socket.addEventListener("close", (event) => {
+      }, failed));
+      socket.addEventListener("close", socketHandler((event: CloseEvent) => {
         if (current.socket === socket) {
           current.socket = null;
           if (current.keepalive) { clearInterval(current.keepalive); current.keepalive = null; }
@@ -186,7 +188,7 @@ export class RelayPairCodes {
         if (current.attempt) this.endAttempt(current);
         if (Date.now() + REOPEN_MS < current.expires) current.reopen = setTimeout(() => { current.reopen = null; if (!current.done) void this.hold(current).then((held) => { if (held !== "held") this.finish(current); }); }, REOPEN_MS);
         else this.finish(current);
-      });
+      }, failed));
     });
   }
 

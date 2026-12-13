@@ -3,13 +3,13 @@
  * that opens later is told of them (machine-pairing-events.ts), until one window marks one seen, which is seen for all.
  */
 import { readFileSync } from "node:fs";
-import type { DevicePairedEvent } from "../../../../shared/protocol.ts";
+import type { DevicePairedEvent } from "../../../../packages/protocol/protocol.ts";
 import type { Access } from "./access.ts";
 import { badRequest, isJsonObject, jsonResponse, setRequestRoute } from "../../platform/http.ts";
 import { sameOrigin } from "./machine-security.ts";
 import { writePrivateState } from "../../platform/private-state.ts";
 
-/** As many as a window shows at once (src/lib/pairedNotices.ts PAIRED_NOTICE_LIMIT). */
+/** As many as a window shows at once (apps/web/src/lib/pairedNotices.ts PAIRED_NOTICE_LIMIT). */
 export const WAITING_JOIN_LIMIT = 3;
 export const WAITING_JOIN_MS = 7 * 24 * 60 * 60 * 1000;
 export const JOIN_SEEN_PATH = "/api/devices/joins/seen";

@@ -5,13 +5,13 @@ import { closeSync, fstatSync, openSync, read as readFd, readSync, realpathSync,
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { ConversationPart, ConversationTurn } from "../../../../shared/protocol.ts";
+import type { ConversationPart, ConversationTurn } from "../../../../packages/protocol/protocol.ts";
 import { readAgyTask, type AgyTaskState } from "./agy-task-ledger.ts";
 import { imageType, MAX_IMAGE_BYTES } from "../common/codex-images.ts";
 import { ConversationReadPending } from "../common/conversation-shared.ts";
 import { readSqliteSnapshot, type SnapshotCache } from "../../platform/sqlite-snapshot.ts";
 import type { AgyPendingStep } from "../../dialogs/agy-record.ts";
-import { FileBusyError, fileTask } from "../../platform/file-pool.ts";
+import { FileBusyError, fileTask, type FileOperation } from "../../platform/file-pool.ts";
 import { type Held, heldOpenPlatform, openHeldDirectory } from "../../platform/held-open.ts";
 import { agyInvokedSkills } from "../../skill-invocations/agy.ts";
 import { skillDocument } from "../common/skill-activity.ts";
@@ -31,7 +31,7 @@ const hash = (value: string): string => createHash("sha256").update(value).diges
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 export class AgyUnavailable extends Error { constructor() { super("Agy history is unavailable"); } }
 interface StepModel { model: string; reasoning_effort: string | null; source: "settings" | "planner" }
-interface Step { index: number; start: number; end: number; type: string; status: string; digest: string; activity?: "working" | "idle"; model?: StepModel; compact?: true }
+interface Step { index: number; start: number; end: number; type: string; status: string; digest: string; activity?: "working" | "idle" | undefined; model?: StepModel | undefined; compact?: true | undefined }
 interface Index { identity: string; size: number; changed: string; scanned: number; prefix: Hash; revision: string; steps: Step[]; visible: Step[]; retired: Set<number> }
 const indexes = new Map<string, Index>();
 const catalogs = new Map<string, { key: string; rows: AgyCatalogRows }>();
@@ -103,9 +103,11 @@ export function agyPendingSteps(path: string): AgyPendingStep[] {
       .map(({ idx, payload }) => ({ idx, payload: payload instanceof Uint8Array ? payload : new Uint8Array() })), cache, undefined, "always");
 }
 
+export type AgyPendingOperation = FileOperation<"agy-pending", { readonly path: string }, AgyPendingStep[]>;
+
 /** `agyPendingSteps` on a file thread, as `agyCatalogOffThread`: it copies the same database. */
 export async function agyPendingStepsOffThread(path: string): Promise<AgyPendingStep[]> {
-  try { return await fileTask<AgyPendingStep[]>({ op: "agy-pending", path }); }
+  try { return await fileTask({ op: "agy-pending", path }); }
   catch (error) { throw error instanceof FileBusyError ? error : new AgyUnavailable(); }
 }
 
@@ -116,13 +118,15 @@ function entry(line: string): Record<string, unknown> {
   return value;
 }
 
+export type AgyCatalogOperation = FileOperation<"agy-catalog", { readonly path: string }, AgyCatalogRows>;
+
 /**
  * `agyCatalog` on a file thread (`file-pool.ts`): copying and opening a long session's catalog takes
  * up to a second, which on the server's thread stalls every request and terminal (#2706).
  */
 export async function agyCatalogOffThread(path: string): Promise<{ indices: Set<number>; stopped: number | null }> {
   let rows: AgyCatalogRows;
-  try { rows = await fileTask<AgyCatalogRows>({ op: "agy-catalog", path }); }
+  try { rows = await fileTask({ op: "agy-catalog", path }); }
   catch (error) { throw error instanceof FileBusyError ? error : new AgyUnavailable(); }
   return { indices: new Set(rows.indices), stopped: rows.stopped };
 }
@@ -597,5 +601,12 @@ export async function agyImage(path: string, ref: string): Promise<{ mediaType: 
     return null;
   } finally {
     dir.close();
+  }
+}
+
+declare module "../../platform/file-pool.ts" {
+  interface FileOperations {
+    "agy-pending": AgyPendingOperation;
+    "agy-catalog": AgyCatalogOperation;
   }
 }

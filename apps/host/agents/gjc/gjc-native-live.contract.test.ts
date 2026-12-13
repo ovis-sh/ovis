@@ -4,8 +4,9 @@ import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 
-import { GJC_NATIVE_DIRECTORY, type GjcNativeBinding } from "../../../../shared/gjc-native.ts";
-import { forgetTranscriptState, transcriptPage } from "../../panes/conversation.ts";
+import { GJC_NATIVE_DIRECTORY, type GjcNativeBinding } from "../../../../packages/protocol/gjc-native.ts";
+import { forgetTranscriptState } from "../../panes/transcript-state.ts";
+import { transcriptPage } from "../../panes/transcript-pages.ts";
 import { herdrRpc, herdrSocketPath, paneRead, workspaceClose, workspaceCreate } from "../../herdr/client.ts";
 import { gjcTranscriptForPane, isGjcProcess } from "./gjc-runtime.ts";
 import { processStartedAt } from "../../platform/process-start.ts";

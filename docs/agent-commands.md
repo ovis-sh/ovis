@@ -11,7 +11,7 @@ For what a user sees, read the [user guide](guide.md#features).
 Everything here rests on three rules. A change that breaks one of them is a bug, whatever it fixes.
 
 1. **The catalog describes forms, not just names.** Each row of `GET /api/pane/commands`
-   ([`SlashCommand`](../shared/protocol.ts)) says how each typed form behaves: bare, with a given
+   ([`SlashCommand`](../packages/protocol/slash-commands.ts)) says how each typed form behaves: bare, with a given
    subcommand, or with any other argument. A form needs nothing (`none`), opens a dialog a reader
    knows (`dialog`, naming the reader), or is not known (`unknown`). Terminal-only commands are
    omitted from the Chat catalog rather than listed as a separate terminal group.
@@ -37,6 +37,25 @@ answer or a connection that never opened types the command; no answer after the 
 (`timeout`) or a 5xx (`command_failed`) is never typed again, and the chat keeps the text. A model
 or agent picked in OpenCode's terminal but not yet sent there is not used by a routed command,
 where the TUI's own Enter would commit it first.
+
+## How Ovis chooses an agent driver
+
+The host resolves the running agent before `AgentController` looks up its
+[driver](../apps/host/agents/). Each driver supplies the launch strategy, command
+handlers, version and transcript readers, model controls, prompt handling and resume
+syntax the agent supports. A custom agent without those capabilities keeps the ordinary
+terminal path. [Pane controls](../apps/host/pane-models/) check the live connection or
+process when a request arrives. An agent name alone cannot authorize a write.
+
+Chat, the CLI and MCP use the [native SDK](native-sessions.md). The browser keeps its
+connection for typing and acknowledgements. A script can open a connection for a single
+submit. Both use [OvisChannel](../packages/sdk/channel.ts) and the
+[same submit frames and receipt rules](../packages/protocol/submit.ts).
+
+In the terminal layer, `InputController` coordinates native writes through the existing
+[input ledger](../apps/host/terminal/input-ledger.ts). Raw terminal keys go directly to
+the terminal and keep their own receipts. Only a submitted command can take an agent's
+data route.
 
 ## Where the rows come from
 
@@ -72,7 +91,7 @@ seconds, which marks it `terminal-required`.
 Some listed commands only work with an argument: their row has forms, none of them `bare`
 (Claude's `/fast`, Codex's `/review`, Hermes' `/new`, cmd's `/model`). Sent without one, the agent
 opens its own picker in the pane, so the send is marked `terminal-required` from the start
-([`commandSendFrom`](../apps/host/panes/prompt.ts)). It still goes to the agent.
+([`commandSendFrom`](../apps/host/panes/command-sends.ts)). It still goes to the agent.
 
 Chat opens **Earlier sessions** for a bare `/resume` and never sends it. An app of 0.5.16 or older
 (the Android 1.0.13 shell bundles one) still sends it as plain text, because it only caught
@@ -83,7 +102,7 @@ The PC types nothing, queues nothing and answers it as `terminal-required`, so t
 session picker never opens under Chat.
 
 Clicking **Open Terminal** on a `terminal-required` outcome opens a terminal
-peek ([`src/lib/terminalPeek.ts`](../src/lib/terminalPeek.ts)) over the chat, in this browser
+peek ([`apps/web/src/lib/terminalPeek.ts`](../apps/web/src/lib/terminalPeek.ts)) over the chat, in this browser
 only: the lens and the address stay Chat, nothing attaches anew and herdr's focus never moves.
 
 Rows marked `agent-hidden` (hidden in the agent's own menu) and `chatPaletteHidden` are left out of
@@ -93,8 +112,8 @@ suggestions only: typed, they still run.
 
 [`apps/host/panes/outcome.ts`](../apps/host/panes/outcome.ts) tracks each command sent from Chat per pane, found in
 the text by the per-agent syntax the composer uses
-([`shared/skill-syntax.ts`](../shared/skill-syntax.ts)). Recording an outcome never delays the
-send. Commands show a chip under their bubble ([`src/lib/outcomeChip.ts`](../src/lib/outcomeChip.ts)).
+([`packages/protocol/skill-syntax.ts`](../packages/protocol/skill-syntax.ts)). Recording an outcome never delays the
+send. Commands show a chip under their bubble ([`apps/web/src/lib/outcomeChip.ts`](../apps/web/src/lib/outcomeChip.ts)).
 
 `result-observed` takes one of these evidence kinds, each tied to this send and seen after it:
 
@@ -112,7 +131,7 @@ the send's window. It is never merged into history, never starts another action,
 from observe-role connections.
 
 A row belongs to the agent session it was sent in (`commandOutcomes` in
-[`apps/host/panes/prompt.ts`](../apps/host/panes/prompt.ts)); once herdr reports another session, terminal or agent
+[`apps/host/panes/command-sends.ts`](../apps/host/panes/command-sends.ts)); once herdr reports another session, terminal or agent
 process in the pane, the row is hidden. Where the session cannot be told apart for sure, the row is
 hidden rather than shown with a wrong result.
 
@@ -143,7 +162,7 @@ Ultracode switch adds `--settings '{"ultracode":true}'` when on and nothing when
 the same text goes as the path of a file holding it
 ([`claude-settings-file.ts`](../apps/host/agents/claude/claude-settings-file.ts)). A resumed session starts with the
 agent's resume flag alone. The bridge checks launch arguments by the dialog's rules in
-`shared/launch-rules.ts`.
+`packages/protocol/launch-rules.ts`.
 
 Codex takes a first message as its own argument after `--`. Every other agent gets it through the
 bridge's pending record (`first_message`), sent once when the agent is ready. Only the page that
@@ -165,7 +184,7 @@ To add a reader:
 2. Add the reader to `apps/host/dialogs/<agent>.ts`, with an interaction plan if it moves a cursor,
    or `kind: "result"` if it recognizes a finished result. Words the card gets from the bridge
    rather than from the screen go in as `own("…")`, with their English key in
-   `shared/card-text.ts` and translations in `src/lib/i18n/composer.*.ts`.
+   `packages/protocol/card-text.ts` and translations in `apps/web/src/lib/i18n/composer.*.ts`.
 3. Switch the form to `dialog` with that reader's id.
 4. Test the reader against its fixtures in the agent's test file.
 
@@ -174,7 +193,7 @@ registry, reader tests, version pins and the no-process rule for sources.
 
 ## Adding an agent
 
-An agent added to `SUPPORTED_AGENT_KINDS` ([`shared/supported-agents.ts`](../shared/supported-agents.ts))
+An agent added to `SUPPORTED_AGENT_KINDS` ([`packages/protocol/supported-agents.ts`](../packages/protocol/supported-agents.ts))
 also gets a command source in `AGENT_SOURCES` when Chat lists its commands, its syntax in
-[`shared/skill-syntax.ts`](../shared/skill-syntax.ts), and a row in the
+[`packages/protocol/skill-syntax.ts`](../packages/protocol/skill-syntax.ts), and a row in the
 [Supported agents](guide.md#supported-agents) table.

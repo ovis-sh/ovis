@@ -11,10 +11,10 @@ Release run succeeds (`pr-merge --unfreeze` when the release is put off).
 1. Open a release PR that bumps `version` in `package.json` and `herdr-plugin.toml`, runs
    `bun scripts/changelog-fold.ts X.Y.Z [YYYY-MM-DD]`, adds the `by @login` credits, and adds the version
    to [release-summaries.json](../release-summaries.json): the lists `new`, `improved` and `fixed` (an
-   empty one left out) in every language of `SUMMARY_LANGUAGES` (`shared/update.ts`), with the same number
+   empty one left out) in every language of `SUMMARY_LANGUAGES` (`packages/protocol/update.ts`), with the same number
    of lines in each, or the tests and the Release run fail. A fragment merged later is moved into the
    version by hand. Do what `scripts/release-guards.ts` asks: raise `REMOTE_BUNDLE_VERSION` in
-   `shared/machines.ts`, or deploy the telemetry Worker ([telemetry/README.md](../telemetry/README.md#deploy))
+   `packages/protocol/machines.ts`, or deploy the telemetry Worker ([apps/telemetry/README.md](../apps/telemetry/README.md#deploy))
    and commit what `bun scripts/release-guards.ts --worker-deployed` writes. A contract change first runs
    the oldest phone client against it ([The phone app's client](#the-phone-apps-client)).
 2. Merge it after CI passes. After a change to the desktop app's macOS packaging, run
@@ -68,6 +68,18 @@ The Release run deploys `app.ovis.sh` from the tag. To set it up again:
 
 Desktop builds are signed once the repository variables `DESKTOP_MAC_SIGN` (with the `MAC_*` secrets) and
 `DESKTOP_WIN_SIGN` (with `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`) are `true`.
+
+The scheduled nightly beta (`beta.yml`) runs only while the repository variable `BETA_NIGHTLY` is `on`.
+Unset means off. Turn it on with `gh variable set BETA_NIGHTLY --body on` and off with
+`gh variable delete BETA_NIGHTLY`; a run started by hand works either way, so the workflow itself stays enabled.
+
+### Comparing relay Worker builds
+
+The relay deploy job builds the current `apps/relay` sources one directory below the checkout root. Wrangler writes paths from the config to shared code and dependencies into its JavaScript and source map. Keeping that depth makes the upload reproducible across the app move. To run the same build without credentials or a deploy, use an absolute output directory:
+
+```sh
+bun scripts/with-relay-build-layout.ts bunx wrangler@4.156.0 deploy --dry-run --outdir /tmp/ovis-relay-dist
+```
 
 ## The phone app's client
 

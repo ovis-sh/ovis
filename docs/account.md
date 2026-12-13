@@ -5,8 +5,8 @@ the account. The account sign-in is the gate. **Settings → PCs & devices → M
 the account's devices. **Disconnect** removes a device's account key from all of them.
 
 This page is the contract between the PC (`apps/host/account/`), the apps and the account service. The
-shared code is [`shared/account-records.ts`](../shared/account-records.ts); tests use the in-memory
-service in [`shared/account-service-fake.ts`](../shared/account-service-fake.ts). The steps for people
+shared code is [`packages/crypto/account-records.ts`](../packages/crypto/account-records.ts); tests use the in-memory
+service in [`packages/mux/account-service-fake.ts`](../packages/mux/account-service-fake.ts). The steps for people
 are in [the guide](guide.md#through-an-account).
 
 Nothing here changes how a device signs in to a PC: `AUTH` (`device-key`) and the mux frames stay as
@@ -71,6 +71,18 @@ stop letting it in.
 A PC joins the account with one press of **Add this PC to my account** on its own page, while that
 page is signed in to the account. The PC proves its relay key to the account service, the service
 lists it, and the account's devices open it from then on. From a terminal, `ovis add` does the same.
+
+**Add to this PC** next to another PC of the account in the sidebar lets this PC open that one, and
+the sidebar's automatic add takes the same path. This PC makes a key for it, its page posts an
+admission for that key under the account's sign-in, and this PC proves its own relay identity to the
+other PC (`pair-intent-pc-vouched` with `pair-pc-proof`). The other PC lets it in with nothing to
+approve, as it lets in a device of the account, once it has an eligible driving member of the account,
+the admission is fresh, and the account still lists the other PC itself. The admission and the proof
+stand in for an approval: no device is asked. The source PC's name on that row is the one it gives
+itself. It joins as a device that only watches ([remote-pcs.md](remote-pcs.md)) and stays the
+account's: it goes when the account stops listing that PC or its link to the account is cleared (a move
+to another account carries it along, as it carries the PC's other rows), and Revoke, Revoke all and a removed key there
+keep it out as they keep out any device.
 
 ### Adding a PC over SSH
 
@@ -196,7 +208,7 @@ service no longer rings when a device signs in.
 The app keeps, per account, a record of the PCs it has opened: by PC relay key, with `since`, `last`
 and `how` (`paired`, `added`, `ssh`, `window` or `none`). It lives in the browser's storage under
 `ovis:seen-pcs:<account>` (the newest 256 PCs) and survives sign-out. The code is
-[`src/lib/account/seenPcs.ts`](../src/lib/account/seenPcs.ts). This history is for display: deleting it
+[`apps/web/src/lib/account/seenPcs.ts`](../apps/web/src/lib/account/seenPcs.ts). This history is for display: deleting it
 does not make an account key new to a PC.
 
 ### What decides how a PC opens
@@ -234,6 +246,6 @@ key's rule.
 
 ## Code
 
-- [`shared/account-records.ts`](../shared/account-records.ts): record types, signing and verification.
-- [`shared/account-service-fake.ts`](../shared/account-service-fake.ts): the account service in memory,
+- [`packages/crypto/account-records.ts`](../packages/crypto/account-records.ts): record types, signing and verification.
+- [`packages/mux/account-service-fake.ts`](../packages/mux/account-service-fake.ts): the account service in memory,
   for tests.

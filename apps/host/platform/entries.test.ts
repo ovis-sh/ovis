@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assetsRoot, COMPILED, ENTRIES, entryCommand, ROOT, serverRoot, threadEntry, type EntryName } from "./entries.ts";
 import { launcherAction } from "../herdr-host/windows-herdr-start.ts";
-import { withTempDir } from "../../../shared/fs-test-helpers.ts";
+import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
 
 const root = join(import.meta.dir, "../../..");
 
@@ -130,7 +130,7 @@ describe("server entries", () => {
   });
 
   it("serves every entry the installers, bundles and Windows task name", () => {
-    expect(Object.keys(ENTRIES).sort()).toEqual(["approval-hook", "askpass", "launch-plan", "machine", "managed", "plugin", "remote", "serve", "supervisor", "tui", "windows-launch"]);
+    expect(Object.keys(ENTRIES).sort()).toEqual(["approval-hook", "askpass", "codex-shell", "codex-view", "core-free", "launch-plan", "machine", "managed", "plugin", "remote", "serve", "supervisor", "tui", "windows-launch"]);
   });
 
   it("roots the server in its checkout from source and in the binary's folder when compiled", () => {

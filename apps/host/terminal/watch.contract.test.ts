@@ -2,10 +2,11 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ServerMessage } from "../../../shared/protocol.ts";
+import type { ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { ownProcesses } from "../../../scripts/own-processes.ts";
 import { herdrRpc, sessionSnapshot } from "../herdr/client.ts";
 import { createServer, type ServerInstance } from "../index.ts";
+import { closeTestWorkspaces } from "../../../scripts/test-herdr.ts";
 
 async function until(predicate: () => boolean, label: string, ms = 10_000): Promise<void> {
   const deadline = Date.now() + ms;
@@ -95,8 +96,10 @@ describe("WebSocket read-only live watch", () => {
       await Promise.all([...sockets].map((socket) => socket.close()));
     } finally {
       await bridge?.stop();
-      if (workspaceId) await herdrRpc("workspace.close", { workspace_id: workspaceId }).catch(() => undefined);
-      rmSync(stateDir, { recursive: true, force: true });
+      try { await closeTestWorkspaces([workspaceId]); }
+      finally {
+        rmSync(stateDir, { recursive: true, force: true });
+      }
     }
   });
 

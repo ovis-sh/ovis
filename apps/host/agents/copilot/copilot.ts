@@ -1,4 +1,4 @@
-import type { ConversationPart, ConversationTurn } from "../../../../shared/protocol.ts";
+import type { ConversationPart, ConversationTurn } from "../../../../packages/protocol/protocol.ts";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, readSync } from "node:fs";
 import { imageType, inlineImageType, MAX_IMAGE_BYTES } from "../common/codex-images.ts";
@@ -168,7 +168,7 @@ export function copilotSetAside(line: string): string {
 
 export function parseCopilotTranscript(jsonl: string, maxTurns = MAX_TURNS, baseOffset?: number): ConversationTurn[] {
   const turns: ConversationTurn[] = [];
-  const pending = new Map<string, { part: Extract<ConversationPart, { kind: "tool" }>; requestAt?: number; request?: string }>();
+  const pending = new Map<string, { part: Extract<ConversationPart, { kind: "tool" }>; requestAt?: number | undefined; request?: string | undefined }>();
   const completionTools = new Map<string, string>();
   let finished = false;
   let completion: string | null = null;

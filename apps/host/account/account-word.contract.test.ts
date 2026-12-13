@@ -1,11 +1,11 @@
 /**
- * The account's word (docs/account.md, "The account's word"): while a code made to put a PC in an account lives, a
+ * The account's word (docs/relay.md, "Who gets in"): while a code made to put a PC in an account lives, a
  * link passes only when the account service holds that account's admission for the link's key at this PC. No test
  * sleeps: the clock the waits are counted on is moved by hand, the test account service's calls are counted or held,
  * and every wait is for the event its line names, bounded.
  */
 import { afterEach, expect, setSystemTime, test } from "bun:test";
-import { decodeOffer } from "../../../shared/relay-offer.ts";
+import { decodeOffer } from "../../../packages/mux/relay-offer.ts";
 import { PAIRING_LINK_MS } from "../services/access/devices.ts";
 import { bounded, TestClock } from "../relay/test-helpers.ts";
 import { VOUCH_READ_GAP_MS, VOUCH_READ_MS } from "./mailbox.ts";

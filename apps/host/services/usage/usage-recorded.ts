@@ -4,8 +4,8 @@
  * store is only read. A tool that keeps no record of the limits gives no account here: an account only it is signed
  * in to is then one this server cannot show.
  */
-import type { ProviderUsage, UsageProviderId, UsageRecorded, UsageRecorder, UsageWindow } from "../../../../shared/protocol.ts";
-import type { UsageContext } from "./usage.ts";
+import type { ProviderUsage, UsageProviderId, UsageRecorded, UsageRecorder, UsageWindow } from "../../../../packages/protocol/protocol.ts";
+import type { UsageContext } from "./usage-read.ts";
 
 export type RecordedContext = Pick<UsageContext, "home" | "env" | "platform" | "now">;
 

@@ -2,10 +2,10 @@ import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ClientMessage, ConversationResponse, ServerMessage } from "../../../shared/protocol.ts";
+import type { ClientMessage, ConversationResponse, ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { ConversationMonitor } from "./conversation-monitor.ts";
 import { publishConversationDelta } from "../agents/common/conversation-delta.ts";
-import { forgetTranscriptState } from "./conversation.ts";
+import { forgetTranscriptState } from "./transcript-state.ts";
 import { createServer } from "../index.ts";
 import { herdrRpc, sessionSnapshot, workspaceClose, workspaceCreate } from "../herdr/client.ts";
 

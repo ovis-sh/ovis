@@ -1,4 +1,4 @@
-import type { HerdrPane, SessionSnapshot } from "../../../../shared/protocol.ts";
+import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { sessionSnapshot } from "../../herdr/client.ts";
 import { opencodeSessionId } from "./opencode.ts";
 import type { OpenCodePromptEntry } from "../../dialogs/shared.ts";
@@ -57,5 +57,5 @@ export class OpenCodePromptState {
   }
 
   forget(paneId: string): void { this.entries.delete(paneId); }
-  clear(): void { this.entries.clear(); }
+  clear(): void { this.entries.clear(); this.latestSnapshot = null; this.snapshotApplied = ++this.snapshotIssued; }
 }

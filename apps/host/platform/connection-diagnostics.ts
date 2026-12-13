@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { DeviceRole } from "../../../shared/access.ts";
-import type { SessionError } from "../../../shared/relay-mux.ts";
-import type { ClearReason } from "../account/pc-binding.ts";
+import type { DeviceRole } from "../../../packages/protocol/access.ts";
+import type { SessionError } from "../../../packages/mux/relay-mux.ts";
+
+/** `unlisted`: a PC bound on the account service's word that the account stopped listing (one press, docs/account.md) */
+export type ClearReason = "revoke_all" | "identity_reset" | "unlisted";
 
 type AccessEvent =
   | { event: "relay.session.accepted"; origin: "local-pairing" | "account"; role: DeviceRole; device_no: number | null }
@@ -32,10 +34,10 @@ export function transportFailureCode(code: string): TransportCode | null {
 interface Fields {
   /** A code-owned operation name, never a URL, pane ID, target, or error message. */
   operation: string;
-  request_id?: string;
+  request_id?: string | undefined;
   machine_id?: string;
   elapsed_ms?: number;
-  connect_ms?: number;
+  connect_ms?: number | undefined;
   timeout_ms?: number;
   pending?: number;
   phase?: "connect" | "response";

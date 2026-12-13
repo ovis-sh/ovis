@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fc } from "../../../../shared/property.test-helpers.ts";
-import { forgetTranscriptState, transcriptPage } from "../../panes/conversation.ts";
+import { fc } from "../../../../packages/protocol/property.test-helpers.ts";
+import { forgetTranscriptState } from "../../panes/transcript-state.ts";
+import { transcriptPage } from "../../panes/transcript-pages.ts";
 
 test("padding a Copilot turn with interned assets cannot split its prompt from its tool output (#2483)", () => {
   const root = process.env["TMPDIR"];

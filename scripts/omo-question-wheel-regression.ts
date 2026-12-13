@@ -1,4 +1,3 @@
-import "./test-herdr.ts";
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,13 +8,16 @@ import { createServer } from "../apps/host/index.ts";
 import { UsageService } from "../apps/host/services/usage/usage.ts";
 import { herdrRpc, paneScrollInfo, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
 import { omoSessionFolder } from "../apps/host/agents/omo/omo.ts";
-import { KEY_BAR_FULL_ITEMS } from "../src/lib/keyBar.ts";
-import { FLING_STOPPED_MS } from "../src/lib/touchFling.ts";
+import { KEY_BAR_FULL_ITEMS } from "../apps/web/src/lib/keyBar.ts";
+import { FLING_STOPPED_MS } from "../apps/web/src/lib/touchFling.ts";
 import { chromePath } from "./chrome-path.ts";
 import { unlessGone } from "./response-gone.ts";
 import { shownRows } from "./shown-rows.ts";
-import type { ServerMessage, SessionSnapshot } from "../shared/protocol.ts";
+import type { ServerMessage, SessionSnapshot } from "../packages/protocol/protocol.ts";
+import { ensureBuiltClient, runClientDir } from "./built-client.ts";
 
+await ensureBuiltClient("omo-question-wheel-regression");
+await import("./test-herdr.ts");
 const state = mkdtempSync(join(tmpdir(), "omo-question-wheel-"));
 const evidence = process.env["CHECK_BROWSER_EVIDENCE_DIR"] || state;
 mkdirSync(evidence, { recursive: true });
@@ -79,7 +81,7 @@ process.stdout.write(Array.from({ length: 400 }, (_, n) => "history " + n + "\\r
     await ready;
     fixtures.push({ pane, omo, log, transcript });
   }
-  server = createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: join(state, "server"),
+  server = createServer({ distDir: runClientDir(), port: 0, hostname: "127.0.0.1", token: "", stateDir: join(state, "server"),
     tailscaleOwner: null, usage: new UsageService(undefined, []) });
   browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-US", hasTouch: true });

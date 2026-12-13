@@ -6,7 +6,7 @@
  * `legacy` once (T50) and keep their creation order among themselves; a row with no origin, or a tie, has no age and
  * so no authority over another row (T19). Read only while OVIS_ACCOUNT_OPENS_ALL is on.
  */
-import { AccountSnapshotError, parseAdmissionOrigin, type AdmissionFrom, type AdmissionHow, type AdmissionOrigin } from "../../../shared/account-snapshot.ts";
+import { AccountSnapshotError, parseAdmissionOrigin, type AdmissionFrom, type AdmissionHow, type AdmissionOrigin } from "../../../packages/protocol/account-snapshot.ts";
 
 /** This PC's account state (P12, server/account/pc-binding.ts), which holds `next_admit`. */
 export const ADMISSION_FILE = "account-pc.json";
@@ -59,13 +59,6 @@ export function compareAdmissionPositions(a: AdmissionPosition | null, b: Admiss
 export function compareAdmission(a: AdmissionRow, b: AdmissionRow): "older" | "newer" | null {
   return a.id === b.id ? null : compareAdmissionPositions(admissionPosition(a), admissionPosition(b));
 }
-
-/** What a remote caller may act on: its own row, and the rows that joined this PC after it (T19 in 2d). */
-export function remoteReach(caller: AdmissionRow, target: AdmissionRow): boolean {
-  if (caller.id === target.id) return true;
-  return compareAdmission(caller, target) === "older";
-}
-
 
 /** The stamp of a row that existed before the upgrade (T50): older than every later admission here. */
 export function legacyOrigin(createdAt: string): RowOrigin {
