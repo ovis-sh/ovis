@@ -35,8 +35,10 @@ export function observePaneSessions(machines: readonly Roster[], readAfter?: num
   for (const { id, snapshot } of machines) {
     if (snapshot === null) continue;
     const move = moving.get(id);
-    if (move) {
-      if (readAfter === undefined || readAfter < move.event) continue;
+    // A pushed roster can replace a pane's command list immediately. Only a read
+    // started after the move confirms that conversation prefetch is safe again.
+    if (move && readAfter !== undefined) {
+      if (readAfter < move.event) continue;
       moving.delete(id);
     }
     const panes = new Map<string, Scope>();
@@ -59,7 +61,9 @@ export function paneCommandScope(paneId: string, machineId: string): string {
 export function sessionNow(key: string): string | undefined {
   const split = key.indexOf("\u0000");
   const id = key.slice(0, split);
-  return paneScopesMoving(id) ?? scopes.get(id)?.get(key.slice(split + 1))?.session;
+  const session = scopes.get(id)?.get(key.slice(split + 1))?.session;
+  const move = paneScopesMoving(id);
+  return move === undefined ? session : `${move}\u0000${session ?? ""}`;
 }
 
 export function namesSession(paneId: string, machineId: string): boolean {

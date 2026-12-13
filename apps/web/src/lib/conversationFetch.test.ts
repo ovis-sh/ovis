@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 
-import { ApiError, CONVERSATION_ANSWER_MAX_BYTES, CONVERSATION_ANSWERS_BYTES, CONVERSATION_ANSWERS_KEPT, fetchPaneConversation, fetchPaneTranscript, conversationAnswerBytes, observePaneSessions, paneCommandScope, paneSessionEvents, paneSessionsMoving, peekPaneConversation, pinPaneConversation, prefetchPaneConversation, PRESS_READ_MS, unpinPaneConversation } from "./api.ts";
+import { ApiError } from "@ovis/sdk/host";
+import { CONVERSATION_ANSWER_MAX_BYTES, CONVERSATION_ANSWERS_BYTES, CONVERSATION_ANSWERS_KEPT, fetchPaneConversation, fetchPaneTranscript, conversationAnswerBytes, paneSessionsMoving, peekPaneConversation, pinPaneConversation, prefetchPaneConversation, PRESS_READ_MS, unpinPaneConversation } from "./api.ts";
+import { observePaneSessions, paneCommandScope, paneSessionEvents } from "./liveSessions.ts";
 import { ConversationRefresh } from "./conversationRefresh.ts";
 import { withChatReadDeadline } from "./chatReadDeadline.ts";
 import { forgetWaitingSends, settleWaitingSends, waitingBaseline, waitingKey } from "./sentWaiting.ts";
@@ -391,27 +393,34 @@ describe("conversation read started by a press", () => {
     expect(sent).toHaveLength(1);
   });
 
-  it("keeps a PC's panes unknown after its event until a roster read after it, not one read before it", async () => {
+  it("updates the visible session on pushes but waits for a post-move poll before prefetching", async () => {
     let history = "session-a";
     const sent: string[] = [];
     globalThis.fetch = (async (url: string) => {
       sent.push(url);
       return Response.json({ source: "claude-transcript", history_id: history, cursor: null, turns: [] }, { headers: { etag: `"${history}"` } });
     }) as typeof fetch;
-    const roster = (value: string, readAfter: number) => observePaneSessions([{ id: "local", snapshot: { panes: [{ pane_id: "press:stale", agent: "claude", agent_session: { agent: "claude", kind: "id", source: "herdr:claude", value } }] } }], readAfter);
+    const roster = (value: string, readAfter?: number) => observePaneSessions([{ id: "local", snapshot: { panes: [{ pane_id: "press:stale", agent: "claude", agent_session: { agent: "claude", kind: "id", source: "herdr:claude", value } }] } }], readAfter);
     roster("a", paneSessionEvents());
     prefetchPaneConversation("press:stale", "local", 10);
     await heldPast("press:stale");
     const polled = paneSessionEvents();
     history = "session-b";
     paneSessionsMoving("local");
+    roster("b");
     roster("a", polled);
+    prefetchPaneConversation("press:stale", "local", 10);
+    expect(sent).toHaveLength(1);
     expect(peekPaneConversation("press:stale", "local", 10)).toBeUndefined();
     expect((await mount("press:stale")).read.history_id).toBe("session-b");
-    roster("b", paneSessionEvents());
+    expect(peekPaneConversation("press:stale", "local", 10)?.history_id).toBe("session-b");
+    history = "session-c";
+    roster("c");
+    expect(peekPaneConversation("press:stale", "local", 10)).toBeUndefined();
+    roster("c", paneSessionEvents());
     const read = await fetchPaneConversation("press:stale", "local", { prompts: 10 });
     expect(peekPaneConversation("press:stale", "local", 10)).toBe(read);
-    expect(read.history_id).toBe("session-b");
+    expect(read.history_id).toBe("session-c");
   });
 
   it("keeps an old press read that answers last out of the cache a newer read filled", async () => {
