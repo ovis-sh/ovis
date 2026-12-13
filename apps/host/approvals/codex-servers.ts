@@ -5,7 +5,8 @@
 import { mkdtempSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { parseVersion } from "../../../packages/protocol/agent-catalog.ts";
+import { meetsMinVersion, parseVersion } from "../../../packages/protocol/agent-catalog.ts";
+import { codexArgsAt } from "../agents/codex/codex-executable.ts";
 import type { ApprovalHub } from "./hub.ts";
 import { CONNECT_MS, LAUNCH_PREFIX, launcherScript, PLAIN_PATH, privateFolder, serverArgs, serverSocket, SOCKET_LOOK_MS, SOCKET_NAME, supportsCodexServer, tellOutside, type TurnEnd } from "./codex-server-wire.ts";
 import { Connection, instances, type Done } from "./codex.ts";
@@ -38,6 +39,8 @@ export class CodexServers {
       tellOutside(parseVersion(version) ?? version);
       return null;
     }
+    // Verified with a second client beside the real --remote resume TUI on 0.175.0 and 0.177.3.
+    if (args?.[0] === "resume" && !meetsMinVersion(parseVersion(version)!, "0.175.0")) return null;
     const split = serverArgs(args ?? []);
     if (split === null) return null;
     // the pane runs the launcher by its path: a folder another account may rename entries in is no place for it. The
@@ -101,25 +104,29 @@ export class CodexServers {
     return this.panes.has(paneId);
   }
 
-  /** The connection to the server of this launch, where `argv` is its TUI's: not just the launch's reusable pane id. */
-  private launchOf(paneId: string, argv: readonly string[]): Connection | null {
+  /** Match the socket the launcher puts first, never a --remote inside a prompt. */
+  private launchOf(paneId: string, argv: readonly string[]): Served | null {
     const served = this.panes.get(paneId);
-    const connection = served?.connection;
-    if (!served || !connection || connection.closed || !argv.some((arg, i) =>
-      arg === "--remote" && argv[i + 1] === `unix://${join(served.dir, SOCKET_NAME)}`)) return null;
-    return connection;
+    const at = codexArgsAt(argv);
+    return served && at !== null && argv[at] === "--remote" && argv[at + 1] === `unix://${join(served.dir, SOCKET_NAME)}` ? served : null;
   }
 
-  /** The conversations of this launch's server (Connection.conversations), where `argv` is its TUI's; else null. */
+  /** A managed TUI waiting for its connection, or one that lost it, cannot be identified by the
+   * original resume id. Only an unrelated TUI may fall through to ordinary transcript discovery. */
   async conversations(paneId: string, argv: readonly string[]): Promise<{ threadId: string; path: string | null; running: boolean }[] | "unknown" | null> {
-    return await this.launchOf(paneId, argv)?.conversations() ?? null;
+    const launch = this.launchOf(paneId, argv);
+    if (!launch) return null;
+    const connection = launch.connection;
+    if (!connection || connection.closed) return "unknown";
+    const threads = await connection.conversations();
+    return this.panes.get(paneId) === launch && launch.connection === connection && !connection.closed ? threads : "unknown";
   }
 
   /** A call bound to this launch, not just its reusable pane id. */
   steerTarget(paneId: string, argv: readonly string[]) {
-    const connection = this.launchOf(paneId, argv);
+    const connection = this.launchOf(paneId, argv)?.connection;
     const threadId = connection?.status()?.threadId;
-    if (!connection || !threadId) return null;
+    if (!connection || connection.closed || !threadId) return null;
     return { threadId, send: (input: string, clientId: string, checkPane: () => Promise<void>, writing: () => void) => connection.steer(threadId, input, clientId, checkPane, writing) };
   }
 

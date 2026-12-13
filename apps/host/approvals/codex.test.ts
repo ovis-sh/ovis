@@ -209,6 +209,27 @@ describe("which launches run on their own server", () => {
     expect(serverArgs(["-c"])).toBeNull();
   });
 
+  it("uses a private server for an exact Earlier sessions resume, without forwarding the selection to the server", async () => {
+    const hub = new ApprovalHub(join(root(), "h"), []);
+    const servers = new CodexServers(hub, { tmp: root() });
+    cleanups.push(() => { servers.stop(); hub.stop(); });
+    const resume = ["resume", MAIN];
+    for (const args of [["resume"], ["resume", "--last"], ["resume", "name"], [...resume, "prompt"], ["resume", "--all", MAIN]]) {
+      expect(servers.launch("w1:p1", args, "0.177.3")).toBeNull();
+    }
+    expect(servers.launch("w1:p1", resume, "0.174.0")).toBeNull();
+    const program = servers.launch("w1:p1", resume, "0.177.3");
+    expect(program).not.toBeNull();
+    const script = readFileSync(program!, "utf8");
+    expect(script).toContain(`codex 'app-server' --listen "unix://$socket"`);
+    expect(script).toContain(`codex --remote "unix://$socket" 'resume' '${MAIN}'`);
+    expect(script).toContain(`exec codex 'resume' '${MAIN}'`);
+    const args = ["codex", "--remote", `unix://${join(dirname(program!), "codex.sock")}`, ...resume];
+    expect(await servers.conversations("w1:p1", args)).toBe("unknown");
+    expect(await servers.conversations("w1:p1", ["codex", ...resume])).toBeNull();
+    expect(await servers.conversations("w1:p1", ["codex", "--", ...args])).toBeNull();
+  });
+
   it("writes a launcher of this account only for a measured version, and none otherwise", () => {
     const hub = new ApprovalHub(join(root(), "h"), []);
     const servers = new CodexServers(hub, { tmp: root() });
@@ -455,7 +476,7 @@ describe("Ovis on the pane's Codex server", () => {
     await codex.connected;
   });
 
-  function launched(version = "0.171.0", loaded: string[] = [], threads: Record<string, Message | (() => Message)> = {}) {
+  function launched(version = "0.171.0", loaded: string[] = [], threads: Record<string, Message | (() => Message)> = {}, resume?: string) {
     const waiting: (() => void)[] = [];
     const settling: (() => void)[] = [];
     const failures: (string | null)[] = [];
@@ -463,7 +484,8 @@ describe("Ovis on the pane's Codex server", () => {
       onTurn: (_pane, _kind, event) => { if ("failed" in event && event.failed) failures.push(event.prompt); } });
     const servers = new CodexServers(hub, { tmp: root() });
     cleanups.push(() => { servers.stop(); hub.stop(); });
-    const program = servers.launch("w1:p1", ["--model", "m"], "0.171.0")!;
+    const program = resume ? servers.launch("w1:p1", ["resume", resume], version) : servers.launch("w1:p1", ["--model", "m"], "0.171.0");
+    if (program === null) throw new Error("expected a managed Codex launch");
     const codex = codexServer(program, version, loaded, threads);
     const held = () => new Promise<void>((resolve) => waiting.push(resolve));
     const settled = () => new Promise<void>((resolve) => settling.push(resolve));
@@ -1158,7 +1180,7 @@ describe("Ovis on the pane's Codex server", () => {
     const NEW = "01a2196f-f948-7c51-9c2d-9790944fe6d6";
 
     type Reads = (recorded: { read: Record<string, Message> }, loaded: string[]) => Record<string, Message | (() => Message)>;
-    function pane(at: "afterFirstAnswer" | "afterNew", screen: string, { reads, version = "0.171.0" }: { reads?: Reads; version?: keyof typeof RECORDINGS } = {}) {
+    function pane(at: "afterFirstAnswer" | "afterNew", screen: string, { reads, version = "0.171.0", resume }: { resume?: string; reads?: Reads; version?: keyof typeof RECORDINGS } = {}) {
       const home = join(root(), "codex");
       const recorded = JSON.parse(RECORDINGS[version].text.replaceAll("<codex-home>", home).replaceAll("<cwd>", dirname(home))) as
         { loaded: Record<"afterFirstAnswer" | "afterNew", { data: string[] }>; read: Record<string, Message>; rollout: Message[] };
@@ -1166,8 +1188,8 @@ describe("Ovis on the pane's Codex server", () => {
       mkdirSync(dirname(first), { recursive: true });
       writeFileSync(first, recorded.rollout.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
       const loaded = [...recorded.loaded[at].data];
-      const { codex, program } = launched(version, loaded, reads?.(recorded, loaded) ?? recorded.read);
-      const tui = { pid: 2147483647, name: "codex", argv: ["/usr/bin/codex", "--remote", `unix://${join(dirname(program), "codex.sock")}`] };
+      const { codex, program, servers } = launched(version, loaded, reads?.(recorded, loaded) ?? recorded.read, resume);
+      const tui = { pid: 2147483647, name: "codex", argv: ["/usr/bin/codex", "--remote", `unix://${join(dirname(program), "codex.sock")}`, ...(resume ? ["resume", resume] : [])] };
       const spies = [
         spyOn(herdr, "agentGet").mockResolvedValue({ pane_id: "w1:p1", agent: "codex", cwd: dirname(home) } as Awaited<ReturnType<typeof herdr.agentGet>>),
         spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: "w1:p1", foreground_processes: [tui] }),
@@ -1180,8 +1202,32 @@ describe("Ovis on the pane's Codex server", () => {
         await codex.next((message) => message["method"] === "thread/resume");
         return await rollout.codexTranscriptPath("w1:p1", dirname(home), home, undefined, false, false, proofs);
       };
-      return { first, home, proofs, lookup, codex, recorded };
+      return { first, home, proofs, lookup, codex, recorded, servers, tui };
     }
+
+    it("discards a native conversation read completed after the pane was reused", async () => {
+      const { servers, tui, lookup } = pane("afterFirstAnswer", "", { version: "0.177.3", resume: FIRST });
+      await lookup();
+      const connection = servers.connection("w1:p1")!;
+      const late = Promise.withResolvers<Awaited<ReturnType<typeof connection.conversations>>>();
+      const reading = spyOn(connection, "conversations").mockReturnValue(late.promise);
+      try {
+        const result = servers.conversations("w1:p1", tui.argv);
+        expect(reading).toHaveBeenCalledTimes(1);
+        servers.forget("w1:p1");
+        late.resolve([{ threadId: FIRST, path: null, running: false }]);
+        expect(await result).toBe("unknown");
+      } finally { reading.mockRestore(); }
+    });
+
+    it("uses the live native thread after a resume, even when the launch id is stale and the screen is blank", async () => {
+      const { first, lookup, servers, tui, codex } = pane("afterFirstAnswer", "", { version: "0.177.3", resume: NEW });
+      expect(await lookup()).toEqual({ path: first, how: "served" });
+      expect(herdr.paneRead).not.toHaveBeenCalled();
+      codex.drop();
+      await codex.closed;
+      expect(await servers.conversations("w1:p1", tui.argv)).toBe("unknown");
+    });
 
     it.each(["0.171.0", "0.177.3"] as const)("reads the one Codex %s holds, with no screen or folder evidence, and proves its file", async (version) => {
       const { first, home, proofs, lookup } = pane("afterFirstAnswer", "\u203a Ask Codex to do anything", { version });

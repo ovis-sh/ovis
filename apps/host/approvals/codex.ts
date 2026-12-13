@@ -23,7 +23,8 @@
  *
  * Whatever is not sure goes the old way, the plain TUI and the screen reader: a Codex version not measured, arguments
  * the launcher does not know, a server that does not come up (the launcher then starts plain `codex`), a connection
- * that fails or ends, and a request this file does not take.
+ * that fails or ends, and a request this file does not take. Chat keeps a managed socket with no reply unresolved
+ * rather than identifying its thread from a stale launch argument.
  */
 import type { PaneContext } from "../../../packages/protocol/protocol.ts";
 import { askOf, tokenContext, type CodexAsk, type ServedStatus, type ServedThreadSettings } from "./codex-status.ts";
@@ -791,8 +792,7 @@ export function servedStatus(paneId: string): ServedStatus | null {
 
 /**
  * The conversations the Codex server Ovis started in `paneId` holds for the TUI whose command line is `argv`
- * (Connection.conversations): `unknown` where it did not tell, null where Ovis has no connection to it, or `argv` is
- * not that launch's TUI.
+ * (Connection.conversations): `unknown` while the managed launch cannot answer, null for a TUI outside that launch.
  */
 export async function servedConversations(paneId: string, argv: readonly string[]): Promise<{ threadId: string; path: string | null; running: boolean }[] | "unknown" | null> {
   for (const servers of instances) {

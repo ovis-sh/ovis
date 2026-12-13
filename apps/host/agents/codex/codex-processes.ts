@@ -268,8 +268,8 @@ export async function ownServerRollout(codexProcesses: readonly { pid: number; a
  * The conversations the Codex server Ovis started beside a pane's one TUI holds for it, as that server says
  * (approvals/codex.ts servedConversations): only that TUI is on it, so none is another pane's. `only` for the one it
  * holds, written in `home` under its own name, with the identity of its file; `among` for the written ones of `home`
- * when it holds more (a /new, a /resume of a thread still loaded), none written yet, or it did not tell. null where Ovis
- * has no connection to such a server: the lookup goes on as before.
+ * when it holds more (a /new, a /resume of a thread still loaded), none written yet, or it did not tell. null outside a
+ * managed launch, where the lookup goes on as before.
  */
 export async function servedRollouts(paneId: string, codexProcesses: readonly { argv?: string[] }[], home: string): Promise<{ only: { path: string; identity: string } } | { among: string[]; running?: true } | null> {
   if (codexProcesses.length !== 1) return null;

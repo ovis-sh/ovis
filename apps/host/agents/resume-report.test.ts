@@ -89,6 +89,11 @@ describe("codexResumeArgv", () => {
       .toEqual(["codex", "resume", "-s", "read-only", THREAD]);
   });
 
+  it("restores the current thread after a managed resume, dropping the old socket and original id", () => {
+    expect(codexResumeArgv(["codex", "--remote", "unix:///tmp/ovis-codex-x/codex.sock", "resume", SESSION], THREAD))
+      .toEqual(["codex", "resume", THREAD]);
+  });
+
   it("brings back no other subcommand, flag it does not know or prompt it was started with", () => {
     for (const argv of [["codex", "exec", "hi"], ["codex", "--yolo"], ["codex", "hello"], ["codex", "-m"], ["echo", "codex"]]) {
       expect(codexResumeArgv(argv, THREAD), argv.join(" ")).toBeNull();

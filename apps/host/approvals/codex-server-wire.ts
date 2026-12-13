@@ -201,11 +201,19 @@ const SHARED_FLAGS = new Set(["-c", "--config", "--enable", "--disable"]);
 /** The TUI's own flags that take a value. */
 const TUI_FLAGS = new Set(["-m", "--model", "-s", "--sandbox", "-a", "--ask-for-approval"]);
 
+const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Earlier sessions passes a specific thread to the TUI. A picker, a name or --last can select a different thread.
+function exactResume(args: readonly string[]): boolean {
+  return args.length === 2 && args[0] === "resume" && THREAD_ID.test(args[1]!);
+}
+
 /**
  * A Codex launch's arguments split for its server and its TUI, or null for arguments the launcher does not know (a
  * subcommand, a flag it has not seen, an address of its own): that launch runs as before.
  */
 export function serverArgs(args: readonly string[]): { server: string[]; tui: string[] } | null {
+  if (exactResume(args)) return { server: [], tui: [...args] };
   const server: string[] = [];
   for (let at = 0; at < args.length; at++) {
     const arg = args[at]!;
@@ -221,7 +229,6 @@ export function serverArgs(args: readonly string[]): { server: string[]; tui: st
 
 /** What `codex resume` picks a session by, besides its id. */
 const RESUME_PICKS = new Set(["--last", "--all", "--include-non-interactive"]);
-const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The command that brings a running Codex TUI back on `thread`: `codex resume [flags] <thread>`, its flags the ones
@@ -233,6 +240,10 @@ const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 export function codexResumeArgv(argv: readonly string[], thread: string): string[] | null {
   const at = codexArgsAt(argv);
   if (at === null || !THREAD_ID.test(thread)) return null;
+  // The private socket dies with this launch. Restore the thread proved now, even after /new.
+  if (argv[at] === "--remote" && argv[at + 1]?.startsWith("unix://") && exactResume(argv.slice(at + 2))) {
+    return ["codex", "resume", thread.toLowerCase()];
+  }
   // a Codex resumed before: what it picked (an id, `--last`) and a prompt with it go, `thread` is what it shows now
   const resumed = argv[at] === "resume";
   const args = argv.slice(resumed ? at + 1 : at);
