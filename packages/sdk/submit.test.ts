@@ -26,6 +26,16 @@ function fixture() {
 }
 
 describe("agent-only chat submit", () => {
+  it("does not attach when opening the socket aborts the send", async () => {
+    const { transport, ws, sent } = fixture();
+    const control = new AbortController();
+    transport.openSocket = () => { control.abort(); return ws; };
+    await expect(submitAgentMessageNow(transport, undefined, pane, "hi", { signal: control.signal }))
+      .rejects.toMatchObject({ code: "aborted" });
+    expect(ws.readyState).toBe(ws.CLOSED);
+    expect(sent).toEqual([]);
+  });
+
   it("pins an optional target to a machine and pane, or stops before submission", async () => {
     const { transport, receive, sent, paths } = fixture();
     const target = { machineId: "east", paneId: pane, binding: "seen-session" };
@@ -319,7 +329,7 @@ for (const delivery of ["queue", "hold"] as const) {
     }
   });
 
-  it(`accepts the matching live ${delivery} row when the submit result is lost`, async () => {
+  it(`waits for the final ${delivery} result even after a matching live row`, async () => {
     const { transport, receive, sent, paths, ws } = fixture();
     const result = createTerminalsApi(transport, "other-pc").get(pane).send("hi", { delivery });
     receive({ type: "features", features: ["submit", feature] });
@@ -333,10 +343,23 @@ for (const delivery of ["queue", "hold"] as const) {
     receive({ ...receipt, ok: "true" });
     expect(ws.readyState).toBe(ws.OPEN);
     receive(live);
-    receive({ ...receipt, ok: false, code: "agent_not_ready" });
-    await expect(result).resolves.toEqual({ ok: true, pending });
+    expect(ws.readyState).toBe(ws.OPEN);
+    const held = { ...pending, state: "held" };
+    receive({ ...live, messages: [held] });
+    receive({ ...receipt, pending: held });
+    await expect(result).resolves.toEqual({ ok: true, pending: held });
     expect(paths).toEqual(["/ws?machine_id=other-pc"]);
     expect(sent).toHaveLength(2);
+  });
+
+  it(`keeps a provisional ${delivery} row uncertain when the socket closes before the result`, async () => {
+    const { transport, receive, ws } = fixture();
+    const result = createTerminalsApi(transport).get(pane).send("hi", { delivery });
+    receive({ type: "features", features: ["submit", feature] });
+    receive(ready);
+    receive({ type: "pending-messages", pane_id: pane, messages: [{ id: "row", request_id: 1, state: "queued" }] });
+    ws.close();
+    await expect(result).rejects.toMatchObject({ kind: "outcome_unknown", code: "socket_closed", retryable: false });
   });
 
   it(`keeps an unconfirmed ${delivery} uncertain after a late receipt`, async () => {

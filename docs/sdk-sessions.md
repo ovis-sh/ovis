@@ -123,7 +123,10 @@ pane appears as `null`. When the host supports detached watches, the stream also
 conversation and prompt changes without attaching a terminal. After a `missed` event,
 use the next snapshot and read the conversation again. A move refreshes the original
 address. Select the new pane ID to follow the move. If the socket closes during recovery,
-the stream raises `resync_failed`. Open a new stream to get a fresh snapshot.
+the stream raises `resync_failed`. A close before the first snapshot raises
+`snapshot_failed`. A status update with no reliable order relative to a snapshot
+counts as missed. If the host ends the prompt watch, the stream raises
+`prompt_watch_ended`. Reselect the session, reopen its stream and read the current prompt.
 
 ```ts
 await using events = live.events({ signal: AbortSignal.timeout(30_000) })
@@ -152,8 +155,17 @@ arguments. On a new tab, check `agent_started` and `error`. Resume leaves the or
 
 ## Connect another tool
 
-`ovis mcp --stdio --only 'sessions.*'` offers the same tools as the CLI. Add `--read-only`
-to expose only `sessions.list` and `sessions.read`.
+`ovis mcp --stdio --only 'sessions.*'` exposes session tools except the two prompt tools.
+Add `--read-only` to expose only `sessions.list` and `sessions.read`.
+MCP requires each prompt tool by its exact name in `--only`, even when a wildcard
+matches. To let a client show questions and send a person's chosen answer, run
+
+```sh
+ovis mcp --stdio --only 'sessions.list,sessions.read,sessions.prompt,sessions.answer'
+```
+
+Grant `sessions.answer` only to clients you trust to submit approvals. A prompt ID
+identifies the displayed card. It cannot tell the host who made the choice.
 
 For background FAP threads, keep using `client.agents` and the `agents.*` tools. An orchestrator
 that uses the FAP Link interface can opt into the SDK's Ovis extensions on a host with FAP enabled.

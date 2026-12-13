@@ -211,7 +211,8 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
 
     const list = (await handler.handleMessage({ jsonrpc: "2.0", id: 2, method: "tools/list" })) as JsonRpcSuccessResponse;
     const listedTools = (list.result as { tools: Array<{ name: string; description: string; inputSchema: unknown }> }).tools;
-    expect(listedTools.map((t) => t.name)).toEqual(OVIS_SDK_SURFACE.map((e) => e.name));
+    expect(listedTools.map((t) => t.name)).toEqual(OVIS_SDK_SURFACE.map((e) => e.name)
+      .filter(name => name !== "sessions.prompt" && name !== "sessions.answer"));
     for (const present of HOST_FILE_TOOLS) {
       expect(listedTools.some((t) => t.name === present)).toBe(true);
     }
@@ -255,7 +256,7 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
       requests.push({ path: new URL(url).pathname, method: init?.method, body: JSON.parse(typeof init?.body === "string" ? init.body : "") });
       return Response.json(changed);
     });
-    const options = { client, only: ["sessions.*"] };
+    const options = { client, only: ["sessions.*", "sessions.prompt", "sessions.answer"] };
     const watch = createMcpHandler({ ...options, readOnly: true });
     expect(watch.tools.map((tool) => tool.name)).toEqual(["sessions.list", "sessions.read"]);
     const call = {
@@ -284,6 +285,26 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
       { path: "/api/machines/pc2/pane/model", method: "POST", body: { pane_id: "w1:p2", effort: "high", binding: "picker" } },
       { path: "/api/machines/pc2/pane/prompt/answer", method: "POST", body: { pane_id: "w1:p2", ...answer } },
     ]);
+  });
+
+  it("requires exact MCP grants to discover or call each prompt tool", async () => {
+    let calls = 0;
+    await using client = makeFakeClient(() => { calls++; return Response.json({}); });
+    for (const only of [[], ["*"], ["sessions"], ["sessions.*"], ["sessions.a*"], ["sessions.prompt"]]) {
+      const handler = createMcpHandler({ client, only });
+      const names = handler.tools.map(tool => tool.name);
+      expect(names.includes("sessions.prompt")).toBe(only.includes("sessions.prompt"));
+      expect(names).not.toContain("sessions.answer");
+      const reply = await handler.handleMessage({
+        jsonrpc: "2.0", id: 1, method: "tools/call",
+        params: { name: "sessions.answer", arguments: { paneId: "p", answer: { prompt_id: "question", option_index: 0 } } },
+      }) as JsonRpcSuccessResponse;
+      const result = reply.result as { isError: boolean; content: Array<{ text: string }> };
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(result.content[0]!.text)).toMatchObject({ error: { code: "tool_filtered" } });
+    }
+    expect(createMcpHandler({ client, only: ["sessions.answer"], exclude: ["sessions.*"] }).tools).toEqual([]);
+    expect(calls).toBe(0);
   });
 
   it("enforces --read-only, --only, and --exclude in both tools/list and tools/call", async () => {

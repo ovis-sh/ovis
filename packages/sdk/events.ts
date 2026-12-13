@@ -236,21 +236,34 @@ function openEvents(
   };
 
   const publishSnapshot = (event: Extract<OvisEvent, { kind: "snapshot" }>): void => {
-    if (!initialSnapshotSeen) {
+    const opening = !initialSnapshotSeen;
+    const replay = deferred.splice(0);
+    const dropped = lost > 0 ? replay.length + lost : 0;
+    lost = 0;
+    // The HTTP read and socket broadcasts race. Both timestamps come from the same
+    // host. An older status is superseded, and an undated or tied one has no safe order.
+    let ambiguous = 0;
+    const newer = dropped ? [] : replay.filter(frame => {
+      if (frame.type !== "pane-status") return true;
+      const at = event.snapshot.panes.find(pane => pane.pane_id === frame.pane_id)?.changed_at;
+      if (typeof at === "number" && typeof frame.changed_at === "number" && frame.changed_at !== at) return frame.changed_at > at;
+      ambiguous++;
+      return false;
+    });
+    if (opening) {
       initialSnapshotSeen = true;
       openingSnapshot = event;
       flush();
+      if (ambiguous) {
+        enqueue({ kind: "missed", dropped: ambiguous });
+        refresh();
+      }
     } else {
+      if (ambiguous) enqueue({ kind: "missed", dropped: ambiguous });
       enqueue(event);
     }
-    if (lost > 0) {
-      const dropped = deferred.length + lost;
-      deferred.length = 0;
-      lost = 0;
-      overflow(dropped);
-    } else {
-      for (const frame of deferred.splice(0)) acceptFrame(frame);
-    }
+    if (dropped) return overflow(dropped);
+    for (const frame of newer) acceptFrame(frame);
   };
 
   const send = (write: (channel: OvisChannel) => void): void => {
@@ -298,6 +311,14 @@ function openEvents(
       return;
     }
     if (paneId !== undefined) {
+      if (frame.type === "error" && frame.pane_id === paneId && frame.code === "prompt_watch_ended") {
+        failure = new OvisError({
+          kind: "conflict", code: frame.code,
+          message: "Prompt updates stopped. Reselect the session, reopen its stream and read the current prompt.",
+        });
+        closeSync();
+        return;
+      }
       if (frame.type === "terminals-lost" || frame.type === "session-changed" ||
           (frame.type === "pane-moved" && (frame.from === paneId || frame.to === paneId))) {
         if (deferred.length || lost) {
@@ -350,6 +371,12 @@ function openEvents(
       closeSync();
       return;
     }
+    // A transport can synchronously abort its caller while opening the socket.
+    if (closed) {
+      channel.dispose(1000, "Closed");
+      channel = undefined;
+      return;
+    }
     channel.subscribe({
       opened: () => {
         if (role === "observe") send(socket => socket.setRole(role));
@@ -357,7 +384,12 @@ function openEvents(
       frame: handleMessage,
       closed: () => {
         // Deferred frames cannot be applied without the replacement snapshot.
-        if (resyncController) {
+        if (!initialSnapshotSeen) {
+          failure = new OvisError({
+            kind: "unreachable", code: "snapshot_failed",
+            message: "The socket closed before the initial snapshot. Reopen the stream.",
+          });
+        } else if (resyncController) {
           failure = new OvisError({
             kind: "unreachable", code: "resync_failed",
             message: "The session socket closed before the snapshot refreshed. Reopen the stream.",

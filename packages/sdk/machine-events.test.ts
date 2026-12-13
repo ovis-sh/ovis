@@ -88,6 +88,76 @@ describe("machine routing", () => {
 });
 
 describe("pane events", () => {
+  it("cleans up when opening the transport synchronously aborts the stream", async () => {
+    const { transport, sockets } = host();
+    const control = new AbortController();
+    const open = transport.openSocket;
+    transport.openSocket = path => {
+      control.abort();
+      return open(path);
+    };
+    await using events = openOvisEvents(transport, undefined, { signal: control.signal });
+    expect((await events[Symbol.asyncIterator]().next()).done).toBe(true);
+    expect(sockets[0]!.sent).toEqual([]);
+    expect(sockets[0]!.readyState).toBe(sockets[0]!.CLOSED);
+    expect(sockets[0]!.onmessage).toBeNull();
+  });
+
+  it("distinguishes a remote close before the first snapshot from cancellation", async () => {
+    for (const remote of [true, false]) {
+      const { transport, sockets } = host();
+      await using events = createNativeClient({ transport }).sessions.get("p").events();
+      const iter = events[Symbol.asyncIterator]();
+      sockets[0]!.receive(delta("opening"));
+      if (remote) {
+        sockets[0]!.onclose?.({ code: 1000 });
+        await expect(iter.next()).rejects.toMatchObject({ code: "snapshot_failed" });
+      } else await events.close();
+      expect((await iter.next()).done).toBe(true);
+    }
+  });
+
+  it("ends a lost prompt watch during refresh even when the next runtime reuses the pane id", async () => {
+    const { transport, sockets, requests } = host();
+    await using events = createNativeClient({ transport }).sessions.get("p").events();
+    const iter = events[Symbol.asyncIterator]();
+    const socket = sockets[0]!;
+    socket.receive({ ...snapshot("first"), features: ["prompt-watch"] });
+    expect((await iter.next()).value).toMatchObject({ pane: { label: "first" } });
+    socket.receive({ type: "error", code: "prompt_watch_ended", pane_id: "other" });
+    socket.receive({ type: "session-changed" });
+    socket.receive({ type: "error", code: "prompt_watch_ended", pane_id: "p" });
+    expect(requests[0]!.signal?.aborted).toBe(true);
+    requests[0]!.reply(Response.json(snapshot("replacement")));
+    await expect(iter.next()).rejects.toMatchObject({ kind: "conflict", code: "prompt_watch_ended" });
+    expect((await iter.next()).done).toBe(true);
+    expect(socket.readyState).toBe(socket.CLOSED);
+  });
+
+  it("orders deferred statuses against the refreshed snapshot and reports missing or tied timestamps", async () => {
+    const { transport, sockets, requests } = host();
+    await using events = createNativeClient({ transport }).sessions.get("p").events();
+    const iter = events[Symbol.asyncIterator]();
+    const socket = sockets[0]!;
+    socket.receive(snapshot("first"));
+    expect((await iter.next()).value).toMatchObject({ pane: { label: "first" } });
+    socket.receive({ type: "session-changed" });
+    const working = { type: "pane-status", pane_id: "p", agent_status: "working" };
+    socket.receive({ ...working, changed_at: 10 });
+    socket.receive(working);
+    socket.receive({ ...working, changed_at: 20 });
+    socket.receive(delta("preserved"));
+    const newer = { ...working, changed_at: 30 };
+    socket.receive(newer);
+    const pane = { pane_id: "p", agent_status: "blocked", changed_at: 20 };
+    requests[0]!.reply(Response.json({ snapshot: { panes: [pane] } }));
+    expect((await iter.next()).value).toEqual({ kind: "missed", dropped: 2 });
+    expect((await iter.next()).value).toEqual({ kind: "snapshot", pane });
+    expect((await iter.next()).value).toEqual({ kind: "frame", frame: delta("preserved") });
+    expect((await iter.next()).value).toEqual({ kind: "frame", frame: newer });
+    expect(requests).toHaveLength(1);
+  });
+
   it("isolates the same pane id on different machines and scopes disposal to its owner", async () => {
     const { transport, sockets, requests } = host();
     await using root = createOvisClient({ transport });

@@ -128,7 +128,7 @@ function submitOverWebSocket(
       return;
     }
 
-    const request = { type: "submit" as const, paneId, queued: mode.delivery !== "immediate" };
+    const request = { type: "submit" as const, paneId };
     const requestId = 1;
     let phase: "features" | "ready" | "receipt" | "done" = "features";
     let pendingId: string | undefined;
@@ -163,6 +163,7 @@ function submitOverWebSocket(
     }));
 
     const onAbort = () => lost("aborted");
+    if (signal?.aborted) return onAbort();
     signal?.addEventListener("abort", onAbort, { once: true });
 
     const send = (frame: ClientMessage) => {
@@ -205,7 +206,9 @@ function submitOverWebSocket(
           cleanup();
           resolve({ ok: true });
         } else if (removed || state === "held" || state === "uncertain") pendingUnconfirmed();
-      } else if (phase === "receipt" && pendingId === undefined && (frame.type === "submit-result" || frame.type === "pending-messages")) {
+      } else if (phase === "receipt" && pendingId === undefined && frame.type === "submit-result") {
+        // A queue broadcast can precede the host's final lease check. Only the
+        // submit result tells this one-shot caller whether the row was held.
         const [receipt] = submitReceipts(frame, (id) => id === requestId ? request : undefined);
         if (!receipt) return;
         if (receipt.ok) {
