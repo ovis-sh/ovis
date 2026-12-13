@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrPane, ServerMessage, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
+import { forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import { HerdrError } from "../herdr/client.ts";
 import * as served from "../runtime/capabilities.ts";
 import { createSubmitText } from "./composer.ts";
@@ -109,6 +110,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   listener.stop(true);
+  // Each fake server reuses w:p1 but has no status loop to retire its foreground selection.
+  forgetAbsentClaudePanes([]);
   for (const child of [claude, ...others.splice(0)]) {
     child.kill();
     await child.exited;
