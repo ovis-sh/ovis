@@ -1014,7 +1014,7 @@ describe("the hosted front page", () => {
 
       type Ask = { readonly url: string; readonly answer: ReturnType<typeof Promise.withResolvers<Response>> };
       /** fetch as the screen's asks reach it, each answered by the test (settle); `restore` puts the real one back */
-      const heldAsks = (): { readonly asks: Ask[]; restore(): void } => {
+      const heldAsks = (): { readonly asks: Ask[]; readonly restore: () => void } => {
         const asks: Ask[] = [];
         const realFetch = globalThis.fetch;
         globalThis.fetch = Object.assign(async (input: Request | string | URL): Promise<Response> => {
