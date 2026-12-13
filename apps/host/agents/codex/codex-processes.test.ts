@@ -1445,6 +1445,18 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
     expect(await resolveHow()).toEqual({ path: rollout, how: "held" });
   });
 
+  const addLauncher = () => {
+    const args = foreground[0]!.argv!.slice(1);
+    foreground.unshift({ pid: children.at(-1)!.pid, name: "node", argv: ["node", "/opt/codex/bin/codex.js", ...args] });
+  };
+  launchIt("checks the connected child even when the launcher appears last beside its Unix server (#4805)", async () => {
+    await besideOwnServer(socket, `unix://${socket}`, [rollout, lock(served)], [lock(served)]);
+    foreground[0]!.argv!.push("resume", served);
+    addLauncher();
+    foreground.reverse();
+    expect(await resolveHow()).toEqual({ path: rollout, how: "held" });
+  });
+
   const ipv6 = process.platform === "linux" && fs.existsSync("/proc/net/if_inet6")
     && /^0{31}1 /m.test(fs.readFileSync("/proc/net/if_inet6", "utf8"));
   for (const transport of ["unix", "127.0.0.1", ...(ipv6 ? ["[::1]"] : [])]) {
@@ -1454,6 +1466,22 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
       await besideOwnServer(socket, endpoint(), [rollout, lock(served)], [lock(served)], { externalResume: served });
       screen = "• Ran pwd\n  └ /project\n\n› Ask Codex to do anything";
       expect(await resolveHow()).toEqual({ path: rollout, how: "held" });
+    });
+
+    launchIt(`counts the external ${transport} TUI once alongside its Node launcher (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served)], [lock(served)], { externalResume: served });
+      addLauncher();
+      screen = "• Ran pwd\n  └ /project\n\n› Ask Codex to do anything";
+      expect(await resolveHow()).toEqual({ path: rollout, how: "held" });
+      foreground.reverse();
+      expect(await resolveHow()).toEqual({ path: rollout, how: "held" });
+    });
+
+    for (const second of [false, true]) launchIt(`ignores the old ${transport} reply after /new with ${second ? "another client" : "a Node launcher"} (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served), lock(other)], [lock(served), lock(other)], { externalResume: served, second });
+      if (!second) addLauncher();
+      screen = `› Say it again\n\n• ${shown}\n\n› Ask Codex to do anything`;
+      expect(await resolve()).toBeNull();
     });
 
     launchIt(`drops the external ${transport} resume if the TUI leaves the foreground during lookup (#4805)`, async () => {
@@ -1472,7 +1500,7 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
       await besideOwnServer(socket, endpoint(), [rollout, lock(served)], [lock(served)], { externalResume: served, second: true });
       expect(await resolve()).toBeNull();
       screen = `› Say it again\n\n• ${shown}\n\n› Ask Codex to do anything`;
-      expect(await resolveHow()).toEqual({ path: rollout, how: "inferred" });
+      expect(await resolve()).toBeNull();
     });
 
     launchIt(`drops the launch id when an external ${transport} server also holds a new thread (#4805)`, async () => {
