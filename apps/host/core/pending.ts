@@ -701,6 +701,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     }
     if (identity) {
       identity.session ??= current.session;
+      identity.codexSelection ??= current.codexSelection;
       identity.processPid ??= current.processPid;
       identity.processBirth ??= current.processBirth;
       identity.omoSession ??= current.omoSession;
@@ -1004,7 +1005,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
           && runsAgentProgram(processes?.foreground_processes?.find((entry) => entry.pid === identity.processPid) ?? {}, kind)
           ? { processPid: identity.processPid, processBirth: identity.processBirth } : {};
       const sessions = identity.agent === kind
-        ? { session: identity.session, omoSession: identity.omoSession ?? null, claudeSession: identity.claudeSession ?? null } : { session: null };
+        ? { session: identity.session, codexSelection: identity.codexSelection, omoSession: identity.omoSession ?? null, claudeSession: identity.claudeSession ?? null } : { session: null };
       const target: PendingIdentity = { agent: kind, terminalId: pane.terminal_id, ...sessions, ...launchedProcess };
       const noPiSession = await pinPiSession(paneId, target);
       // After the last await, a pane that ended has nothing left to discard this message later.
@@ -1033,6 +1034,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
   function learn(item: PendingItem, identity: PendingIdentity, shellPid: number | null, processes: ProcessInfo | undefined, held: { pid: number } | null = null): void {
     if (identity.terminalId !== item.identity.terminalId || identity.agent !== item.identity.agent || !samePendingIdentity(item.identity, identity)) return;
     item.identity.session ??= identity.session;
+    item.identity.codexSelection ??= identity.codexSelection;
     if (identity.processPid !== shellPid) {
       const foreground = (processes?.foreground_processes ?? []).filter((entry) => entry.pid !== shellPid);
       const entry = foreground.find((candidate) => candidate.pid === identity.processPid);

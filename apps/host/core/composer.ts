@@ -1,4 +1,4 @@
-import { agentSessionKey, sessionBinding } from "../../../packages/protocol/live-session.ts";
+import { agentSessionKey, OVIS_CODEX_SOURCE, sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { withoutTrailingBreaks } from "../../../packages/protocol/launch-rules.ts";
 import { stripVTControlCharacters } from "node:util";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
@@ -180,6 +180,7 @@ async function paneRootsAs(pane: HerdrPane | undefined, kind: string): Promise<A
 export const pendingIdentity = (pane: HerdrPane): PendingIdentity => ({
   agent: resolveAgent(pane).agent, terminalId: pane.terminal_id,
   session: agentSessionKey(pane.agent_session),
+  codexSelection: pane.agent_session?.source === OVIS_CODEX_SOURCE ? pane.agent_session.selection : undefined,
 });
 
 export const pendingText = (text: string): string => {

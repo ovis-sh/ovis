@@ -5,6 +5,8 @@ export interface PendingIdentity {
   agent: string | null;
   terminalId: string;
   session: string | null;
+  /** Once observed, losing the host's selection also invalidates a queued send. */
+  codexSelection?: string | undefined;
   processPid?: number | null | undefined;
   processBirth?: number | null | undefined;
   omoSession?: string | null | undefined;
@@ -27,6 +29,7 @@ export function sameProcessBirth(before: number, after: number, platform: NodeJS
 export function samePendingIdentity(before: PendingIdentity, after: PendingIdentity, platform: NodeJS.Platform = process.platform): boolean {
   const changed = <T>(a: T | null | undefined, b: T | null | undefined) => a != null && b != null && a !== b;
   return before.agent === after.agent && before.terminalId === after.terminalId
+    && (before.codexSelection === undefined || before.codexSelection === after.codexSelection)
     && !changed(before.session, after.session) && !changed(before.omoSession, after.omoSession)
     && !changed(before.claudeSession, after.claudeSession)
     && !changed(before.processPid, after.processPid)
