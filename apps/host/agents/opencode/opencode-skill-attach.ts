@@ -7,7 +7,8 @@
  * write here asks `allowed` first, as theirs do.
  */
 import { HerdrError, paneRead } from "../../herdr/client.ts";
-import { sendKeys, sendText, type Writer } from "../../terminal/input-ledger.ts";
+import type { Writer } from "../../terminal/input-ledger.ts";
+import { inputController } from "../../terminal/input-controller.ts";
 
 /** the key that accepted the selected row in the 2.0.32 recordings (fixtures opencode-autocomplete-2.0.32-skill-*) */
 export const OPENCODE_SKILL_ACCEPT_KEY = "Tab";
@@ -188,8 +189,8 @@ export interface SkillAttachIo {
 
 /** The pane's own io, each piece and key recorded in the input ledger as `writer`'s, the send's own. */
 export const herdrSkillAttachIo = (paneId: string, writer: Writer): SkillAttachIo => ({
-  sendText: (text, allowed) => sendText(writer, paneId, text, { guard: allowed }),
-  sendKeys: (keys, allowed) => sendKeys(writer, paneId, keys, { guard: allowed }),
+  sendText: (text, allowed) => inputController.sendText(writer, paneId, text, { guard: allowed }),
+  sendKeys: (keys, allowed) => inputController.sendKeys(writer, paneId, keys, { guard: allowed }),
   screen: async () => (await paneRead({ paneId, source: "visible", format: "ansi" })).text,
   // fixed wait: the poll interval of typeWithSkills' deadline-bounded read of the autocomplete row
   wait: (ms) => Bun.sleep(ms),

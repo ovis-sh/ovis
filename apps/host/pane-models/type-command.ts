@@ -7,9 +7,8 @@ import { MAX_FIRST_MESSAGE_CHARS, hasNoControlCharacters } from "../../../packag
 import { HcError } from "../../../packages/hc/connection.ts";
 import type { Terminal } from "../../../packages/hc/hc-api.generated.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
-import { lostAtHc } from "../herdr-core/core-wire-parts.ts";
-import { handOverHeld } from "../herdr/channel.ts";
-import { admitted, inputLedger, ovisWriter, type Writer } from "../terminal/input-ledger.ts";
+import { ovisWriter, type Writer } from "../terminal/input-ledger.ts";
+import { admitted, inputController } from "../terminal/input-controller.ts";
 import type { CommandRefusal, CommandRefusalCode } from "../agents/common/model-control.ts";
 
 const FREE_INPUT_MS = 5_000;
@@ -71,7 +70,6 @@ export function typeTerminalCommand(pane: string, harness: string, text: string,
       return refusal("bad_request", "A terminal command must be one line without control characters.");
     }
     let idle = false;
-    const hand = inputLedger.handOff(pane, writer);
     try {
       // every look at the agent the line rests on runs once the write gate admitted it, the admission held until the
       // line went: another connection's typing lease can hold it at the gate, and its holder may type into the box,
@@ -114,11 +112,7 @@ export function typeTerminalCommand(pane: string, harness: string, text: string,
         idle = now.status.state === "idle";
         return undefined;
       }, async (): Promise<null> => {
-        await handOverHeld(hand, () => coreConnection().call("terminal.send", {
-          terminal: pane,
-          text,
-          ...(idle && { if: "idle" as const }),
-        }), lostAtHc);
+        await inputController.terminalCommand(writer, pane, text, idle);
         return null;
       });
     } catch (error) {

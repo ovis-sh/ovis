@@ -6,13 +6,15 @@
  */
 import { servedStatus } from "../approvals/codex.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
-import { codexDisagrees } from "../panes/command-data-send.ts";
-import { ClaudeDialogRefusal, closeBackslash, closeMention, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
+import { codexDisagrees } from "../agents/codex/codex-send.ts";
+import { closeMention } from "../agents/common/command-driver.ts";
+import { ClaudeDialogRefusal, closeBackslash, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import type { Client } from "./connections.ts";
 import type { AgentStatus, HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { HerdrError, paneRead, type ProcessInfo } from "../herdr/client.ts";
-import { admitted, ovisWriter, sendKeys, sendText } from "../terminal/input-ledger.ts";
+import { ovisWriter } from "../terminal/input-ledger.ts";
+import { admitted, inputController } from "../terminal/input-controller.ts";
 import { bindCommandProcess, noteSubmitted, piRunsCommand, piListsTemplate, prepareCommandSend } from "../panes/command-sends.ts";
 import { CODEX_OWN_SCREEN_MESSAGE } from "../dialogs/codex.ts";
 import { ANSI_RE } from "../dialogs/shared.ts";
@@ -278,7 +280,7 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
         prompt = result.prompt;
         command = skillsNotAttached(command, result.missed);
       } else {
-        await sendText(writer, paneId, `\u001b[200~${closeMention(sent)}\u001b[201~`, { guard: () => allowed() && inTime() && (wrote = true) }).catch((error: unknown) => {
+        await inputController.sendText(writer, paneId, `\u001b[200~${closeMention(sent)}\u001b[201~`, { guard: () => allowed() && inTime() && (wrote = true) }).catch((error: unknown) => {
           if (refusedFirstWrite(error)) wrote = false;
           if (error instanceof HerdrError && error.code === "cancelled") { wrote = false; notTyped(); }
           throw error;
@@ -335,8 +337,8 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
       let refused = false;
       const steeringClaude = steering && beforeEnter.identity.agent === "claude";
       await (steeringClaude && lease.sighting.windows === true
-        ? sendText(writer, paneId, WINDOWS_CTRL_ENTER, { guard: () => allowed() && !(refused = resumed()) })
-        : sendKeys(writer, paneId, [steeringClaude ? "ctrl+enter" : "Enter"], { guard: () => allowed() && !(refused = resumed()) }))
+        ? inputController.sendText(writer, paneId, WINDOWS_CTRL_ENTER, { guard: () => allowed() && !(refused = resumed()) })
+        : inputController.sendKeys(writer, paneId, [steeringClaude ? "ctrl+enter" : "Enter"], { guard: () => allowed() && !(refused = resumed()) }))
         .catch((error: unknown) => { if (refused) refuseResumed(); throw error; });
       // the screen after its Enter says whether Grok queued the message, also from a Grok read at rest: another client
       // can start a turn before the Enter, and in minimal mode herdr does not tell a running turn. Compared with the
@@ -358,7 +360,7 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
           lastScreen: async () => (await paneRead({ paneId, source: "detection", format: "text" })).text,
           sendEnter: async () => {
             authorizePending(owner, paneId, lease);
-            await sendKeys(writer, paneId, ["Enter"], { guard: allowed });
+            await inputController.sendKeys(writer, paneId, ["Enter"], { guard: allowed });
           },
         });
       }
@@ -381,7 +383,7 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
         restarting: () => committing(true, true),
         // herdr has no compare-and-send: the screen can change between this read and the write, so the
         // write is refused when the lease, the deadline or the pane's status moved meanwhile
-        press: (key, fresh) => sendKeys(writer, paneId, [key], { guard: () => allowed() && fresh() && pending.current(paneId) === statusAtRead }),
+        press: (key, fresh) => inputController.sendKeys(writer, paneId, [key], { guard: () => allowed() && fresh() && pending.current(paneId) === statusAtRead }),
       });
       if (steeringOutcome === "unconfirmed") {
         watch?.cancel();

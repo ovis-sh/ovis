@@ -704,11 +704,13 @@ describe("herdr focus", () => {
 
 describe("pane writes", () => {
   const LEDGER = `${host}/terminal/input-ledger.ts`;
+  const CONTROLLER = `${host}/terminal/input-controller.ts`;
   const RAW_CALLERS: Record<string, string> = {
     [`${host}/herdr/client.ts`]: "where the raw sinks are defined",
-    [LEDGER]: "the recorded sinks, which hand herdr's client the pane and Writer its runtime records at the hand-over",
+    [CONTROLLER]: "the only caller of herdr’s raw input operations",
+    [LEDGER]: "the ledger marks native requests at the gate",
   };
-  const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart)\s*\(/;
+  const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart|inputLedger\.handOff)\s*\(/;
   /** Where bytes reach a pane's owner: hc's channel, hc's own typing calls, an attach's input. */
   const SINK = /\bchannel!?\.(?:write|writeAutomatic)\s*\(|["']terminal\.(?:send|keys)["']\s*,|\.typeLiterally\s*\(|\b(?:process|session)[!?]*\.write\s*\(|\b(?:process|session)\s+as\s+[^)]*\)\s*\.write\s*\(/;
   /** A sink's line that tells the input ledger: it hands over through handOver/handOverAs/handOverHeld, or passes a hand-off or a Writer on. */
@@ -717,8 +719,8 @@ describe("pane writes", () => {
     [`${host}/core/terminal-process.ts`]: 1,
   };
   /** The files whose sinks the self-check below strips of their hand-overs: every production hand-over there. */
-  const SINK_FILES = [`${host}/herdr-core/core-wire-answers.ts`, `${host}/herdr-core/attach-session.ts`, `${host}/pane-models/type-command.ts`, `${host}/core/terminals.ts`, `${host}/core/input.ts`];
-  const RULE = `Every write into a pane is told to the input ledger (${LEDGER}) where its bytes reach the pane's owner, so each viewer's output is stamped with whether anyone else wrote. Write through sendText, sendKeys, promptAgent or startAgent from ${LEDGER} with a Writer (typingOf for a connection's own typing, ovisWriter for the server's): herdr's client carries the hand-off to the runtime, which tells it at the hand-over. A sink of your own goes through handOver (a write that takes the bytes at once) or handOverHeld (one its owner may hold until it answers) from ${host}/herdr/channel.ts, or passes a hand-off to one that does.`;
+  const SINK_FILES = [`${host}/herdr-core/core-wire-answers.ts`, `${host}/herdr-core/attach-session.ts`, CONTROLLER, `${host}/core/terminals.ts`];
+  const RULE = `Every write into a pane is told to the input ledger (${LEDGER}) where its bytes reach the pane's owner, so each viewer's output is stamped with whether anyone else wrote. Write through inputController from ${CONTROLLER} with a Writer (typingOf for a connection's own typing, ovisWriter for the server's): herdr's client carries the hand-off to the runtime, which tells it at the hand-over. A sink of your own goes through handOver (a write that takes the bytes at once) or handOverHeld (one its owner may hold until it answers) from ${host}/herdr/channel.ts, or passes a hand-off to one that does.`;
 
   const rawCalls = (files: readonly string[], source: (file: string) => string) => {
     const { offenders, counts } = scan(files, source, RAW_SINK, (file) => file in RAW_CALLERS);
@@ -732,7 +734,7 @@ describe("pane writes", () => {
     return { offenders: found.filter((use) => counts.get(use.file) !== UNTOLD[use.file]).map((use) => use.at), stale: staleEntries(UNTOLD, (file, kept) => counts.get(file) === kept) };
   };
 
-  it("calls the raw herdr sinks only through the recorded ones", () => {
+  it("keeps raw writes and input hand-offs behind the native input controller", () => {
     // a *.test-helpers.ts drives a test's own pane, as a script at the PC would: no viewer's output is stamped from it
     const { offenders, stale } = rawCalls(serverCode().filter((file) => !file.endsWith(".test-helpers.ts")), read);
     fail(offenders, `${RULE} A raw paneSendText, paneSendKeys, agentPrompt or agentStart here writes without a writer.`);
@@ -772,7 +774,8 @@ describe("pane writes", () => {
     expect(filesOf(untoldSinks([x], () => 'await hc.call("terminal.send", { terminal, text });').offenders)).toEqual([x]);
     expect(filesOf(untoldSinks([x], () => 'await handOverHeld(hand, () => hc.call("terminal.send", { terminal, text }));').offenders)).toEqual([]);
     expect(filesOf(untoldSinks([x], () => '(process as PtyAttachment["process"]).write(data);').offenders)).toEqual([x]);
-    expect(filesOf(rawCalls([LEDGER, x], () => "await paneSendText(paneId, text);").offenders)).toEqual([x]);
+    expect(filesOf(rawCalls([CONTROLLER, x], () => "await paneSendText(paneId, text);").offenders)).toEqual([x]);
+    expect(filesOf(rawCalls([LEDGER, CONTROLLER, x], () => "inputLedger.handOff(pane, writer)").offenders)).toEqual([x]);
     expect(filesOf(rawCalls([x], () => "await sendText(ovisWriter(\"http\"), paneId, text);").offenders)).toEqual([]);
     // the move service's stop key is the server's own write like any: a raw one there is caught
     const move = `${host}/services/machines/runtime-move-service.ts`;
@@ -821,7 +824,7 @@ describe("a sink decides its write only once the write gate admitted it", () => 
   /**
    * The checks each sink decides its write by (a screen, a prompt, an agent's box or approvals, what runs in front): a
    * typing lease's holder can change any of them while the write waits at the gate for its revoke. Each is asked inside
-   * an admitted(...) call (apps/host/terminal/input-ledger.ts, or channel.ts's decided for a sink handed a HandOff):
+   * an admitted(...) call (apps/host/terminal/input-controller.ts, or channel.ts's decided for a sink handed a HandOff):
    * in its decide, or in its write, where the admission is still held, so no lease is granted between them. A helper
    * made of such checks is one itself.
    */
@@ -876,7 +879,7 @@ describe("a sink decides its write only once the write gate admitted it", () => 
     visit(source);
     return found;
   };
-  const RULE = `A sink decides its write only once the pane's write gate admitted it: a typing lease's holder can change the screen, the prompt or what runs in front while the write waits for its revoke. Ask each such check inside an admitted(pane, writer, decide, write) call (${host}/terminal/input-ledger.ts): in decide before the first byte, or in write while the admission is held; never before it.`;
+  const RULE = `A sink decides its write only once the pane's write gate admitted it: a typing lease's holder can change the screen, the prompt or what runs in front while the write waits for its revoke. Ask each such check inside an admitted(pane, writer, decide, write) call (${host}/terminal/input-controller.ts): in decide before the first byte, or in write while the admission is held; never before it.`;
 
   it("asks every check a sink decides its write by inside its admission", () => {
     fail(Object.entries(DECISIONS).flatMap(([file, names]) => undecided(file, read(file), names)), RULE);

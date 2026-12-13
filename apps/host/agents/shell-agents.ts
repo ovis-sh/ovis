@@ -11,7 +11,8 @@
  */
 import { isAbsolute } from "node:path";
 import { HerdrError, paneProcessInfo } from "../herdr/client.ts";
-import { admitted, ovisWriter, sendKeys, sendText } from "../terminal/input-ledger.ts";
+import { ovisWriter } from "../terminal/input-ledger.ts";
+import { admitted, inputController } from "../terminal/input-controller.ts";
 import { SHELL_AGENT_KINDS } from "../../../packages/hc/agent-identity.ts";
 import { agentDriver } from "./agent-driver.ts";
 import { plainPosixShell, quote, shellCommandLine } from "../platform/shell-quote.ts";
@@ -192,7 +193,7 @@ export async function startShellAgent(kind: string, paneId: string, args: string
       return undefined;
     // ended by the Enter a person presses (CR), as the herdr-core adapter's own start line is: herdr-core reads a line
     // typed without it as a person's unsent draft, and holds every send behind it for up to a minute (`draft_wait`)
-    }, () => sendText(ovisWriter("agent"), paneId, `${[...env, command, ...args.map(quote)].join(" ")}\r`));
+    }, () => inputController.sendText(ovisWriter("agent"), paneId, `${[...env, command, ...args.map(quote)].join(" ")}\r`));
   } else {
     const executable = await (options.locator ?? servicePathOnly).executable(kind);
     if (!executable) throw new Error(`${kind} is not on this server's PATH`);
@@ -201,8 +202,8 @@ export async function startShellAgent(kind: string, paneId: string, args: string
       shell = paneShell((await processInfo(paneId))?.foreground_processes?.[0]?.argv?.[0] ?? "powershell.exe");
       return undefined;
     }, async () => {
-      await sendText(ovisWriter("agent"), paneId, shellCommandLine(shell!, executable, args));
-      await sendKeys(ovisWriter("agent"), paneId, ["Enter"]);
+      await inputController.sendText(ovisWriter("agent"), paneId, shellCommandLine(shell!, executable, args));
+      await inputController.sendKeys(ovisWriter("agent"), paneId, ["Enter"]);
     });
   }
   const deadline = Date.now() + (options.timeoutMs ?? 60_000);

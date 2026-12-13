@@ -19,7 +19,8 @@ import { modelBinding, type LiveControl } from "../agents/agent-model.ts";
 import { omoPaneSocket } from "../panes/omo-pane-socket.ts";
 import { paneConversation } from "../panes/conversation.ts";
 import { paneGet } from "../herdr/client.ts";
-import { admitted, liveRequest, ovisWriter, type Writer } from "../terminal/input-ledger.ts";
+import { ovisWriter, type Writer } from "../terminal/input-ledger.ts";
+import { admitted, inputController } from "../terminal/input-controller.ts";
 import { samePaneSession } from "../../../packages/protocol/live-session.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { claudeModelControl, claudeModelList } from "./claude-model.ts";
@@ -38,7 +39,7 @@ export type PaneLane = <T>(paneId: string, task: () => Promise<T>) => Promise<T>
  */
 function atTheGate(paneId: string, lane: PaneLane, writer: Writer, live: LiveControl): ModelControl {
   const { binding } = live;
-  const control = live.control(() => binding.connected() && liveRequest(paneId, writer));
+  const control = live.control(() => binding.connected() && inputController.liveRequest(paneId, writer));
   let shown: string | undefined;
   const read = async (refresh = false) => {
     const state = await control.read(refresh);

@@ -21,7 +21,8 @@ import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 import { opencodeRootSessions, opencodeSessionsTitled } from "../agents/opencode/opencode.ts";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
 import { DRAFT_HOLD_MS, paintedScreen } from "./core-wire-parts.ts";
-import { inputLedger, ovisWriter, sendKeys, sendText, startAgent, typingOf } from "../terminal/input-ledger.ts";
+import { inputLedger, ovisWriter, typingOf } from "../terminal/input-ledger.ts";
+import { inputController } from "../terminal/input-controller.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
 import type { LeaseServerFrame } from "../../../packages/protocol/typing-lease.ts";
 import { testGitEnv } from "../../../scripts/test-git.ts";
@@ -1923,7 +1924,7 @@ describe("herdr-core adapter, agents", () => {
       if (frame.type === "lease-revoke") revoked.resolve();
     });
     try {
-      const starting = startAgent(ovisWriter("agent"), { name: "claude-1", kind: "claude", paneId: "t1", timeoutMs: 2_000 }, socket);
+      const starting = inputController.startAgent(ovisWriter("agent"), { name: "claude-1", kind: "claude", paneId: "t1", timeoutMs: 2_000 }, socket);
       await revoked.promise;
       // the holder runs vim in that shell, then gives the lease back
       front = { pid: 12, name: "vim" };
@@ -3288,7 +3289,7 @@ describe("herdr-core adapter, the typing lease's write gate", () => {
   it("types no foreign byte into hc before the holder acks, then types it once, through the ledger's own sendText (#10)", async () => {
     const { cores } = await served([terminal("t1")]);
     const lease = holding();
-    const sending = sendText(ovisWriter("http"), "t1", "x");
+    const sending = inputController.sendText(ovisWriter("http"), "t1", "x");
     await lease.revoked;
     expect(cores.flatMap((core) => core.typed)).toEqual([]);
     expect(cores.flatMap((core) => core.calls).some((call) => call.method === "terminal.attach")).toBe(false);
@@ -3300,7 +3301,7 @@ describe("herdr-core adapter, the typing lease's write gate", () => {
   it("hands hc no named key before the holder acks and exactly one after, through the ledger's own sendKeys (#10)", async () => {
     const { cores } = await served([terminal("t1")]);
     const lease = holding();
-    const pressing = sendKeys(ovisWriter("card"), "t1", ["Escape"]);
+    const pressing = inputController.sendKeys(ovisWriter("card"), "t1", ["Escape"]);
     await lease.revoked;
     expect(keysSent(cores)).toBe(0);
     lease.ack();
@@ -3316,7 +3317,7 @@ describe("herdr-core adapter, the typing lease's write gate", () => {
     });
     let seq = 0;
     ask("holder", (frame) => { if (frame.type === "lease-grant") seq = frame.seq; });
-    const typing = sendText(typingOf("holder"), "t1", "own");
+    const typing = inputController.sendText(typingOf("holder"), "t1", "own");
     await asked.promise;
     typingLeases.release("t1", "holder", seq);
     const told: string[] = [];
@@ -3393,7 +3394,7 @@ describe("herdr-core adapter, the typing lease's write gate", () => {
     cleanups.push(async () => { unserve(); await core.stop(); rmSync(dir, { recursive: true, force: true }); });
     process.env["HERDR_SOCKET"] = join(dir, "herdr.sock");
     const lease = holding();
-    const pressing = sendKeys(ovisWriter("http"), "t1", ["Escape"]);
+    const pressing = inputController.sendKeys(ovisWriter("http"), "t1", ["Escape"]);
     await lease.revoked;
     expect(keysSent(cores)).toBe(0);
     lease.ack();
@@ -3427,7 +3428,7 @@ describe("herdr-core adapter, the typing lease's write gate", () => {
       },
     });
     const before = inputLedger.mark("t1");
-    const typing = sendText(ovisWriter("http"), "t1", "x").then(() => "typed", () => "failed");
+    const typing = inputController.sendText(ovisWriter("http"), "t1", "x").then(() => "typed", () => "failed");
     expect(await typing).toBe("failed");
     expect(cores.flatMap((core) => core.typed)).toEqual([]);
     expect(inputLedger.mark("t1")).toBe(before);

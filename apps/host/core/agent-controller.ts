@@ -23,7 +23,8 @@ import type { ResumeLock } from "../panes/session-resume.ts";
 import { paneProcessRoots, paneTranscript } from "../panes/transcript-paths.ts";
 import { plainPosixShell } from "../platform/shell-quote.ts";
 import { capabilities } from "../runtime/capabilities.ts";
-import { admitted, ovisWriter, promptAgent, sendKeys, sendText } from "../terminal/input-ledger.ts";
+import { ovisWriter } from "../terminal/input-ledger.ts";
+import { admitted, inputController } from "../terminal/input-controller.ts";
 import { createSubmitText } from "./composer.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { readHistory, resumeHistory, type HistoryQuery, type StoreOptions } from "./session-history.ts";
@@ -203,7 +204,7 @@ export class AgentController {
       if (!current()) throw new HerdrError("connect_failed", "herdr changed before the input was sent");
       if ("keys" in action) {
         if (action.keys.length) input.personTyped?.(paneId);
-        await sendKeys(writer, paneId, action.keys, { guard: current });
+        await inputController.sendKeys(writer, paneId, action.keys, { guard: current });
         return;
       }
       let text = action.text;
@@ -220,7 +221,7 @@ export class AgentController {
         return undefined;
       }, async () => {
         if (text) input.personTyped?.(paneId);
-        await sendText(writer, paneId, text, { guard: current });
+        await inputController.sendText(writer, paneId, text, { guard: current });
       });
     });
   }
@@ -229,6 +230,6 @@ export class AgentController {
     // A /btw waiting its turn belongs only to the conversation it was asked about.
     const now = await paneTranscript(paneId, this.stores.codexHome).catch(() => null);
     if (now?.source !== "agy-transcript" || !("agy" in now) || now.agy?.session !== session) throw new Error("the pane no longer runs that agy conversation");
-    await promptAgent(ovisWriter("http"), paneId, text);
+    await inputController.promptAgent(ovisWriter("http"), paneId, text);
   }
 }
