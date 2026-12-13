@@ -646,7 +646,9 @@ describe("Claude Code 2.1.340's question panel", () => {
     expect(steps(first)).toEqual([["Checks", false, true, false], ["Branch", false, false, true], ["Submit", false, false, true]]);
     expect(first?.can_step_back).toBeUndefined();
     // herdr-core's colored read draws each attribute on its own: `\x1b[0m\x1b[1m\x1b[7m Checks \x1b[0m`
-    expect(steps(parseInteractivePrompt("claude", askPanel("tabs-first").replace("\u001b[1;7m", "\u001b[0m\u001b[1m\u001b[7m")))).toEqual(steps(first));
+    const split = askPanel("tabs-first").replace("\u001b[7m", "\u001b[0m\u001b[1m\u001b[7m");
+    expect(split).not.toBe(askPanel("tabs-first"));
+    expect(steps(parseInteractivePrompt("claude", split))).toEqual(steps(first));
     const ticked = parseInteractivePrompt("claude", askPanel("tabs-ticked"));
     expect(answerKeys(ticked!, { option_indices: [0, 2] })).toEqual([{ keys: ["down"] }, { keys: ["down"] }, { keys: ["enter"] }, { keys: ["right"] }]);
     expect(steps(ticked)).toEqual([["Checks", true, true, false], ["Branch", false, false, true], ["Submit", false, false, true]]);

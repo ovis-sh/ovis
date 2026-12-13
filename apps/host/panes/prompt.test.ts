@@ -25,7 +25,7 @@ import { ANSI_RE, parsedByPublicPrompt, type TypedEditorAnswer } from "../dialog
 import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 import * as recordCards from "./record-cards.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
-import { inputLedger } from "../terminal/input-ledger.ts";
+import { inputController, inputLedger } from "../terminal/input-ledger.ts";
 
 const EARLIER_BRIDGE_CARD_ID = "cb779b7d598a";
 
@@ -7087,6 +7087,137 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
       expect(await answer(prompt.id, { option_index: 2 })).toEqual({ status: 200, code: undefined });
       expect(pane.sent).toEqual(["down", "text:s"]);
       expect(await card()).toBeNull();
+    });
+  });
+
+  describe("Claude 2.1.340 answers", () => {
+    const panel = (state: string) => readFileSync(new URL(`../fixtures/claude-ask-2.1.340-${state}-120.ansi`, import.meta.url), "utf8");
+    const plain = (state: string) => panel(state).replace(ANSI_RE, "");
+    const row = (screen: string, index: number) => screen.replace(/^  ❯ /m, "    ").replace(`    ${index}. `, `  ❯ ${index}. `);
+
+    test.each([true, false])("checks the question and ticks after the first toggle (replaced: %s)", async (replaced) => {
+      await withPane("claude", "blocked", plain("multi"), async (pane) => {
+        const prompt = (await card())!;
+        const ticked = plain("multi").replace("[ ] Lint", "[✔] Lint");
+        pane.onSent = () => {
+          const count = pane.sent.length;
+          pane.screen = count < 5 ? row(ticked, count) : count === 5 ? plain("multi-submit") : "❯";
+        };
+        const beforeKey = async () => { if (replaced && pane.sent.length === 5) pane.screen = panel("tabs-review"); };
+        const result = await answer(prompt.id, { option_indices: [0] }, { beforeKey });
+        expect(pane.sent).toEqual(["enter", "down", "down", "down", "down", ...(replaced ? [] : ["enter"])]);
+        expect(result.status).toBe(replaced ? 409 : 200);
+      });
+    });
+
+    test("withholds the next move when another option changes during the first toggle", async () => {
+      await withPane("claude", "blocked", plain("multi"), async (pane) => {
+        const prompt = (await card())!;
+        pane.onSent = () => { pane.screen = plain("multi").replace("[ ] Lint", "[✔] Lint").replace("[ ] Unit", "[✔] Unit"); };
+        expect(await answer(prompt.id, { option_indices: [0] })).toMatchObject({ status: 409 });
+        expect(pane.sent).toEqual(["enter"]);
+      });
+    });
+
+    test("does not commit a write-in checked at the last look", async () => {
+      await withPane("claude", "blocked", plain("multi-submit"), async (pane) => {
+        const prompt = (await card())!;
+        const beforeKey = async () => { pane.screen = plain("multi-submit").replace("[ ] Type something else", "[✔] docs"); };
+        pane.onSent = () => { pane.screen = "❯"; };
+        expect(await answer(prompt.id, { option_indices: [0] }, { beforeKey })).toMatchObject({ status: 409 });
+        expect(pane.sent).toEqual([]);
+      });
+    });
+
+    test("checks the last screen once the key reaches the input controller", async () => {
+      await withPane("claude", "blocked", plain("multi-submit"), async (pane) => {
+        const prompt = (await card())!;
+        const send = inputController.sendKeys.bind(inputController);
+        const change = spyOn(inputController, "sendKeys").mockImplementation((...args) => {
+          pane.screen = panel("tabs-review");
+          return send(...args);
+        });
+        try {
+          expect(await answer(prompt.id, { option_indices: [0] })).toMatchObject({ status: 409 });
+          expect(pane.sent).toEqual([]);
+        } finally { change.mockRestore(); }
+      });
+    });
+
+    test("a clipped review does not turn Submit answers into option zero", async () => {
+      await withPane("claude", "blocked", panel("tabs-review"), async (pane) => {
+        const original = (await card())!;
+        pane.screen = panel("tabs-review").replace("2. Cancel", "2. Canc");
+        expect(await card()).toBeNull();
+        expect(await answer(original.id, { option_index: 0 })).toMatchObject({ status: 409 });
+        expect(pane.sent).toEqual([]);
+      });
+    });
+
+    test("a text-only answer never submits a hidden preselection", async () => {
+      await withPane("claude", "blocked", panel("tabs-ticked"), async (pane) => {
+        const prompt = (await card())!;
+        pane.onSent = (key) => {
+          if (key === "down" && pane.sent.length === 3) pane.screen = panel("tabs-typed").replace("[✔] docs", "[ ] Type something else");
+          if (key === "text:docs") pane.screen = panel("tabs-typed");
+          if (key === "down" && pane.sent.length === 5) pane.screen = panel("tabs-next");
+          if (key === "enter") pane.screen = panel("tabs-second");
+        };
+        expect(await answer(prompt.id, { custom_text: "docs" })).toMatchObject({ status: 400 });
+        expect(pane.sent).toEqual([]);
+      });
+    });
+
+    test("submits only the selected rows when the cursor already rests on Submit", async () => {
+      await withPane("claude", "blocked", plain("multi-submit"), async (pane) => {
+        const prompt = (await card())!;
+        pane.onSent = () => { pane.screen = "❯"; };
+        expect(await answer(prompt.id, { option_indices: [0] })).toMatchObject({ status: 200 });
+        expect(pane.sent).toEqual(["enter"]);
+      });
+    });
+
+    test("types a write-in by itself and advances to the next tab", async () => {
+      await withPane("claude", "blocked", panel("tabs-first"), async (pane) => {
+        const prompt = (await card())!;
+        const withoutLint = (state: string) => panel(state).replace("[✔] Lint", "[ ] Lint");
+        pane.onSent = (key) => {
+          if (key === "down") pane.screen = pane.sent.length === 5 ? withoutLint("tabs-next") : row(panel("tabs-first"), pane.sent.length + 1);
+          if (key === "text:docs") pane.screen = withoutLint("tabs-typed");
+          if (key === "enter") pane.screen = panel("tabs-second");
+        };
+        const result = await answer(prompt.id, { custom_text: "docs" });
+        expect(pane.sent).toEqual(["down", "down", "down", "text:docs", "down", "enter"]);
+        expect(result.status).toBe(200);
+      });
+    });
+
+    test.each([true, false])("clears only the original draft after Ctrl+K (another edit: %s)", async (changed) => {
+      await withPane("claude", "blocked", plain("one-typed"), async (pane) => {
+        const prompt = (await card())!;
+        pane.onSent = (key) => {
+          if (key === "ctrl+k") pane.screen = plain("one-typed").replace("only the newest month", changed ? "different words" : "only the newest");
+          if (key === "ctrl+u") pane.screen = plain("one-custom");
+          if (key === "enter") pane.screen = "❯";
+        };
+        const result = await answer(prompt.id, { custom_text: "Type something else" });
+        expect(pane.sent).toEqual(changed ? ["ctrl+k"] : ["ctrl+k", "ctrl+u", "text:Type something else", "enter"]);
+        expect(result.status).toBe(changed ? 409 : 200);
+      });
+    });
+
+    test.each([true, false])("verifies the entire editor before Enter (extra paragraph: %s)", async (extra) => {
+      await withPane("claude", "blocked", plain("one-custom"), async (pane) => {
+        const prompt = (await card())!;
+        const text = "only the newest month";
+        pane.onSent = (key) => {
+          if (key.startsWith("text:")) pane.screen = plain("one-typed").replace(text, extra ? text + "\n\n       plus a second paragraph" : text);
+          if (key === "enter") pane.screen = "❯";
+        };
+        const result = await answer(prompt.id, { custom_text: text });
+        expect(pane.sent).toEqual([`text:${text}`, ...(extra ? [] : ["enter"])]);
+        expect(result.status).toBe(extra ? 409 : 200);
+      });
     });
   });
 
