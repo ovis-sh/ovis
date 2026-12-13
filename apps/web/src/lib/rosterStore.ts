@@ -192,6 +192,18 @@ export function useRosterPane(id: string, pane: HerdrPane): HerdrPane {
   return useRosterPanes(id, [pane])[0]!;
 }
 
+/** App's content key must follow the displayed finish, not every title or status change. */
+export function useRosterSelection(store: RosterStore, id: string, pane: HerdrPane | null) {
+  const subscribe = useMemo(() => {
+    const keys = pane ? [address(id, pane.pane_id)] : [];
+    return (listener: Listener) => store.watch(keys, listener);
+  }, [store, id, pane]);
+  const current = () => pane && store.pane(id, pane);
+  const finish = () => current()?.finish_id;
+  useSyncExternalStore(subscribe, finish, finish);
+  return current();
+}
+
 export function RosterPane({ machineId, pane, children }: { machineId: string; pane: HerdrPane; children: (pane: HerdrPane) => ReactNode }) {
   return children(useRosterPane(machineId, pane));
 }

@@ -3,10 +3,12 @@ import { act } from "react";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { openPage, reactProps } from "../lib/page.fixture.ts";
+import { paneContentKey, paneContentPresented } from "../lib/panePresentation.ts";
 import { RosterContext } from "../lib/rosterStore.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { machineWithPaneStatus } from "../lib/snapshot.ts";
 import { useRosterState } from "../lib/useMachineRoster.ts";
+import { useSelectedPane } from "../lib/useSelection.ts";
 import { AgentSidebar } from "./AgentSidebar.tsx";
 import { TabStrip } from "./TabStrip.tsx";
 
@@ -21,6 +23,45 @@ function roster(count: number): Machine {
     tabs: panes.map((pane, i) => ({ tab_id: pane.tab_id, workspace_id: "w", label: "", number: i + 1, pane_count: 1, focused: pane.focused, agent_status: "idle" })),
   } };
 }
+
+it("matches only the selected pane's new finish to its recovered terminal screen", async () => {
+  const page = openPage();
+  let update!: ReturnType<typeof useRosterState>["setMachines"];
+  let key: string | undefined;
+  let renders = 0;
+  function Selection() {
+    const { machines, store, setMachines } = useRosterState();
+    update = setMachines;
+    const machine = machines[0];
+    const { selectedPane } = useSelectedPane({ store, selectedMachineId: "local", snapshot: machine?.snapshot ?? null, selectedPaneId: "p0" });
+    key = paneContentKey(machine, selectedPane, "terminal");
+    renders++;
+    return <div />;
+  }
+  try {
+    const initial = roster(2);
+    await page.render(<Selection />);
+    await act(async () => update([initial]));
+    const screen = page.one("div");
+    screen.setAttribute("data-pane-content", key!);
+    expect(paneContentPresented(key)).toBe(true);
+
+    renders = 0;
+    const other = machineWithPaneStatus(initial, { type: "pane-status", pane_id: "p1", agent_status: "done", finish_id: 100 });
+    await act(async () => update([other]));
+    const working = machineWithPaneStatus(other, { type: "pane-status", pane_id: "p0", agent_status: "working" });
+    await act(async () => update([working]));
+    expect(renders).toBe(0);
+
+    const done = machineWithPaneStatus(working, { type: "pane-status", pane_id: "p0", agent_status: "done", finish_id: 101 });
+    await act(async () => update([done]));
+    expect(paneContentPresented(key)).toBe(false);
+    screen.setAttribute("data-pane-content", paneContentKey(done, done.snapshot!.panes[0]!, "terminal")!);
+    expect(paneContentPresented(key)).toBe(true);
+  } finally {
+    await page.close();
+  }
+});
 
 it("commits only the changed address in a 22-tab roster and still follows structural changes", async () => {
   const page = openPage();
