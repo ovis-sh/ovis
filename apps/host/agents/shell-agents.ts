@@ -11,8 +11,7 @@
  */
 import { isAbsolute } from "node:path";
 import { HerdrError, paneProcessInfo } from "../herdr/client.ts";
-import { ovisWriter } from "../terminal/input-ledger.ts";
-import { admitted, inputController } from "../terminal/input-controller.ts";
+import { ovisWriter, admitted, inputController } from "../terminal/input-ledger.ts";
 import { SHELL_AGENT_KINDS } from "../../../packages/hc/agent-identity.ts";
 import { agentDriver } from "./agent-driver.ts";
 import { plainPosixShell, quote, shellCommandLine } from "../platform/shell-quote.ts";

@@ -710,7 +710,7 @@ describe("pane writes", () => {
     [CONTROLLER]: "the only caller of the raw herdr input operations",
     [LEDGER]: "the ledger marks native requests at the gate",
   };
-  const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart|inputLedger\.handOff)\s*\(/;
+  const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart|(?:inputLedger|this\.ledger)\.handOff)\s*\(/;
   const RAW_IMPORT = /\b(?:import|export)\s*\{[^}]*?(?<!type )\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart|sendText|sendKeys|startAgent|promptAgent|liveRequest)\b[^}]*\}\s*from\s*["'][^"']*(?:herdr\/client|input-ledger)\.ts["']/;
   /** Where bytes reach a pane's owner: hc's channel, hc's own typing calls, an attach's input. */
   const SINK = /\bchannel!?\.(?:write|writeAutomatic)\s*\(|["']terminal\.(?:send|keys)["']\s*,|\.typeLiterally\s*\(|\b(?:process|session)[!?]*\.write\s*\(|\b(?:process|session)\s+as\s+[^)]*\)\s*\.write\s*\(/;
@@ -754,7 +754,7 @@ describe("pane writes", () => {
     const from = source.lastIndexOf("\n", index) + 1;
     const to = source.indexOf("\n", index);
     const line = source.slice(from, to === -1 ? undefined : to)
-      .replace(/\bhandOver(?:Held|As)?\(\s*\w+\s*,\s*\(\)\s*=>\s*/g, "(").replace(/\binputLedger\.handOff\b/g, "nobody").replace(/\bhand(?:Off)?\b|\bwriter\b/g, "nobody");
+      .replace(/\bhandOver(?:Held|As)?\(\s*\w+\s*,\s*(?:\(\)|begin)\s*=>\s*/g, "(").replace(/\binputLedger\.handOff\b/g, "nobody").replace(/\bhand(?:Off)?\b|\bwriter\b/g, "nobody");
     return source.slice(0, from) + line + (to === -1 ? "" : source.slice(to));
   };
 
@@ -778,7 +778,7 @@ describe("pane writes", () => {
     expect(filesOf(untoldSinks([x], () => '(process as PtyAttachment["process"]).write(data);').offenders)).toEqual([x]);
     expect(filesOf(rawCalls([CONTROLLER, x], () => "await paneSendText(paneId, text);").offenders)).toEqual([x]);
     expect(filesOf(rawCalls([LEDGER, CONTROLLER, x], () => "inputLedger.handOff(pane, writer)").offenders)).toEqual([x]);
-    expect(filesOf(rawCalls([x], () => "await sendText(ovisWriter(\"http\"), paneId, text);").offenders)).toEqual([]);
+    expect(filesOf(rawCalls([x], () => "await inputController.sendText(ovisWriter(\"http\"), paneId, text);").offenders)).toEqual([]);
     for (const statement of [
       'import { sendKeys as press } from "../terminal/input-ledger.ts";',
       'import { agentPrompt as prompt } from "../herdr/client.ts";',
@@ -831,7 +831,7 @@ describe("a sink decides its write only once the write gate admitted it", () => 
   /**
    * The checks each sink decides its write by (a screen, a prompt, an agent's box or approvals, what runs in front): a
    * typing lease's holder can change any of them while the write waits at the gate for its revoke. Each is asked inside
-   * an admitted(...) call (apps/host/terminal/input-controller.ts, or channel.ts's decided for a sink handed a HandOff):
+   * an admitted(...) call (apps/host/terminal/input-ledger.ts, or channel.ts's decided for a sink handed a HandOff):
    * in its decide, or in its write, where the admission is still held, so no lease is granted between them. A helper
    * made of such checks is one itself.
    */
@@ -886,7 +886,7 @@ describe("a sink decides its write only once the write gate admitted it", () => 
     visit(source);
     return found;
   };
-  const RULE = `A sink decides its write only once the pane's write gate admitted it: a typing lease's holder can change the screen, the prompt or what runs in front while the write waits for its revoke. Ask each such check inside an admitted(pane, writer, decide, write) call (${host}/terminal/input-controller.ts): in decide before the first byte, or in write while the admission is held; never before it.`;
+  const RULE = `A sink decides its write only once the pane's write gate admitted it: a typing lease's holder can change the screen, the prompt or what runs in front while the write waits for its revoke. Ask each such check inside an admitted(pane, writer, decide, write) call (${host}/terminal/input-ledger.ts): in decide before the first byte, or in write while the admission is held; never before it.`;
 
   it("asks every check a sink decides its write by inside its admission", () => {
     fail(Object.entries(DECISIONS).flatMap(([file, names]) => undecided(file, read(file), names)), RULE);

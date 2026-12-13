@@ -6,8 +6,7 @@ import type { UsageProviderId } from "../../../../packages/protocol/protocol.ts"
 import type { UsageLoginFollowed, UsageLoginPrompt, UsageLoginStarted } from "../../../../packages/protocol/usage-login.ts";
 import { knownUsageProviders } from "../../../../packages/protocol/usage.ts";
 import { paneClose, paneProcessInfo, sessionSnapshot, tabCreate, workspaceCreate } from "../../herdr/client.ts";
-import { ovisWriter } from "../../terminal/input-ledger.ts";
-import { admitted, inputController } from "../../terminal/input-controller.ts";
+import { ovisWriter, admitted, inputController } from "../../terminal/input-ledger.ts";
 import { loginPrompt, screenText, type PromptProvider } from "./usage-login-prompt.ts";
 import { homeBefore, loginAccount, type LoginAccount, type LoginTarget } from "./usage-login-account.ts";
 import { isSecureRequest, parseCookies } from "../access/auth.ts";

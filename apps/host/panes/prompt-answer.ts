@@ -1,7 +1,6 @@
 import type { InteractivePrompt, PromptAnswer } from "../../../packages/protocol/protocol.ts";
 import { HerdrError, paneRead } from "../herdr/client.ts";
-import { ovisWriter } from "../terminal/input-ledger.ts";
-import { admitted, inputController } from "../terminal/input-controller.ts";
+import { ovisWriter, admitted, inputController } from "../terminal/input-ledger.ts";
 
 const CARD = ovisWriter("card");
 import { kiroRecordStillOpenInFile } from "../agents/kiro/kiro.ts";

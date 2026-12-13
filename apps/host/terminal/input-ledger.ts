@@ -1,4 +1,5 @@
-import { type Admission, type HandOff, handOver } from "../herdr/channel.ts";
+import { InputController } from "./input-controller.ts";
+import { type Admission, type HandOff, decided, handOver } from "../herdr/channel.ts";
 import type { WriteStamp } from "../../../packages/protocol/input-ledger.ts";
 import { ownWrite, type Pass, typingLeases, type TypingLeases } from "./typing-lease.ts";
 
@@ -42,6 +43,8 @@ interface PaneWrites {
  * write gate, before its bytes go: only an admission it gives records (handOff).
  */
 export class InputLedger {
+  readonly controller = new InputController(this);
+
   constructor(private readonly leases: TypingLeases = typingLeases) {}
 
   private readonly panes = new Map<string, PaneWrites>();
@@ -131,9 +134,19 @@ export class InputLedger {
       admit: async () => admission(await this.leases.admit(paneId, writer)),
     };
   }
+
+  /**
+   * A live control request into the agent `paneId` runs (a Codex server's turn or settings, an OmO control socket's
+   * command, pi's or OpenCode's own routes), told to the ledger as `writer`'s at the moment its line goes: asked right
+   * before the request is written, inside the write's admission. False, and it must not go: the gate is shut.
+   */
+  liveRequest(paneId: string, writer: Writer): boolean {
+    return handOver(this.handOff(paneId, writer), () => true);
+  }
 }
 
 export const inputLedger = new InputLedger();
+export const inputController = inputLedger.controller;
 
 /** A HandOff that names its pane and writer (InputLedger.handOff). */
 export interface LedgerHandOff extends HandOff {
@@ -142,10 +155,11 @@ export interface LedgerHandOff extends HandOff {
 }
 
 /**
- * A live control request into the agent `paneId` runs (a Codex server's turn or settings, an OmO control socket's
- * command, pi's or OpenCode's own routes), told to the ledger as `writer`'s at the moment its line goes: asked right
- * before the request is written, inside the write's admission. False, and it must not go: the gate is shut.
+ * The one way a sink decides a write into `paneId` as `writer`: admitted at the pane's write gate first, then `decide`
+ * (every check the write rests on, which may refuse with its refusal), then `write`, the admission held throughout
+ * (channel.ts `decided`). No check of the write is asked before the admission: a typing lease's holder could change
+ * what it read while the write waited (apps/host/conventions.test.ts holds every sink to it).
  */
-export function liveRequest(paneId: string, writer: Writer): boolean {
-  return handOver(inputLedger.handOff(paneId, writer), () => true);
+export function admitted<T, R = never>(paneId: string, writer: Writer, decide: () => Promise<R | undefined> | R | undefined, write: () => Promise<T>): Promise<T | R> {
+  return decided(inputLedger.handOff(paneId, writer), decide, write);
 }

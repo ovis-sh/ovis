@@ -11,8 +11,7 @@ import { AGENT_CATALOG, catalogPlatform, commandProblems, type AgentCatalogEntry
 import type { AgentDetector } from "./agent-catalog-detect.ts";
 import { hcMachine } from "../herdr-core/runtime.ts";
 import { paneProcessInfo, sessionSnapshot, tabClose, tabCreate, workspaceCreate } from "../herdr/client.ts";
-import { ovisWriter } from "../terminal/input-ledger.ts";
-import { admitted, inputController } from "../terminal/input-controller.ts";
+import { ovisWriter, admitted, inputController } from "../terminal/input-ledger.ts";
 import { badRequest, conflictResponse, jsonResponse, readJsonObject, setRequestRoute } from "../platform/http.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 import { paneShell } from "../agents/common/shell-agent.ts";

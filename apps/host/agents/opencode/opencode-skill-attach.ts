@@ -7,8 +7,7 @@
  * write here asks `allowed` first, as theirs do.
  */
 import { HerdrError, paneRead } from "../../herdr/client.ts";
-import type { Writer } from "../../terminal/input-ledger.ts";
-import { inputController } from "../../terminal/input-controller.ts";
+import { type Writer, inputController } from "../../terminal/input-ledger.ts";
 
 /** the key that accepted the selected row in the 2.0.32 recordings (fixtures opencode-autocomplete-2.0.32-skill-*) */
 export const OPENCODE_SKILL_ACCEPT_KEY = "Tab";

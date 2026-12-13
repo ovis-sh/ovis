@@ -3,7 +3,6 @@ import { AttachOutputTail, AttachReverseVideo, AttachStartupProbes, isTakeoverEx
 import { AttachBatch } from "./attach-batch.ts";
 import { checkedHerdrSocket, faultOf, HerdrError, type HerdrFailureView, herdrSocketPath, paneRead, sessionSnapshot } from "../herdr/client.ts";
 import { inputLedger, type Read } from "../terminal/input-ledger.ts";
-import { inputController } from "../terminal/input-controller.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
 import type { WindowsControl } from "../terminal/windows-control.ts";
 import { CoreAttachSession } from "../herdr-core/attach-session.ts";
@@ -285,7 +284,7 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
         },
         read: async () => (await paneRead({ paneId, source: "visible", format: "ansi" })).text,
         retryRead: () => !!attachment.fit?.lease?.granted,
-        write: (data, writer) => inputController.sendText(writer, paneId, data),
+        write: (data, writer) => inputLedger.controller.sendText(writer, paneId, data),
         mark: () => inputLedger.mark(paneId),
         onData: (frame, read) => {
           if (attachments.get(paneId) !== attachment) return;

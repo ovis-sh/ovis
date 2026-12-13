@@ -7,8 +7,7 @@ import { MAX_FIRST_MESSAGE_CHARS, hasNoControlCharacters } from "../../../packag
 import { HcError } from "../../../packages/hc/connection.ts";
 import type { Terminal } from "../../../packages/hc/hc-api.generated.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
-import { ovisWriter, type Writer } from "../terminal/input-ledger.ts";
-import { admitted, inputController } from "../terminal/input-controller.ts";
+import { ovisWriter, type Writer, admitted, inputController } from "../terminal/input-ledger.ts";
 import type { CommandRefusal, CommandRefusalCode } from "../agents/common/model-control.ts";
 
 const FREE_INPUT_MS = 5_000;

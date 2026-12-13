@@ -204,9 +204,10 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
     useTerminalCommandDeps({ heldApprovals: () => [], freeInput: async () => {}, inputEmpty: async () => true });
     restores.push(() => useTerminalCommandDeps(null));
     spy(runtime, "coreConnection", (() => ({
-      call: async (method: string, params: { text: string }) => {
+      call: async (method: string, params: { text: string }, _timeout?: number, _cancel?: AbortSignal, beforeWrite?: () => void) => {
         if (method === "terminal.get") return { foreground, created_ms: 123, status: { state: "idle" } };
         if (method === "terminal.send") {
+          beforeWrite?.();
           send(params.text);
           return {};
         }

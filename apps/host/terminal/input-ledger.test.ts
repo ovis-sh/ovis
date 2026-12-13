@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import * as herdr from "../herdr/client.ts";
 import type { HandOff } from "../herdr/channel.ts";
-import { InputLedger, ovisWriter, PANES_KEPT, typingOf, type Writer, WRITES_KEPT } from "./input-ledger.ts";
-import { inputController } from "./input-controller.ts";
+import { InputLedger, ovisWriter, PANES_KEPT, typingOf, type Writer, WRITES_KEPT, inputController } from "./input-ledger.ts";
 
 afterEach(() => mock.restore());
 

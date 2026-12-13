@@ -580,7 +580,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         const sendRun = async () => {
           if (typed) { await type(paneId, typed, hand, params["automatic"] === true, beforeWrite); typed = ""; }
           // hc holds a named key until nobody has typed for a moment (#6311): held until it answers
-          if (named.length > 0) { await handOverHeld(hand, () => hc.call("terminal.keys", { terminal: paneId, keys: named }, undefined, undefined, beforeWrite), lostAtHc); named = []; }
+          if (named.length > 0) { await handOverHeld(hand, begin => hc.call("terminal.keys", { terminal: paneId, keys: named }, undefined, undefined, begin), lostAtHc, beforeWrite); named = []; }
         };
         for (const key of keys) {
           const bytes = keyBytes(key);
@@ -607,7 +607,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         const draftHeld = new AbortController();
         const asked = setTimeout(() => draftHeld.abort(), DRAFT_HOLD_MS);
         try {
-          await handOverHeld(hand, () => hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, 30_000, draftHeld.signal, beforeWrite), lostAtHc);
+          await handOverHeld(hand, begin => hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, 30_000, draftHeld.signal, begin), lostAtHc, beforeWrite);
         } catch (error) {
           if (error instanceof HcReplyError && error.kind === "cancelled") throw new AdapterError("input_draft", AGENT_INPUT_DRAFT_MESSAGE);
           throw error;

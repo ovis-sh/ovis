@@ -23,8 +23,7 @@ import type { ResumeLock } from "../panes/session-resume.ts";
 import { paneProcessRoots, paneTranscript } from "../panes/transcript-paths.ts";
 import { plainPosixShell } from "../platform/shell-quote.ts";
 import { capabilities } from "../runtime/capabilities.ts";
-import { ovisWriter } from "../terminal/input-ledger.ts";
-import { admitted, inputController } from "../terminal/input-controller.ts";
+import { ovisWriter, admitted, inputController } from "../terminal/input-ledger.ts";
 import { createSubmitText } from "./composer.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { readHistory, resumeHistory, type HistoryQuery, type StoreOptions } from "./session-history.ts";
@@ -62,7 +61,7 @@ interface FirstMessage {
   text: string;
   requester: string | null;
   ask(requester: string | null): FirstMessageAsk;
-  queue(paneId: string, text: string, kind: string, requester: FirstMessageAsk, launchedPid: number | null): Promise<PendingMessage>;
+  queue(paneId: string, text: string, kind: string, requester: FirstMessageAsk, launchedPid: number | null, current: () => boolean): Promise<PendingMessage>;
 }
 
 /** Agent operations for this host. Resolve the occupant for each operation and leave writes in their existing gates. */
@@ -127,7 +126,7 @@ export class AgentController {
       // The first send uses the same pending path and process binding as later messages.
       let receipt: WorkspaceCreated["first_message"];
       try {
-        const message = await first.queue(paneId, first.text, agent.kind, asked, pid);
+        const message = await first.queue(paneId, first.text, agent.kind, asked, pid, current);
         receipt = { id: message.id, ...(message.state === "held" && message.error ? { held: message.error.code } : {}) };
       } catch (error) {
         console.warn(`first message for ${paneId} not queued: ${error instanceof Error ? error.message : String(error)}`);
