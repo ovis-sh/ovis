@@ -468,6 +468,53 @@ describe("AddThisPc", () => {
       expect(tab.getItem(MARKER)).toBeNull();
     });
 
+    test.each(["initial", "reopened", "relisted", "independent"] as const)("a successful sign-in retry closes only its own pairing window (%s)", async (window) => {
+      const relay = await realRelay();
+      try {
+        comes = "held";
+        const renderer = await waitingWithOffer();
+        await press(renderer, "Sign in again");
+        if (window === "reopened") await advance(REOPEN_MS);
+        if (window === "relisted") { await show(true); await advance(RELIST_MS); }
+        if (window === "independent") expect((await relay.copyLink()).status).toBe(200);
+        expect(links()).toBe(window === "reopened" || window === "relisted" ? 2 : 1);
+        expect(relay.approvals.windowOpen()).toBe(true);
+
+        act(() => { release(); });
+        await settle();
+
+        expect(words(renderer)).toContain("Added");
+        expect(relay.approvals.windowOpen()).toBe(window === "independent");
+        expect(closes()).toBe(1);
+      } finally { await relay.close(); }
+    });
+
+    test("a successful sign-in retry never closes an unnamed pairing window on an older PC", async () => {
+      relayRequest = async () => Response.json({ url: pc.offer });
+      const renderer = await waitingWithOffer();
+      await press(renderer, "Sign in again");
+      expect(words(renderer)).toContain("Added");
+      expect(closes()).toBe(0);
+    });
+
+    test("the sign-in retry closes a late reopen without session storage", async () => {
+      const relay = await realRelay();
+      try {
+        Object.defineProperty(window, "sessionStorage", { configurable: true, get() { throw new Error("blocked"); } });
+        const renderer = await waitingWithOffer();
+        const opened = hold("link");
+        await advance(REOPEN_MS);
+        expect(links()).toBe(2);
+        await press(renderer, "Sign in again");
+        expect(words(renderer)).toContain("Added");
+
+        opened();
+        await settle();
+
+        expect(relay.approvals.windowOpen()).toBe(false);
+      } finally { await relay.close(); }
+    });
+
     const NO_TWO_STEP = "This sign-in has no two-step sign-in.";
     const OTHER_WAYS = "Add this PC from another device of your account and approve the number it shows here, or scan this PC's QR code with your phone.";
     const TURN_ON = "To add it in one press, turn on two-step sign-in with your sign-in provider and sign in again.";
