@@ -105,11 +105,26 @@ describe("pane cards and 3-level surface hierarchy", () => {
     expect(paneCanvasCss).toContain("border: var(--hairline) solid var(--border-hairline);");
     expect(paneCanvasCss).not.toMatch(/\.pane-frame\.is-current\s*\{[^}]*border-color:\s*var\(--accent\)/);
     expect(paneCanvasCss).toMatch(/\.pane-frame\.is-current[^{]*\{[^}]*border-color:\s*var\(--border-hairline-active\)/);
-    expect(paneCanvasCss).toContain("height: var(--pane-gutter);");
-    expect(paneCanvasCss).toContain("width: var(--pane-gutter);");
-    expect(paneCanvasCss).not.toMatch(/\.pane-divider\.is-horizontal\s*\{[^}]*height:\s*var\(--pointer-target\)/);
     expect(stylesCss).toMatch(/@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*--pane-gutter:\s*0px;/);
     expect(stylesCss).toMatch(/\.terminal-host\s*\{[^}]*background:\s*var\(--term-bg\);/);
     expect(paneTerminalCss).toContain(".pane-canvas[data-backdrop] > .pane-frame[data-backdrop-pane]::before");
+  });
+
+  it("keeps the split divider hit area at least --pointer-target at desktop and <=768px widths", () => {
+    const pointerTarget = Number(stylesCss.match(/--pointer-target:\s*(\d+)px;/)?.[1] ?? 0);
+    expect(pointerTarget).toBeGreaterThanOrEqual(24);
+    expect(paneCanvasCss).toMatch(/\.pane-divider\s*\{[^}]*z-index:\s*var\(--z-banner\);/);
+    expect(paneCanvasCss).toContain(".pane-divider.is-vertical { width: var(--pointer-target); transform: translateX(calc(-1 * var(--pointer-target) / 2)); cursor: col-resize; }");
+    expect(paneCanvasCss).toContain(".pane-divider.is-horizontal { height: var(--pointer-target); transform: translateY(calc(-1 * var(--pointer-target) / 2)); cursor: row-resize; }");
+    expect(paneCanvasCss).toContain(".pane-divider.is-vertical::before { top: 0; bottom: 0; left: calc(50% - var(--split-hit-w) / 2); width: var(--split-hit-w); }");
+    expect(paneCanvasCss).toContain(".pane-divider.is-horizontal::before { left: 0; right: 0; top: calc(50% - var(--split-hit-w) / 2); height: var(--split-hit-w); }");
+    expect(paneCanvasCss).toMatch(/\.pane-divider::after\s*\{[^}]*inset:\s*0;[^}]*pointer-events:\s*auto;/);
+    // Phone/narrow media blocks must never shrink --pointer-target or .pane-divider below the pointer target.
+    const narrowBlocks = [...stylesCss.matchAll(/@media\s*\(max-width:\s*768px\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1] ?? "");
+    const narrowCanvasBlocks = [...paneCanvasCss.matchAll(/@media\s*\(max-width:\s*768px\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1] ?? "");
+    for (const block of [...narrowBlocks, ...narrowCanvasBlocks]) {
+      expect(block).not.toMatch(/--pointer-target\s*:/);
+      expect(block).not.toMatch(/\.pane-divider\b/);
+    }
   });
 });
