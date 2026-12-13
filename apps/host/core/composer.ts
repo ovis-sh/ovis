@@ -9,6 +9,7 @@ import { ovisWriter, type Writer, admitted, inputController } from "../terminal/
 import { mirrorInput } from "../terminal/mirror-input.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
+import { codexSelectionCurrent } from "../agents/codex/codex-send.ts";
 import { resolveAgent, typingRoots } from "../agents/common/pane-context.ts";
 import { paneAgentOf } from "../panes/pane-agent.ts";
 import { claudeProcesses } from "../panes/transcript-claude.ts";
@@ -500,7 +501,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
       afterWriteFailure, writer = ovisWriter("composer"), expectedTarget } = submission;
     ({ text, payload } = submitFraming(text, payload, fromTerminal));
     const requireTarget = (pane: HerdrPane | undefined) => {
-      if (expectedTarget !== undefined && (!pane || sessionBinding(pane, currentLifetime?.()) !== expectedTarget)) {
+      if (expectedTarget !== undefined && (!pane || sessionBinding(pane, currentLifetime?.()) !== expectedTarget || !codexSelectionCurrent(pane))) {
         throw new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending.");
       }
     };
