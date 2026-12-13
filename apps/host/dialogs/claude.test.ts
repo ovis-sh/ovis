@@ -707,6 +707,29 @@ describe("Claude Code 2.1.340's question panel", () => {
     expect(typed("one-custom", "something else", "submit")).toBe(false);
   });
 
+  test("never treats a partial review's Cancel as the write-in row", () => {
+    const review = askPanel("tabs-review").replace(ANSI_RE, "");
+    for (const partial of [review.replace("  Branch:  main", ""), review.replace("  Submit ", "")]) {
+      expect(parseInteractivePrompt("claude", partial)).toBeNull();
+    }
+  });
+
+  test("refuses checkbox-only answers while a write-in is checked", () => {
+    const single = askPanel("multi-submit").replace(ANSI_RE, "").replace("[ ] Type something else", "[✔] docs");
+    for (const screen of [single, askPanel("tabs-next")]) {
+      const prompt = parseInteractivePrompt("claude", screen)!;
+      expect(() => answerKeys(prompt, { option_indices: [0] })).toThrow(/write-in/);
+    }
+    const before = parsePrompt("claude", askPanel("tabs-ticked"))!;
+    const typed = parsePrompt("claude", askPanel("tabs-typed"))!;
+    expect(typed.customEditorMatches?.({ prompt: before, text: "docs" }, "editor")).toBe(true);
+  });
+
+  test("does not name another tab when the active tab's colors are missing", () => {
+    const plain = parseInteractivePrompt("claude", askPanel("tabs-ticked").replace(ANSI_RE, ""));
+    expect(plain?.title).toBe("Multiple choice");
+  });
+
   test("offers no steps without the colors, and still the card", () => {
     for (const state of ["tabs-first", "tabs-second", "tabs-review"]) {
       const plain = parseInteractivePrompt("claude", askPanel(state).replace(ANSI_RE, ""));
