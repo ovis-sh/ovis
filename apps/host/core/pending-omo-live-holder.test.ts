@@ -377,7 +377,7 @@ it.skipIf(process.platform !== "linux")("holds right before writing when the liv
   }
 });
 
-type SwitchMode = "stable" | "ambiguous" | "gap" | "paste-get" | "paste-attach" | "enter-get" | "enter-attach";
+type SwitchMode = "stable" | "ambiguous" | "gap" | "retry-ambiguous" | "retry-gap" | "display-mismatch" | "paste-get" | "paste-attach" | "enter-get" | "enter-attach";
 
 async function runSamePidOmoTrial(mode: SwitchMode) {
   const root = mkdtempSync(join(tmpdir(), `ovis-omo-${mode}-`));
@@ -436,6 +436,8 @@ async function runSamePidOmoTrial(mode: SwitchMode) {
   const frames: { removed?: { outcome: string }[] }[] = [];
   let now = Date.now();
   let phase = false;
+  let queuing = false;
+  let queueGets = 0;
   let reads = 0;
   let gets = 0;
   let attaches = 0;
@@ -460,6 +462,12 @@ async function runSamePidOmoTrial(mode: SwitchMode) {
         case "doc.get":
           return { value: null, version: 1 };
         case "terminal.get":
+          if (queuing && ++queueGets === 2 && (mode === "retry-ambiguous" || mode === "retry-gap")) {
+            if (mode === "retry-ambiguous") releaseA();
+            else hold(sessionB);
+            owner = sessionB;
+            switched = true;
+          }
           if (phase && ++gets === 2 && ((mode === "paste-get" && reads === 4) || (mode === "enter-get" && reads === 6))) {
             switchToB();
           }
@@ -540,11 +548,14 @@ async function runSamePidOmoTrial(mode: SwitchMode) {
     expect(omo.sessionOf(paneId)?.sessionId).toBe(sessionA);
     expect(warm.panes[0]?.agent_status).toBe("working");
 
-    if (mode === "ambiguous") hold(sessionB);
-    if (mode === "gap") releaseA();
+    if (mode === "ambiguous" || mode === "retry-ambiguous") hold(sessionB);
+    if (mode === "gap" || mode === "retry-gap") releaseA();
+    if (mode === "display-mismatch") switchToB();
 
     const text = "message for A only";
+    queuing = true;
     await delivery.pendingFrames.submit(client, { type: "submit", id: 1, pane_id: paneId, agent_only: true, text, payload: text, delivery: "queue" } as never);
+    queuing = false;
     const queuedRow = delivery.pending.list(client, paneId)[0];
     expect(queuedRow).toBeDefined();
     const pinned = delivery.pending.get(client, paneId, queuedRow!.id)!.identity;
@@ -629,4 +640,31 @@ it.skipIf(process.platform !== "linux")("withholds Enter when holder switches A-
   expect(result.outcome).toBe("pasted_not_sent");
   expect(result.writes).toHaveLength(1);
   expect(result.writes[0]?.owner).toBe(result.sessionA);
+});
+
+it.skipIf(process.platform !== "linux")("keeps the first unverified ambiguous read at enqueue and holds instead of learning B on retry", async () => {
+  const result = await runSamePidOmoTrial("retry-ambiguous");
+  expect(result.switched).toBe(true);
+  expect(result.queuedState).toBe("held");
+  expect(result.outcome).toBe("pending_target_changed");
+  expect(result.pinnedOmoSession).toBeNull();
+  expect(result.writes).toEqual([]);
+});
+
+it.skipIf(process.platform !== "linux")("keeps the first unverified gap read at enqueue and holds instead of learning B on retry", async () => {
+  const result = await runSamePidOmoTrial("retry-gap");
+  expect(result.switched).toBe(true);
+  expect(result.queuedState).toBe("held");
+  expect(result.outcome).toBe("pending_target_changed");
+  expect(result.pinnedOmoSession).toBeNull();
+  expect(result.writes).toEqual([]);
+});
+
+it.skipIf(process.platform !== "linux")("holds at enqueue when the displayed OmO session is A but the live foreground already switched to B", async () => {
+  const result = await runSamePidOmoTrial("display-mismatch");
+  expect(result.switched).toBe(true);
+  expect(result.queuedState).toBe("held");
+  expect(result.outcome).toBe("pending_target_changed");
+  expect(result.pinnedOmoSession).toBeNull();
+  expect(result.writes).toEqual([]);
 });

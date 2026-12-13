@@ -599,9 +599,15 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     };
     const inFront = (info: ProcessInfo | undefined, pid: number | null): boolean =>
       pid === null ? (info?.foreground_processes ?? []).length === 0 : (info?.foreground_processes ?? []).some((entry) => entry.pid === pid);
+    let firstOmo: OmoForegroundSession | null = null;
+    let omoChanged = false;
     let info = await paneProcessInfo(paneId);
     for (let attempt = 1; ; attempt++) {
       const { pid, held, omoLive } = await pick(info);
+      if (base.agent === "omo" && omoLive !== null) {
+        if (firstOmo === null) firstOmo = omoLive;
+        else if (firstOmo.state !== "held" || omoLive.state !== "held" || firstOmo.sessionId !== omoLive.sessionId) omoChanged = true;
+      }
       const processBirth = pid === null ? null : await processStartedAtAsync(pid);
       const claudeSession = base.agent === "claude" ? await claudeForegroundSession(info?.foreground_processes ?? []) : null;
       const after = await paneProcessInfo(paneId);
@@ -616,7 +622,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
         // only positive evidence of the agent's own program counts: a session holder record outlives an exec at its PID,
         // so an argv-silent OmO known by that record alone is refused (fail closed)
         const recognized = entry !== undefined && runsAgentProgram(entry, base.agent) && (process.platform !== "win32" || entry.pid !== after?.shell_pid);
-        const liveOmoHeld = settled && omoLive?.state === "held" && omoLive.pid === processPid && omoLive.started !== null && omoLive.started === processBirth;
+        const liveOmoHeld = !omoChanged && settled && omoLive?.state === "held" && omoLive.pid === processPid && omoLive.started !== null && omoLive.started === processBirth;
         // On the send path, OmO session ownership comes from the live foreground process (terminal.get), never the
         // display tracker's cached terminal.list discovery. Windows has no OS start time to verify holder records.
         const omoSession = base.agent !== "omo"
@@ -747,9 +753,16 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     // may commit the paste in another one, so the message is left uncertain without it (#2279). The same holds
     // for an OmO session verified by a live holder record; an unverified or ambiguous OmO holder fails closed
     // and never learns a replacement session.
+    // A retry may confirm an already-pinned session across a momentary record rewrite, never learn a new
+    // OmO holder on an unverified enqueue read. If the display tracker already showed session A while live
+    // ownership is ambiguous, missing, or switched to B, keep the enqueue unverified so it holds.
     const unknown = (): boolean => (identity?.claudeSession != null && current.claudeSession == null)
-      || (omoRequiresLivePin(identity?.agent ?? current.agent) && !hasVerifiedOmoPin(current));
+      || (identity !== undefined && omoRequiresLivePin(identity.agent) && hasVerifiedOmoPin(identity) && !hasVerifiedOmoPin(current));
     if (unknown()) ({ pane, identity: current, processes, held: holder, recognized } = await currentIdentity(paneId, identity?.processPid ?? null));
+    const displayedOmo = current.agent === "omo" ? omo.sessionOf(paneId)?.sessionId ?? null : null;
+    if (identity === undefined && omoRequiresLivePin(current.agent) && displayedOmo !== null && current.omoSession !== displayedOmo) {
+      current = { ...current, omoSession: null, omoSessionHeld: undefined };
+    }
     const lost = unknown();
     const lostPi = identity?.agent === "pi" && identity.piSession === undefined && identity.session !== null && current.session === null;
     const omoMismatch = identity !== undefined && omoRequiresLivePin(identity.agent)
