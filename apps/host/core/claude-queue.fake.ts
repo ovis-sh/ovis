@@ -6,18 +6,21 @@ import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 
 /** One attached writer and a pane whose serialized lane the test can release. */
-export function claudeQueue(paneId: string, lane: Promise<void>, beforeWrite?: (step: "paste" | "Enter") => void) {
+export function claudeQueue(paneId: string, lane: Promise<void>, beforeWrite?: (step: "paste" | "Enter") => void | string) {
   const settled = Promise.withResolvers<void>();
   const writes: string[] = [];
-  spyOn(herdr, "paneRead").mockResolvedValue({ text: "", pane_id: paneId, tab_id: "t", workspace_id: "w",
-    revision: 0, truncated: false, source: "visible", format: "text" });
+  let screen = "";
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: screen, pane_id: paneId, tab_id: "t", workspace_id: "w",
+    revision: 0, truncated: false, source: "visible", format: "text" }));
   spyOn(herdr, "paneSendText").mockImplementation(async (_id, _text, _socket, guard, confirm) => {
-    beforeWrite?.("paste");
+    if (beforeWrite && ((confirm && !await confirm()) || (guard && !guard()))) throw new herdr.HerdrError("cancelled", "Admission refused");
+    screen = beforeWrite?.("paste") ?? screen;
     if ((confirm && !await confirm()) || (guard && !guard())) throw new herdr.HerdrError("cancelled", "Paste refused");
     writes.push("paste");
   });
   spyOn(herdr, "paneSendKeys").mockImplementation(async (_id, keys, _socket, guard, confirm) => {
-    beforeWrite?.("Enter");
+    screen = beforeWrite?.("Enter") ?? screen;
     if ((confirm && !await confirm()) || (guard && !guard())) throw new herdr.HerdrError("cancelled", "Enter refused");
     writes.push(...keys);
   });
@@ -44,13 +47,18 @@ export function claudeQueue(paneId: string, lane: Promise<void>, beforeWrite?: (
   const delivery = createPendingDelivery({
     options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
     sight: (() => ({ facts: () => facts, write: () => {} })) as unknown as Parameters<typeof createPendingDelivery>[0]["sight"],
-    serialize, lastTyped: new Map(), submitText: async () => {}, authorizeSocket: () => {},
+    serialize, lastTyped: new Map(), submitText: async () => { writes.push("immediate"); }, authorizeSocket: () => {},
     clientSnapshot: async (): Promise<SessionSnapshot> => ({ panes: [await selectedClaudePane(row)], agents: [], layouts: [],
       tabs: [], workspaces: [], protocol: 1, version: "test" }),
     omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 1_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
   });
   return {
+    first: () => delivery.queueFirstMessage(paneId, "FIRST", "claude", owner.data.connectionId),
     submit: () => delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: paneId, text: "FOLLOWUP", payload: "FOLLOWUP", delivery: "queue" }),
+    resend: async () => {
+      await delivery.pendingFrames.submit(owner, { type: "submit", id: 2, pane_id: paneId, text: "FOLLOWUP", payload: "FOLLOWUP", resend_id: "old-copy" });
+      return writes;
+    },
     list: () => delivery.pending.list(owner, paneId),
     drain: async () => {
       row.agent_status = "idle";
