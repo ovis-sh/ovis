@@ -1,18 +1,19 @@
 import { realpathSync } from "node:fs";
-import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
-import { agentGet, paneProcessInfo } from "../herdr/client.ts";
-import { darwinProcess } from "../platform/darwin-process.ts";
-import { processEnviron } from "../platform/process-env.ts";
-import { claudeTranscriptFile, hintedClaudeSource, jobClaude, processClaudeProjectName, windowsShellClaude } from "../agents/claude/claude-store.ts";
-import { AmbiguousClaudeStore, claudeAttachSession, claudeProcessSession, defaultClaudeConfigDir, isClaudeProcess, processClaudeConfigDir } from "../agents/claude/claude-sessions.ts";
-import { coreSocket } from "../../../packages/hc/core-socket.ts";
-import { coreSocketPath } from "../herdr-core/runtime.ts";
-import { capabilities } from "../runtime/capabilities.ts";
-import { processStartedAtAsync } from "../platform/process-start.ts";
-import { programName } from "../../../packages/hc/agent-identity.ts";
-import { ConversationNotStarted, ConversationUnavailable } from "../agents/common/conversation-shared.ts";
-import { userHome } from "../../../packages/protocol/user-home.ts";
-import type { KnownProcesses } from "./transcript-paths.ts";
+import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
+import { agentGet, paneProcessInfo, type ProcessInfo } from "../../herdr/client.ts";
+import { darwinProcess } from "../../platform/darwin-process.ts";
+import { processEnviron } from "../../platform/process-env.ts";
+import { claudeTranscriptFile, hintedClaudeSource, jobClaude, processClaudeProjectName, windowsShellClaude } from "./claude-store.ts";
+import { AmbiguousClaudeStore, claudeAttachSession, claudeProcessSession, defaultClaudeConfigDir, isClaudeProcess, processClaudeConfigDir } from "./claude-sessions.ts";
+import { coreSocket } from "../../../../packages/hc/core-socket.ts";
+import { coreSocketPath } from "../../herdr-core/runtime.ts";
+import { capabilities } from "../../runtime/capabilities.ts";
+import { processStartedAtAsync } from "../../platform/process-start.ts";
+import { programName } from "../../../../packages/hc/agent-identity.ts";
+import { ConversationNotStarted, ConversationUnavailable } from "../common/conversation-shared.ts";
+import { userHome } from "../../../../packages/protocol/user-home.ts";
+
+type KnownProcesses = ProcessInfo | null | undefined;
 
 /** Session ids are uuids; refusing anything else keeps the path traversal-free. */
 export const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

@@ -19,7 +19,7 @@ import { isAbsolute, join, relative } from "node:path";
 
 import { meetsMinVersion } from "../../../packages/protocol/agent-catalog.ts";
 import { SESSION_ID } from "../agents/claude/claude-sessions.ts";
-import { foregroundChoice } from "../panes/claude-selection.ts";
+import { foregroundChoice } from "../agents/claude/claude-selection.ts";
 import { settingsFile } from "../agents/claude/claude-settings-file.ts";
 import { configuredStatusLine, shellQuote, type SettingSource } from "../agents/claude/statusline-install.ts";
 import type { ApprovalAdapter, ApprovalDecision, ApprovalRequest } from "./hub.ts";

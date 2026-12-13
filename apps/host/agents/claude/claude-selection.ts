@@ -1,6 +1,7 @@
-import { OVIS_CLAUDE_SOURCE } from "../../../packages/protocol/live-session.ts";
-import type { AgentSessionInfo, PaneInfo } from "../../../packages/protocol/runtime-api.ts";
-import { claudeForegroundSession } from "../agents/claude/claude-sessions.ts";
+import { OVIS_CLAUDE_SOURCE } from "../../../../packages/protocol/live-session.ts";
+import type { AgentSessionInfo, PaneInfo } from "../../../../packages/protocol/runtime-api.ts";
+import { paneGet } from "../../herdr/client.ts";
+import { claudeForegroundSession } from "./claude-sessions.ts";
 import { claudeProcesses } from "./transcript-claude.ts";
 
 interface Choice {
@@ -33,6 +34,10 @@ export function claudeGeneration(paneId: string): string | undefined {
   return choices.get(paneId)?.selection;
 }
 
+export async function selectedPane(paneId: string): Promise<PaneInfo> {
+  return selectedClaudePane(await paneGet(paneId));
+}
+
 export function claudeSelectionCurrent(pane: Pick<PaneInfo, "pane_id" | "agent_session">): boolean {
   const session = pane.agent_session;
   if (session?.source !== OVIS_CLAUDE_SOURCE) return true;
@@ -41,6 +46,7 @@ export function claudeSelectionCurrent(pane: Pick<PaneInfo, "pane_id" | "agent_s
 }
 
 export async function selectedClaudePane(pane: PaneInfo): Promise<PaneInfo> {
+  if (pane.agent !== "claude" || process.env["OVIS_HC_MACHINE"]) return pane;
   const current = await foregroundChoice(pane.pane_id);
   if (!current) return pane;
   const { value, selection } = current;

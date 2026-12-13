@@ -7,8 +7,8 @@ import { claudeProjectDir, forgetClaudeSessions } from "../agents/claude/claude-
 import { ApprovalHub } from "../approvals/hub.ts";
 import { relay } from "../approvals/relay.ts";
 import * as herdr from "../herdr/client.ts";
-import { claudeTranscriptPath } from "./transcript-claude.ts";
-import { foregroundChoice } from "./claude-selection.ts";
+import { claudeTranscriptPath } from "../agents/claude/transcript-claude.ts";
+import { foregroundChoice } from "../agents/claude/claude-selection.ts";
 
 const pane = "claude-selection";
 const original = crypto.randomUUID();

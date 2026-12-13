@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../../index.ts";
 import { forgetTranscriptState } from "../../panes/transcript-state.ts";
-import { claudePaneSession } from "../../panes/transcript-claude.ts";
+import { claudePaneSession } from "./transcript-claude.ts";
+import { selectedPane as paneGet } from "./claude-selection.ts";
 import { claudeProjectDir } from "./claude-store.ts";
 import { startFakePushService } from "../../services/notify/push.fake.ts";
-import { herdrRpc, paneGet, sessionSnapshot, workspaceClose, workspaceCreate } from "../../herdr/client.ts";
+import { herdrRpc, workspaceClose, workspaceCreate } from "../../herdr/client.ts";
 import { pendingIdentity } from "../../core/composer.ts";
 import { samePendingIdentity } from "../../panes/pending-input.ts";
 import { selectionCurrent } from "../../panes/selection-current.ts";
@@ -362,7 +363,10 @@ it.skipIf(!NATIVE)("reads a Claude pane's task list as its plan, and pushes its 
 it.skipIf(!NATIVE)("invalidates the previous target even after returning to the same Claude session", async () => {
   const original = await paneGet(first.pane);
   expect(original.agent_session).toMatchObject({ source: "ovis:claude", value: FIRST, selection: expect.any(String) });
-  const listed = (await sessionSnapshot()).panes.find(pane => pane.pane_id === first.pane);
+  const response = await fetch(`http://127.0.0.1:${server.port}/api/session`);
+  expect(response.status).toBe(200);
+  const { snapshot }: { snapshot: SessionSnapshot } = await response.json();
+  const listed = snapshot.panes.find(pane => pane.pane_id === first.pane);
   expect(listed?.agent_session).toEqual(original.agent_session);
   const queued = pendingIdentity(original);
   const path = join(root, ".claude", "sessions", `${first.pid}.json`);

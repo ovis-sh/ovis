@@ -38,6 +38,7 @@ import { OMO_FORM_RE, omoAskOf, omoAsksFor } from "../agents/omo/omo-questions.t
 import type { AnswerClock } from "./answer-time.ts";
 import { codexQueuedPrompt, queuedQuestionCount } from "../agents/codex/codex-queue.ts";
 import { selectionCurrent } from "./selection-current.ts";
+import { claudeGeneration, selectedClaudePane } from "../agents/claude/claude-selection.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
 import { approvalHub, chatSent, heldCandidate, heldCandidates } from "./command-sends.ts";
 import { agyAskSeen, answersUnderWay, answerTurns, appliedClaudeReads, asked, askings, contentId, defaultOpenCodeState, FALLBACK_LOGGED_MAX, fallbackLogged, FORM_SETTLE_MS, formsAnswered, type OmpLookups, ompLookups, openCodeClosed, promptEpoch, QUEUE_ROLLOUT_MS, queueFronts, queueRollouts, trustsAnswered, waitingAskingId } from "./prompt-askings.ts";
@@ -92,8 +93,10 @@ export async function readPrompt(paneId: string, codexHome?: string, openCodeSta
     for (const id of store.keys()) if (!panes.some(pane => pane.pane_id === id)) store.delete(id);
   }
   openCodeState.reconcile(panes, before);
-  const pane = panes.find((candidate) => candidate.pane_id === paneId);
-  if (!pane) throw new HerdrError("pane_not_found", `pane ${paneId} not found`);
+  const raw = panes.find((candidate) => candidate.pane_id === paneId);
+  if (!raw) throw new HerdrError("pane_not_found", `pane ${paneId} not found`);
+  // Recheck only the prompt's own selection, not every Claude in a raw roster poll.
+  const pane = claudeGeneration(paneId) ? await selectedClaudePane(raw) : raw;
   const agent = labelledAgent(pane.agent) ?? "";
   const status = waitStatus(pane, agent);
   const turns = answerTurns.get(paneId) ?? 0, claudeRead = agent === "claude" ? ++claudeReads : 0;

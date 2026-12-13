@@ -5,7 +5,7 @@
  * the same objects its queue, leases and receipts live in, so a message typed here is one the delivery holds.
  */
 import { servedSelection, servedStatus } from "../approvals/codex.ts";
-import { claudeGeneration } from "../panes/claude-selection.ts";
+import { claudeGeneration } from "../agents/claude/claude-selection.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
 import { codexDisagrees } from "../agents/codex/codex-send.ts";
 import { closeMention } from "../agents/common/command-driver.ts";

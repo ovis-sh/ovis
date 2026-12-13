@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { WINDOWS_CTRL_ENTER } from "../../../packages/protocol/herdr-input.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import * as claudeSessions from "../agents/claude/claude-sessions.ts";
-import * as transcriptClaude from "../panes/transcript-claude.ts";
+import * as transcriptClaude from "../agents/claude/transcript-claude.ts";
 import * as transcriptPaths from "../panes/transcript-paths.ts";
 import { CopilotActivity } from "../panes/copilot-activity.ts";
 import * as copilot from "../agents/copilot/copilot-foreground.ts";

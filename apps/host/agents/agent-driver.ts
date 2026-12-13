@@ -4,7 +4,7 @@ import type { PaneProcessInfoProcess } from "../../../packages/protocol/runtime-
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import type { SessionHistoryAgent } from "../../../packages/protocol/session-history.ts";
 import { claudeApprovals, claudeHookSelection } from "../approvals/claude.ts";
-import { claudeGeneration } from "../panes/claude-selection.ts";
+import { claudeGeneration } from "./claude/claude-selection.ts";
 import { cmdApprovals, cmdLauncher } from "../approvals/cmd.ts";
 import type { CodexServers } from "../approvals/codex-servers.ts";
 import { copilotApprovals } from "../approvals/copilot.ts";
