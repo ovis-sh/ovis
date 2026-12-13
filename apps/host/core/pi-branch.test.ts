@@ -186,6 +186,65 @@ unix.each(["missing", "changed"] as const)("holds an immediate Pi send when its 
   expect(frames.find(frame => frame.type === "submit-result")).toMatchObject({ ok: false, code: "pending_target_changed" });
 });
 
+unix.each((["immediate", "queue"] as const).flatMap(route => ["empty", "node", "replacement"].map(front => [route, front] as const)))(
+  "holds a %s for a stale label during late Pi discovery (%s)", async (route, front) => {
+    const f = await fixture();
+    f.pane.agent_status = "idle";
+    const writes: string[] = [];
+    const lane = Promise.withResolvers<void>(), opened = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    f.after = async () => { opened.resolve(); await release.promise; };
+    const { delivery, owner, block, frames } = writer(writes, async () => ({
+      ...await f.snapshot(), panes: [{ ...f.pane, agent: "agy", agent_session: null }],
+    }));
+    spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000, foreground_processes:
+      front === "empty" ? [] : front === "node" ? [{ pid: 41001, name: "node", argv: ["node"] }] : [{ pid: 41002, name: "agy", argv: ["agy"] }] });
+    cleanup.push(piHandoff(f.path, { attach: async () => {}, write: enter => writes.push(enter ? "Enter" : "paste") }));
+    block(lane.promise);
+    const sending = delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "x", payload: "x", delivery: route });
+    await f.select(f.b);
+    await opened.promise;
+    lane.resolve();
+    // Hold the extension's last foreground check until the competing writer has tried to proceed.
+    await Promise.race([sending, Bun.sleep(200)]);
+    const early = [...writes];
+    release.resolve();
+    await sending;
+    expect(early).toEqual([]);
+    expect(writes).toEqual([]);
+    expect(frames.find(frame => frame.type === "submit-result")).toMatchObject({ ok: false, code: "pending_target_changed" });
+  },
+);
+
+unix("retains the first Pi message when the roster has not yet named the launched process", async () => {
+  const f = await fixture();
+  const writes: string[] = [];
+  const { delivery, owner, serialize } = writer(writes, async () => ({
+    ...await f.snapshot(), panes: [{ ...f.pane, agent: null, agent_session: null }],
+  }));
+  cleanup.push(piHandoff(f.path, { attach: async () => {}, write: enter => writes.push(enter ? "Enter" : "paste") }));
+  const first = await delivery.queueFirstMessage("p", "FIRST", "pi", owner.data.connectionId, 41001);
+  await serialize("p", () => {});
+  expect(first).toMatchObject({ text: "FIRST", state: "held" });
+  expect(writes).toEqual([]);
+});
+
+unix.each(["omp", "codex", "agy"])("a confirmed %s writer does not wait for the Pi extension", async agent => {
+  const f = await fixture();
+  const gate = Promise.withResolvers<null>();
+  f.lookup.mockReturnValue(gate.promise);
+  const writes: string[] = [];
+  const { delivery, owner } = writer(writes, async () => ({
+    ...await f.snapshot(), panes: [{ ...f.pane, agent, agent_session: null }],
+  }));
+  spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000,
+    foreground_processes: [{ pid: 41002, name: agent, argv: [agent] }] });
+  try {
+    await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "x", payload: "x" });
+    expect(writes).toEqual(["unpinned composer"]);
+    expect(f.lookup).toHaveBeenCalledTimes(1);
+  } finally { gate.resolve(null); }
+});
+
 unix("an admission that proves Pi after enqueue still vetoes the replacement writer", async () => {
   const f = await fixture();
   const writes: string[] = [];
