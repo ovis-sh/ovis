@@ -1,7 +1,8 @@
 import { agentSessionKey } from "../../../packages/protocol/live-session.ts";
 import { randomBytes } from "node:crypto";
 import type { HerdrPane, InteractivePrompt, PanePromptResponse, SessionSnapshot, SlashCommand } from "../../../packages/protocol/protocol.ts";
-import { builtinCommands, cachedPaneCommands } from "./commands.ts";
+import { cachedPaneCommands } from "./commands.ts";
+import { builtinCommands } from "./command-catalog.ts";
 import { piRecordText } from "../agents/pi/pi-delivery.ts";
 import { agentProcesses, readCommandTranscript } from "./transcript-paths.ts";
 import { agentProcessInFront } from "./agent-process.ts";

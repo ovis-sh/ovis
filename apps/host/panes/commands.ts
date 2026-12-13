@@ -3,7 +3,6 @@ import type { HerdrPane, SlashCommand } from "../../../packages/protocol/protoco
 import { FileBusyError, fileTask, type FileOperation } from "../platform/file-pool.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
 import type { ProcessRoots } from "../skills/index.ts";
-export { builtinCommands, paneCommands } from "./command-catalog.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 
 const paneCatalogs = new Map<string, { identity: string; agent: string | null; commands: SlashCommand[] }>();

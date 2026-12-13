@@ -12,7 +12,8 @@ import { probeAgentModels } from "./agent-model-probe.ts";
 import { storedSessionOfLaunch } from "./session-resume.ts";
 import { commandDataRoute, sendCommandAsData } from "./command-data-send.ts";
 import { prepareCommandSend } from "./command-sends.ts";
-import { builtinCommands, scanPaneCommands } from "./commands.ts";
+import { scanPaneCommands } from "./commands.ts";
+import { builtinCommands } from "./command-catalog.ts";
 
 const pane: HerdrPane = {
   pane_id: "driver", terminal_id: "term", tab_id: "tab", workspace_id: "workspace", agent_status: "idle", focused: true, revision: 1,

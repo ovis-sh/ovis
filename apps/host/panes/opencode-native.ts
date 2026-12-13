@@ -10,7 +10,8 @@ import type { HerdrPane, SlashCommand } from "../../../packages/protocol/protoco
 import { resolveAgent, typingRoots } from "../agents/common/pane-context.ts";
 import { paneProcessRoots } from "./transcript-paths.ts";
 import { CATALOG_SOURCE_BUDGET_MS, registerCatalogSource } from "../agents/common/catalog-sources.ts";
-import { builtinCommands, cachedPaneCommands } from "./commands.ts";
+import { cachedPaneCommands } from "./commands.ts";
+import { builtinCommands } from "./command-catalog.ts";
 import { opencodeSessionId } from "../agents/opencode/opencode.ts";
 import { listOpenCodeCatalog, openCodeHasSession, openCodeService, subscribeOpenCodeEvents, type OpenCodeEvent, type OpenCodeService } from "../agents/opencode/opencode-service.ts";
 import { skillTokens, type PromptPiece } from "../agents/opencode/opencode-skill-attach.ts";
