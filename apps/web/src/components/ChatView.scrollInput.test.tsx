@@ -1133,6 +1133,44 @@ test.each(["extend", "append"] as const)("a streaming delta can %s the live repl
   }
 });
 
+test("a native Codex completion replaces missing chunks and a reconnect shows the saved answer once", async () => {
+  function draw<Row extends ChatTimelineRow>(props: ChatTimelineProps<Row>) {
+    return <>{props.rows.map((row, index) => <Fragment key={row.key}>{props.renderRow(row, index)}</Fragment>)}</>;
+  }
+  const loader = spyOn(timelineLoader, "useChatTimeline").mockReturnValue(draw);
+  const paneId = "codex-final-reconnect";
+  let listener: ((frame: ConversationDeltaFrame) => void) | null = null;
+  const listen = (next: typeof listener) => { listener = next; };
+  const full = "First. Second. Third.";
+  let saved = false;
+  const restored = Promise.withResolvers<void>();
+  fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
+    if (!String(input).includes("pane/conversation?")) return Response.json({ commands: [], prompt: null, outcomes: [] });
+    if (saved) restored.resolve();
+    return Response.json({ source: "codex-transcript", history_id: paneId, turns: [
+      { role: "user", ts: "2026-01-01T00:00:00Z", parts: [{ kind: "text", text: "Check" }] },
+      ...(saved ? [{ role: "assistant", ts: "2026-01-01T00:00:01Z", parts: [{ kind: "text", phase: "final_answer", text: full }] }] : []),
+    ] });
+  }, { preconnect: globalThis.fetch.preconnect }));
+  const render = (connected: boolean) => page.render(<SettingsProvider><ChatView paneId={paneId} refreshKey={0} connected={connected} ended={false}
+    agent="codex" agentStatus="working" onConversationDelta={listen} /></SettingsProvider>);
+  try {
+    await render(true);
+    const frame = { type: "conversation-delta", pane_id: paneId, item_id: "msg_1" } as const;
+    await act(async () => { listener?.({ ...frame, kind: "text", delta: "First. Third." }); });
+    expect(page.container.textContent).toContain("First. Third.");
+    await act(async () => { listener?.({ ...frame, reset: true, final: true, final_text: full }); });
+    expect(page.container.textContent?.split(full)).toHaveLength(2);
+    expect(page.container.textContent).not.toContain("First. Third.");
+    await render(false);
+    saved = true;
+    await render(true);
+    await restored.promise;
+    await act(async () => {});
+    expect(page.container.textContent?.split(full)).toHaveLength(2);
+  } finally { loader.mockRestore(); }
+});
+
 test("an answer is marked as arriving only when it lands after the chat was opened", async () => {
   function drawRows<Row extends ChatTimelineRow>(props: ChatTimelineProps<Row>) {
     return <>{props.rows.map((row, index) => <Fragment key={row.key}>{props.renderRow(row, index)}</Fragment>)}</>;

@@ -7,9 +7,11 @@ export const CONVERSATION_DELTA_MAX_BYTES = 16_384;
 
 export type ConversationDeltaMessage = Extract<ServerMessage, { type: "conversation-delta" }>;
 
+export interface CompletedAnswer { readonly itemId: string; readonly text: string }
+
 export type ConversationDeltaEvent =
   | { readonly kind: "text" | "thinking"; readonly delta: string; readonly itemId?: string }
-  | { readonly reset: true; readonly kind?: "text" | "thinking"; readonly final?: true };
+  | { readonly reset: true; readonly kind?: "text" | "thinking"; readonly final?: true; readonly answer?: CompletedAnswer };
 
 interface PendingDelta {
   kind: "text" | "thinking";
@@ -53,6 +55,7 @@ export class ConversationDeltaCoalescer {
         reset: true,
         ...(event.kind !== undefined ? { kind: event.kind } : {}),
         ...(event.final === true ? { final: true as const } : {}),
+        ...(event.final && event.answer ? { item_id: event.answer.itemId, final_text: event.answer.text } : {}),
       });
       return;
     }

@@ -8,6 +8,23 @@ import {
 } from "./conversationStream.ts";
 
 describe("conversationStream", () => {
+  it("replaces a broken preview with the native final text and yields to the snapshot exactly once", () => {
+    const user: ConversationTurn = { role: "user", ts: "1", parts: [{ kind: "text", text: "Check" }] };
+    const before = { historyId: "h", turnCount: 1, lastTurn: user };
+    const frame = { type: "conversation-delta", pane_id: "p1", item_id: "m" } as const;
+    const final = { ...frame, reset: true, final: true, final_text: "First. Second. Third." } as const;
+    const partial = applyConversationDelta(null, { ...frame, kind: "text", delta: "First. Third." }, before);
+    const dropped = applyConversationDelta(partial, { ...frame, reset: true, resync: true }, before);
+    const recorded: ConversationTurn = { role: "assistant", ts: "2", parts: [{ kind: "text", phase: "final_answer", text: final.final_text }] };
+    for (const previous of [null, partial, dropped]) {
+      const live = applyConversationDelta(previous, final, before);
+      expect(live?.settling).toBe(true);
+      expect(mergeLiveStreamTail(user, live, null).turn?.parts).toEqual([{ kind: "text", text: final.final_text }]);
+      expect(reconcileLiveStreamOverlay(live, { historyId: "h", turns: [user, recorded], liveStatus: false })).toBeNull();
+    }
+    expect(applyConversationDelta(null, final, { historyId: "h", turnCount: 2, lastTurn: recorded })).toBeNull();
+  });
+
   it("hands identical replies on either side of a tool to their own recorded step", () => {
     const user: ConversationTurn = { role: "user", ts: "1", parts: [{ kind: "text", text: "Check" }] };
     const done = { kind: "text", text: "Done." } as const;

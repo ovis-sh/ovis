@@ -60,6 +60,16 @@ export function applyConversationDelta(
       ...baseContextOf(context.lastTurn),
       text: "", thinking: "", settling: false, recoverText: true, recoverThinking: true,
     };
+    if (frame.final && frame.item_id && typeof frame.final_text === "string" && frame.final_text !== "") {
+      // The transcript can arrive first. Never create a second turn for an answer already recorded.
+      const last = context.lastTurn;
+      const tail = last?.parts.at(-1);
+      if (last?.role === "assistant" && tail?.kind === "text" && tail.phase === "final_answer" && tail.text === frame.final_text) return null;
+      const base = current !== null && current.historyId === context.historyId ? current : {
+        historyId: context.historyId, baseTurnCount: context.turnCount, ...baseContextOf(last), thinking: "",
+      };
+      return { ...base, text: frame.final_text, textItemId: frame.item_id, recoverText: undefined, settling: true };
+    }
     if (current === null) return null;
     if (frame.final === true) {
       if (current.text === "" && current.thinking === "") return null;

@@ -31,10 +31,20 @@ import { askOf, tokenContext, type CodexAsk, type ServedStatus, type ServedThrea
 import { modelPage, type CodexModel } from "./codex-models.ts";
 import type { PaneModelState } from "../../../packages/protocol/pane-model.ts";
 import type { ApprovalHub } from "./hub.ts";
-import { publishConversationDelta } from "../agents/common/conversation-delta.ts";
+import { withoutMemoryCitations } from "../agents/codex/codex-transcript-parser.ts";
+import { type CompletedAnswer, CONVERSATION_DELTA_MAX_BYTES, publishConversationDelta } from "../agents/common/conversation-delta.ts";
 import { APPROVAL_METHODS, codexAnswer, codexCard, COMMAND_MS, COMPLETED_KEPT, isObject, MODEL_PAGES, runsTurn, SOURCE, supportsCodexServer, tellOutside, text, type FileChange, type Json, type ServedTurn, type ThreadBinding, type TurnEnd } from "./codex-server-wire.ts";
 import type { CodexServers } from "./codex-servers.ts";
 import { socketHandler } from "../platform/socket-handler.ts";
+
+// A completed native message can repair missing preview chunks. Larger answers use the normal transcript refresh.
+function finalAnswer(item: unknown): CompletedAnswer | undefined {
+  if (!isObject(item) || item["type"] !== "agentMessage" || item["phase"] !== "final_answer"
+    || typeof item["id"] !== "string" || !item["id"] || typeof item["text"] !== "string"
+    || item["moderation"] != null || Buffer.byteLength(item["text"]) > CONVERSATION_DELTA_MAX_BYTES) return undefined;
+  const body = withoutMemoryCitations(item["text"]);
+  return body ? { itemId: item["id"], text: body } : undefined;
+}
 
 /** Ovis's connection to one pane's Codex server. */
 export class Connection {
@@ -66,6 +76,8 @@ export class Connection {
   private sure = false;
   /** The turn the pane's own thread runs or ran last. */
   private turnId: string | null = null;
+  /** The current turn's completed item, for servers that omit items from turn/completed. */
+  private pendingAnswer: { turnId: string; answer: CompletedAnswer } | undefined;
   private toldFailedTurn: string | null = null;
   /** The turns of the pane's own thread the server said completed, oldest first (at most COMPLETED_KEPT). */
   private readonly completed: string[] = [];
@@ -481,6 +493,7 @@ export class Connection {
     this.sure = sure;
     this.turn = null;
     this.turnId = null;
+    this.pendingAnswer = undefined;
     this.toldFailedTurn = null;
     this.resumedActive = false;
     this.context = null;
@@ -594,6 +607,7 @@ export class Connection {
         this.runs = true;
         this.turnId = typeof turn["id"] === "string" ? turn["id"] : null;
         this.runningTurn = this.turnId;
+        this.pendingAnswer = undefined;
         // a thread's turns come one after another: one that starts is the end of every other one waited for, also
         // where that one's own turn/completed never came
         if (this.runningTurn !== null) this.tellTurnEnds(true, (wanted) => wanted !== this.runningTurn);
@@ -608,6 +622,8 @@ export class Connection {
       }
       case "item/agentMessage/delta": {
         if (threadId === null || threadId !== this.thread || this.subagents.has(threadId)) break;
+        const turn = params["turnId"];
+        if (typeof turn === "string" && (this.completed.includes(turn) || (this.runningTurn !== null && this.runningTurn !== turn))) break;
         const delta = typeof params["delta"] === "string" ? params["delta"] : "";
         if (delta === "") break;
         const itemId = typeof params["itemId"] === "string" ? params["itemId"] : undefined;
@@ -660,9 +676,12 @@ export class Connection {
       case "turn/completed": {
         const turn = isObject(params["turn"]) ? params["turn"] : {};
         const id = typeof turn["id"] === "string" ? turn["id"] : null;
-        if (this.ownTurn(threadId)) {
+        const current = this.runningTurn ?? (this.turnId && !this.completed.includes(this.turnId) ? this.turnId : null);
+        const stale = id !== null && current !== null && id !== current;
+        if (threadId === this.thread && id !== null && this.completed.includes(id)) break;
+        if (!stale && this.ownTurn(threadId)) {
           this.turn = turn["status"] === "failed" ? "failed" : "answered";
-          if (threadId === this.thread && this.turn === "failed" && id !== null && (this.turnId === null || this.turnId === id)) this.tellFailure(id);
+          if (threadId === this.thread && this.turn === "failed" && id !== null) this.tellFailure(id);
         }
         if (threadId !== null && threadId === this.thread) {
           // the end of a turn before the one the server named last is not the end of that one
@@ -674,7 +693,18 @@ export class Connection {
             this.completed.splice(0, this.completed.length - COMPLETED_KEPT);
             this.tellTurnEnds(true, (wanted) => wanted === id);
           }
-          publishConversationDelta(this.paneId, { reset: true, final: true });
+          if (stale) break;
+          let answer: CompletedAnswer | undefined;
+          if (id && !this.subagents.has(threadId) && turn["status"] === "completed"
+            && !turn["error"] && (turn["rootTurnId"] == null || turn["rootTurnId"] === id)) {
+            const items = turn["items"];
+            if (Array.isArray(items) && items.length) answer = finalAnswer(items.at(-1));
+            else if (id === this.pendingAnswer?.turnId) answer = this.pendingAnswer.answer;
+          }
+          this.pendingAnswer = undefined;
+          if (answer && id && (!this.sure || id !== current)) {
+            void this.confirmFinal(threadId, id, answer);
+          } else publishConversationDelta(this.paneId, { reset: true, final: true, ...(answer && { answer }) });
         }
         break;
       }
@@ -700,6 +730,12 @@ export class Connection {
       case "item/completed": {
         const item = isObject(params["item"]) ? params["item"] : {};
         if (typeof item["id"] === "string") this.changes.delete(item["id"]);
+        const turnId = params["turnId"];
+        if (threadId !== null && threadId === this.thread && typeof turnId === "string" && !this.completed.includes(turnId)
+          && !this.subagents.has(threadId) && (this.runningTurn === null || this.runningTurn === turnId)) {
+          const answer = finalAnswer(item);
+          this.pendingAnswer = answer && { turnId, answer };
+        }
         break;
       }
       case "serverRequest/resolved": {
@@ -710,6 +746,16 @@ export class Connection {
         break;
       }
     }
+  }
+
+  // The TUI may start before this client subscribes. Confirm the only interactive thread
+  // on this connection before showing a completion with no witnessed start. Never promote
+  // that read to permission to send a turn.
+  private async confirmFinal(threadId: string, turnId: string, answer: CompletedAnswer): Promise<void> {
+    const threads = await this.askConversations().catch(() => null);
+    if (this.closed || this.thread !== threadId || this.completed.at(-1) !== turnId || this.turn !== "answered" || this.runs === true) return;
+    const only = Array.isArray(threads) && threads.length === 1 ? threads[0] : undefined;
+    publishConversationDelta(this.paneId, { reset: true, final: true, ...(only?.threadId === threadId && !only.running && { answer }) });
   }
 
   /**

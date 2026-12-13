@@ -346,8 +346,9 @@ export type ServerMessage =
   | { type: "conversation-changed"; pane_id: string; signature: string }
   /** Ephemeral live text/thinking chunk pushed for a watched pane while an assistant turn streams
    * (ACP chunks, Codex app-server deltas, OpenCode SSE deltas). Superseded by GET /api/pane/conversation;
-   * `reset: true` clears the preview (`final: true` holds it until the authoritative transcript read lands). */
-  | { type: "conversation-delta"; pane_id: string; kind?: "text" | "thinking"; delta?: string; item_id?: string; reset?: true; final?: true; resync?: true }
+   * `reset: true` clears the preview (`final: true` holds it until the authoritative transcript read lands).
+   * On a final reset, final_text replaces the lossy text preview for item_id. It is never appended. */
+  | { type: "conversation-delta"; pane_id: string; kind?: "text" | "thinking"; delta?: string; item_id?: string; reset?: true; final?: true; final_text?: string; resync?: true }
   /** the prompt on a watched pane's screen (`prompt-watch`) opened, closed or became another one: read GET /api/pane/prompt
    * again. The first comes with the watch's first read. `signature` is opaque, the same for the same prompt text */
   | { type: "prompt-changed"; pane_id: string; signature: string }

@@ -11,6 +11,7 @@ import { codexAnswer, codexCard, codexDecision, launcherScript, privateChain, pr
 import * as wire from "./codex-server-wire.ts";
 import { CodexServers } from "./codex-servers.ts";
 import * as rollout from "../agents/codex/codex.ts";
+import { onConversationDelta, type ConversationDeltaMessage } from "../agents/common/conversation-delta.ts";
 import { ConversationMonitor } from "../panes/conversation-monitor.ts";
 import { paneConversation } from "../panes/conversation.ts";
 import { parsePrompt } from "../dialogs/live.ts";
@@ -600,6 +601,87 @@ describe("Ovis on the pane's Codex server", () => {
     codex.send({ method: "thread/status/changed", params: { threadId: id, status: { type: "active", activeFlags: [] } } });
     await codex.next((message) => message["method"] === "thread/resume" && (message["params"] as Message)["threadId"] === id);
   }
+
+  // Codex 0.177.3, isolated app-server and a stub Responses provider sending three chunks.
+  const finalEvents = readFileSync(join(import.meta.dir, "..", "fixtures", "codex-app-server-final-0.177.3.jsonl"), "utf8")
+    .trim().split("\n").map((line) => JSON.parse(line) as Message);
+
+  it.each(["summary", "item"] as const)("repairs a missed delta with the completed answer from the %s", async (source) => {
+    const { codex } = launched("0.177.3");
+    await running(codex, String((finalEvents[0]!["params"] as Message)["threadId"]));
+    const frames: ConversationDeltaMessage[] = [];
+    cleanups.push(onConversationDelta((frame) => frames.push(frame)));
+    for (const event of finalEvents) {
+      const params = event["params"] as Message;
+      if (params["delta"] === "Second. " || (source === "summary" && event["method"] === "item/completed")) continue;
+      if (source === "item" && event["method"] === "turn/completed") {
+        codex.send({ ...event, params: { ...params, turn: { ...params["turn"] as Message, items: [] } } });
+      } else codex.send(event);
+    }
+    await read(codex);
+    expect(frames.filter((frame) => frame.delta).map((frame) => frame.delta).join("")).toBe("First. Third.");
+    expect(frames.at(-1)).toMatchObject({ reset: true, final: true, item_id: "msg_1", final_text: "First. Second. Third." });
+    const count = frames.length;
+    codex.send(finalEvents[2]!);
+    codex.send(finalEvents.at(-1)!);
+    await read(codex);
+    expect(frames).toHaveLength(count);
+  });
+
+  it.each([false, true])("confirms the only managed thread when the TUI started before subscription (second thread: %s)", async (other) => {
+    const threadId = String((finalEvents[0]!["params"] as Message)["threadId"]);
+    const rootThread = { id: threadId, parentThreadId: null, ephemeral: false, status: { type: "idle" } };
+    const loaded = [threadId];
+    const { codex } = launched("0.177.3", loaded, {
+      [threadId]: { thread: rootThread }, second: { thread: { ...rootThread, id: "second" } },
+    });
+    codex.resumeWith(threadId, { ...rootThread, status: { type: "active" } });
+    await codex.next((message) => message["method"] === "thread/resume");
+    await read(codex);
+    if (other) loaded.push("second");
+    const final = Promise.withResolvers<ConversationDeltaMessage>();
+    cleanups.push(onConversationDelta((frame) => { if (frame.final) final.resolve(frame); }));
+    // A second client on 0.177.3 received the item and completion but missed turn/started.
+    for (const event of finalEvents.slice(1)) codex.send(event);
+    expect((await final.promise).final_text).toBe(other ? undefined : "First. Second. Third.");
+  });
+
+  it("never republishes an interrupted, oversized or non-final message as the answer", async () => {
+    const { codex } = launched("0.177.3");
+    await running(codex);
+    const frames: ConversationDeltaMessage[] = [];
+    cleanups.push(onConversationDelta((frame) => frames.push(frame)));
+    const message = { type: "agentMessage", id: "m", phase: "final_answer", text: "Answer" };
+    for (const [index, item] of [message, { ...message, text: "世".repeat(6_000) }, { ...message, phase: "commentary" },
+      { ...message, moderation: "blocked" }, { ...message, type: "reasoning" }].entries()) {
+      const id = String(index);
+      codex.send({ method: "turn/started", params: { threadId: "t1", turn: { id } } });
+      codex.send({ method: "item/completed", params: { threadId: "t1", turnId: id, item } });
+      codex.send({ method: "turn/completed", params: { threadId: "t1", turn: { id, status: index === 0 ? "interrupted" : "completed", items: [item] } } });
+    }
+    await read(codex);
+    expect(frames.filter((frame) => frame.final)).toHaveLength(5);
+    expect(frames.some((frame) => frame.final_text !== undefined)).toBe(false);
+  });
+
+  it("does not finalize a newer preview with an earlier turn's completion", async () => {
+    const { codex } = launched("0.177.3");
+    const threadId = String((finalEvents[0]!["params"] as Message)["threadId"]);
+    await running(codex, threadId);
+    codex.send(finalEvents[0]!);
+    codex.send(finalEvents.at(-2)!);
+    codex.send({ method: "turn/started", params: { threadId, turn: { id: "next" } } });
+    await read(codex);
+    const frames: ConversationDeltaMessage[] = [];
+    cleanups.push(onConversationDelta((frame) => frames.push(frame)));
+    codex.send(finalEvents.at(-1)!);
+    await read(codex);
+    expect(frames).toEqual([]);
+    expect(servedTurnEnd("w1:p1")).toBe("running");
+    codex.send({ method: "turn/completed", params: { threadId, turn: { id: "next", status: "completed", items: [] } } });
+    await read(codex);
+    expect(frames).toEqual([{ type: "conversation-delta", pane_id: "w1:p1", reset: true, final: true }]);
+  });
 
   it("reports a terminal usage limit on a resumed main thread whose turn started before attachment", async () => {
     const { codex, failures } = launched("0.171.0", ["t1"]);
@@ -1204,6 +1286,31 @@ describe("Ovis on the pane's Codex server", () => {
       };
       return { first, home, proofs, lookup, codex, recorded, servers, tui };
     }
+
+    it("recovers a whole missed answer on the next managed Chat snapshot without terminal text", async () => {
+      const { first, home, lookup, recorded } = pane("afterFirstAnswer", "", { version: "0.177.3", resume: RECORDINGS["0.177.3"].first });
+      const snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({
+        protocol: 1, version: "test", workspaces: [], tabs: [], layouts: [], agents: [],
+        panes: [{ pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", terminal_id: "w1:p1", cwd: dirname(home), agent: "codex", agent_status: "idle", revision: 0, focused: true }],
+      });
+      cleanups.push(() => snapshot.mockRestore());
+      const split = recorded.rollout.findIndex((entry) => (entry["payload"] as Message)["role"] === "assistant");
+      expect(split).toBeGreaterThan(0);
+      const lines = recorded.rollout.map((entry) => JSON.stringify(entry) + "\n");
+      writeFileSync(first, lines.slice(0, split).join(""));
+      await lookup();
+      const before = await paneConversation("w1:p1", home);
+      expect(before.turns.map((turn) => turn.role)).toEqual(["user"]);
+      // No live notifications while the client is away. Reopen with its last history id.
+      writeFileSync(first, lines.slice(split).join(""), { flag: "a" });
+      const readBack = () => paneConversation("w1:p1", home, { history_id: before.history_id });
+      const after = await readBack();
+      expect(after.version).not.toBe(before.version);
+      expect(after.turns.map((turn) => turn.role)).toEqual(["user", "assistant"]);
+      expect(after.turns.at(-1)?.parts).toEqual([{ kind: "text", text: "TWO" }]);
+      expect((await readBack()).turns).toEqual(after.turns);
+      expect(herdr.paneRead).not.toHaveBeenCalled();
+    });
 
     it("discards a native conversation read completed after the pane was reused", async () => {
       const { servers, tui, lookup } = pane("afterFirstAnswer", "", { version: "0.177.3", resume: FIRST });

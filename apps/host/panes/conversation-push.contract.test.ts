@@ -513,7 +513,7 @@ describe("native conversation invalidation", () => {
     const afterTerminal = terminalOnly.frames.length;
     publishConversationDelta(paneId, { kind: "text", delta: "Streamed " });
     publishConversationDelta(paneId, { kind: "text", delta: "live!" });
-    publishConversationDelta(paneId, { reset: true, final: true });
+    publishConversationDelta(paneId, { reset: true, final: true, answer: { itemId: "msg_1", text: "Streamed live!" } });
 
     const deltaFrame = await watcher.waitFor(
       (frame) => frame.type === "conversation-delta" && frame.pane_id === paneId && frame.delta === "Streamed live!",
@@ -524,7 +524,7 @@ describe("native conversation invalidation", () => {
       afterWatcher,
     );
     expect(deltaFrame.type).toBe("conversation-delta");
-    expect(resetFrame.type).toBe("conversation-delta");
+    expect(resetFrame).toMatchObject({ type: "conversation-delta", item_id: "msg_1", final_text: "Streamed live!" });
 
     await barrier(terminalOnly);
     expect(terminalOnly.frames.slice(afterTerminal).some((frame) => frame.type === "conversation-delta")).toBe(false);
