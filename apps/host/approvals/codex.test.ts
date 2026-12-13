@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,6 +8,7 @@ import { createHash, randomInt } from "node:crypto";
 import { chmodSync, symlinkSync } from "node:fs";
 import { onServedStatus, servedQuestions, servedStatus, servedTurnEnd, servedPlan, servedTurn, servedWaitsOnNone, servesCommands, servedConnection } from "./codex.ts";
 import { codexAnswer, codexCard, codexDecision, launcherScript, privateChain, privateFolder, serverArgs, serverSocket, shellScript, supportsCodexServer } from "./codex-server-wire.ts";
+import * as wire from "./codex-server-wire.ts";
 import { CodexServers } from "./codex-servers.ts";
 import * as rollout from "../agents/codex/codex.ts";
 import { ConversationMonitor } from "../panes/conversation-monitor.ts";
@@ -421,6 +422,38 @@ describe("Ovis on the pane's Codex server", () => {
       drop: () => client!.close(),
     };
   }
+
+  it("polls until Codex connects when macOS reports only the launch file, then stops", async () => {
+    const hub = new ApprovalHub(join(root(), "h"), []);
+    let watching = true;
+    const servers = new CodexServers(hub, {
+      tmp: root(),
+      watchLaunch: (_dir, changed) => {
+        changed("launch");
+        return () => { watching = false; };
+      },
+    });
+    cleanups.push(() => { servers.stop(); hub.stop(); });
+    const looked = spyOn(wire, "serverSocket");
+    jest.useFakeTimers();
+    let codex: ReturnType<typeof codexServer>;
+    try {
+      const program = servers.launch("w1:p1", [], "0.171.0")!;
+      jest.advanceTimersByTime(wire.SOCKET_LOOK_MS);
+      expect(looked).toHaveBeenCalledTimes(1);
+      expect(servers.connection("w1:p1")).toBeNull();
+      codex = codexServer(program);
+      jest.advanceTimersByTime(wire.SOCKET_LOOK_MS);
+      expect(servers.connection("w1:p1")).not.toBeNull();
+      expect(watching).toBe(false);
+      jest.advanceTimersByTime(3 * wire.SOCKET_LOOK_MS);
+      expect(looked).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+      looked.mockRestore();
+    }
+    await codex.connected;
+  });
 
   function launched(version = "0.171.0", loaded: string[] = [], threads: Record<string, Message | (() => Message)> = {}) {
     const waiting: (() => void)[] = [];

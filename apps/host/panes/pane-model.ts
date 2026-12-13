@@ -8,9 +8,6 @@ import { AGENT_CHANGED, CHOICE_LOST, ModelChangeFailed, offersChange, type Model
 import { badRequest, conflictResponse, jsonResponse, readJsonObject, setRequestRoute } from "../platform/http.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 
-// the controls a source hands this route, and the failure that becomes its 409
-export { ModelChangeFailed, type ModelControl };
-
 /** 404: `model_in_terminal` with the reason where the agent's own terminal is the place to pick (an older client shows the words alone either way) */
 const noControl = (reason: string | null) => reason === null
   ? jsonResponse({ error: { code: "no_model_control", message: "This pane's agent takes no model change from here" } }, 404)

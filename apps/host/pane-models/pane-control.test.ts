@@ -199,32 +199,79 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
     expect((await json(await route(hermes))).body).toEqual({ error: { code: "no_model_control", message: "This pane's agent takes no model change from here" } });
   });
 
-  it("binds Claude's typed command to its terminal process and rechecks the session after a lease", async () => {
-    const paneId = freshPane();
-    const herdrPanes = panes({ [paneId]: showing("s1", "claude") });
-    const sent: string[] = [];
-    let pid = 7, model = "m1", history = "first";
+  function claudeTerminal(read: () => { model: string; history: string }, send: (text: string) => void) {
+    const foreground = { pid: 7 };
     useTerminalCommandDeps({ heldApprovals: () => [], freeInput: async () => {}, inputEmpty: async () => true });
     restores.push(() => useTerminalCommandDeps(null));
     spy(runtime, "coreConnection", (() => ({
       call: async (method: string, params: { text: string }) => {
-        if (method === "terminal.get") return { foreground: { pid }, created_ms: 123, status: { state: "idle" } };
+        if (method === "terminal.get") return { foreground, created_ms: 123, status: { state: "idle" } };
         if (method === "terminal.send") {
-          sent.push(params.text);
-          model = "m2";
-          if (sent.length > 1) history = "replaced-after-send";
+          send(params.text);
           return {};
         }
         throw new Error(method);
       },
     })) as unknown as typeof runtime.coreConnection);
     spy(claude, "claudeModelList", async () => STATE.models.map(({ id }) => ({ value: id, resolvedModel: id })));
-    spy(conversation, "paneConversation", async () => ({
-      metadata: { model, reasoning_effort: null }, history_id: history, source: "claude-transcript", turns: [], cursor: null, version: "1",
-    }));
+    spy(conversation, "paneConversation", async () => {
+      const { model, history } = read();
+      return { metadata: { model, reasoning_effort: null }, history_id: history, source: "claude-transcript", turns: [], cursor: null, version: "1" };
+    });
+    return foreground;
+  }
+
+  it("keeps Claude's confirmed model and binding through a pending read", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: { agent: "claude" } });
+    const sent: string[] = [];
+    let confirmed = false;
+    claudeTerminal(() => {
+      if (confirmed) throw new conversation.ConversationReadPending();
+      // The first read after typing confirms the model. The response must use that same report.
+      confirmed = sent.length > 0;
+      return { model: confirmed ? "m2" : "m1", history: "first" };
+    }, text => sent.push(text));
     const binding = (await json(await route(paneId))).body["binding"];
     expect(binding).toBeString();
-    pid++;
+    expect(await json(await route(paneId, { binding, model: "m2" }))).toMatchObject({
+      status: 200, body: { binding, applied: true, current: { model: "m2" } },
+    });
+    expect(sent).toEqual(["/model m2"]);
+  });
+
+  it("requires fresh Claude history at the write gate even when the last read succeeded", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: { agent: "claude" } });
+    const sent: string[] = [];
+    let pending = false;
+    claudeTerminal(() => {
+      if (pending) throw new conversation.ConversationReadPending();
+      return { model: "m1", history: "first" };
+    }, text => sent.push(text));
+    const binding = (await json(await route(paneId))).body["binding"];
+    const lease = leaseHeld(paneId);
+    const changing = route(paneId, { binding, model: "m2" });
+    await lease.revoked;
+    pending = true;
+    lease.ack();
+    expect((await changing)!.status).toBe(409);
+    expect(sent).toEqual([]);
+  });
+
+  it("binds Claude's typed command to its terminal process and rechecks the session after a lease", async () => {
+    const paneId = freshPane();
+    const herdrPanes = panes({ [paneId]: showing("s1", "claude") });
+    const sent: string[] = [];
+    let model = "m1", history = "first";
+    const foreground = claudeTerminal(() => ({ model, history }), text => {
+      sent.push(text);
+      model = "m2";
+      if (sent.length > 1) history = "replaced-after-send";
+    });
+    const binding = (await json(await route(paneId))).body["binding"];
+    expect(binding).toBeString();
+    foreground.pid++;
     expect((await route(paneId, { binding, model: "m2" }))!.status).toBe(409);
     const next = (await json(await route(paneId))).body["binding"];
     const lease = leaseHeld(paneId);

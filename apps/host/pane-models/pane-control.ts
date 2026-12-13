@@ -72,10 +72,12 @@ async function claudeTerminalControl(pane: HerdrPane, confirm: ConfirmModelSwitc
   const pid = terminal?.foreground?.pid;
   if (!terminal || terminal.finished_ms != null || pid === undefined) return null;
   // herdr-core may leave the session unnamed. The transcript distinguishes /resume and /clear in one process.
+  // A pending read keeps the last model and its history together for display. Only a fresh read may authorize a write.
   let history: string | null = null;
+  let fresh = false;
   let shown: string | undefined;
   const token = () => modelBinding(pane, "claude", terminal.created_ms, pid, history);
-  const sameHistory = () => shown === undefined || token() === shown;
+  const sameHistory = () => fresh && (shown === undefined || token() === shown);
   const holds = async (now: typeof terminal | null) => now?.foreground?.pid === pid && now.created_ms === terminal.created_ms
     && now.finished_ms == null && samePaneSession(pane, await paneGet(paneId).catch(() => null));
   const control: ModelControl = claudeModelControl({
@@ -85,9 +87,10 @@ async function claudeTerminalControl(pane: HerdrPane, confirm: ConfirmModelSwitc
       return await confirm(paneId, label, card);
     } }),
     reported: async () => {
-      history = null;
+      fresh = false;
       const { metadata, history_id } = await paneConversation(paneId, undefined, { prompts: 1 });
       history = history_id;
+      fresh = true;
       return { model: metadata.model, effort: metadata.reasoning_effort };
     },
     // Claude takes only a typed command. Check the choice inside that command's own write gate.

@@ -7,6 +7,7 @@ import { SESSION_HISTORY_AGENTS } from "../../../packages/protocol/session-histo
 import { agentDriver, driverApprovals, transcriptReader } from "../agents/agent-driver.ts";
 import * as codex from "../approvals/codex.ts";
 import * as herdr from "../herdr/client.ts";
+import * as runtime from "../herdr-core/runtime.ts";
 import { probeAgentModels } from "./agent-model-probe.ts";
 import { storedSessionOfLaunch } from "./session-resume.ts";
 import { commandDataRoute, sendCommandAsData } from "./command-data-send.ts";
@@ -149,9 +150,17 @@ it("binds native prompts to the owning reader and keeps inactive pickers out of 
 it.skipIf(process.platform === "win32")("locates only the installed agent's declared model probe", async () => {
   const binaries: string[] = [];
   const locate = async (name: string, binary: string) => { binaries.push(name, binary); return null; };
-  expect(await probeAgentModels("codex", locate)).toBe("not_installed");
-  expect(await probeAgentModels("prime-agent", locate)).toBe("not_installed");
-  expect(await probeAgentModels("opencode", locate)).toBeNull();
-  expect(await probeAgentModels("constructor", locate)).toBeNull();
-  expect(binaries).toEqual(["codex", "codex", "prime-agent", "prime-agent"]);
+  const machine = spyOn(runtime, "hcMachine").mockReturnValue(null);
+  try {
+    expect(await probeAgentModels("codex", locate)).toBe("not_installed");
+    expect(await probeAgentModels("prime-agent", locate)).toBe("not_installed");
+    expect(await probeAgentModels("opencode", locate)).toBeNull();
+    expect(await probeAgentModels("constructor", locate)).toBeNull();
+    expect(binaries).toEqual(["codex", "codex", "prime-agent", "prime-agent"]);
+    machine.mockReturnValue({ name: "remote", id: "other" });
+    expect(await probeAgentModels("codex", locate)).toBeNull();
+    expect(binaries).toHaveLength(4);
+  } finally {
+    machine.mockRestore();
+  }
 });
