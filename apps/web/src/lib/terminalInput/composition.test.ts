@@ -1067,6 +1067,16 @@ describe("a commit waiting for its echo", () => {
     expect(held()).toBe("");
   });
 
+  it("lets go of a grapheme spread over two sends at the cells the screen gives it once, keeping what follows in its own cell", () => {
+    const { shown, commit, frame, held, column } = korean();
+    // a woman technologist sent as its first half, then its second half and a syllable
+    commit("\u{1F469}\u200d");
+    commit("\u{1F4BB}\ud55c");
+    shown[4] = "\u{1F469}\u200d\u{1F4BB}";
+    frame();
+    expect([held(), column()]).toEqual(["\ud55c", 6]);
+  });
+
   it("stops drawing a commit 2.5 s after it was sent when no echo comes and no frame is drawn", () => {
     const { commit, at, held } = korean();
     commit("\uc548");

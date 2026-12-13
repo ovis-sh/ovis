@@ -575,3 +575,45 @@ describe("desktop wheel travel in a mouse-reporting terminal", () => {
     expect(wheel(120)).toBe(down);
   });
 });
+
+describe("a committed syllable held in a writable fixed pane across folding", () => {
+  const { mountTerminal, flushRaf } = terminalMountHarness();
+
+  for (const mode of ["off", "always"] as const) {
+    it(`draws it once, in the rows or over the folded rows, as wrapping goes on, off and on before its echo (predictive echo ${mode})`, async () => {
+      const { host, term, deps, followCursorRef, receivePty } = await mountTerminal({
+        fixed: true, mirrorWrap: false, cols: 120, rows: 20, deps: { predictiveEchoRef: { current: { mode, underline: true } } },
+      });
+      const fold = (on: boolean) => { deps.mirrorWrapRef.current = on; followCursorRef.current(); flushRaf(); expect(host.hasAttribute("data-folded")).toBe(on); };
+      fold(false);
+      await receivePty("\x1b[1;1H$ ");
+      const textarea = term.textarea!;
+      const fire = (type: string) => textarea.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { data: "\ud55c" }));
+      fire("compositionstart");
+      textarea.value += "\ud55c";
+      textarea.selectionStart = textarea.selectionEnd = textarea.value.length;
+      fire("compositionupdate");
+      fire("compositionend");
+      term.flushCommits();
+      flushRaf();
+      const echo = host.querySelector<HTMLElement>(".composition-echo")!;
+      // what each layer shows: the rows' renderer, the folded rows, and the held text's own view over them
+      const shown = () => ({
+        grid: host.querySelector(".ghostty-row")?.textContent?.trimEnd(),
+        folded: host.querySelector(".terminal-fold-row")?.textContent?.trimEnd() ?? null,
+        overlay: echo.style.display === "none" ? "" : echo.textContent,
+      });
+      expect(shown()).toEqual({ grid: "$ \ud55c", folded: null, overlay: "" });
+      fold(true);
+      expect(shown()).toEqual({ grid: "$ \ud55c", folded: "$", overlay: "\ud55c" });
+      // back to the grid as it is, with no resize or scroll: the rows draw it, and the view over them no more
+      fold(false);
+      expect(shown()).toEqual({ grid: "$ \ud55c", folded: null, overlay: "" });
+      fold(true);
+      expect(shown().overlay).toBe("\ud55c");
+      await receivePty("\ud55c");
+      flushRaf();
+      expect(shown()).toEqual({ grid: "$ \ud55c", folded: "$ \ud55c", overlay: "" });
+    });
+  }
+});

@@ -873,12 +873,16 @@ export class CompositionHelper {
     this._drawOrDropEcho(echo);
   }
 
-  /** The first `count` sent characters are let go: the start moves past their cells, and what follows keeps its own ends. */
+  /**
+   * The first `count` sent characters are let go: the start moves past their cells, measured as the screen draws them (a
+   * grapheme spread over two sends takes its cells once), and what follows keeps its own ends.
+   */
   private _releaseEcho(echo: NonNullable<CompositionHelper['_echo']>, count: number): void {
+    const released = Array.from(textOf(echo.sent)).slice(0, count).join('');
+    echo.x += graphemes(released).reduce((width, grapheme) => width + displayWidth(grapheme), 0);
     while (count > 0) {
       const send = echo.sent[0]!;
       const taken = Array.from(send.text).slice(0, count).join('');
-      echo.x += displayWidth(taken);
       count -= Array.from(taken).length;
       if (taken === send.text) {
         clearTimeout(send.cap);
