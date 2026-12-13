@@ -5,11 +5,14 @@ export interface PendingIdentity {
   agent: string | null;
   terminalId: string;
   session: string | null;
-  processPid?: number | null;
-  processBirth?: number | null;
-  omoSession?: string | null;
+  /** Once observed, losing the host's selection also invalidates a queued send. */
+  codexSelection?: string | undefined;
+  pendingTarget?: string | undefined;
+  processPid?: number | null | undefined;
+  processBirth?: number | null | undefined;
+  omoSession?: string | null | undefined;
   /** the session Claude's PID record names: it changes with /clear and /resume in the same process, hook or not */
-  claudeSession?: string | null;
+  claudeSession?: string | null | undefined;
   /** Pi's extension-verified file when the backend does not report the session. */
   piSession?: { readonly path: string; readonly fileIdentity: string | null };
 }
@@ -27,6 +30,7 @@ export function sameProcessBirth(before: number, after: number, platform: NodeJS
 export function samePendingIdentity(before: PendingIdentity, after: PendingIdentity, platform: NodeJS.Platform = process.platform): boolean {
   const changed = <T>(a: T | null | undefined, b: T | null | undefined) => a != null && b != null && a !== b;
   return before.agent === after.agent && before.terminalId === after.terminalId
+    && (before.codexSelection === undefined || before.codexSelection === after.codexSelection)
     && !changed(before.session, after.session) && !changed(before.omoSession, after.omoSession)
     && !changed(before.claudeSession, after.claudeSession)
     && !changed(before.processPid, after.processPid)
@@ -74,6 +78,7 @@ export class PendingInputError extends Error {
 const BEHIND_PASTE = { code: "pending_held", message: "An earlier message is in the terminal's input line; send this one after it is cleared or sent" };
 
 export class PendingInputs<Owner, Lease> {
+  private lifetime = 0;
   private readonly records = new Map<string, PendingRecord<Owner, Lease>>();
   private readonly statuses = new Map<string, AgentStatus>();
   private readonly events = new Map<string, number>();
@@ -138,9 +143,11 @@ export class PendingInputs<Owner, Lease> {
     if (outcome?.paneId === paneId) return Promise.resolve({ ok: true });
     if (previous) return previous.reply;
     if (this.resends.size >= MAX_PENDING_TOTAL) throw new PendingInputError("pending_limit", "Too many held-copy sends are still retained; try again later");
+    const lifetime = this.lifetime;
     const entry: { id: string; paneId: string; fingerprint: string; settledAt: number | null; uncertain: boolean; reply: Promise<HeldCopyReply> } = {
       id, paneId, fingerprint, settledAt: null, uncertain: false,
-      reply: Promise.resolve().then(task).then((reply) => {
+      reply: Promise.resolve().then(() => this.lifetime === lifetime ? task() : { ok: false, code: "pane_replaced" }).then((reply) => {
+        if (this.lifetime !== lifetime) return reply;
         entry.uncertain = !reply.ok && ambiguous(reply.code ?? ""); entry.settledAt = this.elapsed();
         const item = this.records.get(id);
         const paneId = entry.paneId;
@@ -170,6 +177,7 @@ export class PendingInputs<Owner, Lease> {
   list(owner: Owner, paneId: string): PendingMessage[] {
     const waiting = this.waits.get(paneId);
     return [...this.records.values()].filter((item) => item.owner === owner && item.paneId === paneId).map((item) => ({ ...item.message, ...(item.message.error ? { error: { ...item.message.error } } : {}),
+      ...(item.identity.pendingTarget ? { pending_target: item.identity.pendingTarget } : {}),
       ...(waiting !== undefined && item.message.state === "queued" ? { waiting } : {}) }));
   }
 
@@ -254,6 +262,8 @@ export class PendingInputs<Owner, Lease> {
 
   /** The pending message `id`, still held here, was accepted for an agent alone: a saved copy's resend keeps that whatever it says. */
   agentOnly(paneId: string, id: string): boolean { const item = this.records.get(id); return item?.paneId === paneId && item.message.agent_only === true; }
+
+  resendTarget(id: string): string | undefined { return this.records.get(id)?.identity.pendingTarget; }
 
   holds(paneId: string): boolean { return [...this.records.values()].some((item) => item.paneId === paneId); }
 
@@ -445,6 +455,16 @@ export class PendingInputs<Owner, Lease> {
   waiting(paneId: string): boolean {
     return this.gates.get(paneId)?.committed === true || this.turns.has(paneId)
       || [...this.records.values()].some((item) => item.paneId === paneId && (item.inFlight || item.message.state === "queued" || this.blocksQueue(item)));
+  }
+
+  /** Publish held/uncertain copies before retiring their leases. No receipt, claim or
+   * automatic retry under an old pane ID authorizes input on its replacement. */
+  replaced(revoke: (paneId: string, fault: Fault) => void): void {
+    this.lifetime++;
+    const ids = new Set([...this.statuses.keys(), ...this.gates.keys(), ...[...this.records.values()].map(item => item.paneId)]);
+    const fault = { code: "pane_not_found", message: "The terminal server was replaced; its pending messages were not sent" };
+    for (const id of ids) { this.holdPane(id, fault); revoke(id, fault); }
+    for (const store of [this.records, this.statuses, this.events, this.gates, this.turns, this.waits, this.readAt, this.readBy, this.resends, this.removed]) store.clear();
   }
 
   forget(paneId: string): void { this.statuses.delete(paneId); this.events.delete(paneId); this.gates.delete(paneId); this.turns.delete(paneId); this.waits.delete(paneId); this.readAt.delete(paneId); this.readBy.delete(paneId); }

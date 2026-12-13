@@ -25,7 +25,7 @@ import type {
 
 // DEC private modes as ghostty_mode_new() encodes them (a DEC mode is its own number)
 const MODE = {
-  appCursor: 1, x10Mouse: 9, appKeypad: 66, normalMouse: 1000, buttonMouse: 1002, anyMouse: 1003, focus: 1004, utf8Mouse: 1005,
+  appCursor: 1, x10Mouse: 9, cursorShown: 25, appKeypad: 66, normalMouse: 1000, buttonMouse: 1002, anyMouse: 1003, focus: 1004, utf8Mouse: 1005,
   sgrMouse: 1006, altScroll: 1007, urxvtMouse: 1015, sgrPixelsMouse: 1016, bracketedPaste: 2004, syncOutput: 2026, graphemeCluster: 2027,
 } as const;
 const WIN32_INPUT_MODE = 9001;
@@ -136,11 +136,7 @@ export class GhosttyEngine {
     this.mem.view().setBigUint64(this.scratch, options.images === false ? 0n : options.images, true);
     check(exports.ghostty_terminal_set(this.terminal, option.KITTY_IMAGE_STORAGE_LIMIT, this.scratch), "image storage limit");
     if (options.widths === "core") this.setModeConfig(option.MODE_DEFAULT, MODE.graphemeCluster, true);
-    if (options.scrollbackLines !== undefined) {
-      this.setLineLimit(options.scrollbackLines);
-      // a NULL value removes the byte limit, which would otherwise cut history long before the line limit
-      check(exports.ghostty_terminal_set(this.terminal, option.SCROLLBACK_MAX_BYTES, 0), "scrollback bytes");
-    }
+    if (options.scrollbackBytes !== undefined) this.setHistoryBytes(options.scrollbackBytes);
 
     if (this.events) {
       const { userdata, slots } = module.connect({
@@ -366,6 +362,16 @@ export class GhosttyEngine {
     return { cols: read(data.COLS) ?? this.size.cols, rows: read(data.ROWS) ?? this.size.rows };
   }
 
+  /** Whether the program shows the cursor (DECTCEM, DEC 25), as written, not as the last frame drew it. */
+  cursorShown(): boolean {
+    return this.guard(() => this.getMode(MODE.cursorShown));
+  }
+
+  /** Whether the program has bracketed paste on (DEC 2004): a shell's line editor reads a line while it is. */
+  bracketedPaste(): boolean {
+    return this.guard(() => this.getMode(MODE.bracketedPaste));
+  }
+
   /** Fast single-mode query for synchronized output (DEC 2026) without polling all 17 modes. */
   syncOutput(): boolean {
     return this.guard(() => this.getMode(MODE.syncOutput));
@@ -479,18 +485,22 @@ export class GhosttyEngine {
   }
 
   /**
-   * Lines of history above the screen, as a line limit only (the module prunes whole pages, so 0 still
-   * keeps about 200 rows of 120 columns). The module's byte limit stays as it is: on the browser's engines
-   * it keeps about 600 rows of 120 columns whatever the line count. An engine made with `scrollbackLines`
-   * has the byte limit lifted for good, so there the line count alone decides.
+   * History above the screen, by the bytes libghostty's pages take (Ghostty's `scrollback-limit`), however many
+   * rows they hold: 10 MB is about 9,200 rows of 120 columns, more of a narrower grid. The module frees history a
+   * whole page at a time. 0 keeps none, as a line limit of 0 (which still keeps about 200 rows of 120 columns: a
+   * reader leaves them out).
    */
-  setScrollback(lines: number): void {
-    this.guard(() => this.changeContent(() => this.setLineLimit(lines)));
+  setScrollbackBytes(bytes: number): void {
+    this.guard(() => this.changeContent(() => this.setHistoryBytes(bytes)));
   }
 
-  private setLineLimit(lines: number): void {
-    this.mem.view().setUint32(this.scratch, lines, true);
-    check(this.x.ghostty_terminal_set(this.terminal, this.e.GhosttyTerminalOption.SCROLLBACK_MAX_LINES, this.scratch), "scrollback");
+  private setHistoryBytes(bytes: number): void {
+    const option = this.e.GhosttyTerminalOption;
+    // -1 is no line limit; a NULL byte limit is none
+    this.mem.view().setUint32(this.scratch, bytes > 0 ? 0xffff_ffff : 0, true);
+    check(this.x.ghostty_terminal_set(this.terminal, option.SCROLLBACK_MAX_LINES, this.scratch), "scrollback");
+    if (bytes > 0) this.mem.view().setUint32(this.scratch, bytes, true);
+    check(this.x.ghostty_terminal_set(this.terminal, option.SCROLLBACK_MAX_BYTES, bytes > 0 ? this.scratch : 0), "scrollback bytes");
   }
 
   /** shows the screen `rowsAboveBottom` rows up in the history (0: the newest rows) */
