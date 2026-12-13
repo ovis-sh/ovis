@@ -6,7 +6,7 @@ import type { Server, ServerWebSocket } from "bun";
 
 import { createHash, randomInt } from "node:crypto";
 import { chmodSync, symlinkSync } from "node:fs";
-import { onServedStatus, servedQuestions, servedStatus, servedTurnEnd, servedPlan, servedTurn, servedWaitsOnNone, servesCommands, servedConnection } from "./codex.ts";
+import { onServedStatus, servedQuestions, servedStatus, servedSelection, servedTurnEnd, servedPlan, servedTurn, servedWaitsOnNone, servesCommands, servedConnection } from "./codex.ts";
 import { codexAnswer, codexCard, codexDecision, launcherScript, privateChain, privateFolder, serverArgs, serverSocket, shellScript, supportsCodexServer } from "./codex-server-wire.ts";
 import * as wire from "./codex-server-wire.ts";
 import { CodexServers } from "./codex-servers.ts";
@@ -587,11 +587,34 @@ describe("Ovis on the pane's Codex server", () => {
     codex.send(RECORDED);
     await holding;
     const [card] = hub.held("w1:p1");
+    const first = servedSelection("w1:p1");
+    expect(first?.threadId).toBe(thread);
     await running(codex, "other");
     codex.send({ method: "thread/started", params: { thread: { id: thread } } });
     await read(codex);
+    expect(servedSelection("w1:p1")?.threadId).toBe(thread);
+    expect(servedSelection("w1:p1")?.selection).not.toBe(first!.selection);
     expect(hub.settle("w1:p1", card!.id, "allow")).toBe(false);
     expect(codex.received.some(message => message["id"] === RECORDED.id && "result" in message)).toBe(false);
+  });
+
+  it("does not publish an initial guess or rotate on a duplicate notification or a subagent turn", async () => {
+    const { codex, servers } = launched("0.177.3", ["t1"]);
+    codex.resumeWith("t1", { id: "t1", status: { type: "idle" } });
+    await codex.next(message => message["method"] === "thread/resume");
+    await read(codex);
+    expect(servedStatus("w1:p1")?.threadId).toBe("t1");
+    expect(servedSelection("w1:p1")).toBeNull();
+    codex.send({ method: "turn/started", params: { threadId: "t1", turn: { id: "u" } } });
+    await read(codex);
+    const original = servedSelection("w1:p1");
+    expect(original?.selection).toBeTruthy();
+    codex.send({ method: "thread/started", params: { thread: { id: "t1" } } });
+    codex.send({ method: "turn/started", params: { threadId: "s", turn: { id: "v", rootTurnId: "u" } } });
+    await read(codex);
+    expect(servedSelection("w1:p1")).toEqual(original);
+    servers.forget("w1:p1");
+    expect(servedSelection("w1:p1")).toBeNull();
   });
 
   it("reports a terminal usage limit on a resumed main thread whose turn started before attachment", async () => {
