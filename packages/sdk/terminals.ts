@@ -147,11 +147,11 @@ function submitOverWebSocket(
       reject(error);
     };
 
-    function lost(code: "aborted" | "timeout" | "socket_closed" | "socket_error") {
+    function lost(code: "aborted" | "timeout" | "socket_closed" | "socket_error", mayHaveSubmitted = phase === "receipt") {
       fail(new OvisError({
-        kind: phase === "receipt" ? "outcome_unknown" : code === "aborted" || code === "timeout" ? "timeout" : "unreachable",
+        kind: mayHaveSubmitted ? "outcome_unknown" : code === "aborted" || code === "timeout" ? "timeout" : "unreachable",
         code,
-        message: phase === "receipt"
+        message: mayHaveSubmitted
           ? "Submit was not confirmed. Read the pane before retrying."
           : `The send ended before submission (${code}).`,
       }));
@@ -168,7 +168,7 @@ function submitOverWebSocket(
 
     const send = (frame: ClientMessage) => {
       try {
-        if (!channel.send(frame)) lost("socket_closed");
+        if (!channel.send(frame)) lost("socket_closed", false);
       } catch {
         lost("socket_error");
       }
@@ -197,9 +197,8 @@ function submitOverWebSocket(
       } else if (phase === "ready" && frame.type === "input-ready" && frame.pane_id === paneId && inputReady(frame)) {
         clearTimeout(deadline);
         deadline = setTimeout(() => lost("timeout"), SUBMIT_TIMEOUT_MS);
-        // a frame the socket refused never left: only one it took can have reached the pane
+        phase = "receipt";
         send(submitFrame(requestId, paneId, text, mode));
-        if (phase === "ready") phase = "receipt";
       } else if (pendingId !== undefined && frame.type === "pending-messages" && frame.pane_id === paneId) {
         const removed = frame.removed?.find(row => row.id === pendingId);
         const state = frame.messages.find(row => row.id === pendingId)?.state;
