@@ -16,6 +16,7 @@ import { conversationImage } from "../panes/transcript-images.ts";
 import * as birth from "../platform/process-start.ts";
 import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
+import { createSubmitText } from "./composer.ts";
 
 const unix = it.skipIf(process.platform === "win32");
 const cleanup: Array<() => Promise<void>> = [];
@@ -78,7 +79,7 @@ async function fixture() {
   return Object.assign(f, { lookup, lookupStarted: lookupStarted.promise });
 }
 
-function writer(writes: string[], clientSnapshot: () => Promise<SessionSnapshot>) {
+function writer(writes: string[], clientSnapshot: () => Promise<SessionSnapshot>, submitText?: ReturnType<typeof createSubmitText>) {
   spyOn(client, "paneRead").mockResolvedValue({ text: "" } as Awaited<ReturnType<typeof client.paneRead>>);
   const frames: ServerMessage[] = [];
   const owner = {
@@ -97,7 +98,7 @@ function writer(writes: string[], clientSnapshot: () => Promise<SessionSnapshot>
   const delivery = createPendingDelivery({
     options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
     sight: (() => ({ facts: () => facts, write: () => {} })) as unknown as Parameters<typeof createPendingDelivery>[0]["sight"],
-    serialize, lastTyped: new Map(), submitText: async () => { writes.push("unpinned composer"); }, authorizeSocket: () => {}, clientSnapshot,
+    serialize, lastTyped: new Map(), submitText: submitText ?? (async () => { writes.push("unpinned composer"); }), authorizeSocket: () => {}, clientSnapshot,
     omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
   });
   return { delivery, owner, frames, serialize, block: (gate: Promise<void>) => { tail = gate; } };
@@ -243,6 +244,83 @@ unix.each(["omp", "codex", "agy"])("a confirmed %s writer does not wait for the 
     expect(writes).toEqual(["unpinned composer"]);
     expect(f.lookup).toHaveBeenCalledTimes(1);
   } finally { gate.resolve(null); }
+});
+
+unix.each(["prompt", "node", "pi", "fallback paste", "fallback Enter", "resend", "stable prompt", "stable fallback"] as const)(
+  "checks the immediate writer at %s while Pi discovery is pending", async change => {
+    const f = await fixture();
+    const discovery = Promise.withResolvers<null>();
+    f.lookup.mockReturnValue(discovery.promise);
+    let name = "agy";
+    const pane = { ...f.pane, agent: "agy", agent_session: null, agent_status: "idle" as const };
+    const writes: string[] = [];
+    const submit = createSubmitText({ options: { submitDelayMs: 0 }, attachments: new Map(), lastTyped: new Map(),
+      terminalAttach: async () => true, SUBMIT_DEADLINE_MS: 45000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
+      DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 1 });
+    const { delivery, owner, frames } = writer(writes, async () => ({ ...await f.snapshot(), panes: [pane] }), submit);
+    spyOn(client, "paneProcessInfo").mockImplementation(async () => ({
+      pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name, argv: [name] }],
+    }));
+    spyOn(client, "paneGet").mockImplementation(async () => {
+      if (change === "node" || change === "pi") name = change;
+      return pane;
+    });
+    spyOn(client, "agentPrompt").mockImplementation(async (...args) => {
+      if (change === "prompt") name = "node";
+      const confirm = (args as unknown[])[5] as (() => Promise<boolean>) | undefined;
+      if ((confirm && !await confirm()) || (args[3] && !args[3]())) throw new client.HerdrError("cancelled", "writer changed");
+      if (change === "prompt" || change === "stable prompt") writes.push("prompt");
+      else throw new client.HerdrError("agent_not_ready", "no longer ready", true);
+    });
+    cleanup.push(piHandoff(f.path, {
+      async attach() {
+        if (change === "resend" || change === (writes.length ? "fallback Enter" : "fallback paste")) name = "node";
+      },
+      write: enter => writes.push(enter ? "Enter" : "paste"),
+    }));
+    try {
+      await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "x", payload: "x",
+        ...(change === "resend" ? { resend_id: "saved-copy" } : {}) });
+      const reply = frames.find(frame => frame.type === "submit-result");
+      const expected = change === "stable prompt" ? ["prompt"] : change === "stable fallback" ? ["paste", "Enter"] : change === "fallback Enter" ? ["paste"] : [];
+      expect(writes).toEqual(expected);
+      expect(reply).toMatchObject(change.startsWith("stable") ? { ok: true }
+        : { ok: false, code: change === "fallback Enter" ? "submit_partial" : "pending_target_changed" });
+    } finally { discovery.resolve(null); }
+  },
+);
+
+unix.each(["first", "steer", "ready queue"] as const)("checks the %s writer at attach while Pi discovery is pending", async route => {
+  const f = await fixture();
+  const discovery = Promise.withResolvers<null>();
+  f.lookup.mockReturnValue(discovery.promise);
+  let name = "agy";
+  const writes: string[] = [];
+  f.pane.agent_status = "idle";
+  const { delivery, owner, serialize } = writer(writes, async () => ({
+    ...await f.snapshot(), panes: [{ ...f.pane, agent: "agy", agent_session: null }],
+  }));
+  spyOn(client, "paneProcessInfo").mockImplementation(async () => ({
+    pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name, argv: [name] }],
+  }));
+  cleanup.push(piHandoff(f.path, { attach: async () => { name = "node"; }, write: enter => writes.push(enter ? "Enter" : "paste") }));
+  try {
+    if (route === "first") {
+      await delivery.queueFirstMessage("p", "FIRST", "agy", owner.data.connectionId, 41001);
+      delivery.pending.status("p", "idle");
+      delivery.drainPending("p");
+    } else {
+      await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "x", payload: "x", delivery: route === "steer" ? "hold" : "queue" });
+      if (route === "steer") {
+        const item = delivery.pending.list(owner, "p")[0]!;
+        await delivery.pendingFrames["pending-action"](owner, { type: "pending-action", id: 2, pane_id: "p", pending_id: item.id, action: "steer" });
+      }
+    }
+    await serialize("p", () => {});
+    await serialize("p", () => {});
+    expect(name).toBe("node");
+    expect(writes).toEqual([]);
+  } finally { discovery.resolve(null); }
 });
 
 unix.each(["drain", "paste", "Enter", "stable"])("rechecks the non-Pi foreground while discovery is pending at %s", async change => {
