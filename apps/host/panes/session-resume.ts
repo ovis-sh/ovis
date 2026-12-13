@@ -1,8 +1,6 @@
 import type { AgentSessionInfo, PaneInfo } from "../../../packages/protocol/runtime-api.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
 
-export { STORED_SESSION_ARG, STORED_SESSION_ID } from "../../../packages/protocol/session-history.ts";
-
 export const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/;
 const FILE_ID = /(?:^|[_-])([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i;
 

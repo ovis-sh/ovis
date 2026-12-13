@@ -27,7 +27,7 @@ import { admitted, ovisWriter, promptAgent, sendKeys, sendText } from "../termin
 import { createSubmitText } from "./composer.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { readHistory, resumeHistory, type HistoryQuery, type StoreOptions } from "./session-history.ts";
-import { type NewPane, SessionManager } from "./session-manager.ts";
+import type { NewPane, SessionManager } from "./session-manager.ts";
 
 export type AgentLaunch = NonNullable<CreateWorkspaceRequest["agent"]>;
 export interface AgentStores {
@@ -66,7 +66,7 @@ interface FirstMessage {
 
 /** Agent operations for this host. Resolve the occupant for each operation and leave writes in their existing gates. */
 export class AgentController {
-  constructor(private readonly stores: AgentStores & Composer["options"] & Pending["options"], readonly sessions = new SessionManager(), private readonly shellAgents?: ShellAgentLocator) {}
+  constructor(private readonly stores: AgentStores & Composer["options"] & Pending["options"], readonly sessions: SessionManager, private readonly shellAgents?: ShellAgentLocator) {}
 
   /** Both paths use one pane lane and runtime. The queue must read delivery status, without the display's cards. */
   delivery({ deliverySnapshot, ...input }: Delivery): ReturnType<typeof createPendingDelivery> {

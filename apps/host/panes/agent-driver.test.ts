@@ -4,8 +4,7 @@ import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { SUPPORTED_AGENT_KINDS } from "../../../packages/protocol/supported-agents.ts";
 import { storeAgentVersion } from "../agents/common/agent-version.ts";
 import { SESSION_HISTORY_AGENTS } from "../../../packages/protocol/session-history.ts";
-import { agentDriver, transcriptReader } from "../agents/agent-driver.ts";
-import { APPROVAL_ADAPTERS } from "../approvals/adapters.ts";
+import { agentDriver, driverApprovals, transcriptReader } from "../agents/agent-driver.ts";
 import * as codex from "../approvals/codex.ts";
 import * as herdr from "../herdr/client.ts";
 import { probeAgentModels } from "./agent-model-probe.ts";
@@ -115,8 +114,8 @@ it("uses one transcript reader for history and live output, and only the agent's
   live.write(entry + "\n");
   expect(live.snapshot()).toEqual(reader.parse(entry, { path: "unused" }));
   expect(live.snapshot()[0]?.parts).toEqual([{ kind: "text", text: "Answer", phase: "final_answer" }]);
-  expect(APPROVAL_ADAPTERS.map(adapter => adapter.kind).sort()).toEqual(["claude", "cmd", "copilot", "omo", "omp", "pi"]);
-  for (const hook of APPROVAL_ADAPTERS) expect(agentDriver(hook.kind).approval).toBe(hook);
+  expect(driverApprovals.map(adapter => adapter.kind).sort()).toEqual(["claude", "cmd", "copilot", "omo", "omp", "pi"]);
+  for (const hook of driverApprovals) expect(agentDriver(hook.kind).approval).toBe(hook);
 });
 
 it("exposes only implemented operations and keeps unsupported sends off native channels", () => {

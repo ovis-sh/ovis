@@ -29,7 +29,7 @@ import { ApprovalHub } from "./approvals/hub.ts";
 import { useTerminalCommandDeps } from "./pane-models/type-command.ts";
 import { endLeftoverAcpKeepers } from "./services/acp-leftovers.ts";
 
-import { APPROVAL_ADAPTERS } from "./approvals/adapters.ts";
+import { driverApprovals } from "./agents/agent-driver.ts";
 import { CodexServers } from "./approvals/codex-servers.ts";
 import { SeenStore } from "./services/notify/seen.ts";
 import type { SeenFinish } from "../../packages/protocol/seen.ts";
@@ -352,7 +352,7 @@ export function createServer(
   });
   // a turn a hook tells of goes to the status of its pane, and a command it ran to the chat's send of it: no hook runs
   // before the core below starts an agent
-  const approvals = new ApprovalHub(join(stateDir, "approval hooks"), APPROVAL_ADAPTERS, {
+  const approvals = new ApprovalHub(join(stateDir, "approval hooks"), driverApprovals, {
     chatConnected: (paneId): boolean => core.chatConnected(paneId),
     onTurn: (paneId, kind, turn) => core.hookTurn(paneId, kind, turn),
     onCommand: (paneId, kind, command) => noteHookCommand(paneId, kind, command),

@@ -1,5 +1,5 @@
 /** The dispatcher in index.ts runs the access gate first. */
-import { AgentController, type AgentStores, type PaneInput } from "../core/index.ts";
+import type { AgentController, AgentStores, PaneInput } from "../core/index.ts";
 import type { AgentRenameRequest, PaneDirection, PaneMoved, PaneResized, PaneSplit, PaneSwapped, PaneZoomed, ReadFormat, ReadSource } from "../../../packages/protocol/protocol.ts";
 import { paneDocuments, paneFiles } from "../services/files/files.ts";
 import { FILE_POLICY } from "../services/files/file-view.ts";
@@ -75,7 +75,7 @@ function pagePromptsOf(raw: string | null): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : undefined;
 }
 
-export async function handlePaneRequest(request: Request, url: URL, pathname: string, options: PaneStores, agents = new AgentController(options)): Promise<Response | null> {
+export async function handlePaneRequest(request: Request, url: URL, pathname: string, options: PaneStores, agents: AgentController): Promise<Response | null> {
 
   if (pathname === "/api/pane/rename") {
     setRequestRoute(pathname);

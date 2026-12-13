@@ -25,7 +25,7 @@ import { coreConnection, hcMachine } from "../herdr-core/runtime.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { cardPace } from "./card-pace.ts";
 import { StatusVerification } from "./status-verification.ts";
-import { SessionManager } from "./session-manager.ts";
+import type { SessionManager } from "./session-manager.ts";
 import { Finishes } from "../panes/finishes.ts";
 import { forgetPaneTranscriptState, forgetTranscriptState } from "../panes/transcript-state.ts";
 import { claudePanePid, claudePaneSession } from "../panes/transcript-claude.ts";
@@ -90,7 +90,7 @@ const VERSION_RETRY_MS = 60 * 60_000;
 const CARD_READ_MS = 1000;
 const CARD_UNWATCHED_EVERY = 3;
 
-export function createStatusHub<Owner, Lease>({ options, sessions = new SessionManager(options.herdrIdentity), devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, usage, usageLogin }: {
+export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, usage, usageLogin }: {
   options: {
     stateDir?: string;
     codexHome?: string;
@@ -109,7 +109,6 @@ export function createStatusHub<Owner, Lease>({ options, sessions = new SessionM
     statusNow?: () => number;
     desktopActivity?: boolean;
     openCodeState?: OpenCodePromptState;
-    herdrIdentity?: () => string | null;
     opencodeDb?: string;
     openCodeStateDir?: string;
     orderSequence?: OrderSequence;
@@ -124,7 +123,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions = new SessionM
     /** runs each tick of the card reads (CARD_READ_MS) and returns how to stop them; tests tick by hand */
     cardTimer?: (tick: () => Promise<void>) => () => void;
   };
-  sessions?: SessionManager;
+  sessions: SessionManager;
   devices: DeviceStore;
   preferences: PreferenceStore;
   clients: Set<Client>;

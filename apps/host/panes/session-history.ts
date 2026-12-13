@@ -40,7 +40,7 @@ import { opencodeDatabasePath } from "../agents/opencode/opencode.ts";
 import { environmentHome } from "../../../packages/protocol/user-home.ts";
 import { defaultPiSessionReader, PI_CACHE_ENTRIES, PI_HEADER_DEADLINE_MS, PiMetadataBusy, PiMetadataDeadline, type PiSessionReader } from "../agents/pi/pi-session-metadata.ts";
 import type { PiLabel } from "../agents/pi/pi-session-label.ts";
-import { STORED_SESSION_ID } from "./session-resume.ts";
+import { STORED_SESSION_ID } from "../../../packages/protocol/session-history.ts";
 import { interactiveCodexRollout } from "../agents/codex/codex-rollout-paths.ts";
 
 export const HEAD_BYTES = 64 * 1024;
@@ -58,8 +58,6 @@ export const MAX_ROWS = 50;
 const TITLE_CHARS = 200;
 const MESSAGE_CHARS = 2000;
 const BUSY_TIMEOUT_MS = 250;
-
-export { SESSION_HISTORY_AGENTS } from "../../../packages/protocol/session-history.ts";
 
 export function isSessionHistoryAgent(value: string): value is SessionHistoryAgent {
   return agentDriver(value).resume !== undefined;

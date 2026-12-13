@@ -10,8 +10,6 @@ import { openCodePaneService } from "./opencode-native.ts";
 import type { CommandSend } from "./outcome.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
 import type { CommandDataRoute, DataSent } from "../agents/common/command-driver.ts";
-export { codexDisagrees } from "../agents/codex/codex-send.ts";
-export type { CommandDataRoute, DataSent };
 
 /** The data route for a chat send that is exactly one command, or null to type it. */
 export function commandDataRoute(command: CommandSend, text: string): CommandDataRoute | null {
