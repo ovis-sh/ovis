@@ -30,6 +30,8 @@ function recordCommits(): void {
 /**
  * Records, for every animation frame, the pane's rows as they are painted, held text included: read after the frame's
  * other animation-frame callbacks (the terminal draws held text in its own) and its paint, from a message posted in it.
+ * The rows change only in those callbacks, so the read is the painted frame; it is timed at the frame, since a commit
+ * that comes between the paint and the read is the next frame's to show.
  */
 function startRecording(rowsSelector: string): void {
   const state = window.echoGap;
@@ -37,12 +39,12 @@ function startRecording(rowsSelector: string): void {
   state.commits = [];
   state.recording = true;
   const painted = new MessageChannel();
-  painted.port1.onmessage = () => {
-    if (state.recording) state.frames.push({ t: performance.now(), rows: document.querySelector(rowsSelector)?.textContent ?? "" });
+  painted.port1.onmessage = (event: MessageEvent<number>) => {
+    if (state.recording) state.frames.push({ t: event.data, rows: document.querySelector(rowsSelector)?.textContent ?? "" });
   };
   const frame = (): void => {
     if (!state.recording) return;
-    painted.port2.postMessage(null);
+    painted.port2.postMessage(performance.now());
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
