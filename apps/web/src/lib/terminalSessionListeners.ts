@@ -4,6 +4,7 @@ import { fitLineHeight } from "./terminalLineHeight.ts";
 import { adoptPaneGrid } from "./terminalViewport.ts";
 import { VIEW_BUFFER_MAX, inUse, releaseViews } from "./paneTerminalShared.ts";
 import { herdrUiKnown, loadHerdrUi } from "./herdrUi.ts";
+import type { FrameStamp } from "./inputRow.ts";
 import type { TerminalMount } from "./terminalMountContext.ts";
 
 /**
@@ -112,8 +113,12 @@ export function createSessionListeners(m: TerminalMount) {
           const shared = sharedGridRef.current;
           return shared === null || (shared.cols === term.cols && shared.rows === term.rows);
         };
-        const stamp = frameGateRef.current.enqueue(message.data, gridMatches());
-        writeOutput(message.data, message.replay === true, () => {
+        const data = message.data;
+        let stamp: FrameStamp;
+        m.onOutputGrid("stamp", () => {
+          if (generation === m.outputGeneration) stamp = frameGateRef.current.enqueue(data, gridMatches());
+        });
+        writeOutput(data, message.replay === true, () => {
           if (m.disposed) return;
           term.noteOutputParsed(seq);
           if (paneRef.current !== owner || generation !== m.outputGeneration) {
@@ -262,12 +267,19 @@ export function createSessionListeners(m: TerminalMount) {
         sharedGridRef.current = { cols: message.cols, rows: message.rows };
         // the pty took a new size: herdr may draw the old screen reflowed before the agent redraws (lib/inputRow.ts FrameGate)
         if (!message.fixed && before !== null && (before.cols !== message.cols || before.rows !== message.rows)) frameGateRef.current.reflowed();
-        const drives = !adopted() && !chatViewRef.current;
-        if (drives && m.keyboardHeld) m.heldForce = true;
-        if (!adoptPaneGrid(term, message, wasFixed, drives && !m.keyboardHeld)) return;
-        m.panned = false;
-        fold.sync();
-        followCursor();
+        const drives = () => !adopted() && !chatViewRef.current;
+        if (drives() && m.keyboardHeld) m.heldForce = true;
+        const generation = m.outputGeneration;
+        const applyGrid = () => {
+          if (generation !== m.outputGeneration || !adoptPaneGrid(term, message, wasFixed, drives() && !m.keyboardHeld)) return false;
+          m.panned = false;
+          fold.sync();
+          followCursor();
+          return true;
+        };
+        if (drives() && !m.keyboardHeld) {
+          if (!applyGrid()) return;
+        } else m.onOutputGrid("resize", applyGrid);
       } else if (message.type === "error") {
         if (message.code === "input_not_ready" || message.code === "input_failed") {
           if (message.pane_id === paneRef.current) setInputError(message.message);
