@@ -1,6 +1,9 @@
 import { describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { definitionOf, DIMENSIONS, METRICS, metricIds, meetsTarget, type Dimension, type DimensionRecord, type Pair } from "./definition.ts";
-import { parseDimension, printDimension } from "./dimension.ts";
+import { parseDimension, printDimension, sameFolder } from "./dimension.ts";
 import { loadRecord, overLoaded, runningTasks, steadyPair } from "./machine.ts";
 import { baselineOf, pairedNoise, stable, summaryMarkdown, type BenchResult } from "./report.ts";
 import { EXIT, exitCode, parseOnly, recordOf } from "./run.ts";
@@ -143,6 +146,21 @@ describe("a run's result", () => {
     try { printDimension({ metrics: { "chat.terminal_required.pi": single(1) }, unmeasured: [] }); } finally { console.log = log; }
     expect(parseDimension(`building...\n${lines.join("\n")}\n`)?.metrics["chat.terminal_required.pi"]?.median).toBe(1);
     expect(parseDimension("building...\nError: no browser\n")).toBeNull();
+  });
+
+  it("knows a folder by another name, so a screenshot baseline cannot be the run's own folder through a link", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-bench-test-"));
+    try {
+      const shots = join(root, "out", "shots");
+      mkdirSync(shots, { recursive: true });
+      symlinkSync(shots, join(root, "earlier"));
+      expect(sameFolder(join(root, "earlier"), shots)).toBe(true);
+      expect(sameFolder(join(root, "out", "..", "out", "shots"), shots)).toBe(true);
+      expect(sameFolder(join(root, "out"), shots)).toBe(false);
+      expect(sameFolder(join(root, "not-made-yet"), shots)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

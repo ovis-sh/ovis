@@ -2,13 +2,13 @@
 // Chat and as Terminal, at a desktop and a phone size, in light and dark; each page is measured in place and
 // photographed. The screenshots go to <out>/shots, and are compared with a baseline's when one is given.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
 import panes from "../../apps/web/site/demo/fixtures/panes.json";
 import { waitForAnimations } from "../browser-page.ts";
 import { withDemoBrowser } from "../demo-browser.ts";
 import { SURFACES, THEMES, type DimensionResult, type Gap, type Surface } from "./definition.ts";
-import { dimensionOptions, printDimension } from "./dimension.ts";
+import { dimensionOptions, printDimension, sameFolder } from "./dimension.ts";
 import { single, type Summary } from "./stats.ts";
 
 /** How far a pixel's channels may lie from the accent colour, or from the baseline's pixel, and still count as it. */
@@ -108,8 +108,8 @@ async function shown(page: Page, view: "chat" | "terminal"): Promise<void> {
 
 async function measureCalm(out: string, shotsBaseline: string | null): Promise<DimensionResult> {
   const shots = join(out, "shots");
-  // the baseline's files are read after this run's are written: the same folder would compare each picture with itself
-  if (shotsBaseline !== null && resolve(shotsBaseline) === resolve(shots)) throw new Error(`--shots-baseline names this run's own screenshot folder (${shots}): give the folder of an earlier run, or another --out`);
+  // the baseline's files are read after this run's are written: the same folder, by any name, would compare each picture with itself
+  if (shotsBaseline !== null && sameFolder(shotsBaseline, shots)) throw new Error(`--shots-baseline names this run's own screenshot folder (${shots}): give the folder of an earlier run, or another --out`);
   mkdirSync(shots, { recursive: true });
   const metrics: Record<string, Summary> = {};
   const unmeasured: Gap[] = [];

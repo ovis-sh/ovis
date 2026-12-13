@@ -1,3 +1,5 @@
+import { existsSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import type { DimensionResult } from "./definition.ts";
 
 const START = "<<<OVIS_BENCH_DIMENSION";
@@ -28,6 +30,12 @@ export function dimensionOptions(env: Record<string, string | undefined> = proce
   const out = env["OVIS_BENCH_OUT"];
   if (!out) throw new Error("OVIS_BENCH_OUT names no folder: start a dimension through scripts/bench/run.ts, or set it");
   return { runs, out, shotsBaseline: env["OVIS_BENCH_SHOTS_BASELINE"] || null, base: env["OVIS_BENCH_BASE_TREE"] || null };
+}
+
+/** Whether two paths name one folder, by whatever links they reach it. A path that does not exist yet names only itself. */
+export function sameFolder(one: string, other: string): boolean {
+  const real = (path: string): string => existsSync(path) ? realpathSync(path) : resolve(path);
+  return real(one) === real(other);
 }
 
 /** A dimension's script ends by printing its result between two markers, so that its own logging cannot be taken for it. */

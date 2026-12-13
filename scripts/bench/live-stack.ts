@@ -112,10 +112,10 @@ export async function withLiveStack<T>(label: string, run: (stack: LiveStack) =>
     }
     const report = await core.stop();
     console.error(`[bench] CLEANUP ${label}: core ${JSON.stringify(report)}`);
-    if (report.rootGone) rmSync(scratch, { recursive: true, force: true });
-    else console.error(`[bench] CLEANUP ${label}: kept ${scratch}, the core may still be running`);
-    if (!stoppedCleanly(report)) {
-      left = `${label}: the herdr-core did not stop cleanly (${JSON.stringify(report)}); its folder ${scratch} is ${report.rootGone ? "removed" : "kept"}`;
+    // a stop that had to kill, or could not prove what it left, keeps the folder: it holds what there is to diagnose
+    if (stoppedCleanly(report)) rmSync(scratch, { recursive: true, force: true });
+    else {
+      left = `${label}: the herdr-core did not stop cleanly (${JSON.stringify(report)}); its folder ${scratch} is kept`;
       console.error(`[bench] CLEANUP ${left}`);
     }
   }
