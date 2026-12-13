@@ -722,7 +722,7 @@ it.each(["normal", "admission", "writer"])("holds a first message for what was t
   await d.eventually("the hold or the send", () => firstRow()?.state === "held" || d.calls.includes("Enter"));
   expect(d.typed()).toEqual(["typed in the terminal"]);
   expect([firstRow()?.error?.code, (d.result("submit-result", 5)?.["pending"] as Row | undefined)?.error?.code]).toEqual(["typed_while_waiting", "typed_while_waiting"]);
-  expect(lookup).toHaveBeenCalledTimes(1);
+  expect(lookup).toHaveBeenCalledTimes(2);
 });
 
 it("holds a queued message for what was typed while herdr did not say whether its omp is starting", async () => {

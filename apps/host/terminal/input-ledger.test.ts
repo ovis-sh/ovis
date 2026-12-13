@@ -103,6 +103,29 @@ describe("the recorded sinks", () => {
     return { writer: () => hand?.writer, pane: () => hand?.paneId };
   };
 
+  test.each(["text", "keys", "prompt"])("requires both the foreground and the agent check for %s", async method => {
+    let foreground = true, owner = true;
+    const writer: Writer = { kind: "ovis", source: "composer", confirmForeground: async () => foreground };
+    const confirm = async () => owner;
+    const results: boolean[] = [];
+    const handoff = async (check?: () => Promise<boolean>) => {
+      if (!check) throw new Error("a handoff lost its confirmation");
+      results.push(await check());
+      owner = false;
+      results.push(await check());
+      owner = true;
+      foreground = false;
+      results.push(await check());
+    };
+    spyOn(herdr, "paneSendText").mockImplementation(async (...args) => handoff(args[4]));
+    spyOn(herdr, "paneSendKeys").mockImplementation(async (...args) => handoff(args[4]));
+    spyOn(herdr, "agentPrompt").mockImplementation(async (...args) => handoff(args[5]));
+    if (method === "text") await inputController.sendText(writer, "p", "x", { confirm });
+    else if (method === "keys") await inputController.sendKeys(writer, "p", ["Enter"], { confirm });
+    else await inputController.promptAgent(writer, "p", "x", undefined, confirm);
+    expect(results).toEqual([true, false, false]);
+  });
+
   test("hand herdr's client the pane and writer to record at the hand-over, never recording at the guard", async () => {
     const hand = handed();
     const guard = mock(() => true);

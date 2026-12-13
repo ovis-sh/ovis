@@ -31,7 +31,6 @@ export function submittedPi(paneId: string) {
   void target.then(pi => {
     if (pi) observed();
     settled = true;
-    if (writer) writer.piChecks = (writer.piChecks ?? 1) - 1;
   });
   return {
     target,
@@ -39,8 +38,8 @@ export function submittedPi(paneId: string) {
       if (foreground) throw new HerdrError("pending_target_changed", "Pi was in front when the message was submitted.");
       if (!settled) {
         writer = identity;
-        // A Send now can overlap the original submission's discovery for the same row.
-        writer.piChecks = (writer.piChecks ?? 0) + 1;
+        // Finishing discovery later cannot excuse a lost foreground match between paste and Enter.
+        writer.requireProgram = true;
       }
     },
   };

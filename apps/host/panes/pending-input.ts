@@ -16,8 +16,8 @@ export interface PendingIdentity {
   claudeSession?: string | null | undefined;
   /** Pi discovery identified a different writer while the submitted message was waiting. */
   piConflict?: boolean;
-  /** Outstanding Pi checks skipped only while this agent's own program holds the foreground. */
-  piChecks?: number;
+  /** A send admitted before Pi discovery finished requires this program at every handoff. */
+  requireProgram?: true;
   /** Pi can navigate within a file without changing the backend session or inode. */
   piSession?: { readonly path: string; readonly fileIdentity: string | null; readonly selection?: string | undefined };
 }

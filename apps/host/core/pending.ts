@@ -23,6 +23,7 @@ import { type Client, connectionOf, send } from "./connections.ts";
 import { ATTACH_HELD_MESSAGE } from "./terminal-process.ts";
 import type { AttachmentView, TerminalSighting } from "./terminals.ts";
 import type { AgentStatus, ClientMessage, HerdrPane, PendingMessage, PendingRemoval, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
+import { ovisWriter, type Writer } from "../terminal/input-ledger.ts";
 import { typingGuards } from "../terminal/input-guard.ts";
 import { claudeGeneration, foregroundChoice, localClaude } from "../agents/claude/claude-selection.ts";
 import { claudeForegroundSession, isClaudeProcess } from "../agents/claude/claude-sessions.ts";
@@ -98,6 +99,7 @@ function codexScreenRefusal(screen: string, card: { title: string | null } | nul
   if (card === null || registry.waits("codex", screen)) return new CodexOwnScreenRefusal();
   return herdr === "rest" && (CODEX_FOLDER_QUESTION_RE.test(card.title ?? "")) ? new CodexOwnScreenRefusal() : waiting();
 }
+export type MessageWriter = (source: "composer" | "pending", owner: Client, paneId: string, identity?: PendingIdentity) => Writer;
 export type PiTypedReceipt = { owner: Client; resumeKey?: string | undefined; message: PendingMessage; match: string; template: boolean; identity: PendingIdentity; anchor: PiDeliveryAnchor | null };
 const FIRST_MESSAGE_RETRY_CODES = new Set(["input_not_ready", "pending_lease_lost", "disconnected", "read_only"]);
 const FIRST_MESSAGE_UNATTENDED = { code: "first_message_unattended", message: "The page that sent this first message is gone; send it now or discard it" };
@@ -658,7 +660,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
    */
   async function stillInFront(paneId: string, current: number | null | undefined, pinned: PendingIdentity | null = null, agentOnly = false): Promise<void> {
     const pid = pinned?.processPid ?? current;
-    const needsMatch = !!pinned?.piChecks;
+    const needsMatch = !!pinned?.requireProgram;
     const inFront = async (): Promise<NonNullable<ProcessInfo["foreground_processes"]>> => {
       if (agentOnly || needsMatch) {
         // a message for an agent alone (#511): by this last read too, the PID it was checked against runs the agent's
@@ -735,7 +737,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     if (unknown()) ({ pane, identity: current, processes, held: holder, recognized } = await currentIdentity(paneId, identity?.processPid ?? null));
     const lost = unknown();
     const lostPi = identity?.agent === "pi" && identity.session !== null && current.session === null;
-    if (identity && (!samePendingIdentity(identity, current) || lost || lostPi || (identity.piChecks && !recognized))) {
+    if (identity && (!samePendingIdentity(identity, current) || lost || lostPi || (identity.requireProgram && !recognized))) {
       throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
     }
     if (identity) {
@@ -783,7 +785,24 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     return { pane, identity: current, working: current.agent !== null && (pane.agent_status === "working" || collapsed), screen, processes, held: holder, collapsed, agentInFront, cardBlocked: waitingCard };
   }
 
-  const dispatchPendingText = createPendingTextDispatch({ options, lastTyped, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS, pending, pendingContext, authorizePending, sameStart, stillInFront, noMaskedPrompt, waitForOmp, typedSinceStart, forgetOmpStart, waitForClaudeDialog, codexTyped, prepareCodexReceipt, behindCodexTurn, piCapacity, reservePiReceipt, piReceiptText, preparePiReceipt, recordPiTyped });
+  // A known non-Pi process may skip the discovery wait only while it still owns the foreground.
+  // Carry this check on the writer so fallback, deferred and multi-key sends use the same transport gate.
+  const messageWriter: MessageWriter = (source, owner, paneId, identity) => {
+    const writer = ovisWriter(source, owner.data.connectionId);
+    if (!identity?.requireProgram || writer.kind !== "ovis") return writer;
+    return { ...writer, confirmForeground: async () => {
+      if (identity.piConflict) return false;
+      try {
+        await stillInFront(paneId, identity.processPid, identity);
+        return !identity.piConflict;
+      } catch (error) {
+        if (error instanceof HerdrError && error.code === TARGET_CHANGED.code) identity.piConflict = true;
+        return false;
+      }
+    } };
+  };
+
+  const dispatchPendingText = createPendingTextDispatch({ messageWriter, options, lastTyped, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS, pending, pendingContext, authorizePending, sameStart, stillInFront, noMaskedPrompt, waitForOmp, typedSinceStart, forgetOmpStart, waitForClaudeDialog, codexTyped, prepareCodexReceipt, behindCodexTurn, piCapacity, reservePiReceipt, piReceiptText, preparePiReceipt, recordPiTyped });
   async function dispatchPending(item: PendingItem, automatic: boolean, arrivedAt: number, interruptWorkingCodex = false, by: Client | null = isClient(item.owner) ? item.owner : null): Promise<SubmitReply> {
     let reply: SubmitReply;
     try {
@@ -1032,14 +1051,14 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
       if (current && !current()) throw new HerdrError("connect_failed", "herdr changed before the first message could be queued");
       if (ask.fault?.code === PANE_GONE) throw new HerdrError(ask.fault.code, ask.fault.message);
     };
-    const submitted = kind === "pi" ? submittedPi(paneId) : undefined;
+    const submitted = submittedPi(paneId);
     const message = await serialize(paneId, async () => {
       ended();
       // bound to the terminal and the kind launched there, and to the process the launch left in front when
       // it runs that kind's program: a replacement of the same kind is not what the message was sent to. Right
       // after a launch herdr may name no agent yet, and what is in front may be a child the agent runs as it
       // starts (Claude Code's git and gh); that binding is completed when herdr names it (learn, bindLaunched)
-      const { pane, identity, shellPid, processes, held } = await currentIdentity(paneId, launchedPid, kind);
+      const { pane, identity, shellPid, processes, held, recognized } = await currentIdentity(paneId, launchedPid, kind);
       const launchedProcess = launchedPid !== null
         ? { processPid: launchedPid, processBirth: identity.processPid === launchedPid ? identity.processBirth : await processStartedAtAsync(launchedPid) }
         : identity.processPid !== null && identity.processPid !== undefined && identity.processPid !== shellPid
@@ -1050,7 +1069,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
           omoSession: identity.omoSession ?? null, claudeSession: identity.claudeSession ?? null } : { session: null };
       const target: PendingIdentity = { agent: kind, terminalId: pane.terminal_id, ...sessions, ...launchedProcess };
       const noPiSession = kind === "pi" && identity.agent === null
-        ? PI_SESSION_UNKNOWN : await pinPiSession(submitted, target, false);
+        ? PI_SESSION_UNKNOWN : await pinPiSession(submitted, target, identity.agent === kind && recognized);
       // After the last await, a pane that ended has nothing left to discard this message later.
       ended();
       const attended = page !== undefined && present(page) && !ask.left;
@@ -1267,7 +1286,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     return true;
   }
 
-  const pendingFrames = createPendingFrames({ options, clients, attachments, serialize, authorizeSocket, submitText, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, commands, PI_RESUME_LIMIT, pending, elapsed, resumeKey, PI_RESUME_MS, completed, submitting, requestBook, requestFingerprint, pendingLease, pendingContext, pinPiSession, typedWhileOmpStarted, dispatchPendingText, authorizePending, replayPendingOutcome, draftConfirmations, drainPending, askFirstMessage, pendingRequests, ompWaits, ompStarts, linesTyped, currentIdentity, behindCodexTurn, pushResumed, prunePi, withdrawn, piTyped, discardPiReceipt, bindLaunched, dispatchPending, takenWithPane, FIRST_MESSAGE_OWNER, isClient, agentRuns, TYPED_WHILE_WAITING, LAUNCH_GONE });
+  const pendingFrames = createPendingFrames({ messageWriter, options, clients, attachments, serialize, authorizeSocket, submitText, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, commands, PI_RESUME_LIMIT, pending, elapsed, resumeKey, PI_RESUME_MS, completed, submitting, requestBook, requestFingerprint, pendingLease, pendingContext, pinPiSession, typedWhileOmpStarted, dispatchPendingText, authorizePending, replayPendingOutcome, draftConfirmations, drainPending, askFirstMessage, pendingRequests, ompWaits, ompStarts, linesTyped, currentIdentity, behindCodexTurn, pushResumed, prunePi, withdrawn, piTyped, discardPiReceipt, bindLaunched, dispatchPending, takenWithPane, FIRST_MESSAGE_OWNER, isClient, agentRuns, TYPED_WHILE_WAITING, LAUNCH_GONE });
 
   return { pending, holdPending, holdPendingPane, movePendingPane, drainPending, pendingFrames, queueFirstMessage, askFirstMessage, attached, closeConnection, reconcilePiDeliveries, reconcileCodexDeliveries };
 }

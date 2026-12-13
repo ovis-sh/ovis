@@ -246,11 +246,15 @@ unix.each(["omp", "codex", "agy"])("a confirmed %s writer does not wait for the 
   } finally { gate.resolve(null); }
 });
 
-unix.each(["prompt", "node", "pi", "fallback paste", "fallback Enter", "resend", "stable prompt", "stable fallback"] as const)(
+unix.each(["prompt", "node", "pi", "fallback paste", "fallback Enter", "late evidence", "settled lookup", "resend", "stable prompt", "stable fallback"] as const)(
   "checks the immediate writer at %s while Pi discovery is pending", async change => {
     const f = await fixture();
     const discovery = Promise.withResolvers<null>();
-    f.lookup.mockReturnValue(discovery.promise);
+    let observed: (() => void) | undefined;
+    f.lookup.mockImplementation(async (_id, _dir, options) => {
+      observed = options?.onForegroundPi;
+      return discovery.promise;
+    });
     let name = "agy";
     const pane = { ...f.pane, agent: "agy", agent_session: null, agent_status: "idle" as const };
     const writes: string[] = [];
@@ -265,10 +269,9 @@ unix.each(["prompt", "node", "pi", "fallback paste", "fallback Enter", "resend",
       if (change === "node" || change === "pi") name = change;
       return pane;
     });
-    spyOn(client, "agentPrompt").mockImplementation(async (...args) => {
+    spyOn(client, "agentPrompt").mockImplementation(async (_id, _text, _socket, guard, _hand, confirm) => {
       if (change === "prompt") name = "node";
-      const confirm = (args as unknown[])[5] as (() => Promise<boolean>) | undefined;
-      if ((confirm && !await confirm()) || (args[3] && !args[3]())) throw new client.HerdrError("cancelled", "writer changed");
+      if ((confirm && !await confirm()) || (guard && !guard())) throw new client.HerdrError("cancelled", "writer changed");
       if (change === "prompt" || change === "stable prompt") writes.push("prompt");
       else throw new client.HerdrError("agent_not_ready", "no longer ready", true);
     });
@@ -276,16 +279,21 @@ unix.each(["prompt", "node", "pi", "fallback paste", "fallback Enter", "resend",
       async attach() {
         if (change === "resend" || change === (writes.length ? "fallback Enter" : "fallback paste")) name = "node";
       },
-      write: enter => writes.push(enter ? "Enter" : "paste"),
+      write: enter => {
+        writes.push(enter ? "Enter" : "paste");
+        if (!enter && change === "late evidence") observed!();
+        if (!enter && change === "settled lookup") { name = "node"; discovery.resolve(null); }
+      },
     }));
     try {
       await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "x", payload: "x",
         ...(change === "resend" ? { resend_id: "saved-copy" } : {}) });
       const reply = frames.find(frame => frame.type === "submit-result");
-      const expected = change === "stable prompt" ? ["prompt"] : change === "stable fallback" ? ["paste", "Enter"] : change === "fallback Enter" ? ["paste"] : [];
+      const partial = change === "fallback Enter" || change === "late evidence" || change === "settled lookup";
+      const expected = change === "stable prompt" ? ["prompt"] : change === "stable fallback" ? ["paste", "Enter"] : partial ? ["paste"] : [];
       expect(writes).toEqual(expected);
       expect(reply).toMatchObject(change.startsWith("stable") ? { ok: true }
-        : { ok: false, code: change === "fallback Enter" ? "submit_partial" : "pending_target_changed" });
+        : { ok: false, code: partial ? "submit_partial" : "pending_target_changed" });
     } finally { discovery.resolve(null); }
   },
 );

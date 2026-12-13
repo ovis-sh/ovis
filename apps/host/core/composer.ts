@@ -581,6 +581,10 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
     };
     const refusal = (error: unknown): never => { throw refused ?? error; };
     const firstWriteFailure = (error: unknown): never => {
+      if (error instanceof HerdrError && error.code === "cancelled" && writer.kind === "ovis" && writer.confirmForeground) {
+        writeStarted = false;
+        authorize();
+      }
       if (refusedFirstWrite(error)) writeStarted = false;
       return refusal(error);
     };
@@ -1019,9 +1023,14 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           throw new HerdrError("submit_partial", FALLBACK_ENTER_WITHHELD_MESSAGE);
         }
       }
-      authorize();
       const sentAt = Date.now();
-      await inputController.sendKeys(writer, paneId, ["Enter"], { guard: mayType }).catch(refusal);
+      try {
+        authorize();
+        await inputController.sendKeys(writer, paneId, ["Enter"], { guard: mayType });
+      } catch (error) {
+        if (writer.kind === "ovis" && writer.confirmForeground) throw new HerdrError("submit_partial", FALLBACK_ENTER_WITHHELD_MESSAGE);
+        refusal(error);
+      }
       if (!fromTerminal) await confirmGrokQueue(closeMention(sentText));
       noteSubmitted(paneId, sentText, recorded(command), sentAt);
     } catch (error) {
