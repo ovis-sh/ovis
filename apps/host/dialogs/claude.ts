@@ -218,8 +218,10 @@ function withoutPreview(lines: string[], from: number, to: number): string[] {
   });
 }
 
-function askEditorRows(lines: string[], index: number, end: number): string[] | null {
-  const first = lines[index]?.match(/^(\s*(?:[›>❯]\s*)?\d+\. (?:\[[ xX✓✔]\] )?)(.*)$/u);
+function askEditorRows(lines: string[], index: number, end: number, multiSelect: boolean): string[] | null {
+  const first = lines[index]?.match(multiSelect
+    ? /^(\s*(?:[›>❯]\s*)?\d+\. \[[ xX✓✔]\] )(.*)$/u
+    : /^(\s*(?:[›>❯]\s*)?\d+\. )(.*)$/u);
   if (!first) return null;
   const indent = " ".repeat(Bun.stringWidth(first[1] ?? ""));
   const rows = lines.slice(index + 1, end);
@@ -241,6 +243,9 @@ export function sameClaudeAsk(initial: ParsedPrompt, shown: ParsedPrompt | null,
   const unticked = editor === "cut" && draft === null && initial.customMenuIndex !== null && ticks.has(initial.customMenuIndex);
   if (shown.checkedOptionIndices.length !== ticks.size - (unticked ? 1 : 0)
     || shown.checkedOptionIndices.some(index => !ticks.has(index) || (unticked && index === initial.customMenuIndex))) return false;
+  // Claude updates the current tab's check as soon as its first box is ticked or its last one cleared.
+  if (initial.multi_select && shown.claudeTabs
+    && shown.steps?.[shown.claudeTabs.index]?.answered !== (shown.checkedOptionIndices.length > 0)) return false;
   if (editor === "original") return draft === initial.claudeAsk.editor;
   if (editor === "cut") return initial.claudeAsk.editor?.startsWith(draft ?? "") === true;
   if (editor === "cleared") return draft === null;
@@ -263,8 +268,16 @@ function parseClaudeQuestion(screen: string): ParsedPrompt | null {
   // with a preview the options end at the rule above "Chat about this": nothing under it is theirs
   const end = preview ? findLastIndex(lines.slice(0, hintIndex), (line) => isDivider(line)) : askSubmit >= 0 ? askSubmit : hintIndex;
   // 2.1.340 marks the option a question was answered with (`1. main ✔`), back on its tab
-  const rows = ask === null ? menuRows(lines, Math.max(0, hintIndex - 64), end)
-    : menuRows(lines, ask.index + 1, end).map((row) => ({ ...row, label: row.label.replace(/\s+✔$/, "") }));
+  const rows = menuRows(lines, ask ? ask.index + 1 : Math.max(0, hintIndex - 64), end);
+  const answeredRows: number[] = [];
+  if (ask) {
+    for (const row of rows.slice(0, -1)) {
+      if (/\s+✔$/.test(row.label)) {
+        answeredRows.push(row.number);
+        row.label = row.label.replace(/\s+✔$/, "");
+      }
+    }
+  }
   if (ask?.bar && rows[0]?.label === "Submit answers") return null;
   // a multiple choice draws an unnumbered Submit row between the typed answer and "Chat about
   // this", which the cursor moves through like any other row
@@ -310,7 +323,7 @@ function parseClaudeQuestion(screen: string): ParsedPrompt | null {
   const title = titleOf(nav?.index ?? (ask ? -1 : open));
   const words = claudeWordsAbove(raw, rows[0]!.lineIndex);
   const editor = rows[customIndex];
-  const input = ask && editor ? askEditorRows(raw, editor.lineIndex, end) : null;
+  const input = ask && editor ? askEditorRows(raw, editor.lineIndex, end, multiSelect) : null;
   if (ask && (!input || (multiSelect && !submit))) return null;
   const action = submitLine?.replace(SELECTED_RE, "") ?? null;
   const parsed = finishPrompt("claude", {
@@ -328,7 +341,7 @@ function parseClaudeQuestion(screen: string): ParsedPrompt | null {
     menuLabels: submit ? ask !== null ? [...rows.map((row) => row.label), submitLine!.replace(SELECTED_RE, "")]
       : [...rows.slice(0, -1).map((row) => row.label), "Submit", rows.at(-1)!.label] : rows.map((row) => row.label),
     selectedIndex,
-    checkedOptionIndices: (ask ? rows : optionRows).flatMap((row, index) => row.checked ? [index] : []),
+    checkedOptionIndices: ask && !multiSelect ? [] : (ask ? rows : optionRows).flatMap((row, index) => row.checked ? [index] : []),
     customMenuIndex: preview ? null : customIndex, rejectWithEscapeIndex: null,
     // an answer typed into the draft would join it, so once the cursor is in the row it is
     // emptied first, after the cursor and before it (ctrl+k, ctrl+u; measured on 2.1.295)
@@ -352,7 +365,12 @@ function parseClaudeQuestion(screen: string): ParsedPrompt | null {
         return keySteps([...keys, ...navigationKeys(rows.length - cursor), KEY.enter]);
       },
     } : {}),
-  }, { steps: undefined, can_step_back: undefined });
+  }, {
+    // Keep answer marks in the card ID, except for the current tab's planned checkbox changes.
+    steps: ask ? nav?.steps.map(step => multiSelect && step.current ? { ...step, answered: false } : step) : undefined,
+    can_step_back: undefined,
+    call: answeredRows.length ? JSON.stringify(answeredRows) : undefined,
+  });
   // Claude opens the box on the first option's row: a box drawn higher up is no option's
   const box = preview ? previewBox(raw, rows[0]!.lineIndex, rows[0]!.lineIndex) : null;
   const drawn = box !== null && box.column >= 2 && box.inner >= CLAUDE_PREVIEW_MIN_WIDTH && rowAt >= 0 && rowAt < optionRows.length ? previewText(raw, box) : null;
@@ -734,7 +752,7 @@ function parseClaudeAskSubmit(screen: string, lines: string[]): ParsedPrompt | n
     responder: "claude-submit", menuLabels: rows.map((row) => row.label), selectedIndex: rows.findIndex((row) => row.selected),
     checkedOptionIndices: [], customMenuIndex: null, rejectWithEscapeIndex: null,
     ...(nav ? { claudeTabs: { identity: nav.identity, index: nav.index } } : {}),
-  }, { steps: undefined, can_step_back: undefined });
+  });
 }
 
 function parseClaudeApproval(screen: string): ParsedPrompt | null {
