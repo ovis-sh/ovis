@@ -669,10 +669,11 @@ export function isMachinePath(path: string): boolean {
   return /^\/api\/machines(?:[/?#]|$)/.test(path);
 }
 
-/** Web calls use an API suffix. SDK calls can also pass a full /api/ path. */
+/** A suffix is relative to the selected PC, even for its own machines/... routes.
+ * Only an explicit /api/machines path addresses the manager directly. */
 export function machinePath(machineId: string, path: string): string {
   const apiPath = path.startsWith("/") ? path : `/api/${path}`;
-  if (machineId === LOCAL_MACHINE || !apiPath.startsWith("/api/") || isMachinePath(apiPath)) return apiPath;
+  if (machineId === LOCAL_MACHINE || !apiPath.startsWith("/api/") || isMachinePath(path)) return apiPath;
   return `/api/machines/${encodeURIComponent(machineId)}/${apiPath.slice("/api/".length)}`;
 }
 
