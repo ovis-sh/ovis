@@ -858,6 +858,31 @@ describe("Codex rollout resolution", () => {
     ]) expect(matchCodexTranscript(shown, [own])).toBeNull();
   });
 
+  it("matches the retained prompt when the idle composer follows a file link and diagram without a work footer", () => {
+    const question = "How does the other client identify a conversation?";
+    const answer = [
+      "The opening paragraph scrolled away.", "See [src/client.ts](src/client.ts#L1-L22) for the launcher.",
+      "### Thread identity", "```text\n     Server\n       │\n    Terminal\n```",
+      "1. Record the native identifier.\n2. Restore the complete conversation when the client reconnects.",
+    ].join("\n\n");
+    const screen = [
+      `› ${question}`, "", "  See src/client.ts for the launcher.", "", "  ### Thread identity",
+      "", "       Server", "         │", "      Terminal", "", "  1. Record the native identifier.",
+      "  2. Restore the complete conversation when the client reconnects.", "", "", "› Ask Codex to do anything",
+      "  GPT-6.3-Astra medium · ~/project",
+    ].join("\n");
+    const own = { path: "own", text: jsonl(
+      event({ type: "item_completed", turn_id: "one", item: { type: "UserMessage", content: [{ type: "text", text: question }] } }),
+      message("assistant", answer), event({ type: "task_complete", turn_id: "one", last_agent_message: answer }),
+    ) };
+    expect(renderedCodexAnswer(screen, [own])).toBe("own");
+    for (const changed of [
+      screen.replace("client.ts", "other.ts"), screen.replace("│", "┤"), screen.replace(question, "Different question"),
+      screen.replace("Ask Codex to do anything", "draft"), screen.replace("GPT-6.3-Astra medium · ~/project", "unrecognized"),
+    ]) expect(renderedCodexAnswer(changed, [own])).toBeNull();
+    expect(renderedCodexAnswer(screen, [own, { path: "copy", text: own.text.replace("#L1-L22", "#L3") }])).toBeNull();
+  });
+
   it("pairs a retained question with the rendered end of its finished answer above the idle footer", () => {
     const question = "Why did the lookup fail three times and what should we do about it?";
     const end = "The reader needs to distinguish an actual conversation from a copy of the same exchange.";

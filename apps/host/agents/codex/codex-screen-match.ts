@@ -107,6 +107,9 @@ function codexShownText(nodes: InlineNode[], hiddenTargets?: ReadonlySet<string>
     if (node.type === "link" || node.type === "file") {
       const label = shownText(node.children);
       const target = node.type === "link" ? node.href : node.written ?? node.path;
+      // A linked source range may appear as the exact file name with its line fragment hidden.
+      if (hiddenTargets === "web" && node.type === "file" && label && target !== label
+        && target.replace(/#L\d+(?:-L?\d+)?$/, "") === label) return { type: "text", value: label };
       if (label?.trim() && (hiddenTargets === "web"
         ? node.type === "link" && label !== target && /^https?:\/\//i.test(target)
         : node.type === "file" && hiddenTargets?.has(target))) return { type: "text", value: label };
@@ -184,7 +187,7 @@ function noticeStart(rows: readonly { line: string }[], end: number, kind: "limi
  * it but Codex's own status rows (FOOTER, at most four, the model row with the rows a long title wraps it onto). Null when the screen shows no such turn: one still under
  * way, a message sent since, or a read cut before the composer.
  */
-export function idleTurnFooter(lines: readonly string[]): number | null {
+export function idleTurnFooter(lines: readonly string[], allowComposer = false): number | null {
   const rows = lines.map((line, at) => ({ line, at })).filter(({ line }) => line.trim() !== "");
   // the composer's mark is "»" at Ultra reasoning effort (Codex 0.164 on)
   const composer = rows.length - 1 - [...rows].reverse().findIndex(({ line }) => /^[\u203a\u00bb]/.test(line));
@@ -218,7 +221,10 @@ export function idleTurnFooter(lines: readonly string[]): number | null {
     break;
   }
   const footer = rows[before];
-  if (footer === undefined || !CODEX_TURN_FOOTER.test(footer.line)) return null;
+  if (footer === undefined || !CODEX_TURN_FOOTER.test(footer.line)) {
+    // Only the retained-question reader can verify a completed turn without a work footer.
+    return allowComposer && !bordered && before === composer - 1 && lines[at - 1]?.trim() === "" ? at : null;
+  }
   const index = footer.at;
   return index < 2 || lines[index - 1]!.trim() !== "" || lines[index - 2]!.trim() === "" ? null : index;
 }

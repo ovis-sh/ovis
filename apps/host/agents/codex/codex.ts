@@ -395,8 +395,11 @@ function retainedQuestion(lines: string[], footer: number, candidates: Candidate
 export function renderedCodexAnswer(screen: string, candidates: Candidate[]): string | null {
   const view = screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v")));
   const lines = footedView(view).split("\n");
-  const footer = idleTurnFooter(lines);
-  if (footer !== null) return retainedQuestion(lines, footer, candidates);
+  const footer = idleTurnFooter(lines, true);
+  if (footer !== null) {
+    const retained = retainedQuestion(lines, footer, candidates);
+    if (retained !== null || CODEX_TURN_FOOTER.test(lines[footer]!)) return retained;
+  }
   const part = codexScreenParts(view).reverse().find((entry) => !entry.prompt && !entry.tool);
   const block = part && shownBlocks(part.text).at(-1);
   if (!block?.bulleted) return null;
