@@ -17,12 +17,36 @@ export interface JobProcess { pid: number; name: string; argv: string[] }
  */
 const JOB_MAX = 256;
 
-/** A Linux process's parent, group and command name from /proc/<pid>/stat; the name may hold spaces and parentheses. */
-async function linuxStat(pid: number): Promise<{ parent: number; group: number; name: string }> {
-  const text = await readFile(`/proc/${pid}/stat`, "utf8");
+const readProc = (file: string) => readFile(file, "utf8");
+
+/** The command name in /proc/<pid>/stat may hold spaces and parentheses. */
+async function linuxStat(pid: number, read = readProc) {
+  const text = await read(`/proc/${pid}/stat`);
   const close = text.lastIndexOf(") ");
   const fields = text.slice(close + 2).split(" ");
-  return { name: text.slice(text.indexOf("(") + 1, close), parent: Number(fields[1]), group: Number(fields[2]) };
+  return { name: text.slice(text.indexOf("(") + 1, close), parent: Number(fields[1]), group: Number(fields[2]),
+    session: Number(fields[3]), tty: Number(fields[4]), front: Number(fields[5]), birth: Number(fields[19]) };
+}
+
+/** hc can omit the foreground while Codex is running. A launcher can sit
+ * between the terminal's shell and the leader of its foreground process group. */
+export async function linuxForegroundJob(shell: number, read = readProc): Promise<JobProcess | null> {
+  if (!Number.isSafeInteger(shell) || shell <= 1) return null;
+  try {
+    const owner = await linuxStat(shell, read);
+    const pid = owner.front;
+    if (!Number.isSafeInteger(pid) || pid <= 1 || pid === shell || !owner.tty || !owner.birth || owner.session !== shell) return null;
+    const child = await linuxStat(pid, read);
+    const matches = (job: typeof child) => job.parent === child.parent && job.group === pid && job.front === pid
+      && job.session === shell && job.tty === owner.tty && job.birth >= owner.birth && job.birth === child.birth && job.name === child.name;
+    if (!matches(child)) return null;
+    const argv = (await read(`/proc/${pid}/cmdline`)).split("\0");
+    if (argv.at(-1) === "") argv.pop();
+    if (!argv[0] || !matches(await linuxStat(pid, read))) return null;
+    const after = await linuxStat(shell, read);
+    if (after.birth !== owner.birth || after.front !== pid || after.tty !== owner.tty || after.session !== shell) return null;
+    return { pid, name: child.name, argv };
+  } catch { return null; }
 }
 
 /** The children of every thread of a Linux process (/proc/<pid>/task/<tid>/children). */
