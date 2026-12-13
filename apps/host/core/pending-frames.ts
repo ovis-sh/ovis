@@ -106,7 +106,7 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
       const waits = message.delivery === "queue" || message.delivery === "hold";
       if (message.expected_target !== undefined &&
           (typeof message.expected_target !== "string" || !message.expected_target || message.agent_only !== true || waits
-            || message.clear_draft !== undefined || message.send_anyway !== undefined || message.resend_id !== undefined || message.command_key !== undefined)) {
+            || message.clear_draft !== undefined || message.send_anyway !== undefined || message.resend_id !== undefined)) {
         result(false, "invalid_delivery", "A session target requires an immediate agent-only message");
         return;
       }
@@ -173,7 +173,7 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
         if (scope) {
           authorizeSocket(client);
           const key = JSON.stringify([scope, message.pane_id, message.command_key]);
-          const hash = new Bun.CryptoHasher("sha256").update(message.text).digest("hex");
+          const hash = new Bun.CryptoHasher("sha256").update(JSON.stringify([message.text, message.expected_target])).digest("hex");
           const receipt = commands.get(key);
           if (receipt && elapsed() - receipt.at < PI_RESUME_MS) {
             if (receipt.hash !== hash) throw new HerdrError("invalid_submit_id", "This command key belongs to another draft");
