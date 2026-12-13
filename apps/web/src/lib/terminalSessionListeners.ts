@@ -22,6 +22,8 @@ export function createSessionListeners(m: TerminalMount) {
   const { baseFontRef, cancelTouchRef, chatMountedRef, chatOutputRef, chatDeltaRef, chatViewRef, clearModifiers, commitPendingText, draftHeldForRef, draftPaneRef, fixedGridRef, frameGateRef, heldRef, modifyOtherKeysRef, observeRef, onChatSuggestion, onInputRowFrameRef, onRoleAckRef, onServerMessageRef, outputTargetRef, paneRef, pendingEpochRef, pendingScopeRef, presentedRef, reattachRef, redrawGreeting, releasedRef, retireOutputRef, secretRef, setChatInvalidation, setChatRefresh, setChatSent, setConnected, setConversationPushes, setDraft, setEnded, setHeld, setInputError, setInputReady, setObserving, setOutputError, setOutputReady, setParsedTarget, setUnsupported, setWatching, sharedGridRef, sizesPty, stalledRef, t, tRef, watchingRef } = m.deps;
   let rereadHerdrUi = false;
   let failedScreen: string | null = null;
+  // The shared grid can change and change back before a queued write is stamped or parsed.
+  let gridRevision = 0;
   const syncStdin = (): void => {
     term.options.disableStdin = observeRef.current || heldRef.current || failedScreen === outputTargetRef.current;
   };
@@ -109,7 +111,9 @@ export function createSessionListeners(m: TerminalMount) {
         const generation = m.outputGeneration;
         const lifetime = recovery.lifetime;
         const target = outputTargetRef.current;
+        const receivedGrid = gridRevision;
         const gridMatches = (): boolean => {
+          if (receivedGrid !== gridRevision) return false;
           const shared = sharedGridRef.current;
           return shared === null || (shared.cols === term.cols && shared.rows === term.rows);
         };
@@ -266,7 +270,10 @@ export function createSessionListeners(m: TerminalMount) {
         const before = sharedGridRef.current;
         sharedGridRef.current = { cols: message.cols, rows: message.rows };
         // the pty took a new size: herdr may draw the old screen reflowed before the agent redraws (lib/inputRow.ts FrameGate)
-        if (!message.fixed && before !== null && (before.cols !== message.cols || before.rows !== message.rows)) frameGateRef.current.reflowed();
+        if (before !== null && (before.cols !== message.cols || before.rows !== message.rows)) {
+          gridRevision++;
+          if (!message.fixed) frameGateRef.current.reflowed();
+        }
         const drives = () => !adopted() && !chatViewRef.current;
         if (drives() && m.keyboardHeld) m.heldForce = true;
         const generation = m.outputGeneration;
