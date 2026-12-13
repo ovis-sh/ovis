@@ -88,8 +88,7 @@ function omoFooterIsActive(lines: string[]): boolean {
 export function promptTailIsActive(prompt: ParsedPrompt, screen: string): boolean {
   const cleanLines = screen.replace(ANSI_RE, "").split(/\r?\n/).map(cleanLine);
   const visible = cleanLines.filter((line) => line && !isDivider(line));
-  // Claude's review has no hint of its own: its last row ends the panel, the session's rule and task list come after it.
-  // 2.1.340 draws its panel's hint under the review's rows
+  // Claude Code 2.1.340 draws a hint below the review. Older panels end at the last answer row.
   const shown = prompt.responder === "claude-submit" ? withoutClaudeTasks(visible, (lines, end) => CLAUDE_SUBMIT_TAIL_RE.test(lines[end - 1] ?? "") || CLAUDE_ASK_KEYS_RE.test(lines[end - 1] ?? ""))
     : prompt.responder.startsWith("claude-") ? withoutClaudeTasks(visible)
     : prompt.responder === "omp-question" || prompt.responder === "omp-submit" ? withoutOmpStatusRow(visible, cleanLines) : visible;

@@ -636,6 +636,7 @@ describe("Claude Code 2.1.340's question panel", () => {
     const onSubmit = parseInteractivePrompt("claude", askPanel("multi-submit"));
     expect(onSubmit).toMatchObject({ kind: "question", title: "Checks", multi_select: true });
     expect(onSubmit?.options.map((option) => option.label)).toEqual(["Lint", "Types", "Unit"]);
+    expect(answerKeys(onSubmit!, { option_indices: [0] })).toEqual([{ keys: ["enter"] }]);
   });
 
   test("offers the other tabs from the one drawn in reverse video, and Back from all but the first", () => {
@@ -647,6 +648,7 @@ describe("Claude Code 2.1.340's question panel", () => {
     // herdr-core's colored read draws each attribute on its own: `\x1b[0m\x1b[1m\x1b[7m Checks \x1b[0m`
     expect(steps(parseInteractivePrompt("claude", askPanel("tabs-first").replace("\u001b[1;7m", "\u001b[0m\u001b[1m\u001b[7m")))).toEqual(steps(first));
     const ticked = parseInteractivePrompt("claude", askPanel("tabs-ticked"));
+    expect(answerKeys(ticked!, { option_indices: [0, 2] })).toEqual([{ keys: ["down"] }, { keys: ["down"] }, { keys: ["enter"] }, { keys: ["right"] }]);
     expect(steps(ticked)).toEqual([["Checks", true, true, false], ["Branch", false, false, true], ["Submit", false, false, true]]);
     expect(parseInteractivePrompt("claude", askPanel("tabs-typed"))).toMatchObject({ title: "Checks · 1 of 2", multi_select: true });
     expect(parseInteractivePrompt("claude", askPanel("tabs-next"))).toMatchObject({ title: "Checks · 1 of 2", multi_select: true });
