@@ -10,10 +10,11 @@ import { launchFolder } from "../../approvals/codex-server-wire.ts";
 import { codexAppServerSocket, type CodexConversationMode, isCodexExecutable, optionValue } from "./codex-executable.ts";
 import { tmuxCodexProcess, tmuxWrapper } from "./tmux-terminal.ts";
 import { codexUnixPeer } from "./codex-unix-peer.ts";
+import { codexLoopbackPeer, loopbackAddress } from "./codex-loopback-peer.ts";
 import { descriptorTargets, sameDescriptors, socketInodes } from "../../platform/unix-peer.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { descendantProcesses, type ProcessRow } from "../../platform/windows-processes.ts";
-import { WRITER_LOCK } from "./codex-held-threads.ts";
+import { heldThreadIds, WRITER_LOCK } from "./codex-held-threads.ts";
 import { ROLLOUT_NAME, codexRolloutPath } from "./codex-rollout-paths.ts";
 
 /**
@@ -176,18 +177,19 @@ async function readHeldRollouts(codexProcesses: readonly { readonly pid: number 
 type RolloutDescriptorProof = { readonly path: string; readonly identity: string; readonly server?: string };
 
 /**
- * The rollout the Codex app server beside a pane's TUI holds, with the identity of the held file. A TUI on
+ * The rollout the Codex app server for a pane's TUI holds, with the identity of the held file. A TUI on
  * `codex --remote unix://<socket>` holds no rollout: the server its launcher started beside it does
- * (apps/host/approvals/codex.ts). That server is the TUI's own when it is the TUI's sibling under the launcher or its child, its
+ * (apps/host/approvals/codex.ts). The server can be a sibling, a child, or the writer of the resumed thread. Its
  * command line names the socket the TUI names, and the kernel shows that TUI is its sole connected client (on a kernel
  * that names no peers, that the server has one client and Ovis launched it for this TUI: codexUnixPeer).
  * null when no such server is proven: the lookup goes on as before. "unproven" when it is, but does not say which
  * conversation the TUI shows: it holds more or other than one rollout and that thread's write flock (a /new not
  * written yet, a resume), or its descriptors or its birth changed while they were read. Linux only.
  */
-export async function ownServerRollout(codexProcesses: readonly { pid: number; argv?: string[] }[], home: string): Promise<RolloutDescriptorProof | "unproven" | null> {
+export async function ownServerRollout(codexProcesses: readonly { pid: number; argv?: string[] }[], home: string,
+  resume?: { paneId: string; thread: string }): Promise<RolloutDescriptorProof | "unproven" | null> {
   if (globalThis.process.platform !== "linux") return null;
-  const servers = new Map<number, { readonly socket: string; readonly tui: number }>();
+  const servers = new Map<number, { readonly endpoint: string; readonly tui: number }>();
   for (const tui of codexProcesses) {
     const remote = optionValue(tui.argv ?? [], "--remote");
     if (remote === null || !remote.startsWith("unix:///")) continue;
@@ -202,32 +204,57 @@ export async function ownServerRollout(codexProcesses: readonly { pid: number; a
           if (pid === tui.pid || !Number.isInteger(pid) || pid <= 0) continue;
           let argv: string[];
           try { argv = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0"); } catch { continue; }
-          if (codexAppServerSocket(argv) === remote) servers.set(pid, { socket: remote.slice("unix://".length), tui: tui.pid });
+          if (codexAppServerSocket(argv) === remote) servers.set(pid, { endpoint: remote, tui: tui.pid });
         }
       }
+    } catch { return null; }
+  }
+  const external = servers.size === 0 ? resume : undefined;
+  if (external) {
+    // A launcher can manage the server separately. The resume id only locates a potential writer.
+    const [tui] = codexProcesses;
+    if (!tui || codexProcesses.length !== 1) return null;
+    const endpoint = optionValue(tui.argv ?? [], "--remote");
+    if (!endpoint || (!endpoint.startsWith("unix:///") && !loopbackAddress(endpoint))) return null;
+    try {
+      const pid = (await heldThreadIds(home))?.get(external.thread.toLowerCase())?.pid;
+      if (!pid || pid === tui.pid) return null;
+      const argv = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+      if (codexAppServerSocket(argv) !== endpoint) return null;
+      servers.set(pid, { endpoint, tui: tui.pid });
     } catch { return null; }
   }
   if (servers.size !== 1) return null;
   const [entry] = servers;
   if (entry === undefined) return null;
-  const [server, { socket, tui }] = entry;
+  const [server, { endpoint, tui }] = entry;
   const born = processStartIdentity(server);
   const tuiBorn = processStartIdentity(tui);
   const before = descriptorTargets(server);
   const tuiBefore = descriptorTargets(tui);
-  if (born === null || tuiBorn === null || before === null || tuiBefore === null) return "unproven";
-  let socketFile: string;
+  if (born === null || tuiBorn === null || before === null || tuiBefore === null) return external ? null : "unproven";
   let lockFolder: string;
   let table: string;
   let peer: string | null;
   try {
-    // 0.171 makes the socket a link to the one it listens on (serverSocket)
-    socketFile = realpathSync(socket);
     lockFolder = join(realpathSync(home), "thread-writer-locks");
-    peer = await codexUnixPeer({ path: socketFile, server: socketInodes(before), tui: socketInodes(tuiBefore), launched: launchFolder(nodePath.dirname(socket)) });
+    const sockets = { server: socketInodes(before), tui: socketInodes(tuiBefore) };
+    if (endpoint.startsWith("unix:///")) {
+      const socket = endpoint.slice("unix://".length);
+      // Codex 0.171 makes the socket a link to the one it listens on.
+      peer = await codexUnixPeer({ path: realpathSync(socket), ...sockets, launched: !external && launchFolder(nodePath.dirname(socket)) });
+    } else {
+      peer = await codexLoopbackPeer(endpoint, server, sockets);
+    }
+  } catch { return external ? null : "unproven"; }
+  if (peer === null) return external ? null : "unproven";
+  try {
+    if (external) {
+      const { list } = await codexProcessesOf(external.paneId);
+      if (list.length !== 1 || list[0]?.pid !== tui || optionValue(list[0].argv ?? [], "--remote") !== endpoint) return "unproven";
+    }
     table = readFileSync("/proc/locks", "utf8");
   } catch { return "unproven"; }
-  if (peer === null) return "unproven";
   const rollouts = new Map<string, string | null>();
   const opened = new Set<string>();
   for (const [descriptor, target] of before) {
@@ -257,6 +284,7 @@ export async function ownServerRollout(codexProcesses: readonly { pid: number; a
     || processStartIdentity(server) !== born || processStartIdentity(tui) !== tuiBorn || rollouts.size !== 1 || opened.size !== 1) return "unproven";
   const [path, identity] = [...rollouts][0]!;
   const id = ROLLOUT_NAME.exec(nodePath.basename(path))?.[1]?.toLowerCase();
+  if (external && id !== external.thread.toLowerCase()) return "unproven";
   const [lockInode] = [...opened];
   let lockOfThread: string;
   try { lockOfThread = statSync(join(lockFolder, `${id}.lock`), { bigint: true }).ino.toString(); } catch { return "unproven"; }
