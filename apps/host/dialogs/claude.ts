@@ -549,10 +549,11 @@ function claudeAskTabSteps(coloredLine: string, bar: { whole: boolean; tabs: { l
   let reverse = false;
   let at = 0;
   const draw = (text: string) => { plain += text; reversed.push(...Array<boolean>(text.length).fill(reverse)); };
-  for (const escape of coloredLine.matchAll(/\u001b\[([0-9;:]*)m/g)) {
+  for (const escape of coloredLine.matchAll(ANSI_RE)) {
     draw(coloredLine.slice(at, escape.index));
     at = escape.index! + escape[0].length;
-    const codes = (escape[1] || "0").split(/[;:]/).map(Number);
+    if (!escape[0].endsWith("m")) continue;
+    const codes = (escape[0].slice(2, -1) || "0").split(/[;:]/).map(Number);
     for (let i = 0; i < codes.length; i++) {
       const code = codes[i]!;
       if (code === 0 || code === 27) reverse = false;
