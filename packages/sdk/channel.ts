@@ -59,7 +59,7 @@ function inOrder(handlers: Handlers): Handlers {
 // implement the four handler properties. Bind exactly one way, including on sockets offering both.
 function listen(socket: Socket, callbacks: Handlers): () => void {
   const handlers = inOrder(callbacks);
-  if (socket.addEventListener) {
+  if (socket.addEventListener && socket.removeEventListener) {
     socket.addEventListener("open", handlers.open);
     socket.addEventListener("message", handlers.message);
     socket.addEventListener("error", handlers.error);

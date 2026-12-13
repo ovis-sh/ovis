@@ -30,6 +30,18 @@ class Socket implements OvisWebSocketLike {
 }
 
 describe("native socket channel", () => {
+  it("clears handler properties on transports without removable listeners", () => {
+    const socket = Object.assign(new Socket(), { addEventListener() { throw new Error("Cannot remove this listener"); } });
+    const channel = new OvisChannel({ openSocket: () => socket }, "/ws");
+    const seen: string[] = [];
+    channel.subscribe({ frame: frame => seen.push(frame.type) });
+    socket.open();
+    socket.receive({ type: "session-changed" });
+    expect(seen).toEqual(["session-changed"]);
+    channel.dispose();
+    expect([socket.onopen, socket.onmessage, socket.onclose, socket.onerror]).toEqual([null, null, null, null]);
+  });
+
   it("shares one connection and delivers even synchronous replies to subscribers in wire order", () => {
     const socket = new Socket();
     const paths: string[] = [];
