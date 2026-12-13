@@ -22,7 +22,6 @@ export function createSessionListeners(m: TerminalMount) {
   const { baseFontRef, cancelTouchRef, chatMountedRef, chatOutputRef, chatDeltaRef, chatViewRef, clearModifiers, commitPendingText, draftHeldForRef, draftPaneRef, fixedGridRef, frameGateRef, heldRef, modifyOtherKeysRef, observeRef, onChatSuggestion, onInputRowFrameRef, onRoleAckRef, onServerMessageRef, outputTargetRef, paneRef, pendingEpochRef, pendingScopeRef, presentedRef, reattachRef, redrawGreeting, releasedRef, retireOutputRef, secretRef, setChatInvalidation, setChatRefresh, setChatSent, setConnected, setConversationPushes, setDraft, setEnded, setHeld, setInputError, setInputReady, setObserving, setOutputError, setOutputReady, setParsedTarget, setUnsupported, setWatching, sharedGridRef, sizesPty, stalledRef, t, tRef, watchingRef } = m.deps;
   let rereadHerdrUi = false;
   let failedScreen: string | null = null;
-  // The shared grid can change and change back before a queued write is stamped or parsed.
   let gridRevision = 0;
   const syncStdin = (): void => {
     term.options.disableStdin = observeRef.current || heldRef.current || failedScreen === outputTargetRef.current;
@@ -56,7 +55,6 @@ export function createSessionListeners(m: TerminalMount) {
       if ("pane_id" in message && message.pane_id !== undefined && message.pane_id !== paneRef.current) return;
       if ((message.type === "features" || message.type === "snapshot") && syncHistory() && inUse()) refit();
       if ((message.type === "features" || message.type === "snapshot") && paneRef.current !== null && secretRef.current !== null) showSecret(paneRef.current, secretRef.current);
-      // A private screen can send partial output before failing. Only input-ready confirms its paint finished.
       if ((message.type === "snapshot" && stalledRef.current)
         || (message.type === "input-ready" && message.ready !== false && failedScreen === outputTargetRef.current
           && socket.connected && !releasedRef.current && term.failure === null)) {

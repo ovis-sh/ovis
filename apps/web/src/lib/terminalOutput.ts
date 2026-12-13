@@ -177,8 +177,6 @@ export function createTerminalOutput(m: TerminalMount) {
     frame.acknowledge = undefined;
     acknowledge?.();
   };
-  // Stamp frames on arrival unless a viewer resize is waiting for earlier writes to parse.
-  // Keep subsequent stamps in order until the queue catches up, even if the viewer takes control.
   const onOutputGrid: TerminalMount["onOutputGrid"] = (kind, apply) => {
     if (writingOutput && (kind === "resize" || queuedGridActions > 0)) {
       outputFrames.push(apply);
@@ -195,7 +193,6 @@ export function createTerminalOutput(m: TerminalMount) {
   // and the one xterm is parsing finishes with no clipboard write. Its callback still runs, and
   // its own owner and generation checks keep it off the new output. An OSC the old output left
   // open in xterm is guarded as a replayed one: its callback decides for a frame still parsing.
-  // The old stream may have opened a synchronized update the new one never closes.
   // the masked prompt the screen shows now, if any (lib/secretScreen.ts). An attached pane's cursor is the
   // program's; a mirrored pane's repaints carry none, and a pane not known to be attached is read the same way
   const secretScreen = createSecretScreen(term, () => mirroredRef.current === false);

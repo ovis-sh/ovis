@@ -523,7 +523,6 @@ export class HcConnection {
       line.pending.delete(message.id);
       clearTimeout(call.timer);
     }
-    // Early frames can complete the first paint before open() resolves. Refuse the stream before delivering any.
     if (!call || (call.requireResizeNotifications && typeof channel === "number" && reply?.["resize_notifications"] !== true)) {
       call?.reject(new HcError("unavailable", "hc did not grant observer resize notifications"));
       if (typeof channel === "number") {
