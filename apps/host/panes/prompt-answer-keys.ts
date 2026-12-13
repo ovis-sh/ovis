@@ -90,6 +90,9 @@ export function answerKeys(prompt: InteractivePrompt, answer: Pick<PromptAnswer,
     if (choices.some((choice) => !Number.isInteger(choice) || choice < 0 || choice >= parsed.options.length)) {
       throw new InvalidAnswer("An option index is outside the displayed range.");
     }
+    if (parsed.responder === "claude-question" && parsed.customMenuIndex !== null && parsed.checkedOptionIndices.includes(parsed.customMenuIndex)) {
+      throw new InvalidAnswer("Finish or clear the checked write-in answer in the terminal first.");
+    }
     if (parsed.multiSteps) return parsed.multiSteps(choices);
     const desired = new Set(choices);
     const checked = new Set(parsed.checkedOptionIndices);
