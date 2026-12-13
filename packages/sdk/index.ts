@@ -1,4 +1,3 @@
-import { createHostClient } from "./host.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
 import { eventScope } from "./events.ts";
 import { type FapLink, type FapLinkMode, createFapLink } from "./fap-client.ts";
@@ -24,7 +23,6 @@ export type OvisClientOptions = OvisClientTransportOptions | OvisClientHttpOptio
 export interface OvisClient extends AsyncDisposable, Omit<MachineClient, "id" | "fapLink"> {
   readonly transport: OvisTransport;
   readonly fapMode: FapLinkMode;
-  readonly host: ReturnType<typeof createHostClient>;
   readonly machines: MachinesApi;
   machine(id: string): MachineClient;
   fapLink(machineId?: string, mode?: FapLinkMode): FapLink;
@@ -151,7 +149,6 @@ export function createOvisClient(options: OvisClientOptions): OvisClient {
   return {
     transport,
     fapMode: defaultFapMode,
-    host: createHostClient(transport),
     machines,
     machine: (id: string) => machines.get(id),
     agents: local.agents,
@@ -194,7 +191,6 @@ export {
   assertValidMachineId,
   createHttpTransport,
   isLoopbackHostname,
-  machinePath,
   requestJson,
   sendJson,
   transportFetch,
@@ -376,7 +372,7 @@ export type {
 export type { FapSocketPath, SocketHello } from "../fap-link/socket.ts";
 export type { ConversationSearchResponse } from "../protocol/conversation-search.ts";
 export type { EditableText, FileInfo } from "../protocol/files.ts";
-export type { Machine, MachineRoster } from "../protocol/machines.ts";
+export { machinePath, type Machine, type MachineRoster } from "../protocol/machines.ts";
 export type { PaneDirection, PaneResized, PaneSplit, SplitPaneDirection } from "../protocol/pane-layout.ts";
 export type { HerdrPane, HerdrWorkspace, SessionSnapshot } from "../protocol/protocol.ts";
 export type { RepoDiffFileList, RepoDiffFilePatch, RepoDiffScope } from "../protocol/repo-diff.ts";
@@ -391,7 +387,6 @@ export type {
   WorktreeRemoved,
 } from "../protocol/workspace-lifecycle.ts";
 export type { SessionTarget } from "../protocol/live-session.ts";
-export { createHostClient, type HostHttpOptions, ApiError } from "./host.ts";
 export { OvisChannel, type OvisChannelHandlers, type OvisFrameHandler } from "./channel.ts";
 export { keepEventSource, type OvisEventSourceHandlers, STREAM_REOPEN_MS, STREAM_REOPEN_MAX_MS } from "./event-source.ts";
 export type { PanePromptResponse, PromptAnswer } from "../protocol/pane-prompt.ts";

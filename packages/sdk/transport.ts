@@ -1,4 +1,4 @@
-import { isMachinePath, machinePath as apiPath, wsEventsPath as socketPath } from "../protocol/machines.ts";
+import { isMachinePath, machinePath, wsEventsPath as socketPath } from "../protocol/machines.ts";
 import type { SessionSnapshot } from "../protocol/protocol.ts";
 import { OvisError, assertKnownKeys, fromHttpError } from "./errors.ts";
 
@@ -277,12 +277,6 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
   return transport;
 }
 
-/** Rewrites `/api/...` paths to `/api/machines/<id>/...` when targeting a remote machine. */
-export function machinePath(path: string, machineId?: string): string {
-  const normalized = normalizeOptionalMachineId(machineId);
-  return normalized === undefined || !path.startsWith("/api/") ? path : apiPath(normalized, path);
-}
-
 /** Returns `/ws` for local or `/ws?machine_id=<id>` for a remote machine. */
 export function wsEventsPath(machineId?: string): string {
   return socketPath(normalizeOptionalMachineId(machineId));
@@ -420,8 +414,8 @@ export function sendJson<T>(
   return requestJson<T>(transport, path, init);
 }
 
-export async function readSnapshot(transport: OvisTransport, machineId: string | undefined, options?: { passive?: boolean | undefined; signal?: AbortSignal | undefined }): Promise<SessionSnapshot> {
-  const path = machinePath(options?.passive === false ? "/api/session" : "/api/session/passive", machineId);
+export async function readSnapshot(transport: OvisTransport, machineId = "local", options?: { passive?: boolean | undefined; signal?: AbortSignal | undefined }): Promise<SessionSnapshot> {
+  const path = machinePath(assertValidMachineId(machineId), options?.passive === false ? "session" : "session/passive");
   const body = await requestJson<{ snapshot: SessionSnapshot }>(transport, path, { method: "GET", ...(options?.signal && { signal: options.signal }) });
   return body.snapshot;
 }

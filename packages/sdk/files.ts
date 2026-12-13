@@ -1,3 +1,4 @@
+import { machinePath } from "../protocol/machines.ts";
 import { attachment, filePath, searchPath } from "./resource-requests.ts";
 import type { ConversationSearchResponse } from "../protocol/conversation-search.ts";
 import type { EditableText, FileInfo } from "../protocol/files.ts";
@@ -8,7 +9,7 @@ import type {
   RepoDiffScope,
 } from "../protocol/repo-diff.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
-import { type OvisTransport, assertValidMachineId, machinePath, requestJson, sendJson, transportFetch } from "./transport.ts";
+import { type OvisTransport, assertValidMachineId, requestJson, sendJson, transportFetch } from "./transport.ts";
 
 export type { EditableText };
 
@@ -239,9 +240,9 @@ async function readResponseBytesBounded(response: Response, maxBytes: number, si
 }
 
 /** Creates the HTTP-backed `FilesApi` for a local or machine-scoped client. */
-export function createFilesApi(transport: OvisTransport, machineId?: string): FilesApi {
-  const pc = assertValidMachineId(machineId ?? "local");
-  const pathOf = (path: string) => machinePath(path, machineId);
+export function createFilesApi(transport: OvisTransport, machineId = "local"): FilesApi {
+  const pc = assertValidMachineId(machineId);
+  const pathOf = (path: string) => machinePath(pc, path);
 
   async function diff(options: FileDiffPatchOptions): Promise<RepoDiffFilePatch>;
   async function diff(options?: FileDiffListOptions): Promise<RepoDiffFileList>;
@@ -272,7 +273,7 @@ export function createFilesApi(transport: OvisTransport, machineId?: string): Fi
       }
     }
 
-    const endpoint = isPatch ? "/api/workspace/diff/file" : "/api/workspace/diff/files";
+    const endpoint = isPatch ? "workspace/diff/file" : "workspace/diff/files";
     const qs = query.toString();
     const url = qs.length > 0 ? `${pathOf(endpoint)}?${qs}` : pathOf(endpoint);
     const init: RequestInit = { method: "GET", ...(options?.signal !== undefined ? { signal: options.signal } : {}) };
@@ -354,7 +355,7 @@ export function createFilesApi(transport: OvisTransport, machineId?: string): Fi
       return sendJson<UploadImageResult>(
         transport,
         "POST",
-        pathOf("/api/pane/image"),
+        pathOf("pane/image"),
         attachment(options.paneId, dataBase64, options.contentType, options.name),
         options.signal,
       );

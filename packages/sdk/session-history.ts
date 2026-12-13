@@ -6,7 +6,7 @@ import {
 import type { PaneInfo } from "../protocol/runtime-api.ts";
 import { createTab, resumeSession, sessionHistory, type SessionHistoryOptions } from "./session-requests.ts";
 import { assertKnownKeys, OvisError } from "./errors.ts";
-import { readSnapshot, requestJson, sendSessionChange, type OvisTransport } from "./transport.ts";
+import { assertValidMachineId, readSnapshot, requestJson, sendSessionChange, type OvisTransport } from "./transport.ts";
 
 export type { SessionHistoryOptions } from "./session-requests.ts";
 
@@ -36,6 +36,7 @@ interface Resumes {
 const resumesByTransport = new WeakMap<OvisTransport, Resumes>();
 
 export function createSessionHistoryApi(transport: OvisTransport, machineId = "local") {
+  assertValidMachineId(machineId);
   const post = <T>(url: string, body: unknown, signal?: AbortSignal) => sendSessionChange<T>(transport, url, body, signal);
   const state = resumesByTransport.get(transport) ?? { pending: new Set<string>(), recent: new Map<string, RecentResume>() };
   resumesByTransport.set(transport, state);

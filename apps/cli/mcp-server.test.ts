@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   OVIS_SDK_SURFACE,
   createOvisClient,
+  filterSurfaceEntries,
   type OvisClient,
   type OvisClientHttpOptions,
   type OvisWebSocketLike,
@@ -28,7 +29,6 @@ import {
   LOOPBACK_HOST,
   MCP_SERVER_NAME,
   createMcpHandler,
-  filterSurfaceEntries,
   isAllowedLoopbackHost,
   isLoopbackOrigin,
   parseMcpArgs,
@@ -260,7 +260,7 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
     expect(watch.tools.map((tool) => tool.name)).toEqual(["sessions.list", "sessions.read"]);
     const call = {
       jsonrpc: "2.0", id: 1, method: "tools/call",
-      params: { name: "sessions.set_reasoning", arguments: { machineId: "pc2", paneId: "w1:p2", effort: "high" } },
+      params: { name: "sessions.set_reasoning", arguments: { machineId: "pc2", paneId: "w1:p2", effort: "high", binding: "picker" } },
     };
     const blocked = (await watch.handleMessage(call)) as JsonRpcSuccessResponse;
     const refusal = blocked.result as { isError: boolean; content: Array<{ text: string }> };
@@ -269,12 +269,21 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
     expect(requests).toEqual([]);
 
     const drive = createMcpHandler(options);
+    expect(drive.tools.map(tool => tool.name)).toContain("sessions.prompt");
+    expect(drive.tools.map(tool => tool.name)).toContain("sessions.answer");
     const response = (await drive.handleMessage(call)) as JsonRpcSuccessResponse;
     const result = response.result as { content: Array<{ text: string }> };
     expect(JSON.parse(result.content[0]!.text)).toEqual(changed);
-    expect(requests).toEqual([{
-      path: "/api/machines/pc2/pane/model", method: "POST", body: { pane_id: "w1:p2", effort: "high" },
-    }]);
+    const answer = { prompt_id: "card", option_indices: [0, 2] };
+    const reply = await drive.handleMessage({
+      jsonrpc: "2.0", id: 2, method: "tools/call",
+      params: { name: "sessions.answer", arguments: { machineId: "pc2", paneId: "w1:p2", answer } },
+    }) as JsonRpcSuccessResponse;
+    expect(reply.result).toMatchObject({ content: [{ type: "text", text: JSON.stringify({ ok: true }) }] });
+    expect(requests).toEqual([
+      { path: "/api/machines/pc2/pane/model", method: "POST", body: { pane_id: "w1:p2", effort: "high", binding: "picker" } },
+      { path: "/api/machines/pc2/pane/prompt/answer", method: "POST", body: { pane_id: "w1:p2", ...answer } },
+    ]);
   });
 
   it("enforces --read-only, --only, and --exclude in both tools/list and tools/call", async () => {

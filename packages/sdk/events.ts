@@ -355,7 +355,16 @@ function openEvents(
         if (role === "observe") send(socket => socket.setRole(role));
       },
       frame: handleMessage,
-      closed: closeSync,
+      closed: () => {
+        // Deferred frames cannot be applied without the replacement snapshot.
+        if (resyncController) {
+          failure = new OvisError({
+            kind: "unreachable", code: "resync_failed",
+            message: "The session socket closed before the snapshot refreshed. Reopen the stream.",
+          });
+        }
+        closeSync();
+      },
       error: () => {
         failure = new OvisError({ kind: "unreachable", code: "socket_error", message: "The session socket failed." });
         closeSync();

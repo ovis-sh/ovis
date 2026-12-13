@@ -1,3 +1,4 @@
+import { machinePath } from "../protocol/machines.ts";
 import { workspaceRequests } from "./workspace-requests.ts";
 import { createTab } from "./session-requests.ts";
 import type { CreateWorkspaceRequest } from "../protocol/workspace-lifecycle.ts";
@@ -11,7 +12,7 @@ import type {
   WorktreeRemoved,
 } from "../protocol/workspace-lifecycle.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
-import { assertValidMachineId, type OvisTransport, machinePath, readSnapshot, requestJson, sendJson } from "./transport.ts";
+import { assertValidMachineId, type OvisTransport, readSnapshot, requestJson, sendJson } from "./transport.ts";
 
 export interface WorkspaceAgentLaunch {
   readonly kind: string;
@@ -115,9 +116,9 @@ function buildCreateBody(options?: CreateWorkspaceOptions): CreateWorkspaceReque
 }
 
 /** Creates the HTTP-backed `WorkspacesApi` for a local or machine-scoped client. */
-export function createWorkspacesApi(transport: OvisTransport, machineId?: string): WorkspacesApi {
-  const pc = assertValidMachineId(machineId ?? "local");
-  const pathOf = (path: string) => machinePath(path, pc);
+export function createWorkspacesApi(transport: OvisTransport, machineId = "local"): WorkspacesApi {
+  const pc = assertValidMachineId(machineId);
+  const pathOf = (path: string) => machinePath(pc, path);
   const postJson = <T>(url: string, data: unknown, signal?: AbortSignal) => sendJson<T>(transport, "POST", url, data, signal);
   const requests = workspaceRequests({ postJson, getJson: (url, init) => requestJson(transport, url, init) });
 
@@ -176,7 +177,7 @@ export function createWorkspacesApi(transport: OvisTransport, machineId?: string
       return sendJson<{ readonly ok: true }>(
         transport,
         "POST",
-        pathOf("/api/workspace/rename"),
+        pathOf("workspace/rename"),
         { workspace_id: workspaceId, label },
         options?.signal,
       );
@@ -189,7 +190,7 @@ export function createWorkspacesApi(transport: OvisTransport, machineId?: string
       return sendJson<{ readonly ok: true }>(
         transport,
         "POST",
-        pathOf("/api/workspace/close"),
+        pathOf("workspace/close"),
         {
           workspace_id: workspaceId,
           ...(options?.closeGroup !== undefined ? { close_group: options.closeGroup } : {}),

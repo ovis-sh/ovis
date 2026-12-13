@@ -1,4 +1,5 @@
 import { describe, expect, it, jest } from "bun:test";
+import { createOvisClient, createSurface, isOvisError, toSafeErrorPayload } from "./index.ts";
 import { createTerminalsApi, submitAgentMessageNow } from "./terminals.ts";
 import type { OvisTransport, OvisWebSocketLike } from "./transport.ts";
 
@@ -43,6 +44,21 @@ describe("agent-only chat submit", () => {
     expect(paths).toEqual(["/ws?machine_id=east"]);
   });
 
+  it("forwards the selected session binding from the shared tool surface", async () => {
+    const { transport, paths, sent, receive } = fixture();
+    await using client = createOvisClient({ transport });
+    const target = { machineId: "east", paneId: pane, binding: "selected" };
+    const result = createSurface(client).call("sessions.send", {
+      machineId: "east", paneId: pane, message: "review", target,
+    });
+    receive({ type: "features", features: [...features, "session-target"] });
+    receive(ready);
+    expect(paths).toEqual(["/ws?machine_id=east"]);
+    expect(sent[1]).toMatchObject({ expected_target: "selected", agent_only: true, pane_id: pane, text: "review" });
+    receive(receipt);
+    await expect(result).resolves.toEqual({ ok: true });
+  });
+
   it("settles the receipt before a synchronous transport close in the same send", async () => {
     const { transport, ws, receive, sent } = fixture();
     const write = ws.send.bind(ws);
@@ -68,8 +84,26 @@ describe("agent-only chat submit", () => {
     });
     receive({ type: "features", features });
     receive(ready);
-    await expect(result).rejects.toMatchObject({ kind: "unsupported" });
+    await expect(result).rejects.toMatchObject({ kind: "unsupported", code: "session_target_unsupported", retryable: false });
     expect(sent).toEqual([]);
+  });
+
+  it("reports an unsupported session target without retrying against the current occupant", async () => {
+    for (const refusal of [{ ...receipt, ok: false }, { type: "error", pane_id: pane }]) {
+      const { transport, receive, paths, sent } = fixture();
+      const result = submitAgentMessageNow(transport, "east", pane, "hi", {
+        target: { machineId: "east", paneId: pane, binding: "selected" },
+      });
+      receive({ type: "features", features: [...features, "session-target"] });
+      receive(ready);
+      receive({ ...refusal, code: "session_target_unsupported", message: "private" });
+      const error: unknown = await result.catch((reason: unknown) => reason);
+      if (!isOvisError(error)) throw new Error("Expected the host to refuse this target");
+      expect(toSafeErrorPayload(error)).toMatchObject({ kind: "unsupported", code: "session_target_unsupported", retryable: false });
+      expect(paths).toEqual(["/ws?machine_id=east"]);
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toMatchObject({ expected_target: "selected" });
+    }
   });
 
   it("attaches without resizing and submits once after the target is ready, even with reordered frames", async () => {

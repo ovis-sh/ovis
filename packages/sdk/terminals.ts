@@ -1,3 +1,4 @@
+import { machinePath } from "../protocol/machines.ts";
 import { readTranscript } from "./resource-requests.ts";
 import { withoutTrailingBreaks } from "../protocol/launch-rules.ts";
 import type { SessionTarget } from "../protocol/live-session.ts";
@@ -12,7 +13,6 @@ import { OvisError, assertKnownKeys, toOvisError } from "./errors.ts";
 import {
   assertValidMachineId,
   type OvisTransport,
-  machinePath,
   readSnapshot,
   requestJson,
   sendJson,
@@ -178,7 +178,8 @@ function submitOverWebSocket(
       if (missing) {
         fail(new OvisError({
           kind: "unsupported",
-          code: missing === "agent-only" ? "agent_only_unsupported" : "delivery_unsupported",
+          code: missing === "session-target" ? "session_target_unsupported"
+            : missing === "agent-only" ? "agent_only_unsupported" : "delivery_unsupported",
           message: `This Ovis host does not support "${mode.delivery}" delivery (requires ${missing}).`,
         }));
         return;
@@ -224,6 +225,7 @@ function submitOverWebSocket(
           fail(
             new OvisError({
               kind: receipt.code === "read_only" ? "forbidden"
+                : receipt.code === "session_target_unsupported" ? "unsupported"
                 : !submitNotTyped(receipt.code ?? "") ? "outcome_unknown" : "conflict",
               code: receipt.code ?? "submit_refused",
               message: receipt.message ?? "Terminal submit was refused.",
@@ -234,7 +236,8 @@ function submitOverWebSocket(
       } else if (frame.type === "error" && frame.operation !== "session.snapshot" && (frame.pane_id === undefined || frame.pane_id === paneId)) {
         fail(
           new OvisError({
-            kind: phase === "receipt" ? "outcome_unknown"
+            kind: frame.code === "session_target_unsupported" ? "unsupported"
+              : phase === "receipt" ? "outcome_unknown"
               : frame.code === "read_only" ? "forbidden" : frame.code === "not_found" || frame.code === "pane_not_found" ? "not_found" : "conflict",
             code: frame.code,
             message: frame.message,
@@ -253,8 +256,9 @@ function submitOverWebSocket(
 }
 
 /** Creates the HTTP/WS-backed `TerminalsApi` for a local or machine-scoped client. */
-export function createTerminalsApi(transport: OvisTransport, machineId?: string): TerminalsApi {
-  const pathOf = (path: string) => machinePath(path, machineId);
+export function createTerminalsApi(transport: OvisTransport, machineId = "local"): TerminalsApi {
+  const pc = assertValidMachineId(machineId);
+  const pathOf = (path: string) => machinePath(pc, path);
 
   const get = (paneId: string): TerminalHandle => {
     if (typeof paneId !== "string" || paneId.trim().length === 0) {
@@ -278,7 +282,7 @@ export function createTerminalsApi(transport: OvisTransport, machineId?: string)
           });
         }
       }
-      return readTranscript((path, init) => requestJson(transport, path, init), assertValidMachineId(machineId ?? "local"), paneId, options ?? {});
+      return readTranscript((path, init) => requestJson(transport, path, init), pc, paneId, options ?? {});
     };
 
     const keys = (
@@ -294,7 +298,7 @@ export function createTerminalsApi(transport: OvisTransport, machineId?: string)
       }
       return sendSessionChange<{ readonly ok: true }>(
         transport,
-        pathOf("/api/pane/keys"),
+        pathOf("pane/keys"),
         { pane_id: paneId, keys: [...keyList] },
         options?.signal,
       );
@@ -338,7 +342,7 @@ export function createTerminalsApi(transport: OvisTransport, machineId?: string)
       if (text.length > 0 || options?.key === undefined) {
         await sendSessionChange<{ readonly ok: true }>(
           transport,
-          pathOf("/api/pane/input"),
+          pathOf("pane/input"),
           { pane_id: paneId, text },
           options?.signal,
         );
@@ -379,7 +383,7 @@ export function createTerminalsApi(transport: OvisTransport, machineId?: string)
         return sendJson<PaneResized>(
           transport,
           "POST",
-          pathOf("/api/pane/resize"),
+          pathOf("pane/resize"),
           {
             pane_id: paneId,
             direction,
@@ -395,7 +399,7 @@ export function createTerminalsApi(transport: OvisTransport, machineId?: string)
         return sendJson<{ readonly ok: true }>(
           transport,
           "POST",
-          pathOf("/api/pane/rename"),
+          pathOf("pane/rename"),
           { pane_id: paneId, label },
           options?.signal,
         );
@@ -404,7 +408,7 @@ export function createTerminalsApi(transport: OvisTransport, machineId?: string)
         return sendJson<{ readonly ok: true }>(
           transport,
           "POST",
-          pathOf("/api/pane/close"),
+          pathOf("pane/close"),
           { pane_id: paneId },
           options?.signal,
         );

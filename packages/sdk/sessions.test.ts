@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createNativeClient } from "./core.ts";
-import { createOvisClient } from "./index.ts";
+import { createOvisClient, createSurface } from "./index.ts";
 import type { OvisTransport } from "./transport.ts";
 
 const model = { via: "codex", models: [], efforts: [], current: { model: "old", effort: null } } as const;
@@ -41,6 +41,20 @@ function nativeHost() {
   return { transport, calls, changes };
 }
 
+function httpHost(...answers: Response[]) {
+  const calls: { path: string; body: unknown; method: string }[] = [];
+  const transport: OvisTransport = {
+    openSocket(path) { throw new Error(`Unexpected socket ${path}`); },
+    async fetch(path, init) {
+      calls.push({ path, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined, method: init?.method ?? "GET" });
+      const response = answers.shift();
+      if (!response) throw new Error(`Unexpected request ${path}`);
+      return response;
+    },
+  };
+  return { calls, transport };
+}
+
 describe("native Ovis sessions", () => {
   it("joins agents to panes like the sidebar and keeps the chat and terminal on the same machine", async () => {
     const { transport, calls } = nativeHost();
@@ -62,6 +76,39 @@ describe("native Ovis sessions", () => {
       "GET /api/machines/worker/pane/read?pane_id=p",
       "GET /api/machines/worker/pane/commands?pane_id=p",
     ]);
+  });
+
+  it("uses the displayed prompt id and the selected PC through the SDK and the tool registry", async () => {
+    const shown = { prompt: { id: "card" } };
+    const { transport, calls } = httpHost(Response.json(shown), Response.json(shown), Response.json({ ok: true }),
+      Response.json({ error: { code: "prompt_changed" } }, { status: 409 }));
+    await using client = createOvisClient({ transport });
+    const surface = createSurface(client, { only: ["sessions.*"] });
+    const input = { paneId: "w1:p2", machineId: "remote" };
+    const answer = { prompt_id: "card", option_index: 0 };
+    expect(await client.machine("remote").sessions.get(input.paneId).prompt()).toMatchObject(shown);
+    expect(await surface.call("sessions.prompt", input)).toEqual(shown);
+    expect(await surface.call("sessions.answer", { ...input, answer })).toEqual({ ok: true });
+    await expect(client.machine("remote").sessions.get(input.paneId).answer(answer)).rejects.toMatchObject({ kind: "conflict", code: "prompt_changed" });
+    expect(calls.slice(0, 2)).toEqual(Array(2).fill({
+      path: "/api/machines/remote/pane/prompt?pane_id=w1%3Ap2", method: "GET", body: undefined,
+    }));
+    expect(calls.slice(2)).toEqual(Array(2).fill({
+      path: "/api/machines/remote/pane/prompt/answer", method: "POST", body: { pane_id: "w1:p2", ...answer },
+    }));
+    await expect(surface.call("sessions.answer", { ...input, answer: { ...answer, pane_id: "other" } })).rejects.toMatchObject({ code: "invalid_arguments" });
+    expect(calls).toHaveLength(4);
+  });
+
+  it.each([
+    [400, "invalid_answer", "usage"],
+    [409, "prompt_changed", "conflict"],
+    [504, "reply_unconfirmed", "outcome_unknown"],
+  ] as const)("preserves a known prompt refusal from HTTP %i", async (status, code, kind) => {
+    const { transport, calls } = httpHost(Response.json({ error: { code } }, { status }));
+    await using client = createOvisClient({ transport });
+    await expect(client.sessions.get("p").answer({ prompt_id: "card", option_index: 1 })).rejects.toMatchObject({ code, kind });
+    expect(calls).toHaveLength(1);
   });
 
   it("preserves the host's confirmation for model and effort changes, including an unapplied choice", async () => {

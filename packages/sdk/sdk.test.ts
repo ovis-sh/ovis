@@ -6,11 +6,14 @@ import {
   OvisError,
   type OvisTransport,
   type OvisWebSocketLike,
+  createFilesApi,
   createHttpTransport,
   createOvisClient,
+  createTerminalsApi,
+  createUsageApi,
+  createWorkspacesApi,
   encodeBase64,
   fapSocketPath,
-  machinePath,
   openOvisEvents,
   toSafeErrorPayload,
   wsEventsPath,
@@ -258,18 +261,18 @@ describe("createHttpTransport", () => {
   });
 
   it("validates machineId strictly against traversal, encoding, and control chars", () => {
-    // an explicit empty id is invalid too, never silently the local host
-    for (const bad of [".", "..", "a/b", "../x", "a\\b", "%2e%2e", "a%2fb", "a b", "a\x00b", ""]) {
-      expect(() => machinePath("/api/session", bad)).toThrow(OvisError);
-      expect(() => fapSocketPath(bad)).toThrow(OvisError);
-      expect(() => wsEventsPath(bad)).toThrow(OvisError);
-    }
-    expect(machinePath("/api/session")).toBe("/api/session");
-    expect(machinePath("/api/session", "local")).toBe("/api/session");
     const transport: OvisTransport = {
       fetch: async () => jsonResp({ ok: true }),
       openSocket: () => new MockSocket(),
     };
+    // an explicit empty id is invalid too, never silently the local host
+    for (const bad of [".", "..", "a/b", "../x", "a\\b", "%2e%2e", "a%2fb", "a b", "a\x00b", ""]) {
+      for (const create of [createFilesApi, createTerminalsApi, createUsageApi, createWorkspacesApi]) {
+        expect(() => create(transport, bad)).toThrow(OvisError);
+      }
+      expect(() => fapSocketPath(bad)).toThrow(OvisError);
+      expect(() => wsEventsPath(bad)).toThrow(OvisError);
+    }
     const client = createOvisClient({ transport });
     for (const bad of ["", ".", "..", "a/b", "%2e%2e", "a b", "a\nb"]) {
       expect(() => client.machine(bad)).toThrow(OvisError);

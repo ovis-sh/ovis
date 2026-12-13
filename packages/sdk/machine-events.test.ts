@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { machinePath as webPath, wsEventsPath as webSocketPath } from "../protocol/machines.ts";
+import { wsEventsPath as webSocketPath } from "../protocol/machines.ts";
 import { createNativeClient } from "./core.ts";
 import { createOvisClient, machinePath, openOvisEvents, wsEventsPath, type OvisTransport, type OvisWebSocketLike } from "./index.ts";
 
@@ -47,15 +47,38 @@ const snapshot = (label: string) => ({
 const delta = (text: string) => ({ type: "conversation-delta", pane_id: "p", delta: text });
 
 describe("machine routing", () => {
+  it("expands a compact roster and retries bad references once unless verifying a boot", async () => {
+    const compact = { id: "pc", snapshot: { panes: [], agent_refs: [] } };
+    const broken = { id: "pc", snapshot: { panes: [], agent_refs: [{ pane_id: "unknown" }] } };
+    const full = { id: "pc", snapshot: { panes: [], agents: [] } };
+    const replies = [compact, broken, full, broken];
+    const paths: string[] = [];
+    await using client = createOvisClient({ transport: {
+      async fetch(path) { paths.push(path); return Response.json({ machines: [replies.shift()] }); },
+      openSocket(path) { throw new Error(`Unexpected socket ${path}`); },
+    } });
+    expect(await client.machines.list({ compact: true })).toMatchObject({ machines: [full] });
+    expect(await client.machines.list({ compact: true })).toMatchObject({ machines: [full] });
+    await expect(client.machines.list({ compact: true, verifySourceBoot: "pc" })).rejects.toThrow();
+    expect(paths).toEqual([
+      "/api/machines?compact_agents=1", "/api/machines?compact_agents=1", "/api/machines",
+      "/api/machines?verify_source_boot=pc&compact_agents=1",
+    ]);
+  });
+
   it("keeps queries, scopes a path once and leaves the machine manager alone", () => {
     const path = "/api/machines/pc/session/passive?arg=%2F&more=a+b";
-    expect(machinePath("/api/session/passive?arg=%2F&more=a+b", "pc")).toBe(path);
-    expect(webPath("pc", "session/passive?arg=%2F&more=a+b")).toBe(path);
+    expect(machinePath("pc", "/api/session/passive?arg=%2F&more=a+b")).toBe(path);
+    expect(machinePath("pc", "session/passive?arg=%2F&more=a+b")).toBe(path);
     for (const scoped of [path, "/api/machines", "/api/machines?compact=1", "/ws", "/assets/x"]) {
-      expect(machinePath(scoped, "pc")).toBe(scoped);
+      expect(machinePath("pc", scoped)).toBe(scoped);
     }
-    expect(webPath("local", "pane/read")).toBe("/api/pane/read");
-    expect(webPath("my pc/a+b", "pane/read")).toBe("/api/machines/my%20pc%2Fa%2Bb/pane/read");
+    for (const suffix of ["machines/relay/account/check", "machines/relay/account/check?account=a+b", "machines/other/action"]) {
+      expect(machinePath("pc", suffix)).toBe(`/api/machines/pc/${suffix}`);
+      expect(machinePath("local", suffix)).toBe(`/api/${suffix}`);
+    }
+    expect(machinePath("local", "pane/read")).toBe("/api/pane/read");
+    expect(machinePath("my pc/a+b", "pane/read")).toBe("/api/machines/my%20pc%2Fa%2Bb/pane/read");
     expect(webSocketPath("my pc/a+b", "mac-app")).toBe("/ws?machine_id=my%20pc%2Fa%2Bb&surface=mac-app");
     expect(webSocketPath("local", "browser")).toBe("/ws?machine_id=local&surface=browser");
     expect(wsEventsPath("local")).toBe("/ws");
@@ -165,6 +188,29 @@ describe("pane events", () => {
     expect((await iter.next()).value).toMatchObject({ pane: { label: "new" } });
     socket.receive(delta("new agent"));
     expect((await iter.next()).value).toEqual({ kind: "frame", frame: delta("new agent") });
+  });
+
+  it("reports lost recovery on remote close and discards deferred frames silently on cancellation", async () => {
+    for (const remoteClose of [true, false]) {
+      const { transport, sockets, requests } = host();
+      await using events = openOvisEvents(transport, "west", { maxQueue: 2 });
+      const iter = events[Symbol.asyncIterator]();
+      const socket = sockets[0]!;
+      socket.receive(snapshot("opening"));
+      expect((await iter.next()).value).toMatchObject({ kind: "snapshot" });
+      for (let i = 0; i < 3; i++) socket.receive(delta("overflow"));
+      expect((await iter.next()).value).toEqual({ kind: "missed", dropped: 3 });
+      socket.receive({ type: "pane-status", pane_id: "p", status: "idle" });
+      if (remoteClose) {
+        socket.onclose?.({ code: 1000 });
+        await expect(iter.next()).rejects.toMatchObject({ kind: "unreachable", code: "resync_failed" });
+      } else {
+        await events.close();
+      }
+      expect(requests[0]!.signal?.aborted).toBe(true);
+      requests[0]!.reply(Response.json(snapshot("late")));
+      expect((await iter.next()).done).toBe(true);
+    }
   });
 
   it("cancels a stale resync when a socket snapshot wins, then ignores late replies and callbacks on abort", async () => {

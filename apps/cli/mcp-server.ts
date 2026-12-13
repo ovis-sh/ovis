@@ -6,7 +6,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   createSurface,
-  type SurfaceFilter as McpFilterOptions,
+  type SurfaceFilter,
   OvisError,
   createOvisClient,
   isSurfaceEntryReadOnly,
@@ -26,8 +26,6 @@ export const MCP_SERVER_VERSION = "0.1.0";
 export const LOOPBACK_HOST = "127.0.0.1";
 export const MAX_MCP_FRAME_BYTES = 4 * 1024 * 1024;
 const MAX_HTTP_BODY_BYTES = MAX_MCP_FRAME_BYTES;
-
-export { filterSurfaceEntries, matchesToolPattern, type SurfaceFilter as McpFilterOptions } from "../../packages/sdk/index.ts";
 
 export interface McpToolAnnotations {
   readonly readOnlyHint: boolean;
@@ -72,7 +70,7 @@ export interface McpHandler {
   handleRawJson(text: string, signal?: AbortSignal): Promise<JsonRpcResponse | null>;
 }
 
-export interface McpHandlerOptions extends McpFilterOptions {
+export interface McpHandlerOptions extends SurfaceFilter {
   readonly client: OvisSurfaceClient;
   readonly serverVersion?: string;
 }
@@ -115,7 +113,7 @@ export interface ParsedMcpArgs {
     readonly token?: string;
     readonly deviceToken?: string;
   };
-  readonly filter: McpFilterOptions;
+  readonly filter: SurfaceFilter;
 }
 
 export interface McpCommandDeps {
@@ -956,7 +954,7 @@ export function parseMcpArgs(argv: readonly string[], env: CliEnv = process.env)
     env,
   );
 
-  const filter: McpFilterOptions = {
+  const filter: SurfaceFilter = {
     readOnly,
     ...(only.length > 0 ? { only } : {}),
     ...(exclude.length > 0 ? { exclude } : {}),

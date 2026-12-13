@@ -4,8 +4,6 @@ Use `sessions` for an agent already running in a terminal. Chat and Terminal add
 pane. Reading the conversation or opening its terminal does not restart the agent. The SDK needs
 an Ovis host and no separate agent service.
 
-For the code behind these calls, see [How Ovis controls a live session](native-sessions.md).
-
 ## Find a live agent
 
 Set `OVIS_URL` to your host and supply the usual `OVIS_TOKEN` or `OVIS_DEVICE_TOKEN`.
@@ -70,11 +68,18 @@ await selected.send("Review the last commit", { target: row.target })
 
 A missing runtime identity or an unconfirmed session gives `target: null`. This includes
 terminals where the runtime only knows the last conversation it saw. A targeted send requires
-the `session-target` feature. An older host gets no message. When the target changes, list
-sessions again and ask the user to pick. With no target, `send` addresses the current agent.
+the `session-target` feature and a driver that can address the selected conversation directly.
+Examples include a Codex turn on a verified thread and commands bound to a specific session.
+
+If the host or driver cannot enforce the target, the SDK returns `session_target_unsupported`
+without typing into the pane. Do not automatically retry without the target. If the target
+has changed, list sessions again and ask the user to pick. A send without a target addresses
+the current agent.
 
 For a model picker, pass the `binding` returned by `model()` with the chosen model or effort.
-The CLI and MCP tools take the same optional `target` and `binding` fields.
+The CLI and MCP tools take the same optional `target` and `binding` fields. In the CLI,
+`--target` takes the complete JSON target from `sessions.list` and `--binding` takes the string
+from `sessions.model`. Keep each with the selection that produced it.
 
 ```ts
 const choices = await selected.model()
@@ -117,7 +122,8 @@ require a driving client. Use Terminal when the agent displays an unsupported me
 pane appears as `null`. When the host supports detached watches, the stream also receives
 conversation and prompt changes without attaching a terminal. After a `missed` event,
 use the next snapshot and read the conversation again. A move refreshes the original
-address. Select the new pane ID to follow the move.
+address. Select the new pane ID to follow the move. If the socket closes during recovery,
+the stream raises `resync_failed`. Open a new stream to get a fresh snapshot.
 
 ```ts
 await using events = live.events({ signal: AbortSignal.timeout(30_000) })
@@ -166,7 +172,8 @@ try {
 ```
 
 The adapter defaults to read access. Request `fapMode: "operate"` for writes. Check the
-operations returned by `hello()`. Each `sessions.NAME` tool becomes `ovis_session_NAME` on
-this link. Use the tool's arguments without `machineId`. The result contains the native reply
-under `value`. The adapter translates these extensions locally. The host's raw `/ws/fap`
-operations stay unchanged. Standard thread calls and subscriptions still use the FAP host.
+operations returned by `hello()`. Supported `sessions.NAME` tools appear as `ovis_session_NAME`.
+Prompt cards and pane events are available through the native SDK. Use the link's tools
+without `machineId`. The result contains the native reply under `value`. The adapter translates
+these extensions locally. The host's raw `/ws/fap` operations stay unchanged. Standard thread
+calls and subscriptions still use the FAP host.
