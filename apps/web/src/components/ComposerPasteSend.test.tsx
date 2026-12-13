@@ -209,7 +209,6 @@ it("withdraws a Send tap that was waiting for an IME commit when Codex switches 
   await render("resumed");
   await act(async () => {
     box.dispatchEvent(new page.window.CompositionEvent("compositionend", { bubbles: true }) as unknown as Event);
-    await new Promise((resolve) => setTimeout(resolve, 0));
   });
   expect(sent).toEqual([]);
   expect(composerDrafts.read(draftKey).text).toBe("안녕");

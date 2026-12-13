@@ -272,7 +272,8 @@ test("a mounted Chat withdraws its card watch during Terminal peek and restores 
 
 test("Codex offers the live terminal while the conversation is unconfirmed", async () => {
   fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => Response.json(
-    String(input).includes("pane/conversation?") ? { source: "scrollback", turns: [], unavailable: "not_found" } : { commands: [], prompt: null },
+    (typeof input === "string" ? input : "url" in input ? input.url : input.href).includes("pane/conversation?")
+      ? { source: "scrollback", turns: [], unavailable: "not_found" } : { commands: [], prompt: null },
   ), { preconnect: globalThis.fetch.preconnect }));
   let opened = false;
   await page.render(<SettingsProvider><ChatView paneId="unconfirmed-codex" refreshKey={0} connected ended={false}
