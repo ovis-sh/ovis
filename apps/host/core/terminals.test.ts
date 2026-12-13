@@ -873,7 +873,7 @@ it("a late hc viewer sees the whole screen before new output, without replaying 
   view.onData(Buffer.from("\x1b[24;7H60"));
   jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
   const fresh = coreOutput(late.frames);
-  expect(fresh.map(frame => frame.data).join("")).toBe(coreAttach.CLEAR_HISTORY + "\x1b[?1049h\x1b[24;1HMODEL 59% remaining\x1b[?9001l\x1b[24;7H60");
+  expect(fresh.filter(f => !f.data.includes("\x1b]10;?")).map(frame => frame.data).join("")).toBe(coreAttach.CLEAR_HISTORY + "\x1b[?1049h\x1b[24;1HMODEL 59% remaining\x1b[?9001l\x1b[24;7H60");
   expect(fresh[0]).toMatchObject({ replay: true, writes: REPLAYED });
   expect(fresh.at(-1)?.replay).toBeUndefined();
   expect(late.frames.findIndex(f => f.type === "input-ready")).toBeGreaterThan(late.frames.indexOf(fresh[0]!));
@@ -886,6 +886,32 @@ it("a late hc viewer sees the whole screen before new output, without replaying 
   view.onData(Buffer.from("after detach"));
   expect(coreOutput(late.frames)).toEqual(fresh);
   expect(pane.close).toHaveBeenCalledTimes(1);
+});
+
+it("queries the remaining hc viewer on focus without splitting its escape sequence or stamping a write", async () => {
+  using pane = corePane();
+  await cutCoreScreen(pane);
+  const late = pane.viewer();
+  await pane.join(late);
+  const view = pane.channel();
+  view.onData(Buffer.from("snapshot\x1b[?9001l"));
+  pane.registry.terminalFrames.detach(pane.client, { type: "detach", pane_id: "p" });
+  const first = coreOutput(late.frames).at(-1)!;
+  expect(first.data).toContain("\x1b[?1004h");
+  expect(first.replay).toBeUndefined();
+  const after = late.frames.length;
+  view.onData(Buffer.from("\x1b]0;window"));
+  pane.registry.sight(late, "p").write("\x1b[I", true);
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS * 2);
+  const received = () => coreOutput(late.frames.slice(after));
+  expect(received().map(frame => frame.data).join("")).toBe("\x1b]0;window");
+  view.onData(Buffer.from(" title\x07"));
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS * 2);
+  expect(received().map(frame => frame.data).join("")).toStartWith("\x1b]0;window title\x07\x1b]10;?");
+  const query = received().at(-1)!;
+  expect(query.data).not.toContain("\x1b[?1004h");
+  expect(query.writes).toBeUndefined();
+  expect(query.replay).toBeUndefined();
 });
 
 it("drains a late viewer independently and orders each resize before its repaint", async () => {
@@ -946,7 +972,7 @@ it("retires a cancelled hc screen even if the channel opens after the same clien
   replacement.onData(Buffer.from("replacement\x1b[?9001l"));
   await Promise.resolve();
   expect(pane.close).toHaveBeenCalledTimes(1);
-  expect(coreOutput(late.frames).map(frame => frame.data)).toEqual([coreAttach.CLEAR_HISTORY + "replacement\x1b[?9001l"]);
+  expect(coreOutput(late.frames).map(frame => frame.data)).toEqual([coreAttach.CLEAR_HISTORY + "replacement\x1b[?9001l", expect.stringContaining("\x1b]10;?")]);
   expect(late.frames.filter(f => f.type === "input-ready")).toHaveLength(1);
 });
 

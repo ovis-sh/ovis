@@ -184,7 +184,7 @@ export class CoreAttachSession {
    * `ESC[?1004h` with a focus report, so turning them on again for each focus-in made every focused
    * viewer answer the others' focus-in, endlessly (#2815).
    */
-  private readonly ask: (focusOn?: boolean) => void;
+  readonly askDisplay: (focusOn?: boolean) => void;
   private cols: number;
   private rows: number;
   private readonly end: CoreAttachOptions["onExit"];
@@ -203,7 +203,8 @@ export class CoreAttachSession {
   constructor(private readonly options: CoreAttachOptions) {
     this.cols = options.cols;
     this.rows = options.rows;
-    this.ask = (focusOn = false) => {
+    this.askDisplay = (focusOn = false) => {
+      if (this.closed) return;
       if (this.sequence !== "ground") this.askWaiting = (this.askWaiting ?? false) || focusOn;
       else options.onData((focusOn ? FOCUS_ON : "") + ASK_DISPLAY, "display-query");
     };
@@ -265,7 +266,7 @@ export class CoreAttachSession {
         if (this.askWaiting !== null && this.sequence === "ground") {
           const focusOn = this.askWaiting;
           this.askWaiting = null;
-          this.ask(focusOn);
+          this.askDisplay(focusOn);
         }
       },
       onClose: (reason) => this.end(typeof reason?.["exit_code"] === "number" ? reason["exit_code"] : null,
@@ -287,7 +288,7 @@ export class CoreAttachSession {
         this.settle();
         this.report();
         // the viewer's terminal answers through write(), as it answered `hc attach`
-        this.ask(true);
+        this.askDisplay(true);
       } catch (error) {
         // a line that broke under the first writes: the session ends as on any lost line
         console.error(`herdr-core attach for ${options.terminal} failed as it opened: ${error instanceof Error ? error.message : String(error)}`);
@@ -305,7 +306,7 @@ export class CoreAttachSession {
 
   /** hc queues a snapshot and every subsequent byte on one channel. A separate
    * terminal.read followed by the shared stream would have no common byte offset. */
-  observe(view: Pick<CoreAttachOptions, "onData" | "onPaintEnd" | "onExit"> & { onResize(cols: number, rows: number): void }): Pick<CoreAttachSession, "pause" | "resume" | "kill" | "exited"> {
+  observe(view: Pick<CoreAttachOptions, "onData" | "onPaintEnd" | "onExit"> & { onResize(cols: number, rows: number): void }): Pick<CoreAttachSession, "pause" | "resume" | "kill" | "exited" | "askDisplay"> {
     return new CoreAttachSession({
       hc: this.options.hc, terminal: this.options.terminal, cols: this.cols, rows: this.rows,
       observer: view, onData: view.onData, onPaintEnd: view.onPaintEnd, onExit: view.onExit,
@@ -327,7 +328,7 @@ export class CoreAttachSession {
     this.report();
     for (const focused of focus) {
       this.channel?.focus(focused);
-      if (focused) this.ask();
+      if (focused) this.askDisplay();
     }
     if (!rest) return true;
     // a lone cursor key goes in the form the program reads now, whichever the viewer's terminal still believed in

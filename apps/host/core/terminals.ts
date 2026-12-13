@@ -207,14 +207,16 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
       && screens.get(client) === screen && attachment.clients.has(client) && !connectionOf(client).closing;
     let stream: ReturnType<CoreAttachSession["observe"]> | undefined;
     let painting = true;
-    const batch = new AttachBatch((data, read) => {
+    const forward = (data: string, read: Read | null) => {
       if (!current()) return;
-      sendOutput(client, paneId, data, painting ? "replay" : read);
+      sendOutput(client, paneId, data, painting && read !== null ? "replay" : read);
       reconcileOutput(paneId);
-    });
+    };
+    const batch = new AttachBatch(forward);
     const screen = {
       ready: false,
       get exited() { return stream?.exited ?? Promise.resolve(); },
+      askDisplay() { if (screen.ready) stream?.askDisplay(); },
       flow(paused: boolean) { if (paused) stream?.pause(); else stream?.resume(); },
       stop(flush = false) {
         if (flush) batch.end();
@@ -231,8 +233,12 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
         painting = true;
         send(client, { type: "pane-geometry", pane_id: paneId, cols, rows });
       },
-      onData(data) {
-        if (current()) batch.push(data, inputLedger.mark(paneId));
+      onData(data, source) {
+        if (!current()) return;
+        if (source === "display-query") {
+          batch.flush();
+          forward(data, null);
+        } else batch.push(data, inputLedger.mark(paneId));
       },
       onPaintEnd() {
         if (!current()) return;
@@ -241,6 +247,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
         if (current() && attachment.ready && !screen.ready) {
           screen.ready = true;
           send(client, { type: "input-ready", pane_id: paneId });
+          stream?.askDisplay(true);
           inputReady(paneId);
         }
       },
