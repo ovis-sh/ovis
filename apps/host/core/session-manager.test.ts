@@ -66,10 +66,17 @@ it("moves only the original runtime's one-pane tab and leaves an automatic label
   const move = spyOn(herdr, "paneMoveToNewTab").mockResolvedValue({ pane: { ...roster.panes[0]!, pane_id: "new", tab_id: "tab" } });
   try {
     expect(await sessions.moveTab("t", "other")).toEqual({ pane_id: "new", tab_id: "tab" });
-    expect(move).toHaveBeenCalledWith("p", "other", null);
+    expect(move).toHaveBeenCalledWith("p", "other", null, undefined, expect.any(Function));
     raw.mockImplementationOnce(async () => { runtime = "two"; return roster; });
     await expect(sessions.moveTab("t", "other")).rejects.toMatchObject({ code: "connect_failed" });
     expect(move).toHaveBeenCalledTimes(1);
+    move.mockImplementationOnce(async (_pane, _workspace, _label, _socket, guard) => {
+      expect(guard?.()).toBe(true);
+      runtime = "three";
+      expect(guard?.()).toBe(false);
+      return { pane: { ...roster.panes[0]!, pane_id: "stale", tab_id: "stale" } };
+    });
+    await expect(sessions.moveTab("t", "other")).rejects.toMatchObject({ code: "connect_failed" });
   } finally {
     raw.mockRestore();
     move.mockRestore();

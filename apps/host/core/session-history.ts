@@ -218,14 +218,14 @@ export async function resumeHistory(
   if (late()) return resumeTimedOut();
   checkRuntime();
   options.agentResume?.take("claude", sessionId);
-  const created = await tabs.create({ workspaceId, cwd, ...(store.env === null ? {} : { env: store.env }) });
-  const close = () => { checkRuntime(); return tabs.close(created.tab.tab_id); };
+  const created = await tabs.create({ workspaceId, cwd, ...(store.env === null ? {} : { env: store.env }) }, undefined, current);
+  const close = () => { checkRuntime(); return tabs.close(created.tab.tab_id, undefined, current); };
   const abandon = async () => { await close(); return resumeTimedOut(); };
   checkRuntime();
   if (late()) return await abandon();
   const agent = { kind: "claude", args: resume.argv.slice(1) };
-  const launched = await (options.tabs ? options.tabs.start(created.root_pane.pane_id, agent)
-    : controller.launch(created.root_pane.pane_id, agent, undefined, lock));
+  const launched = await (options.tabs ? options.tabs.start(created.root_pane.pane_id, agent, undefined, undefined, { resumeLock: lock, guard: current })
+    : controller.launch(created.root_pane.pane_id, agent, undefined, lock, current));
   checkRuntime();
   if (late()) return await abandon();
   if (launched.agent_started) {

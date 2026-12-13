@@ -4,7 +4,7 @@ import * as launcher from "../panes/agent-launch.ts";
 import { AgentController } from "./agent-controller.ts";
 import { SessionManager } from "./session-manager.ts";
 
-for (const result of ["ready", "unavailable", "replaced"] as const) {
+for (const result of ["ready", "unavailable", "replaced", "queue failed", "replaced while queuing"] as const) {
   it(`binds the first message to its requesting page and the launched process (${result})`, async () => {
     let runtime = "old";
     const sessions = new SessionManager(() => runtime);
@@ -23,20 +23,28 @@ for (const result of ["ready", "unavailable", "replaced"] as const) {
     });
     const ask = { at: (pane: string) => { steps.push(`bound ${pane}`); }, end: () => { steps.push("end"); } };
     try {
-      const answer = await agents.open({ workspaceId: "w" }, { kind: "omo" }, {
+      const opening = agents.open({ workspaceId: "w" }, { kind: "omo" }, {
         text: "message", requester: "page",
         ask: requester => { steps.push(`ask ${requester}`); return ask; },
         queue: async (pane, text, kind, request, pid) => {
           steps.push(`queue ${pane} ${kind} ${pid} ${text}`);
           expect(request).toBe(ask);
+          if (result === "queue failed") throw new herdr.HerdrError("cancelled", "page left");
+          if (result === "replaced while queuing") runtime = "new";
           return { id: "id", state: "held", error: { code: "unattended", message: "page left" }, created_at: "", request_id: 1, text };
         },
       });
-      expect(steps).toEqual(["ask page", "create", "bound p", "launch p omo", ...(result === "ready" ? ["queue p omo 42 message"] : []), "end"]);
+      if (result === "replaced" || result === "replaced while queuing") {
+        await expect(opening).rejects.toMatchObject({ code: "connect_failed" });
+        expect(steps).toEqual(["ask page", "create", "bound p", "launch p omo", ...(result === "replaced" ? [] : ["queue p omo 42 message"]), "end"]);
+        return;
+      }
+      const answer = await opening;
+      expect(steps).toEqual(["ask page", "create", "bound p", "launch p omo", ...(result === "unavailable" ? [] : ["queue p omo 42 message"]), "end"]);
       expect(answer).toMatchObject({ workspace_id: "w", pane_id: "p", agent_started: result !== "unavailable" });
       if (result === "ready") expect(answer.first_message).toEqual({ id: "id", held: "unattended" });
       if (result === "unavailable") expect(answer.first_message).toBeNull();
-      if (result === "replaced") expect(answer.first_message).toMatchObject({ error: { code: "connect_failed" } });
+      if (result === "queue failed") expect(answer.first_message).toMatchObject({ error: { code: "cancelled" } });
     } finally {
       create.mockRestore();
       launch.mockRestore();

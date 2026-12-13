@@ -1912,6 +1912,19 @@ describe("herdr-core adapter, agents", () => {
     await expect(agentStart({ name: "amp-1", kind: "amp", paneId: "t1" }, failed.socket)).rejects.toMatchObject({ code: "agent_start_failed" });
   });
 
+  it("closes the attach without typing when the runtime changes while the launch opens it", async () => {
+    const shell = { pid: 10, name: "bash" };
+    const record = terminal("t1", { pid: 10, argv: ["/bin/bash"], foreground: shell });
+    let current = true;
+    const { socket, cores } = await posix([record], {
+      "terminal.attach": () => { current = false; return { channel: 1, terminal: record }; },
+    });
+    const starting = startAgent(ovisWriter("agent"), { name: "claude-1", kind: "claude", paneId: "t1", timeoutMs: 2_000 }, socket, () => current);
+    await expect(starting).rejects.toMatchObject({ code: "cancelled" });
+    expect(cores[0]!.typed).toEqual([]);
+    expect(cores[0]!.closed).toEqual([1]);
+  });
+
   it("looks at the shell only once the write gate let the start go: a program the lease holder started meanwhile gets no line (r4 H2)", async () => {
     const shell = { pid: 10, name: "bash" };
     const record = terminal("t1", { pid: 10, argv: ["/bin/bash"], foreground: shell });
@@ -2418,6 +2431,30 @@ describe("herdr-core adapter, Ovis's layout document", () => {
     await herdrRpc("tab.create", { workspace_id: "S", ...given }, socket);
     return runs[0]!;
   };
+
+  it.each(["workspace", "tab"])("rechecks the %s create after preparing the terminal environment", async kind => {
+    let current = true;
+    const { socket, cores } = await setup([labeled("t1")], documents().handlers, undefined, undefined, {
+      terminalEnv: async () => { current = false; return {}; },
+    });
+    const created = kind === "workspace" ? workspaceCreate({}, socket, () => current) : tabCreate({ workspaceId: "S" }, socket, () => current);
+    await expect(created).rejects.toMatchObject({ code: "cancelled" });
+    expect(cores.flatMap(core => core.calls.map(call => call.method))).not.toContain("terminal.run");
+  });
+
+  it.each(["close", "move"])("rechecks a %s after looking up the layout in hc", async operation => {
+    let current = true;
+    const { socket, cores } = await setup([], {
+      ...documents().handlers,
+      "terminal.list": () => {
+        current = false;
+        return { terminals: [labeled("t1"), labeled("t2", "elsewhere", "other")], hidden_finished: 0 };
+      },
+    });
+    const writing = operation === "close" ? tabClose("T", socket, () => current) : paneMoveToNewTab("t1", "elsewhere", null, socket, () => current);
+    await expect(writing).rejects.toMatchObject({ code: "cancelled" });
+    expect(cores.flatMap(core => core.calls.filter(call => ["terminal.kill", "terminal.rm", "terminal.label"].includes(call.method)))).toEqual([]);
+  });
 
   it("starts a new tab in the folder its caller gives, also when the space's first pane's folder is gone", async () => {
     expect((await tabRun("/nonexistent/removed-worktree", { cwd: "/nonexistent/given" }))["cwd"]).toBe("/nonexistent/given");

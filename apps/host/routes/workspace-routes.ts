@@ -335,10 +335,11 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     // and agent.start after it can take a minute more.
     if (creating) bunServer.timeout(request, agent ? 150 : 75);
     try {
+      const current = sessions.captureLifetime();
       const asked = payload.workspace_id;
       const from = (workspaceId: string) => creating
-        ? worktreeCreate({ workspaceId, branch: branch as string, base, label, path, ...(expected ? { expected } : {}) })
-        : worktreeOpen({ workspaceId, path, branch, label });
+        ? worktreeCreate({ workspaceId, branch: branch as string, base, label, path, ...(expected ? { expected } : {}) }, undefined, current)
+        : worktreeOpen({ workspaceId, path, branch, label }, undefined, current);
       // herdr starts a worktree only from the workspace on the repository's main checkout. Asked
       // from a workspace on another checkout (herdr does not mark one it did not open as a
       // worktree, so the row offers the action), the call goes to that workspace when it is open.
@@ -348,7 +349,9 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
         if (!parent || parent === asked) throw error;
         return from(parent);
       });
-      const launched = agent ? await agents.launch(opened.root_pane.pane_id, agent as AgentLaunch) : {};
+      if (!current()) throw new HerdrError("connect_failed", "herdr changed while opening the worktree");
+      const launched = agent ? await agents.launch(opened.root_pane.pane_id, agent as AgentLaunch, undefined, undefined, current) : {};
+      if (!current()) throw new HerdrError("connect_failed", "herdr changed while starting the agent");
       broadcastAll({ type: "session-changed" });
       return jsonResponse({
         workspace_id: opened.workspace.workspace_id,

@@ -104,8 +104,8 @@ export class AgentController {
     return agentRename(paneId, name);
   }
 
-  launch(paneId: string, agent: AgentLaunch, launched?: (pid: number) => void, resumeLock?: ResumeLock) {
-    return agentLaunch(paneId, agent, launched, this.shellAgents, resumeLock ? { resumeLock } : {});
+  launch(paneId: string, agent: AgentLaunch, launched?: (pid: number) => void, resumeLock?: ResumeLock, current = this.sessions.captureLifetime()) {
+    return agentLaunch(paneId, agent, launched, this.shellAgents, { guard: current, ...(resumeLock && { resumeLock }) });
   }
 
   /** Track the requesting page before making the pane. The launch may take a minute and the page can leave meanwhile. */
@@ -113,26 +113,30 @@ export class AgentController {
     const asked = agent && first ? first.ask(first.requester) : null;
     try {
       const current = this.sessions.captureLifetime();
-      const created = await this.sessions.create(target);
+      const checkRuntime = () => { if (!current()) throw new HerdrError("connect_failed", "herdr changed while opening the pane"); };
+      const created = await this.sessions.create(target, current);
+      checkRuntime();
       if (!agent) return { ...created, agent_started: false };
       const paneId = created.pane_id;
       asked?.at(paneId);
       let pid: number | null = null;
-      const launched = await this.launch(paneId, agent, value => { pid = value; });
+      const launched = await this.launch(paneId, agent, value => { pid = value; }, undefined, current);
+      checkRuntime();
       if (!first || !asked) return { ...created, ...launched };
       if (!launched.agent_started) return { ...created, ...launched, first_message: null };
       // The first send uses the same pending path and process binding as later messages.
+      let receipt: WorkspaceCreated["first_message"];
       try {
-        if (!current()) throw new HerdrError("connect_failed", "herdr changed while starting the agent");
         const message = await first.queue(paneId, first.text, agent.kind, asked, pid);
-        const receipt = { id: message.id, ...(message.state === "held" && message.error ? { held: message.error.code } : {}) };
-        return { ...created, ...launched, first_message: receipt };
+        receipt = { id: message.id, ...(message.state === "held" && message.error ? { held: message.error.code } : {}) };
       } catch (error) {
         console.warn(`first message for ${paneId} not queued: ${error instanceof Error ? error.message : String(error)}`);
         const own = error instanceof HerdrError ? undefined : (error as { code?: unknown } | null)?.code;
         const fault = typeof own === "string" ? { code: own, message: error instanceof Error ? error.message : String(error) } : requestFault(error, "first_message_not_queued");
-        return { ...created, ...launched, first_message: { error: fault } };
+        receipt = { error: fault };
       }
+      checkRuntime();
+      return { ...created, ...launched, first_message: receipt };
     } finally {
       asked?.end();
     }

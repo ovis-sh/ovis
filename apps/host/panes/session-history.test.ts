@@ -1694,8 +1694,20 @@ describe("GET /api/sessions/history", () => {
       const base = { stores: { home, env: {} }, snapshot: async () => snapshot(), paneProcesses: shell, table, launchSource: launchAbsent, launchCheckMs: 0 };
       const listed = await (await handleSessionHistoryRequest(...request("workspace_id=w1&agent=claude&pane_id=p1"), { agents, readOnly: false, ...base })).json() as ClaudeListing;
       const closed: string[] = [];
-      const [status, json] = await answer(await resume({ workspace_id: "w1", pane_id: "p1", agent: "claude", session_id: ID(1), store_key: listed.sessions[0]!.resume!.source!.store_key }, { ...base, tabs: fakeTabs(closed) }));
+      const fake = fakeTabs(closed);
+      const checks: Array<(() => boolean) | undefined> = [];
+      const [status, json] = await answer(await resume({ workspace_id: "w1", pane_id: "p1", agent: "claude", session_id: ID(1), store_key: listed.sessions[0]!.resume!.source!.store_key }, {
+        ...base,
+        tabs: {
+          create: (_target, _socket, guard) => { checks.push(guard); return fake.create(); },
+          start: (_pane, _agent, _launched, _locator, options) => { checks.push(options?.guard); return fake.start(); },
+          close: (id, _socket, guard) => { checks.push(guard); return fake.close(id); },
+        },
+      }));
       expect([status, json.error?.code, closed]).toEqual([409, "launch_store_unknown", ["t-new"]]);
+      expect(checks).toHaveLength(3);
+      expect(new Set(checks).size).toBe(1);
+      expect(checks[0]?.()).toBe(true);
     });
 
     it("holds a resume's request open past the server's first idle window, through its start and store check", async () => {

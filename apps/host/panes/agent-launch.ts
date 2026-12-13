@@ -2,7 +2,6 @@ import { freeAgentName } from "./agent-name.ts";
 import { launchedAgents } from "./launched-agents.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
 import { shellAgentExecutable, startShellAgent, type ShellAgentLocator } from "../agents/shell-agents.ts";
-export { dshEffortArgs } from "../agents/dsh/dsh-launch.ts";
 import { HerdrError, paneGet, sessionSnapshot } from "../herdr/client.ts";
 import { ovisWriter } from "../terminal/input-ledger.ts";
 import { inputController } from "../terminal/input-controller.ts";
@@ -50,7 +49,7 @@ export function readAgentAliases(read: (kind: string) => Promise<string | null>)
  * `socket`: the herdr every call of this launch goes to, in place of the one the server serves (a reopen bound to the herdr
  * it checked, runtime-move-reopen.ts); a shell-started agent, whose start cannot name a socket, is refused there.
  */
-export async function agentLaunch(paneId: string, agent: AgentPayload, launched?: (pid: number) => void, locator?: ShellAgentLocator, options: { platform?: string; settingsDir?: string; home?: string; resumeLock?: ResumeLock; socket?: string } = {}): Promise<{ agent_started: true } | { agent_started: false; error: { code: string; message: string } }> {
+export async function agentLaunch(paneId: string, agent: AgentPayload, launched?: (pid: number) => void, locator?: ShellAgentLocator, options: { platform?: string; settingsDir?: string; home?: string; resumeLock?: ResumeLock; socket?: string; guard?: () => boolean } = {}): Promise<{ agent_started: true } | { agent_started: false; error: { code: string; message: string } }> {
   const kind = agent.kind as string;
   const { launch } = agentDriver(kind);
   let launcher: { program: string; abandon(): void } | undefined;
@@ -63,7 +62,9 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
     // another machine of the core: its path would be this PC's, and its start is never seen there (no pids)
     if (shell && hcMachine() !== null) return { agent_started: false, error: { code: "other_machine", message: `${kind} starts only on the PC that runs Ovis` } };
     if (shell && !coreCmd && options.socket !== undefined) return { agent_started: false, error: { code: "agent_pane_unsupported", message: `${kind} starts only in the herdr this server serves` } };
-    const { socket } = options;
+    const { socket, guard } = options;
+    const checkRuntime = () => { if (guard && !guard()) throw new HerdrError("cancelled", "herdr changed before the agent could start"); };
+    checkRuntime();
     const session = storedSessionOfLaunch(kind, plain ?? []);
     const resume = session && !options.resumeLock?.matches(kind, session) ? await beginPersonResume(kind, session, () => sessionSnapshot(socket)) : null;
     if (resume && "error" in resume) return resume;
@@ -78,14 +79,17 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
     if (approvals !== null && approvals.hub.handles(kind) && hcMachine() === null) {
       const probe = await approvals.probe(kind);
       const cmdPath = capabilities().launcher && (options.platform ?? process.platform) !== "win32" ? probe?.executable : null;
-      args = approvals.hub.launchArgs(kind, paneId, plain, !mod || cmdPath ? probe?.version ?? null : null, await paneCwd());
+      const cwd = await paneCwd();
+      checkRuntime();
+      args = approvals.hub.launchArgs(kind, paneId, plain, !mod || cmdPath ? probe?.version ?? null : null, cwd);
       if (mod && cmdPath) launcher = mod(approvals.hub, paneId, cmdPath, args, plain);
     }
     if (shell && !coreCmd) {
-      const shellOptions = locator ? { locator } : {};
+      checkRuntime();
+      const shellOptions = { ...(locator && { locator }), guard };
       const start = (params: string[] | undefined) => startShellAgent(kind, paneId, params, shellOptions);
       const pid = launch.start && args !== undefined ? await launch.start(args, options.home ?? userHome(), start) : await start(args);
-      if (pid !== null) launched?.(pid);
+      if (pid !== null && (!guard || guard())) launched?.(pid);
     }
     else {
       const given = typeof agent.name === "string" && agent.name.length > 0 ? agent.name : null;
@@ -95,7 +99,9 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
       // expands as an alias; herdr types the name as it is. Without the Codex launcher, which starts `codex` by name.
       const aliased = launcher === undefined && coreCmdProgram === null && capabilities().launcher && hcMachine() === null ? await aliasOf(kind) : null;
       if (!launch.shell && launch.program && aliased === null && approvals?.codex && capabilities().launcher && hcMachine() === null && (options.platform ?? process.platform) !== "win32") {
-        launcher = launch.program(approvals.codex, paneId, startArgs, (await approvals.probe(kind))?.version ?? null);
+        const version = (await approvals.probe(kind))?.version ?? null;
+        checkRuntime();
+        launcher = launch.program(approvals.codex, paneId, startArgs, version);
       }
       // a Command Code started with the Ovis mod runs through its launcher (cmdLauncher) above
       const executable = launcher?.program ?? coreCmdProgram ?? undefined;
@@ -104,6 +110,7 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
       // yet (`agent_pane_busy`, herdr 0.9.3), which a pane made a moment ago can be.
       const shellDeadline = Date.now() + 10_000;
       for (let attempt = 1; ; ) {
+        checkRuntime();
         try {
           await inputController.startAgent(ovisWriter("agent"), {
             name: given ?? freeAgentName(kind, (await sessionSnapshot(socket)).agents.map((running) => running.name)),
@@ -113,7 +120,7 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
             ...(executable === undefined ? {} : { program: executable }),
             ...(aliased === null ? {} : { agentProgram: aliased }),
             timeoutMs: 60_000,
-          }, socket);
+          }, socket, guard);
           break;
         } catch (error) {
           if (!(error instanceof HerdrError)) throw error;
@@ -126,7 +133,8 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
         }
       }
     }
-    launchedAgents.launched(paneId, kind);
+    // A confirmed start belongs to the old runtime even if its pane ID has since been reused.
+    if (!guard || guard()) launchedAgents.launched(paneId, kind);
     return { agent_started: true };
   } catch (error) {
     // a launcher that never ran: its folder goes, and Ovis stops waiting for its server

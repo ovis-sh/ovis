@@ -115,23 +115,22 @@ export class SessionManager {
   }
 
   /** Never carry a newly created pane or a pending move over to a replacement runtime. */
-  async create({ workspaceId, ...options }: NewPane) {
-    const current = this.captureLifetime();
-    const created = workspaceId === undefined ? await workspaceCreate(options) : await tabCreate({ ...options, workspaceId });
-    if (!current()) throw new HerdrError("connect_failed", "herdr changed while creating the pane");
+  async create({ workspaceId, ...options }: NewPane, current = this.captureLifetime()) {
+    const created = workspaceId === undefined ? await workspaceCreate(options, undefined, current) : await tabCreate({ ...options, workspaceId }, undefined, current);
+    if (!current()) throw new HerdrError("connect_failed", "The previous herdr created a pane, but its IDs are no longer current");
     return { workspace_id: created.tab.workspace_id, pane_id: created.root_pane.pane_id };
   }
 
   /** A workspace close has no per-pane exit. The collector announces pane and tab closures itself. */
   async close(target: { paneId: string } | { tabId: string } | { workspaceId: string; group: boolean; changed: () => void }): Promise<void> {
+    const current = this.captureLifetime();
     if ("workspaceId" in target) {
-      await workspaceClose(target.workspaceId, undefined, target.group);
+      await workspaceClose(target.workspaceId, undefined, target.group, current);
       target.changed();
     } else if ("tabId" in target) {
-      await tabClose(target.tabId);
+      await tabClose(target.tabId, undefined, current);
     } else {
-      const current = this.captureLifetime();
-      await paneClose(target.paneId);
+      await paneClose(target.paneId, undefined, current);
       if (current()) forgetPaneTranscriptState(target.paneId);
     }
   }
@@ -139,6 +138,7 @@ export class SessionManager {
   async moveTab(tabId: string, workspaceId: string) {
     const current = this.captureLifetime();
     const snapshot = await sessionSnapshot();
+    if (!current()) throw new HerdrError("connect_failed", "herdr changed while moving the tab");
     const tab = snapshot.tabs.find((candidate) => candidate.tab_id === tabId);
     if (!tab) return "tab_not_found";
     if (tab.workspace_id === workspaceId) return "same_workspace";
@@ -148,8 +148,8 @@ export class SessionManager {
     const place = snapshot.tabs.filter((candidate) => candidate.workspace_id === tab.workspace_id).indexOf(tab) + 1;
     const named = tab.label.trim();
     const label = named === "" || named === String(place) ? null : named;
-    if (!current()) throw new HerdrError("connect_failed", "herdr changed while moving the tab");
-    const moved = await paneMoveToNewTab(panes[0].pane_id, workspaceId, label);
+    const moved = await paneMoveToNewTab(panes[0].pane_id, workspaceId, label, undefined, current);
+    if (!current()) throw new HerdrError("connect_failed", "The previous herdr moved the tab, but its IDs are no longer current");
     return { pane_id: moved.pane.pane_id, tab_id: moved.pane.tab_id };
   }
 }

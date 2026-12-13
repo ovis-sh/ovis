@@ -163,10 +163,11 @@ const processInfo = (paneId: string) => paneProcessInfo(paneId).catch(() => null
  * `locator` `/api/agents` asked, so the offer and the start agree whatever the pane shell's
  * PATH says.
  */
-export async function startShellAgent(kind: string, paneId: string, args: string[] = [], options: { command?: string; timeoutMs?: number; locator?: ShellAgentLocator; env?: Record<string, string> } = {}): Promise<number | null> {
+export async function startShellAgent(kind: string, paneId: string, args: string[] = [], options: { command?: string; timeoutMs?: number; locator?: ShellAgentLocator; env?: Record<string, string>; guard?: (() => boolean) | undefined } = {}): Promise<number | null> {
   const { launch } = agentDriver(kind);
   if (!launch.shell) throw new Error(`${kind} is not a shell-started agent`);
   const isProcess = launch.process;
+  const { guard } = options;
   const windows = process.platform === "win32";
   if (options.command !== undefined || !windows) {
     let command = options.command;
@@ -193,7 +194,7 @@ export async function startShellAgent(kind: string, paneId: string, args: string
       return undefined;
     // ended by the Enter a person presses (CR), as the herdr-core adapter's own start line is: herdr-core reads a line
     // typed without it as a person's unsent draft, and holds every send behind it for up to a minute (`draft_wait`)
-    }, () => inputController.sendText(ovisWriter("agent"), paneId, `${[...env, command, ...args.map(quote)].join(" ")}\r`));
+    }, () => inputController.sendText(ovisWriter("agent"), paneId, `${[...env, command, ...args.map(quote)].join(" ")}\r`, { guard }));
   } else {
     const executable = await (options.locator ?? servicePathOnly).executable(kind);
     if (!executable) throw new Error(`${kind} is not on this server's PATH`);
@@ -202,13 +203,14 @@ export async function startShellAgent(kind: string, paneId: string, args: string
       shell = paneShell((await processInfo(paneId))?.foreground_processes?.[0]?.argv?.[0] ?? "powershell.exe");
       return undefined;
     }, async () => {
-      await inputController.sendText(ovisWriter("agent"), paneId, shellCommandLine(shell!, executable, args));
-      await inputController.sendKeys(ovisWriter("agent"), paneId, ["Enter"]);
+      await inputController.sendText(ovisWriter("agent"), paneId, shellCommandLine(shell!, executable, args), { guard });
+      await inputController.sendKeys(ovisWriter("agent"), paneId, ["Enter"], { guard });
     });
   }
   const deadline = Date.now() + (options.timeoutMs ?? 60_000);
   while (Date.now() < deadline) {
     const info = await processInfo(paneId);
+    if (guard && !guard()) throw new HerdrError("socket_error", "herdr changed after the launch command was sent");
     const started = info?.foreground_processes?.find((entry) => launch.foreground?.(entry) ?? isProcess(entry.argv ?? []));
     if (started) return started.pid;
     const shellPid = info?.shell_pid;
