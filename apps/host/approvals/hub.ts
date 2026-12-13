@@ -935,14 +935,18 @@ export class ApprovalHub {
   }
 
   /** Keep the request cancellable by stop, timeout or a new card while verification waits. */
-  private deliver(held: Pending, dialog: ApprovalDialog, response: ApprovalDecision | QuestionAnswer): boolean | Promise<boolean> {
+  private deliver(paneId: string, held: Pending, dialog: ApprovalDialog, response: ApprovalDecision | QuestionAnswer,
+    confirm?: () => Promise<boolean>): boolean | Promise<boolean> {
     const send = () => typeof response === "string" ? held.settle(response) : held.settle("allow", response);
-    if (!held.verify) return send();
-    return held.verify().then(verified => {
-      const launch = held.launch;
-      if (verified && launch && launch.adapter.generation?.(launch.paneId) === launch.selection?.key
-        && this.bound(launch.paneId, dialog, idOf(held)) === held
-        && (!held.question || this.onlyOpen(launch.paneId, dialog, idOf(held)))) {
+    if (!held.verify && !confirm) return send();
+    const launch = held.launch;
+    const requests = this.pending.get(paneId);
+    const verify = async () => (!held.verify || await held.verify()) && (!confirm || await confirm());
+    return verify().catch(() => false).then(verified => {
+      if (verified && this.pending.get(paneId) === requests
+        && (!held.verify || (launch?.selection && launch.adapter.generation?.(paneId) === launch.selection.key))
+        && this.bound(paneId, dialog, idOf(held)) === held
+        && (!held.question || this.onlyOpen(paneId, dialog, idOf(held)))) {
         return send();
       }
       held.settle(null);
@@ -951,10 +955,10 @@ export class ApprovalHub {
   }
 
   /** Answers the request a card built on `id` showed. False when that request is no longer bound to the card, or asks a question. */
-  answer(paneId: string, dialog: ApprovalDialog, id: string, decision: ApprovalDecision): boolean | Promise<boolean> {
+  answer(paneId: string, dialog: ApprovalDialog, id: string, decision: ApprovalDecision, confirm?: () => Promise<boolean>): boolean | Promise<boolean> {
     const held = this.bound(paneId, dialog, id);
     if (held === null || held.question !== undefined) return false;
-    return this.deliver(held, dialog, decision);
+    return this.deliver(paneId, held, dialog, decision, confirm);
   }
 
   /**
@@ -962,10 +966,10 @@ export class ApprovalHub {
    * as the agent's own dialog would. False when that request is no longer bound to the card, is not the one request
    * the dialog leaves open, or asks no question.
    */
-  answerQuestion(paneId: string, dialog: ApprovalDialog, id: string, answer: string): boolean | Promise<boolean> {
+  answerQuestion(paneId: string, dialog: ApprovalDialog, id: string, answer: string, confirm?: () => Promise<boolean>): boolean | Promise<boolean> {
     const held = this.bound(paneId, dialog, id);
     if (held?.question === undefined || held.input === undefined || !this.onlyOpen(paneId, dialog, id)) return false;
-    return this.deliver(held, dialog, { input: held.input, answers: { [held.question.text]: answer } });
+    return this.deliver(paneId, held, dialog, { input: held.input, answers: { [held.question.text]: answer } }, confirm);
   }
 
   /**

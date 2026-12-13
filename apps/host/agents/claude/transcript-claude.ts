@@ -91,14 +91,7 @@ export async function claudePanePid(pane: HerdrPane): Promise<number | null> {
   return processes.length === 1 ? processes[0]!.pid : null;
 }
 
-/**
- * Claude's transcript: Herdr's hook, or a unique live Claude's native PID record, in the config dir
- * of the pane's Claude process (a launcher can give each environment its own CLAUDE_CONFIG_DIR). A
- * `claude attach <id|name>` keeps no PID record: only the state of the job it opened, found as Claude
- * finds it, names the session it shows, never the hook's.
- */
-export async function claudeTranscriptPath(paneId: string, cwds: readonly (string | null | undefined)[], onProcess?: (pid: number, attach: boolean) => void, known?: KnownProcesses, proofs?: Map<string, string>): Promise<string> {
-  const observe = observeClaude(paneId);
+async function transcriptSource(paneId: string, known?: KnownProcesses, onProcess?: (pid: number, attach: boolean) => void) {
   const agent = await agentGet(paneId);
   let session: string | null | undefined = agent.agent_session?.value;
   const home = userHome();
@@ -135,7 +128,6 @@ export async function claudeTranscriptPath(paneId: string, cwds: readonly (strin
   const live = attach === null && only
     ? await (reported ? claudeProcessSession(home, only.pid, configDir).catch(() => null) : claudeProcessSession(home, only.pid, configDir))
     : null;
-  if (only) observe(only.pid, attach === null ? live : attach.session);
   if (attach !== null) {
     // only the job's state names what the attach shows: a session an earlier Claude in this pane
     // reported through the hook can still be herdr's, and a job with none (a shell command) keeps the terminal
@@ -143,6 +135,22 @@ export async function claudeTranscriptPath(paneId: string, cwds: readonly (strin
   } else if (!reported) {
     session = live;
   }
+  return { home, session, live, configDir, projectName, pid: only?.pid, foreground: attach === null ? live : attach.session };
+}
+
+/**
+ * Claude's transcript: Herdr's hook, or a unique live Claude's native PID record, in the config dir
+ * of the pane's Claude process (a launcher can give each environment its own CLAUDE_CONFIG_DIR). A
+ * `claude attach <id|name>` keeps no PID record: only the state of the job it opened, found as Claude
+ * finds it, names the session it shows, never the hook's.
+ */
+export async function claudeTranscriptPath(paneId: string, cwds: readonly (string | null | undefined)[], onProcess?: (pid: number, attach: boolean) => void, known?: KnownProcesses, proofs?: Map<string, string>): Promise<string> {
+  const observe = observeClaude(paneId);
+  const { home, session, live, configDir, projectName, pid, foreground } = await transcriptSource(paneId, known, onProcess).catch(error => {
+    observe(undefined, null);
+    throw error;
+  });
+  observe(pid, foreground);
   if (typeof session !== "string" || !SESSION_ID.test(session)) throw new ConversationUnavailable("no_session_id");
   const path = await claudeTranscriptFile(home, session, cwds, configDir, { selected: live }, proofs, projectName);
   // Claude writes the file with its first message: until then the session it reports holds nothing

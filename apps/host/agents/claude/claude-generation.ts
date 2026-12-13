@@ -6,27 +6,24 @@ export interface ClaudeChoice {
   readonly selection: string;
 }
 
-// Empty is an observation too. Versioning the slot distinguishes A → B → A and empty → B → empty.
-const observations = new Map<string, { version: number; choice: ClaudeChoice | null }>();
+const observations = new Map<string, { reads: number; since: number; choice: ClaudeChoice | null }>();
 
 export function observeClaude(paneId: string) {
-  const slot = observations.get(paneId) ?? { version: 0, choice: null };
+  const slot = observations.get(paneId) ?? { reads: 0, since: 0, choice: null };
   observations.set(paneId, slot);
-  const started = slot.version;
+  const started = slot.reads;
   return (pid: number | undefined, value: string | null): ClaudeChoice | null => {
     const current = slot.choice;
-    const same = current !== null && current.pid === pid && current.value === value;
-    // Concurrent reads may discover the same single transition, never a later visit to it.
-    if (observations.get(paneId) !== slot || (started !== slot.version && !(same && started + 1 === slot.version))) {
+    const same = current === null ? pid === undefined || !value : current.pid === pid && current.value === value;
+    const uninterrupted = started === slot.reads || (same && slot.since <= started + 1);
+    if (observations.get(paneId) !== slot || !uninterrupted) {
       throw new HerdrError("cancelled", "Claude selection changed during the foreground read");
     }
+    slot.reads++;
     if (same) return current;
-    const choice = pid !== undefined && value ? { pid, value, selection: crypto.randomUUID() } : null;
-    if (choice !== current) {
-      slot.version++;
-      slot.choice = choice;
-    }
-    return choice;
+    slot.since = slot.reads;
+    slot.choice = pid !== undefined && value ? { pid, value, selection: crypto.randomUUID() } : null;
+    return slot.choice;
   };
 }
 
