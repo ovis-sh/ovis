@@ -102,6 +102,7 @@ export async function claudeTranscriptPath(paneId: string, cwds: readonly (strin
   const facts: KnownProcesses = known !== undefined ? known
     : await paneProcessInfo(paneId).then((info) => info ?? null, () => null);
   const processes = await claudeProcesses(paneId, facts);
+  if (processes.length > 1) throw new ConversationUnavailable("no_session_id");
   const only = processes.length === 1 ? processes[0] : undefined;
   let processDir: string | null = null;
   // the folder under projects/ the process's CLAUDE_CODE_PROJECT_DIR_NAME names, read with its store
@@ -139,9 +140,9 @@ export async function claudeTranscriptPath(paneId: string, cwds: readonly (strin
     session = live;
   }
   if (typeof session !== "string" || !SESSION_ID.test(session)) throw new ConversationUnavailable("no_session_id");
-  const path = await claudeTranscriptFile(home, session, cwds, configDir, live, proofs, projectName);
+  const path = await claudeTranscriptFile(home, session, cwds, configDir, { selected: live }, proofs, projectName);
   // Claude writes the file with its first message: until then the session it reports holds nothing
-  if (!path) throw new ConversationNotStarted(session, "claude-transcript");
+  if (!path) throw new ConversationNotStarted(live ?? session, "claude-transcript");
   return path;
 }
 

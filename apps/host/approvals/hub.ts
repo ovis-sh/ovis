@@ -38,6 +38,7 @@ import { COMPILED, projectSafeCommand, ROOT } from "../platform/entries.ts";
 import { readProcessBirth } from "../platform/process-owner.ts";
 import { processAlive, processStartIdentity } from "../platform/process-start.ts";
 import { isNonce, isPid, keyDigest, LINE_MAX, lineObject, seal, unseal } from "./relay.ts";
+import { admitHook } from "./hook-selection.ts";
 
 export type ApprovalDecision = "allow" | "deny";
 
@@ -131,6 +132,8 @@ export interface HeldApproval extends ApprovalRequest {
 
 /** What an agent's adapter fills in. Every method may refuse (null): the request is then the terminal's. */
 export interface ApprovalAdapter {
+  /** A verified foreground conversation for a sealed hook, or null to leave it to the terminal. */
+  selection?(paneId: string, pid: number, event: unknown): Promise<string | null>;
   /** the agent kind it serves, as herdr names it */
   readonly kind: string;
   /** its hook only tells (turns, the session) and never answers an approval: Copilot's */
@@ -177,6 +180,7 @@ export interface ApprovalAdapter {
 }
 
 interface Launch {
+  selection?: { readonly key: string };
   key: string;
   paneId: string;
   adapter: ApprovalAdapter;
@@ -731,6 +735,21 @@ export class ApprovalHub {
       if (socket.destroyed) return;
       socket.end(`${JSON.stringify({ sealed: seal(launch.key, "answer", nonce, launch.adapter.toAnswer(decision, answered)) })}\n`);
     };
+    void admitHook(launch, { pid, event: parsed }, {
+      current: () => !socket.destroyed && this.launches.get(keyDigest(launch.key)) === launch,
+      retire: () => {
+        this.modes.delete(launch.paneId);
+        for (const entry of this.pending.get(launch.paneId) ?? []) if (entry.launch === launch) entry.settle(null);
+      },
+      reply,
+      accept: checked => this.single({ socket, launch, nonce, pid, parsed }, checked),
+    }).catch(() => socket.destroy());
+    return null;
+  }
+
+  private single({ socket, launch, nonce, pid, parsed }: {
+    socket: Socket; launch: Launch; nonce: string; pid: number | undefined; parsed: unknown;
+  }, reply: Pending["settle"]): null {
     const mode = launch.adapter.mode?.(parsed) ?? null;
     if (mode !== null) this.modes.set(launch.paneId, mode);
     const session = launch.adapter.session?.(parsed) ?? null;
