@@ -553,7 +553,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       let left = false;
       for (;;) {
         // a table that could not be read answers neither way
-        const record = await terminal(paneId);
+        const record = await withJob(await terminal(paneId));
         const programs = await running(record, Math.max(500, deadline - Date.now()));
         if (programs?.length) {
           const installedHermes = kind === "hermes" && platform !== "win32" && isHermesInstalledLauncher(record.foreground?.argv ?? []);

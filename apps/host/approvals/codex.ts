@@ -63,6 +63,7 @@ export class Connection {
    */
   private thread: string | null = null;
   private selected: CodexSelection | null = null;
+  private initialThread: string | null = null;
 
   selection(): CodexSelection | null {
     return !this.ready || this.closed || this.following || this.thread === null || this.subagents.has(this.thread)
@@ -398,6 +399,22 @@ export class Connection {
     const ids = isObject(loaded["result"]) && Array.isArray(loaded["result"]["data"]) ? loaded["result"]["data"] : [];
     for (const id of ids) if (typeof id === "string") void this.subscribe(id).catch(() => this.close());
     this.ready = true;
+    if (ids.length === 1 && typeof ids[0] === "string" && !this.selected) this.initialThread = ids[0];
+  }
+
+  /** The shell TUI may have loaded its first thread before the Host connected.
+   * Only the matching foreground job may promote this initial observation. */
+  confirmForeground(): void {
+    const id = this.initialThread;
+    this.initialThread = null;
+    if (!id || this.selected || this.following || this.closed) return;
+    void this.conversations().then(threads => {
+      if (this.closed || this.selected || this.following || threads === "unknown" || threads.length !== 1) return;
+      const only = threads[0]!;
+      if (only.threadId !== id || (this.thread !== null && this.thread !== id)) return;
+      this.own(id, true);
+      if (this.runs === null) this.threadRuns(only.running);
+    }).catch(() => this.close());
   }
 
   /**
@@ -442,7 +459,7 @@ export class Connection {
   observe(threadId: string): void {
     if (!this.ready || this.following?.threadId === threadId) return;
     this.following = null;
-    if (this.thread === threadId || this.subagents.has(threadId)) return;
+    if ((this.thread === threadId && this.selected) || this.subagents.has(threadId)) return;
     const following = { threadId };
     this.following = following;
     void this.within("thread/loaded/list", {}).then(async (answer) => {

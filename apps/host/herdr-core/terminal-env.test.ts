@@ -136,10 +136,10 @@ for (const shell of ["bash", "zsh"] as const) {
   const test = it.skipIf(win || !Bun.which(shell));
   test(`an opted-in ${shell} starts bare Codex on a private server and keeps its status`, async () => {
     const { runs, output } = await codexShell(shell, 'codex\necho "result=$?"');
-    const socket = runs[1]?.at(-1);
+    const socket = runs[1]?.at(-1) ?? "";
     expect(runs).toEqual([["--version"], ["app-server", "--listen", socket], ["--remote", socket]]);
     expect(socket).toMatch(/^unix:\/\/\/.*\/ovis-codex-[a-zA-Z0-9]+\/codex\.sock$/);
-    expect(existsSync(join(socket!.slice(7), ".."))).toBe(false);
+    expect(existsSync(join(socket.slice(7), ".."))).toBe(false);
     expect(output).toContain("result=7");
   });
 

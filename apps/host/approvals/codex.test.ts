@@ -10,6 +10,7 @@ import { onServedStatus, servedQuestions, servedStatus, servedSelection, servedT
 import { codexAnswer, codexCard, codexDecision, launcherScript, privateChain, privateFolder, serverArgs, serverSocket, shellScript, supportsCodexServer } from "./codex-server-wire.ts";
 import * as wire from "./codex-server-wire.ts";
 import { CodexServers } from "./codex-servers.ts";
+import { prepareCodexShellLaunch } from "./codex-shell.ts";
 import * as rollout from "../agents/codex/codex.ts";
 import { ConversationMonitor } from "../panes/conversation-monitor.ts";
 import { paneConversation } from "../panes/conversation.ts";
@@ -578,6 +579,41 @@ describe("Ovis on the pane's Codex server", () => {
     codex.send({ method: "thread/status/changed", params: { threadId: id, status: { type: "active", activeFlags: [] } } });
     await codex.next((message) => message["method"] === "thread/resume" && (message["params"] as Message)["threadId"] === id);
   }
+
+  it("only reports the selection to the exact pane, foreground PID and private Codex TUI", async () => {
+    const { servers, program, codex } = launched();
+    await running(codex);
+    const argv = ["codex", "--remote", `unix://${dirname(program)}/codex.sock`];
+    expect(servers.foreground("w1:p1", 11, argv)).toMatchObject({ agent: "codex", source: "ovis:codex", value: "t1", selection: expect.any(String) });
+    expect(servers.foreground("w1:p1", 12, argv)).toBeNull();
+    expect(servers.foreground("other", 11, argv)).toBeNull();
+    expect(servers.foreground("w1:p1", 11, ["echo", ...argv])).toBeNull();
+    expect(servers.foreground("w1:p1", 11, ["codex", "--", ...argv])).toBeNull();
+  });
+
+  it("adopts a marked shell launch once, refusing a second pane on the same socket", async () => {
+    const enabled = process.env["OVIS_CODEX_SHELL"];
+    const { servers } = launched();
+    const program = prepareCodexShellLaunch([], "0.177.3", root())!;
+    const argv = ["codex", "--remote", `unix://${dirname(program)}/codex.sock`];
+    const codex = codexServer(program);
+    try {
+      process.env["OVIS_CODEX_SHELL"] = "0";
+      expect(servers.foreground("other", 12, argv)).toBeNull();
+      expect(servers.launchedHere("other")).toBe(false);
+      process.env["OVIS_CODEX_SHELL"] = "1";
+      expect(servers.foreground("other", 12, argv)).toBeNull();
+      await running(codex, "shell-thread");
+      const selection = servers.foreground("other", 12, argv);
+      expect(selection).toMatchObject({ source: "ovis:codex", value: "shell-thread" });
+      expect(servers.foreground("other", 12, argv)).toEqual(selection);
+      expect(servers.foreground("third", 13, argv)).toBeNull();
+      expect(servers.launchedHere("third")).toBe(false);
+    } finally {
+      if (enabled === undefined) delete process.env["OVIS_CODEX_SHELL"];
+      else process.env["OVIS_CODEX_SHELL"] = enabled;
+    }
+  });
 
   it("retires the old approval even if the same Codex thread returns before the next snapshot", async () => {
     const { hub, codex, held } = launched();
