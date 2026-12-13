@@ -11,15 +11,15 @@ Web, desktop and mobile UI       ovis sdk, ovis mcp       Scripts
           └──────────────────────────────┴───────────────────┘
                        Ovis SDK · HTTP and OvisChannel
                                       │
-                           Ovis Host on the entry PC
+                           Ovis host on the entry PC
                         permissions and machine routing
                                       │
-                         Host on the selected PC
+                           Host on the selected PC
                          ├─ SessionManager
                          ├─ AgentController → agentDriver
-                         └─ terminal input and event streams
+                         └─ InputController → InputLedger
                                       │
-                           herdr or herdr-core
+                            herdr or herdr-core
 ```
 
 The entry PC can also be the selected PC. When a client selects another machine, the
@@ -28,24 +28,27 @@ agent and executes the operation.
 
 ## How a message reaches the agent
 
-1. The [web client](../apps/web/src/lib/host.ts) supplies the current native or relay
-   transport. The [CLI and MCP](../packages/sdk/surface.ts) share one tool registry
-   for listing and calling operations. A script can use [the native client](../packages/sdk/core.ts)
-   directly.
-2. [OvisChannel](../packages/sdk/channel.ts) orders socket events. The browser keeps its
-   connection for terminal attachments, receipts and reconnects. A one-shot SDK send
-   attaches without resizing the terminal and waits for the matching receipt.
-3. [PermissionManager](../apps/host/services/access/permission-manager.ts) derives the
-   caller's rights. [MachineManager](../apps/host/services/machines/machines.ts) maintains
-   the roster and the connections to other PCs. The same [routing rules](../apps/host/services/machines/machine-routing.ts)
-   cover local aliases, remote HTTP requests and terminal sockets.
-4. [SessionManager](../apps/host/core/session-manager.ts) tracks the runtime lifetime
+1. The [web client](../apps/web/src/lib/host.ts) gives `createHostClient` from
+   [`@ovis/sdk/host`](../packages/sdk/host.ts) the page's current transport and localized
+   error messages. The [CLI and MCP](../packages/sdk/surface.ts) share a tool registry.
+   Scripts can call [the native client](../packages/sdk/core.ts) directly.
+2. [OvisChannel](../packages/sdk/channel.ts) orders socket events. The browser maintains
+   a connection for attachments, typing and receipts. A one-shot SDK send attaches
+   without resizing the terminal and waits for the matching [receipt](../packages/protocol/submit.ts).
+3. `PermissionManager` determines the caller's rights. [MachineManager](../apps/host/services/machines/machines.ts)
+   maintains the roster and connections to other PCs. The host resolves the selected PC
+   for both HTTP requests and terminal sockets.
+4. In the [host core](../apps/host/core/), `SessionManager` tracks the runtime lifetime
    and coordinates pane creation, moves and closure. A passive roster read leaves the
    input queue untouched. A delivery read checks the agent at the time of the write.
-5. [AgentController](../apps/host/core/agent-controller.ts) coordinates launches, reads,
-   model changes, prompt answers and input. The [driver](../apps/host/agents/agent-driver.ts)
-   supplies the operations that the agent implements. For example, an idle Codex can take
-   a turn on its verified thread. A terminal-only command goes through the pane's input lane.
+5. `AgentController` handles agent operations such as launch, conversation reads, command
+   discovery, model changes and prompt answers. The [agent driver](../apps/host/agents/)
+   supplies the operations the running agent supports. For example, an idle Codex can
+   receive a turn as data on its verified thread.
+6. The [terminal layer](../apps/host/terminal/) provides `InputController` as the common
+   entry point for native writes. It uses the existing [input ledger](../apps/host/terminal/input-ledger.ts)
+   and typing leases to order writes to the pane. Raw terminal input, including Ctrl+C,
+   keeps its own input receipts and bypasses agent command routing.
 
 ## What can change while a client waits
 
@@ -59,8 +62,12 @@ agent and executes the operation.
 
 An unconfirmed agent session has no `target`. A send without one follows the pane's
 current agent. A delayed client can require a confirmed selection by passing the
-original target. [Session examples](sdk-sessions.md) cover stale selections, lost
-receipts and resynchronization after missed events.
+original target. See [session examples](sdk-sessions.md).
+
+The [web client](../apps/web/src/lib/liveSessions.ts) tracks the runtime, terminal and
+reported conversation for each pane. Commands also depend on the working directory.
+During a move, a pushed roster can change the command list immediately. Chat waits for
+a roster read started after the move before it prefetches that pane's conversation.
 
 ## Where FAP fits
 
