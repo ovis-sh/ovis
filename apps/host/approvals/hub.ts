@@ -225,7 +225,8 @@ interface Pending extends ApprovalRequest {
   pinned: boolean;
   /** the launch whose hook asked it, for a request a launch's hook sent */
   launch?: Launch;
-  settle: (decision: ApprovalDecision | null, answered?: QuestionAnswer) => void;
+  verify?: () => Promise<boolean>;
+  settle: (decision: ApprovalDecision | null, answered?: QuestionAnswer) => boolean;
 }
 
 /** The most of an event the hub reads, in UTF-8 bytes. */
@@ -737,20 +738,20 @@ export class ApprovalHub {
       socket.end(`${JSON.stringify({ sealed: seal(launch.key, "answer", nonce, launch.adapter.toAnswer(decision, answered)) })}\n`);
     };
     void admitHook(launch, { pid, event: parsed }, {
-      current: () => !socket.destroyed && this.launches.get(keyDigest(launch.key)) === launch,
+      current: () => !this.stopped && !socket.destroyed && this.launches.get(keyDigest(launch.key)) === launch,
       retire: () => {
         this.modes.delete(launch.paneId);
         for (const entry of this.pending.get(launch.paneId) ?? []) if (entry.launch === launch) entry.settle(null);
       },
       reply,
-      accept: checked => this.single({ socket, launch, nonce, pid, parsed }, checked),
+      accept: verify => this.single({ socket, launch, nonce, pid, parsed }, reply, verify),
     }).catch(() => socket.destroy());
     return null;
   }
 
   private single({ socket, launch, nonce, pid, parsed }: {
     socket: Socket; launch: Launch; nonce: string; pid: number | undefined; parsed: unknown;
-  }, reply: Pending["settle"]): null {
+  }, reply: (decision: ApprovalDecision | null, answered?: QuestionAnswer) => void, verify?: Pending["verify"]): null {
     const mode = launch.adapter.mode?.(parsed) ?? null;
     if (mode !== null) this.modes.set(launch.paneId, mode);
     const session = launch.adapter.session?.(parsed) ?? null;
@@ -792,7 +793,7 @@ export class ApprovalHub {
     // an event the adapter does not take, or a command the card could not show whole or as it is, is the terminal's: a
     // Yes allows only what the card showed
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const entry = card === null ? null : this.add(launch.paneId, card, launch.adapter, wait !== undefined, (decision, answered) => { clearTimeout(timer); reply(decision, answered); }, launch);
+    const entry = card === null ? null : this.add(launch.paneId, card, launch.adapter, wait !== undefined, (decision, answered) => { clearTimeout(timer); reply(decision, answered); }, launch, verify);
     if (entry === null) { reply(null); return null; }
     timer = setTimeout(() => entry.settle(null), this.options.heldMs ?? wait ?? HELD_MS);
     // the agent ended its hook (answered in the terminal, or timed out)
@@ -806,21 +807,23 @@ export class ApprovalHub {
   }
 
   /** A held request of `paneId`, or null for a card that could not show it whole or as it is. */
-  private add(paneId: string, card: ApprovalRequest, adapter: ApprovalSource, pinned: boolean, reply: (decision: ApprovalDecision | null, answered?: QuestionAnswer) => void, launch?: Launch): Pending | null {
+  private add(paneId: string, card: ApprovalRequest, adapter: ApprovalSource, pinned: boolean, reply: (decision: ApprovalDecision | null, answered?: QuestionAnswer) => void, launch?: Launch, verify?: Pending["verify"]): Pending | null {
     const body = heldBody(card);
     if (body.length > CARD_BODY_MAX || !showable(body)) return null;
     if (card.question !== undefined && !card.question.options.every((label) => label.length <= CARD_BODY_MAX && showable(label))) return null;
     let done = false;
     const entry: Pending = {
+      ...(verify && { verify }),
       ...card, adapter, pinned, ...(launch === undefined ? {} : { launch }), nonce: randomBytes(16).toString("hex"), at: this.now(),
       settle: (decision, answered) => {
-        if (done) return;
+        if (done) return false;
         done = true;
         const left = (this.pending.get(paneId) ?? []).filter((other) => other !== entry);
         if (left.length) this.pending.set(paneId, left);
         else this.pending.delete(paneId);
         reply(decision, answered);
         this.options.onSettled?.(paneId);
+        return true;
       },
     };
     this.pending.set(paneId, [...this.pending.get(paneId) ?? [], entry]);
@@ -867,8 +870,9 @@ export class ApprovalHub {
   /** Settles the request of `paneId` whose id is `id` (null: no decision). False when no such request is held. */
   settle(paneId: string, id: string, decision: ApprovalDecision | null, answered?: QuestionAnswer): boolean {
     const entry = this.currentRequests(paneId).find((candidate) => idOf(candidate) === id);
-    entry?.settle(decision, answered);
-    return entry !== undefined;
+    // Verified hooks take decisions only through the dialog-bound answer paths.
+    if (!entry || (decision !== null && entry.verify)) return false;
+    return entry.settle(decision, answered);
   }
 
   /**
@@ -930,12 +934,23 @@ export class ApprovalHub {
       && open.every((entry) => entry.command === latest.command && subjectOf(entry) === subjectOf(latest) && entry.description === latest.description);
   }
 
+  /** Keep the request cancellable by stop, timeout or a new card while verification waits. */
+  private deliver(held: Pending, decision: ApprovalDecision, answer?: QuestionAnswer): boolean | Promise<boolean> {
+    if (!held.verify) return held.settle(decision, answer);
+    return held.verify().then(verified => {
+      if (verified && held.launch?.adapter.generation?.(held.launch.paneId) === held.launch?.selection?.key) {
+        return held.settle(decision, answer);
+      }
+      held.settle(null);
+      return false;
+    });
+  }
+
   /** Answers the request a card built on `id` showed. False when that request is no longer bound to the card, or asks a question. */
-  answer(paneId: string, dialog: ApprovalDialog, id: string, decision: ApprovalDecision): boolean {
+  answer(paneId: string, dialog: ApprovalDialog, id: string, decision: ApprovalDecision): boolean | Promise<boolean> {
     const held = this.bound(paneId, dialog, id);
     if (held === null || held.question !== undefined) return false;
-    held.settle(decision);
-    return true;
+    return this.deliver(held, decision);
   }
 
   /**
@@ -943,11 +958,10 @@ export class ApprovalHub {
    * as the agent's own dialog would. False when that request is no longer bound to the card, is not the one request
    * the dialog leaves open, or asks no question.
    */
-  answerQuestion(paneId: string, dialog: ApprovalDialog, id: string, answer: string): boolean {
+  answerQuestion(paneId: string, dialog: ApprovalDialog, id: string, answer: string): boolean | Promise<boolean> {
     const held = this.bound(paneId, dialog, id);
     if (held?.question === undefined || held.input === undefined || !this.onlyOpen(paneId, dialog, id)) return false;
-    held.settle("allow", { input: held.input, answers: { [held.question.text]: answer } });
-    return true;
+    return this.deliver(held, "allow", { input: held.input, answers: { [held.question.text]: answer } });
   }
 
   /**

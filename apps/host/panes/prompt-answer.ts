@@ -183,7 +183,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         : options.approvals!.held(body.pane_id).find((held) => held.id === heldId)?.question;
       const questionAnswer = heldQuestion !== undefined && showsHeldQuestion(prompt, heldQuestion) ? heldQuestionAnswer(prompt, body) : null;
       if (questionAnswer !== null) {
-        if (request.signal.aborted || !options.approvals!.answerQuestion(body.pane_id, approvalDialog(prompt)!, heldId!, questionAnswer)) return promptChanged();
+        if (request.signal.aborted || !await options.approvals!.answerQuestion(body.pane_id, approvalDialog(prompt)!, heldId!, questionAnswer)) return promptChanged();
         delivered = "native";
         askingAnswered(body.pane_id, matchedEntry, parsedPrompt);
         form.still = sameContent(contentId(prompt));
@@ -492,7 +492,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         : options.approvals!.decision(body.pane_id, heldId, prompt.options[body.option_index]?.label ?? "");
       if (decision !== null && parsedPrompt !== undefined) {
         // the request left since the read: no key either, as the dialog now on the screen may be another command's
-        if (!options.approvals!.answer(body.pane_id, approvalDialog(prompt)!, heldId!, decision)) return promptChanged();
+        if (!await options.approvals!.answer(body.pane_id, approvalDialog(prompt)!, heldId!, decision)) return promptChanged();
         delivered = "native";
         askingAnswered(body.pane_id, matchedEntry, parsedPrompt);
         form.still = parsedPrompt.responder === "claude-approval" ? claudeStepStill(parsedPrompt) : sameContent(contentId(prompt));

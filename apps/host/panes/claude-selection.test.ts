@@ -8,7 +8,7 @@ import { ApprovalHub } from "../approvals/hub.ts";
 import { relay } from "../approvals/relay.ts";
 import * as herdr from "../herdr/client.ts";
 import { claudeTranscriptPath } from "../agents/claude/transcript-claude.ts";
-import { foregroundChoice } from "../agents/claude/claude-selection.ts";
+import { claudeGeneration, foregroundChoice, forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
 
 const pane = "claude-selection";
 const original = crypto.randomUUID();
@@ -54,6 +54,7 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
   afterEach(async () => {
     hub?.stop();
     hub = undefined;
+    forgetAbsentClaudePanes([]);
     mock.restore();
     forgetClaudeSessions();
     front.kill();
@@ -126,14 +127,55 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     expect(await answer).toBe("{}");
   });
 
-  it.each(["switched", "returned", "unchanged"])("rechecks the record before returning a decision: %s", async state => {
+  it("does not admit a hook after shutdown during its process read", async () => {
+    const { approvals, held, ask } = launch();
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const info = await herdr.paneProcessInfo(pane);
+    spyOn(herdr, "paneProcessInfo").mockImplementationOnce(async () => {
+      started.resolve();
+      await release.promise;
+      return info;
+    });
+    const answer = ask(original);
+    await started.promise;
+    approvals.stop();
+    release.resolve();
+    expect(await Promise.race([answer, held.then(() => "held")])).toBe("{}");
+    expect(approvals.held(pane)).toEqual([]);
+  });
+
+  it.each(["selected", "cleared"])("rejects an overlapping stale read after the next choice is %s", async state => {
+    const raw = await herdr.agentGet(pane);
+    const info = await herdr.paneProcessInfo(pane);
+    const release = Promise.withResolvers<void>();
+    spyOn(herdr, "paneProcessInfo").mockImplementationOnce(async () => {
+      await release.promise;
+      return info;
+    });
+    const stale = selectedClaudePane(raw);
+    select(next);
+    const newer = await foregroundChoice(pane);
+    expect(newer?.value).toBe(next);
+    if (state === "cleared") {
+      spyOn(herdr, "paneProcessInfo").mockResolvedValueOnce({ pane_id: pane, foreground_processes: [] });
+      expect(await selectedClaudePane(raw)).toBe(raw);
+    }
+    select(original);
+    release.resolve();
+    await expect(stale).rejects.toMatchObject({ code: "cancelled" });
+    expect(claudeGeneration(pane)).toBe(state === "cleared" ? undefined : newer?.selection);
+  });
+
+  it.each(["switched", "returned", "unreadable", "unchanged"])("rechecks the record before returning a decision: %s", async state => {
     const switched = state !== "unchanged";
     const { approvals, held, ask } = launch();
     const answer = ask(original);
     await held;
     const card = approvals.shown(pane, { command });
     if (!card) throw new Error("No approval for the selected session");
-    if (switched) select(next);
+    if (state === "unreadable") spyOn(herdr, "paneProcessInfo").mockRejectedValueOnce(new Error("lost process read"));
+    else if (switched) select(next);
     if (state === "returned") {
       expect((await foregroundChoice(pane))?.value).toBe(next);
       select(original);
@@ -141,7 +183,7 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       expect(approvals.shown(pane, { command })).toBeNull();
       expect(approvals.holds(pane, { command }, card.id)).toBe(false);
     }
-    approvals.answer(pane, { command }, card.id, "allow");
+    expect(await approvals.answer(pane, { command }, card.id, "allow")).toBe(!switched);
     expect(JSON.parse(await answer ?? "null")).toEqual(switched ? {} : {
       hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } },
     });

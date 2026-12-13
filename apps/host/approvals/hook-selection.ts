@@ -16,11 +16,11 @@ export async function admitHook(
     readonly current: () => boolean;
     readonly retire: () => void;
     readonly reply: Reply;
-    readonly accept: (reply: Reply) => void;
+    readonly accept: (verify?: () => Promise<boolean>) => void;
   },
 ): Promise<void> {
   const verify = launch.adapter.selection;
-  if (!verify) return actions.accept(actions.reply);
+  if (!verify) return actions.accept();
   const { pid, event } = input;
   if (pid === undefined) return actions.reply(null);
   const before = launch.selection;
@@ -31,12 +31,9 @@ export async function admitHook(
     actions.retire();
   }
   const selected = launch.selection;
-  actions.accept((decision, answered) => {
-    if (decision === null) return actions.reply(null);
+  actions.accept(async () => {
     // A switch can precede its SessionStart hook, or no hook may arrive at all.
-    void verify(launch.paneId, pid, event).then(now => {
-      if (actions.current() && selected === launch.selection && now === key) actions.reply(decision, answered);
-      else actions.reply(null);
-    }, () => actions.reply(null));
+    const now = await verify(launch.paneId, pid, event).catch(() => null);
+    return actions.current() && selected === launch.selection && now === key;
   });
 }
