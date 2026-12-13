@@ -935,11 +935,15 @@ export class ApprovalHub {
   }
 
   /** Keep the request cancellable by stop, timeout or a new card while verification waits. */
-  private deliver(held: Pending, decision: ApprovalDecision, answer?: QuestionAnswer): boolean | Promise<boolean> {
-    if (!held.verify) return held.settle(decision, answer);
+  private deliver(held: Pending, dialog: ApprovalDialog, response: ApprovalDecision | QuestionAnswer): boolean | Promise<boolean> {
+    const send = () => typeof response === "string" ? held.settle(response) : held.settle("allow", response);
+    if (!held.verify) return send();
     return held.verify().then(verified => {
-      if (verified && held.launch?.adapter.generation?.(held.launch.paneId) === held.launch?.selection?.key) {
-        return held.settle(decision, answer);
+      const launch = held.launch;
+      if (verified && launch && launch.adapter.generation?.(launch.paneId) === launch.selection?.key
+        && this.bound(launch.paneId, dialog, idOf(held)) === held
+        && (!held.question || this.onlyOpen(launch.paneId, dialog, idOf(held)))) {
+        return send();
       }
       held.settle(null);
       return false;
@@ -950,7 +954,7 @@ export class ApprovalHub {
   answer(paneId: string, dialog: ApprovalDialog, id: string, decision: ApprovalDecision): boolean | Promise<boolean> {
     const held = this.bound(paneId, dialog, id);
     if (held === null || held.question !== undefined) return false;
-    return this.deliver(held, decision);
+    return this.deliver(held, dialog, decision);
   }
 
   /**
@@ -961,7 +965,7 @@ export class ApprovalHub {
   answerQuestion(paneId: string, dialog: ApprovalDialog, id: string, answer: string): boolean | Promise<boolean> {
     const held = this.bound(paneId, dialog, id);
     if (held?.question === undefined || held.input === undefined || !this.onlyOpen(paneId, dialog, id)) return false;
-    return this.deliver(held, "allow", { input: held.input, answers: { [held.question.text]: answer } });
+    return this.deliver(held, dialog, { input: held.input, answers: { [held.question.text]: answer } });
   }
 
   /**

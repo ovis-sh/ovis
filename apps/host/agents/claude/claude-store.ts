@@ -678,10 +678,10 @@ export async function claudeTranscriptFile(
     if (!SESSION_ID.test(selected)) throw new ConversationUnavailable("no_session_id");
     const file = await ownTranscript(ownFolders, selected);
     if (!file) return null;
-    // Older branch copies without an interactive entrypoint still need the same-project ancestry check below.
+    // A /resume can select a branch of a third session. Its parent need not be the stale hook's session.
     const entrypoint = await lastEntrypoint(file);
     if (entrypoint?.startsWith("sdk")) throw new ConversationUnavailable("no_session_id");
-    if (entrypoint === "cli" || await branchedFrom(file) === null) return follow(selected, seen, file);
+    return follow(selected, seen, file);
   }
   const path = await follow(session, seen);
   if (selected === null && path && await printModeTranscript(path)) throw new ConversationUnavailable("no_session_id");

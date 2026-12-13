@@ -95,15 +95,18 @@ export async function readPrompt(paneId: string, codexHome?: string, openCodeSta
   openCodeState.reconcile(panes, before);
   const raw = panes.find((candidate) => candidate.pane_id === paneId);
   if (!raw) throw new HerdrError("pane_not_found", `pane ${paneId} not found`);
-  // Recheck only the prompt's own selection, not every Claude in a raw roster poll.
-  const pane = claudeGeneration(paneId) ? await selectedClaudePane(raw) : raw;
-  const agent = labelledAgent(pane.agent) ?? "";
-  const status = waitStatus(pane, agent);
+  const agent = labelledAgent(raw.agent) ?? "";
+  const status = waitStatus(raw, agent);
+  const beforeScreen = agent === "claude" ? claudeGeneration(paneId) : undefined;
   const turns = answerTurns.get(paneId) ?? 0, claudeRead = agent === "claude" ? ++claudeReads : 0;
   const occurrence = claudeRead === 0 ? undefined : askings.get(paneId)?.n;
-  const known = await readKnownPrompt(paneId, pane, agent, codexHome, panes, openCodeStateDir, openCodeState, signal, true);
-  if (epoch !== promptEpoch || known.stale) return { agent, status, prompt: null, pane, panes, snapshot, stale: true };
+  const known = await readKnownPrompt(paneId, raw, agent, codexHome, panes, openCodeStateDir, openCodeState, signal, true);
+  if (epoch !== promptEpoch || known.stale) return { agent, status, prompt: null, pane: raw, panes, snapshot, stale: true };
   const fallback = await fallbackCard(paneId, agent, status, known);
+  // A screen card can precede the first status snapshot or hook. Bind its very first occurrence too.
+  const pane = agent === "claude" && (known.prompt || fallback?.prompt || beforeScreen)
+    ? await selectedClaudePane(raw) : raw;
+  if (beforeScreen && beforeScreen !== pane.agent_session?.selection) return { agent, status, prompt: null, pane, panes, snapshot, stale: true };
   if (epoch !== promptEpoch || !selectionCurrent(pane)) return { agent, status, prompt: null, pane, panes, snapshot, stale: true };
   if (claudeRead !== 0) {
     let obsolete = signal?.aborted === true;

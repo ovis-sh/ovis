@@ -1,19 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { driverApprovals } from "../agents/agent-driver.ts";
+import { command, pauseRead, permissionHooks, screenPermission } from "./claude-permission.fake.ts";
 import { claudeProjectDir, forgetClaudeSessions } from "../agents/claude/claude-store.ts";
-import { ApprovalHub } from "../approvals/hub.ts";
-import { relay } from "../approvals/relay.ts";
+import type { ApprovalHub } from "../approvals/hub.ts";
 import * as herdr from "../herdr/client.ts";
+import { claudeQueue } from "../core/claude-queue.fake.ts";
+import { readPrompt } from "./prompt-read.ts";
+import { answerPrompt } from "./prompt-answer.ts";
 import { claudeTranscriptPath } from "../agents/claude/transcript-claude.ts";
 import { claudeGeneration, foregroundChoice, forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
 
 const pane = "claude-selection";
 const original = crypto.randomUUID();
 const next = crypto.randomUUID();
-const command = "echo selected";
 
 describe.skipIf(process.platform !== "linux")("foreground Claude selection", () => {
   let root: string;
@@ -93,20 +94,106 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
   });
 
   function launch() {
-    const dir = join(root, "h");
-    const held = Promise.withResolvers<void>();
-    const approvals = new ApprovalHub(dir, driverApprovals, { onHeld: () => held.resolve() });
-    hub = approvals;
-    approvals.launchArgs("claude", pane, [], "2.1.330");
-    const file = readdirSync(dir).find(name => name.endsWith(".key"));
-    if (!file) throw new Error("Claude launch did not install its hook");
-    const key = readFileSync(join(dir, file), "utf8");
-    const send = (event: object, pid = front.pid) => relay(approvals.address, key, JSON.stringify(event), pid);
-    const ask = (session_id: string | undefined, pid = front.pid) => send({
-      session_id, permission_mode: "default", hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command },
-    }, pid);
-    return { approvals, held: held.promise, ask, send };
+    const hooks = permissionHooks(root, pane, front.pid);
+    hub = hooks.approvals;
+    return hooks;
   }
+
+  async function visitThroughChat() {
+    write(next);
+    select(next);
+    expect(await claudeTranscriptPath(pane, [root])).toBe(path(next));
+    select(original);
+  }
+
+  it("queue arrives for A while pane lane is busy", async () => {
+    expect((await foregroundChoice(pane))?.value).toBe(original);
+    const lane = Promise.withResolvers<void>();
+    const queue = claudeQueue(pane, lane.promise);
+    const submitted = queue.submit();
+    select(next);
+    expect((await foregroundChoice(pane))?.value).toBe(next);
+    lane.resolve();
+    await submitted;
+    expect(queue.list()).toMatchObject([{ state: "queued" }]);
+    expect(await queue.drain()).toEqual([]);
+    expect(queue.list()).toMatchObject([{ state: "held" }]);
+  });
+
+  it("transcript ABA queue", async () => {
+    const queue = claudeQueue(pane, Promise.resolve());
+    await queue.submit();
+    expect(queue.list()).toMatchObject([{ state: "queued" }]);
+    await visitThroughChat();
+    expect(await queue.drain()).toEqual([]);
+    expect(queue.list()).toMatchObject([{ state: "held" }]);
+  });
+
+  it.each(["cold", "before-key"])("screen permission %s", async timing => {
+    const writes = await screenPermission(pane);
+    if (timing === "before-key") await foregroundChoice(pane);
+    const { prompt } = await readPrompt(pane);
+    if (prompt?.kind !== "approval") throw new Error("Expected the Bash approval");
+    if (timing === "cold") select(next);
+    const response = await answerPrompt({ signal: new AbortController().signal }, { pane_id: pane, prompt_id: prompt.id, option_index: 0 },
+      { beforeKey: async () => { if (timing === "before-key") select(next); } });
+    expect(writes).toEqual([]);
+    expect(response.ok).toBe(false);
+  });
+
+  it("rejects a delayed A1 hook in A2", async () => {
+    const { approvals, held, ask } = launch();
+    const initial = await foregroundChoice(pane);
+    const read = await pauseRead(pane);
+    const reply = ask(original);
+    await read.started;
+    select(next);
+    expect((await foregroundChoice(pane))?.value).toBe(next);
+    select(original);
+    expect((await foregroundChoice(pane))?.selection).not.toBe(initial?.selection);
+    read.release();
+    expect(await Promise.race([held.then(() => "held"), reply])).toBe("{}");
+    expect(approvals.shown(pane, { command })).toBeNull();
+  });
+
+  it("transcript ABA approval", async () => {
+    const { approvals, held, ask } = launch();
+    const reply = ask(original);
+    await held;
+    const card = approvals.shown(pane, { command });
+    if (!card) throw new Error("Missing approval");
+    await visitThroughChat();
+    expect(await approvals.answer(pane, { command }, card.id, "allow")).toBe(false);
+    expect(await reply).toBe("{}");
+  });
+
+  it("overlapping approvals", async () => {
+    const { approvals, held, second, ask } = launch();
+    const first = ask(original);
+    await held;
+    const card = approvals.shown(pane, { command });
+    if (!card) throw new Error("Missing first approval");
+    const read = await pauseRead(pane);
+    const answer = approvals.answer(pane, { command }, card.id, "allow");
+    await read.started;
+    const reply = ask(original);
+    await second;
+    const current = approvals.shown(pane, { command });
+    if (!current || current.id === card.id) throw new Error("Missing second approval");
+    read.release();
+    expect(await answer).toBe(false);
+    expect(await first).toBe("{}");
+    expect(approvals.holds(pane, { command }, current.id)).toBe(true);
+    approvals.settle(pane, current.id, null);
+    expect(await reply).toBe("{}");
+  });
+
+  it.each(["branch from a third session", "selected vs displayed branch"])("%s", async scenario => {
+    writeFileSync(path(next), JSON.stringify({ type: "user", sessionId: next, forkedFrom: { sessionId: crypto.randomUUID() }, message: { content: "B" } }) + "\n");
+    select(next);
+    if (scenario === "selected vs displayed branch") expect((await selectedClaudePane(await herdr.agentGet(pane))).agent_session?.value).toBe(next);
+    expect(await claudeTranscriptPath(pane, [root])).toBe(path(next));
+  });
 
   it.each(["child", "late", "unnamed"])("ignores a permission hook from this source: %s", async source => {
     const { approvals, held, ask } = launch();
@@ -129,31 +216,20 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
 
   it("does not admit a hook after shutdown during its process read", async () => {
     const { approvals, held, ask } = launch();
-    const started = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const info = await herdr.paneProcessInfo(pane);
-    spyOn(herdr, "paneProcessInfo").mockImplementationOnce(async () => {
-      started.resolve();
-      await release.promise;
-      return info;
-    });
+    const read = await pauseRead(pane);
     const answer = ask(original);
-    await started.promise;
+    await read.started;
     approvals.stop();
-    release.resolve();
+    read.release();
     expect(await Promise.race([answer, held.then(() => "held")])).toBe("{}");
     expect(approvals.held(pane)).toEqual([]);
   });
 
   it.each(["selected", "cleared"])("rejects an overlapping stale read after the next choice is %s", async state => {
     const raw = await herdr.agentGet(pane);
-    const info = await herdr.paneProcessInfo(pane);
-    const release = Promise.withResolvers<void>();
-    spyOn(herdr, "paneProcessInfo").mockImplementationOnce(async () => {
-      await release.promise;
-      return info;
-    });
+    const read = await pauseRead(pane);
     const stale = selectedClaudePane(raw);
+    await read.started;
     select(next);
     const newer = await foregroundChoice(pane);
     expect(newer?.value).toBe(next);
@@ -162,7 +238,7 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       expect(await selectedClaudePane(raw)).toBe(raw);
     }
     select(original);
-    release.resolve();
+    read.release();
     await expect(stale).rejects.toMatchObject({ code: "cancelled" });
     expect(claudeGeneration(pane)).toBe(state === "cleared" ? undefined : newer?.selection);
   });

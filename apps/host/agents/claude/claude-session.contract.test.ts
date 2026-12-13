@@ -418,7 +418,8 @@ it.skipIf(!NATIVE)("follows a /branch the PID record names while Herdr's report 
     writeFileSync(path, JSON.stringify({ ...record, sessionId: BRANCH }));
     expect((await read(hooked.pane)).turns.at(-1)?.parts[0]).toMatchObject({ text: `Answer in ${BRANCH}` });
     writeFileSync(path, JSON.stringify({ ...record, sessionId: ELSEWHERE }));
-    expect((await read(hooked.pane)).turns.at(-1)?.parts[0]).toMatchObject({ text: `Answer ${FIRST}` });
+    expect((await paneGet(hooked.pane)).agent_session?.value).toBe(ELSEWHERE);
+    expect((await read(hooked.pane)).turns.at(-1)?.parts[0]).toMatchObject({ text: `Answer in ${ELSEWHERE}` });
   } finally {
     writeFileSync(path, JSON.stringify(record));
     rmSync(join(project, `${BRANCH}.jsonl`));

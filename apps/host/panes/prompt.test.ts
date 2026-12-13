@@ -3665,6 +3665,7 @@ Claude has written up a plan and is ready to execute. Would you like to proceed?
           planTyped.push((request as unknown as { params: unknown }).params);
           return answer({});
         }
+        if (request.method === "pane.process_info") return answer({ process_info: { pane_id: "p_1", foreground_processes: [] } });
         if (request.method !== "pane.read") throw new Error(`unexpected fixture RPC: ${request.method}`);
         answer({ read: { text: SCREEN } });
       });

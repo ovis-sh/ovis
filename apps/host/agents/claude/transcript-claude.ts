@@ -12,6 +12,7 @@ import { processStartedAtAsync } from "../../platform/process-start.ts";
 import { programName } from "../../../../packages/hc/agent-identity.ts";
 import { ConversationNotStarted, ConversationUnavailable } from "../common/conversation-shared.ts";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
+import { observeClaude } from "./claude-generation.ts";
 
 type KnownProcesses = ProcessInfo | null | undefined;
 
@@ -97,6 +98,7 @@ export async function claudePanePid(pane: HerdrPane): Promise<number | null> {
  * finds it, names the session it shows, never the hook's.
  */
 export async function claudeTranscriptPath(paneId: string, cwds: readonly (string | null | undefined)[], onProcess?: (pid: number, attach: boolean) => void, known?: KnownProcesses, proofs?: Map<string, string>): Promise<string> {
+  const observe = observeClaude(paneId);
   const agent = await agentGet(paneId);
   let session: string | null | undefined = agent.agent_session?.value;
   const home = userHome();
@@ -133,6 +135,7 @@ export async function claudeTranscriptPath(paneId: string, cwds: readonly (strin
   const live = attach === null && only
     ? await (reported ? claudeProcessSession(home, only.pid, configDir).catch(() => null) : claudeProcessSession(home, only.pid, configDir))
     : null;
+  if (only) observe(only.pid, attach === null ? live : attach.session);
   if (attach !== null) {
     // only the job's state names what the attach shows: a session an earlier Claude in this pane
     // reported through the hook can still be herdr's, and a job with none (a shell command) keeps the terminal

@@ -24,7 +24,7 @@ export async function admitHook(
   const { pid, event } = input;
   if (pid === undefined) return actions.reply(null);
   const before = launch.selection;
-  const key = await verify(launch.paneId, pid, event);
+  const key = await verify(launch.paneId, pid, event).catch(() => null);
   if (!key || !actions.current() || (before !== launch.selection && launch.selection?.key !== key)) return actions.reply(null);
   if (launch.selection?.key !== key) {
     launch.selection = { key };

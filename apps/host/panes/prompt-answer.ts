@@ -32,6 +32,8 @@ import { withRecord } from "../dialogs/record.ts";
 import { recordFor, recordRequest, recordSettled, type RecordOutcome } from "./record-cards.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
 import { selectionCurrent } from "./selection-current.ts";
+import { foregroundChoice } from "../agents/claude/claude-selection.ts";
+import { OVIS_CLAUDE_SOURCE } from "../../../packages/protocol/live-session.ts";
 import { answerOmoPending } from "../agents/omo/omo-answer.ts";
 import { answerTime } from "./answer-time.ts";
 import { omoPaneSocket } from "./omo-pane-socket.ts";
@@ -726,7 +728,12 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
               confirmationRefused = !asked();
               return !confirmationRefused;
             } : move && pane.agent_session?.selection === undefined ? undefined : asked;
-            const confirm = call ? async () => {
+            const claude = pane.agent_session?.source === OVIS_CLAUDE_SOURCE ? pane.agent_session : null;
+            const confirm = claude ? async () => {
+              const live = await foregroundChoice(body.pane_id).catch(() => null);
+              confirmationRefused = !live || live.selection !== claude.selection || !asked();
+              return !confirmationRefused;
+            } : call ? async () => {
               // Connect (or a socket drain) can outlast the screen check. Resolve the pane again;
               // an identical panel and an untouched old transcript do not prove ownership.
               const signal = AbortSignal.any([look, request.signal]);
@@ -741,11 +748,12 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
               // the card's own keys: no draft of the person's for herdr-core to hold their next chat message for (#5518)
               if (step.keys) await inputController.sendKeys(CARD, body.pane_id, step.keys, { guard, confirm, automatic: true });
               else if (step.text !== undefined) await inputController.sendText(CARD, body.pane_id, step.text, { guard, confirm, automatic: true });
+              if (confirmationRefused) throw new KeyRefused();
             } catch (error) {
               // herdr was never reached, or the write was cancelled, so nothing was pressed: the card is still to be answered
               if (first && error instanceof HerdrError && (error.code === "connect_failed" || error.code === "cancelled")) committed = false;
               // the question ended while the write was on its way: nothing was pressed, and the card has changed
-              if (guard && error instanceof HerdrError && error.code === "cancelled" && (call ? confirmationRefused : !asked())) throw new KeyRefused();
+              if (guard && error instanceof HerdrError && error.code === "cancelled" && (confirmationRefused || !asked())) throw new KeyRefused();
               throw error;
             }
           };
