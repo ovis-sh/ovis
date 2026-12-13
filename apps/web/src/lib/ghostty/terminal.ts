@@ -416,7 +416,7 @@ export class GhosttyTerminal {
     });
     this.inputLayer = input;
     this.textarea = input.textarea;
-    for (const view of screen.querySelectorAll<HTMLElement>(".composition-view, .composition-echo")) {
+    for (const view of screen.querySelectorAll<HTMLElement>(".composition-view")) {
       this.cleanups.push(fitCompositionView(view, () => this.dims?.cell.width ?? 0, () => ({ family: this.options.fontFamily, size: this.options.fontSize, weight: this.options.fontWeight })));
     }
     input.disableStdin = this.options.disableStdin;
@@ -1022,7 +1022,7 @@ export class GhosttyTerminal {
         shiftNativeSelection(this.selectionLayer, this.drawnSelectionKey, this.subRow);
         if (changed) {
           this.linkifier?.refresh();
-          if (hadOutput || this.fromBottom === 0) this.inputLayer?.drawn();
+          if (hadOutput || this.fromBottom === 0) this.inputLayer?.drawn(hadOutput);
           this.host?.dispatchEvent(new Event(GHOSTTY_DREW_EVENT));
         }
         this.onRenderEmitter.fire({ start: 0, end: this.rows - 1 });
@@ -1047,7 +1047,7 @@ export class GhosttyTerminal {
       if (changed) {
         // a row a link was read from may have been written over: the link under the pointer is read again, once a frame
         this.linkifier?.refresh();
-        this.inputLayer?.drawn();
+        this.inputLayer?.drawn(hadOutput);
         this.host?.dispatchEvent(new Event(GHOSTTY_DREW_EVENT));
       }
       this.onRenderEmitter.fire({ start: 0, end: this.rows - 1 });

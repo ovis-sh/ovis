@@ -9,7 +9,7 @@ import type { RendererKind } from "./rendererPick.ts";
 import type { RowSelection, TextLayer } from "./textLayer.ts";
 import { glHost, hostDropped, type GlHost } from "./webgl/host.ts";
 import { createGlRows } from "./webgl/rows.ts";
-import type { GhosttyColors, GhosttyImage, GhosttyRun, GhosttyVt } from "./vt.ts";
+import { STYLE_INVERSE, type GhosttyColors, type GhosttyImage, type GhosttyRun, type GhosttyVt } from "./vt.ts";
 import { NO_PREDICTION, type PredictedCell, type PredictionPatch } from "../terminalInput/predict.ts";
 import type { GhosttyRunCell } from "../../../../../packages/ghostty-wasm/types.ts";
 
@@ -48,25 +48,36 @@ export type { RowSelection } from "./textLayer.ts";
 export type DrawnRun = GhosttyRun & { readonly predicted?: true };
 const PLAIN = { fg: null, bg: null, flags: 0 } as const;
 
+type CellStyle = Omit<GhosttyRun, "x" | "cells">;
+
 /**
  * `runs` with the guessed cells in place of the cells under them, each in the style of the cell it covers (a blank
- * cell's where no run covers it), so a guess looks like the echo that replaces it; `mark` sets them apart.
+ * cell's where no run covers it), so a guess looks like the echo that replaces it; `mark` sets them apart. A held cell
+ * (text the pty has yet to echo) is never set apart, and leaves out the inverse of the cell it covers: that is a TUI's
+ * own cursor, which its echo draws after the text.
  */
 function withGuesses(runs: readonly GhosttyRun[], guesses: readonly PredictedCell[], mark: boolean): DrawnRun[] {
-  const left = new Map(guesses.map((cell) => [cell.x, cell.text]));
-  const cells: { x: number; style: Omit<GhosttyRun, "x" | "cells">; cell: GhosttyRunCell; guessed: boolean }[] = [];
+  const left = new Map(guesses.map((cell) => [cell.x, cell]));
+  // the column after a wide cell drawn over the screen is that cell's own
+  const covered = new Set(guesses.filter((cell) => cell.wide).map((cell) => cell.x + 1));
+  const cells: { x: number; style: CellStyle; cell: GhosttyRunCell; guessed: boolean }[] = [];
+  const over = (x: number, style: CellStyle, guess: PredictedCell) => ({
+    x, style: guess.held ? { fg: style.fg, bg: style.bg, flags: style.flags & ~STYLE_INVERSE } : style,
+    cell: { text: guess.text, wide: guess.wide === true }, guessed: mark && guess.held !== true,
+  });
   for (const run of runs) {
     let x = run.x;
     for (const cell of run.cells) {
-      const text = left.get(x);
+      const guess = left.get(x);
       left.delete(x);
       // a wide glyph's trailing column is the glyph's own: no guess is painted over its right half
       if (cell.wide) left.delete(x + 1);
-      cells.push(text === undefined ? { x, style: run, cell, guessed: false } : { x, style: run, cell: { text, wide: false }, guessed: mark });
+      if (guess !== undefined) cells.push(over(x, run, guess));
+      else if (!covered.has(x)) cells.push({ x, style: run, cell, guessed: false });
       x += cell.wide ? 2 : 1;
     }
   }
-  for (const [x, text] of left) cells.push({ x, style: PLAIN, cell: { text, wide: false }, guessed: mark });
+  for (const [x, guess] of left) cells.push(over(x, PLAIN, guess));
   cells.sort((a, b) => a.x - b.x);
   const out: DrawnRun[] = [];
   let end = -1;

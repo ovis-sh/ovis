@@ -8,6 +8,7 @@ import { displayWidth } from "../../../../../packages/protocol/secret-prompt.ts"
 import { C0 } from "./controls.ts";
 import type { TerminalInputHost, TextAreaViewportBounds } from "./input.ts";
 import type { InputPlatform } from "./platform.ts";
+import type { PredictedCell } from "./predict.ts";
 
 /** Hangul jamo and syllables: a key or an edit that a Korean input method composes. */
 const HANGUL_KEY = /^[ᄀ-ᇿ㄰-㆏가-힯]$/;
@@ -145,7 +146,6 @@ export class CompositionHelper {
   constructor(
     private readonly _textarea: HTMLTextAreaElement,
     private readonly _compositionView: HTMLElement,
-    private readonly _echoView: HTMLElement,
     private readonly host: TerminalInputHost,
     private readonly platform: InputPlatform,
     private readonly send: (data: string, committed?: boolean) => void,
@@ -187,8 +187,6 @@ export class CompositionHelper {
 
   public setInputViewport(bounds: TextAreaViewportBounds | undefined): void {
     this._inputViewportBounds = bounds;
-    // the mount sets the bounds again after every drawn frame: a hold is drawn where they put it, not dropped
-    this._drawEcho();
     this.updateTextareaPosition();
     this.updateCompositionElements(true);
   }
@@ -823,9 +821,10 @@ export class CompositionHelper {
   /**
    * A frame was drawn: the sent characters the screen now shows in the cells they were typed in are let go, in order,
    * and the rest stays held. The cursor tells nothing here: herdr's redraw of a pane can come in parts, the cursor
-   * already past the text or parked elsewhere before the part that draws its row.
+   * already past the text or parked elsewhere before the part that draws its row. Only a frame that drew output
+   * (`output`) is the pty's answer: one that drew only what is held here starts no send's hold.
    */
-  public echoDrawn(): void {
+  public echoDrawn(output: boolean): void {
     const echo = this._echo;
     if (!echo || this.dropEchoOffCursor()) return;
     const sent = Array.from(textOf(echo.sent));
@@ -834,8 +833,8 @@ export class CompositionHelper {
     // a held space is shown by a blank cell as by its own
     while (shown < sent.length && (sent[shown]!.trim() === '' || this.host.cellText?.(x, echo.y) === sent[shown])) x += displayWidth(sent[shown++]!);
     this._releaseEcho(echo, shown);
-    // the first frame drawn after a send still held: its hold begins here, and no later frame moves it
-    for (const send of echo.sent) send.hold ??= setTimeout(() => this._letGoEcho(send), ECHO_HOLD_MS);
+    // the first frame drawn with output after a send still held: its hold begins here, and no later frame moves it
+    if (output) for (const send of echo.sent) send.hold ??= setTimeout(() => this._letGoEcho(send), ECHO_HOLD_MS);
     if (shown > 0) this._drawOrDropEcho(echo);
   }
 
@@ -889,27 +888,29 @@ export class CompositionHelper {
     this.updateCompositionElements(true);
   }
 
+  /** What is held changed: the renderer draws it in the next frame (heldCells), with the rows' own glyphs. */
   private _drawEcho(): void {
+    this.host.requestFrame?.();
+  }
+
+  /**
+   * What waits for its echo, as the cells the frame being drawn paints over the screen from where it was typed (the
+   * renderer's own glyphs, so nothing changes on the screen when the echo takes its place), and the cursor after it.
+   */
+  public heldCells(): { readonly y: number; readonly cells: readonly PredictedCell[]; readonly cursor: { readonly x: number; readonly y: number } } | undefined {
     const echo = this._echo;
-    const view = this._echoView;
-    if (!echo) {
-      view.textContent = '';
-      view.classList.remove('active');
-      view.style.display = 'none';
-      return;
+    if (!echo) return undefined;
+    const cells: PredictedCell[] = [];
+    let x = echo.x;
+    for (const character of textOf(echo.sent) + textOf(echo.provisional)) {
+      const width = displayWidth(character);
+      const last = cells[cells.length - 1];
+      // a mark that takes no column of its own is drawn with the character before it
+      if (width === 0 && last) cells[cells.length - 1] = { ...last, text: last.text + character };
+      else if (width > 0) cells.push(width === 2 ? { x, text: character, wide: true, held: true } : { x, text: character, held: true });
+      x += width;
     }
-    const cell = this.host.cell();
-    const at = this._cursorPosition(echo.x, echo.y, cell);
-    const font = this.host.font();
-    view.style.left = at.left + 'px';
-    view.style.top = at.top + 'px';
-    view.style.height = cell.height + 'px';
-    view.style.lineHeight = cell.height + 'px';
-    view.style.fontFamily = font.family;
-    view.style.fontSize = font.size + 'px';
-    view.textContent = textOf(echo.sent) + textOf(echo.provisional);
-    view.classList.add('active');
-    view.style.display = 'flex';
+    return { y: echo.y, cells, cursor: { x, y: echo.y } };
   }
 
   /** Where input goes next: after the text still waiting for its echo, where the pty's cursor will be once it is drawn. */
