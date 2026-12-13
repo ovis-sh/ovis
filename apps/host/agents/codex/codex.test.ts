@@ -4,7 +4,7 @@ import { appendFileSync, chmodSync, readFileSync, mkdirSync, mkdtempSync, readdi
 import { homedir, tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { Database } from "bun:sqlite";
-import { codexHistoryTail, forgetHistoryChains, matchCodexFirstExchange, matchCodexTranscript, matchShortCodexAnswers, resumedThread, unansweredCodexQuestions, rolloutThread, readRange, defaultCodexHome } from "./codex.ts";
+import { renderedCodexAnswer, codexHistoryTail, forgetHistoryChains, matchCodexFirstExchange, matchCodexTranscript, matchShortCodexAnswers, resumedThread, unansweredCodexQuestions, rolloutThread, readRange, defaultCodexHome } from "./codex.ts";
 import { sameDirectory, storedCwds, withoutVerbatimPrefix } from "../../platform/directory-key.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { splitTurn } from "../../../web/src/lib/workBlocks.ts";
@@ -858,18 +858,41 @@ describe("Codex rollout resolution", () => {
     ]) expect(matchCodexTranscript(shown, [own])).toBeNull();
   });
 
+  it("matches the complete Codex table and code without a visible work summary", () => {
+    const answer = [
+      "Done. All three updates are live.", "",
+      "| Issue | Change |", "| --- | --- |", "| [#42](https://example.org/42) | Fix the lookup |", "",
+      "To try it:", "", "```bash", "tool sync --include 42", "```", "",
+      "**Verified locally.** Every pending change was applied and the original process continued running.",
+    ].join("\n");
+    const screen = [
+      "• Done. All three updates are live.", "   Issue   Change", "  ━━━━━  ━━━━━━━━━━━━━━",
+      "   #42     Fix the lookup", "  To try it:", "  tool sync --include 42",
+      "  Verified locally. Every pending change was applied and the original process continued running.",
+      "› Ask Codex to do anything",
+    ].join("\n");
+    const own = { path: "own", text: jsonl(message("assistant", answer, "final_answer")) };
+    expect(renderedCodexAnswer(screen, [own])).toBe("own");
+    expect(renderedCodexAnswer(screen.replace("include 42", "include 43"), [own])).toBeNull();
+    expect(renderedCodexAnswer(screen.replace("  tool sync --include 42", ""), [own])).toBeNull();
+    expect(renderedCodexAnswer(screen.replace("• Done.", "› Done."), [own])).toBeNull();
+  });
+
   it("recognizes web links shown as labels after a collapsed Codex work summary", () => {
     const answer = (url: string) => `**I checked [the report](${url}).** The latest run covered all the pending changes.\n\nThe remaining checks will finish after the next scheduled build.`;
     const candidate = (path: string) => ({ path, text: jsonl(message("assistant", answer(`https://example.org/${path}`), "final_answer")) });
     const shown = "I checked the report. The latest run covered all the pending changes.\n\n  The remaining checks will finish after the next scheduled build.";
     const screen = `› Check progress\n\n▸ Worked for 7s • 09:55\n\n• ${shown}\n\n› Ask Codex to do anything`;
     const own = candidate("own");
-    expect(matchCodexTranscript(screen, [own])).toBe("own");
-    expect(matchCodexTranscript(screen, [own, candidate("another")])).toBeNull();
-    expect(matchCodexTranscript(screen, [own, { path: "plain", text: jsonl(message("assistant", shown)) }])).toBeNull();
-    expect(matchCodexTranscript(screen.replace("• I checked", "› Next question\n• I checked"), [own])).toBeNull();
-    expect(matchCodexTranscript(screen.replace("remaining", "previous"), [own])).toBeNull();
-    expect(matchCodexTranscript(screen.replace("• I checked", "• Ran echo\n  └ I checked"), [own])).toBeNull();
+    expect(renderedCodexAnswer(screen, [own])).toBe("own");
+    const divided = answer("https://example.org/other").replace("covered all the pending changes", "[covered all the pending changes](https://example.org/a)")
+      .replace("finish after the next scheduled build", "[finish after the next scheduled build](https://example.org/b)");
+    expect(renderedCodexAnswer(screen, [own, { path: "divided", text: jsonl(message("assistant", divided)) }])).toBeNull();
+    expect(renderedCodexAnswer(screen, [own, candidate("another")])).toBeNull();
+    expect(renderedCodexAnswer(screen, [own, { path: "plain", text: jsonl(message("assistant", shown)) }])).toBeNull();
+    expect(renderedCodexAnswer(screen.replace("• I checked", "› I checked"), [own])).toBeNull();
+    expect(renderedCodexAnswer(screen.replace("remaining", "previous"), [own])).toBeNull();
+    expect(renderedCodexAnswer(screen.replace("• I checked", "• Ran echo\n  └ I checked"), [own])).toBeNull();
   });
 
   it("matches an answer that links a file, which Codex shows as the label and a path relative to the cwd", () => {

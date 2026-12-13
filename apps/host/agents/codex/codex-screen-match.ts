@@ -129,6 +129,8 @@ export function completedAnswerMatches(answer: string, screen: string, hiddenTar
         if (text === null) return false;
         words.push(text);
       }
+    } else if (block.type === "code" && hiddenTargets === "web") {
+      words.push(block.value);
     } else if (block.type === "table") {
       table = true;
       for (const row of [block.header, ...block.rows]) {

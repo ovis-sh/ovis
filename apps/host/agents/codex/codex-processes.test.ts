@@ -1606,6 +1606,50 @@ const said = (type: "user_message" | "agent_message", message: string) => ({ typ
 
 const heldIt = (name: string, test: () => Promise<void>) => it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(name, test, 20_000);
 
+it.skipIf(process.platform === "win32")("checks a shared Mac daemon's other folders before showing a rendered answer", async () => {
+  foreground = [{ pid: 2147483647, argv: ["codex"] }];
+  ownThread([said("agent_message", `[Status](https://example.org/a) ${answer}`)]);
+  screen = `• Status ${answer}\n\n› Ask Codex to do anything`;
+  const other = elsewhereThread("01a16b22-7e1f-7072-8897-d5e46a0d5f90", [`[Status](https://example.org/b) ${answer}`]);
+  const original = Bun.spawn;
+  let active = [path];
+  const spawned = spyOn(Bun, "spawn").mockImplementation((...args) => {
+    if (Array.isArray(args[0]) && args[0][0] === "/usr/sbin/lsof") {
+      const listing = args[0].includes("-c") ? active.map((file, i) => {
+        const { dev, ino } = statSync(file, { bigint: true });
+        return `p123\nf${10 + i}\nD${dev}\ni${ino}\nn${file}\n`;
+      }).join("") : "";
+      return original(["/bin/sh", "-c", 'printf "%s" "$1"', "fixture", listing], { stdout: "pipe", stderr: "ignore" });
+    }
+    return Reflect.apply(original, Bun, args);
+  });
+  const platform = process.platform;
+  Object.defineProperty(process, "platform", { value: "darwin" });
+  try {
+    expect(await resolveHow()).toEqual({ path, how: "inferred" });
+    active = [path, other];
+    expect(await resolve()).toBeNull();
+    active = [other];
+    expect(await resolve()).toBeNull();
+  } finally {
+    Object.defineProperty(process, "platform", { value: platform });
+    spawned.mockRestore();
+  }
+});
+
+heldIt("shows a rendered web label only while the open rollouts distinguish it, without binding the pane", async () => {
+  const other = elsewhereThread("01a16b22-7e1f-7072-8897-d5e46a0d5f90", ["Other work."]);
+  const child = await codexHolding(path, other);
+  foreground = [{ pid: child.pid, argv: [join(root, "codex")] }];
+  ownThread([said("agent_message", `[Status](https://example.org/a) ${answer}`)]);
+  screen = `• Status ${answer}\n\n› Ask Codex to do anything`;
+  expect(await resolveHow()).toEqual({ path, how: "inferred" });
+  appendFileSync(other, JSON.stringify(said("agent_message", `[Status](https://example.org/b) ${answer}`)) + "\n");
+  expect(await resolve()).toBeNull();
+  screen = "";
+  expect(await resolve()).toBeNull();
+});
+
 heldIt("does not bind an argv resume outside the folder when another loaded thread gave the visible answer", async () => {
   const launch = "01a16b22-7e1f-7072-8897-d5e46a0d5f90";
   const picked = "01a16b22-7e1f-7072-8897-d5e46a0d5f91";
