@@ -710,7 +710,7 @@ describe("pane writes", () => {
     [CONTROLLER]: "the only caller of the raw herdr input operations",
     [LEDGER]: "the ledger marks native requests at the gate",
   };
-  const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart|(?:inputLedger|this\.ledger)\.handOff)\s*\(/;
+  const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart)\s*\(|\.handOff\s*\(/;
   const RAW_IMPORT = /\b(?:import|export)\s*\{[^}]*?(?<!type )\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart|sendText|sendKeys|startAgent|promptAgent|liveRequest)\b[^}]*\}\s*from\s*["'][^"']*(?:herdr\/client|input-ledger)\.ts["']/;
   /** Where bytes reach a pane's owner: hc's channel, hc's own typing calls, an attach's input. */
   const SINK = /\bchannel!?\.(?:write|writeAutomatic)\s*\(|["']terminal\.(?:send|keys)["']\s*,|\.typeLiterally\s*\(|\b(?:process|session)[!?]*\.write\s*\(|\b(?:process|session)\s+as\s+[^)]*\)\s*\.write\s*\(/;
@@ -778,6 +778,7 @@ describe("pane writes", () => {
     expect(filesOf(untoldSinks([x], () => '(process as PtyAttachment["process"]).write(data);').offenders)).toEqual([x]);
     expect(filesOf(rawCalls([CONTROLLER, x], () => "await paneSendText(paneId, text);").offenders)).toEqual([x]);
     expect(filesOf(rawCalls([LEDGER, CONTROLLER, x], () => "inputLedger.handOff(pane, writer)").offenders)).toEqual([x]);
+    expect(filesOf(rawCalls([x], () => "const ledger = inputLedger; ledger.handOff(pane, writer)").offenders)).toEqual([x]);
     expect(filesOf(rawCalls([x], () => "await inputController.sendText(ovisWriter(\"http\"), paneId, text);").offenders)).toEqual([]);
     for (const statement of [
       'import { sendKeys as press } from "../terminal/input-ledger.ts";',
