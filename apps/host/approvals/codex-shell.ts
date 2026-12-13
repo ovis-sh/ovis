@@ -3,6 +3,7 @@ import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { CODEX_SHELL_HOST } from "../herdr-core/codex-shell-hook.ts";
+import { projectSafeCommand } from "../platform/entries.ts";
 import { LAUNCH_PREFIX, launcherScript, PLAIN_PATH, privateFolder, serverArgs, SOCKET_NAME, supportsCodexServer } from "./codex-server-wire.ts";
 
 /** The host checks the marker by name and ownership alone, without reading a file supplied by a foreground command. */
@@ -30,7 +31,8 @@ export function writeCodexLauncher(args: readonly string[], tmp: string, shellHo
     const socket = join(dir, SOCKET_NAME);
     if (!PLAIN_PATH.test(socket)) throw new Error(`${socket} is not a plain path`);
     const program = join(dir, "launch");
-    writeFileSync(program, launcherScript(dir, split.server, split.tui, args), { mode: 0o700 });
+    const viewer = shellHost || process.env["OVIS_CODEX_SHELL"] === "1" ? projectSafeCommand("codex-view") : undefined;
+    writeFileSync(program, launcherScript(dir, split.server, split.tui, args, viewer), { mode: 0o700 });
     if (shellHost !== undefined) writeFileSync(marker(dir, shellHost), "", { mode: 0o600, flag: "wx" });
     return program;
   } catch (error) {

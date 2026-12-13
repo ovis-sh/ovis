@@ -498,7 +498,7 @@ describe("Ovis on the pane's Codex server", () => {
     const { hub, codex, held } = launched();
     await running(codex);
     const holding = held();
-    codex.send(RECORDED);
+    codex.send({ ...RECORDED, params: { ...RECORDED.params, threadId: "t1" } });
     await holding;
     const [card] = hub.held("w1:p1");
     expect(card).toMatchObject({ kind: "codex", command: "ls -la", description: "Do you approve running ls -la in the workspace with escalated permissions?\nin /home/user/work" });
@@ -510,7 +510,7 @@ describe("Ovis on the pane's Codex server", () => {
     const { hub, codex, held } = launched();
     await running(codex);
     const holding = held();
-    codex.send(RECORDED);
+    codex.send({ ...RECORDED, params: { ...RECORDED.params, threadId: "t1" } });
     await holding;
     hub.settle("w1:p1", hub.held("w1:p1")[0]!.id, "deny");
     expect(await codex.next((message) => message["id"] === RECORDED.id && "result" in message)).toEqual({ id: RECORDED.id, result: { decision: "cancel" } });
@@ -520,7 +520,7 @@ describe("Ovis on the pane's Codex server", () => {
     const { hub, codex, held } = launched();
     await running(codex);
     const holding = held();
-    codex.send(RECORDED);
+    codex.send({ ...RECORDED, params: { ...RECORDED.params, threadId: "t1" } });
     await holding;
     const { id } = hub.held("w1:p1")[0]!;
     codex.send({ method: "serverRequest/resolved", params: { threadId: "t1", requestId: RECORDED.id } });
@@ -537,7 +537,7 @@ describe("Ovis on the pane's Codex server", () => {
     await running(codex);
     codex.send({ id: 7, method: "item/tool/requestUserInput", params: { threadId: "t1", questions: [] } });
     const holding = held();
-    codex.send(RECORDED);
+    codex.send({ ...RECORDED, params: { ...RECORDED.params, threadId: "t1" } });
     await holding;
     expect(hub.held("w1:p1")).toHaveLength(1);
     const released = settled();
@@ -586,6 +586,8 @@ describe("Ovis on the pane's Codex server", () => {
     const argv = ["codex", "--remote", `unix://${dirname(program)}/codex.sock`];
     expect(servers.foreground("w1:p1", 11, argv)).toMatchObject({ agent: "codex", source: "ovis:codex", value: "t1", selection: expect.any(String) });
     expect(servers.foreground("w1:p1", 12, argv)).toBeNull();
+    expect(servedSelection("w1:p1")).toBeNull();
+    expect(servers.connection("w1:p1")).toBeNull();
     expect(servers.foreground("other", 11, argv)).toBeNull();
     expect(servers.foreground("w1:p1", 11, ["echo", ...argv])).toBeNull();
     expect(servers.foreground("w1:p1", 11, ["codex", "--", ...argv])).toBeNull();
@@ -613,6 +615,16 @@ describe("Ovis on the pane's Codex server", () => {
       if (enabled === undefined) delete process.env["OVIS_CODEX_SHELL"];
       else process.env["OVIS_CODEX_SHELL"] = enabled;
     }
+  });
+
+  it("ignores a late approval for another conversation", async () => {
+    const { hub, codex } = launched();
+    await running(codex, RECORDED.params["threadId"] as string);
+    await running(codex, "new-thread");
+    codex.send(RECORDED);
+    await read(codex);
+    expect(hub.held("w1:p1")).toEqual([]);
+    expect(codex.received.some(message => message["id"] === RECORDED.id && "result" in message)).toBe(false);
   });
 
   it("retires the old approval even if the same Codex thread returns before the next snapshot", async () => {

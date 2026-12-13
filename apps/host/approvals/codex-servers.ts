@@ -14,7 +14,7 @@ import { OVIS_CODEX_SOURCE } from "../../../packages/protocol/live-session.ts";
 import type { AgentSessionInfo } from "../../../packages/protocol/runtime-api.ts";
 import { Connection, instances, type Done } from "./codex.ts";
 
-interface Served { pid?: number; pane: string; dir: string; connection: Connection | null; stopWaiting: () => void; done: Done[] }
+interface Served { pid?: number; viewer?: boolean; pane: string; dir: string; connection: Connection | null; stopWaiting: () => void; done: Done[] }
 
 function watchLaunch(dir: string, changed: (name: string | null) => void, failed: () => void): () => void {
   const watcher = watch(dir, (_event, name) => changed(name));
@@ -56,29 +56,39 @@ export class CodexServers {
   }
 
   foreground(paneId: string, pid: number, argv: readonly string[]): AgentSessionInfo | null {
-    if (this.stopped || !Number.isSafeInteger(pid) || pid <= 1) return null;
+    if (this.stopped) return null;
+    let served = this.panes.get(paneId);
     const at = codexArgsAt(argv);
-    if (at === null || argv[at] !== "--remote") return null;
-    const remote = argv[at + 1];
+    const remote = at !== null && argv[at] === "--remote" ? argv[at + 1] : null;
+    if (served?.pid !== undefined && (pid !== served.pid || remote !== this.address(served))) {
+      this.forget(paneId);
+      served = undefined;
+    }
+    if (!Number.isSafeInteger(pid) || pid <= 1) return null;
     if (!remote?.startsWith("unix:///")) return null;
     const socket = remote.slice("unix://".length);
     const dir = dirname(socket);
-    if (!PLAIN_PATH.test(socket) || join(dir, SOCKET_NAME) !== socket) return null;
-    let served = this.panes.get(paneId);
+    const viewer = join(dir, "view.sock") === socket;
+    if (!PLAIN_PATH.test(socket) || (!viewer && join(dir, SOCKET_NAME) !== socket)) return null;
     if (served?.dir !== dir) {
       // Only an interactive shell launcher created by this host can introduce
       // a new connection. A user-supplied --remote is never an invitation.
       if (process.env["OVIS_CODEX_SHELL"] !== "1" || !isCodexShellLaunch(dir) || !launchFolder(dir)
-        || privateFolder(dir) !== dir || !serverSocket(socket)) return null;
+        || privateFolder(dir) !== dir || !serverSocket(socket) || !serverSocket(join(dir, SOCKET_NAME))) return null;
       for (const other of this.panes.values()) if (other.dir === dir) return null;
       this.forget(paneId);
       served = this.attach(paneId, dir);
     }
-    served.pid ??= pid;
-    if (served.pid !== pid) return null;
-    served.connection?.confirmForeground();
+    served.pid = pid;
+    served.viewer = viewer;
+    if (viewer) served.connection?.trackViewer(dir);
+    else served.connection?.confirmForeground();
     const active = served.connection?.selection();
     return active ? { agent: "codex", kind: "id", source: OVIS_CODEX_SOURCE, value: active.threadId, selection: active.selection } : null;
+  }
+
+  private address(served: Served): string {
+    return `unix://${join(served.dir, served.viewer ? "view.sock" : SOCKET_NAME)}`;
   }
 
   /** Waits for the server's socket in the launch's own folder (serverSocket), then connects to it. */
@@ -91,7 +101,10 @@ export class CodexServers {
       stopWatching?.();
       clearTimeout(timer);
       clearTimeout(look);
-      if (connect && this.panes.get(served.pane) === served) served.connection = new Connection(socket, served.pane, this.hub, () => { if (served.connection?.closed) served.connection = null; }, served.done);
+      if (connect && this.panes.get(served.pane) === served) {
+        served.connection = new Connection(socket, served.pane, this.hub, () => { if (served.connection?.closed) served.connection = null; }, served.done);
+        if (served.viewer) served.connection.trackViewer(served.dir);
+      }
     };
     // the link can come before the socket it names is up
     const check = () => {
@@ -120,7 +133,7 @@ export class CodexServers {
     const served = this.panes.get(paneId);
     const connection = served?.connection;
     if (!served || !connection || connection.closed || !argv.some((arg, i) =>
-      arg === "--remote" && argv[i + 1] === `unix://${join(served.dir, SOCKET_NAME)}`)) return null;
+      arg === "--remote" && argv[i + 1] === this.address(served))) return null;
     return connection;
   }
 

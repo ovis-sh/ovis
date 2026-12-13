@@ -170,8 +170,8 @@ export function coreWire(hc: HcConnection, observeSeen?: SeenObserver, options: 
   // the sessions a terminal named and those whose title it shows, decided in agent-identity.ts `paneSession`
   const sessionOf: SessionOf = (terminal) => {
     const front = terminal.foreground;
-    if (!options.otherMachine && front?.argv?.length && options.codexSession) {
-      const selected = options.codexSession(terminal.address, front.pid, front.argv);
+    if (!options.otherMachine && options.codexSession) {
+      const selected = options.codexSession(terminal.address, front?.pid ?? 0, front?.argv ?? []);
       if (selected) return selected;
     }
     const named = noteSession(terminal.address, terminal.status, terminal.records, terminal.labels);

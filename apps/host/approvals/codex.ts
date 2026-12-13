@@ -25,7 +25,9 @@
  * the launcher does not know, a server that does not come up (the launcher then starts plain `codex`), a connection
  * that fails or ends, and a request this file does not take.
  */
+import { watch, type FSWatcher } from "node:fs";
 import type { PaneContext } from "../../../packages/protocol/protocol.ts";
+import { VIEW_CHOICE, viewerSelection, type ViewerChoice } from "./codex-selection.ts";
 import { askOf, tokenContext, type CodexAsk, type ServedStatus, type ServedThreadSettings } from "./codex-status.ts";
 import { modelPage, type CodexModel } from "./codex-models.ts";
 import type { PaneModelState } from "../../../packages/protocol/pane-model.ts";
@@ -64,10 +66,53 @@ export class Connection {
   private thread: string | null = null;
   private selected: CodexSelection | null = null;
   private initialThread: string | null = null;
+  private viewer: { dir: string; choice: ViewerChoice | null; watch: FSWatcher } | undefined;
 
   selection(): CodexSelection | null {
+    if (this.viewer) {
+      const live = viewerSelection(this.viewer.dir);
+      if (!live || live.selection !== this.viewer.choice?.selection || live.threadId !== this.thread) return null;
+    }
     return !this.ready || this.closed || this.following || this.thread === null || this.subagents.has(this.thread)
       ? null : this.selected;
+  }
+
+  trackViewer(dir: string): void {
+    if (this.closed || this.viewer) return;
+    try {
+      const watcher = watch(dir, (_event, name) => {
+        if (name === VIEW_CHOICE || name === null) this.readViewer();
+      });
+      watcher.on("error", () => this.close());
+      this.viewer = { dir, choice: null, watch: watcher };
+      this.readViewer();
+    } catch { this.close(); }
+  }
+
+  private readViewer(): void {
+    if (!this.viewer || !this.ready || this.closed) return;
+    const choice = viewerSelection(this.viewer.dir);
+    if (choice?.selection === this.viewer.choice?.selection) return;
+    this.viewer.choice = choice;
+    this.following = null;
+    this.retireRequests();
+    this.selected = null;
+    this.thread = null;
+    this.fresh = null;
+    if (!choice) {
+      this.tellTurnEnds(false);
+      publishConversationDelta(this.paneId, { reset: true });
+      changed(this.paneId);
+      return;
+    }
+    this.own(choice.threadId, true);
+    if (choice.fresh) {
+      this.fresh = choice.threadId;
+      this.threadRuns(false);
+    }
+    this.subscribed.delete(choice.threadId);
+    this.resumed.delete(choice.threadId);
+    void this.subscribe(choice.threadId).catch(() => this.close());
   }
   /** The turn the pane's own thread runs or ran last. */
   private turnId: string | null = null;
@@ -132,7 +177,7 @@ export class Connection {
     // the TUI loads another without telling Ovis which one it shows)
     const loaded = await this.within("thread/loaded/list", {});
     const ids = loaded !== "unknown" && isObject(loaded["result"]) && Array.isArray(loaded["result"]["data"]) ? loaded["result"]["data"] : null;
-    const alone = ids !== null && ids.includes(threadId) && ids.every((id) => id === threadId || (typeof id === "string" && this.subagents.has(id)));
+    const alone = this.loadedForViewer(ids, threadId);
     // read again after the lookups: the thread, its state or its model may have moved meanwhile
     if (!alone || !ready() || !mayWrite()) return "unsent";
     const configured = text(settings["plan_mode_reasoning_effort"]);
@@ -216,7 +261,7 @@ export class Connection {
     const loaded = await this.within("thread/loaded/list", {});
     // a list with more pages may hold another main thread: only a whole list shows the thread alone
     const ids = loaded !== "unknown" && isObject(loaded["result"]) && loaded["result"]["nextCursor"] == null && Array.isArray(loaded["result"]["data"]) ? loaded["result"]["data"] : null;
-    const alone = ids !== null && ids.includes(threadId) && ids.every((id) => id === threadId || (typeof id === "string" && this.subagents.has(id)));
+    const alone = this.loadedForViewer(ids, threadId);
     if (!alone || !ready() || !mayWrite()) return "unsent";
     const answer = await this.within("thread/settings/update", { threadId, ...change });
     if (answer === "unknown") return "unknown";
@@ -249,8 +294,7 @@ export class Connection {
     await checkPane();
     const loaded = await this.within("thread/loaded/list", {});
     const result = loaded !== "unknown" && isObject(loaded["result"]) ? loaded["result"] : null;
-    if (result?.["nextCursor"] !== null || !Array.isArray(result["data"]) || !result["data"].includes(threadId)
-      || !result["data"].every((id) => id === threadId || (typeof id === "string" && this.subagents.has(id)))
+    if (result?.["nextCursor"] !== null || !Array.isArray(result["data"]) || !this.loadedForViewer(result["data"], threadId)
       || this.thread !== threadId || this.closed) return "changed";
     if (!ready()) return "unsent";
     writing();
@@ -279,8 +323,7 @@ export class Connection {
     if (!own()) return "unsent";
     const loaded = await this.within("thread/loaded/list", {});
     const result = loaded !== "unknown" && isObject(loaded["result"]) ? loaded["result"] : null;
-    const alone = result?.["nextCursor"] === null && Array.isArray(result["data"]) && result["data"].includes(threadId)
-      && result["data"].every((id) => id === threadId || (typeof id === "string" && this.subagents.has(id)));
+    const alone = result?.["nextCursor"] === null && Array.isArray(result["data"]) && this.loadedForViewer(result["data"], threadId);
     if (!alone) return "unsent";
     // read again after the lookup: a turn may have started meanwhile
     if (!ready()) return taken();
@@ -308,6 +351,14 @@ export class Connection {
    */
   private running(): ServedTurn | null {
     return this.runs === true ? { turn: "running", over: this.turnEnd(this.runningTurn) } : null;
+  }
+
+  /** Codex can keep multiple threads loaded after /new and /resume. Only
+   * the TUI's own successful choice can disambiguate those subscriptions. */
+  private loadedForViewer(ids: readonly unknown[] | null, threadId: string): boolean {
+    if (!ids?.includes(threadId) || ids.some(id => typeof id !== "string")) return false;
+    if (this.viewer) return this.selection()?.threadId === threadId;
+    return ids.every(id => id === threadId || (typeof id === "string" && this.subagents.has(id)));
   }
 
   private turnEnd(id: string | null): Promise<boolean> {
@@ -397,8 +448,9 @@ export class Connection {
     this.send({ method: "initialized" });
     const loaded = await this.call("thread/loaded/list", {});
     const ids = isObject(loaded["result"]) && Array.isArray(loaded["result"]["data"]) ? loaded["result"]["data"] : [];
-    for (const id of ids) if (typeof id === "string") void this.subscribe(id).catch(() => this.close());
     this.ready = true;
+    if (this.viewer) return this.readViewer();
+    for (const id of ids) if (typeof id === "string") void this.subscribe(id).catch(() => this.close());
     if (ids.length === 1 && typeof ids[0] === "string" && !this.selected) this.initialThread = ids[0];
   }
 
@@ -457,6 +509,7 @@ export class Connection {
    * load an arbitrary saved thread, and refresh its settings even if Ovis once subscribed to it.
    */
   observe(threadId: string): void {
+    if (this.viewer) return;
     if (!this.ready || this.following?.threadId === threadId) return;
     this.following = null;
     if ((this.thread === threadId && this.selected) || this.subagents.has(threadId)) return;
@@ -501,6 +554,7 @@ export class Connection {
 
   /** `threadId` is the pane's own thread: what was known of another, its turn's end too, goes. */
   private own(threadId: string, sure: boolean): void {
+    if (this.viewer && this.viewer.choice?.threadId !== threadId) return;
     if (this.subagents.has(threadId)) return;
     if (this.thread === threadId && (this.selected || !sure)) return;
     this.following = null;
@@ -538,6 +592,7 @@ export class Connection {
   }
 
   status(): ServedStatus | null {
+    if (this.viewer && this.selection() === null) return null;
     return this.thread === null ? null : {
       threadId: this.thread, context: this.context, model: this.rerouted?.model ?? null,
       ...(this.settings === undefined ? {} : { settings: this.settings }),
@@ -619,6 +674,7 @@ export class Connection {
         // a subagent's turn names the parent's turn it runs under as its root (0.171.0)
         if (threadId !== null && typeof turn["rootTurnId"] === "string" && turn["rootTurnId"] !== turn["id"]) this.subagents.add(threadId);
         if (threadId === null || this.subagents.has(threadId)) break;
+        if (this.viewer && this.selection()?.threadId !== threadId) break;
         this.own(threadId, true);
         if (threadId === this.fresh) this.fresh = null;
         const before = this.turnId;
@@ -749,6 +805,8 @@ export class Connection {
    * it was answered; any other request is the TUI's to answer.
    */
   private request(id: unknown, method: string, params: Json): void {
+    const selected = this.selection();
+    if (!selected || selected.threadId !== params["threadId"]) return;
     const key = JSON.stringify(id);
     if (method === "item/tool/requestUserInput") {
       const ask = params["threadId"] === this.thread ? askOf(key, params) : null;
@@ -761,7 +819,7 @@ export class Connection {
     if (card === null) return;
     const release = this.hub.hold(this.paneId, SOURCE, card, (decision) => {
       this.held.delete(key);
-      const result = decision === null ? null : codexAnswer(method, params, decision);
+      const result = decision === null || this.selection() !== selected ? null : codexAnswer(method, params, decision);
       if (result !== null) this.send({ id, result });
     });
     if (release !== null) this.held.set(key, release);
@@ -777,6 +835,7 @@ export class Connection {
   private end(): void {
     if (this.closed) return;
     this.closed = true;
+    this.viewer?.watch.close();
     this.retireRequests();
     this.tellTurnEnds(false);
     publishConversationDelta(this.paneId, { reset: true });
