@@ -35,7 +35,7 @@
   background: var(--term-bg);
   font-size: var(--fs-meta);
 }
-.pane-frame.is-current .pane-frame-head { color: var(--accent); }
+.pane-frame.is-current .pane-frame-head { color: var(--text-strong); }
 .pane-frame.is-current .pane-frame-title { font-weight: var(--fw-selected); }
 .pane-frame-head.is-swap-target { color: var(--accent); background: var(--accent-tint); box-shadow: inset 0 0 0 calc(var(--hairline) * 2) var(--accent); }
 .pane-frame[data-move-side]::after {
