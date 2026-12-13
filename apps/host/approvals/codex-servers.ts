@@ -5,16 +5,17 @@
 import { rmSync, watch } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { meetsMinVersion, parseVersion } from "../../../packages/protocol/agent-catalog.ts";
+import { parseVersion } from "../../../packages/protocol/agent-catalog.ts";
 import type { ApprovalHub } from "./hub.ts";
 import { CONNECT_MS, LAUNCH_PREFIX, launchFolder, PLAIN_PATH, privateFolder, serverSocket, SOCKET_LOOK_MS, SOCKET_NAME, supportsCodexServer, tellOutside, type TurnEnd } from "./codex-server-wire.ts";
 import { codexArgsAt } from "../agents/codex/codex-executable.ts";
+import { launchRecord } from "./codex-launch-record.ts";
 import { isCodexShellLaunch, writeCodexLauncher } from "./codex-shell.ts";
 import { OVIS_CODEX_SOURCE } from "../../../packages/protocol/live-session.ts";
 import type { AgentSessionInfo } from "../../../packages/protocol/runtime-api.ts";
 import { Connection, instances, type Done } from "./codex.ts";
 
-interface Served { pid?: number; viewer?: boolean; pane: string; dir: string; connection: Connection | null; stopWaiting: () => void; done: Done[] }
+interface Served { record?: ReturnType<typeof launchRecord>; pid?: number; viewer?: boolean; pane: string; dir: string; connection: Connection | null; stopWaiting: () => void; done: Done[] }
 
 function watchLaunch(dir: string, changed: (name: string | null) => void, failed: () => void): () => void {
   const watcher = watch(dir, (_event, name) => changed(name));
@@ -27,7 +28,7 @@ export class CodexServers {
   private readonly panes = new Map<string, Served>();
   private stopped = false;
 
-  constructor(private readonly hub: ApprovalHub, private readonly options: { tmp?: string; connectMs?: number; watchLaunch?: typeof watchLaunch } = {}) {
+  constructor(private readonly hub: ApprovalHub, private readonly options: { stateDir?: string; tmp?: string; connectMs?: number; watchLaunch?: typeof watchLaunch } = {}) {
     instances.add(this);
   }
 
@@ -38,12 +39,10 @@ export class CodexServers {
   launch(paneId: string, args: readonly string[] | undefined, version: string | null): string | null {
     this.forget(paneId);
     if (this.stopped || version === null) return null;
-    if (!supportsCodexServer(version)) {
-      tellOutside(parseVersion(version) ?? version);
+    if (!supportsCodexServer(version, args)) {
+      if (!supportsCodexServer(version)) tellOutside(parseVersion(version) ?? version);
       return null;
     }
-    // Verified with a second client beside the real --remote resume TUI on 0.175.0 and 0.177.3.
-    if (args?.[0] === "resume" && !meetsMinVersion(parseVersion(version)!, "0.175.0")) return null;
     const program = writeCodexLauncher(args ?? [], this.options.tmp ?? tmpdir());
     if (program === null) return null;
     this.attach(paneId, dirname(program));
@@ -73,13 +72,22 @@ export class CodexServers {
     const viewer = join(dir, "view.sock") === socket;
     if (!PLAIN_PATH.test(socket) || (!viewer && join(dir, SOCKET_NAME) !== socket)) return null;
     if (served?.dir !== dir) {
-      // Only an interactive shell launcher created by this host can introduce
-      // a new connection. A user-supplied --remote is never an invitation.
-      if (!viewer || process.env["OVIS_CODEX_SHELL"] !== "1" || !isCodexShellLaunch(dir) || !launchFolder(dir)
-        || privateFolder(dir) !== dir || !serverSocket(socket) || !serverSocket(join(dir, SOCKET_NAME))) return null;
+      // A new shell launch carries this process's marker. After restart the private
+      // launch record must still match this pane, TUI process and both sockets.
+      if (viewer && process.env["OVIS_CODEX_SHELL"] !== "1") return null;
+      const shell = viewer && isCodexShellLaunch(dir) && launchFolder(dir) && privateFolder(dir) === dir
+        && serverSocket(socket) && serverSocket(join(dir, SOCKET_NAME));
+      if (!shell && !this.options.stateDir) return null;
+      const record = this.options.stateDir ? launchRecord(this.options.stateDir, paneId, pid, socket) : null;
+      if (!shell && !record?.matches()) return null;
       for (const other of this.panes.values()) if (other.dir === dir) return null;
       this.forget(paneId);
       served = this.attach(paneId, dir);
+      served.record = record;
+      if (shell) record?.save();
+    } else if (served.pid === undefined && this.options.stateDir) {
+      served.record = launchRecord(this.options.stateDir, paneId, pid, socket);
+      served.record?.save();
     }
     served.pid = pid;
     served.viewer = viewer;
@@ -103,7 +111,7 @@ export class CodexServers {
       stopWatching?.();
       clearTimeout(timer);
       clearTimeout(look);
-      if (connect && this.panes.get(served.pane) === served) {
+      if (connect && this.panes.get(served.pane) === served && (!served.record || served.record.live())) {
         served.connection = new Connection(socket, served.pane, this.hub, () => { if (served.connection?.closed) served.connection = null; }, served.done);
         if (served.viewer) served.connection.trackViewer(served.dir);
       }
@@ -157,7 +165,7 @@ export class CodexServers {
   }
 
   turnEnd(paneId: string): TurnEnd | null {
-    return this.panes.get(paneId)?.connection?.turn ?? null;
+    return this.panes.get(paneId)?.connection?.visibleTurn() ?? null;
   }
 
   answered(paneId: string): readonly Done[] | null {
@@ -174,6 +182,7 @@ export class CodexServers {
     const served = this.panes.get(paneId);
     if (served === undefined) return;
     this.panes.delete(paneId);
+    if (!this.stopped) served.record?.remove();
     served.stopWaiting();
     served.connection?.close();
   }

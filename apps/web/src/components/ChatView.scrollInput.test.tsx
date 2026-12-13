@@ -1158,7 +1158,8 @@ test("a native Codex completion replaces missing chunks and a reconnect shows th
   let saved = false;
   const restored = Promise.withResolvers<void>();
   fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
-    if (!String(input).includes("pane/conversation?")) return Response.json({ commands: [], prompt: null, outcomes: [] });
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!url.includes("pane/conversation?")) return Response.json({ commands: [], prompt: null, outcomes: [] });
     if (saved) restored.resolve();
     return Response.json({ source: "codex-transcript", history_id: paneId, turns: [
       { role: "user", ts: "2026-01-01T00:00:00Z", parts: [{ kind: "text", text: "Check" }] },

@@ -707,6 +707,100 @@ describe("Ovis on the pane's Codex server", () => {
     expect(servers.foreground("w1:p1", 11, ["codex", "--", ...argv])).toBeNull();
   });
 
+  it.each([false, true])("recovers the same live launch after a bridge restart (viewer %s)", async (viewer) => {
+    const enabled = process.env["OVIS_CODEX_SHELL"];
+    const stateDir = root();
+    const pane = "w1:p1";
+    const host = (state = stateDir) => {
+      const hub = new ApprovalHub(join(root(), "h"), []);
+      const servers = new CodexServers(hub, { tmp: root(), stateDir: state });
+      cleanups.push(() => { servers.stop(); hub.stop(); });
+      return servers;
+    };
+    try {
+      process.env["OVIS_CODEX_SHELL"] = viewer ? "1" : "0";
+      const before = host();
+      const program = before.launch(pane, ["resume", MAIN], "0.177.3")!;
+      const dir = dirname(program);
+      const argv = ["codex", "--remote", `unix://${dir}/${viewer ? "view" : "codex"}.sock`, "resume", MAIN];
+      const choose = createViewerSelection(dir);
+      if (viewer) {
+        const listener = Bun.serve({ unix: join(dir, "view.sock"), fetch: () => new Response(null, { status: 403 }) });
+        cleanups.push(() => listener.stop(true));
+        choose.request(JSON.stringify({ method: "thread/resume", id: 1, params: { threadId: MAIN } }));
+        choose.response(JSON.stringify({ id: 1, result: { thread: { id: MAIN } } }));
+      }
+      const loaded = [MAIN];
+      const current = "01a210a7-62bd-79a2-9c7b-0c09d625d337";
+      const codex = codexServer(program, "0.177.3", loaded, {
+        [MAIN]: { thread: { id: MAIN, path: "old.jsonl" } },
+        [current]: { thread: { id: current, path: "current.jsonl" } },
+      });
+      await codex.next(message => message["method"] === "thread/resume");
+      const original = before.foreground(pane, process.pid, argv);
+      before.stop();
+      await codex.closed;
+      codex.received.length = 0;
+      // The terminal keeps running and changes thread while the bridge is down.
+      if (viewer) {
+        choose.request(JSON.stringify({ method: "thread/resume", id: 2, params: { threadId: current } }));
+        choose.response(JSON.stringify({ id: 2, result: { thread: { id: current } } }));
+      } else loaded.length = 0;
+      loaded.push(current);
+      const unrelated = host(root());
+      unrelated.foreground(pane, process.pid, argv);
+      expect(unrelated.launchedHere(pane)).toBe(false);
+      const after = host();
+      after.foreground("other", process.pid, argv);
+      after.foreground(pane, process.ppid, argv);
+      expect(after.launchedHere("other")).toBe(false);
+      expect(after.launchedHere(pane)).toBe(false);
+      after.foreground(pane, process.pid, argv);
+      expect(after.launchedHere(pane)).toBe(true);
+      await codex.next(message => message["method"] === "thread/resume" && (message["params"] as Message)["threadId"] === current);
+      expect(await after.conversations(pane, argv)).toEqual([{ threadId: current, path: "current.jsonl", running: false }]);
+      if (viewer) {
+        const next = after.foreground(pane, process.pid, argv);
+        expect(next?.value).toBe(current);
+        expect(next?.selection).not.toBe(original?.selection);
+      }
+      after.forget(pane);
+      const again = host();
+      again.foreground(pane, process.pid, argv);
+      expect(again.launchedHere(pane)).toBe(false);
+    } finally {
+      if (enabled === undefined) delete process.env["OVIS_CODEX_SHELL"];
+      else process.env["OVIS_CODEX_SHELL"] = enabled;
+    }
+  });
+
+  it("refuses a replacement socket at the old launch path, including during reconnect", async () => {
+    const stateDir = root();
+    const hub = new ApprovalHub(join(root(), "h"), []);
+    const before = new CodexServers(hub, { tmp: root(), stateDir });
+    let onSocket: (name: string) => void = () => {};
+    const after = new CodexServers(hub, { stateDir, watchLaunch: (_dir, changed) => { onSocket = changed; return () => {}; } });
+    const later = new CodexServers(hub, { stateDir });
+    cleanups.push(() => { before.stop(); after.stop(); later.stop(); hub.stop(); });
+    const program = before.launch("p", [], "0.177.3")!;
+    const socket = join(dirname(program), "codex.sock");
+    const argv = ["codex", "--remote", `unix://${socket}`];
+    const original = codexServer(program);
+    await original.connected;
+    before.foreground("p", process.pid, argv);
+    before.stop();
+    await original.closed;
+    after.foreground("p", process.pid, argv);
+    expect(after.launchedHere("p")).toBe(true);
+    rmSync(socket);
+    codexServer(program);
+    later.foreground("p", process.pid, argv);
+    expect(later.launchedHere("p")).toBe(false);
+    // Let the launch watcher see the replacement. No initialize may go to that listener.
+    onSocket("codex.sock");
+    expect(after.connection("p")).toBeNull();
+  });
+
   it("adopts a marked shell launch once, refusing a second pane on the same socket", async () => {
     const enabled = process.env["OVIS_CODEX_SHELL"];
     const { servers } = launched();
@@ -752,8 +846,20 @@ describe("Ovis on the pane's Codex server", () => {
     servers.foreground("w1:p1", 123, argv);
     expect((await servers.conversations("w1:p1", argv))).toEqual([{ threadId: "two", path: "two.jsonl", running: false }]);
     expect(servedSelection("w1:p1")?.threadId).toBe("two");
+    codex.send({ method: "turn/started", params: { threadId: "two", turn: { id: "old" } } });
+    await read(codex);
+    expect(servedTurnEnd("w1:p1")).toBe("running");
     viewer.request(JSON.stringify({ method: "thread/resume", id: 2, params: { threadId: "one" } }));
     expect(servedSelection("w1:p1")).toBeNull();
+    expect(servedTurnEnd("w1:p1")).toBeNull();
+    const frames: ConversationDeltaMessage[] = [];
+    cleanups.push(onConversationDelta((frame) => frames.push(frame)));
+    codex.send({ method: "thread/status/changed", params: { threadId: "two", status: { type: "active" } } });
+    codex.send({ method: "item/agentMessage/delta", params: { threadId: "two", turnId: "old", delta: "Old text" } });
+    codex.send({ method: "turn/completed", params: { threadId: "two", turn: { id: "old", status: "completed" } } });
+    await read(codex);
+    expect(servedTurnEnd("w1:p1")).toBeNull();
+    expect(frames.some((frame) => frame.delta || frame.final)).toBe(false);
     expect(await servers.conversations("w1:p1", argv)).toBe("unknown");
   });
 

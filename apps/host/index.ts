@@ -362,7 +362,7 @@ export function createServer(
     // pi's approvals stay on until a browser turns the shared setting off
     wanted: (kind) => kind !== "pi" || preferences.get().settings.piApprovals !== false,
   });
-  const codexServers = new CodexServers(approvals);
+  const codexServers = new CodexServers(approvals, { stateDir });
   // on herdr-core an agent pinned here is pinned in the Herdr app and its other clients too
   const stopPinBridge = capabilities().pins ? bridgePins(coreConnection(), preferences, LOCAL_MACHINE, stateDir) : null;
   try {

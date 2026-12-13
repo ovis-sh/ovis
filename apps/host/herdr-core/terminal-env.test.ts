@@ -143,6 +143,14 @@ for (const shell of ["bash", "zsh"] as const) {
     expect(output).toContain("result=7");
   });
 
+  test(`an opted-in ${shell} carries only an explicit Codex resume id to a supported managed TUI`, async () => {
+    const id = "01a26a3d-1b85-7000-a3a8-9da04361f631";
+    const { runs } = await codexShell(shell, `codex resume ${id}`, { version: "0.177.3" });
+    const socket = runs[1]?.at(-1) ?? "";
+    expect(runs).toEqual([["--version"], ["app-server", "--listen", socket], ["--remote", socket, "resume", id]]);
+    expect((await codexShell(shell, `codex resume ${id}`, { version: "0.174.0" })).runs).toEqual([["--version"], ["resume", id]]);
+  }, 15_000);
+
   test(`an opted-in ${shell} leaves subcommands, existing remotes, unrecognized flags and redirected calls alone`, async () => {
     const { runs } = await codexShell(shell, [
       "codex exec 'a b'", "codex resume", "codex fork", "codex --remote unix:///own", "codex --other 'a b'",

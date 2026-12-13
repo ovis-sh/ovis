@@ -19,9 +19,11 @@ const MEASURED = terminalWire("codex")!.tested.sdk!;
  * as `-alpha.1` or `+vendor` neither lets a version through at launch that the server's own answer then refuses, nor
  * keeps one out.
  */
-export function supportsCodexServer(version: string): boolean {
+export function supportsCodexServer(version: string, args?: readonly string[]): boolean {
   const numeric = parseVersion(version);
-  return numeric !== null && meetsMinVersion(numeric, MEASURED.from) && !meetsMinVersion(numeric, MEASURED.below);
+  // Exact --remote resume was verified with the TUI and a second client on 0.175.0 and 0.177.3.
+  return numeric !== null && meetsMinVersion(numeric, MEASURED.from) && !meetsMinVersion(numeric, MEASURED.below)
+    && (args?.[0] !== "resume" || meetsMinVersion(numeric, "0.175.0"));
 }
 
 const toldOutside = new Set<string>();

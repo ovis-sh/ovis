@@ -107,6 +107,17 @@ The helper observes which conversation the terminal actually selects, including 
 private temporary directory. It stores no prompts or replies there. The launcher removes
 that directory when the terminal program exits.
 
+With supported Codex versions from 0.175.0, an exact `codex resume <thread-uuid>` can use
+the same integration. Earlier sessions uses that form. Named sessions and `--last` still use
+the plain CLI.
+
+If the host restarts while the terminal stays open, it can recover a launch it previously
+observed in that pane. The local state folder holds a digest of the launch, process and
+sockets. It contains no prompts, replies or thread ID. The host checks the live process and
+sockets, reads the current selection again and reloads the conversation from Codex's saved
+history. A restart does not resend a prompt. A terminal opened without the integration
+cannot acquire it retroactively.
+
 Use the complete `target` from `sessions.list()`. A return to the same conversation can
 give it a new target. After a switch, discard old choices, fetch the current prompt, and
 confirm the intended recipient before sending again. If the host cannot confirm the

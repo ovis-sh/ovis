@@ -116,7 +116,12 @@ export class Connection {
   private readonly asks = new Map<string, CodexAsk>();
   private following: ThreadBinding | null = null;
   private ready = false;
-  turn: TurnEnd | null = null;
+  private turn: TurnEnd | null = null;
+
+  visibleTurn(): TurnEnd | null {
+    return this.viewer && !this.selection() ? null : this.turn;
+  }
+
   /**
    * The pane's own thread: the one Ovis bound to its chat, or the last main thread Codex started
    * or ran a turn in. A thread guessed from the initial loaded list has no writable selection.
@@ -157,6 +162,11 @@ export class Connection {
     this.thread = null;
     this.fresh = null;
     if (!choice) {
+      this.turn = null;
+      this.turnId = null;
+      this.pendingAnswer = undefined;
+      this.runningTurn = null;
+      this.runs = null;
       this.tellTurnEnds(false);
       publishConversationDelta(this.paneId, { reset: true });
       changed(this.paneId);
@@ -628,7 +638,8 @@ export class Connection {
 
   /** Whether a turn of `threadId` is the pane's: its own thread's, or any but a subagent's before Codex named one. */
   private ownTurn(threadId: string | null): threadId is string {
-    return threadId !== null && !this.subagents.has(threadId) && (this.thread === null || threadId === this.thread);
+    return threadId !== null && !this.subagents.has(threadId)
+      && (this.viewer ? this.selection()?.threadId === threadId : this.thread === null || threadId === this.thread);
   }
 
   private tellFailure(turnId: string): void {

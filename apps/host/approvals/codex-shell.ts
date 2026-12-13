@@ -43,7 +43,7 @@ export function writeCodexLauncher(args: readonly string[], tmp: string, shellHo
 }
 
 export function prepareCodexShellLaunch(args: readonly string[], version: string, tmp = tmpdir(), host: string = CODEX_SHELL_HOST): string | null {
-  return supportsCodexServer(version) ? writeCodexLauncher(args, tmp, host) : null;
+  return supportsCodexServer(version, args) ? writeCodexLauncher(args, tmp, host) : null;
 }
 
 /** The hook runs the path we print, or invokes the original command itself if there is none. */
