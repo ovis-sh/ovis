@@ -6,7 +6,7 @@ import { App } from "./App.tsx";
 import { indexedAccountStore } from "../../../packages/account/store.ts";
 import { DeviceNoticeWire, NOTICE_SNAPSHOT } from "./lib/deviceNoticeWire.fixture.ts";
 import { GhosttyTerminal } from "./lib/ghostty/terminal.ts";
-import { openPage, type Page } from "./lib/page.fixture.ts";
+import { openPage, reactProps, type Page } from "./lib/page.fixture.ts";
 import { PANE_TABPANEL_ID } from "./lib/paneRegion.ts";
 import { SettingsProvider } from "./lib/settings.ts";
 import { storeSelection } from "./lib/useSplitView.ts";
@@ -35,7 +35,7 @@ type Sent = { pathname: string; body: unknown };
 
 const tabCreated = (): Response => Response.json({ pane_id: "p9", tab_id: "t9", workspace_id: "w1" });
 
-async function renderApp(check: (sent: (pathname: string) => Sent[]) => Promise<void>, tabCreate: (body: unknown) => Response = tabCreated): Promise<void> {
+async function renderApp(check: (sent: (pathname: string) => Sent[], wire: DeviceNoticeWire) => Promise<void>, tabCreate: (body: unknown) => Response = tabCreated): Promise<void> {
   // each override registers its own undo as it is made, so a failed setup or a failed unmount still undoes what was done
   const undo: Array<() => void> = [];
   const install = (key: string, value: unknown): void => {
@@ -66,7 +66,10 @@ async function renderApp(check: (sent: (pathname: string) => Sent[]) => Promise<
     install("cancelAnimationFrame", window.cancelAnimationFrame.bind(window));
     install("MutationObserver", class { observe() {} disconnect() {} });
     install("ResizeObserver", class { observe() {} disconnect() {} });
-    install("WebSocket", DeviceNoticeWire);
+    const sockets: DeviceNoticeWire[] = [];
+    install("WebSocket", class extends DeviceNoticeWire {
+      constructor(url: string) { super(url); sockets.push(this); }
+    });
     install("EventSource", class extends EventTarget { close() {} });
     install("__HERDR_TEST_HOOKS__", false);
 
@@ -79,8 +82,8 @@ async function renderApp(check: (sent: (pathname: string) => Sent[]) => Promise<
     const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
       const { pathname } = new URL(String(input), window.location.href);
       if (pathname === "/api/health") return Response.json({ auth: { required: false, authenticated: true, role: "drive" }, herdr: { version: "0.9.5", protocol: 22 } });
-      if (pathname === "/api/machines") return Response.json({ machines: [{ id: "local", name: "Test PC", kind: "local", enabled: true, state: "connected", error: null, snapshot }] });
       calls.push({ pathname, body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
+      if (pathname === "/api/machines") return Response.json({ machines: [{ id: "local", name: "Test PC", kind: "local", enabled: true, state: "connected", error: null, snapshot }] });
       if (pathname === "/api/tab/create") return tabCreate(calls.at(-1)!.body);
       return new Response(null, { status: 404 });
     }, { preconnect: globalThis.fetch.preconnect }));
@@ -90,7 +93,7 @@ async function renderApp(check: (sent: (pathname: string) => Sent[]) => Promise<
     storeSelection("local", "p1");
     await page.render(<SettingsProvider><App /></SettingsProvider>);
     try {
-      await check(sent);
+      await check(sent, sockets.at(-1)!);
     } finally {
       await page.render(null);
     }
@@ -163,4 +166,68 @@ it("asks again without the folder when the workspace's folder is gone, so the se
       { workspace_id: "w1", cwd: null, label: null, agent: null },
     ]);
   }, gone);
+});
+
+it("lets the subscribed roster supply the new terminal without an extra machines read", async () => {
+  await renderApp(async (sent, wire) => {
+    await act(async () => { wire.open(); wire.snapshot(["machine-events"]); });
+    expect(wire.sent.some((frame) => frame.type === "machine-events")).toBe(true);
+    const reads = sent("/api/machines").length;
+    await act(async () => { page.one<HTMLButtonElement>("header .header-tabs .tab-strip-add").click(); });
+    expect(sent("/api/tab/create")).toHaveLength(1);
+    const created = {
+      ...snapshot,
+      panes: [...snapshot.panes, { ...snapshot.panes[2]!, pane_id: "p9", tab_id: "t9", terminal_id: "term9" }],
+      tabs: [...snapshot.tabs, { ...snapshot.tabs[1]!, tab_id: "t9", number: 3 }],
+    };
+    await act(async () => wire.read({ type: "machine-event", event: { type: "machines", machines: [
+      { id: "local", name: "Test PC", kind: "local", enabled: true, state: "connected", error: null, snapshot: created },
+    ] } }));
+    expect(headerTab()).toBe("t9");
+    expect(sent("/api/machines").length - reads).toBe(0);
+  });
+});
+
+it("updates the waiting badge and selected title through the feed without committing any of the 21 peer tabs", async () => {
+  Object.defineProperty(page.window.HTMLElement.prototype, "clientWidth", { configurable: true, get() {
+    return this.classList.contains("tab-strip") ? 4096 : 0;
+  } });
+  await renderApp(async (_, wire) => {
+    await act(async () => { wire.open(); wire.snapshot(["machine-events"]); });
+    const many = structuredClone(snapshot);
+    for (let i = 3; i <= 22; i++) {
+      many.tabs.push({ ...snapshot.tabs[1]!, tab_id: `t${i}`, label: `Tab ${i}`, number: i });
+      many.panes.push({ ...snapshot.panes[2]!, pane_id: `extra${i}`, tab_id: `t${i}`, terminal_id: `extra${i}` });
+    }
+    many.workspaces[0]!.tab_count = many.tabs.length;
+    many.workspaces[0]!.pane_count = many.panes.length;
+    const push = (snapshot: SessionSnapshot) => act(async () => wire.read({ type: "machine-event", event: { type: "machines", machines: [
+      { id: "local", name: "Test PC", kind: "local", enabled: true, state: "connected", error: null, snapshot },
+    ] } }));
+    await push(many);
+    const tabs = [...page.container.querySelectorAll('[role="tab"][data-tab-id]')];
+    expect(tabs).toHaveLength(22);
+    const second = page.one('[role="tab"][data-tab-id="t2"]');
+    const before = tabs.map(reactProps);
+    const root = page.one(".app");
+    const appProps = reactProps(root);
+    await act(async () => {
+      wire.read({ type: "machine-event", event: { type: "machine-message", machine_id: "local",
+        message: { type: "pane-status", pane_id: "p2", agent_status: "blocked" } } });
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+    expect(second.querySelector('[data-status="blocked"]')).not.toBeNull();
+    expect(document.title).toStartWith("(1) ");
+    expect(tabs.filter((el, i) => reactProps(el) !== before[i]).map((el) => el.getAttribute("data-tab-id"))).toEqual(["t2"]);
+    expect(reactProps(root) === appProps).toBe(true);
+
+    const peer = reactProps(second);
+    const renamed = structuredClone(many);
+    renamed.panes[0]!.terminal_title = "Build report";
+    renamed.panes[2]!.agent_status = "blocked";
+    await push(renamed);
+    expect(document.title).toContain("Build report");
+    expect(page.one("h1").textContent).toBe("Build report");
+    expect(reactProps(second) === peer).toBe(true);
+  });
 });
