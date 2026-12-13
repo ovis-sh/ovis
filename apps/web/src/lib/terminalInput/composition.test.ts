@@ -14,7 +14,8 @@ function editor(useTerminal = false) {
   const { host, term, sent } = e;
   const textarea = useTerminal ? term.textarea : host.screen.ownerDocument.createElement("textarea");
   const view = host.screen.ownerDocument.createElement("div");
-  const helper = new CompositionHelper(textarea, view, host, e.platform, (text) => sent.push(text), () => false);
+  const echo = host.screen.ownerDocument.createElement("div");
+  const helper = new CompositionHelper(textarea, view, echo, host, e.platform, (text) => sent.push(text), () => false);
   if (!useTerminal) {
     textarea.addEventListener("compositionstart", () => helper.compositionstart());
     textarea.addEventListener("compositionupdate", (ev) => helper.compositionupdate(ev));
@@ -527,7 +528,7 @@ it("clears the pending mark once the queue is empty, though the send throws, def
   const doc = e.host.screen.ownerDocument;
   const textarea = doc.createElement("textarea");
   const view = doc.createElement("div");
-  const helper = new CompositionHelper(textarea, view, e.host, e.platform, () => { throw new Error("subscriber failed"); }, () => false);
+  const helper = new CompositionHelper(textarea, view, doc.createElement("div"), e.host, e.platform, () => { throw new Error("subscriber failed"); }, () => false);
   const commit = (text: string) => {
     helper.compositionstart();
     textarea.value += text;
@@ -1040,6 +1041,29 @@ describe("a commit waiting for its echo", () => {
     at(1500);
     expect(held()).toBe("\uc548");
     drawn(6);
+    expect(held()).toBe("");
+  });
+
+  it("takes no frame without output as the echo of a syllable typed before the same one already in its cell", () => {
+    const { e, shown, commit, at, held } = korean();
+    // an 안 already right of the cursor: the one typed goes in before it
+    shown[4] = "\uc548";
+    commit("\uc548");
+    // the frame that paints the held syllable, with nothing of the pty's in it
+    e.term.drawn(false);
+    expect(held()).toBe("\uc548");
+    at(1500);
+    expect(held()).toBe("\uc548");
+  });
+
+  it("holds a syllable written as joining jamo as the one cell the screen draws it in, and lets it go when that cell shows it", () => {
+    const { shown, commit, frame, patch, held } = korean();
+    // 한 as three joining jamo, one grapheme two columns wide
+    const syllable = "\u1112\u1161\u11ab";
+    commit(syllable);
+    expect([patch().rows.get(2), patch().cursor]).toEqual([[{ x: 4, text: syllable, wide: true, held: true }], { x: 6, y: 2 }]);
+    shown[4] = syllable;
+    frame();
     expect(held()).toBe("");
   });
 

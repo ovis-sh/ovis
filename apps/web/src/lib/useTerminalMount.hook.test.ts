@@ -235,6 +235,26 @@ describe("useTerminalMount follow-cursor typing re-engagement (#3329)", () => {
     expect(host.scrollTop).toBe(expectedTop);
   });
 
+  it("shows a committed syllable on the folded rows until its echo comes, where the rows' own renderer is hidden under them", async () => {
+    const { host, term, followCursorRef, receivePty } = await mountTerminal({ fixed: true, mirrorWrap: true, cols: 120, rows: 20 });
+    followCursorRef.current();
+    await receivePty("\x1b[1;1H$ ");
+    expect(host.hasAttribute("data-folded")).toBe(true);
+    const textarea = term.textarea!;
+    // happy-dom's CompositionEvent leaves `data` out: the composition reads it from the event, as a browser gives it
+    const compose = (type: string) => textarea.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { data: "\ud55c" }));
+    compose("compositionstart");
+    textarea.value = "\ud55c";
+    textarea.selectionStart = textarea.selectionEnd = 1;
+    compose("compositionupdate");
+    compose("compositionend");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // what a folded view shows: its rows and what is drawn over them (the rows' renderer, .ghostty-layer, is hidden)
+    const shown = () => [...host.querySelectorAll<HTMLElement>(".terminal-fold, .composition-echo")]
+      .filter((element) => element.style.display !== "none").map((element) => element.textContent ?? "").join("");
+    expect(shown()).toContain("\ud55c");
+  });
+
   it("scrolls the native mobile scroller back to bottom on typing and IME composition while leaving focus and DA replies scrolled up", async () => {
     const { term, receivePty } = await mountTerminal({
       fixed: false,

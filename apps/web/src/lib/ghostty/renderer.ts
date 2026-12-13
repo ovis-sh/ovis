@@ -52,32 +52,37 @@ type CellStyle = Omit<GhosttyRun, "x" | "cells">;
 
 /**
  * `runs` with the guessed cells in place of the cells under them, each in the style of the cell it covers (a blank
- * cell's where no run covers it), so a guess looks like the echo that replaces it; `mark` sets them apart. A held cell
- * (text the pty has yet to echo) is never set apart, and leaves out the inverse of the cell it covers: that is a TUI's
- * own cursor, which its echo draws after the text.
+ * cell's where no run covers it), so a guess looks like the echo that replaces it; `mark` sets them apart. Held cells
+ * (text the pty has yet to echo) take every column they cover, a wide one both: a cell of the screen under any of them
+ * gives way whole, both halves of a wide glyph. They are never set apart, and leave out the inverse of the cell they
+ * start on: that is a TUI's own cursor, which its echo draws after the text.
  */
 function withGuesses(runs: readonly GhosttyRun[], guesses: readonly PredictedCell[], mark: boolean): DrawnRun[] {
-  const left = new Map(guesses.map((cell) => [cell.x, cell]));
-  // the column after a wide cell drawn over the screen is that cell's own
-  const covered = new Set(guesses.filter((cell) => cell.wide).map((cell) => cell.x + 1));
+  const held = guesses.filter((cell) => cell.held === true);
+  const taken = new Set(held.flatMap((cell) => cell.wide ? [cell.x, cell.x + 1] : [cell.x]));
+  const left = new Map(guesses.filter((cell) => cell.held !== true && !taken.has(cell.x)).map((cell) => [cell.x, cell.text]));
+  const styles = new Map<number, CellStyle>();
   const cells: { x: number; style: CellStyle; cell: GhosttyRunCell; guessed: boolean }[] = [];
-  const over = (x: number, style: CellStyle, guess: PredictedCell) => ({
-    x, style: guess.held ? { fg: style.fg, bg: style.bg, flags: style.flags & ~STYLE_INVERSE } : style,
-    cell: { text: guess.text, wide: guess.wide === true }, guessed: mark && guess.held !== true,
-  });
   for (const run of runs) {
     let x = run.x;
     for (const cell of run.cells) {
-      const guess = left.get(x);
-      left.delete(x);
-      // a wide glyph's trailing column is the glyph's own: no guess is painted over its right half
-      if (cell.wide) left.delete(x + 1);
-      if (guess !== undefined) cells.push(over(x, run, guess));
-      else if (!covered.has(x)) cells.push({ x, style: run, cell, guessed: false });
-      x += cell.wide ? 2 : 1;
+      const width = cell.wide ? 2 : 1;
+      for (let column = x; column < x + width; column++) styles.set(column, run);
+      if (!taken.has(x) && !(cell.wide && taken.has(x + 1))) {
+        const text = left.get(x);
+        left.delete(x);
+        // a wide glyph's trailing column is the glyph's own: no guess is painted over its right half
+        if (cell.wide) left.delete(x + 1);
+        cells.push(text === undefined ? { x, style: run, cell, guessed: false } : { x, style: run, cell: { text, wide: false }, guessed: mark });
+      }
+      x += width;
     }
   }
-  for (const [x, guess] of left) cells.push(over(x, PLAIN, guess));
+  for (const [x, text] of left) cells.push({ x, style: PLAIN, cell: { text, wide: false }, guessed: mark });
+  for (const cell of held) {
+    const style = styles.get(cell.x) ?? PLAIN;
+    cells.push({ x: cell.x, style: { fg: style.fg, bg: style.bg, flags: style.flags & ~STYLE_INVERSE }, cell: { text: cell.text, wide: cell.wide === true }, guessed: false });
+  }
   cells.sort((a, b) => a.x - b.x);
   const out: DrawnRun[] = [];
   let end = -1;

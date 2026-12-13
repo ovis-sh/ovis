@@ -34,6 +34,14 @@ const ECHO_CAP_MS = 2500;
 /** A control character (Backspace, Enter, an arrow, a report) moves the pty's cursor where held text cannot follow. */
 const CONTROL = /[\x00-\x1f\x7f-\x9f]/;
 
+let segmenter: Intl.Segmenter | undefined;
+/** Text as the screen holds it, a grapheme a cell (code points where the browser has no Intl.Segmenter, Safari 14). */
+function graphemes(text: string): string[] {
+  if (typeof Intl.Segmenter !== 'function') return Array.from(text);
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  return Array.from(segmenter.segment(text), ({ segment }) => segment);
+}
+
 interface IPosition {
   start: number;
   end: number;
@@ -146,6 +154,7 @@ export class CompositionHelper {
   constructor(
     private readonly _textarea: HTMLTextAreaElement,
     private readonly _compositionView: HTMLElement,
+    private readonly _echoView: HTMLElement,
     private readonly host: TerminalInputHost,
     private readonly platform: InputPlatform,
     private readonly send: (data: string, committed?: boolean) => void,
@@ -187,6 +196,8 @@ export class CompositionHelper {
 
   public setInputViewport(bounds: TextAreaViewportBounds | undefined): void {
     this._inputViewportBounds = bounds;
+    // the mount sets the bounds again after every drawn frame and folded redraw: a hold drawn in the view moves with them
+    this._drawEchoView();
     this.updateTextareaPosition();
     this.updateCompositionElements(true);
   }
@@ -822,19 +833,24 @@ export class CompositionHelper {
    * A frame was drawn: the sent characters the screen now shows in the cells they were typed in are let go, in order,
    * and the rest stays held. The cursor tells nothing here: herdr's redraw of a pane can come in parts, the cursor
    * already past the text or parked elsewhere before the part that draws its row. Only a frame that drew output
-   * (`output`) is the pty's answer: one that drew only what is held here starts no send's hold.
+   * (`output`) is the pty's answer: one that drew only what is held here changed no cell of the screen, so it shows no
+   * echo (a syllable already in that cell is not this one's) and starts no send's hold.
    */
   public echoDrawn(output: boolean): void {
     const echo = this._echo;
-    if (!echo || this.dropEchoOffCursor()) return;
-    const sent = Array.from(textOf(echo.sent));
+    if (!echo || this.dropEchoOffCursor() || !output) return;
+    const sent = graphemes(textOf(echo.sent));
     let shown = 0;
+    let released = 0;
     let x = echo.x;
     // a held space is shown by a blank cell as by its own
-    while (shown < sent.length && (sent[shown]!.trim() === '' || this.host.cellText?.(x, echo.y) === sent[shown])) x += displayWidth(sent[shown++]!);
-    this._releaseEcho(echo, shown);
+    while (shown < sent.length && (sent[shown]!.trim() === '' || this.host.cellText?.(x, echo.y) === sent[shown])) {
+      x += displayWidth(sent[shown]!);
+      released += Array.from(sent[shown++]!).length;
+    }
+    this._releaseEcho(echo, released);
     // the first frame drawn with output after a send still held: its hold begins here, and no later frame moves it
-    if (output) for (const send of echo.sent) send.hold ??= setTimeout(() => this._letGoEcho(send), ECHO_HOLD_MS);
+    for (const send of echo.sent) send.hold ??= setTimeout(() => this._letGoEcho(send), ECHO_HOLD_MS);
     if (shown > 0) this._drawOrDropEcho(echo);
   }
 
@@ -891,6 +907,34 @@ export class CompositionHelper {
   /** What is held changed: the renderer draws it in the next frame (heldCells), with the rows' own glyphs. */
   private _drawEcho(): void {
     this.host.requestFrame?.();
+    this._drawEchoView();
+  }
+
+  /**
+   * Where the rows' renderer is hidden (rows folded to the view's width, drawn as DOM text from the screen), held text is
+   * drawn in its own view at its cell, in the colours of the text its echo draws (PaneTerminal.css).
+   */
+  private _drawEchoView(): void {
+    const echo = this._echo;
+    const view = this._echoView;
+    if (!echo || this.host.rowsShown?.() !== false) {
+      view.textContent = '';
+      view.classList.remove('active');
+      view.style.display = 'none';
+      return;
+    }
+    const cell = this.host.cell();
+    const at = this._cursorPosition(echo.x, echo.y, cell);
+    const font = this.host.font();
+    view.style.left = at.left + 'px';
+    view.style.top = at.top + 'px';
+    view.style.height = cell.height + 'px';
+    view.style.lineHeight = cell.height + 'px';
+    view.style.fontFamily = font.family;
+    view.style.fontSize = font.size + 'px';
+    view.textContent = textOf(echo.sent) + textOf(echo.provisional);
+    view.classList.add('active');
+    view.style.display = 'flex';
   }
 
   /**
@@ -902,7 +946,7 @@ export class CompositionHelper {
     if (!echo) return undefined;
     const cells: PredictedCell[] = [];
     let x = echo.x;
-    for (const character of textOf(echo.sent) + textOf(echo.provisional)) {
+    for (const character of graphemes(textOf(echo.sent) + textOf(echo.provisional))) {
       const width = displayWidth(character);
       const last = cells[cells.length - 1];
       // a mark that takes no column of its own is drawn with the character before it

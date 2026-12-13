@@ -49,6 +49,8 @@ export interface TerminalInputHost {
   screenReaderMode?(): boolean;
   // Whether a masked prompt (a password's) is up now: nothing typed there is drawn after it is sent.
   secretUp?(): boolean;
+  // Whether the rows' renderer is what the screen shows: false while rows folded to the view's width are drawn over it.
+  rowsShown?(): boolean;
   // Whether the screen lets typing be drawn ahead of its echo (predict.ts): the normal screen, the cursor shown, no
   // synchronized update. The setting that turns it on, and a frame for the predictor's own changes.
   predictionOpen?(): boolean;
@@ -170,7 +172,12 @@ export class TerminalInput {
     const view = doc.createElement("div");
     view.className = "composition-view";
     Object.assign(view.style, { background: "#000", color: "#fff", ...viewStyle });
-    this._composition = new CompositionHelper(textarea, view, host, this.platform,
+    // a commit waiting for the pty's echo where the rows' renderer is hidden (folded rows): CompositionHelper draws it
+    // in the renderer's own rows otherwise
+    const echo = doc.createElement("div");
+    echo.className = "composition-echo";
+    Object.assign(echo.style, viewStyle);
+    this._composition = new CompositionHelper(textarea, view, echo, host, this.platform,
       (text, committed) => this.triggerData(text, true, committed), () => this.disableStdin);
     this.predictor = new EchoPredictor({
       cursor: () => (host.predictionCursor ? host.predictionCursor() : host.cursor()),
@@ -190,7 +197,7 @@ export class TerminalInput {
       mode: () => host.predictiveEcho?.() ?? "off",
       requestFrame: () => host.requestFrame?.(),
     }, pageTimers);
-    this.container.append(textarea, view);
+    this.container.append(textarea, view, echo);
     host.screen.append(this.container);
     this.bindEvents();
     this.mouse = new TerminalMouse(host, this.platform, () => this.focus(), (ev, force) => this.cancel(ev, force),

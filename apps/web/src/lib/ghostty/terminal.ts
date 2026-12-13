@@ -398,6 +398,8 @@ export class GhosttyTerminal {
       scrollLines: (lines) => this.scrollLines(lines),
       scrollOnUserInput: () => this.scrollToBottom(),
       secretUp: () => this.options.secretUp?.() ?? false,
+      // folded rows (terminalFold.ts) mark a container of the screen and hide these rows (PaneTerminal.css)
+      rowsShown: () => screen.closest("[data-folded]") === null,
       predictionOpen: () => this.predictionOpen(),
       predictiveEcho: () => this.options.predictiveEcho?.() ?? "off",
       requestFrame: () => this.schedule(),
@@ -416,7 +418,7 @@ export class GhosttyTerminal {
     });
     this.inputLayer = input;
     this.textarea = input.textarea;
-    for (const view of screen.querySelectorAll<HTMLElement>(".composition-view")) {
+    for (const view of screen.querySelectorAll<HTMLElement>(".composition-view, .composition-echo")) {
       this.cleanups.push(fitCompositionView(view, () => this.dims?.cell.width ?? 0, () => ({ family: this.options.fontFamily, size: this.options.fontSize, weight: this.options.fontWeight })));
     }
     input.disableStdin = this.options.disableStdin;
