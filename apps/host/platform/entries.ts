@@ -20,6 +20,7 @@ export const ENTRIES = {
   "windows-launch": "apps/host/windows-launch.ts",
   "approval-hook": "apps/host/approvals/relay.ts",
   "codex-shell": "apps/host/approvals/codex-shell.ts",
+  "codex-view": "apps/host/approvals/codex-view.ts",
   tui: "apps/tui/main.ts",
   "core-free": "apps/host/herdr-core/core-free.ts",
 } as const;
