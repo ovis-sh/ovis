@@ -858,6 +858,32 @@ describe("Codex rollout resolution", () => {
     ]) expect(matchCodexTranscript(shown, [own])).toBeNull();
   });
 
+  it("recognizes an idle Codex answer with indented bullets and no work summary", () => {
+    const answer = [
+      "I reproduced the issue. The previous check ran while the terminal was still working.",
+      "I updated [the report](https://example.org/report) and restarted the service.",
+      "**Verified after restart**", "- Chat opened successfully.\n- The original process stayed running.",
+      "The phone display still needs verification.",
+    ].join("\n\n");
+    const screen = [
+      "• I reproduced the issue. The previous check ran while the terminal was still working.",
+      "  I updated the report and restarted the service.", "  Verified after restart",
+      "  • Chat opened successfully.\n  • The original process stayed running.",
+      "  The phone display still needs verification.", "› Ask Codex to do anything",
+    ].join("\n\n");
+    const own = { path: "own", text: jsonl(message("assistant", answer, "final_answer")) };
+    const plain = answer.replace("[the report](https://example.org/report)", "the report");
+    const plainList = { path: "plain", text: jsonl(message("assistant", plain, "final_answer")) };
+    expect(renderedCodexAnswer(screen, [plainList])).toBe("plain");
+    expect(renderedCodexAnswer(screen, [own, plainList])).toBeNull();
+    expect(renderedCodexAnswer(screen, [own])).toBe("own");
+    expect(renderedCodexAnswer(screen.replace("  • Chat opened successfully.\n", ""), [own])).toBeNull();
+    expect(renderedCodexAnswer(screen.replace("  • Chat", "• Chat"), [own])).toBeNull();
+    expect(renderedCodexAnswer(screen.replace("  • Chat", "  └ Chat"), [own])).toBeNull();
+    expect(renderedCodexAnswer(screen.replace("  • Chat", "  ↳ Chat"), [own])).toBeNull();
+    expect(renderedCodexAnswer(screen, [own, { ...own, path: "other" }])).toBeNull();
+  });
+
   it("matches the complete Codex table and code without a visible work summary", () => {
     const answer = [
       "Done. All three updates are live.", "",

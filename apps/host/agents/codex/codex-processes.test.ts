@@ -1608,9 +1608,10 @@ const heldIt = (name: string, test: () => Promise<void>) => it.skipIf(process.pl
 
 it.skipIf(process.platform === "win32")("checks a shared Mac daemon's other folders before showing a rendered answer", async () => {
   foreground = [{ pid: 2147483647, argv: ["codex"] }];
-  ownThread([said("agent_message", `[Status](https://example.org/a) ${answer}`)]);
-  screen = `• Status ${answer}\n\n› Ask Codex to do anything`;
-  const other = elsewhereThread("01a16b22-7e1f-7072-8897-d5e46a0d5f90", [`[Status](https://example.org/b) ${answer}`]);
+  const reply = (target: string) => `[Status](https://example.org/${target})\n\n- ${answer}\n- Verification finished.`;
+  ownThread([said("agent_message", reply("a"))]);
+  screen = `• Status\n\n  • ${answer}\n  • Verification finished.\n\n› Ask Codex to do anything`;
+  const other = elsewhereThread("01a16b22-7e1f-7072-8897-d5e46a0d5f90", [reply("b")]);
   const original = Bun.spawn;
   let active = [path];
   const spawned = spyOn(Bun, "spawn").mockImplementation((...args) => {

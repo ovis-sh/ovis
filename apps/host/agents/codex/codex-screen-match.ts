@@ -138,12 +138,12 @@ export function completedAnswerMatches(answer: string, screen: string, hiddenTar
         if (cells.some((cell) => cell === null)) return false;
         words.push(cells.join(" "));
       }
-    } else if (block.type === "list" && block.ordered) {
+    } else if (block.type === "list" && (block.ordered || hiddenTargets === "web")) {
       for (const [index, item] of block.items.entries()) {
         if (item.checked !== undefined || item.blocks?.length) return false;
         const text = codexShownText(item.content, hiddenTargets);
         if (text === null) return false;
-        words.push(`${(block.start ?? 1) + index}. ${text}`);
+        words.push(block.ordered ? `${(block.start ?? 1) + index}. ${text}` : `• ${text}`);
       }
     } else return false;
   }

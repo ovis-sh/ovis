@@ -376,7 +376,7 @@ export function renderedCodexAnswer(screen: string, candidates: Candidate[]): st
   if (letters.length < 64) return null;
   const answers = candidates.map((candidate) => answersOf(turnsOf(candidate)).slice(-8));
   const owner = answers.findIndex((texts) => texts.some((answer) => {
-    if (!answer.includes("](") && !answer.includes("\x60\x60\x60")) return false;
+    if (!answer.includes("](") && !answer.includes("\x60\x60\x60") && !/^[-*+] /m.test(answer)) return false;
     const anchor = answerAnchor(withoutFences(answer));
     return anchor !== null && letters.includes(anchor.anchor) && completedAnswerMatches(answer, block.text, "web");
   }));
