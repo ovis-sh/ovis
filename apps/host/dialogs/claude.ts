@@ -8,21 +8,12 @@ import { ANSI_RE, onePerPass, type CardWords, KEY, NUMBERED_OPTION_RE, type Numb
 // several questions navigate between tabs: "Tab/Arrow keys to navigate"
 export const CLAUDE_ASK_HINT_RE = /enter to select.*(?:↑\/↓|tab\/arrow keys) to navigate.*esc to cancel/i;
 
-// Claude Code 2.1.340 puts the arrows first and names the key the row under the cursor takes: "↑/↓ to navigate · ←/→
-// to switch · Enter to select · Esc to cancel", "Space to toggle" on a multiple choice's option, "Enter to submit ·
-// ctrl+g to edit in Vim" on the typed-answer row, "Enter to confirm" on Submit. A narrow pane drops the arrows ("Enter
-// to select · Esc to cancel" at 50 columns). Read on its one line, whole: "Enter to confirm · Esc to cancel" alone is
-// other dialogs' hint too, so the panel's `Ask` header has to be over it as well (claudeAskHead).
+// Narrow 2.1.340 panels drop the arrows. Other menus share the remaining hint, so require the Ask header.
 export const CLAUDE_ASK_KEYS_RE = /^(?:↑\/↓ to navigate · )?(?:←\/→ to switch · )?(?:enter to (?:select|submit|confirm)|space to toggle)(?: · ctrl\+g to edit in \S+)? · esc to cancel$/i;
 
 // question tabs, whole (`←  ☒ Route  ☐ Author  ✔ Submit  →`) or cut off by a narrow pane
 const CLAUDE_TABS_RE = /^←\s+[☐☒☑✔]/;
 
-/**
- * The first line of Claude Code 2.1.340's question panel, right under its rule: `Ask · Backups` over one question, its
- * header after the dot, or `Ask  Checks ✔   Branch   Submit` over several, the tabs two spaces or more apart, an
- * answered one marked ✔, the one shown in reverse video.
- */
 const CLAUDE_ASK_HEAD_RE = /^Ask(?: · (\S.*)|\s{2,}(\S.*))$/;
 
 // Claude Code's unnumbered menus (the folder-trust check on a new folder, among others):
@@ -257,7 +248,6 @@ function parseClaudeQuestion(screen: string): ParsedPrompt | null {
   const raw = screen.replace(ANSI_RE, "").split(/\r?\n/);
   const hintIndex = findLastIndex(raw, (_, index) => CLAUDE_ASK_HINT_RE.test(wrapped(raw, index)) || CLAUDE_ASK_KEYS_RE.test(cleanLine(raw[index]!)));
   if (hintIndex < 0) return null;
-  // Claude Code 2.1.340's panel: its `Ask` header over the question, the typed-answer row the options' last
   const ask = claudeAskHead(raw, hintIndex);
   if (ask === null && !CLAUDE_ASK_HINT_RE.test(wrapped(raw, hintIndex))) return null;
   // 2.1.340 draws a multiple choice's Submit row (Next, before another question) under its typed-answer row
@@ -286,7 +276,6 @@ function parseClaudeQuestion(screen: string): ParsedPrompt | null {
   const onSubmit = submitLine !== undefined && SELECTED_RE.test(submitLine);
   if (!sequentialRows(rows) || rows.filter((row) => row.selected).length !== (onSubmit ? 0 : 1)) return null;
   const chatIndex = ask === null ? rows.findIndex((row) => row.label === "Chat about this") : -1;
-  // 2.1.340 ends the options with "Type something else", which shows the draft once typed into
   let customIndex = ask === null ? rows.findIndex((row) => /^Type something\.?$/i.test(row.label)) : rows.length - 1;
   // Typed into, the row shows the draft instead of "Type something." (2.1.295).
   // The rule before "Chat about this" identifies the custom row even without a chip or tabs.
@@ -308,7 +297,6 @@ function parseClaudeQuestion(screen: string): ParsedPrompt | null {
   if (onSubmit && !multiSelect) return null;
   const submit = multiSelect && submitLine !== undefined;
   const rowAt = rows.findIndex((row) => row.selected);
-  // 2.1.340's Submit row is the last, under the typed-answer row; before it, between that row and "Chat about this"
   const selectedIndex = ask !== null ? (onSubmit ? rows.length : rowAt)
     : onSubmit ? rows.length - 1 : submit && rowAt === rows.length - 1 ? rowAt + 1 : rowAt;
   // the tab the bar's colors show; without them, the first question still open
@@ -352,8 +340,7 @@ function parseClaudeQuestion(screen: string): ParsedPrompt | null {
         { text }, ...keySteps(multiSelect ? [KEY.down, KEY.enter] : [KEY.enter]),
       ],
     } : {}),
-    // one 2.1.340 multiple choice, no tab bar: → only takes the cursor to its Submit row (measured on 2.1.346, the
-    // choice left unsent), so the ticks end with Enter on that row, the last
+    // On a single question, Right stops on Submit. Enter there sends the selection.
     ...(submit && ask !== null && tabs === null ? {
       multiSteps: (choices: number[]) => {
         const keys: string[] = [];
@@ -563,10 +550,7 @@ function claudeTabStepsAt(bar: { tabs: { label: string; answered: boolean }[] },
   return { steps, index, identity };
 }
 
-/**
- * Claude Code 2.1.340's `Ask` header over the line `beforeIndex`: the panel's first line, right under its rule; null
- * for any other panel. Its tab bar is whole when it ends in Submit.
- */
+// A single question has an Ask · label. Multiple questions have space-separated tabs ending in Submit.
 function claudeAskHead(lines: string[], beforeIndex: number): { index: number; chip: string | null; bar: { index: number; whole: boolean; tabs: { label: string; answered: boolean }[] } | null } | null {
   const rule = findLastIndex(lines.slice(Math.max(0, beforeIndex - 60), beforeIndex), (line) => SOLID_RULE_RE.test(cleanLine(line)));
   if (rule < 0) return null;
@@ -581,12 +565,7 @@ function claudeAskHead(lines: string[], beforeIndex: number): { index: number; c
   return { index, chip: null, bar: { index, whole, tabs } };
 }
 
-/**
- * The card's steps from 2.1.340's whole tab bar: the tab shown is the one drawn in reverse video (measured on 2.1.340:
- * `\x1b[1mAsk\x1b[0m  Checks ✔  \x1b[1;7m Branch \x1b[0m  Submit`). Without colors, or with no tab or two lit, nothing
- * says which tab is shown: null, and the card offers no steps. A typed answer ticks its row and marks its tab ✔ at once,
- * so the form is known by its tabs' names alone: the card the answer was typed for is still the one on screen.
- */
+// Reverse video identifies the active tab. Its answer marks can change while the user edits a write-in.
 function claudeAskTabSteps(coloredLine: string, bar: { whole: boolean; tabs: { label: string; answered: boolean }[] }): { steps: InteractivePromptStep[]; index: number; identity: string } | null {
   if (!bar.whole || bar.tabs.length < 2) return null;
   let plain = "";
@@ -608,7 +587,6 @@ function claudeAskTabSteps(coloredLine: string, bar: { whole: boolean; tabs: { l
     }
   }
   draw(coloredLine.slice(at));
-  // `Ask`, then each tab and Submit
   const names = [...plain.matchAll(/\S+(?: \S+)*/g)].slice(1);
   if (names.length !== bar.tabs.length + 1) return null;
   const lit = names.flatMap((name, index) => reversed[name.index!] ? [index] : []);
@@ -717,11 +695,7 @@ export function claudeAskWaits(screen: string): boolean {
   return withoutClaudeTasks(tail, (_, end) => end === 1).length === 1;
 }
 
-/**
- * Claude Code 2.1.340's review: its tab bar, each answer on a line of its own under its tab's name in the bar's order
- * (`Checks:  Lint, docs`, `Branch:  Not answered`, a long one wrapped onto the lines under it), then Submit answers and
- * Cancel over the panel's hint. null for any other screen.
- */
+// The review lists answers in tab order. Long answers wrap before the next tab's label.
 function parseClaudeAskSubmit(screen: string, lines: string[]): ParsedPrompt | null {
   const hintIndex = findLastIndex(lines, (line) => CLAUDE_ASK_KEYS_RE.test(cleanLine(line)));
   if (hintIndex < 0) return null;
