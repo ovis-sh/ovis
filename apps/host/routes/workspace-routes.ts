@@ -9,7 +9,7 @@ import { MAX_LABEL_CHARS } from "../../../packages/protocol/labels.ts";
 import { MAX_INVENTORY_WORKSPACES, type WorktreeInventoryEntry } from "../../../packages/protocol/workspace-lifecycle.ts";
 import { hasNoControlCharacters, firstMessageFault } from "../../../packages/protocol/launch-rules.ts";
 import type { DirectoryCreated, TabMoved, TabMovedToWorkspace, WorkspaceMoved } from "../../../packages/protocol/protocol.ts";
-import type { AgentLaunch } from "../core/index.ts";
+import { FirstMessageInterrupted, type AgentLaunch } from "../core/index.ts";
 import type { MoveReceipt } from "../platform/order-sequence.ts";
 import { agentFault, type AgentPayload } from "../panes/agent-launch.ts";
 import { createDirectory, expandedDirectory, listDirectories } from "../services/files/directories.ts";
@@ -208,6 +208,9 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       broadcastAll({ type: "session-changed" });
       return payload.agent ? jsonResponse(result, 200, wordedHeaders()) : jsonResponse(result);
     } catch (error) {
+      if (error instanceof FirstMessageInterrupted) {
+        return jsonResponse({ error: { code: error.code, message: error.message }, first_message: error.receipt }, 409, wordedHeaders());
+      }
       return errorResponse(error);
     }
   }
@@ -349,9 +352,17 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
         if (!parent || parent === asked) throw error;
         return from(parent);
       });
-      if (!current()) throw new HerdrError("connect_failed", "herdr changed while opening the worktree");
+      const disconnected = () => {
+        if (!creating) throw new HerdrError("connect_failed", "herdr changed while opening the worktree");
+        const { path, branch } = opened.worktree;
+        return jsonResponse({
+          error: { code: "worktree_created", message: `The checkout was created at ${path}. Open the existing worktree after reconnecting.` },
+          path, branch,
+        }, 409, wordedHeaders());
+      };
+      if (!current()) return disconnected();
       const launched = agent ? await agents.launch(opened.root_pane.pane_id, agent as AgentLaunch, undefined, undefined, current) : {};
-      if (!current()) throw new HerdrError("connect_failed", "herdr changed while starting the agent");
+      if (!current()) return disconnected();
       broadcastAll({ type: "session-changed" });
       return jsonResponse({
         workspace_id: opened.workspace.workspace_id,

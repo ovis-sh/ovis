@@ -6,8 +6,8 @@ import { join, resolve } from "node:path";
 import { bridgeAdapter } from "../apps/host/services/machines/bridge-channel.ts";
 import { BRIDGE_ANSWER_MS } from "../apps/host/services/machines/machine-setup.ts";
 const windows = process.platform === "win32";
-// macOS's per-user TMPDIR is long enough to push herdr's socket names past the 104-byte sun_path limit
-const root = realpathSync(mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "herdr-bundle-smoke-")));
+// A CI TMPDIR can be in a Git checkout, bypassing the file worker, or too long for a macOS socket.
+const root = realpathSync(mkdtempSync(join(windows ? tmpdir() : "/tmp", "herdr-bundle-smoke-")));
 const bundle = join(root, "runtime");
 const home = join(root, "home");
 // herdr follows XDG_CONFIG_HOME; a value apart from ~/.config proves the bridge follows it too.

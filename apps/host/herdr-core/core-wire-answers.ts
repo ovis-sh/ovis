@@ -241,7 +241,11 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         if (now && (now.cols !== record.cols || now.rows !== record.rows)) channel.resize(now.cols, now.rows);
         handOverAs(admission, () => automatic ? channel.writeAutomatic(bytes) : channel.write(bytes));
         handed = true;
-      } finally { await channel.close(); }
+      } finally {
+        // With no handoff, a silent CLOSE must not replace a known refusal with a timeout.
+        if (handed) await channel.close();
+        else void channel.close().catch(() => {});
+      }
       if (lineLost) throw new HcError("closed", `the line to hc ended before it took the typing into ${paneId}`);
     } catch (error) {
       // the bytes went and the line was lost before hc took the close behind them: they may still be typed
@@ -771,14 +775,31 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     if (!base && !(await git(repository.repo_root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])).ok) throw new AdapterError("worktree_create_failed", "fatal: invalid reference: HEAD");
     // an existing branch is checked out as it is, whatever base was asked (as herdr and the dialog say); a new one starts from `base`, or from HEAD
     const existing = (await git(repository.repo_root, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])).ok;
+    const start = await git(repository.repo_root, ["rev-parse", "--verify", "--end-of-options", `${existing ? `refs/heads/${branch}` : base || "HEAD"}^{commit}`]);
     beforeWrite?.();
     const added = await git(repository.repo_root, existing ? ["worktree", "add", "--", path, branch] : ["worktree", "add", "-b", branch, "--", path, ...(base ? [base] : [])]);
     if (!added.ok) throw new AdapterError("worktree_create_failed", added.stderr || `git could not add a worktree at ${path}`);
     const checkout = realPath(path);
-    // a checkout no workspace shows is undone, with the branch made for it, so the same name can be asked again
+    // A different Git client can edit the checkout or move its branch during shell startup.
+    // Only undo our own clean checkout, and delete a new ref only at the commit we started from.
     const opened = await openCheckout(shown, repository, checkout, textOf(params, "label") ?? worktreeFolder(branch), beforeWrite).catch(async (error: unknown) => {
-      await git(repository.repo_root, ["worktree", "remove", "--force", "--", checkout]);
-      if (!existing) await git(repository.repo_root, ["branch", "-D", "--", branch]);
+      const ref = `refs/heads/${branch}`;
+      const remove = async () => {
+        const name = await git(checkout, ["symbolic-ref", "--quiet", "HEAD"]);
+        if (!name.ok || name.stdout.trim() !== ref) return false;
+        const head = await git(checkout, ["rev-parse", "--verify", "HEAD"]);
+        if (!start.ok || !head.ok || head.stdout.trim() !== start.stdout.trim()) return false;
+        const status = await git(checkout, ["status", "--porcelain", "--ignored"]);
+        if (!status.ok || status.stdout) return false;
+        return (await git(repository.repo_root, ["worktree", "remove", "--", checkout])).ok;
+      };
+      if (!await remove().catch(() => false)) {
+        throw new AdapterError("worktree_checkout_retained", `Could not open a workspace. Check the retained checkout at ${checkout} (branch ${branch}) before retrying.`);
+      }
+      if (!existing) {
+        const removed = await git(repository.repo_root, ["update-ref", "--no-deref", "-d", ref, start.stdout.trim()]).catch(() => null);
+        if (!removed?.ok) throw new AdapterError("worktree_branch_retained", `Removed the checkout at ${checkout}. Check the retained branch ${branch} before retrying.`);
+      }
       throw error;
     });
     const made: Checkout = { path: checkout, branch, is_bare: false, is_detached: false, is_prunable: false };
