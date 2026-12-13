@@ -112,7 +112,7 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
       const claude = localClaude(identity.agent) ? claudeWriteTarget(paneId, identity.claudeSelection) : undefined;
       const requireSelection = () => {
         if ((identity.codexSelection !== undefined && servedSelection(paneId)?.selection !== identity.codexSelection)
-          || claude?.current() === false) {
+          || claude?.current() === false || identity.piConflict) {
           throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
         }
       };

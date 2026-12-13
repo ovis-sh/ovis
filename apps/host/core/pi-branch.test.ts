@@ -166,6 +166,51 @@ unix.each(["immediate", "queue"] as const)("never sends an unpinned %s to a Pi h
   expect(frames.find(frame => frame.type === "submit-result")).toMatchObject({ ok: false, code: "pending_target_changed" });
 });
 
+unix.each(["missing", "changed"] as const)("holds an immediate Pi send when its writer is %s", async state => {
+  const f = await fixture();
+  const writes: string[] = [];
+  const lane = Promise.withResolvers<void>();
+  const { delivery, owner, frames, block } = writer(writes, async () => ({
+    ...await f.snapshot(), panes: [{ ...f.pane, agent: state === "missing" ? null : "codex", agent_session: null }],
+  }));
+  block(lane.promise);
+  if (state === "missing") f.lookup.mockResolvedValue(null);
+  const sending = delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "x", payload: "x" });
+  const seen = await f.lookup.mock.results[0]?.value;
+  if (state === "changed") expect(seen).toMatchObject({ selection: { leaf: "A" } });
+  spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000,
+    foreground_processes: state === "missing" ? [] : [{ pid: 41002, name: "codex", argv: ["codex"] }] });
+  lane.resolve();
+  await sending;
+  expect(writes).toEqual([]);
+  expect(frames.find(frame => frame.type === "submit-result")).toMatchObject({ ok: false, code: "pending_target_changed" });
+});
+
+unix("an admission that proves Pi after enqueue still vetoes the replacement writer", async () => {
+  const f = await fixture();
+  const writes: string[] = [];
+  const pending = Promise.withResolvers<void>();
+  const seen = Promise.withResolvers<void>();
+  f.after = async () => { seen.resolve(); await pending.promise; };
+  spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000,
+    foreground_processes: [{ pid: 41002, name: "gjc", argv: ["gjc"] }] });
+  const { delivery, owner, serialize } = writer(writes, async () => ({
+    ...await f.snapshot(), panes: [{ ...f.pane, agent: "gjc", agent_session: null }],
+  }));
+  cleanup.push(piHandoff(f.path, { attach: async () => {}, write: enter => writes.push(enter ? "Enter" : "paste") }));
+  await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "x", payload: "x", delivery: "queue" });
+  expect(delivery.pending.list(owner, "p")[0]?.state).toBe("queued");
+  await seen.promise;
+  pending.resolve();
+  await f.lookup.mock.results[0]?.value;
+  f.pane.agent_status = "idle";
+  delivery.pending.status("p", "idle");
+  delivery.drainPending("p");
+  await serialize("p", () => {});
+  expect(writes).toEqual([]);
+  expect(delivery.pending.list(owner, "p")[0]).toMatchObject({ state: "held", error: { code: "pending_target_changed" } });
+});
+
 unix.each(["paste", "Enter", "ABA", "active receipt", "abandoned receipt", "early switch", "during paste",
   "admission", "admission ABA", "cold", "connected paste", "connected Enter", "connected Enter ABA",
   "capture retry", "append at final check", "append before Enter", "sibling last",
