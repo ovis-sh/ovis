@@ -1,3 +1,4 @@
+import { SocketListeners } from "./socketListeners.fixture.ts";
 import { afterAll, afterEach, beforeAll, expect, it, mock, spyOn } from "bun:test";
 import { HerdrSocket, type SubmitResult } from "./ws.ts";
 import type { ServerMessage } from "../../../../packages/protocol/protocol.ts";
@@ -5,16 +6,11 @@ import type { ServerMessage } from "../../../../packages/protocol/protocol.ts";
 // What HerdrSocket does with each frame it reads, in the order it does it: the state a frame changes, what its
 // listeners hear and when. ws.test.ts pins most frame types' own effects; this file pins the dispatch around them.
 
-class FakeSocket {
+class FakeSocket extends SocketListeners<any> {
   static last: FakeSocket;
   readyState = 0;
   readonly sent: { type: string; [key: string]: unknown }[] = [];
-  private readonly listeners = new Map<string, ((event: any) => void)[]>();
-  constructor(readonly url: string) { FakeSocket.last = this; }
-  addEventListener(type: string, listener: (event: any) => void): void { this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]); }
-  removeEventListener(type: string, listener: (event: any) => void): void {
-    this.listeners.set(type, (this.listeners.get(type) ?? []).filter(current => current !== listener));
-  }
+  constructor(readonly url: string) { super(); FakeSocket.last = this; }
   send(data: string): void { const frame = JSON.parse(data); this.sent.push(frame); this.emit("sent", frame); }
   next(type: string): Promise<{ id: number; [key: string]: unknown }> {
     return new Promise((resolve, reject) => {

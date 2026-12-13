@@ -1,3 +1,4 @@
+import { SocketListeners } from "./socketListeners.fixture.ts";
 import { afterAll, afterEach, beforeAll, expect, it, jest } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -15,18 +16,13 @@ import { useTypedKeys, type TypedKeysDeps } from "./useTypedKeys.ts";
 import { DOUBLE_ESCAPE_GAP_MS } from "./hermesStop.ts";
 import { MACHINE_ACTIONS } from "../../../../packages/protocol/machines.ts";
 
-class FakeSocket {
+class FakeSocket extends SocketListeners<any> {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
   static last: FakeSocket;
   readyState = FakeSocket.CONNECTING;
   readonly sent: { type: string; [key: string]: unknown }[] = [];
-  private readonly listeners = new Map<string, ((event: any) => void)[]>();
-  constructor(readonly url: string) { FakeSocket.last = this; }
-  addEventListener(type: string, listener: (event: any) => void): void { this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]); }
-  removeEventListener(type: string, listener: (event: any) => void): void {
-    this.listeners.set(type, (this.listeners.get(type) ?? []).filter(current => current !== listener));
-  }
+  constructor(readonly url: string) { super(); FakeSocket.last = this; }
   send(data: string): void { const frame = JSON.parse(data); this.sent.push(frame); this.emit("sent", frame); }
   nextSubmission(): Promise<{ id: number }> {
     return new Promise((resolve, reject) => {
