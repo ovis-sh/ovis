@@ -155,7 +155,8 @@ export type ClientMessage =
    * agent_not_ready, typing nothing, when no agent is in front of the pane as it would type it; a queued or held
    * one keeps the rule until it is typed. Not with `typed`; anything but true is invalid_delivery.
    * `expected_target` (feature "session-target"): the selected live session, checked again after the
-   * pane's input lane and typing lease admit an immediate agent-only send.
+   * pane's input lane and typing lease admit an immediate agent-only send. A draft retry with the
+   * same command_key must carry the same target.
    * `command_key`: UUID of a draft send, kept across manual retries until edited or acknowledged.
    * The WebSocket upgrade's optional `receipt_resume_id` identifies the browser even before attach.
    * A recent acceptance for this pane, device and browser answers `replayed`; an uncertain result

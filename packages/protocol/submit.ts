@@ -8,6 +8,11 @@ export type SubmitDelivery = NonNullable<SubmitFrame["delivery"]>;
 // The host gives a submit 45s to start and two more 10s RPCs to finish.
 export const SUBMIT_TIMEOUT_MS = 90_000;
 
+export function isPlainCodexText(text: string): boolean {
+  return !/(?:^|\s)[!/@$]\S*/u.test(text)
+    && !/\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|svg)(?![\p{L}\p{N}_])/iu.test(text);
+}
+
 interface SubmitOptions {
   delivery?: SubmitDelivery | undefined;
   agentOnly?: boolean;
