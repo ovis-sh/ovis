@@ -73,6 +73,10 @@
   scrollbar-width: thin;
 }
 
+.pane-frame:not(.is-single) .chat-view {
+  --chat-edge: var(--space-3);
+}
+
 @media (min-width: 769px) {
   .terminal-host:first-child .chat-view::before {
     content: "";

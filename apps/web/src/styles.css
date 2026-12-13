@@ -273,7 +273,7 @@
   --bg-nav: var(--surface-chrome);
   --border-hairline: color-mix(in srgb, var(--text-strong) 10%, transparent);
   --border-hairline-active: color-mix(in srgb, var(--text-strong) 22%, transparent);
-  --pane-gutter: var(--space-2);
+  --pane-gutter: var(--space-1-5);
   --pane-card-radius: var(--radius-md);
   --bubble-bg: color-mix(in srgb, var(--accent) 9%, var(--bg));
   --bubble-edge: color-mix(in srgb, var(--accent) 28%, var(--border));
@@ -1955,7 +1955,7 @@ button {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--surface-canvas);
+  background: var(--term-bg);
   padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
 }
 
@@ -3869,7 +3869,8 @@ button {
 
 @media (max-width: 768px) {
   :root {
-    --pane-gutter: var(--space-1-5);
+    --pane-gutter: 0px;
+    --pane-card-radius: 0px;
   }
 
   .app.has-glass-header {
