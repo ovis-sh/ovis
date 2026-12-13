@@ -611,3 +611,29 @@ it.each([
   expect(await actions.composerSend("next step")).toBe(true);
   expect(deliveries).toEqual([expected]);
 });
+
+it("pins queued and immediate Claude messages to the rendered generation and refuses a stale send", async () => {
+  const pane = "claude-target";
+  const observe = (selection: string) => {
+    const item = { pane_id: pane, terminal_id: "term", agent: "claude", agent_session: { agent: "claude", kind: "id", source: "ovis:claude", value: "A", selection } };
+    observePaneSessions([{ id: "local", snapshot: { herdr_lifetime: "runtime", panes: [item] } }]);
+    return sessionBinding(item, "runtime");
+  };
+  const target = observe("first");
+  const calls: [SubmitDelivery, string | undefined][] = [];
+  const make = (agentStatus: "idle" | "working") => sends(pane, { ok: true }, [], {
+    agent: "claude", agentStatus, settings: { autoSendQueued: true },
+    submitComposerMessage: (_text, delivery, _clear, _anyway, _id, _generation, _agentOnly, _hold, _command, selection) => {
+      calls.push([delivery, selection?.expectedTarget]);
+      return Promise.resolve({ ok: true });
+    },
+  });
+  try {
+    const idle = make("idle");
+    await idle.composerSend("hello");
+    await make("working").composerSend("later");
+    observe("resumed");
+    await idle.composerSend("stale");
+    expect(calls).toEqual([["immediate", target], ["queue", target]]);
+  } finally { observePaneSessions([{ id: "local", snapshot: { panes: [] } }]); }
+});

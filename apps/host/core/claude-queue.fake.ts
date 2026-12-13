@@ -6,16 +6,20 @@ import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 
 /** One attached writer and a pane whose serialized lane the test can release. */
-export function claudeQueue(paneId: string, lane: Promise<void>) {
+export function claudeQueue(paneId: string, lane: Promise<void>, beforeWrite?: (step: "paste" | "Enter") => void) {
   const settled = Promise.withResolvers<void>();
   const writes: string[] = [];
   spyOn(herdr, "paneRead").mockResolvedValue({ text: "", pane_id: paneId, tab_id: "t", workspace_id: "w",
     revision: 0, truncated: false, source: "visible", format: "text" });
-  spyOn(herdr, "paneSendText").mockImplementation(async (_id, _text, _socket, guard) => {
-    if (!guard || guard()) writes.push("paste");
+  spyOn(herdr, "paneSendText").mockImplementation(async (_id, _text, _socket, guard, confirm) => {
+    beforeWrite?.("paste");
+    if ((confirm && !await confirm()) || (guard && !guard())) throw new herdr.HerdrError("cancelled", "Paste refused");
+    writes.push("paste");
   });
-  spyOn(herdr, "paneSendKeys").mockImplementation(async (_id, keys, _socket, guard) => {
-    if (!guard || guard()) writes.push(...keys);
+  spyOn(herdr, "paneSendKeys").mockImplementation(async (_id, keys, _socket, guard, confirm) => {
+    beforeWrite?.("Enter");
+    if ((confirm && !await confirm()) || (guard && !guard())) throw new herdr.HerdrError("cancelled", "Enter refused");
+    writes.push(...keys);
   });
   const row: HerdrPane = { pane_id: paneId, terminal_id: paneId, workspace_id: "w", tab_id: "t", agent: "claude",
     agent_status: "working", cwd: "/tmp", focused: false, revision: 0 };

@@ -120,6 +120,28 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     expect(queue.list()).toMatchObject([{ state: "held" }]);
   });
 
+  it.each(["cold", "warm", "stable"])("keeps the submit target across a busy lane without another poll (%s)", async mode => {
+    if (mode === "cold") expect(claudeGeneration(pane)).toBeUndefined();
+    else expect((await foregroundChoice(pane))?.value).toBe(original);
+    const lane = Promise.withResolvers<void>();
+    const queue = claudeQueue(pane, lane.promise);
+    const submitted = queue.submit();
+    if (mode !== "stable") select(next);
+    lane.resolve();
+    await submitted;
+    expect(queue.list()).toMatchObject([{ state: "queued" }]);
+    expect(await queue.drain()).toEqual(mode === "stable" ? ["paste", "Enter"] : []);
+    expect(queue.list()).toMatchObject(mode === "stable" ? [] : [{ state: "held" }]);
+  });
+
+  it.each(["paste", "Enter"])("rereads the foreground at the queued %s write", async step => {
+    await foregroundChoice(pane);
+    const queue = claudeQueue(pane, Promise.resolve(), at => { if (at === step) select(next); });
+    await queue.submit();
+    expect(await queue.drain()).toEqual(step === "paste" ? [] : ["paste"]);
+    expect(queue.list()).toMatchObject([{ state: step === "paste" ? "held" : "uncertain" }]);
+  });
+
   it("transcript ABA queue", async () => {
     const queue = claudeQueue(pane, Promise.resolve());
     await queue.submit();
@@ -141,16 +163,62 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     expect(response.ok).toBe(false);
   });
 
-  it("rejects a delayed A1 hook in A2", async () => {
+  it("cannot bind a cold screen read from A to B's identical dialog", async () => {
+    const writes = await screenPermission(pane, { duringRead: async () => {
+      expect((await foregroundChoice(pane))?.value).toBe(original);
+      select(next);
+      expect((await foregroundChoice(pane))?.value).toBe(next);
+    } });
+    const read = await readPrompt(pane);
+    if (read.prompt) {
+      const response = await answerPrompt({ signal: new AbortController().signal },
+        { pane_id: pane, prompt_id: read.prompt.id, option_index: 0 }, { beforeKey: async () => {} });
+      expect(writes).toEqual([]);
+      expect(response.status).toBe(409);
+    } else expect(read.stale).toBe(true);
+  });
+
+  it("cannot answer an unverified card after a different PID record becomes readable", async () => {
+    rmSync(join(root, "sessions", `${front.pid}.json`));
+    const writes = await screenPermission(pane);
+    const { prompt } = await readPrompt(pane);
+    if (prompt?.kind !== "approval") throw new Error("Expected the Bash approval");
+    const response = await answerPrompt({ signal: new AbortController().signal },
+      { pane_id: pane, prompt_id: prompt.id, option_index: 0 }, { beforeKey: async () => {
+        select(next);
+        expect((await foregroundChoice(pane))?.value).toBe(next);
+      } });
+    expect(writes).toEqual([]);
+    expect(response.status).toBe(409);
+  });
+
+  it.each(["command", "cursor", "unchanged"])("checks the dialog after the final foreground read: %s", async change => {
+    const writes = await screenPermission(pane, { duringConfirm: screen => {
+      if (change === "command") return screen.replaceAll("touch made.txt", "touch other.txt");
+      if (change === "cursor") return screen.replace("❯ 1. Yes\n   2. No", "  1. Yes\n ❯ 2. No");
+      return screen;
+    } });
+    const { prompt } = await readPrompt(pane);
+    if (prompt?.kind !== "approval") throw new Error("Expected the Bash approval");
+    const response = await answerPrompt({ signal: new AbortController().signal },
+      { pane_id: pane, prompt_id: prompt.id, option_index: 0 }, { beforeKey: async () => {} });
+    expect(writes).toEqual(change === "unchanged" ? ["enter"] : []);
+    expect(response.status).toBe(change === "unchanged" ? 200 : 409);
+  });
+
+  it.each(["A", "B", "B without another A poll"])("rejects a delayed A1 hook in A2 after caching %s", async cached => {
     const { approvals, held, ask } = launch();
+    if (cached !== "A") select(next);
     const initial = await foregroundChoice(pane);
+    expect(initial?.value).toBe(cached === "A" ? original : next);
+    select(original);
     const read = await pauseRead(pane);
     const reply = ask(original);
     await read.started;
     select(next);
     expect((await foregroundChoice(pane))?.value).toBe(next);
     select(original);
-    expect((await foregroundChoice(pane))?.selection).not.toBe(initial?.selection);
+    if (cached !== "B without another A poll") expect((await foregroundChoice(pane))?.selection).not.toBe(initial?.selection);
     read.release();
     expect(await Promise.race([held.then(() => "held"), reply])).toBe("{}");
     expect(approvals.shown(pane, { command })).toBeNull();
@@ -167,7 +235,56 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     expect(await reply).toBe("{}");
   });
 
-  it("overlapping approvals", async () => {
+  it.each(["empty", "ambiguous"])("retires an approval when Chat reads a legacy report with an %s foreground", async state => {
+    const { approvals, held, ask } = launch();
+    const reply = ask(original);
+    await held;
+    const card = approvals.shown(pane, { command });
+    if (!card) throw new Error("Missing approval");
+    write(next);
+    select(next);
+    const raw = await herdr.agentGet(pane);
+    spyOn(herdr, "agentGet").mockResolvedValueOnce({ ...raw, agent_session: { ...raw.agent_session!, value: next } });
+    const prior = process.env["CLAUDE_CONFIG_DIR"];
+    process.env["CLAUDE_CONFIG_DIR"] = root;
+    try {
+      const foreground = state === "empty" ? [] : [front.pid, process.pid].map(pid => ({ pid, name: "claude", argv: ["claude"] }));
+      const pathRead = claudeTranscriptPath(pane, [root], undefined, { pane_id: pane, foreground_processes: foreground });
+      if (state === "empty") expect(await pathRead).toBe(path(next));
+      else await expect(pathRead).rejects.toMatchObject({ name: "ConversationUnavailable" });
+    } finally {
+      if (prior === undefined) delete process.env["CLAUDE_CONFIG_DIR"];
+      else process.env["CLAUDE_CONFIG_DIR"] = prior;
+    }
+    select(original);
+    expect(await approvals.answer(pane, { command }, card.id, "allow")).toBe(false);
+    expect(await reply).toBe("{}");
+  });
+
+  it.each(["command", "question"])("refuses a held %s replaced during the foreground check", async kind => {
+    const { approvals, held, ask, send } = launch();
+    const question = "Which color?";
+    const dialog = kind === "command" ? { command } : { command: question, kind: "question" };
+    const reply = kind === "command" ? ask(original) : send({
+      session_id: original, hook_event_name: "PermissionRequest", tool_name: "AskUserQuestion",
+      tool_input: { questions: [{ question, options: [{ label: "Blue" }, { label: "Red" }] }] },
+    });
+    await held;
+    const card = approvals.shown(pane, dialog);
+    if (!card) throw new Error("Missing approval");
+    const read = await pauseRead(pane);
+    let shown = dialog.command;
+    const confirm = async () => shown === dialog.command;
+    const answer = kind === "command" ? approvals.answer(pane, dialog, card.id, "allow", confirm)
+      : approvals.answerQuestion(pane, dialog, card.id, "Blue", confirm);
+    await read.started;
+    shown = "another dialog";
+    read.release();
+    expect(await answer).toBe(false);
+    expect(await reply).toBe("{}");
+  });
+
+  it.each(["open", "released"])("rejects an answer overtaken by another identical request, now %s", async state => {
     const { approvals, held, second, ask } = launch();
     const first = ask(original);
     await held;
@@ -180,12 +297,19 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     await second;
     const current = approvals.shown(pane, { command });
     if (!current || current.id === card.id) throw new Error("Missing second approval");
+    expect(approvals.holds(pane, { command }, card.id)).toBe(false);
+    if (state === "released") {
+      approvals.settle(pane, current.id, null);
+      expect(await reply).toBe("{}");
+    }
     read.release();
     expect(await answer).toBe(false);
     expect(await first).toBe("{}");
-    expect(approvals.holds(pane, { command }, current.id)).toBe(true);
-    approvals.settle(pane, current.id, null);
-    expect(await reply).toBe("{}");
+    if (state === "open") {
+      expect(approvals.holds(pane, { command }, current.id)).toBe(true);
+      approvals.settle(pane, current.id, null);
+      expect(await reply).toBe("{}");
+    }
   });
 
   it.each(["branch from a third session", "selected vs displayed branch"])("%s", async scenario => {

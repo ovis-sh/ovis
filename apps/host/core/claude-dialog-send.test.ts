@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrPane, ServerMessage, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
-import { forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
+import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import { HerdrError } from "../herdr/client.ts";
 import * as served from "../runtime/capabilities.ts";
 import { createSubmitText } from "./composer.ts";
@@ -300,4 +300,15 @@ it.skipIf(!linux)("sends once the record says Claude rests, and over a box the s
   calls = [];
   await submit()("w:p1", "again from chat", "again from chat", Date.now());
   expect(typed().some((call) => call.method === "agent.prompt" && call.params["text"] === "again from chat")).toBeTrue();
+});
+
+it.skipIf(!linux)("withholds immediate Enter when /resume switches the foreground during paste", async () => {
+  screen = ["● Done", "", RULE, "❯ ", RULE, "  ? for shortcuts"].join("\n");
+  record("idle");
+  await foregroundChoice("w:p1");
+  onCall = call => {
+    if (call.method === "pane.send_text") record("idle", undefined, claude.pid, { kind: "interactive", sessionId: crypto.randomUUID() });
+  };
+  await expect(submit()("w:p1", "hello", "hello", Date.now())).rejects.toMatchObject({ code: "submit_partial" });
+  expect(typed().map(call => call.method)).toEqual(["pane.send_text"]);
 });

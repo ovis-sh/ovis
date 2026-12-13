@@ -37,14 +37,31 @@ export async function pauseRead(pane: string) {
   return { started: started.promise, release: release.resolve };
 }
 
-export async function screenPermission(pane: string) {
+export async function screenPermission(pane: string, changes: {
+  duringRead?: () => Promise<void>;
+  duringConfirm?: (screen: string) => string;
+} = {}) {
   let screen = `● Bash(touch made.txt)\n${"─".repeat(80)}\n Bash command\n   touch made.txt\n   Create the file\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel · Tab to amend\n`;
   const row = { ...await herdr.agentGet(pane), agent_status: "blocked" as const };
   spyOn(herdr, "sessionSnapshot").mockResolvedValue({ panes: [row], layouts: [], agents: [], tabs: [], workspaces: [], protocol: 1, version: "test" });
-  spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: screen, pane_id: pane, tab_id: "tab", workspace_id: "work",
+  const read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: screen, pane_id: pane, tab_id: "tab", workspace_id: "work",
     revision: 1, truncated: false, source: "visible", format: "text" }));
+  if (changes.duringRead) {
+    const snapshot = await herdr.paneRead({ paneId: pane, source: "detection" });
+    read.mockImplementationOnce(async () => {
+      await changes.duringRead!();
+      return snapshot;
+    });
+  }
   const writes: string[] = [];
   spyOn(herdr, "paneSendKeys").mockImplementation(async (_id, keys, _socket, guard, confirm) => {
+    if (changes.duringConfirm) {
+      const info = await herdr.paneProcessInfo(pane);
+      spyOn(herdr, "paneProcessInfo").mockImplementationOnce(async () => {
+        screen = changes.duringConfirm!(screen);
+        return info;
+      });
+    }
     if ((!confirm || await confirm()) && (!guard || guard())) {
       writes.push(...keys);
       screen = "";
