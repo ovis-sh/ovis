@@ -707,10 +707,11 @@ describe("pane writes", () => {
   const CONTROLLER = `${host}/terminal/input-controller.ts`;
   const RAW_CALLERS: Record<string, string> = {
     [`${host}/herdr/client.ts`]: "where the raw sinks are defined",
-    [CONTROLLER]: "the only caller of herdr’s raw input operations",
+    [CONTROLLER]: "the only caller of the raw herdr input operations",
     [LEDGER]: "the ledger marks native requests at the gate",
   };
   const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart|inputLedger\.handOff)\s*\(/;
+  const RAW_IMPORT = /\b(?:import|export)\s*\{[^}]*?(?<!type )\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart|sendText|sendKeys|startAgent|promptAgent|liveRequest)\b[^}]*\}\s*from\s*["'][^"']*(?:herdr\/client|input-ledger)\.ts["']/;
   /** Where bytes reach a pane's owner: hc's channel, hc's own typing calls, an attach's input. */
   const SINK = /\bchannel!?\.(?:write|writeAutomatic)\s*\(|["']terminal\.(?:send|keys)["']\s*,|\.typeLiterally\s*\(|\b(?:process|session)[!?]*\.write\s*\(|\b(?:process|session)\s+as\s+[^)]*\)\s*\.write\s*\(/;
   /** A sink's line that tells the input ledger: it hands over through handOver/handOverAs/handOverHeld, or passes a hand-off or a Writer on. */
@@ -724,6 +725,7 @@ describe("pane writes", () => {
 
   const rawCalls = (files: readonly string[], source: (file: string) => string) => {
     const { offenders, counts } = scan(files, source, RAW_SINK, (file) => file in RAW_CALLERS);
+    offenders.push(...scan(files, source, RAW_IMPORT, file => file === CONTROLLER).offenders);
     return { offenders, stale: staleEntries(RAW_CALLERS, (file) => counts.has(file)) };
   };
   const untoldSinks = (files: readonly string[], source: (file: string) => string) => {
@@ -777,6 +779,11 @@ describe("pane writes", () => {
     expect(filesOf(rawCalls([CONTROLLER, x], () => "await paneSendText(paneId, text);").offenders)).toEqual([x]);
     expect(filesOf(rawCalls([LEDGER, CONTROLLER, x], () => "inputLedger.handOff(pane, writer)").offenders)).toEqual([x]);
     expect(filesOf(rawCalls([x], () => "await sendText(ovisWriter(\"http\"), paneId, text);").offenders)).toEqual([]);
+    for (const statement of [
+      'import { sendKeys as press } from "../terminal/input-ledger.ts";',
+      'import { agentPrompt as prompt } from "../herdr/client.ts";',
+      'export { startAgent } from "../terminal/input-ledger.ts";',
+    ]) expect(filesOf(rawCalls([x], () => statement).offenders)).toEqual([x]);
     // the move service's stop key is the server's own write like any: a raw one there is caught
     const move = `${host}/services/machines/runtime-move-service.ts`;
     expect(filesOf(rawCalls([move], () => "sendKeys: (paneId, keys, guard) => paneSendKeys(paneId, keys, undefined, guard),").offenders)).toEqual([move]);

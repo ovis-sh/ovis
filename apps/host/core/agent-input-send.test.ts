@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, expect, it } from "bun:test";
+import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import * as codex from "../approvals/codex.ts";
 import { HerdrError } from "../herdr/client.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { createSubmitText } from "./composer.ts";
@@ -72,7 +73,7 @@ const submit = (target?: string, currentLifetime?: () => string) => createSubmit
 
 const prompted = (): boolean => calls.some((call) => call.method === "agent.prompt");
 
-it("only sends a selected pane message while its runtime and terminal still match", async () => {
+it("rejects stale targets and never degrades a selected send to a pane-only prompt", async () => {
   const session = { agent: "pi", source: "herdr:pi", kind: "id", value: "active" };
   pane = { agent: "pi", argv: ["pi"], session };
   screens.visible = recorded("pi/draft-empty-119.ansi");
@@ -84,8 +85,40 @@ it("only sends a selected pane message while its runtime and terminal still matc
   await expect(submit(target, () => reads === 0 ? "first" : "replacement")).rejects.toMatchObject(changed);
   expect(prompted()).toBe(false);
   expect(reads).toBeGreaterThan(0);
-  await submit(target, () => "first");
+  await expect(submit(target, () => "first")).rejects.toMatchObject({ code: "session_target_unsupported" });
+  expect(prompted()).toBe(false);
+  await submit();
   expect(calls.filter(call => call.method === "agent.prompt")).toHaveLength(1);
+});
+
+it("keeps the selected Codex thread through admission and never pastes if the data route declines", async () => {
+  const session = { agent: "codex", source: "herdr:codex", kind: "id", value: "selected" };
+  pane = { agent: "codex", argv: ["codex"], session };
+  screens.visible = recorded("codex-0.167.0/composer-ultra-empty-100.ansi");
+  const target = sessionBinding({ pane_id: "w:p1", terminal_id: "t1", agent: "codex", agent_session: session }, "original")!;
+  let runtime = "original";
+  let replace = false;
+  const turns: string[] = [];
+  const status = spyOn(codex, "servedStatus").mockReturnValue({ threadId: "selected", model: null, context: null });
+  const turn = spyOn(codex, "servedTurn").mockImplementation(async (_pane, threadId, _text, _clientId, mayWrite) => {
+    if (replace) runtime = "new";
+    if (!mayWrite()) return "unsent";
+    turns.push(threadId);
+    return { turn: "started", over: Promise.resolve(true) };
+  });
+  try {
+    await submit(target, () => runtime);
+    replace = true;
+    await expect(submit(target, () => runtime)).rejects.toMatchObject({ code: "pending_target_changed" });
+    runtime = "original";
+    status.mockReturnValue({ threadId: "other", model: null, context: null });
+    await expect(submit(target, () => runtime)).rejects.toMatchObject({ code: "session_target_unsupported" });
+    expect(turns).toEqual(["selected"]);
+    expect(prompted()).toBe(false);
+  } finally {
+    status.mockRestore();
+    turn.mockRestore();
+  }
 });
 
 async function refused(): Promise<HerdrError> {

@@ -4,6 +4,7 @@ import { HerdrError, paneGet } from "../../herdr/client.ts";
 import { closeMention, type CommandDataRoute, type DataSent, type TextSent } from "../common/command-driver.ts";
 
 export const codexCommands = {
+  sessionBound: true as const,
   // /compact stays typed. Compacting through the server aborts a turn Ovis may not have heard of yet.
   route(name: string, text: string): CommandDataRoute | null {
     return name === "plan" && /^\/plan\s*$/u.test(text) ? { agent: "codex", kind: "plan" } : null;

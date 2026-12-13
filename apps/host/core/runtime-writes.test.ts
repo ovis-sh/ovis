@@ -58,11 +58,11 @@ it("checks all queued closes at dispatch and keeps a confirmed workspace close",
   const workspace = { workspaceId: "w", group: true, changed: () => { changed++; } };
   const focus = herdr.paneFocus("p");
   await ready.promise;
-  const queued = [sessions.close({ paneId: "p" }), sessions.close({ tabId: "t" }), sessions.close(workspace)];
+  const queued = Promise.allSettled([sessions.close({ paneId: "p" }), sessions.close({ tabId: "t" }), sessions.close(workspace)]);
   runtime = "two";
   release.resolve();
   await focus;
-  await Promise.all(queued.map(close => expect(close).rejects.toMatchObject({ code: "cancelled" })));
+  for (const result of await queued) expect(result).toMatchObject({ status: "rejected", reason: { code: "cancelled" } });
   expect(calls).toEqual(["pane.focus"]);
   expect(changed).toBe(0);
   await sessions.close(workspace);

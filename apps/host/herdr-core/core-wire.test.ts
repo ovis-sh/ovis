@@ -1919,7 +1919,7 @@ describe("herdr-core adapter, agents", () => {
     const { socket, cores } = await posix([record], {
       "terminal.attach": () => { current = false; return { channel: 1, terminal: record }; },
     });
-    const starting = startAgent(ovisWriter("agent"), { name: "claude-1", kind: "claude", paneId: "t1", timeoutMs: 2_000 }, socket, () => current);
+    const starting = inputController.startAgent(ovisWriter("agent"), { name: "claude-1", kind: "claude", paneId: "t1", timeoutMs: 2_000 }, socket, () => current);
     await expect(starting).rejects.toMatchObject({ code: "cancelled" });
     expect(cores[0]!.typed).toEqual([]);
     expect(cores[0]!.closed).toEqual([1]);

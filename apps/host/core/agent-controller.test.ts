@@ -1,4 +1,5 @@
 import { expect, it, spyOn } from "bun:test";
+import { typingLeases } from "../terminal/typing-lease.ts";
 import * as herdr from "../herdr/client.ts";
 import * as launcher from "../panes/agent-launch.ts";
 import { AgentController } from "./agent-controller.ts";
@@ -71,5 +72,60 @@ it("sends an interrupt in the pane lane and drops one that outlives its runtime"
     expect(keys).toHaveBeenCalledTimes(1);
   } finally {
     keys.mockRestore();
+  }
+});
+
+it("checks the runtime after admission, before notifying the pane of HTTP keys", async () => {
+  let runtime = "one";
+  const agents = new AgentController({}, new SessionManager(() => runtime));
+  const admitted = typingLeases.admit.bind(typingLeases);
+  const admission = spyOn(typingLeases, "admit").mockImplementation(async (pane, writer) => {
+    const pass = await admitted(pane, writer);
+    runtime = "replacement";
+    return pass;
+  });
+  const writes = spyOn(herdr, "paneSendKeys").mockResolvedValue(undefined);
+  const typed: string[] = [];
+  try {
+    await expect(agents.interrupt("p", { personTyped: pane => typed.push(pane) })).rejects.toMatchObject({ code: "connect_failed" });
+    expect(typed).toEqual([]);
+    expect(writes).not.toHaveBeenCalled();
+  } finally {
+    writes.mockRestore();
+    admission.mockRestore();
+  }
+});
+
+it("verifies an Antigravity side question in its pane lane and keeps the guard until dispatch", async () => {
+  let runtime = "one";
+  const agents = new AgentController({}, new SessionManager(() => runtime));
+  const order: string[] = [];
+  const serialize = async <T>(paneId: string, work: () => Promise<T>) => {
+    order.push("start " + paneId);
+    try { return await work(); } finally { order.push("end"); }
+  };
+  const transcript = spyOn(agents, "transcript").mockImplementation(async () => {
+    order.push("check");
+    return { source: "agy-transcript" as const, path: "history", agy: { root: "root", path: "history", session: "s", pid: 42, started: "now" } };
+  });
+  const prompt = spyOn(herdr, "agentPrompt").mockImplementation(async (_pane, _text, _socket, guard) => {
+    order.push("prompt");
+    expect(guard?.()).toBe(true);
+    runtime = "replacement";
+    expect(guard?.()).toBe(false);
+  });
+  const controller = new AbortController();
+  const ask = (session: string) => agents.askAgy("p", "/btw hello", session, serialize, controller.signal);
+  try {
+    await ask("s");
+    expect(order).toEqual(["start p", "check", "prompt", "end"]);
+    await expect(ask("stale")).rejects.toMatchObject({ code: "pending_target_changed" });
+    controller.abort();
+    await expect(ask("s")).rejects.toMatchObject({ code: "cancelled" });
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(transcript).toHaveBeenCalledTimes(2);
+  } finally {
+    prompt.mockRestore();
+    transcript.mockRestore();
   }
 });

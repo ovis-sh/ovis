@@ -206,14 +206,11 @@ export class AgentController {
     return serialize(paneId, async () => {
       await input.settleAfterTyping?.(paneId);
       if (!current()) throw new HerdrError("connect_failed", "herdr changed before the input was sent");
-      if ("keys" in action) {
-        if (action.keys.length) input.personTyped?.(paneId);
-        await inputController.sendKeys(writer, paneId, action.keys, { guard: current });
-        return;
-      }
-      let text = action.text;
+      let text = "text" in action ? action.text : "";
       // The lease holder may open a dialog or change the foreground job while we wait for admission.
       return admitted<void, "rewind_dialog_open">(paneId, writer, async () => {
+        if (!current()) throw new HerdrError("connect_failed", "herdr changed before the input was admitted");
+        if ("keys" in action) return undefined;
         const { agent } = await paneContext(paneId).catch(() => ({ agent: null }));
         // Text would land in Summarize's add-context field. Keys still go through so Esc can close the dialog.
         if (agent === "claude" && claudeRewindOpen((await paneRead({ paneId, source: "detection", format: "text" })).text)) {
@@ -224,16 +221,29 @@ export class AgentController {
         if (front && plainPosixShell(front)) text = text.replace(/\r?\n/g, "\r");
         return undefined;
       }, async () => {
-        if (text) input.personTyped?.(paneId);
-        await inputController.sendText(writer, paneId, text, { guard: current });
+        if (!current()) throw new HerdrError("connect_failed", "herdr changed before the input was sent");
+        if ("keys" in action) {
+          if (action.keys.length) input.personTyped?.(paneId);
+          await inputController.sendKeys(writer, paneId, action.keys, { guard: current });
+        } else {
+          if (text) input.personTyped?.(paneId);
+          await inputController.sendText(writer, paneId, text, { guard: current });
+        }
       });
     });
   }
 
-  async askAgy(paneId: string, text: string, session: string) {
-    // A /btw waiting its turn belongs only to the conversation it was asked about.
-    const now = await paneTranscript(paneId, this.stores.codexHome).catch(() => null);
-    if (now?.source !== "agy-transcript" || !("agy" in now) || now.agy?.session !== session) throw new Error("the pane no longer runs that agy conversation");
-    await inputController.promptAgent(ovisWriter("http"), paneId, text);
+  askAgy(paneId: string, text: string, session: string, serialize: PaneLane, signal: AbortSignal) {
+    const current = this.sessions.captureLifetime();
+    const writer = ovisWriter("http");
+    const allowed = () => !signal.aborted && current();
+    return serialize(paneId, () => admitted<void>(paneId, writer, async () => {
+      if (!allowed()) throw new HerdrError("cancelled", "The side question is no longer current");
+      const now = await this.transcript(paneId).catch(() => null);
+      if (now?.source !== "agy-transcript" || !("agy" in now) || now.agy?.session !== session) {
+        throw new HerdrError("pending_target_changed", "The pane no longer runs that Antigravity conversation");
+      }
+      return undefined;
+    }, () => inputController.promptAgent(writer, paneId, text, allowed)));
   }
 }

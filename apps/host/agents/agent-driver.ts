@@ -50,6 +50,8 @@ interface NativeLaunch {
 }
 
 interface CommandDriver {
+  /** The request sent to the agent names the selected conversation. */
+  readonly sessionBound?: true;
   route(name: string, text: string): CommandDataRoute | null;
   readonly offers?: (paneId: string, name: string) => boolean;
   send(context: OpenCodeCommandContext & { omoSocket(): Promise<string | null> }, route: CommandDataRoute): Promise<DataSent | null>;
@@ -61,6 +63,7 @@ export interface AgentDriver {
   readonly readVersion: VersionReader | undefined;
   readonly commands?: CommandDriver;
   readonly text?: {
+    readonly sessionBound?: true;
     accepts(text: string, sent: string): boolean;
     send(pane: HerdrPane, text: string, mayWrite: () => boolean, clientId?: string): Promise<TextSent | null>;
   };
@@ -102,7 +105,7 @@ const drivers = {
       : "Ovis types /model for Claude Code only on herdr-core: pick one in its terminal",
   },
   codex: {
-    models: codexProbe, model: codexModel, commands: codexCommands, text: { accepts: codexTakesAsData, send: sendCodexTextAsData },
+    models: codexProbe, model: codexModel, commands: codexCommands, text: { sessionBound: true, accepts: codexTakesAsData, send: sendCodexTextAsData },
     prompt: dialogs("codex", { live: { responder: "codex-question", bind: withServedAsk, answer: answerServed, closed: questionClosed } }), stream: streamReaders.codex, resume: sessionResume("codex"),
     launch: { program(servers, paneId, args, version) {
       const program = servers.launch(paneId, args, version);
@@ -147,7 +150,7 @@ const drivers = {
   },
   "dsh-tui": { launch: { shell: true, windows: false, process: isDshProcess, start: startDshTui }, prompt: dialogs("dsh-tui", { blockedOnly: true }), page: pageReaders.dsh },
   opencode: {
-    commands: { route: openCodeCommand, send: sendOpenCodeCommand }, prompt: dialogs("opencode"),
+    commands: { sessionBound: true, route: openCodeCommand, send: sendOpenCodeCommand }, prompt: dialogs("opencode"),
     page: pageReaders.opencode, resume: sessionResume("opencode"),
   },
   devin: { models: cliProbe("devin"), prompt: ownDialogs("devin"), page: pageReaders.devin, resume: sessionResume("devin") },

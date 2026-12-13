@@ -505,6 +505,8 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         throw new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending.");
       }
     };
+    const unsupported = () => new HerdrError("session_target_unsupported", "This operation cannot address the selected conversation. Nothing was sent.");
+    if (expectedTarget !== undefined && (!agentOnly || fromTerminal || sendAnyway || clearDraft !== undefined)) throw unsupported();
     let clearedDraft = false;
     let writeStarted = false;
     let sentText = text;
@@ -712,7 +714,11 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         }
         if (pane) command = prepareCommandSend(pane, text, beforeScreen);
         // an older app's bare /resume (command-sends.ts olderAppResume): answered as pane-only, nothing typed
-        if (command?.withheld) { noteSubmitted(paneId, text, recorded(command)); return; }
+        if (command?.withheld) {
+          if (expectedTarget !== undefined) throw unsupported();
+          noteSubmitted(paneId, text, recorded(command));
+          return;
+        }
         const snapshotTop = pane?.scroll?.max_offset_from_bottom;
         if (command && beforeScreen !== undefined && snapshotTop !== undefined) {
           void paneScrollInfo(paneId).then((scroll) => {
@@ -724,12 +730,13 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         inTime();
         const route = pane && command ? commandDataRoute(command, text) : null;
         if (pane && command && route) {
+          if (expectedTarget !== undefined && !agentDriver(route.agent).commands?.sessionBound) throw unsupported();
           const sending = command;
           const sendingTo = pane;
           // asked as the request's bytes leave, as herdr asks at its write: a revoked sender or a spent deadline sends
           // nothing, and one that goes is told to the input ledger then
           const mayWrite = (): boolean => {
-            try { inTime(); } catch (error) { refused = error; return false; }
+            try { inTime(); requireTarget(sendingTo); } catch (error) { refused = error; return false; }
             if (!mayType() || !inputController.liveRequest(paneId, writer)) return false;
             bindCommandProcess(paneId, sending, seen, sendingTo);
             return true;
@@ -816,8 +823,10 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         const nativeText = agentDriver(agent).text;
         if (pane && !command && clearDraft === undefined && !sendAnyway && nativeText?.accepts(text, sent)) {
           if (expectedTarget !== undefined) requireTarget(await paneGet(paneId));
+          if (expectedTarget !== undefined && !nativeText.sessionBound) throw unsupported();
+          const selected = pane;
           const viaData = await nativeText.send(pane, text, () => {
-            try { inTime(); } catch (error) { refused = error; return false; }
+            try { inTime(); requireTarget(selected); } catch (error) { refused = error; return false; }
             return mayType() && inputController.liveRequest(paneId, writer);
           });
           if (viaData?.turn === "started") {
@@ -854,7 +863,11 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         const watch = pane ? startOpenCodeWatch(pane, command, options.openCodeStateDir) : null;
         try {
           inTime();
-          if (expectedTarget !== undefined) { requireTarget(await paneGet(paneId)); inTime(); }
+          if (expectedTarget !== undefined) {
+            requireTarget(await paneGet(paneId));
+            // agent.prompt only takes a pane. It cannot reject a new occupant at the point of acceptance.
+            throw unsupported();
+          }
           const sentAt = Date.now();
           const delivery = inputController.promptAgent(writer, paneId, closeMention(sent), mayType).catch(firstWriteFailure);
           bindCommandProcess(paneId, command, seen, pane);

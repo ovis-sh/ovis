@@ -98,7 +98,7 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
       (error: unknown) => { if (error instanceof ConversationUnavailable || error instanceof ConversationNotStarted) return null; throw error; },
     ),
     codexHome: options.codexHome,
-    terminal: { prompt: (paneId, text, session) => agents.askAgy(paneId, text, session) },
+    terminal: { prompt: (paneId, text, session) => agents.askAgy(paneId, text, session, serialize, request.signal) },
     holdOpen: (seconds) => ctx.timeout(request, seconds),
     locate: catalogLocate(agentDetector),
   });
