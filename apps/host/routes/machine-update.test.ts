@@ -3,7 +3,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BRIDGE_PROTOCOL, type SetupJob } from "../../../packages/protocol/machines.ts";
+import { BRIDGE_PROTOCOL, REMOTE_BUNDLE_VERSION as RELEASE_VERSION, type SetupJob } from "../../../packages/protocol/machines.ts";
 import { MachineManager } from "../services/machines/machines.ts";
 import { handleMachineRequest } from "./machine-api.ts";
 import { posixHost } from "../services/machines/remote-host.ts";
@@ -31,7 +31,7 @@ describe("approved bridge replacement", () => {
     const manifest = process.env["OVIS_BUNDLE_MANIFEST"];
     if (options.ownBundle) {
       process.env["OVIS_BUNDLE_MANIFEST"] = join(dir, "manifest.json");
-      writeFileSync(join(dir, "manifest.json"), JSON.stringify({ version: REMOTE_BUNDLE_VERSION, assets: { [options.mac ? "darwin-arm64" : "linux-x64"]: { url: "bundle.tgz", sha256: "0".repeat(64) } }, ...(options.ownBundle === true ? { bridge_channel: true } : {}) }));
+      writeFileSync(join(dir, "manifest.json"), JSON.stringify({ version: RELEASE_VERSION, revision: REMOTE_BUNDLE_VERSION, assets: { [options.mac ? "darwin-arm64" : "linux-x64"]: { url: "bundle.tgz", sha256: "0".repeat(64) } }, ...(options.ownBundle === true ? { bridge_channel: true } : {}) }));
     }
     const real = { start: SshConnection.prototype.start, run: SshConnection.prototype.run, close: SshConnection.prototype.close, forward: SshConnection.prototype.forward };
     const install = spyOn(posixHost, "installBundle").mockImplementation(async () => { operations.push("install"); });
