@@ -3918,6 +3918,25 @@ it.each(["queue", "hold"] as const)("negotiates the selection guard for a Codex 
   } finally { client.close(); }
 });
 
+it("resends a held copy on a new connection only with its saved target", async () => {
+  const client = new HerdrSocket("ws://test/ws");
+  try {
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    socket.receive(snapshot(["submit", "agent-only", "pending-input", "pending-hold", "pending-target"]));
+    const frame = socket.nextSubmission();
+    const sent = client.submit("w1:p1", "old", "old", false, "immediate", undefined, false, "held-1", 0, true, false,
+      undefined, undefined, { expectedTarget: "original", current: () => true });
+    const request = await frame;
+    expect(request).toMatchObject({ resend_id: "held-1", pending_target: "original", agent_only: true });
+    expect(request).not.toHaveProperty("expected_target");
+    socket.receive({ type: "submit-result", id: request.id, pane_id: "w1:p1", ok: false, code: "pending_target_changed" });
+    expect(await sent).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(submissions(socket)).toHaveLength(1);
+  } finally { client.close(); }
+});
+
 it("checks the selection after the socket wait and never replays a targeted message after disconnect", async () => {
   const client = new HerdrSocket("ws://test/ws");
   try {

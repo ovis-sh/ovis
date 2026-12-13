@@ -261,7 +261,9 @@ export function useComposerSends(deps: ComposerSendsDeps) {
             return;
           }
           const sentAt = Date.now(), sentAfter = waitingBaseline(waitingKey(machineId, pane));
-          const result = submitComposerMessage(message.text, "immediate", undefined, false, id, message.resendGeneration ?? 0, message.agent_only === true);
+          const target = message.pending_target;
+          const result = submitComposerMessage(message.text, "immediate", undefined, false, id, message.resendGeneration ?? 0, message.agent_only === true,
+            false, undefined, target === undefined ? undefined : { expectedTarget: target, current: () => currentCodexTarget(pane, machineId) === target });
           if (!result) {
             pendingMessages.fail(owner, id, { code: "not_transmitted", message: "the connection dropped before this message was sent" }, false);
             return;
@@ -293,7 +295,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
     // authority on LAN HTTP and when two tabs have already read the same held copy.
     if (navigator.locks) await navigator.locks.request(`pending:${queueOwner}:${id}`, perform);
     else await perform();
-  }, [answering, dropSecondEscape, ended, heldByOpenQueue, paneId, queueOwner, submitComposerMessage, submitRetention, noteSent, stillOpenNote]);
+  }, [answering, dropSecondEscape, ended, heldByOpenQueue, machineId, paneId, queueOwner, submitComposerMessage, submitRetention, noteSent, stillOpenNote]);
 
   sendNowRef.current = (id) => actOnPending(id, "steer");
 

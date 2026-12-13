@@ -113,7 +113,7 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
         return;
       }
       if (message.pending_target !== undefined &&
-          (typeof message.pending_target !== "string" || !message.pending_target || message.agent_only !== true || !waits)) {
+          (typeof message.pending_target !== "string" || !message.pending_target || message.agent_only !== true || (!waits && message.resend_id === undefined))) {
         result(false, "invalid_delivery", "A pending target requires a queued or held agent-only message");
         return;
       }
@@ -245,7 +245,9 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
             // auto-type it into a turn resumed by answering the card (verified by verify-turn-gate).
             const holdRow = message.delivery === "hold" || (cardBlocked && !context.working);
             requireTarget();
+            if (message.pending_target !== undefined) context.identity.pendingTarget = message.pending_target;
             const item = pending.enqueue(client, message.pane_id, message.id, text, lease!, context.identity, holdRow, agentOnly, noPiSession);
+            if (message.pending_target !== undefined) item.message.pending_target = message.pending_target;
             // the lease was last checked before the awaits above (pinPiSession, a send put off): a page that left the pane
             // meanwhile was held by holdPending before this row existed, so it is held now as that would have held it
             try { authorizePending(client, message.pane_id, lease!); } catch { pending.hold(client, message.pane_id); }
@@ -303,6 +305,14 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
           }
           if (message.typed === true && ompStarts.has(message.pane_id)) linesTyped.set(message.pane_id, (linesTyped.get(message.pane_id) ?? 0) + 1);
           const current = message.typed === true ? null : await currentIdentity(message.pane_id);
+          if (message.resend_id !== undefined) {
+            const stored = pending.resendTarget(message.resend_id);
+            if ((stored !== undefined && stored !== message.pending_target)
+              || (message.pending_target !== undefined && (!current || current.identity.codexSelection === undefined
+                || sessionBinding(current.pane, options.currentLifetime?.()) !== message.pending_target || !codexSelectionCurrent(current.pane)))) {
+              throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+            }
+          }
           if (agentOnly && (current === null || !agentRuns(current.identity, current.recognized))) throw new HerdrError(AGENT_NOT_READY.code, AGENT_NOT_READY.message);
           const identity = current === null || (current.identity.agent === "pi" && piRunsCommand(framed.text)) ? null : current.identity;
           const reservation = identity === null ? null : reservePiReceipt(client, identity);
@@ -313,7 +323,7 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
             const turn = await submitText(message.pane_id, framed.text, framed.payload, arrivedAt, message.typed === true, () => authorizeSocket(client), {
               clearDraft: message.clear_draft, confirmation: draftConfirmations.get(client)?.get(message.pane_id),
               sendAnyway: message.send_anyway === true, agentOnly, sendNow: message.resend_id !== undefined, afterWriteFailure,
-              writer: ovisWriter("composer", client.data.connectionId), expectedTarget: message.expected_target,
+              writer: ovisWriter("composer", client.data.connectionId), expectedTarget: message.expected_target ?? message.pending_target,
             });
             // sent at once as a turn of Codex's thread: what is queued from here on waits for that turn's own end
             if (turn) behindCodexTurn(message.pane_id, turn.over);

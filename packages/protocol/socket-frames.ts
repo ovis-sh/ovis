@@ -73,6 +73,8 @@ export interface PendingMessage {
   waiting?: "omp_starting";
   /** its submit was `agent_only`: a resend of a saved copy says so again */
   agent_only?: true | undefined;
+  /** A saved held copy carries its original selection across browser reconnects. */
+  pending_target?: string | undefined;
 }
 
 export type ClientMessage =
@@ -157,7 +159,7 @@ export type ClientMessage =
    * `expected_target` (feature "session-target"): the selected live session, checked again after the
    * pane's input lane and typing lease admit an immediate agent-only send. A draft retry with the
    * same command_key must carry the same target.
-   * `pending_target` (feature "pending-target") binds a queued or held agent-only message to the
+   * `pending_target` (feature "pending-target") binds a queued or held agent-only message and its saved resend to the
    * Codex session selected when the user pressed Send. The queue checks it before acceptance and delivery.
    * `command_key`: UUID of a draft send, kept across manual retries until edited or acknowledged.
    * The WebSocket upgrade's optional `receipt_resume_id` identifies the browser even before attach.

@@ -133,6 +133,28 @@ it("keeps a guarded Codex queue receipt with its original selection through Send
   expect(d.typed).toEqual([]);
 });
 
+it("does not retarget a saved held copy after its owner disconnects", async () => {
+  const d = pane();
+  let selection = "first";
+  d.now.session = selectedThread(selection);
+  spyOn(codexRuntime, "servedSelection").mockImplementation(() => ({ threadId: "thread", selection }));
+  const original = selectedTarget(selection);
+  const frame = { type: "submit" as const, pane_id: "p", text: "saved", payload: "saved", agent_only: true as const };
+  await d.delivery.pendingFrames.submit(d.page as never, { ...frame, id: 1, delivery: "hold", pending_target: original });
+  const saved = d.delivery.pending.list(d.page as never, "p")[0]!;
+  expect(saved.pending_target).toBe(original);
+  d.delivery.pending.close(d.page as never);
+  const another = { ...d.page, data: connectionData({ deviceId: undefined, readOnly: false }) };
+  selection = "other";
+  d.now.session = selectedThread(selection);
+  for (const [i, pending_target] of [original, selectedTarget(selection), undefined].entries()) {
+    await d.delivery.pendingFrames.submit(another as never, { ...frame, id: i + 2, delivery: "immediate", resend_id: saved.id,
+      ...(pending_target ? { pending_target } : {}) });
+    expect(d.frames.at(-1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+  }
+  expect(d.typed).toEqual([]);
+});
+
 it("replays a held command on an immediate retry only for the original selection", async () => {
   const d = pane();
   d.now.session = selectedThread("first");
