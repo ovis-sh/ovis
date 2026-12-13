@@ -437,6 +437,7 @@ export function terminalMountHarness() {
         grid: { width: screenWidth, height: screenHeight },
       };
       priv.fitEngine();
+      term.onResize(() => priv.fitEngine());
     }
     flushRaf();
 
