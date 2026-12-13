@@ -73,7 +73,7 @@ export class CodexServers {
     if (served?.dir !== dir) {
       // Only an interactive shell launcher created by this host can introduce
       // a new connection. A user-supplied --remote is never an invitation.
-      if (process.env["OVIS_CODEX_SHELL"] !== "1" || !isCodexShellLaunch(dir) || !launchFolder(dir)
+      if (!viewer || process.env["OVIS_CODEX_SHELL"] !== "1" || !isCodexShellLaunch(dir) || !launchFolder(dir)
         || privateFolder(dir) !== dir || !serverSocket(socket) || !serverSocket(join(dir, SOCKET_NAME))) return null;
       for (const other of this.panes.values()) if (other.dir === dir) return null;
       this.forget(paneId);
@@ -81,8 +81,8 @@ export class CodexServers {
     }
     served.pid = pid;
     served.viewer = viewer;
-    if (viewer) served.connection?.trackViewer(dir);
-    else served.connection?.confirmForeground();
+    if (!viewer) return null;
+    served.connection?.trackViewer(dir);
     const active = served.connection?.selection();
     return active ? { agent: "codex", kind: "id", source: OVIS_CODEX_SOURCE, value: active.threadId, selection: active.selection } : null;
   }

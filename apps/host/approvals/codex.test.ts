@@ -580,10 +580,20 @@ describe("Ovis on the pane's Codex server", () => {
     await codex.next((message) => message["method"] === "thread/resume" && (message["params"] as Message)["threadId"] === id);
   }
 
+  it("does not advertise a writable target for a legacy TUI whose loaded threads are ambiguous", async () => {
+    const { servers, program, codex } = launched("0.177.3", ["first", "second"]);
+    await running(codex, "second");
+    expect(servers.foreground("w1:p1", 11, ["codex", "--remote", `unix://${dirname(program)}/codex.sock`])).toBeNull();
+    expect(servers.connection("w1:p1")).not.toBeNull();
+  });
+
   it("only reports the selection to the exact pane, foreground PID and private Codex TUI", async () => {
     const { servers, program, codex } = launched();
     await running(codex);
-    const argv = ["codex", "--remote", `unix://${dirname(program)}/codex.sock`];
+    const viewer = createViewerSelection(dirname(program));
+    viewer.request(JSON.stringify({ method: "thread/start", id: 1, params: { threadSource: "user" } }));
+    viewer.response(JSON.stringify({ id: 1, result: { thread: { id: "t1" } } }));
+    const argv = ["codex", "--remote", `unix://${dirname(program)}/view.sock`];
     expect(servers.foreground("w1:p1", 11, argv)).toMatchObject({ agent: "codex", source: "ovis:codex", value: "t1", selection: expect.any(String) });
     expect(servers.foreground("w1:p1", 12, argv)).toBeNull();
     expect(servedSelection("w1:p1")).toBeNull();
@@ -597,7 +607,13 @@ describe("Ovis on the pane's Codex server", () => {
     const enabled = process.env["OVIS_CODEX_SHELL"];
     const { servers } = launched();
     const program = prepareCodexShellLaunch([], "0.177.3", root())!;
-    const argv = ["codex", "--remote", `unix://${dirname(program)}/codex.sock`];
+    const view = join(dirname(program), "view.sock");
+    const listener = Bun.serve({ unix: view, fetch: () => new Response(null, { status: 403 }) });
+    cleanups.push(() => listener.stop(true));
+    const viewer = createViewerSelection(dirname(program));
+    viewer.request(JSON.stringify({ method: "thread/start", id: 1, params: { threadSource: "user" } }));
+    viewer.response(JSON.stringify({ id: 1, result: { thread: { id: "shell-thread" } } }));
+    const argv = ["codex", "--remote", `unix://${view}`];
     const codex = codexServer(program);
     try {
       process.env["OVIS_CODEX_SHELL"] = "0";

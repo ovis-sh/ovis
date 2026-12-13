@@ -112,7 +112,6 @@ export class Connection {
    */
   private thread: string | null = null;
   private selected: CodexSelection | null = null;
-  private initialThread: string | null = null;
   private viewer: { dir: string; choice: ViewerChoice | null; watch: FSWatcher } | undefined;
 
   selection(): CodexSelection | null {
@@ -500,22 +499,6 @@ export class Connection {
     this.ready = true;
     if (this.viewer) return this.readViewer();
     for (const id of ids) if (typeof id === "string") void this.subscribe(id).catch(() => this.close());
-    if (ids.length === 1 && typeof ids[0] === "string" && !this.selected) this.initialThread = ids[0];
-  }
-
-  /** The shell TUI may have loaded its first thread before the Host connected.
-   * Only the matching foreground job may promote this initial observation. */
-  confirmForeground(): void {
-    const id = this.initialThread;
-    this.initialThread = null;
-    if (!id || this.selected || this.following || this.closed) return;
-    void this.conversations().then(threads => {
-      if (this.closed || this.selected || this.following || threads === "unknown" || threads.length !== 1) return;
-      const only = threads[0]!;
-      if (only.threadId !== id || (this.thread !== null && this.thread !== id)) return;
-      this.own(id, true);
-      if (this.runs === null) this.threadRuns(only.running);
-    }).catch(() => this.close());
   }
 
   /**
