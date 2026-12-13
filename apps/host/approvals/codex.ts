@@ -391,10 +391,8 @@ export class Connection {
   /**
    * The conversations the server holds for the TUI, as it says now: each loaded thread that is neither a subagent nor
    * one Codex runs aside, with the rollout it writes (null before the server named one) and whether it runs a turn
-   * now. The TUI shows one of them:
-   * the only one, or after a /new or a /resume of a thread still loaded, one Codex does not say which (it announces
-   * no such switch). `unknown` when the server did not answer all of it, or the threads loaded changed while it was
-   * asked. Lookups at the same time share one.
+   * now. With a viewer, only its selected thread is eligible. A changed choice
+   * invalidates the read even if the list of loaded threads stayed the same.
    */
   conversations(): Promise<{ threadId: string; path: string | null; running: boolean }[] | "unknown"> {
     this.asking ??= this.askConversations().finally(() => { this.asking = null; });
@@ -405,6 +403,9 @@ export class Connection {
 
   private async askConversations(): Promise<{ threadId: string; path: string | null; running: boolean }[] | "unknown"> {
     if (!this.ready) return "unknown";
+    const viewer = this.viewer;
+    const selected = viewer ? this.selection() : null;
+    if (viewer && !selected) return "unknown";
     const listed = async (): Promise<string[] | null> => {
       const loaded = await this.within("thread/loaded/list", {});
       const result = loaded !== "unknown" && isObject(loaded["result"]) ? loaded["result"] : null;
@@ -412,10 +413,10 @@ export class Connection {
       return ids !== null && ids.every((id) => typeof id === "string") ? ids as string[] : null;
     };
     const ids = await listed();
-    if (ids === null) return "unknown";
+    if (ids === null || (selected && !ids.includes(selected.threadId))) return "unknown";
     const threads: { threadId: string; path: string | null; running: boolean }[] = [];
     for (const threadId of ids) {
-      if (this.subagents.has(threadId)) continue;
+      if (this.subagents.has(threadId) || (selected && selected.threadId !== threadId)) continue;
       // read each time: the file a thread writes is the server's to say, not one kept from before
       const read = await this.within("thread/read", { threadId, includeTurns: false });
       const thread = read !== "unknown" && isObject(read["result"]) && isObject(read["result"]["thread"]) ? read["result"]["thread"] : null;
@@ -428,7 +429,8 @@ export class Connection {
     }
     // a /new or a /resume while the threads were read: what was read may no longer be what the TUI holds
     const again = await listed();
-    if (this.closed || again === null || again.length !== ids.length || again.some((id, at) => id !== ids[at])) return "unknown";
+    if (this.closed || this.viewer !== viewer || (viewer && this.selection() !== selected)
+      || again === null || again.length !== ids.length || again.some((id, at) => id !== ids[at])) return "unknown";
     return threads;
   }
 
@@ -611,7 +613,7 @@ export class Connection {
   /** Sends `answers` to question `key` of the pane's own thread, once, while the server still waits on it. */
   answer(key: string, answers: Record<string, { answers: string[] }>): boolean {
     const ask = this.asks.get(key);
-    if (ask === undefined || ask.threadId !== this.thread || this.closed) return false;
+    if (ask === undefined || ask.threadId !== this.selection()?.threadId) return false;
     this.finish(key);
     this.send({ id: JSON.parse(key) as unknown, result: { answers } });
     return true;

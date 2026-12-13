@@ -11,6 +11,7 @@ import { codexAnswer, codexCard, codexDecision, launcherScript, privateChain, pr
 import * as wire from "./codex-server-wire.ts";
 import { CodexServers } from "./codex-servers.ts";
 import { prepareCodexShellLaunch } from "./codex-shell.ts";
+import { createViewerSelection } from "./codex-selection.ts";
 import * as rollout from "../agents/codex/codex.ts";
 import { ConversationMonitor } from "../panes/conversation-monitor.ts";
 import { paneConversation } from "../panes/conversation.ts";
@@ -615,6 +616,26 @@ describe("Ovis on the pane's Codex server", () => {
       if (enabled === undefined) delete process.env["OVIS_CODEX_SHELL"];
       else process.env["OVIS_CODEX_SHELL"] = enabled;
     }
+  });
+
+  it("reads only the viewer-selected rollout and revokes its target before a pending resume returns", async () => {
+    const { servers, program, codex } = launched("0.177.3", ["one", "two"], {
+      one: { thread: { id: "one", path: "one.jsonl" } },
+      two: { thread: { id: "two", path: "two.jsonl" } },
+    });
+    const dir = dirname(program);
+    const viewer = createViewerSelection(dir);
+    const argv = ["codex", "--remote", `unix://${dir}/view.sock`];
+    viewer.request(JSON.stringify({ method: "thread/resume", id: 1, params: { threadId: "two" } }));
+    viewer.response(JSON.stringify({ id: 1, result: { thread: { id: "two" } } }));
+    await codex.next(message => message["method"] === "thread/loaded/list");
+    await read(codex);
+    servers.foreground("w1:p1", 123, argv);
+    expect((await servers.conversations("w1:p1", argv))).toEqual([{ threadId: "two", path: "two.jsonl", running: false }]);
+    expect(servedSelection("w1:p1")?.threadId).toBe("two");
+    viewer.request(JSON.stringify({ method: "thread/resume", id: 2, params: { threadId: "one" } }));
+    expect(servedSelection("w1:p1")).toBeNull();
+    expect(await servers.conversations("w1:p1", argv)).toBe("unknown");
   });
 
   it("ignores a late approval for another conversation", async () => {
