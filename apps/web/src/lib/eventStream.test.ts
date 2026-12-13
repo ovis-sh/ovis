@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
-import { keepEventStream, STREAM_REOPEN_MAX_MS, STREAM_REOPEN_MS, type EventStreamHandlers } from "./eventStream.ts";
+import { STREAM_REOPEN_MAX_MS, STREAM_REOPEN_MS } from "../../../../packages/sdk/event-source.ts";
+import { keepEventStream, type EventStreamHandlers } from "./eventStream.ts";
 
 class FakeSource {
   readyState = 0;

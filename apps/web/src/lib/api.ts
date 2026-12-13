@@ -15,12 +15,7 @@ import { chatReadDeadlineMs, withChatReadDeadline } from "./chatReadDeadline.ts"
 import { movingHerdrFocus } from "./followFocus.ts";
 import { observeWaitingClock, waitingKey } from "./sentWaiting.ts";
 import { host } from "./host.ts";
-import { ApiError, conversationUrl, type ConversationPage } from "../../../../packages/sdk/host.ts";
-export { localizedError } from "./host.ts";
-export { ApiError, PreferencesConflictError, routeMissing } from "../../../../packages/sdk/host.ts";
-export type { TailscaleServed, RelayOffer, RelayCode, HealthInfo, SshCandidate, TailnetPc, AccountPcEntry, AccountPcSignLine, AccountPcState, PaneTextPoint } from "../../../../packages/sdk/host.ts";
-export { observePaneSessions, paneSessionEvents, paneCommandScope, paneScopesMoving } from "./liveSessions.ts";
-export { paneSessionKey } from "../../../../packages/protocol/live-session.ts";
+import { ApiError, conversationUrl, type ConversationPage } from "@ovis/sdk/host";
 
 export const { getJson, postJson, sendJson, errorFrom } = host.http;
 
@@ -368,8 +363,6 @@ export async function uploadPaneImage(paneId: string, file: Blob, machineId = "l
   const data = base64FromBytes(new Uint8Array(await image.arrayBuffer()));
   return (await host.panes.uploadAttachment(paneId, data, image.type, machineId, image instanceof File ? image.name : undefined)).path;
 }
-
-export type { CreateTabRequest, CreateWorkspaceRequest } from "../../../../packages/protocol/protocol.ts";
 
 export async function fetchPaneCommands(paneId: string, machineId = "local"): Promise<SlashCommand[]> {
   // a read that never answers would be shared by every later caller for good: it fails at a deadline instead,

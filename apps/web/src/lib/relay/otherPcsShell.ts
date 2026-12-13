@@ -1,4 +1,4 @@
-import { rosterPath } from "../../../../../packages/sdk/host.ts";
+import { rosterPath } from "@ovis/sdk/host";
 import { LOCAL_MACHINE, type Machine } from "../../../../../packages/protocol/machines.ts";
 import type { TelemetryOpenWay } from "../../../../../packages/protocol/telemetry.ts";
 import { usageCounters } from "../usageCounters.ts";

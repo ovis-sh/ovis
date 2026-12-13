@@ -1,4 +1,4 @@
-import { rosterPath } from "../../../../packages/sdk/host.ts";
+import { rosterPath } from "@ovis/sdk/host";
 import type { MachineEventsFallback } from "../../../../packages/protocol/protocol.ts";
 import { keepEventStream } from "./eventStream.ts";
 import { keepMachineEvents, ROSTER_POLL_MS, type MachineEventHandlers, type MachineEventSocket, type RosterReadHandlers } from "./machineEventStream.ts";

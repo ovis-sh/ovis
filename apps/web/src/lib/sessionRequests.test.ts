@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { ApiError, changePaneModel, fetchPaneCommands, fetchPaneConversation, fetchPaneModel } from "./api.ts";
-import { createTab, fetchSessionHistory, resumeSession, sessionHistoryOffered } from "./api/workspaces.ts";
+import { ApiError } from "@ovis/sdk/host";
+import { changePaneModel, fetchPaneCommands, fetchPaneConversation, fetchPaneModel } from "./api.ts";
+import { host } from "./host.ts";
 import { getTransport, setTransport } from "./transport.ts";
 
 const original = getTransport();
@@ -58,11 +59,11 @@ describe("session requests through the page's active transport", () => {
     const created = { workspace_id: "w &", pane_id: "p/2", agent_started: true };
     const calls = relay(Response.json({}, { status: 400 }), Response.json(history), Response.json(opened),
       Response.json(created), Response.json({ error: { code: "stale_source" } }, { status: 409 }));
-    expect(await sessionHistoryOffered("pc")).toBe(true);
-    expect(await fetchSessionHistory("w &", "claude", "pc", "p/1")).toEqual(history);
-    expect(await resumeSession(request, "pc")).toEqual(opened);
-    expect(await createTab(tab, "pc")).toEqual(created);
-    const rejected = resumeSession(request);
+    expect(await host.workspaces.sessionHistoryOffered("pc")).toBe(true);
+    expect(await host.workspaces.fetchSessionHistory("w &", "claude", "pc", "p/1")).toEqual(history);
+    expect(await host.workspaces.resumeSession(request, "pc")).toEqual(opened);
+    expect(await host.workspaces.createTab(tab, "pc")).toEqual(created);
+    const rejected = host.workspaces.resumeSession(request);
     await expect(rejected).rejects.toBeInstanceOf(ApiError);
     await expect(rejected).rejects.toMatchObject({ status: 409, code: "stale_source" });
     expect(calls.map(({ url }) => url)).toEqual([

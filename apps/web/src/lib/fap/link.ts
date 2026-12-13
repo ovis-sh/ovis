@@ -19,7 +19,6 @@ import {
   type ThreadHandle,
 } from "../../../../../packages/sdk/index.ts";
 import { createWebOvisTransport } from "../api-request-id.ts";
-export { createWebOvisTransport };
 import { getTransport, type Transport, type WebSocketLike } from "../transport.ts";
 
 /** This app's version of the /ws/fap subset; a host that answers a higher one asks for an app update. */

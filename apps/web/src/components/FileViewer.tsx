@@ -16,7 +16,8 @@ import { MarkdownOutline, OUTLINE_COLUMN_MIN_PX, useWideEnough } from "./Markdow
 
 import type { FileInfo } from "../../../../packages/protocol/protocol.ts";
 import { MAX_EDITABLE_TEXT_BYTES } from "../../../../packages/protocol/files.ts";
-import { ApiError, errorFrom } from "../lib/api.ts";
+import { ApiError } from "@ovis/sdk/host";
+import { errorFrom } from "../lib/api.ts";
 import { formatBytes } from "../lib/bridgeProgress.ts";
 import { LOCAL_MACHINE, paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { useOpeningPaneLane } from "../lib/chatLane.ts";

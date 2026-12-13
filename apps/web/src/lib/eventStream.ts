@@ -1,7 +1,6 @@
 import { keepEventSource, type OvisEventSourceHandlers } from "../../../../packages/sdk/event-source.ts";
 import { getTransport, type EventSourceLike } from "./transport.ts";
 
-export { STREAM_REOPEN_MS, STREAM_REOPEN_MAX_MS } from "../../../../packages/sdk/event-source.ts";
 export type EventStreamHandlers = OvisEventSourceHandlers<MessageEvent<string>>;
 
 /** A replacement stream must use the page's current transport, including after a relay change. */

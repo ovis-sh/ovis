@@ -25,7 +25,7 @@ function reachesLink(sources: readonly { file: string; code: string }[]): string
   const allowed = [`${dirname(WEB)}/package.json`, `${dirname(WEB)}/tsconfig.web.json`];
   return sources.filter(({ file, code }) => {
     if (file.startsWith(LIB_FAP) || allowed.includes(file)) return false;
-    const rest = code.replace(/(?:@ovis\/sdk\/(?:host|session-requests)|packages\/sdk\/(?:host|channel|event-source|session-requests)\.ts)(?=["'`])/g, "");
+    const rest = code.replace(/(?:@ovis\/sdk\/host|packages\/sdk\/(?:channel|event-source)\.ts)(?=["'`])/g, "");
     return /\/ws\/fap\b|fap-link|@ovis\/sdk|packages\/sdk(?:\/|["'`])/.test(rest);
   }).map(({ file }) => file);
 }
@@ -46,10 +46,10 @@ describe("the web's way to the agent link", () => {
       { file: `${WEB}/components/AgentPanel.tsx`, code: "const socket = getTransport().openSocket(\"/ws/fap\");\n" },
       { file: `${WEB}/lib/agents.ts`, code: "import type { Link } from \"../../../../packages/fap-link/link.ts\";\n" },
       { file: `${LIB_FAP}support.ts`, code: "import { socketLink } from \"./link.ts\"; // /ws/fap\n" },
-      { file: `${WEB}/lib/api.ts`, code: 'import { paneModel } from "@ovis/sdk/session-requests";' },
-      { file: `${WEB}/lib/api.ts`, code: 'import "../../../../packages/sdk/session-requests.ts"; import "@ovis/sdk/fap";' },
-      { file: `${WEB}/lib/more.ts`, code: 'import "@ovis/sdk/session-requests/../index.ts";' },
-      { file: `${WEB}/lib/other.ts`, code: 'import "../../../../packages/sdk/session-requests.ts.extra";' },
+      { file: `${WEB}/lib/api.ts`, code: 'import { createHostClient } from "@ovis/sdk/host";' },
+      { file: `${WEB}/lib/api.ts`, code: 'import "../../../../packages/sdk/channel.ts"; import "@ovis/sdk/fap";' },
+      { file: `${WEB}/lib/more.ts`, code: 'import "@ovis/sdk/host/../index.ts";' },
+      { file: `${WEB}/lib/other.ts`, code: 'import "../../../../packages/sdk/channel.ts.extra";' },
       // the SDK reaches the link too: a direct import into the initial entry is reported, by package or path
       { file: `${WEB}/App.tsx`, code: "import { createOvisClient } from \"@ovis/sdk\";\n" },
       { file: `${WEB}/main.tsx`, code: "import { createFapLink } from \"../../../packages/sdk/fap-client.ts\";\n" },
@@ -64,7 +64,7 @@ describe("the web's way to the agent link", () => {
   it("bundles the web HTTP and socket clients through the native SDK without FAP", async () => {
     const imports = new Set<string>();
     const build = await Bun.build({
-      entrypoints: ["lib/api.ts", "lib/api/workspaces.ts", "lib/ws.ts"].map(file => join(repo, WEB, file)),
+      entrypoints: ["lib/api.ts", "lib/eventStream.ts", "lib/ws.ts"].map(file => join(repo, WEB, file)),
       target: "browser",
       plugins: [{
         name: "web-session-imports",
@@ -75,7 +75,7 @@ describe("the web's way to the agent link", () => {
     });
     expect(build.success).toBe(true);
     expect([...imports].some(path => path.endsWith(`/${WEB}/lib/api.ts`))).toBe(true);
-    for (const file of ["host.ts", "session-requests.ts", "channel.ts"]) {
+    for (const file of ["host.ts", "session-requests.ts", "channel.ts", "event-source.ts"]) {
       expect([...imports].some(path => path.endsWith(`/packages/sdk/${file}`))).toBe(true);
     }
     expect([...imports].filter(path => /\/(?:packages\/fap-link|lib\/fap)\/|\/sdk\/(?:index|agents|fap[^/]*)\.ts$/.test(path))).toEqual([]);

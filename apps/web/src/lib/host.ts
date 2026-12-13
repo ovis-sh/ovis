@@ -1,4 +1,4 @@
-import { createHostClient, type ApiError } from "../../../../packages/sdk/host.ts";
+import { createHostClient, type ApiError } from "@ovis/sdk/host";
 import { createWebOvisTransport } from "./api-request-id.ts";
 import { t } from "./i18n.ts";
 

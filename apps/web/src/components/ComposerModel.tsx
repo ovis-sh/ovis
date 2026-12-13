@@ -13,7 +13,7 @@ import type { ConversationMetadata } from "../../../../packages/protocol/protoco
 import type { PaneModelChoice, PaneModelState, PaneModelVia } from "../../../../packages/protocol/pane-model.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { useRowMenuPosition } from "./useRowMenuPosition.ts";
-import { ApiError } from "../lib/api.ts";
+import { ApiError } from "@ovis/sdk/host";
 import { useT } from "../lib/i18n.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
 import { modelLabel, modelMakerMark, type ModelLabel } from "../lib/modelName.ts";
