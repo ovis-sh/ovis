@@ -1335,6 +1335,24 @@ describe("herdr-core adapter, new and closed terminals", () => {
     expect(git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/misdirected").exitCode).toBe(1);
   });
 
+  it.each(["clean", "dirty", "committed", "locked"])("rolls back only an unchanged checkout after runtime loss (%s)", async state => {
+    const { dir, repo, git } = repository();
+    const checkout = join(dir, "cancelled");
+    const { socket } = await labeling([terminal("t1", { cwd: repo, labels: { "herdr.space": "S", "herdr.tab": "T" } })]);
+    const current = () => {
+      if (!existsSync(join(checkout, "README.md"))) return true;
+      if (state === "dirty") writeFileSync(join(checkout, "untracked"), "keep me");
+      if (state === "committed") expect(git("-C", checkout, "commit", "-q", "--allow-empty", "-m", "another client").exitCode).toBe(0);
+      if (state === "locked") expect(git("-C", repo, "worktree", "lock", checkout).exitCode).toBe(0);
+      return false;
+    };
+    const creating = worktreeCreate({ workspaceId: "S", branch: "cancelled", path: checkout }, socket, current);
+    await expect(creating).rejects.toMatchObject({ code: state === "clean" ? "cancelled" : "worktree_checkout_retained" });
+    expect(existsSync(checkout)).toBe(state !== "clean");
+    expect(git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/cancelled").exitCode).toBe(state === "clean" ? 1 : 0);
+    if (state === "dirty") expect(existsSync(join(checkout, "untracked"))).toBe(true);
+  });
+
   it("makes, lists, opens and removes a worktree with git on a core Ovis lays out, grouped under the repository's workspace", async () => {
     const { dir, repo } = repository();
     const { socket } = await labeling([terminal("t1", { cwd: repo, labels: { "herdr.space": "S", "herdr.tab": "T" } })]);
@@ -3451,6 +3469,21 @@ describe("herdr-core adapter, the typing lease's write gate", () => {
     const told: string[] = [];
     ask("other", (frame) => told.push(frame.type));
     expect(told).toEqual(["lease-end"]);
+  });
+
+  it("returns cancellation after opening an attach even if hc never acknowledges the close", async () => {
+    let current = true;
+    const { socket, cores } = await setup([terminal("t1")], {
+      "terminal.attach": () => {
+        const core = cores.at(-1)!;
+        core.answerClose = false;
+        current = false;
+        return { channel: core.channel(), terminal: terminal("t1") };
+      },
+    });
+    await expect(paneSendText("t1", "x", socket, () => current, undefined, undefined, inputLedger.handOff("t1", ovisWriter("http"))))
+      .rejects.toMatchObject({ code: "cancelled" });
+    expect(cores.flatMap(core => core.typed)).toEqual([]);
   });
 
   it("fails a typing whose stream hc closed as the attach answered, typing and recording nothing (r4 M5)", async () => {

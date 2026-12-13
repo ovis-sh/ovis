@@ -141,7 +141,7 @@ const drivers = {
     approval: cmdApprovals, prompt: dialogs("cmd"), stream: streamReaders.cmd, resume: sessionResume("cmd"),
     launch: { shell: true, windows: false, process: isCmdProcess, mod(hub, paneId, executable, args, plain) {
       if (args?.[0] !== "--mod" || !args[1] || args.length !== (plain?.length ?? 0) + 2) return undefined;
-      return { program: cmdLauncher(args[1], executable, plain ?? []), abandon: () => hub.forget(paneId) };
+      return { program: cmdLauncher(args[1], executable, plain ?? []), abandon: hub.launchCleanup(paneId) };
     } },
   },
   gjc: {

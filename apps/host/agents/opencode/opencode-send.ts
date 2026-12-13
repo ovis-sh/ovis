@@ -1,4 +1,5 @@
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
+import { samePaneSession } from "../../../../packages/protocol/live-session.ts";
 import { HerdrError, paneGet } from "../../herdr/client.ts";
 import { openCodeTuiCommand } from "../../skills/opencode.ts";
 import type { CommandDataRoute, DataSent } from "../common/command-driver.ts";
@@ -29,7 +30,10 @@ export async function sendOpenCodeCommand({ pane, mayWrite, openCode }: OpenCode
   // only the 2.x API measured; and only the session the pane shows now, not one an older check bound nor one only last
   // seen there (an untitled OpenCode 2.4.5 session at rest): that command is typed into the terminal instead
   if (!bound || !openCodePermissionsRead(bound.service.version) || bound.sessionID !== opencodeSessionOnScreen(pane)) return null;
-  if (opencodeSessionOnScreen(await paneGet(pane.pane_id)) !== bound.sessionID) return null;
+  const current = await paneGet(pane.pane_id);
+  if (!samePaneSession(pane, current) || opencodeSessionOnScreen(current) !== bound.sessionID) {
+    throw new HerdrError("pending_target_changed", "The OpenCode terminal or session changed before the command was sent");
+  }
   const at = Date.now();
   const answer = route.kind === "compact"
     ? await compactOpenCodeSession(bound.service.config, bound.sessionID, mayWrite)

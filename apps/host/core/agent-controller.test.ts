@@ -36,7 +36,8 @@ for (const result of ["ready", "unavailable", "replaced", "queue failed", "repla
         },
       });
       if (result === "replaced" || result === "replaced while queuing") {
-        await expect(opening).rejects.toMatchObject({ code: "connect_failed" });
+        await expect(opening).rejects.toMatchObject(result === "replaced" ? { code: "connect_failed" }
+          : { code: "first_message_interrupted", receipt: { id: "id", held: "unattended" } });
         expect(steps).toEqual(["ask page", "create", "bound p", "launch p omo", ...(result === "replaced" ? [] : ["queue p omo 42 message"]), "end"]);
         return;
       }

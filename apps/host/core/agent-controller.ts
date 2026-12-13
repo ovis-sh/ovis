@@ -64,7 +64,16 @@ interface FirstMessage {
   queue(paneId: string, text: string, kind: string, requester: FirstMessageAsk, launchedPid: number | null, current: () => boolean): Promise<PendingMessage>;
 }
 
-/** Agent operations for this host. Resolve the occupant for each operation and leave writes in their existing gates. */
+/** The queue replied, but none of the former runtime's pane IDs can be used for recovery. */
+export class FirstMessageInterrupted extends HerdrError {
+  constructor(readonly receipt: NonNullable<WorkspaceCreated["first_message"]>) {
+    super("first_message_interrupted", "id" in receipt
+      ? "The previous session accepted the first message. Check its history before sending again."
+      : "The session ended before the first message was queued. Select a session again.");
+  }
+}
+
+/** Resolve the occupant for each operation. Native writes go through the ledger's InputController. */
 export class AgentController {
   constructor(private readonly stores: AgentStores & Composer["options"] & Pending["options"], readonly sessions: SessionManager, private readonly shellAgents?: ShellAgentLocator) {}
 
@@ -134,7 +143,7 @@ export class AgentController {
         const fault = typeof own === "string" ? { code: own, message: error instanceof Error ? error.message : String(error) } : requestFault(error, "first_message_not_queued");
         receipt = { error: fault };
       }
-      checkRuntime();
+      if (!current()) throw new FirstMessageInterrupted(receipt);
       return { ...created, ...launched, first_message: receipt };
     } finally {
       asked?.end();
