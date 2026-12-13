@@ -858,6 +858,33 @@ describe("Codex rollout resolution", () => {
     ]) expect(matchCodexTranscript(shown, [own])).toBeNull();
   });
 
+  it("pairs a retained question with the rendered end of its finished answer above the idle footer", () => {
+    const question = "Why did the lookup fail three times and what should we do about it?";
+    const end = "The reader needs to distinguish an actual conversation from a copy of the same exchange.";
+    const answer = [
+      "The first paragraph scrolled away.", "| Attempt | Result |\n| --- | --- |\n| First | Missed |",
+      "### Next steps", "- Keep the question\n- Compare the answer", `**Recommendation:** ${end}`,
+    ].join("\n\n");
+    const screen = [
+      `› ${question}`, "", "   Attempt    Result", "  ━━━━━━━━━  ━━━━━━━", "   First      Missed",
+      "", "  ### Next steps", "", "  • Keep the question", "  • Compare the answer",
+      "", `  Recommendation: ${end}`, "", "  Worked for 17s • 10:46", "", "› Ask Codex to do anything", "  GPT-6.3-Astra medium · ~/project",
+    ].join("\n");
+    const ask = (text: string) => event({ type: "item_completed", turn_id: "one", item: { type: "UserMessage", content: [{ type: "text", text }] } });
+    const done = event({ type: "task_complete", turn_id: "one", last_agent_message: answer });
+    const own = { path: "own", text: jsonl(ask(question), message("assistant", answer), done) };
+    expect(renderedCodexAnswer(screen, [own])).toBe("own");
+    for (const changed of [
+      screen.replace(question, "Another question"), screen.replace("First", "Second"),
+      screen.replace("  • Keep", "  └ Keep"), screen.replace("Worked for", "Working for"),
+      screen.replace("› Ask Codex to do anything", "› Another message"), screen.replace(end, "A different ending."),
+    ]) expect(renderedCodexAnswer(changed, [own])).toBeNull();
+    expect(renderedCodexAnswer(screen, [{ path: "missing", text: jsonl(done) }])).toBeNull();
+    expect(renderedCodexAnswer(screen, [own, { path: "quoted", text: jsonl(ask(question + "\n\n" + answer)) }])).toBeNull();
+    expect(renderedCodexAnswer(screen, [own, { path: "other", text: jsonl(ask("Another question"), done) }])).toBeNull();
+    expect(renderedCodexAnswer(screen, [{ ...own, text: own.text + "\n" + jsonl(event({ type: "task_started" })) }])).toBeNull();
+  });
+
   it("recognizes an idle Codex answer with indented bullets and no work summary", () => {
     const answer = [
       "I reproduced the issue. The previous check ran while the terminal was still working.",

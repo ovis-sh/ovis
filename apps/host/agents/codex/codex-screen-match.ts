@@ -118,12 +118,18 @@ function codexShownText(nodes: InlineNode[], hiddenTargets?: ReadonlySet<string>
   return shownText(nodes.map(rendered), true);
 }
 
-export function completedAnswerMatches(answer: string, screen: string, hiddenTargets?: ReadonlySet<string> | "web"): boolean {
-  if (completedRowsMatch(answer, screen)) return true;
+export function completedAnswerMatches(answer: string, screen: string, hiddenTargets?: ReadonlySet<string> | "web", clipped = false): boolean {
+  if (!clipped && completedRowsMatch(answer, screen)) return true;
   const words: string[] = [];
+  const starts = new Set<number>();
   let table = false;
   for (const block of parseMarkdown(answer)) {
-    if (block.type === "paragraph") {
+    if (clipped) starts.add(words.length);
+    if (block.type === "heading" && hiddenTargets === "web") {
+      const text = codexShownText(block.content, hiddenTargets);
+      if (text === null) return false;
+      words.push(`${"#".repeat(block.level)} ${text}`);
+    } else if (block.type === "paragraph") {
       for (const line of block.lines) {
         const text = codexShownText(line, hiddenTargets);
         if (text === null) return false;
@@ -148,7 +154,15 @@ export function completedAnswerMatches(answer: string, screen: string, hiddenTar
     } else return false;
   }
   const shown = table ? screen.split("\n").filter((line) => !/^[ \t─━]+$/.test(line)).join("\n") : screen;
-  return completedRowsMatch(words.join(" "), shown);
+  if (!clipped) return completedRowsMatch(words.join(" "), shown);
+  // A soft wrap can split a word. Count non-space characters to locate the first visible
+  // block, then check every row including its punctuation and interior spaces.
+  let left = shown.replace(/\s/g, "").length;
+  for (let at = words.length - 1; at > 0 && left > 0; at--) {
+    left -= words[at]!.replace(/\s/g, "").length;
+    if (left === 0 && starts.has(at)) return completedRowsMatch(words.slice(at).join(" "), shown);
+  }
+  return false;
 }
 
 // Codex wraps notices at the pane width, including in the middle of a word. Match only the complete notice.
@@ -395,7 +409,7 @@ function factsOf(candidate: { path: string; text: string }): ReadFacts {
 }
 
 export type Candidate = { path: string; text: string };
-const turnOf = (candidate: Candidate): boolean | null => (factsOf(candidate).turn ??= { open: turnUnderWay(candidate.text) }).open;
+export const turnOf = (candidate: Candidate): boolean | null => (factsOf(candidate).turn ??= { open: turnUnderWay(candidate.text) }).open;
 export const endedOn = (candidate: Candidate): string | null => (factsOf(candidate).ended ??= { answer: lastFinishedAnswer(candidate.text) }).answer;
 export const lastTurnOf = (candidate: Candidate): { asked: string | null; answer: string; turn: string } | null => (factsOf(candidate).last ??= { turn: lastFinishedTurn(candidate.text) }).turn;
 export const finishedOf = (candidate: Candidate): string[] => factsOf(candidate).finished ??= finishedAnswerTexts(candidate.text);

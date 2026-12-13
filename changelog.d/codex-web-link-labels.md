@@ -1,3 +1,3 @@
 ### Fixed
-- Chat can find a Codex conversation when the terminal shows web links as labels and omits the
-  fences around code, including in answers with tables.
+- Chat can find more Codex answers when the terminal hides link destinations or code fences,
+  or keeps the question visible while the beginning of a long reply scrolls away.

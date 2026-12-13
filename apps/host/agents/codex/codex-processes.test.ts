@@ -1632,6 +1632,19 @@ it.skipIf(process.platform === "win32")("checks a shared Mac daemon's other fold
     expect(await resolve()).toBeNull();
     active = [other];
     expect(await resolve()).toBeNull();
+
+    active = [path, other];
+    const question = "Which part of the answer was still visible after the turn finished?";
+    const last = `The first paragraph scrolled away.\n\n### Remaining work\n\n${answer}`;
+    ownThread([
+      { type: "event_msg", payload: { type: "item_completed", turn_id: "one", item: { type: "UserMessage", content: [{ type: "text", text: question }] } } },
+      said("agent_message", last),
+      { type: "event_msg", payload: { type: "task_complete", turn_id: "one", last_agent_message: last } },
+    ]);
+    screen = `› ${question}\n\n  ### Remaining work\n\n  ${answer}\n\n  Worked for 17s • 10:46\n\n› Ask Codex to do anything\n  GPT-6.3-Astra medium · ~/project`;
+    expect(await resolve()).toBeNull(); // the other folder also holds the visible ending
+    active = [path];
+    expect(await resolveHow()).toEqual({ path, how: "inferred" });
   } finally {
     Object.defineProperty(process, "platform", { value: platform });
     spawned.mockRestore();

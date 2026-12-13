@@ -11,7 +11,7 @@ import { resolveAgent } from "../common/pane-context.ts";
 import { codexStartScreenUnused } from "../common/start-screen.ts";
 import { windowsHeldFile } from "../../platform/windows-held-file.ts";
 import { type RecordValue, record, string, UUID, contentText, parseCodexTranscript } from "./codex-transcript-parser.ts";
-import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedAnswerMatches, withoutFences, idleTurnFooter, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
+import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedRowsMatch, CODEX_TURN_FOOTER, turnOf, askedOf, bareLetters, saidBy, completedAnswerMatches, withoutFences, idleTurnFooter, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
 import { type CodexFirstExchangeCandidate, normalizePrompt, codexExchanges, displayedFirstExchange, matchingCodexExchanges } from "./codex-first-exchange.ts";
 import { HELD_THREAD_LIMIT, heldThreadIds, tailSaid, scanSaid, HISTORY_BYTES, shownAnswers } from "./codex-held-threads.ts";
 import { rolloutHeader, ROLLOUT_NAME, codexPeersIn, storedCwdCondition, storeRolloutPath, compressedRollout, codexRolloutPath } from "./codex-rollout-paths.ts";
@@ -363,12 +363,40 @@ export function matchCodexTranscript(screen: string, candidates: { path: string;
   return !open && matching.size === 1 ? [...matching][0]! : null;
 }
 
+/** A tall answer can scroll its opening bullet away while Codex keeps the question at the
+ * top. Require the exact prompt and every visible block through the end of that same turn. */
+function retainedQuestion(lines: string[], footer: number, candidates: Candidate[]): string | null {
+  const first = lines.findIndex((line) => line.trim() !== "");
+  if (first < 0 || !lines[first]!.startsWith("› ")) return null;
+  const gap = lines.findIndex((line, at) => at > first && !line.trim());
+  if (gap < 0 || gap >= footer - 1) return null;
+  const rows = lines.slice(first + 1, footer);
+  if (rows.some((line) => line.trim() && (!line.startsWith("  ") || /^\s+[└↳▸▾⌕]/.test(line) || CODEX_TURN_FOOTER.test(line)))) return null;
+  const prompt = lines.slice(first, gap).join("\n").slice(2);
+  const drawn = lines.slice(gap + 1, footer - 1).join("\n");
+  const anchor = normalizeDisplay(drawn).slice(-160);
+  if (anchor.length < 64 || new Set(anchor).size < 12) return null;
+  const matches = candidates.filter((candidate) => {
+    const turn = lastTurnOf(candidate);
+    return turn?.asked && turnOf(candidate) === false && completedRowsMatch(turn.asked, prompt)
+      && completedAnswerMatches(turn.answer, drawn, "web", true);
+  });
+  const own = matches[0];
+  if (!own || matches.length !== 1) return null;
+  const bare = bareLetters(drawn).slice(-160);
+  return candidates.some((candidate) => candidate !== own && (saidBy(candidate, anchor, bare, null)
+    || askedOf(candidate).some((asked) => collapsed(asked).startsWith(collapsed(prompt))))) ? null : own.path;
+}
+
 /** Codex 0.177 can show web labels without URLs and code without fences, even when the work
- * summary has scrolled away. Only a complete bulleted answer counts. A competing rendering
+ * summary has scrolled away. Without a verified question and footer, require a complete bulleted
+ * answer. A competing rendering
  * rules it out even if its many links leave no single piece long enough to identify it. */
 export function renderedCodexAnswer(screen: string, candidates: Candidate[]): string | null {
   const view = screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v")));
-  if (idleTurnFooter(view.split("\n")) !== null) return null;
+  const lines = footedView(view).split("\n");
+  const footer = idleTurnFooter(lines);
+  if (footer !== null) return retainedQuestion(lines, footer, candidates);
   const part = codexScreenParts(view).reverse().find((entry) => !entry.prompt && !entry.tool);
   const block = part && shownBlocks(part.text).at(-1);
   if (!block?.bulleted) return null;
