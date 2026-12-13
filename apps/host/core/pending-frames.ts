@@ -14,7 +14,7 @@ import { shownInputBox } from "../agents/claude/claude-input.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import type { PendingInputs, FirstMessageAsk, PendingIdentity } from "../panes/pending-input.ts";
 import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
-import { piTarget } from "./pi-target.ts";
+import type { piTarget } from "./pi-target.ts";
 import type { PendingRequestBook } from "../panes/pending-requests.ts";
 import { codexConsumedReplay } from "../agents/codex/codex-consumed.ts";
 import { selectionCurrent } from "../panes/selection-current.ts";
@@ -47,6 +47,7 @@ export type PendingFramesContext = {
   requestFingerprint: (message: Frame<"submit">, agentOnly: boolean) => string;
   pendingLease: (owner: Client, paneId: string) => PendingLease;
   pendingContext: (owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted?: boolean, agentOnly?: boolean, acceptWaitingCard?: boolean) => Promise<PendingContextRead>;
+  submittedPi: typeof piTarget;
   pinPiSession: (submitted: ReturnType<typeof piTarget>, identity: PendingIdentity) => Promise<typeof PI_SESSION_UNKNOWN | undefined>;
   typedWhileOmpStarted: (paneId: string) => boolean;
   dispatchPendingText: (owner: Client, paneId: string, text: string, lease: PendingLease, identity: PendingIdentity, automatic: boolean, arrivedAt: number, committing?: (working: boolean, restarting?: boolean, readMark?: number) => void, interruptWorkingCodex?: boolean, requestId?: number, agentOnly?: boolean, queued?: boolean, row?: { withdrawn?: () => boolean; waiting?: (waits: boolean) => void; uncertain?: () => void; }, nativeItem?: PendingItem) => Promise<SubmitReply>;
@@ -76,7 +77,7 @@ export type PendingFramesContext = {
   LAUNCH_GONE: { code: string; message: string };
 };
 
-export function createPendingFrames({ options, clients, attachments, serialize, authorizeSocket, submitText, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, commands, PI_RESUME_LIMIT, pending, elapsed, resumeKey, PI_RESUME_MS, completed, submitting, requestBook, requestFingerprint, pendingLease, pendingContext, pinPiSession, typedWhileOmpStarted, dispatchPendingText, authorizePending, replayPendingOutcome, draftConfirmations, drainPending, askFirstMessage, pendingRequests, ompWaits, ompStarts, linesTyped, currentIdentity, behindCodexTurn, pushResumed, prunePi, withdrawn, piTyped, discardPiReceipt, bindLaunched, dispatchPending, takenWithPane, FIRST_MESSAGE_OWNER, isClient, agentRuns, TYPED_WHILE_WAITING, LAUNCH_GONE }: PendingFramesContext) {
+export function createPendingFrames({ options, clients, attachments, serialize, authorizeSocket, submitText, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, commands, PI_RESUME_LIMIT, pending, elapsed, resumeKey, PI_RESUME_MS, completed, submitting, requestBook, requestFingerprint, pendingLease, pendingContext, submittedPi, pinPiSession, typedWhileOmpStarted, dispatchPendingText, authorizePending, replayPendingOutcome, draftConfirmations, drainPending, askFirstMessage, pendingRequests, ompWaits, ompStarts, linesTyped, currentIdentity, behindCodexTurn, pushResumed, prunePi, withdrawn, piTyped, discardPiReceipt, bindLaunched, dispatchPending, takenWithPane, FIRST_MESSAGE_OWNER, isClient, agentRuns, TYPED_WHILE_WAITING, LAUNCH_GONE }: PendingFramesContext) {
   const pendingFrames = {
     async submit(client: Client, message: Frame<"submit">): Promise<void> {
       let claim: { key: string; hash: string } | undefined;
@@ -202,7 +203,7 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
           const fingerprint = requestFingerprint(message, agentOnly);
           const previous = book.get(message.id, fingerprint);
           const lease = previous ? null : pendingLease(client, message.pane_id);
-          const submitted = previous ? Promise.resolve(undefined) : piTarget(message.pane_id);
+          const submitted = previous ? Promise.resolve(undefined) : submittedPi(message.pane_id);
           const reply = previous ?? book.run(message.id, fingerprint, () => serialize(message.pane_id, async (): Promise<SubmitReply> => {
             const text = pendingText(message.text);
             const mark = pending.mark(message.pane_id);
@@ -296,7 +297,7 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
         // and for one whose pane was not ready yet as it came, its page leaving the pane meanwhile is noted (holdRequested)
         const way = queuable && arrived === null ? askFirstMessage(client.data.connectionId) as Asked : null;
         way?.at(message.pane_id);
-        const submitted = message.typed === true ? Promise.resolve(undefined) : piTarget(message.pane_id);
+        const submitted = message.typed === true ? Promise.resolve(undefined) : submittedPi(message.pane_id);
         const dispatch = async () => {
           // a message that was queued after all (below) is answered from its record when its frame comes again, asked in
           // the frame's turn as the choice below is: listed once, and never typed again once it was sent or discarded
@@ -465,7 +466,7 @@ export function createPendingFrames({ options, clients, attachments, serialize, 
       try {
         authorizeSocket(client);
         const lease = message.action === "steer" ? pendingLease(client, message.pane_id) : null;
-        const submitted = lease ? piTarget(message.pane_id) : Promise.resolve(undefined);
+        const submitted = lease ? submittedPi(message.pane_id) : Promise.resolve(undefined);
         let marked: PendingItem | undefined;
         if (message.action === "discard") {
           const sending = pending.get(client, message.pane_id, message.pending_id)

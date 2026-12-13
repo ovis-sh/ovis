@@ -65,7 +65,9 @@ async function fixture() {
   const resolve = pi.piTranscriptPath;
   const f = { a, b, path, bus, select, pane, snapshot, leaf: () => branch.at(-1)?.id, missing: () => { missing = true; },
     add: (entry: { id: string }) => branch.push(entry), after: async () => {}, checked: false };
+  const lookupStarted = Promise.withResolvers<void>();
   const lookup = spyOn(pi, "piTranscriptPath").mockImplementation(async (id, dir, opts) => {
+    lookupStarted.resolve();
     const found = await resolve(id, dir, {
       ...opts, agent: pane, processes, environOf: () => [`PI_CODING_AGENT_DIR=${root}`],
       processesAfter: async () => { await f.after(); return processes; },
@@ -73,7 +75,7 @@ async function fixture() {
     if (opts?.confirmExtensionSession && pane.agent_status === "idle") f.checked = true;
     return found;
   });
-  return Object.assign(f, { lookup });
+  return Object.assign(f, { lookup, lookupStarted: lookupStarted.promise });
 }
 
 unix.each(["paste", "Enter", "ABA", "active receipt", "abandoned receipt", "early switch", "during paste",
@@ -157,6 +159,7 @@ unix.each(["paste", "Enter", "ABA", "active receipt", "abandoned receipt", "earl
       tail = gate.promise;
       const pending = submit();
       // Finish the actual submission lookup while the serialized writer is blocked.
+      await f.lookupStarted;
       expect(f.lookup).toHaveBeenCalled();
       await f.lookup.mock.results[0]?.value;
       await navigate();
