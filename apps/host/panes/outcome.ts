@@ -216,7 +216,7 @@ function claudeExpandedSkillMeta(entry: Readonly<Record<string, unknown>>): bool
   if (typeof entry.parentUuid !== "string") return false;
   const text = claudeMetaText(entry);
   if (text === null) return false;
-  return !/^<local-command-caveat>/u.test(text) && !text.includes("<cross-session-message");
+  return !/^<[a-z][\w-]*(?:[\s>]|$)/iu.test(text) && !text.includes("<cross-session-message");
 }
 
 function claudeOutputEchoes(records: readonly CommandTranscriptRecord[]): ReadonlyMap<number, number> {

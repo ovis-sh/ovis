@@ -150,6 +150,8 @@ describe("evidence-only command outcomes", () => {
     }
     const caveat = { type: "user", isMeta: true, uuid: "s-cav", parentUuid: "s-echo", timestamp: new Date(at + 11).toISOString(),
       message: { role: "user", content: "<local-command-caveat>Caveat: local command</local-command-caveat>" } };
+    const reminder = { type: "user", isMeta: true, uuid: "s-rem", parentUuid: "s-echo", timestamp: new Date(at + 11).toISOString(),
+      message: { role: "user", content: "<system-reminder>Hook reminder</system-reminder>" } };
     const crossSession = { type: "user", isMeta: true, uuid: "s-x", parentUuid: "s-echo", timestamp: new Date(at + 11).toISOString(),
       message: { role: "user", content: "Another Claude session sent a message:\n<cross-session-message from=\"a\">hi</cross-session-message>" } };
     const unparented = { type: "user", isMeta: true, uuid: "s-u", timestamp: new Date(at + 11).toISOString(),
@@ -160,7 +162,7 @@ describe("evidence-only command outcomes", () => {
       { type: "user", isMeta: true, uuid: "s-img", parentUuid: "s-asst", timestamp: new Date(at + 12).toISOString(),
         message: { role: "user", content: "[Image: original 2560x1440]" } },
     ];
-    for (const bad of [[echo, caveat], [echo, crossSession], [echo, unparented], indirect]) {
+    for (const bad of [[echo, caveat], [echo, reminder], [echo, crossSession], [echo, unparented], indirect]) {
       expect(outcome(sent, { transcript: bad.map((e) => JSON.stringify(e)).join("\n") }).state).toBe("accepted");
     }
   });
