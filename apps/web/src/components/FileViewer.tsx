@@ -734,7 +734,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
     page && "file-reader-body",
   );
   if (page) return (
-    <main ref={setSurface} className="file-reader h-full flex flex-col min-w-0 selection:bg-[var(--selection-bg)] selection:text-[var(--selection-text)]">
+    <main ref={setSurface} className="file-reader h-full flex flex-col min-w-0">
       {header}
       {saveNoteLine}
       {withOutline(<div ref={bodyRef} className={bodyClass} tabIndex={-1}>{body}{openingNote}</div>)}
@@ -744,7 +744,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   if (docked) return (
     <aside className="file-panel relative flex flex-col w-[var(--file-panel-shown-w,min(42vw,var(--dialog-w)))] flex-[0_0_var(--file-panel-shown-w,min(42vw,var(--dialog-w)))] min-w-0 min-h-0 border-l border-border bg-surface-canvas @container/file-panel" aria-label={info?.name ?? path} ref={setSurface}>
       {panelStart}
-      <section className="file-viewer file-viewer-docked flex-auto w-full max-w-none min-h-0 max-h-none flex flex-col selection:bg-[var(--selection-bg)] selection:text-[var(--selection-text)]">
+      <section className="file-viewer file-viewer-docked flex-auto w-full max-w-none min-h-0 max-h-none flex flex-col">
         {header}
         {toolbar}
         {saveNoteLine}
@@ -774,7 +774,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
       }}
       scrimClassName="file-viewer-scrim pointer-coarse:p-0 pointer-coarse:bottom-auto pointer-coarse:h-[var(--app-height,100dvh)] pointer-coarse:items-stretch"
       className={cn(
-        "file-viewer w-[min(96vw,var(--dialog-w-lg))] max-w-full min-w-0 max-h-[min(92dvh,100%)] flex flex-col pointer-coarse:w-full pointer-coarse:max-h-full pointer-coarse:h-full pointer-coarse:rounded-none pointer-coarse:pt-[env(safe-area-inset-top,0px)] pointer-coarse:pr-[env(safe-area-inset-right,0px)] pointer-coarse:pb-[env(safe-area-inset-bottom,0px)] pointer-coarse:pl-[env(safe-area-inset-left,0px)] selection:bg-[var(--selection-bg)] selection:text-[var(--selection-text)]",
+        "file-viewer w-[min(96vw,var(--dialog-w-lg))] max-w-full min-w-0 max-h-[min(92dvh,100%)] flex flex-col pointer-coarse:w-full pointer-coarse:max-h-full pointer-coarse:h-full pointer-coarse:rounded-none pointer-coarse:pt-[env(safe-area-inset-top,0px)] pointer-coarse:pr-[env(safe-area-inset-right,0px)] pointer-coarse:pb-[env(safe-area-inset-bottom,0px)] pointer-coarse:pl-[env(safe-area-inset-left,0px)]",
         virtual !== null && view === "code" && "file-viewer-virtual h-[min(92dvh,100%)]",
       )}
     >

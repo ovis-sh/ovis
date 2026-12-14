@@ -19,9 +19,9 @@ const FILE_PANEL_CLASS =
 const MODAL_SCRIM_CLASS =
   "modal-scrim file-viewer-scrim fixed inset-0 z-[calc(var(--z-modal)+1)] flex items-center justify-center bg-scrim [@media(max-width:640px)]:items-end [@media(max-width:640px)]:p-0 [@media(pointer:coarse)]:p-0 [@media(pointer:coarse)]:bottom-auto [@media(pointer:coarse)]:h-[var(--app-height,100dvh)] [@media(pointer:coarse)]:items-stretch";
 const DOCKED_SECTION_CLASS =
-  "file-viewer file-viewer-docked flex-auto w-full max-w-none min-h-0 max-h-none flex flex-col selection:bg-[var(--selection-bg)] selection:text-[var(--selection-text)]";
+  "file-viewer file-viewer-docked flex-auto w-full max-w-none min-h-0 max-h-none flex flex-col";
 const MODAL_SECTION_CLASS =
-  "modal file-viewer web-panel-popup w-[min(96vw,var(--dialog-w-lg))] max-w-full min-w-0 max-h-[min(92dvh,100%)] flex flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-menu [@media(max-width:640px)]:rounded-b-none [@media(pointer:coarse)]:w-full [@media(pointer:coarse)]:max-h-full [@media(pointer:coarse)]:h-full [@media(pointer:coarse)]:rounded-none [@media(pointer:coarse)]:pt-[env(safe-area-inset-top,0px)] [@media(pointer:coarse)]:pr-[env(safe-area-inset-right,0px)] [@media(pointer:coarse)]:pb-[env(safe-area-inset-bottom,0px)] [@media(pointer:coarse)]:pl-[env(safe-area-inset-left,0px)] selection:bg-[var(--selection-bg)] selection:text-[var(--selection-text)]";
+  "modal file-viewer web-panel-popup w-[min(96vw,var(--dialog-w-lg))] max-w-full min-w-0 max-h-[min(92dvh,100%)] flex flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-menu [@media(max-width:640px)]:rounded-b-none [@media(pointer:coarse)]:w-full [@media(pointer:coarse)]:max-h-full [@media(pointer:coarse)]:h-full [@media(pointer:coarse)]:rounded-none [@media(pointer:coarse)]:pt-[env(safe-area-inset-top,0px)] [@media(pointer:coarse)]:pr-[env(safe-area-inset-right,0px)] [@media(pointer:coarse)]:pb-[env(safe-area-inset-bottom,0px)] [@media(pointer:coarse)]:pl-[env(safe-area-inset-left,0px)]";
 const DOCKED_HEADER_CLASS =
   "file-viewer-header file-viewer-header-docked flex-none min-w-0 flex items-center gap-[var(--space-2)] min-h-[calc(var(--control-h)+var(--space-2))] pr-[var(--space-2)] pl-[var(--space-3)] py-0 border-b border-border";
 const MODAL_HEADER_CLASS =
