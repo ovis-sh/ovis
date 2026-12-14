@@ -24,14 +24,15 @@
   transition: border-color var(--dur-fast) var(--ease-out);
 }
 
-/* Panes not drawing through the shared WebGL2 backdrop can isolate layout and paint completely;
-   backdrop panes skip paint containment so their ::before background stays behind .ghostty-backdrop. */
-.pane-frame:not([data-backdrop-pane]) { contain: strict; }
+/* Isolate hidden frames and non-backdrop pane bodies completely; keep .pane-frame itself out of a
+   new stacking context so .pane-frame-head buttons stay above .pane-divider and [data-backdrop-pane]::before
+   stays behind .ghostty-backdrop. */
+.pane-frame:not([data-backdrop-pane]) > .pane-frame-body { contain: strict; }
 
 .pane-frame.is-current:not(.is-single) { border-color: var(--border-hairline-active); }
 /* Keep cached hidden tabs warm (visibility: hidden instead of content-visibility: hidden) so
    switching back flips compositing immediately instead of rebuilding layout/paint trees. */
-.pane-frame.is-hidden { visibility: hidden; pointer-events: none; }
+.pane-frame.is-hidden { visibility: hidden; pointer-events: none; contain: strict; }
 .app.has-glass-header .pane-frame.is-single {
   --pane-gutter-top: 0px;
   border-top: 0;
