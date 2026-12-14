@@ -5,6 +5,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { AppLayoutContext, appLayoutOf, type LayoutOffer } from "../lib/machineContext.tsx";
 import { isLayoutResizing } from "../lib/resizeHold.ts";
+import { RosterContext, RosterStore } from "../lib/rosterStore.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { BACK_QUERY } from "../lib/sheetHistory.ts";
 import { setSidebarPins } from "../lib/sidebarPins.ts";
@@ -871,7 +872,31 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
       await act(async () => { requests[2]!.resolve(); });
       await draw(TUI, makePair(0.75));
 
-      // Part B: unmount PaneCanvas (machine switch) while POST #4 is in-flight and #5 is queued -> #5 still flushes.
+      // Part B: unmount PaneCanvas (machine switch) with a machine-scoped RosterStore:
+      // 1) flushes queued write when the originating tab's topology in RosterStore is unchanged,
+      // 2) discards queued write when the originating tab's topology changes after unmount.
+      const store = new RosterStore();
+      const publishLayout = (snap: SessionSnapshot) => {
+        store.setMachines([{ id: "local", name: "local", kind: "local", online: true, snapshot: snap } as never]);
+      };
+      const renderWithStore = async (snap: SessionSnapshot | null) => {
+        if (snap) publishLayout(snap);
+        await page.render(createElement(RosterContext.Provider, { value: store },
+          snap ? createElement(SettingsProvider, null, createElement(AppLayoutContext.Provider, { value: TUI },
+            createElement(PaneCanvas, { snapshot: snap, pane: snap.panes[0]!, selectedPaneId: "p1", onSelect: () => {}, onChanged: () => changed(),
+              renderPane: () => null, actionsRef, onNewTab: () => {}, onNewTerminal: async () => {}, onMoveToWorkspace: async () => {} }))) : null));
+      };
+      const setBox = () => {
+        const el = page.container.querySelector<HTMLDivElement>(".pane-canvas")!;
+        Object.defineProperty(el, "getBoundingClientRect", {
+          configurable: true,
+          value: () => ({ left: 0, top: 0, right: 1000, bottom: 400, width: 1000, height: 400, x: 0, y: 0, toJSON: () => ({}) }),
+        });
+      };
+
+      await renderWithStore(makePair(0.75));
+      setBox();
+      wire(sep());
       act(() => {
         sep().dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 3, clientX: 750, clientY: 200 }) as unknown as Event);
         sep().dispatchEvent(new page.window.PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 3, clientX: 400, clientY: 200 }) as unknown as Event);
@@ -880,10 +905,65 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
         sep().dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 4, clientX: 400, clientY: 200 }) as unknown as Event);
         sep().dispatchEvent(new page.window.PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 4, clientX: 600, clientY: 200 }) as unknown as Event);
       });
-      await page.render(null);
+      await renderWithStore(null);
       await act(async () => { requests[3]!.resolve(); });
       expect(requests.map((r) => Math.round(r.ratio * 100))).toEqual([30, 70, 75, 40, 60]);
       await act(async () => { requests[4]!.resolve(); });
+
+      // Topology replacement at the same path after unmount must discard the queued write.
+      await renderWithStore(makePair(0.6));
+      setBox();
+      wire(sep());
+      act(() => {
+        sep().dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 5, clientX: 600, clientY: 200 }) as unknown as Event);
+        sep().dispatchEvent(new page.window.PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 5, clientX: 350, clientY: 200 }) as unknown as Event);
+      });
+      act(() => {
+        sep().dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 6, clientX: 350, clientY: 200 }) as unknown as Event);
+        sep().dispatchEvent(new page.window.PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 6, clientX: 800, clientY: 200 }) as unknown as Event);
+      });
+      await renderWithStore(null);
+      const replaced = makePair(0.6);
+      replaced.layouts[0]!.splits[0]!.direction = "down";
+      publishLayout(replaced);
+      await act(async () => { requests[5]!.resolve(); });
+      expect(requests.map((r) => Math.round(r.ratio * 100))).toEqual([30, 70, 75, 40, 60, 35]);
+
+      // Part C: two mounted canvases sharing the same machine & tab — canvas B superseding canvas A
+      // retires canvas A's optimistic entry so canvas A settles on B's final ratio rather than stranding 30%.
+      const pair = makePair(0.5);
+      const renderDual = async (snap: SessionSnapshot) => {
+        publishLayout(snap);
+        await page.render(createElement(RosterContext.Provider, { value: store },
+          createElement(SettingsProvider, null, createElement(AppLayoutContext.Provider, { value: TUI },
+            createElement("div", null,
+              createElement(PaneCanvas, { snapshot: snap, pane: snap.panes[0]!, selectedPaneId: "p1", onSelect: () => {}, onChanged: () => changed(),
+                renderPane: () => null, onNewTab: () => {}, onNewTerminal: async () => {}, onMoveToWorkspace: async () => {} }),
+              createElement(PaneCanvas, { snapshot: snap, pane: snap.panes[0]!, selectedPaneId: "p1", onSelect: () => {}, onChanged: () => changed(),
+                renderPane: () => null, onNewTab: () => {}, onNewTerminal: async () => {}, onMoveToWorkspace: async () => {} }))))));
+      };
+      await renderDual(pair);
+      const canvases = [...page.container.querySelectorAll<HTMLDivElement>(".pane-canvas")];
+      for (const el of canvases) {
+        Object.defineProperty(el, "getBoundingClientRect", {
+          configurable: true,
+          value: () => ({ left: 0, top: 0, right: 1000, bottom: 400, width: 1000, height: 400, x: 0, y: 0, toJSON: () => ({}) }),
+        });
+      }
+      const dualSeps = () => [...page.container.querySelectorAll<HTMLDivElement>('[role="separator"]')];
+      for (const el of dualSeps()) wire(el);
+      act(() => {
+        dualSeps()[0]!.dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 7, clientX: 500, clientY: 200 }) as unknown as Event);
+        dualSeps()[0]!.dispatchEvent(new page.window.PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 7, clientX: 300, clientY: 200 }) as unknown as Event);
+      });
+      act(() => {
+        dualSeps()[1]!.dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 8, clientX: 500, clientY: 200 }) as unknown as Event);
+        dualSeps()[1]!.dispatchEvent(new page.window.PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 8, clientX: 700, clientY: 200 }) as unknown as Event);
+      });
+      await act(async () => { requests[6]!.resolve(); });
+      await act(async () => { requests[7]!.resolve(); });
+      await renderDual(makePair(0.7));
+      expect(dualSeps().map((el) => el.getAttribute("aria-valuenow"))).toEqual(["70", "70"]);
     } finally {
       for (const req of requests) req.resolve();
       fetchSpy.mockRestore();

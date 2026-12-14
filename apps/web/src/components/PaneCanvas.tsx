@@ -110,6 +110,7 @@ interface SplitWriteTask {
   readonly topology: string;
   readonly send: (tabId: string, path: boolean[], ratio: number) => Promise<void>;
   readonly canDispatch: () => boolean;
+  readonly onSuperseded: () => void;
   readonly onSettled: () => void;
   readonly onFailed: (reason: unknown) => void;
 }
@@ -127,6 +128,7 @@ function scheduleSplitWrite(key: string, task: SplitWriteTask): readonly number[
   const existing = splitWriteQueues.get(key);
   const priorSent = existing ? [...existing.sentRatios] : [];
   if (existing?.inFlight) {
+    existing.queued?.onSuperseded();
     existing.queued = task;
     return priorSent;
   }
@@ -137,12 +139,15 @@ function scheduleSplitWrite(key: string, task: SplitWriteTask): readonly number[
     queue.sentRatios.push(nextTask.ratio);
     const finish = (failed: boolean, reason?: unknown): void => {
       const queued = queue.queued;
-      if (queued && queued.canDispatch()) {
+      if (queued) {
         queue.queued = null;
-        runNext(queued);
-        return;
+        if (queued.canDispatch()) {
+          nextTask.onSuperseded();
+          runNext(queued);
+          return;
+        }
+        queued.onSuperseded();
       }
-      queue.queued = null;
       queue.inFlight = false;
       splitWriteQueues.delete(key);
       if (failed) nextTask.onFailed(reason);
@@ -235,7 +240,8 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
   const latestLayouts = useRef(snapshot?.layouts ?? []);
   latestLayouts.current = snapshot?.layouts ?? [];
   const tabTopology = (tabId: string): string | null => {
-    const tabLayout = latestLayouts.current.find((item) => item.tab_id === tabId);
+    const layouts = alive.current ? latestLayouts.current : store.snapshot(machineId)?.layouts;
+    const tabLayout = layouts?.find((item) => item.tab_id === tabId);
     return tabLayout ? layoutTopology(tabLayout) : null;
   };
   const loneRowHidden = presented !== null
@@ -284,7 +290,10 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     for (const [key, queue] of splitWriteQueues) {
       if (!key.startsWith(prefix) || !queue.queued) continue;
       const origin = byTab.get(queue.queued.tabId);
-      if (!origin || layoutTopology(origin) !== queue.queued.topology) queue.queued = null;
+      if (!origin || layoutTopology(origin) !== queue.queued.topology) {
+        queue.queued.onSuperseded();
+        queue.queued = null;
+      }
     }
     setPendingSplits((prev) => {
       if (prev.length === 0) return prev;
@@ -519,7 +528,11 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     const priorFromQueue = scheduleSplitWrite(key, {
       ...task,
       send: api.setSplitRatio,
-      canDispatch: () => !alive.current || tabTopology(task.tabId) === task.topology,
+      canDispatch: () => tabTopology(task.tabId) === task.topology,
+      onSuperseded: () => {
+        if (!alive.current) return;
+        setPendingSplits((prev) => prev.filter((entry) => entry.owner !== task.owner));
+      },
       onSettled: () => {
         if (!alive.current) return;
         const liveRatio = latestLayouts.current
