@@ -1,14 +1,12 @@
 import { visitPcList } from "./relay-qa-list.ts";
 /**
- * A device's press on the join sheet of a PC new in its account (added in one press, inside `new_until`), in a real
+ * A signed-in device opening a PC newly admitted by an old account service, in a real
  * browser at a phone's width (390, touch) and a PC's (1440). The hosted shell is dist-shell/, served as Cloudflare Pages
  * serves it and routed in for https://app.ovis.sh; the PC is a real one (createServer) behind a local Bun relay, which
- * the page's relay sockets are bridged to; the account service is the in-memory fake (shared/account-service-fake.ts),
+ * the page's relay sockets are bridged to; the account service is the in-memory fake (packages/mux/account-service-fake.ts),
  * routed in for https://account.ovis.sh. Nothing leaves this machine.
  *
- * A signed-in device's press opens the PC through the account without requesting approval.
- * Each from the PC's own address, from its row on My PCs, and from a launch, which puts up the sheet and sends nothing
- * before the press. Nothing opens the PC, and nothing reaches it, before the press.
+ * From the PC's own address, its row in My PCs and a fresh launch, without a Pair press or a join request.
  *
  *   bun run build:shell && bun run check run --build -- bun scripts/relay-new-pc-press-regression.ts
  *
@@ -19,15 +17,16 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
-import { startBunRelay } from "../relay/bun.ts";
-import { createServer } from "../server/index.ts";
-import { RelayService } from "../server/relay/service.ts";
-import { bounded, deferred } from "../server/relay/test-helpers.ts";
-import { UsageService } from "../server/usage.ts";
-import { FakeAccountService } from "../shared/account-service-fake.ts";
-import { importPublicKey } from "../shared/relay-e2ee.ts";
+import { startBunRelay } from "../apps/relay/bun.ts";
+import { createServer } from "../apps/host/index.ts";
+import { RelayService } from "../apps/host/relay/service.ts";
+import { bounded, deferred } from "../apps/host/relay/test-helpers.ts";
+import { UsageService } from "../apps/host/services/usage/usage.ts";
+import { FakeAccountService } from "../packages/mux/account-service-fake.ts";
+import { importPublicKey } from "../packages/mux/relay-e2ee.ts";
+import { decodeOffer } from "../packages/mux/relay-offer.ts";
 import { ensureEvidenceDir, launchBrowser, saveEvidence } from "./browser-page.ts";
-import { servePagesSite } from "./pages-static.ts";
+import { fulfillFromPages, loadPagesSite, type PagesSite } from "./pages-static.ts";
 import { relayBrowserSocket } from "./relay-browser-bridge.ts";
 import { closeMarked, whileOpen } from "./relay-qa-teardown.ts";
 
@@ -67,7 +66,7 @@ async function newPc(account: string) {
     relay: relayService, accountService: { url: ACCOUNT_SERVICE, fetch: (request) => fake.fetch(request) }, usage: new UsageService(undefined, []),
     tailnetPcs: { readStatus: async () => null }, sshCandidates: { sshDir: join(dir, "no-ssh"), readStatus: async () => null } });
   let stopped = false;
-  const stop = async (): Promise<void> => { if (stopped) return; stopped = true; await relayService.shutdown(); pc.stop(); rmSync(dir, { recursive: true, force: true }); };
+  const stop = async (): Promise<void> => { if (stopped) return; stopped = true; await relayService.shutdown(); await pc.stop(); rmSync(dir, { recursive: true, force: true }); };
   cleanup.push(stop);
   const origin = `http://127.0.0.1:${pc.port}`;
   const own = (path: string, body?: unknown) => fetch(`${origin}${path}`, {
@@ -101,9 +100,9 @@ async function newPc(account: string) {
 }
 
 /**
- * A device signs in, reaches its account's new PC by `way`, and presses its sheet once.
+ * A device signs in and reaches its account's new PC by `way`, without a pairing press.
  */
-async function device(browser: Browser, site: string, size: Size, way: Way): Promise<void> {
+async function device(browser: Browser, site: PagesSite, size: Size, way: Way): Promise<void> {
   const name = `${size.width}-${way}`;
   const account = `acct_${name.replaceAll("-", "_")}`;
   const pc = await newPc(account);
@@ -113,10 +112,7 @@ async function device(browser: Browser, site: string, size: Size, way: Way): Pro
   const context = await browser.newContext({ viewport: size, deviceScaleFactor: mobile ? 3 : 1, isMobile: mobile, hasTouch: mobile, serviceWorkers: "block", locale: "en-US" });
   cleanup.push(() => closeMarked(context));
   await context.addInitScript(() => { if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", JSON.stringify({ language: "en" })); });
-  await context.route(/^https:\/\/app\.ovis\.sh\//, whileOpen(context, async (route) => {
-    const url = new URL(route.request().url());
-    await route.fulfill({ response: await route.fetch({ url: `${site}${url.pathname}${url.search}` }) });
-  }));
+  await context.route(/^https:\/\/app\.ovis\.sh\//, whileOpen(context, (route) => fulfillFromPages(route, site)));
   const keys: string[] = [];
   let admissionPosts = 0;
   await context.route(/^https:\/\/account\.ovis\.sh\//, async (route) => {
@@ -141,8 +137,7 @@ async function device(browser: Browser, site: string, size: Size, way: Way): Pro
     }
     return route.fulfill({ status: answer.status, headers: { ...Object.fromEntries(answer.headers), ...cors }, body: Buffer.from(await answer.arrayBuffer()) });
   });
-  let sockets = 0;
-  await context.routeWebSocket(/^wss:\/\/relay\.test\//, (ws) => { sockets += 1; relayBrowserSocket(ws, () => relayUrl(ws.url())); });
+  await context.routeWebSocket(/^wss:\/\/relay\.test\//, (ws) => relayBrowserSocket(ws, () => relayUrl(ws.url())));
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
   const errors: string[] = [], said: string[] = [], went: string[] = [];
@@ -155,8 +150,8 @@ async function device(browser: Browser, site: string, size: Size, way: Way): Pro
   const joinsBefore = (await pc.joins()).length;
   await page.goto(`${APP}/`, { waitUntil: "domcontentloaded" });
   await page.locator(".account-provider").first().click();
-  await page.locator('main.relay-add-screen[data-account-state="signed-in"], [data-add-pc-phase]').first().waitFor({ timeout: 45_000 });
-  assert.equal(keys.length, 1, `${name}: the sign-in registered one key (${await where()})`);
+  await page.locator(".conn-live").waitFor({ state: "attached", timeout: 45_000 });
+  if (keys.length !== 1) assert.equal(keys.length, 1, `${name}: the sign-in registered one key (${await where()})`);
 
   if (way === "address") await page.goto(`${APP}/s/${pc.id}/`, { waitUntil: "domcontentloaded" });
   else if (way === "row") {
@@ -164,28 +159,18 @@ async function device(browser: Browser, site: string, size: Size, way: Way): Pro
     await visitPcList(page);
     await page.locator('main.relay-add-screen[data-account-state="signed-in"] a.relay-add-saved-pc').filter({ hasText: "Desk" }).click();
   }
-  const sheet = page.locator('[role=dialog][data-add-pc-phase="confirm"]');
-  await sheet.waitFor({ timeout: 45_000 });
-  assert.equal(new URL(page.url()).pathname, `/s/${pc.id}/`, `${name}: the sheet is on the PC's own page (${await where()})`);
-  // nothing opens it, and nothing reaches it, before the press: no join, and no relay connection once the sheet is up
-  // (a launch's and My PCs' checks of whether the PC is on open theirs before)
-  const socketsBefore = sockets;
-  // for as long as a sheet that went on by itself would need to send something: the first join or connection fails it
-  const quietUntil = Date.now() + 1_500;
-  while (Date.now() < quietUntil) {
-    assert.deepEqual({ joins: (await pc.joins()).length - joinsBefore, sockets: sockets - socketsBefore }, { joins: 0, sockets: 0 }, `${name}: nothing reached the PC before the press (${await where()})`);
-    await Bun.sleep(50);
-  }
-  assert.equal(await page.locator('[data-add-pc-phase="confirm"]').count(), 1, `${name}: the sheet waits for its press (${await where()})`);
-  assert.deepEqual({ joins: (await pc.joins()).length - joinsBefore, sockets: sockets - socketsBefore }, { joins: 0, sockets: 0 }, `${name}: nothing reached the PC before the press (${await where()})`);
-  await shot(page, `${name}-sheet`);
-
-  await sheet.locator("[data-sheet-primary]").click();
-  try { await page.locator(".conn-live").waitFor({ state: "attached", timeout: 45_000 }); }
-  catch (error) { throw new Error(`${name}: the press did not open the PC (${await where()})`, { cause: error }); }
-  assert.equal(new URL(page.url()).pathname, `/s/${pc.id}/`, `${name}: the app is on the PC's page`);
-  assert.equal(admissionPosts, 0, `${name}: the tab did not request account approval`);
-  assert.equal((await pc.joins()).length - joinsBefore, 0, `${name}: no join reached the PC`);
+  const verifyOpen = async (): Promise<void> => {
+    try { await page.locator(".conn-live").waitFor({ state: "attached", timeout: 45_000 }); }
+    catch (error) { throw new Error(`${name}: no account-key open (${await where()})`, { cause: error }); }
+    assert.equal(new URL(page.url()).pathname, `/s/${pc.id}/`, `${name}: the app is on the PC's page`);
+    assert.ok(went.every((url) => decodeOffer(url) === null), `${name}: none of the navigations used a pairing offer`);
+    assert.equal(await page.locator("[data-add-pc-phase]").count(), 0, `${name}: no pairing sheet`);
+    assert.equal(admissionPosts, 0, `${name}: the tab did not request account approval`);
+    assert.equal((await pc.joins()).length - joinsBefore, 0, `${name}: no join reached the PC`);
+  };
+  await verifyOpen();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await verifyOpen();
   await shot(page, `${name}-after`);
   assert.deepEqual(errors, [], `${name}: no page error`);
   await closeMarked(context);
@@ -197,16 +182,14 @@ const shellDir = join(import.meta.dir, "..", "dist-shell");
 let code = 0;
 try {
   if (!existsSync(join(shellDir, "index.html"))) throw new Error("no dist-shell/: run bun run build:shell first");
-  const site = servePagesSite(shellDir, 0, "127.0.0.1");
-  cleanup.push(() => site.stop(true));
+  const site = loadPagesSite(shellDir);
   const browser = await launchBrowser();
   cleanup.push(() => closeMarked(browser));
-  const at = `http://127.0.0.1:${site.port}`;
-  for (const [size, way] of [[PHONE, "address"], [DESK, "address"], [PHONE, "row"], [DESK, "row"], [PHONE, "launch"], [DESK, "launch"]] as const) await device(browser, at, size, way);
-  console.log("PASS relay new PC press: at 390 and 1440, from the PC's address, its row on My PCs and a launch, the sheet waits for its press and then opens through the account without requesting approval");
+  for (const [size, way] of [[PHONE, "address"], [DESK, "address"], [PHONE, "row"], [DESK, "row"], [PHONE, "launch"], [DESK, "launch"]] as const) await device(browser, site, size, way);
+  console.log("PASS relay account-key open: at 390 and 1440, the address, My PCs row, launch and reload open without pressing or asking for approval");
 } catch (error) {
   code = 1;
-  console.error("FAIL relay new PC press:", error);
+  console.error("FAIL relay account-key open:", error);
 } finally {
   for (const close of cleanup.reverse()) {
     try { await close(); } catch { /* the run's own result stands */ }

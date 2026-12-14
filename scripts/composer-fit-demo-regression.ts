@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
-import panes from "../site/demo/fixtures/panes.json";
+import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { composerFitDemo, draft, drawn, LONG_MODEL, measure, upload, type Case, type Draw } from "./composer-fit-harness.ts";
 import { openSettingsPage } from "./settings-page.ts";
 import { chromePath } from "./chrome-path.ts";
@@ -272,6 +272,38 @@ try {
           assert.equal(row.overflowing, false, `${what}: the page does not scroll sideways`);
         });
       }
+      // the model's name is never cut or hidden (owner, 2026-12-08), also beside the plan chip's step and background count
+      // on a phone: the chip gives way to it a step at a time (its step, its background part, its counts), then the pill's
+      // own room, and only a name too long for the row alone wraps. Where both fit (a desktop) both stand whole
+      for (const width of [320, 360, 390, 1440]) for (const model of ["omo", "claude-opus-5-5", "Gemini 4 Neon", "gpt-6.2-astra", LONG_MODEL]) {
+        await withCard(browser, width, { agent: "omo", model, status: "working", step: true }, async (page) => {
+          const what = `${model} at ${width}px beside the plan chip's step and background count`;
+          await page.locator(".bg-tasks-current").waitFor({ state: "attached" });
+          // the fit answers a frame after the step is drawn: wait for the name to stand whole in the row, never a fixed time
+          await page.waitForFunction(() => {
+            const name = document.querySelector<HTMLElement>(".composer-model"), status = document.querySelector(".composer-status")!.getBoundingClientRect();
+            const box = name?.getBoundingClientRect();
+            return name != null && box !== undefined && box.width > 1.5 && name.scrollWidth <= name.clientWidth && box.left >= status.left - 0.5 && box.right <= status.right + 0.5;
+          }, undefined, { timeout: 5_000 }).catch(async () => assert.fail(`${what}: the model's name is not drawn whole in the row: ${JSON.stringify(await measure(page))}`));
+          const row = await drawn(page, (await measure(page)).draw as Draw, what);
+          const chip = await page.evaluate(() => ({
+            out: document.querySelector(".composer-surface")!.getAttribute("data-step-out")?.split(" ") ?? [],
+            toggle: document.querySelector(".bg-tasks-toggle")!.getBoundingClientRect().width,
+            step: document.querySelector(".bg-tasks-current")!.getBoundingClientRect().width,
+            count: document.querySelector(".bg-tasks-plan")!.getBoundingClientRect().width,
+            tasks: document.querySelector(".bg-tasks-sep ~ .bg-tasks-count")?.getBoundingClientRect().width ?? 0,
+          }));
+          assert.ok(chip.toggle > 1.5, `${what}: the chip stays, at least its icon: ${JSON.stringify(chip)}`);
+          assert.deepEqual(chip.out, ["step", "tasks", "counts"].slice(0, chip.out.length), `${what}: the chip gives way in order: ${JSON.stringify(chip)}`);
+          assert.deepEqual([chip.step > 1.5, chip.tasks > 1.5, chip.count > 1.5], ["step", "tasks", "counts"].map((part) => !chip.out.includes(part)), `${what}: what gave way is not drawn, the rest is: ${JSON.stringify(chip)}`);
+          if (row.draw === "tight" || row.draw === "wrap") assert.equal(chip.out.length, 3, `${what}: the pill's own room goes only after the chip's: ${JSON.stringify(chip)}`);
+          if (width > 640) assert.ok(row.draw === "full" && chip.out.length === 0, `${what}: with room for both nothing gives way: ${JSON.stringify({ row, chip })}`);
+          // a name too long for the narrowest row even alone wraps, whole inside its pill (drawn: the pill holds it)
+          if (model === LONG_MODEL && width === 320) assert.equal(row.draw, "wrap", `${what}: the long id wraps: ${JSON.stringify(row)}`);
+        });
+      }
+      console.log("PASS the model's name stands whole beside the plan chip at 320, 360, 390 and 1440px; the chip, then the pill's room, gives way to it in order");
+
       // Typography is applied by SettingsProvider after the render. At this fixed card width,
       // the larger interface font must step effort out without needing a viewport resize.
       await withCard(browser, 1075, { agent: "codex", model: LONG_MODEL }, async (page) => {
@@ -299,18 +331,22 @@ try {
       });
       console.log("PASS live interface typography changes refit status labels at a fixed card width");
 
-      await withCard(browser, 330, { agent: "claude", model: "claude-opus-5-5", status: "idle", pending: false, uiFontSize: 15 }, async (page) => {
-        const draws = new Set<string>();
+      // the mic, which never gives way, keeps the row short: as it narrows at a 15px interface font the name is never cut,
+      // the rest gives way to it step by step and never comes back while the row only narrows
+      await withCard(browser, 330, { agent: "claude", model: "claude-opus-5-5", status: "idle", pending: false, uiFontSize: 15, mic: true }, async (page) => {
+        const order: Draw[] = ["full", "no-effort", "tight", "wrap"];
+        const draws: Draw[] = [];
         for (let width = 330; width >= 304; width -= 2) {
           await page.setViewportSize({ width, height: 844 });
           await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done())))));
           const row = await measure(page);
-          await drawn(page, row.draw as Draw, `${width}px at a 15px interface font, whose 3ch floor of 23.78px clientWidth reads as 24`);
-          draws.add(row.draw);
+          await drawn(page, row.draw as Draw, `${width}px at a 15px interface font`);
+          draws.push(row.draw as Draw);
         }
-        assert.ok(draws.has("no-effort") && draws.has("out"), `the name is cut toward its floor, then the label steps out: ${[...draws].join(", ")}`);
+        assert.ok(draws.every((draw, index) => index === 0 || order.indexOf(draw) >= order.indexOf(draws[index - 1]!)) && draws.at(-1) !== "full",
+          `the row gives way to the name in order as it narrows: ${draws.join(", ")}`);
       });
-      console.log("PASS a name cut to a fractional floor steps the label out, so the pill never cuts the ring");
+      console.log("PASS a narrowing row gives way to the model's name in order and never cuts it");
 
       for (const width of [390, 1440]) await withCard(browser, width, { model: LONG_MODEL }, async (page) => {
         const box = page.getByRole("textbox", { name: "Message", exact: true });
@@ -422,9 +458,10 @@ try {
         await page.getByRole("textbox", { name: "Message", exact: true }).fill("");
         assert.equal((await measure(page)).stop, true);
       });
-      // the narrowest phone, where the model has stepped out of the row and the ring stands bare beside Send
-      await withCard(browser, 320, { model: LONG_MODEL }, async (page) => {
+      // the narrowest phone, beside the mic (which never gives way): the model's name stands whole and the ring beside Send
+      await withCard(browser, 320, { model: LONG_MODEL, mic: true }, async (page) => {
         await draft(page);
+        await drawn(page, (await measure(page)).draw as Draw, "320px with the mic");
         await ringTap(page, "320px");
       });
       console.log("PASS a tap opens a phone's context ring over its row and inside the card at 320, 350 and 390px, and a tap outside it only closes it");
@@ -449,6 +486,10 @@ try {
         const row = await measure(page);
         await drawn(page, row.draw as Draw, `${width}px, a pending upload`);
         assert.ok(row.send && !row.queue && !row.sendOptions && row.hint && !row.hint.clipped, JSON.stringify(row));
+        // the sentence puts the status on a line of its own: the chip, on the controls' line, takes no room from the name
+        // there and gives nothing; at 320px the long id wraps in the pill, which grows with it
+        assert.equal(await page.locator(".composer-surface").getAttribute("data-step-out"), null, `${width}px, a pending upload: the chip off the status row gives nothing`);
+        if (width === 320) assert.equal(row.draw, "wrap", `${width}px, a pending upload: the long id wraps: ${JSON.stringify(row)}`);
         assert.equal(await page.getByRole("button", { name: "Send message", exact: true }).isDisabled(), true, "an upload cannot enqueue an incomplete mention");
         assert.equal(await page.locator(".pending-message-bubble").count(), 0);
       });
@@ -601,7 +642,7 @@ try {
       await browser.close();
     }
   } finally {
-    server.stop(true);
+    await server.stop(true);
   }
 } finally {
   rmSync(app, { recursive: true, force: true });

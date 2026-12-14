@@ -2,7 +2,7 @@
  * The relay end to end, cross-origin as in production: the hosted shell (dist-shell/, served as
  * Cloudflare Pages serves it by scripts/pages-static.ts, under its real _headers and _redirects)
  * on one loopback origin, two PCs (`createServer`, each with its own mkdtemp state dir, on the
- * isolated herdr test session) on others, and one Bun relay (relay/bun.ts) between them. The page
+ * isolated herdr test session) on others, and one Bun relay (apps/relay/bun.ts) between them. The page
  * never reaches a PC except through the relay WebSocket. Run after `bun run build:shell`.
  *
  * The shell accepts only a wss: relay and a PC only a wss: relay origin, so both name
@@ -37,11 +37,11 @@ import { join, resolve } from "node:path";
 import { $ } from "bun";
 import { chromium } from "playwright-core";
 import type { Browser, BrowserContext, Page } from "playwright-core";
-import { startBunRelay } from "../relay/bun.ts";
-import type { BunRelay } from "../relay/bun.ts";
-import { paneRead, workspaceClose, workspaceCreate } from "../server/herdr/client.ts";
-import { decodeOffer, encodeOffer } from "../shared/relay-offer.ts";
-import type { RelayOffer } from "../shared/relay-offer.ts";
+import { startBunRelay } from "../apps/relay/bun.ts";
+import type { BunRelay } from "../apps/relay/bun.ts";
+import { paneRead, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
+import { decodeOffer, encodeOffer } from "../packages/mux/relay-offer.ts";
+import type { RelayOffer } from "../packages/mux/relay-offer.ts";
 import { chromePath } from "./chrome-path.ts";
 import { assertCspClean, watchCsp } from "./csp-violations.ts";
 import type { CspWatch } from "./csp-violations.ts";
@@ -61,6 +61,9 @@ if (skewAt !== -1) {
   await $`git worktree add --detach ${tree} ${tag}`.cwd(repo);
   try {
     await $`bun install --frozen-lockfile`.cwd(tree);
+    // an install of the tag puts its release's Rust PTY host in place (every plugin install, update and install.sh run):
+    // without it the old PC mirrors herdr's panes, a mode no install of that release runs in
+    if (existsSync(join(tree, "scripts/pty-sidecar.ts"))) await $`bun scripts/pty-sidecar.ts install --strict`.cwd(tree);
     const run = await $`bun ${import.meta.path}`.cwd(repo).env({ ...process.env, RELAY_E2E_SERVER_DIR: tree }).nothrow();
     process.exitCode = run.exitCode;
   } finally {
@@ -143,7 +146,7 @@ async function main(): Promise<void> {
     return pc;
   }
 
-  interface Opened { context: BrowserContext; page: Page }
+  interface Opened { context: BrowserContext; page: Page; relayOpens: EventTarget }
 
   /**
    * `blob` takes the service worker away, as a
@@ -153,10 +156,12 @@ async function main(): Promise<void> {
     assert.ok(browser);
     const width = options.width ?? 1440;
     const context = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1, colorScheme: "dark" });
+    const relayOpens = new EventTarget();
     contexts.push(context);
     if (options.trace && evidence) await context.tracing.start({ screenshots: true, snapshots: true });
     await context.routeWebSocket(/^wss:\/\/relay\.test\//, (ws) => {
       network.push(`WS ${ws.url()}`);
+      relayOpens.dispatchEvent(new Event("open"));
       relayBrowserSocket(ws, () => relayAddress(ws.url()));
     });
     context.on("request", (request) => network.push(`${request.method()} ${request.url()}`));
@@ -177,7 +182,7 @@ async function main(): Promise<void> {
     await page.clock.install({ time: T0 });
     await page.clock.pauseAt(new Date(T0.getTime() + 1000));
     csp.push(await watchCsp(page));
-    return { context, page };
+    return { context, page, relayOpens };
   }
   async function tab(context: BrowserContext): Promise<Page> {
     const page = await context.newPage();
@@ -321,6 +326,10 @@ async function main(): Promise<void> {
     const mountedTerminal = await screen.elementHandle();
     const back = desk.resynced();
     const laptopBack = laptop.resynced();
+    // The last recorded PC absence must not mask this device losing its carrier, on either tab.
+    await page.evaluate(id => localStorage.setItem(`ovis-pc-found:${id}`, JSON.stringify({
+      at: Date.now(), finding: { kind: "offline", reason: "pc", at: Date.now() },
+    })), deskOffer.server_id);
     await relay.stop();
     relay = null;
     const banner = page.locator(".terminal-banner-warning", { hasText: "Reconnecting to Ovis" });
@@ -337,16 +346,30 @@ async function main(): Promise<void> {
     // name that opens #4909's words and Retry, never a card over the list that names no PC
     const lostMark = page.locator(".machine-group header .machine-lost");
     const listCard = page.locator("#workspace-drawer > .error-state");
-    await frames(page, "the lost carrier told once its grace ran out", async () => await lostMark.count() + await listCard.count() > 0, 15_000);
+    // the session is held for a resume (DESIGN 2.5), so the roster's event stream outlives the carrier and says nothing:
+    // the first read to fail is the roster's next backstop read (STREAM_BACKSTOP_MS, 30 s, lib/useMachineRoster.ts), and
+    // the row tells CARRIER_GRACE_MS (10 s) after it, well inside the 60 s resume window
+    await frames(page, "the lost carrier told once its grace ran out", async () => await lostMark.count() + await listCard.count() > 0, 45_000);
     if (evidence) await phoneDrawerShots(page, "task-23-carrier-lost");
     assert.equal(await listCard.count(), 0, "no card over the list for a lost carrier");
     assert.equal(await lostMark.getAttribute("aria-label"), "Could not reach this machine");
+    await lostMark.click();
+    const lostMenu = page.getByRole("menu");
+    assert.match(await lostMenu.locator(".machine-menu-note").innerText(), /^This device could not reach the relay\. Check this device's network\. Checked .+\.$/);
+    await shot(page, "carrier-lost-menu");
+    // The page's clock is frozen, so automatic backoff cannot account for a new carrier here.
+    const retryOpened = new Promise<void>((resolve) => main.relayOpens.addEventListener("open", () => resolve(), { once: true }));
+    await Promise.all([
+      bounded(retryOpened, "the lost carrier's Retry immediately opened a new relay socket"),
+      lostMenu.getByRole("menuitem", { name: "Retry", exact: true }).click(),
+    ]);
     const fresh = await tab(main.context);
     await fresh.goto(deskScope);
     await state(fresh, "relay-unreachable").waitFor();
     await fresh.getByRole("heading", { name: "Could not reach this machine" }).waitFor();
     // the heading is shared with a PC that did not finish connecting: the explanation names the cause
-    assert.equal(await fresh.locator(`main[data-relay-state="relay-unreachable"] .relay-shell-copy`).innerText(), "This device could not reach the relay. Check this device's network, then try again.");
+    assert.equal(await fresh.locator(`main[data-relay-state="relay-unreachable"] .relay-shell-copy`).innerText(), "This device could not reach the relay. Check this device's network.");
+    await fresh.getByRole("button", { name: "Check again", exact: true }).waitFor();
     if (evidence) await fresh.screenshot({ path: join(evidence, "task-23-relay-down.png"), animations: "disabled" });
     note(`relay down: relay stopped mid-session -> "Reconnecting to Ovis…" after ${graceRan} ms of page time (the grace), with "${marker}" held; a second tab opening the paired PC shows relay-unreachable`);
     relay = startBunRelay(relayOptions);
@@ -408,8 +431,8 @@ async function main(): Promise<void> {
   } finally {
     for (const context of contexts) await context.close().catch(() => undefined);
     await browser?.close();
-    site.stop(true);
-    for (const pc of pcs) { await pc.service.shutdown(); pc.app.stop(); }
+    await site.stop(true);
+    for (const pc of pcs) { await pc.service.shutdown(); await pc.app.stop(); }
     await relay?.stop();
     for (const id of workspaces) await workspaceClose(id).catch(() => undefined);
     rmSync(root, { recursive: true, force: true });
