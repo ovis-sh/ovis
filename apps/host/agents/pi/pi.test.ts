@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { defaultPiSessionDir, fetchPiBridge, ownSocket, piExtensionCommands, piForegroundBridge, piPaneAgentDirs, piTranscriptInStore, piTranscriptPath, piUnwrittenHeaderId, unwrittenSession } from "./pi.ts";
+import {
+  defaultPiSessionDir, fetchPiBridge, ownSocket, piExtensionCommands, piForegroundBridge, piPaneAgentDirs, piTranscriptInStore, piTranscriptPath,
+  piUnwrittenHeaderId, unwrittenSession, windowsPanePiProcesses,
+} from "./pi.ts";
 import { lockWindowsOwnerOnlyAcl } from "../../platform/windows-private-acl.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
 import { piAgentDir } from "./pi-models.ts";
@@ -1018,3 +1021,31 @@ it("resolves a Windows pi descendant below herdr-core __resume / cmd.exe wrapper
     rmSync(profile, { recursive: true, force: true });
   }
 });
+
+it("leaves out a Windows pi in a console of its own, which another window shows, not the pane", async () => {
+  const node = "C:\\Users\\u\\fnm\\node.exe";
+  const pi = `"${node}" "C:\\Users\\u\\fnm\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\bundle\\cli.js"`;
+  const shell: ProcessRow = { pid: 21832, parent: 21284, path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", commandLine: "powershell.exe -NoExit", started: 100 };
+  const pane: ProcessRow[] = [
+    { pid: 25200, parent: 21832, path: "C:\\Windows\\System32\\cmd.exe", commandLine: "cmd.exe /d /c \"\"C:\\Users\\u\\fnm\\pi.CMD\"\"", started: 120 },
+    { pid: 25424, parent: 25200, path: node, commandLine: pi, started: 130 },
+  ];
+  // `start pi` from the pane's shell: a cmd.exe with a console host of its own, and the pi it runs
+  const window: ProcessRow[] = [
+    { pid: 30000, parent: 21832, path: "C:\\Windows\\System32\\cmd.exe", commandLine: "cmd.exe /c pi.CMD", started: 200 },
+    { pid: 30001, parent: 30000, path: "C:\\Windows\\System32\\conhost.exe", commandLine: "\\??\\C:\\Windows\\system32\\conhost.exe 0x4", started: 201 },
+    { pid: 30002, parent: 30000, path: node, commandLine: pi, started: 202 },
+  ];
+  // `start node cli.js`: the pi itself holds the other console
+  const own: ProcessRow[] = [
+    { pid: 31000, parent: 21832, path: node, commandLine: pi, started: 300 },
+    { pid: 31001, parent: 31000, path: null, commandLine: "\\??\\C:\\Windows\\system32\\OpenConsole.exe 0x4", started: 301 },
+  ];
+  const info = { shell_pid: 21832, foreground_processes: [{ pid: 21832, argv: ["powershell.exe", "-NoExit"] }] };
+  const pids = async (rows: ProcessRow[]) => (await windowsPanePiProcesses(info, async () => rows))?.map((entry) => entry.pid);
+
+  expect(await pids([shell, ...pane, ...window, ...own])).toEqual([25424]);
+  // with the pane's own pi gone, neither of the others becomes the pane's
+  expect(await pids([shell, ...window, ...own])).toEqual([]);
+});
+

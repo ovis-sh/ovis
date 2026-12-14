@@ -394,11 +394,28 @@ function windowsRowArgv(row: ProcessRow): string[] {
   return row.path ? [row.path, ...argv.slice(1)] : argv;
 }
 
+const CONSOLE_HOST = /(^|[\\/])(conhost|openconsole)(\.exe)?$/i;
+
+/**
+ * The processes with a console host of their own as a child: started in a console of their own (`start pi`), which
+ * another window shows; one in the pane shares the console herdr hosts (omo.ts withOmoDescendants, live-verified).
+ */
+function ownConsoles(rows: readonly ProcessRow[]): ReadonlySet<number> {
+  const started = new Map(rows.map((row) => [row.pid, row.started]));
+  return new Set(rows.filter((row) => {
+    if (!CONSOLE_HOST.test(row.path ?? windowsArgv(row.commandLine ?? "")[0] ?? "")) return false;
+    // a host older than the process now holding its parent's number was that number's earlier owner's
+    const parentStarted = started.get(row.parent);
+    return row.started === undefined || parentStarted === undefined || row.started >= parentStarted;
+  }).map((row) => row.parent));
+}
+
 /**
  * On Windows, herdr and herdr-core can name the shell, `cmd.exe /c pi.cmd`, or `herdr-core.exe __resume`
  * in `foreground_processes` (or omit argv on a direct-launched pi) while the `node.exe` running pi sits
  * at or below those roots in the process table. Returns the nearest pi process(es) at or below the pane's
- * foreground/shell roots, or null when the process table cannot be read.
+ * foreground/shell roots, or null when the process table cannot be read. A pi below a root counts only in
+ * the pane's console: neither it nor a process between the root and it has a console of its own.
  */
 export async function windowsPanePiProcesses(
   info: PiProcessInfoLike | null | undefined,
@@ -429,9 +446,17 @@ export async function windowsPanePiProcesses(
     const row = byPid.get(rootPid);
     if (row) consider(rootPid, windowsRowArgv(row));
   }
+  const parentOf = new Map(rows.map((row) => [row.pid, row.parent]));
+  const consoles = ownConsoles(rows);
+  const inPaneConsole = (pid: number, root: number): boolean => {
+    for (let at: number | undefined = pid, steps = 0; at !== root; at = parentOf.get(at), steps++) {
+      if (at === undefined || steps > rows.length || consoles.has(at)) return false;
+    }
+    return true;
+  };
   for (const rootPid of roots) {
     for (const entry of descendantProcesses(rows, rootPid)) {
-      consider(entry.pid, entry.argv);
+      if (inPaneConsole(entry.pid, rootPid)) consider(entry.pid, entry.argv);
     }
   }
   return nearestPiProcesses(rows, candidates);
