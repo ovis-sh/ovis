@@ -23,10 +23,12 @@ import { canScanQr } from "./RelayAddPc.tsx";
 import { SheepMascot } from "./SheepMascot.tsx";
 import { endPairCodeComposition, typePairCode } from "../lib/pairCodeInput.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
+import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
+import { useFocusTrap } from "../lib/useFocusTrap.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { codeFailureText, type TypedCodeFailure } from "./codeFailureText.ts";
 import { EnrollmentStatus } from "./EnrollmentStatus.tsx";
-import { UiDialog, UiDialogBody, UiDialogFooter, UiDialogHeader, UiDialogTitle } from "./ui/Dialog.tsx";
+import { UiDialog, UiDialogBody, UiDialogFooter, UiDialogTitle } from "./ui/Dialog.tsx";
 
 const TITLE_CLASS = "relay-shell-title m-0 mb-2 text-lg leading-[var(--lh-tight)] font-semibold tracking-[var(--tracking-tight)] wrap-anywhere text-text-strong";
 const COPY_CLASS = "relay-shell-copy m-0 text-md leading-[var(--lh-base)] text-text-dim text-pretty";
@@ -490,12 +492,21 @@ export function PairQrDialog({ state, onCodeStart, onCodeSubmit, onCodeMatch, on
 
 /** A completed pairing owns its transport until Open PC or Cancel, including in continued scope. */
 export function ReadyCheckpoint({ open, cancel, state, retry }: { readonly open: () => void; readonly cancel: () => void; readonly state?: Extract<RelayShellState, { kind: "ready" }>; readonly retry?: () => void }) {
-  const t = useT(), title = useId();
+  const t = useT(), title = useId(), surface = useFocusTrap<HTMLDivElement>(true);
+  const latestCancel = useRef(cancel); latestCancel.current = cancel;
+  usePhoneSheetBack(() => { latestCancel.current(); });
+  useEffect(() => {
+    const escape = (event: KeyboardEvent): void => { if (event.key === "Escape") { event.preventDefault(); cancel(); } };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [cancel]);
   return (
-    <UiDialog open onClose={cancel} className={SHEET_CLASS} aria-labelledby={title} tabIndex={-1} data-add-pc-phase="ready">
-      <UiDialogHeader><UiDialogTitle id={title} role="status">{t("Ready")}</UiDialogTitle></UiDialogHeader>
-      {state && <UiDialogBody><p className={COPY_CLASS}>{t("{name} is ready to open on this device.", { name: state.name ?? t("this PC") })}</p><EnrollmentStatus state={state.enrollment} {...(retry ? { retry } : {})} /></UiDialogBody>}
-      <UiDialogFooter><button type="button" className="btn" onClick={cancel}>{t("Cancel")}</button><button type="button" className="btn btn-primary" onClick={open}>{t("Open PC")}</button></UiDialogFooter>
-    </UiDialog>
+    <div className="modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) cancel(); }}>
+      <div ref={surface} className={`modal ${SHEET_CLASS}`} role="dialog" aria-modal="true" aria-labelledby={title} tabIndex={-1} data-add-pc-phase="ready">
+        <header className="modal-header"><h2 id={title} className="modal-title" role="status">{t("Ready")}</h2></header>
+        {state && <div className="modal-body"><p className={COPY_CLASS}>{t("{name} is ready to open on this device.", { name: state.name ?? t("this PC") })}</p><EnrollmentStatus state={state.enrollment} {...(retry ? { retry } : {})} /></div>}
+        <footer className="modal-footer"><button type="button" className="btn" onClick={cancel}>{t("Cancel")}</button><button type="button" className="btn btn-primary" onClick={open}>{t("Open PC")}</button></footer>
+      </div>
+    </div>
   );
 }

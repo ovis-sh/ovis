@@ -409,7 +409,11 @@ describe("the Add-a-PC sheet", () => {
     await escape();
     expect(calls).toMatchObject({ closes: 2, cancels: 1 });
     const scrim = one(".modal-scrim");
-    await act(async () => { Reflect.apply(scrim.dispatchEvent, scrim, [new page.window.PointerEvent("pointerdown", { bubbles: true })]); });
+    await act(async () => {
+      scrim.dispatchEvent(new window.PointerEvent("pointerdown", { button: 0, pointerType: "mouse", bubbles: true, cancelable: true }));
+      scrim.dispatchEvent(new window.MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }));
+      scrim.dispatchEvent(new window.MouseEvent("click", { button: 0, bubbles: true, cancelable: true }));
+    });
     expect(calls).toMatchObject({ closes: 3, cancels: 2 });
     expect(restored).toBe(0);
     await page.render(null);

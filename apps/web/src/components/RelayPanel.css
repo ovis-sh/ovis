@@ -7,6 +7,30 @@
   overflow-wrap: anywhere;
 }
 
+.relay-pairing {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.relay-pairing-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.relay-pairing-text .phone-actions {
+  margin-top: var(--space-2);
+}
+
+@media (max-width: 640px) {
+  .relay-pairing {
+    flex-direction: column;
+  }
+}
+
 .relay-pairing-id {
   margin-top: var(--space-3);
 }

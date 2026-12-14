@@ -357,9 +357,9 @@ export function RelayPairing({ phone = false, compact = false, qrOnly = false, o
     </div>
   );
   return (
-    <div className="settings-item relay-pairing flex-row items-start gap-4 [@media(max-width:640px)]:flex-col" role="status">
+    <div className="settings-item relay-pairing" role="status">
       {offer !== null && <QrCode value={offer.url} label={t("QR code that pairs a phone through the relay")} />}
-      <div className="relay-pairing-text flex min-w-0 flex-auto flex-col gap-1 [&_.phone-actions]:mt-2">
+      <div className="relay-pairing-text">
         <p className="settings-label">{t("Scan it with the phone's camera")}</p>
         <p className="settings-description">
           {t("It opens Ovis on the phone and pairs it with this PC.")}{" "}
