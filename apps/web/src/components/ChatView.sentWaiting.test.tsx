@@ -176,3 +176,16 @@ test.each([true, false])("native thinking shows elapsed in its status only witho
   if (withWork) expect(footer.textContent).toBe("Thinking…");
   else expect(footer.textContent).toMatch(/Thinking…· [1-9]\d*s/);
 });
+
+test("the live footer uses a corrected transcript timestamp", async () => {
+  answer = { source: "claude-transcript", activity: "thinking", turns: [{ role: "assistant", ts: new Date(Date.now() - 5_000).toISOString(), parts: [{ kind: "text", text: "A partial answer" }] }] };
+  const render = await mountBackgroundChat("corrected-elapsed", "claude", { agentStatus: "working" });
+  const footer = () => page.one(".chat-virtual-footer .chat-activity-line").textContent;
+  expect(footer()).toMatch(/Thinking…· [1-9]s/);
+
+  answer = { ...answer, turns: [{ ...answer.turns[0]!, ts: new Date(Date.now() - 120_000).toISOString() }] };
+  const read = Promise.withResolvers<void>();
+  await render({ agentStatus: "working", refreshKey: 1, onMetadata: () => read.resolve() });
+  await act(async () => { await within(read.promise, 5_000, "the corrected conversation read"); });
+  expect(footer()).toMatch(/Thinking…· 2m/);
+});
