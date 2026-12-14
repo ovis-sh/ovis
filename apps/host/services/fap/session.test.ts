@@ -115,6 +115,31 @@ describe("an agent link socket session", () => {
     expect(calls).toEqual([{ op: "thread_list", params: {} }]);
   });
 
+  it("answers a write whose link threw as may-have-run, and a read as link_lost", async () => {
+    const base = memoryLink();
+    const throwing = {
+      ...base,
+      link: {
+        ...base.link,
+        async call(op: string, params: Json): Promise<Result> {
+          base.calls.push({ op, params });
+          throw new Error("link broke after the write went out");
+        },
+      },
+    };
+    const { session, next, calls } = await greeted(throwing);
+    session.message(frame({ jsonrpc: "2.0", id: 2, method: "call", params: { op: "thread_send", params: { thread: "t", message: "hi" } } }));
+    expect(await next()).toMatchObject({
+      id: 2,
+      result: { kind: "error", error: { code: "device_unavailable", details: { reason: "delivery_unknown", prior_effect: true, link: { phase: "unanswered" } } } },
+    });
+    session.message(frame({ jsonrpc: "2.0", id: 3, method: "call", params: { op: "thread_list", params: {} } }));
+    const read = await next();
+    expect(read).toMatchObject({ id: 3, result: { kind: "error", error: { details: { reason: "link_lost" } } } });
+    expect(JSON.stringify(read)).not.toContain("prior_effect");
+    expect(calls.map((call) => call.op)).toEqual(["thread_send", "thread_list"]);
+  });
+
   it("closes 1002 on a frame before hello, a second hello, an id that does not increase, an extra key, close, or a binary message", async () => {
     const broken: (string | Buffer)[][] = [
       [frame({ jsonrpc: "2.0", id: 1, method: "call", params: { op: "thread_list", params: {} } })],

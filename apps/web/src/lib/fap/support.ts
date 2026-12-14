@@ -56,16 +56,47 @@ export function linkSupport(
   };
 }
 
+interface SharedTransportSupport {
+  readonly handle: LinkSupportHandle;
+  setTerminalConnected(next: () => boolean): void;
+}
+
+const sharedSupportByTransport = new WeakMap<Transport, SharedTransportSupport>();
+
 /**
- * Builds a `LinkSupportHandle` wired directly to the browser page's `Transport` (native or relay),
- * probing `/ws/fap` without leaking socket paths outside `lib/fap/`.
+ * Returns the shared `LinkSupportHandle` for a page's `Transport` (native or relay), probing `/ws/fap`
+ * without leaking socket paths outside `lib/fap/`. Sharing one handle per `Transport` ensures closing and
+ * reopening `FapThreadView` or switching between directory and thread views reuses cached `not_offered`
+ * results per `bootId` without re-probing an older host.
  */
 export function transportLinkSupport(
   transport: Transport,
   terminalConnected: () => boolean,
   options?: CreateFapLinkOptions,
 ): LinkSupportHandle {
-  return linkSupport(
+  if (options !== undefined) {
+    return linkSupport(
+      (path) => transport.openSocket(path),
+      async (signal) => {
+        const response = await transport.fetch("/ws/fap", {
+          method: "GET",
+          ...(signal instanceof AbortSignal ? { signal } : {}),
+        });
+        return response.status;
+      },
+      terminalConnected,
+      options,
+    );
+  }
+
+  const existing = sharedSupportByTransport.get(transport);
+  if (existing !== undefined) {
+    existing.setTerminalConnected(terminalConnected);
+    return existing.handle;
+  }
+
+  let getTerminalConnected = terminalConnected;
+  const handle = linkSupport(
     (path) => transport.openSocket(path),
     async (signal) => {
       const response = await transport.fetch("/ws/fap", {
@@ -74,7 +105,25 @@ export function transportLinkSupport(
       });
       return response.status;
     },
-    terminalConnected,
-    options,
+    () => getTerminalConnected(),
   );
+  sharedSupportByTransport.set(transport, {
+    handle,
+    setTerminalConnected(next) {
+      getTerminalConnected = next;
+    },
+  });
+  return handle;
+}
+
+/** Resets the shared `transportLinkSupport` entry for a `Transport` (intended for tests and manual resets). */
+export function resetTransportLinkSupport(transport: Transport, bootId?: string): void {
+  const existing = sharedSupportByTransport.get(transport);
+  if (existing === undefined) return;
+  if (bootId !== undefined) {
+    existing.handle.reset(bootId);
+  } else {
+    existing.handle.reset();
+    sharedSupportByTransport.delete(transport);
+  }
 }

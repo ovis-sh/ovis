@@ -25,6 +25,7 @@ it.each(["socket success", "socket failure", "session success", "session failure
   const mocks = [
     spyOn(SshConnection.prototype, "start").mockImplementation(async function(this: SshConnection) { firstSsh ??= this; }),
     spyOn(SshConnection.prototype, "close").mockImplementation(function(this: SshConnection) { if (this === firstSsh) oldClosed = true; }),
+    spyOn(posixHost, "legacyDescriptors").mockResolvedValue([]),
     spyOn(posixHost, "inspect").mockImplementation(async (_ssh, _session, selected) => {
       if (selected === b.herdr_socket) { reached.resolve(); await release.promise; }
       if (selected === b.herdr_socket && outcome.endsWith("failure")) throw new Error("B refused connection");
@@ -93,6 +94,7 @@ it.each(["manual", "catalog socket", "catalog new", "manual default", "catalog d
   const mocks = [
     spyOn(SshConnection.prototype, "start").mockResolvedValue(undefined),
     spyOn(SshConnection.prototype, "close").mockImplementation(() => {}),
+    spyOn(posixHost, "legacyDescriptors").mockResolvedValue([]),
     spyOn(posixHost, "inspect").mockImplementation(async (_ssh, session, selected) => ({ platform: "linux-x64", home: "/home/fixture", herdrPath: "/fixture/herdr", expectedSocket: selected ?? (kind === "catalog new" ? socket : own()), defaultSocket: own(session), bundleReady: true, bundleOlder: false, descriptors: selected || started || bridged ? [descriptor] : [], runtimeDir: "/runtime", registryDir: "/registry" })),
     spyOn(posixHost, "herdrVersion").mockResolvedValue("herdr 0.9.3"),
     spyOn(posixHost, "installBundle").mockResolvedValue(undefined),
@@ -177,6 +179,7 @@ it.each([true, false])("puts a startup the PC stopped on the card as a choice, a
   const mocks = [
     spyOn(SshConnection.prototype, "start").mockResolvedValue(undefined),
     spyOn(SshConnection.prototype, "close").mockImplementation(() => {}),
+    spyOn(posixHost, "legacyDescriptors").mockResolvedValue([]),
     spyOn(posixHost, "inspect").mockImplementation(async () => ({ platform: "linux-x64", home: "/home/fixture", herdrPath: "", expectedSocket: socket, bundleReady: true, bundleOlder: false, descriptors: [], runtimeDir: "/runtime", registryDir: "/registry" })),
     spyOn(posixHost, "installBundle").mockResolvedValue(undefined),
     spyOn(posixHost, "start").mockImplementation(async () => { starts++; }),
@@ -213,6 +216,7 @@ it.each(["refused", "gone", "usable"] as const)("reuses a live bridge for a chos
   const mocks = [
     spyOn(SshConnection.prototype, "start").mockResolvedValue(undefined),
     spyOn(SshConnection.prototype, "close").mockImplementation(() => {}),
+    spyOn(posixHost, "legacyDescriptors").mockResolvedValue([]),
     spyOn(posixHost, "inspect").mockImplementation(async () => ({ platform: "linux-x64", home: "/home/fixture", herdrPath: "", expectedSocket: socket, bundleReady: true, bundleOlder: false, descriptors: [descriptor], runtimeDir: "/runtime", registryDir: "/registry" })),
     spyOn(posixHost, "installBundle").mockResolvedValue(undefined),
     spyOn(posixHost, "start").mockImplementation(async () => { starts++; }),

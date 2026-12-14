@@ -1,4 +1,7 @@
-export type SurfaceCategory = "machines" | "agents" | "terminals" | "workspaces" | "files" | "usage";
+import { SESSION_HISTORY_AGENTS } from "../protocol/session-history.ts";
+import { DEFAULT_MAX_FILE_READ_BYTES } from "./files.ts";
+
+export type SurfaceCategory = "machines" | "sessions" | "agents" | "terminals" | "workspaces" | "files" | "usage";
 export type SurfaceAccess = "read" | "write";
 
 export interface JsonSchemaObject {
@@ -20,6 +23,30 @@ export interface OvisSurfaceEntry {
 
 const MACHINE_ID_PROP = {
   machineId: { type: "string", description: "Target machine id (defaults to local)." },
+} as const;
+
+const SESSION_PANE_SCHEMA = {
+  type: "object",
+  properties: {
+    ...MACHINE_ID_PROP,
+    paneId: { type: "string", minLength: 1, description: "Agent pane id from sessions.list." },
+  },
+  required: ["paneId"],
+  additionalProperties: false,
+} as const;
+
+const MODEL_BINDING = { type: "string", minLength: 1, description: "Binding returned by sessions.model for the displayed choices." };
+
+const SESSION_HISTORY_SCHEMA = {
+  type: "object",
+  properties: {
+    ...MACHINE_ID_PROP,
+    workspaceId: { type: "string", minLength: 1 },
+    agent: { type: "string", enum: SESSION_HISTORY_AGENTS },
+    paneId: { type: "string", minLength: 1, description: "Source pane for the agent's session store." },
+  },
+  required: ["workspaceId", "agent"],
+  additionalProperties: false,
 } as const;
 
 const AGENT_LAUNCH_SCHEMA = {
@@ -52,6 +79,151 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
         compact: { type: "boolean", description: "Request compact agent fields in the machine roster." },
       },
       additionalProperties: false,
+    },
+  },
+
+  {
+    name: "sessions.list",
+    category: "sessions",
+    access: "read",
+    readOnly: true,
+    description: "List native agent sessions in Ovis panes.",
+    inputSchema: { type: "object", properties: MACHINE_ID_PROP, additionalProperties: false },
+  },
+  {
+    name: "sessions.read",
+    category: "sessions",
+    access: "read",
+    readOnly: true,
+    description: "Read a page of conversation turns from an agent pane.",
+    inputSchema: {
+      ...SESSION_PANE_SCHEMA,
+      properties: {
+        ...SESSION_PANE_SCHEMA.properties,
+        prompts: { type: "integer", minimum: 1, maximum: 50 },
+        before: { type: "string", description: "Read the page before this cursor." },
+        since: { type: "string", description: "Stop at this cursor when reading older turns." },
+        from: { type: "string", description: "Poll for turns starting at this cursor." },
+      },
+    },
+  },
+  {
+    name: "sessions.prompt",
+    category: "sessions",
+    access: "read",
+    readOnly: false,
+    description: "Read the current question or approval card, including its prompt id.",
+    inputSchema: SESSION_PANE_SCHEMA,
+  },
+  {
+    name: "sessions.answer",
+    category: "sessions",
+    access: "write",
+    description: "Submit one answer to the displayed prompt. The host refuses a changed prompt.",
+    inputSchema: {
+      ...SESSION_PANE_SCHEMA,
+      required: ["paneId", "answer"],
+      properties: {
+        ...SESSION_PANE_SCHEMA.properties,
+        answer: {
+          type: "object",
+          required: ["prompt_id"],
+          additionalProperties: false,
+          properties: {
+            prompt_id: { type: "string", minLength: 1 },
+            option_index: { type: "integer", minimum: 0 },
+            option_indices: { type: "array", items: { type: "integer", minimum: 0 } },
+            custom_text: { type: "string" },
+            step_back: { type: "boolean" },
+            step_next: { type: "boolean" },
+            step_index: { type: "integer", minimum: 0 },
+            draft: {
+              type: "object", required: ["option_indices", "custom_text"], additionalProperties: false,
+              properties: { option_indices: { type: "array", items: { type: "integer", minimum: 0 } }, custom_text: { type: "string" } },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: "sessions.commands",
+    category: "sessions",
+    access: "read",
+    readOnly: false,
+    description: "List the agent's slash commands, including project and user commands.",
+    inputSchema: SESSION_PANE_SCHEMA,
+  },
+  {
+    name: "sessions.model",
+    category: "sessions",
+    access: "read",
+    readOnly: false,
+    description: "Get the pane's current model, reasoning effort and available choices. This can start a model query process.",
+    inputSchema: SESSION_PANE_SCHEMA,
+  },
+  {
+    name: "sessions.set_model",
+    category: "sessions",
+    access: "write",
+    description: "Select a model offered by sessions.model.",
+    inputSchema: {
+      ...SESSION_PANE_SCHEMA,
+      properties: { ...SESSION_PANE_SCHEMA.properties, binding: MODEL_BINDING, model: { type: "string", minLength: 1 } },
+      required: ["paneId", "model"],
+    },
+  },
+  {
+    name: "sessions.set_reasoning",
+    category: "sessions",
+    access: "write",
+    description: "Select a reasoning effort offered by sessions.model.",
+    inputSchema: {
+      ...SESSION_PANE_SCHEMA,
+      properties: { ...SESSION_PANE_SCHEMA.properties, binding: MODEL_BINDING, effort: { type: "string", minLength: 1 } },
+      required: ["paneId", "effort"],
+    },
+  },
+  {
+    name: "sessions.send",
+    category: "sessions",
+    access: "write",
+    description: "Submit a message immediately to the agent in an Ovis pane.",
+    inputSchema: {
+      ...SESSION_PANE_SCHEMA,
+      properties: {
+        ...SESSION_PANE_SCHEMA.properties,
+        message: { type: "string", minLength: 1 },
+        target: {
+          type: "object", description: "Target from sessions.list. Refuse if the pane has changed.",
+          properties: { machineId: { type: "string" }, paneId: { type: "string" }, binding: { type: "string", minLength: 1 } },
+          required: ["machineId", "paneId", "binding"], additionalProperties: false,
+        },
+      },
+      required: ["paneId", "message"],
+    },
+  },
+  {
+    name: "sessions.history",
+    category: "sessions",
+    access: "read",
+    readOnly: false,
+    description: "List earlier sessions for an agent in a workspace's folder.",
+    inputSchema: SESSION_HISTORY_SCHEMA,
+  },
+  {
+    name: "sessions.resume",
+    category: "sessions",
+    access: "write",
+    description: "Resume an earlier session from sessions.history. For Claude, also pass its source paneId and storeKey.",
+    inputSchema: {
+      ...SESSION_HISTORY_SCHEMA,
+      properties: {
+        ...SESSION_HISTORY_SCHEMA.properties,
+        sessionId: { type: "string", minLength: 1, description: "The session id from sessions.history." },
+        storeKey: { type: "string", minLength: 1, description: "The store_key from the listed session's resume.source." },
+      },
+      required: ["workspaceId", "agent", "sessionId"],
     },
   },
 
@@ -696,6 +868,63 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
   },
 
   // files.*
+  {
+    name: "files.stat",
+    category: "files",
+    access: "read",
+    readOnly: false,
+    description: "Inspect metadata for a host file via /api/fs/stat.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        path: { type: "string", description: "Absolute path or pane-relative file path." },
+        paneId: { type: "string", description: "Optional pane id used to resolve relative paths." },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "files.read",
+    category: "files",
+    access: "read",
+    readOnly: false,
+    description: "Read a host file via /api/fs/file with bounded size and UTF-8 or base64 encoding.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        path: { type: "string", description: "Absolute path or pane-relative file path." },
+        paneId: { type: "string", description: "Optional pane id used to resolve relative paths." },
+        maxBytes: {
+          type: "integer",
+          minimum: 1,
+          maximum: DEFAULT_MAX_FILE_READ_BYTES,
+          description: `Maximum bytes to read (default and ceiling: ${DEFAULT_MAX_FILE_READ_BYTES}).`,
+        },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "files.text",
+    category: "files",
+    access: "read",
+    readOnly: false,
+    description: "Read an editable UTF-8 text file within a pane folder via /api/fs/text.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string", description: "Pane id whose folder bounds editable text reads." },
+        path: { type: "string", description: "File path inside the pane folder." },
+      },
+      required: ["paneId", "path"],
+      additionalProperties: false,
+    },
+  },
   {
     name: "files.search_conversation",
     category: "files",

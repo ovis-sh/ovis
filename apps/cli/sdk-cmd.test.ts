@@ -17,6 +17,8 @@ const EXPECTED_PASSIVE_READ_ONLY_TOOLS = [
   "agents.read",
   "files.search_conversation",
   "machines.list",
+  "sessions.list",
+  "sessions.read",
   "terminals.list",
   "terminals.read",
   "workspaces.list",
@@ -186,6 +188,10 @@ describe("ovis sdk CLI", () => {
     expect(allJson.code).toBe(0);
     const parsedAll = JSON.parse(allJson.stdout) as Array<{ name: string; access: string }>;
     expect(parsedAll.length).toBe(OVIS_SDK_SURFACE.length);
+    for (const name of ["files.stat", "files.read", "files.text", "sessions.prompt", "sessions.answer"]) {
+      expect(parsedAll.some((entry) => entry.name === name)).toBe(true);
+    }
+    expect(parsedAll.some((entry) => entry.name === "files.diff")).toBe(false);
 
     const readJson = await runCaptured(["list", "--read-only", "--json"]);
     expect(readJson.code).toBe(0);
@@ -201,6 +207,8 @@ describe("ovis sdk CLI", () => {
     expect(table.stdout).not.toContain("terminals.send");
     expect(table.stdout).not.toContain("usage.quotas");
     expect(table.stdout).not.toContain("files.read");
+    expect(table.stdout).not.toContain("files.stat");
+    expect(table.stdout).not.toContain("files.text");
   });
 
   it("describes an existing tool and reports structured OvisError for unknown tools", async () => {
@@ -217,6 +225,20 @@ describe("ovis sdk CLI", () => {
     const descWithheld = await runCaptured(["describe", "usage.quotas"]);
     expect(descWithheld.code).toBe(0);
     expect(descWithheld.stdout).toContain("Read-only:   false");
+
+    const descFileRead = await runCaptured(["describe", "files.read"]);
+    expect(descFileRead.code).toBe(0);
+    expect(descFileRead.stdout).toContain("Name:        files.read");
+    expect(descFileRead.stdout).toContain("Read-only:   false");
+    expect(descFileRead.stdout).toContain('"maxBytes"');
+
+    const descFileStat = await runCaptured(["describe", "files.stat"]);
+    expect(descFileStat.code).toBe(0);
+    expect(descFileStat.stdout).toContain("Read-only:   false");
+
+    const descFileText = await runCaptured(["describe", "files.text"]);
+    expect(descFileText.code).toBe(0);
+    expect(descFileText.stdout).toContain("Read-only:   false");
 
     const descJson = await runCaptured(["describe", "terminals.send", "--json"]);
     expect(descJson.code).toBe(0);
@@ -266,7 +288,7 @@ describe("ovis sdk CLI", () => {
     expect(closed).toBe(1);
     expect(captured.auth).toBe("Bearer secret-123");
     expect(captured.url).toContain("http://127.0.0.1:4190/api/machines");
-    expect(captured.url).toContain("compact=1");
+    expect(new URL(captured.url).searchParams.get("compact_agents")).toBe("1");
     expect(captured.url).toContain("verify_source_boot=pc-1");
     expect(JSON.parse(readResult.stdout)).toEqual({ machines: [{ id: "local", name: "dev-box" }] });
 
@@ -287,6 +309,47 @@ describe("ovis sdk CLI", () => {
     expect(captured.auth).toBe("Device dev-tok-9");
     expect(captured.url).toContain("/api/pane/input");
     expect(JSON.parse(captured.body)).toEqual({ pane_id: "w1:p1", text: "ls -la" });
+  });
+
+  it("reads a remote native session page with CLI flags in read-only mode", async () => {
+    const page = { source: "codex-transcript", turns: [], cursor: "older" };
+    const requests: URL[] = [];
+    const createClient = makeFakeFetchClient((url) => {
+      requests.push(new URL(url));
+      return Response.json(page);
+    });
+    const read = await runCaptured([
+      "call", "sessions.read", "--read-only", "--machine-id", "pc2", "--pane-id", "w1:p2",
+      "--prompts", "3", "--before", "page+2", "--since", "page+1",
+    ], { createClient });
+    expect(read.code).toBe(0);
+    expect(JSON.parse(read.stdout)).toEqual(page);
+    expect(requests.map((url) => url.pathname)).toEqual(["/api/machines/pc2/pane/conversation"]);
+    expect(Object.fromEntries(requests[0]!.searchParams)).toEqual({
+      pane_id: "w1:p2", prompts: "3", before: "page+2", since: "page+1",
+    });
+  });
+
+  it("passes prompt answers and model bindings to the selected PC and refuses a stale send locally", async () => {
+    const requests: unknown[] = [];
+    const createClient = makeFakeFetchClient((url, init) => {
+      requests.push({ path: new URL(url).pathname, method: init?.method, body: JSON.parse(typeof init?.body === "string" ? init.body : "") });
+      return Response.json({ ok: true });
+    });
+    const pane = ["--machine-id", "pc2", "--pane-id", "w1:p2"];
+    const answer = { prompt_id: "card", option_index: 1 };
+    const reply = await runCaptured(["call", "sessions.answer", ...pane, "--answer", JSON.stringify(answer)], { createClient });
+    expect(reply.code).toBe(0);
+    expect(JSON.parse(reply.stdout)).toEqual({ ok: true });
+    const model = await runCaptured(["call", "sessions.set_model", ...pane, "--model", "small", "--binding", "choice"], { createClient });
+    expect(model.code).toBe(0);
+    const target = { machineId: "pc1", paneId: "w1:p2", binding: "selection" };
+    const stale = await runCaptured(["call", "sessions.send", ...pane, "--message", "hi", "--target", JSON.stringify(target)], { createClient });
+    expect(JSON.parse(stale.stderr)).toMatchObject({ error: { code: "pending_target_changed" } });
+    expect(requests).toEqual([
+      { path: "/api/machines/pc2/pane/prompt/answer", method: "POST", body: { pane_id: "w1:p2", ...answer } },
+      { path: "/api/machines/pc2/pane/model", method: "POST", body: { pane_id: "w1:p2", model: "small", binding: "choice" } },
+    ]);
   });
 
   it("coerces integer and array flags and rejects invalid arguments", async () => {
@@ -342,6 +405,15 @@ describe("ovis sdk CLI", () => {
     const err = JSON.parse(blocked.stderr) as { error: { kind: string; code: string } };
     expect(err.error.kind).toBe("forbidden");
     expect(err.error.code).toBe("read_only");
+
+    const fileReadBlocked = await runCaptured(
+      ["call", "files.read", "--path", "/repo/a.ts", "--read-only"],
+      { createClient },
+    );
+    expect(fileReadBlocked.code).toBe(1);
+    expect(fetched).toBe(0);
+    expect(closed).toBe(2);
+    expect(JSON.parse(fileReadBlocked.stderr)).toMatchObject({ error: { kind: "forbidden", code: "read_only" } });
   });
 
   it("rejects flag swallowing, conflicting --read-only switches, prototype pollution, and secret leaks in errors", async () => {

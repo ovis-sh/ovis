@@ -56,6 +56,17 @@ export function bridgeUnreachable(descriptor: BridgeDescriptor, error: unknown):
  * A path the PC's bridge registrations are read from that is a link, or that another account could write (remote-host.ts):
  * nothing there is trusted, no token goes to the bridge it names and no fallback is taken.
  */
+/**
+ * The home folder above ~/.ovis/bridges that another account could change (group or world write, or not this account's
+ * or root's): nothing under it is trusted, no token goes to a bridge it names and no fallback is taken (remote-host.ts).
+ */
+export const homeUnsafe = (path: string): string => `This PC's home folder ${path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.`;
+export class HomeUnsafe extends Error {
+  constructor(path: string) { super(homeUnsafe(path)); }
+}
+export class RegistryUnsafe extends Error {
+  constructor(path: string) { super(registryUnsafe(path)); }
+}
 export const registryUnsafe = (path: string): string => `This PC's bridge registration at ${path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on ${path}: owned by you, not writable by group or others, and not a link.`;
 
 export const BRIDGE_PORT_TAKEN = "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.";
@@ -67,6 +78,12 @@ export class BridgePortTaken extends Error {
  * a PC whose bridge advertised the protected channel before (bridge-pins.ts) and whose registration now names none: a
  * forged registration or a rolled-back bridge, never reached without the channel (bridge-proof.ts bridgeTransport)
  */
+/**
+ * A registration read only from the folder older releases used that names a protected channel: the old folder is the
+ * fallback for bridges too old for the channel, so one offering it there was not written by such a bridge. Refused, its
+ * token never sent.
+ */
+export const BRIDGE_LEGACY_CHANNEL = "This PC's bridge registration in the folder older releases used offers a protected connection, which only Ovis's own folder may do, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.";
 export const BRIDGE_CHANNEL_GONE = "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.";
 
 /**

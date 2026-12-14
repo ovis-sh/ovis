@@ -11,14 +11,26 @@
  *
  * Guesses come in epochs (the idea Mosh published). A new epoch's guesses are kept but not drawn until its first guess
  * is seen echoed: output received after that key went out, from the pane's current stream and not a replay, shows its
- * character in its cell and moves the cursor past it. Nothing is drawn while output that arrived is not parsed yet, while
- * another viewer may be typing (another device on the pane, input this page did not type), and a terminal reset or such
- * input ends the epoch. A guess the screen contradicts (a cell the cursor passed that shows anything else, a blank included) or one
- * older than four echo round trips ends the epoch in the frame that shows it; a drawn epoch that ends so stops all
+ * character in its cell and moves the cursor past it. Nothing is drawn while output that arrived is not parsed yet, and
+ * a terminal reset ends the epoch.
+ *
+ * Where the PC grants the pane's typing lease (typingLease.ts) end to end, an epoch begins only with a key sent while
+ * this page holds it, and its guesses are drawn only while the lease holds, checked at each frame: the PC then holds
+ * every other Ovis writer's bytes until the guesses were erased (or the permission surely ran out). The lease is kept
+ * while a key's echo is still due, and asked for when a prompt the line editor was seen echoing at shows again, so the
+ * first key there already holds it (leaseWant.ts). Where it does not (an
+ * older PC, or a forwarding PC on the way that does not vouch for it), nothing is drawn while another viewer may be
+ * typing (another device on the pane, input this page did not type), and such input ends the epoch.
+ *
+ * A guess the screen contradicts (a cell the cursor passed that shows anything else, a blank included, or a settled
+ * cursor somewhere else) or one older than four echo round trips ends the epoch in the frame that shows it; a drawn epoch that ends so stops all
  * guessing until the next prompt, the line editor having stopped and started again. Only printable ASCII, Backspace,
- * raw Left and Right, and Home and End are guessed; any other key, a paste, or output that leaves the row ends the epoch.
+ * raw Left and Right, and Home and End are guessed; any other key, a paste, or output that leaves the row ends the epoch,
+ * and so does a key typed while output that arrived is not parsed yet: its edit would rest on a screen older than the pane's.
  */
 import type { ReadTimers } from "../secretScreen.ts";
+import type { LeaseWant } from "./leaseDemand.ts";
+import { TerminalWant } from "./leaseWant.ts";
 
 export type PredictiveEcho = "auto" | "always" | "off";
 export const PREDICTIVE_ECHO_CHOICES: readonly PredictiveEcho[] = ["auto", "always", "off"];
@@ -42,22 +54,47 @@ export interface PredictScreen {
   received(): number;
   /** the highest receive number whose frame is parsed: behind received(), the screen is older than what arrived */
   parsed(): number;
-  /** a count that moves when the pane's screen or its typists change: a terminal reset, input this page did not type,
-   *  another client sizing it */
+  /** a count that moves when the pane's screen is a new one: a terminal reset */
   lifetime(): number;
-  /** another device may be typing into the pane (it watches it, sizes it, or sent input this page did not type): nothing is drawn */
+  /** without a lease: another device may be typing into the pane (it watches it, sizes it, or sent input this page did not type) */
   shared(): boolean;
+  /** without a lease: a count that moves when another client sized the pane, who may type into it */
+  typists(): number;
+  /** a count that moves when this page sent the pane input that was not its typing (an input row's Enter, the composer):
+   *  the PC takes it as this connection's own, so no lease holds it back, and it ends a line with or without one */
+  untyped(): number;
+  /** the pane's typing lease where the PC grants it end to end; null where it does not */
+  lease(): PredictLease | null;
   /** the receive number of the last live frame that turned bracketed paste on: a prompt the line editor drew anew */
   lineEditorStarted(): number;
+  /** the terminal has the keyboard's focus: a prompt it shows may ask for the lease ahead of the first key */
+  focused(): boolean;
   mode(): PredictiveEcho;
   requestFrame(): void;
+}
+
+/**
+ * The permission to draw guesses (typingLease.ts): whether it holds now; a terminal's key that asks for it or renews it,
+ * that key's echo shown, a prompt that asks for it ahead of the first key; and a terminal that may have stopped
+ * qualifying (leaseDemand.ts).
+ */
+export interface PredictLease {
+  held(): boolean;
+  typing(by: LeaseWant, asks: boolean): void;
+  echoed(by: LeaseWant): void;
+  prompted(by: LeaseWant): void;
+  recheck(): void;
 }
 
 /** why guesses are drawn or not, for Settings: `active` draws them once a line is confirmed */
 export type PredictStatus = "active" | "off" | "viewer" | "editor" | "fast";
 
-export interface PredictedCell { readonly x: number; readonly text: string }
-/** what a frame draws over the screen: guessed cells by row, and the cursor where the guesses leave it, if elsewhere */
+/**
+ * a cell drawn over the screen: `wide` takes the column after it too; `held` is text the pty got and has yet to echo
+ * (the composition echo hold, composition.ts), drawn as the program's own text: never marked as a guess, never inverse
+ */
+export interface PredictedCell { readonly x: number; readonly text: string; readonly wide?: true; readonly held?: true }
+/** what a frame draws over the screen: guessed and held cells by row, and the cursor where they leave it, if elsewhere */
 export interface PredictionPatch {
   readonly rows: ReadonlyMap<number, readonly PredictedCell[]>;
   readonly cursor: { readonly x: number; readonly y: number } | null;
@@ -113,6 +150,10 @@ interface Epoch {
   /** the line editor's stops and the pane's lifetime when the epoch began: either moving ends it */
   readonly editorEnds: number;
   readonly lifetime: number;
+  /** begun under the lease (its first key sent while held), or under the sole-viewer gates, counting `typists` from here */
+  readonly leased: boolean;
+  readonly typists: number;
+  readonly untyped: number;
   confirmed: boolean;
   edits: number;
   /** the guessed text from the anchor to the last column, the guessed cursor in it, and where the typed text ends
@@ -146,43 +187,111 @@ export class EchoPredictor {
   private shownStatus: PredictStatus = "off";
   /** the receive number when the last epoch ended (or the pane was attached): only a prompt drawn after it starts one */
   private promptAfter = 0;
+  /** the last frame returned a guess to draw, and the last frame painted drew one */
+  private drawing = false;
+  private shown = false;
+  /** what waits for a frame painted without a guess: a revoke's ack, a lease given back (lose) */
+  private readonly afterErase: (() => void)[] = [];
+  /** this terminal's want of the pane's lease */
+  private readonly want: TerminalWant;
 
-  constructor(private readonly screen: PredictScreen, private readonly timers: ReadTimers) {}
+  constructor(private readonly screen: PredictScreen, private readonly timers: ReadTimers) {
+    this.want = new TerminalWant(screen);
+  }
 
   /** a key that left for the pane (`predictable`: plain typing entered as such, not a chord, a paste or a named key) */
   typed(data: string, predictable: boolean): void {
-    if (this.screen.mode() === "off" || !this.screen.lineEditor() || this.screen.shared()) { this.drop(); return; }
+    const lease = this.screen.lease();
+    if (this.screen.mode() === "off" || !this.screen.lineEditor() || (lease === null && this.screen.shared())) { this.drop(); return; }
     this.resume();
+    const edit = predictable ? editOf(data) : null;
     switch (this.state.kind) {
-      case "suspended": return;
+      // nothing is guessed until the line editor starts again, but the key is still a write the lease's wait follows
+      case "suspended":
+        if (lease !== null) this.want.sent(lease, edit === null, false);
+        return;
       case "idle": case "epoch": break;
     }
-    const edit = predictable ? editOf(data) : null;
-    const current = this.state.kind === "epoch" && this.state.epoch.editorEnds === this.screen.lineEditorEnds()
-      && this.state.epoch.lifetime === this.screen.lifetime() ? this.state.epoch : null;
-    // an epoch the screen or another typist made stale ends here, before a draw finds it: no replacement on the old prompt
-    if (this.state.kind === "epoch" && current === null) this.end();
-    // a screen behind what arrived is no place to start a line from
-    // and a new line starts only at a prompt drawn after the last one ended: not on the previous command's late echo
-    const fresh = this.screen.parsed() >= this.screen.received() && this.screen.lineEditorStarted() > this.promptAfter;
-    const epoch = edit === null ? null : current ?? (fresh ? this.begin() : null);
-    if (edit === null || epoch === null || !this.apply(epoch, edit)) { this.drop(); return; }
+    // a key that could be guessed asks for the lease, and any key at the prompt renews the one held; a key that goes
+    // unguessed while it is asked for leaves the line unknown, as any unguessed key does: the next starts at a new prompt.
+    // Any key is a write the lease's wait follows, and it uses up the prompt's hold, asking or not
+    if (lease !== null) this.want.sent(lease, edit === null, edit !== null || lease.held());
+    // a screen behind what arrived is no place to start a line from, nor to go on with one: output that arrived before
+    // the key (a write this page never saw) may change cells the key's edit would take as settled
+    const behind = this.screen.parsed() < this.screen.received();
+    const live = this.state.kind === "epoch" && this.live(this.state.epoch, lease) ? this.state.epoch : null;
+    const row = live === null || behind ? null : this.screen.row(live.y);
+    // the key's edit may turn settled cells into guesses, which take what the screen shows there as their originals: the
+    // line's settled cells, and the blank an insert would claim, must still be on the parsed screen as the line holds them
+    const contradicted = live !== null && row !== null && (this.contradicted(live, row, 1) || this.moved(live, this.screen.cursor()));
+    const current = behind || contradicted ? null : live;
+    // an epoch the screen, another typist or the lease made stale ends here, before a draw finds it: no replacement on the
+    // old prompt; one drawn and now contradicted stops all guessing until the next prompt, as a wrong guess does
+    if (this.state.kind === "epoch" && current === null) {
+      const shown = live !== null && live.confirmed;
+      this.end();
+      if (shown) {
+        if (contradicted) this.state = { kind: "suspended", editorEnds: this.screen.lineEditorEnds() };
+        this.screen.requestFrame();
+      }
+    }
+    // a new line starts only at a prompt drawn after the last one ended: not on the previous command's late echo
+    const fresh = !behind && this.screen.lineEditorStarted() > this.promptAfter && (lease === null || lease.held());
+    const epoch = edit === null ? null : current ?? (fresh ? this.begin(lease) : null);
+    if (edit === null || epoch === null || !this.apply(epoch, edit, row ?? this.screen.row(epoch.y))) { this.drop(); return; }
     this.screen.requestFrame();
   }
 
   /** Run as a frame is drawn, before its rows are painted: judges the guesses against the screen and returns the patch. */
   frame(): PredictionPatch {
+    const patch = this.patch();
+    this.drawing = patch !== NO_PREDICTION;
+    return patch;
+  }
+
+  /** the frame frame() last judged is painted: what waited for the guesses to be off the screen goes once they are */
+  painted(): void {
+    this.shown = this.drawing;
+    if (!this.shown) for (const then of this.afterErase.splice(0)) then();
+  }
+
+  /**
+   * The lease went (revoked, given back, run out, the page put away): every guess goes as a drop's do, and `then` (the
+   * revoke's ack, the lease given back) runs once a frame without them is painted, at once when none is on the screen.
+   */
+  lose(then?: () => void): void {
+    const asked = this.state.kind === "epoch";
+    this.drop();
+    if (then === undefined) return;
+    if (!this.shown) { then(); return; }
+    this.afterErase.push(then);
+    if (!asked) this.screen.requestFrame();
+  }
+
+  private patch(): PredictionPatch {
     const mode = this.screen.mode();
-    this.shownStatus = mode === "off" ? "off" : this.screen.shared() ? "viewer"
+    this.shownStatus = mode === "off" ? "off" : this.screen.shared() && this.screen.lease() === null ? "viewer"
       : !this.screen.lineEditor() ? "editor" : mode === "auto" && !this.autoOn ? "fast" : "active";
-    if (mode === "off") { this.end(); return NO_PREDICTION; }
+    const lease = this.screen.lease();
+    if (mode === "off") {
+      this.end();
+      // judged now, not asked for: the prompt shown with prediction off never asks once it is on
+      if (lease !== null) this.want.tend(lease, this.screen.cursor(), false, this.promptAfter);
+      return NO_PREDICTION;
+    }
     this.resume();
     const at = this.screen.cursor();
+    let patch = NO_PREDICTION;
     switch (this.state.kind) {
-      case "idle": case "suspended": return NO_PREDICTION;
+      case "idle": case "suspended": break;
       // scrolled back, or a screen behind what arrived: hidden, judged once it caught up
-      case "epoch": return at === null || this.screen.parsed() < this.screen.received() ? NO_PREDICTION : this.judge(this.state.epoch, at);
+      case "epoch": if (at !== null && this.screen.parsed() >= this.screen.received()) patch = this.judge(this.state.epoch, at); break;
     }
+    const epoch = this.state.kind === "epoch" ? this.state.epoch : null;
+    if (lease !== null) this.want.tend(lease, at, epoch !== null && epoch.guesses.size === 0 && !epoch.cursorPending, this.promptAfter);
+    // tending may have given the lease back within this draw: its release may already be on its way (nothing was shown
+    // when it went), so this frame draws the epoch's guesses only if the epoch outlived it
+    return this.state.kind === "epoch" && this.state.epoch === epoch ? patch : NO_PREDICTION;
   }
 
   /** why guesses are drawn or not, as the last frame found */
@@ -196,15 +305,27 @@ export class EchoPredictor {
    *  being guessed (Up to recall one starts none), the next line starts only at a prompt drawn after this */
   drop(): void {
     this.promptAfter = this.screen.received();
+    // no line starts at the prompt shown now: its unused hold goes too (a composition that starts and ends between two
+    // looks of the lease is still remembered)
+    this.want.retire();
     if (this.state.kind !== "epoch") return;
     this.end();
     this.screen.requestFrame();
+  }
+
+  /** the terminal goes and draws nothing more: what waited for its guesses to be erased goes now */
+  dispose(): void {
+    this.drop();
+    this.want.dispose();
+    this.shown = false;
+    for (const then of this.afterErase.splice(0)) then();
   }
 
   /** another pane: the round trip measured is that pane's too */
   reset(): void {
     this.drop();
     this.end();
+    this.want.reset();
     this.srtt = null;
     this.autoOn = false;
   }
@@ -214,7 +335,32 @@ export class EchoPredictor {
     if (this.state.kind === "suspended" && this.state.editorEnds !== this.screen.lineEditorEnds() && this.screen.lineEditor()) this.state = IDLE;
   }
 
-  private begin(): Epoch | null {
+  /** the epoch's screen, no input of this page's but its typing since, and its permission: the lease it began under still
+   *  held, or no other typist since it began */
+  private live(epoch: Epoch, lease: PredictLease | null): boolean {
+    return epoch.editorEnds === this.screen.lineEditorEnds() && epoch.lifetime === this.screen.lifetime() && epoch.untyped === this.screen.untyped()
+      && epoch.leased === (lease !== null) && (lease === null ? epoch.typists === this.screen.typists() : lease.held());
+  }
+
+  /**
+   * Every cell of the edited line not still awaiting an echo is on the screen already, wherever the cursor is, and so are
+   * the `claim` cells past it (the blank an insert takes): one the screen no longer shows as the line holds it was changed
+   * by a write this page never saw (a Backspace or a line erase typed elsewhere).
+   */
+  private contradicted(epoch: Epoch, row: readonly PredictCell[], claim: number): boolean {
+    const last = Math.min(epoch.line.length, Math.max(epoch.end, epoch.cur) + claim);
+    for (let i = 0; i < last; i++) {
+      if (!epoch.guesses.has(epoch.anchor + i) && textAt(row, epoch.anchor + i) !== epoch.line[i]) return true;
+    }
+    return false;
+  }
+
+  /** a cursor no guess is moving any more, somewhere else on the live screen: moved by a write this page never saw */
+  private moved(epoch: Epoch, at: { readonly x: number; readonly y: number } | null): boolean {
+    return !epoch.cursorPending && at !== null && (at.y !== epoch.y || at.x !== epoch.anchor + epoch.cur);
+  }
+
+  private begin(lease: PredictLease | null): Epoch | null {
     const at = this.screen.cursor();
     if (at === null || !this.screen.open()) return null;
     const row = this.screen.row(at.y);
@@ -225,14 +371,14 @@ export class EchoPredictor {
     }
     const epoch: Epoch = {
       y: at.y, anchor: at.x, prompt: row.slice(0, at.x).map((cell) => cell.text || " ").join(""), editorEnds: this.screen.lineEditorEnds(), lifetime: this.screen.lifetime(),
-      confirmed: false, edits: 0, line, cur: 0, end: knownEnd(line), guesses: new Map(), cursorExpires: null, cursorPending: false,
+      leased: lease !== null, typists: this.screen.typists(), untyped: this.screen.untyped(), confirmed: false, edits: 0, line, cur: 0, end: knownEnd(line), guesses: new Map(), cursorExpires: null, cursorPending: false,
     };
     this.state = { kind: "epoch", epoch };
     return epoch;
   }
 
-  /** false when the key cannot be guessed (a line about to wrap): the epoch ends */
-  private apply(epoch: Epoch, edit: Edit): boolean {
+  /** false when the key cannot be guessed (a line about to wrap): the epoch ends. `row` is the epoch's row as parsed now */
+  private apply(epoch: Epoch, edit: Edit, row: readonly PredictCell[]): boolean {
     const next = [...epoch.line];
     let end = epoch.end;
     const from = epoch.cur;
@@ -257,7 +403,6 @@ export class EchoPredictor {
     }
     const now = this.timers.now();
     const after = this.screen.received();
-    const row = this.screen.row(epoch.y);
     const first = epoch.edits++ === 0 && edit.kind === "insert";
     for (let i = 0; i < next.length; i++) {
       if (next[i] === epoch.line[i]) continue;
@@ -279,8 +424,9 @@ export class EchoPredictor {
 
   private judge(epoch: Epoch, at: { readonly x: number; readonly y: number }): PredictionPatch {
     const row = this.screen.row(epoch.y);
-    if (!this.screen.open() || !this.screen.lineEditor() || this.screen.shared() || this.screen.lineEditorEnds() !== epoch.editorEnds
-      || this.screen.lifetime() !== epoch.lifetime || at.y !== epoch.y
+    const lease = this.screen.lease();
+    // the lease's expiry is checked here, at its use, before a guess is drawn
+    if (!this.screen.open() || !this.screen.lineEditor() || (lease === null && this.screen.shared()) || !this.live(epoch, lease) || at.y !== epoch.y
       || row.slice(0, epoch.anchor).map((cell) => cell.text || " ").join("") !== epoch.prompt) {
       this.end();
       return NO_PREDICTION;
@@ -311,16 +457,20 @@ export class EchoPredictor {
         else if (live && !ambiguous) {
           epoch.guesses.delete(x);
           this.sample(now - guess.sentAt);
-          if (guess.witness && passed) epoch.confirmed = true;
+          if (guess.witness && passed) {
+            epoch.confirmed = true;
+            this.want.confirmed(epoch.prompt);
+          }
         }
       } else if (!catching || expired) wrong = true;
     }
+    if (this.contradicted(epoch, row, 0)) wrong = true;
     const cursorX = epoch.anchor + epoch.cur;
     if (epoch.cursorPending) {
       epoch.cursorExpires ??= now + expiry;
       if (at.x === cursorX) epoch.cursorPending = epoch.guesses.size > 0;
       else if (now >= epoch.cursorExpires) wrong = true;
-    }
+    } else if (this.moved(epoch, at)) wrong = true;
     if (wrong) {
       const drawn = epoch.confirmed;
       this.end();

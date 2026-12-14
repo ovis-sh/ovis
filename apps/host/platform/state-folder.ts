@@ -131,7 +131,7 @@ function holdOnWindows(stateDir: string, kind: "shared" | "exclusive"): HeldInFo
  * folder itself on POSIX, on its lock file in the pinned folder on Windows (holdOnWindows). A server serving herdr-core
  * already holds the folder (startRuntime): `heldHere` takes no second hold. Returns the lease's release.
  */
-export function claimStateFolder(stateDir: string, { heldHere }: { heldHere: StateFolderHold | false }, platform: NodeJS.Platform = process.platform): () => void {
+export function claimStateFolder(stateDir: string, { heldHere }: { heldHere: StateFolderHold | false }, platform: NodeJS.Platform = process.platform): StateFolderHold {
   // a folder this server holds already is not made again where it was moved away from: the check below refuses that
   if (heldHere === false && lstatSync(stateDir, { throwIfNoEntry: false }) === undefined) mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   if (lstatSync(stateDir, { throwIfNoEntry: false }) === undefined) throw new StateFolderRefusal(`the state directory changed while it was checked: ${stateDir} is no longer there. Start Ovis again, and keep other programs from moving that folder`);

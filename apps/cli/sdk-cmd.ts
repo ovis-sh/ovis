@@ -4,13 +4,12 @@
  */
 import { DEFAULT_PORT } from "../../packages/protocol/protocol.ts";
 import {
-  OVIS_SDK_SURFACE,
+  createSurface,
+  filterSurfaceEntries,
   OvisError,
   createOvisClient,
   getSurfaceEntry,
-  invokeSurface,
   isSurfaceEntryReadOnly,
-  listSurfaceEntries,
   toOvisError,
   toSafeErrorPayload,
   type OvisClient,
@@ -214,7 +213,7 @@ export function sdkHelp(subcommand?: string): string {
         "  --token-env <ENV>        Read bearer token from environment variable ENV",
         "  --device-token <tok>     Device token (default: $OVIS_DEVICE_TOKEN)",
         "  --device-token-env <ENV> Read device token from environment variable ENV",
-        "  --read-only              Refuse mutating (write) tool invocations",
+        "  --read-only              Allow only passive reads",
         "  --                       Treat all following --key flags as tool arguments",
         "  -h, --help               Show this help",
         "",
@@ -223,7 +222,8 @@ export function sdkHelp(subcommand?: string): string {
       return [
         "Usage: ovis sdk <command> [arguments]",
         "",
-        "Inspect and invoke Ovis SDK surface tools over an existing Ovis host.",
+        "Inspect and invoke SDK tools on an existing Ovis host.",
+        "Use sessions.* for native Ovis agent panes and agents.* for FAP threads.",
         "",
         "Commands:",
         "  list [--read-only] [--json]               List available SDK tools",
@@ -687,7 +687,7 @@ function handleList(args: readonly string[], stdout: (text: string) => void): nu
     });
   }
 
-  const entries = readOnly ? listSurfaceEntries({ readOnly: true }) : OVIS_SDK_SURFACE;
+  const entries = filterSurfaceEntries({ readOnly });
   if (asJson) {
     stdout(`${JSON.stringify(entries, null, 2)}\n`);
   } else {
@@ -781,10 +781,8 @@ async function handleCall(args: readonly string[], deps: SdkCommandDeps, stdout:
     ...(parsed.readOnly ? { fapMode: "read" as const } : {}),
   });
   try {
-    const result = await invokeSurface(client, parsed.toolName, parsed.input, {
-      readOnly: parsed.readOnly,
-      ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
-    });
+    const surface = createSurface(client, { readOnly: parsed.readOnly });
+    const result = await surface.call(parsed.toolName, parsed.input, deps.signal);
     stdout(`${JSON.stringify(result === undefined ? null : result, null, 2)}\n`);
     return 0;
   } finally {

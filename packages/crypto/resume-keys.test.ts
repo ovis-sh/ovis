@@ -327,8 +327,63 @@ for (const suite of [1, 2] as const) describe(`the split's third output (suite $
     const client = await openClientSecureChannel(transport, { daemonPublicKeyB64: exportPublicKey(generateKeyPair().publicKey),
       minimumMode: "protected", hybrid, events });
     const { v } = (JSON.parse(hellos[0]!) as { protected: { v: number } }).protected;
-    return { client, daemonPipe, closes, badReady: badReady(v) };
+    return { client, transport, daemonPipe, closes, badReady: badReady(v) };
   }
+
+  it("E-12: ends a handshaking client at its transport's error: reported once, handshake destroyed, no retry left", async () => {
+    await recordingIntervals(async (intervals) => recordingHandshakes(async (held) => {
+      const errors: string[] = [];
+      const { client, transport } = await clientOnLateClose({ onerror: (error) => { errors.push(error.message); } });
+      transport.onerror?.(new Error("socket failed"));
+      expect([client.isOpen(), errors]).toEqual([false, ["socket failed"]]);
+      expect(held.map(live)).toEqual(Array(clientHandshakes).fill([false, false, false]));
+      expect(intervals.armed).toHaveLength(1);
+      expect(intervals.cleared).toEqual(intervals.armed);
+    }));
+  });
+
+  it("E-12: closes a PC channel whose onopen throws: the open rejects, the transport is closed and both transport states are cleared", async () => {
+    await recordingSplits(async (splits) => {
+      const [clientPipe, daemonPipe] = pipePair();
+      const keys = generateKeyPair();
+      const daemon = openDaemonSecureChannel(daemonPipe, { daemonKeyPair: keys, minimumMode: "protected", hybrid,
+        events: { onopen: () => { throw new Error("onopen failed"); } } });
+      daemon.catch(() => {});
+      await openClientSecureChannel(clientPipe, { daemonPublicKeyB64: exportPublicKey(keys.publicKey), minimumMode: "protected", hybrid });
+      await expect(daemon).rejects.toThrow("onopen failed");
+      expect(daemonPipe.closedWith).toBeDefined();
+      // The PC's split, after the client's: no hook, so its resume key was zeroed at once; both transport states now too.
+      expect(splits).toHaveLength(2);
+      expect(zeroed(splits[1]!)).toEqual([true, true, true]);
+    });
+  });
+
+  it("E-12: observes the promise an async PC hook returns, so its rejection is never left unhandled, and refuses the hello", async () => {
+    let observed = false;
+    const later = (() => {
+      // Never settles: only whether the open attached a rejection handler is read.
+      const promise = new Promise<void>(() => {});
+      const then = promise.then.bind(promise);
+      void Object.defineProperty(promise, "then", { value: (...args: Parameters<typeof then>) => { if (args[1]) observed = true; return then(...args); } });
+      return promise;
+    }) as unknown as Hook;
+    const { daemon, clientPipe } = await handshake({ daemon: later });
+    await expect(daemon).rejects.toThrow("onResumeKey must take the key synchronously");
+    expect(observed).toBe(true);
+    clientPipe.close();
+  });
+
+  if (suite === 1) it("E-12: a protected channel that fails is closed before its transport's close runs, and tells its close callbacks after it", () => {
+    const seen: unknown[] = [];
+    const box: { channel?: ReturnType<typeof openKeyedSecureChannel> } = {};
+    const transport: Transport = { send: () => {}, close: () => { seen.push(["transport close", box.channel!.isOpen()]); },
+      onmessage: null, onclose: null, onerror: null };
+    box.channel = openKeyedSecureChannel(transport, { role: "daemon", sendKey: range(0x10), receiveKey: range(0x30), binaryCiphertext: true });
+    box.channel.onClose(() => { seen.push(["closed", box.channel!.isOpen()]); });
+    // A record that fails authentication.
+    transport.onmessage?.({ data: new Uint8Array(64).buffer, isBinary: true });
+    expect(seen).toEqual([["transport close", false], ["closed", false]]);
+  });
 
   it("ends a client whose onerror throws on a bad ready: handshake destroyed, close requested, no retry left", async () => {
     await recordingIntervals(async (intervals) => recordingHandshakes(async (held) => {

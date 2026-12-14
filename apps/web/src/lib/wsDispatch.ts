@@ -1,9 +1,10 @@
 import { ACCOUNT_OPENS_ALL_CAPABILITY } from "../../../../packages/protocol/account-devices-api.ts";
 import type { ServerFeature, ServerMessage } from "../../../../packages/protocol/protocol.ts";
-import { opensZstdStream, zstdStream } from "../../../../packages/protocol/terminal-zstd.ts";
+import { opensZstdStream, terminalText, zstdBytes } from "../../../../packages/protocol/terminal-zstd.ts";
 import { parseWriteStamp } from "../../../../packages/protocol/input-ledger.ts";
+import { inputReady, submitReceipts } from "../../../../packages/protocol/submit.ts";
 import { snapshotTimeoutMs } from "./snapshot.ts";
-import type { WebSocketLike } from "./transport.ts";
+import type { OvisChannel } from "../../../../packages/sdk/channel.ts";
 import { confirmInput, fenceInput } from "./wsInput.ts";
 import type { AttachState, SocketPorts, SocketState } from "./wsState.ts";
 import { matchesRequest, resolveRequest } from "./wsSubmit.ts";
@@ -19,16 +20,32 @@ function keepNumbered<T extends { id?: number }>(held: Map<string, T[]>): void {
 
 /** What one socket's frames share from its connect on; each connect starts its own. */
 export interface Link {
-  readonly socket: WebSocketLike;
+  readonly socket: OvisChannel;
   readonly epoch: number;
   earlyNoticeOffer: boolean;
   receivedSnapshot: boolean;
   readonly pendingNotices: Extract<ServerMessage, { type: "device-notice-replay" | "device-notice" }>[];
 }
 
-/** One frame on its way through the steps: the message (a pty-data frame's decoded in place) and what a step found for a later one. */
+type PtyData = Extract<ServerMessage, { type: "pty-data" }>;
+export type TerminalFrame = Omit<PtyData, "data"> & { data: string | Uint8Array };
+const terminalFrames = new WeakMap<PtyData, TerminalFrame>();
+
+export function terminalFrame(message: PtyData): TerminalFrame {
+  return terminalFrames.get(message) ?? message;
+}
+
+function lazyTextFrame(message: PtyData, bytes: Uint8Array): PtyData {
+  const { zstd: _compressed, ...frame } = message;
+  let text: string | undefined;
+  const output = { ...frame, get data() { return text ??= terminalText(bytes); } };
+  terminalFrames.set(output, { ...frame, data: bytes });
+  return output;
+}
+
 interface Frame {
   message: ServerMessage;
+  bytes?: Uint8Array;
   reclaimFit: AttachState | undefined;
   readyPane: string | null;
   wasReady: boolean;
@@ -69,7 +86,7 @@ const STEPS: readonly Step[] = [
     if (output === "retired") return STOP;
     // output that will not decode leaves the terminal unknowable: attach again for a fresh replay
     if (output === "broken") { link.socket.close(); return STOP; }
-    frame.message = output;
+    if (output) frame.bytes = output;
   }),
   on(["pong"], (message, conn, ports) => {
     for (const [paneId, stale] of conn.superseded) if (stale.fence !== null && message.id >= stale.fence) conn.superseded.delete(paneId);
@@ -121,14 +138,12 @@ const STEPS: readonly Step[] = [
   // snapshot would be cut by a scrollback lowered until the snapshot came
   on(["features", "snapshot"], (message, conn) => {
     conn.terminalHistory = (message.features ?? []).includes("terminal-history");
-    conn.machineEventsOffered = message.features?.includes("machine-events") ?? false;
-    conn.machineEventsNotifyOffered = message.features?.includes("machine-events-notify") ?? false;
   }),
   on(["features", "snapshot"], (message, conn, ports, frame) => {
     if (message.type === "features" && !conn.featuresTrusted(message)) return;
     const first = !conn.featuresKnown;
     conn.features = new Set(message.features ?? []);
-    conn.inputLedgerHops = message.input_ledger_hops ?? 0;
+    conn.hopMarks = { input_ledger_hops: message.input_ledger_hops ?? 0, typing_lease_hops: message.typing_lease_hops ?? 0 };
     conn.featuresKnown = true;
     conn.accountOpensAllSaid = conn.features.has(ACCOUNT_OPENS_ALL_CAPABILITY);
     // typing lost on another herdr, or on one never proven, is not this herdr's pane's, whatever its ID
@@ -206,8 +221,8 @@ const STEPS: readonly Step[] = [
     if (stamp) conn.paneWrites.set(message.pane_id, stamp); else conn.paneWrites.delete(message.pane_id);
   }),
   on(["input-ready", "pty-data"], (message, conn) => {
-    if ((message.type === "input-ready" && message.ready !== false) || (message.type === "pty-data" && conn.featuresKnown && !conn.features.has("input-ready"))) {
-      if (conn.attached.has(message.pane_id)) conn.inputReady.add(message.pane_id);
+    if (conn.attached.has(message.pane_id) && inputReady(message, conn.featuresKnown ? conn.features : undefined)) {
+      conn.inputReady.add(message.pane_id);
     }
   }),
   on(["input-ready", "pty-exit", "error"], (message, conn) => {
@@ -216,19 +231,19 @@ const STEPS: readonly Step[] = [
   every((message, conn, ports, frame) => {
     if (frame.readyPane !== null && (message.type === "input-ready" || frame.wasReady !== conn.inputReady.has(frame.readyPane))) ports.changeLease(frame.readyPane);
   }),
-  on(["submit-result"], (message, conn, ports) => {
-    if (!matchesRequest(conn, message.id, "submit", message.pane_id)) return;
-    resolveRequest(conn, ports, message.id, message.ok ? { ok: true, ...(message.pending ? { pending: message.pending } : {}), ...(message.replayed === true ? { replayed: true as const } : {}), ...(message.typed_now === true ? { typedNow: true as const } : {}), ...(typeof message.sending_at === "string" ? { sendingAt: message.sending_at } : {}) }
-      : { ok: false, code: message.code ?? "submit_failed", message: message.message ?? "the pane did not take the message", ...(message.draft ? { draft: message.draft } : {}),
-        ...(!message.draft && typeof message.box === "string" ? { box: message.box } : {}) });
-  }),
-  on(["pending-messages"], (message, conn, ports) => {
-    // The owner-only live queue is also an acceptance receipt if its submit ACK
-    // was lost. A reconnect's empty list never implies that an old item was sent.
-    for (const pending of message.messages) {
-      const request = conn.requests.get(pending.request_id);
-      if (request?.type !== "submit" || !request.queued || request.paneId !== message.pane_id) continue;
-      resolveRequest(conn, ports, pending.request_id, { ok: true, pending });
+  on(["submit-result", "pending-messages"], (frame, conn, ports) => {
+    for (const message of submitReceipts(frame, (id) => conn.requests.get(id))) {
+      resolveRequest(conn, ports, message.id, message.ok ? {
+        ok: true,
+        ...(message.pending ? { pending: message.pending } : {}),
+        ...(message.replayed === true ? { replayed: true as const } : {}),
+        ...(message.typed_now === true ? { typedNow: true as const } : {}),
+        ...(typeof message.sending_at === "string" ? { sendingAt: message.sending_at } : {}),
+      } : {
+        ok: false, code: message.code ?? "submit_failed", message: message.message ?? "the pane did not take the message",
+        ...(message.draft ? { draft: message.draft } : {}),
+        ...(!message.draft && typeof message.box === "string" ? { box: message.box } : {}),
+      });
     }
   }),
   on(["pending-result"], (message, conn, ports) => {
@@ -264,7 +279,9 @@ const STEPS: readonly Step[] = [
     if (link.earlyNoticeOffer && !conn.featuresKnown) link.pendingNotices.push(message);
     return STOP;
   }),
-  every((message, _conn, ports) => { ports.emit(message); }),
+  every((message, _conn, ports, frame) => {
+    ports.emit(frame.bytes && message.type === "pty-data" ? lazyTextFrame(message, frame.bytes) : message);
+  }),
   on(["pane-geometry"], (message, conn, ports, frame) => {
     const reclaimFit = frame.reclaimFit;
     if (reclaimFit && conn.attached.get(message.pane_id) === reclaimFit
@@ -281,19 +298,9 @@ const STEPS: readonly Step[] = [
   every((_message, _conn, ports, frame) => { for (const paneId of frame.unwatched) ports.emit({ type: "watch-end", pane_id: paneId }); }),
 ];
 
-/** A frame `link.socket` received: dropped when that socket was replaced, or when its data is not JSON or cannot be read. */
-export function dispatchFrame(conn: SocketState, ports: SocketPorts, link: Link, event: { readonly data: unknown }): void {
+/** Apply the connection's state changes before handing the frame to UI listeners. */
+export function dispatchFrame(conn: SocketState, ports: SocketPorts, link: Link, message: ServerMessage): void {
   if (conn.socket !== link.socket) return;
-  ports.trace.flush();
-  // any frame postpones the idle probe; only the pong of a ping in flight ends a probe (a frame
-  // the browser had buffered before a sleep does not prove the path is still there)
-  conn.lastFrameAt = Date.now();
-  let message: ServerMessage;
-  try {
-    message = JSON.parse(String(event.data)) as ServerMessage;
-  } catch {
-    return;
-  }
   const frame: Frame = { message, reclaimFit: undefined, readyPane: null, wasReady: false, unwatched: [] };
   for (const step of STEPS) {
     if (step.types !== null && !(step.types as readonly string[]).includes(frame.message.type)) continue;
@@ -306,9 +313,9 @@ export function dispatchFrame(conn: SocketState, ports: SocketPorts, link: Link,
  * the bytes its offset moved by. A stream the page detached may still have frames in flight; compressed ones of those
  * are dropped, as their decoder went with the pane, and so are those of a stream first seen while its pane is detached.
  */
-function inflate(conn: SocketState, message: Extract<ServerMessage, { type: "pty-data" }>): Extract<ServerMessage, { type: "pty-data" }> | "retired" | "broken" {
-  const { zstd, ...frame } = message;
-  if (!frame.flow) return zstd === undefined ? message : "broken";
+function inflate(conn: SocketState, frame: PtyData): Uint8Array | undefined | "retired" | "broken" {
+  const { zstd } = frame;
+  if (!frame.flow) return zstd === undefined ? undefined : "broken";
   let stream = conn.zstdStreams.get(frame.pane_id);
   if (stream?.stream !== frame.flow.stream_id) {
     stream = { stream: frame.flow.stream_id, offset: 0, ...(conn.attached.has(frame.pane_id) ? {} : { retired: true as const }) };
@@ -316,12 +323,12 @@ function inflate(conn: SocketState, message: Extract<ServerMessage, { type: "pty
   }
   const from = stream.offset;
   stream.offset = frame.flow.offset;
-  if (zstd === undefined) return message;
+  if (zstd === undefined) return;
   if (stream.retired) return "retired";
   try {
-    if (!stream.next && opensZstdStream(zstd)) stream.next = zstdStream();
+    if (!stream.next && opensZstdStream(zstd)) stream.next = zstdBytes();
     if (!stream.next) throw new Error("compressed output before its stream began");
-    return { ...frame, data: stream.next(zstd, frame.flow.offset - from) };
+    return stream.next(zstd, frame.flow.offset - from);
   } catch {
     conn.zstdStreams.delete(frame.pane_id);
     return "broken";

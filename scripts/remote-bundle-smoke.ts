@@ -6,8 +6,8 @@ import { join, resolve } from "node:path";
 import { bridgeAdapter } from "../apps/host/services/machines/bridge-channel.ts";
 import { BRIDGE_ANSWER_MS } from "../apps/host/services/machines/machine-setup.ts";
 const windows = process.platform === "win32";
-// macOS's per-user TMPDIR is long enough to push herdr's socket names past the 104-byte sun_path limit
-const root = realpathSync(mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "herdr-bundle-smoke-")));
+// A CI TMPDIR can be in a Git checkout, bypassing the file worker, or too long for a macOS socket.
+const root = realpathSync(mkdtempSync(join(windows ? tmpdir() : "/tmp", "herdr-bundle-smoke-")));
 const bundle = join(root, "runtime");
 const home = join(root, "home");
 // herdr follows XDG_CONFIG_HOME; a value apart from ~/.config proves the bridge follows it too.
@@ -42,11 +42,11 @@ try {
   child = Bun.spawn([server, "remote"], { env, stdout: "inherit", stderr: "inherit" });
   const { createHash } = await import("node:crypto");
   const socket = join(xdg, "herdr/sessions/smoke/herdr.sock");
-  const described = join(home, ".config/herdr-web-ui/bridges", createHash("sha256").update(socket).digest("hex") + ".json");
+  const described = join(home, ".ovis/bridges", createHash("sha256").update(socket).digest("hex") + ".json");
   let descriptor: { port: number; token: string; bridge_key: string; channel_port: number } | undefined;
   for (let i = 0; i < 400; i++) { try { descriptor = JSON.parse(readFileSync(described, "utf8")); break; } catch { await Bun.sleep(100); } }
   if (!descriptor) {
-    for (const log of [join(home, ".config/herdr-web-ui/bridges/herdr.log"), join(xdg, "herdr/sessions/smoke/herdr-server.log")]) {
+    for (const log of [join(home, ".ovis/bridges/herdr.log"), join(xdg, "herdr/sessions/smoke/herdr-server.log")]) {
       console.error(`--- ${log}\n${existsSync(log) ? readFileSync(log, "utf8").slice(-4000) : "(missing)"}`);
     }
   }
@@ -76,6 +76,13 @@ try {
   const created = await fetch(`${base}/api/workspace/create`, { method: "POST", headers, body: JSON.stringify({ cwd: home, label: "herdr-web-ui-test-bundle-smoke" }) });
   assert.equal(created.status, 200, await created.clone().text());
   const paneId = (await created.json() as { pane_id: string }).pane_id;
+  // Exercise the compiled worker on a directory outside Git before the terminal checks.
+  const sample = "ovis-bundle-fixture.txt";
+  writeFileSync(join(home, sample), "isolated file worker probe\n");
+  const listing = await fetch(`${base}/api/pane/files?${new URLSearchParams({ pane_id: paneId, q: sample })}`, { headers });
+  assert.equal(listing.status, 200, await listing.clone().text());
+  assert.ok(((await listing.json()) as { files: string[] }).files.includes(sample));
+  console.log("Remote bundle file worker passed");
   const frames: { type: string; pane_id?: string; data?: string; fixed?: boolean; code?: string; message?: string }[] = [];
   const ws = new WebSocket(`ws://127.0.0.1:${adapter.port}/ws`, { headers } as never);
   ws.onmessage = (event) => { frames.push(JSON.parse(String(event.data))); };

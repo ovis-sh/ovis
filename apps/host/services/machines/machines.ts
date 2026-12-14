@@ -1,3 +1,4 @@
+import { MachineOffline, MachineRelay, type RelayReceiptIds } from "./machine-relay.ts";
 import { AgentNews } from "./agent-news.ts";
 import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
 import { socketHandler } from "../../platform/socket-handler.ts";
@@ -34,7 +35,7 @@ import { type PrepareManager, prepareRun } from "./prepare-run.ts";
 import { type OwnUpdateManager, ownUpdateOffer, runOwnUpdate } from "./own-update.ts";
 import { MachineSetups, type SetupOptions, type SetupPorts } from "./machines-setup.ts";
 import { openWebForward } from "./port-forward.ts";
-import { reachBridge } from "./bridge-proof.ts";
+import { leftoverStopCommand, reachBridge } from "./bridge-proof.ts";
 import { BridgePins } from "./bridge-pins.ts";
 import { warmSshAddresses } from "./ssh-address.ts";
 import { readMoveOffer } from "./remote-move.ts";
@@ -177,11 +178,11 @@ export class MachineManager {
     this.profileState = new HerdrProfileState(stateDir);
     this.agentChanges = new AgentChanges(stateDir);
     this.statePath = join(stateDir, "machines.json");
-    this.pins = new BridgePins(join(stateDir, "bridge-pins.json"));
+    this.pins = new BridgePins(join(stateDir, "bridge-pins"));
     this.relayStatePath = join(stateDir, "relay-pcs.json");
     this.addressStatePath = join(stateDir, "address-pcs.json");
     this.sshDir = join(stateDir, "ssh");
-    this.installer = new PcInstaller({ sshDir: this.sshDir, connect: (request) => this.installConnect(request), onChange: (job) => this.showInstall(job), restore: () => options.restoreReplaced?.() === true, ...(options.installer ? { installer: options.installer } : {}) });
+    this.installer = new PcInstaller({ sshDir: this.sshDir, connect: (request) => this.installConnect(request), onChange: (job) => this.showInstall(job), restore: () => options.restoreReplaced?.() === true, bridgePinned: (pin) => this.pins.has(pin), leftRunning: (machineId, leftover) => this.leftRunning(machineId, leftover), ...(options.installer ? { installer: options.installer } : {}) });
     this.settingsPath = join(stateDir, "machine-settings.json");
     try {
       const saved: unknown = JSON.parse(readFileSync(this.settingsPath, "utf8"));
@@ -572,6 +573,14 @@ export class MachineManager {
   cancelInstall(id: string): void { this.installer.cancel(id); }
   resolveFor(body: unknown): Promise<void> { return this.setups.resolveFor(body); }
   private installConnect: InstallConnect = (request) => this.setups.installConnect(request);
+  /** a server an install left running (found only in the old folder): its row says so, once */
+  private leftRunning(machineId: string, leftover: Pick<BridgeDescriptor, "pid" | "birth">): void {
+    const runtime = this.machines.get(machineId);
+    if (!runtime || runtime.machine.leftover_bridge) return;
+    runtime.machine.leftover_bridge = { command: leftoverStopCommand(leftover, "posix") };
+    console.warn(`ssh_bridge_left_running reason=old_folder_only machine=${runtime.machine.id}`);
+    this.emit();
+  }
   private showInstall(job: PcInstallJob): void { this.setups.showInstall(job); }
   updateAll(ownWindow = false): PcUpdateAll { return this.updates.updateAll(ownWindow); }
   cancelUpdate(id: string): boolean { return this.updates.cancelUpdate(id); }
@@ -638,6 +647,7 @@ export class MachineManager {
       watchOwnOffer: (...args) => this.watchOwnOffer(...args),
       retryLater: (...args) => this.retryLater(...args),
       trackSsh: (ssh, runtime) => { this.sshRuntimes.set(ssh, runtime); },
+      bridgePinned: (pin) => this.pins.has(pin),
     };
   }
   private inspectForAccount(job: JobState, ssh: SshConnection, generation: number): Promise<AccountAddTarget> { return this.accountPcGroup.inspectForAccount(job, ssh, generation); }
@@ -701,6 +711,34 @@ export class MachineManager {
   endpoint(id: string): { url: string; token: string } | undefined {
     const runtime = this.machines.get(id);
     return runtime?.machine.enabled && runtime.machine.state === "connected" ? runtime.endpoint : undefined;
+  }
+  /** Wait for the upstream before handing a socket to the browser. A failed open releases its registration. */
+  async openTerminal(id: string, options: {
+    readonly signal: AbortSignal;
+    readonly readOnly: boolean;
+    readonly browserSnapshot: (snapshot: SessionSnapshot) => SessionSnapshot;
+    readonly receiptIds: RelayReceiptIds;
+    readonly principal: string | undefined;
+    readonly browser: string | undefined;
+  }): Promise<MachineRelay | undefined> {
+    const { signal } = options;
+    signal.throwIfAborted();
+    let relay: MachineRelay | undefined;
+    const abort = () => relay?.close();
+    try {
+      relay = new MachineRelay(this, id, options.readOnly, options.browserSnapshot,
+        (browser) => options.receiptIds.scope(id, options.principal, browser), options.browser);
+      signal.addEventListener("abort", abort, { once: true });
+      await relay.ready;
+      signal.throwIfAborted();
+      return relay;
+    } catch (error) {
+      relay?.close();
+      if (error instanceof MachineOffline) return undefined;
+      throw error;
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
   }
   /** a PC the own window opened (openAccountPc): only that window drives it, and only that window is shown it */
   ownWindowDrives(id: string): boolean { return this.machines.get(id)?.windowKey !== undefined; }

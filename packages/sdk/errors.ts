@@ -60,11 +60,14 @@ const FAP_ERROR_CODES: ReadonlySet<string> = new Set([
 /** Ovis host error codes the SDK reads or its callers act on: any other host code is reported as `http_<status>`. */
 const HOST_ERROR_CODES: ReadonlySet<string> = new Set([
   "writes_held", "unsupported", "unsupported_platform", "timeout", "busy", "rate_limited", "conversation_read_pending",
-  "read_only", "owner_only", "forbidden", "unauthorized", "token_required", "not_found", "machine_not_found",
+  "read_only", "owner_only", "drive_only", "outside_pane", "forbidden", "unauthorized", "token_required", "not_found",
+  "pane_unknown", "ambiguous_path", "too_large", "not_text", "mixed_line_endings", "machine_not_found",
   "machine_offline", "watch_roster_unsupported", "pc_update_required", "invalid_query", "invalid_arguments",
-  "method_not_allowed", "stale_revision", "file_busy", "pane_not_found", "conflict",
+  "method_not_allowed", "stale_revision", "file_busy", "pane_not_found", "workspace_not_found", "conflict", "layout_not_saved",
   // the SDK's own name for a terminal refusal that came without a code
-  "submit_refused",
+  "submit_refused", "agent_not_ready", "agent_blocked", "pasted_not_sent", "submit_changed", "pending_target_changed", "session_target_unsupported",
+  "prompt_changed", "invalid_answer", "reply_unconfirmed",
+  "no_model_control", "model_in_terminal", "invalid_model_choice", "model_change_failed", "session_history_busy", "session_in_use",
 ]);
 
 /** An upstream code that is safe to show: one the protocol defines. A secret-shaped identifier never passes. */
@@ -249,7 +252,8 @@ export function fromHttpError(status: number, body: unknown, fallbackMessage?: s
   let kind: OvisErrorKind;
   if (code === "writes_held") {
     kind = "writes_held";
-  } else if (code === "unsupported" || code === "unsupported_platform" || status === 501) {
+  } else if (code === "unsupported" || code === "unsupported_platform" || code === "no_model_control" || code === "model_in_terminal"
+      || code === "session_target_unsupported" || status === 501) {
     kind = "unsupported";
   } else if (code === "timeout" || status === 408 || status === 504) {
     kind = "timeout";
@@ -294,6 +298,8 @@ export function fromFapError(error: FapError, fallbackKind?: OvisErrorKind): Ovi
   const phase = typeof rawPhase === "string" && ALLOWED_LINK_PHASES.has(rawPhase) ? rawPhase : undefined;
   const rawRoute = linkInfo !== undefined ? ownProperty(linkInfo, "route") : undefined;
   const route = typeof rawRoute === "string" && ALLOWED_LINK_ROUTES.has(rawRoute) ? rawRoute : undefined;
+  // the host's word that a write may already have run (`delivery_unknown`, `prior_effect`): never sent again unseen
+  const mayHaveRun = reason === "delivery_unknown" || (rawDetails !== undefined && ownProperty(rawDetails, "prior_effect") === true);
 
   let kind: OvisErrorKind;
   let retryable: boolean | undefined;
@@ -335,7 +341,7 @@ export function fromFapError(error: FapError, fallbackKind?: OvisErrorKind): Ovi
       if (reason === "protocol_error") {
         kind = "protocol";
         retryable = false;
-      } else if (phase === "unanswered" && (reason === "aborted" || reason === "link_lost")) {
+      } else if (mayHaveRun || (phase === "unanswered" && (reason === "aborted" || reason === "link_lost"))) {
         kind = "outcome_unknown";
         retryable = false;
       } else if (reason === "busy") {

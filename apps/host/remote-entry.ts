@@ -2,7 +2,7 @@ import "./platform/adopt-legacy-env.ts";
 import { createServer } from "./index.ts";
 import { refuseStateFolderEntry, StateFolderRefusal } from "./platform/state-folder.ts";
 import { ROOT } from "./platform/entries.ts";
-import { bridgeIdentity, descriptorLive, descriptorPath, registerBridge } from "./services/machines/bridge.ts";
+import { bridgeIdentity, descriptorLive, descriptorPath, ensureBridgeRegistry, registerBridge } from "./services/machines/bridge.ts";
 import { newBridgeKey } from "./services/machines/bridge-channel.ts";
 import { acquireOwnerDirectory } from "./platform/owner-guard.ts";
 import { parseProcessLine, staleMarker } from "./herdr-host/herdr-marker.ts";
@@ -10,7 +10,7 @@ import { refusedSocket } from "./herdr/runtime-select.ts";
 import { startHeadlessWindowsHerdr, startInteractiveWindowsHerdr, windowsStartupStatus } from "./herdr-host/windows-herdr-start.ts";
 import { ShellAgentLocator } from "./agents/shell-agents.ts";
 import { AgentDetector, catalogLocator, defaultLoginProbe } from "./panes/agent-catalog-detect.ts";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
@@ -72,13 +72,15 @@ function staleWindowsMarker(path: string): boolean {
 }
 
 const descriptor = descriptorPath();
-mkdirSync(dirname(descriptor), { recursive: true, mode: 0o700 });
 // the bridges folder holds this bridge's lock, log and results before its own state folder is checked (createServer):
-// a link there, or another account's folder, is refused before the first write in it
-try { refuseStateFolderEntry(dirname(descriptor)); }
-catch (error) {
-  if (!(error instanceof StateFolderRefusal)) throw error;
-  console.error(`The SSH bridge cannot start: ${error.message.replace(/\. Set OVIS_STATE_DIR .*$/, "")}. Make ${dirname(descriptor)} a folder of this account's own, then connect again.`);
+// made this account's alone (ensureBridgeRegistry: no link, its owner, 0700 or an owner-only DACL), then checked as every
+// state folder is (refuseStateFolderEntry), before the first write in it
+try {
+  ensureBridgeRegistry(dirname(descriptor));
+  refuseStateFolderEntry(dirname(descriptor));
+} catch (error) {
+  const why = error instanceof StateFolderRefusal ? error.message.replace(/\. Set OVIS_STATE_DIR .*$/, "") : error instanceof Error ? error.message : String(error);
+  console.error(`The SSH bridge cannot start: ${why}. Make ${dirname(descriptor)} a folder of this account's own, then connect again.`);
   process.exit(1);
 }
 async function startBridge(): Promise<void> {

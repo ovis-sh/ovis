@@ -1,54 +1,6 @@
 import { expect, test } from "bun:test";
 import { fc } from "../../../../../packages/protocol/property.test-helpers.ts";
-import { patchCells, predictHarness, PROMPT, RUN, type Drawn, type PredictHarness } from "./predict.test-support.ts";
-
-/** What a program on the pty answers each key with, as bytes the test hands the screen when it chooses. */
-interface ServerModel {
-  readonly prompt: string;
-  key(data: string): string;
-  /** output nobody typed for (a clock), or "" */
-  tick(): string;
-}
-
-const LINE_MAX = 26;
-
-/** bash's readline, as far as the keys typed here go: inserts, Backspace, the arrows, Home, End, Enter, Ctrl+C */
-function readline(prompt = PROMPT): ServerModel {
-  let line: string[] = [];
-  let cur = 0;
-  const rest = (): string => line.slice(cur).join("");
-  const insert = (text: string): string => {
-    let out = "";
-    for (const char of text) {
-      if (line.length >= LINE_MAX) return out + "\x07";
-      line.splice(cur, 0, char);
-      cur++;
-      out += char + rest() + "\b".repeat(rest().length);
-    }
-    return out;
-  };
-  return {
-    prompt,
-    key(data) {
-      switch (data) {
-        case "\x7f": {
-          if (cur === 0) return "\x07";
-          line.splice(cur - 1, 1);
-          cur--;
-          return `\b${rest()} ${"\b".repeat(rest().length + 1)}`;
-        }
-        case "\x1b[D": if (cur === 0) return "\x07"; cur--; return "\b";
-        case "\x1b[C": if (cur === line.length) return "\x07"; cur++; return line[cur - 1]!;
-        case "\x1b[H": { const back = "\b".repeat(cur); cur = 0; return back; }
-        case "\x1b[F": { const ahead = rest(); cur = line.length; return ahead; }
-        case "\r": line = []; cur = 0; return `${RUN}${prompt}`;
-        case "\x03": line = []; cur = 0; return `^C${RUN}${prompt}`;
-        default: return insert(data);
-      }
-    },
-    tick: () => "",
-  };
-}
+import { LINE_MAX, patchCells, predictHarness, readline, RUN, type Drawn, type PredictHarness, type ServerModel } from "./predict.test-support.ts";
 
 /** `read -s`, sudo: nothing typed is echoed, and the line editor is not reading (bracketed paste off) */
 function password(): ServerModel {

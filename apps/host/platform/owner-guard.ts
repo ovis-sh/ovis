@@ -287,16 +287,18 @@ export function holdFolderForLife(dir: string, kind: "shared" | "exclusive" = "e
   let seen: ReturnType<typeof fstatSync>;
   try { seen = fstatSync(fd); }
   catch (error) { release(); throw new OwnerGuardUnavailable(`${dir} could not be read once held: ${describeError(error)}`); }
-  return Object.assign(release, { dev: seen.dev, ino: seen.ino, uid: seen.uid, chmod: (mode: number) => fchmodSync(fd, mode) });
+  return Object.assign(release, { fd, dev: seen.dev, ino: seen.ino, uid: seen.uid, chmod: (mode: number) => fchmodSync(fd, mode) });
 }
 
 /**
  * A folder holdFolderForLife holds, called to let go of it, and the folder as the lock's own open of it saw it: what a
  * check compares the path with, so a folder put in its place after a look by name is told apart, and the mode set on
- * the very folder held.
+ * the very folder held. `fd` is that open itself, valid until the hold is let go of: what is reached through it
+ * (/proc/self/fd/<fd> on Linux) is that folder, wherever a name points meanwhile.
  */
 export interface HeldFolder {
   (): void;
+  readonly fd: number;
   readonly dev: number;
   readonly ino: number;
   readonly uid: number;

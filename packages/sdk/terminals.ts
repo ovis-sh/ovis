@@ -1,13 +1,22 @@
+import { machinePath } from "../protocol/machines.ts";
+import { readTranscript } from "./resource-requests.ts";
+import { withoutTrailingBreaks } from "../protocol/launch-rules.ts";
+import type { SessionTarget } from "../protocol/live-session.ts";
 import type { PaneDirection, PaneResized } from "../protocol/pane-layout.ts";
-import type { HerdrPane, SessionSnapshot } from "../protocol/protocol.ts";
+import type { HerdrPane } from "../protocol/protocol.ts";
 import type { PaneReadResult, ReadFormat, ReadSource } from "../protocol/runtime-api.ts";
-import type { PendingMessage, ServerFeature, ServerMessage } from "../protocol/socket-frames.ts";
-import { OvisError, assertKnownKeys } from "./errors.ts";
+import { inputReady, missingSubmitFeature, submitFrame, submitReceipts, SUBMIT_TIMEOUT_MS, type SubmitDelivery } from "../protocol/submit.ts";
+import { submitNotTyped } from "../protocol/submit-outcome.ts";
+import type { ClientMessage, PendingMessage, ServerFeature, ServerMessage } from "../protocol/socket-frames.ts";
+import { OvisChannel } from "./channel.ts";
+import { OvisError, assertKnownKeys, toOvisError } from "./errors.ts";
 import {
+  assertValidMachineId,
   type OvisTransport,
-  machinePath,
+  readSnapshot,
   requestJson,
   sendJson,
+  sendSessionChange,
   wsEventsPath,
 } from "./transport.ts";
 
@@ -18,13 +27,18 @@ export interface TerminalReadOptions {
   readonly signal?: AbortSignal | undefined;
 }
 
-export type TerminalDelivery = "immediate" | "queue" | "hold";
+export type TerminalDelivery = SubmitDelivery;
 
 export interface TerminalSendOptions {
   readonly expect?: string | undefined;
   readonly key?: string | undefined;
   readonly delivery?: TerminalDelivery | undefined;
   readonly force?: boolean | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
+export interface SessionSendOptions {
+  readonly target?: SessionTarget | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -67,12 +81,37 @@ const RESIZE_KEYS = ["amount", "signal"] as const;
 const DELIVERIES = new Set<TerminalDelivery>(["immediate", "queue", "hold"]);
 const DIRECTIONS = new Set<PaneDirection>(["left", "right", "up", "down"]);
 
+export async function submitAgentMessageNow(
+  transport: OvisTransport,
+  machineId: string | undefined,
+  paneId: string,
+  message: string,
+  options?: SessionSendOptions,
+): Promise<TerminalSendResult> {
+  if (options !== undefined) {
+    assertKnownKeys(options as unknown as Record<string, unknown>, ["signal", "target"], "sessions.send");
+  }
+  if (typeof paneId !== "string" || !paneId.trim()) {
+    throw new OvisError({ kind: "usage", code: "missing_pane_id", message: "sessions.send requires a pane id." });
+  }
+  if (typeof message !== "string" || !message.trim()) {
+    throw new OvisError({ kind: "usage", code: "invalid_message", message: "A chat message must contain text." });
+  }
+  const target = options?.target;
+  if (target !== undefined && (!target || target.machineId !== (machineId ?? "local") || target.paneId !== paneId ||
+      typeof target.binding !== "string" || !target.binding)) {
+    throw new OvisError({ kind: "conflict", code: "pending_target_changed", message: "Use a target from sessions.list on this machine and pane." });
+  }
+  const text = withoutTrailingBreaks(message).replace(/\r\n?/g, "\n");
+  return submitOverWebSocket(transport, machineId, paneId, text, { delivery: "immediate", agentOnly: true, expectedTarget: target?.binding }, options?.signal);
+}
+
 function submitOverWebSocket(
   transport: OvisTransport,
   machineId: string | undefined,
   paneId: string,
   text: string,
-  delivery: "queue" | "hold",
+  mode: { delivery: "immediate"; agentOnly: true; expectedTarget?: string | undefined } | { delivery: "queue" | "hold" },
   signal?: AbortSignal,
 ): Promise<TerminalSendResult> {
   return new Promise<TerminalSendResult>((resolve, reject) => {
@@ -81,116 +120,128 @@ function submitOverWebSocket(
       return;
     }
 
-    const ws = transport.openSocket(wsEventsPath(machineId));
-    let settled = false;
-    let submitted = false;
-    let attached = false;
-    let features: readonly ServerFeature[] | undefined;
+    let channel: OvisChannel;
+    try {
+      channel = new OvisChannel(transport, wsEventsPath(machineId));
+    } catch (error) {
+      reject(toOvisError(error, "unreachable", "socket_open_failed"));
+      return;
+    }
+
+    const request = { type: "submit" as const, paneId };
+    const requestId = 1;
+    let phase: "features" | "ready" | "receipt" | "done" = "features";
+    let pendingId: string | undefined;
+    let deadline = setTimeout(() => lost("timeout"), 15_000);
 
     const cleanup = () => {
+      phase = "done";
+      clearTimeout(deadline);
       signal?.removeEventListener("abort", onAbort);
-      ws.onopen = null;
-      ws.onmessage = null;
-      ws.onclose = null;
-      ws.onerror = null;
-      if (ws.readyState === ws.CONNECTING || ws.readyState === ws.OPEN) {
-        try {
-          ws.close(1000, "Done");
-        } catch {
-          // Ignore close errors.
-        }
-      }
+      channel.dispose(1000, "Done");
     };
 
     const fail = (error: OvisError) => {
-      if (settled) return;
-      settled = true;
+      if (phase === "done") return;
       cleanup();
       reject(error);
     };
 
-    const succeed = (result: TerminalSendResult) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve(result);
-    };
+    function lost(code: "aborted" | "timeout" | "socket_closed" | "socket_error", mayHaveSubmitted = phase === "receipt") {
+      fail(new OvisError({
+        kind: mayHaveSubmitted ? "outcome_unknown" : code === "aborted" || code === "timeout" ? "timeout" : "unreachable",
+        code,
+        message: mayHaveSubmitted
+          ? "Submit was not confirmed. Read the pane before retrying."
+          : `The send ended before submission (${code}).`,
+      }));
+    }
 
-    const onAbort = () => {
-      fail(
-        new OvisError({
-          kind: submitted ? "outcome_unknown" : "timeout",
-          code: "aborted",
-          message: submitted
-            ? "The send was aborted after submission; read the pane before retrying."
-            : "The send was aborted before submission.",
-          retryable: !submitted,
-        }),
-      );
-    };
+    const pendingUnconfirmed = () => fail(new OvisError({
+      kind: "outcome_unknown", code: "pending_unconfirmed",
+      message: "The host held the message or could not confirm delivery. Check the pane before sending again.",
+    }));
+
+    const onAbort = () => lost("aborted");
+    if (signal?.aborted) return onAbort();
     signal?.addEventListener("abort", onAbort, { once: true });
 
-    const checkAndAttach = (offered: readonly ServerFeature[]) => {
-      if (attached) return;
-      features = offered;
-      const required: ServerFeature = delivery === "queue" ? "pending-input" : "pending-hold";
-      if (!offered.includes("submit") || !offered.includes(required)) {
-        fail(
-          new OvisError({
-            kind: "unsupported",
-            code: "delivery_unsupported",
-            message: `This Ovis host does not support "${delivery}" delivery (requires submit and ${required}).`,
-            retryable: false,
-          }),
-        );
-        return;
-      }
-      attached = true;
-      ws.send(JSON.stringify({ type: "attach", pane_id: paneId, cols: 80, rows: 24, keep_size: true }));
-    };
-
-    const sendSubmit = () => {
-      if (submitted) return;
-      submitted = true;
-      const payload = text.replace(/\r?\n/g, "\r");
-      ws.send(JSON.stringify({ type: "submit", id: 1, pane_id: paneId, text, payload, delivery }));
-    };
-
-    ws.onmessage = (event) => {
-      let frame: ServerMessage;
+    const send = (frame: ClientMessage) => {
       try {
-        frame = JSON.parse(String(event.data)) as ServerMessage;
+        if (!channel.send(frame)) lost("socket_closed", false);
       } catch {
+        lost("socket_error");
+      }
+    };
+
+    const checkAndAttach = (offered: readonly ServerFeature[]) => {
+      const missing = missingSubmitFeature(new Set(offered), mode, mode.delivery === "immediate");
+      if (missing) {
+        fail(new OvisError({
+          kind: "unsupported",
+          code: missing === "session-target" ? "session_target_unsupported"
+            : missing === "agent-only" ? "agent_only_unsupported" : "delivery_unsupported",
+          message: `This Ovis host does not support "${mode.delivery}" delivery (requires ${missing}).`,
+        }));
         return;
       }
-      if (frame.type === "features") {
-        checkAndAttach(frame.features);
-      } else if (frame.type === "snapshot" && features === undefined) {
-        checkAndAttach(frame.features ?? []);
-      } else if (frame.type === "input-ready" && frame.pane_id === paneId && frame.ready !== false) {
-        sendSubmit();
-      } else if (frame.type === "submit-result" && frame.id === 1 && frame.pane_id === paneId) {
-        if (frame.ok) {
-          succeed({
+      phase = "ready";
+      send({ type: "attach", pane_id: paneId, cols: 80, rows: 24, keep_size: true });
+    };
+
+    const handleMessage = (frame: ServerMessage) => {
+      if (phase === "features" && (frame.type === "features" || frame.type === "snapshot")) {
+        checkAndAttach(Array.isArray(frame.features) ? frame.features : []);
+      } else if (frame.type === "role-ack" && frame.mode === "observe") {
+        fail(new OvisError({ kind: phase === "receipt" ? "outcome_unknown" : "forbidden", code: "read_only", message: "This connection can only observe." }));
+      } else if (phase === "ready" && frame.type === "input-ready" && frame.pane_id === paneId && inputReady(frame)) {
+        clearTimeout(deadline);
+        deadline = setTimeout(() => lost("timeout"), SUBMIT_TIMEOUT_MS);
+        phase = "receipt";
+        send(submitFrame(requestId, paneId, text, mode));
+      } else if (pendingId !== undefined && frame.type === "pending-messages" && frame.pane_id === paneId) {
+        const removed = frame.removed?.find(row => row.id === pendingId);
+        const state = frame.messages.find(row => row.id === pendingId)?.state;
+        if (removed?.outcome === "sent" || removed?.outcome === "consumed") {
+          cleanup();
+          resolve({ ok: true });
+        } else if (removed || state === "held" || state === "uncertain") pendingUnconfirmed();
+      } else if (phase === "receipt" && pendingId === undefined && frame.type === "submit-result") {
+        // A queue broadcast can precede the host's final lease check. Only the
+        // submit result tells this one-shot caller whether the row was held.
+        const [receipt] = submitReceipts(frame, (id) => id === requestId ? request : undefined);
+        if (!receipt) return;
+        if (receipt.ok) {
+          if (mode.delivery === "immediate" && receipt.pending) {
+            if (receipt.pending.state === "held" || receipt.pending.state === "uncertain" || !receipt.pending.id) pendingUnconfirmed();
+            else pendingId = receipt.pending.id;
+            return;
+          }
+          cleanup();
+          resolve({
             ok: true,
-            ...(frame.pending !== undefined ? { pending: frame.pending } : {}),
-            ...(frame.typed_now !== undefined ? { typed_now: frame.typed_now } : {}),
+            ...(receipt.pending !== undefined ? { pending: receipt.pending } : {}),
+            ...(receipt.typed_now !== undefined ? { typed_now: receipt.typed_now } : {}),
           });
         } else {
           // the host's (or a peer PC's) words: reported through the safe output, never printed as they came
           fail(
             new OvisError({
-              kind: frame.code === "read_only" ? "forbidden" : "conflict",
-              code: frame.code ?? "submit_refused",
-              message: frame.message ?? "Terminal submit was refused.",
+              kind: receipt.code === "read_only" ? "forbidden"
+                : receipt.code === "session_target_unsupported" ? "unsupported"
+                : !submitNotTyped(receipt.code ?? "") ? "outcome_unknown" : "conflict",
+              code: receipt.code ?? "submit_refused",
+              message: receipt.message ?? "Terminal submit was refused.",
               upstream: true,
             }),
           );
         }
-      } else if (frame.type === "error" && (frame.pane_id === undefined || frame.pane_id === paneId)) {
+      } else if (frame.type === "error" && frame.operation !== "session.snapshot" && (frame.pane_id === undefined || frame.pane_id === paneId)) {
         fail(
           new OvisError({
-            kind: frame.code === "read_only" ? "forbidden" : frame.code === "not_found" ? "not_found" : "conflict",
+            kind: frame.code === "session_target_unsupported" ? "unsupported"
+              : phase === "receipt" ? "outcome_unknown"
+              : frame.code === "read_only" ? "forbidden" : frame.code === "not_found" || frame.code === "pane_not_found" ? "not_found" : "conflict",
             code: frame.code,
             message: frame.message,
             upstream: true,
@@ -199,25 +250,18 @@ function submitOverWebSocket(
       }
     };
 
-    ws.onclose = () => {
-      fail(
-        new OvisError({
-          kind: submitted ? "outcome_unknown" : "unreachable",
-          code: "socket_closed",
-          message: submitted
-            ? "Terminal socket closed before confirming submit."
-            : "Terminal socket closed before submitting.",
-          retryable: !submitted,
-        }),
-      );
-    };
-    ws.onerror = () => undefined;
+    channel.subscribe({
+      frame: handleMessage,
+      closed: () => lost("socket_closed"),
+      error: () => lost("socket_error"),
+    });
   });
 }
 
 /** Creates the HTTP/WS-backed `TerminalsApi` for a local or machine-scoped client. */
-export function createTerminalsApi(transport: OvisTransport, machineId?: string): TerminalsApi {
-  const pathOf = (path: string) => machinePath(path, machineId);
+export function createTerminalsApi(transport: OvisTransport, machineId = "local"): TerminalsApi {
+  const pc = assertValidMachineId(machineId);
+  const pathOf = (path: string) => machinePath(pc, path);
 
   const get = (paneId: string): TerminalHandle => {
     if (typeof paneId !== "string" || paneId.trim().length === 0) {
@@ -232,9 +276,6 @@ export function createTerminalsApi(transport: OvisTransport, machineId?: string)
       if (options !== undefined) {
         assertKnownKeys(options as unknown as Record<string, unknown>, READ_KEYS, "terminals.read");
       }
-      const query = new URLSearchParams({ pane_id: paneId });
-      if (options?.source !== undefined) query.set("source", options.source);
-      if (options?.format !== undefined) query.set("format", options.format);
       if (options?.lines !== undefined) {
         if (!Number.isInteger(options.lines) || options.lines < 0) {
           throw new OvisError({
@@ -243,11 +284,8 @@ export function createTerminalsApi(transport: OvisTransport, machineId?: string)
             message: "lines must be a non-negative integer.",
           });
         }
-        query.set("lines", String(options.lines));
       }
-      const init: RequestInit = { method: "GET", ...(options?.signal !== undefined ? { signal: options.signal } : {}) };
-      const body = await requestJson<{ read: PaneReadResult }>(transport, `${pathOf("/api/pane/read")}?${query.toString()}`, init);
-      return body.read;
+      return readTranscript((path, init) => requestJson(transport, path, init), pc, paneId, options ?? {});
     };
 
     const keys = (
@@ -261,10 +299,9 @@ export function createTerminalsApi(transport: OvisTransport, machineId?: string)
           message: "keys must be an array of strings.",
         });
       }
-      return sendJson<{ readonly ok: true }>(
+      return sendSessionChange<{ readonly ok: true }>(
         transport,
-        "POST",
-        pathOf("/api/pane/keys"),
+        pathOf("pane/keys"),
         { pane_id: paneId, keys: [...keyList] },
         options?.signal,
       );
@@ -299,20 +336,30 @@ export function createTerminalsApi(transport: OvisTransport, machineId?: string)
       }
 
       if (options?.delivery === "queue" || options?.delivery === "hold") {
-        return submitOverWebSocket(transport, machineId, paneId, text, options.delivery, options.signal);
+        return submitOverWebSocket(transport, machineId, paneId, text, { delivery: options.delivery }, options.signal);
       }
 
+      if (options?.key !== undefined && typeof options.key !== "string") {
+        throw new OvisError({ kind: "usage", code: "invalid_keys", message: "key must be a string." });
+      }
       if (text.length > 0 || options?.key === undefined) {
-        await sendJson<{ readonly ok: true }>(
+        await sendSessionChange<{ readonly ok: true }>(
           transport,
-          "POST",
-          pathOf("/api/pane/input"),
+          pathOf("pane/input"),
           { pane_id: paneId, text },
           options?.signal,
         );
       }
       if (options?.key !== undefined) {
-        await keys([options.key], { signal: options.signal });
+        try {
+          await keys([options.key], { signal: options.signal });
+        } catch (cause) {
+          if (!text.length) throw cause;
+          throw new OvisError({
+            kind: "outcome_unknown", code: "input_incomplete", cause,
+            message: "The pane accepted the text but did not confirm the key. Check the pane before retrying.",
+          });
+        }
       }
       return { ok: true };
     };
@@ -339,7 +386,7 @@ export function createTerminalsApi(transport: OvisTransport, machineId?: string)
         return sendJson<PaneResized>(
           transport,
           "POST",
-          pathOf("/api/pane/resize"),
+          pathOf("pane/resize"),
           {
             pane_id: paneId,
             direction,
@@ -355,7 +402,7 @@ export function createTerminalsApi(transport: OvisTransport, machineId?: string)
         return sendJson<{ readonly ok: true }>(
           transport,
           "POST",
-          pathOf("/api/pane/rename"),
+          pathOf("pane/rename"),
           { pane_id: paneId, label },
           options?.signal,
         );
@@ -364,7 +411,7 @@ export function createTerminalsApi(transport: OvisTransport, machineId?: string)
         return sendJson<{ readonly ok: true }>(
           transport,
           "POST",
-          pathOf("/api/pane/close"),
+          pathOf("pane/close"),
           { pane_id: paneId },
           options?.signal,
         );
@@ -377,12 +424,7 @@ export function createTerminalsApi(transport: OvisTransport, machineId?: string)
       if (options !== undefined) {
         assertKnownKeys(options as unknown as Record<string, unknown>, LIST_KEYS, "terminals.list");
       }
-      const passive = options?.passive ?? true;
-      // a remote PC's passive roster goes through the proxy's passive route, which refuses rather than reading actively
-      const sessionPath = pathOf(passive ? "/api/session/passive" : "/api/session");
-      const init: RequestInit = { method: "GET", ...(options?.signal !== undefined ? { signal: options.signal } : {}) };
-      const body = await requestJson<{ snapshot: SessionSnapshot }>(transport, sessionPath, init);
-      return body.snapshot.panes;
+      return (await readSnapshot(transport, machineId, options)).panes;
     },
     get,
   };

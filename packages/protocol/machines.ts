@@ -99,6 +99,12 @@ export interface Machine {
    * asks the person to update Ovis there. Saved with the PC until its bridge opens the channel.
    */
   bridge_fallback?: true;
+  /**
+   * An older bridge of this app's, found only in the folder older releases used, left running on this SSH PC beside the
+   * new one (the app never stops a process it knows from that folder alone). `command` stops only it on that PC, by its
+   * pid once its start time and command line still match; null when none can be told, and a restart of that PC stops it.
+   */
+  leftover_bridge?: { command: string | null };
   enabled: boolean;
   state: MachineState;
   error: string | null;
@@ -657,6 +663,22 @@ export interface BridgeIdentity {
 export function paneStorageId(machineId: string, paneId: string): string {
   return machineId === LOCAL_MACHINE ? paneId : `remote:${encodeURIComponent(machineId)}:${encodeURIComponent(paneId)}`;
 }
+
+/** The roster and already scoped routes belong to the machine manager, even with a query. */
+export function isMachinePath(path: string): boolean {
+  return /^\/api\/machines(?:[/?#]|$)/.test(path);
+}
+
+/** A suffix is relative to the selected PC, even for its own machines/... routes.
+ * Only an explicit /api/machines path addresses the manager directly. */
 export function machinePath(machineId: string, path: string): string {
-  return machineId === LOCAL_MACHINE ? `/api/${path}` : `/api/machines/${encodeURIComponent(machineId)}/${path}`;
+  const apiPath = path.startsWith("/") ? path : `/api/${path}`;
+  if (machineId === LOCAL_MACHINE || !apiPath.startsWith("/api/") || isMachinePath(path)) return apiPath;
+  return `/api/machines/${encodeURIComponent(machineId)}/${apiPath.slice("/api/".length)}`;
+}
+
+/** Browsers name even the local machine. An unscoped SDK socket omits the query. */
+export function wsEventsPath(machineId?: string, surface?: string): string {
+  if (machineId === undefined) return "/ws";
+  return `/ws?machine_id=${encodeURIComponent(machineId)}${surface === undefined ? "" : `&surface=${encodeURIComponent(surface)}`}`;
 }

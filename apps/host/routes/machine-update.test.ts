@@ -10,7 +10,7 @@ import { SshConnection } from "../services/machines/ssh.ts";
 import { CompletionTracker } from "../panes/completion.ts";
 import type { PushService } from "../services/notify/push-payload.ts";
 import { RemoteResponseTooLarge } from "../platform/remote-json.ts";
-import { channelInFront, fixtureChannel, tcpForward } from "../services/machines/machine-tunnel.fixture.ts";
+import { registryLine, channelInFront, fixtureChannel, tcpForward } from "../services/machines/machine-tunnel.fixture.ts";
 import { BRIDGE_UNPINNED } from "../services/machines/machine-setup.ts";
 
 describe("approved bridge replacement", () => {
@@ -40,7 +40,7 @@ describe("approved bridge replacement", () => {
         method: body === undefined ? "GET" : "POST",
         headers: { origin: "http://localhost:7317", "x-herdr-machine": "1", "x-herdr-update": "1", "content-type": "application/json" },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }), manager, undefined, undefined, false, undefined, undefined, undefined, undefined, true);
+      }), manager, { readOnly: false, owner: true });
       expect(response.ok).toBe(true);
       return response.json() as Promise<SetupJob>;
     };
@@ -62,7 +62,8 @@ describe("approved bridge replacement", () => {
           operations.push("stop:4242"); stopped = true; return "stopped";
         }
         if (script.includes("printf registered")) { operations.push(`registered:${descriptor.pid}`); return options.registered === false ? "" : "registered"; }
-        if (script.includes("uname")) return `${options.mac ? "Darwin\narm64" : "Linux\nx86_64"}\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\nbundle-older\n${JSON.stringify(descriptor)}\n`;
+        if (script.startsWith("ovis_uid=")) return registryLine(descriptor);
+        if (script.includes("uname")) return `${options.mac ? "Darwin\narm64" : "Linux\nx86_64"}\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\nbundle-older\n${registryLine(descriptor)}\n`;
         if (script.includes("socket=")) return socket;
         if (script.includes("--version")) return "herdr 0.9.3";
         if (script.includes("kill -0")) return stopped && script.includes("4242") ? "" : "live";
@@ -71,10 +72,11 @@ describe("approved bridge replacement", () => {
           descriptor = { ...descriptor, pid: 4243, bridge_protocol: options.replacementProtocol ?? BRIDGE_PROTOCOL, bundle_version: options.replacementBundle ?? REMOTE_BUNDLE_VERSION, ...fixtureChannel(29431) };
           return "";
         }
-        if (script.includes("ovis_unsafe()")) return JSON.stringify(descriptor);
+        // the old folder, read only as the fallback: nothing there unless a test puts it there
+        if (script.includes(".config/herdr-web-ui/bridges/")) return "";
         throw new Error(`Unexpected remote command: ${script}`);
       };
-      SshConnection.prototype.forward = async (local: number, remote: number) => {
+      SshConnection.prototype.forward = async (remote: number) => {
         expect(remote).toBe(descriptor.port);
         forwarded.push(descriptor.pid);
         const relay = Bun.serve({ hostname: "127.0.0.1", port: 0,
@@ -93,9 +95,9 @@ describe("approved bridge replacement", () => {
           }, websocket: { message() {} },
         });
         // a bridge whose registration names no channel is reached as before it (bridge-proof.ts bridgeTransport's fallback)
-        const front = "bridge_key" in descriptor ? channelInFront(relay.port!, local) : tcpForward(local, relay.port!);
+        const front = "bridge_key" in descriptor ? channelInFront(relay.port!) : tcpForward(relay.port!);
         relays.push(relay, front);
-        return { listening: () => relay.port !== undefined, close: async () => { front.stop(); } };
+        return { port: front.port, listening: () => relay.port !== undefined, close: async () => { front.stop(); } };
       };
       const first = await request("", { destination: "fixture-only" });
       if (options.onlyFirst) {

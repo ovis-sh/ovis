@@ -1,10 +1,11 @@
+import { terminalText } from "../../../../packages/protocol/terminal-zstd.ts";
 import { modifyOtherKeysLevel } from "./keys.ts";
 import { parseOsc52 } from "./osc52.ts";
 import { reserveOsc52Copy, type Osc52Reservation } from "./osc52Clipboard.ts";
 import { hasNativeClipboardWrite, writeOsc52Clipboard } from "./clipboard.ts";
 import { createSecretScreen, throttledReads } from "./secretScreen.ts";
 import { screenRows, terminalScreen } from "./terminalScreen.ts";
-import type { TerminalMount, Disposable } from "./terminalMountContext.ts";
+import type { TerminalMount, Disposable, OutputMode } from "./terminalMountContext.ts";
 
 /**
  * Build-time constant: on only in the browser lane's demo build (lib/crashProbe.ts). Read it through
@@ -15,13 +16,46 @@ declare const __HERDR_TEST_HOOKS__: boolean;
 /** a herdr-core stream's screen is read for a masked prompt at most this often (secretScreen.ts throttledReads) */
 const PROMPT_READ_GAP_MS = 50;
 
+/** A readiness change revokes queued frames as proof of the current screen. They still parse for masked prompts. */
+export function createOutputRecovery(invalidateArrowModes: () => void) {
+  let lifetime = 0;
+  let pending: { pane: string; retainedReplay: boolean; rejoined: boolean } | null = null;
+  const ready = (pane: string): void => {
+    if (pending?.pane !== pane) return;
+    invalidateArrowModes();
+    pending = null;
+    lifetime++;
+  };
+  return {
+    get active() { return pending !== null; },
+    get lifetime() { return lifetime; },
+    current: (pane: string | null, frameLifetime: number) => frameLifetime === lifetime && (pending?.pane ?? null) !== pane,
+    start(pane: string, reason: "output-recovering" | "input-ready") {
+      invalidateArrowModes();
+      pending = { pane, retainedReplay: reason === "output-recovering", rejoined: false };
+      lifetime++;
+    },
+    ready,
+    retire(pane: string | null) {
+      if (pending?.pane === pane) pending.rejoined = true;
+      else pending = null;
+    },
+    replay(pane: string) {
+      if (pending?.pane !== pane) return;
+      // The replay promised by output-recovering is the old screen. An unannounced replay on rejoin is current.
+      if (pending.retainedReplay) pending.retainedReplay = false;
+      else if (pending.rejoined) ready(pane);
+    },
+  };
+}
+
 /**
  * The pane's output on its way into the terminal, made inside the terminal mount's effect: frames written one at a time,
  * which frame is being parsed (a replay, a hidden tab's view, retired output), the program's OSC 52 copies and its queries,
  * and the masked prompt read from the screen.
  */
 export function createTerminalOutput(m: TerminalMount) {
-  const { host, term, invalidateArrowModes, endRecovery } = m;
+  const { host, term, invalidateArrowModes, recovery } = m;
   const { frameGateRef, heldRef, hyperlinksRef, mirroredRef, modifyOtherKeysRef, noteClipboard, observeRef, osc52AllowedRef, paneRef, presentedRef, retireOutputRef, secretRef, secretNowRef, setSecret, shownRef } = m.deps;
   let osc52: Disposable | null = null;
   let queryReplies: Disposable[] | null = null;
@@ -33,8 +67,9 @@ export function createTerminalOutput(m: TerminalMount) {
   // bridge marked `replay` (the screen from before this attach) is presentation history, and a
   // copy request in it was answered when it was new. The flag holds from the frame's write
   // until its callback; xterm's own parser state says whether a replayed OSC is still open.
-  const outputFrames: ({ data: string; replay: boolean; view?: boolean; done?: (() => void) | undefined; acknowledge?: (() => void) | undefined; mode?: { pane: string; generation: number; lifetime: number } | undefined; seq: number } | undefined)[] = [];
+  const outputFrames: ({ data: string | Uint8Array; replay: boolean; view?: boolean; done?: (() => void) | undefined; acknowledge?: (() => void) | undefined; mode?: OutputMode | undefined; seq: number } | (() => void) | undefined)[] = [];
   let outputHead = 0;
+  let queuedGridActions = 0;
   let writingOutput = false;
   let parsingReplay = false;
   // a hidden tab's view parsed on its return (resume): what it drew is history, and a query in it
@@ -89,12 +124,18 @@ export function createTerminalOutput(m: TerminalMount) {
   // where each output frame goes into the terminal: the browser scripts' probe counts here, whichever engine parses it
   let writeFrame = (data: string | Uint8Array, callback: () => void): void => term.write(data, callback);
   const writeNextOutput = (): void => {
-    if (outputHead >= outputFrames.length || m.disposed) {
+    let frame = outputFrames[outputHead];
+    while (typeof frame === "function") {
+      outputFrames[outputHead++] = undefined;
+      queuedGridActions--;
+      if (!m.disposed) frame();
+      frame = outputFrames[outputHead];
+    }
+    if (!frame || m.disposed) {
       if (outputHead > 0) { outputFrames.length = 0; outputHead = 0; }
       writingOutput = false;
       return;
     }
-    const frame = outputFrames[outputHead]!;
     outputFrames[outputHead++] = undefined;
     if (outputHead >= outputFrames.length) {
       outputFrames.length = 0;
@@ -110,7 +151,7 @@ export function createTerminalOutput(m: TerminalMount) {
     const owner = parsingOwner = m.outputOwner;
     const mode = frame.mode;
     parsingCurrentPtyOutput = mode !== undefined && mode.pane === paneRef.current
-      && mode.generation === m.outputGeneration && mode.lifetime === m.outputLifetime && m.recoveringPane !== mode.pane;
+      && mode.generation === m.outputGeneration && recovery.current(mode.pane, mode.lifetime);
     parsingModeEpoch = m.arrowModeEpoch;
     parsingModePane = mode?.pane ?? null;
     parsingModeGeneration = mode?.generation ?? -1;
@@ -137,7 +178,13 @@ export function createTerminalOutput(m: TerminalMount) {
     frame.acknowledge = undefined;
     acknowledge?.();
   };
-  const writeOutput = (data: string, replay = false, done?: () => void, view = false, acknowledge?: () => void, mode?: { pane: string; generation: number; lifetime: number }): void => {
+  const onOutputGrid: TerminalMount["onOutputGrid"] = (kind, apply) => {
+    if (writingOutput && (kind === "resize" || queuedGridActions > 0)) {
+      outputFrames.push(apply);
+      queuedGridActions++;
+    } else apply();
+  };
+  const writeOutput = (data: string | Uint8Array, replay = false, done?: () => void, view = false, acknowledge?: () => void, mode?: OutputMode): void => {
     const frame = { data, replay, view, done, acknowledge, mode, seq: ++framesReceived };
     outputFrames.push(frame);
     if (!writingOutput) writeNextOutput();
@@ -147,9 +194,6 @@ export function createTerminalOutput(m: TerminalMount) {
   // and the one xterm is parsing finishes with no clipboard write. Its callback still runs, and
   // its own owner and generation checks keep it off the new output. An OSC the old output left
   // open in xterm is guarded as a replayed one: its callback decides for a frame still parsing.
-  // The frame gate read those dropped frames as they came, so their stream ends there too: a
-  // synchronized update one opened would otherwise keep later frames from settling until
-  // another synchronized update closed.
   // the masked prompt the screen shows now, if any (lib/secretScreen.ts). An attached pane's cursor is the
   // program's; a mirrored pane's repaints carry none, and a pane not known to be attached is read the same way
   const secretScreen = createSecretScreen(term, () => mirroredRef.current === false);
@@ -175,9 +219,9 @@ export function createTerminalOutput(m: TerminalMount) {
     invalidateArrowModes();
     outputFrames.length = 0;
     outputHead = 0;
+    queuedGridActions = 0;
     cancelCopy();
-    if (m.recoveringPane !== paneRef.current) endRecovery();
-    else if (m.recoveringPane !== null) m.rejoin = true;
+    recovery.retire(paneRef.current);
     frameGateRef.current.reset();
     if (!writingOutput) replayOscOpen = oscMayCopy();
   };
@@ -221,7 +265,7 @@ export function createTerminalOutput(m: TerminalMount) {
       writeFrame = (data, callback) => {
         inFlight++;
         writes++;
-        if (typeof data === "string") written = (written + data).slice(-4096);
+        written = (written + (typeof data === "string" ? data : terminalText(data))).slice(-4096);
         peakInFlight = Math.max(peakInFlight, inFlight);
         write(data, () => { inFlight--; if (heldCallbacks !== null) heldCallbacks.push(callback); else callback(); });
       };
@@ -232,7 +276,7 @@ export function createTerminalOutput(m: TerminalMount) {
         for (const callback of waiting) callback();
       } });
       Object.assign(host, { failTerminal: () => term.failForTest() });
-      Object.assign(host, { outputProbe: () => ({ ...term.oscStringState(), parsingReplay, replayOscOpen, retired: writingOutput && parsingOwner !== m.outputOwner, queued: outputFrames.length - outputHead, inFlight, peakInFlight, writes, written, frameSettled: frameGateRef.current.current,
+      Object.assign(host, { outputProbe: () => ({ ...term.oscStringState(), parsingReplay, replayOscOpen, retired: writingOutput && parsingOwner !== m.outputOwner, queued: outputFrames.length - outputHead - queuedGridActions, inFlight, peakInFlight, writes, written, frameSettled: frameGateRef.current.current,
         history: ((rows) => ({ scrollback: term.options.scrollback ?? 0, length: rows.length, viewportY: rows.viewportY, baseY: rows.baseY }))(screenRows(term)),
         grid: { cols: term.cols, rows: term.rows } }) });
     }
@@ -266,8 +310,7 @@ export function createTerminalOutput(m: TerminalMount) {
     arrowModeWitnesses = (["h", "l"] as const).map((final) => term.parser.registerCsiHandler({ prefix: "?", final }, (params) => {
       const setsCursorMode = params.some((param) => param === 1);
       if (setsCursorMode && parsingCurrentPtyOutput && parsingOwner === m.outputOwner && parsingModeEpoch === m.arrowModeEpoch
-        && parsingModePane === paneRef.current && parsingModeGeneration === m.outputGeneration && parsingModeLifetime === m.outputLifetime
-        && m.recoveringPane !== parsingModePane) {
+        && parsingModePane === paneRef.current && parsingModeGeneration === m.outputGeneration && recovery.current(parsingModePane, parsingModeLifetime)) {
         m.arrowModeEpoch++;
         parsingModeEpoch = m.arrowModeEpoch;
         m.arrowModeWitness = m.arrowModeEpoch;
@@ -280,6 +323,7 @@ export function createTerminalOutput(m: TerminalMount) {
     promptReads.cancel();
     outputFrames.length = 0;
     outputHead = 0;
+    queuedGridActions = 0;
     parsingReplay = false;
     parsingCurrentPtyOutput = false;
     replayOscOpen = false;
@@ -293,5 +337,5 @@ export function createTerminalOutput(m: TerminalMount) {
     modifyOtherKeysSet?.dispose();
     modifyOtherKeysOff?.dispose();
   };
-  return { attach, detach, secretScreen, promptReads, cancelCopy, reserveCopy, mayReserveCopy, writeOutput, watchedPrompt, showSecret, retireOutput };
+  return { attach, detach, secretScreen, promptReads, cancelCopy, reserveCopy, mayReserveCopy, onOutputGrid, writeOutput, watchedPrompt, showSecret, retireOutput };
 }

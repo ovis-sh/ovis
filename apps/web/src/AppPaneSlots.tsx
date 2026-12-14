@@ -1,11 +1,12 @@
 import type { ReactNode, RefObject } from "react";
 import { MessageSquare, SquareTerminal, X } from "lucide-react";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
-import { paneSessionKey } from "./lib/api.ts";
+import { paneSessionKey } from "../../../packages/protocol/live-session.ts";
 import { displayPaneTitle } from "./components/SidebarParts.tsx";
 import { PaneCanvas, type PaneActions } from "./components/PaneCanvas.tsx";
 import { MachineSessionsProvider } from "./lib/machineSessionContext.tsx";
 import { PaneTerminal } from "./components/PaneTerminal.tsx";
+import { claudeTarget, codexTarget } from "./lib/liveSessions.ts";
 import { paneContentKey } from "./lib/panePresentation.ts";
 import { PANE_TABPANEL_ID, paneTabPanelLabel } from "./lib/paneRegion.ts";
 import { sessionHistoryAgent } from "./lib/sessionHistory.ts";
@@ -244,6 +245,8 @@ export function AppPaneSlots({
                     agent={item?.agent ?? null}
                     agentStatus={item?.agent_status}
                     agentSession={item ? paneSessionKey(item) : null}
+                    claudeTarget={item ? claudeTarget(item, slotSnapshot?.herdr_lifetime) : null}
+                    codexTarget={item ? codexTarget(item, slotSnapshot?.herdr_lifetime) : null}
                     agentSessionLastSeen={item?.agent_session?.source === OPENCODE_LAST_SEEN_SOURCE}
                     backgroundTasks={item?.background_tasks ?? 0}
                     plan={machine?.state === "connected" ? (item as HerdrPane | undefined)?.plan ?? null : null}

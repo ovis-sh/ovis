@@ -1,29 +1,11 @@
 import type { AgentSessionInfo, PaneInfo } from "../../../packages/protocol/runtime-api.ts";
-import type { SessionHistoryAgent } from "../../../packages/protocol/protocol.ts";
+import { agentDriver } from "../agents/agent-driver.ts";
 
 export const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/;
 const FILE_ID = /(?:^|[_-])([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i;
-export const STORED_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
-
-/** The exact-id CLI forms used by Earlier sessions and runtime moves. */
-export const STORED_SESSION_ARG: Readonly<Record<SessionHistoryAgent, string>> = {
-  claude: "--resume", codex: "resume", pi: "--session", omp: "--resume", gjc: "--resume",
-  cmd: "--session", omo: "--session-id", opencode: "--session", hermes: "--resume",
-  grok: "--resume", agy: "--conversation", devin: "--resume",
-};
 
 export function storedSessionOfLaunch(harness: string, args: readonly string[]): string | null {
-  if (!Object.hasOwn(STORED_SESSION_ARG, harness)) return null;
-  const flag = STORED_SESSION_ARG[harness as SessionHistoryAgent];
-  for (const [at, arg] of args.entries()) {
-    if (arg === "--") break;
-    const equal = arg.indexOf("=");
-    const key = equal < 0 ? arg : arg.slice(0, equal);
-    if (key !== flag && !(key === "-r" && (harness === "claude" || harness === "omp")) && !(key === "--session" && harness === "omo")) continue;
-    const id = equal < 0 ? args[at + 1] : arg.slice(equal + 1);
-    if (id !== undefined && STORED_SESSION_ID.test(id)) return id;
-  }
-  return null;
+  return agentDriver(harness).resume?.session(args) ?? null;
 }
 
 /** Some readers report the transcript path instead of the CLI's native id. */

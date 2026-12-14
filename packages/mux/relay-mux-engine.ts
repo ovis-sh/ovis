@@ -650,6 +650,8 @@ export class MuxEngine {
     this.setupTimer = this.timer(() => this.fail("timeout", "Mux setup timed out"), MUX_SETUP_MS);
   }
   get active(): boolean { return this.state === "active"; }
+  /** A new stream may open: active, and neither end said GOAWAY. */
+  get opening(): boolean { return this.active && !this.goaway; }
   /** The local failure being sent, even if the peer closes the carrier before the send returns. */
   get failureCode(): SessionError | undefined { return this.fatal?.code; }
   flush(): Promise<void> {
@@ -1290,10 +1292,14 @@ export class MuxEngine {
     stream.reservation = 0;
     queueMicrotask(() => { if (this.active) this.onStreamAvailable?.(); });
   }
-  goAway(code: "shutdown" | "id_exhausted" = "shutdown", drainMs = 5000): void {
-    if (!this.active) return;
+  /** No new stream opens from here, as this end's GOAWAY is about to go: one not opened yet is refused. */
+  stopOpening(): void {
     this.goaway = true;
     for (const stream of this.streams) if (stream.id === undefined) this.reset(stream, "refused", false);
+  }
+  goAway(code: "shutdown" | "id_exhausted" = "shutdown", drainMs = 5000): void {
+    if (!this.active) return;
+    this.stopOpening();
     this.enqueueControl({ type: FrameType.GOAWAY, flags: 0, stream_id: 0, payload: { code, last_open_id: this.lastOpenId, drain_ms: drainMs } });
     this.timer(() => this.carrierLost(new MuxProtocolError("timeout", "GOAWAY drained")), drainMs);
   }
@@ -1345,12 +1351,22 @@ export class MuxEngine {
     if (!this.active) return;
     this.state = "failing";
     this.fatal = new MuxProtocolError(code, message, receipts, hold);
-    this.options.onEnding?.();
+    const ended = this.ending();
     for (const stream of this.streams) this.reset(stream, "upstream_lost", false);
     this.urgent.length = 0;
     this.controlQueued = 0;
     this.timer(() => this.shutdown(this.fatal ?? new MuxProtocolError(code, message, receipts, hold)), 5000);
     this.kick();
+    ended();
+  }
+  /** Runs `onEnding`; the call it returns throws what that threw, once the caller's teardown is done. */
+  private ending(): () => void {
+    try {
+      this.options.onEnding?.();
+      return () => {};
+    } catch (error) {
+      return () => { throw error; };
+    }
   }
   /**
    * Takes an authenticated count of the peer's from outside the frame stream (a resume's counts): the flight up to it is
@@ -1383,7 +1399,7 @@ export class MuxEngine {
     if (this.state === "closed") return;
     const ending = this.state === "active";
     this.state = "closed";
-    if (ending) this.options.onEnding?.();
+    const ended = ending ? this.ending() : () => {};
     this.generation++;
     for (const resolve of this.idleWaiters.splice(0)) resolve();
     for (const resolve of this.rttWaiters.splice(0)) resolve(undefined);
@@ -1398,5 +1414,6 @@ export class MuxEngine {
     this.ordinaryFlight = this.bulkFlight = this.controlFlight = 0;
     this.options.close(4000);
     this.options.onClose?.(error);
+    ended();
   }
 }

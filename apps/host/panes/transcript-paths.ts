@@ -23,10 +23,11 @@ import { ompHeldOpen, ompPaneRoute, ompRouteOwns, ompRouteStore, ompRouteTranscr
 import { forgetWindowsHeldFile } from "../platform/windows-held-file.ts";
 import { opencodeDatabasePath, opencodeSessionId } from "../agents/opencode/opencode.ts";
 import { PI_NPM_ENTRY, piTranscriptPath, unwrittenSession } from "../agents/pi/pi.ts";
+import type { PiBranchSelection } from "../../../packages/protocol/pi-ask-bridge.ts";
 import { cmdTranscriptPath } from "../agents/cmd/cmd.ts";
 import { primeTranscriptPath } from "../agents/prime/prime.ts";
 import { defaultDevinDbPath } from "../agents/devin/devin.ts";
-import { resolveGrokStore } from "../agents/grok/grok-store.ts";
+import { resolveGrokSession } from "../agents/grok/grok-store.ts";
 import { AgyUnavailable, agyCatalogOffThread } from "../agents/agy/agy.ts";
 import { resolveAgyStore, sameAgyStore, type AgyStore } from "../agents/agy/agy-store.ts";
 import { MuseLogUnreadable, resolveMuseSession } from "../agents/muse/muse-store.ts";
@@ -46,7 +47,7 @@ import { DevinLockMissing, devinLockProof, devinSessionForPane, isDevinProcess, 
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { writtenSessions, remember, rememberPaneRead, noteBinding, forgets, forgottenSince, type CommandTranscript, commandTranscripts } from "./transcript-state.ts";
 import { windowStart, chunkDigests, sameOverlap } from "./transcript-stream.ts";
-import { SESSION_ID, claudeTranscriptPath } from "./transcript-claude.ts";
+import { SESSION_ID, claudeTranscriptPath } from "../agents/claude/transcript-claude.ts";
 
 /** The session the hook of a Copilot Ovis started in a pane last told it runs, with the process that told it (the approval hub's). */
 let toldSession: (paneId: string, kind: string) => ToldSession | null = () => null;
@@ -516,11 +517,13 @@ export type ResolvedTranscript =
   | ({ path: string; codexHome?: string; agy?: AgyStore; piAgentDir?: string | null; ompBlobs?: string | null;
     ompFile?: string | undefined;
     piFile?: string;
+    piSelection?: PiBranchSelection | undefined;
     gjcFile?: string;
     omoFile?: string;
     claudeFile?: string;
     codexFile?: string; kimiOwner?: string; letta?: { store: string; agent: string; conversation: string } } & (
-    | { source: Exclude<StreamSource, "copilot-transcript"> }
+    | { source: Exclude<StreamSource, "copilot-transcript" | "grok-transcript"> }
+    | { source: "grok-transcript"; grokDatabase?: string }
     | ({ source: "copilot-transcript" } & CopilotTranscriptBinding)
   ))
   | { source: "opencode-transcript"; path: string; session: string }
@@ -589,9 +592,9 @@ export async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?
     if (agent === "kiro") return { source: "kiro-transcript", ...await resolveKiroTranscript(known) };
     if (agent === "copilot") return { source: "copilot-transcript", ...await copilotTranscriptPath(pane, panes ?? [pane]) };
     if (agent === "grok") {
-      const found = await resolveGrokStore(pane, grokHome);
+      const found = await resolveGrokSession(pane, grokHome);
       if (!found) throw new ConversationUnavailable("no_session_path");
-      return { source: "grok-transcript", path: found };
+      return { source: "grok-transcript", path: found.path, ...(found.grokDatabase ? { grokDatabase: found.grokDatabase } : {}) };
     }
     if (agent === "muse") {
       const path = await resolveMuseSession(pane, museData, known).catch((error: unknown) => {
@@ -647,10 +650,12 @@ export async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?
       return { source: "gjc-transcript", path: found.path, gjcFile: found.identity };
     }
     if (agent === "pi") {
-      const found = await piTranscriptPath(paneId, undefined, known === undefined ? {} : { processes: known?.foreground_processes ?? [] });
+      const found = await piTranscriptPath(paneId, undefined, {
+        requireBranch: true, ...(known === undefined ? {} : { processes: known?.foreground_processes ?? [] }),
+      });
       if (found === null) throw new ConversationUnavailable("no_session_path");
       if ("unwritten" in found) throw new ConversationNotStarted(found.unwritten.id, "pi-transcript", found.unwritten.path);
-      return { source: "pi-transcript", path: found.path, piAgentDir: found.agentDir, piFile: found.identity };
+      return { source: "pi-transcript", path: found.path, piAgentDir: found.agentDir, piFile: found.identity, piSelection: found.selection };
     }
     if (agent === "cmd") {
       const found = await cmdTranscriptPath(paneId, { told: toldSession(paneId, "cmd"), processes: known?.foreground_processes });
@@ -766,7 +771,8 @@ export async function readCommandTranscript(paneId: string, codexHome?: string, 
   if ((authorized !== undefined || source === "omp-transcript") && authorized !== `${exact.dev}:${exact.ino}`) return null;
   const stat = { dev: exact.dev, ino: exact.ino, size: Number(exact.size), mtimeMs: Number(exact.mtimeNs) / 1e6 };
   const file = `${source}:${stat.dev}:${stat.ino}`;
-  const signature = `${source}\0${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+  const selection = source === "pi-transcript" ? resolved.piSelection : undefined;
+  const signature = `${source}\0${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}\0${selection?.generation ?? ""}\0${selection?.leaf ?? ""}`;
   const cached = commandTranscripts.get(path);
   rememberPaneRead(paneId, path);
   if (cached?.signature === signature) return cached.answer;
@@ -807,7 +813,7 @@ export async function readCommandTranscript(paneId: string, codexHome?: string, 
     const byId = new Map(nodes.map((record, index) => [String(record.entry.id), { record, index }]));
     const active: CommandTranscriptRecord[] = [];
     const forks: CommandTranscriptRecord[] = [];
-    let node = nodes.length ? byId.get(String(nodes[nodes.length - 1]!.entry.id)) : undefined;
+    let node = nodes.length ? byId.get(selection?.leaf ?? String(nodes[nodes.length - 1]!.entry.id)) : undefined;
     let rooted = false;
     while (node && byId.size === nodes.length) {
       const { record, index } = node;
@@ -838,7 +844,7 @@ export async function readCommandTranscript(paneId: string, codexHome?: string, 
   }
   const cleared = current.reduce((last, { entry }, index) => isContextClear(entry, source) ? index : last, 0);
   const answer = branch === "unresolved" ? null
-    : { identity: `${identity}\0${branch}`, records: cleared > 0 ? current.slice(cleared) : current };
+    : { identity: `${identity}\0${branch}${selection ? `\0${selection.generation}` : ""}`, records: cleared > 0 ? current.slice(cleared) : current };
   remember(commandTranscripts, path, { signature, file, start, end: stat.size, digests, partialStart, records, identity, branch, leaf, answer, branches }, 4);
   return answer;
 }
