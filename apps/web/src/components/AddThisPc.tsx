@@ -649,7 +649,7 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
         return;
       }
       const status = await requestRelay("start");
-      announceRelayStatus(status);
+      if (status.blocked === null && status.phase !== "off") announceRelayStatus(status);
       if (!current()) return;
       if (status.blocked !== null) { setState({ kind: "relay-off", account, error: statusText(t, status) }); return; }
       if (status.phase === "off") { setState({ kind: "relay-off", account, error: t("The relay could not be turned on. Try again.") }); return; }

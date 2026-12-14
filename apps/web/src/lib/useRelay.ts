@@ -57,8 +57,8 @@ interface RelayChangedDetail {
 }
 
 export function announceRelayStatus(status: RelayStatus, source?: symbol): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent<RelayChangedDetail>(RELAY_CHANGED_EVENT, { detail: { status, ...(source ? { source } : {}) } }));
+  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function" || typeof window.CustomEvent !== "function") return;
+  window.dispatchEvent(new window.CustomEvent<RelayChangedDetail>(RELAY_CHANGED_EVENT, { detail: { status, ...(source ? { source } : {}) } }));
 }
 
 function pollDelay(status: RelayStatus): number {
@@ -82,7 +82,7 @@ export function useRelay() {
   }, []);
   const visible = usePageVisible();
   useEffect(() => {
-    if (unsupported) return;
+    if (unsupported || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
     const onChanged = (event: Event): void => {
       const detail = (event as CustomEvent<RelayChangedDetail>).detail;
       if (!detail || detail.source === instance.current) return;
