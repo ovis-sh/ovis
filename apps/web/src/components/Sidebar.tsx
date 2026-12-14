@@ -801,7 +801,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
           const activeSinglePaneTab = (snapshot?.panes.filter((candidate) => candidate.tab_id === pane.tab_id).length ?? 1) === 1;
           const tabPaneOverride = paneEntry && !pane.label?.trim() && activeSinglePaneTab && activeCustomTab !== null && activeCustomTab !== workspace.label ? activeCustomTab : null;
           const learnedPaneTitle = paneEntry && settings.autoTabNames
-            ? learnedAgentTitle(pane, rawPaneTitle, machineId, firstLines, paneEntry.canonicalAgent)
+            ? learnedAgentTitle(pane, pane.title?.trim() || paneTitle(pane), machineId, firstLines, paneEntry.canonicalAgent)
             : null;
           const syncedPaneTitle = tabPaneOverride ?? learnedPaneTitle;
           const shownPaneTitle = syncedPaneTitle ?? rawPaneTitle;

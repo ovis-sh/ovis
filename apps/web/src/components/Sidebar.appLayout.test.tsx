@@ -680,6 +680,14 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
       expect(page.container.querySelector(".workspace-place")?.textContent).toContain("First prompt summary\u2026");
       await draw(renamedSnapshot, OVIS_CORE, true, { selectedPaneId: "api:agy" });
       expect(page.container.querySelector(".workspace-place")?.textContent).toContain("Custom tab");
+      // A status-only title (omp's spinner) is read as the pane reports it, not as the row draws it.
+      const spinning = "\u03c0 \u280b Review parser";
+      const ompSnapshot: SessionSnapshot = {
+        ...snapshot,
+        panes: snapshot.panes.map((pane) => pane.pane_id === "api:agy" ? { ...pane, agent: "omp", title: spinning, terminal_title: spinning } : pane),
+      };
+      await draw(ompSnapshot, OVIS_CORE, true, { selectedPaneId: "api:agy" });
+      expect(page.container.querySelector(".workspace-place")?.textContent).toContain("First prompt summary\u2026");
     } finally {
       forgetTabLabelsForTests();
       fetch.mockRestore();
