@@ -1,3 +1,4 @@
+import { SocketListeners } from "./socketListeners.fixture.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createElement, type RefObject } from "react";
 import type { GhosttyTerminal } from "./ghostty/terminal.ts";
@@ -7,15 +8,13 @@ import { usePaneAttach, type PaneAttachDeps } from "./usePaneAttach.ts";
 import { useTerminalRefits, type TerminalRefitsDeps } from "./useTerminalRefits.ts";
 import { HerdrSocket } from "./ws.ts";
 
-class FakeSocket {
+class FakeSocket extends SocketListeners {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
   static last: FakeSocket;
   readyState = FakeSocket.CONNECTING;
   readonly sent: { type: string; [key: string]: unknown }[] = [];
-  private readonly listeners = new Map<string, ((event: unknown) => void)[]>();
-  constructor(readonly url: string) { FakeSocket.last = this; }
-  addEventListener(type: string, listener: (event: unknown) => void): void { this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]); }
+  constructor(readonly url: string) { super(); FakeSocket.last = this; }
   send(data: string): void { this.sent.push(JSON.parse(data)); }
   close(): void { this.readyState = 3; }
   open(): void { this.readyState = FakeSocket.OPEN; for (const listener of this.listeners.get("open") ?? []) listener({}); }
@@ -36,6 +35,7 @@ describe("usePaneAttach", () => {
   const cachedRef: RefObject<boolean> = { current: false };
   let presentations = 0;
   const presentationRef: RefObject<() => void> = { current: () => { presentations += 1; } };
+  const scrollbackBytesRef: RefObject<number> = { current: 10_000_000 };
 
   beforeEach(() => {
     releasedRef.current = false;
@@ -80,7 +80,7 @@ describe("usePaneAttach", () => {
       presentationRef, releaseRef: ref(nothing), releasedRef, retireOutputRef: ref(nothing), secretRef: ref(null), setDraft: nothing,
       setComposing: nothing, setEnded: nothing, setHeld: nothing, setInputError: nothing, setInputReady: nothing, setOutputError: nothing, setOutputReady: nothing,
       setReleased: nothing, setSecret: nothing, setUnsupported: nothing, setWatching: nothing, stalledRef: ref(false), terminalId: null, cancelLeaveRef: ref(nothing),
-      cachedRef, watchingRef: ref(false), followRef: ref(false), leaveRef: ref(nothing), shownRef: ref(true), typeAheadRef: ref(nothing),
+      cachedRef, watchingRef: ref(false), followRef: ref(false), leaveRef: ref(nothing), shownRef: ref(true), typeAheadRef: ref(nothing), scrollbackBytesRef,
     };
     usePaneAttach(attach);
     return null;
@@ -97,6 +97,18 @@ describe("usePaneAttach", () => {
     const from = socket.sent.length;
     await draw({ paneId: AFTER });
     expect(sizing(from)).toEqual([{ type: "attach", pane_id: AFTER, cols: 100, rows: 30, flow_control: "ack", compress: "zstd", receipt_resume_id: expect.any(String), windows_fit: true }]);
+  });
+
+  it("gives a pane that comes to the slot this device's scrollback as it is now, and none to a terminal that keeps none", async () => {
+    await draw({ paneId: BEFORE });
+    termRef.current = { cols: 100, rows: 30, options: { scrollback: 10_000_000 }, reset: nothing } as unknown as GhosttyTerminal;
+    scrollbackBytesRef.current = 2_000_000;
+    await draw({ paneId: AFTER });
+    const kept = termRef.current.options.scrollback;
+    termRef.current = { cols: 100, rows: 30, options: { scrollback: 0 }, reset: nothing } as unknown as GhosttyTerminal;
+    await draw({ paneId: BEFORE });
+    expect([kept, termRef.current.options.scrollback]).toEqual([2_000_000, 0]);
+    scrollbackBytesRef.current = 10_000_000;
   });
 
   describe("how the pane is presented", () => {
