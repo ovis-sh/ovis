@@ -149,8 +149,10 @@ describe("runMove, an agent read busy for a moment", () => {
   it("names the pane and the check when it stays busy", async () => {
     const { world, source, destination, options } = fakes();
     world.herdr.set("c", { agent: "codex", status: "working", session: null, shellInFront: false });
-    const journal = await runMove(stateDir(), PORT, "m1", plan, source, destination, options);
+    const dir = stateDir();
+    const journal = await runMove(dir, PORT, "m1", plan, source, destination, options);
     expect([journal.state, journal.reason, journal.detail]).toEqual(["rolled_back", "agent_busy", "c codex: herdr working"]);
+    expect(readJournal(dir, PORT)?.detail).toBe("c codex: herdr working");
   });
 
   it("aborts immediately when blocked or holding pending input, and aborts if a fresh pane starts a session", async () => {
