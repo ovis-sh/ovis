@@ -28,6 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - id: paths
         name: Compare with the base revision
@@ -90,8 +91,10 @@ jobs:
           # both sides are measured by this revision's harness
           rm -rf "$scratch/base/scripts/render-bench-panes"
           cp -R scripts/render-bench-panes "$scratch/base/scripts/"
-          (cd "$scratch/base" && bun install --frozen-lockfile)
+          (cd "$scratch/base" && bun install --frozen-lockfile) &
+          base_install=$!
           bun install --frozen-lockfile
+          wait "$base_install"
           chrome=$(bash scripts/ci-chromium.sh)
           main=()
           if [ "$ON_MAIN" = true ]; then main=(--main); fi
