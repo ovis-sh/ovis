@@ -4129,4 +4129,51 @@ describe("ClaudeSubagentStatus async off-event-loop polling and parity (#5891)",
       swapped.status.stop();
     }
   });
+
+  it("prevents an older overlapping async scan from overwriting a newer staleAgents classification (#5891)", async () => {
+    const f = makeAsyncFixture(true, true);
+    try {
+      const now = Date.now();
+      const ancient = new Date(now - 48 * 60 * 60 * 1000);
+      utimesSync(f.file, ancient, ancient);
+
+      let oldReadA1!: () => void;
+      let oldHitB1!: () => void;
+      let releaseOld!: () => void;
+      const a1Done = new Promise<void>((resolve) => { oldReadA1 = resolve; });
+      const b1Held = new Promise<void>((resolve) => { oldHitB1 = resolve; });
+      const gate = new Promise<void>((resolve) => { releaseOld = resolve; });
+
+      let a1Calls = 0;
+      let b1Calls = 0;
+      const original = fsp.lstat;
+      const spy = spyOn(fsp, "lstat").mockImplementation((async (p: fs.PathLike, ...args: unknown[]) => {
+        const result = await (original as (...a: unknown[]) => Promise<unknown>)(p, ...args);
+        const name = String(p);
+        if (name.endsWith("agent-a1.jsonl") && ++a1Calls === 1) oldReadA1();
+        if (name.endsWith("agent-b1.jsonl") && ++b1Calls === 1) {
+          oldHitB1();
+          await gate;
+        }
+        return result;
+      }) as typeof fsp.lstat);
+
+      const older = claudeSubagentStateAsync(f.path, true, now);
+      try {
+        await Promise.all([a1Done, b1Held]);
+        // While older scan is suspended after classifying a1 as stale, a1 resumes and a newer scan observes it.
+        appendFileSync(f.file, row(now, 1));
+        const newer = await claudeSubagentStateAsync(f.path, true, now + 1000);
+        expect(newer.running).toBe(1);
+      } finally {
+        releaseOld();
+        await older;
+        spy.mockRestore();
+      }
+
+      // Subsequent scan within the 60s stale window must still observe a1 running, not hidden by older's stale write.
+      const after = await claudeSubagentStateAsync(f.path, true, now + 2000);
+      expect(after.running).toBe(1);
+    } finally { f.status.stop(); }
+  });
 });

@@ -737,7 +737,9 @@ async function agentIdsAsync(parentPath: string, folder: Folder | null): Promise
   return ids;
 }
 
-const staleAgents = new Map<string, { at: number; ids: Set<string> }>();
+const staleAgents = new Map<string, { at: number; ids: Set<string>; gen: number }>();
+let staleScanSeq = 0;
+let staleEpoch = 0;
 const staleFresh = (known: { at: number } | undefined, now: number): boolean => known !== undefined && now >= known.at && now - known.at < STALE_RECHECK_MS;
 
 function formatSignature(dir: string, folder: { sig: string; latestMs: number }, watch: readonly string[], watched: readonly (PlainStat | null)[], now: number): { sig: string; latestMs: number } {
@@ -831,6 +833,8 @@ export function claudeSubagentState(parentPath: string, live: boolean, now = Dat
 /** Off-event-loop directory discovery and stat prefetch followed by the exact same state machine as `claudeSubagentState` (#5891). */
 export async function claudeSubagentStateAsync(parentPath: string, live: boolean, now = Date.now(), since: number | null = null, history?: HistoryEvidence | null): Promise<ClaudeSubagentStateResult> {
   const dir = subagentsDir(parentPath);
+  const scanGen = ++staleScanSeq;
+  const epoch = staleEpoch;
   using held = heldFolder(parentPath);
   const folder = held.folder;
   const inFolder = (name: string): string => folder === null ? join(dir, name) : folder.fd === null ? join(folder.path, name) : `${FD_DIR}/${folder.fd}/${name}`;
@@ -852,7 +856,10 @@ export async function claudeSubagentStateAsync(parentPath: string, live: boolean
   const files = recent
     .sort((a, b) => Number(works.get(join(dir, `agent-${b.id}.jsonl`))?.hungry ?? false) - Number(works.get(join(dir, `agent-${a.id}.jsonl`))?.hungry ?? false) || b.mtimeMs - a.mtimeMs)
     .slice(0, MAX_AGENTS);
-  remember(staleAgents, dir, { at: skip !== null ? known!.at : now, ids: stale }, 256);
+  const latestStale = staleAgents.get(dir);
+  if (epoch === staleEpoch && (latestStale === undefined || scanGen >= latestStale.gen)) {
+    remember(staleAgents, dir, { at: skip !== null ? known!.at : now, ids: stale, gen: scanGen }, 256);
+  }
   const metaLooked = await mapLimit(files, STAT_CONCURRENCY, async ({ id }) => [id, await plainAsync(inFolder(`agent-${id}.meta.json`), MAX_META_BYTES)] as const);
   const metaStats = new Map<string, PlainStat | null>(metaLooked);
   return claudeSubagentStateCore(parentPath, live, now, since, history, folder, { folder, files, metaStats });
@@ -874,7 +881,7 @@ function claudeSubagentStateCore(parentPath: string, live: boolean, now: number,
       if (stat !== null && now - stat.mtimeMs > RECENT_MS) stale.add(id);
       return stat !== null && now - stat.mtimeMs <= RECENT_MS ? [{ id, mtimeMs: stat.mtimeMs, stat }] : [];
     }).sort((a, b) => Number(works.get(join(dir, `agent-${b.id}.jsonl`))?.hungry ?? false) - Number(works.get(join(dir, `agent-${a.id}.jsonl`))?.hungry ?? false) || b.mtimeMs - a.mtimeMs).slice(0, MAX_AGENTS);
-    remember(staleAgents, dir, { at: skip !== null ? known!.at : now, ids: stale }, 256);
+    remember(staleAgents, dir, { at: skip !== null ? known!.at : now, ids: stale, gen: ++staleScanSeq }, 256);
   }
   const parent = scanParent(parentPath);
   if (parent === null && files.length === 0) return { tasks: [], historyNeeded: false, historyPending: false, settled: true, behind: false, watch: [], running: 0, turnRunning: 0, promptAt: null, resting: false };
@@ -1020,6 +1027,7 @@ export function forgetSubagents(): void {
   works.clear();
   tails.clear();
   listings.clear();
+  staleEpoch += 1;
   staleAgents.clear();
   previous.clear();
 }
