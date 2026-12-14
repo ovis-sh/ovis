@@ -17,17 +17,13 @@ const italic = `\u001b[3m${hint}\u001b[0m`;
 // Hermes 0.23.6 hides the lower rule and the ❯ while working on a narrow terminal.
 function working(prompt: string, input: string, frame: string): string {
   const compact = prompt === "☤";
-  const rule = "─".repeat(compact ? 49 : 100);
-  // The one-row placeholder clips to the 47 cells after the compact prompt.
+  const rows = [...(compact ? classic49 : classic100).busy];
+  const at = rows.length - (compact ? 1 : 2);
   const body = compact ? input.replace(hint, hint.slice(0, 47)) : input;
-  return [
-    "❯ an earlier message",
-    `── ${frame} 💻 running ──`,
-    " ☤ model │ ctx --",
-    rule,
-    `${prompt} ${body}`,
-    ...(compact ? [] : [rule]),
-  ].join("\n");
+  rows[at - 3] = `── ${frame} 💻 running ──`;
+  rows[at] = `\u001b[3m\u001b[38;5;136m${prompt} \u001b[0m${body}`;
+  const screen = rows.join("\n");
+  return input.includes("\u001b[") ? screen : stripVTControlCharacters(screen);
 }
 
 function read(before: string, colors: string, live: string, offset: number | null = null, confirmed = colors) {
@@ -93,6 +89,14 @@ it("checks styles in both views even when the text stays the same", async () => 
     await expect(read(text, colors, text, 0, text)).rejects.toMatchObject({ code: "input_draft" });
     await expect(read(text, text, text, 0, colors)).rejects.toMatchObject({ code: "input_draft" });
   }
+});
+
+it("refuses extra text after a malformed color sequence", async () => {
+  const rows = [...modern49.idle];
+  rows[rows.length - 2] += "\u001b[38;9mextra";
+  const colors = rows.join("\n");
+  const text = stripVTControlCharacters(colors);
+  await expect(read(text, colors, text)).rejects.toMatchObject({ code: "input_draft" });
 });
 
 it("refuses an unframed italic hint during an attach redraw", async () => {

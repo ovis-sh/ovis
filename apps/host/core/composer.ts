@@ -24,7 +24,7 @@ import { processStartedAt } from "../platform/process-start.ts";
 import { isOmpProcess, ompLoadsIntegration } from "../agents/omp/omp.ts";
 import { processEnviron } from "../platform/process-env.ts";
 import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeInputBoxContent, claudeInputDraft, isClaudeHeld, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, historyEndShowsLive, viewportShowsLive } from "../agents/claude/claude-input.ts";
-import { hermesInputDraft, hermesInputScreen } from "../agents/hermes/hermes-input.ts";
+import { hermesInputDraft } from "../agents/hermes/hermes-input.ts";
 import { bindCommandProcess, heldCandidate, lastChatSubmitted, noteCommandEvidence, noteSubmitted, prepareCommandSend } from "../panes/command-sends.ts";
 import { codexQuestionsCollapsed, parseInteractivePrompt } from "../panes/prompt-read.ts";
 import { agentPickerWaits, registry, SCREEN_READ_AGENTS } from "../dialogs/registry.ts";
@@ -222,13 +222,14 @@ export const pendingFault = (error: unknown, view: HerdrFailureView | undefined)
 
 export async function freeHermesInput(paneId: string, identity?: PendingIdentity): Promise<string> {
   const before = (await paneRead({ paneId, source: "detection", format: "text" })).text;
-  if (!hermesInputDraft(before, null)) return before;
   const scrollBefore = await paneScrollInfo(paneId);
   const colors = (await paneRead({ paneId, source: "visible", format: "ansi" })).text;
+  const confirmed = (await paneRead({ paneId, source: "visible", format: "ansi" })).text;
   const scrollAfter = await paneScrollInfo(paneId);
   const live = (await paneRead({ paneId, source: "detection", format: "text" })).text;
-  const current = viewportShowsLive(scrollBefore, scrollAfter, hermesInputScreen(colors), hermesInputScreen(before), hermesInputScreen(live));
-  if (!current || hermesInputDraft(live, colors)) {
+  const atBottom = scrollBefore === null && scrollAfter === null
+    || scrollBefore?.offset_from_bottom === 0 && scrollAfter?.offset_from_bottom === 0;
+  if (!atBottom || hermesInputDraft(before, colors, confirmed, live)) {
     throw new InputDraftError(null, identity, null, HERMES_INPUT_DRAFT_MESSAGE);
   }
   return live;
