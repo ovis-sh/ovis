@@ -32,14 +32,15 @@ import { gjcCustomEditorMatches, parseFallbackPrompt } from "../dialogs/fallback
 import { withRecord } from "../dialogs/record.ts";
 import { recordFor, recordRequest, recordSettled, type RecordOutcome } from "./record-cards.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
-import { codexSelectionCurrent } from "../agents/codex/codex-send.ts";
+import { agySelection } from "./agy-selection.ts";
+import { selectionCurrent } from "./selection-current.ts";
 import { answerOmoPending } from "../agents/omo/omo-answer.ts";
 import { answerTime } from "./answer-time.ts";
 import { omoPaneSocket } from "./omo-pane-socket.ts";
 import { chatSent, heldCandidates, noteCommandEvidence } from "./command-sends.ts";
 import { answersUnderWay, answerTurns, type Asking, askingAnswered, askingByPublicPrompt, askingEnded, askings, contentId, defaultOpenCodeState, formAnswered, noteAsking, openCodePaneOn, promptAskingId, queueFronts, trustsAnswered } from "./prompt-askings.ts";
 import { answerKeys, beforeKey, dshAsks, DshNotAsking, InvalidAnswer, KeyRefused, logAnswer, MoveLapsed, OmpCallChanged, ompCallStillOpen, PiNotInFront, piOwnsInput, RecordChanged, singleLineInlineEditor, untilAborted } from "./prompt-answer-keys.ts";
-import { answeringListeners, type AnswerWay, approvalDialog, claudeStepStill, closeOpenQuestion, closeQueue, formMovedOn, heldOnly, heldRequestOf, openQueuedQuestion, promptChanged, type PromptRequestOptions, readFromRecord, readKnownPrompt, readPrompt, sameContent, SETTLE_MS, waitingKindOf, withPlanFile } from "./prompt-read.ts";
+import { answeringListeners, type AnswerWay, approvalDialog, claudeCardTarget, claudeStepStill, closeOpenQuestion, closeQueue, formMovedOn, heldOnly, heldRequestOf, openQueuedQuestion, promptChanged, queuedQuestionCurrent, type PromptRequestOptions, readFromRecord, readKnownPrompt, readPrompt, sameContent, SETTLE_MS, waitingKindOf, withPlanFile } from "./prompt-read.ts";
 
 export async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer, options: PromptRequestOptions): Promise<Response> {
   let answerLog: { paneId: string; matched: boolean; record?: RecordOutcome } | null = null;
@@ -81,9 +82,10 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
       first.catch(() => undefined);
       const firstRead = await Promise.race([first, until(deadlineAt).then(() => null)]);
       if (!firstRead || now() > deadlineAt) return promptChanged();
-      const { prompt, agent, pane, panes, inputUnverified } = firstRead;
-      const selected = () => codexSelectionCurrent(pane);
-      if (inputUnverified || !prompt) return promptChanged();
+      const { prompt, agent, pane, panes, inputUnverified, agyTarget } = firstRead;
+      const claudeTarget = claudeCardTarget(pane, prompt);
+      const selected = () => claudeTarget?.current() ?? selectionCurrent(pane);
+      if (inputUnverified || !prompt || !selected()) return promptChanged();
       // a plan card's id carries its plan file's revision: the file as it is now must match too. A command approval's
       // can carry the held hook request it showed: that request must still be held, and still the one on the screen
       const heldId = heldRequestOf(prompt, body.prompt_id, options.approvals);
@@ -121,7 +123,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
       type SameDialog = (shown: ParsedPrompt | null, screen: string, settled: ParsedPrompt | null) => boolean;
       type ScreenCheck = boolean | "editor" | "omp-form-draft";
       const verifyDialog = async <T>(readUntil: number, same: SameDialog, screenOnly: ScreenCheck,
-        write: (shown: ParsedPrompt | null) => T): Promise<T> => {
+        write: (shown: ParsedPrompt | null, screen: string | null) => T): Promise<T> => {
         const reading = readKnownPrompt(body.pane_id, pane, agent, options.codexHome, panes, options.openCodeStateDir, openCodeState,
           lapsesIn(Math.max(1, readUntil - now())),
           agent === "gjc" ? parsedPrompt?.gjcCall !== undefined : true,
@@ -164,10 +166,10 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         // and a gjc ask call replaced in its session file during the final screen read takes no key or paste
         if (parsedPrompt !== undefined && liveQuestion?.closed(body.pane_id, parsedPrompt)) throw new KeyRefused();
         if (parsedPrompt?.gjcCall !== undefined && !gjcCallStillOpenInFile(parsedPrompt.gjcCall)) throw new KeyRefused();
-        return write(shown);
+        return write(shown, screen);
       };
       const verifyThenSend = async <T>(look: AbortSignal, guardUntil: number | null, readUntil: number,
-        same: SameDialog, write: (shown: ParsedPrompt | null, confirm?: () => Promise<boolean>) => T,
+        same: SameDialog, write: (shown: ParsedPrompt | null, confirm?: () => Promise<boolean>, screen?: string | null) => T,
         screenOnly: ScreenCheck = false): Promise<T> => {
         const guarding = guardKey(body.pane_id, agent, look);
         guarding.catch(() => undefined);
@@ -180,9 +182,18 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
           const open = await Promise.race([checking, until(readUntil).then(() => false)]);
           if (!open || now() > readUntil) throw new KeyRefused();
         }
-        if (!parsedPrompt?.claudeAsk) return verifyDialog(readUntil, same, screenOnly, write);
-        return write(null, () => verifyDialog(readUntil, same, screenOnly, () => !look.aborted && !request.signal.aborted).catch(() => false));
+        if (!claudeTarget && !parsedPrompt?.claudeAsk) return verifyDialog(readUntil, same, screenOnly, (shown, screen) => write(shown, undefined, screen));
+        const confirm = async () => {
+          if (look.aborted || request.signal.aborted) return false;
+          if (parsedPrompt?.responder === "claude-plan"
+            && (await withPlanFile(prompt, options.claudeTranscript?.(body.pane_id)))?.id !== body.prompt_id) return false;
+          return verifyDialog(readUntil, same, screenOnly, () => !look.aborted && !request.signal.aborted);
+        };
+        return write(null, () => (claudeTarget ? claudeTarget.confirm(confirm) : confirm()).catch(() => false));
       };
+      const confirmHeld = claudeTarget ? () => claudeTarget.confirm(() => verifyDialog(deadlineAt, shown => !!shown && shown.id === parsedPrompt?.id, false,
+        () => selected() && !deadline.aborted && !request.signal.aborted
+          && askings.get(body.pane_id) === matchedEntry && matchedEntry?.content === parsedPrompt?.id)) : undefined;
       // Next goes on to another question and never answers this one: not with an answer in the same body, and not
       // where the card has no supported move (OpenCode would take it as an answer).
       // a Claude question card bound to the one question its hook holds, still showing it whole: the answer goes back as
@@ -191,7 +202,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         : options.approvals!.held(body.pane_id).find((held) => held.id === heldId)?.question;
       const questionAnswer = heldQuestion !== undefined && showsHeldQuestion(prompt, heldQuestion) ? heldQuestionAnswer(prompt, body) : null;
       if (questionAnswer !== null) {
-        if (request.signal.aborted || !options.approvals!.answerQuestion(body.pane_id, approvalDialog(prompt)!, heldId!, questionAnswer)) return promptChanged();
+        if (request.signal.aborted || !await options.approvals!.answerQuestion(body.pane_id, approvalDialog(prompt)!, heldId!, questionAnswer, confirmHeld)) return promptChanged();
         delivered = "native";
         askingAnswered(body.pane_id, matchedEntry, parsedPrompt);
         form.still = sameContent(contentId(prompt));
@@ -501,7 +512,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         : options.approvals!.decision(body.pane_id, heldId, prompt.options[body.option_index]?.label ?? "");
       if (decision !== null && parsedPrompt !== undefined) {
         // the request left since the read: no key either, as the dialog now on the screen may be another command's
-        if (!options.approvals!.answer(body.pane_id, approvalDialog(prompt)!, heldId!, decision)) return promptChanged();
+        if (!await options.approvals!.answer(body.pane_id, approvalDialog(prompt)!, heldId!, decision, confirmHeld)) return promptChanged();
         delivered = "native";
         askingAnswered(body.pane_id, matchedEntry, parsedPrompt);
         form.still = parsedPrompt.responder === "claude-approval" ? claudeStepStill(parsedPrompt) : sameContent(contentId(prompt));
@@ -546,7 +557,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
       const asks = (): boolean => selected() && askings.get(body.pane_id) === asking && asking.content !== null;
       let target = prompt;
       let lastSeen: string | undefined;
-      const opensQueue = parsedByPublicPrompt.get(prompt)?.responder === "codex-queued-question";
+      const queued = parsedPrompt?.responder === "codex-queued-question" ? parsedPrompt : undefined;
       const opensOmo = parsedByPublicPrompt.get(prompt)?.responder === "omo-pending";
       let answered = false;
       let committed = false;
@@ -557,8 +568,8 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         // under the answer's admission (above), taken before the card's read: nothing the keys rest on changes meanwhile
         if (request.signal.aborted || !asks()) return promptChanged();
         {
-        if (opensQueue) {
-          const opened = await openQueuedQuestion(body.pane_id, parsedByPublicPrompt.get(prompt)!, () => !request.signal.aborted && selected(), (open) => { queueOpened = open; });
+        if (queued) {
+          const opened = await openQueuedQuestion(body.pane_id, queued, () => !request.signal.aborted && asks(), (open) => { queueOpened = open; });
           // a queue it could not answer in it has closed again itself, or never opened: a
           // queue another client opened meanwhile is that client's to close
           if (!opened) return promptChanged();
@@ -600,7 +611,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         const checkBeforeText = singleLineInlineEditor(responder) || responder === "fallback-gjc-menu" || responder === "agy-question";
         const codexTyped = responder === "codex-question" || responder === "codex-async-question";
         const editorAnswer = body.custom_text !== undefined && (checkBeforeText || responder === "dsh-question" || codexTyped
-          || responder === "claude-question" || responder === "omp-question" || responder === "omo-question" || responder === "omo-review" || responder === "hermes-question"
+          || responder === "claude-question" || responder === "claude-plan" || responder === "omp-question" || responder === "omo-question" || responder === "omo-review" || responder === "hermes-question"
           || responder === "hermes-input" || responder === "opencode-v1-question")
           ? { prompt: parsed, text: body.custom_text.trim() } : undefined;
         // where the moves sent so far leave the cursor (↑ stops at the first row: omoWalk)
@@ -628,6 +639,11 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         const ompChecks = responder === "omp-form" && parsed.multi_select
           ? new Set(body.option_indices ?? parsed.checkedOptionIndices) : null;
         let ompDraft: string | undefined;
+        const sameMenu = (shown: ParsedPrompt): boolean => {
+          if (responder === "agy-question") return agySameQuestion(shown, parsed);
+          if (body.option_indices !== undefined && parsed.claudeChecks !== undefined) return shown.claudeChecks === parsed.claudeChecks;
+          return shown.id === parsed.id;
+        };
         const aimed = (shown: ParsedPrompt | null, screen: string): boolean => {
           if (interaction) return shown?.responder === responder && interaction.matches(screen);
           if ((responder === "pi-question" || responder === "pi-confirm") && cursor !== 0) {
@@ -635,7 +651,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
             return dialog?.id === parsed.id && dialog.selectedIndex === cursor && promptTailIsActive(dialog, screen);
           }
           if (responder === "dsh-question" && cursor === parsed.customMenuIndex) return dshFreeTextRow(screen, parsed, "") === "typed";
-          if (shown === null || !(responder === "agy-question" ? agySameQuestion(shown, parsed) : shown.id === parsed.id || sameBoundRadio(shown))) return false;
+          if (shown === null || !(sameMenu(shown) || sameBoundRadio(shown))) return false;
           return shown.selectedIndex === cursor && ticked(shown)
             && (responder !== "pi-questionnaire-question" || shown.piQuestionnaireInput === undefined);
         };
@@ -677,14 +693,14 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
               && (!onCursor || card.selectedIndex === cursor);
           }
           if (shown !== null && sameBoundRadio(shown)) return !onCursor || shown.selectedIndex === cursor;
-          if (shown === null || !(responder === "agy-question" ? agySameQuestion(shown, parsed) : shown.id === parsed.id)) return false;
+          if (shown === null || !sameMenu(shown)) return false;
           return shown.question === parsed.question && shown.ompCall === parsed.ompCall
             && shown.nativeSteps?.index === parsed.nativeSteps?.index
             && (!onCursor || (shown.selectedIndex === cursor && ticked(shown) && (settled === null || (settled.selectedIndex === cursor && ticked(settled)))));
         };
         let agyWriteInOpened = false;
         const togglesInPlace = (): boolean =>
-          ((responder === "hermes-question" || parsed.claudeAsk !== undefined) && body.option_indices !== undefined)
+          ((responder === "hermes-question" || responder === "claude-question") && body.option_indices !== undefined)
           || (responder === "agy-question" && parsed.multi_select && !agyWriteInOpened)
           || (responder === "dsh-question" && body.option_indices !== undefined);
         const ticks = new Set(parsed.checkedOptionIndices);
@@ -722,20 +738,22 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         const sendStep = async (step: AnswerStep, move: boolean, more: boolean): Promise<void> => {
           const readUntil = now() + SETTLE_MS;
           const look = agent === "pi" ? deadline : lapsesIn(SETTLE_MS);
-          const write = async (expected?: ParsedPrompt | null, confirmDialog?: () => Promise<boolean>): Promise<void> => {
+          const write = async (expected?: ParsedPrompt | null, confirmDialog?: () => Promise<boolean>, verifiedScreen?: string | null): Promise<void> => {
             const first = !move && !committed;
             if (!move) committed = true;
             // asked again right before herdr writes: a question known to have ended since the last read takes no committing
             // key (a move keeps its own cancellation boundaries)
             const call = parsed.copilotAsk;
             const asked = (): boolean => asks() && !request.signal.aborted
+              && (agyTarget === undefined || (!deadline.aborted && !look.aborted && now() < Math.min(deadlineAt, readUntil)))
+              && (!claudeTarget || heldId === null || options.approvals!.showsOnly(body.pane_id, approvalDialog(prompt)!, heldId))
               && (!call || (call.foregroundUnchanged?.() === true && call.unchanged?.() === true && now() < readUntil))
               && (parsed.gjcCall === undefined || gjcCallStillOpenInFile(parsed.gjcCall));
             let confirmationRefused = false;
             const guard = call ? () => {
               confirmationRefused = !asked();
               return !confirmationRefused;
-            } : move && !confirmDialog && pane.agent_session?.selection === undefined ? undefined : asked;
+            } : move && !confirmDialog && !queued && pane.agent_session?.selection === undefined && agyTarget === undefined ? undefined : asked;
             const confirm = confirmDialog ? async () => {
               confirmationRefused = !await confirmDialog() || !asked();
               return !confirmationRefused;
@@ -749,7 +767,19 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
               confirmationRefused = !expected || !final || final.id !== expected.id || final.selectedIndex !== expected.selectedIndex
                 || copilotQuestionCommand(final) !== call.command || signal.aborted;
               return !confirmationRefused;
-            } : undefined;
+            } : queued ? async () => {
+              const live = await queuedQuestionCurrent(body.pane_id, queued, { menu: parsed, cursor, draft: typedEditor?.text });
+              if (!live) queueOpened = false;
+              return live;
+            } : agyTarget === undefined ? undefined : async () => {
+              const signal = AbortSignal.any([look, deadline]);
+              // Even within one conversation the question (or its cursor) may change while connecting.
+              confirmationRefused = !asked() || agyTarget !== await untilAborted(agySelection(body.pane_id), signal)
+                || (verifiedScreen !== undefined && (!verifiedScreen
+                  || verifiedScreen !== await untilAborted(liveScreen(body.pane_id), signal)
+                  || agyTarget !== await untilAborted(agySelection(body.pane_id), signal)));
+              return !confirmationRefused && asked();
+            };
             try {
               // the card's own keys: no draft of the person's for herdr-core to hold their next chat message for (#5518)
               if (step.keys) await inputController.sendKeys(CARD, body.pane_id, step.keys, { guard, confirm, automatic: true });
@@ -766,12 +796,13 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
           const guardUntil = agent === "pi" ? null : now() + SETTLE_MS;
           const lettaTyping = committed && responder === "letta-model" && body.custom_text !== undefined;
           const claudeDown = responder === "claude-question" && parsed.multi_select && step.keys?.[0] === KEY.down;
-          const gjcEditorPaste = committed && !customTyped && responder === "fallback-gjc-menu" && step.text !== undefined && parsed.gjcCall !== undefined;
+          const editorPaste = committed && !customTyped && step.text !== undefined
+            && ((responder === "fallback-gjc-menu" && parsed.gjcCall !== undefined) || (responder === "agy-question" && agyWriteInOpened));
           const codexNotesPaste = committed && responder === "codex-question" && step.text !== undefined;
           const typedEditor = customTyped && step.keys?.length === 1 && (step.keys[0] === KEY.enter || claudeDown) ? editorAnswer : undefined;
           const ompEnter = responder === "omp-form" && step.keys?.[0] === KEY.enter;
-          if (parsed.claudeAsk || !committed || responder === "copilot-question" || responder === "omp-form" || togglesInPlace() || lettaTyping || typedEditor || gjcEditorPaste || codexNotesPaste) {
-            const onCursor = !move && (step.keys?.every((key) => key === KEY.enter || key === KEY.space) ?? false);
+          if (claudeTarget || parsed.claudeAsk || !committed || responder === "copilot-question" || responder === "omp-form" || togglesInPlace() || lettaTyping || typedEditor || editorPaste || codexNotesPaste) {
+            const onCursor = !!claudeTarget || !move && (step.keys?.every((key) => key === KEY.enter || key === KEY.space) ?? false);
             const { written } = await verifyThenSend(look, guardUntil, readUntil,
               (shown, screen, settled) => {
                 if (parsed.claudeAsk) {
@@ -783,7 +814,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
                   const notes = parseCodexNotes(screen, typedEditor?.text);
                   return notes !== null && liveQuestion?.bind(body.pane_id, notes).id === parsed.id;
                 }
-                if (gjcEditorPaste) {
+                if (editorPaste) {
                   if (!asks() || request.signal.aborted) return false;
                   return inlineEditorMatches(shown, screen, "");
                 }
@@ -811,8 +842,8 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
                   return other ? other.ticked === customTyped && other.text === (ompDraft ?? "") : !customTyped;
                 }
                 return lettaTyping ? lettaSearchShown(shown, parsed, lettaSearch) : sameQuestion(shown, screen, onCursor, settled);
-              }, (shown, confirm) => ({ written: write(shown, confirm) }),
-              ompEnter && customTyped ? "omp-form-draft" : typedEditor || gjcEditorPaste || codexNotesPaste ? "editor"
+              }, (shown, confirm, screen) => ({ written: write(shown, confirm, screen) }),
+              ompEnter && customTyped ? "omp-form-draft" : typedEditor || editorPaste || codexNotesPaste ? "editor"
                 : interaction !== undefined || responder === "pi-question" || responder === "pi-confirm" || responder.startsWith("fallback"));
             await written;
           } else {
@@ -974,12 +1005,12 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         }
       } catch (error) {
         if (error instanceof InvalidAnswer) return badRequest("invalid_answer", error.message);
-        if (error instanceof KeyRefused) return promptChanged();
+        if (error instanceof KeyRefused || (queued && error instanceof HerdrError && error.code === "cancelled")) return promptChanged();
         throw error;
       } finally {
         answersUnderWay.delete(body.pane_id);
         answerTurns.set(body.pane_id, (answerTurns.get(body.pane_id) ?? 0) + 1);
-        if (queueOpened && !answered) await closeOpenQuestion(body.pane_id, selected).catch(() => undefined);
+        if (queued && queueOpened && !answered) await closeOpenQuestion(body.pane_id, selected, queued, parsedByPublicPrompt.get(target)).catch(() => undefined);
         if (committed) {
           if (waitedOn && delivered !== null) askingAnswered(body.pane_id, matchedEntry, parsedPrompt, contentId(target));
           else askingEnded(body.pane_id);
@@ -1000,7 +1031,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
       // the main prompt (where a message typed in the chat goes) has the input back
       if (parsedByPublicPrompt.get(target)?.responder === "codex-async-question") {
         queueFronts.delete(body.pane_id);
-        await closeQueue(body.pane_id, contentId(target)!, selected);
+        await closeQueue(body.pane_id, contentId(target)!, selected, queued);
       }
       const responder = parsedByPublicPrompt.get(target)?.responder;
       if (responder === "omo-question" || responder === "omo-review" || responder === "omo-typing" || responder === "omo-pending"

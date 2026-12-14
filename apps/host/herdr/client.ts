@@ -153,8 +153,22 @@ export async function ping(socketPath?: string, timeoutMs?: number): Promise<Her
   return { version: result.version, protocol: result.protocol, terminal_attach: attach, ...(attach ? {} : { terminal_mirror: true }), ...runtimeIdentity(result.capabilities) };
 }
 
+const snapshotProcessInfos = new WeakMap<PaneInfo, PaneProcessInfo>();
+
+/** Process info carried alongside a pane from the same `terminal.list` that built `sessionSnapshot()`. */
+export function snapshotProcessInfo(pane: PaneInfo): PaneProcessInfo | undefined {
+  return snapshotProcessInfos.get(pane);
+}
+
 export async function sessionSnapshot(socketPath?: string, timeoutMs?: number): Promise<SessionSnapshot> {
-  const result = await herdrRpc<{ snapshot: SessionSnapshot }>("session.snapshot", {}, socketPath, timeoutMs);
+  const result = await herdrRpc<{ snapshot: SessionSnapshot; process_infos?: Record<string, PaneProcessInfo> }>("session.snapshot", {}, socketPath, timeoutMs);
+  const infos = result.process_infos;
+  if (infos) {
+    for (const pane of result.snapshot.panes) {
+      const info = infos[pane.pane_id];
+      if (info) snapshotProcessInfos.set(pane, info);
+    }
+  }
   return result.snapshot;
 }
 
@@ -547,7 +561,7 @@ export async function paneSelectionRead(paneId: string, anchor: PaneTextPoint, c
   return result.text;
 }
 
-export type ProcessInfo = PaneProcessInfo;
+export type ProcessInfo = PaneProcessInfo & { other_machine?: true };
 
 /**
  * The pane's shell and foreground processes, or undefined when herdr names none. Always by
@@ -585,8 +599,8 @@ export async function paneSendText(paneId: string, text: string, socketPath?: st
  * agent waits for an answer, agent_not_found / agent_not_ready without an agent in front.
  * `guard`, when given, is asked once connected, right before the prompt is written (herdrRpc).
  */
-export async function agentPrompt(target: string, text: string, socketPath?: string, guard?: () => boolean, handOff?: HandOff): Promise<void> {
-  await herdrRpc("agent.prompt", { target, text }, socketPath, PROMPT_TIMEOUT_MS, guard, undefined, handOff);
+export async function agentPrompt(target: string, text: string, socketPath?: string, guard?: () => boolean, handOff?: HandOff, confirm?: () => Promise<boolean>): Promise<void> {
+  await herdrRpc("agent.prompt", { target, text }, socketPath, PROMPT_TIMEOUT_MS, guard, confirm, handOff);
 }
 
 /** Presses `keys` in the pane; `automatic` as paneSendText's. */
