@@ -1295,6 +1295,17 @@ describe("a table cell's <br>", () => {
       { type: "blockquote", blocks: [{ type: "paragraph", lines: [[{ type: "text", value: "quote" }]] }] },
     ]);
 
+    const withOutdentedQuote = parseMarkdown("1. first\n   ## Title\n   > inside\n  > outside\n1. second");
+    expect(withOutdentedQuote).toHaveLength(3);
+    expect(withOutdentedQuote[0]).toMatchObject({
+      type: "list",
+      items: [{ blocks: [{ type: "heading", level: 2 }, { type: "blockquote", blocks: [{ type: "paragraph", lines: [[{ type: "text", value: "inside" }]] }] }] }],
+    });
+    expect(withOutdentedQuote[1]).toMatchObject({
+      type: "blockquote",
+      blocks: [{ type: "paragraph", lines: [[{ type: "text", value: "outside" }]] }],
+    });
+
     // 4 spaces (after a 5-col marker) and tab+space are rejected by top-level ATX_HEADING, so they do not split the list
     const fourSpaces = parseMarkdown("100. first\n    ## Not Top Heading\n101. second");
     expect(fourSpaces).toHaveLength(1);

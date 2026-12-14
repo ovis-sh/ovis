@@ -536,7 +536,7 @@ function parseList(lines: string[], start: number, visualizations = false, depth
         } else if (/^\s*>/.test(line) && last.type !== "table" && indent >= contentIndent) {
           const quoted: string[] = [];
           let at = ahead;
-          while (at < lines.length && (/^\s*/.exec(lineAt(lines, at))?.[0].length ?? 0) >= baseIndent + 2 && /^\s*>/.test(lineAt(lines, at))) {
+          while (at < lines.length && (/^\s*/.exec(lineAt(lines, at))?.[0].length ?? 0) >= contentIndent && /^\s*>/.test(lineAt(lines, at))) {
             quoted.push(lineAt(lines, at++).replace(/^\s*>\s?/, ""));
           }
           item.blocks!.push({

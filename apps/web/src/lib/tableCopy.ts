@@ -24,11 +24,15 @@ function inlinePlain(nodes: readonly InlineNode[]): string {
   return out;
 }
 
+function collapseAsciiWhitespace(cell: string): string {
+  return cell.replace(/[ \t\r\n\f]+/g, " ").replace(/^ | $/g, "");
+}
+
 function escapeMarkdownCell(cell: string, preserveBreaks: boolean): string {
   // a line break in a chat cell (the <br> it was written with, tableCellBreaks) goes back as <br>, one that starts or ends
   // the cell included: each line is trimmed and escaped, the cell as a whole is not trimmed past its breaks.
-  // Preview tables do not render raw newlines as line breaks, so collapse them to spaces when preserveBreaks is false.
-  if (!preserveBreaks) return cell.replace(/\s+/g, " ").trim().replace(/[\\|`*_[\]~<>]/g, "\\$&");
+  // Preview tables do not render raw newlines as line breaks, so collapse ASCII whitespace to spaces when preserveBreaks is false.
+  if (!preserveBreaks) return collapseAsciiWhitespace(cell).replace(/[\\|`*_[\]~<>]/g, "\\$&");
   return cell.split(/\r\n?|\n/).map((line) => line.trim().replace(/[\\|`*_[\]~<>]/g, "\\$&")).join("<br>");
 }
 
@@ -48,7 +52,7 @@ function escapeCsvCell(cell: string, preserveBreaks: boolean): string {
   // lines of one cell. Each line is trimmed, as a cell with no break was.
   const cleaned = preserveBreaks
     ? cell.split(/\r\n?|\n/).map((line) => line.trim()).join("\n")
-    : cell.replace(/\s+/g, " ").trim();
+    : collapseAsciiWhitespace(cell);
   if (/[",\r\n]/.test(cleaned)) return `"${cleaned.replace(/"/g, '""')}"`;
   return cleaned;
 }
