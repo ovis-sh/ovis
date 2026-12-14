@@ -149,3 +149,72 @@ export function planUnitBatches(
     batchCount: multiBatches.length,
   };
 }
+
+/**
+ * Normalizes a Bun test file-section header line (`scripts/foo.test.ts:` or
+ * `::group::scripts/foo.test.ts:`) to a repo-relative POSIX path matching `batch`.
+ */
+function batchHeaderFile(line: string, batchSet: ReadonlySet<string>): string | null {
+  const trimmed = line.trim();
+  const unwrapped = trimmed.startsWith("::group::") ? trimmed.slice("::group::".length) : trimmed;
+  if (!unwrapped.endsWith(":")) return null;
+  const normalized = unwrapped.slice(0, -1).replaceAll("\\", "/").replace(/^\.\//, "");
+  return batchSet.has(normalized) ? normalized : null;
+}
+
+/**
+ * Attributes test failures in a multi-file `bun test` batch back to the exact failing files
+ * without re-running them first, preserving first-attempt failure visibility for flake detection.
+ *
+ * Returns a map of `file -> section output` only when every file in `batch` printed its section
+ * and the sum of per-section `(fail)` lines matches Bun's summary fail count. Returns `null`
+ * whenever output is incomplete, crashed, or ambiguous so the caller falls back to solo runs.
+ */
+export function attributeBatchFailure(
+  batch: readonly string[],
+  output: string,
+): Map<string, string> | null {
+  const plain = Bun.stripANSI(output);
+  const errorMatches = [...plain.matchAll(/^\s*(\d+) errors?$/gm)];
+  if (Number(errorMatches.at(-1)?.[1] ?? 0) > 0) return null;
+  const failMatches = [...plain.matchAll(/^\s*(\d+) fail$/gm)];
+  const failCount = Number(failMatches.at(-1)?.[1] ?? 0);
+  if (failCount <= 0) return null;
+
+  const batchSet = new Set(batch.map((file) => file.replaceAll("\\", "/").replace(/^\.\//, "")));
+  const sections = new Map<string, string[]>();
+  let current: string | null = null;
+
+  for (const rawLine of plain.split(/\r?\n/)) {
+    const header = batchHeaderFile(rawLine, batchSet);
+    if (header !== null) {
+      current = header;
+      if (!sections.has(current)) sections.set(current, []);
+      sections.get(current)!.push(rawLine);
+      continue;
+    }
+    if (current === null) continue;
+    const trimmed = rawLine.trim();
+    if (trimmed === "::endgroup::" || /^Ran \d+ tests? across \d+ files?\./.test(trimmed)) {
+      current = null;
+      continue;
+    }
+    sections.get(current)!.push(rawLine);
+  }
+
+  if (sections.size !== batchSet.size) return null;
+
+  const failed = new Map<string, string>();
+  let attributedFails = 0;
+  for (const [file, lines] of sections) {
+    const sectionText = lines.join("\n");
+    const sectionFails = [...sectionText.matchAll(/^\(fail\) /gm)].length;
+    if (sectionFails > 0) {
+      attributedFails += sectionFails;
+      failed.set(file, sectionText);
+    }
+  }
+
+  if (failed.size === 0 || attributedFails !== failCount) return null;
+  return failed;
+}

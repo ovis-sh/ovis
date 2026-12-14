@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { isBatchSafeSource, planUnitBatches, unitBatchSize } from "./unit-batch.ts";
+import { attributeBatchFailure, isBatchSafeSource, planUnitBatches, unitBatchSize } from "./unit-batch.ts";
 
 describe("unit test batch safety and planning", () => {
   it("classifies pure tests as batch-safe and isolates process-global or child-spawning tests", () => {
@@ -51,5 +51,67 @@ describe("unit test batch safety and planning", () => {
     expect(unitBatchSize("16")).toBe(16);
     expect(() => unitBatchSize("0")).toThrow();
     expect(() => unitBatchSize("abc")).toThrow();
+  });
+
+  it("attributes failing files in both plain and GitHub Actions grouped batch output", () => {
+    const gha = [
+      "bun test v1.4.4",
+      "",
+      "::group::scripts/fine.test.ts:",
+      "(pass) passes [0.04ms]",
+      "",
+      "::endgroup::",
+      "",
+      "::group::scripts/flaky.test.ts:",
+      "(fail) grp > races [0.07ms]",
+      "error: expect(received).toBe(expected)",
+      "",
+      "::endgroup::",
+      "",
+      " 1 pass",
+      " 1 fail",
+      "Ran 2 tests across 2 files. [12.00ms]",
+    ].join("\n");
+    const attributed = attributeBatchFailure(["scripts/fine.test.ts", "scripts/flaky.test.ts"], gha);
+    expect(attributed).not.toBeNull();
+    expect([...attributed!.keys()]).toEqual(["scripts/flaky.test.ts"]);
+    expect(attributed!.get("scripts/flaky.test.ts")).toContain("(fail) grp > races [0.07ms]");
+
+    const plain = [
+      "./scripts/a.test.ts:",
+      "(pass) ok [0.01ms]",
+      "",
+      "./scripts/b.test.ts:",
+      "(fail) broken > first [0.02ms]",
+      "(fail) broken > second [0.03ms]",
+      "",
+      " 1 pass",
+      " 2 fail",
+      "Ran 3 tests across 2 files. [8.00ms]",
+    ].join("\n");
+    const attributedPlain = attributeBatchFailure(["scripts/a.test.ts", "scripts/b.test.ts"], plain);
+    expect(attributedPlain).not.toBeNull();
+    expect([...attributedPlain!.keys()]).toEqual(["scripts/b.test.ts"]);
+  });
+
+  it("returns null so caller falls back to solo runs on crashes, missing files, or unhandled errors", () => {
+    const missingFile = [
+      "scripts/a.test.ts:",
+      "(fail) broken [0.01ms]",
+      " 0 pass",
+      " 1 fail",
+    ].join("\n");
+    expect(attributeBatchFailure(["scripts/a.test.ts", "scripts/b.test.ts"], missingFile)).toBeNull();
+
+    const withUnhandledError = [
+      "scripts/a.test.ts:",
+      "(pass) ok [0.01ms]",
+      "scripts/b.test.ts:",
+      "(fail) broken [0.01ms]",
+      " 1 pass",
+      " 1 fail",
+      " 1 error",
+    ].join("\n");
+    expect(attributeBatchFailure(["scripts/a.test.ts", "scripts/b.test.ts"], withUnhandledError)).toBeNull();
   });
 });

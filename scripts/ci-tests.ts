@@ -19,7 +19,7 @@ import { retryAlone, type FileRun } from "./queue-flakes.ts";
 import { refuseHeavyHere } from "./no-heavy-here.ts";
 import { reportResources, resourceClock, type Resources } from "./runner-resources.ts";
 import { collectOutput, endLeftovers, fileExit, leftoverReport, RUN_TOKEN } from "./test-leftovers.ts";
-import { planUnitBatches, unitBatchSize } from "./unit-batch.ts";
+import { attributeBatchFailure, planUnitBatches, unitBatchSize } from "./unit-batch.ts";
 
 const suite = process.argv[2];
 if (suite !== "unit" && suite !== "integration") throw new Error("Usage: bun scripts/ci-tests.ts unit|integration");
@@ -57,8 +57,7 @@ const failures: { file: string; output: string; resources: Resources }[] = [];
 const unread: string[] = [];
 const startedAt = Date.now();
 
-/** Counts a file's first run. One that failed, or printed no count to read, is one of `failures`. */
-function tally(file: string, { code, output }: FileRun): void {
+function addTotals(output: string): boolean {
   // bun colours its counts when anything in the environment asks for colour (FORCE_COLOR outranks NO_COLOR), and a
   // count line then reads `\e[0m\e[32m 13 pass\e[0m`, which the patterns below cannot match: every file came back
   // unreadable and the run failed with nothing having failed, so the colour is stripped here rather than trusted away.
@@ -69,7 +68,12 @@ function tally(file: string, { code, output }: FileRun): void {
     return Number(matches.at(-1)?.[1] ?? 0);
   };
   for (const word of ["pass", "fail", "skip"] as const) totals[word] += count(word);
-  const readable = /^\s*\d+ pass$/m.test(plain) || /^\s*\d+ fail$/m.test(plain);
+  return /^\s*\d+ pass$/m.test(plain) || /^\s*\d+ fail$/m.test(plain);
+}
+
+/** Counts a file's first run. One that failed, or printed no count to read, is one of `failures`. */
+function tally(file: string, { code, output }: FileRun): void {
+  const readable = addTotals(output);
   if (!readable) unread.push(file);
   if (code !== 0 || !readable) failures.push({ file, output, resources: clock.since() });
 }
@@ -154,7 +158,11 @@ if (suite === "unit") {
 
   // what the file left may hold its output open past every kill: the read stops this long after the leftovers are ended
   const OUTPUT_LIMIT_MS = 10_000;
-  async function runFiles(files: readonly string[], label: string, logFull: boolean): Promise<FileRun & { clean: boolean }> {
+  async function runFiles(
+    files: readonly string[],
+    label: string,
+    logFull: boolean,
+  ): Promise<FileRun & { clean: boolean; cleanEnv: boolean; elapsed: string }> {
     const fileStartedAt = Date.now();
     const token = randomUUID();
     const windows = process.platform === "win32";
@@ -182,7 +190,8 @@ if (suite === "unit") {
       + (windows ? (child.signalCode ? `\nci-tests: the file's test process was ended by ${child.signalCode}` : "") : exit > 128 ? `\nci-tests: the file's test process was ended by signal ${exit - 128}` : "");
     const plain = Bun.stripANSI(output);
     const readable = /^\s*\d+ pass$/m.test(plain) || /^\s*\d+ fail$/m.test(plain);
-    const clean = code === 0 && readable && left.length === 0 && !unknown && complete;
+    const cleanEnv = readable && left.length === 0 && !unknown && complete;
+    const clean = code === 0 && cleanEnv;
     const elapsed = ((Date.now() - fileStartedAt) / 1000).toFixed(1);
     if (logFull) {
       const heading = files.length === 1 ? files[0]! : `batch:${files.length}`;
@@ -190,7 +199,7 @@ if (suite === "unit") {
     } else if (clean) {
       console.log(`\n--- batch:${files.length} (${label}, ${elapsed}s, exit 0)`);
     }
-    return { code, output, clean };
+    return { code, output, clean, cleanEnv, elapsed };
   }
 
   const runFile = (file: string, label: string): Promise<FileRun> => runFiles([file], label, true);
@@ -206,7 +215,18 @@ if (suite === "unit") {
       tally(`batch:${batch.length}`, result);
       return;
     }
-    // Any failure, leftover, or unreadable output in a batch falls back to solo runs for exact attribution.
+    // When every file in the batch ran cleanly with no leftover processes and Bun attributed
+    // every failure to its exact file section, record those files directly as first-run failures
+    // so retryAlone() preserves flake detection instead of masking flakes via an eager re-run.
+    const attributed = result.cleanEnv ? attributeBatchFailure(batch, result.output) : null;
+    if (attributed !== null) {
+      console.log(`\n--- batch:${batch.length} (${label}, ${result.elapsed}s, exit ${result.code})\n${result.output.trimEnd()}`);
+      addTotals(result.output);
+      const resources = clock.since();
+      for (const [file, section] of attributed) failures.push({ file, output: section, resources });
+      return;
+    }
+    // Leftovers, crashes, or ambiguous output fall back to solo runs for exact attribution.
     console.log(`\n--- batch:${batch.length} (${label}) fallback: re-running ${batch.length} files individually`);
     for (const file of batch) {
       if (stopping) return;
