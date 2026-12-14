@@ -26,7 +26,7 @@ export interface SidebarResizerProps {
 export function SidebarResizer({ width, onResize }: SidebarResizerProps) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ left: number; grip: number; width: number; moved: boolean; app: HTMLElement | null; frame: number | null; releaseHold: () => void } | null>(null);
+  const drag = useRef<{ pointerId: number; left: number; grip: number; width: number; moved: boolean; app: HTMLElement | null; prevStyle: string; frame: number | null; releaseHold: () => void } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [yielding, setYielding] = useState(false);
   const [shown, setShown] = useState(width ?? SIDEBAR_MIN_WIDTH);
@@ -90,23 +90,28 @@ export function SidebarResizer({ width, onResize }: SidebarResizerProps) {
     const state = drag.current;
     if (!state) return;
     if (state.frame !== null) cancelAnimationFrame(state.frame);
+    if (state.moved && state.app) {
+      if (state.prevStyle) state.app.style.setProperty("--sidebar-user-w", state.prevStyle);
+      else state.app.style.removeProperty("--sidebar-user-w");
+    }
     state.releaseHold();
     drag.current = null;
   }, []);
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || drag.current !== null) return;
     const sidebar = event.currentTarget.parentElement?.getBoundingClientRect();
     if (!sidebar) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     const app = event.currentTarget.closest<HTMLElement>(".app");
-    drag.current = { left: sidebar.left, grip: event.clientX - sidebar.right, width: Math.round(sidebar.width), moved: false, app, frame: null, releaseHold: beginLayoutResize() };
+    const prevStyle = app?.style.getPropertyValue("--sidebar-user-w") ?? "";
+    drag.current = { pointerId: event.pointerId, left: sidebar.left, grip: event.clientX - sidebar.right, width: Math.round(sidebar.width), moved: false, app, prevStyle, frame: null, releaseHold: beginLayoutResize() };
     setDragging(true);
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
     const state = drag.current;
-    if (!state) return;
+    if (!state || state.pointerId !== event.pointerId) return;
     const next = clampSidebarWidth(event.clientX - state.grip - state.left, window.innerWidth);
     if (next === state.width) return;
     state.width = next;
@@ -124,7 +129,7 @@ export function SidebarResizer({ width, onResize }: SidebarResizerProps) {
   };
   const endDrag = (event: PointerEvent<HTMLDivElement>): void => {
     const state = drag.current;
-    if (!state) return;
+    if (!state || state.pointerId !== event.pointerId) return;
     drag.current = null;
     if (state.frame !== null) cancelAnimationFrame(state.frame);
     setDragging(false);

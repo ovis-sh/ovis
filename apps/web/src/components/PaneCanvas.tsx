@@ -68,6 +68,7 @@ interface Props {
 }
 type Menu = { paneId: string; anchor: HTMLElement; point?: { x: number; y: number } | undefined; previousFocus: HTMLElement | null };
 interface Drag {
+  owner: number;
   split: PaneLayoutSplit;
   layout: PaneLayoutSnapshot;
   layoutKey: string;
@@ -86,9 +87,11 @@ interface Drag {
   releaseHold: () => void;
 }
 interface SplitPreview {
+  readonly owner: number;
   readonly splitId: string;
   readonly ratio: number;
   readonly layoutKey: string;
+  readonly topology: string;
   readonly settled: boolean;
 }
 
@@ -175,6 +178,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     selection: latest.current.selection + (latest.current.paneId === selectedPaneId ? 0 : 1) };
   const alive = useRef(true);
   const drag = useRef<Drag | null>(null);
+  const dragSeq = useRef(0);
   const [splitPreview, setSplitPreview] = useState<SplitPreview | null>(null);
   const layoutKey = layout ? `${layout.tab_id}:${layout.splits.map((s) => `${s.id}=${s.ratio.toFixed(4)}`).join(",")}` : "";
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -408,15 +412,15 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     if (current.cancelled || latest.current.topology !== current.topology) return;
     const ratio = current.latest;
     if (ratio === null || Math.abs(ratio - current.startRatio) < 1e-4) {
-      setSplitPreview(null);
+      setSplitPreview((prev) => (prev?.owner === current.owner ? null : prev));
       return;
     }
-    setSplitPreview({ splitId: current.split.id, ratio, layoutKey: current.layoutKey, settled: true });
+    setSplitPreview({ owner: current.owner, splitId: current.split.id, ratio, layoutKey, topology: current.topology, settled: true });
     void api.setSplitRatio(current.layout.tab_id, current.path, ratio).then(() => {
       if (!current.cancelled && alive.current) onChanged();
     }).catch((reason) => {
       if (!current.cancelled && alive.current) {
-        setSplitPreview(null);
+        setSplitPreview((prev) => (prev?.owner === current.owner ? null : prev));
         fail(reason);
       }
     });
@@ -428,10 +432,11 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     const element = event.currentTarget;
     element.setPointerCapture(event.pointerId);
     const releaseHold = beginLayoutResize();
-    drag.current = { split: item, layout, layoutKey, path, topology, box: canvas.current.getBoundingClientRect(),
+    const owner = ++dragSeq.current;
+    drag.current = { owner, split: item, layout, layoutKey, path, topology, box: canvas.current.getBoundingClientRect(),
       pointerId: event.pointerId, element, latest: null, done: false, cancelled: false, frame: null,
       startX: event.clientX, startY: event.clientY, startRatio: item.ratio, releaseHold };
-    setSplitPreview({ splitId: item.id, ratio: item.ratio, layoutKey, settled: false });
+    setSplitPreview({ owner, splitId: item.id, ratio: item.ratio, layoutKey, topology, settled: false });
   };
   const moveDrag = (event: PointerEvent<HTMLDivElement>, done = false): void => {
     const current = drag.current;
@@ -452,11 +457,11 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
       current.frame = requestAnimationFrame(() => {
         current.frame = null;
         if (current.cancelled || current.latest === null) return;
-        setSplitPreview({ splitId: current.split.id, ratio: current.latest, layoutKey: current.layoutKey, settled: false });
+        setSplitPreview({ owner: current.owner, splitId: current.split.id, ratio: current.latest, layoutKey: current.layoutKey, topology: current.topology, settled: false });
       });
     }
   };
-  const activeLayout = layout && splitPreview && splitPreview.layoutKey === layoutKey
+  const activeLayout = layout && splitPreview && splitPreview.topology === topology && (!splitPreview.settled || splitPreview.layoutKey === layoutKey)
     ? previewSplitLayout(layout, splitPreview.splitId, splitPreview.ratio)
     : layout;
   const cells = activeLayout ? layoutCells(activeLayout) : pane ? [{ paneId: pane.pane_id, left: 0, top: 0, width: 100, height: 100, focused: true }] : [];

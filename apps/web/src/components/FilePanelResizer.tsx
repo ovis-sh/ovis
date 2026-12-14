@@ -14,7 +14,7 @@ export interface FilePanelResizerProps {
 export function FilePanelResizer({ width, onResize }: FilePanelResizerProps) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ right: number; grip: number; width: number; moved: boolean; app: HTMLElement | null; frame: number | null; releaseHold: () => void } | null>(null);
+  const drag = useRef<{ pointerId: number; right: number; grip: number; width: number; moved: boolean; app: HTMLElement | null; prevStyle: string; frame: number | null; releaseHold: () => void } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [shown, setShown] = useState(width ?? FILE_PANEL_MIN_WIDTH);
   const [limit, setLimit] = useState(() => filePanelMaxWidth(window.innerWidth));
@@ -45,24 +45,29 @@ export function FilePanelResizer({ width, onResize }: FilePanelResizerProps) {
     const state = drag.current;
     if (!state) return;
     if (state.frame !== null) cancelAnimationFrame(state.frame);
+    if (state.moved && state.app) {
+      if (state.prevStyle) state.app.style.setProperty("--file-panel-user-w", state.prevStyle);
+      else state.app.style.removeProperty("--file-panel-user-w");
+    }
     state.releaseHold();
     drag.current = null;
   }, []);
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || drag.current !== null) return;
     const panel = event.currentTarget.parentElement?.getBoundingClientRect();
     if (!panel) return;
     // no text selection in the file while the edge moves
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     const app = event.currentTarget.closest<HTMLElement>(".app");
-    drag.current = { right: panel.right, grip: event.clientX - panel.left, width: Math.round(panel.width), moved: false, app, frame: null, releaseHold: beginLayoutResize() };
+    const prevStyle = app?.style.getPropertyValue("--file-panel-user-w") ?? "";
+    drag.current = { pointerId: event.pointerId, right: panel.right, grip: event.clientX - panel.left, width: Math.round(panel.width), moved: false, app, prevStyle, frame: null, releaseHold: beginLayoutResize() };
     setDragging(true);
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
     const state = drag.current;
-    if (!state) return;
+    if (!state || state.pointerId !== event.pointerId) return;
     const next = clampFilePanelWidth(state.right - (event.clientX - state.grip), window.innerWidth, sidebarWidth());
     if (next === state.width) return;
     state.width = next;
@@ -80,7 +85,7 @@ export function FilePanelResizer({ width, onResize }: FilePanelResizerProps) {
   };
   const endDrag = (event: PointerEvent<HTMLDivElement>): void => {
     const state = drag.current;
-    if (!state) return;
+    if (!state || state.pointerId !== event.pointerId) return;
     drag.current = null;
     if (state.frame !== null) cancelAnimationFrame(state.frame);
     setDragging(false);

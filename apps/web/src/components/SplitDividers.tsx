@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import { useT } from "../lib/i18n.ts";
 import { beginLayoutResize } from "../lib/resizeHold.ts";
 import { SPLIT_RATIO_STEP, MIN_SPLIT_RATIO, type SplitDivider } from "../lib/split.ts";
@@ -11,23 +11,26 @@ export function SplitDividers({ dividers, areaRef, onResize }: {
   const t = useT();
   const onResizeRef = useRef(onResize);
   onResizeRef.current = onResize;
-  const drag = useRef<{ path: string; next: number | null; frame: number | null; releaseHold: () => void } | null>(null);
-  const endDrag = (): void => {
+  const topology = dividers.map((divider) => `${divider.path}:${divider.dir}`).join("|");
+  const topologyRef = useRef(topology);
+  topologyRef.current = topology;
+  const drag = useRef<{ pointerId: number; path: string; topology: string; next: number | null; frame: number | null; releaseHold: () => void } | null>(null);
+  const finishDrag = useCallback((flush: boolean): void => {
     const current = drag.current;
     if (!current) return;
     drag.current = null;
     if (current.frame !== null) cancelAnimationFrame(current.frame);
-    if (current.next !== null) onResizeRef.current(current.path, current.next);
-    current.releaseHold();
-  };
-  useEffect(() => () => {
-    const current = drag.current;
-    if (!current) return;
-    drag.current = null;
-    if (current.frame !== null) cancelAnimationFrame(current.frame);
-    if (current.next !== null) onResizeRef.current(current.path, current.next);
+    if (flush && current.next !== null && topologyRef.current === current.topology) onResizeRef.current(current.path, current.next);
     current.releaseHold();
   }, []);
+  const endDrag = (event: PointerEvent<HTMLDivElement>): void => {
+    if (!drag.current || drag.current.pointerId !== event.pointerId) return;
+    finishDrag(true);
+  };
+  useEffect(() => {
+    if (drag.current && drag.current.topology !== topology) finishDrag(false);
+  }, [finishDrag, topology]);
+  useEffect(() => () => { finishDrag(true); }, [finishDrag]);
   const ratioAt = (divider: SplitDivider, x: number, y: number): number | null => {
     const box = areaRef.current?.getBoundingClientRect();
     if (!box) return null;
@@ -42,27 +45,26 @@ export function SplitDividers({ dividers, areaRef, onResize }: {
       ? { left: `${(area.x + area.w * ratio) * 100}%`, top: `${area.y * 100}%`, height: `${area.h * 100}%` }
       : { top: `${(area.y + area.h * ratio) * 100}%`, left: `${area.x * 100}%`, width: `${area.w * 100}%` };
     const onPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || drag.current !== null) return;
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       event.currentTarget.focus();
-      endDrag();
-      drag.current = { path, next: null, frame: null, releaseHold: beginLayoutResize() };
+      drag.current = { pointerId: event.pointerId, path, topology, next: null, frame: null, releaseHold: beginLayoutResize() };
     };
     const onPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
       if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
       const next = ratioAt(divider, event.clientX, event.clientY);
       if (next === null) return;
       const current = drag.current;
-      if (!current || current.path !== path) { onResize(path, next); return; }
+      if (!current || current.pointerId !== event.pointerId || current.path !== path || current.topology !== topology) return;
       current.next = next;
       if (current.frame === null) {
         current.frame = requestAnimationFrame(() => {
           current.frame = null;
-          if (drag.current === current && current.next !== null) {
+          if (drag.current === current && current.next !== null && topologyRef.current === current.topology) {
             const value = current.next;
             current.next = null;
-            onResize(path, value);
+            onResizeRef.current(current.path, value);
           }
         });
       }

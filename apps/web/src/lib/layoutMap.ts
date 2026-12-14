@@ -105,7 +105,23 @@ export function previewSplitLayout(layout: PaneLayoutSnapshot, splitId: string, 
   const min = horizontal ? outer.x : outer.y;
   const span = horizontal ? outer.width : outer.height;
   const max = min + span;
-  const oldCut = min + span * target.ratio;
+  const expectedCut = min + span * target.ratio;
+  // hc rounds pane boundaries to whole pixels while retaining the requested ratio: derive the
+  // scaling seam from the actual child pane edge nearest expectedCut so both sides keep a flush seam.
+  let oldCut = expectedCut;
+  let bestDelta = 1.5;
+  for (const pane of layout.panes) {
+    if (!insideRect(pane.rect, outer)) continue;
+    const start = horizontal ? pane.rect.x : pane.rect.y;
+    const end = start + (horizontal ? pane.rect.width : pane.rect.height);
+    for (const edge of [start, end]) {
+      const delta = Math.abs(edge - expectedCut);
+      if (edge > min + 0.5 && edge < max - 0.5 && delta < bestDelta) {
+        bestDelta = delta;
+        oldCut = edge;
+      }
+    }
+  }
   const newCut = min + span * ratio;
   const remapRect = (rect: PaneLayoutRect): PaneLayoutRect => {
     if (!insideRect(rect, outer)) return rect;

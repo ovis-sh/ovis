@@ -43,4 +43,25 @@ describe("previewSplitLayout", () => {
     expect(cells["p3"]!.height).toBeCloseTo(10, 5);
     expect(next.splits[1]!.ratio).toBeCloseTo(0.9, 5);
   });
+
+  it("keeps integer-rounded pane seams flush across large ratio drags", () => {
+    const rounded: PaneLayoutSnapshot = {
+      tab_id: "t1",
+      workspace_id: "w1",
+      focused_pane_id: "p1",
+      zoomed: false,
+      area: { x: 0, y: 0, width: 1000, height: 40 },
+      panes: [
+        { pane_id: "p1", focused: true, rect: { x: 0, y: 0, width: 100, height: 40 } },
+        { pane_id: "p2", focused: false, rect: { x: 100, y: 0, width: 900, height: 40 } },
+      ],
+      splits: [
+        { id: "split_0_root", direction: "right", ratio: 0.10049, rect: { x: 0, y: 0, width: 1000, height: 40 } },
+      ],
+    };
+    const next = previewSplitLayout(rounded, "split_0_root", 0.9);
+    const cells = Object.fromEntries(layoutCells(next).map((cell) => [cell.paneId, cell]));
+    expect(cells["p1"]!.left + cells["p1"]!.width).toBeCloseTo(cells["p2"]!.left, 5);
+    expect(cells["p2"]!.left + cells["p2"]!.width).toBeCloseTo(100, 5);
+  });
 });
