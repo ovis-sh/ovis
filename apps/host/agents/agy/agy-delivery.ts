@@ -122,11 +122,11 @@ export async function agyDeliveryAccepted(pane: HerdrPane, anchor: AgyDeliveryAn
     const after = await file.stat({ bigint: true });
     const named = await lstat(anchor.store.path, { bigint: true });
     if (!sameFile(before, after) || !sameFile(before, named) || after.size < before.size || named.size < before.size) throw new Error("Agy log replaced or truncated during read");
-    // Native writers can append while this asynchronous read yields. Retry that snapshot, not the send.
-    if (!unchanged(before, after) || !unchanged(before, named)) return "retry";
-    inTime(deadline);
+    // Even a racing append must preserve every byte we already sampled on the next read.
     anchor.observedSize = size;
     anchor.observedPrefix = prefix.update(suffix).digest("hex");
+    if (!unchanged(before, after) || !unchanged(before, named)) return "retry";
+    inTime(deadline);
     // Never acknowledge a complete prompt followed by an unknown partial record.
     if (suffix.at(-1) !== 10) return "retry";
     const lines = utf8.decode(suffix).split("\n");

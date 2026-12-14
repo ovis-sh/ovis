@@ -427,9 +427,11 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           return { agent: current.identity.agent, working: current.working, screen: current.screen };
         },
         accepted: agyAnchor ? async () => {
+          const sampled = agyAnchor.observedSize > agyAnchor.size;
           const accepted = await agyDeliveryAccepted(steeringPane, agyAnchor, closeMention(sent));
           authorizePending(owner, paneId, lease);
           if (agyVisit(paneId) !== agyAnchor.visit) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+          if (sampled && agyAnchor.rejected) throw new Error("Agy receipt could not be verified");
           return accepted;
         } : undefined,
         restarting: () => committing(true, true),
