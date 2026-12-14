@@ -363,7 +363,7 @@ function parseHeading(line: string): Extract<MarkdownBlock, { type: "heading" }>
   if (heading === null) return null;
   let end = line.length;
   while (line[end - 1] === " " || line[end - 1] === "\t") end -= 1;
-  const text = line.slice(heading[0].length, end).replace(/(?<=[ \t])#+$/, "").trim();
+  const text = line.slice(heading[0].length, end).replace(/[ \t]#+$/, "").trim();
   return { type: "heading", level: heading[1]!.length as 1 | 2 | 3 | 4 | 5 | 6, content: parseInline(text) };
 }
 
