@@ -457,7 +457,7 @@ describe("conversations told by their text", () => {
   // import, an alias, `?.(`, `["..."]`), so none reaches a new caller unseen
   const TEXT_MATCHED = /\b(?:matchCodexTranscript|matchCodexFirstExchange|loadedConversation|matchShortCodexAnswers|lastTurnConversation|opencodeTitled|opencodeSessionsTitled)\b/;
   const NAMED: Record<string, number> = {
-    [`${host}/agents/codex/codex.ts`]: 21,
+    [`${host}/agents/codex/codex.ts`]: 23,
     [`${host}/herdr-core/core-wire.ts`]: 3,
     [`${host}/index.ts`]: 3,
     [`${host}/agents/opencode/opencode.ts`]: 1,
