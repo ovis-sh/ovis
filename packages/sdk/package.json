@@ -8,6 +8,9 @@
   "purpose": "Typed client SDK unifying Ovis host APIs, FAP agent links, and hc terminals.",
   "exports": {
     ".": "./index.ts",
+    "./core": "./core.ts",
+    "./host": "./host.ts",
+    "./fap": "./fap.ts",
     "./local": "./local.ts"
   },
   "dependencies": {

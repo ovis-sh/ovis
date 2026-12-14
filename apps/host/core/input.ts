@@ -5,7 +5,8 @@ import type { TerminalSighting } from "./terminals.ts";
 import type { ClientMessage } from "../../../packages/protocol/protocol.ts";
 import { isMouseReport, isTerminalReply, typingGuards } from "../terminal/input-guard.ts";
 import { HerdrError, paneRead } from "../herdr/client.ts";
-import { inputLedger, ovisWriter, sendKeys, sendText, typingOf } from "../terminal/input-ledger.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
+import { ovisWriter, typingOf, type Writer, admitted, inputController } from "../terminal/input-ledger.ts";
 import { secretPrompt, validSecret } from "../../../packages/protocol/secret-prompt.ts";
 import { insertTextProblem } from "../../../packages/protocol/terminal-insert.ts";
 import { mirrorInput, needsMirrorPaste } from "../terminal/mirror-input.ts";
@@ -20,7 +21,7 @@ const INSERT_DEADLINE_MS = 45_000;
 type Frame<T extends ClientMessage["type"]> = Extract<ClientMessage, { type: T }>;
 type Receipt = (ok: boolean, code?: string) => void;
 
-export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, mayType, authorizeSocket }: {
+export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime, mayType, authorizeSocket }: {
   TYPED_SETTLE_MS: number;
   KEY_SETTLE_MS: number;
   clients: Set<Client>;
@@ -28,6 +29,8 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
   poke: (paneId: string) => void;
   terminalAttach: () => Promise<boolean>;
   terminalAttachKnown: () => boolean | null;
+  /** the herdr this host talks to now: the returned check turns false once it is replaced */
+  captureLifetime: () => () => boolean;
   mayType: (client: Client) => boolean;
   authorizeSocket: (client: Client) => void;
 }) {
@@ -62,6 +65,39 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
     const run = (paneQueues.get(paneId) ?? Promise.resolve()).catch(() => {}).then(task);
     paneQueues.set(paneId, run);
     run.catch(() => {}).finally(() => { if (paneQueues.get(paneId) === run) paneQueues.delete(paneId); });
+    return run;
+  }
+
+  /**
+   * The pane's turns now waiting at the write gate, for another connection's typing lease (typing-lease.ts): one at a
+   * time runs per pane, so one here is the turn at the queue's head.
+   */
+  const atGate = new Map<string, number>();
+  /** `work` in the pane's turn, once the write gate admits `writer`: the wait counted in `atGate`. */
+  function gated<T>(paneId: string, writer: Writer, work: () => Promise<T>): Promise<T> {
+    atGate.set(paneId, (atGate.get(paneId) ?? 0) + 1);
+    let waiting = true;
+    const admittedNow = (): undefined => {
+      if (!waiting) return undefined;
+      waiting = false;
+      const left = (atGate.get(paneId) ?? 1) - 1;
+      if (left > 0) atGate.set(paneId, left); else atGate.delete(paneId);
+      return undefined;
+    };
+    return admitted<T>(paneId, writer, admittedNow, work).finally(admittedNow);
+  }
+  /** Each connection's input waiting its turn on a pane: the holder of a typing lease skips the queue only while it has none. */
+  const queuedBy = new Map<string, Map<Client, number>>();
+  function queueAs<T>(client: Client, paneId: string, task: () => T | Promise<T>): Promise<T> {
+    const counts = queuedBy.get(paneId) ?? new Map<Client, number>();
+    queuedBy.set(paneId, counts);
+    counts.set(client, (counts.get(client) ?? 0) + 1);
+    const run = serialize(paneId, task);
+    void run.finally(() => {
+      const left = (counts.get(client) ?? 1) - 1;
+      if (left > 0) counts.set(client, left); else counts.delete(client);
+      if (counts.size === 0 && queuedBy.get(paneId) === counts) queuedBy.delete(paneId);
+    }).catch(() => {});
     return run;
   }
 
@@ -102,7 +138,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
       // Stop and arrows go through herdr itself, each in its turn behind a message in flight.
       // The turn is taken before herdr is asked what it can do: a message sent while
       // that answer is on its way must not overtake the typing.
-      if ((!seen.attached || seen.mirror) && (terminalAttachKnown() === false || (!seen.attached && terminalAttachKnown() === null))) {
+      if (seen.mirror || (!seen.attached && terminalAttachKnown() !== true)) {
         // an attach this client is not a member of owns this pane's screen, and typing
         // here would reach past it — the same refusal the pty branch below makes. A
         // pane with no attachment at all is left as it was: that is the key bar, and
@@ -117,15 +153,28 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         const roles = connectionOf(client).roles;
         // checked again right before herdr is written to: its connect is awaited (#545)
         // and into the same attach, or still none: one made while this waited is someone else's (#732)
-        const allowed = () => mayType(client) && connectionOf(client).roles === roles && typingGuards.herdrTyping(sighting.facts());
+        let current = () => true;
+        // and into the herdr the turn began with: a replacement during any await below takes none of it
+        const allowed = () => current() && mayType(client) && connectionOf(client).roles === roles && typingGuards.herdrTyping(sighting.facts());
         void serialize(message.pane_id, async () => {
-          if (await terminalAttach()) { inputFailed(); return; }
+          current = captureLifetime();
+          if (await terminalAttach()) {
+            // a mirror kept from a herdr that has since been replaced by one that attaches directly: typing through it
+            // would reach the replacement, so it is refused, and the person is told how to get a working terminal back
+            if (seen.mirror) {
+              if (clients.has(client)) send(client, { type: "error", code: "input_not_ready", message: "This terminal's server changed since it was opened. Close and reopen the pane to keep typing. Nothing was sent.", pane_id: message.pane_id });
+              receipt(false, "input_not_ready");
+              return;
+            }
+            inputFailed();
+            return;
+          }
           const shaped = await mirrorInput(text, () => paneAgentOf(message.pane_id));
-          if (!typingGuards.herdrTyping(sighting.facts())) { inputFailed(); return; }
+          if (!current() || !typingGuards.herdrTyping(sighting.facts())) { inputFailed(); return; }
           // nothing typed outlives its connection
           if (!clients.has(client)) return;
           authorizeSocket(client);
-          await sendText(typingOf(client.data.connectionId), message.pane_id, shaped, { guard: allowed });
+          await inputController.sendText(typingOf(client.data.connectionId), message.pane_id, shaped, { guard: allowed });
           personTyped(message.pane_id);
           receipt(true);
           poke(message.pane_id);
@@ -151,7 +200,15 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
       const namedKey = () => (cursorKey !== null && !coreAttach!.cursorModeCurrent ? CURSOR_KEY_NAMES[cursorKey[1]!]! : null);
       const windowsControl = sighting.pty instanceof WindowsControl;
       const shapePaste = windowsControl && message.automatic !== true && needsMirrorPaste(message.text);
-      if ((paneQueues.has(message.pane_id) && !reply) || stop || namedKey() !== null || shapePaste) {
+      const own = typingOf(client.data.connectionId);
+      // a typing lease's holder asked to give it back types on at once: what waits in the pane's turn is another's write
+      // waiting for that very ack. Its own input already queued keeps its place, and what follows it too
+      const holderGoesOn = typingLeases.revoking(message.pane_id, client.data.connectionId) && atGate.has(message.pane_id)
+        && !queuedBy.get(message.pane_id)?.has(client);
+      // straight into the attach, unless something waits its turn; typing that another connection's typing lease holds
+      // back waits in the pane's turn too (typing-lease.ts), at the gate, and then goes as it would have
+      const direct = !((paneQueues.has(message.pane_id) && !reply && !holderGoesOn) || stop || namedKey() !== null || shapePaste);
+      if (!direct || !typingLeases.opens(message.pane_id, own)) {
         const text = message.text;
         // a click or a wheel (a click replayed behind a held arrow) is the attach's own mouse:
         // herdr encodes it for the program's mouse mode, send_text would type its bytes (#667).
@@ -167,23 +224,30 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         // typed into the attach it saw: one that ended meanwhile (and was attached again) takes none of it
         const roles = connectionOf(client).roles;
         const allowed = () => mayType(client) && connectionOf(client).roles === roles && typingGuards.queuedTyping(sighting.facts());
-        void serialize(message.pane_id, async () => {
+        void queueAs(client, message.pane_id, () => gated(message.pane_id, own, async () => {
           if (stop || namedKey() !== null) await settleAfterTyping(message.pane_id);
           const shaped = shapePaste ? await mirrorInput(text, () => paneAgentOf(message.pane_id)) : text;
           if (!typingGuards.queuedTyping(sighting.facts())) { inputFailed(); return; }
           // nothing typed outlives its connection
           if (!clients.has(client)) return;
           authorizeSocket(client);
+          if (direct) {
+            if (!allowed() || !sighting.write(text, message.automatic === true)) { inputFailed(); return; }
+            typedIntoPty(message.pane_id, text);
+            if (message.automatic !== true && !isMouseReport(text)) personTyped(message.pane_id);
+            receipt(true);
+            return;
+          }
           const named = namedKey();
           if (named !== null) {
-            await sendKeys(typingOf(client.data.connectionId), message.pane_id, [named], { guard: allowed });
+            await inputController.sendKeys(own, message.pane_id, [named], { guard: allowed });
             personTyped(message.pane_id);
             receipt(true);
             poke(message.pane_id);
             return;
           }
           if (literalAttach !== null) {
-            if (!allowed() || !literalAttach.typeLiterally(text, inputLedger.handOff(message.pane_id, typingOf(client.data.connectionId)))) { inputFailed(); return; }
+            if (!allowed() || !inputController.typeLiteral(own, message.pane_id, literalAttach, text)) { inputFailed(); return; }
             typedIntoPty(message.pane_id, text);
             personTyped(message.pane_id);
             receipt(true);
@@ -196,11 +260,11 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
             receipt(true);
             return;
           }
-          await sendText(typingOf(client.data.connectionId), message.pane_id, text, { guard: allowed });
+          await inputController.sendText(own, message.pane_id, text, { guard: allowed });
           personTyped(message.pane_id);
           receipt(true);
           if (stop) typedIntoPty(message.pane_id, text);
-        }).catch(inputFailed);
+        })).catch(inputFailed);
       } else {
         if (!sighting.write(message.text, message.automatic === true)) { inputFailed(); return; }
         typedIntoPty(message.pane_id, message.text);
@@ -258,7 +322,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         if (clients.has(client)) send(client, { type: "error", code: "input_failed", message: "Terminal input could not be confirmed. Check the terminal before typing again.", pane_id: message.pane_id });
         settle(false, "input_failed");
       };
-      const run = serialize(message.pane_id, async () => { try {
+      const run = queueAs(client, message.pane_id, () => gated(message.pane_id, typingOf(client.data.connectionId), async () => { try {
         // A key goes through herdr's RPC, around the attach pty that typing just went into: it
         // waits for that typing as a composer message does, or it overtakes it (a lone ESC is
         // held there ~150ms). The checks below run after the wait. Keys typed into the attach need none.
@@ -288,7 +352,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         batch.sent = true;
         const bytes = typedKeys();
         if (coreAttach !== null && bytes !== null) {
-          if (!allowed() || !coreAttach.typeLiterally(bytes, inputLedger.handOff(message.pane_id, typingOf(client.data.connectionId)))) {
+          if (!allowed() || !inputController.typeLiteral(typingOf(client.data.connectionId), message.pane_id, coreAttach, bytes)) {
             failed();
             return;
           }
@@ -299,7 +363,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
           return;
         }
         try {
-          await sendKeys(typingOf(client.data.connectionId), message.pane_id, batch.keys, { guard: allowed });
+          await inputController.sendKeys(typingOf(client.data.connectionId), message.pane_id, batch.keys, { guard: allowed });
           personTyped(message.pane_id);
         } catch (error) {
           if (!(error instanceof HerdrError && error.code === "cancelled")) throw error;
@@ -315,7 +379,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
       } finally {
         batch.sent = true;
         if (waitingKeys.get(message.pane_id) === batch) waitingKeys.delete(message.pane_id);
-      } });
+      } }));
       batch.run = run;
       waitingKeys.set(message.pane_id, batch);
       await run;
@@ -342,7 +406,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         if (!seen.ready || seen.held) { result(false, "input_not_ready"); return; }
         if (paneQueues.has(message.pane_id)) { result(false, "pane_busy"); return; }
         const roles = connectionOf(client).roles;
-        await serialize(message.pane_id, async () => {
+        await serialize(message.pane_id, () => gated(message.pane_id, typingOf(client.data.connectionId), async () => {
           // A viewport scrolled into history can still show an old password prompt.
           // Validate the live screen before typing a secret into the current program.
           const screen = await paneRead({ paneId: message.pane_id, source: "detection", format: "text" });
@@ -359,19 +423,19 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
             const allowed = () => mayType(client) && connectionOf(client).roles === roles && typingGuards.mirrorSecret(sighting.facts());
             try {
               // no passphrase (validSecret): the Enter key alone
-              if (message.secret) await sendText(typingOf(client.data.connectionId), message.pane_id, message.secret, { guard: allowed });
+              if (message.secret) await inputController.sendText(typingOf(client.data.connectionId), message.pane_id, message.secret, { guard: allowed });
             } catch (error) {
               if (error instanceof HerdrError && error.code === "cancelled") { result(false, "not_attached"); return; }
               throw error;
             }
             try {
               // Typing finished; recheck authority after the Enter RPC connects (#900).
-              await sendKeys(typingOf(client.data.connectionId), message.pane_id, ["Enter"], { guard: allowed });
+              await inputController.sendKeys(typingOf(client.data.connectionId), message.pane_id, ["Enter"], { guard: allowed });
             } catch (error) {
               if (!(error instanceof HerdrError && error.code === "cancelled")) throw error;
               // Cleanup is deliberately unguarded: do not leave the secret for another Enter.
               // Raw-mode readers may receive these bytes without erasing their own buffer.
-              await sendKeys(typingOf(client.data.connectionId), message.pane_id, Array(message.secret.length).fill("Backspace"));
+              await inputController.sendKeys(typingOf(client.data.connectionId), message.pane_id, Array(message.secret.length).fill("Backspace"));
               result(false, connectionOf(client).closing || connectionOf(client).roles !== roles
                 ? "read_only" : "not_attached");
               return;
@@ -382,7 +446,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
           }
           personTyped(message.pane_id);
           result(true);
-        });
+        }));
       } catch {
         // Never forward an exception that might include submitted bytes.
         result(false, "secret_failed");
@@ -427,9 +491,12 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
       const refuse = (code: string): void => result(false, code, code === "insert_timeout" ? "The text waited too long behind earlier input; nothing was typed"
         : code === "attach_held" ? ATTACH_HELD_MESSAGE : code === "read_only" ? "This connection may no longer type into the pane; nothing was typed"
         : "The pane's terminal changed before the text was typed; nothing was typed");
-      await serialize(message.pane_id, async () => {
+      await queueAs(client, message.pane_id, async () => {
         try {
           if (!seen.mirror) await settleAfterTyping(message.pane_id);
+          // the look at the screen runs once the pane's write gate admitted the text, held until it is typed: a typing
+          // lease's holder could bring up a password prompt meanwhile (apps/host/terminal/input-ledger.ts)
+          await gated(message.pane_id, ovisWriter("composer", client.data.connectionId), async () => {
           let lost = standing();
           if (lost) { refuse(lost); return; }
           // the live screen, not a scrolled-up one: a password prompt takes no pasted text
@@ -442,7 +509,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
           const allowed = () => mayType(client) && standing() === null && typingGuards.queuedTyping(sighting.facts());
           try {
             // one line, no line break and no escape (insertTextProblem): typed as it came, on an attach or a mirror
-            await sendText(ovisWriter("composer", client.data.connectionId), message.pane_id, message.text, { guard: allowed });
+            await inputController.sendText(ovisWriter("composer", client.data.connectionId), message.pane_id, message.text, { guard: allowed });
             personTyped(message.pane_id);
           } catch (error) {
             if (error instanceof HerdrError && error.code === "cancelled") { refuse(standing() ?? "not_attached"); return; }
@@ -450,6 +517,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
           }
           poke(message.pane_id);
           result(true);
+          });
         } catch {
           result(false, "insert_failed", "The terminal did not confirm the text. Check it before inserting again.");
         }

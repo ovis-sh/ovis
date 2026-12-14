@@ -1,11 +1,12 @@
 import type { ReactNode, RefObject } from "react";
 import { MessageSquare, SquareTerminal, X } from "lucide-react";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
-import { paneSessionKey } from "./lib/api.ts";
+import { paneSessionKey } from "../../../packages/protocol/live-session.ts";
 import { displayPaneTitle } from "./components/SidebarParts.tsx";
 import { PaneCanvas, type PaneActions } from "./components/PaneCanvas.tsx";
 import { MachineSessionsProvider } from "./lib/machineSessionContext.tsx";
 import { PaneTerminal } from "./components/PaneTerminal.tsx";
+import { claudeTarget, codexTarget } from "./lib/liveSessions.ts";
 import { paneContentKey } from "./lib/panePresentation.ts";
 import { PANE_TABPANEL_ID, paneTabPanelLabel } from "./lib/paneRegion.ts";
 import { sessionHistoryAgent } from "./lib/sessionHistory.ts";
@@ -61,6 +62,8 @@ export interface AppPaneSlotsProps {
   setTerminalPeek: ReturnType<typeof useSelectionState>["setTerminalPeek"];
   endPeek: ReturnType<typeof useSelectionState>["endPeek"];
   autoSelected: ReturnType<typeof useLinkLanding>["autoSelected"];
+  /** The selected pane takes the keyboard although it is an automatic pick: it took the place of a pane that closed with the keyboard in it. */
+  takesKeyboard: boolean;
   wideScreen: ReturnType<typeof useSidebarLayout>["wideScreen"];
   viewPicks: ReturnType<typeof usePaneLensState>["viewPicks"];
   split: ReturnType<typeof useSplitState>["split"];
@@ -126,7 +129,7 @@ export interface AppPaneSlotsProps {
 /** The pane area: one slot per shown half of a split, each with its tab row, its pane and its terminal. */
 export function AppPaneSlots({
   apple, settings, resolvedEntry, auth, machines, selectedMachineId, selectedMachine, snapshot, viewOnly, selectedPaneId, terminalPeek, setTerminalPeek, endPeek,
-  autoSelected, wideScreen, viewPicks, split, lastKeyAtRef, paneDragging, paneAreaRef, tabDrag, paneControls, findRequest, searchRequest, requestSearch, searchable,
+  autoSelected, takesKeyboard, wideScreen, viewPicks, split, lastKeyAtRef, paneDragging, paneAreaRef, tabDrag, paneControls, findRequest, searchRequest, requestSearch, searchable,
   renameRequest, clearRenameRequest, closeTabRequest, clearCloseTabRequest, paneActionsRef, openFile, setConnected, setConnectedBefore, paneLost, setOutputStopped,
   setReportedBy, handleServerMessage, picks, selectPane, selectedPane, selectedWorkspace, targetHerdr, selectedTitle, tabPanelLabel, terminalAttach, lenses, view,
   pickView, setView, openUnsent, splitOn, others, shownSlots, rects, follows, activateSlot, closeSlot, selectInSlot, dockSide, splitDragOn, paneDragOver, paneDragLeave,
@@ -242,6 +245,8 @@ export function AppPaneSlots({
                     agent={item?.agent ?? null}
                     agentStatus={item?.agent_status}
                     agentSession={item ? paneSessionKey(item) : null}
+                    claudeTarget={item ? claudeTarget(item, slotSnapshot?.herdr_lifetime) : null}
+                    codexTarget={item ? codexTarget(item, slotSnapshot?.herdr_lifetime) : null}
                     agentSessionLastSeen={item?.agent_session?.source === OPENCODE_LAST_SEEN_SOURCE}
                     backgroundTasks={item?.background_tasks ?? 0}
                     plan={machine?.state === "connected" ? (item as HerdrPane | undefined)?.plan ?? null : null}
@@ -259,7 +264,7 @@ export function AppPaneSlots({
                     controls={active && itemActive ? paneControls : undefined}
                     findRequest={active && findRequest.paneId === item?.pane_id ? findRequest.serial : 0}
                     searchRequest={searchRequest.slot === slot && searchRequest.machineId === machineId && searchRequest.paneId === item?.pane_id ? searchRequest.serial : 0}
-                    autoSelected={active ? autoSelected : true}
+                    autoSelected={active ? autoSelected && !takesKeyboard : true}
                     terminalFontSize={settings.terminalFontSize}
                     split={herdrSplit || paneSplit}
                     terminalWheelSpeed={settings.terminalWheelSpeed}

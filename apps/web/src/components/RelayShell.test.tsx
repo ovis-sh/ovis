@@ -522,6 +522,106 @@ describe("the hosted front page", () => {
       expect(opened).toEqual(["https://my-pc.tailnet.ts.net/", "https://my-pc.example.com/"]);
     });
 
+    it("opens a pasted pairing link from the relay tab and refuses other addresses there", async () => {
+      await withApp(async () => {
+        const called = app([{ name: "HerdrShell", methods: ["getState", "open"] }, { name: "CapacitorBarcodeScanner", methods: ["scanBarcode"] }], () => ({}));
+        const opened: string[] = [];
+        (window.location as unknown as { assign: (href: string) => void }).assign = (href) => { opened.push(href); };
+        await mount({ ...props({ kind: "empty", account: { kind: "signed-out", error: null } }), scoped: false, onSignIn: none });
+        expect(panel()).toBe("relay");
+        await act(async () => { button("Paste pairing link").click(); });
+        const form = element<HTMLFormElement>("form", element('[data-tab-panel="relay"]'));
+        expect(element("input", form).getAttribute("autocomplete")).toBe("off");
+        await submit(form, "https://other.example/");
+        expect(all('[role="alert"]')).toHaveLength(1);
+        await submit(form, `https://other.example/s/${ids.mini}/#offer=abc`);
+        expect(textOf(element('[role="alert"]'))).toContain("This pairing link is not this app's.");
+        expect(opened).toEqual([]);
+        expect(called).not.toContain("HerdrShell.open https://other.example/");
+        await act(async () => { action("scan-qr").click(); });
+        expect(called).toContain("CapacitorBarcodeScanner.scanBarcode");
+        expect(all('[role="alert"]')).toHaveLength(0);
+        expect(all("input")).toHaveLength(0);
+        await act(async () => { button("Paste pairing link").click(); });
+        const link = `https://app.ovis.sh/s/${ids.mini}/#offer=abc`;
+        await submit(element("form"), link);
+        expect(opened).toEqual([link]);
+      });
+    });
+
+    it("keeps an unfinished code when returning to My PCs and reopening Add PC", async () => {
+      const submitCode = mock(() => {});
+      await mount({ ...props({ kind: "list", devices: devices(), account: { kind: "signed-out", error: null } }), scoped: false, onSignIn: none, onCodeSubmit: submitCode });
+      await openAdd();
+      await act(async () => { action("add-code").click(); });
+      const field = () => element<HTMLInputElement>('input[name="code"]');
+      await browser.type(field(), "7K3Q");
+      await act(async () => { back()[0]!.click(); });
+      await openAdd();
+      expect(action("add-code").getAttribute("aria-expanded")).toBe("true");
+      expect(field().value).toBe("7K3Q");
+      expect(submitCode).not.toHaveBeenCalled();
+    });
+
+    for (const accounts of [true, false]) it(`switches a pending code lookup to paste in one tap ${accounts ? "signed out" : "without accounts"} and clears the link when switching back`, async () => {
+      const cancel = mock(() => {});
+      const draw = (shown: RelayShellProps) => browser.render(createElement(SettingsProvider, { children: createElement(RelayShell, shown) }));
+      const front: RelayShellProps = { ...props({ kind: "empty", account: accounts ? { kind: "signed-out", error: null } : null }), scoped: false,
+        ...(accounts ? { onSignIn: none } : {}), onCancel: cancel };
+      await mount(front);
+      await typeCode("ABCDE-12345");
+      await draw({ ...front, state: { kind: "code-looking" } });
+      await act(async () => { button("Paste pairing link").click(); });
+      expect(cancel).toHaveBeenCalledTimes(1);
+      const field = () => element<HTMLInputElement>("input");
+      expect(all('input[aria-label="Pairing link"]').filter(shown)).toHaveLength(1);
+      await browser.type(field(), "https://app.ovis.sh/");
+      await draw(front);
+      expect(field().value).toBe("https://app.ovis.sh/");
+      await act(async () => { button("Pair with a code").click(); });
+      expect(field().name).toBe("code");
+      await act(async () => { button("Paste pairing link").click(); });
+      expect(field().value).toBe("");
+    });
+
+    it("clears the pasted link on Back while Cancel is still reading saved PCs", async () => {
+      const cancel = mock(() => {});
+      const front: RelayShellProps = { ...props({ kind: "list", devices: devices(), account: { kind: "signed-out", error: null } }), scoped: false, onSignIn: none, onCancel: cancel };
+      const draw = (state: RelayShellProps["state"]) => browser.render(createElement(SettingsProvider, { children: createElement(RelayShell, { ...front, state }) }));
+      await mount(front);
+      await openAdd();
+      await typeCode("ABCDE-12345");
+      await draw({ kind: "code-looking" });
+      await act(async () => { action("add-link").click(); });
+      const field = () => element<HTMLInputElement>('input[aria-label="Pairing link"]');
+      await browser.type(field(), "https://app.ovis.sh/");
+      await act(async () => { back()[0]!.click(); });
+      expect(view()).toBe("my-pcs");
+      expect(cancel).toHaveBeenCalledTimes(1);
+      await draw(front.state);
+      await openAdd();
+      expect(action("add-link").getAttribute("aria-expanded")).toBe("false");
+      await act(async () => { action("add-link").click(); });
+      expect(field().value).toBe("");
+    });
+
+    it("opens the code screen when a scan fails while the cancelled lookup is returning to the front page", async () => {
+      await withApp(async () => {
+        app([{ name: "CapacitorBarcodeScanner", methods: ["scanBarcode"] }], () => { throw new Error("no camera"); });
+        const start = mock(() => {});
+        const front: RelayShellProps = { ...props({ kind: "empty" }), scoped: false, onCodeStart: start };
+        const draw = (state: RelayShellProps["state"]) => browser.render(createElement(SettingsProvider, { children: createElement(RelayShell, { ...front, state }) }));
+        await mount(front);
+        await typeCode("ABCDE-12345");
+        await draw({ kind: "code-looking" });
+        await act(async () => { action("add-link").click(); });
+        await act(async () => { action("scan-qr").click(); });
+        expect(start).toHaveBeenCalledTimes(2);
+        await draw({ kind: "code-entry", failure: null });
+        expect(all('input[name="code"]').filter(shown)).toHaveLength(1);
+      });
+    });
+
     it("keeps a code typed in the relay tab's folded field through its lookup and a failure to correct, and its Cancel clears it", async () => {
       const calls: string[] = [];
       const draw = (shown: RelayShellProps) => browser.render(createElement(SettingsProvider, { children: createElement(RelayShell, shown) }));
@@ -969,7 +1069,7 @@ describe("the hosted front page", () => {
 
       type Ask = { readonly url: string; readonly answer: ReturnType<typeof Promise.withResolvers<Response>> };
       /** fetch as the screen's asks reach it, each answered by the test (settle); `restore` puts the real one back */
-      const heldAsks = (): { readonly asks: Ask[]; restore(): void } => {
+      const heldAsks = (): { readonly asks: Ask[]; readonly restore: () => void } => {
         const asks: Ask[] = [];
         const realFetch = globalThis.fetch;
         globalThis.fetch = Object.assign(async (input: Request | string | URL): Promise<Response> => {
@@ -989,6 +1089,75 @@ describe("the hosted front page", () => {
           for (let turn = 0; turn < 3; turn++) await Promise.resolve();
         });
       };
+
+      for (const action of ["keep open", "Paste pairing link", "Pair with a code", "Back", "Back from a bookmarked link", "invalid replacement", "edit without resubmitting"]) {
+        it(`only opens a pasted pairing link still current when the network answers (${action})`, async () => {
+          const { asks, restore } = heldAsks();
+          const opened: string[] = [];
+          (window.location as unknown as { assign: (href: string) => void }).assign = (href) => { opened.push(href); };
+          try {
+            const addEntry = action === "Back from a bookmarked link";
+            if (addEntry) (window.location as { hash?: string }).hash = "#add";
+            await mount({ ...props({ kind: "list", devices: [device(ids.desk, "Desk PC", AP)], account: { kind: "signed-out", error: null } }), scoped: false, onSignIn: none, addEntry });
+            if (!addEntry) await openAdd();
+            await act(async () => { button("Paste pairing link").click(); });
+            (navigator as { onLine?: boolean }).onLine = false;
+            const link = `https://app.ovis.sh/s/${ids.mini}/#offer=abc`;
+            await submit(element("form"), link);
+            if (action === "Back" || addEntry) {
+              await act(async () => { back()[0]!.click(); });
+              expect(view()).toBe("my-pcs");
+            } else if (action === "edit without resubmitting") {
+              const field = element<HTMLInputElement>('input[aria-label="Pairing link"]');
+              const replacement = `https://app.ovis.sh/s/${ids.desk}/#offer=def`;
+              await browser.type(field, replacement);
+              expect(field.value).toBe(replacement);
+              expect(asks).toHaveLength(1);
+            } else if (action === "invalid replacement") {
+              await submit(element("form"), "not a pairing link");
+              expect(alerts()).toContain("Paste the full pairing link from the PC.");
+            } else if (action !== "keep open") {
+              await act(async () => { button(action).click(); });
+            }
+            await settle(asks[0]!, true);
+            expect(opened).toEqual(action === "keep open" ? [link] : []);
+          } finally {
+            restore();
+            offline(false);
+          }
+        });
+      }
+
+      for (const next of ["keep scan", "Paste pairing link", "Pair with a code", "Back"]) {
+        it(`only opens a scanned pairing link still current when the network answers (${next})`, async () => {
+          await withApp(async () => {
+            const link = `https://app.ovis.sh/s/${ids.mini}/#offer=abc`;
+            const opened: string[] = [];
+            (window.location as unknown as { assign: (href: string) => void }).assign = (href) => { opened.push(href); };
+            const meta = document.createElement("meta");
+            meta.setAttribute("name", "ovis-account-service");
+            meta.setAttribute("content", "https://account.example");
+            document.head.append(meta);
+            app([{ name: "HerdrShell", methods: ["getState", "open"] }, { name: "CapacitorBarcodeScanner", methods: ["scanBarcode"] }],
+              (method) => method === "scanBarcode" ? { ScanResult: link } : {});
+            const { asks, restore } = heldAsks();
+            try {
+              await mount({ ...props({ kind: "list", devices: devices(), account: { kind: "signed-out", error: null } }), scoped: false, onSignIn: none });
+              await openAdd();
+              (navigator as { onLine?: boolean }).onLine = false;
+              await act(async () => { action("scan-qr").click(); });
+              expect(asks.map((ask) => ask.url)).toEqual(["https://account.example/v1/providers"]);
+              if (next === "Back") await act(async () => { back()[0]!.click(); });
+              else if (next !== "keep scan") await act(async () => { button(next).click(); });
+              await settle(asks[0]!, true);
+              expect(opened).toEqual(next === "keep scan" ? [link] : []);
+            } finally {
+              restore();
+              offline(false);
+            }
+          });
+        });
+      }
 
       // a Galaxy Z Flip6's WebView said navigator.onLine === false all along on working Wi-Fi (app 1.0.7); a shell built
       // with no account service (OVIS_ACCOUNT_SERVICE_URL=off) asks its own origin instead, under /api/, which no worker answers
@@ -1209,23 +1378,23 @@ describe("the hosted front page", () => {
       expect(pushed).toHaveLength(2);
     });
 
-    it("keeps the code line beside the QR way in the phone app, signed out and signed in, both held while a sign-in is under way", async () => {
+    it("offers QR, code and link in the phone app, signed out and signed in, all held while a sign-in is under way", async () => {
       const capacitor = Object.getOwnPropertyDescriptor(globalThis, "Capacitor");
       Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: {
         isNativePlatform: () => true, getPlatform: () => "android",
         PluginHeaders: [{ name: "CapacitorBarcodeScanner", methods: [{ name: "scanBarcode" }] }],
         nativePromise: async () => ({}),
       } });
-      const ways = () => [action("scan-qr"), action("add-code")].map((node) => [node.getAttribute("data-action"), node.disabled === true]);
+      const ways = () => [action("scan-qr"), action("add-code"), action("add-link")].map((node) => [node.getAttribute("data-action"), node.disabled === true]);
       try {
         await mount({ ...props({ kind: "empty", account: { kind: "signed-out", error: null } }), scoped: false, onSignIn: none });
-        expect(ways()).toEqual([["scan-qr", false], ["add-code", false]]);
+        expect(ways()).toEqual([["scan-qr", false], ["add-code", false], ["add-link", false]]);
         await browser.render(createElement(SettingsProvider, { children: createElement(RelayShell, { ...props({ kind: "empty", account: { kind: "signing-in", provider: "google" } }), scoped: false, onSignIn: none }) }));
-        expect(ways()).toEqual([["scan-qr", true], ["add-code", true]]);
+        expect(ways()).toEqual([["scan-qr", true], ["add-code", true], ["add-link", true]]);
         await browser.render(null);
         await mount({ ...props({ kind: "empty", account: { kind: "signed-in", provider: "google", error: null, pcs: [] } }), scoped: false, onSignIn: none });
         await openAdd();
-        expect(ways()).toEqual([["scan-qr", false], ["add-code", false]]);
+        expect(ways()).toEqual([["scan-qr", false], ["add-code", false], ["add-link", false]]);
       } finally {
         if (capacitor) Object.defineProperty(globalThis, "Capacitor", capacitor);
         else Reflect.deleteProperty(globalThis, "Capacitor");

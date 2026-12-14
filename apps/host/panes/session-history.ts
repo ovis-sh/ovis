@@ -27,6 +27,7 @@ import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep, win
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import type { SessionHistoryAgent, SessionHistoryRow } from "../../../packages/protocol/protocol.ts";
+import { agentDriver } from "../agents/agent-driver.ts";
 import { agyUserText } from "../agents/agy/agy.ts";
 import { claudeProjectDir } from "../agents/claude/claude-store.ts";
 import { cmdSlug } from "../agents/cmd/cmd.ts";
@@ -35,11 +36,11 @@ import { grokSessionGroups } from "../agents/grok/grok-store.ts";
 import { directoryKey, storedCwds, withoutVerbatimPrefix } from "../platform/directory-key.ts";
 import { hermesHome } from "../agents/hermes/hermes-home.ts";
 import { ompStoreLayout } from "../agents/omp/omp.ts";
-import { opencodeDatabasePath } from "../agents/opencode/opencode.ts";
+import { opencodeDatabasePath, opencodePromptText, supportedRowSize } from "../agents/opencode/opencode.ts";
 import { environmentHome } from "../../../packages/protocol/user-home.ts";
 import { defaultPiSessionReader, PI_CACHE_ENTRIES, PI_HEADER_DEADLINE_MS, PiMetadataBusy, PiMetadataDeadline, type PiSessionReader } from "../agents/pi/pi-session-metadata.ts";
 import type { PiLabel } from "../agents/pi/pi-session-label.ts";
-import { STORED_SESSION_ARG, STORED_SESSION_ID } from "./session-resume.ts";
+import { STORED_SESSION_ID } from "../../../packages/protocol/session-history.ts";
 import { interactiveCodexRollout } from "../agents/codex/codex-rollout-paths.ts";
 
 export const HEAD_BYTES = 64 * 1024;
@@ -58,10 +59,8 @@ const TITLE_CHARS = 200;
 const MESSAGE_CHARS = 2000;
 const BUSY_TIMEOUT_MS = 250;
 
-export const SESSION_HISTORY_AGENTS = ["claude", "codex", "pi", "omp", "gjc", "cmd", "omo", "opencode", "hermes", "grok", "agy", "devin"] as const satisfies readonly SessionHistoryAgent[];
-
 export function isSessionHistoryAgent(value: string): value is SessionHistoryAgent {
-  return (SESSION_HISTORY_AGENTS as readonly string[]).includes(value);
+  return agentDriver(value).resume !== undefined;
 }
 
 export interface SessionHistoryOptions {
@@ -115,13 +114,14 @@ function iso(value: unknown, unit: "ms" | "s" = "ms"): string | null {
 }
 
 function row(agent: SessionHistoryAgent, id: string, fields: { title?: string | null; firstMessage?: string | null; startedAt?: string | null; updatedAt: string }): Row {
+  const argv = agentDriver(agent).resume?.argv(id);
   return {
     id,
     title: clip(fields.title ?? null, TITLE_CHARS),
     firstMessage: clip(fields.firstMessage ?? null, MESSAGE_CHARS),
     startedAt: fields.startedAt ?? null,
     updatedAt: fields.updatedAt,
-    resume: STORED_SESSION_ID.test(id) ? { argv: [agent, STORED_SESSION_ARG[agent], id] } : null,
+    resume: argv ? { argv } : null,
   };
 }
 
@@ -795,8 +795,8 @@ function grokGroupCwd(scan: Scan, dirs: readonly string[], cwds: readonly string
 }
 
 /* ---------------------------------------------------------------------------------------------
- * SQLite stores: OpenCode, Hermes, Devin, Antigravity. Read-only, at most MAX_ROWS sessions, text cut
- * to HEAD_BYTES in the query.
+ * SQLite stores: OpenCode, Hermes, Devin, Antigravity. Read-only, at most MAX_ROWS sessions, with
+ * the amount of text returned by each query bounded.
  * ------------------------------------------------------------------------------------------- */
 
 /**
@@ -926,10 +926,14 @@ function opencodeSessions(cwds: readonly string[], storeDir: string, path: strin
         `SELECT id, substr(title, 1, ${TITLE_CHARS * 4}) AS title, time_created AS created, time_updated AS updated FROM session_v2
          WHERE directory IN (${placeholders(spellings)})${top} ORDER BY time_updated DESC LIMIT ${MAX_ROWS}`,
       ).all(...spellings);
-      const first = db.query<{ data: string }, [string]>(`SELECT substr(data, 1, ${HEAD_BYTES}) AS data FROM session_message WHERE session_id = ? AND type = 'user' ORDER BY seq LIMIT 1`);
+      // A partial JSON row cannot be parsed. Bound the whole row by the byte budget of HEAD_BYTES four-byte characters.
+      const first = db.query<{ data: string | null }, [string]>(
+        `SELECT CASE WHEN ${supportedRowSize(db)} <= ${4 * HEAD_BYTES} THEN data END AS data
+         FROM session_message WHERE session_id = ? AND type = 'user' ORDER BY seq LIMIT 1`,
+      );
       return sessions.map((session) => {
         let firstMessage: string | null = null;
-        try { firstMessage = str(record(JSON.parse(first.get(session.id)?.data ?? "null")).text); } catch { }
+        try { firstMessage = opencodePromptText(record(JSON.parse(first.get(session.id)?.data ?? "null"))); } catch { }
         return row("opencode", session.id, { title: session.title, firstMessage, startedAt: iso(session.created), updatedAt: iso(session.updated) ?? new Date(0).toISOString() });
       });
     }
@@ -949,7 +953,7 @@ function opencodeSessions(cwds: readonly string[], storeDir: string, path: strin
         for (const part of parts.all(message.id)) {
           try {
             const value = record(JSON.parse(part.data));
-            if (value.type === "text" && (firstMessage = str(value.text)) !== null) break;
+            if (value.type === "text" && value.synthetic !== true && (firstMessage = str(value.text)) !== null) break;
           } catch { }
         }
       }

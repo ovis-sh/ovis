@@ -7,7 +7,8 @@ import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/termina
 import { agentRowTokens, snapshotWithoutHiddenTokens } from "../../herdr-host/herdr-sidebar.ts";
 import { RECEIPT_RESUME_ID } from "../../../../packages/protocol/receipt-resume.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
-import { inputLedgerReaches } from "../../../../packages/protocol/input-ledger.ts";
+import { reaches, type VouchedFeature } from "../../../../packages/protocol/hop-marks.ts";
+import { LEASE_MARGIN_MS, LEASE_TTL_MS, TypingLeases } from "../../terminal/typing-lease.ts";
 
 function run(clock: RelayStallClock, buffered: (at: number) => number, from: number, until: number): number {
   for (let at = from; at <= until; at += 100) {
@@ -316,12 +317,12 @@ describe("MachineRelay snapshot frames", () => {
 });
 
 /** What a browser one forwarding PC away is told by `forward` of a PC that lists `features`, read by the client's rule. */
-async function readThrough(forward: (raw: string) => Promise<string>, features: string[]): Promise<{ features: boolean; snapshot: boolean }> {
+async function readThrough(forward: (raw: string) => Promise<string>, features: string[], feature: VouchedFeature = "input-ledger"): Promise<{ features: boolean; snapshot: boolean }> {
   const told = await Promise.all([
     forward(JSON.stringify({ type: "features", features, connection: "c1" })),
     forward(JSON.stringify({ type: "snapshot", snapshot: { workspaces: [], tabs: [], panes: [], agents: [] }, features, connection: "c1" })),
   ]);
-  const [first, snapshot] = told.map((raw) => inputLedgerReaches(JSON.parse(raw) as Parameters<typeof inputLedgerReaches>[0], 1));
+  const [first, snapshot] = told.map((raw) => reaches(JSON.parse(raw) as Parameters<typeof reaches>[0], feature, 1));
   return { features: first!, snapshot: snapshot! };
 }
 
@@ -352,8 +353,8 @@ const oldForwarder = (raw: string): Promise<string> => Promise.resolve(raw);
 
 describe("MachineRelay input-ledger hop rule", () => {
   test("a PC's own browser reads the ledger it lists, with no forwarder between", () => {
-    expect(inputLedgerReaches({ features: ["submit", "input-ledger"] }, 0)).toBe(true);
-    expect(inputLedgerReaches({ features: ["submit"] }, 0)).toBe(false);
+    expect(reaches({ features: ["submit", "input-ledger"] }, "input-ledger", 0)).toBe(true);
+    expect(reaches({ features: ["submit"] }, "input-ledger", 0)).toBe(false);
   });
 
   test("new forwarder, new PC: the ledger reaches the browser", async () => {
@@ -366,6 +367,125 @@ describe("MachineRelay input-ledger hop rule", () => {
 
   test("new forwarder, old PC: nothing to vouch for", async () => {
     expect(await readThrough(newForwarder, ["submit"])).toEqual({ features: false, snapshot: false });
+  });
+});
+
+describe("MachineRelay typing-lease frames", () => {
+  /** A relay bound to a browser, the PC behind it played by `answer` (each frame the relay sends it, and a way to reply). */
+  async function forwarding(answer: (frame: Record<string, unknown>, reply: (frame: object) => void) => void = () => {}) {
+    const upstreamHeard: Record<string, unknown>[] = [];
+    const browserHeard: Record<string, unknown>[] = [];
+    let heard = Promise.withResolvers<void>();
+    const note = () => { heard.resolve(); heard = Promise.withResolvers<void>(); };
+    const until = async (check: () => boolean) => { while (!check()) await heard.promise; };
+    let socket!: { send(raw: string): void };
+    const opened = Promise.withResolvers<void>();
+    const reply = (frame: object) => socket.send(JSON.stringify(frame));
+    const upstream = Bun.serve({
+      port: 0, hostname: "127.0.0.1",
+      fetch(request, server) { return server.upgrade(request) ? undefined : new Response("no", { status: 400 }); },
+      websocket: {
+        open(open) { socket = open; opened.resolve(); },
+        message(_socket, raw) { const frame = JSON.parse(String(raw)) as Record<string, unknown>; upstreamHeard.push(frame); note(); answer(frame, reply); },
+      },
+    });
+    const manager = { endpoint: () => ({ url: `http://127.0.0.1:${upstream.port}`, token: "test" }), trackTerminal: () => () => {} } as unknown as MachineManager;
+    const relay = new MachineRelay(manager, "pc", false, (read: SessionSnapshot) => read);
+    await relay.ready;
+    await opened.promise;
+    relay.bind({ getBufferedAmount: () => 0, send: (sent: string) => { browserHeard.push(JSON.parse(sent) as Record<string, unknown>); note(); return sent.length; }, close: () => {} });
+    const ask = (pane: string, id: number) => relay.message(JSON.stringify({ type: "lease-request", pane_id: pane, id }));
+    return { upstreamHeard, browserHeard, until, reply, relay, ask, [Symbol.asyncDispose]: async () => { relay.close(); await upstream.stop(true); } };
+  }
+
+  test.each([["across panes", "q", 8], ["on one pane", "p", 7]] as const)("passes no answer to a request from before its browser went away, %s, whichever arrives first, and retires that grant at the PC behind (r4 M4)", async (_, pane, seq) => {
+    await using hop = await forwarding();
+    hop.ask("p", 1);
+    await hop.until(() => hop.upstreamHeard.length === 1);
+    const before = hop.upstreamHeard[0]!["id"];
+    hop.relay.retireLeases();
+    hop.ask(pane, 2);
+    await hop.until(() => hop.upstreamHeard.length === 2);
+    const after = hop.upstreamHeard[1]!["id"];
+    expect(after).not.toBe(before);
+    // the answer to the request from before the suspension comes in last of all
+    hop.reply({ type: "lease-grant", pane_id: "p", seq: 7, ttl_ms: 1_500, id: before });
+    await hop.until(() => hop.upstreamHeard.length === 3);
+    hop.reply({ type: "lease-grant", pane_id: pane, seq, ttl_ms: 1_500, id: after });
+    await hop.until(() => hop.browserHeard.length === 1);
+    expect(hop.upstreamHeard[2]).toEqual({ type: "lease-leave", pane_id: "p", seq: 7 });
+    expect(hop.browserHeard).toEqual([{ type: "lease-grant", pane_id: pane, seq, ttl_ms: 1_500, id: 2 }]);
+  });
+
+  test("passes an answer to its own request on, by that request's id, even after an older one's answer was dropped (r4 M4)", async () => {
+    await using hop = await forwarding();
+    hop.ask("p", 1);
+    await hop.until(() => hop.upstreamHeard.length === 1);
+    const before = hop.upstreamHeard[0]!["id"];
+    hop.relay.retireLeases();
+    hop.ask("p", 2);
+    await hop.until(() => hop.upstreamHeard.length === 2);
+    const after = hop.upstreamHeard[1]!["id"];
+    // the new request's answer first, the old one's after it
+    hop.reply({ type: "lease-end", pane_id: "p", reason: "refused", id: after });
+    await hop.until(() => hop.browserHeard.length === 1);
+    hop.reply({ type: "lease-grant", pane_id: "p", seq: 9, ttl_ms: 1_500, id: before });
+    await hop.until(() => hop.upstreamHeard.length === 3);
+    expect(hop.browserHeard).toEqual([{ type: "lease-end", pane_id: "p", reason: "refused", id: 2 }]);
+    expect(hop.upstreamHeard[2]).toEqual({ type: "lease-leave", pane_id: "p", seq: 9 });
+  });
+
+  test("a grant its browser held before it went away is retired at the PC behind: renewed before its old bound while live, refused after the resume until the bound, then granted afresh (r4 M4)", async () => {
+    let at = 0;
+    const timers = new Set<{ at: number; run: () => void }>();
+    const clock = { now: () => at, after: (ms: number, run: () => void) => { const timer = { at: at + ms, run }; timers.add(timer); return () => { timers.delete(timer); }; } };
+    const advance = (ms: number) => { at += ms; for (const timer of [...timers]) if (timer.at <= at) { timers.delete(timer); timer.run(); } };
+    const gate = new TypingLeases(clock);
+    // the PC behind: its own write gate, the forwarding PC one connection of it
+    await using hop = await forwarding((frame, reply) => {
+      const pane = String(frame["pane_id"]);
+      if (frame["type"] === "lease-request") gate.request(pane, "forwarder", reply, frame["id"] as number);
+      if (frame["type"] === "lease-leave") gate.retire(pane, "forwarder", frame["seq"] as number);
+    });
+    // the answers to the browser's own requests, by their ids (the PC behind may also tell it the old grant ended)
+    const answers = () => hop.browserHeard.filter((frame) => "id" in frame);
+    hop.ask("p", 1);
+    await hop.until(() => answers().length === 1);
+    const seq = answers()[0]!["seq"];
+    advance(1_000);
+    hop.ask("p", 2);
+    await hop.until(() => answers().length === 2);
+    expect(answers()[1]).toEqual({ type: "lease-grant", pane_id: "p", seq, ttl_ms: LEASE_TTL_MS, id: 2 });
+    hop.relay.retireLeases();
+    hop.ask("p", 3);
+    await hop.until(() => answers().length === 3);
+    expect(answers()[2]).toEqual({ type: "lease-end", pane_id: "p", reason: "refused", id: 3 });
+    advance(LEASE_TTL_MS + LEASE_MARGIN_MS);
+    hop.ask("p", 4);
+    await hop.until(() => answers().length === 4);
+    expect(answers()[3]).toMatchObject({ type: "lease-grant", pane_id: "p", id: 4 });
+    expect(answers()[3]!["seq"]).toBeGreaterThan(seq as number);
+  });
+});
+
+describe("MachineRelay typing-lease hop rule", () => {
+  test("new forwarder, new PC: the lease reaches the browser, and each feature counts its own marks", async () => {
+    expect(await readThrough(newForwarder, ["input-ledger", "typing-lease"], "typing-lease")).toEqual({ features: true, snapshot: true });
+    expect(await readThrough(newForwarder, ["input-ledger", "typing-lease"], "input-ledger")).toEqual({ features: true, snapshot: true });
+  });
+
+  test("old forwarder, new PC: unsupported", async () => {
+    expect(await readThrough(oldForwarder, ["input-ledger", "typing-lease"], "typing-lease")).toEqual({ features: false, snapshot: false });
+  });
+
+  test("new forwarder, PC without the lease: unsupported, though the ledger still reaches it", async () => {
+    expect(await readThrough(newForwarder, ["input-ledger"], "typing-lease")).toEqual({ features: false, snapshot: false });
+    expect(await readThrough(newForwarder, ["input-ledger"], "input-ledger")).toEqual({ features: true, snapshot: true });
+  });
+
+  test("two hops: a lease vouched for by one forwarder of two reads as unsupported", () => {
+    expect(reaches({ features: ["typing-lease"], typing_lease_hops: 1 }, "typing-lease", 2)).toBe(false);
+    expect(reaches({ features: ["typing-lease"], typing_lease_hops: 2 }, "typing-lease", 2)).toBe(true);
   });
 });
 

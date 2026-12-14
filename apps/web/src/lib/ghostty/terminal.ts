@@ -6,8 +6,8 @@
  * or hidden repaints come; only the user's own scroll (wheel, swipe, page keys, a find) moves it off the bottom, and
  * output that arrives meanwhile keeps the rows in view where they are.
  */
-import { TerminalInput, type TextAreaViewportBounds } from "../terminalInput/input.ts";
-import { NO_PREDICTION, type PredictiveEcho, type PredictStatus } from "../terminalInput/predict.ts";
+import { TerminalInput, type TerminalWheelHandler, type TextAreaViewportBounds } from "../terminalInput/input.ts";
+import { NO_PREDICTION, type PredictiveEcho, type PredictLease, type PredictStatus } from "../terminalInput/predict.ts";
 import { createLinkifier, createSelection, type ILinkProvider, type Linkifier, type LinkUnderline, type Selection } from "../terminalSelection/index.ts";
 import { holdScreenRows } from "../terminalScreen.ts";
 import { fitCompositionView } from "../terminalGlyphs.ts";
@@ -58,10 +58,14 @@ export interface GhosttyTerminalOptions {
   predictiveEchoUnderline?: () => boolean;
   /** the mount lets typing be drawn ahead of its echo now: a pane this device types into, no draft held for it */
   predictionAllowed?: () => boolean;
-  /** another device views the pane (it may type into it) */
+  /** the pane's typing lease where the PC grants it end to end, else null (terminalInput/typingLease.ts) */
+  predictionLease?: () => PredictLease | null;
+  /** where no lease is granted: another device views the pane (it may type into it) */
   predictionShared?: () => boolean;
-  /** a count the mount moves when input this page did not type left for the pane, or another client sized it */
-  predictionLifetime?: () => number;
+  /** where no lease is granted: a count the mount moves when another client sized the pane */
+  predictionTypists?: () => number;
+  /** a count the mount moves when input this page did not type left for the pane (an input row's Enter, the composer) */
+  predictionUntyped?: () => number;
   /** why typing is drawn ahead of its echo or not, told at every frame (Settings shows the pane in use's) */
   onPredictionStatus?: (status: PredictStatus) => void;
 }
@@ -172,7 +176,8 @@ export class GhosttyTerminal {
     releaseHold: () => { try { this.vt?.releaseHold(); } catch (error) { this.fail(error); } },
     parse: (data, callback) => this.parseWrite(data, callback),
   });
-  private decoder = new TextDecoder();
+  private decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  private mayHavePartialUtf8 = false;
   private readonly stream = hookedStream(this.parser, (text) => this.vt?.write(text));
   private readonly pictures = itermPictureWriter(
     () => this.pictureSwitch.limits,
@@ -394,6 +399,8 @@ export class GhosttyTerminal {
       scrollLines: (lines) => this.scrollLines(lines),
       scrollOnUserInput: () => this.scrollToBottom(),
       secretUp: () => this.options.secretUp?.() ?? false,
+      // folded rows (terminalFold.ts) mark a container of the screen and hide these rows (PaneTerminal.css)
+      rowsShown: () => screen.closest("[data-folded]") === null,
       predictionOpen: () => this.predictionOpen(),
       predictiveEcho: () => this.options.predictiveEcho?.() ?? "off",
       requestFrame: () => this.schedule(),
@@ -402,8 +409,11 @@ export class GhosttyTerminal {
       lineEditorEnds: () => this.lineEditorEnds,
       outputReceived: () => this.outputReceived,
       outputParsed: () => this.outputParsed,
-      predictionLifetime: () => this.resets + (this.options.predictionLifetime?.() ?? 0),
+      predictionLifetime: () => this.resets,
+      predictionLease: () => this.options.predictionLease?.() ?? null,
       predictionShared: () => this.options.predictionShared?.() ?? false,
+      predictionTypists: () => this.options.predictionTypists?.() ?? 0,
+      predictionUntyped: () => this.options.predictionUntyped?.() ?? 0,
       lineEditorStarted: () => this.lineEditorStarted,
       macOptionClickForcesSelection: this.options.macOptionClickForcesSelection,
     });
@@ -583,7 +593,8 @@ export class GhosttyTerminal {
     this.host?.removeAttribute("data-renderer-fallback");
     this.paintViewport();
     this.stream.reset();
-    this.decoder = new TextDecoder();
+    this.decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+    this.mayHavePartialUtf8 = false;
     this.pictures.reset();
     this.selection?.clearSelection();
     this.fromBottom = 0;
@@ -612,7 +623,7 @@ export class GhosttyTerminal {
     if (this.failed !== null) { callback?.(); return; }
     this.frames.pace.wrote(typeof data === "string" ? data.length : data.byteLength);
     // a picture conversion past its deadline is skipped (itermPictureWriter.ts), so a frame is told parsed only once it is
-    this.pictures.write(data, (part, picture) => this.parse(part, picture), () => {
+    const done = (): void => {
       try {
         if (this.failed === null) this.afterWrite();
       } catch (error) {
@@ -620,7 +631,13 @@ export class GhosttyTerminal {
       } finally {
         callback?.();
       }
-    });
+    };
+    if (typeof data !== "string" && !this.escPending && !this.mayHavePartialUtf8 && this.stream.idle() && this.pictures.idle()) {
+      let written = false;
+      try { written = this.vt?.tryWriteAscii(data, this.parser) ?? false; } catch (error) { this.fail(error); }
+      if (written || this.failed !== null) return done();
+    }
+    this.pictures.write(data, (part, picture) => this.parse(part, picture), done);
   }
 
   /**
@@ -663,7 +680,12 @@ export class GhosttyTerminal {
   private parse(part: string | Uint8Array, picture: boolean): void {
     if (!this.vt || this.failed !== null) return;
     try {
-      const text = typeof part === "string" ? part : this.decoder.decode(part, { stream: true });
+      let text: string;
+      if (typeof part === "string") text = part;
+      else {
+        text = this.decoder.decode(part, { stream: true });
+        if (part.length > 0) this.mayHavePartialUtf8 = part[part.length - 1]! >= 0x80;
+      }
       if ((this.escPending && text.startsWith("c")) || text.includes("\x1bc")) this.resets++;
       if (text.length > 0) this.escPending = text.endsWith("\x1b");
       if (!picture) { this.stream(text); return; }
@@ -682,7 +704,8 @@ export class GhosttyTerminal {
     this.resets++;
     this.escPending = false;
     this.stream.reset();
-    this.decoder = new TextDecoder();
+    this.decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+    this.mayHavePartialUtf8 = false;
     this.pictures.reset();
     this.selection?.clearSelection();
     this.inputLayer?.reset();
@@ -793,7 +816,7 @@ export class GhosttyTerminal {
         if (this.inputLayer) this.inputLayer.disableStdin = this.options.disableStdin || this.broken;
         break;
       case "cursorBlink": case "cursorStyle": case "macOptionClickForcesSelection": case "secretUp":
-      case "predictiveEcho": case "predictiveEchoUnderline": case "predictionAllowed": case "predictionShared": case "predictionLifetime": case "onPredictionStatus":
+      case "predictiveEcho": case "predictiveEchoUnderline": case "predictionAllowed": case "predictionLease": case "predictionShared": case "predictionTypists": case "predictionUntyped": case "onPredictionStatus":
       case "wordSeparator": break;
     }
   }
@@ -819,9 +842,19 @@ export class GhosttyTerminal {
   /** a key that left for the pane (terminalTyping.ts); `predictable`: plain typing that may be drawn ahead of its echo */
   predictTyped(data: string, predictable: boolean): void { this.inputLayer?.predictTyped(data, predictable); }
 
+  /** a guess waits to be judged (terminalInput/predict.ts): an input frame outside typing needs a frame to erase it */
+  predictionPending(): boolean { return this.inputLayer?.predictionPending() ?? false; }
+
   /** a new attach: typing drawn ahead of its echo goes, and the next key waits for its echo */
   dropPredictions(): void {
     this.inputLayer?.dropPredictions();
+    this.schedule();
+  }
+
+  /** the typing lease went: as dropPredictions, and `then` (an ack, the lease given back) once a frame without a guess is drawn */
+  losePredictions(then?: () => void): void {
+    if (this.inputLayer === undefined) { then?.(); return; }
+    this.inputLayer.losePredictions(then);
     this.schedule();
   }
 
@@ -1003,11 +1036,12 @@ export class GhosttyTerminal {
           syncScrollTop,
         });
         renderer.shift(this.subRow);
+        this.inputLayer?.predictionPainted();
         this.drawSelection(selected, drawn !== null);
         shiftNativeSelection(this.selectionLayer, this.drawnSelectionKey, this.subRow);
         if (changed) {
           this.linkifier?.refresh();
-          if (hadOutput || this.fromBottom === 0) this.inputLayer?.drawn();
+          if (hadOutput || this.fromBottom === 0) this.inputLayer?.drawn(hadOutput);
           this.host?.dispatchEvent(new Event(GHOSTTY_DREW_EVENT));
         }
         this.onRenderEmitter.fire({ start: 0, end: this.rows - 1 });
@@ -1026,12 +1060,13 @@ export class GhosttyTerminal {
       this.written = false;
       const changed = renderer.draw(selected, this.fromBottom === 0, announce);
       renderer.shift(this.subRow, above);
+      this.inputLayer?.predictionPainted();
       if (this.selectionLayer) this.selectionLayer.style.transform = this.subRow > 0 ? `translateY(${this.subRow}px)` : "";
       this.drawSelection(selected, drawn !== null);
       if (changed) {
         // a row a link was read from may have been written over: the link under the pointer is read again, once a frame
         this.linkifier?.refresh();
-        this.inputLayer?.drawn();
+        this.inputLayer?.drawn(hadOutput);
         this.host?.dispatchEvent(new Event(GHOSTTY_DREW_EVENT));
       }
       this.onRenderEmitter.fire({ start: 0, end: this.rows - 1 });
@@ -1072,7 +1107,7 @@ export class GhosttyTerminal {
   unsentComposition(): string { return this.inputLayer?.unsentComposition() ?? ""; }
   markCompositionSent(): void { this.inputLayer?.markCompositionSent(); }
   attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean): void { this.inputLayer?.attachCustomKeyEventHandler(handler); }
-  attachCustomWheelEventHandler(handler: (event: WheelEvent) => boolean): void { this.inputLayer?.attachCustomWheelEventHandler(handler); }
+  attachCustomWheelEventHandler(handler: TerminalWheelHandler): void { this.inputLayer?.attachCustomWheelEventHandler(handler); }
   setTextAreaViewportBounds(bounds: TextAreaViewportBounds | undefined): void { this.inputLayer?.setTextAreaViewportBounds(bounds); }
   /** a provider registered before open (the mount registers its own first) is given to the linkifier when it is made */
   registerLinkProvider(provider: ILinkProvider): Disposable {

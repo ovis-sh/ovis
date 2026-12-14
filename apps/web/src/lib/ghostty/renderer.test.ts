@@ -169,6 +169,12 @@ test("hides Kitty Unicode placeholders in the text layer while preserving column
   expect(html[1]).toContain("background:#112233");
 });
 
+test("a narrow glyph wider than its cell takes one cell, so the rest of its run stays on the grid", () => {
+  const cells = "\u23bf  Wrote ".split("").map((text) => ({ text, wide: false }));
+  const { html } = renderRows([[{ x: 2, fg: null, bg: null, flags: 0, cells }]]);
+  expect(html[0]).toBe('<span style="left:calc(var(--ghostty-cw)*2)"><span class="ghostty-cell">\u23bf</span>  Wrote </span>');
+});
+
 test("a placeholder under reverse video paints the background its neighbour of the same style paints", () => {
   const { html } = renderRows([[{ x: 0, fg: "#aabbcc", bg: "#112233", flags: STYLE_INVERSE, cells: [{ text: placeholder, wide: false }, { text: "x", wide: false }] }]]);
   const backgrounds = spans(html[0]!).map((span) => /background:([^;]*)/.exec(span.style)?.[1]);
@@ -684,6 +690,57 @@ test("a predicted patch paints its cells in the row's own style with the marker,
     renderer.setPatch({ rows: new Map([[0, [{ x: 3, text: "q" }]]]), cursor: null }, true);
     renderer.draw(() => null, true, true);
     expect([shown(), predicted()]).toEqual(["$ \u3042", []]);
+    renderer.dispose();
+  } finally {
+    vt.dispose();
+  }
+});
+
+test("a held syllable is drawn as its echo draws it: both its columns, unmarked, without the inverse of a TUI's cursor under it", async () => {
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: (tag: string) => makeElement(tag) } });
+  const vt = await GhosttyVt.create(20, 3);
+  try {
+    vt.resize(20, 3, 8, 16);
+    const screen = makeElement("div");
+    const renderer = createRowsRenderer(screen as unknown as HTMLElement, vt, () => ({ fontFamily: "monospace", fontSize: 13, minimumContrastRatio: 4.5 }));
+    renderer.fit(20, 3, 8, 16);
+    const [row] = screen.children[0]!.children[1]!.children;
+    const cursor = screen.children[0]!.children[3]!;
+
+    // the echo of 한
+    vt.write("> \ud55c");
+    renderer.draw(() => null, true, true);
+    const echoed = row!.innerHTML;
+    expect(echoed).toContain("\ud55c");
+
+    // the screen before that echo, 한 held where it was typed: over the TUI's cursor and the cell after it
+    vt.write("\r\x1b[K> \x1b[7m \x1b[m.\x1b[2D");
+    renderer.setPatch({ rows: new Map([[0, [{ x: 2, text: "\ud55c", wide: true, held: true }]]]), cursor: { x: 4, y: 0 } }, true);
+    renderer.draw(() => null, true, true);
+    expect(row!.innerHTML).toBe(echoed);
+    expect(row!.innerHTML).not.toContain("ghostty-predicted");
+    expect(cursor.style["left"]).toBe("32px");
+    renderer.dispose();
+  } finally {
+    vt.dispose();
+  }
+});
+
+test("held syllables over a wide glyph take their columns whole: no held syllable and no half glyph is left out or left over", async () => {
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: (tag: string) => makeElement(tag) } });
+  const vt = await GhosttyVt.create(20, 3);
+  try {
+    vt.resize(20, 3, 8, 16);
+    const screen = makeElement("div");
+    const renderer = createRowsRenderer(screen as unknown as HTMLElement, vt, () => ({ fontFamily: "monospace", fontSize: 13, minimumContrastRatio: 4.5 }));
+    renderer.fit(20, 3, 8, 16);
+    const [row] = screen.children[0]!.children[1]!.children;
+    const shown = () => row!.innerHTML.replace(/<[^>]*>/g, "").trimEnd();
+    // 안녕 typed before a가X: 안 covers a and the left half of 가, 녕 its right half and X
+    vt.write("> a\uac00X\x1b[3G");
+    renderer.setPatch({ rows: new Map([[0, [{ x: 2, text: "\uc548", wide: true, held: true }, { x: 4, text: "\ub155", wide: true, held: true }]]]), cursor: { x: 6, y: 0 } }, true);
+    renderer.draw(() => null, true, true);
+    expect(shown()).toBe("&gt; \uc548\ub155");
     renderer.dispose();
   } finally {
     vt.dispose();

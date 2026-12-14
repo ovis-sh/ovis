@@ -8,7 +8,8 @@ import type { PanePromptResponse } from "../../../../packages/protocol/protocol.
 import { paneNotificationTag } from "../../../../packages/protocol/notify-policy.ts";
 import { BRIDGE_PROTOCOL, machinePath, paneStorageId, REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
 import { canSendSecret, sameOrigin, shellQuote, validateTarget } from "../access/machine-security.ts";
-import { handleMachineRequest, MACHINE_PROXY_PATH } from "../../routes/machine-api.ts";
+import { handleMachineRequest } from "../../routes/machine-api.ts";
+import { MACHINE_PROXY_PATH } from "./machine-routing.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { registryLine, channelInFront, fixtureChannel } from "./machine-tunnel.fixture.ts";
 import { createServer } from "../../index.ts";
@@ -114,15 +115,16 @@ describe("independently managed bridge updates", () => {
       // the old folder, read only as the fallback: nothing there unless a test puts it there
       if (script.includes(".config/herdr-web-ui/bridges/")) return "";
       throw new Error("Unexpected remote mutation");
-    }, forward: async (local: number) => {
+    }, forward: async () => {
       const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
         asked.push(`${request.method} ${new URL(request.url).pathname}`);
         if (new URL(request.url).pathname === "/api/updates") return Response.json({ managed: false, phase: "idle", available: false, blocked_reason: "Start with bun run start or the herdr plugin to enable updates." });
         if (new URL(request.url).pathname === "/api/bridge" && bridgeReady) return Response.json({ ...descriptor, socket_id: "fixture:1", herdr: { version: "0.9.3", protocol: 22 } });
         return new Response("not found", { status: 404 });
       } });
-      tunnels.push(http, channelInFront(http.port!, local));
-      return { listening: () => true, close: async () => {} };
+      const front = channelInFront(http.port!);
+      tunnels.push(http, front);
+      return { port: front.port, listening: () => true, close: async () => {} };
     } } as unknown as SshConnection;
     const prepare = (manager as unknown as { prepare(runtime: unknown, job?: unknown): Promise<void> }).prepare.bind(manager);
     const runtime = { generation: 0, ssh, machine: { target: { destination: "pc" } } };
@@ -148,7 +150,7 @@ describe("machine boundaries", () => {
     const bridge = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async request => { received.push(await request.json()); return Response.json({ ok: true }); } });
     const endpoint = spyOn(manager, "endpoint").mockReturnValue({ url: `http://127.0.0.1:${bridge.port}`, token: "fixture" });
     const answer = (body: object, owner: boolean) => handleMachineRequest(new Request("http://localhost/api/machines/fixture/pane/prompt/answer", { method: "POST", headers: { "x-herdr-machine": "1", "content-type": "application/json" }, body: JSON.stringify(body) }),
-      manager, undefined, undefined, false, undefined, undefined, undefined, undefined, owner);
+      manager, { readOnly: false, owner });
     try {
       const card = { pane_id: "t1", prompt_id: "fap-on.0123", option_index: 1 }, other = { pane_id: "t1", prompt_id: "cmd.1", option_index: 0 };
       expect((await answer(card, false)).status).toBe(403);
@@ -169,7 +171,7 @@ describe("machine boundaries", () => {
     const endpoint = spyOn(manager, "endpoint").mockReturnValue({ url: `http://127.0.0.1:${bridge.port}`, token: "fixture" });
     try {
       const request = new Request("http://localhost/api/machines/fixture/pane/prompt?pane_id=pane-1");
-      const watched = await (await handleMachineRequest(request, manager, undefined, undefined, true)).json() as PanePromptResponse;
+      const watched = await (await handleMachineRequest(request, manager, { readOnly: true })).json() as PanePromptResponse;
       expect(watched.prompt).toBeNull();
       if (older) expect(watched.outcomes).toBeUndefined();
       else {
@@ -197,7 +199,7 @@ describe("machine boundaries", () => {
     const track = spyOn(manager, "trackTerminal").mockImplementation(() => { tracked++; return () => { tracked--; }; });
     const logged: string[] = [];
     const error = spyOn(console, "error").mockImplementation((...args: unknown[]) => { logged.push(args.join(" ")); });
-    const watch = () => handleMachineRequest(new Request("http://localhost/api/machines/fixture/pane/prompt?pane_id=pane-1"), manager, undefined, undefined, true);
+    const watch = () => handleMachineRequest(new Request("http://localhost/api/machines/fixture/pane/prompt?pane_id=pane-1"), manager, { readOnly: true });
     try {
       // exactly at its 1 MiB the answer is still parsed, and loses the plan file and the previews
       serve = () => new Response(padded(answer, MiB).stream);
@@ -328,7 +330,7 @@ describe("machine boundaries", () => {
     const endpoint = spyOn(manager, "endpoint").mockReturnValue({ url: `http://127.0.0.1:${bridge.port}`, token: "fixture" });
     const ask = (method: string, path: string, readOnly: boolean) => handleMachineRequest(new Request(`http://localhost/api/machines/fixture/${path}`, {
       method, headers: { origin: "http://localhost", "x-herdr-machine": "1", "content-type": "application/json" }, ...(method === "GET" ? {} : { body: "{}" }),
-    }), manager, undefined, undefined, readOnly);
+    }), manager, { readOnly });
     try {
       for (const [method, path] of [["POST", "pane/input"], ["POST", "tab/create"]] as const) {
         const refused = await ask(method, path, true);
@@ -352,7 +354,7 @@ describe("machine boundaries", () => {
     const endpoint = spyOn(manager, "endpoint").mockReturnValue({ url: `http://127.0.0.1:${bridge.port}`, token: "fixture" });
     const ask = (method: string, path: string, readOnly: boolean) => handleMachineRequest(new Request(`http://localhost/api/machines/fixture/${path}`, {
       method, headers: { origin: "http://localhost", "x-herdr-machine": "1", "content-type": "application/json" }, ...(method === "GET" ? {} : { body: "{}" }),
-    }), manager, undefined, undefined, readOnly);
+    }), manager, { readOnly });
     try {
       for (const [method, path] of [["GET", "agent/commands?agent=claude"]] as const) {
         const refused = await ask(method, path, true);
@@ -1181,10 +1183,10 @@ describe("bridge verification failures", () => {
   async function told(port: number, socket = "/home/u/.config/herdr/herdr.sock"): Promise<string> {
     const manager = new MachineManager(temp(), {} as PushService, {} as CompletionTracker);
     stops.push(() => manager.stop());
-    const ssh = { whenClosed: () => {}, forward: async (local: number, remote: number) => {
-      const front = channelInFront(remote, local);
+    const ssh = { whenClosed: () => {}, forward: async (remote: number) => {
+      const front = channelInFront(remote);
       stops.push(() => front.stop());
-      return { listening: () => true, close: async () => {} };
+      return { port: front.port, listening: () => true, close: async () => {} };
     } } as unknown as SshConnection;
     const descriptor: BridgeDescriptor = { port, token: TOKEN, pid: process.pid, socket_path: socket, bridge_protocol: 0, bundle_version: "", ...fixtureChannel(port) };
     const verify = (manager as unknown as { verify(ssh: SshConnection, descriptor: BridgeDescriptor, socket: string): Promise<unknown> }).verify.bind(manager);
@@ -1194,7 +1196,7 @@ describe("bridge verification failures", () => {
     const manager = new MachineManager(temp(), {} as PushService, {} as CompletionTracker);
     stops.push(() => manager.stop());
     const forwards: unknown[][] = [];
-    const ssh = { forward: async (...args: unknown[]) => { forwards.push(args.slice(1)); return { listening: () => true, close: async () => {} }; } } as unknown as SshConnection;
+    const ssh = { forward: async (...args: unknown[]) => { forwards.push(args); return { port: 0, listening: () => true, close: async () => {} }; } } as unknown as SshConnection;
     const descriptor = { port: 18472, token: TOKEN, pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "", ...fixtureChannel(18472), ...fields } as BridgeDescriptor;
     const verify = (manager as unknown as { verify(ssh: SshConnection, descriptor: BridgeDescriptor, socket: string): Promise<unknown> }).verify.bind(manager);
     const told = await verify(ssh, descriptor, "/s").then(() => "verified", (error: Error) => error.message);
@@ -1228,10 +1230,10 @@ describe("bridge verification failures", () => {
             throw new Error("Unexpected remote mutation");
           },
           whenClosed: () => {},
-          forward: async (local: number, remote: number) => {
-            const front = channelInFront(remote, local);
+          forward: async (remote: number) => {
+            const front = channelInFront(remote);
             stops.push(() => front.stop());
-            return { listening: () => true, close: async () => {} };
+            return { port: front.port, listening: () => true, close: async () => {} };
           },
         } as unknown as SshConnection;
         const { inspection } = await detectHost(ssh, session);
@@ -1345,10 +1347,10 @@ describe("bridge verification failures", () => {
     // the bridge behind its channel starts its answer and stops: the channel opens, the answer never ends
     const stalled = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data(socket) { socket.write("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 1000\r\n\r\n{\"pid\""); } } });
     stops.push(() => stalled.stop(true));
-    const ssh = { whenClosed: () => {}, forward: async (local: number) => {
-      const front = channelInFront(stalled.port, local);
+    const ssh = { whenClosed: () => {}, forward: async () => {
+      const front = channelInFront(stalled.port);
       stops.push(() => front.stop());
-      return { listening: () => true, close: async () => {} };
+      return { port: front.port, listening: () => true, close: async () => {} };
     } } as unknown as SshConnection;
     const descriptor = { port: 18472, token: TOKEN, pid: process.pid, socket_path: "/s", bridge_protocol: 0, bundle_version: "", ...fixtureChannel(18472) } as BridgeDescriptor;
     const verify = (manager as unknown as { verify(ssh: SshConnection, descriptor: BridgeDescriptor, socket: string): Promise<unknown> }).verify.bind(manager);

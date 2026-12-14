@@ -29,8 +29,8 @@ import { ApprovalHub } from "./approvals/hub.ts";
 import { useTerminalCommandDeps } from "./pane-models/type-command.ts";
 import { endLeftoverAcpKeepers } from "./services/acp-leftovers.ts";
 
-import { APPROVAL_ADAPTERS } from "./approvals/adapters.ts";
-import { CodexServers } from "./approvals/codex-servers.ts";
+import { driverApprovals } from "./agents/agent-driver.ts";
+import { CodexServers, codexSession } from "./approvals/codex-servers.ts";
 import { SeenStore } from "./services/notify/seen.ts";
 import type { SeenFinish } from "../../packages/protocol/seen.ts";
 import { TailnetIdentitySource } from "./services/access/tailscale.ts";
@@ -162,6 +162,7 @@ export function herdrCoreInstaller(): HcInstaller {
 /** what herdr-core reads off this PC's agents (herdr-core/runtime.ts RuntimeAgents) */
 export const herdrCoreAgents: RuntimeAgents = {
   adapter: {
+    codexSession,
     opencodeTitled: (title) => opencodeSessionsTitled(opencodeDatabasePath(), title),
     opencodeRoots: (ids, pid) => opencodeTabsOn((pid === null ? null : processEnvironment(pid)) ?? process.env) ? [] : opencodeRootSessions(opencodeDatabasePath(), ids),
   },
@@ -352,7 +353,7 @@ export function createServer(
   });
   // a turn a hook tells of goes to the status of its pane, and a command it ran to the chat's send of it: no hook runs
   // before the core below starts an agent
-  const approvals = new ApprovalHub(join(stateDir, "approval hooks"), APPROVAL_ADAPTERS, {
+  const approvals = new ApprovalHub(join(stateDir, "approval hooks"), driverApprovals, {
     chatConnected: (paneId): boolean => core.chatConnected(paneId),
     onTurn: (paneId, kind, turn) => core.hookTurn(paneId, kind, turn),
     onCommand: (paneId, kind, command) => noteHookCommand(paneId, kind, command),
@@ -531,7 +532,7 @@ export function createServer(
   // the credential it registered as its token: that server applies its own rows, so it gets every snapshot whole.
   const shownSnapshot = <S extends SessionSnapshot>(snapshot: S): S => options.bridgeOnly ? snapshot : snapshotWithoutHiddenTokens(herdrSidebar.get(), snapshot);
   const browserSnapshot = options.profile === "machine" ? <S extends SessionSnapshot>(snapshot: S): S => machineSnapshot(shownSnapshot(snapshot)) : shownSnapshot;
-  const core = createCore({ options: { ...options, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
+  const core = createCore({ shellAgents, options: { ...options, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
     hookContextOf: (paneId, kind) => approvals.contextOf(paneId, kind),
     chatLeft: () => approvals.releaseUnwatched(),
     observeHookAgent: (paneId, kind) => approvals.observeContextAgent(paneId, kind),
@@ -591,56 +592,73 @@ export function createServer(
     peer: { kind: "socket" },
     services,
   });
-  const server = Bun.serve<SocketData>({
-    port: options.port ?? (envPort ? Number(envPort) : DEFAULT_PORT),
-    hostname,
-    maxRequestBodySize: BUN_BODY_CEILING,
+  const listeners: Bun.Server<SocketData>[] = [];
+  async function stopHost(stopBridges?: () => void): Promise<void> {
+    accountMove?.stop();
+    accountMailbox.stop();
+    accountRows?.stop();
+    devices.stop();
+    void ovisRelay.shutdown();
+    settlePortalStartup({ ok: false, error: new Error("Server stopped before Portal startup cleanup completed") });
+    const stoppingMachines = core.stop(() => {
+      clearInterval(draftTimer);
+      openCodeState.clear();
+      stopBridges?.();
+    });
+    piReader.close();
+    stopPinBridge?.stop();
+    void usageLogin.stopAll();
+    void shellAgents.stop();
+    useApprovalHub(null);
+    codexServers.stop();
+    approvals.stop();
+    agentDetector.close();
+    for (const listener of listeners) void listener.stop(true);
+    await Promise.all([seen.close(), stoppingMachines]);
+  }
 
-    fetch: (request, bunServer) => handleRequest(request, socketContext(bunServer)),
-
-    websocket: core.websocket,
-  });
-  let ipv6: Bun.Server<SocketData> | null = null;
-  if (ipv6Loopback) {
-    try {
-      ipv6 = Bun.serve<SocketData>({
+  let server: Bun.Server<SocketData>;
+  try {
+    server = Bun.serve<SocketData>({
+      port: options.port ?? (envPort ? Number(envPort) : DEFAULT_PORT),
+      hostname,
+      maxRequestBodySize: BUN_BODY_CEILING,
+      fetch: (request, bunServer) => handleRequest(request, socketContext(bunServer)),
+      websocket: core.websocket,
+    });
+    listeners.push(server);
+    if (ipv6Loopback) {
+      listeners.push(Bun.serve<SocketData>({
         hostname: "::1", port: server.port!, maxRequestBodySize: BUN_BODY_CEILING,
         fetch: (request, bunServer) => handleRequest(request, socketContext(bunServer)),
         websocket: core.websocket,
-      });
-    } catch (error) {
-      void server.stop(true);
-      core.stop(() => clearInterval(draftTimer))?.catch((stopError: unknown) => console.warn(`machines: not stopped after a failed start: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
-      piReader.close();
-      throw error;
+      }));
     }
-  }
-  // the machine profile's local owner: the caller on <state folder>/serve.sock, which only this account (and
-  // root) can connect to. Bun gives a socket the umask's mode: it is made under 077, the owner's umask comes
-  // back for everything made afterwards, and the file is 0600 before anything is served
-  let ownerListener: Bun.Server<SocketData> | null = null;
-  if (options.profile === "machine") {
-    const path = ownerSocketPath(stateDir);
-    const umask = process.umask(0o077);
-    try {
-      ownerListener = Bun.serve<SocketData>({
-        unix: path, maxRequestBodySize: BUN_BODY_CEILING,
-        // a request with no Host (HTTP/1.0) names no host at all: refused like any other that is not exactly localhost
-        fetch: (request, bunServer) => request.headers.has("host")
-          ? handleRequest(request, { ...socketContext(bunServer), get port() { return server.port; }, ownerSocket: true })
-          : machineUnauthorized(new URL(request.url, "http://localhost").pathname),
-        websocket: core.websocket,
-      });
-      chmodSync(path, 0o600);
-    } catch (error) {
-      void ownerListener?.stop(true);
-      void server.stop(true);
-      core.stop(() => clearInterval(draftTimer))?.catch((stopError: unknown) => console.warn(`machines: not stopped after a failed start: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
-      piReader.close();
-      throw new Error(`The machine profile cannot serve its owner on ${path} (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error))})`, { cause: error });
-    } finally {
-      process.umask(umask);
+    // the machine profile's local owner: the caller on <state folder>/serve.sock, which only this account (and
+    // root) can connect to. Bun gives a socket the umask's mode: it is made under 077, the owner's umask comes
+    // back for everything made afterwards, and the file is 0600 before anything is served
+    if (options.profile === "machine") {
+      const path = ownerSocketPath(stateDir);
+      const umask = process.umask(0o077);
+      try {
+        listeners.push(Bun.serve<SocketData>({
+          unix: path, maxRequestBodySize: BUN_BODY_CEILING,
+          // a request with no Host (HTTP/1.0) names no host at all: refused like any other that is not exactly localhost
+          fetch: (request, bunServer) => request.headers.has("host")
+            ? handleRequest(request, { ...socketContext(bunServer), get port() { return server.port; }, ownerSocket: true })
+            : machineUnauthorized(new URL(request.url, "http://localhost").pathname),
+          websocket: core.websocket,
+        }));
+        chmodSync(path, 0o600);
+      } catch (error) {
+        throw new Error(`The machine profile cannot serve its owner on ${path} (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error))})`, { cause: error });
+      } finally {
+        process.umask(umask);
+      }
     }
+  } catch (error) {
+    void stopHost().catch((stopError: unknown) => console.warn("Host cleanup failed after a listen error:", stopError));
+    throw error;
   }
 
   // listening: the runtime's default is read now, or once the launcher has taken this server (index.ts calls up again)
@@ -831,15 +849,7 @@ export function createServer(
     },
     stop() {
       services.runtimeMove?.stop();
-      accountMove?.stop();
-      accountMailbox.stop();
-      accountRows?.stop();
-      devices.stop();
-      void ovisRelay.shutdown();
-      settlePortalStartup({ ok: false, error: new Error("Server stopped before Portal startup cleanup completed") });
-      const stoppingMachines = core.stop(() => {
-        clearInterval(draftTimer);
-        openCodeState.clear();
+      const stopped = stopHost(() => {
         void options.portal?.shutdown();
         registration?.close();
         bridgeChannel?.stop();
@@ -848,18 +858,7 @@ export function createServer(
         closeCodexDaemonSources();
         releaseOpenCodeNative();
       });
-      piReader.close();
-      stopPinBridge?.stop();
-      void usageLogin.stopAll();
-      void shellAgents.stop();
-      useApprovalHub(null);
-      codexServers.stop();
-      approvals.stop();
       useTerminalCommandDeps(null);
-      agentDetector.close();
-      void server.stop(true);
-      void ipv6?.stop(true);
-      void ownerListener?.stop(true);
       stopBindingWatch?.();
       stopRelayAccountWatch?.();
       confirmListener?.stop();
@@ -869,7 +868,7 @@ export function createServer(
       releaseFilePool();
       releaseCommandHistory();
       requestLog.close();
-      return Promise.all([seen.close(), stoppingMachines]).then(() => undefined);
+      return stopped;
     },
   };
 }

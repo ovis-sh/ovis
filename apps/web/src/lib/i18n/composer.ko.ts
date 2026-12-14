@@ -7,6 +7,7 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const COMPOSER_KO: Record<string, string> = {
+  "This draft belongs to another Codex conversation. Switch back or edit it to send it here.": "다른 Codex 대화에서 작성한 초안입니다. 원래 대화로 돌아가거나 초안을 수정한 뒤 여기에서 보내세요.",
   "Deny": "거부",
   "Next question": "다음 질문",
   "Edit queued message": "대기 중인 메시지 편집",
@@ -23,6 +24,7 @@ export const COMPOSER_KO: Record<string, string> = {
   "Not sent: the page that started this agent left before it was ready. Send it now or discard it.": "보내지 않음: 이 에이전트를 시작한 페이지가 준비되기 전에 떠났습니다. 지금 보내거나 버리세요.",
   "Not sent: something was typed in the terminal while omp was starting. Check its input line there, then send this message.": "보내지 않음: omp가 시작되는 동안 터미널에 입력이 있었습니다. 터미널의 입력 줄을 확인한 뒤 이 메시지를 보내세요.",
   "Not sent: the agent started for this message has ended. Review the message before sending it.": "보내지 않음: 이 메시지를 위해 시작한 에이전트가 종료되었습니다. 보내기 전에 메시지를 확인하세요.",
+  "This PC can't send to the selected conversation. Your draft stayed here. Use the terminal.": "이 PC에서 선택한 대화로 보낼 수 없습니다. 초안은 남아 있습니다. 터미널을 사용하세요.",
   "Not sent: the pane's terminal or agent session changed. Review the message before sending it again.": "보내지 않음: 패널의 터미널이나 에이전트 세션이 바뀌었습니다. 다시 보내기 전에 메시지를 확인하세요.",
   "Skip question": "질문 건너뛰기",
   "Submit ({n})": "제출 ({n})",
@@ -156,7 +158,6 @@ export const COMPOSER_KO: Record<string, string> = {
   "Not sent: the terminal is disconnected.": "보내지 못했습니다: 터미널 연결이 끊겼습니다.",
   "{count} characters of the paste did not fit: a message holds {max}.": "붙여넣은 내용 중 {count}자가 들어가지 않았습니다. 메시지는 {max}자까지 담을 수 있습니다.",
   "Dismiss notice": "알림 닫기",
-  "Notices": "알림 메시지",
   "Insert text without Enter": "Enter 없이 텍스트 넣기",
   "Insert text": "넣기",
   "Insert takes one line. Send several lines, or insert them one at a time.": "넣기는\u00a0한\u00a0줄만\u00a0됩니다. 여러\u00a0줄은\u00a0보내거나 한\u00a0줄씩\u00a0넣으세요.",

@@ -7,7 +7,7 @@ import { C0 } from "./controls.ts";
 import { evaluateKeyboardEvent, KeyboardResultType } from "./keyboard.ts";
 import { TerminalMouse } from "./mouse.ts";
 import { detectInputPlatform, type InputPlatform } from "./platform.ts";
-import { EchoPredictor, type PredictionPatch, type PredictiveEcho, type PredictStatus } from "./predict.ts";
+import { EchoPredictor, type PredictedCell, type PredictionPatch, type PredictiveEcho, type PredictLease, type PredictStatus } from "./predict.ts";
 import { pageTimers } from "../secretScreen.ts";
 
 export interface TerminalInputModes {
@@ -49,6 +49,8 @@ export interface TerminalInputHost {
   screenReaderMode?(): boolean;
   // Whether a masked prompt (a password's) is up now: nothing typed there is drawn after it is sent.
   secretUp?(): boolean;
+  // Whether the rows' renderer is what the screen shows: false while rows folded to the view's width are drawn over it.
+  rowsShown?(): boolean;
   // Whether the screen lets typing be drawn ahead of its echo (predict.ts): the normal screen, the cursor shown, no
   // synchronized update. The setting that turns it on, and a frame for the predictor's own changes.
   predictionOpen?(): boolean;
@@ -59,11 +61,16 @@ export interface TerminalInputHost {
   lineEditor?(): boolean;
   lineEditorEnds?(): number;
   // Output frames of the pane: the last one's receive number, and the highest one parsed; a count that moves when the
-  // screen or its typists change; another device viewing the pane; the last live frame that turned bracketed paste on.
+  // screen is a new one; the last live frame that turned bracketed paste on. The pane's typing lease where the PC grants
+  // it; where it does not, another device viewing the pane and a count that moves when another client sized it. A count
+  // that moves when this page sent input that was not its typing, read with or without a lease.
   outputReceived?(): number;
   outputParsed?(): number;
   predictionLifetime?(): number;
+  predictionLease?(): PredictLease | null;
   predictionShared?(): boolean;
+  predictionTypists?(): number;
+  predictionUntyped?(): number;
   lineEditorStarted?(): number;
   hasSelection?(): boolean;
   selectionText?(): string;
@@ -80,6 +87,20 @@ export interface TerminalInputHost {
   readonly scrollSensitivity?: number;
   readonly fastScrollSensitivity?: number;
 }
+
+/**
+ * `guesses` with the committed text that waits for its echo drawn over them: held cells take their columns (a wide one
+ * both of its own) and the cursor, and every guess outside them stays.
+ */
+export function withHeld(guesses: PredictionPatch, held: ReturnType<CompositionHelper["heldCells"]>): PredictionPatch {
+  if (!held || held.cells.length === 0) return guesses;
+  const taken = new Set(held.cells.flatMap((cell) => cell.wide ? [cell.x, cell.x + 1] : [cell.x]));
+  const kept = (guesses.rows.get(held.y) ?? []).filter((cell) => !taken.has(cell.x) && !(cell.wide && taken.has(cell.x + 1)));
+  const row: PredictedCell[] = [...kept, ...held.cells].sort((a, b) => a.x - b.x);
+  return { rows: new Map([...guesses.rows, [held.y, row]]), cursor: held.cursor };
+}
+
+export type TerminalWheelHandler = (event: WheelEvent) => false | { readonly speed: number; readonly maxReports: number } | undefined;
 
 export interface InputSubscription { dispose(): void }
 export interface TerminalKeyEvent { readonly key: string; readonly domEvent: KeyboardEvent }
@@ -116,7 +137,7 @@ export class TerminalInput {
   private readonly focusEvent = new InputEventEmitter<void>();
   private readonly blurEvent = new InputEventEmitter<void>();
   private _customKeyEventHandler: ((event: KeyboardEvent) => boolean) | undefined;
-  private customWheelHandler: ((event: WheelEvent) => boolean) | undefined;
+  private customWheelHandler: TerminalWheelHandler | undefined;
   private _keyDownHandled = false;
   private _keyDownSeen = false;
   private _keyPressHandled = false;
@@ -151,8 +172,8 @@ export class TerminalInput {
     const view = doc.createElement("div");
     view.className = "composition-view";
     Object.assign(view.style, { background: "#000", color: "#fff", ...viewStyle });
-    // a commit waiting for the pty's echo (CompositionHelper.noteSent), in the colours of the text its echo draws
-    // (PaneTerminal.css), so nothing changes on the screen when the echo takes its place
+    // a commit waiting for the pty's echo where the rows' renderer is hidden (folded rows): CompositionHelper draws it
+    // in the renderer's own rows otherwise
     const echo = doc.createElement("div");
     echo.className = "composition-echo";
     Object.assign(echo.style, viewStyle);
@@ -168,6 +189,10 @@ export class TerminalInput {
       lifetime: () => host.predictionLifetime?.() ?? 0,
       shared: () => host.predictionShared?.() ?? false,
       lineEditorStarted: () => host.lineEditorStarted?.() ?? 0,
+      focused: () => doc.activeElement === textarea,
+      typists: () => host.predictionTypists?.() ?? 0,
+      untyped: () => host.predictionUntyped?.() ?? 0,
+      lease: () => host.predictionLease?.() ?? null,
       open: () => (host.predictionOpen?.() ?? false) && !(host.secretUp?.() ?? false) && !this._composition.isComposing,
       mode: () => host.predictiveEcho?.() ?? "off",
       requestFrame: () => host.requestFrame?.(),
@@ -199,7 +224,7 @@ export class TerminalInput {
     this._customKeyEventHandler = handler;
   }
 
-  public attachCustomWheelEventHandler(handler: (event: WheelEvent) => boolean): void {
+  public attachCustomWheelEventHandler(handler: TerminalWheelHandler): void {
     this.customWheelHandler = handler;
   }
 
@@ -226,19 +251,32 @@ export class TerminalInput {
     }
   }
 
-  // The host calls this once a frame is drawn: a commit whose echo it shows is no longer drawn here.
-  public drawn(): void {
+  // The host calls this once a frame is drawn (`output`: it drew output): a commit whose echo it shows is no longer held.
+  public drawn(output: boolean): void {
     if (this.listeners.signal.aborted) return;
-    this._composition.echoDrawn();
+    this._composition.echoDrawn(output);
     this.cursorMoved();
   }
 
   /** a key that left for the pane (terminalTyping.ts sendTyped); `predictable`: plain typing, drawn ahead of its echo */
   public predictTyped(data: string, predictable: boolean): void { this.predictor.typed(data, predictable); }
-  /** the frame being drawn: what typing it draws ahead of the echo, judged against the screen it shows */
-  public predictFrame(): PredictionPatch { return this.predictor.frame(); }
+  /**
+   * the frame being drawn: what typing it draws ahead of the echo, judged against the screen it shows, and the committed
+   * text still waiting for its echo (CompositionHelper.heldCells). Held cells take their columns and the cursor; a guess
+   * keeps every other column.
+   */
+  public predictFrame(): PredictionPatch {
+    const guesses = this.predictor.frame();
+    // drawn on the live screen only, as guesses are: not over a view scrolled back by part of a row
+    const live = this.host.predictionCursor ? this.host.predictionCursor() : this.host.cursor();
+    return live ? withHeld(guesses, this._composition.heldCells()) : guesses;
+  }
   /** a new attach or size: typing drawn ahead of its echo goes, and the next key waits for its echo */
   public dropPredictions(): void { this.predictor.drop(); }
+  /** the typing lease went: as dropPredictions, then `then` once a frame without a guess is painted */
+  public losePredictions(then?: () => void): void { this.predictor.lose(then); }
+  /** the frame predictFrame() judged is painted */
+  public predictionPainted(): void { this.predictor.painted(); }
   /** why typing is drawn ahead of its echo or not, as the last frame found */
   public predictionStatus(): PredictStatus { return this.predictor.status(); }
   /** a guess waits to be judged: output parsed may change what it draws */
@@ -282,7 +320,7 @@ export class TerminalInput {
   public dispose(): void {
     if (this.listeners.signal.aborted) return;
     this.listeners.abort();
-    this.predictor.drop();
+    this.predictor.dispose();
     this.mouse.dispose();
     this._composition.reset();
     this._textKey = undefined;
@@ -616,7 +654,8 @@ export class TerminalInput {
     // Only support emoji IMEs when screen reader mode is disabled as the event must bubble up to
     // support reading out character input which can doubling up input characters
     // Based on these event traces: https://github.com/xtermjs/xterm.js/issues/3679
-    if (ev.data && ev.inputType === 'insertText' && (!ev.composed || !this._keyDownSeen || this._keyAwaitsKeyPress || this._composition.takeCommitInsert(ev)) && !this.host.screenReaderMode?.()) {
+    if (ev.data && ev.inputType === 'insertText' && (!ev.composed || !this._keyDownSeen || this._keyAwaitsKeyPress || this._composition.takeCommitInsert(ev)
+      || this._composition.takeComposedKeyInsert(ev)) && !this.host.screenReaderMode?.()) {
       if (this._keyPressHandled) {
         return false;
       }

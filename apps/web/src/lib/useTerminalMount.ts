@@ -1,19 +1,19 @@
 import { useLayoutEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { HerdrSocket } from "./ws.ts";
 import { PaneWaitList } from "./paneWaitList.ts";
-import { MachineSession, type MachineSessionRegistry } from "./machineSession.ts";
+import { MachineSession, type MachineMessage, type MachineSessionRegistry } from "./machineSession.ts";
 import { terminalChord, NO_STICKY_MODIFIERS, type StickyModifiers } from "./keys.ts";
 import type { InputDraft } from "./draft.ts";
 import { FrameGate } from "./inputRow.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
-import type { ClientRole, ServerMessage } from "../../../../packages/protocol/protocol.ts";
+import type { ClientRole } from "../../../../packages/protocol/protocol.ts";
 import type { ConversationDeltaFrame } from "./conversationStream.ts";
 import type { Settings } from "./settings-model.ts";
 import type { TerminalColors } from "./themes.ts";
 import { measurableFontStack, openingFontStack, TERMINAL_FONT_STACK } from "./fontFamily.ts";
 import type { Translate } from "./i18n.ts";
 import { isMacPlatform } from "./shortcuts.ts";
-import { keyboardHoldsGrid, keyboardUp } from "./keyboard.ts";
+import { keyboardHoldsGrid, keyboardUp, onKeyboardChange } from "./keyboard.ts";
 import { fileUriPath } from "../../../../packages/protocol/fileUri.ts";
 import { isWebLink, openExternal } from "./externalLink.ts";
 import { bareNameLinks, hyperlinkFilter, terminalFileLinkProvider, terminalFileLinks } from "./terminalFileLinks.ts";
@@ -21,7 +21,7 @@ import { shouldOpenWebPage } from "./webPanel.ts";
 import { fitLineHeight } from "./terminalLineHeight.ts";
 import { layoutScroll } from "./layoutScroll.ts";
 import type { TouchSelectionHandles } from "./touchSelection.ts";
-import { attachTerminalWheel, canPanTerminalGrid } from "./terminalWheel.ts";
+import { attachTerminalWheel, canPanTerminalGrid, oneRowWheel } from "./terminalWheel.ts";
 import { createTerminalFold, wideGridKey, wideGrids } from "./terminalFold.ts";
 import { terminalScreen, viewRows } from "./terminalScreen.ts";
 import { hyperlinkProvider } from "./ghostty/hyperlinks.ts";
@@ -30,22 +30,26 @@ import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import type { ShortcutOverrides } from "./shortcutBindings.ts";
 import { takeTypeAhead, type CaughtKey } from "./typeAhead.ts";
 import { RESIZE_SETTLE_MS, IDLE_RELEASE_MS, inUse, keepsCoreGrid as keptCoreGrid, connectedSockets, setTerminalTimeout } from "./paneTerminalShared.ts";
+import { isLayoutResizing, onLayoutResizing } from "./resizeHold.ts";
 import { herdrUiKnown, loadHerdrUi } from "./herdrUi.ts";
 import { GhosttyTerminal, type GhosttyFit } from "./ghostty/terminal.ts";
 import { webLinkProvider } from "./terminalSelection/webLinks.ts";
 import type { TerminalMount, Typed } from "./terminalMountContext.ts";
 import { createKeyEntry, createTyping } from "./terminalTyping.ts";
 import { createMouseSelection } from "./terminalMouseSelection.ts";
-import { createTerminalOutput } from "./terminalOutput.ts";
+import { createOutputRecovery, createTerminalOutput } from "./terminalOutput.ts";
 import { createSessionListeners } from "./terminalSessionListeners.ts";
 import { createTouchSelection } from "./terminalTouchSelection.ts";
 import { createPresence } from "./terminalPresence.ts";
 import type { PredictiveEcho, PredictStatus } from "./terminalInput/predict.ts";
+import { sessionLeases, type LeaseTimers, type SessionLeases } from "./terminalInput/typingLease.ts";
 import { predictionStatus } from "./predictionStatus.ts";
 
 export type TerminalSelectionOffer = { pane: string; text: string; range: { start: number; end: number } | null; action?: "copy" };
 
 export interface TerminalMountDeps {
+  /** the typing lease's clocks: the page's elapsed and wall clocks unless a test drives them */
+  leaseTimers?: LeaseTimers;
   activeRef: RefObject<boolean>;
   /** the pane's agent as herdr reports it: OpenCode, and Codex where codexDrag is on, take a plain drag themselves (onMouseDown) */
   agentRef: RefObject<string | null>;
@@ -99,7 +103,7 @@ export interface TerminalMountDeps {
   onChatSuggestion: (pane: string, value: string | null) => void;
   onInputRowFrameRef: RefObject<() => void>;
   onRoleAckRef: RefObject<((mode: ClientRole) => void) | undefined>;
-  onServerMessageRef: RefObject<((message: ServerMessage) => void) | undefined>;
+  onServerMessageRef: RefObject<((message: MachineMessage) => void) | undefined>;
   openFileRef: RefObject<((path: string) => void) | null>;
   openWebRef: RefObject<(uri: string, shiftKey: boolean) => boolean>;
   reuseExternalLinkTabRef: RefObject<boolean>;
@@ -225,6 +229,11 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (path !== null) openFileRef.current?.(path);
         else openLink(event, uri);
       };
+      // the connection's typing leases (terminalInput/typingLease.ts), one owner for every terminal on it: set once the
+      // connection is known, below
+      let leases: SessionLeases | null = null;
+      // input this page sent the pane that was not its typing (a line, the composer, a secret)
+      const untyped = (): number => (paneRef.current === null ? 0 : socket.inputCount(paneRef.current) - m.ownInputs);
       const termOptions = {
         convertEol: false,
         // a program's own DECSCUSR still changes the cursor
@@ -250,12 +259,16 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         predictiveEchoUnderline: () => predictiveEchoRef.current.underline,
         // read at every draw: a pane watched, mirrored, followed, recovering, an agent's or holding a draft draws no guess
         predictionAllowed: () => !observeRef.current && !followRef.current && mirroredRef.current !== true && deps.agentRef.current === null
-          && m.recoveringPane === null && draftHeldForRef.current !== paneRef.current,
-        // another device views the pane: watching it, or sizing it in this tab's place
+          && !m.recovery.active && draftHeldForRef.current !== paneRef.current,
+        // a PC that grants the lease end to end: it alone permits guesses, and holds every other Ovis writer for them
+        predictionLease: () => (leases !== null && paneRef.current !== null && socket.typingLease() ? leases.lease(paneRef.current) : null),
+        // where it does not: another device views the pane, watching it, or sizing it in this tab's place
         predictionShared: () => observeRef.current || keepsCoreGrid()
           || (sharedGridRef.current !== null && (sharedGridRef.current.cols !== term.cols || sharedGridRef.current.rows !== term.rows)),
-        // input this page did not type (a line, the composer, a secret) or another client sizing the pane
-        predictionLifetime: () => m.foreignGrids + (paneRef.current === null ? 0 : socket.inputCount(paneRef.current) - m.ownInputs),
+        // and another client sizing the pane
+        predictionTypists: () => m.foreignGrids,
+        // with a lease or without: the PC takes input this page sent outside its typing as the holder's own
+        predictionUntyped: untyped,
         onPredictionStatus: (status: PredictStatus) => { if (activeRef.current) predictionStatus.set(status); },
       };
       const term = new GhosttyTerminal(termOptions);
@@ -321,7 +334,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         panned: false, keyboardHeld: false, heldForce: false, nativeFitPane: null,
         copiedText: null, selectionGeneration: 0, disposed: false,
         outputGeneration: 0, outputOwner: 0, arrowModeEpoch: 0, arrowModeWitness: null, touchWheelDispatching: false,
-        outputLifetime: 0, recoveringPane: null, joinReplay: false, rejoin: false, deferredAttach: false,
+        recovery: createOutputRecovery(() => invalidateArrowModes()), deferredAttach: false,
         viewBuffer: null, viewBytes: 0, viewDropped: false, inputWasReady: false, promptUnknownFor: null,
         lastActivity: 0, idleTimer: null, idleReleased: false, unreadWatched: null,
         typedChord: null, composedChord: null, hangulUnderModifier: false, beganMark: null, pinch: null, pinchWatchPending: false,
@@ -339,7 +352,6 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         fitted: () => fitted(),
         syncHistory: () => syncHistory(),
         invalidateArrowModes: () => invalidateArrowModes(),
-        endRecovery: () => endRecovery(),
         failResume: () => failResume(),
         flushResume: () => flushResume(),
         startResume: (pane, since) => startResume(pane, since),
@@ -355,6 +367,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         cancelCopy: () => output.cancelCopy(),
         reserveCopy: (pane) => output.reserveCopy(pane),
         mayReserveCopy: () => output.mayReserveCopy(),
+        onOutputGrid: (kind, apply) => output.onOutputGrid(kind, apply),
         writeOutput: (data, replay, done, view, acknowledge, mode) => output.writeOutput(data, replay, done, view, acknowledge, mode),
         watchedPrompt: (pane) => output.watchedPrompt(pane),
         showSecret: (pane, prompt) => output.showSecret(pane, prompt),
@@ -373,6 +386,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         drag: (event) => mouse.wheel(event),
         adopted: () => adopted(),
         mirrored: () => scrollableMirror(),
+        oneRow: (mode) => oneRowWheel(deps.agentRef.current, socket.hasTerminalHistory(), term.isAlternate, mode),
         pan: (event) => {
           if (!scrollableMirror() || !canPanTerminalGrid(host, event.deltaY)) return false;
           m.panned = true;
@@ -473,10 +487,17 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           return;
         }
         const row = term.rows > 0 ? screen.offsetHeight / term.rows : 0;
-        const cursorBottom = screen.offsetTop + (viewRows(term).cursorY + 1) * row;
+        const cursorTop = screen.offsetTop + viewRows(term).cursorY * row;
+        const cursorBottom = cursorTop + row;
         const max = Math.max(0, host.scrollHeight - host.clientHeight);
         const beforeTop = host.scrollTop;
-        layoutScroll(host, () => { host.scrollTop = cursorBottom <= host.clientHeight ? 0 : cursorBottom - row >= max ? max : cursorBottom - host.clientHeight; });
+        const currentTop = Math.min(beforeTop, max);
+        const nextTop = cursorBottom > currentTop + host.clientHeight
+          ? Math.min(max, cursorBottom - host.clientHeight)
+          : cursorTop < currentTop
+            ? Math.max(0, cursorTop <= screen.offsetTop ? 0 : cursorTop)
+            : currentTop;
+        layoutScroll(host, () => { host.scrollTop = nextTop; });
         if (host.scrollTop !== beforeTop) syncInputViewport();
       };
       const followTypedCursor = (): void => {
@@ -531,6 +552,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const session = machineSessions?.get(machineId) ?? new MachineSession(machineId);
       const socket = session.socket;
       sessionRef.current = session;
+      leases = sessionLeases(socket, deps.leaseTimers);
+      const detachLease = leases.attach({ pane: () => paneRef.current, lose: (then) => term.losePredictions(then) });
       // On a herdr-core server (`terminal-history`) this terminal keeps the scrollback, as VS Code's does (the wheel scrolls it natively
       // unless the program reads the mouse, touch below), Settings' bytes of it; herdr's TUI keeps its own. Returns whether it changed.
       const syncHistory = (): boolean => {
@@ -553,13 +576,6 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       // the epoch of the current attachment's DECCKM witness, null before one
       // A new attachment's output (a recovery, a reconnect, another stream) also lets go of typing drawn ahead of its echo
       const invalidateArrowModes = (): void => { m.arrowModeWitness = null; m.arrowModeEpoch++; term.dropPredictions(); };
-      // Bumped by readiness receipts: revokes only the proof that queued output is current, never
-      // the parse itself (a masked prompt must still keep typing out of every draft).
-      const endRecovery = (): void => {
-        m.recoveringPane = null;
-        m.joinReplay = false;
-        m.rejoin = false;
-      };
       // Text composed while the pane could not take input (a dictated phrase still in the editor)
       // was typed offline: when input returns before its commit key, it goes to the draft and
       // waits for Send or Discard like the rest, never to the pane by the next key.
@@ -673,40 +689,102 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const typing = createTyping(m);
       typing.attach();
 
-      // Dragging a window edge fires this every frame. Each resize of the pty makes herdr
-      // reflow the pane and the program in it redraw (Claude Code repaints its whole
-      // conversation), so a drag of a long session sent over a hundred resizes and the app
-      // lagged: fit once the size has settled.
+      // Dragging a window edge or layout divider fires this every frame. Each resize of the pty
+      // makes herdr reflow the pane and the program in it redraw, so hold fits while a layout drag
+      // is active and otherwise fit once the size has settled.
       let resizeTimer: number | null = null;
-      const observer = new ResizeObserver(() => {
-        syncInputViewport();
+      let deferredByLayoutDrag = false;
+      let deferredRefitFrame: number | null = null;
+      let deferredRefitToken = 0;
+      const cancelDeferredRefit = (): void => {
+        deferredRefitToken += 1;
+        if (deferredRefitFrame !== null) {
+          window.cancelAnimationFrame(deferredRefitFrame);
+          deferredRefitFrame = null;
+        }
+      };
+      const runRefit = (): void => {
+        // the grid belongs to the pty while observing, and to herdr when fixed: only the view moves
+        // (a soft keyboard opening must not leave the prompt under it)
+        if (adopted()) {
+          m.panned = false;
+          fold.sync();
+          followCursor();
+          return;
+        }
+        // the chat lens covers the grid: a phone's viewport or keyboard must not resize the
+        // shared pty under another device (#361); the switch back to the terminal refits
+        if (chatViewRef.current || !sizesPty()) return;
+        if (keyboardHolds(false)) return;
+        const force = m.heldForce;
+        try {
+          fit.fit();
+          fitted();
+        } catch {
+          return;
+        }
+        const current = paneRef.current;
+        if (current && inUse()) socket.resize(current, term.cols, term.rows, force);
+      };
+      const scheduleRefit = (delay: number): void => {
+        cancelDeferredRefit();
         if (resizeTimer !== null) window.clearTimeout(resizeTimer);
-        resizeTimer = setTerminalTimeout(() => {
-          resizeTimer = null;
-          // the grid belongs to the pty while observing, and to herdr when fixed: only the view moves
-          // (a soft keyboard opening must not leave the prompt under it)
+        if (keyboardUp()) {
           if (adopted()) {
             m.panned = false;
-            fold.sync();
             followCursor();
+          } else if (!chatViewRef.current && sizesPty() && keyboardHolds(false)) {
             return;
           }
-          // the chat lens covers the grid: a phone's viewport or keyboard must not resize the
-          // shared pty under another device (#361); the switch back to the terminal refits
-          if (chatViewRef.current || !sizesPty()) return;
-          if (keyboardHolds(false)) return;
-          const force = m.heldForce;
-          try {
-            fit.fit();
-            fitted();
-          } catch {
-            return;
-          }
-          const current = paneRef.current;
-          if (current && inUse()) socket.resize(current, term.cols, term.rows, force);
-        }, RESIZE_SETTLE_MS);
-      });
+        }
+        resizeTimer = setTerminalTimeout(() => {
+          resizeTimer = null;
+          if (isLayoutResizing()) { deferredByLayoutDrag = true; return; }
+          runRefit();
+        }, delay);
+      };
+      const onHostResize = (): void => {
+        if (isLayoutResizing()) {
+          deferredByLayoutDrag = true;
+          cancelDeferredRefit();
+          if (resizeTimer !== null) { window.clearTimeout(resizeTimer); resizeTimer = null; }
+          return;
+        }
+        deferredByLayoutDrag = false;
+        syncInputViewport();
+        scheduleRefit(RESIZE_SETTLE_MS);
+      };
+      const observer = new ResizeObserver(onHostResize);
       observer.observe(host);
+      const detachKeyboard = onKeyboardChange(onHostResize);
+      const offLayoutResize = onLayoutResizing(() => {
+        if (isLayoutResizing()) {
+          if (deferredRefitFrame !== null) {
+            cancelDeferredRefit();
+            deferredByLayoutDrag = true;
+          }
+          if (resizeTimer !== null) {
+            window.clearTimeout(resizeTimer);
+            resizeTimer = null;
+            deferredByLayoutDrag = true;
+          }
+          return;
+        }
+        if (!deferredByLayoutDrag) return;
+        deferredByLayoutDrag = false;
+        cancelDeferredRefit();
+        const token = deferredRefitToken;
+        // Wait until after React commits the final layout (e.g. Escape restore or final pointer-up
+        // ratio) before refitting; any subsequent ResizeObserver tick cancels this and coalesces.
+        deferredRefitFrame = window.requestAnimationFrame(() => {
+          if (token !== deferredRefitToken) return;
+          deferredRefitFrame = null;
+          if (m.disposed) return;
+          if (isLayoutResizing()) { deferredByLayoutDrag = true; return; }
+          syncInputViewport();
+          scheduleRefit(0);
+        });
+      });
 
       const touch = createTouchSelection(m);
       touch.attach();
@@ -720,8 +798,11 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         pendingScopeRef.current = null;
         window.clearInterval(poll);
         observer.disconnect();
+        detachKeyboard();
+        offLayoutResize();
         fold.dispose();
         wideGrids.set(wideOwner, null);
+        cancelDeferredRefit();
         if (resizeTimer !== null) window.clearTimeout(resizeTimer);
         touch.detach();
         mouse.detach();
@@ -730,6 +811,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         window.removeEventListener("online", onOnline);
         mouse.detachCopy();
         presence.detach();
+        detachLease();
         waitList.dispose();
         typeAheadRef.current = () => {};
         keyboardHoldsRef.current = () => false;

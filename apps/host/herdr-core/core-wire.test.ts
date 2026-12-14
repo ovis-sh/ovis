@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, jest, setSystemTime, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
+import * as fs from "node:fs";
 import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { HerdrError, herdrRpc, paneGet, paneProcessInfo, paneRead, paneSendKeys, paneSendText, sessionSnapshot, subscribeEvents, type EventFrame, paneClose, paneMoveBeside, paneMoveToNewTab, tabClose, tabCreate, tabMove, tabRename, workspaceClose, workspaceCreate, workspaceRename, agentManifests, agentPrompt, agentStart, ping, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
-import { wireAt } from "../herdr/wire.ts";
+import { forwarding, serveWire, wireAt } from "../herdr/wire.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { claudeInputDraft, viewportShowsLive } from "../agents/claude/claude-input.ts";
-import { type AdapterOptions, type SeenObserver, sessionLabeler, startCoreWire } from "./core-wire.ts";
+import { type AdapterOptions, coreWire, type SeenObserver, sessionLabeler, startCoreWire } from "./core-wire.ts";
 import { SeenMarker } from "../../../packages/hc/seen-label.ts";
 import { AUTOMATIC_INPUT_FEATURE, encodeFrame, FRAME_AUTOMATIC_INPUT, FRAME_CLOSE, FRAME_DATA, HcConnection, HcError, type HcTransport, makeFrameReader } from "../../../packages/hc/connection.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
@@ -18,11 +19,18 @@ import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import type { ProcessRow } from "../platform/windows-processes.ts";
 import { type HcTerminal, LAYOUT_DOC } from "../../../packages/hc/snapshot.ts";
 import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
-import { opencodeRootSessions, opencodeSessionsTitled } from "../agents/opencode/opencode.ts";
+import { opencodeRootSessions, opencodeSessionOnScreen, opencodeSessionsTitled } from "../agents/opencode/opencode.ts";
+import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
 import { DRAFT_HOLD_MS, paintedScreen } from "./core-wire-parts.ts";
-import { inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
+import { handlePromptRequest } from "../panes/prompt.ts";
+import { inputLedger, ovisWriter, typingOf, inputController } from "../terminal/input-ledger.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
+import type { LeaseServerFrame } from "../../../packages/protocol/typing-lease.ts";
 import { testGitEnv } from "../../../scripts/test-git.ts";
+import { connectionData, type Client } from "../core/connections.ts";
+import { createPendingDelivery, FIRST_MESSAGE_OWNER } from "../core/pending.ts";
+import { omoPanes } from "../agents/omo/omo.ts";
 
 type Handler = (params: Record<string, unknown>) => unknown;
 
@@ -35,6 +43,10 @@ class FakeCore implements HcTransport {
   readonly calls: { id?: number | undefined; method: string; params: Record<string, unknown> }[] = [];
   replyTail: Uint8Array = new Uint8Array(0);
   killed = false;
+  /** false: a viewer's CLOSE is left unanswered, as hc gone silent */
+  answerClose = true;
+  /** told when typed bytes arrive on a stream channel */
+  onTyped?: () => void;
   private controller!: ReadableStreamDefaultController<Uint8Array>;
   private endExited!: () => void;
   private plain = true;
@@ -79,12 +91,12 @@ class FakeCore implements HcTransport {
 
   private onFrame(channel: number, kind: number, payload: Uint8Array): void {
     if (channel !== 0) {
-      if (kind === FRAME_DATA) this.typed.push({ channel, text: new TextDecoder().decode(payload) });
+      if (kind === FRAME_DATA) { this.typed.push({ channel, text: new TextDecoder().decode(payload) }); this.onTyped?.(); }
       if (kind === FRAME_AUTOMATIC_INPUT) this.automatic.push({ channel, text: new TextDecoder().decode(payload) });
       if (kind === FRAME_CLOSE) {
         this.closed.push(channel);
         // hc answers a viewer's CLOSE with its own
-        this.controller.enqueue(encodeFrame(channel, FRAME_CLOSE, new Uint8Array(0)));
+        if (this.answerClose) this.controller.enqueue(encodeFrame(channel, FRAME_CLOSE, new Uint8Array(0)));
       }
       return;
     }
@@ -145,7 +157,7 @@ for (const method of ["call", "open"] as const) {
     }
   });
 }
-async function setup(terminals: HcTerminal[], extra: Record<string, Handler> = {}, observeSeen?: SeenObserver, machine?: string, pc: Pick<AdapterOptions, "platform" | "processTable" | "terminalEnv" | "opencodeRoots" | "opencodeTitled"> = {}) {
+async function setup(terminals: HcTerminal[], extra: Record<string, Handler> = {}, observeSeen?: SeenObserver, machine?: string, pc: Pick<AdapterOptions, "platform" | "processTable" | "terminalEnv" | "opencodeRoots" | "opencodeTitled" | "codexSession"> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-"));
   const socket = join(dir, "herdr.sock");
   const cores: FakeCore[] = [];
@@ -870,6 +882,22 @@ it("asks for a fresh snapshot when a report's kind, message or progress changes,
     expect((await sessionSnapshot(socket)).panes[0]!.agent_status).toBe("idle");
   });
 
+  it("publishes the local Codex selection to the roster and pane reads only for its foreground job", async () => {
+    const status = { app: "codex", state: "idle" };
+    const front = { pid: 123, name: "codex", argv: ["codex", "--remote", "unix:///example"] };
+    const t1 = terminal("t1", { status, foreground: front });
+    const t2 = terminal("t2", { status, foreground: { ...front, pid: 124 } });
+    const selection = { agent: "codex", kind: "id", source: "ovis:codex", value: "thread", selection: "fresh" };
+    const { socket } = await setup([t1, t2], {}, undefined, undefined, {
+      codexSession: (id, pid, argv) => id === "t1" && pid === front.pid && argv[2] === front.argv[2] ? selection : null,
+    });
+    const sessions = async () => (await sessionSnapshot(socket)).panes.map(p => p.agent_session ?? null);
+    expect(await sessions()).toEqual([selection, null]);
+    expect((await paneGet("t1", socket)).agent_session).toEqual(selection);
+    t1.foreground = { ...front, pid: 125 };
+    expect(await sessions()).toEqual([null, null]);
+  });
+
   it("binds an OpenCode pane to the named session its terminal title shows, through rest, a background tab, a switch and its exit", async () => {
     const opencode = (state: string) => ({ app: "opencode", state });
     const t1 = terminal("t1", { title: "OC | first", status: opencode("working"), records: { ses_first: opencode("working") } });
@@ -900,6 +928,48 @@ it("asks for a fresh snapshot when a report's kind, message or progress changes,
     expect(await session()).toBeNull();
     t1.status = opencode("idle");
     expect(await session()).toBeNull();
+  });
+
+  it("reads the last OpenCode session reported in this pane when another session shares its title, without targeting it for commands", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ovis-opencode-twins-"));
+    const path = join(dir, "opencode.db");
+    const db = new Database(path);
+    cleanups.push(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+    db.exec(`
+      CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text, title text);
+      INSERT INTO session_v2 VALUES ('ses_mine', NULL, 'Greeting'), ('ses_other', NULL, 'Greeting'),
+        ('ses_later', NULL, 'Later'), ('ses_child', 'ses_mine', 'Greeting');
+    `);
+    const idle = { app: "opencode", state: "idle" };
+    const working = { app: "opencode", state: "working" };
+    const pane = (id: string, named: string) => terminal(id, { title: "OC | Greeting", status: idle, labels: { "ovis.opencode": named } });
+    const mine = pane("t1", "ses_mine");
+    let tabs = false;
+    const { socket } = await setup([mine, pane("t2", "ses_other"), pane("t3", "ses_mine ses_other"), pane("t4", "ses_mine ses_later"), pane("t5", "ses_child")], {}, undefined, undefined, {
+      opencodeTitled: (title) => opencodeSessionsTitled(path, title),
+      opencodeRoots: (ids) => tabs ? [] : opencodeRootSessions(path, ids),
+    });
+    const last = (value: string) => ({ agent: "opencode", source: OPENCODE_LAST_SEEN_SOURCE, kind: "id", value });
+    const snapshot = await sessionSnapshot(socket);
+    expect(snapshot.panes.map((item) => item.agent_session ?? null)).toEqual([last("ses_mine"), last("ses_other"), null, null, null]);
+    const current = async () => (await paneGet("t1", socket)).agent_session ?? null;
+    expect(opencodeSessionOnScreen(snapshot.panes[0]!)).toBeNull();
+    expect(sessionBinding(snapshot.panes[0]!, "runtime")).toBeNull();
+    tabs = true;
+    expect(await current()).toBeNull();
+    tabs = false;
+    mine.status = working;
+    mine.records = { ses_mine: working };
+    expect(await current()).toEqual(last("ses_mine"));
+    mine.records = { ses_child: working };
+    expect(await current()).toBeNull();
+    mine.records = { ses_later: working, ses_mine: working };
+    expect(await current()).toBeNull();
+    mine.status = idle;
+    mine.records = {};
+    expect(await current()).toBeNull();
+    mine.title = "OC | Later";
+    expect(await current()).toEqual({ agent: "opencode", source: "herdr:opencode", kind: "id", value: "ses_later" });
   });
 
   // OpenCode 2.4.5 titles no session: its terminal title stays the plain "OpenCode" (recorded: fixtures/opencode-hc-2.4.5.json)
@@ -1327,6 +1397,24 @@ describe("herdr-core adapter, new and closed terminals", () => {
       .rejects.toMatchObject({ code: "worktree_other_core", message: "The Ovis server serves another core" });
     expect(existsSync(checkout)).toBeFalse();
     expect(git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/misdirected").exitCode).toBe(1);
+  });
+
+  it.each(["clean", "dirty", "committed", "locked"])("rolls back only an unchanged checkout after runtime loss (%s)", async state => {
+    const { dir, repo, git } = repository();
+    const checkout = join(dir, "cancelled");
+    const { socket } = await labeling([terminal("t1", { cwd: repo, labels: { "herdr.space": "S", "herdr.tab": "T" } })]);
+    const current = () => {
+      if (!existsSync(join(checkout, "README.md"))) return true;
+      if (state === "dirty") writeFileSync(join(checkout, "untracked"), "keep me");
+      if (state === "committed") expect(git("-C", checkout, "commit", "-q", "--allow-empty", "-m", "another client").exitCode).toBe(0);
+      if (state === "locked") expect(git("-C", repo, "worktree", "lock", checkout).exitCode).toBe(0);
+      return false;
+    };
+    const creating = worktreeCreate({ workspaceId: "S", branch: "cancelled", path: checkout }, socket, current);
+    await expect(creating).rejects.toMatchObject({ code: state === "clean" ? "cancelled" : "worktree_checkout_retained" });
+    expect(existsSync(checkout)).toBe(state !== "clean");
+    expect(git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/cancelled").exitCode).toBe(state === "clean" ? 1 : 0);
+    if (state === "dirty") expect(existsSync(join(checkout, "untracked"))).toBe(true);
   });
 
   it("makes, lists, opens and removes a worktree with git on a core Ovis lays out, grouped under the repository's workspace", async () => {
@@ -1905,6 +1993,43 @@ describe("herdr-core adapter, agents", () => {
     await expect(agentStart({ name: "amp-1", kind: "amp", paneId: "t1" }, failed.socket)).rejects.toMatchObject({ code: "agent_start_failed" });
   });
 
+  it("closes the attach without typing when the runtime changes while the launch opens it", async () => {
+    const shell = { pid: 10, name: "bash" };
+    const record = terminal("t1", { pid: 10, argv: ["/bin/bash"], foreground: shell });
+    let current = true;
+    const { socket, cores } = await posix([record], {
+      "terminal.attach": () => { current = false; return { channel: 1, terminal: record }; },
+    });
+    const starting = inputController.startAgent(ovisWriter("agent"), { name: "claude-1", kind: "claude", paneId: "t1", timeoutMs: 2_000 }, socket, () => current);
+    await expect(starting).rejects.toMatchObject({ code: "cancelled" });
+    expect(cores[0]!.typed).toEqual([]);
+    expect(cores[0]!.closed).toEqual([1]);
+  });
+
+  it("looks at the shell only once the write gate let the start go: a program the lease holder started meanwhile gets no line (r4 H2)", async () => {
+    const shell = { pid: 10, name: "bash" };
+    const record = terminal("t1", { pid: 10, argv: ["/bin/bash"], foreground: shell });
+    let front: { pid: number; name: string } = shell;
+    const { socket, cores } = await posix([record], { "terminal.get": () => ({ ...record, foreground: front }) });
+    const revoked = Promise.withResolvers<void>();
+    let seq = 0;
+    typingLeases.request("t1", "holder", (frame) => {
+      if (frame.type === "lease-grant") seq = frame.seq;
+      if (frame.type === "lease-revoke") revoked.resolve();
+    });
+    try {
+      const starting = inputController.startAgent(ovisWriter("agent"), { name: "claude-1", kind: "claude", paneId: "t1", timeoutMs: 2_000 }, socket);
+      await revoked.promise;
+      // the holder runs vim in that shell, then gives the lease back
+      front = { pid: 12, name: "vim" };
+      typingLeases.ack("t1", "holder", seq);
+      await expect(starting).rejects.toMatchObject({ code: "agent_pane_busy" });
+      expect(cores.flatMap((core) => core.typed)).toEqual([]);
+    } finally {
+      typingLeases.release("t1", "holder", seq);
+    }
+  });
+
   it("waits past programs a login shell still loading its rc files runs in front, before it reads the typed line (#5061)", async () => {
     const shell = { pid: 10, name: "zsh" };
     const record = terminal("t1", { pid: 10, argv: ["-zsh"], foreground: shell });
@@ -1989,6 +2114,36 @@ describe("herdr-core adapter, agents", () => {
     await expect(agentStart({ name: "x", kind: "claude", paneId: "t1", args: ["a\u0015touch /tmp/x\r"] }, socket)).rejects.toMatchObject({ code: "invalid_params" });
     await expect(agentStart({ name: "x", kind: "claude", paneId: "t9" }, socket)).rejects.toMatchObject({ code: "pane_not_found" });
     expect(cores[0]!.typed).toEqual([]);
+  });
+
+  it.each([
+    { argv: ["codex", "explain this code"], found: true },
+    { argv: ["/usr/bin/codex", "resume", "--last"], found: true },
+    { argv: ["codex", "--", "review"], found: true },
+    { argv: ["codex", "--remote", "unix:///another/store"], found: false },
+    { argv: ["codex", "--remote=unix:///another/store"], found: false },
+    { argv: ["codex", "--", "--remote"], found: true },
+    { argv: ["codex", "-C", "review"], found: true },
+    { argv: ["codex", "--cd", "review", "exec", "task"], found: false },
+    { argv: ["codex", "--profile", "review", "resume", "--last"], found: true },
+    { argv: ["codex", "review"], found: false },
+    { argv: ["bash"], found: false },
+    { argv: ["codex", "app-server", "--listen", "unix:///tmp/test"], found: false },
+    { argv: ["codex", "-m", "gpt-5", "exec", "task"], found: false },
+  ])("checks the foreground of a terminal hc started directly with $argv", async ({ argv: command, found }) => {
+    const argv = [...command];
+    const pid = 1258422;
+    const { socket } = await posix([terminal("t1", { pid, argv, status: { app: "codex", state: "done" } })]);
+    const original = fs.readFileSync;
+    const read = spyOn(fs, "readFileSync").mockImplementation(((...args: Parameters<typeof original>) => {
+      if (args[0] === `/proc/${pid}/stat`) return `${pid} (${argv[0]}) S 1256246 ${pid} ${pid} 34840 ${pid} ${"0 ".repeat(13)}123 0`;
+      if (args[0] === `/proc/${pid}/cmdline`) return argv.join("\0") + "\0";
+      return original(...args);
+    }) as typeof original);
+    try {
+      const info = await paneProcessInfo("t1", socket);
+      expect(info?.foreground_processes?.map(row => [row.pid, row.argv])).toEqual(found ? [[pid, argv]] : []);
+    } finally { read.mockRestore(); }
   });
 
   // hc 0.1.21 runs a template's `command:` as `sh -c "<line>"`: dash stays in front and the agent is its child (#4052)
@@ -2387,6 +2542,30 @@ describe("herdr-core adapter, Ovis's layout document", () => {
     await herdrRpc("tab.create", { workspace_id: "S", ...given }, socket);
     return runs[0]!;
   };
+
+  it.each(["workspace", "tab"])("rechecks the %s create after preparing the terminal environment", async kind => {
+    let current = true;
+    const { socket, cores } = await setup([labeled("t1")], documents().handlers, undefined, undefined, {
+      terminalEnv: async () => { current = false; return {}; },
+    });
+    const created = kind === "workspace" ? workspaceCreate({}, socket, () => current) : tabCreate({ workspaceId: "S" }, socket, () => current);
+    await expect(created).rejects.toMatchObject({ code: "cancelled" });
+    expect(cores.flatMap(core => core.calls.map(call => call.method))).not.toContain("terminal.run");
+  });
+
+  it.each(["close", "move"])("rechecks a %s after looking up the layout in hc", async operation => {
+    let current = true;
+    const { socket, cores } = await setup([], {
+      ...documents().handlers,
+      "terminal.list": () => {
+        current = false;
+        return { terminals: [labeled("t1"), labeled("t2", "elsewhere", "other")], hidden_finished: 0 };
+      },
+    });
+    const writing = operation === "close" ? tabClose("T", socket, () => current) : paneMoveToNewTab("t1", "elsewhere", null, socket, () => current);
+    await expect(writing).rejects.toMatchObject({ code: "cancelled" });
+    expect(cores.flatMap(core => core.calls.filter(call => ["terminal.kill", "terminal.rm", "terminal.label"].includes(call.method)))).toEqual([]);
+  });
 
   it("starts a new tab in the folder its caller gives, also when the space's first pane's folder is gone", async () => {
     expect((await tabRun("/nonexistent/removed-worktree", { cwd: "/nonexistent/given" }))["cwd"]).toBe("/nonexistent/given");
@@ -2804,6 +2983,151 @@ describe("another machine of the core, as its own PC (#2497)", () => {
     expect(cores[0]!.calls.filter((call) => call.method === "doc.get").map((call) => call.params["on"])).toEqual(["lab-id", "lab-id"]);
   });
 
+  const remoteShell = terminal("lab/t1", { pid: 41, argv: ["/bin/bash"], foreground: { pid: 41, name: "bash" } });
+  const nativeJob = "43 41 43 41 43 pts/2 codex";
+  const startBudgetMs = 10_000;
+  const listing = (rows: string) => ` 41 1 41 41 43 pts/2 bash\n ${rows}\n`;
+  const ran = (text: string) => ({ code: 0, timed_out: false, truncated: false, stdout: Buffer.from(text).toString("base64"), stderr: "" });
+
+  for (const [job, rows, app, nativePid, change] of [
+    ["native Codex", nativeJob, "codex", 43],
+    ["Codex below npm before a status report", "43 41 43 41 43 pts/2 node\n44 43 43 41 43 pts/2 codex-x86_64-un", null, 44],
+    ["another program with stale Codex status", "43 41 43 41 43 pts/2 vim", "codex", null],
+    ["Codex in the background", "43 41 43 41 43 pts/2 node\n44 43 44 41 43 pts/2 codex", "codex", null],
+    ["a different terminal", "43 41 43 41 43 pts/3 codex", "codex", null],
+    ["a different session", "43 41 43 51 43 pts/2 codex", "codex", null],
+    ["a conflicting status report", nativeJob, "claude", null],
+    ["a cut-off process listing", nativeJob, "codex", null, "truncated"],
+    ["a shell script named codex", nativeJob, null, null, "shim"],
+    ["bash back in front with stale status", nativeJob, "codex", null, "bash"],
+    ["a new terminal process", nativeJob, "codex", null, "replaced"],
+    ["a late process listing", nativeJob, "codex", null, "late"],
+  ] as const) it(`checks the remote shell when hc omits the foreground (#6566): ${job}`, async () => {
+    let probed = false;
+    let reads = 0;
+    const { socket, cores } = await setup([remoteShell], {
+      "terminal.get": () => {
+        if (!cores[0]!.typed.length) return remoteShell;
+        const hidden = { ...remoteShell, foreground: null, status: app && { app, state: "idle" } };
+        if (++reads > 1 && app === "claude") setSystemTime(new Date(Date.now() + startBudgetMs));
+        if (probed && change === "bash") return { ...remoteShell, status: hidden.status };
+        if (probed && change === "replaced") return { ...hidden, pid: 51 };
+        return hidden;
+      },
+      "machine.exec": ({ argv }) => {
+        if (Array.isArray(argv) && argv[0] === "/usr/bin/head") return ran(change === "shim" ? "/bin/sh\0" : "/opt/bin/codex\0");
+        if (probed || change === "late") setSystemTime(new Date(Date.now() + startBudgetMs + 1));
+        probed = true;
+        return { ...ran(listing(rows)), truncated: change === "truncated" };
+      },
+    }, undefined, "lab", { platform: "darwin" });
+    cleanups.push(() => { setSystemTime(); });
+    const start = agentStart({ name: "codex-1", kind: "codex", paneId: "t1" }, socket);
+    if (nativePid !== null) {
+      expect(await start).toMatchObject({ type: "agent_started", pane_id: "t1" });
+      expect(cores[0]!.calls.filter((call) => call.method === "machine.exec").map((call) => call.params)).toEqual([
+        { on: "lab-id", argv: ["/usr/bin/ps", "--sid", "41", "-o", "pid=,ppid=,pgid=,sid=,tpgid=,tty=,comm="], timeout: 1 },
+        { on: "lab-id", argv: ["/usr/bin/head", "-z", "-n", "1", `/proc/${nativePid}/cmdline`], timeout: 1 },
+      ]);
+    } else await expect(start).rejects.toMatchObject({ code: "agent_start_failed" });
+    expect(cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'codex'\r");
+  });
+
+  for (const action of ["steer", "resend", "steer without a requester"] as const) it(`holds the first message when Codex exits and hc still reports idle without a foreground (#6566) · ${action}`, async () => {
+    const stale = { ...remoteShell, foreground: null, status: { app: "codex", state: "idle" } };
+    let exited = false;
+    const { socket, cores } = await setup([remoteShell], {
+      "terminal.get": () => cores[0]!.typed.length ? stale : remoteShell,
+      "terminal.list": () => ({ terminals: [stale], hidden_finished: 0 }),
+      "terminal.read": () => ({ text: "bash-5.2$ ", complete: true }),
+      "machine.exec": ({ argv }) => {
+        if (!Array.isArray(argv)) throw new Error("expected a program");
+        if (argv[0] === "/usr/bin/ps") return ran(exited ? "41 1 41 41 41 pts/2 bash\n" : listing(nativeJob));
+        if (argv[0] !== "/usr/bin/head" || exited) return { ...ran(""), code: 1 };
+        exited = true;
+        return ran("/opt/bin/codex\0");
+      },
+    }, undefined, "lab", { platform: "linux" });
+    const previous = process.env["HERDR_SOCKET"];
+    process.env["HERDR_SOCKET"] = socket;
+    cleanups.push(() => { if (previous === undefined) delete process.env["HERDR_SOCKET"]; else process.env["HERDR_SOCKET"] = previous; });
+    const frames: unknown[] = [];
+    const submitted: string[] = [];
+    const page: Client = { data: connectionData({ deviceId: undefined, readOnly: false }), readyState: 1, getBufferedAmount: () => 0, send: (data) => { frames.push(JSON.parse(data)); return 1; }, close() {} };
+    let tail: Promise<unknown> = Promise.resolve();
+    const serialize = <T,>(_pane: string, task: () => T | Promise<T>) => {
+      const next = tail.then(task);
+      tail = next;
+      return next;
+    };
+    const delivery = createPendingDelivery({
+      options: {}, clients: new Set([page]), attachments: new Map(), serialize, lastTyped: new Map(),
+      sight: () => ({ origin: null, pty: null, claim: null, write: () => { throw new Error("unexpected direct write"); },
+        facts: () => ({ attached: true, origin: true, sameAttachment: true, samePty: true, sameClaim: true, claimed: true, member: true,
+          ready: true, held: false, currentHeld: false, mirror: false, cols: 100 }) }),
+      submitText: async (_pane, text) => { submitted.push(text); }, authorizeSocket: () => {},
+      clientSnapshot: () => sessionSnapshot(socket), omo: { sessionOf: () => null },
+      SUBMIT_DEADLINE_MS: 45_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
+    });
+    const ask = delivery.askFirstMessage(action === "steer without a requester" ? null : page.data.connectionId);
+    ask.at("t1");
+    expect(await agentStart({ name: "codex-1", kind: "codex", paneId: "t1" }, socket)).toMatchObject({ type: "agent_started" });
+    expect(exited).toBe(true);
+    const first = await delivery.queueFirstMessage("t1", "first words", "codex", ask);
+    await serialize("t1", () => {});
+    page.data.attached.set("t1", { keepSize: false });
+    delivery.pending.status("t1", "idle");
+    delivery.drainPending("t1");
+    await serialize("t1", () => {});
+    expect(cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'codex'\r");
+    expect(first).toMatchObject({ state: "held", error: { code: action === "steer without a requester" ? "first_message_unattended" : "first_message_unverified" } });
+    if (action === "resend") {
+      await delivery.pendingFrames.submit(page, { type: "submit", id: 10, pane_id: "t1", text: first.text, payload: first.text, delivery: "immediate", resend_id: first.id });
+    } else {
+      await delivery.pendingFrames["pending-action"](page, { type: "pending-action", id: 10, pane_id: "t1", pending_id: first.id, action: "steer" });
+    }
+    expect(cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'codex'\r");
+    expect(submitted).toEqual([]);
+    expect(frames).toContainEqual(expect.objectContaining({ type: action === "resend" ? "submit-result" : "pending-result", id: 10, ok: false, code: "first_message_unverified" }));
+    expect(cores[0]!.automatic).toEqual([]);
+    expect(cores[0]!.calls.filter(({ method }) => method === "terminal.keys")).toEqual([]);
+    expect(delivery.pending.list(FIRST_MESSAGE_OWNER, "t1")).toMatchObject([{ id: first.id, text: "first words", state: "held" }]);
+    await delivery.pendingFrames["pending-action"](page, { type: "pending-action", id: 1, pane_id: "t1", pending_id: first.id, action: "discard", ...(action === "resend" ? {} : { withdrawal_only: true }) });
+    expect(delivery.pending.outcome(FIRST_MESSAGE_OWNER, "t1", first.id)).toBe("discarded");
+    if (action === "steer") {
+      await delivery.pendingFrames.submit(page, { type: "submit", id: 11, pane_id: "t1", text: first.text, payload: first.text, delivery: "immediate" });
+      expect(submitted).toEqual([first.text]);
+    }
+  });
+
+  it("stops waiting for remote Codex at the start deadline without dropping hc (#6566)", async () => {
+    const arrived = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<unknown>();
+    const { socket, cores } = await setup([remoteShell], {
+      "terminal.get": () => {
+        if (!cores[0]!.typed.length) return remoteShell;
+        jest.advanceTimersByTime(startBudgetMs - 500);
+        return { ...remoteShell, foreground: null };
+      },
+      "machine.exec": () => { arrived.resolve(); return reply.promise; },
+    }, undefined, "lab");
+    jest.useFakeTimers();
+    try {
+      const start = agentStart({ name: "codex-1", kind: "codex", paneId: "t1", timeoutMs: 30_000 }, socket).catch((error: unknown) => error);
+      await arrived.promise;
+      const core = cores[0]!;
+      const probe = core.calls.find((call) => call.method === "machine.exec")!;
+      jest.advanceTimersByTime(500);
+      const cancelled = core.calls.filter((call) => call.method === "$/cancelRequest");
+      reply.resolve(ran(listing(nativeJob)));
+      expect(await start).toMatchObject({ code: "agent_start_failed" });
+      expect(cancelled.map((call) => call.params)).toEqual([{ id: probe.id }]);
+      expect(core.killed).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("nests a linked worktree's workspace under its repository by git run on that machine, not on this disk", async () => {
     const asked: string[][] = [];
     const answer = (stdout: string) => ({ code: 0, timed_out: false, stdout: Buffer.from(stdout).toString("base64"), stderr: "" });
@@ -2895,6 +3219,19 @@ describe("another machine of the core, as its own PC (#2497)", () => {
     expect(started["on"]).toBe("lab-id");
   });
 
+  it("rechecks a card after looking up the machine for a named key", async () => {
+    let current = true;
+    const { socket, cores } = await setup(listed(), {
+      "machine.list": () => {
+        current = false;
+        return { machines: [{ name: "lab", id: "lab-id", host: "lab", state: "connected", target: "lab", version: "0.1.17" }] };
+      },
+    }, undefined, "lab");
+    const key = paneSendKeys("t1", ["down"], socket, () => true, async () => current, true, inputLedger.handOff("t1", ovisWriter("card")));
+    await expect(key).rejects.toMatchObject({ code: "cancelled" });
+    expect(cores.flatMap(core => core.calls).some(call => call.method === "terminal.keys")).toBe(false);
+  });
+
   it("reaches no other machine that took its name after a rename", async () => {
     // lab was renamed, and vps took the name lab: its id is not lab's
     const { socket, cores } = await setup(listed(), { "machine.list": () => ({ machines: [{ name: "lab", id: "vps-id", host: "vps", state: "connected", target: "vps", version: "0.1.17" }] }) }, undefined, "lab");
@@ -2906,7 +3243,7 @@ describe("another machine of the core, as its own PC (#2497)", () => {
 
   it("tells no process of that machine, and opens no checkout here", async () => {
     const { socket, cores } = await setup(listed(), {}, undefined, "lab");
-    expect(await paneProcessInfo("t1", socket)).toEqual({ pane_id: "t1", shell_pid: null, foreground_process_group_id: null, foreground_processes: [] });
+    expect(await paneProcessInfo("t1", socket)).toEqual({ pane_id: "t1", other_machine: true, shell_pid: null, foreground_process_group_id: null, foreground_processes: [] });
     expect(cores).toEqual([]);
     expect((await ping(socket)).layout?.worktrees).toBe(false);
     expect(cores[0]!.calls.filter((call) => call.method === "terminal.get")).toEqual([]);
@@ -3038,8 +3375,8 @@ describe("reads of the core at once", () => {
     const call = wire.call.bind(wire);
     let snapshots = 0;
     const third = Promise.withResolvers<void>();
-    spyOn(wire, "call").mockImplementation((method, params) => {
-      const answer = call(method, params);
+    spyOn(wire, "call").mockImplementation((method, params, handOff) => {
+      const answer = call(method, params, handOff);
       if (method === "session.snapshot" && ++snapshots === 3) third.resolve();
       return answer;
     });
@@ -3221,5 +3558,322 @@ describe("herdr-core adapter, the input ledger's hand-over", () => {
     const start = inputLedger.mark("t1");
     await agentStart({ name: "claude-1", kind: "claude", paneId: "t1" }, socket, inputLedger.handOff("t1", ovisWriter("agent")));
     expect(kind(readNow(start))).toBe("foreign");
+  });
+});
+
+describe("herdr-core adapter, the typing lease's write gate", () => {
+  /** A viewer holding t1's lease, and the revokes it is told: its ack withheld until the test sends it. */
+  const holding = () => {
+    const revoked = Promise.withResolvers<number>();
+    let seq = 0;
+    ask("holder", (frame) => {
+      if (frame.type === "lease-grant") seq = frame.seq;
+      if (frame.type === "lease-revoke") revoked.resolve(frame.seq);
+    });
+    return { revoked: revoked.promise, ack: () => typingLeases.ack("t1", "holder", seq) };
+  };
+  /** Asks t1's lease for `connection`, keeping each grant so the test's end gives it back, the holder's own word. */
+  const granted: { connection: string; seq: number }[] = [];
+  const ask = (connection: string, tell: (frame: LeaseServerFrame) => void) => typingLeases.request("t1", connection, (frame) => {
+    if (frame.type === "lease-grant") granted.push({ connection, seq: frame.seq });
+    tell(frame);
+  });
+  const herdrSocket = process.env["HERDR_SOCKET"];
+  afterEach(() => {
+    for (const { connection, seq } of granted.splice(0)) typingLeases.release("t1", connection, seq);
+    typingLeases.fresh("t1");
+    if (herdrSocket === undefined) delete process.env["HERDR_SOCKET"]; else process.env["HERDR_SOCKET"] = herdrSocket;
+  });
+  /** The adapter as the server's own writers reach it: the ledger's sendText and sendKeys, through herdr's client to HERDR_SOCKET. */
+  const served = async (...args: Parameters<typeof setup>) => {
+    const core = await setup(...args);
+    process.env["HERDR_SOCKET"] = core.socket;
+    return core;
+  };
+  const keysSent = (cores: { calls: { method: string }[] }[]) => cores.flatMap((core) => core.calls).filter((call) => call.method === "terminal.keys").length;
+
+  it("types no foreign byte into hc before the holder acks, then types it once, through the ledger's own sendText (#10)", async () => {
+    const { cores } = await served([terminal("t1")]);
+    const lease = holding();
+    const sending = inputController.sendText(ovisWriter("http"), "t1", "x");
+    await lease.revoked;
+    expect(cores.flatMap((core) => core.typed)).toEqual([]);
+    expect(cores.flatMap((core) => core.calls).some((call) => call.method === "terminal.attach")).toBe(false);
+    lease.ack();
+    await sending;
+    expect(cores[0]!.typed.map((write) => write.text)).toEqual(["x"]);
+  });
+
+  it("hands hc no named key before the holder acks and exactly one after, through the ledger's own sendKeys (#10)", async () => {
+    const { cores } = await served([terminal("t1")]);
+    const lease = holding();
+    const pressing = inputController.sendKeys(ovisWriter("card"), "t1", ["Escape"]);
+    await lease.revoked;
+    expect(keysSent(cores)).toBe(0);
+    lease.ack();
+    await pressing;
+    expect(keysSent(cores)).toBe(1);
+  });
+
+  it("grants no other connection while the holder's own typing waits for hc's attach, and types it once that opens (#1)", async () => {
+    const asked = Promise.withResolvers<void>();
+    const opened = Promise.withResolvers<void>();
+    const { cores } = await served([terminal("t1")], {
+      "terminal.attach": () => { asked.resolve(); return opened.promise.then(() => ({ channel: cores.at(-1)!.channel(), terminal: terminal("t1") })); },
+    });
+    let seq = 0;
+    ask("holder", (frame) => { if (frame.type === "lease-grant") seq = frame.seq; });
+    const typing = inputController.sendText(typingOf("holder"), "t1", "own");
+    await asked.promise;
+    typingLeases.release("t1", "holder", seq);
+    const told: string[] = [];
+    ask("other", (frame) => told.push(frame.type));
+    expect(told).toEqual(["lease-end"]);
+    opened.resolve();
+    await typing;
+    expect(cores[0]!.typed.map((write) => write.text)).toEqual(["own"]);
+    ask("other", (frame) => told.push(frame.type));
+    expect(told).toEqual(["lease-end", "lease-grant"]);
+  });
+
+  for (const run of ["typed", "named"] as const) {
+    it(`hands no ${run} key of a card that went stale while the revoke was out, and says cancelled (#4)`, async () => {
+      const { socket, cores } = await setup([terminal("t1")]);
+      const lease = holding();
+      let live = true;
+      const keys = run === "typed" ? ["y"] : ["Escape"];
+      const pressing = paneSendKeys("t1", keys, socket, () => live, undefined, true, inputLedger.handOff("t1", ovisWriter("card")))
+        .then(() => null, (error: unknown) => (error instanceof HerdrError ? error.code : String(error)));
+      await lease.revoked;
+      live = false;
+      lease.ack();
+      expect(await pressing).toBe("cancelled");
+      expect([cores.flatMap((core) => core.typed), keysSent(cores)]).toEqual([[], 0]);
+    });
+  }
+
+  it.skipIf(process.platform !== "linux")("does not submit a Codex draft when the queue collapses during terminal.attach", async () => {
+    const home = mkdtempSync(join(tmpdir(), "ovis-hc-queue-"));
+    const id = "01a0c7a1-56d9-7e20-9f08-f7a2d973bc01";
+    mkdirSync(join(home, "sessions"));
+    const file = join(home, "sessions", `rollout-${id}.jsonl`);
+    const questions = [{ title: "Which split?", options: ["train", "test"] }];
+    writeFileSync(file, [
+      { type: "session_meta", payload: { id, cwd: home, source: "cli" } },
+      { type: "response_item", payload: { type: "function_call", name: "request_user_input_async", call_id: "split", arguments: JSON.stringify({ questions }) } },
+    ].map(row => JSON.stringify(row)).join("\n") + "\n");
+    const fd = openSync(file, "r");
+    cleanups.push(() => { closeSync(fd); rmSync(home, { recursive: true, force: true }); });
+    const record = terminal("t1", { cwd: home, status: { app: "codex", state: "working" },
+      foreground: { pid: process.pid, name: "codex", argv: ["codex"], cwd: home } });
+    const collapsed = "• Queued follow-up inputs\n  ? 1 question · 8s\n    alt+↑ to answer\n› Ask Codex to do anything\n";
+    let text = collapsed;
+    let replaced = false;
+    const { cores } = await served([record], {
+      "terminal.read": () => ({ text, complete: true, how: "screen" }),
+      "terminal.keys": ({ keys }) => {
+        expect(keys).toEqual(["alt+up"]);
+        text = "• Queued follow-up inputs\n  Which split?\n  › 1. train\n    2. test\n    3. Other\n  enter submit   ctrl+] skip   alt+↓ main prompt\n";
+        return { turn: 1 };
+      },
+      "terminal.attach": () => {
+        text = collapsed.replace("Ask Codex to do anything", "unfinished personal draft");
+        replaced = true;
+        return { channel: cores.at(-1)!.channel(), terminal: record };
+      },
+    });
+    const url = new URL("http://localhost/api/pane/prompt?pane_id=t1");
+    const read = await handlePromptRequest(new Request(url), url, { codexHome: home });
+    const { prompt } = await read!.json() as { prompt: { question: string; id: string } };
+    expect(prompt?.question).toBe("Which split?");
+    const post = new URL("/api/pane/prompt/answer", url);
+    const body = JSON.stringify({ pane_id: "t1", prompt_id: prompt.id, option_index: 0 });
+    const reply = await handlePromptRequest(new Request(post, { method: "POST", body }), post, { codexHome: home });
+    expect(replaced).toBe(true);
+    expect(reply?.status).toBe(409);
+    expect(cores.flatMap(core => [...core.typed, ...core.automatic])).toEqual([]);
+  });
+
+  it.each(["enter", "text"])("drops a card's %s if hc opens the attach after the target changed", async kind => {
+    const attaching = Promise.withResolvers<void>();
+    const opened = Promise.withResolvers<void>();
+    const { cores } = await served([terminal("t1")], {
+      "terminal.attach": () => { attaching.resolve(); return opened.promise.then(() => ({ channel: cores.at(-1)!.channel(), terminal: terminal("t1") })); },
+    });
+    let thread = "a";
+    const options = { automatic: true, guard: () => true, confirm: async () => thread === "a" };
+    const writer = ovisWriter("card");
+    const before = inputLedger.mark("t1");
+    const sent = kind === "enter" ? inputController.sendKeys(writer, "t1", ["enter"], options)
+      : inputController.sendText(writer, "t1", "answer", options);
+    await attaching.promise;
+    thread = "b";
+    opened.resolve();
+    await expect(sent).rejects.toMatchObject({ code: "cancelled" });
+    expect(cores.flatMap(core => core.typed)).toEqual([]);
+    expect(inputLedger.mark("t1")).toBe(before);
+  });
+
+  it("writes nothing when a card changes during terminal.attach", async () => {
+    let current = true;
+    const { cores } = await served([terminal("t1")], {
+      "terminal.attach": () => {
+        current = false;
+        return { channel: cores.at(-1)!.channel(), terminal: terminal("t1") };
+      },
+    });
+    const sending = inputController.sendText(ovisWriter("card"), "t1", "y", { confirm: async () => current });
+    await expect(sending).rejects.toMatchObject({ code: "cancelled" });
+    expect(current).toBe(false);
+    expect(cores.flatMap(core => core.typed)).toEqual([]);
+  });
+
+  it("asks a card's confirmation again after the revoke: one refused then types nothing (#4)", async () => {
+    const { socket, cores } = await setup([terminal("t1")]);
+    const lease = holding();
+    let answers = 0;
+    const confirm = async () => ++answers === 1;
+    const sending = paneSendText("t1", "2", socket, undefined, confirm, true, inputLedger.handOff("t1", ovisWriter("card")))
+      .then(() => null, (error: unknown) => (error instanceof HerdrError ? error.code : String(error)));
+    await lease.revoked;
+    lease.ack();
+    expect(await sending).toBe("cancelled");
+    expect([answers, cores.flatMap((core) => core.typed)]).toEqual([2, []]);
+  });
+
+  it("grants no lease on a pane whose named key hc was given and the line then lost, until its attach is fresh (#3)", async () => {
+    const pressed = Promise.withResolvers<void>();
+    const { socket, cores } = await setup([terminal("t1")], { "terminal.keys": () => { pressed.resolve(); return new Promise(() => {}); } });
+    const pressing = paneSendKeys("t1", ["Escape"], socket, undefined, undefined, undefined, inputLedger.handOff("t1", ovisWriter("card")))
+      .then(() => null, () => "lost");
+    await pressed.promise;
+    cores[0]!.kill();
+    expect(await pressing).toBe("lost");
+    const told: string[] = [];
+    ask("other", (frame) => told.push(frame.type));
+    expect(told).toEqual(["lease-end"]);
+    typingLeases.fresh("t1");
+    ask("other", (frame) => told.push(frame.type));
+    expect(told).toEqual(["lease-end", "lease-grant"]);
+  });
+
+  it("hands hc no prompt before the holder acks", async () => {
+    const { socket, cores } = await setup([terminal("t1", { status: { app: "claude", state: "idle" } })], { "terminal.send": () => ({ turn: 1 }) });
+    const lease = holding();
+    const prompt = agentPrompt("t1", "hello", socket, undefined, inputLedger.handOff("t1", ovisWriter("composer", "holder")));
+    await lease.revoked;
+    expect(cores[0]!.calls.filter((call) => call.method === "terminal.send")).toEqual([]);
+    lease.ack();
+    await prompt;
+    expect(cores[0]!.calls.filter((call) => call.method === "terminal.send")).toHaveLength(1);
+  });
+
+  it("keeps the gate through the runtime's own served registration: no named key before the ack, exactly one after (r3 #1)", async () => {
+    const { cores, hc } = await setup([terminal("t1")]);
+    const dir = mkdtempSync(join(tmpdir(), "ovis-forwarding-"));
+    const core = coreWire(hc);
+    const unserve = serveWire(join(dir, "herdr.sock"), forwarding(core.wire, () => {}));
+    cleanups.push(async () => { unserve(); await core.stop(); rmSync(dir, { recursive: true, force: true }); });
+    process.env["HERDR_SOCKET"] = join(dir, "herdr.sock");
+    const lease = holding();
+    const pressing = inputController.sendKeys(ovisWriter("http"), "t1", ["Escape"]);
+    await lease.revoked;
+    expect(keysSent(cores)).toBe(0);
+    lease.ack();
+    await pressing;
+    expect(keysSent(cores)).toBe(1);
+  });
+
+  it("reports no success, and leaves the pane uncertain, when the line to hc is lost after the typing and before hc took its close (r3 #4b)", async () => {
+    const { socket, cores, hc } = await setup([terminal("t1")]);
+    await hc.hello();
+    const line = cores.at(-1)!;
+    line.answerClose = false;
+    line.onTyped = () => line.kill();
+    const sending = paneSendText("t1", "x", socket, undefined, undefined, undefined, inputLedger.handOff("t1", ovisWriter("http")))
+      .then(() => "typed", () => "failed");
+    expect(await sending).toBe("failed");
+    expect(line.typed.map((write) => write.text)).toEqual(["x"]);
+    const told: string[] = [];
+    ask("other", (frame) => told.push(frame.type));
+    expect(told).toEqual(["lease-end"]);
+  });
+
+  it("returns cancellation after opening an attach even if hc never acknowledges the close", async () => {
+    let current = true;
+    const { socket, cores } = await setup([terminal("t1")], {
+      "terminal.attach": () => {
+        const core = cores.at(-1)!;
+        core.answerClose = false;
+        current = false;
+        return { channel: core.channel(), terminal: terminal("t1") };
+      },
+    });
+    await expect(paneSendText("t1", "x", socket, () => current, undefined, undefined, inputLedger.handOff("t1", ovisWriter("http"))))
+      .rejects.toMatchObject({ code: "cancelled" });
+    expect(cores.flatMap(core => core.typed)).toEqual([]);
+  });
+
+  it("fails a typing whose stream hc closed as the attach answered, typing and recording nothing (r4 M5)", async () => {
+    const { cores } = await served([terminal("t1")], {
+      "terminal.attach": () => {
+        const core = cores.at(-1)!;
+        const channel = core.channel();
+        // the answer and hc's CLOSE in one read: the stream is over before the writer resumes
+        core.replyTail = encodeFrame(channel, FRAME_CLOSE, JSON.stringify({ reason: "exited" }));
+        return { channel, terminal: terminal("t1") };
+      },
+    });
+    const before = inputLedger.mark("t1");
+    const typing = inputController.sendText(ovisWriter("http"), "t1", "x").then(() => "typed", () => "failed");
+    expect(await typing).toBe("failed");
+    expect(cores.flatMap((core) => core.typed)).toEqual([]);
+    expect(inputLedger.mark("t1")).toBe(before);
+    // nothing of unknown outcome either: the pane still takes a lease
+    const told: string[] = [];
+    ask("other", (frame) => told.push(frame.type));
+    expect(told).toEqual(["lease-grant"]);
+  });
+
+  it("lets the holder's own typing through at once, with no revoke", async () => {
+    const { socket, cores } = await setup([terminal("t1")]);
+    let revokes = 0;
+    ask("holder", (frame) => { if (frame.type === "lease-revoke") revokes++; });
+    await paneSendText("t1", "own", socket, undefined, undefined, undefined, inputLedger.handOff("t1", typingOf("holder")));
+    expect([cores[0]!.typed.map((write) => write.text), revokes]).toEqual([["own"], 0]);
+  });
+});
+
+describe("omoPanes process facts from terminal.list", () => {
+  it("reuses terminal.list foreground facts without calling terminal.get, and only asks terminal.get for sh -c jobs", async () => {
+    const home = mkdtempSync(join(tmpdir(), "ovis-omo-list-"));
+    const prevSocket = process.env["HERDR_SOCKET"];
+    try {
+      const listed = [
+        terminal("t1", { pid: 1001, cwd: home, foreground: { pid: 1001, name: "bash", argv: ["/bin/bash"], cwd: home } }),
+        terminal("t2", { pid: 1002, cwd: home, foreground: { pid: 1003, name: "node", argv: ["node", "/opt/omo-ai/bin/omo"], cwd: home } }),
+        terminal("t3", { pid: 1004, cwd: home, foreground: { pid: 1005, name: "sh", argv: ["/bin/sh", "-c", "sleep 1"], cwd: home } }),
+      ];
+      const { socket, cores } = await setup(listed, { "doc.get": () => ({ value: null, version: 1 }) });
+      process.env["HERDR_SOCKET"] = socket;
+      const snapshot = await sessionSnapshot(socket);
+      expect("process_infos" in snapshot).toBe(false);
+      for (const pane of snapshot.panes) expect("process_info" in pane).toBe(false);
+      const found = await omoPanes(snapshot.panes, home);
+      expect(found.has("t2")).toBe(true);
+      expect(found.has("t1")).toBe(false);
+      // t1 and t2 are answered directly from terminal.list; only t3 (`sh -c`) needs terminal.get + job inspection.
+      const gets = cores[0]!.calls.filter((call) => call.method === "terminal.get").map((call) => call.params["terminal"]);
+      expect(gets).toEqual(["t3"]);
+      // A pane cloned outside sessionSnapshot falls back to pane.process_info -> terminal.get.
+      const cloned = snapshot.panes.map((pane) => pane.pane_id === "t2" ? { ...pane } : pane);
+      expect((await omoPanes(cloned, home)).has("t2")).toBe(true);
+      const getsAfterClone = cores[0]!.calls.filter((call) => call.method === "terminal.get").map((call) => call.params["terminal"]);
+      expect(getsAfterClone).toEqual(["t3", "t2", "t3"]);
+    } finally {
+      if (prevSocket === undefined) delete process.env["HERDR_SOCKET"];
+      else process.env["HERDR_SOCKET"] = prevSocket;
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
