@@ -260,6 +260,22 @@ function installChromium(): string {
   return path;
 }
 
+export function needsShellBuild(scripts: readonly string[], root = repo): boolean {
+  const cache = new Map<string, FileImports>();
+  return scripts.some((script) => {
+    const { files } = importClosure(root, script, cache);
+    return [...files].some((file) => file.startsWith("scripts/") && (file === "scripts/pages-static.ts" || readFileSync(join(root, file), "utf8").includes("dist-shell")));
+  });
+}
+
+export function needsDemoBuild(scripts: readonly string[], root = repo): boolean {
+  const cache = new Map<string, FileImports>();
+  return scripts.some((script) => {
+    const { files } = importClosure(root, script, cache);
+    return files.has("scripts/demo-build.ts") || [...files].some((file) => file.startsWith("scripts/") && readFileSync(join(root, file), "utf8").includes("HERDR_DEMO_BUILD"));
+  });
+}
+
 export async function buildShell(command = [process.execPath, "run", "build:shell"], cwd = repo): Promise<void> {
   console.log("[setup] Building hosted shell...");
   const started = Date.now();
@@ -554,16 +570,21 @@ async function main(): Promise<void> {
   console.log(`Browser lane: ${scripts.length} scripts${shard ? ` (shard ${shard})` : ""}, ${workers} workers, logs in ${logDir}`);
 
   const chromePath = installChromium();
-  if (process.env.BROWSER_BUILD_SHELL === "1") await buildShell();
+  const shouldBuildShell = process.env.BROWSER_BUILD_SHELL === "1" && needsShellBuild(scripts);
   const givenDemo = givenDemoBuild(process.env);
-  const demoBuild = givenDemo ?? mkdtempSync(join(tmpdir(), "herdr-demo-parallel-"));
-  if (givenDemo === null) await buildDemo(demoBuild);
+  const shouldBuildDemo = givenDemo === null && needsDemoBuild(scripts);
+  const demoBuild = givenDemo ?? (shouldBuildDemo ? mkdtempSync(join(tmpdir(), "herdr-demo-parallel-")) : null);
   let client: Record<string, string>;
   try {
-    client = await prepareClient(scripts);
+    const [, , prepared] = await Promise.all([
+      shouldBuildShell ? buildShell() : Promise.resolve(),
+      shouldBuildDemo ? buildDemo(demoBuild!) : Promise.resolve(),
+      prepareClient(scripts),
+    ]);
+    client = prepared;
   } catch (error) {
     // what this run made goes with it; a demo build the caller named stays
-    if (givenDemo === null) rmSync(demoBuild, { recursive: true, force: true });
+    if (shouldBuildDemo && demoBuild !== null) rmSync(demoBuild, { recursive: true, force: true });
     throw error;
   }
 
@@ -608,7 +629,7 @@ async function main(): Promise<void> {
       const log = join(logDir, `${scriptName}.log`);
       const env = {
         CHROME_PATH: chromePath,
-        HERDR_DEMO_BUILD: demoBuild,
+        ...(demoBuild !== null ? { HERDR_DEMO_BUILD: demoBuild } : {}),
         ...client,
         UI_EVIDENCE_DIR: shouldDisableEvidence ? "" : (evidenceDir ?? ""),
         CHECK_BROWSER_EVIDENCE_DIR: evidenceDir ?? "",
@@ -652,7 +673,7 @@ async function main(): Promise<void> {
 
   await Promise.all(Array.from({ length: workers }, (_, i) => work(i)));
 
-  if (givenDemo === null) rmSync(demoBuild, { recursive: true, force: true });
+  if (shouldBuildDemo && demoBuild !== null) rmSync(demoBuild, { recursive: true, force: true });
 
   console.log("\n" + "=".repeat(80));
   console.log("Browser script summary");
