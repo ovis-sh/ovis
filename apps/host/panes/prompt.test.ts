@@ -3905,6 +3905,40 @@ describe("pi's dialogs", () => {
     expect(parseInteractivePrompt("pi", select.replace("0.0%/215k (auto)", "12.3%/215k (auto)"))!.id).toBe(parseInteractivePrompt("pi", select)!.id);
   });
 
+  test.skipIf(process.platform === "win32")("reads a pi select over OmO's usage and team status rows", () => {
+    const dialog = piScreen(" Allow upload?\n\n → Yes\n   No\n ↑↓ navigate  enter select  esc/ctrl+c cancel");
+    const team = "TPS 129.5 tok/s. Cache hit 96.8%, 615.2s\nteam:abc123:omo-\n";
+    const compact = dialog.replace(FOOTER, "\n~/project • 7.8K/200K (3.9%) (auto) ...\n");
+    for (const screen of [dialog, compact]) {
+      const prompt = parseInteractivePrompt("pi", screen + team);
+      expect(prompt?.kind).toBe("approval");
+      expect(prompt?.fallback).toBeUndefined();
+      expect(labels(prompt)).toEqual(["Yes", "No"]);
+      for (const output of ["later output", "usage: git [--help]", "branch: command not found", "team: stopped", "team: build failed", "context: file missing", "worktree: unknown option"]) {
+        expect(parseInteractivePrompt("pi", screen + team + output + "\n")).toBeNull();
+      }
+      expect(parseInteractivePrompt("pi", screen + team.replace("team:abc123:omo-", "❯ next"))).toBeNull();
+    }
+    expect(parseInteractivePrompt("pi", dialog.replace("/tmp/app\n", "") + team)).toBeNull();
+    expect(parseInteractivePrompt("pi", dialog + "later output\nteam:abc123:omo-\n")).toBeNull();
+  });
+
+  test.skipIf(process.platform === "win32")("accepts up to four labeled pi status rows without reviving a buried dialog", () => {
+    const dialog = piScreen(" Allow upload?\n\n → Yes\n   No\n ↑↓ navigate  enter select  esc/ctrl+c cancel");
+    const status = ["worktree: main", "usage: 12%", "branch: dev", "context: 42%"];
+    for (const count of [2, 3, 4]) {
+      const screen = dialog + status.slice(0, count).join("\n");
+      const prompt = parseInteractivePrompt("pi", screen);
+      expect(prompt?.kind).toBe("approval");
+      expect(prompt?.fallback).toBeUndefined();
+      expect(labels(prompt)).toEqual(["Yes", "No"]);
+      expect(parseInteractivePrompt("pi", screen + "\nMore output")).toBeNull();
+    }
+    expect(parseInteractivePrompt("pi", dialog + status.join("\n") + "\nusage: 20%")).toBeNull();
+    expect(parseInteractivePrompt("pi", dialog + "worktree: main\n> next\nusage: 12%")).toBeNull();
+    expect(parseInteractivePrompt("pi", dialog + "worktree: main\nError: command failed")).toBeNull();
+  });
+
   test("reads a select, confirm and input over an extension's status line in pi's footer", () => {
     for (const stats of ["0.0%/215k (auto)", "$0.000 (sub) 0.0%/215k (auto)", "$0.000 0.0%/215k (auto)"]) {
       const withStatus = (screen: string) => `${screen.replace("0.0%/215k (auto)", stats)}worktree: main · usage 12%\n`;
