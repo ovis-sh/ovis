@@ -39,8 +39,32 @@ function frame(screen: string) {
     if (wide && HERMES_RULE_RE.test(top) && top !== bottom) return null;
   }
   const model = tui ? null : bar.split(/ [·│] /u, 1)[0];
-  const key = JSON.stringify([rows.length, at, modern, width, working ? null : top, bottom, model, prompt]);
-  return { key, row: rows[at]!, marker, tui, top: rows[at - 1]!, bar: rows[status] ?? "", bottom: wide ? rows[at + 1]! : null };
+  const key = JSON.stringify([rows.length - at, modern, width, working ? null : top, bottom, model, prompt]);
+  const history = lines.slice(0, at - (modern || tui ? 1 : 2));
+  return { key, width, history, row: rows[at]!, marker, tui, top: rows[at - 1]!, bar: rows[status] ?? "", bottom: wide ? rows[at + 1]! : null };
+}
+
+type InputFrame = NonNullable<ReturnType<typeof frame>>;
+
+// hc joins soft wraps in terminal.read but keeps physical rows in the ANSI paint. A difference
+// in height must be explained by the same text wrapping at the edge, entirely above the frame.
+function sameHeight(text: InputFrame, paint: InputFrame): boolean {
+  if (text.history.length === paint.history.length) return true;
+  let at = 0;
+  for (const line of text.history) {
+    let start = 0;
+    for (;;) {
+      const row = paint.history[at++];
+      if (row === undefined || !line.startsWith(row, start)) return false;
+      start += row.length;
+      if (start === line.length) break;
+      // paintedScreen trims uncolored trailing spaces. The joined text must still have them.
+      const spaces = paint.width - Bun.stringWidth(row);
+      if (spaces < 0 || !line.startsWith(" ".repeat(spaces), start)) return false;
+      start += spaces;
+    }
+  }
+  return at === paint.history.length;
 }
 
 function painted(row: string) {
@@ -85,7 +109,7 @@ function coloredStart(row: string): boolean {
   return painted(row)?.[0]?.foreground === true;
 }
 
-function styledHint(input: NonNullable<ReturnType<typeof frame>>): boolean {
+function styledHint(input: InputFrame): boolean {
   if (!coloredStart(input.top) || (input.bottom !== null && !coloredStart(input.bottom))) return false;
   if (!input.tui && !coloredStart(input.bar)) return false;
   let ownMark = false;
@@ -110,7 +134,11 @@ export function hermesInputDraft(before: string, colors: string | null, confirme
   if (colors === null || confirmed === null) return true;
   const first = frame(colors);
   const last = frame(confirmed);
-  return !first || !last || first.key !== last.key || first.row !== last.row
-    || frame(before)?.key !== first.key || frame(live)?.key !== first.key
+  const start = frame(before);
+  const end = frame(live);
+  return !first || !last || !start || !end || first.key !== last.key || first.row !== last.row
+    || start.key !== first.key || end.key !== first.key
+    || first.history.length !== last.history.length || start.history.length !== end.history.length
+    || !sameHeight(start, first) || !sameHeight(end, last)
     || !styledHint(first) || !styledHint(last);
 }
