@@ -1,6 +1,29 @@
 # Fork boundaries
 
-This fork is `ricardofelixb/ovis`. Its upstream moved from `devswha/ovis` to `ovis-sh/ovis` and is now merged through `4887660233809744f3e4dc4c7e243274c3a72cd1`. The starting-file inventory and older verification entries below describe earlier syncs and use paths from those revisions.
+This fork is `ricardofelixb/ovis`. Its upstream moved from `devswha/ovis` to `ovis-sh/ovis` and is now merged through `4f18b019a99bcbc5822282aaaff1f06cf7f20871`. The starting-file inventory and older verification entries below describe earlier syncs and use paths from those revisions.
+
+## Upstream sync to 4f18b019a
+
+| Conflict | Resolution |
+| --- | --- |
+| `apps/host/core/input.ts` | Keep fallback Escape settling after the input ledger records acceptance. |
+| `apps/host/core/status.ts` | Add owning-runtime sessions to the status hub and retain the fork options and inbox hooks. |
+| `apps/host/routes/dispatch.ts` | Move fork voice admission to `request-admission.ts`, keep Screen behind admission and keep fork dispatch registration. |
+| `apps/host/routes/machine-api.ts`, `apps/host/routes/machine-api.test.ts` | Keep device Open, Omarchy and background updates and their tests with upstream's machine permissions. Pass device extras from `machine-routes.ts` to the event feed and terminal socket. Keep Pi voice and worktree PR paths in `apps/host/services/machines/machine-routing.ts` and private PR reads in `apps/host/services/access/permission-manager.ts`. |
+| `apps/host/routes/pane-routes.ts` | Keep conversation deltas alongside actions on the pane's owning runtime. |
+| `apps/host/routes/workspace-routes.ts` | Use upstream workspace ownership and split conflicts while retaining fork PR hooks. |
+| `apps/web/src/App.tsx` | Keep Screen, hidden selection and Pi pets alongside address-based roster and activity subscriptions. |
+| `apps/web/src/AppHeader.tsx` | Keep fork faces and Screen crumbs alongside upstream's selected pane summary. |
+| `apps/web/src/components/AgentSidebar.tsx` | Keep helpers, office faces and speaker state in upstream's memoized rows. |
+| `apps/web/src/components/ChatView.tsx` | Keep fork motion and footer handoff. Use upstream's indication of the last OpenCode session the pane reported. |
+| `apps/web/src/components/MachineSidebar.tsx` | Keep Computer, Hidden and Places slots alongside upstream's separate collapsed rail. |
+| `apps/web/src/components/Sidebar.tsx`, `apps/web/src/components/TabStrip.tsx` | Keep the fork agent tree, grouped tabs and marks while subscribing by pane address. |
+| `apps/web/src/lib/api.ts` | Reuse SDK requests and errors, retain fork byte accounting and waiting-clock samples. |
+| `apps/web/src/lib/machineContext.tsx` | Keep the device event fields alongside SDK-backed subscriptions. |
+| `apps/web/src/lib/useAppActions.ts` | Wait for the pane to appear after upstream's tab creation and missing-folder fallback. |
+| `apps/web/src/lib/useMachineRoster.ts` | Keep the full roster for selection and pets and project hidden panes out of normal views, including live reads through `apps/web/src/lib/rosterStore.ts`. |
+
+`527b5b99f` replaces the duplicate browser HTTP wrapper and `0f0fdf8f8` replaces the fork's OpenCode last-session notice. No other fork feature was retired. Bun regenerated the root lockfile starting from upstream's copy.
 
 ## Upstream sync to 488766023
 

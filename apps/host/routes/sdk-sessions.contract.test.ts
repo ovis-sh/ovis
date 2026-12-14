@@ -1,9 +1,12 @@
+import { CLAUDE_RECORDER } from "../../../scripts/claude-recorder.ts";
 import { expect, it, spyOn } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createNativeClient, type NativeClient } from "../../../packages/sdk/core.ts";
+import { sessionBinding } from "../../../packages/protocol/live-session.ts";
+import type { ClientMessage, ServerMessage, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
+import { createHttpTransport, createNativeClient, type NativeClient } from "../../../packages/sdk/core.ts";
 import { closeTestWorkspaces } from "../../../scripts/test-herdr.ts";
 import * as herdr from "../herdr/client.ts";
 import { createServer } from "../index.ts";
@@ -17,21 +20,25 @@ const PANE_WRITES = ["pane.send_text", "pane.send_keys", "agent.prompt", "tab.cr
 
 /** A stand-in Claude: a program named claude in front of the pane, as herdr's agent.prompt and the agent-only check ask. */
 const AGENT = `
+const fs = require("node:fs");
+${CLAUDE_RECORDER}
+if (process.argv[3] === "verified") recordClaudeSession();
 process.stdin.setRawMode(true);
 process.stdin.resume();
-process.stdout.write("\\u001b[?2004h", () => require("node:fs").writeFileSync(process.argv[2], ""));
+process.stdout.write("\\u001b[?2004h", () => fs.writeFileSync(process.argv[2], ""));
 `;
 
-async function claudePane(client: NativeClient, dir: string): Promise<{ workspace: string; paneId: string }> {
+async function claudePane(client: NativeClient, dir: string, register: (id: string) => void, verified = false): Promise<{ workspace: string; paneId: string }> {
   copyFileSync(process.execPath, join(dir, "claude"));
   chmodSync(join(dir, "claude"), 0o755);
   writeFileSync(join(dir, "agent.js"), AGENT);
   const created = await client.workspaces.create({ cwd: dir, label: "ovis-test-native-sdk-agent" });
+  register(created.workspace_id);
   const started = join(dir, "agent-started");
   const running = deferred<void>();
   const watcher = watch(dir, () => { if (existsSync(started)) running.resolve(); });
   try {
-    await herdr.herdrRpc("pane.send_text", { pane_id: created.pane_id, text: `exec '${join(dir, "claude")}' '${join(dir, "agent.js")}' '${started}'\n` });
+    await herdr.herdrRpc("pane.send_text", { pane_id: created.pane_id, text: `exec env CLAUDE_CONFIG_DIR='${dir}' '${join(dir, "claude")}' '${join(dir, "agent.js")}' '${started}' ${verified ? "verified" : "unverified"}\n` });
     if (!existsSync(started)) await bounded(running.promise, 10_000, "the stand-in Claude started");
   } finally {
     watcher.close();
@@ -67,6 +74,67 @@ it("native SDK sessions use the live pane and withhold a chat submit from a shel
   }
 }, 30_000);
 
+it("observes one pane and rejects a mismatched target without falling back to terminal input", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ovis-native-target-"));
+  const token = crypto.randomUUID();
+  const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token, machines: false, tailscaleOwner: null });
+  let workspace: string | undefined;
+  try {
+    await app.statusReady;
+    const client = createNativeClient({ url: `http://127.0.0.1:${app.port}`, token });
+    const agent = await claudePane(client, stateDir, id => { workspace = id; });
+    const live = client.sessions.get(agent.paneId);
+    let sequence = Date.now() * 1000;
+    const report = (id: string) => herdr.herdrRpc("pane.report_agent_session", {
+      pane_id: live.paneId, source: "herdr:claude", agent: "claude", agent_session_id: id, seq: ++sequence, session_start_source: "resume",
+    });
+    await report(crypto.randomUUID());
+    const transport = createHttpTransport({ url: `http://127.0.0.1:${app.port}`, token });
+    const target = async () => {
+      const response = await transport.fetch("/api/session/passive");
+      const { snapshot } = await response.json() as { snapshot: SessionSnapshot };
+      const pane = snapshot.panes.find(row => row.pane_id === live.paneId);
+      const binding = pane && sessionBinding(pane, snapshot.herdr_lifetime);
+      if (!binding) throw new Error("The selected agent has no confirmed identity");
+      return binding;
+    };
+    const selected = await target();
+    await report(crypto.randomUUID());
+    const latest = await target();
+    expect(latest).not.toBe(selected);
+
+    const socket = transport.openSocket("/ws");
+    const send = (frame: ClientMessage) => socket.send(JSON.stringify(frame));
+    const offered = deferred<readonly string[]>(), ready = deferred<void>();
+    const receipts = [deferred<ServerMessage>(), deferred<ServerMessage>()];
+    socket.onmessage = event => {
+      const frame = JSON.parse(String(event.data)) as ServerMessage;
+      if (frame.type === "snapshot" || frame.type === "features") offered.resolve(frame.features ?? []);
+      if (frame.type === "input-ready" && frame.pane_id === live.paneId && frame.ready !== false) ready.resolve();
+      if (frame.type === "submit-result") receipts[frame.id - 1]?.resolve(frame);
+    };
+    try {
+      expect(await bounded(offered.promise)).toContain("session-target");
+      send({ type: "attach", pane_id: live.paneId, cols: 80, rows: 24, keep_size: true });
+      await bounded(ready.promise);
+      herdr.herdrRpcCountingForTests(true);
+      for (const [index, binding] of [selected, latest].entries()) {
+        const text = crypto.randomUUID();
+        send({ type: "submit", id: index + 1, pane_id: live.paneId, text, payload: text, agent_only: true, expected_target: binding });
+        // Neither the stale nor the newest hook report can establish the foreground without a PID record.
+        expect(await bounded(receipts[index]!.promise)).toMatchObject({ ok: false, code: "pending_target_changed" });
+      }
+      const counts = herdr.herdrRpcCounts();
+      expect(PANE_WRITES.filter(method => counts[method] !== undefined)).toEqual([]);
+    } finally { socket.close(); }
+  } finally {
+    herdr.herdrRpcCountingForTests(false);
+    await closeTestWorkspaces([workspace]);
+    await app.stop();
+    rmSync(stateDir, { recursive: true, force: true });
+  }
+}, 30_000);
+
 it("refuses a paired watch device's SDK a send, a model change and a resume, and nothing reaches the pane", async () => {
   const stateDir = mkdtempSync(join(tmpdir(), "ovis-native-sessions-watch-"));
   const watchToken = "f".repeat(64);
@@ -80,8 +148,7 @@ it("refuses a paired watch device's SDK a send, a model change and a resume, and
     await app.statusReady;
     const url = `http://127.0.0.1:${app.port}`;
     const owner = createNativeClient({ url, token });
-    const agent = await claudePane(owner, stateDir);
-    workspace = agent.workspace;
+    const agent = await claudePane(owner, stateDir, id => { workspace = id; });
     const watcher = createNativeClient({ url, deviceToken: watchToken });
     const live = watcher.sessions.get(agent.paneId);
     const readOnly = { kind: "forbidden", code: "read_only" };
@@ -96,6 +163,29 @@ it("refuses a paired watch device's SDK a send, a model change and a resume, and
     const counts = herdr.herdrRpcCounts();
     expect(PANE_WRITES.filter((method) => counts[method] !== undefined)).toEqual([]);
     expect((await owner.terminals.get(agent.paneId).read()).text).not.toContain(marker);
+  } finally {
+    herdr.herdrRpcCountingForTests(false);
+    await closeTestWorkspaces([workspace]);
+    await app.stop();
+    rmSync(stateDir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+it("refuses an owner SDK send to an unverified Claude without writing to the pane", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ovis-native-unverified-"));
+  const token = crypto.randomUUID();
+  const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token, machines: false, tailscaleOwner: null });
+  let workspace: string | undefined;
+  try {
+    await app.statusReady;
+    const client = createNativeClient({ url: `http://127.0.0.1:${app.port}`, token });
+    const agent = await claudePane(client, stateDir, id => { workspace = id; });
+    herdr.herdrRpcCountingForTests(true);
+    // A Claude process name alone cannot identify the conversation the SDK would type into.
+    await expect(client.sessions.get(agent.paneId).send("unverified", { signal: AbortSignal.timeout(8000) }))
+      .rejects.toMatchObject({ code: "pending_target_changed" });
+    const counts = herdr.herdrRpcCounts();
+    expect(PANE_WRITES.filter(method => counts[method] !== undefined)).toEqual([]);
   } finally {
     herdr.herdrRpcCountingForTests(false);
     await closeTestWorkspaces([workspace]);
@@ -125,15 +215,21 @@ it("holds an owner's SDK send while a browser holds the pane's typing lease, and
     }
     return admit(pane, writer);
   });
-  const prompt = herdr.agentPrompt;
-  const prompts = spyOn(herdr, "agentPrompt").mockImplementation((...args: Parameters<typeof prompt>) => { told.push("agent.prompt"); return prompt(...args); });
+  const text = herdr.paneSendText, keys = herdr.paneSendKeys;
+  const pastes = spyOn(herdr, "paneSendText").mockImplementation((...args) => { told.push("paste"); return text(...args); });
+  const presses = spyOn(herdr, "paneSendKeys").mockImplementation((...args) => { told.push("Enter"); return keys(...args); });
   let workspace: string | undefined;
   try {
     await app.statusReady;
     const client = createNativeClient({ url: `http://127.0.0.1:${app.port}`, token });
-    const agent = await claudePane(client, stateDir);
-    workspace = agent.workspace;
+    // The host verifies the native record. The SDK supplies only a pane and a message.
+    const agent = await claudePane(client, stateDir, id => { workspace = id; }, true);
     paneId = agent.paneId;
+    const transport = createHttpTransport({ url: `http://127.0.0.1:${app.port}`, token });
+    const { snapshot } = await (await transport.fetch("/api/session")).json() as { snapshot: SessionSnapshot };
+    expect(snapshot.panes.find(row => row.pane_id === paneId)?.agent_session).toMatchObject({
+      source: "ovis:claude", selection: expect.any(String),
+    });
     const marker = "held-behind-the-lease-" + crypto.randomUUID();
     herdr.herdrRpcCountingForTests(true);
     const sending = client.sessions.get(paneId).send(marker, { signal: AbortSignal.timeout(20_000) });
@@ -141,15 +237,20 @@ it("holds an owner's SDK send while a browser holds the pane's typing lease, and
     const seq = await bounded(Promise.race([revoked.promise, sentEarly]), 15_000, () => `the lease's revoke (told: ${told.join(", ")})`);
     // gate: composer.ts's admitted(), held at the typing lease: nothing is typed while the browser holds it
     expect(told).toEqual(["lease-grant", "lease-revoke"]);
-    expect(herdr.herdrRpcCounts()["agent.prompt"]).toBeUndefined();
+    expect(PANE_WRITES.filter(method => herdr.herdrRpcCounts()[method] !== undefined)).toEqual([]);
     typingLeases.ack(paneId, holder, seq);
     expect(await sending).toMatchObject({ ok: true });
-    expect(told).toEqual(["lease-grant", "lease-revoke", "agent.prompt"]);
-    expect(prompts.mock.calls.map(([target, text]: Parameters<typeof prompt>) => [target, text])).toEqual([[paneId, marker]]);
-    expect(herdr.herdrRpcCounts()["agent.prompt"]).toBe(1);
+    expect(told).toEqual(["lease-grant", "lease-revoke", "paste", "Enter"]);
+    expect(pastes.mock.calls.map(([id, value]) => [id, value])).toEqual([[paneId, `\u001b[200~${marker}\u001b[201~`]]);
+    expect(presses.mock.calls.map(([id, value]) => [id, value])).toEqual([[paneId, ["Enter"]]]);
+    const counts = herdr.herdrRpcCounts();
+    expect(counts["agent.prompt"]).toBeUndefined();
+    expect(counts["pane.send_text"]).toBe(1);
+    expect(counts["pane.send_keys"]).toBe(1);
   } finally {
     herdr.herdrRpcCountingForTests(false);
-    prompts.mockRestore();
+    presses.mockRestore();
+    pastes.mockRestore();
     admits.mockRestore();
     typingLeases.leave(holder);
     await closeTestWorkspaces([workspace]);

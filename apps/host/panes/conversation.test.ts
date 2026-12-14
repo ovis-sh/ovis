@@ -36,7 +36,7 @@ import { claudeProjectDir } from "../agents/claude/claude-store.ts";
 import { launchedAgents } from "./launched-agents.ts";
 import { ConversationReadPending, ConversationUnavailable, devinSessionForPane, HistoryChanged, isDevinProcess, isOmoProcess, paneConversation, parseClaudeTranscript, unwrapPastes, toolOutput, transcriptToolOutput, TRANSCRIPT_WINDOW_BYTES } from "./conversation.ts";
 import { forgetPaneTranscriptState, forgetTranscriptState } from "./transcript-state.ts";
-import { claudePanePid, claudePaneSession } from "./transcript-claude.ts";
+import { claudePanePid, claudePaneSession } from "../agents/claude/transcript-claude.ts";
 import { ompSessionStore, paneProcessRoots, paneRunsOmo, paneTranscript, stoppedAgentJob } from "./transcript-paths.ts";
 import { transcriptImageAsync } from "./transcript-images.ts";
 import { agyTranscriptPage, transcriptPage } from "./transcript-pages.ts";
@@ -4718,7 +4718,7 @@ describe("Agy native ledger through shared paging", () => {
     const snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({ panes: [pane], agents: [] }) as unknown as SessionSnapshot);
     const rpc = spyOn(herdr, "herdrRpc").mockImplementation(async (method: string) => (method === "pane.get"
       ? { pane: { ...pane, scroll: { offset_from_bottom: scrolledUp, max_offset_from_bottom: 10, viewport_rows: 40 } } }
-      : { process_info: { foreground_processes: [{ pid: process.pid, name: "agy", argv }] } }) as never);
+      : { process_info: { pane_id: pane.pane_id, foreground_processes: [{ pid: process.pid, name: "agy", argv }] } }) as never);
     let afterFirstRead: string | null = null;
     const read = spyOn(herdr, "paneRead").mockImplementation(async () => {
       const text = currentScreen;

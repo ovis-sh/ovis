@@ -2,10 +2,13 @@ import { afterEach, beforeEach, expect, it, mock, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as claudeSessions from "../agents/claude/claude-sessions.ts";
+import { forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
 import * as client from "../herdr/client.ts";
 import * as transcriptPaths from "../panes/transcript-paths.ts";
 import * as omo from "../agents/omo/omo.ts";
 import * as commands from "../panes/commands.ts";
+import * as commandCatalog from "../panes/command-catalog.ts";
 import * as prompt from "../panes/command-sends.ts";
 import * as processStart from "../platform/process-start.ts";
 import { createSubmitText } from "./composer.ts";
@@ -20,7 +23,10 @@ import { typingLeases } from "../terminal/typing-lease.ts";
 import type { LeaseServerFrame } from "../../../packages/protocol/typing-lease.ts";
 import type { ClientMessage, HerdrPane, PanePromptResponse } from "../../../packages/protocol/protocol.ts";
 
-afterEach(() => mock.restore());
+afterEach(() => {
+  forgetAbsentClaudePanes([]);
+  mock.restore();
+});
 beforeEach(() => {
   spyOn(client, "paneProcessInfo").mockResolvedValue(undefined);
 });
@@ -169,7 +175,7 @@ for (const dependency of ["process-info", "transcript", "catalog", "snapshot"] a
       const processInfo = spyOn(transcriptPaths, "paneProcessRoots").mockResolvedValue(roots);
       spyOn(transcriptPaths, "paneTranscript").mockRejectedValue(new Error("fixture: no native binding"));
       const transcript = spyOn(transcriptPaths, "readCommandTranscript").mockResolvedValue(null);
-      const catalog = spyOn(commands, "paneCommands").mockReturnValue([]);
+      const catalog = spyOn(commandCatalog, "paneCommands").mockReturnValue([]);
       const screen = { ...pane, text: "", source: "detection" as const, format: "text" as const, truncated: false };
       const snapshot = spyOn(client, "paneRead").mockResolvedValue(screen);
       const disrupt = () => {
@@ -193,6 +199,19 @@ for (const dependency of ["process-info", "transcript", "catalog", "snapshot"] a
   }
 }
 
+async function claudeDelivery(target: HerdrPane) {
+  spyOn(client, "paneProcessInfo").mockResolvedValue({
+    pane_id: target.pane_id, foreground_processes: [{ pid: 2147483640, name: "claude", argv: ["claude"] }],
+  });
+  spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue(crypto.randomUUID());
+  Object.assign(target, await selectedClaudePane(target));
+  const check = async (guard?: () => boolean, confirm?: () => Promise<boolean>) => {
+    if (!await confirm?.() || !guard?.()) throw new Error("Claude write refused");
+  };
+  spyOn(client, "paneSendText").mockImplementation((_pane, _text, _socket, guard, confirm) => check(guard, confirm));
+  return spyOn(client, "paneSendKeys").mockImplementation((_pane, _keys, _socket, guard, confirm) => check(guard, confirm));
+}
+
 for (const dependency of ["send-time process", "scroll"] as const) {
   for (const failure of ["slow", "failing", "never answering"] as const) {
     it(`delivers before a ${failure} ${dependency} read for its outcome can affect its deadline`, async () => {
@@ -210,7 +229,7 @@ for (const dependency of ["send-time process", "scroll"] as const) {
         panes: [target], layouts: [], agents: [], workspaces: [], tabs: [], protocol: 22, version: "fixture",
       });
       spyOn(client, "paneRead").mockResolvedValue({ ...target, text: "", source: "detection", format: "text", truncated: false });
-      const delivered = spyOn(client, "agentPrompt").mockResolvedValue();
+      const delivered = dependency === "scroll" ? await claudeDelivery(target) : spyOn(client, "agentPrompt").mockResolvedValue();
       const noted = spyOn(prompt, "noteSubmitted");
       let answer = (): void => {};
       let reads = 0;
@@ -255,11 +274,12 @@ it("records a send's history row as the live screen's while another device has t
     panes: [target], layouts: [], agents: [], workspaces: [], tabs: [], protocol: 22, version: "fixture",
   });
   spyOn(client, "paneRead").mockResolvedValue({ ...target, text: "", source: "detection", format: "text", truncated: false });
-  spyOn(client, "agentPrompt").mockResolvedValue();
+  const delivered = await claudeDelivery(target);
   const scrollRead = Promise.resolve(target.scroll ?? null);
   spyOn(client, "paneScrollInfo").mockImplementation(() => scrollRead);
   const noted = spyOn(prompt, "noteSubmitted");
   await submitter()(target.pane_id, "/myext", "/myext", Date.now());
+  expect(delivered).toHaveBeenCalledTimes(1);
   await scrollRead;
   expect(noted.mock.calls[0]?.[2]?.top).toBe(7);
 });

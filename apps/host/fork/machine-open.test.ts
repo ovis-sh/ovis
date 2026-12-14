@@ -8,7 +8,11 @@ const machines = [
   { id: "local", name: "vps", kind: "local" },
   { id: "mini", name: "Mini", kind: "ssh", target: { destination: "ricardos-mac-mini" } },
 ] as Machine[];
-const manager = { subscribe: () => () => undefined, list: () => machines } as unknown as MachineManager;
+const manager = {
+  subscribe: () => () => undefined,
+  list: () => machines,
+  ownWindowDrives: () => false,
+} as unknown as MachineManager;
 const base = "http://127.0.0.1:7317/api/machines";
 
 async function stream(device: string, signal: AbortSignal) {

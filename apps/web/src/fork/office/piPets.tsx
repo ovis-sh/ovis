@@ -4,6 +4,7 @@ import { DETACHED_CONVERSATION_WATCHES } from "../../../../../packages/protocol/
 import { fetchPaneConversation } from "../../lib/api.ts";
 import { useMachineId } from "../../lib/machineContext.tsx";
 import { useMachineSessions } from "../../lib/machineSessionContext.tsx";
+import { useRosterMachines } from "../../lib/rosterStore.ts";
 import { useSettings } from "../../lib/settings.ts";
 import { speciesOf, type Species } from "./Pet.tsx";
 
@@ -79,7 +80,8 @@ function PiPetWatch({ machineId, paneId, identity, setPet }: { machineId: string
 }
 
 /** One interest per Pi session, shared by desks and all the avatar copies. */
-export function PiPetModelsProvider({ machines, children }: { machines: readonly Machine[]; children: ReactNode }) {
+export function PiPetModelsProvider({ machines: listed, children }: { machines: readonly Machine[]; children: ReactNode }) {
+  const machines = useRosterMachines(listed);
   const { settings } = useSettings();
   const targetsKey = JSON.stringify(settings.agentsView === "office" && settings.piPetsFollowModel ? petTargets(machines) : []);
   const targets = useMemo(() => JSON.parse(targetsKey) as Target[], [targetsKey]);

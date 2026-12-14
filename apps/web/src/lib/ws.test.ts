@@ -1,7 +1,9 @@
+import { SocketListeners } from "./socketListeners.fixture.ts";
 import { afterAll, afterEach, beforeAll, expect, it, jest } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { backoffDelay, HerdrSocket, markTyped } from "./ws.ts";
+import { terminalFrame, type TerminalFrame } from "./wsDispatch.ts";
 import { sendInOrder } from "./sendInOrder.ts";
 import { nativeTransport, setTransport, type WebSocketLike } from "./transport.ts";
 import { sessionLeases } from "./terminalInput/typingLease.ts";
@@ -15,15 +17,13 @@ import { useTypedKeys, type TypedKeysDeps } from "./useTypedKeys.ts";
 import { DOUBLE_ESCAPE_GAP_MS } from "./hermesStop.ts";
 import { MACHINE_ACTIONS } from "../../../../packages/protocol/machines.ts";
 
-class FakeSocket {
+class FakeSocket extends SocketListeners<any> {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
   static last: FakeSocket;
   readyState = FakeSocket.CONNECTING;
   readonly sent: { type: string; [key: string]: unknown }[] = [];
-  private readonly listeners = new Map<string, ((event: any) => void)[]>();
-  constructor(readonly url: string) { FakeSocket.last = this; }
-  addEventListener(type: string, listener: (event: any) => void): void { this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]); }
+  constructor(readonly url: string) { super(); FakeSocket.last = this; }
   send(data: string): void { const frame = JSON.parse(data); this.sent.push(frame); this.emit("sent", frame); }
   nextSubmission(): Promise<{ id: number }> {
     return new Promise((resolve, reject) => {
@@ -40,6 +40,15 @@ class FakeSocket {
   private emit(type: string, event: unknown): void { for (const listener of this.listeners.get(type) ?? []) listener(event); }
   open(): void { this.readyState = FakeSocket.OPEN; this.emit("open", {}); }
   receive(message: unknown): void { this.emit("message", { data: JSON.stringify(message) }); }
+}
+
+function reconnectSocket(client: HerdrSocket, previous: FakeSocket): FakeSocket {
+  previous.disconnect();
+  client.connect();
+  const replacement = FakeSocket.last;
+  expect(replacement).not.toBe(previous);
+  replacement.open();
+  return replacement;
 }
 
 const globals = globalThis as unknown as { WebSocket?: unknown; window?: unknown };
@@ -889,6 +898,40 @@ it("answers unsupported, sending nothing, when the snapshot lists no masked inpu
 
 const zstdFrame = (text: string) => Buffer.from(Bun.zstdCompressSync(Buffer.from(text))).toString("base64");
 
+it("decodes zstd output as text only if a listener reads data, preserving a leading U+FEFF", () => {
+  const client = new HerdrSocket("ws://test/ws");
+  client.connect();
+  const socket = FakeSocket.last;
+  socket.open();
+  socket.receive(snapshot(["submit"]));
+  client.attach("w1:p1", 80, 24);
+  const text = "\uFEFF한글 출력 🚀 ".repeat(50);
+  const zstd = zstdFrame(text);
+  const flow = { stream_id: "s1", offset: Buffer.byteLength(text) };
+  const seen: TerminalFrame[] = [];
+  const output: TerminalFrame[] = [];
+  client.on((message) => {
+    if (message.type === "pty-data") {
+      seen.push(message);
+      output.push(terminalFrame(message));
+    }
+  });
+  const decode = jest.spyOn(TextDecoder.prototype, "decode");
+  try {
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "", zstd, flow, replay: true, writes: { through: -1 } });
+    socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "$ " });
+    expect(decode).not.toHaveBeenCalled();
+    expect(output[0]).toEqual({ type: "pty-data", pane_id: "w1:p1", data: new TextEncoder().encode(text), flow, replay: true });
+    expect(output[1]).toBe(seen[1]);
+    expect(seen[0]?.data).toBe(text);
+    expect(seen[0]).toEqual({ type: "pty-data", pane_id: "w1:p1", data: text, flow, replay: true });
+    expect(decode).toHaveBeenCalledTimes(1);
+  } finally {
+    decode.mockRestore();
+    client.close();
+  }
+});
+
 it("offers zstd on attach and hands its listeners a zstd frame's output as text, in the order the frames came, beside an older server's plain frames", () => {
   const client = new HerdrSocket("ws://test/ws");
   client.connect();
@@ -1057,19 +1100,20 @@ it("takes a held pane only from a server that knows how, while interacting with 
 
   const client = new HerdrSocket("ws://test/ws");
   client.connect();
-  const socket = FakeSocket.last;
+  let socket = FakeSocket.last;
   socket.open();
   socket.receive(snapshot(["submit", "input-ready", "take-over"]));
   expect(client.takeOver("w1:p1")).toBe(false);
   client.attach("w1:p1", 80, 24);
   expect(client.takeOver("w1:p1")).toBe(true);
   // The open handler replays role and attach state, never the explicit takeover.
-  socket.open();
-  socket.receive(snapshot(["submit", "input-ready", "take-over"]));
   expect(takes(socket)).toEqual([{ type: "take-over", pane_id: "w1:p1" }]);
+  socket = reconnectSocket(client, socket);
+  socket.receive(snapshot(["submit", "input-ready", "take-over"]));
+  expect(takes(socket)).toEqual([]);
   client.setMode("observe");
   expect(client.takeOver("w1:p1")).toBe(false);
-  expect(takes(socket)).toEqual([{ type: "take-over", pane_id: "w1:p1" }]);
+  expect(takes(socket)).toEqual([]);
   client.close();
   expect(client.takeOver("w1:p1")).toBe(false);
 });
@@ -1077,16 +1121,16 @@ it("takes a held pane only from a server that knows how, while interacting with 
 it("attaches a grid the chat lens covers without resizing the shared pty, on a reconnect too, until it drives the size again", () => {
   const client = new HerdrSocket("ws://test/ws");
   client.connect();
-  const socket = FakeSocket.last;
+  let socket = FakeSocket.last;
   const lastAttach = () => socket.sent.filter((m) => m.type === "attach").at(-1);
   client.attach("w1:p1", 40, 20, true);
   socket.open();
   expect(lastAttach()).toEqual({ type: "attach", pane_id: "w1:p1", cols: 40, rows: 20, flow_control: "ack", compress: "zstd", receipt_resume_id: expect.any(String), keep_size: true });
   client.resize("w1:p1", 100, 30, true);
-  socket.open();
+  socket = reconnectSocket(client, socket);
   expect(lastAttach()).toEqual({ type: "attach", pane_id: "w1:p1", cols: 100, rows: 30, flow_control: "ack", compress: "zstd", receipt_resume_id: expect.any(String) });
   client.keepSize("w1:p1");
-  socket.open();
+  socket = reconnectSocket(client, socket);
   expect(lastAttach()).toEqual({ type: "attach", pane_id: "w1:p1", cols: 100, rows: 30, flow_control: "ack", compress: "zstd", receipt_resume_id: expect.any(String), keep_size: true });
   client.close();
 });
@@ -1168,15 +1212,14 @@ it("offers the current local grid immediately before explicit Windows fit takeov
 it("reattaches a newly shown pane at its own size before the server offers Windows fit", () => {
   const client = new HerdrSocket("ws://test/ws");
   client.connect();
-  const socket = FakeSocket.last;
+  let socket = FakeSocket.last;
   socket.open();
   try {
     const pane = "w1:p1";
     client.attach(pane, 120, 40, true, true);
     client.resize(pane, 44, 15);
-    const before = socket.sent.length;
-    socket.open();
-    expect(socket.sent.slice(before).filter(frame => frame.type === "attach" || frame.type === "resize")).toEqual([
+    socket = reconnectSocket(client, socket);
+    expect(socket.sent.filter(frame => frame.type === "attach" || frame.type === "resize")).toEqual([
       { type: "attach", pane_id: pane, cols: 44, rows: 15, flow_control: "ack", compress: "zstd", receipt_resume_id: expect.any(String), windows_fit: true },
     ]);
     const beforeOffer = socket.sent.length;
@@ -1188,7 +1231,7 @@ it("reattaches a newly shown pane at its own size before the server offers Windo
 it("requests a fresh native fit after release, never by an observer or a replayed takeover", () => {
   const client = new HerdrSocket("ws://test/ws");
   client.connect();
-  const socket = FakeSocket.last;
+  let socket = FakeSocket.last;
   socket.open();
   try {
     const pane = "w1:p1";
@@ -1207,7 +1250,8 @@ it("requests a fresh native fit after release, never by an observer or a replaye
     const count = socket.sent.length;
     client.resize(pane, 70, 24);
     expect(socket.sent).toHaveLength(count);
-    socket.open();
+    expect(socket.sent.some(frame => frame.type === "take-over")).toBe(false);
+    socket = reconnectSocket(client, socket);
     expect(socket.sent.at(-1)).toMatchObject({ type: "attach", keep_size: true, windows_fit: true });
     expect(socket.sent.some(frame => frame.type === "take-over")).toBe(false);
   } finally { client.close(); }
@@ -1233,7 +1277,7 @@ it("does not reclaim native fit on a late offer after the terminal releases its 
 it("releases the shared grid once when the chat lens covers a terminal this tab sized, never replayed", () => {
   const client = new HerdrSocket("ws://test/ws");
   client.connect();
-  const socket = FakeSocket.last;
+  let socket = FakeSocket.last;
   socket.open();
   const releases = () => socket.sent.filter((m) => m.type === "release-size");
   const lastAttach = () => socket.sent.filter((m) => m.type === "attach").at(-1);
@@ -1244,14 +1288,14 @@ it("releases the shared grid once when the chat lens covers a terminal this tab 
   client.releaseSize("w1:p1");
   client.releaseSize("w1:p1");
   expect(releases()).toEqual([{ type: "release-size", pane_id: "w1:p1" }]);
-  socket.open();
+  socket = reconnectSocket(client, socket);
   expect(lastAttach()).toEqual({ type: "attach", pane_id: "w1:p1", cols: 53, rows: 33, flow_control: "ack", compress: "zstd", receipt_resume_id: expect.any(String), keep_size: true });
-  expect(releases()).toHaveLength(1);
+  expect(releases()).toHaveLength(0);
   // an observer never drives the grid, so it never releases it either
   client.setMode("observe");
   client.resize("w1:p1", 60, 20, true);
   client.releaseSize("w1:p1");
-  expect(releases()).toHaveLength(1);
+  expect(releases()).toHaveLength(0);
   client.close();
 });
 
@@ -1282,7 +1326,7 @@ it("says a pane keeps the pty's size only while it is attached and does not size
 it("keeps a visible unfocused grid while changing only its reconnect policy", () => {
   const client = new HerdrSocket("ws://test/ws");
   client.connect();
-  const socket = FakeSocket.last;
+  let socket = FakeSocket.last;
   socket.open();
   const releases = () => socket.sent.filter((m) => m.type === "release-size");
   try {
@@ -1294,10 +1338,10 @@ it("keeps a visible unfocused grid while changing only its reconnect policy", ()
     expect(releases()).toEqual([{ type: "release-size", pane_id: "w1:p1" }]);
     client.resize("w1:p1", 120, 40);
     client.keepSize("w1:p1", false);
-    socket.open();
+    socket = reconnectSocket(client, socket);
     expect(socket.sent.filter((m) => m.type === "attach").at(-1))
       .toEqual({ type: "attach", pane_id: "w1:p1", cols: 120, rows: 40, flow_control: "ack", compress: "zstd", receipt_resume_id: expect.any(String), keep_size: true });
-    expect(releases()).toHaveLength(1);
+    expect(releases()).toHaveLength(0);
   } finally {
     client.close();
   }
@@ -1306,7 +1350,7 @@ it("keeps a visible unfocused grid while changing only its reconnect policy", ()
 it("releases the shared grid once when a hidden terminal returns directly to Chat", () => {
   const client = new HerdrSocket("ws://test/ws");
   client.connect();
-  const socket = FakeSocket.last;
+  let socket = FakeSocket.last;
   socket.open();
   const releases = () => socket.sent.filter((m) => m.type === "release-size");
   try {
@@ -1316,15 +1360,15 @@ it("releases the shared grid once when a hidden terminal returns directly to Cha
     client.releaseSize("w1:p1");
     client.releaseSize("w1:p1");
     expect(releases()).toEqual([{ type: "release-size", pane_id: "w1:p1" }]);
-    socket.open();
+    socket = reconnectSocket(client, socket);
     client.releaseSize("w1:p1");
-    expect(releases()).toHaveLength(1);
+    expect(releases()).toHaveLength(0);
     expect(socket.sent.filter((m) => m.type === "attach").at(-1))
       .toEqual({ type: "attach", pane_id: "w1:p1", cols: 53, rows: 33, flow_control: "ack", compress: "zstd", receipt_resume_id: expect.any(String), keep_size: true });
     client.resize("w1:p1", 53, 33);
     expect(socket.sent.at(-1)).toEqual({ type: "resize", pane_id: "w1:p1", cols: 53, rows: 33 });
     client.keepSize("w1:p1");
-    expect(releases()).toHaveLength(2);
+    expect(releases()).toEqual([{ type: "release-size", pane_id: "w1:p1" }]);
   } finally {
     client.close();
   }
@@ -1333,7 +1377,7 @@ it("releases the shared grid once when a hidden terminal returns directly to Cha
 it("sends no resize for a pane it let go of, and does not attach it again on a reconnect", () => {
   const client = new HerdrSocket("ws://test/ws");
   client.connect();
-  const socket = FakeSocket.last;
+  let socket = FakeSocket.last;
   socket.open();
   client.attach("w1:p1", 100, 30);
   // a tab out of use lets go of its pane: herdr gives the pane back to its own TUI
@@ -1341,8 +1385,9 @@ it("sends no resize for a pane it let go of, and does not attach it again on a r
   const after = socket.sent.length;
   // the server would apply this to the attach of whoever holds the pane now
   client.resize("w1:p1", 120, 40, true);
-  socket.open();
-  expect(socket.sent.slice(after).filter((m) => m.type === "attach" || m.type === "resize")).toEqual([]);
+  expect(socket.sent).toHaveLength(after);
+  socket = reconnectSocket(client, socket);
+  expect(socket.sent.filter((m) => m.type === "attach" || m.type === "resize")).toEqual([]);
   client.attach("w1:p1", 120, 40);
   expect(socket.sent.at(-1)).toEqual({ type: "attach", pane_id: "w1:p1", cols: 120, rows: 40, flow_control: "ack", compress: "zstd", receipt_resume_id: expect.any(String) });
   client.close();
@@ -3884,6 +3929,90 @@ it("an observing connection and a liveness probe never carry an insert", async (
     const sent = await new Promise<{ id: number }>((resolve) => socket.addEventListener("sent", (frame) => { if (frame.type === "insert") resolve(frame); }));
     socket.receive({ type: "insert-result", id: sent.id, pane_id: "w1:p1", ok: true });
     expect(await result).toEqual({ ok: true });
+  } finally { client.close(); }
+});
+
+it.each([[], ["submit"], ["submit", "agent-only"]].map((features) => ({ features })))("never types a targeted send on a bridge without the required features ($features)", async ({ features }) => {
+  const client = new HerdrSocket("ws://test/ws");
+  try {
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    socket.receive(snapshot(features));
+    const result = await client.submit("w1:p1", "hello", "hello", false, "immediate", undefined, false, undefined, undefined, false, false,
+      undefined, undefined, { expectedTarget: "selected", current: () => true });
+    expect(result).toMatchObject({ ok: false, code: "session_target_unsupported" });
+    expect(submissions(socket)).toEqual([]);
+  } finally { client.close(); }
+});
+
+it.each(["queue", "hold"] as const)("negotiates the selection guard for a Codex %s separately from immediate delivery", async delivery => {
+  const client = new HerdrSocket("ws://test/ws");
+  try {
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    const features = ["submit", "agent-only", "pending-input", "pending-hold", "session-target"];
+    socket.receive(snapshot(features));
+    const send = () => client.submit("w1:p1", "hello", "hello", false, delivery, undefined, false, undefined, undefined, false, false,
+      undefined, undefined, { expectedTarget: "selected", current: () => true });
+    expect(await send()).toMatchObject({ ok: false, code: "session_target_unsupported" });
+    expect(submissions(socket)).toEqual([]);
+    const next = reconnectSocket(client, socket);
+    next.receive(snapshot([...features, "pending-target"]));
+    const frame = next.nextSubmission();
+    const sent = send();
+    const request = await frame;
+    expect(request).toMatchObject({ type: "submit", delivery, agent_only: true, pending_target: "selected" });
+    expect(request).not.toHaveProperty("expected_target");
+    next.receive({ type: "submit-result", id: request.id, pane_id: "w1:p1", ok: false, code: "pending_target_changed" });
+    expect(await sent).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(submissions(next)).toHaveLength(1);
+  } finally { client.close(); }
+});
+
+it("resends a held copy on a new connection only with its saved target", async () => {
+  const client = new HerdrSocket("ws://test/ws");
+  try {
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    socket.receive(snapshot(["submit", "agent-only", "pending-input", "pending-hold", "pending-target"]));
+    const frame = socket.nextSubmission();
+    const sent = client.submit("w1:p1", "old", "old", false, "immediate", undefined, false, "held-1", 0, true, false,
+      undefined, undefined, { expectedTarget: "original", current: () => true });
+    const request = await frame;
+    expect(request).toMatchObject({ resend_id: "held-1", pending_target: "original", agent_only: true });
+    expect(request).not.toHaveProperty("expected_target");
+    socket.receive({ type: "submit-result", id: request.id, pane_id: "w1:p1", ok: false, code: "pending_target_changed" });
+    expect(await sent).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(submissions(socket)).toHaveLength(1);
+  } finally { client.close(); }
+});
+
+it("checks the selection after the socket wait and never replays a targeted message after disconnect", async () => {
+  const client = new HerdrSocket("ws://test/ws");
+  try {
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    let selected = "first";
+    const send = (expectedTarget: string) => client.submit("w1:p1", "hello", "hello", false, "immediate", undefined, false, undefined, undefined, false, false,
+      "5d97cee1-9c53-4a04-909e-2b57417d5f43", undefined, { expectedTarget, current: () => expectedTarget === selected });
+    const waiting = send(selected);
+    selected = "second";
+    const features = ["submit", "agent-only", "session-target"];
+    socket.receive(snapshot(features));
+    expect(await waiting).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(submissions(socket)).toEqual([]);
+    const next = socket.nextSubmission();
+    const sent = send(selected);
+    expect(await next).toMatchObject({ type: "submit", agent_only: true, expected_target: "second", command_key: "5d97cee1-9c53-4a04-909e-2b57417d5f43" });
+    const replacement = reconnectSocket(client, socket);
+    replacement.receive(snapshot(features));
+    expect(await sent).toMatchObject({ ok: false, code: "disconnected" });
+    expect(submissions(socket)).toHaveLength(1);
+    expect(submissions(replacement)).toEqual([]);
   } finally { client.close(); }
 });
 

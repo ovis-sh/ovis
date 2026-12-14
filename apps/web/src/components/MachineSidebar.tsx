@@ -15,7 +15,8 @@ import { AgentSidebar } from "./AgentSidebar.tsx";
 import { useAgentOwnMenu } from "./agentOwnMenu.ts";
 import { SidebarSplit } from "./SidebarSplit.tsx";
 import { storedSidebarSplit, storeSidebarSplit, type SplitFold, type SplitOrder } from "../lib/sidebarSplit.ts";
-import { SidebarActivityProvider, type SidebarActivity } from "../lib/sidebarActivity.tsx";
+import { useRosterMachines } from "../lib/rosterStore.ts";
+import { SidebarActivityProvider, useSidebarActivity, type SidebarActivity } from "../lib/sidebarActivity.tsx";
 import { filterSuggestions, machineFilter, sidebarFilter, type SidebarBranchLabels } from "../lib/sidebarFilter.ts";
 import { SidebarFilterProvider, useSidebarFilter } from "../lib/sidebarFilterContext.ts";
 import { SidebarFooter } from "./SidebarFooter.tsx";
@@ -103,14 +104,23 @@ export async function openAddPc(exit: "app" | "shell"): Promise<void> {
   leavePageFromSheet("/#add");
 }
 
-interface Props { machines: Machine[]; footerStart?: ReactNode; footerAfterSettings?: ReactNode; agentsEnd?: ReactNode; allMachines?: Machine[]; selectedMachineId: string; selectedPaneId: string | null; screenMachineId?: string | null; onScreen?(machineId: string): void; activity: SidebarActivity; actions: AppActions; watching?: boolean | undefined; appLayout?: (machineId: string) => LayoutOffer; drawerOpen?: boolean; filterRequest?: number; onSelect(machineId: string, paneId: string | null): void; onNew(machineId: string): void; onSetup(machine: Machine, update?: boolean): void; onUsageLogin(paneId: string): void;
+interface Props { machines: Machine[]; footerStart?: ReactNode; footerAfterSettings?: ReactNode; agentsEnd?: ReactNode; allMachines?: Machine[]; selectedMachineId: string; selectedPaneId: string | null; screenMachineId?: string | null; onScreen?(machineId: string): void; activity?: SidebarActivity; actions: AppActions; watching?: boolean | undefined; appLayout?: (machineId: string) => LayoutOffer; drawerOpen?: boolean; filterRequest?: number; onSelect(machineId: string, paneId: string | null): void; onNew(machineId: string): void; onSetup(machine: Machine, update?: boolean): void; onUsageLogin(paneId: string): void;
   /** the roster's reads failed on a relay carrier that stayed down (useRosterError): told beside this PC's own row */
   carrierLost?: { at: number; retry(): void } | null;
   /** closes the phone's drawer, whose step off the history a page left from it waits for (sheetHistory.ts leavePageFromSheet) */
   closeDrawer?: () => void }
+function FilterSuggestions({ id, machines, branches, unnamed, agentTree }: {
+  id: string; machines: Machine[]; branches: SidebarBranchLabels; unnamed: ReadonlySet<string>; agentTree: boolean;
+}) {
+  const live = useRosterMachines(machines);
+  const labels = useMemo(() => filterSuggestions(live, branches, unnamed, agentTree), [live, branches, unnamed, agentTree]);
+  return <datalist id={id}>{labels.map((label) => <option key={label} value={label} />)}</datalist>;
+}
+
 export function MachineSidebar(props: Props) {
   const t = useT();
-  const activity = props.activity;
+  const inheritedActivity = useSidebarActivity();
+  const activity = props.activity ?? inheritedActivity;
   const { settings, update: updateSettings } = useSettings();
   const fullOffice = fullHeightOffice(settings);
   // the filter's query lives here and nowhere else: not in storage, not in the address, not past this
@@ -168,10 +178,10 @@ export function MachineSidebar(props: Props) {
   const headerless = loneHost !== null && shellPcs.pcs.length === 0 && !props.carrierLost;
   const unnamed = useMemo(() => new Set(headerless ? [loneHost] : []), [headerless, loneHost]);
   const agentTree = showsWorkspaceTree(settings);
-  const filter = useMemo(() => sidebarFilter(fullOffice ? "" : query, props.machines, { machineId: props.selectedMachineId, paneId: props.selectedPaneId }, t, branchLabels, unnamed, agentTree), [fullOffice, query, props.machines, props.selectedMachineId, props.selectedPaneId, t, branchLabels, unnamed, agentTree]);
+  const search = fullOffice ? "" : query;
+  const searched = useRosterMachines(props.machines, search !== "");
+  const filter = useMemo(() => sidebarFilter(search, searched, { machineId: props.selectedMachineId, paneId: props.selectedPaneId }, t, branchLabels, unnamed, agentTree), [search, searched, props.selectedMachineId, props.selectedPaneId, t, branchLabels, unnamed, agentTree]);
   const filterView = useMemo(() => ({ filter, reportBranches }), [filter, reportBranches]);
-  // the field offers the labels the rows show, as the browser's own suggestions: nothing typed is kept
-  const suggestions = useMemo(() => filterSuggestions(props.machines, branchLabels, unnamed, agentTree), [props.machines, branchLabels, unnamed, agentTree]);
   const shell = useRef<HTMLDivElement>(null);
   const [filterAsked, setFilterAsked] = useState(false);
   const closable = !settings.sidebarFilter && filterAsked;
@@ -405,7 +415,7 @@ export function MachineSidebar(props: Props) {
     {!fullOffice && filterShown && <div className="sidebar-filter" role="search" aria-label={t("Filter workspaces and agents")}>
       <Search className="sidebar-filter-glass" aria-hidden="true" />
       <input ref={filterInput} id={filterId} className="input sidebar-filter-input" type="search" value={query} aria-label={t("Filter workspaces and agents")} placeholder={t("Filter workspaces and agents")} list={suggestionsId} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} enterKeyHint="search" onChange={(event) => setQuery(event.target.value)} onKeyDown={onFilterKeyDown} />
-      <datalist id={suggestionsId}>{suggestions.map((label) => <option key={label} value={label} />)}</datalist>
+      <FilterSuggestions id={suggestionsId} machines={props.machines} branches={branchLabels} unnamed={unnamed} agentTree={agentTree} />
       {query !== "" ? <button type="button" className="sidebar-filter-clear" aria-label={t("Clear filter")} title={t("Clear filter")} onClick={clearFilter}><X aria-hidden="true" /></button>
         : closable && <button type="button" className="sidebar-filter-clear" aria-label={t("Close filter")} title={t("Close filter")} onClick={closeFilter}><X aria-hidden="true" /></button>}
     </div>}

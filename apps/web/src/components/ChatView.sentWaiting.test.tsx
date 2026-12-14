@@ -91,7 +91,7 @@ test("a send with pasted tabs leaves no waiting copy once Pi's transcript record
 const backgroundLine = "Waiting for background tasks…";
 const activityLine = () => page.container.querySelector(".chat-virtual-footer .chat-activity")?.textContent ?? null;
 
-async function mountBackgroundChat(paneId: string, agent: "claude" | "agy" | "pi", initial: Partial<ComponentProps<typeof ChatView>>) {
+async function mountBackgroundChat(paneId: string, agent: "claude" | "agy" | "pi" | "opencode", initial: Partial<ComponentProps<typeof ChatView>>) {
   const { promise, resolve } = Promise.withResolvers<void>();
   const render = (props: Partial<ComponentProps<typeof ChatView>>) =>
     page.render(createElement(SettingsProvider, null, createElement(ChatView, {
@@ -101,6 +101,17 @@ async function mountBackgroundChat(paneId: string, agent: "claude" | "agy" | "pi
   await act(async () => { await within(promise, 5_000, "the conversation read"); });
   return render;
 }
+
+test("Chat keeps the last-seen warning visible when OpenCode is working or asking for input", async () => {
+  answer = { source: "opencode-transcript", turns: [{ role: "user", ts: null, parts: [{ kind: "text", text: "Hi" }] }] };
+  const render = await mountBackgroundChat("opencode-twin", "opencode", { agentSessionLastSeen: true });
+  for (const agentStatus of ["idle", "working", "blocked"] as const) {
+    await render({ agentSessionLastSeen: true, agentStatus });
+    expect(page.container.querySelector(".chat-last-seen")?.textContent ?? "").toContain("OpenCode may show another one now.");
+  }
+  await render({ agentSessionLastSeen: false });
+  expect(page.container.querySelector(".chat-last-seen")).toBeNull();
+});
 
 test("a resting pane waiting on background tasks shows no blocking activity line above the composer", async () => {
   answer = { source: "claude-transcript", turns: [{ role: "assistant", ts: "2026-11-09T11:36:00.000Z", parts: [{ kind: "text", text: "The build is running.", phase: "final_answer" }] }] };
@@ -164,4 +175,17 @@ test.each([true, false])("native thinking shows elapsed in its status only witho
   expect(footer.querySelector(".chat-activity-text")?.textContent).toBe("Thinking…");
   if (withWork) expect(footer.textContent).toBe("Thinking…");
   else expect(footer.textContent).toMatch(/Thinking…· [1-9]\d*s/);
+});
+
+test("the live footer uses a corrected transcript timestamp", async () => {
+  answer = { source: "claude-transcript", activity: "thinking", turns: [{ role: "assistant", ts: new Date(Date.now() - 5_000).toISOString(), parts: [{ kind: "text", text: "A partial answer" }] }] };
+  const render = await mountBackgroundChat("corrected-elapsed", "claude", { agentStatus: "working" });
+  const footer = () => page.one(".chat-virtual-footer .chat-activity-line").textContent;
+  expect(footer()).toMatch(/Thinking…· [1-9]s/);
+
+  answer = { ...answer, turns: [{ ...answer.turns[0]!, ts: new Date(Date.now() - 120_000).toISOString() }] };
+  const read = Promise.withResolvers<void>();
+  await render({ agentStatus: "working", refreshKey: 1, onMetadata: () => read.resolve() });
+  await act(async () => { await within(read.promise, 5_000, "the corrected conversation read"); });
+  expect(footer()).toMatch(/Thinking…· 2m/);
 });

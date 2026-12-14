@@ -6,7 +6,8 @@ import { RowMenu } from "../../components/RowMenu.tsx";
 
 import type { GithubPull, GithubPullDetail, GithubPulls } from "../../../../../packages/protocol/github.ts";
 import type { WorktreeOpened } from "../../../../../packages/protocol/protocol.ts";
-import { ApiError, getJson } from "../../lib/api.ts";
+import { ApiError } from "@ovis/sdk/host";
+import { getJson } from "../../lib/api.ts";
 import { openExternal } from "../../lib/externalLink.ts";
 import { useT } from "../../lib/i18n.ts";
 import { usePhoneSheetBack } from "../../lib/sheetHistory.ts";

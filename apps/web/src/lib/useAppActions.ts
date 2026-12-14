@@ -2,7 +2,8 @@ import { useMemo, type Dispatch, type SetStateAction } from "react";
 
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { LOCAL_MACHINE, pairedPc, paneStorageId } from "../../../../packages/protocol/machines.ts";
-import { createTab, moveTabToWorkspace, moveWorkspace } from "./api/workspaces.ts";
+import { ApiError } from "@ovis/sdk/host";
+import { host } from "./host.ts";
 import { layoutActions } from "./layoutActions.ts";
 import { storedBackgroundFolded, storedWorktreeCollapsed } from "../components/SidebarParts.tsx";
 import type { PaneActions } from "../components/PaneCanvas.tsx";
@@ -47,6 +48,7 @@ export interface AppActionInputs {
   selectedPane: ReturnType<typeof useSelectedPane>["selectedPane"];
   reorderCoordinator: ReturnType<typeof useRosterLoader>["reorderCoordinator"];
   load: ReturnType<typeof useRosterLoader>["load"];
+  afterTabCreate: ReturnType<typeof useRosterLoader>["afterTabCreate"];
   settings: ReturnType<typeof useSettings>["settings"];
   updateSettings: ReturnType<typeof useSettings>["update"];
   resolvedTheme: ReturnType<typeof useSettings>["resolvedTheme"];
@@ -107,7 +109,7 @@ export interface AppActionInputs {
 
 /** The app's actions (keys, palette, menus, the sidebar) over App's state, built once per change of what they read. */
 export function useAppActions({
-  selectPane, snapshotRef, selectedPaneId, selectedMachineId, selectedPane, reorderCoordinator, load, settings, updateSettings, resolvedTheme, setView, view,
+  selectPane, snapshotRef, selectedPaneId, selectedMachineId, selectedPane, reorderCoordinator, load, afterTabCreate, settings, updateSettings, resolvedTheme, setView, view,
   terminalPeek, endPeek, setDrawerOpen, setSidebarCollapsed, openSidebarFilter, paneControls, paneActionsRef, setNewSessionMachineId, setNewTab, setNewSessionOpen,
   setSessionHistory, setWorktreeFor, tabStripMounted, appLayout, requestRename, requestCloseTab, selectionRef, movingPanes, selectTarget, computerOpen, closeComputer, openWhenListed, picks,
   machinesRef, followPaneMove, moveRefused, layoutRefused, openPalette, lenses, setFindRequest, setSettingsSection, setSettingsOpen, setUpdateRemote, addPcFocusReturn,
@@ -217,13 +219,20 @@ export function useAppActions({
         if (!found) return;
         const asked = selectionRef.current;
         const ahead = catchTypeAhead();
-        let created: Awaited<ReturnType<typeof createTab>>;
+        let created: Awaited<ReturnType<typeof host.workspaces.createTab>>;
         try {
-          created = await createTab({ workspace_id: found.workspace.workspace_id, cwd: found.cwd, label: null, agent: null }, found.machineId);
+          const ask = (cwd: string | null) => host.workspaces.createTab({ workspace_id: found.workspace.workspace_id, cwd, label: null, agent: null }, found.machineId);
+          // the workspace's folder is gone (a removed worktree): asked with no folder, the server starts the tab where a
+          // split would, at home once the workspace's own folder is gone too (#4819)
+          created = await ask(found.cwd).catch((reason: unknown) => {
+            if (found.cwd !== null && reason instanceof ApiError && reason.code === "invalid_cwd") return ask(null);
+            throw reason;
+          });
         } catch (reason) {
           ahead?.drop();
           throw reason;
         }
+        afterTabCreate(() => !machinesRef.current.find((machine) => machine.id === found.machineId)?.snapshot?.panes.some((pane) => pane.pane_id === created.pane_id));
         const still = selectionStill(asked, selectionRef.current);
         if (still) openWhenListed(found.machineId, created.pane_id, asked);
         void load();
@@ -235,7 +244,7 @@ export function useAppActions({
         const moving = from === null ? null : paneStorageId(machineId, from);
         if (moving !== null) movingPanes.current.add(moving);
         try {
-          const moved = await moveTabToWorkspace(tabId, workspaceId, machineId);
+          const moved = await host.workspaces.moveTabToWorkspace(tabId, workspaceId, machineId);
           if (from === null) return;
           // the pane changed its ID with its workspace: what was kept under the old one, and the view showing it,
           // go with it; the server's pane-moved for the same move finds nothing left to carry
@@ -307,7 +316,7 @@ export function useAppActions({
       sortWorkspacesByName: auth?.role === "watch" ? null : (machineId) => {
         const roster = machinesRef.current.find((machine) => machine.id === machineId);
         if (roster?.snapshot == null || roster.state !== "connected" || roster.view_only === true) return;
-        sortWorkspacesByName(reorderCoordinator, machineId, roster.snapshot.workspaces, pinnedWorkspaceIds(currentSidebarPins(), machineId), (move) => moveWorkspace(move.workspaceId, move.insertIndex, machineId))
+        sortWorkspacesByName(reorderCoordinator, machineId, roster.snapshot.workspaces, pinnedWorkspaceIds(currentSidebarPins(), machineId), (move) => host.workspaces.moveWorkspace(move.workspaceId, move.insertIndex, machineId))
           .catch((err: unknown) => moveRefused(err));
       },
       toggleTheme: () => updateSettings({ theme: resolvedTheme === "dark" ? "light" : "dark" }),
@@ -330,7 +339,7 @@ export function useAppActions({
       renameTabOf: auth?.role === "watch" || guideShown ? null : askTabOf(requestRename),
       closeTabOf: auth?.role === "watch" || guideShown ? null : askTabOf(requestCloseTab),
     }),
-    [closeOffered, tabCloseOffered, closeComputer, openWhenListed, requestCloseTab, requestRename, auth?.role, guideShown, revealFiles, canReopenPanel, reopenClosedPanel, selectPane, selectTarget, selectedPaneId, selectedPane?.own_tab, selectedMachineId, appLayout, reorderCoordinator, tabStripMounted, setView, view, terminalPeek, endPeek, updateSettings, resolvedTheme, canSignOut, lock, bell.run, enableNotifications, load, layoutRefused, moveRefused, lenses, openSidebarFilter, selectedSearchable, requestSearch, split, soloSlot, settings.webLinks, settings.sidebarBackgroundWorkspaces, openWebPage],
+    [closeOffered, tabCloseOffered, closeComputer, openWhenListed, requestCloseTab, requestRename, auth?.role, guideShown, revealFiles, canReopenPanel, reopenClosedPanel, selectPane, selectTarget, selectedPaneId, selectedPane?.own_tab, selectedMachineId, appLayout, reorderCoordinator, tabStripMounted, setView, view, terminalPeek, endPeek, updateSettings, resolvedTheme, canSignOut, lock, bell.run, enableNotifications, load, afterTabCreate, layoutRefused, moveRefused, lenses, openSidebarFilter, selectedSearchable, requestSearch, split, soloSlot, settings.webLinks, settings.sidebarBackgroundWorkspaces, openWebPage],
   );
   return actions;
 }

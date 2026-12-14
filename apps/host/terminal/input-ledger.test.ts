@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import * as herdr from "../herdr/client.ts";
+import { serveWire } from "../herdr/wire.ts";
 import type { HandOff } from "../herdr/channel.ts";
-import { InputLedger, ovisWriter, PANES_KEPT, promptAgent, sendKeys, sendText, typingOf, type Writer, WRITES_KEPT } from "./input-ledger.ts";
+import { InputLedger, ovisWriter, PANES_KEPT, typingOf, type Writer, WRITES_KEPT, inputController } from "./input-ledger.ts";
 
 afterEach(() => mock.restore());
 
@@ -103,15 +104,77 @@ describe("the recorded sinks", () => {
     return { writer: () => hand?.writer, pane: () => hand?.paneId };
   };
 
+  for (const source of ["composer", "pending"] as const) {
+    test.each(["prompt", "paste", "Enter", "Escape"] as const)(source + " checks owner, foreground and guard in order for %s", async method => {
+      const previous = process.env.HERDR_SOCKET;
+      const address = "/nonexistent/ovis-order-" + crypto.randomUUID();
+      process.env.HERDR_SOCKET = address;
+      const order: string[] = [];
+      const stop = serveWire(address, {
+        call: async () => { order.push("write"); return { result: {} }; },
+        subscribe() { throw new Error("unexpected subscription"); },
+      });
+      try {
+        for (const change of ["stable", "owner read", "guard"]) {
+          order.length = 0;
+          let matches = true;
+          const writer: Writer = { kind: "ovis", source,
+            confirmForeground: async () => { order.push("foreground"); return matches; } };
+          const confirm = async () => {
+            order.push("owner");
+            await Promise.resolve();
+            if (change === "owner read") matches = false;
+            return true;
+          };
+          const guard = () => { order.push("guard"); return change !== "guard"; };
+          const write = method === "prompt" ? inputController.promptAgent(writer, "p", "hi", guard, confirm)
+            : method === "paste" ? inputController.sendText(writer, "p", "hi", { guard, confirm })
+            : inputController.sendKeys(writer, "p", [method === "Enter" ? "Enter" : "esc"], { guard, confirm });
+          if (change === "stable") await write;
+          else await expect(write).rejects.toMatchObject({ code: "cancelled" });
+          expect(order).toEqual(change === "stable" ? ["owner", "foreground", "guard", "write"]
+            : change === "guard" ? ["owner", "foreground", "guard"] : ["owner", "foreground"]);
+        }
+      } finally {
+        stop();
+        if (previous === undefined) delete process.env.HERDR_SOCKET;
+        else process.env.HERDR_SOCKET = previous;
+      }
+    });
+  }
+
+  test.each(["text", "keys", "prompt"])("requires both the foreground and the agent check for %s", async method => {
+    let foreground = true, owner = true;
+    const writer: Writer = { kind: "ovis", source: "composer", confirmForeground: async () => foreground };
+    const confirm = async () => owner;
+    const results: boolean[] = [];
+    const handoff = async (check?: () => Promise<boolean>) => {
+      if (!check) throw new Error("a handoff lost its confirmation");
+      results.push(await check());
+      owner = false;
+      results.push(await check());
+      owner = true;
+      foreground = false;
+      results.push(await check());
+    };
+    spyOn(herdr, "paneSendText").mockImplementation(async (...args) => handoff(args[4]));
+    spyOn(herdr, "paneSendKeys").mockImplementation(async (...args) => handoff(args[4]));
+    spyOn(herdr, "agentPrompt").mockImplementation(async (...args) => handoff(args[5]));
+    if (method === "text") await inputController.sendText(writer, "p", "x", { confirm });
+    else if (method === "keys") await inputController.sendKeys(writer, "p", ["Enter"], { confirm });
+    else await inputController.promptAgent(writer, "p", "x", undefined, confirm);
+    expect(results).toEqual([true, false, false]);
+  });
+
   test("hand herdr's client the pane and writer to record at the hand-over, never recording at the guard", async () => {
     const hand = handed();
     const guard = mock(() => true);
-    await sendText(typingOf("c"), "p", "x", { guard });
+    await inputController.sendText(typingOf("c"), "p", "x", { guard });
     expect([hand.pane(), hand.writer()]).toEqual(["p", typingOf("c")]);
     expect(guard).not.toHaveBeenCalled();
-    await sendKeys(ovisWriter("card"), "p", ["Enter"]);
+    await inputController.sendKeys(ovisWriter("card"), "p", ["Enter"]);
     expect(hand.writer()).toEqual(ovisWriter("card"));
-    await promptAgent(ovisWriter("composer", "c"), "p", "hello");
+    await inputController.promptAgent(ovisWriter("composer", "c"), "p", "hello");
     expect(hand.writer()).toEqual(ovisWriter("composer", "c"));
   });
 });
