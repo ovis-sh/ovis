@@ -2949,6 +2949,32 @@ shortIt("leaves out a thread another pane shows a long answer of below its first
   expect(await transcriptPath(root, root, home, panes)).toBe(path);
 });
 
+// The peer may show a conversation of another folder whose reply quotes the tip: only this folder's threads are weighed here
+shortIt("claims no thread for another pane from a linked reply above a Codex tip (#5564)", async () => {
+  await shortSession();
+  // both threads made after this Codex started, in a second before the claim: a binding made then is not older than either
+  const created = processStartedAt(foreground[0]!.pid)! + 50;
+  const db = new Database(join(home, "state_5.sqlite"));
+  db.query("UPDATE threads SET created_at = ?, created_at_ms = ? WHERE id = ?").run(Math.floor(created / 1000), created, thread);
+  db.close();
+  const reply = "The local server is ready. [http://127.0.0.1:4317](http://127.0.0.1:4317) is the address.\n\nUse a development account to sign in.";
+  const theirs = join(home, "sessions", `rollout-${peerThread}.jsonl`);
+  writeFileSync(theirs, [
+    { type: "session_meta", payload: { id: peerThread, cwd: root } },
+    { type: "event_msg", payload: { type: "user_message", message: peerPrompt } },
+    { type: "event_msg", payload: { type: "item_completed", turn_id: "turn-0", item: { type: "UserMessage", content: [{ type: "input_text", text: peerPrompt }] } } },
+    { type: "event_msg", payload: { type: "agent_message", message: reply } },
+    { type: "event_msg", payload: { type: "task_complete", turn_id: "turn-0", last_agent_message: reply } },
+  ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+  addShortThread(peerThread, theirs, created, peerPrompt);
+  await Bun.sleep(Math.max(0, (Math.floor(created / 1000) + 1) * 1000 + 20 - Date.now()));
+  peerScreens.set("peer", [`› ${peerPrompt}`, "", "• The local server is ready. http://127.0.0.1:4317 (http://127.0.0.1:4317) is the address.", "",
+    "  Use a development account to sign in.", "  └ Tip: Use /fork to branch the current chat into a new one.", "", "  Worked for 12s • 7:05 PM", "",
+    "› Ask Codex to do anything", "", "  GPT-6-Luna low · /tmp/proj", "  ← for agents · ? for shortcuts"].join("\n"));
+  await transcriptPath(root, root, home, [fixturePane(root), fixturePane("peer")]);
+  expect(await codexOpenRollout("peer", root, home)).not.toBe(theirs);
+});
+
 shortIt("does not keep a screen claim from a tmux peer with no attachment proof", async () => {
   const created = await shortSession();
   const peerRollout = peerNewThread(created + 1000);
@@ -3767,6 +3793,31 @@ describe("a Codex pane whose last answer the screen never shows whole binds only
     await loaded(other, third);
     expect(await resolve()).toBeNull();
     await expect(paneTranscript(root, home, labelledSnapshot())).rejects.toMatchObject({ message: "no_session_path" });
+  });
+
+  // The stripped view drops a hook row with the rows under it, so a quoted hook row right above the tip hides the tip there
+  heldIt("weighs the loaded conversations when a quoted hook row sits right above a tip (#5564)", async () => {
+    const hook = "↳ Hook · Stop completed";
+    finishedRollout(path, thread, [[tipPrompt, `${clippedTail}\n${hook}`]]);
+    elsewhereThread(other, finishedRecords(tipPrompt, `${clippedTail}\n${hook}\n${voiceTip}`));
+    foreground = picker;
+    screen = [...finishedTurn(tipPrompt, [`• ${clippedTail}`, `  ${hook}`, `  ${voiceTip}`]), ...idle].join("\n");
+    await loaded(other);
+    expect(await resolve()).toBeNull();
+    expect(await codexOpenRollout(root, root, home)).toBeNull();
+  });
+
+  // Read without its hook rows, the short reply is the launch folder's; read with them, the loaded conversation's
+  heldIt("refuses a short reply read without its hook rows while a loaded conversation ended on it with them, above a tip (#5564)", async () => {
+    const hook = "↳ Hook · Stop completed";
+    const asked = "Print BEGIN, this status, and END:";
+    finishedRollout(path, thread, [[asked, "BEGIN\n\nEND"]]);
+    elsewhereThread(other, finishedRecords(`${asked}\n${hook}`, `BEGIN\n\n${hook}\n\nEND`));
+    foreground = picker;
+    screen = [`› ${asked}`, `  ${hook}`, "", "• BEGIN", "", `  ${hook}`, "", "  END", `  ${voiceTip}`, "", footer, ...idle].join("\n");
+    await loaded(other);
+    expect(await resolve()).toBeNull();
+    expect(await codexOpenRollout(root, root, home)).toBeNull();
   });
 
   // Codex 0.177.4 rotates its tips; two seen live under a finished answer, as its binary holds them (the key as drawn)
