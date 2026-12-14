@@ -41,6 +41,7 @@ import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
 import { paneDrag } from "../lib/paneDrag.ts";
 import { lastViewedPane, rememberViewedPane } from "../lib/lastViewedPane.ts";
 import { AgentAvatar } from "../fork/office/AgentAvatar.tsx";
+import { AgentMark } from "./AgentMark.tsx";
 
 let focusHandoff: { workspaceId: string; wide: boolean; at: number } | null = null;
 const renameDraftStore = new Map<string, string>();
@@ -797,7 +798,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
                   onAuxClick={(event) => { if (event.button === 1 && closable) { event.preventDefault(); requestClose(tab); } }}
                 >
                   {busyStatus(status) && statusMark(status)}
-                  {agent ? <span className="tab-strip-agent" aria-hidden="true"><AgentAvatar agent={agent} size={14} paneId={marked?.pane_id} status={status} /></span>
+                  {agent ? <span className="tab-strip-agent" aria-hidden="true"><AgentMark agent={agent} size={14} /></span>
                     : (browserTabs || phoneRow) && <span className="tab-strip-agent is-shell" aria-hidden="true"><Terminal /></span>}
                   <span className="tab-strip-label">{shownName}</span>
                   <ForkFoldCount count={forkJobCount(forkTabs.folded.get(tab.tab_id))} />
