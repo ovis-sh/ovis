@@ -118,7 +118,7 @@ export function FirstStartHints({ active }: { active: boolean }) {
       manageBack={false}
       onOpenChange={(nextOpen, details) => {
         if (nextOpen) return;
-        if (details.reason === "outside-press") { details.cancel(); return; }
+        if (details.reason === "outside-press" || details.reason === "focus-out") { details.cancel(); return; }
         if (details.reason === "escape-key") details.event.stopPropagation();
         finish();
       }}

@@ -679,7 +679,7 @@ function AlertsHere({ onEnable, notifications: state, alerts, uncheckable, failu
   const shown = alertsSurfaces(alerts).step;
   const on = shown === "send-test";
   return (
-    <div className="setup-field setup-alerts flex flex-col items-start gap-[var(--space-2)] [&>.settings-chips]:self-stretch [&>.settings-chips]:justify-start">
+    <div className="setup-field setup-alerts relative flex flex-col items-start gap-[var(--space-2)] [&>.settings-chips]:self-stretch [&>.settings-chips]:justify-start">
       {shown === "note" ? <p className="setup-note"><Info aria-hidden="true" />{t("This address can't get alerts.")}</p>
         : state === "denied" ? (
           <>
@@ -702,8 +702,8 @@ function AlertsHere({ onEnable, notifications: state, alerts, uncheckable, failu
           <button type="button" className="btn" disabled={busy !== null} onClick={() => void test()}><BellRing aria-hidden="true" />{busy === "test" ? t("Sending…") : t("Send test")}</button>
         </div>
       )}
-      {/* always in the document, empty until there is something to say: a live region */}
-      <p className={`${MUTED_CLS} empty:hidden`} role="status">{failure !== null ? failure : line === "sent" ? t("Sent. Check your screen.") : line === "failed" ? t("Couldn't send the test.") : null}</p>
+      {/* always in the document, clipped while empty so the live region announces the first status */}
+      <p className={`${MUTED_CLS} empty:sr-only`} role="status">{failure !== null ? failure : line === "sent" ? t("Sent. Check your screen.") : line === "failed" ? t("Couldn't send the test.") : null}</p>
     </div>
   );
 }
