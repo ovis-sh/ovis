@@ -3,7 +3,7 @@ import { open, lstat, type FileHandle } from "node:fs/promises";
 import { constants, lstatSync, type BigIntStats } from "node:fs";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { agyUserText } from "./agy.ts";
-import { resolveAgyStore, sameAgyStore, type AgyStore } from "./agy-store.ts";
+import { agyVisit, resolveAgyStore, sameAgyStore, type AgyStore } from "./agy-store.ts";
 
 const MAX_PREFIX_BYTES = 16 * 1024 * 1024;
 const MAX_APPEND_BYTES = 512 * 1024;
@@ -15,6 +15,7 @@ const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 interface AgyDeliveryAnchor {
   store: AgyStore;
+  visit: string;
   file: BigIntStats;
   size: number;
   prefix: string;
@@ -56,14 +57,15 @@ function entry(line: string): Record<string, unknown> {
   return record;
 }
 
-/** Bound to the selected process's native log before Enter, never to a screen or a status. */
+/** Returning to the same process and log starts a new visit. Only the pre-Enter visit can acknowledge this send. */
 export async function captureAgyDelivery(pane: HerdrPane): Promise<AgyDeliveryAnchor | null> {
   const deadline = Date.now() + READ_MS;
   let file: FileHandle | undefined;
   try {
     const store = await resolveAgyStore(pane);
+    const visit = agyVisit(pane.pane_id);
     inTime(deadline);
-    if (!store) return null;
+    if (!store || visit === undefined) return null;
     file = await open(store.path, READ_FLAGS);
     const before = await file.stat({ bigint: true });
     if (!before.isFile() || before.size > BigInt(MAX_PREFIX_BYTES)) return null;
@@ -81,7 +83,8 @@ export async function captureAgyDelivery(pane: HerdrPane): Promise<AgyDeliveryAn
     if (!sameAgyStore(store, await resolveAgyStore(pane))) return null;
     if (!unchanged(before, await file.stat({ bigint: true })) || !unchanged(before, await lstat(store.path, { bigint: true }))) return null;
     inTime(deadline);
-    return { store: { ...store }, file: before, size, prefix, step,
+    if (agyVisit(pane.pane_id) !== visit) return null;
+    return { store: { ...store }, visit, file: before, size, prefix, step,
       observedSize: size, observedPrefix: prefix, rejected: false };
   } catch { return null; }
   finally { await file?.close().catch(() => {}); }
@@ -100,7 +103,7 @@ export async function agyDeliveryAccepted(pane: HerdrPane, anchor: AgyDeliveryAn
   const deadline = Date.now() + READ_MS;
   let file: FileHandle | undefined;
   try {
-    if (!sameAgyStore(anchor.store, await resolveAgyStore(pane))) throw new Error("Agy store changed");
+    if (!sameAgyStore(anchor.store, await resolveAgyStore(pane)) || agyVisit(pane.pane_id) !== anchor.visit) throw new Error("Agy visit changed");
     inTime(deadline);
     file = await open(anchor.store.path, READ_FLAGS);
     const before = await file.stat({ bigint: true });
@@ -114,8 +117,8 @@ export async function agyDeliveryAccepted(pane: HerdrPane, anchor: AgyDeliveryAn
     if (prefix.copy().digest("hex") !== anchor.prefix) throw new Error("Agy log prefix changed");
     const suffix = await bytesAt(file, anchor.size, size - anchor.size, deadline);
     if (prefix.copy().update(suffix.subarray(0, anchor.observedSize - anchor.size)).digest("hex") !== anchor.observedPrefix) throw new Error("Agy log rewound");
-    // The process and path must still identify this log after the suffix was read, too.
-    if (!sameAgyStore(anchor.store, await resolveAgyStore(pane))) throw new Error("Agy store changed");
+    // The visit must still own this log after the suffix was read, too.
+    if (!sameAgyStore(anchor.store, await resolveAgyStore(pane)) || agyVisit(pane.pane_id) !== anchor.visit) throw new Error("Agy visit changed");
     const after = await file.stat({ bigint: true });
     const named = await lstat(anchor.store.path, { bigint: true });
     if (!sameFile(before, after) || !sameFile(before, named) || after.size < before.size || named.size < before.size) throw new Error("Agy log replaced or truncated during read");

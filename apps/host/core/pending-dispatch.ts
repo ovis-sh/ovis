@@ -27,6 +27,7 @@ import type { CodexDeliveries, CodexDeliveryAnchor } from "../agents/codex/codex
 import { WINDOWS_CTRL_ENTER } from "../../../packages/protocol/herdr-input.ts";
 import { interruptCodexSteering } from "../agents/codex/codex-steering.ts";
 import { agyDeliveryAccepted, captureAgyDelivery, checkAgyDeliveryStart } from "../agents/agy/agy-delivery.ts";
+import { agyVisit } from "../agents/agy/agy-store.ts";
 import { startOpenCodeWatch, openCodeSkillsToType, type OpenCodeWatch, skillsNotAttached } from "../panes/opencode-native.ts";
 import { herdrSkillAttachIo, type PromptPiece, type SkillAttachIo, typeWithSkills } from "../agents/opencode/opencode-skill-attach.ts";
 import type { MessageWriter, createPendingDelivery, PendingItem, PendingLease, PendingOwner, SubmitReply } from "./pending.ts";
@@ -428,6 +429,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         accepted: agyAnchor ? async () => {
           const accepted = await agyDeliveryAccepted(steeringPane, agyAnchor, closeMention(sent));
           authorizePending(owner, paneId, lease);
+          if (agyVisit(paneId) !== agyAnchor.visit) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
           return accepted;
         } : undefined,
         restarting: () => committing(true, true),
