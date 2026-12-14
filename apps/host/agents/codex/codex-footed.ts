@@ -10,11 +10,15 @@ export function footedAnswerMatches(answer: string, screen: string): boolean {
   return labels.size > 0 && completedAnswerMatches(answer, screen, labels);
 }
 
-/** Whether a conversation's last finished answer is all of the answer a screen shows footed, in one of its readings, not a part of it. */
+/**
+ * Whether a conversation's last finished answer is all of the answer a screen shows footed, in one of its readings, not a
+ * part of it (with its code fences too, which Codex does not draw).
+ */
 export function endedOnFooted(screen: string, candidate: { path: string; text: string }): boolean {
   const footed = footedAnswer(screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v"))));
   const last = lastTurnOf(candidate);
-  return footed !== null && last !== null && footed.texts.some((text) => collapsed(last.answer) === collapsed(text) || footedAnswerMatches(last.answer, text));
+  return footed !== null && last !== null && footed.texts.some((text) => collapsed(last.answer) === collapsed(text) || footedAnswerMatches(last.answer, text)
+    || completedRowsMatch(withoutFences(last.answer), text));
 }
 
 /**

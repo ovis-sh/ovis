@@ -11,7 +11,7 @@ import { resolveAgent } from "../common/pane-context.ts";
 import { codexStartScreenUnused } from "../common/start-screen.ts";
 import { windowsHeldFile } from "../../platform/windows-held-file.ts";
 import { type RecordValue, record, string, UUID, contentText, parseCodexTranscript } from "./codex-transcript-parser.ts";
-import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedAnswerMatches, idleTurnFooter, hasCodexTip, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
+import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedAnswerMatches, idleTurnFooter, hasCodexTip, hookAboveTip, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
 import { renderedCodexAnswer, verifyRenderedCodexMatch } from "./codex-rendered.ts";
 export { renderedCodexAnswer };
 import { type CodexFirstExchangeCandidate, normalizePrompt, codexExchanges, displayedFirstExchange, matchingCodexExchanges } from "./codex-first-exchange.ts";
@@ -1112,6 +1112,8 @@ async function lastTurnConversation(paneId: string, processes: string, screen: s
         // Kept, a hook row reads as a queued prompt that cuts the answer there: the match must have ended on all of it.
         const complete = matchCodexTranscript(kept, begun);
         if (complete !== null && endedOnFooted(kept, begun.find((candidate) => candidate.path === complete)!)) return unrivalled(complete);
+        // The short and clipped readings leave hook rows out, and one in the reply is quoted text
+        if (hookAboveTip(screen)) return null;
       }
       const short = footedShortTranscript(screen, every, owners, whole);
       if (short !== null) return unrivalled(short);

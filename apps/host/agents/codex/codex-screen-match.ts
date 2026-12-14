@@ -237,6 +237,21 @@ export function beforeCodexTip(lines: readonly string[], end: number): number {
   return end;
 }
 
+/**
+ * Whether a hook row sits in the last reply above the tip under it. Codex draws a hook's message below the reply, so
+ * there it is quoted text, and the reply read without hook rows is not what was said.
+ */
+export function hookAboveTip(screen: string): boolean {
+  const lines = footedView(screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v"))), { keepHooks: true }).split("\n").map((line) => line.replace(/\r$/, ""));
+  const footer = idleTurnFooter(lines);
+  if (footer === null) return false;
+  let at = footer - 1;
+  while (at >= 0 && /^(?:\s|$)/.test(lines[at]!) && !/^ {2}└ Tip: \S/.test(lines[at]!)) at--;
+  if (at < 0 || !/^ {2}└ Tip: \S/.test(lines[at]!)) return false;
+  while (--at >= 0 && /^(?:\s|$)/.test(lines[at]!)) if (HOOK_ROW.test(lines[at]!)) return true;
+  return false;
+}
+
 /** With the hook rows kept too: removing a quoted hook row right above the tip takes the tip with it. */
 export function hasCodexTip(screen: string): boolean {
   if (!screen.includes("  └ Tip: ")) return false;
