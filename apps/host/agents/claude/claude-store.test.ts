@@ -9,6 +9,7 @@ import * as claudeStore from "./claude-store.ts";
 import { claudeAttachArgs } from "./claude-argv.ts";
 import { AmbiguousClaudeStore, claudeAttachedJob, claudeAttachSession, claudeForegroundSession, claudeJobSession, claudeProcessSession, claudeStoreKey, configDirInPsLine, isClaudeProcess, processClaudeConfigDir } from "./claude-sessions.ts";
 import * as claudeSessions from "./claude-sessions.ts";
+import { ConversationReadPending } from "../common/conversation-shared.ts";
 import { procStartTime } from "../../platform/darwin-process.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
 
@@ -1149,6 +1150,91 @@ describe("CLAUDE_CONFIG_DIR", () => {
       ownership.mockRestore(); forgetClaudeSessions();
       rmSync(home, { recursive: true, force: true });
     }
+  });
+
+  // another user who can write to the store's root can rename a checked folder away and put a link in its place
+  describe.skipIf(process.platform === "win32")("a store folder swapped between its check and the open", () => {
+    const JOB = "8e9f0a1b";
+    let home: string, store: string, outside: string;
+    let opened: ReturnType<typeof spyOn<typeof fsPromises, "open">> | undefined;
+    const original = fsPromises.open;
+    beforeEach(() => {
+      home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-claude-swap-")));
+      store = join(home, ".claude");
+      outside = join(home, "outside");
+      mkdirSync(store);
+      mkdirSync(outside);
+    });
+    afterEach(() => { opened?.mockRestore(); opened = undefined; rmSync(home, { recursive: true, force: true }); });
+    /** Around each open of `path`, up to `times`: `before` it, and `after` it. */
+    const around = (path: string, times: number, before: () => void, after: () => void) => {
+      opened = spyOn(fsPromises, "open").mockImplementation((async (...args: Parameters<typeof original>) => {
+        if (args[0] !== path || times-- <= 0) return Reflect.apply(original, fsPromises, args);
+        before();
+        try { return await Reflect.apply(original, fsPromises, args); } finally { after(); }
+      }) as typeof original);
+    };
+    const swap = (folder: string) => ({
+      out: () => { renameSync(join(store, folder), join(home, "aside")); symlinkSync(join(outside, folder), join(store, folder), "dir"); },
+      back: () => { rmSync(join(store, folder)); renameSync(join(home, "aside"), join(store, folder)); },
+    });
+    const job = (root: string, sessionId: string) => {
+      mkdirSync(join(root, "jobs", JOB), { recursive: true });
+      const path = join(root, "jobs", JOB, "state.json");
+      writeFileSync(path, JSON.stringify({ sessionId }));
+      return path;
+    };
+    const OTHER = "11111111-2222-4333-8444-555555555555";
+
+    it("reads no record through a link left in the folder's place", async () => {
+      const path = job(store, SESSION);
+      job(outside, OTHER);
+      around(path, 1, swap("jobs").out, () => {});
+      expect(await claudeJobSession(store, JOB)).toBeNull();
+    });
+
+    it("reads the checked record, not the one behind a link put back before the next look", async () => {
+      const path = job(store, SESSION);
+      job(outside, OTHER);
+      const { out, back } = swap("jobs");
+      around(path, 1, out, back);
+      expect(await claudeJobSession(store, JOB)).toBe(SESSION);
+      opened!.mockRestore();
+      around(path, Infinity, out, back);
+      expect(await claudeJobSession(store, JOB)).toBeNull();
+    });
+
+    it("reads a record Claude replaces while it is opened", async () => {
+      const path = job(store, SESSION);
+      around(path, 1, () => {}, () => {
+        writeFileSync(`${path}.tmp`, JSON.stringify({ sessionId: OTHER }));
+        renameSync(`${path}.tmp`, path);
+      });
+      expect(await claudeJobSession(store, JOB)).toBe(OTHER);
+    });
+
+    it("proves no transcript reached through a link", async () => {
+      const cwd = join(home, "project");
+      const transcript = (root: string) => {
+        const folder = join(root, "projects", claudeProjectDir(cwd));
+        mkdirSync(folder, { recursive: true });
+        const path = join(folder, `${SESSION}.jsonl`);
+        writeFileSync(path, '{"type":"user"}\n');
+        return path;
+      };
+      const path = transcript(store);
+      transcript(outside);
+      const { dev, ino } = statSync(path, { bigint: true });
+      const { out, back } = swap("projects");
+      around(path, 1, out, back);
+      const proofs = new Map<string, string>();
+      expect(await claudeTranscriptFile(home, SESSION, [cwd], store, null, proofs)).toBe(path);
+      expect(proofs.get(path)).toBe(`${dev}:${ino}`);
+      // a link left there names no path either: with no proof, the chat's reader would follow it
+      opened!.mockRestore();
+      around(path, 1, out, () => {});
+      await expect(claudeTranscriptFile(home, SESSION, [cwd], store)).rejects.toBeInstanceOf(ConversationReadPending);
+    });
   });
 });
 

@@ -16,7 +16,8 @@ import { join } from "node:path";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 
 export interface Held {
-  stat(): { identity: string; file: boolean; size: number };
+  /** `uid`: its owner, where the platform has one (not Windows) */
+  stat(): { identity: string; file: boolean; size: number; uid?: bigint };
   path(): string | null;
   /**
    * Whether the held object is the one `path` names now: no link or other directory stands between.
@@ -33,11 +34,14 @@ export function heldOpenPlatform(platform: NodeJS.Platform): boolean {
   return platform === "linux" || platform === "darwin" || platform === "win32";
 }
 
+/** The kernel the calls go to, as it is at load: a test that names another platform still runs on this one. */
+const KERNEL = process.platform;
+
 /** The directory `path`, opened as a directory and not through a link at its last component, and held. */
 export function openHeldDirectory(path: string): Held {
-  if (process.platform === "win32") return WindowsHeld.directory(path);
+  if (KERNEL === "win32") return WindowsHeld.directory(path);
   const fd = openSync(path, DIRECTORY_FLAGS);
-  return process.platform === "darwin" ? new DarwinHeld(fd) : new LinuxHeld(fd);
+  return KERNEL === "darwin" ? new DarwinHeld(fd) : new LinuxHeld(fd);
 }
 
 /** One entry's own name: never a path or a parent, and on Windows no stream of a file (`:`) either. */
@@ -58,7 +62,7 @@ abstract class DescriptorHeld implements Held {
   isAt(path: string): boolean { return this.path() === path; }
   stat() {
     const stat = fstatSync(this.fd, { bigint: true });
-    return { identity: `${stat.dev}:${stat.ino}`, file: stat.isFile(), size: Number(stat.size) };
+    return { identity: `${stat.dev}:${stat.ino}`, file: stat.isFile(), size: Number(stat.size), uid: stat.uid };
   }
   read(buffer: Buffer, offset: number, length: number, position: number): number {
     return readSync(this.fd, buffer, offset, length, position);

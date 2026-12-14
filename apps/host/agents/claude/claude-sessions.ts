@@ -5,10 +5,11 @@
  */
 
 import { constants, type Dirent, lstatSync } from "node:fs";
-import { lstat, open, readFile, readdir, readlink, realpath, stat } from "node:fs/promises";
+import { type FileHandle, lstat, open, readFile, readdir, readlink, realpath, stat } from "node:fs/promises";
 import nodePath, { basename, dirname, isAbsolute, join, normalize, type PlatformPath } from "node:path";
 import { directoryKey, withoutVerbatimPrefix } from "../../platform/directory-key.ts";
 import { darwinProcess } from "../../platform/darwin-process.ts";
+import { type Held, openHeldDirectory } from "../../platform/held-open.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { processAlive, processStartUpperBoundAsync } from "../../platform/process-start.ts";
 import { psEnvironmentLine } from "../../platform/process-env.ts";
@@ -309,6 +310,59 @@ export async function ownedClaudeFile(path: string): Promise<boolean> {
 }
 
 /**
+ * Whether the entry `path` names, reached from its store's root through directories each held open (held-open.ts)
+ * and checked as ownedClaudeFile checks them, is the file `identity`. True with no `.claude` above it, and on
+ * Windows, where no owner is checked either.
+ */
+async function heldInStore(path: string, identity: string): Promise<boolean> {
+  if (process.platform !== "linux" && process.platform !== "darwin") return true;
+  const folders: string[] = [];
+  let root = dirname(path);
+  for (; basename(root) !== ".claude"; root = dirname(root)) {
+    if (dirname(root) === root) return true;
+    folders.unshift(basename(root));
+  }
+  const held: Held[] = [];
+  try {
+    let at = openHeldDirectory(await realpath(root));
+    held.push(at);
+    const owner = at.stat().uid!;
+    if (owner !== 0n && !ownUid(owner)) return false;
+    for (const folder of folders) {
+      held.push(at = at.open(folder, "directory"));
+      if (!ownUid(at.stat().uid!)) return false;
+    }
+    held.push(at = at.open(basename(path), "file"));
+    return at.stat().identity === identity;
+  } catch {
+    return false; // a folder replaced or gone since its check
+  } finally { for (const one of held) one.close(); }
+}
+
+const OPEN_TRIES = 3;
+
+/**
+ * A file ownedClaudeFile accepts, opened; null for any other. Non-blocking and no symlinks: a FIFO or a link in
+ * its place must not hang the read. Another user who can write to the store's root could swap a folder for a link
+ * between the check and the open, so the file opened must be the one held directories lead to. Claude replacing
+ * the file just then looks the same, so it is looked at again.
+ */
+export async function openClaudeFile(path: string): Promise<FileHandle | null> {
+  for (let tries = 0; tries < OPEN_TRIES; tries++) {
+    if (!await ownedClaudeFile(path)) return null;
+    const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+    let kept = false;
+    try {
+      const info = await file.stat({ bigint: true });
+      if (!info.isFile() || !ownUid(info.uid)) return null;
+      kept = await heldInStore(path, `${info.dev}:${info.ino}`);
+      if (kept) return file;
+    } finally { if (!kept) await file.close(); }
+  }
+  return null;
+}
+
+/**
  * macOS has no /proc: Claude records the process's start as `ps -o lstart` text in UTC, which a reused PID cannot repeat.
  * It records the C locale's order ("Fri Oct  9"); an en_GB server's ps would print "Fri  9 Oct" and match no record.
  */
@@ -403,16 +457,14 @@ type RecordGuard = (unchanged: () => boolean) => void;
 
 /**
  * A small file Claude Code keeps (a PID record, a job's state), or null when it is no regular file or
- * holds more than `max` bytes. Non-blocking and no symlinks: a FIFO or a link in its place must not
- * hang the read. The cap holds on the read itself, which a file growing after its stat cannot pass.
+ * holds more than `max` bytes (openClaudeFile). The cap holds on the read itself, which a file growing
+ * after its stat cannot pass.
  */
 export async function readSmallFile(path: string, max: number, capture?: RecordGuard): Promise<string | null> {
-  const unsafe = () => Object.assign(new Error("Unverified Claude record"), { code: "EACCES" });
-  if (!await ownedClaudeFile(path)) throw unsafe();
-  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  const file = await openClaudeFile(path);
+  if (file === null) throw Object.assign(new Error("Unverified Claude record"), { code: "EACCES" });
   try {
     const info = await file.stat({ bigint: true });
-    if (!info.isFile() || !ownUid(info.uid)) throw unsafe();
     if (capture) capture(() => {
       try {
         const now = lstatSync(path, { bigint: true });
