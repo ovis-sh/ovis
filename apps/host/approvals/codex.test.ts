@@ -1151,8 +1151,9 @@ describe("Ovis on the pane's Codex server", () => {
       else process.env.HERDR_SOCKET = previous;
     });
 
+    const replies: Message[] = [];
     const page: Client = { data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN,
-      getBufferedAmount: () => 0, send: () => 1, close: () => {} };
+      getBufferedAmount: () => 0, send: value => { replies.push(JSON.parse(value) as Message); return 1; }, close: () => {} };
     page.data.attached.set(paneId, { keepSize: false });
     let tail: Promise<unknown> = Promise.resolve();
     const common = { options: { submitDelayMs: 0, codexServers: servers }, attachments: new Map(), lastTyped: new Map(),
@@ -1199,7 +1200,16 @@ describe("Ovis on the pane's Codex server", () => {
     }
     expect(changed).toBe(at !== "stable");
     expect(codex.received.filter(m => m["method"] === "turn/steer" || m["method"] === "turn/start")).toEqual([]);
-    expect(writes).toEqual(expected);
+    expect(writes).toEqual([...expected]);
+    if (immediate) {
+      const reply = replies.find(frame => frame["type"] === "submit-result");
+      expect(reply).toMatchObject(at === "stable" ? { ok: true }
+        : { ok: false, code: at === "Enter" ? "submit_partial" : "pending_target_changed" });
+    } else {
+      const rows = delivery.pending.list(page, paneId);
+      if (at === "stable") expect(rows).toEqual([]);
+      else expect(rows).toMatchObject([{ state: expected.length ? "uncertain" : "held" }]);
+    }
   });
 
   it.each(["other thread loaded during pane checks", "parent with a loaded subagent"])("checks the steer target at the write: %s", async (scenario) => {
