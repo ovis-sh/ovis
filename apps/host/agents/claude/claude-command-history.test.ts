@@ -925,6 +925,18 @@ describe("incremental state machine parity and I/O (#5607)", () => {
     } finally { closeSync(fd); }
   };
 
+  // A finished history slice re-polls the tracker through `pollAsync` (#5891), so the next slice starts after the
+  // settle that used to cover it: poll until a whole poll leaves no history work queued or running.
+  async function settleStatus(tracker: ClaudeSubagentStatus): Promise<void> {
+    for (let round = 0; round < 64; round++) {
+      await commandHistorySettled();
+      await tracker.pollAsync();
+      const size = commandHistorySize();
+      if (size.waiting === 0 && !size.draining) return;
+    }
+    throw new Error("command history still reading after 64 polls");
+  }
+
   function makeSubagentTranscript(ids: readonly string[], body: string, mtimeSec: number) {
     const root = mkdtempSync(join(tmpdir(), "ovis-history-probe-"));
     roots.push(root);
@@ -966,13 +978,11 @@ describe("incremental state machine parity and I/O (#5607)", () => {
     const clock = spyOn(Date, "now").mockImplementation(() => clockNow);
     try {
       await tracker.refresh([pane]);
-      await commandHistorySettled();
-      tracker.poll();
+      await settleStatus(tracker);
       expect(tracker.countOf("p")).toBe(1);
       // One ordinary 41-byte progress append must never drop the oldest completion behind a 4 MiB budget.
       appendFileSync(path, json({ type: "progress", value: "one append" }));
-      tracker.poll();
-      await commandHistorySettled();
+      await settleStatus(tracker);
       expect(tracker.countOf("p")).toBe(1);
       const afterAppend = commandHistory(path, body.length, false)!;
       expect(afterAppend.complete).toBe(true);
@@ -981,8 +991,7 @@ describe("incremental state machine parity and I/O (#5607)", () => {
       // After quiet verification settles, further checks read 0 bytes and keep all 5 completions.
       clockNow += 6_000;
       commandHistory(path, body.length, true);
-      await commandHistorySettled();
-      tracker.poll();
+      await settleStatus(tracker);
       expect(tracker.countOf("p")).toBe(1);
       let windows = 0;
       wrapReads((_, work) => (file) => work({ ...file, window: (pos, len) => { windows++; return file.window(pos, len); } }));
@@ -1016,19 +1025,16 @@ describe("incremental state machine parity and I/O (#5607)", () => {
     const clock = spyOn(Date, "now").mockImplementation(() => clockNow);
     try {
       await tracker.refresh([pane]);
-      await commandHistorySettled();
-      tracker.poll();
+      await settleStatus(tracker);
       expect(tracker.countOf("p")).toBe(2);
       // Rewrite an ignored record at ~3 MiB into a completion and append once, then stop writing.
       patchAt(path, Buffer.byteLength(middle), noticeLine);
       appendFileSync(path, json({ type: "progress", value: "one append" }));
-      tracker.poll();
-      await commandHistorySettled();
+      await settleStatus(tracker);
       // First quiet verification pass (after 5 s) must detect the rewrite immediately, not after rotating spans.
       clockNow += 6_000;
       commandHistory(path, body.length, true);
-      await commandHistorySettled();
-      tracker.poll();
+      await settleStatus(tracker);
       expect(tracker.countOf("p")).toBe(1);
       const history = commandHistory(path, body.length, false)!;
       expect(history.complete).toBe(true);
