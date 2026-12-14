@@ -1172,4 +1172,14 @@ describe("a table cell's <br>", () => {
     expect(link.replace(/<[^>]+>/g, "")).toBe("L\nM");
     expect(html).toContain("c&lt;br&gt;d");
   });
+
+  it("normalizes image alt text alongside fallback while leaving code spans, math and escaped breaks as written", () => {
+    expect(cell("![A<br>B](missing.png)")).toMatchObject([{ type: "image", alt: "A\nB" }]);
+    expect(cell("![`a<br>b` $c<br>d$ e\\<br>f g<br>h](missing.png)")).toMatchObject([{ type: "image", alt: "`a<br>b` $c<br>d$ e\\<br>f g\nh" }]);
+  });
+
+  it("scans long runs of spaces in linear time", () => {
+    const nodes = linear((size) => `${" ".repeat(size)}<foo>`, 40_000, (value) => tableCellBreaks([{ type: "text", value }]));
+    expect(nodes).toEqual([{ type: "text", value: `${" ".repeat(40_000)}<foo>` }]);
+  });
 });

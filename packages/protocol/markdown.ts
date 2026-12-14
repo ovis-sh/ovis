@@ -342,12 +342,43 @@ function lineAt(lines: string[], index: number): string {
 function startsTable(lines: string[], index: number): boolean {
   return lineAt(lines, index).includes("|") && isTableSeparator(lineAt(lines, index + 1));
 }
-/** A cell's `<br>`, `<br/>` or `<br />` (any case) with the spaces around it. */
-const CELL_BREAK = /[ \t]*<br\s*\/?>[ \t]*/gi;
+/** A cell's `<br>`, `<br/>` or `<br />` (any case). Adjacent spaces are trimmed in `breakLines` so long space runs stay linear. */
+const CELL_BREAK_TAG = /<br\s*\/?>/gi;
 
-/** `value` with each `<br>` a newline, one a backslash escapes (`\<br>`) left as written (charBefore: no lookbehind in the client). */
+/** `value` with each `<br>` (and horizontal spaces beside it) a newline, one a backslash escapes (`\<br>`) left as written (charBefore: no lookbehind in the client). */
 function breakLines(value: string): string {
-  return value.replace(CELL_BREAK, (match, at: number) => charBefore(value, at + match.indexOf("<")) === "\\" ? match : "\n");
+  if (!value.includes("<")) return value;
+  let out = "";
+  let cursor = 0;
+  CELL_BREAK_TAG.lastIndex = 0;
+  for (let match = CELL_BREAK_TAG.exec(value); match !== null; match = CELL_BREAK_TAG.exec(value)) {
+    const tagStart = match.index;
+    if (charBefore(value, tagStart) === "\\") continue;
+    let cutStart = tagStart;
+    while (cutStart > cursor && (value[cutStart - 1] === " " || value[cutStart - 1] === "\t")) cutStart -= 1;
+    let cutEnd = tagStart + match[0].length;
+    while (cutEnd < value.length && (value[cutEnd] === " " || value[cutEnd] === "\t")) cutEnd += 1;
+    out += `${value.slice(cursor, cutStart)}\n`;
+    cursor = cutEnd;
+    CELL_BREAK_TAG.lastIndex = cutEnd;
+  }
+  return cursor === 0 ? value : out + value.slice(cursor);
+}
+
+/** Normalize `<br>` in an image's alt text (used when copying a table) while leaving code spans, math and escaped tags as written. */
+function breakImageAlt(alt: string): string {
+  if (!alt.includes("<")) return alt;
+  let out = "";
+  let offset = 0;
+  for (const match of inlineMarks(alt)) {
+    const token = match[0];
+    if (!token.startsWith("`") && !token.startsWith("$") && !token.startsWith("\\(")) continue;
+    const index = match.index ?? 0;
+    if (index > offset) out += breakLines(alt.slice(offset, index));
+    out += token;
+    offset = index + token.length;
+  }
+  return offset === 0 ? breakLines(alt) : out + breakLines(alt.slice(offset));
 }
 
 /**
@@ -364,7 +395,7 @@ export function tableCellBreaks(nodes: readonly InlineNode[]): InlineNode[] {
         return value === node.value ? node : { ...node, value };
       }
       case "strong": case "em": case "del": case "link": case "file": return { ...node, children: tableCellBreaks(node.children) };
-      case "image": return { ...node, fallback: tableCellBreaks(node.fallback) };
+      case "image": return { ...node, alt: breakImageAlt(node.alt), fallback: tableCellBreaks(node.fallback) };
       case "code": case "math": return node;
     }
   });
