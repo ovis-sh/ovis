@@ -191,9 +191,13 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
         };
         return write(null, () => (claudeTarget ? claudeTarget.confirm(confirm) : confirm()).catch(() => false));
       };
-      const confirmHeld = claudeTarget ? () => claudeTarget.confirm(() => verifyDialog(deadlineAt, shown => !!shown && shown.id === parsedPrompt?.id, false,
-        () => selected() && !deadline.aborted && !request.signal.aborted
-          && askings.get(body.pane_id) === matchedEntry && matchedEntry?.content === parsedPrompt?.id)) : undefined;
+      const heldMatches: SameDialog = (shown, _screen, settled) => parsedPrompt?.claudeAsk
+        ? sameClaudeAsk(parsedPrompt, shown) && sameClaudeAsk(parsedPrompt, settled)
+        : !!shown && shown.id === parsedPrompt?.id;
+      const verifyHeld = () => verifyDialog(deadlineAt, heldMatches, false, () => selected()
+        && !deadline.aborted && !request.signal.aborted && askings.get(body.pane_id) === matchedEntry
+        && matchedEntry?.content === parsedPrompt?.id);
+      const confirmHeld = claudeTarget ? () => claudeTarget.confirm(verifyHeld) : parsedPrompt?.claudeAsk ? verifyHeld : undefined;
       // Next goes on to another question and never answers this one: not with an answer in the same body, and not
       // where the card has no supported move (OpenCode would take it as an answer).
       // a Claude question card bound to the one question its hook holds, still showing it whole: the answer goes back as
