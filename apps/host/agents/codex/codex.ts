@@ -500,15 +500,34 @@ export async function codexFreshSession(paneId: string, cwds: readonly string[],
   return `unwritten:codex:${paneId}:${key}`;
 }
 
+const CODEX_RESUME_VALUE_FLAGS = new Set([
+  "-c", "--config", "--enable", "--disable", "--env", "-i", "--image", "-m", "--model",
+  "--local-provider", "-p", "--profile", "-s", "--sandbox", "-C", "--cd", "--add-dir",
+  "-a", "--ask-for-approval", "--remote", "--remote-auth-token-env",
+]);
+const CODEX_RESUME_BOOL_FLAGS = new Set([
+  "--yolo", "--full-auto", "--dangerously-bypass-approvals-and-sandbox",
+  "--no-daemon", "--oss", "--search", "--all", "--include-non-interactive", "--no-alt-screen",
+]);
+
 export function resumedThread(argvs: readonly (readonly string[])[]): string | null {
   for (const argv of argvs) {
     const at = argv.indexOf("resume");
     if (at < 0 || (at > 0 && argv[at - 1] === "exec")) continue;
-    // options may come before the id (`codex resume -s danger-full-access <id>`); none of their values is a UUID.
-    // `--last`, `-l` and `--` take no thread id after them, so a following UUID is a prompt, not a session id.
-    for (const arg of argv.slice(at + 1)) {
+    // Options may precede the id (`codex resume -s danger-full-access <id>`). Parse option arities
+    // strictly so a UUID passed as a flag value or prompt after a named session is never taken as the id.
+    for (let i = at + 1; i < argv.length; i++) {
+      const arg = argv[i]!;
       if (arg === "--last" || arg === "-l" || arg === "--") break;
-      if (!arg.startsWith("-") && UUID.test(arg)) return arg;
+      if (CODEX_RESUME_VALUE_FLAGS.has(arg)) { i++; continue; }
+      if (arg.startsWith("-")) {
+        const eq = arg.indexOf("=");
+        if (eq > 0 && CODEX_RESUME_VALUE_FLAGS.has(arg.slice(0, eq))) continue;
+        if (CODEX_RESUME_BOOL_FLAGS.has(arg)) continue;
+        break;
+      }
+      if (UUID.test(arg)) return arg;
+      break;
     }
   }
   return null;
