@@ -10,7 +10,7 @@ import type { ServerMessage } from "../../../packages/protocol/protocol.ts";
 import type { SharedPreferences } from "../../../packages/protocol/preferences.ts";
 import type { AgentInfo, HerdrPane, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { expandMachineEvent, UNASKED_ROSTER_WIRE, type WireMachineEvent } from "../../../packages/protocol/compact-agents.ts";
-import type { MachineEvent } from "../../../packages/protocol/machines.ts";
+import type { Machine, MachineEvent } from "../../../packages/protocol/machines.ts";
 import { backlog, type Client, connectionData, connectionOf, createConnections, drainMachineEvents, ROSTER_GAUGE_MS, send, setMachineEvents } from "./connections.ts";
 import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
 
@@ -538,6 +538,38 @@ it("does not resend the same revision after a drain delivers a gauge-only update
     tell({ ...working, context: { used: 4000, window: 200000 } });
     expect(sent).toEqual([{ type: "machines-changed", revision: 2 }, { type: "machines-changed", revision: 3 }]);
     jest.advanceTimersByTime(ROSTER_GAUGE_MS);
+    expect(sent).toEqual([{ type: "machines-changed", revision: 2 }, { type: "machines-changed", revision: 3 }, { type: "machines-changed", revision: 4 }]);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("retries a refused notice on the next gauge-only update even without a drain event, and preserves non-pane changed_at fields", () => {
+  jest.useFakeTimers();
+  try {
+    let roster!: (event: MachineEvent) => void;
+    const machineEvents = { manager: { subscribe: (listener: (event: MachineEvent) => void) => { roster = listener; return () => {}; }, list: () => [] } } as unknown as MachineEventDocument;
+    const emit = (machine: Record<string, unknown>) => roster({
+      type: "machines",
+      machines: [{ id: "local", name: "PC", kind: "local", enabled: true, state: "connected", error: null, ...machine } as unknown as Machine],
+    });
+    const { client } = harness({ machineEvents });
+    const sent: unknown[] = [];
+    let full = true;
+    Object.assign(client, { send: (raw: string) => { if (full) return 0; sent.push(JSON.parse(raw)); return raw.length; } });
+    setMachineEvents(client, true, COMPACT, true);
+    const working = { agent_status: "working", title: "⠋ Review", terminal_title: "⠋ Review", context: { used: 1000, window: 200000 } };
+    // first notice is refused by a full relay queue
+    emit({ snapshot: { panes: [{ pane_id: "p1", ...working }], agents: [] } });
+    expect(sent).toEqual([]);
+    // socket becomes writable without firing drain; a gauge-only update must retry and deliver
+    full = false;
+    emit({ snapshot: { panes: [{ pane_id: "p1", ...working, context: { used: 2000, window: 200000 } }], agents: [] } });
+    expect(sent).toEqual([{ type: "machines-changed", revision: 2 }]);
+    // non-pane fields named changed_at / core_status_time are not stripped as pane gauges
+    emit({ plugin_meta: { changed_at: 1, core_status_time: "a" }, snapshot: { panes: [{ pane_id: "p1", ...working, context: { used: 3000, window: 200000 } }], agents: [] } });
+    expect(sent).toEqual([{ type: "machines-changed", revision: 2 }, { type: "machines-changed", revision: 3 }]);
+    emit({ plugin_meta: { changed_at: 2, core_status_time: "b" }, snapshot: { panes: [{ pane_id: "p1", ...working, context: { used: 4000, window: 200000 } }], agents: [] } });
     expect(sent).toEqual([{ type: "machines-changed", revision: 2 }, { type: "machines-changed", revision: 3 }, { type: "machines-changed", revision: 4 }]);
   } finally {
     jest.useRealTimers();

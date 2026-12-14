@@ -103,16 +103,31 @@ export const ROSTER_GAUGE_MS = 30_000;
 const TITLE_SPINNER = /^[⠀-⣿] /;
 
 /**
- * The roster less its gauges: a pane's context meter, its status clocks (`core_status_time`, `changed_at`) and the frame
- * of a spinner starting a title, which reads as one frame. A status, and a spinner that starts or stops, still count.
+ * The roster less its pane gauges: a pane's context meter, its status clocks (`core_status_time`, `changed_at`) and the
+ * frame of a spinner starting a title, which reads as one frame. Restricted to pane/agent entries so non-pane fields
+ * (such as plugin tokens with the same property names) are never hidden. A status, and a spinner that starts or stops,
+ * still count.
  */
+function stripPaneGauges<T extends { core_status_time?: unknown; changed_at?: unknown; context?: { used?: number; window: number | null } | null; title?: string | null; terminal_title?: string | null }>(pane: T): T {
+  return {
+    ...pane,
+    core_status_time: undefined,
+    changed_at: undefined,
+    ...(pane.context && typeof pane.context === "object" && "used" in pane.context ? { context: { ...pane.context, used: undefined } } : {}),
+    ...(typeof pane.title === "string" ? { title: pane.title.replace(TITLE_SPINNER, "⠿ ") } : {}),
+    ...(typeof pane.terminal_title === "string" ? { terminal_title: pane.terminal_title.replace(TITLE_SPINNER, "⠿ ") } : {}),
+  };
+}
+
 function rosterShape(machines: readonly Machine[]): string {
-  return JSON.stringify(machines, (key, value: unknown) => {
-    if (key === "core_status_time" || key === "changed_at") return undefined;
-    if (key === "context" && typeof value === "object" && value !== null && "used" in value) return { ...value, used: undefined };
-    if ((key === "title" || key === "terminal_title") && typeof value === "string") return value.replace(TITLE_SPINNER, "⠿ ");
-    return value;
-  });
+  return JSON.stringify(machines.map((machine) => machine.snapshot ? {
+    ...machine,
+    snapshot: {
+      ...machine.snapshot,
+      ...(machine.snapshot.panes ? { panes: machine.snapshot.panes.map(stripPaneGauges) } : {}),
+      ...(machine.snapshot.agents ? { agents: machine.snapshot.agents.map(stripPaneGauges) } : {}),
+    },
+  } : machine));
 }
 
 /**
@@ -139,7 +154,8 @@ export function setMachineEvents(client: Client, enabled: boolean, wire: RosterW
   // drain or change, and the client reads the roster then. Each delivered notice opens a quiet of ROSTER_GAUGE_MS: a
   // roster that moved only gauges waits it out, and the newest revision goes when it ends; any other change goes at once.
   let revision = 0;
-  let toldShape: string | undefined;
+  let deliveredShape: string | undefined;
+  let latestShape: string | undefined;
   let quiet: ReturnType<typeof setTimeout> | undefined;
   let held = false;
   const notice = (): void => {
@@ -148,7 +164,12 @@ export function setMachineEvents(client: Client, enabled: boolean, wire: RosterW
     let queued = false;
     send(client, { type: "machines-changed", revision }, () => { queued = true; state.pendingNotice = notice; });
     clearTimeout(quiet);
-    quiet = queued ? undefined : setTimeout(() => {
+    if (queued) {
+      quiet = undefined;
+      return;
+    }
+    deliveredShape = latestShape;
+    quiet = setTimeout(() => {
       quiet = undefined;
       if (held) notice();
     }, ROSTER_GAUGE_MS);
@@ -158,11 +179,11 @@ export function setMachineEvents(client: Client, enabled: boolean, wire: RosterW
     if (!notify || event.type !== "machines") { send(client, { type: "machine-event", event }, overflow); return; }
     revision += 1;
     const shape = rosterShape(event.machines);
-    if (shape === toldShape && (quiet !== undefined || state.pendingNotice !== undefined)) {
-      if (state.pendingNotice === undefined) held = true;
+    latestShape = shape;
+    if (state.pendingNotice === undefined && quiet !== undefined && shape === deliveredShape) {
+      held = true;
       return;
     }
-    toldShape = shape;
     notice();
   };
   stop = subscribeMachineEvents(machineEvents, tell);
