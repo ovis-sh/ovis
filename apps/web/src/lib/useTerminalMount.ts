@@ -687,6 +687,15 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       // is active and otherwise fit once the size has settled.
       let resizeTimer: number | null = null;
       let deferredByLayoutDrag = false;
+      let deferredRefitFrame: number | null = null;
+      let deferredRefitToken = 0;
+      const cancelDeferredRefit = (): void => {
+        deferredRefitToken += 1;
+        if (deferredRefitFrame !== null) {
+          window.cancelAnimationFrame(deferredRefitFrame);
+          deferredRefitFrame = null;
+        }
+      };
       const runRefit = (): void => {
         // the grid belongs to the pty while observing, and to herdr when fixed: only the view moves
         // (a soft keyboard opening must not leave the prompt under it)
@@ -711,6 +720,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (current && inUse()) socket.resize(current, term.cols, term.rows, force);
       };
       const scheduleRefit = (delay: number): void => {
+        cancelDeferredRefit();
         if (resizeTimer !== null) window.clearTimeout(resizeTimer);
         resizeTimer = setTerminalTimeout(() => {
           resizeTimer = null;
@@ -721,18 +731,42 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const observer = new ResizeObserver(() => {
         if (isLayoutResizing()) {
           deferredByLayoutDrag = true;
+          cancelDeferredRefit();
           if (resizeTimer !== null) { window.clearTimeout(resizeTimer); resizeTimer = null; }
           return;
         }
+        deferredByLayoutDrag = false;
         syncInputViewport();
         scheduleRefit(RESIZE_SETTLE_MS);
       });
       observer.observe(host);
       const offLayoutResize = onLayoutResizing(() => {
-        if (isLayoutResizing() || !deferredByLayoutDrag) return;
+        if (isLayoutResizing()) {
+          if (deferredRefitFrame !== null) {
+            cancelDeferredRefit();
+            deferredByLayoutDrag = true;
+          }
+          if (resizeTimer !== null) {
+            window.clearTimeout(resizeTimer);
+            resizeTimer = null;
+            deferredByLayoutDrag = true;
+          }
+          return;
+        }
+        if (!deferredByLayoutDrag) return;
         deferredByLayoutDrag = false;
-        syncInputViewport();
-        runRefit();
+        cancelDeferredRefit();
+        const token = deferredRefitToken;
+        // Wait until after React commits the final layout (e.g. Escape restore or final pointer-up
+        // ratio) before refitting; any subsequent ResizeObserver tick cancels this and coalesces.
+        deferredRefitFrame = window.requestAnimationFrame(() => {
+          if (token !== deferredRefitToken) return;
+          deferredRefitFrame = null;
+          if (m.disposed) return;
+          if (isLayoutResizing()) { deferredByLayoutDrag = true; return; }
+          syncInputViewport();
+          scheduleRefit(0);
+        });
       });
 
       const touch = createTouchSelection(m);
@@ -750,6 +784,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         offLayoutResize();
         fold.dispose();
         wideGrids.set(wideOwner, null);
+        cancelDeferredRefit();
         if (resizeTimer !== null) window.clearTimeout(resizeTimer);
         touch.detach();
         mouse.detach();

@@ -193,10 +193,10 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     if (!current) return;
     current.cancelled = true;
     if (current.frame !== null) cancelAnimationFrame(current.frame);
-    if (current.element.hasPointerCapture(current.pointerId)) current.element.releasePointerCapture(current.pointerId);
-    current.releaseHold();
+    if (current.element.isConnected && current.element.hasPointerCapture(current.pointerId)) current.element.releasePointerCapture(current.pointerId);
     drag.current = null;
     setSplitPreview((prev) => (prev && !prev.settled ? null : prev));
+    current.releaseHold();
   };
   const cancelDragRef = useRef(cancelDrag);
   cancelDragRef.current = cancelDrag;
@@ -447,10 +447,10 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     current.done = done;
     if (done) {
       if (current.frame !== null) { cancelAnimationFrame(current.frame); current.frame = null; }
-      if (current.element.hasPointerCapture(event.pointerId)) current.element.releasePointerCapture(event.pointerId);
+      if (current.element.isConnected && current.element.hasPointerCapture(event.pointerId)) current.element.releasePointerCapture(event.pointerId);
       drag.current = null;
-      current.releaseHold();
       commitDrag(current);
+      current.releaseHold();
       return;
     }
     if (current.frame === null) {
@@ -473,6 +473,10 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
   const closingTabPanes = closingTab ? snapshot?.panes.filter((item) => item.tab_id === closingTab.tab_id) ?? [] : [];
   const closingTabWhat = closingTabPanes.length === 1 && closingTabPanes[0] ? displayPaneTitle(closingTabPanes[0]) : t("{n} panes", { n: closingTabPanes.length });
   const alone = soloPane(layout, cells.map((cell) => cell.paneId), selectedPaneId, narrow);
+  const dividersShown = alone === null && appLayout.arrange && (activeLayout?.splits.length ?? 0) > 0;
+  useEffect(() => {
+    if (!dividersShown) { cancelDragRef.current(); setSplitPreview(null); }
+  }, [dividersShown]);
   const stacked = alone !== null && !layout?.zoomed;
   const zoomable = appLayout.arrange && !narrow && cells.length > 1;
   for (const cell of cells) lastCells.current.set(cell.paneId, alone === cell.paneId || stacked
@@ -568,7 +572,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
       </section>;
       }}</RosterPane>;
     })}
-    {alone === null && appLayout.arrange && activeLayout?.splits.map((item) => {
+    {dividersShown && activeLayout?.splits.map((item) => {
       const vertical = item.direction === "right";
       const path = splitPath(item.id);
       if (path === null) return null;

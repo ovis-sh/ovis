@@ -4,6 +4,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { AppLayoutContext, appLayoutOf, type LayoutOffer } from "../lib/machineContext.tsx";
+import { isLayoutResizing } from "../lib/resizeHold.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { BACK_QUERY } from "../lib/sheetHistory.ts";
 import { setSidebarPins } from "../lib/sidebarPins.ts";
@@ -34,14 +35,29 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
   const descriptors = new Map<string, PropertyDescriptor | undefined>();
   let page: Page;
   let phone = false;
+  let mediaListeners = new Set<() => void>();
 
   beforeEach(() => {
     page = openPage();
     phone = false;
+    mediaListeners = new Set();
     // This fixture draws the phone layout without a browser history that can finish a sheet's Back.
-    Object.defineProperty(page.window, "matchMedia", { configurable: true, value: (query: string) => ({
-      get matches() { return phone && query !== BACK_QUERY; }, addEventListener() {}, removeEventListener() {},
-    }) });
+    Object.defineProperty(page.window, "matchMedia", { configurable: true, value: (query: string) => {
+      const mql = {
+        get matches() { return phone && query !== BACK_QUERY; },
+        media: query,
+        addEventListener(_type: string, listener: (event: { matches: boolean; media: string }) => void) {
+          const wrapped = () => listener({ matches: mql.matches, media: query });
+          (listener as { _wrapped?: () => void })._wrapped = wrapped;
+          mediaListeners.add(wrapped);
+        },
+        removeEventListener(_type: string, listener: (event: { matches: boolean; media: string }) => void) {
+          const wrapped = (listener as { _wrapped?: () => void })._wrapped;
+          if (wrapped) mediaListeners.delete(wrapped);
+        },
+      };
+      return mql;
+    } });
     Object.defineProperty(page.window, "requestAnimationFrame", { configurable: true, value: () => 1 });
     Object.defineProperty(page.window, "cancelAnimationFrame", { configurable: true, value: () => {} });
     Object.defineProperty(page.window.navigator, "platform", { configurable: true, value: "Linux" });
@@ -440,5 +456,45 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
       await act(async () => { close().run(); });
       expect(told).toEqual(["close_pane_by_menu"]);
     } finally { counting.mockRestore(); }
+  });
+
+  it("releases the global layout resize hold when a dragged divider unmounts across narrow mode or arrange changes", async () => {
+    const startDividerDrag = (): void => {
+      const divider = page.container.querySelector<HTMLDivElement>('[role="separator"]');
+      expect(divider).not.toBeNull();
+      const captured = new Set<number>();
+      divider!.setPointerCapture = (id: number) => { captured.add(id); };
+      divider!.hasPointerCapture = (id: number) => captured.has(id);
+      divider!.releasePointerCapture = (id: number) => { captured.delete(id); };
+      act(() => {
+        divider!.dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 50, clientY: 20 }) as unknown as Event);
+      });
+    };
+
+    await draw(TUI);
+    expect(isLayoutResizing()).toBe(false);
+    startDividerDrag();
+    expect(isLayoutResizing()).toBe(true);
+
+    // Crossing the 768px breakpoint hides split dividers without changing layout topology.
+    act(() => {
+      phone = true;
+      for (const listener of [...mediaListeners]) listener();
+    });
+    expect(dividers()).toBe(0);
+    expect(isLayoutResizing()).toBe(false);
+
+    // Restoring desktop width and losing arrange capability mid-drag also releases the hold.
+    act(() => {
+      phone = false;
+      for (const listener of [...mediaListeners]) listener();
+    });
+    expect(dividers()).toBe(1);
+    startDividerDrag();
+    expect(isLayoutResizing()).toBe(true);
+
+    await draw(APP_CORE);
+    expect(dividers()).toBe(0);
+    expect(isLayoutResizing()).toBe(false);
   });
 });
