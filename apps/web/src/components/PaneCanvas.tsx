@@ -108,11 +108,53 @@ interface SplitWriteTask {
   readonly path: boolean[];
   readonly ratio: number;
   readonly topology: string;
+  readonly send: (tabId: string, path: boolean[], ratio: number) => Promise<void>;
+  readonly canDispatch: () => boolean;
+  readonly onSettled: () => void;
+  readonly onFailed: (reason: unknown) => void;
 }
 interface SplitWriteQueue {
   inFlight: boolean;
   queued: SplitWriteTask | null;
   sentRatios: number[];
+}
+
+// Machine-scoped write queues survive PaneCanvas unmounts (e.g. switching machines while a POST is
+// in flight) so completed resize gestures still flush in order without touching unmounted state.
+const splitWriteQueues = new Map<string, SplitWriteQueue>();
+
+function scheduleSplitWrite(key: string, task: SplitWriteTask): readonly number[] {
+  const existing = splitWriteQueues.get(key);
+  const priorSent = existing ? [...existing.sentRatios] : [];
+  if (existing?.inFlight) {
+    existing.queued = task;
+    return priorSent;
+  }
+  const queue: SplitWriteQueue = existing ?? { inFlight: false, queued: null, sentRatios: [] };
+  splitWriteQueues.set(key, queue);
+  queue.inFlight = true;
+  const runNext = (nextTask: SplitWriteTask): void => {
+    queue.sentRatios.push(nextTask.ratio);
+    const finish = (failed: boolean, reason?: unknown): void => {
+      const queued = queue.queued;
+      if (queued && queued.canDispatch()) {
+        queue.queued = null;
+        runNext(queued);
+        return;
+      }
+      queue.queued = null;
+      queue.inFlight = false;
+      splitWriteQueues.delete(key);
+      if (failed) nextTask.onFailed(reason);
+      else nextTask.onSettled();
+    };
+    void nextTask.send(nextTask.tabId, nextTask.path, nextTask.ratio).then(
+      () => finish(false),
+      (reason) => finish(true, reason),
+    );
+  };
+  runNext(task);
+  return priorSent;
 }
 
 /** Insets a pane card by the full canvas gutter on outer edges and half-gutter on split seams. */
@@ -205,7 +247,6 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
   const alive = useRef(true);
   const drag = useRef<Drag | null>(null);
   const dragSeq = useRef(0);
-  const splitWriters = useRef(new Map<string, SplitWriteQueue>());
   const [activePreview, setActivePreview] = useState<ActiveSplitPreview | null>(null);
   const [pendingSplits, setPendingSplits] = useState<readonly PendingSplitCommit[]>([]);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -239,8 +280,9 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     const layouts = snapshot?.layouts;
     if (!layouts) return;
     const byTab = new Map(layouts.map((item) => [item.tab_id, item]));
-    for (const queue of splitWriters.current.values()) {
-      if (!queue.queued) continue;
+    const prefix = `${machineId}:`;
+    for (const [key, queue] of splitWriteQueues) {
+      if (!key.startsWith(prefix) || !queue.queued) continue;
       const origin = byTab.get(queue.queued.tabId);
       if (!origin || layoutTopology(origin) !== queue.queued.topology) queue.queued = null;
     }
@@ -260,7 +302,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
       });
       return next.length === prev.length ? prev : next;
     });
-  }, [snapshot?.layouts]);
+  }, [machineId, snapshot?.layouts]);
   const draggingSplit = activePreview !== null;
   useEffect(() => {
     if (!draggingSplit) return;
@@ -472,59 +514,43 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     ? previewSplitLayout(pendingLayout, activePreview.splitId, activePreview.ratio)
     : pendingLayout;
 
-  const enqueueSplitWrite = (task: SplitWriteTask): void => {
-    const key = `${task.tabId}:${task.splitId}`;
-    const existing = splitWriters.current.get(key);
-    const ignoredRatios = existing ? [...existing.sentRatios] : [];
-    setPendingSplits((prev) => [
-      ...prev.filter((entry) => !(entry.tabId === task.tabId && entry.splitId === task.splitId)),
-      { owner: task.owner, tabId: task.tabId, splitId: task.splitId, ratio: task.ratio, topology: task.topology, resolved: false, baseAfterResolve: null, ignoredRatios },
-    ]);
-    if (existing?.inFlight) {
-      existing.queued = task;
-      return;
-    }
-    const queue: SplitWriteQueue = existing ?? { inFlight: false, queued: null, sentRatios: [] };
-    splitWriters.current.set(key, queue);
-    queue.inFlight = true;
-    const runNext = (nextTask: SplitWriteTask): void => {
-      queue.sentRatios.push(nextTask.ratio);
-      void api.setSplitRatio(nextTask.tabId, nextTask.path, nextTask.ratio).then(() => {
+  const enqueueSplitWrite = (task: Pick<SplitWriteTask, "owner" | "tabId" | "splitId" | "path" | "ratio" | "topology">): void => {
+    const key = `${machineId}:${task.tabId}:${task.splitId}`;
+    const priorFromQueue = scheduleSplitWrite(key, {
+      ...task,
+      send: api.setSplitRatio,
+      canDispatch: () => !alive.current || tabTopology(task.tabId) === task.topology,
+      onSettled: () => {
         if (!alive.current) return;
-        const queued = queue.queued;
-        if (queued && tabTopology(queued.tabId) === queued.topology) {
-          queue.queued = null;
-          runNext(queued);
-          return;
-        }
-        queue.queued = null;
-        queue.inFlight = false;
-        splitWriters.current.delete(key);
         const liveRatio = latestLayouts.current
-          .find((item) => item.tab_id === nextTask.tabId)
-          ?.splits.find((split) => split.id === nextTask.splitId)?.ratio ?? null;
+          .find((item) => item.tab_id === task.tabId)
+          ?.splits.find((split) => split.id === task.splitId)?.ratio ?? null;
         setPendingSplits((prev) => prev.flatMap((entry) => {
-          if (entry.owner !== nextTask.owner) return [entry];
+          if (entry.owner !== task.owner) return [entry];
           if (liveRatio !== null && Math.abs(liveRatio - entry.ratio) < 1e-3) return [];
           return [{ ...entry, resolved: true, baseAfterResolve: liveRatio }];
         }));
         onChanged();
-      }).catch((reason) => {
+      },
+      onFailed: (reason) => {
         if (!alive.current) return;
-        const queued = queue.queued;
-        if (queued && tabTopology(queued.tabId) === queued.topology) {
-          queue.queued = null;
-          runNext(queued);
-          return;
-        }
-        queue.queued = null;
-        queue.inFlight = false;
-        splitWriters.current.delete(key);
-        setPendingSplits((prev) => prev.filter((entry) => entry.owner !== nextTask.owner));
-        if (latest.current.tabId === nextTask.tabId) fail(reason);
-      });
-    };
-    runNext(task);
+        setPendingSplits((prev) => prev.filter((entry) => entry.owner !== task.owner));
+        if (latest.current.tabId === task.tabId) fail(reason);
+      },
+    });
+    setPendingSplits((prev) => {
+      const priorEntry = prev.find((entry) => entry.tabId === task.tabId && entry.splitId === task.splitId);
+      // Carry forward unacknowledged ratios across completed write queues so a delayed snapshot
+      // from an earlier resolved POST cannot clear a newer commit's preview.
+      const ignoredRatios = [
+        ...priorFromQueue,
+        ...(priorEntry ? [...priorEntry.ignoredRatios, priorEntry.ratio] : []),
+      ];
+      return [
+        ...prev.filter((entry) => !(entry.tabId === task.tabId && entry.splitId === task.splitId)),
+        { owner: task.owner, tabId: task.tabId, splitId: task.splitId, ratio: task.ratio, topology: task.topology, resolved: false, baseAfterResolve: null, ignoredRatios },
+      ];
+    });
   };
 
   const commitDrag = (current: Drag): void => {

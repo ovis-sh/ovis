@@ -794,7 +794,98 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
       await renderTab(initial, p3);
       await act(async () => { requests[0]!.resolve(); });
       expect(requests.map((r) => [r.tabId, Math.round(r.ratio * 100)])).toEqual([["t1", 30], ["t1", 75]]);
+      await act(async () => { requests[1]!.resolve(); });
     } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("flushes queued split writes across canvas unmount and ignores delayed snapshots between consecutive resolved writes", async () => {
+    const makePair = (ratio: number): SessionSnapshot => {
+      const leftW = Math.round(1000 * ratio);
+      return {
+        ...snapshot,
+        layouts: [{
+          tab_id: "t1", workspace_id: "w1", focused_pane_id: "p1", zoomed: false, area: { x: 0, y: 0, width: 1000, height: 400 },
+          panes: [
+            { pane_id: "p1", focused: true, rect: { x: 0, y: 0, width: leftW, height: 400 } },
+            { pane_id: "p2", focused: false, rect: { x: leftW, y: 0, width: 1000 - leftW, height: 400 } },
+          ],
+          splits: [{ id: "split_0_root", direction: "right", ratio, rect: { x: 0, y: 0, width: 1000, height: 400 } }],
+        }],
+      };
+    };
+
+    const requests: Array<{ ratio: number; resolve: () => void }> = [];
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign((input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/layout/ratio") && typeof init?.body === "string") {
+        const body = JSON.parse(init.body) as { ratio: number };
+        const { promise, resolve } = Promise.withResolvers<Response>();
+        requests.push({ ratio: body.ratio, resolve: () => resolve(Response.json({ ok: true })) });
+        return promise;
+      }
+      return Promise.resolve(Response.json({ ok: true }));
+    }, { preconnect: globalThis.fetch.preconnect }));
+
+    const wire = (el: HTMLDivElement): void => {
+      const captured = new Set<number>();
+      el.setPointerCapture = (id: number) => { captured.add(id); };
+      el.hasPointerCapture = (id: number) => captured.has(id);
+      el.releasePointerCapture = (id: number) => { captured.delete(id); };
+    };
+
+    try {
+      // Part A: consecutive resolved writes before either snapshot arrives.
+      await draw(TUI, makePair(0.5));
+      const canvas = page.container.querySelector<HTMLDivElement>(".pane-canvas")!;
+      Object.defineProperty(canvas, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ left: 0, top: 0, right: 1000, bottom: 400, width: 1000, height: 400, x: 0, y: 0, toJSON: () => ({}) }),
+      });
+      const sep = () => page.container.querySelector<HTMLDivElement>('[role="separator"]')!;
+      wire(sep());
+
+      // Commit 30% and resolve its POST before any snapshot arrives.
+      act(() => {
+        sep().dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 500, clientY: 200 }) as unknown as Event);
+        sep().dispatchEvent(new page.window.PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 1, clientX: 300, clientY: 200 }) as unknown as Event);
+      });
+      await act(async () => { requests[0]!.resolve(); });
+
+      // Commit 70% in a brand-new write queue and resolve its POST before either snapshot arrives.
+      act(() => {
+        sep().dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 2, clientX: 300, clientY: 200 }) as unknown as Event);
+        sep().dispatchEvent(new page.window.PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 2, clientX: 700, clientY: 200 }) as unknown as Event);
+      });
+      await act(async () => { requests[1]!.resolve(); });
+      expect(sep().getAttribute("aria-valuenow")).toBe("70");
+
+      // Delayed 30% snapshot arrives: 70% must stay intact, and ArrowRight must step from 70% -> 75%.
+      await draw(TUI, makePair(0.3));
+      expect(sep().getAttribute("aria-valuenow")).toBe("70");
+      act(() => {
+        sep().dispatchEvent(new page.window.KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }) as unknown as Event);
+      });
+      expect(requests.map((r) => Math.round(r.ratio * 100))).toEqual([30, 70, 75]);
+      await act(async () => { requests[2]!.resolve(); });
+      await draw(TUI, makePair(0.75));
+
+      // Part B: unmount PaneCanvas (machine switch) while POST #4 is in-flight and #5 is queued -> #5 still flushes.
+      act(() => {
+        sep().dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 3, clientX: 750, clientY: 200 }) as unknown as Event);
+        sep().dispatchEvent(new page.window.PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 3, clientX: 400, clientY: 200 }) as unknown as Event);
+      });
+      act(() => {
+        sep().dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 4, clientX: 400, clientY: 200 }) as unknown as Event);
+        sep().dispatchEvent(new page.window.PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 4, clientX: 600, clientY: 200 }) as unknown as Event);
+      });
+      await page.render(null);
+      await act(async () => { requests[3]!.resolve(); });
+      expect(requests.map((r) => Math.round(r.ratio * 100))).toEqual([30, 70, 75, 40, 60]);
+      await act(async () => { requests[4]!.resolve(); });
+    } finally {
+      for (const req of requests) req.resolve();
       fetchSpy.mockRestore();
     }
   });
