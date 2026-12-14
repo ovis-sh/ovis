@@ -22,7 +22,7 @@ import { codexProcessesOf, codexAgentInfo, openRollouts, ownServerRollout, serve
 import { resumedThread } from "./codex-resume-argv.ts";
 export { resumedThread };
 import { type CodexThreadRow, SHORT_THREAD_LIMIT, safeShortThreads, withoutOtherCodexStores, reportedRollout } from "./codex-thread-owners.ts";
-import { footedAnswerMatches, footedTailTranscript, footedShortTranscript, footedTurnOwner } from "./codex-footed.ts";
+import { endedOnFooted, footedAnswerMatches, footedTailTranscript, footedShortTranscript, footedTurnOwner } from "./codex-footed.ts";
 import { titledCandidate } from "./codex-titles.ts";
 
 export const defaultCodexHome = (): string => process.env["CODEX_HOME"] || join(homedir(), ".codex");
@@ -1102,8 +1102,11 @@ async function lastTurnConversation(paneId: string, processes: string, screen: s
       const every = [...candidates, ...store.beside.map((path, at) => ({ path, text: others[at]!.text }))].map(withCutPrompt);
       if (hasCodexTip(view)) {
         // A reply can quote a hook. Removing it can join two fragments into another conversation's complete answer.
-        const complete = matchCodexTranscript(footedView(screen, { keepHooks: true }), every.filter((candidate) => !onlyStarted(candidate)));
-        if (complete !== null) return complete;
+        // Kept, its row reads as a queued prompt that cuts the answer there: the match must have ended on all of it.
+        const shown = footedView(screen, { keepHooks: true });
+        const begun = every.filter((candidate) => !onlyStarted(candidate));
+        const complete = matchCodexTranscript(shown, begun);
+        if (complete !== null && endedOnFooted(shown, begun.find((candidate) => candidate.path === complete)!)) return complete;
       }
       const short = footedShortTranscript(screen, every, owners, whole);
       if (short !== null) return short;

@@ -1,5 +1,5 @@
 /** A finished Codex answer shown above its turn footer, and which conversation's last turn it is. */
-import { normalizeDisplay, markedDisplay, codexScreenParts, answerAnchor, CODEX_TURN_FOOTER, endsInTurnFooter, alnum, completedRowsMatch, completedAnswerMatches, beforeCodexTip, idleTurnFooter, footedAnswer, withoutFences, withoutParens, bareLetters, endedOn, lastTurnOf, finishedOf, askedOf, unfinishedOf, toldOf, underWay, saidBy, saidInLead, askedAsShown, footedView, turnless, wordsEnding, type FootedTurn, cutAtLinkTargets } from "./codex-screen-match.ts";
+import { normalizeDisplay, markedDisplay, codexScreenParts, answerAnchor, CODEX_TURN_FOOTER, endsInTurnFooter, alnum, collapsed, completedRowsMatch, completedAnswerMatches, beforeCodexTip, idleTurnFooter, footedAnswer, withoutFences, withoutParens, bareLetters, endedOn, lastTurnOf, finishedOf, askedOf, unfinishedOf, toldOf, underWay, saidBy, saidInLead, askedAsShown, footedView, turnless, wordsEnding, type FootedTurn, cutAtLinkTargets } from "./codex-screen-match.ts";
 
 // Codex 0.174 can open a Markdown document from its label. On a finished turn with its prompt in
 // view, compare the full rendering with the paths shown, then with those document targets hidden.
@@ -8,6 +8,13 @@ export function footedAnswerMatches(answer: string, screen: string): boolean {
   const labels = new Set(cutAtLinkTargets(answer).map(({ target }) => target.replace(/^<(.*)>$/u, "$1"))
     .filter((path) => /^(?:\/(?!\/)|[A-Za-z]:[\\/])[^?#\x00-\x1f\x7f]*\.(?:md|markdown)$/iu.test(path) && Buffer.byteLength(path) <= 4096));
   return labels.size > 0 && completedAnswerMatches(answer, screen, labels);
+}
+
+/** Whether a conversation's last finished answer is all of the answer a screen shows footed, in one of its readings, not a part of it. */
+export function endedOnFooted(screen: string, candidate: { path: string; text: string }): boolean {
+  const footed = footedAnswer(screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v"))));
+  const last = lastTurnOf(candidate);
+  return footed !== null && last !== null && footed.texts.some((text) => collapsed(last.answer) === collapsed(text) || footedAnswerMatches(last.answer, text));
 }
 
 /**
