@@ -1,0 +1,27 @@
+@keyframes tooltip-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.tooltip-layer {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: var(--z-droplet);
+  max-width: min(22rem, calc(100vw - 2 * var(--space-4)));
+  padding: var(--space-1-5) var(--space-2-5);
+  overflow: visible;
+  color: var(--text-strong);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-base);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  animation: tooltip-in var(--dur-fast) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tooltip-layer {
+    animation: none;
+  }
+}

@@ -106,7 +106,7 @@ export function ChatMinimap({ turns, rowKeys, scroller, onJump, onWheel }: ChatM
       />;
     })}
     {previewSlot !== null && previewTurn !== null && previewTurn.preview && (
-      <div className="chat-minimap-preview" style={{ top: `${minimapTop(previewSlot, slots)}%` }} aria-hidden="true">
+      <div className="floating-card chat-minimap-preview" style={{ top: `${minimapTop(previewSlot, slots)}%` }} aria-hidden="true">
         <span className="chat-minimap-preview-label">{t("Turn {n}", { n: previewTurnIndex! + 1 })}</span>
         <span className="chat-minimap-preview-text">{previewTurn.preview}</span>
       </div>
