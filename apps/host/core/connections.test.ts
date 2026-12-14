@@ -460,13 +460,17 @@ it("ends the machine-event subscription, never the terminal connection, when the
 });
 
 it("delivers POST /api/machines/open to a socket with machine events on, on its device only, until they stop", async () => {
-  const manager = { subscribe: () => () => {}, list: () => [{ id: "local", name: "vps", kind: "local" }] } as unknown as MachineManager;
+  const manager = {
+    subscribe: () => () => {},
+    list: () => [{ id: "local", name: "vps", kind: "local" }],
+    ownWindowDrives: () => false,
+  } as unknown as MachineManager;
   const open = (device: string) => handleMachineRequest(new Request("http://127.0.0.1:7317/api/machines/open", {
     method: "POST",
     headers: { "x-forwarded-for": device, "x-herdr-machine": "1", "content-type": "application/json" },
     body: JSON.stringify({ hosts: ["vps"], pane_id: "w3:p2" }),
   }), manager);
-  // the upgrade binds the document's `open` to the browser's device, as server/dispatch.ts does
+  // The upgrade binds the document's `open` to the browser's device, as machine-routes.ts does.
   const socket = (device: string) => {
     const machineEvents: MachineEventDocument = { manager, open: { subscribe: (listener) => subscribeOpen(device, listener) } };
     const { client } = harness({ machineEvents });
