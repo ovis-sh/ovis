@@ -16,6 +16,7 @@ import { contextMenuKey } from "./context-menu-key.ts";
 import { checkFolderFilter, checkNewFolder } from "./folder-filter-regression.ts";
 import { openSettingsPage } from "./settings-page.ts";
 import { watchCsp, assertCspClean } from "./csp-violations.ts";
+import { routeDrained } from "./drained-route.ts";
 import { openLens } from "./header-lens.ts";
 import { appContext } from "./app-context.ts";
 import type { UiShared, UiSetup, UiDesktopPage } from "./ui-regression.ts";
@@ -648,13 +649,13 @@ export async function uiSuggestionFlow(m: UiShared, s: UiSetup, a: UiDesktopPage
     await page.keyboard.press("Tab");
     assert.equal(await composer.inputValue(), "run the tests", "Tab takes the suggestion");
     let readBeforeSend = false;
-    // A read these two routes still hold when they go is let through by Playwright once nothing else on the page is
-    // routed (it stops intercepting), so the held answer may find it handled.
-    await page.route(`**/api/pane/prompt?pane_id=${encodeURIComponent(pendingPane)}`, async (route) => {
+    // drained before it goes: with nothing else routed on this part's page, a read it still held would be let through
+    // and its late answer refused (scripts/drained-route.ts)
+    const unrouteHeldRead = await routeDrained(page, `**/api/pane/prompt?pane_id=${encodeURIComponent(pendingPane)}`, async (route) => {
       const response = await route.fetch();
       readBeforeSend = true;
       await new Promise((resolve) => setTimeout(resolve, 1500));
-      await route.fulfill({ response }).catch(() => {});
+      await route.fulfill({ response });
     });
     await until(async () => readBeforeSend, "a prompt read in flight");
     await composer.press("Enter");
@@ -665,20 +666,20 @@ export async function uiSuggestionFlow(m: UiShared, s: UiSetup, a: UiDesktopPage
       assert.notEqual(await composer.getAttribute("placeholder"), "run the tests", "a read from before the send does not bring the suggestion back");
       await page.waitForTimeout(150);
     }
-    await page.unroute(`**/api/pane/prompt?pane_id=${encodeURIComponent(pendingPane)}`);
+    await unrouteHeldRead();
     paintSuggestion("run the tests");
     await until(async () => await composer.getAttribute("placeholder") === "run the tests", "the same suggestion again");
     await herdrRpc("pane.report_agent", { pane_id: paneB, source: "manual", agent: "claude", state: "idle" });
-    await page.route(`**/api/pane/prompt?pane_id=${encodeURIComponent(paneB)}`, async (route) => {
+    const unrouteOtherPane = await routeDrained(page, `**/api/pane/prompt?pane_id=${encodeURIComponent(paneB)}`, async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 1500));
-      await route.continue().catch(() => {});
+      await route.continue();
     });
     await selectPane(paneB);
     for (let check = 0; check < 8; check++) {
       assert.notEqual(await composer.getAttribute("placeholder"), "run the tests", "another pane's suggestion never shows");
       await page.waitForTimeout(150);
     }
-    await page.unroute(`**/api/pane/prompt?pane_id=${encodeURIComponent(paneB)}`);
+    await unrouteOtherPane();
     await herdrRpc("pane.send_keys", { pane_id: pendingPane, keys: ["Enter"] });
     console.log("PASS Claude's suggestion fills the composer with Tab, returns after a send, and stays with its pane");
 
