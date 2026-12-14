@@ -396,10 +396,10 @@ describe("pi-ask bridge extension", () => {
       return { host, context, session, widgets };
     }
 
-    async function serve(scoped: unknown[], current: unknown, logins?: Set<string>) {
+    async function serve(scoped: unknown[], current: unknown, logins?: Set<string>, platform: NodeJS.Platform = process.platform) {
       const path = socketPath();
       const fake = pi(scoped, current, logins);
-      const bridge = createPiAskBridge({ events: bus(), socketPath: path, pid: 4242, models: fake.host });
+      const bridge = createPiAskBridge({ events: bus(), socketPath: path, pid: 4242, models: fake.host, platform });
       bridges.push(bridge);
       await bridge.start(fake.context);
       return { path, ...fake };
@@ -509,6 +509,16 @@ describe("pi-ask bridge extension", () => {
         .toEqual([409, { error: { code: "model_change_failed", message: "pi has no login for this model's provider: sign in with /login in its terminal" } }]);
       expect(await api({ pane_id: "w1:p1", model: "anthropic/claude-opus" }))
         .toMatchObject([400, { error: { code: "invalid_model_choice" } }]);
+      expect(session.calls).toEqual(["effort:high", "model:gpt-mini"]);
+    });
+
+    it("changes pi's model over the Windows loopback bridge, with that bridge's token", async () => {
+      const { path, session } = await serve([sonnet, mini], sonnet, new Set(["anthropic", "openai"]), "win32");
+      const control = piModelControl("pane-4243", async () => ({ pid: 4242, socket: path, still: async () => true }), undefined, () => true, "win32");
+
+      expect(await control.read()).toMatchObject({ via: "pi", current: { model: "anthropic/claude-sonnet", effort: "medium" } });
+      await control.change({ effort: "high" });
+      await control.change({ model: "openai/gpt-mini" });
       expect(session.calls).toEqual(["effort:high", "model:gpt-mini"]);
     });
 

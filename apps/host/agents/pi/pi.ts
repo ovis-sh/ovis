@@ -1,6 +1,7 @@
 import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, type Stats } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
+import type { NetConnectOpts } from "node:net";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -298,6 +299,19 @@ function fetchWindowsLoopback(port: number, path: string, token: string, init: R
     else if (body instanceof ArrayBuffer) req.end(new Uint8Array(body));
     else req.end();
   });
+}
+
+/**
+ * Where a request written by hand (pi-model.ts's change, which asks its write gate once connected) reaches the bridge:
+ * the unix socket on POSIX, or the loopback port with its bearer token on Windows; null for an endpoint not trusted.
+ */
+export async function piBridgeConnection(
+  socket: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<{ options: NetConnectOpts; authorization: string | null } | null> {
+  if (platform !== "win32") return { options: { path: socket }, authorization: null };
+  const endpoint = await readWindowsBridgeEndpointAsync(socket, process.platform === "win32");
+  return endpoint === null ? null : { options: { host: "127.0.0.1", port: endpoint.port }, authorization: `Bearer ${endpoint.token}` };
 }
 
 /** Sends an HTTP request to the pi extension bridge over a unix socket (POSIX) or authenticated loopback TCP (Windows). */
