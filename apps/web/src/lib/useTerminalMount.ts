@@ -13,7 +13,7 @@ import type { TerminalColors } from "./themes.ts";
 import { measurableFontStack, openingFontStack, TERMINAL_FONT_STACK } from "./fontFamily.ts";
 import type { Translate } from "./i18n.ts";
 import { isMacPlatform } from "./shortcuts.ts";
-import { keyboardHoldsGrid, keyboardUp } from "./keyboard.ts";
+import { keyboardHoldsGrid, keyboardUp, onKeyboardChange } from "./keyboard.ts";
 import { fileUriPath } from "../../../../packages/protocol/fileUri.ts";
 import { isWebLink, openExternal } from "./externalLink.ts";
 import { bareNameLinks, hyperlinkFilter, terminalFileLinkProvider, terminalFileLinks } from "./terminalFileLinks.ts";
@@ -693,7 +693,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       // conversation), so a drag of a long session sent over a hundred resizes and the app
       // lagged: fit once the size has settled.
       let resizeTimer: number | null = null;
-      const observer = new ResizeObserver(() => {
+      const onHostResize = (): void => {
         syncInputViewport();
         if (resizeTimer !== null) window.clearTimeout(resizeTimer);
         if (keyboardUp()) {
@@ -728,8 +728,10 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           const current = paneRef.current;
           if (current && inUse()) socket.resize(current, term.cols, term.rows, force);
         }, RESIZE_SETTLE_MS);
-      });
+      };
+      const observer = new ResizeObserver(onHostResize);
       observer.observe(host);
+      const detachKeyboard = onKeyboardChange(onHostResize);
 
       const touch = createTouchSelection(m);
       touch.attach();
@@ -743,6 +745,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         pendingScopeRef.current = null;
         window.clearInterval(poll);
         observer.disconnect();
+        detachKeyboard();
         fold.dispose();
         wideGrids.set(wideOwner, null);
         if (resizeTimer !== null) window.clearTimeout(resizeTimer);

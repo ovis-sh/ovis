@@ -11,6 +11,25 @@ export function keyboardUp(): boolean {
   return typeof document !== "undefined" && document.documentElement.hasAttribute("data-keyboard");
 }
 
+const keyboardListeners = new Set<() => void>();
+
+/**
+ * Subscribe to soft-keyboard visibility transitions published by viewport.ts
+ * (including late Android `ovis-native-ime` signals arriving after the last
+ * ResizeObserver callback). Listeners run synchronously after `data-keyboard`
+ * and `--app-height` are updated, regardless of module import or mount order.
+ */
+export function onKeyboardChange(listener: () => void): () => void {
+  keyboardListeners.add(listener);
+  return () => {
+    keyboardListeners.delete(listener);
+  };
+}
+
+export function notifyKeyboardChange(): void {
+  for (const listener of [...keyboardListeners]) listener();
+}
+
 export function keyboardViewportReference(
   height: number,
   large: number,

@@ -1,5 +1,5 @@
 import { shouldSyncViewportOnResume } from "./viewportResume.ts";
-import { keyboardTypingField, keyboardViewportReference, keyboardVisible } from "./keyboard.ts";
+import { keyboardTypingField, keyboardViewportReference, keyboardVisible, notifyKeyboardChange } from "./keyboard.ts";
 import { keyboardControl } from "./keyboardControl.ts";
 import { iosDeviceCornerRadius } from "./deviceCorner.ts";
 import { safeAreaInsets } from "./safeArea.ts";
@@ -130,6 +130,7 @@ const applyKeyboard = (held: boolean): void => {
     reference,
   });
   if (!visible) unobstructedHeights.set(width, { large, height: Math.max(reference, height) });
+  const changed = root.hasAttribute("data-keyboard") !== visible;
   root.toggleAttribute("data-keyboard", visible);
   keyboardControl.measure(visible);
   if (visible && viewport) root.style.setProperty("--app-height", `${Math.round(height)}px`);
@@ -156,6 +157,7 @@ const applyKeyboard = (held: boolean): void => {
     else root.style.removeProperty("--app-height");
   }
   pinPage();
+  if (changed) notifyKeyboardChange();
 };
 // iOS Safari zooms the page into a field whose text is under 16px when it gets the focus. Fields draw at
 // the interface size (styles.css .input/.select, a settings stepper's number), like the labels beside them; on iOS the press that
