@@ -24,7 +24,7 @@ interface Entry {
   check: { next: number; version: HistoryVersion; at: number; tick: number } | null;
   checkedAt: number;
   lastGrewAt: number;
-  cleanRechecks: number;
+  dirtySince: number;
   checks: number;
   wanted: number;
   waiters: number;
@@ -52,11 +52,11 @@ const SLICE_MS = 4;
 const READ_MS = 10_000;
 const CHECK_INTERVAL_MS = 5000;
 /**
- * Background full-verification delays after a transcript goes quiet following append-only growth (#5607).
- * First growth verifies after CHECK_INTERVAL_MS (5 s) so a middle rewrite followed by a single append is
- * caught promptly; subsequent clean append-only confirmations back off up to 60 s.
+ * Maximum delay before a background full prefix verification runs after append-only growth (#5607).
+ * Growth that goes quiet verifies after CHECK_INTERVAL_MS (5 s); continuous appends still verify the
+ * prefix within MAX_UNVERIFIED_MS (15 s) so a mid-file rewrite cannot stay hidden indefinitely.
  */
-const QUIET_VERIFY_MS = [CHECK_INTERVAL_MS, 15_000, 30_000, 60_000] as const;
+const MAX_UNVERIFIED_MS = 15_000;
 /**
  * A same-size rewrite within one filesystem timestamp tick keeps the version (on Windows it often
  * does: two writes a millisecond apart share mtime and ctime). A check vouches for a version it saw
@@ -106,12 +106,14 @@ export function commandHistory(path: string, limit: number, schedule = true, nee
     }
     entry = {
       path, session: basename(path, ".jsonl"), version, limit, offset: 0, skipping: false, cutAt: null, spans: [], checked: null, checkedThrough: 0, checkedFrom: -Infinity, checkedTick: -Infinity, check: null,
-      checkedAt: -Infinity, lastGrewAt: -Infinity, cleanRechecks: 0, checks: 0, wanted: 0, waiters: 0, ends: [], queued: false, listeners: new Set(), failures: 0, retryAt: 0, timer: null, turns: 0, restarts: 0, leasing: null,
+      checkedAt: -Infinity, lastGrewAt: -Infinity, dirtySince: -Infinity, checks: 0, wanted: 0, waiters: 0, ends: [], queued: false, listeners: new Set(), failures: 0, retryAt: 0, timer: null, turns: 0, restarts: 0, leasing: null,
     };
   }
   entries.set(path, entry);
   if (version.size > entry.version.size) {
-    entry.lastGrewAt = Date.now();
+    const now = Date.now();
+    entry.lastGrewAt = now;
+    if (entry.dirtySince === -Infinity) entry.dirtySince = now;
     if (entry.timer !== null) { clearTimeout(entry.timer); entry.timer = null; }
   }
   entry.version = version;
@@ -252,7 +254,8 @@ function due(entry: Entry, now: number): "scan" | "check" | number | null {
   if (entry.failures >= MAX_FAILURES) return null;
   if (now < entry.retryAt) return entry.retryAt;
   if (entry.check !== null) return "check";
-  const target = Math.max(entry.limit, entry.version.size);
+  // Explicit waiters scan only up to their requested limit so concurrent appends cannot starve prefix verification.
+  const target = entry.waiters > 0 ? entry.limit : Math.max(entry.limit, entry.version.size);
   if (entry.offset < target && (entry.cutAt === null || entry.version.size > entry.cutAt)) return "scan";
   if (entry.checked !== null && entry.checkedThrough >= entry.offset && sameVersion(entry.checked, entry.version)) {
     if (checkedNow(entry)) return null;
@@ -266,13 +269,13 @@ function due(entry: Entry, now: number): "scan" | "check" | number | null {
     return now >= at ? "check" : at;
   }
   if (entry.checked === null || entry.checkedThrough < entry.offset || (entry.waiters > 0 && entry.checks < entry.wanted)) return "check";
-  if (entry.checkedFrom - entry.checked.mtimeMs < RACY_MS || now < entry.checkedFrom) {
+  if (entry.checkedFrom - entry.checked.mtimeMs < RACY_MS || now < entry.checkedFrom || (entry.cutAt !== null && entry.offset < entry.version.size)) {
     const at = Math.max(entry.checkedAt, entry.checkedFrom) + CHECK_INTERVAL_MS;
     return now >= at ? "check" : at;
   }
-  const quietDelay = QUIET_VERIFY_MS[Math.min(entry.cleanRechecks, QUIET_VERIFY_MS.length - 1)]!;
   const grewAt = entry.lastGrewAt > now ? now : entry.lastGrewAt;
-  const at = Math.max(entry.checkedAt + CHECK_INTERVAL_MS, grewAt + quietDelay);
+  const dirtyAt = entry.dirtySince === -Infinity || entry.dirtySince > now ? grewAt : entry.dirtySince;
+  const at = Math.max(entry.checkedAt + CHECK_INTERVAL_MS, Math.min(grewAt + CHECK_INTERVAL_MS, dirtyAt + MAX_UNVERIFIED_MS));
   return now >= at ? "check" : at;
 }
 
@@ -440,7 +443,11 @@ async function step(entry: Entry): Promise<void> {
 function seen(entry: Entry, known: HistoryVersion, now: HistoryVersion): boolean {
   if (sameHistory(known, now) && (sameHistory(entry.version, now) || sameHistory(now, entry.version))) {
     if (sameHistory(entry.version, now)) {
-      if (now.size > entry.version.size) entry.lastGrewAt = Date.now();
+      if (now.size > entry.version.size) {
+        const at = Date.now();
+        entry.lastGrewAt = at;
+        if (entry.dirtySince === -Infinity) entry.dirtySince = at;
+      }
       entry.version = now;
     }
     return true;
@@ -464,7 +471,7 @@ function restart(entry: Entry): void {
   entry.checkedTick = -Infinity;
   entry.check = null;
   entry.lastGrewAt = -Infinity;
-  entry.cleanRechecks = 0;
+  entry.dirtySince = -Infinity;
   entry.ends = [];
   entry.restarts++;
 }
@@ -546,7 +553,7 @@ async function check(entry: Entry, file: TranscriptFile, now: HistoryVersion, st
     entry.checkedThrough = entry.offset;
     entry.checkedFrom = pass.at;
     entry.checkedTick = pass.tick;
-    entry.cleanRechecks++;
+    entry.dirtySince = sameVersion(pass.version, entry.version) ? -Infinity : Date.now();
   }
   return true;
 }

@@ -8,6 +8,7 @@ import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { commandHistory, commandHistorySettled, commandHistorySize, historyVersion, holdCommandHistory, resetCommandHistory, waitCommandHistory, watchCommandHistory } from "./claude-command-history.ts";
 import { ClaudeSubagentStatus } from "./claude-subagent-status.ts";
 import { forgetSubagents, wholeClaudeSubagents } from "./claude-subagents.ts";
+import { scanClaudeTasks } from "./claude-task-scan.ts";
 import { TranscriptBusyError, transcriptReader, type TranscriptFile } from "../../platform/transcript-reader.ts";
 
 const roots: string[] = [];
@@ -1035,7 +1036,7 @@ describe("incremental state machine parity and I/O (#5607)", () => {
     } finally { tracker.stop(); clock.mockRestore(); forgetSubagents(); }
   }, 15_000);
 
-  it("reads only appended bytes across 35 background append passes on a 21 MiB transcript (#5607)", async () => {
+  it("cuts I/O by >70% across 35 constant background append passes while keeping bounded prefix verification (#5607)", async () => {
     const s = fixture("large.jsonl");
     const line = json({ type: "progress", value: "x".repeat(4096) });
     const body = line.repeat(Math.round((21.13 * 1024 * 1024) / line.length));
@@ -1061,16 +1062,22 @@ describe("incremental state machine parity and I/O (#5607)", () => {
       windows = 0;
       bytes = 0;
       release.push(watchCommandHistory(s.path, () => {})!);
+      let burstBytes = 0;
       for (let pass = 1; pass <= 35; pass++) {
         clockNow += 5_500;
         appendFileSync(s.path, json({ type: "progress", value: pass }));
         const ev = commandHistory(s.path, body.length, true);
         expect(ev).toMatchObject({ complete: true, ends: [] });
         await commandHistorySettled();
+        if (pass === 3) burstBytes = bytes;
       }
-      // On main, 35 passes re-read ~739.6 MiB (770 windows). Incremental tail scanning reads only the appended bytes (~1 KiB).
-      expect(windows).toBeLessThanOrEqual(40);
-      expect(bytes).toBeLessThan(64 * 1024);
+      // Within the first 3 passes (< MAX_UNVERIFIED_MS), only appended tail bytes are read.
+      expect(burstBytes).toBeLessThan(64 * 1024);
+      // Across 35 constant 5.5 s appends (192.5 s), main reads ~739.6 MiB (770 windows);
+      // bounded 15 s verification reads <= 220 MiB (~-77%) while still verifying the prefix periodically.
+      expect(bytes).toBeGreaterThan(body.length);
+      expect(bytes).toBeLessThan(220 * 1024 * 1024);
+      expect(windows).toBeLessThan(250);
     } finally { clock.mockRestore(); }
   }, 15_000);
 
@@ -1143,5 +1150,143 @@ describe("incremental state machine parity and I/O (#5607)", () => {
         expect(tracker.countOf("p")).toBe(1);
       } finally { tracker.stop(); clock.mockRestore(); forgetSubagents(); }
     }
+  }, 15_000);
+
+  it("verifies the prefix within a bounded time during continuous appends, partial trailing writes, and repeat quiet rewrites (#5607)", async () => {
+    const old = Math.floor(Date.now() / 1000) - 60;
+    const base = Date.now() - 60_000;
+    const noticeLine = json({
+      type: "queue-operation",
+      operation: "enqueue",
+      timestamp: new Date(base + 3000).toISOString(),
+      content: "<task-notification><task-id>suite</task-id><status>completed</status><summary>Background command finished</summary></task-notification>",
+    });
+    const missingLine = noticeLine.replace("enqueue", "dequeue");
+    const block = json({ type: "progress", value: "x".repeat(4096) }).repeat(256);
+    const middle = block.repeat(3);
+    const tail = block.repeat(17);
+    const body = middle + missingLine + tail;
+    const pane = { pane_id: "p", agent: "claude", cwd: "/work", agent_status: "idle", focused: false, revision: 1 } as HerdrPane;
+
+    // 1) Continuous 2 s appends after a mid-file rewrite: must catch within MAX_UNVERIFIED_MS (by pass 10 = 20 s).
+    {
+      const { path } = makeSubagentTranscript(["suite"], body, old);
+      forgetSubagents();
+      let clockNow = Date.now();
+      const clock = spyOn(Date, "now").mockImplementation(() => clockNow);
+      const tracker = new ClaudeSubagentStatus({ resolve: async () => ({ path, startedAt: null }), onChange: () => {} });
+      try {
+        await tracker.refresh([pane]);
+        await commandHistorySettled();
+        tracker.poll();
+        expect(tracker.countOf("p")).toBe(2);
+        patchAt(path, Buffer.byteLength(middle), noticeLine);
+        for (let pass = 1; pass <= 10; pass++) {
+          clockNow += 2_000;
+          appendFileSync(path, json({ type: "progress", value: pass }));
+          tracker.poll();
+          await commandHistorySettled();
+          tracker.poll();
+        }
+        expect(tracker.countOf("p")).toBe(1);
+        expect(commandHistory(path, body.length, false)!.ends.map((end) => end.id)).toEqual(["suite"]);
+      } finally { tracker.stop(); clock.mockRestore(); forgetSubagents(); }
+    }
+
+    // 2) Truncate/refill + streaming partial last line: partial line is doubt and verifies on CHECK_INTERVAL_MS (by pass 4 = 8 s).
+    {
+      const { path } = makeSubagentTranscript(["suite"], body, old);
+      forgetSubagents();
+      let clockNow = Date.now();
+      const clock = spyOn(Date, "now").mockImplementation(() => clockNow);
+      const tracker = new ClaudeSubagentStatus({ resolve: async () => ({ path, startedAt: null }), onChange: () => {} });
+      try {
+        await tracker.refresh([pane]);
+        await commandHistorySettled();
+        tracker.poll();
+        expect(tracker.countOf("p")).toBe(2);
+        writeFileSync(path, middle + noticeLine + tail);
+        for (let pass = 1; pass <= 4; pass++) {
+          clockNow += 2_000;
+          appendFileSync(path, pass === 1 ? '{"type":"progress","value":"' : "x");
+          tracker.poll();
+          await commandHistorySettled();
+          tracker.poll();
+        }
+        expect(tracker.countOf("p")).toBe(1);
+      } finally { tracker.stop(); clock.mockRestore(); forgetSubagents(); }
+    }
+
+    // 3) Second isolated rewrite + append after a clean quiet check: still caught in 6 s (no multi-step backoff).
+    {
+      const { path } = makeSubagentTranscript(["suite"], body, old);
+      forgetSubagents();
+      let clockNow = Date.now();
+      const clock = spyOn(Date, "now").mockImplementation(() => clockNow);
+      const tracker = new ClaudeSubagentStatus({ resolve: async () => ({ path, startedAt: null }), onChange: () => {} });
+      try {
+        await tracker.refresh([pane]);
+        await commandHistorySettled();
+        tracker.poll();
+        appendFileSync(path, json({ type: "progress", value: "clean" }));
+        tracker.poll();
+        await commandHistorySettled();
+        clockNow += 6_000;
+        commandHistory(path, body.length, true);
+        await commandHistorySettled();
+        tracker.poll();
+        expect(tracker.countOf("p")).toBe(2);
+        patchAt(path, Buffer.byteLength(middle), noticeLine);
+        appendFileSync(path, json({ type: "progress", value: "after-clean" }));
+        tracker.poll();
+        await commandHistorySettled();
+        clockNow += 6_000;
+        commandHistory(path, body.length, true);
+        await commandHistorySettled();
+        tracker.poll();
+        expect(tracker.countOf("p")).toBe(1);
+      } finally { tracker.stop(); clock.mockRestore(); forgetSubagents(); }
+    }
+  }, 20_000);
+
+  it("verifies the prefix on explicit Chat Tasks refresh even while concurrent appends arrive (#5607)", async () => {
+    const old = Math.floor(Date.now() / 1000) - 60;
+    const base = Date.now() - 60_000;
+    const noticeLine = json({
+      type: "queue-operation",
+      operation: "enqueue",
+      timestamp: new Date(base + 3000).toISOString(),
+      content: "<task-notification><task-id>suite</task-id><status>completed</status><summary>Background command finished</summary></task-notification>",
+    });
+    const missingLine = noticeLine.replace("enqueue", "dequeue");
+    const block = json({ type: "progress", value: "x".repeat(4096) }).repeat(256);
+    const middle = block.repeat(3);
+    const tail = block.repeat(17);
+    const body = middle + missingLine + tail;
+    const { path } = makeSubagentTranscript(["suite"], body, old);
+    forgetSubagents();
+    try {
+      const before = (await scanClaudeTasks({ path, live: true, startedAt: null })).find((task) => task.id === "suite")?.status;
+      expect(before).toBe("running");
+      patchAt(path, Buffer.byteLength(middle), noticeLine);
+      appendFileSync(path, json({ type: "progress", value: "first" }));
+      let appends = 0;
+      let prefixReads = 0;
+      wrapReads((name, work) => (file) => work({
+        ...file,
+        window: async (position, length) => {
+          const raw = await file.window(position, length);
+          if (name === path && position === 0) prefixReads++;
+          if (name === path && position >= body.length && appends < 25) {
+            appendFileSync(path, json({ type: "progress", value: ++appends }));
+          }
+          return raw;
+        },
+      }));
+      const after = (await scanClaudeTasks({ path, live: true, startedAt: null })).find((task) => task.id === "suite")?.status;
+      expect(after).toBe("completed");
+      expect(prefixReads).toBeGreaterThanOrEqual(1);
+      expect(appends).toBeLessThan(5);
+    } finally { forgetSubagents(); }
   }, 15_000);
 });
