@@ -44,8 +44,8 @@ class MoveAbort extends Error {
   constructor(message: string, readonly detail?: string) { super(message); }
 }
 
-/** How many 500 ms looks an agent read busy right before its end gets to settle back (about 10 s) */
-const BUSY_LOOKS = 20;
+/** How many 500 ms looks a transient busy/unknown status report gets to settle back (about 2.5 s) */
+const BUSY_LOOKS = 5;
 
 const firstPane = (node: MoveNode): string => "pane" in node ? node.pane : firstPane(node.first);
 
@@ -88,22 +88,23 @@ async function runHeldMove(stateDir: string, port: JournalKey, id: string, plan:
       const verdict = pane.verdict;
       // an agent that took work since the plan is not typed into; sendExit reads the agent, its
       // conversation and its input box once more as the last thing before the keys
-      // a pane read busy for a moment (a status report between turns) gets about 10 s to settle
-      // back before the whole move rolls back; still busy then, it stops as before, naming the pane and the check
-      const busyOf = (seen: Awaited<ReturnType<MoveSource["pane"]>>): string | null => !seen ? "gone"
-        : seen.agent !== verdict.agent ? `agent ${seen.agent ?? "none"}`
-        : seen.status !== "idle" && seen.status !== "done" ? `herdr ${seen.status}`
-        : source.holdsPending(pane.pane_id) ? "held by Ovis (a queued message or a background task)" : null;
+      // a pane read transiently working/unknown for a moment (a status flicker between turns) gets
+      // a brief window to settle back; blocked dialogs, pending Ovis input, or an agent change abort at once
+      const busyOf = (seen: Awaited<ReturnType<MoveSource["pane"]>>): { reason: string; transient: boolean } | null => !seen ? { reason: "gone", transient: false }
+        : seen.agent !== verdict.agent ? { reason: `agent ${seen.agent ?? "none"}`, transient: false }
+        : source.holdsPending(pane.pane_id) ? { reason: "held by Ovis (a queued message or a background task)", transient: false }
+        : seen.status !== "idle" && seen.status !== "done" ? { reason: `herdr ${seen.status}`, transient: seen.status === "working" || seen.status === "unknown" }
+        : null;
       let now = await source.pane(pane.pane_id);
       let busy = busyOf(now);
-      for (let look = 0; busy !== null && busy !== "gone" && look < BUSY_LOOKS; look++) {
+      for (let look = 0; busy !== null && busy.transient && look < BUSY_LOOKS; look++) {
         await pause(500);
         now = await source.pane(pane.pane_id);
         busy = busyOf(now);
       }
-      if (busy !== null || !now) throw new MoveAbort("agent_busy", `${pane.pane_id} ${verdict.agent}: ${busy ?? "gone"}`);
-      // the conversation shown is the one ended: one switched to since would be reopened as the wrong one
-      if (verdict.kind === "resume" && now.session !== verdict.session_id) throw new MoveAbort("plan_changed");
+      if (busy !== null || !now) throw new MoveAbort("agent_busy", `${pane.pane_id} ${verdict.agent}: ${busy?.reason ?? "gone"}`);
+      // the conversation shown is the one ended: one switched to since (or started on a fresh pane) would be lost or reopened wrong
+      if (verdict.kind === "resume" ? now.session !== verdict.session_id : now.session !== null) throw new MoveAbort("plan_changed");
       // only into an input box read empty: unreadable is not empty
       if (await source.inputEmpty(pane.pane_id, verdict.agent) !== true) throw new MoveAbort("input_left");
       const command = EXIT_COMMANDS[verdict.agent];
