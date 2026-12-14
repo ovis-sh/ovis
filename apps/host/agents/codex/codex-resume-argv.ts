@@ -38,16 +38,25 @@ export function resumedThread(argvs: readonly (readonly string[])[]): string | n
   for (const argv of argvs) {
     const start = codexArgsAt(argv);
     if (start === null) continue;
-    let i = start;
-    while (i < argv.length && argv[i]!.startsWith("-")) {
-      const next = skipCodexOption(argv, i, false);
-      if (next === null) { i = argv.length; break; }
-      i = next;
+    let at = -1;
+    for (let j = start; j < argv.length; ) {
+      const arg = argv[j]!;
+      if (arg === "resume") { at = j; break; }
+      if (arg === "--" || arg === "exec") break;
+      if (CODEX_SINGLE_VALUE_FLAGS.has(arg)) { j += 2; continue; }
+      if (CODEX_MULTI_VALUE_FLAGS.has(arg)) {
+        let next = j + 1;
+        while (next < argv.length && !argv[next]!.startsWith("-")) next++;
+        if (next === j + 1) break;
+        j = next;
+        continue;
+      }
+      j++;
     }
-    if (argv[i] !== "resume") continue;
+    if (at < 0) continue;
     // Options may precede the id (`codex resume -s danger-full-access <id>`). Parse option arities
     // strictly so a UUID passed as a flag value or prompt after a named session is never taken as the id.
-    for (i = i + 1; i < argv.length; ) {
+    for (let i = at + 1; i < argv.length; ) {
       const arg = argv[i]!;
       if (arg.startsWith("-")) {
         const next = skipCodexOption(argv, i, true);

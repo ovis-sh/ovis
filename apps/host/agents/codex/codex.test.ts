@@ -462,7 +462,10 @@ describe("Codex rollout resolution", () => {
     expect(resumedThread([["codex", "-s", "workspace-write", "exec", "resume", thread]])).toBeNull();
     expect(resumedThread([["codex", "exec", "resume"]])).toBeNull();
     expect(resumedThread([["codex", "-C", "exec", "resume", thread]])).toBe(thread);
+    expect(resumedThread([["codex", "-C", "resume", thread]])).toBeNull();
+    expect(resumedThread([["codex", "-C", "resume", "resume", thread]])).toBe(thread);
     expect(resumedThread([["codex", "--cd=exec", "resume", thread]])).toBe(thread);
+    expect(resumedThread([["codex", "--", "resume", thread]])).toBeNull();
     expect(resumedThread([["codex", "resume", "-i", "a.png", "b.png", thread]])).toBeNull();
     expect(resumedThread([["codex", "resume", "-i", "a.png", "b.png", "--full-auto", thread]])).toBe(thread);
     expect(resumedThread([["codex", "resume", "--image=a.png", thread]])).toBe(thread);
