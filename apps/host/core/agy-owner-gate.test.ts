@@ -1,5 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { HerdrError, isRecord } from "../herdr/channel.ts";
+import * as pi from "../agents/pi/pi.ts";
 import * as legacy from "../herdr/legacy/socket.ts";
 import * as selection from "../panes/agy-selection.ts";
 import { handlePromptRequest } from "../panes/prompt.ts";
@@ -102,6 +103,23 @@ describe.if(process.platform === "linux")("agy conversation ownership on one for
       expect(f.delivery.pending.list(page, f.id)[0]?.state).toBe("queued");
       await switchOnConnect(f, method, () => f.status("idle"));
       expect(f.writes).toEqual(method === "pane.send_text" ? [] : ["A:pane.send_text:for-A"]);
+    }));
+
+    it(`still checks the Agy owner during ${method} connect while Pi discovery is pending`, () => withOwner(async f => {
+      const pending = Promise.withResolvers<null>();
+      const lookup = spyOn(pi, "piTranscriptPath").mockReturnValue(pending.promise);
+      try {
+        const page = f.connect();
+        await f.status("working");
+        await f.delivery.pendingFrames.submit(page, { ...message, pane_id: f.id, delivery: "queue" });
+        expect(lookup).toHaveBeenCalledTimes(1);
+        expect(f.delivery.pending.list(page, f.id)[0]?.state).toBe("queued");
+        await switchOnConnect(f, method, () => f.status("idle"));
+        expect(f.writes).toEqual(method === "pane.send_text" ? [] : ["A:pane.send_text:for-A"]);
+      } finally {
+        pending.resolve(null);
+        lookup.mockRestore();
+      }
     }));
   }
 
