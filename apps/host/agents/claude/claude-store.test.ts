@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import * as fsSync from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
@@ -1252,6 +1253,33 @@ describe("CLAUDE_CONFIG_DIR", () => {
         expect(await claudeTranscriptFile(home, SESSION, [cwd], store, null, proofs)).toBe(path);
         expect(proofs.get(path)).toBe(`${dev}:${ino}`);
       } finally { for (const dir of searchOnly) chmodSync(dir, 0o755); }
+    });
+
+    // Linux walks the held folders through /proc/self/fd (held-open.ts): where procfs gives no such link, nothing
+    // can be walked, and a lookup that stayed pending for good would lose every conversation the store holds
+    it.skipIf(process.platform !== "linux")("reads a transcript as before where procfs gives no descriptor links", async () => {
+      const cwd = join(home, "project");
+      const folder = join(store, "projects", claudeProjectDir(cwd));
+      mkdirSync(folder, { recursive: true });
+      const path = join(folder, `${SESSION}.jsonl`);
+      writeFileSync(path, '{"type":"user"}\n');
+      const { dev, ino } = statSync(path, { bigint: true });
+      const noProc = (target: unknown) => typeof target === "string" && target.startsWith("/proc/self/fd/");
+      const gone = () => Object.assign(new Error("no procfs"), { code: "ENOENT" });
+      const [readlink, open] = [fsSync.readlinkSync, fsSync.openSync];
+      const links = spyOn(fsSync, "readlinkSync").mockImplementation(((...args: Parameters<typeof readlink>) => {
+        if (noProc(args[0])) throw gone();
+        return Reflect.apply(readlink, fsSync, args);
+      }) as typeof readlink);
+      const opens = spyOn(fsSync, "openSync").mockImplementation(((...args: Parameters<typeof open>) => {
+        if (noProc(args[0])) throw gone();
+        return Reflect.apply(open, fsSync, args);
+      }) as typeof open);
+      try {
+        const proofs = new Map<string, string>();
+        expect(await claudeTranscriptFile(home, SESSION, [cwd], store, null, proofs)).toBe(path);
+        expect(proofs.get(path)).toBe(`${dev}:${ino}`);
+      } finally { links.mockRestore(); opens.mockRestore(); }
     });
   });
 });

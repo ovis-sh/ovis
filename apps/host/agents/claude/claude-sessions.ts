@@ -329,6 +329,9 @@ async function heldInStore(path: string, identity: string): Promise<boolean> {
     held.push(at);
     const owner = at.stat().uid!;
     if (owner !== 0n && !ownUid(owner)) return false;
+    // Linux walks through the held folder's /proc/self/fd link: where procfs gives none, no folder can be walked,
+    // and the file stands as its checks by path found it, as before the walk, rather than no lookup ever ending
+    if (at.path() === null) return true;
     for (const folder of folders) {
       held.push(at = at.open(folder, "directory"));
       if (!ownUid(at.stat().uid!)) return false;
