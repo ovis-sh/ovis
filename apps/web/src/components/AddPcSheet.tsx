@@ -15,7 +15,7 @@ import { relayFailureText } from "./relayFailureText.ts";
 import { EnrollmentStatus } from "./EnrollmentStatus.tsx";
 import { JoinWait } from "./JoinWait.tsx";
 import { KeyFingerprintWait } from "./PendingKeys.tsx";
-import { UiDialog, UiDialogBody, UiDialogFooter, UiDialogHeader, UiDialogTitle } from "./ui/Dialog.tsx";
+import { UiDialog, UiDialogBody, UiDialogFooter, UiDialogTitle } from "./ui/Dialog.tsx";
 
 export type AddPcSheetMode = "new" | "join";
 export type AddPcPhase = "start" | "confirm" | "connecting" | "compare" | "wrong" | "approving" | "ready" | "failed";
@@ -56,8 +56,8 @@ export interface AddPcSheetProps {
 
 const APPROVE_COMMAND = "ovis pair --approve";
 
-const SHEET_CLASS = "add-pc-sheet w-[min(100%,var(--relay-sheet-w))] focus:outline-none [@media(max-width:640px)]:w-full";
-const HEAD_CLASS = "add-pc-head block border-b-0 pb-0";
+const SHEET_CLASS = "add-pc-sheet [@media(min-width:641px)]:w-[min(100%,var(--relay-sheet-w))] focus:outline-none";
+const HEAD_CLASS = "modal-header add-pc-head block border-b-0 px-5 pt-4 pb-0";
 const BODY_CLASS = "add-pc-body flex flex-col gap-4";
 const FOOTER_CLASS = "add-pc-footer [@media(max-width:640px)]:flex-col [@media(max-width:640px)]:items-stretch [@media(max-width:640px)]:px-4 [@media(max-width:640px)]:py-3 [@media(max-width:640px)]:[&_.btn]:min-h-[var(--touch-target)] [@media(max-width:640px)]:[&_.btn]:w-full";
 const COPY_CLASS = "relay-shell-copy m-0 text-md leading-[var(--lh-base)] text-text-dim text-pretty";
@@ -254,7 +254,7 @@ export function AddPcSheet({ mode, pc, state, onJoin, onPair, onMatch, onRetry, 
         data-add-pc-phase={asking ? "confirm" : "compare"}
         className={`${SHEET_CLASS} add-pc-alone`}
       >
-        <UiDialogHeader className={HEAD_CLASS}><UiDialogTitle id={`${id}-title`}>{asking ? t("Add this device to {name}", { name }) : t("Approve it on {name}", { name })}</UiDialogTitle></UiDialogHeader>
+        <header className={HEAD_CLASS}><UiDialogTitle id={`${id}-title`}>{asking ? t("Add this device to {name}", { name }) : t("Approve it on {name}", { name })}</UiDialogTitle></header>
         {state.kind === "compare" && (
           <UiDialogBody className={BODY_CLASS}>
             <p className={DIGITS_CLASS} aria-label={state.digits.split("").join(" ")}>{`${state.digits.slice(0, 3)} ${state.digits.slice(3)}`}</p>
@@ -306,12 +306,12 @@ export function AddPcSheet({ mode, pc, state, onJoin, onPair, onMatch, onRetry, 
       data-add-pc-phase={phase}
       className={SHEET_CLASS}
     >
-      <UiDialogHeader className={HEAD_CLASS}>
+      <header className={HEAD_CLASS}>
         {/* the thin bars alone say where it stands; the step's number is the bars' own, for a screen reader */}
         {steps && <div className="add-pc-bars mb-3 grid grid-cols-4 gap-2" role="progressbar" aria-label={title} aria-valuemin={1} aria-valuemax={4} aria-valuenow={stepNumber} aria-valuetext={t("Step {n} of {total}", { n: stepNumber, total: 4 })}>{steps.map(({ status }, step) => <span key={step} className={barClass(status)} data-bar={status} />)}</div>}
         <UiDialogTitle id={`${id}-title`}>{title}</UiDialogTitle>
         {!alone && <p className="add-pc-sub mt-1 mb-0 max-w-[65ch] text-md leading-[var(--lh-base)] break-words text-text-dim text-pretty" id={`${id}-sub`}>{sub}</p>}
-      </UiDialogHeader>
+      </header>
       <UiDialogBody className={BODY_CLASS}>
         {body}
         {steps && (

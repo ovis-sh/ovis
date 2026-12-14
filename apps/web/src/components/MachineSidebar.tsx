@@ -428,7 +428,7 @@ export function MachineSidebar(props: Props) {
     </section>)}
     {!hideAgentsList && (settings.agentGroups || agentsOnly) && !workspacesOnly && agentList}
     {!hideAgentsList && settings.agentGroups && !workspacesOnly && !agentsOnly && <SidebarSplit shell={shell} order={order} split={splits[order]} controls={agentsListId} onSplit={changeSplit} onFold={foldSections} />}
-    <section className="pcs-sidebar grid min-h-0 grid-rows-[minmax(0,1fr)] pt-2" aria-label={t("PCs")}>
+    <section className="pcs-sidebar" aria-label={t("PCs")}>
       <div ref={machineList} className="machine-list relative min-h-0 scroll-pb-4 overflow-y-auto overscroll-contain" id={listId} aria-label={t("PCs and workspaces")}>
         <p className={noMatchWords === null ? "visually-hidden" : "tree-state sidebar-filter-empty"} role="status">{noMatchWords}</p>
         {pcRows}

@@ -35,7 +35,7 @@ const DIGITS_CLASS = "relay-shell-digits my-4 text-center font-mono text-pairing
 const WAIT_CLASS = "relay-shell-wait mt-4 mb-0 grid place-items-center";
 const ACTIONS_CLASS = "relay-shell-actions mt-5 flex flex-col gap-2 [&_.btn]:h-auto [&_.btn]:min-h-[var(--touch-target)] [&_.btn]:w-full [&_.btn]:min-w-0 [&_.btn]:py-2 [&_.btn]:text-center [&_.btn]:leading-[var(--lh-tight)] [&_.btn]:whitespace-normal [&_.btn]:wrap-anywhere";
 const CODE_INPUT_CLASS = "input relay-shell-code-input h-[var(--touch-target)] min-h-[var(--touch-target)] w-full rounded-md border border-border bg-input px-3 text-center font-mono text-[length:var(--fs-input)] tracking-[var(--tracking-code)] text-text-strong uppercase focus-visible:outline-[var(--ring)] focus-visible:outline-offset-[var(--ring-offset)]";
-const SHEET_CLASS = "add-pc-sheet w-[min(100%,var(--relay-sheet-w))] focus:outline-none [@media(max-width:640px)]:w-full";
+const SHEET_CLASS = "add-pc-sheet [@media(min-width:641px)]:w-[min(100%,var(--relay-sheet-w))] focus:outline-none";
 const FOOTER_CLASS = "add-pc-footer [@media(max-width:640px)]:flex-col [@media(max-width:640px)]:items-stretch [@media(max-width:640px)]:px-4 [@media(max-width:640px)]:py-3 [@media(max-width:640px)]:[&_.btn]:min-h-[var(--touch-target)] [@media(max-width:640px)]:[&_.btn]:w-full";
 
 /** Why the plain screen is up (#16): what the person does next on the PC, or why nothing goes on. */
@@ -470,7 +470,7 @@ export function PairQrDialog({ state, onCodeStart, onCodeSubmit, onCodeMatch, on
       : <button key="code" type="button" className="btn btn-primary" data-sheet-primary onClick={onCodeStart}>{t("Pair with a code")}</button>;
   return (
     <UiDialog open onClose={close} className={SHEET_CLASS} aria-labelledby={titleId} tabIndex={-1} data-pair-dialog={mode}>
-      <UiDialogHeader className="add-pc-head block border-b-0 pb-0"><UiDialogTitle id={titleId}>{title}</UiDialogTitle></UiDialogHeader>
+      <header className="modal-header add-pc-head block border-b-0 px-5 pt-4 pb-0"><UiDialogTitle id={titleId}>{title}</UiDialogTitle></header>
       <UiDialogBody className="add-pc-body flex flex-col gap-4">
         {mode === "code" ? (
           <CodeEntry omitHeading formId={codeFormId} failure={state.kind === "code-entry" ? state.failure : null} looking={looking} onSubmit={onCodeSubmit} />

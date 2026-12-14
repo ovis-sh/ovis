@@ -279,7 +279,7 @@ export function MachineDialog({ machine, preset, updateRemote = false, onClose, 
     zIndex="z-[calc(var(--z-palette)+1)]"
     initialFocus={machine?.herdr_profile_id ? undefined : destinationField}
     aria-labelledby="machine-dialog-title"
-    className="machine-dialog max-h-[calc(100dvh-24px)] w-[min(560px,calc(100vw-24px))] border-border-strong p-0 text-text [&_summary]:cursor-pointer [&_summary]:py-2 [@media(pointer:coarse)]:[&_summary]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:[&_summary]:py-[max(var(--space-2),calc((var(--touch-target)-1lh)/2))]"
+    className="machine-dialog border-border-strong text-text [@media(min-width:641px)]:max-h-[calc(100dvh-24px)] [@media(min-width:641px)]:w-[min(560px,calc(100vw-24px))] [@media(min-width:641px)]:p-0 [&_summary]:cursor-pointer [&_summary]:py-2 [@media(pointer:coarse)]:[&_summary]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:[&_summary]:py-[max(var(--space-2),calc((var(--touch-target)-1lh)/2))]"
   >
     <UiDialogHeader><UiDialogTitle id="machine-dialog-title" className="flex items-center gap-2"><Monitor size={18} /> {t(updateRemote && ownUpdate ? "Update this PC's Ovis" : updateRemote ? "Update remote bridge" : machine?.action_required === "connect" ? "Connect" : machine?.action_required === "setup" ? "Set up web access" : machine ? "Reconnect PC" : "Add PC")}</UiDialogTitle><button type="button" className="icon-button" aria-label={t("Close PC setup")} onClick={onClose}><X /></button></UiDialogHeader>
     <UiDialogBody>
