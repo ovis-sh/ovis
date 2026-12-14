@@ -10,6 +10,8 @@ import { DEFAULT_KEY_BAR_ITEMS, type KeyBarCustomStyle, type KeyBarItem } from "
 import { DEFAULT_MARKDOWN_STYLE, type MarkdownStyle, type ThemeSetting } from "./themeBoot.ts";
 import type { ShortcutOverrides } from "./shortcutBindings.ts";
 import type { StatusIndicators } from "./status.ts";
+import type { PredictiveEcho } from "./terminalInput/predict.ts";
+import type { RendererChoice } from "./ghostty/rendererPick.ts";
 import type { WebLinkTarget } from "./webPanel.ts";
 import type { FilePresentation } from "./filePresentation.ts";
 import type { CLAUDE_EFFORTS, CODEX_EFFORTS, AgentModels, AgentPermissions, ClaudeLaunchMode, CodexLaunchMode } from "./agentLaunchMode.ts";
@@ -120,6 +122,14 @@ export interface Settings {
   /** the history a herdr-core terminal pane keeps on this device, in MB (one of TERMINAL_SCROLLBACK_MB_CHOICES); a
    *  terminal takes it as it opens. null: TERMINAL_SCROLLBACK_BYTES, Ghostty's 10 MB */
   terminalScrollbackMb: number | null;
+  /** typing drawn in a terminal pane before the PC echoes it (lib/terminalInput/predict.ts), an experiment: Off unless
+   *  chosen; Auto draws only while the echo is slow */
+  predictiveEcho: PredictiveEcho;
+  /** the faint underline under typing not yet echoed */
+  predictiveEchoUnderline: boolean;
+  /** what draws a terminal pane's text on this device (lib/ghostty/rendererPick.ts): Auto is WebGL2 on a desktop with a
+   *  real GPU, else DOM; a terminal takes it as it opens */
+  terminalRenderer: RendererChoice;
   terminalFontFamily: string;
   /** let a pane's OSC 52 sequence write the clipboard (lib/osc52.ts), as vim, tmux and Claude Code copy;
    *  on unless chosen off, since any process in the pane can then plant text the user pastes elsewhere.
@@ -290,6 +300,9 @@ export const DEFAULT_SETTINGS: Settings = {
   paneClipboard: true,
   terminalImages: null,
   terminalScrollbackMb: null,
+  predictiveEcho: "off",
+  predictiveEchoUnderline: true,
+  terminalRenderer: "auto",
   terminalAttachButton: false,
   terminalKeyboardOnRequest: false,
   terminalFoldKeyBar: false,

@@ -4,17 +4,20 @@ import * as fs from "node:fs";
 import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { asCodexTitle, codexOpenRollout, codexProcessesOf, codexTranscriptPath, limitCodexHistoryForTests, windowsShellCodex } from "./codex.ts";
+import { codexOpenRollout, codexTranscriptPath } from "./codex.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
 import * as codexModule from "./codex.ts";
-import * as conversationModule from "../../panes/conversation.ts";
+import * as transcriptPaths from "../../panes/transcript-paths.ts";
 import * as processStart from "../../platform/process-start.ts";
 import { processStartedAt } from "../../platform/process-start.ts";
 import * as kiro from "./kiro-terminal.ts";
 import * as tmux from "./tmux-terminal.ts";
 import * as restartManager from "../../platform/windows-restart-manager.ts";
 import * as herdr from "../../herdr/client.ts";
-import { paneTranscript } from "../../panes/conversation.ts";
+import { paneTranscript } from "../../panes/transcript-paths.ts";
+import { limitCodexHistoryForTests } from "./codex-held-threads.ts";
+import { codexProcessesOf, windowsShellCodex } from "./codex-processes.ts";
+import { asCodexTitle } from "./codex-titles.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 
 const thread = "01a0c7a1-56d9-7e20-9f08-f7a2d973bc01";
@@ -935,7 +938,7 @@ it.skipIf(process.platform === "win32")("does not read a rollout renamed over th
   const foreign = join(root, "foreign.jsonl");
   writeFileSync(foreign, JSON.stringify({ type: "session_meta", payload: { id: "foreign", cwd: root } }) + "\n");
   // the real resolver proves the held rollout; another file is renamed over it before the outcome read's stat
-  expect(await conversationModule.readCommandTranscript(root)).not.toBeNull();
+  expect(await transcriptPaths.readCommandTranscript(root)).not.toBeNull();
   const resolver = codexModule.codexTranscriptPath;
   let swapped = false;
   const swap = spyOn(codexModule, "codexTranscriptPath").mockImplementation(async (...args: Parameters<typeof resolver>) => {
@@ -944,7 +947,7 @@ it.skipIf(process.platform === "win32")("does not read a rollout renamed over th
     return chosen;
   });
   try {
-    expect(await conversationModule.readCommandTranscript(root)).toBeNull();
+    expect(await transcriptPaths.readCommandTranscript(root)).toBeNull();
     expect(swapped).toBe(true);
   } finally { swap.mockRestore(); }
 });
@@ -1250,6 +1253,23 @@ describe("the thread id a Codex pane's terminal title shows, from another folder
       expect(await resolve()).toBeNull();
     }
   });
+
+  it("offers no thread for a shortened id two unarchived threads start with, and the one left once the other is archived", async () => {
+    const rollout = otherFolderThread();
+    const twin = `${other.slice(0, 29)}fffffff`;
+    const db = new Database(join(home, "state_5.sqlite"));
+    db.query("INSERT INTO threads (id, rollout_path, cwd, archived, agent_role, created_at, updated_at, source) VALUES (?, ?, ?, 0, NULL, 2, 2, 'cli')")
+      .run(twin, join(home, "sessions", `rollout-${twin}.jsonl`), join(root, "elsewhere"));
+    db.close();
+    foreground = picker;
+    title = shortened;
+    screen = otherAnswer;
+    expect(await resolve()).toBeNull();
+    const archive = new Database(join(home, "state_5.sqlite"));
+    archive.query("UPDATE threads SET archived = 1 WHERE id = ?").run(twin);
+    archive.close();
+    expect(await resolve()).toBe(rollout);
+  });
 });
 
 /**
@@ -1306,7 +1326,7 @@ async function holding(ids: string[], kind: "readable" | "unreadable"): Promise<
 
 /**
  * A Codex TUI on `--remote unix://<socket>` beside the app server its launcher started (apps/host/approvals/codex.ts):
- * the listener can be its child or sibling. Its command line names `listen`, it binds `bound`, has `held`
+ * the listener can be its child, sibling, or an independent server. Its command line names `listen`, it binds `bound`, has `held`
  * open, and write-flocks `locked`. The fixture is ready only after it accepts the TUI's connection. Until the test ends,
  * the `ss` first on the PATH names the TUI as that connection's peer, as `ss` does on a kernel that answers unix_diag:
  * one built without it (CONFIG_UNIX_DIAG unset) names no peer, so the real one only proves the pair there.
@@ -1314,6 +1334,7 @@ async function holding(ids: string[], kind: "readable" | "unreadable"): Promise<
 async function besideOwnServer(socket: string, listen: string, held: string[], locked: string[], options: {
   readonly bound?: string;
   readonly child?: boolean;
+  readonly externalResume?: string;
   /** a second client is connected and accepted too */
   readonly second?: boolean;
   /** the TUI closes its connection once the server accepted it, and holds no other unix stream */
@@ -1323,21 +1344,27 @@ async function besideOwnServer(socket: string, listen: string, held: string[], l
   const child = Bun.spawn(["python3", "-c", [
     "import fcntl, json, os, signal, socket, sys",
     "codex, listen, held, locked, path, child, second, dropped = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), json.loads(sys.argv[4]), sys.argv[5][len('unix://'):], sys.argv[6] == 'child', sys.argv[7] == 'second', sys.argv[8] == 'dropped'",
+    "tcp = listen.startswith('ws://')",
+    "host = '::1' if listen.startswith('ws://[::1]') else '127.0.0.1'",
+    "family = (socket.AF_INET6 if host == '::1' else socket.AF_INET) if tcp else socket.AF_UNIX",
     "up, listening = os.pipe()",
     "ready, accepted = os.pipe()",
     "inodes, told = os.pipe()",
     "def start_server():",
     "  if os.fork() != 0: return",
+    "  if sys.argv[6] == 'external' and os.fork() != 0: os.wait(); os._exit(0)",
     "  for path in held:",
     "    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT)",
     "    if path in locked: fcntl.flock(fd, fcntl.LOCK_EX)",
     "    os.set_inheritable(fd, True)",
     "  bound = sys.argv[5][len('unix://'):]",
-    "  os.makedirs(os.path.dirname(bound), exist_ok=True)",
-    "  server_socket = socket.socket(socket.AF_UNIX)",
-    "  server_socket.bind(bound)",
+    "  if not tcp: os.makedirs(os.path.dirname(bound), exist_ok=True)",
+    "  server_socket = socket.socket(family)",
+    "  server_socket.bind((host, 0) if tcp else bound)",
+    "  port = server_socket.getsockname()[1] if tcp else 0",
+    "  endpoint = listen[:-1] + str(port) if tcp else listen",
     "  server_socket.listen()",
-    "  os.write(listening, b'x')",
+    "  os.write(listening, str(port).encode())",
     "  client, _ = server_socket.accept()",
     "  os.write(told, b's %d\\n' % os.fstat(client.fileno()).st_ino)",
     "  extra = server_socket.accept()[0] if second else None",
@@ -1345,23 +1372,24 @@ async function besideOwnServer(socket: string, listen: string, held: string[], l
     "  os.set_inheritable(server_socket.fileno(), True)",
     "  os.set_inheritable(client.fileno(), True)",
     "  os.set_inheritable(accepted, True)",
-    "  os.execv(sys.executable, [codex, '-c', f'import os,signal; os.write({accepted}, str(os.getpid()).encode()); signal.pause()', 'app-server', '--listen', listen])",
+    "  os.execv(sys.executable, [codex, '-c', f'import os,signal; os.write({accepted}, (str(os.getpid()) + \" {port}\").encode()); signal.pause()', 'app-server', '--listen', endpoint])",
     "if not child: start_server()",
     "tui = os.fork()",
     "if tui == 0:",
     "  if child: start_server()",
-    "  os.read(up, 1)",
-    "  connection = socket.socket(socket.AF_UNIX)",
-    "  connection.connect(path)",
+    "  port = int(os.read(up, 16))",
+    "  endpoint = (host, port) if port else path",
+    "  connection = socket.socket(family)",
+    "  connection.connect(endpoint)",
     "  os.write(told, b'c %d\\n' % os.fstat(connection.fileno()).st_ino)",
-    "  if second: other = socket.socket(socket.AF_UNIX); other.connect(path)",
+    "  if second: other = socket.socket(connection.family); other.connect(endpoint)",
     // its stdio, inherited from this fixture, are connected unix streams too (as Bun spawns): a TUI's are its pty
     "  if dropped:",
     "    connection.close()",
     "    for fd in (0, 1, 2): os.dup2(os.open(os.devnull, os.O_RDWR), fd)",
     "  signal.pause()",
     "  os._exit(0)",
-    "server = int(os.read(ready, 32))",
+    "server, port = map(int, os.read(ready, 32).split())",
     "said = b''",
     "while said.count(b'\\n') < 2: said += os.read(inodes, 64)",
     "ends = dict(line.split(b' ') for line in said.split(b'\\n') if line)",
@@ -1369,22 +1397,24 @@ async function besideOwnServer(socket: string, listen: string, held: string[], l
     "  for pid in (tui, server): os.kill(pid, signal.SIGKILL)",
     "  os._exit(0)",
     "signal.signal(signal.SIGTERM, stop)",
-    "print(tui, int(ends[b's']), int(ends[b'c']), flush=True)",
+    "print(tui, int(ends[b's']), int(ends[b'c']), port, flush=True)",
     "sys.stdin.read()",
     "stop()",
-  ].join("\n"), join(bin, "codex"), listen, JSON.stringify(held), JSON.stringify(locked), options.bound ?? listen, options.child ? "child" : "sibling", options.second ? "second" : "one", options.dropped ? "dropped" : "kept"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  ].join("\n"), join(bin, "codex"), listen, JSON.stringify(held), JSON.stringify(locked), options.bound ?? listen, options.child ? "child" : options.externalResume ? "external" : "sibling", options.second ? "second" : "one", options.dropped ? "dropped" : "kept"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   children.push(child);
-  const [tui = 0, accepted, peer] = (await firstLine(child.stdout)).trim().split(" ").map(Number);
+  const [tui = 0, accepted, peer, port] = (await firstLine(child.stdout)).trim().split(" ").map(Number);
   writeFileSync(join(bin, "ss"), `#!/bin/sh\n'${Bun.which("ss")}' "$@" | awk '$1 == "u_str" && $(NF-2) == ${accepted} && $NF == 0 { $NF = ${peer} } { print }'\n`, { mode: 0o755 });
   process.env.PATH = `${bin}:${process.env.PATH}`;
-  foreground = [{ pid: tui, name: "codex", argv: [join(bin, "codex"), "--remote", `unix://${socket}`] }];
+  const argv = [join(bin, "codex"), "--remote", port ? listen.slice(0, -1) + port : `unix://${socket}`];
+  if (options.externalResume) argv.push("resume", options.externalResume);
+  foreground = [{ pid: tui, name: "codex", argv }];
   return tui;
 }
 
 describe("a Codex TUI on the app server its own launcher started (codex --remote)", () => {
   const served = "01a21926-fab0-7380-8781-a54f0544e7a5";
   const other = "01a21931-27d9-7fe2-a119-2c0d822e4809";
-  const shown = "An answer the screen still shows from before a /new.";
+  const shown = "The screen still shows this detailed explanation from the earlier conversation, before the user started a new thread.";
   const launchIt = (name: string, test: () => Promise<void>) => it.skipIf(process.platform !== "linux")(name, test, 20_000);
   let socket: string;
   let rollout: string;
@@ -1415,6 +1445,71 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
     expect(await resolveHow()).toEqual({ path: rollout, how: "held" });
   });
 
+  const addLauncher = () => {
+    const args = foreground[0]!.argv!.slice(1);
+    foreground.unshift({ pid: children.at(-1)!.pid, name: "node", argv: ["node", "/opt/codex/bin/codex.js", ...args] });
+  };
+  launchIt("checks the connected child even when the launcher appears last beside its Unix server (#4805)", async () => {
+    await besideOwnServer(socket, `unix://${socket}`, [rollout, lock(served)], [lock(served)]);
+    foreground[0]!.argv!.push("resume", served);
+    addLauncher();
+    foreground.reverse();
+    expect(await resolveHow()).toEqual({ path: rollout, how: "held" });
+  });
+
+  const ipv6 = process.platform === "linux" && fs.existsSync("/proc/net/if_inet6")
+    && /^0{31}1 /m.test(fs.readFileSync("/proc/net/if_inet6", "utf8"));
+  for (const transport of ["unix", "127.0.0.1", ...(ipv6 ? ["[::1]"] : [])]) {
+    const endpoint = () => transport === "unix" ? `unix://${socket}` : `ws://${transport}:0`;
+
+    launchIt(`reads an external ${transport} server's sole connected resume with only tool output on screen (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served)], [lock(served)], { externalResume: served });
+      screen = "• Ran pwd\n  └ /project\n\n› Ask Codex to do anything";
+      expect(await resolveHow()).toEqual({ path: rollout, how: "held" });
+    });
+
+    launchIt(`counts the external ${transport} TUI once alongside its Node launcher (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served)], [lock(served)], { externalResume: served });
+      addLauncher();
+      screen = "• Ran pwd\n  └ /project\n\n› Ask Codex to do anything";
+      expect(await resolveHow()).toEqual({ path: rollout, how: "held" });
+      foreground.reverse();
+      expect(await resolveHow()).toEqual({ path: rollout, how: "held" });
+    });
+
+    for (const second of [false, true]) launchIt(`ignores the old ${transport} reply after /new with ${second ? "another client" : "a Node launcher"} (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served), lock(other)], [lock(served), lock(other)], { externalResume: served, second });
+      if (!second) addLauncher();
+      screen = `› Say it again\n\n• ${shown}\n\n› Ask Codex to do anything`;
+      expect(await resolve()).toBeNull();
+    });
+
+    launchIt(`drops the external ${transport} resume if the TUI leaves the foreground during lookup (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served)], [lock(served)], { externalResume: served });
+      processReads = [foreground, [{ pid: 900000, argv: ["/bin/bash"] }]];
+      expect(await resolve()).toBeNull();
+    });
+
+    launchIt(`declines an external ${transport} resume when a different process owns the connection (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served)], [lock(served)], { externalResume: served });
+      foreground = [{ ...foreground[0]!, pid: children.at(-1)!.pid }];
+      expect(await resolve()).toBeNull();
+    });
+
+    launchIt(`declines a remote resume when another client shares the external ${transport} server (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served)], [lock(served)], { externalResume: served, second: true });
+      expect(await resolve()).toBeNull();
+      screen = `› Say it again\n\n• ${shown}\n\n› Ask Codex to do anything`;
+      expect(await resolve()).toBeNull();
+    });
+
+    launchIt(`drops the launch id when an external ${transport} server also holds a new thread (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served), lock(other)], [lock(served), lock(other)], { externalResume: served });
+      screen = `› Say it again\n\n• ${shown}\n\n› Ask Codex to do anything`;
+      expect(await resolve()).toBeNull();
+    });
+  }
+
   launchIt("reads a direct Codex pane's connected child app server", async () => {
     await besideOwnServer(socket, `unix://${socket}`, [rollout, lock(served)], [lock(served)], { child: true });
     expect(await resolve()).toBe(rollout);
@@ -1433,11 +1528,18 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
     finally { read.mockRestore(); }
   });
 
+  /** The PATH the wrapped `ss` is found on: a test environment without one fails here, at setup. */
+  const inheritedPath = (): string => {
+    const path = process.env.PATH;
+    if (!path) throw new Error("the ss wrappers need an inherited PATH to find ss on");
+    return path;
+  };
+
   launchIt("reads the server's peer from an ss that prints socket inodes as signed 32-bit numbers (iproute2 6.1)", async () => {
     await besideOwnServer(socket, `unix://${socket}`, [rollout, lock(served)], [lock(served)]);
     // what iproute2 6.1's ss prints once the kernel's socket inodes pass 2^31: each inode less 2^32
     const bin = mkdtempSync(join(root, "ss-"));
-    const path = process.env.PATH;
+    const path = inheritedPath();
     writeFileSync(join(bin, "ss"), `#!/bin/sh\n'${Bun.which("ss", { PATH: path })}' "$@" | awk '$1 == "u_str" { $(NF-2) -= 4294967296; $NF -= 4294967296 } { print }'\n`, { mode: 0o755 });
     process.env.PATH = `${bin}:${path}`;
     try { expect(await resolve()).toBe(rollout); }
@@ -1447,7 +1549,7 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
   /** Until the test ends, the `ss` first on the PATH runs the one before it through `awk`. */
   const ssThrough = (awk: string) => {
     const bin = mkdtempSync(join(root, "ss-"));
-    writeFileSync(join(bin, "ss"), `#!/bin/sh\n'${Bun.which("ss", { PATH: process.env.PATH })}' "$@" | awk '${awk}'\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "ss"), `#!/bin/sh\n'${Bun.which("ss", { PATH: inheritedPath() })}' "$@" | awk '${awk}'\n`, { mode: 0o755 });
     process.env.PATH = `${bin}:${process.env.PATH}`;
   };
   /** an `ss` that names no unix peer, as on a kernel built without CONFIG_UNIX_DIAG */
@@ -1459,6 +1561,13 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
     writeFileSync(join(dir, "launch"), "#!/bin/sh\n", { mode: 0o700 });
     return join(dir, "codex.sock");
   };
+
+  launchIt("requires a named peer for an external resume even inside a launch folder (#4805)", async () => {
+    socket = launchFolder();
+    await besideOwnServer(socket, `unix://${socket}`, [rollout, lock(served)], [lock(served)], { externalResume: served });
+    kernelWithoutUnixDiag();
+    expect(await resolve()).toBeNull();
+  });
 
   launchIt("reads the conversation of the server Ovis launched beside it on a kernel that names no unix peers (#5517)", async () => {
     socket = launchFolder();

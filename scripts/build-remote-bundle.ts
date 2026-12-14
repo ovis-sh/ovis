@@ -42,7 +42,7 @@ async function archive(): Promise<void> {
   const sha256 = digest(readFileSync(temporaryArchive));
   renameSync(temporaryArchive, archive);
   const manifest = join(output, `manifest-${platform}.json`);
-  writeFileSync(manifest + ".tmp", JSON.stringify({ version: REMOTE_BUNDLE_VERSION, assets: { [platform]: { url: filename, sha256 } } }, null, 2));
+  writeFileSync(manifest + ".tmp", JSON.stringify({ version: REMOTE_BUNDLE_VERSION, assets: { [platform]: { url: filename, sha256 } }, bridge_channel: true }, null, 2));
   renameSync(manifest + ".tmp", manifest);
   console.log(`${filename} sha256:${sha256}`);
 }

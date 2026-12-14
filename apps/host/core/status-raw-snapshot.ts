@@ -5,6 +5,7 @@
 import type { AgentStatus, HerdrPane, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import type { AgentTaskStatus } from "../panes/agent-tasks.ts";
 import { changedHands } from "../panes/card-waits.ts";
+import { forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
 import type { ClaudeSubagentStatus } from "../agents/claude/claude-subagent-status.ts";
 import type { ClaudeTurnEnds } from "../agents/claude/claude-turn-ends.ts";
 import type { CodexTurnEnds } from "../agents/codex/codex-turn-ends.ts";
@@ -14,7 +15,7 @@ import type { HerdrLifetime } from "../herdr-host/herdr-lifetime.ts";
 import type { OpencodeSubagentStatus } from "../agents/opencode/opencode-subagents.ts";
 import { readOmoSnapshot } from "../agents/gjc/gjc-status.ts";
 import { lettaTitleStatus } from "../agents/letta/letta-status.ts";
-import { sessionSnapshot } from "../herdr/client.ts";
+import { HerdrError, sessionSnapshot } from "../herdr/client.ts";
 import { launchedAgents } from "../panes/launched-agents.ts";
 import type { OmoRest, OmoStatus } from "../agents/omo/omo-status.ts";
 import type { ownStatuses } from "../panes/own-status.ts";
@@ -23,6 +24,9 @@ import { notePaneFolders } from "../platform/windows-share.ts";
 import type { createStatusHub } from "./status.ts";
 
 export async function readRawSnapshot(hub: RawSnapshotHub, current = hub.lifetime.capture()): Promise<SessionSnapshot> {
+  // a stopped hub reads nothing: a read under way that retries after the stop would ask whatever herdr is configured
+  // by then, not the one this hub served
+  if (hub.stopped) throw new HerdrError("connect_failed", "The status hub stopped");
   const { options, remoteHc, completions, lastPanes, agentRead, paneClosed, agentExited, agentChangedAt, agentLifetime, agentSession, agentNow, lettaTitled, lettaRests, eventAgent, heard, restedOnTranscript, stoppedOnHook, hookPrompts, copilotPrompted, droppedPrompts, lateClaudeFailure, toldClaudePrompts, toldFailures, codexAlertTurn, atRest, codexTurnOver, claudeLate, failedRests, handsChanged, sameLettaApproval, gjcChanged, hearClaude, restingClaude } = hub;
   const titleRead = hub.nextTitleRead();
   const codexRead = hub.codex.beginRead();
@@ -31,6 +35,11 @@ export async function readRawSnapshot(hub: RawSnapshotHub, current = hub.lifetim
   const snapshot = remoteHc ? await sessionSnapshot() : await readOmoSnapshot(sessionSnapshot, hub.omo, current);
   if (hub.stopped || !current()) return snapshot;
   if (!remoteHc) {
+    if (titleRead > hub.titleApplied) forgetAbsentClaudePanes(snapshot.panes);
+    if (snapshot.panes.some(pane => pane.agent === "claude")) {
+      snapshot.panes = await Promise.all(snapshot.panes.map(selectedClaudePane));
+      if (hub.stopped || !current()) return snapshot;
+    }
     await hub.gjc.refresh(snapshot.panes);
     if (hub.stopped || !current()) return snapshot;
     for (const pane of snapshot.panes) if (hub.letta.runs(pane.pane_id) && (pane.agent !== "letta" || pane.agent_status !== "unknown")) hub.letta.ended(pane.pane_id);
@@ -62,8 +71,8 @@ export async function readRawSnapshot(hub: RawSnapshotHub, current = hub.lifetim
     for (const pane of named.panes) {
       const id = pane.pane_id;
       if ((paneClosed.get(id) ?? 0) >= read) continue;
-      lastPanes.set(id, (agentExited.get(id) ?? 0) > read ? { ...pane, agent: null, agent_session: undefined }
-        : (agentChangedAt.get(id) ?? 0) > read ? { ...pane, agent_session: undefined } : pane);
+      lastPanes.set(id, (agentExited.get(id) ?? 0) > read ? { ...pane, agent: null, agent_session: null }
+        : (agentChangedAt.get(id) ?? 0) > read ? { ...pane, agent_session: null } : pane);
     }
     for (const [paneId, closed] of paneClosed) {
       if (closed > read) continue;

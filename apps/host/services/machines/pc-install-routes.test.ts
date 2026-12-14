@@ -44,7 +44,7 @@ function fixture() {
   cleanups.push(() => { resolve.mockRestore(); forgetSshAddresses(); });
   cleanups.push(async () => { await manager.stop(); Object.assign(SshConnection.prototype, real); reconnect.mockRestore(); rmSync(dir, { recursive: true, force: true }); });
   const call = (path: string, method = "POST", body?: unknown, readOnly = false, owner = !readOnly, headers: Record<string, string> = { "x-herdr-update": "1" }) => handleMachineRequest(new Request(`http://localhost:7317/api/machines/${path}`,
-    { method, headers: { origin: "http://localhost:7317", "x-herdr-machine": "1", "content-type": "application/json", ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), manager, undefined, undefined, readOnly, undefined, undefined, undefined, undefined, owner);
+    { method, headers: { origin: "http://localhost:7317", "x-herdr-machine": "1", "content-type": "application/json", ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), manager, { readOnly, owner });
   const ended = async (id: string) => { await (manager as unknown as { installer: { finished(id: string): Promise<void> } }).installer.finished(id); return manager.installJob(id)!; };
   return { manager, internals: manager as unknown as Internals, waiting, reached, call, ended };
 }
@@ -180,7 +180,7 @@ it("updates it to the release shown also when this app is a beta, never to the b
 
 it("restarts a PC's Ovis from its card with the release that card showed, for the update after it", async () => {
   const { manager, internals } = fixture();
-  const runtime = internals.machines.get(SAVED)! as typeof internals extends { machines: Map<string, infer R> } ? R & { remoteRevision?: string } : never;
+  const runtime = internals.machines.get(SAVED)! as typeof internals extends { machines: Map<string, infer R> } ? R & { remoteRevision?: string | undefined } : never;
   Object.assign(runtime.machine, { state: "error", action_required: "setup", remote_ovis: { version: "0.4.9", latest_version: "0.5.0", updatable: false, reason: "too old", address: "lab.invalid:7317", url: null } });
   runtime.installFix = { mode: "restart", pid: 4242, target: { destination: "me@lab.invalid" } };
   runtime.remoteRevision = "d".repeat(40);

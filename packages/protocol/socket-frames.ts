@@ -1,4 +1,7 @@
 import type { ACCOUNT_OPENS_ALL_CAPABILITY, BlockReceipt, DeviceNotice, NoticeAnswer, NoticeReplay, NoticeSeen } from "./account-devices-api.ts";
+import type { HopMarks } from "./hop-marks.ts";
+import type { WriteStamp } from "./input-ledger.ts";
+import type { LeaseClientFrame, LeaseServerFrame } from "./typing-lease.ts";
 import type { MachineAction, MachineEvent } from "./machines.ts";
 import type { CoreStatusTime, PaneContext, PlanSummary, SessionSnapshot } from "./protocol.ts";
 import type { AgentStatus } from "./runtime-api.ts";
@@ -69,7 +72,9 @@ export interface PendingMessage {
    * pane at rest, or one on its way). Gone once that is over. */
   waiting?: "omp_starting";
   /** its submit was `agent_only`: a resend of a saved copy says so again */
-  agent_only?: true;
+  agent_only?: true | undefined;
+  /** A saved held copy carries its original selection across browser reconnects. */
+  pending_target?: string | undefined;
 }
 
 export type ClientMessage =
@@ -80,8 +85,10 @@ export type ClientMessage =
    * `actions`: the PC actions this client words (MACHINE_ACTIONS, as a roster read's `actions=`); an older server ignores it.
    */
   | { type: "machine-events"; enabled: boolean; compact_agents?: boolean; notify?: boolean; actions?: readonly MachineAction[] }
+  /** the typing lease (feature `typing-lease`, typing-lease.ts) */
+  | LeaseClientFrame
   /** keep_size: the grid is covered (the chat lens), so the attach leaves the shared pty's size as it is */
-  | { type: "attach"; pane_id: string; cols: number; rows: number; flow_control?: "ack"; /** Output of this stream may come zstd-compressed (packages/protocol/terminal-zstd.ts); an older server ignores it. */ compress?: "zstd"; keep_size?: boolean; /** Understands an explicit fixed:false geometry grant on a Windows mirror. Never grants authority by itself. */ windows_fit?: boolean; /** Opaque browser UUID for device-bound Pi presentation receipts only; never input authority. */ receipt_resume_id?: string }
+  | { type: "attach"; pane_id: string; cols: number; rows: number; flow_control?: "ack"; /** Output of this stream may come zstd-compressed (packages/protocol/terminal-zstd.ts); an older server ignores it. */ compress?: "zstd"; keep_size?: boolean; /** Understands an explicit fixed:false geometry grant on a Windows mirror. Never grants authority by itself. */ windows_fit?: boolean; /** Opaque browser UUID for device-bound Pi presentation receipts only; never input authority. */ receipt_resume_id?: string | undefined }
   | { type: "detach"; pane_id: string }
   /** Native invalidations require "conversation-watch" and an attachment; observers may subscribe.
    * Detaching clears interest, so reconnect/reattach must enable it again. REST remains authoritative.
@@ -104,7 +111,9 @@ export type ClientMessage =
    * `id` (feature "input-receipt"): a per-connection integer the bridge answers with an input-result once the
    * text was written or refused. Without it no input-result comes, as on an older bridge. */
   | { type: "input"; pane_id: string; text: string; stop?: true; automatic?: true; id?: number }
-  | { type: "keys"; pane_id: string; keys: string[] }
+  /** `id` (feature "keys-receipt"): numbered with `input`'s ids, and answered with an input-result the same way once
+   * herdr or the attach took the keys, or they were refused. Without it no input-result comes, as on an older bridge. */
+  | { type: "keys"; pane_id: string; keys: string[]; id?: number }
   /** a composer message, sent to servers whose snapshot lists "submit": the server types it and
    * its own Enter after a short gap, and answers with a submit-result of the same id. `text` is
    * the message as written (agent.prompt pastes it itself), `payload` the same shaped for the
@@ -147,11 +156,16 @@ export type ClientMessage =
    * a reply, #511, whose `> quote` lines a shell would read as redirects). The server refuses it with
    * agent_not_ready, typing nothing, when no agent is in front of the pane as it would type it; a queued or held
    * one keeps the rule until it is typed. Not with `typed`; anything but true is invalid_delivery.
+   * `expected_target` (feature "session-target"): the selected live session, checked again after the
+   * pane's input lane and typing lease admit an immediate agent-only send. A draft retry with the
+   * same command_key must carry the same target.
+   * `pending_target` (feature "pending-target") binds a queued or held agent-only message and its saved resend to the
+   * conversation selected when the user pressed Send. The queue checks it before acceptance and delivery.
    * `command_key`: UUID of a draft send, kept across manual retries until edited or acknowledged.
    * The WebSocket upgrade's optional `receipt_resume_id` identifies the browser even before attach.
    * A recent acceptance for this pane, device and browser answers `replayed`; an uncertain result
    * repeats its refusal. Neither writes again. A replayed pending item is a copy, not a lease. */
-  | { type: "submit"; id: number; pane_id: string; text: string; payload: string; typed?: boolean; delivery?: "immediate" | "queue" | "hold"; clear_draft?: string; send_anyway?: true; resend_id?: string; resend_generation?: number; agent_only?: true; command_key?: string }
+  | { type: "submit"; id: number; pane_id: string; text: string; payload: string; typed?: boolean; delivery?: "immediate" | "queue" | "hold"; clear_draft?: string; send_anyway?: true; resend_id?: string; resend_generation?: number; agent_only?: true; command_key?: string; expected_target?: string; pending_target?: string }
   /** `withdrawal_only`: Edit's discard may withdraw only queued/held input; uncertain text stays
    * with its owner and returns pending_uncertain, rather than being dismissed. Older servers ignore
    * this optional field and retain their existing discard behaviour, without this protection.
@@ -233,6 +247,8 @@ export interface ClientConnectionTrace {
  * client's own terminal knows how the program reads a plain arrow, so the browser types it as xterm encodes it (`input`),
  * in order with the keys typed around it. Without it the attach never says (herdr), and a plain arrow is a named key
  * (`keys`) herdr encodes for the program.
+ * `keys-receipt`: a `keys` frame's `id` is answered with an input-result, as an `input`'s is. A bridge with only
+ * `input-receipt` ignores that id, so the browser confirms its keys with a ping, as before.
  * `conversation-search`: GET /api/pane/conversation/search answers; without it the browser offers no conversation search.
  * `conversation-watch-detached` and `prompt-watch`: a client may follow a pane's conversation and prompt without
  * attaching it (the `conversation-watch` and `prompt-watch` frames).
@@ -244,8 +260,15 @@ export interface ClientConnectionTrace {
  * `account-opens-all/1` (ACCOUNT_OPENS_ALL_CAPABILITY): listed only while OVIS_ACCOUNT_OPENS_ALL is on at the PC (device
  * table P10, P15, T57). Only then may the server send `device-notice` and `device-notice-replay`, and only then does a
  * client send `notice-seen` and `notice-answer`.
+ * `input-ledger`: each `pty-data` frame read from the pane carries `writes` (input-ledger.ts WriteStamp): `foreign` is
+ * always true, alone when a write by someone other than this connection was recorded since its previous frame, with
+ * `unknown: true` when the PC can't tell. Through another PC it holds only when each forwarding PC marked its hop in
+ * `input_ledger_hops` (hop-marks.ts `reaches`).
+ * `typing-lease`: the PC grants a pane's typing lease and holds every other Ovis writer at its write gate while it is
+ * held (typing-lease.ts). Through another PC it holds only when each forwarding PC marked its hop in
+ * `typing_lease_hops`.
  */
-export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3";
+export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "input-ledger" | "typing-lease" | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "session-target" | "pending-target" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "keys-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3";
 
 /** Where a connection's machine events go on once the PC ends them on its socket (machine-events-ended). */
 export type MachineEventsFallback = "sse" | "poll";
@@ -264,16 +287,17 @@ export type ServerMessage =
    * when that herdr is the one it already knows. Older bridges never send it: their features come with the snapshot.
    * `paste_dir`: the absolute folder `OVIS_PASTE_DIR` sends this PC's uploads to, so the page reads an upload's
    * path whole through it (apps/web/src/lib/pasteFolders.ts, #2771); absent when uploads go to each pane's `<cwd>/.ovis` */
-  | { type: "features"; features: ServerFeature[]; connection: string; herdr_lifetime?: string; paste_dir?: string; /** this PC's clock (ms) as it sent the frame: a page reckons the PC's times on its own clock from it */ server_time?: number }
+  | { type: "features"; features: ServerFeature[]; connection: string; herdr_lifetime?: string; paste_dir?: string; /** this PC's clock (ms) as it sent the frame: a page reckons the PC's times on its own clock from it */ server_time?: number; } & HopMarks
   /** `connection`: this socket's id on the PC, for a create request's `first_message_connection`; older bridges send none */
-  | { type: "snapshot"; snapshot: SessionSnapshot; features?: ServerFeature[]; connection?: string }
+  | ({ type: "snapshot"; snapshot: SessionSnapshot; features?: ServerFeature[]; connection?: string } & HopMarks)
+  | LeaseServerFrame
   /** raw PTY bytes: append to the terminal, never repaint over it. A mirrored pane (HerdrIdentity.terminal_mirror) sends whole screens the same way. */
   /**
    * `replay`: these bytes are the screen from before this client attached (the first frame of a new
    * attach), drawn but never asked again for side effects such as a clipboard write. Live output and
    * older bridges omit it.
    */
-  | { type: "pty-data"; pane_id: string; data: string; /** Only to an attach that offered `compress`: this frame's output as the stream's next zstd bytes, base64, with `data` empty. */ zstd?: string; flow?: { stream_id: string; offset: number }; replay?: true }
+  | { type: "pty-data"; pane_id: string; data: string; /** Only to an attach that offered `compress`: this frame's output as the stream's next zstd bytes, base64, with `data` empty. */ zstd?: string; flow?: { stream_id: string; offset: number }; replay?: true; /** a piece of an attach's paint (its first screen, the history it draws): no live output of the pane */ paint?: true; /** `input-ledger`: the writes into the pane this output may reflect */ writes?: WriteStamp }
   | { type: "pty-exit"; pane_id: string; code: number | null }
   /** a pane that waited for another web bridge to let go of its terminal (error `attach_held`) is attached again */
   | { type: "attach-resumed"; pane_id: string }
@@ -299,14 +323,15 @@ export type ServerMessage =
    * `sending_at`: on an ok for a message this request typed (an immediate send, or one with
    * `typed_now`), the PC's clock (ISO 8601) before it typed anything, as a queued row's `sending_at`:
    * the message's turn is written after it on that clock. An older server never sends it. */
-  | { type: "submit-result"; id: number; pane_id: string; ok: boolean; pending?: PendingMessage; replayed?: true; typed_now?: true; sending_at?: string; code?: string; message?: string; draft?: string; box?: string }
+  | { type: "submit-result"; id: number; pane_id: string; ok: boolean; pending?: PendingMessage; replayed?: true; typed_now?: true; sending_at?: string; code?: string; message?: string | undefined; draft?: string; box?: string }
   | { type: "pending-result"; id: number; pane_id: string; pending_id: string; ok: boolean; code?: string; message?: string }
   /** ok once herdr accepted the inserted bytes (`pane.send_text` answered), never that the program
    * took or ran them; a refusal names why and nothing was typed, except `insert_failed`, whose bytes
    * may or may not have arrived. Older bridges never send it. */
-  | { type: "insert-result"; id: number; pane_id: string; ok: boolean; code?: string; message?: string }
-  /** the answer to an `input` with an `id` (feature "input-receipt"): ok once its bytes were written to the pty or
-   * herdr took them, never that the program read them; a refusal names why (an error frame says it to the user too).
+  | { type: "insert-result"; id: number; pane_id: string; ok: boolean; code?: string; message?: string | undefined }
+  /** the answer to an `input` with an `id` (feature "input-receipt") or `keys` with one (feature "keys-receipt"): ok
+   * once its bytes were written to the pty or herdr took them, never that the program read them; a refusal names why
+   * (an error frame says it to the user too). Answers are matched by id, not ordered.
    * Input whose connection ended before its turn is never typed, and nothing answers it. */
   | { type: "input-result"; id: number; pane_id: string; ok: boolean; code?: string }
   /** Owner-only receipt and state; only an explicit removed outcome permits deleting a retained client message.
@@ -320,7 +345,7 @@ export type ServerMessage =
   /** this PC's clock (ms) as it sent a frame with held IDs: their ends are reckoned on the page's clock from it */ server_time?: number }
   | { type: "secret-result"; id: number; pane_id: string; ok: boolean; code?: string }
   /** agent-status push for ANY pane, attached or not (server-side status collector) */
-  | { type: "pane-status"; pane_id: string; agent_status: AgentStatus; finish_id?: number; finish_epoch?: string; /** a pane's running background tasks (OmO's, or a Claude Code pane's subagents and commands), when the frame is about them: it changes no status */ background_tasks?: number; /** every frame says it: absent, the pane does not wait on its turn's background work */ background_wait?: true; /** every frame says it: absent, the pane does not rest on a failed turn (HerdrPane.turn_failed) */ turn_failed?: true; /** a pane's plan, when the frame is about it (null: it keeps none now); it changes no status */ plan?: PlanSummary | null; /** a pane's context, when the frame is about it (null: none reported now); it changes no status */ context?: PaneContext | null; /** the hub's time of this status change (HerdrPane.changed_at), when the frame changes the status */ changed_at?: number }
+  | { type: "pane-status"; pane_id: string; agent_status: AgentStatus; finish_id?: number | undefined; finish_epoch?: string | undefined; /** a pane's running background tasks (OmO's, or a Claude Code pane's subagents and commands), when the frame is about them: it changes no status */ background_tasks?: number; /** every frame says it: absent, the pane does not wait on its turn's background work */ background_wait?: true; /** every frame says it: absent, the pane does not rest on a failed turn (HerdrPane.turn_failed) */ turn_failed?: true; /** a pane's plan, when the frame is about it (null: it keeps none now); it changes no status */ plan?: PlanSummary | null; /** a pane's context, when the frame is about it (null: none reported now); it changes no status */ context?: PaneContext | null; /** the hub's time of this status change (HerdrPane.changed_at), when the frame changes the status */ changed_at?: number }
     & { core_status_time?: CoreStatusTime }
   /** Native transcript invalidation for an interested attached pane; signature is opaque, not a REST ETag. Refetch the existing conversation endpoint. */
   | { type: "conversation-changed"; pane_id: string; signature: string }
@@ -369,4 +394,4 @@ export type ServerMessage =
    */
   | { type: "notice-answer-result"; id: string; receipts: readonly BlockReceipt[] }
   /** `pane_id` names an affected pane; `operation` identifies the opening snapshot even when its fault code varies. */
-  | { type: "error"; code: string; message: string; pane_id?: string; operation?: "session.snapshot" };
+  | { type: "error"; code: string; message: string; pane_id?: string | undefined; operation?: "session.snapshot" };

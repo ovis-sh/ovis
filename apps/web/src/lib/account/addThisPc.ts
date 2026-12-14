@@ -8,7 +8,7 @@ import { accountLabel, type AccountOs } from "../../../../../packages/protocol/a
 import { importPublicKey } from "../../../../../packages/mux/relay-e2ee.ts";
 import { decodeOffer, type RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
 import { closeRelayLink, fetchHealth, requestRelayLink } from "../api.ts";
-import { apiFetch } from "../api-request-id.ts";
+import { apiFetch } from "../host.ts";
 import { tailedName } from "../pcNames.ts";
 import { deviceOs, isLoopbackHost } from "../phone.ts";
 import { serverIdOfPath } from "../shellMode.ts";
@@ -34,7 +34,7 @@ export async function thisPcAccount(): Promise<string | null> {
 
 /**
  * The account this PC belongs to (null while it is in none), and whether it still waits for its first member's
- * enrollment (docs/account.md, "Enrolling a PC"): until that ends, the account's other devices are not let in.
+ * enrollment: until that ends, the account's other devices are not let in.
  */
 export async function thisPcMembership(): Promise<{ readonly account: string | null; readonly enrolling: boolean }> {
   const status = await pcAccountStatus(apiFetch);
@@ -50,15 +50,16 @@ export async function thisPcInNoAccount(): Promise<boolean> {
  * Opens this PC's approve-here pairing window again and nothing else: no directory call, so nothing is listed
  * and no device of the account is rung. Returns the PC's ID for wait resumption and the window ID for cleanup.
  */
-export async function reopenAddWindow(): Promise<{ readonly serverId: string | null; readonly windowId: string | undefined }> {
-  const { url, windowId } = await openAddWindow();
-  try { return { serverId: decodeOffer(url)?.server_id ?? null, windowId }; }
-  catch { return { serverId: null, windowId }; }
+export async function reopenAddWindow(): Promise<{ readonly serverId: string | null; readonly windowId: string | undefined; readonly request: number }> {
+  const { url, windowId, request } = await openAddWindow();
+  try { return { serverId: decodeOffer(url)?.server_id ?? null, windowId, request }; }
+  catch { return { serverId: null, windowId, request }; }
 }
 
 export const CLOSE_ANSWER_MS = 60_000;
 
 let closing: Promise<unknown> = Promise.resolve();
+let windowRequest = 0;
 
 /**
  * Only an explicit Stop waiting closes the current window without an ID. Serialize later Add opens
@@ -71,10 +72,11 @@ export function closeAddWindow(windowId?: string): Promise<{ readonly ok: true }
   return sent;
 }
 
-async function openAddWindow(): Promise<{ readonly url: string; readonly windowId: string | undefined }> {
+async function openAddWindow(): Promise<{ readonly url: string; readonly windowId: string | undefined; readonly request: number }> {
   for (let seen: Promise<unknown> | null = null; seen !== closing;) { seen = closing; await seen; }
+  const request = ++windowRequest;
   const { url, window_id } = await requestRelayLink({ localOnly: true });
-  return { url, windowId: typeof window_id === "string" && /^[0-9a-f]{32}$/.test(window_id) ? window_id : undefined };
+  return { url, request, windowId: typeof window_id === "string" && /^[0-9a-f]{32}$/.test(window_id) ? window_id : undefined };
 }
 
 /**
@@ -220,15 +222,15 @@ export function labelTaken(label: string, serverId: string, listed: readonly { r
  * PC of the account has, the given one too, throws PcNameTaken before anything is written. A wait's own listing again
  * (`for`) keeps the name it was listed under and asks nothing.
  */
-export async function listThisPc(service: AccountService, options: { relistMs: number; for?: ListedFor; as?: ListedAs; opened?: (windowId: string) => void; name?: string }): Promise<ListedPc> {
+export async function listThisPc(service: AccountService, options: { relistMs: number; for?: ListedFor | undefined; as?: ListedAs; opened?: (windowId: string, request: number) => void; name?: string }): Promise<ListedPc> {
   const wait = options.for;
   const as = options.as;
   // asked before the window: one is never opened on another PC than the wait's
   if (wait !== undefined && !await pcAnswers(wait.serverId)) throw new AddPcWaitOver("pc");
   // stopped while that was asked: no window is asked for after Stop waiting closed it
   if (wait !== undefined && !wait.running()) throw new AddPcWaitOver("ended");
-  const { url, windowId } = await openAddWindow();
-  if (windowId !== undefined) options.opened?.(windowId);
+  const { url, windowId, request } = await openAddWindow();
+  if (windowId !== undefined) options.opened?.(windowId, request);
   const offer = decodeOffer(url);
   if (offer === null) throw new Error("This PC's pairing link did not parse");
   if (wait !== undefined && offer.server_id !== wait.serverId) throw new AddPcWaitOver("pc");

@@ -131,7 +131,7 @@ export function heldMeasures(records: Records, now: Measures, keep: ReadonlySet<
  * The tightened records, the pull request's body and what each recorded entry measures, from the records and the
  * measures; `hold` keeps the entries of the files open pull requests change and an earlier run's measures as a floor.
  */
-export function tighten(records: Records, now: Measures, previous?: Measured, hold: { keep?: ReadonlySet<string>; floor?: Measured } = {}): { records: Records; body: string; measured: Measured } {
+export function tighten(records: Records, now: Measures, previous?: Measured, hold: { keep?: ReadonlySet<string>; floor?: Measured | undefined } = {}): { records: Records; body: string; measured: Measured } {
   const keep = hold.keep ?? new Set<string>();
   const lowest = heldMeasures(records, now, keep, hold.floor);
   const tight: Records = {

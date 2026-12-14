@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, type MutableRefObject } from "react";
-import { ApiError } from "./api.ts";
+import { ApiError } from "@ovis/sdk/host";
 import { answerFromText, answerRefusal, needsConfirmation, type TypedAnswer } from "./promptAnswer.ts";
-import { composerDelivery, pendingActionUncertain, submitNote, submitNotTyped, submitRefusal, type DraftRefusal } from "./compose.ts";
+import { composerDelivery, composerMessage, pendingActionUncertain, submitNote, submitNotTyped, submitRefusal, type DraftRefusal } from "./compose.ts";
 import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import { pendingMessages, UNCONFIRMED_SEND } from "./pendingMessages.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
@@ -9,15 +9,19 @@ import { FALLBACK_ENTER_WITHHELD_MESSAGE } from "../../../../packages/protocol/s
 import { rememberWaitingSend, stampedBaseline, waitingBaseline, waitingKey } from "./sentWaiting.ts";
 import { composerDraftKey, composerDrafts } from "./composerDraft.ts";
 import type { AgentStatus, InteractivePrompt, PromptAnswer } from "../../../../packages/protocol/protocol.ts";
-import type { HerdrSocket, SubmitDelivery, SubmitResult } from "./ws.ts";
+import type { HerdrSocket, SubmitDelivery, SubmitResult, SubmitSelection } from "./ws.ts";
 import { plainError } from "./paneTerminalShared.ts";
 import type { Translate } from "./i18n.ts";
 import type { MachineSession } from "./machineSession.ts";
+import { currentComposerTarget } from "./liveSessions.ts";
+import { isPlainCodexText } from "../../../../packages/protocol/submit.ts";
 import { timingPaint } from "./deviceTimings.ts";
 
 export interface ComposerSendsDeps {
   agent: string | null;
   agentStatus: AgentStatus | undefined;
+  codexTarget?: string | null;
+  claudeTarget?: string | null;
   answerPanePrompt: (answer: { pane_id: string; prompt_id: string }) => Promise<unknown>;
   answering: InteractivePrompt | null;
   answerPending: boolean;
@@ -26,9 +30,7 @@ export interface ComposerSendsDeps {
   ended: boolean;
   heldByOpenQueue: boolean;
   heldRef: MutableRefObject<boolean>;
-  inputRowNow: () => string | null;
   inputAtRest?: () => boolean;
-  knownOutcomes: (pane: string | null) => readonly string[] | null;
   observeRef: MutableRefObject<boolean>;
   paneId: string | null;
   paneRef: MutableRefObject<string | null>;
@@ -44,19 +46,21 @@ export interface ComposerSendsDeps {
   setPendingAnswer: (answer: { pane: string; promptId: string; answer: Pick<PromptAnswer, "option_index" | "option_indices" | "custom_text"> } | null) => void;
   setPromptRefresh: (update: (key: number) => number) => void;
   settings: { autoSendQueued: boolean };
-  showSentCommand: (pane: string, text: string, known: readonly string[] | null, seen: boolean) => void;
+  /** a message was typed into `pane` now */
+  noteSent: (pane: string, text: string) => void;
   socketRef: MutableRefObject<HerdrSocket | null>;
   stillOpenNote: (open: { pane: string; agent: string; command: string; named: boolean; history: string | undefined }) => string;
   stillOpenNotedRef: MutableRefObject<boolean>;
   stillOpenRef: MutableRefObject<{ pane: string; agent: string; command: string; named: boolean; history: string | undefined } | null>;
-  submitComposerMessage: (text: string, delivery: SubmitDelivery, clearDraft?: string, sendAnyway?: boolean, pendingId?: string, resendGeneration?: number, agentOnly?: boolean, holdOnly?: boolean, commandKey?: string) => Promise<SubmitResult> | null;
+  submitComposerMessage: (text: string, delivery: SubmitDelivery, clearDraft?: string, sendAnyway?: boolean, pendingId?: string, resendGeneration?: number, agentOnly?: boolean, holdOnly?: boolean, commandKey?: string, selection?: SubmitSelection) => Promise<SubmitResult> | null;
   submitRetention: PaneSubmitRetention | null;
   t: Translate;
 }
 
 export function useComposerSends(deps: ComposerSendsDeps) {
-  const { agent, agentStatus, answerPanePrompt, answering, answerPending, chatNavigation, draftHeldForRef, dropSecondEscape, ended, heldByOpenQueue, heldRef, inputAtRest, inputRowNow, knownOutcomes, observeRef, paneId, paneRef, pendingAnswer, pendingScopeRef, queueOwner, queueStore, machineId, secretRef, sessionRef, setChatLocalSend, setPendingAnswer, setPromptRefresh, settings, showSentCommand, socketRef, stillOpenNote, stillOpenNotedRef, stillOpenRef, submitComposerMessage, submitRetention, t } = deps;
+  const { agent, agentStatus, codexTarget = null, answerPanePrompt, answering, answerPending, chatNavigation, draftHeldForRef, dropSecondEscape, ended, heldByOpenQueue, heldRef, inputAtRest, observeRef, paneId, paneRef, pendingAnswer, pendingScopeRef, queueOwner, queueStore, machineId, secretRef, sessionRef, setChatLocalSend, setPendingAnswer, setPromptRefresh, settings, noteSent, socketRef, stillOpenNote, stillOpenNotedRef, stillOpenRef, submitComposerMessage, submitRetention, t } = deps;
 
+  const claudeTarget = agent === "claude" ? deps.claudeTarget ?? null : null;
   const sendAnswer = useCallback((pane: string, prompt: InteractivePrompt, choice: TypedAnswer): Promise<boolean | string> => {
     setPendingAnswer(null);
     return answerPanePrompt({ pane_id: pane, prompt_id: prompt.id, ...choice }).then(
@@ -85,6 +89,10 @@ export function useComposerSends(deps: ComposerSendsDeps) {
     (text: string, clearDraft?: string, sendAnyway = false, agentOnly = false, now = false, hold = false): boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal> => {
       const started = performance.now();
       const pane = paneRef.current;
+      const selected = agent === "codex" || agent === "claude";
+      const current = () => pane !== null && currentComposerTarget(pane, machineId) === (claudeTarget ?? codexTarget);
+      if (agent === "claude" && !claudeTarget) return submitNote("session_target_unsupported", "", agent);
+      if (selected && !current()) return submitNote("pending_target_changed", "");
       if (pane !== null && answerPending) return false;
       // Codex's queue open in the terminal holds the input: a message would become the answer
       if (pane !== null && heldByOpenQueue) {
@@ -129,8 +137,6 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       // Send anyway answered a box seen at once: an agent that started working since would queue it unchecked.
       // Send it too: queued, the draft's text could go again after the draft itself was sent in the terminal
       if ((sendAnyway || asDraft) && delivery !== "immediate") return t("Not sent: the agent started working since. Check the terminal, then send again.");
-      const known = knownOutcomes(pane);
-      const seen = inputRowNow() === "ready";
       const navigation = chatNavigation.current;
       const socket = socketRef.current, session = sessionRef.current;
       const sentAt = Date.now();
@@ -138,7 +144,15 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       // a PC that cannot hold refuses a hold rather than queuing it to go on its own (HerdrSocket `holdOnly`)
       const draftKey = pane === null ? null : composerDraftKey(paneStorageId(machineId, pane));
       const command = draftKey === null ? undefined : composerDrafts.commandKey(draftKey, text);
-      const result = submitComposerMessage(text, delivery, delivery === "immediate" ? clearDraft : undefined, sendAnyway, undefined, undefined, agentOnly, hold, command);
+      let expectedTarget = clearDraft === undefined && !sendAnyway ? claudeTarget ?? undefined : undefined;
+      if (codexTarget !== null) {
+        const message = composerMessage(text);
+        if (delivery !== "immediate" || (clearDraft === undefined && !sendAnyway && (isPlainCodexText(message) || /^\/plan\s*$/u.test(message)))) {
+          expectedTarget = codexTarget;
+        }
+      }
+      const selection = selected ? { expectedTarget, current } : undefined;
+      const result = submitComposerMessage(text, delivery, delivery === "immediate" ? clearDraft : undefined, sendAnyway, undefined, undefined, agentOnly, hold, command, selection);
       return result === null ? false : result.then((answer) => {
         // Neither a dropped connection nor a cleared old draft proves this message was typed.
         // Without a receipt, leave the retryable composer text and report the uncertainty.
@@ -148,6 +162,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
           }
           return submitRefusal(answer.code, answer.message, answer.draft, answer.box, agent);
         }
+        if (selection && !selection.current()) return true;
         if (answer.unconfirmed && pane !== null) pendingMessages.keepUnconfirmed(paneStorageId(machineId, pane), text);
         // A queued follow-up was typed now only when its receipt says so: an ok with no `pending` also
         // answers a replayed id, or a row sent or discarded since
@@ -158,12 +173,12 @@ export function useComposerSends(deps: ComposerSendsDeps) {
           }
           if (pane !== null) rememberWaitingSend(waitingKey(machineId, pane), text, sentAt, stampedBaseline(sentAfter, answer.sendingAt, sentAt), timingPaint("send", started));
         }
-        if (pane !== null && typedNow) showSentCommand(pane, text, known, seen);
+        if (pane !== null && typedNow) noteSent(pane, text);
         if (now && !answer.replayed && answer.pending !== undefined) void sendNowRef.current(answer.pending.id);
         return true;
       });
     },
-    [agent, agentStatus, answering, answerPending, heldByOpenQueue, sendAnswer, submitComposerMessage, queueStore, machineId, settings.autoSendQueued, showSentCommand, inputAtRest, inputRowNow, stillOpenNote],
+    [agent, agentStatus, codexTarget, claudeTarget, answering, answerPending, heldByOpenQueue, sendAnswer, submitComposerMessage, queueStore, machineId, settings.autoSendQueued, noteSent, inputAtRest, stillOpenNote],
   );
 
   const actOnPending = useCallback(async (id: string, action: "steer" | "discard" | "edit" | "dismiss"): Promise<void> => {
@@ -220,8 +235,6 @@ export function useComposerSends(deps: ComposerSendsDeps) {
             }
           });
           try {
-            const known = knownOutcomes(pane);
-            const seen = inputRowNow() === "ready";
             const generation = message.resendGeneration ?? 0;
             const result = action === "steer"
               ? socket?.pendingAction(pane, id, "steer", generation, false, () => {
@@ -235,7 +248,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
             }
             const releaseSubmit = submitRetention?.retain(pane);
             const answer = await result.finally(() => releaseSubmit?.());
-            if (answer.ok && action === "steer" && delivered) showSentCommand(pane, message.text, known, seen);
+            if (answer.ok && action === "steer" && delivered) noteSent(pane, message.text);
             // still in flight on the bridge, no longer there, or its connection ended (the bridge settles that one's
             // records itself): the copy goes from this page only
             if (!answer.ok && dismiss && ["pending_uncertain", "pending_not_found", "disconnected", "not_transmitted"].includes(answer.code)) hideLocally = true;
@@ -248,13 +261,17 @@ export function useComposerSends(deps: ComposerSendsDeps) {
         } else if (action === "discard") {
           pendingMessages.removeCopy(owner, id);
         } else if (message.state === "held") {
+          if (agent === "claude" && (!message.pending_target || message.pending_target !== claudeTarget)) {
+            pendingMessages.fail(owner, id, { code: "pending_target_changed", message: submitNote("session_target_unsupported", "") }, false);
+            return;
+          }
           if (!pendingMessages.unconfirm(owner, id)) {
             return;
           }
-          const known = knownOutcomes(pane);
-          const seen = inputRowNow() === "ready";
           const sentAt = Date.now(), sentAfter = waitingBaseline(waitingKey(machineId, pane));
-          const result = submitComposerMessage(message.text, "immediate", undefined, false, id, message.resendGeneration ?? 0, message.agent_only === true);
+          const target = message.pending_target;
+          const result = submitComposerMessage(message.text, "immediate", undefined, false, id, message.resendGeneration ?? 0, message.agent_only === true,
+            false, undefined, target === undefined ? undefined : { expectedTarget: target, current: () => currentComposerTarget(pane, machineId) === target });
           if (!result) {
             pendingMessages.fail(owner, id, { code: "not_transmitted", message: "the connection dropped before this message was sent" }, false);
             return;
@@ -266,7 +283,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
             pendingMessages.removeCopy(owner, id);
             if (answer.pending === undefined) {
               if (answer.typedNow === true) rememberWaitingSend(waitingKey(machineId, pane), message.text, sentAt, stampedBaseline(sentAfter, answer.sendingAt, sentAt));
-              showSentCommand(pane, message.text, known, seen);
+              noteSent(pane, message.text);
             }
           }
           // A concurrent Edit can remove storage while this copy is busy. Its exact
@@ -286,7 +303,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
     // authority on LAN HTTP and when two tabs have already read the same held copy.
     if (navigator.locks) await navigator.locks.request(`pending:${queueOwner}:${id}`, perform);
     else await perform();
-  }, [answering, dropSecondEscape, ended, heldByOpenQueue, paneId, queueOwner, submitComposerMessage, submitRetention, showSentCommand, inputRowNow, stillOpenNote]);
+  }, [agent, claudeTarget, answering, dropSecondEscape, ended, heldByOpenQueue, machineId, paneId, queueOwner, submitComposerMessage, submitRetention, noteSent, stillOpenNote]);
 
   sendNowRef.current = (id) => actOnPending(id, "steer");
 

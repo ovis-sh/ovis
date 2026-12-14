@@ -18,6 +18,7 @@ import { loadRelayIdentity, RelayIdentityError, rotateRelayIdentity, savedIdenti
 import type { RelayIdentity } from "./identity.ts";
 import { SignedInSessions } from "./admissions.ts";
 import { ResumeTable } from "./resume.ts";
+import type { RelaySession } from "./session.ts";
 import { relayClock } from "./clock.ts";
 import { DirectCarrier } from "./direct.ts";
 import type { DirectCarrierOptions } from "./direct.ts";
@@ -61,7 +62,7 @@ export class AccountServiceOffError extends Error {
 
 export interface RelayServiceOptions {
   readonly stateDir: string;
-  readonly relay?: string;
+  readonly relay?: string | undefined;
   readonly app?: string;
   readonly connect?: RelayLinkOptions["connect"];
   readonly clock?: RelayLinkOptions["clock"];
@@ -86,14 +87,14 @@ export interface RelayServiceOptions {
    */
   readonly direct?: Pick<DirectCarrierOptions, "addresses" | "peerAllowed" | "preferredPort" | "refreshMs" | "advertise" | "tailnetIp" | "tailnetAddresses">;
   /** The account service a relay pass comes from (server/relay/pass.ts), or why none can be used; none is asked without it. */
-  readonly accountService?: string | Error;
+  readonly accountService?: string | Error | undefined;
   readonly accountFetch?: (request: Request) => Promise<Response>;
   readonly passClock?: RelayPassClock;
   /**
    * The relays that count as Ovis's own, the only ones a pass goes to: GLOBAL_RELAY and REGIONAL_RELAYS (or only the
    * staging copy OVIS_RELAY_URL names with OVIS_RELAY_STAGING=1) unless tests name theirs.
    */
-  readonly ovisRelays?: readonly string[];
+  readonly ovisRelays?: readonly string[] | undefined;
 }
 
 /** Ovis's staging account service (ovis-sh/account `[env.staging]`): the only one whose passes go to a staging relay. */
@@ -177,7 +178,7 @@ export class RelayService {
   /** signed-in sessions over the relay links and the direct carriers alike, against one set of limits */
   private readonly signedIn = new SignedInSessions();
   /** the sessions held through a lost carrier, over the same links and carriers, so one may come back on another route */
-  private readonly resumeTable = new ResumeTable({ clock: relayClock });
+  private readonly resumeTable = new ResumeTable<RelaySession>({ clock: relayClock });
   /** whether direct connections are on, read once from `relay/direct.json`: on unless turned off */
   private directOn: boolean | undefined;
 

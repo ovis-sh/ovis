@@ -19,7 +19,7 @@ const NEAR: Record<DeviceRoute, number> = { lan: 0, tailscale: 1, relay: 2 };
  */
 export class SignedInSessions {
   private order = 0;
-  private readonly entries = new Set<{ readonly deviceId: string; order: number; chosen: boolean; readonly close: () => void; readonly line?: SessionLine }>();
+  private readonly entries = new Set<{ readonly deviceId: string; order: number; chosen: boolean; readonly close: () => void; line?: SessionLine }>();
 
   /**
    * `max` at once, past which only a device at its `perDevice` share gets in, with up to `perDeviceCandidates` of its own over;
@@ -78,6 +78,18 @@ export class SignedInSessions {
         }
       },
     };
+  }
+
+  /**
+   * A session a resume confirmed on another way in (resume.ts) keeps its place, and its line names the route it runs on
+   * now: `route`, with `relay` for a relay link's.
+   */
+  moved(mux: SessionLine["mux"], route: DeviceRoute, relay?: string): void {
+    for (const entry of this.entries) {
+      if (entry.line?.mux !== mux) continue;
+      const { since, suspended } = entry.line;
+      entry.line = { route, ...(relay === undefined ? {} : { relay }), since, mux, ...(suspended ? { suspended } : {}) };
+    }
   }
 
   connections(): Map<string, DeviceConnection> {

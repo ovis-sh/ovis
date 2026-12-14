@@ -9,6 +9,8 @@ import { importPublicKey, openClientSecureChannel } from "../../../packages/mux/
 import type { Transport } from "../../../packages/mux/relay-e2ee.ts";
 import { decodeOffer, validateOffer } from "../../../packages/mux/relay-offer.ts";
 import { GLOBAL_APP, GLOBAL_RELAY } from "../../../packages/protocol/relay-regions.ts";
+import { WINDOW_SECRET_HEADER } from "../../../packages/protocol/machines.ts";
+import { createHostClient } from "../../../packages/sdk/host.ts";
 import { normalizePairCode, PairCodeExpiredError, PairCodeGuest, splitPairCode } from "../../../packages/crypto/relay-pair-code.ts";
 import { PAIR_CLOSE } from "../../relay/pair-room.ts";
 import { offerFromCode } from "../../web/src/lib/relay/pairCode.ts";
@@ -42,7 +44,13 @@ import { ask, ended, linkRecord, pairingPc, sendLink, setUpFor, signedInWith, vo
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
-async function fixture(serveOnly?: boolean, options: Partial<RelayServiceOptions> = {}, appOptions: NonNullable<Parameters<typeof createServer>[0]> = {}) {
+/**
+ * A test's own service options, each one exact: an explicit undefined would erase the fixture's default before it
+ * (the loopback relay, the loopback connect, a machine's account service) and reach Ovis's real relays instead.
+ */
+type ServiceOverrides = { readonly [K in keyof RelayServiceOptions]?: Exclude<RelayServiceOptions[K], undefined> };
+
+async function fixture(serveOnly?: boolean, options: ServiceOverrides = {}, appOptions: NonNullable<Parameters<typeof createServer>[0]> = {}) {
   let attempts = 0;
   const hostOptions = { port: 0, pairGuestGapMs: 0, limiters: {
     perAddress: { async limit() { attempts++; return { success: true }; } },
@@ -92,7 +100,7 @@ async function fixture(serveOnly?: boolean, options: Partial<RelayServiceOptions
   const account = new FakeAccountService();
   const accountService = { url: "https://account.fixture.test", fetch: (request: Request) => account.fetch(request) };
   let app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null, accountOpensAll: false,
-    sidecar: false, tailscaleServeOnly: serveOnly, accountService, ...appOptions, relay: service });
+    sidecar: false, ...(serveOnly === undefined ? {} : { tailscaleServeOnly: serveOnly }), accountService, ...appOptions, relay: service });
   cleanup.push(async () => { await service.shutdown(); await app.stop(); });
   return {
     stateDir,
@@ -112,8 +120,8 @@ async function fixture(serveOnly?: boolean, options: Partial<RelayServiceOptions
     },
     /** A call from this PC itself. The machine profile's local owner is the caller on its socket in the state folder. */
     local(path: string, init: { method?: string; headers?: Record<string, string> } = {}) {
-      if (appOptions.profile === "machine") return fetch("http://localhost" + path, { method: init.method, unix: join(stateDir, "serve.sock"), headers: { origin: "http://localhost", ...init.headers } });
-      return fetch(this.base + path, { method: init.method, headers: { origin: this.base, ...init.headers } });
+      if (appOptions.profile === "machine") return fetch("http://localhost" + path, { ...(init.method === undefined ? {} : { method: init.method }), unix: join(stateDir, "serve.sock"), headers: { origin: "http://localhost", ...init.headers } });
+      return fetch(this.base + path, { ...(init.method === undefined ? {} : { method: init.method }), headers: { origin: this.base, ...init.headers } });
     },
     async start() {
       const response = await this.request("/start", "POST");
@@ -612,6 +620,30 @@ it("closes the pairing window on request, and keeps it closed for the next start
   await f.restart();
   expect(f.service.approvals.windowOpen()).toBe(false);
   expect(await (await f.request("/link/close", "POST")).json()).toEqual({ ok: true });
+});
+
+it.each(["desktop cleanup", "desktop Stop waiting", "legacy header only"])("closes the right pairing window with %s", async (scenario) => {
+  const windowSecret = "desktop-launch-secret";
+  const f = await fixture(false, {}, { windowSecret });
+  await f.start();
+  const { access } = createHostClient({
+    fetch(path, init) {
+      const headers = new Headers(init?.headers);
+      headers.set("origin", f.base);
+      if (scenario === "legacy header only") headers.delete("x-ovis-pairing-window");
+      else headers.set(WINDOW_SECRET_HEADER, windowSecret);
+      return fetch(f.base + path, { ...init, headers });
+    },
+  });
+  const first = await access.requestRelayLink({ localOnly: true });
+  const next = await access.requestRelayLink({ localOnly: true });
+  expect(first.window_id).toBeDefined();
+  expect(next.window_id).toBeDefined();
+  await access.closeRelayLink(first.window_id);
+  expect(f.service.approvals.windowOpen()).toBe(true);
+  await access.closeRelayLink(scenario === "desktop Stop waiting" ? undefined : next.window_id);
+  expect(f.service.approvals.windowOpen()).toBe(false);
+  expect(f.service.approvals.localOnlyOpen()).toBe(false);
 });
 
 it("keeps the pairing window, local-only as it was opened, across a restart", async () => {
@@ -1151,7 +1183,11 @@ async function regionalFixture({ rtt = { global: 130, regional: 13 } as Record<s
     synced: synced as { global: ReturnType<typeof deferred<void>>; regional: ReturnType<typeof deferred<void>>; [key: string]: ReturnType<typeof deferred<void>> },
     lost: lost as { global: ReturnType<typeof deferred<void>>; regional: ReturnType<typeof deferred<void>>; [key: string]: ReturnType<typeof deferred<void>> },
     probed, signals, service, post,
-    async offer() { return decodeOffer(((await (await post("/offer")).json()) as { url: string }).url)!; },
+    async offer(): Promise<RelayOffer & { code: string }> {
+      const offer = decodeOffer(((await (await post("/offer")).json()) as { url: string }).url);
+      if (offer?.code === undefined) throw new Error("The fresh offer carries no pairing code");
+      return { ...offer, code: offer.code };
+    },
     async link() { return decodeOffer(((await (await post("/link")).json()) as { url: string }).url)!; } };
 }
 
@@ -1463,7 +1499,7 @@ it("end to end: the hosted app's code screen finds the PC through the relay and 
   expect(f.app.context.services.devices.list(null).some((device) => device.via_relay)).toBe(true);
 });
 
-async function machineFixture(appOptions: NonNullable<Parameters<typeof createServer>[0]> = {}, relayOptions: Partial<RelayServiceOptions> = {}) {
+async function machineFixture(appOptions: NonNullable<Parameters<typeof createServer>[0]> = {}, relayOptions: ServiceOverrides = {}) {
   const account = new FakeAccountService();
   const options = { profile: "machine" as const, accountService: { url: "https://account.test", fetch: account.fetch }, ...appOptions };
   const f = await fixture(false, { accountService: "https://account.test", accountFetch: account.fetch, ...relayOptions }, options);

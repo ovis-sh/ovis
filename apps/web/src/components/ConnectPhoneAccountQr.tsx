@@ -6,8 +6,9 @@ import { listOfferedPc } from "../lib/account/addThisPc.ts";
 import { decodeOffer } from "../../../../packages/mux/relay-offer.ts";
 import { AccountService } from "../../../../packages/account/service.ts";
 import { ACCOUNT_QR_ALONE_MS, ACCOUNT_QR_POLL_MS, ACCOUNT_QR_WATCH_EVENT, accountQrFindings, accountQrPending, addedBy, holdAccountQrNotice, resetAccountQrWatch, stopAccountQrWatch, takeAccountQrNotice, watchEndedAccountQr, type AccountQrBaseline, type AccountQrStray } from "../lib/accountQrWatch.ts";
-import { ApiError, endPairing, fetchDevices, revokeAllDevices, revokeDevice, type RelayOffer } from "../lib/api.ts";
-import { apiFetch } from "../lib/api-request-id.ts";
+import { ApiError, type RelayOffer } from "@ovis/sdk/host";
+import { endPairing, fetchDevices, revokeAllDevices, revokeDevice } from "../lib/api.ts";
+import { apiFetch } from "../lib/host.ts";
 import { useT } from "../lib/i18n.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { announceQrCodeEnded, DEVICES_CHANGED_EVENT, PAIRING_CODE_EVENT, tellOtherWindowsQrCodeEnded, type RelayState } from "../lib/useRelay.ts";
@@ -108,8 +109,8 @@ export function AccountQr({ relay, phone, active, signedIn, accountId = null, pr
   /** every status this PC answered, whole: its account and how its owner signed in to it come from the one answer */
   onPcStatus?: (status: PcAccountStatus) => void;
   relayControls: ReactNode;
-  onPairingHeld?: (held: boolean) => void;
-  onRevokedAll?: () => void;
+  onPairingHeld?: ((held: boolean) => void) | undefined;
+  onRevokedAll?: (() => void) | undefined;
 }) {
   const t = useT();
   const id = useId();

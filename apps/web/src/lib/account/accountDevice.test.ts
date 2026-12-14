@@ -31,7 +31,7 @@ it("applies each update to the history as it is then, so two at once both land, 
   // applied, untold: the observations this history applied, and those whose pc_older is not said yet (#5878), kept as the change hands them back
   await indexedSuiteHistory.update(offer.server_id, offer.server_public_key, () => ({ best: 2, applied: ["seen-41"] }));
   // two opens at once: one lowers the best, the other notes a record; neither replaces the other
-  const record = { v: 1, suites: [1], seq: 3 } as unknown as NonNullable<Suite>["record"];
+  const record = { v: 1, suites: [1], seq: 3 } as unknown as NonNullable<NonNullable<Suite>["record"]>;
   await Promise.all([
     indexedSuiteHistory.update(offer.server_id, offer.server_public_key, (kept) => ({ ...kept!, best: 1 })),
     indexedSuiteHistory.update(offer.server_id, offer.server_public_key, (kept) => ({ ...kept!, record, applied: [...kept!.applied ?? [], "seen-42"], untold: ["seen-42"] })),

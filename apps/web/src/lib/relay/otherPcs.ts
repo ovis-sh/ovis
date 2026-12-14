@@ -1,5 +1,5 @@
 /**
- * The hosted app's other PCs as trees in its sidebar (docs/account.md, "The hosted app and the phone apps"): the page
+ * The hosted app's other PCs as trees in its sidebar (docs/guide.md, "The account's other PCs"): the page
  * opens one relay session of its own to each PC this device is paired with whose row is unfolded, with the key it holds
  * for that PC, and lists that PC's own workspaces under its row as it lists its own PC's. Nothing goes through the PC
  * whose page this is: its requests, sockets and event stream go straight to that PC (routedTransport).
@@ -16,6 +16,7 @@ import { ACCOUNT_PCS_CHANGED_EVENT } from "../account/myPcs.ts";
 import type { PcOpenReason } from "./pcPick.ts";
 import { ACCOUNT_SESSION_EVENT } from "../../../../../packages/account/store.ts";
 import { pcName, type PcNameSources } from "../pcNames.ts";
+import type { RosterStore } from "../rosterStore.ts";
 import { machineWithPaneStatus } from "../snapshot.ts";
 import { CarrierDownError, type EventSourceLike, type Transport, type WebSocketLike } from "../transport.ts";
 import { failureOf, type RelayFailure } from "./shellState.ts";
@@ -168,7 +169,7 @@ export class OtherPcs {
   /** failed as removed by what this device kept (removedPcs), not by a try on this page: only Check again tries them */
   private readonly kept = new Set<string>();
   /** opens of a row that failed in a row, and the pending try after the last */
-  private readonly retries = new Map<string, { count: number; cancel: (() => void) | null; away?: Machine }>();
+  private readonly retries = new Map<string, { count: number; cancel: (() => void) | null; away?: Machine | undefined }>();
   private inUse: string | null = null;
   private readonly listeners = new Set<() => void>();
   private readonly messageListeners = new Set<MachineMessageListener>();
@@ -650,11 +651,16 @@ export function currentOtherPcs(): OtherPcs | null {
 }
 
 /** The other PCs' rows of the list installed when the app mounted (none outside the hosted app). */
-export function useOtherPcRows() {
+export function useOtherPcRows(store: RosterStore) {
   const [pcs] = useState(currentOtherPcs);
-  const others = useSyncExternalStore(pcs?.subscribe ?? noSubscription, pcs?.rows ?? (() => NO_ROWS));
-  const pagePc = useSyncExternalStore(pcs?.subscribe ?? noSubscription, pcs?.pagePc ?? (() => null));
-  return { others, pagePc };
+  useEffect(() => {
+    if (!pcs) return;
+    const sync = () => store.setOthers(pcs.rows());
+    const stop = pcs.subscribe(sync);
+    sync();
+    return stop;
+  }, [pcs, store]);
+  return useSyncExternalStore(pcs?.subscribe ?? noSubscription, pcs?.pagePc ?? (() => null));
 }
 
 /**
@@ -785,6 +791,15 @@ function routedPath(path: string): { machineId: string; path: string } | null {
   let machineId: string;
   try { machineId = decodeURIComponent(match[1]!); } catch { return null; }
   return otherPcServer(machineId) === null ? null : { machineId, path: `/api/${match[2]!}${match[3]!}` };
+}
+
+/**
+ * The forwarding PCs a socket for `machine_id` passes, by where routedTransport sends it: none for this PC's own panes
+ * and for a row of this list (opened on that PC's own session, as its `local`), one for another machine this PC
+ * reaches (MachineRelay).
+ */
+export function forwardersTo(machineId: string | null): number {
+  return machineId === null || machineId === "local" || otherPcServer(machineId) !== null ? 0 : 1;
 }
 
 /** `…/ws?machine_id=<id>` (or an event stream with one) of a row of this list: that PC's own, for its `local`. */

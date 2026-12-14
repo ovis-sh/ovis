@@ -1,12 +1,12 @@
 import { useLayoutEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { HerdrSocket } from "./ws.ts";
 import { PaneWaitList } from "./paneWaitList.ts";
-import { MachineSession, type MachineSessionRegistry } from "./machineSession.ts";
+import { MachineSession, type MachineMessage, type MachineSessionRegistry } from "./machineSession.ts";
 import { terminalChord, NO_STICKY_MODIFIERS, type StickyModifiers } from "./keys.ts";
 import type { InputDraft } from "./draft.ts";
 import { FrameGate } from "./inputRow.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
-import type { ClientRole, ServerMessage } from "../../../../packages/protocol/protocol.ts";
+import type { ClientRole } from "../../../../packages/protocol/protocol.ts";
 import type { ConversationDeltaFrame } from "./conversationStream.ts";
 import type { Settings } from "./settings-model.ts";
 import type { TerminalColors } from "./themes.ts";
@@ -21,7 +21,7 @@ import { shouldOpenWebPage } from "./webPanel.ts";
 import { fitLineHeight } from "./terminalLineHeight.ts";
 import { layoutScroll } from "./layoutScroll.ts";
 import type { TouchSelectionHandles } from "./touchSelection.ts";
-import { attachTerminalWheel, canPanTerminalGrid } from "./terminalWheel.ts";
+import { attachTerminalWheel, canPanTerminalGrid, oneRowWheel } from "./terminalWheel.ts";
 import { createTerminalFold, wideGridKey, wideGrids } from "./terminalFold.ts";
 import { terminalScreen, viewRows } from "./terminalScreen.ts";
 import { hyperlinkProvider } from "./ghostty/hyperlinks.ts";
@@ -36,14 +36,19 @@ import { webLinkProvider } from "./terminalSelection/webLinks.ts";
 import type { TerminalMount, Typed } from "./terminalMountContext.ts";
 import { createKeyEntry, createTyping } from "./terminalTyping.ts";
 import { createMouseSelection } from "./terminalMouseSelection.ts";
-import { createTerminalOutput } from "./terminalOutput.ts";
+import { createOutputRecovery, createTerminalOutput } from "./terminalOutput.ts";
 import { createSessionListeners } from "./terminalSessionListeners.ts";
 import { createTouchSelection } from "./terminalTouchSelection.ts";
 import { createPresence } from "./terminalPresence.ts";
+import type { PredictiveEcho, PredictStatus } from "./terminalInput/predict.ts";
+import { sessionLeases, type LeaseTimers, type SessionLeases } from "./terminalInput/typingLease.ts";
+import { predictionStatus } from "./predictionStatus.ts";
 
 export type TerminalSelectionOffer = { pane: string; text: string; range: { start: number; end: number } | null; action?: "copy" };
 
 export interface TerminalMountDeps {
+  /** the typing lease's clocks: the page's elapsed and wall clocks unless a test drives them */
+  leaseTimers?: LeaseTimers;
   activeRef: RefObject<boolean>;
   /** the pane's agent as herdr reports it: OpenCode, and Codex where codexDrag is on, take a plain drag themselves (onMouseDown) */
   agentRef: RefObject<string | null>;
@@ -97,7 +102,7 @@ export interface TerminalMountDeps {
   onChatSuggestion: (pane: string, value: string | null) => void;
   onInputRowFrameRef: RefObject<() => void>;
   onRoleAckRef: RefObject<((mode: ClientRole) => void) | undefined>;
-  onServerMessageRef: RefObject<((message: ServerMessage) => void) | undefined>;
+  onServerMessageRef: RefObject<((message: MachineMessage) => void) | undefined>;
   openFileRef: RefObject<((path: string) => void) | null>;
   openWebRef: RefObject<(uri: string, shiftKey: boolean) => boolean>;
   reuseExternalLinkTabRef: RefObject<boolean>;
@@ -157,6 +162,8 @@ export interface TerminalMountDeps {
   sharedGridRef: RefObject<{ cols: number; rows: number; } | null>;
   shortcutSettings: RefObject<ShortcutOverrides>;
   scrollbackBytesRef: RefObject<number>;
+  /** Settings > Terminal: typing drawn ahead of its echo, and whether it is underlined (terminalInput/predict.ts) */
+  predictiveEchoRef: RefObject<{ mode: PredictiveEcho; underline: boolean }>;
   shownRef: RefObject<boolean>;
   sizesPty: () => boolean;
   socketRef: RefObject<HerdrSocket | null>;
@@ -183,7 +190,7 @@ export interface TerminalMountDeps {
 
 
 export function useTerminalMount(deps: TerminalMountDeps): void {
-  const { setTerminalHistory, scrollbackBytesRef, typeAheadRef, activeRef, baseFontRef, chatViewRef, clipboardTimerRef, coarseRef, commitPendingText, draftHeldForRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, frameGateRef, heldRef, hostRef, keyboardHoldsRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, observeRef, openFileRef, openWebRef, reuseExternalLinkTabRef, colors, paneRef, pendingEpochRef, pendingScopeRef, presentedRef, reassertIfStaleRef, secretRef, secretNowRef, sessionRef, setConnected, setConnectedBefore, setConversationPushes, setInputError, setInputReady, setTerminal, sharedGridRef, shownRef, sizesPty, socketRef, syncNativeScrollRef, tRef, termRef, terminalFontSize, wheelStateRef } = deps;
+  const { setTerminalHistory, scrollbackBytesRef, predictiveEchoRef, typeAheadRef, activeRef, baseFontRef, chatViewRef, clipboardTimerRef, coarseRef, commitPendingText, draftHeldForRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, frameGateRef, heldRef, hostRef, keyboardHoldsRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, observeRef, openFileRef, openWebRef, reuseExternalLinkTabRef, colors, paneRef, pendingEpochRef, pendingScopeRef, presentedRef, reassertIfStaleRef, secretRef, secretNowRef, sessionRef, setConnected, setConnectedBefore, setConversationPushes, setInputError, setInputReady, setTerminal, sharedGridRef, shownRef, sizesPty, socketRef, syncNativeScrollRef, tRef, termRef, terminalFontSize, wheelStateRef } = deps;
 
     // Where this terminal is: its pane, and whether it is active, presented, shown and not the chat view.
     // Counted on every commit that changes it: an explicit copy still waiting for herdr's text is
@@ -196,6 +203,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       if (key === viewRef.current.key) return;
       viewRef.current.key = key;
       viewRef.current.changes++;
+      // the pane made active tells Settings its own status at its next frame (onPredictionStatus)
+      if (activeRef.current) termRef.current?.refresh();
     });
     useLayoutEffect(() => {
       const host = hostRef.current;
@@ -219,6 +228,11 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (path !== null) openFileRef.current?.(path);
         else openLink(event, uri);
       };
+      // the connection's typing leases (terminalInput/typingLease.ts), one owner for every terminal on it: set once the
+      // connection is known, below
+      let leases: SessionLeases | null = null;
+      // input this page sent the pane that was not its typing (a line, the composer, a secret)
+      const untyped = (): number => (paneRef.current === null ? 0 : socket.inputCount(paneRef.current) - m.ownInputs);
       const termOptions = {
         convertEol: false,
         // a program's own DECSCUSR still changes the cursor
@@ -240,6 +254,21 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         macOptionClickForcesSelection: true,
         // a commit at a masked prompt is not drawn while it waits for an echo that never comes
         secretUp: () => secretNowRef.current() !== null,
+        predictiveEcho: () => predictiveEchoRef.current.mode,
+        predictiveEchoUnderline: () => predictiveEchoRef.current.underline,
+        // read at every draw: a pane watched, mirrored, followed, recovering, an agent's or holding a draft draws no guess
+        predictionAllowed: () => !observeRef.current && !followRef.current && mirroredRef.current !== true && deps.agentRef.current === null
+          && !m.recovery.active && draftHeldForRef.current !== paneRef.current,
+        // a PC that grants the lease end to end: it alone permits guesses, and holds every other Ovis writer for them
+        predictionLease: () => (leases !== null && paneRef.current !== null && socket.typingLease() ? leases.lease(paneRef.current) : null),
+        // where it does not: another device views the pane, watching it, or sizing it in this tab's place
+        predictionShared: () => observeRef.current || keepsCoreGrid()
+          || (sharedGridRef.current !== null && (sharedGridRef.current.cols !== term.cols || sharedGridRef.current.rows !== term.rows)),
+        // and another client sizing the pane
+        predictionTypists: () => m.foreignGrids,
+        // with a lease or without: the PC takes input this page sent outside its typing as the holder's own
+        predictionUntyped: untyped,
+        onPredictionStatus: (status: PredictStatus) => { if (activeRef.current) predictionStatus.set(status); },
       };
       const term = new GhosttyTerminal(termOptions);
       fitLineHeight(term);
@@ -304,10 +333,11 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         panned: false, keyboardHeld: false, heldForce: false, nativeFitPane: null,
         copiedText: null, selectionGeneration: 0, disposed: false,
         outputGeneration: 0, outputOwner: 0, arrowModeEpoch: 0, arrowModeWitness: null, touchWheelDispatching: false,
-        outputLifetime: 0, recoveringPane: null, joinReplay: false, rejoin: false, deferredAttach: false,
+        recovery: createOutputRecovery(() => invalidateArrowModes()), deferredAttach: false,
         viewBuffer: null, viewBytes: 0, viewDropped: false, inputWasReady: false, promptUnknownFor: null,
         lastActivity: 0, idleTimer: null, idleReleased: false, unreadWatched: null,
         typedChord: null, composedChord: null, hangulUnderModifier: false, beganMark: null, pinch: null, pinchWatchPending: false,
+        outputFramesReceived: 0, ownInputs: 0, foreignGrids: 0,
         syncInputViewport: () => syncInputViewport(),
         keepsCoreGrid: () => keepsCoreGrid(),
         adopted: () => adopted(),
@@ -321,7 +351,6 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         fitted: () => fitted(),
         syncHistory: () => syncHistory(),
         invalidateArrowModes: () => invalidateArrowModes(),
-        endRecovery: () => endRecovery(),
         failResume: () => failResume(),
         flushResume: () => flushResume(),
         startResume: (pane, since) => startResume(pane, since),
@@ -337,6 +366,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         cancelCopy: () => output.cancelCopy(),
         reserveCopy: (pane) => output.reserveCopy(pane),
         mayReserveCopy: () => output.mayReserveCopy(),
+        onOutputGrid: (kind, apply) => output.onOutputGrid(kind, apply),
         writeOutput: (data, replay, done, view, acknowledge, mode) => output.writeOutput(data, replay, done, view, acknowledge, mode),
         watchedPrompt: (pane) => output.watchedPrompt(pane),
         showSecret: (pane, prompt) => output.showSecret(pane, prompt),
@@ -355,6 +385,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         drag: (event) => mouse.wheel(event),
         adopted: () => adopted(),
         mirrored: () => scrollableMirror(),
+        oneRow: (mode) => oneRowWheel(deps.agentRef.current, socket.hasTerminalHistory(), term.isAlternate, mode),
         pan: (event) => {
           if (!scrollableMirror() || !canPanTerminalGrid(host, event.deltaY)) return false;
           m.panned = true;
@@ -513,6 +544,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const session = machineSessions?.get(machineId) ?? new MachineSession(machineId);
       const socket = session.socket;
       sessionRef.current = session;
+      leases = sessionLeases(socket, deps.leaseTimers);
+      const detachLease = leases.attach({ pane: () => paneRef.current, lose: (then) => term.losePredictions(then) });
       // On a herdr-core server (`terminal-history`) this terminal keeps the scrollback, as VS Code's does (the wheel scrolls it natively
       // unless the program reads the mouse, touch below), Settings' bytes of it; herdr's TUI keeps its own. Returns whether it changed.
       const syncHistory = (): boolean => {
@@ -533,14 +566,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       // xterm still believed when it encoded the key, so output still on its way to xterm holds nothing back.
       // Captured on the Typed item too: input waiting for an attach may flush after the first paint.
       // the epoch of the current attachment's DECCKM witness, null before one
-      const invalidateArrowModes = (): void => { m.arrowModeWitness = null; m.arrowModeEpoch++; };
-      // Bumped by readiness receipts: revokes only the proof that queued output is current, never
-      // the parse itself (a masked prompt must still keep typing out of every draft).
-      const endRecovery = (): void => {
-        m.recoveringPane = null;
-        m.joinReplay = false;
-        m.rejoin = false;
-      };
+      // A new attachment's output (a recovery, a reconnect, another stream) also lets go of typing drawn ahead of its echo
+      const invalidateArrowModes = (): void => { m.arrowModeWitness = null; m.arrowModeEpoch++; term.dropPredictions(); };
       // Text composed while the pane could not take input (a dictated phrase still in the editor)
       // was typed offline: when input returns before its commit key, it goes to the draft and
       // waits for Send or Discard like the rest, never to the pane by the next key.
@@ -626,6 +653,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           m.lastActivity = performance.now();
           armIdle();
         }
+        // input no longer taken: what was typed before goes unanswered (no key leaves while it is not taken)
+        if (!ready && m.inputWasReady) term.dropPredictions();
         m.inputWasReady = ready;
         setInputReady(ready);
         if (ready && resuming) flushResume();
@@ -709,6 +738,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         window.removeEventListener("online", onOnline);
         mouse.detachCopy();
         presence.detach();
+        detachLease();
         waitList.dispose();
         typeAheadRef.current = () => {};
         keyboardHoldsRef.current = () => false;

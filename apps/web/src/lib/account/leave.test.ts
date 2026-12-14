@@ -35,7 +35,10 @@ it("forgets the pairing it left by its row: a pairing another tab made with that
   // another tab pairs this PC again right after the leave read the pairings: a device-only pairing with a key of its own
   relayStore.list = async () => {
     const seen = await read();
-    await relayStore.update(PC, () => ({ ...pairing({ private_key: fresh.privateKey, public_spki: "fresh-key" }, "row-new"), account: undefined }));
+    await relayStore.update(PC, () => {
+      const { account: _account, ...deviceOnly } = pairing({ private_key: fresh.privateKey, public_spki: "fresh-key" }, "row-new");
+      return deviceOnly;
+    });
     return seen;
   };
   await leaveAccount({ service: serviceListing([PC]), accountStore, relayStore, session: from });

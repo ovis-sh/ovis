@@ -61,7 +61,7 @@ async function fixture(options: Partial<RelaySessionOptions> = {}, { relay = "ws
     clock, handOffSavedRefusals, ...(socket ? { socket } : {}),
     onFatal: (error) => fatal.push(error),
     onPcAway: () => { attempts.away++; },
-    openChannel: async (channelOffer, config = {}) => {
+    openChannel: async (channelOffer, configGiven?: RelayChannelOptions) => { const config = configGiven ?? {};
       attempts.count++;
       attempts.pcAnswerMs.push(config.pcAnswerMs);
       attempts.relays.push(config.carrier ?? channelOffer.relay);
@@ -641,7 +641,7 @@ it("tries again a second after each attempt the relay held waiting for a PC that
   expect(f.fatal).toEqual([]);
 });
 
-it("says the relay is waiting for the PC even when assigned omits pc_online", async () => {
+it("says pc once a relay whose assigned omits pc_online held the attempt for the PC's whole wait, and no cause while it waits (an accurate unknown, as a resume tells it)", async () => {
   const f = await fixture({ dispatch: async () => Response.json({ ok: true }) });
   expect(f.transport.unreached).toBeUndefined();
   f.attempts.failures = 1;
@@ -654,7 +654,8 @@ it("says the relay is waiting for the PC even when assigned omits pc_online", as
   f.clock.advance(2 * RETRY_FIRST_MS);
   const held = f.transport.connect();
   await bounded(f.attempts.held.promise);
-  expect(f.transport.unreached).toBe("pc");
+  // the relay answered, which contradicts relay, and said nothing of the PC
+  expect(f.transport.unreached).toBeUndefined();
   f.attempts.stuck[0]!(new RelayPcOfflineError());
   await expect(held).rejects.toBeInstanceOf(RelayPcOfflineError);
   expect(f.transport.unreached).toBe("pc");
@@ -917,7 +918,7 @@ it("carries the pairing code into the attempt that replaces a hidden first pairi
   const offered: (string | undefined)[] = [];
   const refusal = new MuxProtocolError("auth_failed", "Pairing refused");
   const pairing = openRelayTransport({ v: 1, server_id: "a".repeat(32), server_public_key: "key", code: "123456", relay: "wss://relay.example" }, {
-    openChannel: (channelOffer, config = {}) => {
+    openChannel: (channelOffer, configGiven?: RelayChannelOptions) => { const config = configGiven ?? {};
       offered.push(channelOffer.code);
       if (offered.length > 1) return Promise.reject(refusal);
       // the first socket is still connecting when the app goes to the background
@@ -1278,7 +1279,7 @@ it("drops a potentially half-open carrier and reconnects immediately on an OS sl
   const connections: Awaited<ReturnType<typeof relayConnection>>[] = [];
   const transport = await openRelayTransport(offer, {
     clock, now: () => wall,
-    openChannel: async (_offer, config = {}) => {
+    openChannel: async (_offer, configGiven?: RelayChannelOptions) => { const config = configGiven ?? {};
       opens++;
       const connection = await relayConnection(app, {});
       connections.push(connection);
@@ -1329,7 +1330,7 @@ it("keeps a hidden page's live channel when its throttled timers run a minute la
   const connections: Awaited<ReturnType<typeof relayConnection>>[] = [];
   const transport = await openRelayTransport(offer, {
     clock, wakeClock, now: () => wall,
-    openChannel: async (_offer, config = {}) => {
+    openChannel: async (_offer, configGiven?: RelayChannelOptions) => { const config = configGiven ?? {};
       opens++;
       const connection = await relayConnection(app, {});
       connections.push(connection);
@@ -1384,7 +1385,7 @@ it("probes an open carrier on wake and probeCarrier, keeping a live one and repl
   const connections: Awaited<ReturnType<typeof relayConnection>>[] = [];
   const transport = await openRelayTransport(offer, {
     clock,
-    openChannel: async (_offer, config = {}) => {
+    openChannel: async (_offer, configGiven?: RelayChannelOptions) => { const config = configGiven ?? {};
       opens++;
       const connection = await relayConnection(app, {});
       connections.push(connection);
@@ -1452,7 +1453,7 @@ it("waits four of the carrier's round trips for a probe's PONG, at least CARRIER
   const waiting: { opened: number; ready: () => void }[] = [];
   const transport = await openRelayTransport(offer, {
     clock,
-    openChannel: async (_offer, config = {}) => {
+    openChannel: async (_offer, configGiven?: RelayChannelOptions) => { const config = configGiven ?? {};
       const connection = await relayConnection(app, {});
       connections.push(connection);
       await connection.auth(device);
@@ -1511,7 +1512,7 @@ it("keeps a probed carrier whose frames still arrive past the deadline, as its P
   const connections: Awaited<ReturnType<typeof relayConnection>>[] = [];
   const transport = await openRelayTransport(offer, {
     clock,
-    openChannel: async (_offer, config = {}) => {
+    openChannel: async (_offer, configGiven?: RelayChannelOptions) => { const config = configGiven ?? {};
       opens++;
       const connection = await relayConnection(app, {});
       connections.push(connection);
