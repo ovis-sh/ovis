@@ -612,7 +612,10 @@ describe("Claude Code 2.1.340's question panel", () => {
       expect(prompt?.options.map((option) => option.label)).toEqual(["Copy them (Recommended)", "Skip them"]);
       expect(prompt?.options[1]?.description).toBe("Keeps tonight's run as it is. Photos added since the last full copy are lost if the first disk fails before the weekly copy runs.");
       expect(answerKeys(prompt!, { option_index: 1 })).toEqual([{ keys: ["down"] }, { keys: ["enter"] }]);
-      expect(answerKeys(prompt!, { custom_text: "only the newest month" })).toEqual([{ keys: ["down"] }, { keys: ["down"] }, { text: "only the newest month" }, { keys: ["enter"] }]);
+      expect(answerKeys(prompt!, { custom_text: "only the newest month" })).toEqual([
+        { keys: ["down"] }, { keys: ["down"] }, { keys: ["ctrl+k"] }, { keys: ["ctrl+u"] },
+        { text: "only the newest month" }, { keys: ["enter"] },
+      ]);
     }
   });
 
@@ -729,17 +732,12 @@ describe("Claude Code 2.1.340's question panel", () => {
     expect(typed.customEditorMatches?.({ prompt: before, text: "docs" }, "editor")).toBe(true);
   });
 
-  test("does not name another tab when the active tab's colors are missing", () => {
-    const plain = parseInteractivePrompt("claude", askPanel("tabs-ticked").replace(ANSI_RE, ""));
-    expect(plain?.title).toBe("Multiple choice");
-  });
-
-  test("offers no steps without the colors, and still the card", () => {
-    for (const state of ["tabs-first", "tabs-second", "tabs-review"]) {
-      const plain = parseInteractivePrompt("claude", askPanel(state).replace(ANSI_RE, ""));
-      expect(plain, state).not.toBeNull();
-      expect(plain?.steps, state).toBeUndefined();
-    }
+  test.each(["tabs-first", "tabs-ticked", "tabs-second", "tabs-review"])("requires a visible active tab for %s", state => {
+    const panel = askPanel(state);
+    const plain = panel.replace(ANSI_RE, "");
+    expect(parseInteractivePrompt("claude", plain)).toBeNull();
+    expect(registry.waits("claude", plain)).toBe(true);
+    expect(parseInteractivePrompt("claude", panel)?.steps?.some(step => step.current)).toBe(true);
   });
 });
 

@@ -593,6 +593,41 @@ describe("an answer and the menu it was made for (2/4)", () => {
       });
     });
 
+    test.each(["empty", "end", "middle", "changed"])("replaces a literal placeholder without appending to it (%s)", async mode => {
+      await withPane("claude", "blocked", plain("one-custom"), async pane => {
+        const prompt = (await card())!;
+        let draft = mode === "empty" ? "" : "Type something else";
+        pane.onSent = key => {
+          if (key === "ctrl+k" && mode === "middle") draft = "Type some";
+          if (key === "ctrl+k" && mode === "changed") draft = "different words";
+          if (key === "ctrl+u") draft = "";
+          if (key.startsWith("text:")) draft += key.slice(5);
+          pane.screen = key === "enter" ? "❯" : plain("one-custom").replace("Type something else", draft || "Type something else");
+        };
+        const result = await answer(prompt.id, { custom_text: "new" });
+        expect(pane.sent).toEqual(mode === "changed" ? ["ctrl+k"] : ["ctrl+k", "ctrl+u", "text:new", "enter"]);
+        expect(draft).toBe(mode === "changed" ? "different words" : "new");
+        expect(result.status).toBe(mode === "changed" ? 409 : 200);
+      });
+    });
+
+    test("replaces a literal placeholder in a checked write-in before advancing", async () => {
+      const onlyWriteIn = (state: string) => panel(state).replace("[✔] Lint", "[ ] Lint");
+      const initial = onlyWriteIn("tabs-typed").replace("[✔] docs", "[✔] Type something else");
+      await withPane("claude", "blocked", initial, async pane => {
+        const prompt = (await card())!;
+        pane.onSent = key => {
+          if (key === "ctrl+u") pane.screen = row(panel("tabs-first"), 4);
+          if (key === "text:docs") pane.screen = onlyWriteIn("tabs-typed");
+          if (key === "down") pane.screen = onlyWriteIn("tabs-next");
+          if (key === "enter") pane.screen = panel("tabs-second");
+        };
+        const result = await answer(prompt.id, { custom_text: "docs" });
+        expect(pane.sent).toEqual(["ctrl+k", "ctrl+u", "text:docs", "down", "enter"]);
+        expect(result.status).toBe(200);
+      });
+    });
+
     test.each([true, false])("clears only the original draft after Ctrl+K (another edit: %s)", async (changed) => {
       await withPane("claude", "blocked", plain("one-typed"), async (pane) => {
         const prompt = (await card())!;
@@ -628,7 +663,7 @@ describe("an answer and the menu it was made for (2/4)", () => {
           };
           const result = await answer(prompt.id, { custom_text: requested });
           const matches = requested === prefix + text;
-          expect(pane.sent).toEqual([`text:${requested}`, ...(matches ? ["enter"] : [])]);
+          expect(pane.sent).toEqual(["ctrl+k", "ctrl+u", `text:${requested}`, ...(matches ? ["enter"] : [])]);
           expect(result.status).toBe(matches ? 200 : 409);
         });
       }
@@ -664,7 +699,7 @@ describe("an answer and the menu it was made for (2/4)", () => {
           if (key === "enter") pane.screen = "❯";
         };
         const result = await answer(prompt.id, { custom_text: text });
-        expect(pane.sent).toEqual([`text:${text}`, ...(extra ? [] : ["enter"])]);
+        expect(pane.sent).toEqual(["ctrl+k", "ctrl+u", `text:${text}`, ...(extra ? [] : ["enter"])]);
         expect(result.status).toBe(extra ? 409 : 200);
       });
     });
