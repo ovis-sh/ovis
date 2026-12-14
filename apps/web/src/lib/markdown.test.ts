@@ -1,16 +1,29 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { loadKatex, Markdown } from "../components/Markdown.tsx";
+import { loadKatex, Markdown, ParsedMarkdown } from "../components/Markdown.tsx";
 import { FILE_LINK_COUNT, FILE_LINK_LIMIT, linkFilePaths } from "../components/FilePathLink.tsx";
 import { HighlightedCode } from "../components/HighlightedCode.tsx";
 import { linear } from "./linearTime.test-helpers.ts";
 import { OpenFileContext } from "./filePaths.ts";
+import { parsePreviewMarkdown } from "./markdownCommonmark.ts";
 import { SettingsProvider } from "./settings.ts";
-import { FOLD_CODE_AFTER_LINES, FOLD_OUTPUT_CHARS, FOLDED_CODE_LINES, foldCode, foldToolOutput, healStreamingMarkdown, inlineMarks, isTableSeparator, mathNestsTooDeep, parseInline, parseMarkdown, shownText, trimUrl, type InlineNode, type ListBlock, type MarkdownBlock } from "../../../../packages/protocol/markdown.ts";
+import { tableCellBreaks, FOLD_CODE_AFTER_LINES, FOLD_OUTPUT_CHARS, FOLDED_CODE_LINES, foldCode, foldToolOutput, healStreamingMarkdown, inlineMarks, isTableSeparator, mathNestsTooDeep, parseInline, parseMarkdown, shownText, trimUrl, type InlineNode, type ListBlock, type MarkdownBlock } from "../../../../packages/protocol/markdown.ts";
 import { markdownFileTarget, safeMarkdownHref } from "../../../../packages/protocol/markdownLinks.ts";
 
 describe("parseMarkdown", () => {
+  it("reads ATX heading markers in chat without showing closing hashes", () => {
+    const blocks = parseMarkdown("Intro\n  ## Release ###  \n### C#\n#\n#### ####\n#word");
+    expect(blocks).toEqual([
+      { type: "paragraph", lines: [[{ type: "text", value: "Intro" }]] },
+      { type: "heading", level: 2, content: [{ type: "text", value: "Release" }] },
+      { type: "heading", level: 3, content: [{ type: "text", value: "C#" }] },
+      { type: "heading", level: 1, content: [] },
+      { type: "heading", level: 4, content: [] },
+      { type: "paragraph", lines: [[{ type: "text", value: "#word" }]] },
+    ]);
+  });
+
   it("renders inline and display math while leaving fenced code untouched", async () => {
     await loadKatex();
     const languages = Object.getOwnPropertyDescriptor(navigator, "languages");
@@ -40,6 +53,26 @@ describe("parseMarkdown", () => {
   });
   it("parses level one through three headings", () => {
     expect(parseMarkdown("# One\n## Two\n### Three").map((block) => block.type === "heading" ? block.level : null)).toEqual([1, 2, 3]);
+  });
+
+  it("keeps a heading after a nested list inside the same ordered item", () => {
+    expect(parseMarkdown("1. first\n   - sub\n   ## Nested\n1. second")).toEqual([{
+      type: "list", ordered: true, items: [
+        { content: [{ type: "text", value: "first" }], blocks: [
+          { type: "list", ordered: false, items: [{ content: [{ type: "text", value: "sub" }] }] },
+          { type: "heading", level: 2, content: [{ type: "text", value: "Nested" }] },
+        ] },
+        { content: [{ type: "text", value: "second" }] },
+      ],
+    }]);
+  });
+
+  it("reads heading indentation relative to the current item's marker", () => {
+    const blocks = parseMarkdown("9. first\n10. second\n    ### Inner ###\n   ## Outside");
+    expect(blocks).toMatchObject([
+      { type: "list", items: [{}, { blocks: [{ type: "heading", level: 3, content: [{ value: "Inner" }] }] }] },
+      { type: "heading", level: 2, content: [{ value: "Outside" }] },
+    ]);
   });
 
   it("parses unordered, ordered, and one-level nested lists", () => {
@@ -115,6 +148,34 @@ describe("parseMarkdown", () => {
   it("parses a GFM table", () => {
     const [table] = parseMarkdown("| Name | Value |\n| --- | --- |\n| a | b |");
     expect(table).toMatchObject({ type: "table", header: [[{ value: "Name" }], [{ value: "Value" }]], rows: [[[{ value: "a" }], [{ value: "b" }]]] });
+  });
+
+  it("splits on a pipe after an even run of backslashes", () => {
+    for (const count of [1, 2, 3, 4]) {
+      const slashes = "\\".repeat(count);
+      const [table] = parseMarkdown(`| left | right |\n| --- | --- |\n| path${slashes}| next |`);
+      const expected = count % 2 === 0 ? [`path${slashes}`, "next"] : [`path${slashes.slice(1)}| next`];
+      expect(table).toMatchObject({ rows: [expected.map((value) => [{ type: "text", value }])] });
+    }
+  });
+
+  it("keeps escaped pipes in table cells, including the last cell without an outer pipe", () => {
+    const [table] = parseMarkdown([
+      "| Pattern \\| alias | Result |",
+      "| --- | --- |",
+      "| `cat \\| sort` | sorted |",
+      "edge | ends with \\|",
+      "| | |",
+    ].join("\n"));
+    expect(table).toEqual({
+      type: "table",
+      header: [[{ type: "text", value: "Pattern | alias" }], [{ type: "text", value: "Result" }]],
+      rows: [
+        [[{ type: "code", value: "cat | sort" }], [{ type: "text", value: "sorted" }]],
+        [[{ type: "text", value: "edge" }], [{ type: "text", value: "ends with |" }]],
+        [[], []],
+      ],
+    });
   });
 });
 
@@ -1100,4 +1161,89 @@ describe("a reply still streaming", () => {
     expect(healStreamingMarkdown("Intro\n\n    ```not-a-fence\n\n**after")).toBe("Intro\n\n    ```not-a-fence\n\n**after**");
   });
 
+});
+
+describe("a table cell's <br>", () => {
+  const cell = (source: string) => {
+    const [table] = parseMarkdown(`| h | i |\n| --- | --- |\n| ${source} | x |`);
+    if (table?.type !== "table") throw new Error("no table");
+    return tableCellBreaks(table.rows[0]![0]!);
+  };
+
+  it("breaks the line in the cell's text, and keeps the bold, emphasis, strikethrough and link around it", () => {
+    expect(cell("A<br>B")).toEqual([{ type: "text", value: "A\nB" }]);
+    expect(cell("**A<br>B**")).toEqual([{ type: "strong", children: [{ type: "text", value: "A\nB" }] }]);
+    expect(cell("*A<br>B*")).toEqual([{ type: "em", children: [{ type: "text", value: "A\nB" }] }]);
+    expect(cell("~~A<br>B~~")).toEqual([{ type: "del", children: [{ type: "text", value: "A\nB" }] }]);
+    expect(cell("[A<br>B](https://example.com)")).toEqual([{ type: "link", href: "https://example.com", children: [{ type: "text", value: "A\nB" }] }]);
+    expect(cell("**A**<br>[L](https://e.x)")).toEqual([{ type: "strong", children: [{ type: "text", value: "A" }] }, { type: "text", value: "\n" },
+      { type: "link", href: "https://e.x", children: [{ type: "text", value: "L" }] }]);
+  });
+
+  it("reads <br/>, <br /> and any case, with the spaces around them", () => {
+    expect(cell("A <br/> B<BR />C<Br>D")).toEqual([{ type: "text", value: "A\nB\nC\nD" }]);
+  });
+
+  it("leaves a code span, math and an escaped <br> as written", () => {
+    expect(cell("`a<br>b`")).toEqual([{ type: "code", value: "a<br>b" }]);
+    expect(cell("$a<br>b$")).toEqual([{ type: "math", value: "a<br>b", dollar: true }]);
+    expect(cell("\\(a<br>b\\)")).toEqual([{ type: "math", value: "a<br>b" }]);
+    expect(cell("\\<br>x")).toEqual([{ type: "text", value: "\\<br>x" }]);
+    expect(cell("a<br>b")).toEqual([{ type: "text", value: "a\nb" }]);
+    expect(cell("a\\<br>b")).toEqual([{ type: "text", value: "a\\<br>b" }]);
+    expect(cell("a\\\\<br>b")).toEqual([{ type: "text", value: "a\\\\\nb" }]);
+    expect(cell("a\\\\\\<br>b")).toEqual([{ type: "text", value: "a\\\\\\<br>b" }]);
+  });
+
+  it("changes neither the parse nor a cell with no <br>, an escaped pipe's cell included", () => {
+    const source = "| a \\| b | **c** |\n| --- | --- |\n| x<br>y | 2 |";
+    const [table] = parseMarkdown(source);
+    if (table?.type !== "table") throw new Error("no table");
+    // the parse keeps the cell as written: readers matching it against a screen see what the agent wrote
+    expect(table.rows[0]![0]).toEqual([{ type: "text", value: "x<br>y" }]);
+    // a cell without one comes back as it was (the escaped pipe stays in its header cell)
+    for (const header of table.header) expect(tableCellBreaks(header)).toEqual(header);
+    expect(table.header.length).toBe(2);
+  });
+
+  it("leaves a file Preview's cells as CommonMark reads them: an escaped \\<br> and &lt;br&gt; stay text there", () => {
+    const languages = Object.getOwnPropertyDescriptor(navigator, "languages");
+    Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
+    let html: string;
+    try {
+      const blocks = parsePreviewMarkdown("| a | b |\n| --- | --- |\n| A\\<br>B | A&lt;br&gt;B |");
+      html = renderToStaticMarkup(createElement(SettingsProvider, { children: createElement(ParsedMarkdown, { blocks }) }));
+    } finally {
+      if (languages) Object.defineProperty(navigator, "languages", languages);
+      else Reflect.deleteProperty(navigator, "languages");
+    }
+    const cells = [...html.matchAll(/<td>([\s\S]*?)<\/td>/g)].map((cell) => cell[1]!.replace(/<[^>]+>/g, ""));
+    expect(cells).toEqual(["A&lt;br&gt;B", "A&lt;br&gt;B"]);
+  });
+
+  it("draws the break inside the cell's own markup", () => {
+    const languages = Object.getOwnPropertyDescriptor(navigator, "languages");
+    Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
+    let html: string;
+    try {
+      html = renderToStaticMarkup(createElement(SettingsProvider, { children: createElement(Markdown, { children: "| h | i |\n| --- | --- |\n| **A<br>B** [L<br>M](https://example.com) `c<br>d` | x |" }) }));
+    } finally {
+      if (languages) Object.defineProperty(navigator, "languages", languages);
+      else Reflect.deleteProperty(navigator, "languages");
+    }
+    expect(html).toContain("<strong><span>A\nB</span></strong>");
+    const link = /<a [^>]*href="https:\/\/example\.com"[\s\S]*?<\/a>/.exec(html)?.[0] ?? "";
+    expect(link.replace(/<[^>]+>/g, "")).toBe("L\nM");
+    expect(html).toContain("c&lt;br&gt;d");
+  });
+
+  it("normalizes image alt text alongside fallback while leaving code spans, math and escaped breaks as written", () => {
+    expect(cell("![A<br>B](missing.png)")).toMatchObject([{ type: "image", alt: "A\nB" }]);
+    expect(cell("![`a<br>b` $c<br>d$ e\\<br>f g<br>h](missing.png)")).toMatchObject([{ type: "image", alt: "`a<br>b` $c<br>d$ e\\<br>f g\nh" }]);
+  });
+
+  it("scans long runs of spaces in linear time", () => {
+    const nodes = linear((size) => `${" ".repeat(size)}<foo>`, 40_000, (value) => tableCellBreaks([{ type: "text", value }]));
+    expect(nodes).toEqual([{ type: "text", value: `${" ".repeat(40_000)}<foo>` }]);
+  });
 });
