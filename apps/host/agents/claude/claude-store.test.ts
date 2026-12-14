@@ -1099,6 +1099,57 @@ describe("CLAUDE_CONFIG_DIR", () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+
+  it.skipIf(process.platform === "win32").each(["directory", "link"])("reads a store whose root is a mounted volume root owns (%s)", async (kind) => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-claude-volume-")));
+    const paneHome = join(home, "pane-home");
+    const store = join(paneHome, ".claude");
+    const volume = kind === "link" ? join(home, "volume") : store;
+    const cwd = join(home, "project");
+    const projects = join(store, "projects");
+    const folder = join(projects, claudeProjectDir(cwd));
+    const transcript = join(folder, `${SESSION}.jsonl`);
+    mkdirSync(paneHome);
+    mkdirSync(volume);
+    if (kind === "link") symlinkSync(volume, store, "dir");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(transcript, '{"type":"user"}\n');
+    const own = process.getuid!();
+    const owners = new Map<string, number>();
+    const original = fsPromises.lstat;
+    const ownership = spyOn(fsPromises, "lstat").mockImplementation((async (path: string, options?: unknown) => {
+      const info = await Reflect.apply(original, fsPromises, [path, options]);
+      const uid = owners.get(path);
+      if (uid !== undefined) info.uid = typeof info.uid === "bigint" ? BigInt(uid) : uid;
+      return info;
+    }) as typeof original);
+    const child = Bun.spawn([process.execPath, "-e", "process.stdin.resume(); console.log('ready')"], {
+      env: { PATH: process.env["PATH"] ?? "", HOME: paneHome }, stdin: "pipe", stdout: "pipe",
+    });
+    try {
+      await child.stdout.getReader().read();
+      owners.set(volume, 0);
+      expect(await claudeTranscriptFile(paneHome, SESSION, [cwd], store)).toBe(transcript);
+      expect(await processClaudeConfigDir(child.pid, [], home)).toBe(store);
+      // another user's root is still refused
+      owners.set(volume, own + 1);
+      forgetClaudeSessions();
+      expect(await claudeTranscriptFile(paneHome, SESSION, [cwd], store)).toBeNull();
+      expect(await processClaudeConfigDir(child.pid, [], home)).toBe(join(home, ".claude"));
+      // and beneath root's directory everything must be the user's own
+      owners.set(volume, 0);
+      for (const beneath of [projects, folder, transcript]) {
+        owners.set(beneath, own + 1);
+        forgetClaudeSessions();
+        expect(await claudeTranscriptFile(paneHome, SESSION, [cwd], store)).toBeNull();
+        owners.delete(beneath);
+      }
+    } finally {
+      child.kill(); await child.exited;
+      ownership.mockRestore(); forgetClaudeSessions();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("a Claude process's store source", () => {

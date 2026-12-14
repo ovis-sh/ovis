@@ -270,11 +270,16 @@ async function ownedClaudeDirectory(path: string): Promise<boolean> {
   return info.isDirectory() && ownUid(info.uid);
 }
 
-/** The store root may be the user's own link to their own directory, kept in dotfiles (#4866). */
+/**
+ * The store root may be the user's own link to their own directory, kept in dotfiles (#4866), and the directory
+ * may be root's: a volume mounted at ~/.claude in a container keeps root as its owner. Root is trusted, as in
+ * trustedClaudeHomeAncestors; everything beneath the root must still be the user's own.
+ */
 async function ownedClaudeStore(path: string): Promise<boolean> {
   const info = await lstat(path);
-  if (!info.isSymbolicLink()) return info.isDirectory() && ownUid(info.uid);
-  return ownUid(info.uid) && await ownedClaudeDirectory(await realpath(path));
+  if (info.isSymbolicLink() && !ownUid(info.uid)) return false;
+  const root = info.isSymbolicLink() ? await lstat(await realpath(path)) : info;
+  return root.isDirectory() && (root.uid === 0 || ownUid(root.uid));
 }
 
 async function trustedClaudeHomeAncestors(home: string): Promise<boolean> {
