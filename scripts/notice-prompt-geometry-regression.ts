@@ -94,9 +94,13 @@ async function renderFixtureHtml(width: number, height: number, combo: Combo): P
         asking_until: iso(deltaMs),
       };
     });
+    const loaded = Promise.withResolvers<void>();
     const service = {
       session: async () => ({ account: "fixture", provider: "github" as const }),
-      forSignIn: () => ({ ownSignIn: async () => true, listUnconfirmedPcs: async () => pcs }),
+      forSignIn: () => ({
+        ownSignIn: async () => true,
+        listUnconfirmedPcs: async () => { loaded.resolve(); return pcs; },
+      }),
     };
     const pairings = Array.from({ length: combo.relayCount }, (_, i) => ({
       id: `relay-${i}`,
@@ -138,7 +142,7 @@ async function renderFixtureHtml(width: number, height: number, combo: Combo): P
         ),
       ),
     ));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    if (combo.pcCount > 0) await act(async () => { await loaded.promise; });
     return page.window.document.body.innerHTML;
   } finally {
     await page.close();

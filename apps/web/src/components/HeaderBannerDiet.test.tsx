@@ -184,12 +184,15 @@ describe("header and banner diet", () => {
       row("c", 30_000, null),
       { server_id: "d".repeat(32), listing_id: "d".repeat(32), label: "PC d", unconfirmed: true, added_at: new Date(now + 30_000 - 600_000).toISOString() },
     ];
-    const service = {
-      session: async () => ({ account: "fixture", provider: "github" as const }),
-      forSignIn: () => ({ ownSignIn: async () => true, listUnconfirmedPcs: async () => pcs }),
-    };
-
     for (const width of [390, 1280]) {
+      const loaded = Promise.withResolvers<void>();
+      const service = {
+        session: async () => ({ account: "fixture", provider: "github" as const }),
+        forSignIn: () => ({
+          ownSignIn: async () => true,
+          listUnconfirmedPcs: async () => { loaded.resolve(); return pcs; },
+        }),
+      };
       page.window.happyDOM.setViewport({ width, height: width === 390 ? 610 : 800 });
       await page.render(createElement(SettingsProvider, null, createElement("div", { className: "pane-column" },
         createElement(RelayPairingPrompt, { pairings: [pairing] }),
@@ -202,7 +205,7 @@ describe("header and banner diet", () => {
           createElement(DeviceRemovedNotice, { events, onDismiss: () => {} }),
         ),
       )));
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      await act(async () => { await loaded.promise; });
 
       // All actionable requests sit outside NoticeSlot and remain simultaneously visible with live action buttons.
       const layer = page.container.querySelector<HTMLElement>(".relay-pairing-layer")!;
