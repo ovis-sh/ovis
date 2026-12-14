@@ -19,7 +19,7 @@ export type WireReply = { result: unknown } | { error: { code: string; message: 
  */
 export interface HerdrWire {
   /** `handOff`: the write gate and ledger of a write into a pane (channel.ts HandOff), passed on by every forwarder; undefined for no writer */
-  call(method: string, params: Record<string, unknown>, handOff: HandOff | undefined): Promise<WireReply>;
+  call(method: string, params: Record<string, unknown>, handOff: HandOff | undefined, beforeWrite?: () => void): Promise<WireReply>;
   subscribe(subscriptions: HerdrSubscription[], handlers: SubscribeHandlers): Subscription;
 }
 
@@ -29,8 +29,8 @@ export interface HerdrWire {
  */
 export function forwarding(wire: HerdrWire, track: (call: Promise<WireReply>) => void): HerdrWire {
   return {
-    call: (method, params, handOff) => {
-      const call = wire.call(method, params, handOff);
+    call: (method, params, handOff, beforeWrite) => {
+      const call = wire.call(method, params, handOff, beforeWrite);
       track(call);
       return call;
     },
@@ -241,6 +241,9 @@ export async function wireCall(served: Served, id: string, method: string, param
     // the sender asked again once the pane's write gate admits it: a wait there (another's typing lease) can outlast
     // the authority it had above, a card's question ending meanwhile
     const asked = handOff === undefined || (!guard && !confirm) ? handOff : {
+      confirmWrite: confirm ? async () => {
+        if (!await Promise.race([confirm(), timedOut]) || performance.now() >= deadline) throw refused();
+      } : undefined,
       enter: () => {
         const admission = handOff.enter();
         if (admission !== null && guard && !guard()) { admission.leave(); throw refused(); }
@@ -255,8 +258,10 @@ export async function wireCall(served: Served, id: string, method: string, param
         return admission;
       },
     };
+    // The adapter can await a layout read, a terminal attach or hc's hello after admission.
+    const beforeWrite = guard ? () => { if (!guard()) throw refused(); } : undefined;
     let reply: WireReply;
-    try { reply = await Promise.race([served.wire.call(method, handed, asked), timedOut]); }
+    try { reply = await Promise.race([served.wire.call(method, handed, asked, beforeWrite), timedOut]); }
     catch (error) { throw ours(error); }
     const limit = LARGE_REPLY_METHODS.has(method) ? LARGE_REPLY_BYTES : LINE_BYTES;
     const answer = lineOf("error" in reply ? { id, error: { code: String(reply.error.code), message: String(reply.error.message) } } : { id, result: reply.result });
