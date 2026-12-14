@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import * as fs from "node:fs";
+import * as fsp from "node:fs/promises";
 import { appendFileSync, chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -3791,5 +3792,230 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
         expect([hooked, status.loopHolds("p1"), status.restsOn("p1")]).toEqual([hooked, false, true]);
       } finally { status.stop(); }
     }
+  });
+});
+
+describe("ClaudeSubagentStatus async off-event-loop polling and parity (#5891)", () => {
+  const row = (start: number, step: number, done = false): string => JSON.stringify({
+    type: done ? "assistant" : "user",
+    timestamp: new Date(start + step * 1000).toISOString(),
+    message: done
+      ? { role: "assistant", stop_reason: "end_turn", id: `m${step}`, content: [{ type: "text", text: "done" }] }
+      : { role: "user", content: `work${step}` },
+  }) + "\n";
+
+  async function overlapLstat<T>(poll: () => Promise<void>, match: (path: string) => boolean, between: () => Promise<T>): Promise<T> {
+    let signal!: () => void;
+    let release!: () => void;
+    const hit = new Promise<void>((resolve) => { signal = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let held = false;
+    const original = fsp.lstat;
+    const spy = spyOn(fsp, "lstat").mockImplementation((async (path: fs.PathLike, ...args: unknown[]) => {
+      const result = await (original as (...a: unknown[]) => Promise<unknown>)(path, ...args);
+      if (!held && match(String(path))) {
+        held = true;
+        signal();
+        await gate;
+      }
+      return result;
+    }) as typeof fsp.lstat);
+    const older = poll();
+    try {
+      await Promise.race([hit, older.then(() => { throw new Error("Did not intercept old lstat"); })]);
+      return await between();
+    } finally {
+      release();
+      await older;
+      spy.mockRestore();
+    }
+  }
+
+  function makeAsyncFixture(ended = false, mixed = false) {
+    const root = mkdtempSync(join(tmpdir(), "ovis-async-subagents-"));
+    roots.push(root);
+    const path = join(root, "s1.jsonl");
+    const dir = join(root, "s1", "subagents");
+    mkdirSync(dir, { recursive: true });
+    const start = Date.now() - 60_000;
+    writeFileSync(path, row(start, 0));
+    const add = (agent: string, finished: boolean) => {
+      const file = join(dir, `agent-${agent}.jsonl`);
+      writeFileSync(join(dir, `agent-${agent}.meta.json`), JSON.stringify({ description: `task ${agent}`, agentType: "reviewer", toolUseId: `toolu_${agent}`, requestShape: "background" }));
+      writeFileSync(file, row(start, 1) + (finished ? row(start, 2, true) : ""));
+      return file;
+    };
+    const file = add("a1", ended);
+    if (mixed) add("b1", true);
+    const pane = { pane_id: "p1", agent: "claude", agent_session: { agent: "claude", kind: "id", source: "hook", value: "s1" }, cwd: "/work", agent_status: "idle" } as HerdrPane;
+    let clock = Date.now() + 5000;
+    const events: Array<[string, number, number, boolean]> = [];
+    const status = new ClaudeSubagentStatus({
+      resolve: async () => ({ path, startedAt: null }),
+      now: () => clock,
+      onChange: (p, r, t, _prompt, resting) => events.push([p, r, t, resting]),
+    });
+    const tick = async (ms = 2000) => {
+      clock += ms;
+      await status.pollAsync();
+      return status.countOf("p1");
+    };
+    return { root, path, dir, file, pane, start, status, events, add, tick, advance: (ms: number) => { clock += ms; } };
+  }
+
+  it("performs zero synchronous lstatSync calls during steady-state pollAsync and zero on agent files during changed pollAsync (#5891)", async () => {
+    const f = makeAsyncFixture(true);
+    for (let i = 0; i < 10; i++) f.add(`extra${i}`, true);
+    try {
+      await f.status.refresh([f.pane]);
+      await f.tick();
+      const steadySpy = spyOn(fs, "lstatSync");
+      try {
+        await f.tick();
+        expect(steadySpy.mock.calls.length).toBe(0);
+      } finally { steadySpy.mockRestore(); }
+
+      appendFileSync(f.file, row(f.start, 3));
+      const changedSpy = spyOn(fs, "lstatSync");
+      try {
+        expect(await f.tick()).toBe(1);
+        const agentSyncCalls = changedSpy.mock.calls.filter((call) => String(call[0]).includes("agent-"));
+        expect(agentSyncCalls).toHaveLength(0);
+      } finally { changedSpy.mockRestore(); }
+    } finally { f.status.stop(); }
+  });
+
+  it("never lets an older overlapping timer or pane poll resurrect completed work (#5891)", async () => {
+    for (const which of [undefined, "p1"] as const) {
+      const f = makeAsyncFixture(false);
+      try {
+        await f.status.refresh([f.pane]);
+        expect(f.status.countOf("p1")).toBe(1);
+        let calls = 0;
+        const newer = await overlapLstat(
+          () => f.status.pollAsync(which),
+          (p) => p.endsWith("agent-a1.jsonl") && ++calls === 3,
+          async () => {
+            appendFileSync(f.file, row(f.start, 3, true));
+            await f.status.pollAsync("p1");
+            return f.status.countOf("p1");
+          },
+        );
+        expect(newer).toBe(0);
+        expect(f.status.countOf("p1")).toBe(0);
+        expect(await f.tick()).toBe(0);
+        expect(f.events).toEqual([["p1", 1, 1, false], ["p1", 0, 0, false]]);
+      } finally { f.status.stop(); }
+    }
+  });
+
+  it("detects resumed, short-lived, rewritten, and recreated ended transcripts on the very next async tick (#5891)", async () => {
+    // 1) short-resume: ended -> resumed -> ended before any 30 s window
+    const shortRun = makeAsyncFixture(true);
+    try {
+      await shortRun.status.refresh([shortRun.pane]);
+      expect(await shortRun.tick()).toBe(0);
+      appendFileSync(shortRun.file, row(shortRun.start, 3));
+      expect(await shortRun.tick()).toBe(1);
+      appendFileSync(shortRun.file, row(shortRun.start, 4, true));
+      expect(await shortRun.tick()).toBe(0);
+      expect(shortRun.events).toEqual([["p1", 1, 1, false], ["p1", 0, 0, false]]);
+    } finally { shortRun.status.stop(); }
+
+    // 2) rewrite-remove-recreate on an ended file
+    const rw = makeAsyncFixture(true);
+    try {
+      await rw.status.refresh([rw.pane]);
+      await rw.tick();
+      writeFileSync(rw.file, row(rw.start, 4));
+      expect(await rw.tick()).toBe(1);
+      rmSync(rw.file);
+      expect(await rw.tick()).toBe(0);
+      rw.add("a1", false);
+      expect(await rw.tick()).toBe(1);
+    } finally { rw.status.stop(); }
+  });
+
+  it("does not certify a stale running count when an active agent finishes during post-scan signature sampling (#5891)", async () => {
+    const f = makeAsyncFixture(false, true);
+    try {
+      await f.status.refresh([f.pane]);
+      let calls = 0;
+      await overlapLstat(
+        () => f.status.pollAsync(),
+        (p) => p === f.path && ++calls === 2,
+        async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          appendFileSync(f.file, row(f.start, 5, true));
+        },
+      );
+      expect(f.status.countOf("p1")).toBe(1);
+      expect(await f.tick()).toBe(0);
+      expect(await f.tick(26_000)).toBe(0);
+      expect(f.events).toEqual([["p1", 1, 1, false], ["p1", 0, 0, false]]);
+    } finally { f.status.stop(); }
+  });
+
+  it("invalidates in-flight async polls when a pane leaves Claude and polls newly added panes during refresh (#5891)", async () => {
+    // 1) left-claude
+    const left = makeAsyncFixture(false);
+    try {
+      await left.status.refresh([left.pane]);
+      const countAfterLeave = await overlapLstat(
+        () => left.status.pollAsync(),
+        (p) => p.endsWith("agent-a1.meta.json"),
+        async () => {
+          await left.status.ensure({ ...left.pane, agent: null, agent_session: null });
+          return left.status.countOf("p1");
+        },
+      );
+      expect(countAfterLeave).toBe(0);
+      expect(left.status.countOf("p1")).toBe(0);
+      expect(left.status.sessionOf("p1")?.live).toBe(false);
+      expect(await left.tick()).toBe(0);
+      expect(left.events).toEqual([["p1", 1, 1, false], ["p1", 0, 0, false]]);
+    } finally { left.status.stop(); }
+
+    // 2) new-pane-refresh
+    const added = makeAsyncFixture(false);
+    try {
+      await added.status.refresh([added.pane]);
+      await added.tick();
+      let refreshing!: Promise<void>;
+      await overlapLstat(
+        () => added.status.pollAsync(),
+        (p) => p.endsWith("agent-a1.jsonl"),
+        async () => {
+          refreshing = added.status.refresh([added.pane, { ...added.pane, pane_id: "p2" }]);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        },
+      );
+      await refreshing;
+      expect(added.status.countOf("p2")).toBe(1);
+      await added.tick();
+      expect(added.status.countOf("p2")).toBe(1);
+    } finally { added.status.stop(); }
+  });
+
+  it("recovers cleanly from transient EBUSY errors on async lstat (#5891)", async () => {
+    const f = makeAsyncFixture(false);
+    try {
+      await f.status.refresh([f.pane]);
+      await f.tick();
+      let errors = 0;
+      const original = fsp.lstat;
+      const spy = spyOn(fsp, "lstat").mockImplementation((async (p: fs.PathLike, ...args: unknown[]) => {
+        if (String(p).endsWith("agent-a1.jsonl")) {
+          errors++;
+          throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        }
+        return (original as (...a: unknown[]) => Promise<unknown>)(p, ...args);
+      }) as typeof fsp.lstat);
+      let during: number;
+      try { during = await f.tick(); } finally { spy.mockRestore(); }
+      expect(errors).toBeGreaterThan(0);
+      expect(during).toBe(0);
+      expect(await f.tick()).toBe(1);
+    } finally { f.status.stop(); }
   });
 });
