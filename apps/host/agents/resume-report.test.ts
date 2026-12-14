@@ -1,6 +1,11 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { codexResumeArgv } from "../approvals/codex-server-wire.ts";
+import * as herdr from "../herdr/client.ts";
+import { agyVisit } from "./agy/agy-store.ts";
 import { claudeResumeArgv } from "./claude/claude-argv.ts";
 import type { Terminal } from "../../../packages/hc/hc-api.generated.ts";
 import { agentResume, agyResumeArgv, type FrontedTerminal, type ResumeProcesses, resumeReport, ResumeReports } from "./resume-report.ts";
@@ -8,6 +13,8 @@ import { agentResume, agyResumeArgv, type FrontedTerminal, type ResumeProcesses,
 const SESSION = "5f3c1a2e-8b44-4d0e-9a51-2c8e6f0b1d77";
 const THREAD = "019a7c2e-1b2c-7d3e-8f40-5a6b7c8d9e0f";
 const AGY = "edf7f0db-8d25-4745-b387-4fe21d8b1d2a";
+/** Agy's own store folder when ANTIGRAVITY_APP_DATA_DIR names none */
+const AGY_HOME = join(homedir(), ".gemini", "antigravity-cli");
 const TOKEN = "c2f56357bb1e8066364893769045aa00";
 
 /** the body and mac of a sequence, as a terminal checks it: SHA-256 of the body, ":" and the token */
@@ -105,7 +112,7 @@ function terminal(address: string, pid: number, front: { pid: number; argv: stri
 describe("agentResume", () => {
   const claudeFront = terminal("t1", 10, { pid: 11, argv: ["claude", "--model", "opus"] }) as FrontedTerminal;
   const codexFront = terminal("t2", 20, { pid: 21, argv: ["codex", "-m", "gpt-6"] }) as FrontedTerminal;
-  const read = { claude: async () => SESSION, codex: async () => THREAD, agy: async () => AGY };
+  const read = { claude: async () => SESSION, codex: async () => THREAD, agy: async () => ({ conversation: AGY, root: AGY_HOME }) };
 
   it("opens the conversation each agent shows now", async () => {
     expect(await agentResume(claudeFront, null, read)).toEqual({ key: `claude:${SESSION}`, argv: ["claude", "--model", "opus", "--resume", SESSION] });
@@ -169,6 +176,65 @@ describe("agentResume", () => {
       ["agy", "--output-format", "json"], ["agy", "--input-format=stream-json"], ["agy", "--json-schema", "{}"],
       ["agy", "--sandbox=maybe"], ["agy", "--unknown-flag"], ["agy", "hello"], ["agy", "--", "hello"],
     ]) expect([argv.join(" "), agyResumeArgv(argv, AGY)]).toEqual([argv.join(" "), null]);
+  });
+
+  it("reads a boolean set with = as Go's flag package does, and keeps it as true or false", () => {
+    // strconv.ParseBool's spellings: agy 1.5.30 starts with each of them, and refuses any other
+    expect(agyResumeArgv(["agy", "--sandbox=1", "-c=T"], AGY)).toEqual(["agy", "--sandbox=true", "--conversation", AGY]);
+    expect(agyResumeArgv(["agy", "-sandbox=FALSE", "--continue=0"], AGY)).toEqual(["agy", "--sandbox=false", "--conversation", AGY]);
+    for (const argv of [["agy", "--sandbox=tRuE"], ["agy", "--sandbox="], ["agy", "-c=yes"]]) expect(agyResumeArgv(argv, AGY), argv.join(" ")).toBeNull();
+  });
+
+  it("withholds the resume where an option's value word reads as an option, an empty value hc's argv left out", () => {
+    // `agy -i '' --sandbox` as hc lists it: --sandbox would be read as the prompt, and dropped with it
+    for (const argv of [["agy", "-i", "--sandbox"], ["agy", "--conversation", "--sandbox"], ["agy", "-r", "-c", "--mode", "plan"], ["agy", "--prompt-interactive", "-"]]) {
+      expect(agyResumeArgv(argv, AGY), argv.join(" ")).toBeNull();
+    }
+    // a value given after = is that value, whatever it begins with
+    expect(agyResumeArgv(["agy", "-i=-v please", "--sandbox"], AGY)).toEqual(["agy", "--sandbox", "--conversation", AGY]);
+  });
+
+  it("opens a conversation only by its id", () => {
+    for (const conversation of ["", "latest", "--dangerously-skip-permissions", `${AGY} --sandbox`, `../${AGY}`]) {
+      expect(agyResumeArgv(["agy"], conversation), conversation).toBeNull();
+    }
+  });
+
+  it("carries the store folder an Agy's conversation lies in where it is not Agy's default one", async () => {
+    const front = terminal("t9", 90, { pid: 91, argv: ["agy", "--mode", "plan"] }) as FrontedTerminal;
+    const at = (root: string) => ({ ...read, agy: async () => ({ conversation: AGY, root }) });
+    expect(await agentResume(front, null, at("/profiles/agy")))
+      .toEqual({ key: `agy:${AGY}`, argv: ["/usr/bin/env", "ANTIGRAVITY_APP_DATA_DIR=/profiles/agy", "agy", "--mode", "plan", "--conversation", AGY] });
+    expect(await agentResume(front, null, at(AGY_HOME))).toEqual({ key: `agy:${AGY}`, argv: ["agy", "--mode", "plan", "--conversation", AGY] });
+    for (const root of ["profiles/agy", "/profiles/a\nb"]) expect(await agentResume(front, null, at(root)), JSON.stringify(root)).toBe("unknown");
+  });
+});
+
+describe("agentResume on an Agy's own lock", () => {
+  it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("reads the conversation without starting a Chat visit, and carries the folder it lies in", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "ovis-agy-resume-")));
+    const lock = join(root, "presence", `${AGY}.lock`);
+    mkdirSync(join(root, "presence"));
+    writeFileSync(lock, "");
+    // a stand-in Agy: holds the conversation's lock as agy does, for as long as it runs
+    const guard = join(import.meta.dir, "..", "platform", "owner-guard.ts");
+    const script = `require(${JSON.stringify(guard)}).holdForLife(${JSON.stringify(lock)}, "exclusive"); process.stdout.write("up\\n"); setInterval(() => {}, 1 << 30);`;
+    const agy = Bun.spawn([process.execPath, "-e", script], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    const argv = ["agy", "--mode", "plan"];
+    const asked = spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "agy-term", foreground_processes: [{ pid: agy.pid, name: "agy", argv }] }));
+    try {
+      expect(new TextDecoder().decode((await agy.stdout.getReader().read()).value)).toBe("up\n");
+      const resume = await agentResume(terminal("agy-term", 1, { pid: agy.pid, argv }) as FrontedTerminal, null);
+      // a look for a report is no visit: a send Chat waits on in this pane is not turned away by it
+      expect(agyVisit("agy-term")).toBeUndefined();
+      expect(resume).toEqual({ key: `agy:${AGY}`, argv: ["/usr/bin/env", `ANTIGRAVITY_APP_DATA_DIR=${root}`, ...argv, "--conversation", AGY] });
+      expect(asked).toHaveBeenCalled();
+    } finally {
+      asked.mockRestore();
+      agy.kill();
+      await agy.exited;
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
