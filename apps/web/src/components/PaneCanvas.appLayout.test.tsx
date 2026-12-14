@@ -716,4 +716,86 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it("preserves queued split commits across tab switches and serializes keyboard arrow adjustments", async () => {
+    const p3 = { ...pane("p3", "other"), tab_id: "t2" } as HerdrPane;
+    const makeTwoTabs = (ratio: number): SessionSnapshot => {
+      const leftW = Math.round(1000 * ratio);
+      return {
+        ...snapshot,
+        tabs: [snapshot.tabs[0]!, { ...snapshot.tabs[0]!, tab_id: "t2", label: "second", number: 2, pane_count: 1, focused: false }],
+        panes: [pane("p1", "named"), pane("p2"), p3],
+        layouts: [
+          {
+            tab_id: "t1", workspace_id: "w1", focused_pane_id: "p1", zoomed: false, area: { x: 0, y: 0, width: 1000, height: 400 },
+            panes: [
+              { pane_id: "p1", focused: true, rect: { x: 0, y: 0, width: leftW, height: 400 } },
+              { pane_id: "p2", focused: false, rect: { x: leftW, y: 0, width: 1000 - leftW, height: 400 } },
+            ],
+            splits: [{ id: "split_0_root", direction: "right", ratio, rect: { x: 0, y: 0, width: 1000, height: 400 } }],
+          },
+          {
+            tab_id: "t2", workspace_id: "w1", focused_pane_id: "p3", zoomed: false, area: { x: 0, y: 0, width: 1000, height: 400 },
+            panes: [{ pane_id: "p3", focused: true, rect: { x: 0, y: 0, width: 1000, height: 400 } }],
+            splits: [],
+          },
+        ],
+      };
+    };
+
+    const requests: Array<{ tabId: string; ratio: number; resolve: () => void }> = [];
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign((input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/layout/ratio") && typeof init?.body === "string") {
+        const body = JSON.parse(init.body) as { tab_id: string; ratio: number };
+        const { promise, resolve } = Promise.withResolvers<Response>();
+        requests.push({ tabId: body.tab_id, ratio: body.ratio, resolve: () => resolve(Response.json({ ok: true })) });
+        return promise;
+      }
+      return Promise.resolve(Response.json({ ok: true }));
+    }, { preconnect: globalThis.fetch.preconnect }));
+
+    const renderTab = async (snap: SessionSnapshot, activePane: HerdrPane) => {
+      await page.render(createElement(SettingsProvider, null, createElement(AppLayoutContext.Provider, { value: TUI },
+        createElement(PaneCanvas, { snapshot: snap, pane: activePane, selectedPaneId: activePane.pane_id, onSelect: () => {}, onChanged: () => changed(),
+          renderPane: () => null, actionsRef, onNewTab: () => {}, onNewTerminal: async () => {}, onMoveToWorkspace: async () => {} }))));
+    };
+
+    try {
+      const initial = makeTwoTabs(0.5);
+      await renderTab(initial, initial.panes[0]!);
+      const canvas = page.container.querySelector<HTMLDivElement>(".pane-canvas")!;
+      Object.defineProperty(canvas, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ left: 0, top: 0, right: 1000, bottom: 400, width: 1000, height: 400, x: 0, y: 0, toJSON: () => ({}) }),
+      });
+      const sep = () => page.container.querySelector<HTMLDivElement>('[role="separator"]')!;
+      const captured = new Set<number>();
+      sep().setPointerCapture = (id: number) => { captured.add(id); };
+      sep().hasPointerCapture = (id: number) => captured.has(id);
+      sep().releasePointerCapture = (id: number) => { captured.delete(id); };
+
+      // 1) Drag to 30% (POST #1 in-flight), drag to 70% (queued), then press ArrowRight -> coalesces to 75%.
+      act(() => {
+        sep().dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 500, clientY: 200 }) as unknown as Event);
+        sep().dispatchEvent(new page.window.PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 1, clientX: 300, clientY: 200 }) as unknown as Event);
+      });
+      act(() => {
+        sep().dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 2, clientX: 300, clientY: 200 }) as unknown as Event);
+        sep().dispatchEvent(new page.window.PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 2, clientX: 700, clientY: 200 }) as unknown as Event);
+      });
+      act(() => {
+        sep().dispatchEvent(new page.window.KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }) as unknown as Event);
+      });
+      expect(requests.map((r) => Math.round(r.ratio * 100))).toEqual([30]);
+      expect(sep().getAttribute("aria-valuenow")).toBe("75");
+
+      // 2) Switch to tab t2 before POST #1 resolves; the queued 75% commit for t1 must still dispatch!
+      await renderTab(initial, p3);
+      await act(async () => { requests[0]!.resolve(); });
+      expect(requests.map((r) => [r.tabId, Math.round(r.ratio * 100)])).toEqual([["t1", 30], ["t1", 75]]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

@@ -93,6 +93,7 @@ interface ActiveSplitPreview {
 }
 interface PendingSplitCommit {
   readonly owner: number;
+  readonly tabId: string;
   readonly splitId: string;
   readonly ratio: number;
   readonly topology: string;
@@ -189,8 +190,12 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     ?? snapshot?.panes.find((item) => item.tab_id === previousTab)
     ?? null;
   const layout = snapshot?.layouts.find((item) => item.tab_id === presented?.tab_id) ?? null;
-  const latestLayout = useRef(layout);
-  latestLayout.current = layout;
+  const latestLayouts = useRef(snapshot?.layouts ?? []);
+  latestLayouts.current = snapshot?.layouts ?? [];
+  const tabTopology = (tabId: string): string | null => {
+    const tabLayout = latestLayouts.current.find((item) => item.tab_id === tabId);
+    return tabLayout ? layoutTopology(tabLayout) : null;
+  };
   const loneRowHidden = presented !== null
     && tabRowHidden(cramped, snapshot?.tabs.filter((tab) => tab.workspace_id === presented.workspace_id).length ?? 0, tabsInHeader);
   const topology = layout ? layoutTopology(layout) : "";
@@ -228,17 +233,23 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
   }, []);
   useEffect(() => {
     cancelDragRef.current();
-    for (const queue of splitWriters.current.values()) queue.queued = null;
     setActivePreview(null);
-    setPendingSplits([]);
   }, [topology]);
   useEffect(() => {
-    if (!layout) return;
+    const layouts = snapshot?.layouts;
+    if (!layouts) return;
+    const byTab = new Map(layouts.map((item) => [item.tab_id, item]));
+    for (const queue of splitWriters.current.values()) {
+      if (!queue.queued) continue;
+      const origin = byTab.get(queue.queued.tabId);
+      if (!origin || layoutTopology(origin) !== queue.queued.topology) queue.queued = null;
+    }
     setPendingSplits((prev) => {
       if (prev.length === 0) return prev;
       const next = prev.filter((entry) => {
-        if (entry.topology !== topology) return false;
-        const live = layout.splits.find((split) => split.id === entry.splitId);
+        const origin = byTab.get(entry.tabId);
+        if (!origin || layoutTopology(origin) !== entry.topology) return false;
+        const live = origin.splits.find((split) => split.id === entry.splitId);
         if (!live) return false;
         const matchesCommitted = Math.abs(live.ratio - entry.ratio) < 1e-3;
         if (matchesCommitted && (entry.resolved || entry.ignoredRatios.length === 0)) return false;
@@ -249,7 +260,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
       });
       return next.length === prev.length ? prev : next;
     });
-  }, [layout, topology]);
+  }, [snapshot?.layouts]);
   const draggingSplit = activePreview !== null;
   useEffect(() => {
     if (!draggingSplit) return;
@@ -452,7 +463,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
 
   const pendingLayout = layout
     ? pendingSplits.reduce((projected, entry) => {
-        if (entry.topology !== topology) return projected;
+        if (entry.tabId !== layout.tab_id || entry.topology !== topology) return projected;
         if (activePreview && activePreview.topology === topology && activePreview.splitId === entry.splitId) return projected;
         return previewSplitLayout(projected, entry.splitId, entry.ratio);
       }, layout)
@@ -466,8 +477,8 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     const existing = splitWriters.current.get(key);
     const ignoredRatios = existing ? [...existing.sentRatios] : [];
     setPendingSplits((prev) => [
-      ...prev.filter((entry) => entry.splitId !== task.splitId),
-      { owner: task.owner, splitId: task.splitId, ratio: task.ratio, topology: task.topology, resolved: false, baseAfterResolve: null, ignoredRatios },
+      ...prev.filter((entry) => !(entry.tabId === task.tabId && entry.splitId === task.splitId)),
+      { owner: task.owner, tabId: task.tabId, splitId: task.splitId, ratio: task.ratio, topology: task.topology, resolved: false, baseAfterResolve: null, ignoredRatios },
     ]);
     if (existing?.inFlight) {
       existing.queued = task;
@@ -481,7 +492,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
       void api.setSplitRatio(nextTask.tabId, nextTask.path, nextTask.ratio).then(() => {
         if (!alive.current) return;
         const queued = queue.queued;
-        if (queued && latest.current.topology === queued.topology) {
+        if (queued && tabTopology(queued.tabId) === queued.topology) {
           queue.queued = null;
           runNext(queued);
           return;
@@ -489,7 +500,9 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
         queue.queued = null;
         queue.inFlight = false;
         splitWriters.current.delete(key);
-        const liveRatio = latestLayout.current?.splits.find((split) => split.id === nextTask.splitId)?.ratio ?? null;
+        const liveRatio = latestLayouts.current
+          .find((item) => item.tab_id === nextTask.tabId)
+          ?.splits.find((split) => split.id === nextTask.splitId)?.ratio ?? null;
         setPendingSplits((prev) => prev.flatMap((entry) => {
           if (entry.owner !== nextTask.owner) return [entry];
           if (liveRatio !== null && Math.abs(liveRatio - entry.ratio) < 1e-3) return [];
@@ -499,7 +512,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
       }).catch((reason) => {
         if (!alive.current) return;
         const queued = queue.queued;
-        if (queued && latest.current.topology === queued.topology) {
+        if (queued && tabTopology(queued.tabId) === queued.topology) {
           queue.queued = null;
           runNext(queued);
           return;
@@ -508,7 +521,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
         queue.inFlight = false;
         splitWriters.current.delete(key);
         setPendingSplits((prev) => prev.filter((entry) => entry.owner !== nextTask.owner));
-        fail(reason);
+        if (latest.current.tabId === nextTask.tabId) fail(reason);
       });
     };
     runNext(task);
@@ -689,9 +702,18 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
         onLostPointerCapture={(event) => { if (drag.current && drag.current.pointerId === event.pointerId && !drag.current.done) cancelDrag(); }}
         onKeyDown={(event) => {
           const step = event.key === (vertical ? "ArrowLeft" : "ArrowUp") ? -0.05 : event.key === (vertical ? "ArrowRight" : "ArrowDown") ? 0.05 : 0;
-          if (!step) return;
+          if (!step || drag.current !== null) return;
           event.preventDefault(); event.stopPropagation();
-          run(() => api.setSplitRatio(activeLayout.tab_id, path, Math.max(0.1, Math.min(0.9, item.ratio + step))));
+          const nextRatio = Math.max(0.1, Math.min(0.9, item.ratio + step));
+          if (Math.abs(nextRatio - item.ratio) < 1e-4) return;
+          enqueueSplitWrite({
+            owner: ++dragSeq.current,
+            tabId: activeLayout.tab_id,
+            splitId: item.id,
+            path,
+            ratio: nextRatio,
+            topology,
+          });
         }} />;
     })}
     {error && <div className="pane-canvas-error" role="alert">{error.message}{error.detail !== null && <><br /><code>{error.detail}</code></>}<button className="icon-button" aria-label={t("Dismiss")} onClick={() => setError(null)}><X /></button></div>}
