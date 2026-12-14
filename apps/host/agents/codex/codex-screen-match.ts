@@ -237,18 +237,34 @@ export function beforeCodexTip(lines: readonly string[], end: number): number {
   return end;
 }
 
+/** The tip's row above a turn footer, below which only its wrapped rows, blank rows and hooks' messages come; -1 for none. */
+function tipAbove(lines: readonly string[], footer: number): number {
+  for (let at = footer - 1; ;) {
+    while (at >= 0 && lines[at]!.trim() === "") at--;
+    if (at < 0) return -1;
+    let top = at;
+    while (top > 0 && lines[top - 1]!.trim() !== "") top--;
+    const tip = beforeCodexTip(lines, at + 1);
+    if (tip <= at) return tip;
+    if (!HOOK_ROW.test(lines[top]!)) return -1;
+    at = top - 1;
+  }
+}
+
 /**
- * Whether a hook row sits in the last reply above the tip under it. Codex draws a hook's message below the reply, so
- * there it is quoted text, and the reply read without hook rows is not what was said.
+ * Whether a hook row sits in the last turn above the tip under it: in the reply, or in the prompt and the rows it wraps
+ * onto. Codex draws a hook's message below the reply, so there it is quoted text, and the turn read without hook rows is
+ * not what was asked and said.
  */
 export function hookAboveTip(screen: string): boolean {
   const lines = footedView(screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v"))), { keepHooks: true }).split("\n").map((line) => line.replace(/\r$/, ""));
   const footer = idleTurnFooter(lines);
-  if (footer === null) return false;
-  let at = footer - 1;
-  while (at >= 0 && /^(?:\s|$)/.test(lines[at]!) && !/^ {2}└ Tip: \S/.test(lines[at]!)) at--;
-  if (at < 0 || !/^ {2}└ Tip: \S/.test(lines[at]!)) return false;
+  let at = footer === null ? -1 : tipAbove(lines, footer);
+  if (at < 0) return false;
   while (--at >= 0 && /^(?:\s|$)/.test(lines[at]!)) if (HOOK_ROW.test(lines[at]!)) return true;
+  while (at >= 0 && !/^[›»]/.test(lines[at]!) && !CODEX_TURN_FOOTER.test(lines[at]!)) at--;
+  if (at < 0 || !/^[›»]/.test(lines[at]!)) return false;
+  while (++at < lines.length && /^(?:\s|$)/.test(lines[at]!)) if (HOOK_ROW.test(lines[at]!)) return true;
   return false;
 }
 
@@ -259,7 +275,7 @@ export function hasCodexTip(screen: string): boolean {
   return [footedView(view), footedView(view, { keepHooks: true })].some((shown) => {
     const lines = shown.split("\n").map((line) => line.replace(/\r$/, ""));
     const footer = idleTurnFooter(lines);
-    return footer !== null && beforeCodexTip(lines, footer - 1) < footer - 1;
+    return footer !== null && tipAbove(lines, footer) >= 0;
   });
 }
 
