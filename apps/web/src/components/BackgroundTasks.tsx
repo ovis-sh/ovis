@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Fragment, useCallback, useContext, useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, CircleX, Layers, ListChecks, Workflow, type LucideProps } from "lucide-react";
 
 import "./BackgroundTasks.css";
@@ -14,6 +14,7 @@ import { useT } from "../lib/i18n.ts";
 import { useLiveElapsedRef } from "../lib/liveClock.ts";
 import { useVisibleAnimation } from "../lib/visibleAnimation.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
+import { PaneShownContext } from "../lib/paneSubmitContext.ts";
 import type { AgentStatus, OmoRun, OmoRunNode, OmoTask, PlanStep, PlanSummary } from "../../../../packages/protocol/protocol.ts";
 
 const POLL_MS = 3000;
@@ -54,11 +55,13 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
   const { fetchPaneOmoActivity, fetchPanePlan } = useMachineApi();
   const machineId = useMachineId();
   const [open, setOpen] = useState(false);
+  const paneShown = useContext(PaneShownContext);
   const [detail, setDetail] = useState<OmoTask | null>(null);
   const detailUp = useRef(false);
   detailUp.current = detail !== null;
   const closeDetail = useCallback(() => setDetail(null), []);
-  usePhoneSheetBack(() => setOpen(false), open && detail === null);
+  usePhoneSheetBack(() => setOpen(false), open && paneShown && detail === null);
+  useEffect(() => { if (!paneShown) setOpen(false); }, [paneShown]);
   useEffect(() => { if (!open) setDetail(null); }, [open]);
   useEffect(() => { setDetail(null); }, [paneId, machineId]);
   const [seen, setSeen] = useState(count > 0 || backgroundWait);
@@ -254,11 +257,11 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
       </span>
     </li>;
   };
-  const surfaceAnchor = open ? root.current?.closest<HTMLElement>(".composer-surface") ?? null : null;
+  const surfaceAnchor = open && paneShown ? root.current?.closest<HTMLElement>(".composer-surface") ?? null : null;
   const hasActiveList = goingRuns.length > 0 || running.length > 0;
   return <span className="bg-tasks" ref={root}>
     <UiPopover
-      open={open}
+      open={open && paneShown}
       onOpenChange={(nextOpen, details) => {
         if (!nextOpen && (detailUp.current || document.querySelector('[aria-modal="true"], dialog:modal') !== null)) {
           details.allowPropagation();

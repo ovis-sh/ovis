@@ -32,6 +32,7 @@ import { useT } from "../lib/i18n.ts";
 import { useEdgeFades } from "../lib/useEdgeFades.ts";
 import { localPageAddress, panelUrl } from "../lib/webPanel.ts";
 import { paneCovered } from "../lib/panePresentation.ts";
+import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { Button } from "./ui/Button.tsx";
 import { cn } from "./ui/cn.ts";
@@ -220,6 +221,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
   const surface = useRef<HTMLDivElement>(null);
   const [overDialog, setOverDialog] = useState(false);
   useLayoutEffect(() => { if (open) setOverDialog(modalOpenBesides(surface.current)); }, [open]);
+  usePhoneSheetBack(() => { if (running !== null) return false; onClose(); }, open);
   const resultsRef = useRef<HTMLDivElement>(null);
   const [rowFocusRequest, setRowFocusRequest] = useState(0);
   const focusedRow = useRef<HTMLElement | null>(null);
@@ -515,7 +517,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
 
   if (!open) {
     return (
-      <UiDialog open={false} onClose={onClose} zIndex="var(--z-palette)" finalFocus={() => !navigated.current}>
+      <UiDialog open={false} onClose={onClose} manageBack={false} zIndex="var(--z-palette)" finalFocus={() => !navigated.current}>
         {null}
       </UiDialog>
     );
@@ -688,7 +690,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
     <UiDialog
       open={open}
       onClose={onClose}
-      busy={running !== null}
+      manageBack={false}
       zIndex="var(--z-palette)"
       surfaceRef={surface}
       initialFocus={inputRef}
@@ -700,6 +702,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
       scrimClassName={PALETTE_SCRIM_CLASS}
       className={PALETTE_DIALOG_CLASS}
     >
+      <div className="contents" data-sheet-stroke={running !== null ? "own" : undefined}>
       {!watching && machines.filter((machine) => machineOnline(machine)).map((machine) => <MachineContext.Provider key={machine.id} value={machine.id}><PaletteBranchReader machine={machine} onChange={onInventory} /></MachineContext.Provider>)}
       <div className="palette-search flex flex-none items-center gap-2 p-3 bg-panel border-b border-border [@media(max-width:640px)]:sticky [@media(max-width:640px)]:top-0 [@media(max-width:640px)]:z-[var(--z-popover)] [@media(max-width:640px)]:pt-4">
         <input ref={inputRef} className="input flex-auto min-w-0 [@media(pointer:coarse)]:h-[var(--touch-target)] [@media(pointer:coarse)]:min-h-[var(--touch-target)]" type="search" value={query} placeholder={t("Search panes and actions…")} aria-label={t("Search panes and actions")} aria-controls="palette-results" aria-activedescendant={itemCount ? `palette-item-${activeIndex}` : undefined} onKeyDown={onInputKeyDown} onChange={(event) => { setQuery(event.target.value); setSelection(NO_SELECTION); }} />
@@ -825,6 +828,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
           <span className="palette-footer-key inline-flex items-center gap-1"><kbd className="kbd">/</kbd>{t("Search")}</span>
         </div>
       </footer>
+      </div>
     </UiDialog>
   );
 }

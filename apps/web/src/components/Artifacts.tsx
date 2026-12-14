@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { AppWindow, ExternalLink as ExternalLinkIcon } from "lucide-react";
 
 import "./BackgroundTasks.css";
@@ -10,6 +10,7 @@ import { useLocale, useT } from "../lib/i18n.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useSettings } from "../lib/settings.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
+import { PaneShownContext } from "../lib/paneSubmitContext.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
 import type { AgentStatus, ClaudeArtifact } from "../../../../packages/protocol/protocol.ts";
 
@@ -52,19 +53,21 @@ function ArtifactsChip({ paneId, status }: { paneId: string; status: AgentStatus
   const locale = useLocale();
   const machineId = useMachineId();
   const [open, setOpen] = useState(false);
+  const paneShown = useContext(PaneShownContext);
   const artifacts = usePaneArtifacts(paneId, `${status ?? ""}:${open}`);
   const root = useRef<HTMLSpanElement>(null);
   const id = useId();
-  usePhoneSheetBack(() => setOpen(false), open);
+  usePhoneSheetBack(() => setOpen(false), open && paneShown);
+  useEffect(() => { if (!paneShown) setOpen(false); }, [paneShown]);
   useEffect(() => { setOpen(false); }, [paneId, machineId]);
 
   if (artifacts.length === 0) return null;
   const name = t(artifacts.length === 1 ? "{n} artifact" : "{n} artifacts", { n: artifacts.length });
   const now = Date.now();
-  const surfaceAnchor = open ? root.current?.closest<HTMLElement>(".composer-surface") ?? null : null;
+  const surfaceAnchor = open && paneShown ? root.current?.closest<HTMLElement>(".composer-surface") ?? null : null;
   return <span className="bg-tasks" ref={root}>
     <UiPopover
-      open={open}
+      open={open && paneShown}
       onOpenChange={(nextOpen, details) => {
         if (!nextOpen && document.querySelector('[aria-modal="true"], dialog:modal') !== null) {
           details.allowPropagation();

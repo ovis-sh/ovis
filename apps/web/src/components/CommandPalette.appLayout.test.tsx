@@ -208,4 +208,57 @@ describe("the command palette on a PC the Herdr app lays out", () => {
     expect(listed).toContain("Rename tab");
     for (const row of LAYOUT_ROWS.filter((row) => row !== "Rename tab")) expect(listed).not.toContain(row);
   });
+
+  it("allows Escape dismissal while a plugin action is running and ignores its late result after closing", async () => {
+    let finishRun!: (response: Response) => void;
+    const runPromise = new Promise<Response>((resolve) => { finishRun = resolve; });
+    const fetched = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/api/plugins/actions")) {
+        return Response.json({
+          plugins: [{
+            plugin_id: "demo",
+            name: "Demo",
+            enabled: true,
+            actions: [{ action_id: "slow", title: "Slow plugin action", contexts: ["global"], description: null }],
+          }],
+        });
+      }
+      if (url.includes("/api/plugin/action")) return runPromise;
+      return Response.json({ error: { code: "not_a_repository", message: "not a repository" } }, { status: 400 });
+    }, globalThis.fetch));
+
+    const selected: string[] = [];
+    let closed = 0;
+    const paletteActions = actionsOf(TUI, { selectPane: (paneId: string) => { selected.push(paneId); } });
+    const renderPalette = (open: boolean) => page.render(createElement(SettingsProvider, null, createElement(AppLayoutContext.Provider, { value: TUI },
+      createElement(CommandPalette, { open, initialQuery: ">slow plugin", onClose: () => { closed += 1; }, machines, onSelect: () => {}, snapshot, online: true, selectedPaneId: "p1", view: "chat", actions: paletteActions }))));
+
+    try {
+      await renderPalette(true);
+      for (let i = 0; i < 6 && !document.querySelector(".palette-plugin-action"); i += 1) {
+        await act(async () => { await Promise.resolve(); });
+      }
+      const pluginBtn = oneInDoc<HTMLButtonElement>(".palette-plugin-action");
+      await act(async () => { pluginBtn.click(); });
+      expect(pluginBtn.classList.contains("is-running")).toBe(true);
+
+      // Escape must still dismiss while the plugin action is running
+      await act(async () => {
+        pluginBtn.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
+      });
+      expect(closed).toBe(1);
+
+      // Close the palette, then resolve the in-flight plugin run with an opened pane: it must not navigate
+      await renderPalette(false);
+      await act(async () => {
+        finishRun(Response.json({ status: "completed", exit_code: 0, output: null, opened_pane_id: "p2" }));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(selected).toEqual([]);
+    } finally {
+      fetched.mockRestore();
+    }
+  });
 });

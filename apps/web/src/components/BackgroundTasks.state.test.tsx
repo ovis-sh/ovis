@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import { act } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
+import { PaneShownContext } from "../lib/paneSubmitContext.ts";
 import { SettingsProvider } from "../lib/settings.ts";
+import { Artifacts } from "./Artifacts.tsx";
 import { BackgroundTasks } from "./BackgroundTasks.tsx";
 
 let page: Page;
@@ -127,6 +129,56 @@ it("opens BackgroundTasks popover via UiPopover, nests BackgroundAgentDetail UiD
     await act(async () => {
       document.querySelector(".bg-tasks-menu")!.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
     });
+    expect(document.querySelector(".bg-tasks-menu")).toBeNull();
+  } finally {
+    fetched.mockRestore();
+  }
+});
+
+it("closes BackgroundTasks and Artifacts popovers when PaneShownContext becomes false", async () => {
+  page.window.localStorage.setItem("ovis:composer-artifacts", "true");
+  const fetched = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("artifacts")) {
+        return Response.json({
+          artifacts: [{ url: "https://example.test/report", title: "Build report", at: new Date().toISOString() }],
+        });
+      }
+      return Response.json({ tasks: [], runs: [], more_running: 0, server_time: new Date().toISOString() });
+    }, globalThis.fetch),
+  );
+
+  const renderPair = (shown: boolean) => page.render(
+    <SettingsProvider>
+      <PaneShownContext.Provider value={shown}>
+        <BackgroundTasks paneId="p1" count={1} omo={false} agentStatus="working" />
+        <Artifacts paneId="p1" status="idle" />
+      </PaneShownContext.Provider>
+    </SettingsProvider>,
+  );
+
+  try {
+    await renderPair(true);
+    for (let i = 0; i < 6 && document.querySelectorAll(".bg-tasks-toggle").length < 2; i += 1) {
+      await act(async () => { await Promise.resolve(); });
+    }
+    const [tasksToggle, artifactsToggle] = [...document.querySelectorAll<HTMLButtonElement>(".bg-tasks-toggle")];
+    expect(tasksToggle).toBeDefined();
+    expect(artifactsToggle).toBeDefined();
+
+    // Open BackgroundTasks popover, then hide the pane -> portaled popover must close immediately
+    await act(async () => { tasksToggle!.click(); });
+    expect(document.querySelector(".bg-tasks-menu")).not.toBeNull();
+    await renderPair(false);
+    expect(document.querySelector(".bg-tasks-menu")).toBeNull();
+
+    // Show pane again, open Artifacts popover, then hide the pane -> portaled popover must close immediately
+    await renderPair(true);
+    const artifactsBtn = [...document.querySelectorAll<HTMLButtonElement>(".bg-tasks-toggle")][1]!;
+    await act(async () => { artifactsBtn.click(); });
+    expect(document.querySelector(".bg-tasks-menu")).not.toBeNull();
+    await renderPair(false);
     expect(document.querySelector(".bg-tasks-menu")).toBeNull();
   } finally {
     fetched.mockRestore();
