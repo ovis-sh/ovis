@@ -1,5 +1,5 @@
 /** A finished Codex answer shown above its turn footer, and which conversation's last turn it is. */
-import { normalizeDisplay, markedDisplay, codexScreenParts, answerAnchor, CODEX_TURN_FOOTER, endsInTurnFooter, alnum, collapsed, completedRowsMatch, completedAnswerMatches, beforeCodexTip, idleTurnFooter, footedAnswer, withoutFences, withoutParens, bareLetters, endedOn, lastTurnOf, finishedOf, askedOf, unfinishedOf, toldOf, underWay, saidBy, saidInLead, askedAsShown, footedView, turnless, wordsEnding, type FootedTurn, cutAtLinkTargets } from "./codex-screen-match.ts";
+import { normalizeDisplay, markedDisplay, codexScreenParts, answerAnchor, CODEX_TURN_FOOTER, endsInTurnFooter, alnum, completedRowsMatch, completedAnswerMatches, idleTurnFooter, footedAnswer, withoutFences, withoutParens, bareLetters, endedOn, lastTurnOf, finishedOf, askedOf, unfinishedOf, toldOf, underWay, saidBy, saidInLead, askedAsShown, footedView, turnless, wordsEnding, type FootedTurn, cutAtLinkTargets } from "./codex-screen-match.ts";
 
 // Codex 0.174 can open a Markdown document from its label. On a finished turn with its prompt in
 // view, compare the full rendering with the paths shown, then with those document targets hidden.
@@ -8,17 +8,6 @@ export function footedAnswerMatches(answer: string, screen: string): boolean {
   const labels = new Set(cutAtLinkTargets(answer).map(({ target }) => target.replace(/^<(.*)>$/u, "$1"))
     .filter((path) => /^(?:\/(?!\/)|[A-Za-z]:[\\/])[^?#\x00-\x1f\x7f]*\.(?:md|markdown)$/iu.test(path) && Buffer.byteLength(path) <= 4096));
   return labels.size > 0 && completedAnswerMatches(answer, screen, labels);
-}
-
-/**
- * Whether a conversation's last finished answer is all of the answer a screen shows footed, in one of its readings, not a
- * part of it (with its code fences too, which Codex does not draw).
- */
-export function endedOnFooted(screen: string, candidate: { path: string; text: string }): boolean {
-  const footed = footedAnswer(screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v"))));
-  const last = lastTurnOf(candidate);
-  return footed !== null && last !== null && footed.texts.some((text) => collapsed(last.answer) === collapsed(text) || footedAnswerMatches(last.answer, text)
-    || completedRowsMatch(withoutFences(last.answer), text));
 }
 
 /**
@@ -35,8 +24,7 @@ export function footedTailTranscript(screen: string, candidates: { path: string;
   if (footer === null) return null;
   let above = footer - 1;
   while (above >= 0 && !CODEX_TURN_FOOTER.test(lines[above]!)) above--;
-  const tipAt = beforeCodexTip(lines, footer - 1);
-  const parts = codexScreenParts(lines.slice(above + 1, tipAt).join("\n"));
+  const parts = codexScreenParts(lines.slice(above + 1, footer - 1).join("\n"));
   const block = parts.at(-1);
   if (block === undefined || block.prompt || block.tool) return null;
   const rows = block.text.split("\n");
@@ -45,13 +33,11 @@ export function footedTailTranscript(screen: string, candidates: { path: string;
   const whole = start >= 0;
   if (whole ? !rows[start]!.startsWith("• ") : header >= 0 || above >= 0 || parts.length !== 1) return null;
   const drawn = whole ? rows.slice(start).join("\n").slice(2) : block.text;
-  const readings = [drawn];
-  if (tipAt < footer - 1) readings.push([drawn, ...lines.slice(tipAt, footer - 1)].join("\n"));
-  const shown = readings.map(markedDisplay);
-  const letters = normalizeDisplay(shown[0]!);
+  const shown = markedDisplay(drawn);
+  const letters = normalizeDisplay(shown);
   if (letters.length < 64 || new Set(letters).size < 12) return null;
   if (candidates.some((candidate) => finishedOf(candidate).some(endsInTurnFooter))) return null;
-  const fits = (answer: string) => { const recorded = markedDisplay(withoutFences(answer)); return shown.some((text) => whole ? recorded === text : recorded.endsWith(text)); };
+  const fits = (answer: string) => { const recorded = markedDisplay(withoutFences(answer)); return whole ? recorded === shown : recorded.endsWith(shown); };
   const found = candidates.filter((candidate) => { const answer = endedOn(candidate); return answer !== null && fits(answer); });
   const own = found[0];
   if (found.length !== 1 || own === undefined || !owners.has(own.path)) return null;
@@ -61,10 +47,14 @@ export function footedTailTranscript(screen: string, candidates: { path: string;
     if (turn === null || turn.path !== own.path || !askedAsShown(turn.asked, footed.rows) || turn.askedElsewhere(true)) return null;
   }
   if (candidates.some((candidate) => underWay(candidate, wholeRead))) return null;
-  // Both readings compete above, but the stock tip alone can occur in an unrelated prompt.
   const anchor = letters.slice(-160);
   const bare = bareLetters(drawn).slice(-160);
   if (bare.length < 48) return null;
+  // Where no prompt on screen tells whose turn this is, a read that holds every word of the end shown counts too:
+  // the pane's own answer may be drawn with no stretch of its record left (saidAnywhere), and another
+  // conversation that ended on the text as drawn would be the only one that fits
+  // (its letters alone, outside parentheses, as `bare` is read: a list Codex numbers itself shows figures its record
+  // does not hold, and what Codex draws in parentheses after a link may be in no record, a "mailto:")
   const words = footed === null ? wordsEnding(withoutParens(drawn), anchor.length, /[^\p{L}]+/u) : null;
   if (candidates.some((candidate) => candidate.path !== own.path && saidBy(candidate, anchor, bare, words))) return null;
   return leads().some((lead) => lead.path !== own.path && saidInLead(lead.text, anchor, bare, words)) ? null : own.path;
@@ -73,17 +63,18 @@ export function footedTailTranscript(screen: string, candidates: { path: string;
 export function footedShortTranscript(screen: string, candidates: { path: string; text: string }[], owners: ReadonlySet<string>, whole: (path: string) => boolean = () => false): string | null {
   const footed = footedAnswer(footedView(screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v")))));
   if (footed === null) return null;
+  const shown = alnum(footed.text);
+  if (shown === "" || footed.prompts.length === 0) return null;
   const weighed = candidates.filter((candidate) => !(turnless(candidate) && whole(candidate.path)));
   const turn = footedTurnOwner(footed, weighed, [], owners);
   if (turn === null || answerAnchor(turn.answer) !== null) return null;
-  const shown = footed.texts.map(alnum);
-  if (!askedAsShown(turn.asked, footed.rows) || !footed.texts.some((text, at) => shown[at] !== "" && completedRowsMatch(turn.answer, text))) return null;
+  if (!askedAsShown(turn.asked, footed.rows) || !completedRowsMatch(turn.answer, footed.text)) return null;
   if (turn.askedElsewhere(true)) return null;
-  return weighed.some((candidate) => candidate.path !== turn.path && finishedOf(candidate).some((answer) => shown.includes(alnum(answer)))) ? null : turn.path;
+  return weighed.some((candidate) => candidate.path !== turn.path && finishedOf(candidate).some((answer) => alnum(answer) === shown)) ? null : turn.path;
 }
 
-export function footedTurnOwner(footed: { texts: readonly string[]; prompts: readonly string[] }, candidates: { path: string; text: string }[], displays: readonly string[], footerOwners: ReadonlySet<string> | null,
-  fits: (answer: string) => boolean = (answer) => footed.texts.some((text) => alnum(answer) === alnum(text) || (answer.includes("](") && footedAnswerMatches(answer, text)))): FootedTurn | null {
+export function footedTurnOwner(footed: { text: string; prompts: readonly string[] }, candidates: { path: string; text: string }[], displays: readonly string[], footerOwners: ReadonlySet<string> | null,
+  fits: (answer: string) => boolean = (answer) => alnum(answer) === alnum(footed.text) || (answer.includes("](") && footedAnswerMatches(answer, footed.text))): FootedTurn | null {
   if (candidates.some((candidate) => toldOf(candidate).footerEnded || finishedOf(candidate).some(endsInTurnFooter))) return null;
   const readings = footed.prompts.map(alnum);
   if (readings.length === 0) return null;
@@ -104,7 +95,7 @@ export function footedTurnOwner(footed: { texts: readonly string[]; prompts: rea
     if (prompts.length === 0 && users.length === 0) return unread || unfinishedOf(candidate) && [lastAnswer].some((answer) => {
       if (answer === undefined) return false;
       const found = answerAnchor(answer);
-      return found === null || displays.some((display) => display.includes(found.anchor)) || footed.texts.some((text) => footedAnswerMatches(answer, text));
+      return found === null || displays.some((display) => display.includes(found.anchor)) || footedAnswerMatches(answer, footed.text);
     });
     if (last !== null && prompts.at(-1) === last.asked) return users.length > 0 && endsAsShown(users.join(""));
     return prompts.some((asked) => endsAsShown(alnum(asked))) || users.some((_, at) => endsAsShown(users.slice(0, at + 1).join("")));

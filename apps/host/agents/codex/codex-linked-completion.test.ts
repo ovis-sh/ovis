@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { footedShortTranscript, footedTailTranscript } from "./codex-footed.ts";
+import { tipStripped, type Candidate } from "./codex-screen-match.ts";
 import { matchCodexTranscript } from "./codex.ts";
 
 const prompt = "Start the local development server.";
@@ -35,51 +36,63 @@ test("matches a complete linked reply with a native background-terminal notice",
 const tip = "  └ Tip: When voice is available, use /voice to start or stop a voice conversation.";
 const withTip = (reply: string) => screen.replace(/• The local[\s\S]*?to sign in\./, `• ${reply}\n${tip}`);
 
+// As the callers read a screen above a Codex tip: as read, and without the tip only where that binds none
+const readAsCallers = <Rest extends unknown[]>(match: (screen: string, candidates: Candidate[], ...rest: Rest) => string | null) =>
+  (screen: string, candidates: Candidate[], ...rest: Rest): string | null => {
+    const found = match(screen, candidates, ...rest);
+    const tipless = found === null ? tipStripped(screen, candidates) : null;
+    return found ?? (tipless === null ? null : match(tipless, candidates, ...rest));
+  };
+const matchRead = readAsCallers(matchCodexTranscript), shortRead = readAsCallers(footedShortTranscript), tailRead = readAsCallers(footedTailTranscript);
+
 test("a long reply and a literal voice tip compete for the same turn (#5564)", () => {
   const reply = "The ridge survey followed the old trail across the northern slopes, where the team counted eleven cairns.";
   const plain = candidate("own", reply);
   const literal = candidate("other", `${reply}\n${tip.trim()}`);
-  expect(matchCodexTranscript(withTip(reply), [plain])).toBe("own");
-  expect(matchCodexTranscript(withTip(reply), [literal])).toBe("other");
-  expect(matchCodexTranscript(withTip(reply), [plain, literal])).toBeNull();
-  expect(matchCodexTranscript(withTip(reply), [plain, candidate("other", "A different result.")])).toBe("own");
+  expect(matchRead(withTip(reply), [plain])).toBe("own");
+  expect(matchRead(withTip(reply), [literal])).toBe("other");
+  // the reply anchors the plain one, as on origin/main: the literal one's quoted tip is not part of the answer drawn
+  expect(matchRead(withTip(reply), [plain, literal])).toBe("own");
+  expect(matchRead(withTip(reply), [plain, candidate("other", "A different result.")])).toBe("own");
 });
 
 test("a voice tip cannot supply the only letters of a short reply (#5564)", () => {
   const punctuation = candidate("own", "...");
   const owners = new Set(["own"]);
-  expect(footedShortTranscript(withTip("...").replace(`\n${tip}`, ""), [punctuation], owners)).toBeNull();
-  expect(footedShortTranscript(withTip("..."), [punctuation], owners)).toBeNull();
+  expect(shortRead(withTip("...").replace(`\n${tip}`, ""), [punctuation], owners)).toBeNull();
+  expect(shortRead(withTip("..."), [punctuation], owners)).toBeNull();
 });
 
 test("reads the finished reply above the Codex voice tip (#5564)", () => {
   const tipped = screen.replace("to sign in.", `to sign in.\n${tip}`);
   const own = candidate("own");
   const owners = new Set(["own"]);
-  expect(matchCodexTranscript(tipped, [own])).toBe("own");
-  expect(matchCodexTranscript(tipped.replace("start or stop", "start or\n    stop"), [own])).toBe("own");
-  expect(matchCodexTranscript(tipped, [own, candidate("other")])).toBeNull();
-  expect(matchCodexTranscript(tipped.replace("stop a voice", "record a voice"), [own])).toBe("own");
-  expect(matchCodexTranscript(tipped.replace("to sign in.", "to sign out."), [own])).toBeNull();
+  expect(matchRead(tipped, [own])).toBe("own");
+  expect(matchRead(tipped.replace("start or stop", "start or\n    stop"), [own])).toBe("own");
+  expect(matchRead(tipped, [own, candidate("other")])).toBeNull();
+  expect(matchRead(tipped.replace("stop a voice", "record a voice"), [own])).toBe("own");
+  expect(matchRead(tipped.replace("to sign in.", "to sign out."), [own])).toBeNull();
 
   const short = candidate("own", "OK");
   const brief = tipped.replace(/• The local[\s\S]*?to sign in\./, "• OK");
-  expect(footedShortTranscript(brief, [short], owners)).toBe("own");
+  expect(shortRead(brief, [short], owners)).toBe("own");
   const quoted = candidate("other", `OK\n${tip.trim()}`);
-  expect(footedShortTranscript(brief, [short, quoted], owners)).toBeNull();
-  expect(matchCodexTranscript(brief, [quoted])).toBe("other");
-  expect(matchCodexTranscript(brief, [short, quoted])).toBeNull();
+  expect(shortRead(brief, [short, quoted], owners)).toBeNull();
+  expect(matchRead(brief, [quoted])).toBe("other");
+  expect(matchRead(brief, [short, quoted])).toBeNull();
 
   const tail = "The ridge survey followed the old trail across the northern slopes, where the team counted eleven cairns.";
   const clipped = brief.slice(brief.indexOf("• OK")).replace("• OK", `  ${tail}`);
   const long = candidate("own", `First the team met at the bridge. ${tail}`);
-  expect(footedTailTranscript(clipped, [long], owners)).toBe("own");
+  expect(tailRead(clipped, [long], owners)).toBe("own");
   const literal = candidate("own", `The survey started at dawn. ${tail}\n${tip.trim()}`);
-  expect(footedTailTranscript(clipped, [literal], owners)).toBe("own");
-  expect(matchCodexTranscript(clipped, [literal, candidate("other", tail)])).toBeNull();
-  expect(footedTailTranscript(clipped, [literal, candidate("other", tail)], owners)).toBeNull();
-  expect(footedTailTranscript(clipped, [long, candidate("other", tail)], owners)).toBeNull();
-  expect(footedTailTranscript(clipped, [long, candidate("other", `${tail}\n${tip.trim()}`)], owners)).toBeNull();
+  // read as on origin/main: a clipped reply ending in a quoted tip is not stripped of it, and binds nothing
+  expect(tailRead(clipped, [literal], owners)).toBeNull();
+  // as on origin/main, the clipped text anchors the one that ended on it
+  expect(matchRead(clipped, [literal, candidate("other", tail)])).toBe("other");
+  expect(tailRead(clipped, [literal, candidate("other", tail)], owners)).toBeNull();
+  expect(tailRead(clipped, [long, candidate("other", tail)], owners)).toBeNull();
+  expect(tailRead(clipped, [long, candidate("other", `${tail}\n${tip.trim()}`)], owners)).toBeNull();
 });
 
 // Tips Codex 0.177.4 draws under a finished answer, as its binary holds them (code drawn plain, a key as the TUI
@@ -111,12 +124,12 @@ test("reads the finished reply above any Codex tip, on one row or wrapped, and l
   const owners = new Set(["own"]);
   for (const text of codexTips) for (const width of [160, 48]) {
     const tipped = screen.replace("to sign in.", `to sign in.\n${tipRows(text, width)}`);
-    expect(matchCodexTranscript(tipped, [candidate("own")])).toBe("own");
-    expect(matchCodexTranscript(tipped, [candidate("own"), candidate("other", `${answer}\n└ Tip: ${text}`)])).toBeNull();
-    expect(matchCodexTranscript(withTip(reply).replace(tip, tipRows(text, width)), [candidate("own", reply)])).toBe("own");
-    expect(matchCodexTranscript(withTip(reply).replace(tip, tipRows(text, width)), [candidate("own", reply), candidate("other", `${reply}\n└ Tip: ${text}`)])).toBeNull();
-    expect(footedShortTranscript(withTip("OK").replace(tip, tipRows(text, width)), [candidate("own", "OK")], owners)).toBe("own");
-    expect(footedShortTranscript(withTip("OK").replace(tip, tipRows(text, width)), [candidate("own", "OK"), candidate("other", `OK\n└ Tip: ${text}`)], owners)).toBeNull();
+    expect(matchRead(tipped, [candidate("own")])).toBe("own");
+    expect(matchRead(tipped, [candidate("own"), candidate("other", `${answer}\n└ Tip: ${text}`)])).toBeNull();
+    expect(matchRead(withTip(reply).replace(tip, tipRows(text, width)), [candidate("own", reply)])).toBe("own");
+    expect(matchRead(withTip(reply).replace(tip, tipRows(text, width)), [candidate("own", reply), candidate("other", `${reply}\n└ Tip: ${text}`)])).toBe("own");
+    expect(shortRead(withTip("OK").replace(tip, tipRows(text, width)), [candidate("own", "OK")], owners)).toBe("own");
+    expect(shortRead(withTip("OK").replace(tip, tipRows(text, width)), [candidate("own", "OK"), candidate("other", `OK\n└ Tip: ${text}`)], owners)).toBeNull();
   }
 });
 

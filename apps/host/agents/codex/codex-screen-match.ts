@@ -229,57 +229,45 @@ export function idleTurnFooter(lines: readonly string[], allowComposer = false):
   return index < 2 || lines[index - 1]!.trim() !== "" || lines[index - 2]!.trim() === "" ? null : index;
 }
 
-// Codex 0.174 on draws one of its rotating tips right below the last answer row (#5564): "  └ Tip: " and the
-// indented rows it wraps onto. Its text changes from turn to turn and with the key bindings, so only that shape
-// tells it. Compare only at a verified turn footer: an indented tree row elsewhere can be tool output.
-export function beforeCodexTip(lines: readonly string[], end: number): number {
-  for (let at = end - 1; at >= 0 && /^ {2,}\S/.test(lines[at]!); at--) if (/^ {2}└ Tip: \S/.test(lines[at]!)) return at;
-  return end;
-}
-
-/** The tip's row above a turn footer, below which only its wrapped rows, blank rows and hooks' messages come; -1 for none. */
-function tipAbove(lines: readonly string[], footer: number): number {
-  for (let at = footer - 1; ;) {
-    while (at >= 0 && lines[at]!.trim() === "") at--;
-    if (at < 0) return -1;
-    let top = at;
-    while (top > 0 && lines[top - 1]!.trim() !== "") top--;
-    const tip = beforeCodexTip(lines, at + 1);
-    if (tip <= at) return tip;
-    if (!HOOK_ROW.test(lines[top]!)) return -1;
-    at = top - 1;
+/**
+ * The screen as Codex would draw it without the tip it draws under a finished reply, from Codex 0.174 on (#5564): a
+ * "  └ Tip: " row right below the reply's last row, the rows it wraps onto four spaces in, then the blank row above the
+ * turn footer. Its text rotates and names keys the user can rebind, so only that shape tells it. Null for none there.
+ * `quoted`: a hook's message or a turn footer stands in the last reply or its prompt, which Codex draws in neither, so
+ * the turn's bounds are not sure (the prompt read as footedAnswer reads it, where a footer-shaped row ends nothing).
+ */
+export function withoutCodexTip(screen: string): { screen: string; tip: string; quoted: boolean } | null {
+  if (!screen.includes("  └ Tip: ")) return null;
+  const lines = screen.split("\n");
+  let composer = -1;
+  for (let at = lines.length - 1; at >= 0; at--) if (/^[›»]/.test(lines[at]!)) { composer = at; break; }
+  const footer = idleTurnFooter(lines.map((line, at) => composer >= 0 && at > composer && HINT_ROW.test(line) ? "" : line.replace(/\r$/, "")));
+  if (footer === null) return null;
+  let tip = footer - 2;
+  while (tip > 0 && /^ {4}\S/.test(lines[tip]!)) tip--;
+  if (tip < 1 || !/^ {2}└ Tip: \S/.test(lines[tip]!) || lines[tip - 1]!.trim() === "") return null;
+  const quotedRow = (row: string) => HOOK_ROW.test(row) || CODEX_TURN_FOOTER.test(row);
+  let start = tip, quoted = false;
+  while (!quoted && --start >= 0 && /^(?:\s|$)/.test(lines[start]!)) quoted = quotedRow(lines[start]!);
+  if (!quoted && start >= 0 && lines[start]!.startsWith("• ")) {
+    let prompt = start - 1;
+    while (prompt >= 0 && !lines[prompt]!.startsWith("›")) prompt--;
+    for (let row = prompt + 1; !quoted && prompt >= 0 && row < start && /^(?:\s|$)/.test(lines[row]!); row++) quoted = quotedRow(lines[row]!);
   }
+  return { screen: [...lines.slice(0, tip), ...lines.slice(footer - 1)].join("\n"), tip: lines.slice(tip, footer - 1).join("\n").replace(/^ {2}└ Tip:/, ""), quoted };
 }
 
 /**
- * Whether the last turn above the tip under it holds a row shaped like one Codex draws itself, a hook's message or a turn
- * footer: in the reply, or in the prompt and the rows it wraps onto, bounded as footedAnswer reads them (a footer-shaped
- * row ends nothing there). Codex draws neither inside a turn, so it is quoted text, and a reading that leaves it out or
- * stops at it may be another conversation's turn.
+ * The screen without its tip (withoutCodexTip), for a reading only where the one with it found no conversation, and only
+ * while that is safe: no quoted hook or footer row in the turn, and none of the conversations it may show ended on a
+ * reply that holds the tip's words, which would be no tip but the end of its reply.
  */
-export function quotedRowAboveTip(screen: string): boolean {
-  const lines = footedView(screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v"))), { keepHooks: true }).split("\n").map((line) => line.replace(/\r$/, ""));
-  const footer = idleTurnFooter(lines);
-  let start = footer === null ? -1 : tipAbove(lines, footer);
-  if (start < 0) return false;
-  const quoted = (row: string) => HOOK_ROW.test(row) || CODEX_TURN_FOOTER.test(row);
-  while (--start >= 0 && /^(?:\s|$)/.test(lines[start]!)) if (quoted(lines[start]!)) return true;
-  if (start < 0 || !lines[start]!.startsWith("• ")) return false;
-  let prompt = start - 1;
-  while (prompt >= 0 && !lines[prompt]!.startsWith("›")) prompt--;
-  for (let row = prompt + 1; prompt >= 0 && row < start && /^(?:\s|$)/.test(lines[row]!); row++) if (quoted(lines[row]!)) return true;
-  return false;
-}
-
-/** With the hook rows kept too: removing a quoted hook row right above the tip takes the tip with it. */
-export function hasCodexTip(screen: string): boolean {
-  if (!screen.includes("  └ Tip: ")) return false;
-  const view = screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v")));
-  return [footedView(view), footedView(view, { keepHooks: true })].some((shown) => {
-    const lines = shown.split("\n").map((line) => line.replace(/\r$/, ""));
-    const footer = idleTurnFooter(lines);
-    return footer !== null && tipAbove(lines, footer) >= 0;
-  });
+export function tipStripped(screen: string, candidates: readonly Candidate[]): string | null {
+  const found = withoutCodexTip(screen);
+  if (found === null || found.quoted) return null;
+  const tip = normalizeDisplay(found.tip);
+  const quotes = (answer: string | null | undefined) => answer != null && normalizeDisplay(answer).includes(tip);
+  return tip === "" || candidates.some((candidate) => quotes(endedOn(candidate)) || quotes(answersOf(turnsOf(candidate)).at(-1))) ? null : found.screen;
 }
 
 /**
@@ -293,7 +281,7 @@ export function hasCodexTip(screen: string): boolean {
  * the conversation asked just that paragraph owned the turn of one asked all of it; read to the cell's end alone,
  * the one asked the prompt with those rows pasted under it did.
  */
-export function footedAnswer(screen: string): { texts: string[]; prompts: string[]; rows: string[] } | null {
+export function footedAnswer(screen: string): { text: string; prompts: string[]; rows: string[] } | null {
   const lines = screen.split("\n").map((line) => line.replace(/\r$/, ""));
   const index = idleTurnFooter(lines);
   if (index === null) return null;
@@ -308,13 +296,7 @@ export function footedAnswer(screen: string): { texts: string[]; prompts: string
   const rows = lines.slice(prompt, end);
   rows[0] = rows[0]!.slice(1);
   const prompts = rows.flatMap((row, at) => row.trim() === "" ? [] : [collapsed(rows.slice(0, at + 1).join("\n"))]).filter((reading) => alnum(reading) !== "");
-  const answerEnd = index - 1;
-  const textTo = (stop: number) => lines.slice(start, stop).join("\n").slice(2).trim();
-  const beforeTip = beforeCodexTip(lines, answerEnd);
-  const texts = [textTo(answerEnd)];
-  // An answer can quote a tip literally. Both readings must compete for the same turn.
-  if (beforeTip < answerEnd && !CODEX_TOOL_CALL.test(lines[start]!)) texts.push(textTo(beforeTip));
-  return { texts, prompts, rows };
+  return { text: lines.slice(start, index - 1).join("\n").slice(2).trim(), prompts, rows };
 }
 
 /** An answer without the fence lines of its code blocks, which Codex does not draw: the code between them shows as written. */
@@ -545,14 +527,14 @@ const HINT_ROW = /^\s*(?:←|\?\s+for\b)/;
  * reads as a shorter answer, which binds nothing by itself (the conversation that gave the whole answer was asked
  * the prompt shown, and keeps any other from owning the turn: footedTurnOwner).
  */
-export function footedView(screen: string, { keepHooks = false } = {}): string {
+export function footedView(screen: string): string {
   const lines = screen.split("\n");
   let composer = -1;
   for (let at = lines.length - 1; at >= 0; at--) if (/^[›»]/.test(lines[at]!)) { composer = at; break; }
   const kept: string[] = [];
   for (let at = 0; at < lines.length; at++) {
     if (composer >= 0 && at > composer && HINT_ROW.test(lines[at]!)) continue;
-    if (keepHooks || !HOOK_ROW.test(lines[at]!)) { kept.push(lines[at]!); continue; }
+    if (!HOOK_ROW.test(lines[at]!)) { kept.push(lines[at]!); continue; }
     while (at + 1 < lines.length && lines[at + 1]!.trim() !== "") at++;
     if (at + 1 < lines.length) at++;
   }
