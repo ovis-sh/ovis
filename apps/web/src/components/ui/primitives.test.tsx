@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { act, useState } from "react";
 
+import { SHEET_HISTORY_KEY } from "../../lib/historyKeys.ts";
 import { openPage, type Page } from "../../lib/page.fixture.ts";
 import { PANE_COVER_SELECTOR } from "../../lib/panePresentation.ts";
+import { BACK_QUERY } from "../../lib/sheetHistory.ts";
 import { Button } from "./Button.tsx";
 import { cn } from "./cn.ts";
 import { Field, FieldError, FieldHint, FieldLabel, Input, Select } from "./Field.tsx";
@@ -157,6 +159,62 @@ describe("ui primitives", () => {
     await act(async () => { items[0]!.click(); });
     expect(clicks).toBe(1);
     expect(closes).toBe(0);
+  });
+
+  it("UiMenu registers phone Back only while open, never when mounted closed or after dismissal", async () => {
+    Object.defineProperty(page.window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query === BACK_QUERY,
+        addEventListener() {},
+        removeEventListener() {},
+      }),
+    });
+    const pushed: unknown[] = [];
+    let backCalls = 0;
+    let onHistoryBack: (() => void) | null = null;
+    const origPush = window.history.pushState.bind(window.history);
+    const origBack = window.history.back.bind(window.history);
+    window.history.pushState = ((state: unknown, ...rest: [string, (string | URL | null)?]) => {
+      pushed.push(state);
+      return origPush(state, ...rest);
+    }) as History["pushState"];
+    window.history.back = (() => {
+      backCalls += 1;
+      onHistoryBack?.();
+    }) as History["back"];
+
+    const renderMenu = (open: boolean) =>
+      page.render(
+        <UiMenu open={open}>
+          <UiMenuTrigger>Actions</UiMenuTrigger>
+          <UiMenuContent onBack={() => {}}>
+            <UiMenuItem>Item</UiMenuItem>
+          </UiMenuContent>
+        </UiMenu>,
+      );
+
+    try {
+      // Closed menu must not push a sheet history entry
+      await renderMenu(false);
+      expect(pushed).toHaveLength(0);
+      expect(backCalls).toBe(0);
+
+      // Open menu pushes its own sheet history entry
+      await renderMenu(true);
+      expect(pushed).toHaveLength(1);
+      expect(pushed[0]).toHaveProperty(SHEET_HISTORY_KEY);
+
+      // Dismissing the menu steps back off its sheet history entry
+      const stepped = new Promise<void>((resolve) => { onHistoryBack = resolve; });
+      await renderMenu(false);
+      await stepped;
+      expect(backCalls).toBe(1);
+    } finally {
+      window.history.pushState = origPush;
+      window.history.back = origBack;
+    }
   });
 
   it("UiTooltip renders controlled open content", async () => {

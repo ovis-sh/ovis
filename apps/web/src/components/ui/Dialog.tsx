@@ -165,8 +165,8 @@ export function UiDialog({
           {...scrimProps}
           style={zStyle}
           className={cn(
-            "modal-scrim fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-scrim max-[640px]:items-end max-[640px]:p-0",
-            zClass,
+            "modal-scrim fixed inset-0 flex items-center justify-center bg-scrim max-[640px]:items-end max-[640px]:p-0",
+            zIndex ? zClass : "z-[var(--z-modal)]",
             scrimClassName,
           )}
         >

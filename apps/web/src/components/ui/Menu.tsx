@@ -25,7 +25,7 @@ export function renderMenuButton({
 }
 
 const ITEM_CLASS =
-  "menu-item flex items-center gap-2 flex-none min-h-[var(--control-h)] px-2 py-1 bg-transparent border-0 rounded-md text-text text-sm text-left cursor-pointer hover-fine:bg-hover hover-fine:text-text-strong active:bg-hover active:text-text-strong data-[highlighted]:bg-hover data-[highlighted]:text-text-strong aria-selected:bg-hover aria-selected:text-text-strong aria-selected:font-semibold aria-disabled:opacity-55 aria-disabled:cursor-default";
+  "menu-item flex items-center gap-2 flex-none min-h-[var(--control-h)] px-2 py-1 bg-transparent border-0 rounded-md text-text text-sm text-left cursor-pointer hover:bg-hover hover:text-text-strong active:bg-hover active:text-text-strong data-[highlighted]:bg-hover data-[highlighted]:text-text-strong aria-selected:bg-hover aria-selected:text-text-strong aria-selected:font-semibold aria-disabled:opacity-55 aria-disabled:cursor-default";
 
 export type UiMenuProps = Menu.Root.Props;
 
@@ -59,7 +59,7 @@ export interface UiMenuContentProps extends Omit<Menu.Popup.Props, "className" |
   children?: ReactNode;
 }
 
-export function UiMenuContent({
+function UiMenuSurface({
   anchor,
   side = "bottom",
   align = "end",
@@ -102,32 +102,38 @@ export function UiMenuContent({
   };
 
   return (
-    <Menu.Portal>
-      <Menu.Positioner
-        anchor={anchor}
-        side={side}
-        align={align}
-        sideOffset={sideOffset}
-        alignOffset={alignOffset}
-        positionMethod={positionMethod}
-        collisionBoundary={collisionBoundary ?? viewport}
-        collisionPadding={padding}
-        collisionAvoidance={collisionAvoidance}
+    <Menu.Positioner
+      anchor={anchor}
+      side={side}
+      align={align}
+      sideOffset={sideOffset}
+      alignOffset={alignOffset}
+      positionMethod={positionMethod}
+      collisionBoundary={collisionBoundary ?? viewport}
+      collisionPadding={padding}
+      collisionAvoidance={collisionAvoidance}
+      className={cn(
+        overModal ? "z-[calc(var(--z-modal)+2)]" : "z-[calc(var(--z-drawer)+1)]",
+        positionerClassName,
+      )}
+    >
+      <Menu.Popup
         className={cn(
-          overModal ? "z-[calc(var(--z-modal)+2)]" : "z-[calc(var(--z-drawer)+1)]",
-          positionerClassName,
+          "menu flex flex-col overflow-hidden rounded-lg border border-border bg-surface-overlay p-1 shadow-menu",
+          className,
         )}
+        {...popupProps}
       >
-        <Menu.Popup
-          className={cn(
-            "menu flex flex-col overflow-hidden rounded-lg border border-border bg-surface-overlay p-1 shadow-menu",
-            className,
-          )}
-          {...popupProps}
-        >
-          {children}
-        </Menu.Popup>
-      </Menu.Positioner>
+        {children}
+      </Menu.Popup>
+    </Menu.Positioner>
+  );
+}
+
+export function UiMenuContent(props: UiMenuContentProps) {
+  return (
+    <Menu.Portal>
+      <UiMenuSurface {...props} />
     </Menu.Portal>
   );
 }

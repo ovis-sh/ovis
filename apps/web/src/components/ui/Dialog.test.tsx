@@ -77,11 +77,30 @@ describe("UiDialog", () => {
     const popup = document.querySelector<HTMLFormElement>("form.modal.custom-box")!;
     expect(scrim).not.toBeNull();
     expect(scrim.style.zIndex).toBe("calc(var(--z-modal) + 4)");
+    expect(scrim.classList.contains("z-[var(--z-modal)]")).toBe(false);
     expect(popup.getAttribute("role")).toBe("alertdialog");
     expect(popup.getAttribute("aria-modal")).toBe("true");
     expect(document.body.style.overflow).toBe("");
     await act(async () => { popup.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
     expect(submitted).toBe(1);
+
+    // Tailwind zIndex class omits default z-[var(--z-modal)] so elevated dialogs stay above parents
+    await page.render(
+      <UiDialog open onClose={() => {}} zIndex="z-[calc(var(--z-modal)+4)]">
+        <UiDialogBody>Elevated</UiDialogBody>
+      </UiDialog>,
+    );
+    const elevatedScrim = document.querySelector<HTMLElement>(".modal-scrim")!;
+    expect(elevatedScrim.classList.contains("z-[calc(var(--z-modal)+4)]")).toBe(true);
+    expect(elevatedScrim.classList.contains("z-[var(--z-modal)]")).toBe(false);
+
+    // Omitting zIndex applies the default z-[var(--z-modal)] class
+    await page.render(
+      <UiDialog open onClose={() => {}}>
+        <UiDialogBody>Default z</UiDialogBody>
+      </UiDialog>,
+    );
+    expect(document.querySelector<HTMLElement>(".modal-scrim")!.classList.contains("z-[var(--z-modal)]")).toBe(true);
   });
 
   it("closes on Escape and stops propagation, but guards busy, paused, IME, focusInOtherModal and nativeModalOver", async () => {
