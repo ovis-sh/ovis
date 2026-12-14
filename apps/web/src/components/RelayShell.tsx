@@ -3,7 +3,7 @@ import "./RelayShell.css";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { ACCOUNT_PCS_CHANGED_EVENT, type MyPc } from "../lib/account/myPcs.ts";
-import type { AccountProvider } from "../lib/account/store.ts";
+import type { AccountProvider } from "../../../../packages/account/store.ts";
 import { useT } from "../lib/i18n.ts";
 import { hasNativePlugin } from "../lib/nativeApp.ts";
 import { serverIdOfPath } from "../lib/shellMode.ts";
@@ -179,8 +179,8 @@ export function RelayShell(props: RelayShellProps) {
   const closeAdd = (): void => {
     endCode();
     setAddView(false);
-    if (addOpen) { setAddOpen(false); leaveAddEntry(addFrom); return; }
     setListFocus((count) => count + 1);
+    if (addOpen) { setAddOpen(false); leaveAddEntry(addFrom); return; }
   };
   const addOver = listed && !desk && addView;
   // opened by its address (`/#add`), that entry is its step: Back leaves it for the PC page it came from
@@ -204,9 +204,9 @@ export function RelayShell(props: RelayShellProps) {
     cancel: endCode,
     state: { active: lookingHere, looking: lookingHere && state.kind === "code-looking", failure: lookingHere && state.kind === "code-entry" ? state.failure : null },
   };
-  const relayPanel = account?.kind === "signed-in" ? <AccountRelayPanel code={code} />
-    : account !== null ? <SignedOutRelayPanel signIn={signIn} signingIn={account.kind === "signing-in"} code={code} />
-    : <AccountlessRelayPanel code={code} />;
+  const relayPanel = account?.kind === "signed-in" ? <AccountRelayPanel key={listFocus} code={code} />
+    : account !== null ? <SignedOutRelayPanel key={listFocus} signIn={signIn} signingIn={account.kind === "signing-in"} code={code} />
+    : <AccountlessRelayPanel key={listFocus} code={code} />;
   const chooseTab = (way: ConnectWay): void => { if (way !== "relay") endCode(); setAddTab(way); };
   // a sign-in that ended, said by the relay tab's sign-in: over My PCs on a phone, and on Add a PC's other tabs
   const signInEnded = account?.kind === "signed-out" ? account.error ?? account.notice ?? null : null;
@@ -361,7 +361,7 @@ function pairingStep(state: RelayShellState): 1 | 2 | 3 | null | undefined {
     case "connecting": return state.pairing ? (state.approved ? 3 : 2) : undefined;
     case "failed": return state.pairing ? null : undefined;
     case "app-outdated": case "code-compare": case "code-entry": case "code-looking": case "empty": case "forged":
-    case "forgotten": case "list": case "outdated": case "ready":
+    case "forgotten": case "list": case "offer-changed": case "outdated": case "ready":
     default: return undefined;
   }
 }

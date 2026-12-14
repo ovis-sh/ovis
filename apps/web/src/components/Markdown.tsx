@@ -45,7 +45,7 @@ export interface InlineImages extends ImageTokens { text: string; open: (mention
 export const InlineImagesContext = createContext<InlineImages | null>(null);
 
 /** An image a message names, labelled in its place as Claude Code labels a pasted one. */
-export function ImageChip({ mention, onOpen }: { mention: ImageMention; onOpen?: (mention: ImageMention) => void }) {
+export function ImageChip({ mention, onOpen }: { mention: ImageMention; onOpen?: ((mention: ImageMention) => void) | undefined }) {
   const t = useT();
   const label = t("[Image #{n}]", { n: mention.n });
   if (onOpen === undefined) return <span className="markdown-image-chip">{label}</span>;
@@ -98,7 +98,7 @@ function renderCachedKatex(katex: Katex, tex: string, displayMode: boolean): str
   return html;
 }
 
-function MathExpression({ value, displayMode = false, dollar = false, oneLine = false, fallback }: { value: string; displayMode?: boolean; dollar?: boolean; oneLine?: boolean; fallback?: ReactNode }) {
+function MathExpression({ value, displayMode = false, dollar = false, oneLine = false, fallback }: { value: string; displayMode?: boolean; dollar?: boolean | undefined; oneLine?: boolean | undefined; fallback?: ReactNode }) {
   const katex = useKatex();
   const source = fallback ?? (dollar && displayMode
     ? <span className="markdown-math-source">{oneLine ? `$$${value}$$` : `$$\n${value}\n$$`}</span>
@@ -145,7 +145,9 @@ function MermaidDiagram({ value }: { value: string }) {
     return () => { live = false; window.clearTimeout(timer); };
   }, [value, dark, shown]);
   const { svg } = shown;
-  if (svg === null) return <CodeBlock language="mermaid" value={value} />;
+  // a diagram shown as its code says whether a render is still to come or failed for this source
+  const failed = shown.failed === true && shown.value === value && shown.dark === dark;
+  if (svg === null) return <CodeBlock language="mermaid" value={value} state={failed ? "failed" : "loading"} />;
   return (
     <div className="markdown-mermaid-frame">
       <div className="markdown-mermaid" onClick={() => setZoomed(true)} dangerouslySetInnerHTML={{ __html: svg }} />
@@ -211,8 +213,8 @@ export const MarkdownImageOpenContext = createContext<((image: GalleryImage) => 
 export const MarkdownImageRetryContext = createContext(0);
 
 export function ReservedImage({ src: address, alt, width, className, slot, slotStyle, fallback, onError, retry = 0, renderImage, size, onDecoded }: {
-  src: string | null; alt: string; width?: number; className?: string; slot: boolean; slotStyle?: CSSProperties; fallback?: ReactNode; onError?: () => void; retry?: number;
-  renderImage?: (image: ReactNode) => ReactNode; size?: ImageSize; onDecoded?: (size: ImageSize) => void;
+  src: string | null; alt: string; width?: number | undefined; className?: string; slot: boolean; slotStyle?: CSSProperties | undefined; fallback?: ReactNode; onError?: () => void; retry?: number;
+  renderImage?: ((image: ReactNode) => ReactNode) | undefined; size?: ImageSize | undefined; onDecoded?: ((size: ImageSize) => void) | undefined;
 }) {
   const t = useT();
   const resource = useResourceUrlState(address, retry);
@@ -252,7 +254,7 @@ export function ReservedImage({ src: address, alt, width, className, slot, slotS
   return content !== null && renderImage ? renderImage(content) : content;
 }
 
-function MarkdownImage({ src, alt, width, fallback, resolve, interactive, standalone }: { src: string; alt: string; width?: number; fallback: ReactNode; resolve: MarkdownImageResolver; interactive: boolean; standalone: boolean }) {
+function MarkdownImage({ src, alt, width, fallback, resolve, interactive, standalone }: { src: string; alt: string; width?: number | undefined; fallback: ReactNode; resolve: MarkdownImageResolver; interactive: boolean; standalone: boolean }) {
   const t = useT();
   const openImage = useContext(MarkdownImageOpenContext);
   const retry = useContext(MarkdownImageRetryContext);
@@ -433,7 +435,7 @@ function parseFenceInfo(info: string): { lang: string; title: string | null } {
   return { lang, title: null };
 }
 
-function CodeBlock({ language, value }: { language: string; value: string }) {
+function CodeBlock({ language, value, state }: { language: string; value: string; state?: "loading" | "failed" }) {
   const t = useT();
   const open = useContext(OpenFileContext);
   const { lang: parsedLang, title: fenceTitle } = parseFenceInfo(language);
@@ -471,7 +473,7 @@ function CodeBlock({ language, value }: { language: string; value: string }) {
   const fenceLang = parsedLang || "text";
   const lineCount = value.length === 0 ? 0 : value.replace(/\n$/, "").split("\n").length;
   return (
-    <div className={`markdown-code${wrapped ? " is-wrapped" : ""}`} ref={block}>
+    <div className={`markdown-code${wrapped ? " is-wrapped" : ""}`} ref={block} data-state={state}>
       <div className="markdown-code-header">
         <span className="markdown-code-meta">
           <span>{fenceTitle ?? fenceLang}</span>

@@ -5,23 +5,24 @@
  * more), and adds the browser's choices: graphemes laid out in xterm's cells, Kitty images kept, the theme's 256-colour
  * palette and pictures as ImageData.
  */
+import type { ParserHooks } from "./hooks.ts";
 import { EnginePool, type EngineLease } from "../../../../../packages/ghostty-wasm/pool.ts";
-import {
-  GhosttyEngine,
-  GhosttyModule,
-  type EngineCell,
-  type EngineEvents,
-  type EngineHistory,
-  type EngineModes,
-  type EngineRowText,
-  type GhosttyCursor,
-  type GhosttyImage,
-  type GhosttyRun,
-  type GhosttyRunCell,
-  type Rgb,
-  type ScreenPoint,
-  type WrittenColor,
-} from "../../../../../packages/ghostty-wasm/engine.ts";
+import { GhosttyEngine } from "../../../../../packages/ghostty-wasm/engine.ts";
+import { GhosttyModule } from "../../../../../packages/ghostty-wasm/module.ts";
+import type {
+  EngineCell,
+  EngineEvents,
+  EngineHistory,
+  EngineModes,
+  EngineRowText,
+  GhosttyCursor,
+  GhosttyImage,
+  GhosttyRun,
+  GhosttyRunCell,
+  Rgb,
+  ScreenPoint,
+  WrittenColor,
+} from "../../../../../packages/ghostty-wasm/types.ts";
 
 export {
   STYLE_BOLD,
@@ -37,7 +38,7 @@ export {
   type GhosttyCursor,
   type GhosttyImage,
   type GhosttyRun,
-} from "../../../../../packages/ghostty-wasm/engine.ts";
+} from "../../../../../packages/ghostty-wasm/types.ts";
 
 export interface GhosttyColors { foreground: string; background: string; cursor: string; ansi: readonly string[] }
 
@@ -45,8 +46,6 @@ export interface GhosttyColors { foreground: string; background: string; cursor:
 const MODE_GRAPHEME_CLUSTER = 2027;
 /** DEC private mode 40, which lets a program switch the grid to 132 columns (DECCOLM, mode 3) */
 const MODE_ALLOW_DECCOLM = 40;
-/** history kept past the lines asked for: more than the rows of one of libghostty's pages at any width */
-const HISTORY_SLACK_LINES = 4096;
 const CSI_GROUND = 0, CSI_ESC = 1, CSI_BRACKET = 2, CSI_PRIVATE = 3, CSI_OTHER = 4, CSI_STRING = 5;
 /**
  * Whether a code point joins the emoji before it into one cell: ZWJ, the emoji- and text-presentation
@@ -119,7 +118,7 @@ export function rgb(color: string): [number, number, number] | null {
 export class GhosttyVt {
   cols: number;
   rows: number;
-  /** the history asked for: libghostty frees history a page at a time, so it can hold a few rows more */
+  /** the rows of history shown: none while the terminal keeps no history (herdr's TUI keeps it), else every row kept */
   scrollback = 0;
   private readonly engine: GhosttyEngine;
   private readonly encoder = new TextEncoder();
@@ -135,8 +134,8 @@ export class GhosttyVt {
     this.cols = cols;
     this.rows = rows;
     this.lease = lease;
-    // history is cut by lines alone, as xterm cuts it: libghostty's byte limit would keep far fewer than a herdr-core pane's 2,000
-    this.engine = new GhosttyEngine(module, cols, rows, { widths: "xterm", images: IMAGE_STORAGE_BYTES, scrollbackLines: 0, ...(events ? { events } : {}) });
+    // no history until the terminal says how much it keeps (setScrollback)
+    this.engine = new GhosttyEngine(module, cols, rows, { widths: "xterm", images: IMAGE_STORAGE_BYTES, scrollbackBytes: 0, ...(events ? { events } : {}) });
   }
 
   /**
@@ -239,6 +238,16 @@ export class GhosttyVt {
     return this.engine.syncOutput();
   }
 
+  /** the program has bracketed paste on (DEC 2004) now */
+  bracketedPaste(): boolean {
+    return this.engine.bracketedPaste();
+  }
+
+  /** the program shows the cursor (DECTCEM) now; cursor() tells what the last frame drew */
+  cursorShown(): boolean {
+    return this.engine.cursorShown();
+  }
+
   mouseMode(): EngineModes["mouse"] {
     return this.engine.mouseMode();
   }
@@ -246,6 +255,35 @@ export class GhosttyVt {
   /** ends a synchronized update the program left open: the next frame shows what it wrote since */
   releaseHold(): void {
     this.engine.releaseHold();
+  }
+
+  /** Complete, unhooked ASCII runs need neither UTF-8 conversion nor the emoji and private-mode scanner. */
+  tryWriteAscii(bytes: Uint8Array, hooks: ParserHooks): boolean {
+    if (this.csi !== CSI_GROUND) return false;
+    const words = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    let at = 0;
+    for (; at + 4 <= bytes.length; at += 4) {
+      if (words.getUint32(at) & 0x80808080) return false;
+    }
+    for (; at < bytes.length; at++) if (bytes[at]! >= 0x80) return false;
+
+    let lastCsiEnd = 0;
+    for (let esc = bytes.indexOf(0x1b); esc >= 0; esc = bytes.indexOf(0x1b, lastCsiEnd)) {
+      if (bytes[esc + 1] !== 0x5b) return false;
+      let p = esc + 2;
+      while (p < bytes.length && bytes[p]! >= 0x30 && bytes[p]! <= 0x3b) p++;
+      if (p === bytes.length || bytes[p]! < 0x40 || bytes[p]! > 0x7e || hooks.hasPlainCsiFinal(bytes[p]!)) return false;
+      lastCsiEnd = p + 1;
+    }
+    if (lastCsiEnd > 0) this.broken = true;
+    for (let i = bytes.length - 1; i >= lastCsiEnd; i--) {
+      if (bytes[i]! < 0x20) continue;
+      this.afterZwj = false;
+      this.broken = false;
+      break;
+    }
+    this.engine.write(bytes);
+    return true;
   }
 
   write(data: string | Uint8Array): void {
@@ -361,13 +399,10 @@ export class GhosttyVt {
     this.rows = rows;
   }
 
-  /**
-   * lines of history above the screen; 0 keeps none. libghostty frees history a whole page at a time, so it is
-   * let keep a few pages more than asked, and the rows past `lines` are left out where it is read (screenRows.ts)
-   */
-  setScrollback(lines: number): void {
-    this.engine.setScrollback(lines === 0 ? 0 : lines + HISTORY_SLACK_LINES);
-    this.scrollback = lines;
+  /** bytes of history above the screen (Ghostty's `scrollback-limit`), however many rows they hold; 0 shows none */
+  setScrollback(bytes: number): void {
+    this.engine.setScrollbackBytes(bytes);
+    this.scrollback = bytes === 0 ? 0 : Number.POSITIVE_INFINITY;
   }
 
   scrollFromBottom(rowsAboveBottom: number): void {

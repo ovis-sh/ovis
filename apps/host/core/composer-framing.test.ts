@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HerdrError } from "../herdr/client.ts";
 import { PendingInputError } from "../panes/pending-input.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
 import { closeBackslash, createSubmitText, pendingFault, pendingText, showsLive, submitFraming } from "./composer.ts";
 
 let root: string;
@@ -50,6 +51,8 @@ beforeEach(() => {
 
 afterEach(() => {
   listener.stop(true);
+  // The lost paste reply leaves this fake pane's writes uncertain until a fresh attach.
+  typingLeases.fresh("w:p1");
   if (socketBefore === undefined) delete process.env["HERDR_SOCKET"];
   else process.env["HERDR_SOCKET"] = socketBefore;
   rmSync(root, { recursive: true, force: true });
@@ -72,7 +75,7 @@ describe("an immediate submit's paste framing", () => {
   it.each(["reject paste", "lose paste reply", "reject Enter"] as const)("recognizes a possibly written submit: %s", async (fault) => {
     failWrite = fault;
     let uncertain = false;
-    await refusal(submitter()("w:p1", "hi", "hi", Date.now(), false, undefined, undefined, undefined, false, false, false, () => { uncertain = true; }));
+    await refusal(submitter()("w:p1", "hi", "hi", Date.now(), false, undefined, { afterWriteFailure: () => { uncertain = true; } }));
     expect(uncertain).toBe(fault !== "reject paste");
   });
   it("accepts bare and exactly once wrapped canonical submits", async () => {
@@ -115,7 +118,7 @@ describe("an immediate submit's paste framing", () => {
     }
     calls.length = 0;
     const confirmation = { draft: "old draft", identity: { agent: "claude", terminalId: "w:p1", session: null } };
-    expect(await refusal(submitter()("w:p1", "ls", "ls\r", Date.now(), false, () => {}, "old draft", confirmation))).toBe("invalid_submit_text");
+    expect(await refusal(submitter()("w:p1", "ls", "ls\r", Date.now(), false, undefined, { clearDraft: "old draft", confirmation }))).toBe("invalid_submit_text");
     expect(writes()).toEqual([]);
     expect(calls).toEqual([]);
   });

@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
-import { ConversationNotStarted, ConversationUnavailable, paneTranscript, type NativeTranscript } from "./conversation.ts";
+import { ConversationNotStarted, ConversationUnavailable } from "./conversation.ts";
+import { paneTranscript, type NativeTranscript } from "./transcript-paths.ts";
 import { agyDatabasePath } from "../agents/agy/agy.ts";
 import { servedStatus } from "../approvals/codex.ts";
 import { rolloutThread } from "../agents/codex/codex.ts";
@@ -29,7 +30,7 @@ function fileIdentity(path: string): string {
 export class ConversationMonitor {
   private readonly panes = new Map<string, WatchedConversation>();
   private readonly salt = randomUUID();
-  private timer?: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setInterval> | undefined;
   private snapshot: Promise<SessionSnapshot> | null = null;
   private stopped = false;
 
@@ -89,7 +90,7 @@ export class ConversationMonitor {
     }
     const identity = fileIdentity(transcript.path);
     const database = transcript.source === "devin-transcript" || transcript.source === "opencode-transcript" || transcript.source === "hermes-transcript";
-    const wal = database ? fileIdentity(`${transcript.path}-wal`) : "";
+    const wal = database || (transcript.source === "grok-transcript" && transcript.grokDatabase) ? fileIdentity(`${transcript.path}-wal`) : "";
     const session = transcript.source === "hermes-transcript" ? transcript.sessionId : database ? transcript.session : "";
     const cwd = transcript.source === "devin-transcript" ? transcript.cwd : "";
     const catalog = transcript.source === "agy-transcript" ? agyDatabasePath(transcript.path) : null;
