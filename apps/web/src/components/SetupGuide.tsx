@@ -130,9 +130,7 @@ export function SetupGuide(props: SetupGuideProps) {
   const view = setupView(check);
 
   const firstFocus = useRef<HTMLElement | null>(null);
-  const surface = useFocusTrap<HTMLDivElement>(!hidden, { initialFocus: firstFocus });
-  useSheetSwipe(surface, hidden ? null : onClose);
-  usePhoneSheetBack(onClose, !hidden);
+  const surface = useRef<HTMLDivElement | null>(null);
   const stepBefore = useRef(state.step);
   useEffect(() => {
     if (stepBefore.current === state.step) return;
@@ -150,7 +148,7 @@ export function SetupGuide(props: SetupGuideProps) {
     const inHead = active !== null && active.closest(".setup-head") !== null;
     if (!hidden && (active === null || active === document.body || !surface.current?.contains(active) || (inHead && !headHanded.current))) document.getElementById("setup-step-title")?.focus({ preventScroll: true });
     headHanded.current = true;
-  }, [view, hidden, surface]);
+  }, [view, hidden]);
 
   const notice = <TelemetryNotice inline enabled={!hidden} onOpen={props.onOpenTelemetry} />;
   let body: ReactNode;
@@ -182,38 +180,54 @@ export function SetupGuide(props: SetupGuideProps) {
       }}
     >
       <Dialog.Portal>
-        <Dialog.Viewport
-          hidden={hidden}
-          className="modal-scrim setup-scrim fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-scrim max-[640px]:items-end max-[640px]:p-0 [&[hidden]]:hidden"
-        >
-          <Dialog.Popup
-            ref={surface}
-            initialFocus={false}
-            finalFocus={false}
-            className="modal setup-dialog flex flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-menu max-[640px]:rounded-b-none w-[min(100%,1200px)] min-[641px]:h-auto min-[641px]:min-h-[min(100%,440px)] min-[641px]:max-h-[min(100%,675px)] focus:outline-none"
-            render={(popupProps) => (
-              // stepped aside (hidden) it is no dialog: the app's checks for an open modal (typing, the drawer, Escape) must not
-              // find it, as the drawer and the docked WebPanel drop theirs
-              <section
-                {...popupProps}
-                role={hidden ? undefined : "dialog"}
-                aria-modal={hidden ? undefined : true}
-                aria-labelledby={hidden ? undefined : "setup-dialog-name"}
-              />
-            )}
-          >
-            <header className="modal-header setup-head grid flex-none grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-[var(--space-4)] h-[56px] py-0 px-[var(--space-8)] max-[640px]:px-[var(--space-5)] text-text text-md">
-              <span className="setup-brand inline-flex items-center gap-[var(--space-2)] min-w-0 text-text-strong font-semibold whitespace-nowrap [&_img]:flex-none [&_img]:w-[var(--space-6)] [&_img]:h-[var(--space-6)] [&_img]:rounded-sm" id="setup-dialog-name"><OvisMark width={24} height={24} />{t("Set up Ovis")}</span>
-              {/* the steps' list sits here once the guide has more than one step */}
-              {<StepList page={page} agent={catalog !== null && agentRows(catalog, ready).some((row) => installedHere(row, ready))} />}
-              <button type="button" className="icon-button justify-self-end -me-[var(--space-2)]" aria-label={t("Close setup")} title={t("Close setup")} onClick={onClose}><X aria-hidden="true" /></button>
-            </header>
-            <p className="visually-hidden" role="status">{announced}</p>
-            {body}
-          </Dialog.Popup>
-        </Dialog.Viewport>
+        <SetupGuidePopup hidden={hidden} onClose={onClose} firstFocus={firstFocus} surfaceRef={surface}>
+          <header className="modal-header setup-head grid flex-none grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-[var(--space-4)] h-[56px] py-0 px-[var(--space-8)] max-[640px]:px-[var(--space-5)] text-text text-md">
+            <span className="setup-brand inline-flex items-center gap-[var(--space-2)] min-w-0 text-text-strong font-semibold whitespace-nowrap [&_img]:flex-none [&_img]:w-[var(--space-6)] [&_img]:h-[var(--space-6)] [&_img]:rounded-sm" id="setup-dialog-name"><OvisMark width={24} height={24} />{t("Set up Ovis")}</span>
+            {/* the steps' list sits here once the guide has more than one step */}
+            {<StepList page={page} agent={catalog !== null && agentRows(catalog, ready).some((row) => installedHere(row, ready))} />}
+            <button type="button" className="icon-button justify-self-end -me-[var(--space-2)]" aria-label={t("Close setup")} title={t("Close setup")} onClick={onClose}><X aria-hidden="true" /></button>
+          </header>
+          <p className="visually-hidden" role="status">{announced}</p>
+          {body}
+        </SetupGuidePopup>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+/** Mounted inside Dialog.Portal so useFocusTrap and useSheetSwipe run once the portal surface is in the DOM. */
+function SetupGuidePopup({ hidden, onClose, firstFocus, surfaceRef, children }: { hidden: boolean; onClose: () => void; firstFocus: FirstFocus; surfaceRef: MutableRefObject<HTMLDivElement | null>; children: ReactNode }) {
+  const trapRef = useFocusTrap<HTMLDivElement>(!hidden, { initialFocus: firstFocus });
+  useSheetSwipe(trapRef, hidden ? null : onClose);
+  usePhoneSheetBack(onClose, !hidden);
+  const setSurface = useCallback((node: HTMLDivElement | null) => {
+    trapRef.current = node;
+    surfaceRef.current = node;
+  }, [trapRef, surfaceRef]);
+  return (
+    <Dialog.Viewport
+      hidden={hidden}
+      className="modal-scrim setup-scrim fixed inset-0 z-[calc(var(--z-modal)-1)] flex items-center justify-center bg-scrim max-[640px]:items-end max-[640px]:p-0 [&[hidden]]:hidden"
+    >
+      <Dialog.Popup
+        ref={setSurface}
+        initialFocus={false}
+        finalFocus={false}
+        className="modal setup-dialog flex flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-menu max-[640px]:rounded-b-none w-[min(100%,1200px)] min-[641px]:h-auto min-[641px]:min-h-[min(100%,440px)] min-[641px]:max-h-[min(100%,675px)] focus:outline-none"
+        render={(popupProps) => (
+          // stepped aside (hidden) it is no dialog: the app's checks for an open modal (typing, the drawer, Escape) must not
+          // find it, as the drawer and the docked WebPanel drop theirs
+          <section
+            {...popupProps}
+            role={hidden ? undefined : "dialog"}
+            aria-modal={hidden ? undefined : true}
+            aria-labelledby={hidden ? undefined : "setup-dialog-name"}
+          />
+        )}
+      >
+        {children}
+      </Dialog.Popup>
+    </Dialog.Viewport>
   );
 }
 
