@@ -4037,4 +4037,48 @@ describe("ClaudeSubagentStatus async off-event-loop polling and parity (#5891)",
       expect(await f.tick()).toBe(1);
     } finally { f.status.stop(); }
   });
+
+  it("commits forward progress without starvation when overlapping async polls arrive before slow stats finish (#5891)", async () => {
+    const f = makeAsyncFixture(false);
+    try {
+      await f.status.refresh([f.pane]);
+      expect(f.status.countOf("p1")).toBe(1);
+      appendFileSync(f.file, row(f.start, 3, true));
+      let secondStarted!: () => void;
+      let releaseSecond!: () => void;
+      const secondHit = new Promise<void>((resolve) => { secondStarted = resolve; });
+      const secondGate = new Promise<void>((resolve) => { releaseSecond = resolve; });
+      let firstDone = false;
+      let pollTwo: Promise<void> | undefined;
+      let agentCalls = 0;
+      const original = fsp.lstat;
+      const spy = spyOn(fsp, "lstat").mockImplementation((async (p: fs.PathLike, ...args: unknown[]) => {
+        const result = await (original as (...a: unknown[]) => Promise<unknown>)(p, ...args);
+        if (String(p).endsWith("agent-a1.jsonl")) {
+          agentCalls++;
+          if (agentCalls === 1) {
+            // While poll 1 is mid-flight, start poll 2 and hold poll 2 on its own stat.
+            pollTwo = f.status.pollAsync("p1");
+            await secondHit;
+          } else if (agentCalls === 2) {
+            secondStarted();
+            await secondGate;
+          }
+        }
+        return result;
+      }) as typeof fsp.lstat);
+      try {
+        await f.status.pollAsync("p1");
+        firstDone = true;
+        // Poll 1 must commit completion (0) without waiting for or being starved by in-flight poll 2.
+        expect(f.status.countOf("p1")).toBe(0);
+      } finally {
+        releaseSecond();
+        await pollTwo;
+        spy.mockRestore();
+      }
+      expect(firstDone).toBe(true);
+      expect(f.status.countOf("p1")).toBe(0);
+    } finally { f.status.stop(); }
+  });
 });

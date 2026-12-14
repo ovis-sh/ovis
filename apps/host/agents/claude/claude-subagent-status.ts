@@ -20,7 +20,7 @@ interface Tracked {
   live: boolean; running: number; turnRunning: number; promptAt: number | null; resting: boolean; holding?: boolean; looping?: boolean | undefined; sig: string | null;
   epoch: number;
   pollGen: number;
-  latestPoll?: Promise<void>;
+  committedGen: number;
   restedOnWork?: boolean | undefined;
   reset?: boolean;
   turns?: Turns | undefined;
@@ -284,7 +284,7 @@ export class ClaudeSubagentStatus {
       || (current.startedAt !== null && found.startedAt !== null && current.startedAt !== found.startedAt)));
     if (reset) this.deps.onReset?.(pane.pane_id);
     if (reset && found) this.deferred.set(pane.pane_id, [...this.deferred.get(pane.pane_id) ?? [], { source: "herdr", at: this.now() }]);
-    this.panes.set(pane.pane_id, { read: same && !reset ? current.read : ++taskReadSequence, key, path: found?.path ?? (same ? current.path : null), startedAt: found ? found.startedAt : same ? current.startedAt : null, pid: found ? found.pid ?? null : same ? current.pid : null, at: this.now(), pidAt: this.now(), live: true, running: current?.running ?? 0, turnRunning: current?.turnRunning ?? 0, promptAt: current?.promptAt ?? null, resting: current?.resting ?? false, looping: current?.looping, restedOnWork: sameLife && !reset ? current.restedOnWork : false, turns: reset ? undefined : current?.turns, sig: null, epoch: (current?.epoch ?? 0) + 1, pollGen: (current?.pollGen ?? 0) + 1, watch: same && !found ? current.watch : [], reset });
+    this.panes.set(pane.pane_id, { read: same && !reset ? current.read : ++taskReadSequence, key, path: found?.path ?? (same ? current.path : null), startedAt: found ? found.startedAt : same ? current.startedAt : null, pid: found ? found.pid ?? null : same ? current.pid : null, at: this.now(), pidAt: this.now(), live: true, running: current?.running ?? 0, turnRunning: current?.turnRunning ?? 0, promptAt: current?.promptAt ?? null, resting: current?.resting ?? false, looping: current?.looping, restedOnWork: sameLife && !reset ? current.restedOnWork : false, turns: reset ? undefined : current?.turns, sig: null, epoch: (current?.epoch ?? 0) + 1, pollGen: (current?.pollGen ?? 0) + 1, committedGen: current?.committedGen ?? 0, watch: same && !found ? current.watch : [], reset });
   }
 
   private observeSession(pane: HerdrPane): void {
@@ -320,6 +320,7 @@ export class ClaudeSubagentStatus {
     for (const [paneId, tracked] of this.panes) {
       if (only !== undefined && paneId !== only) continue;
       tracked.pollGen += 1;
+      tracked.committedGen = tracked.pollGen;
       tracked.epoch += 1;
       let running = 0;
       let turnRunning = 0;
@@ -361,41 +362,39 @@ export class ClaudeSubagentStatus {
     await Promise.all(snapshot.map(([paneId, tracked]) => this.pollPaneAsync(paneId, tracked)));
   }
 
-  private pollPaneAsync(paneId: string, tracked: Tracked): Promise<void> {
-    if (this.stopped || this.panes.get(paneId) !== tracked) return Promise.resolve();
+  private async pollPaneAsync(paneId: string, tracked: Tracked): Promise<void> {
+    if (this.stopped || this.panes.get(paneId) !== tracked) return;
     const gen = ++tracked.pollGen;
     const epoch = tracked.epoch;
     const stale = (): boolean =>
       this.stopped
       || this.panes.get(paneId) !== tracked
       || tracked.epoch !== epoch
-      || tracked.pollGen !== gen;
-    const superseded = (): Promise<void> | null =>
-      !this.stopped && this.panes.get(paneId) === tracked && tracked.epoch === epoch && tracked.pollGen > gen && tracked.latestPoll !== run
-        ? tracked.latestPoll ?? null : null;
-    const run: Promise<void> = (async () => {
-      if (tracked.path === null || !tracked.live) {
-        this.publishTracked(paneId, tracked, 0, 0, null, false);
-        return;
-      }
-      const path = tracked.path;
-      const scanAt = this.now();
-      const before = await subagentsSignatureAsync(path, tracked.watch, scanAt);
-      if (stale()) { const newer = superseded(); if (newer !== null) await newer; return; }
-      if (`${before.sig}:${tracked.startedAt}` === tracked.sig) return;
-      const state = await claudeSubagentStateAsync(path, true, this.now(), tracked.startedAt);
-      if (stale()) { const newer = superseded(); if (newer !== null) await newer; return; }
-      const after = state.settled && scanAt - before.latestMs >= 1000
-        ? await subagentsSignatureAsync(path, state.watch, this.now())
-        : null;
-      if (stale()) { const newer = superseded(); if (newer !== null) await newer; return; }
-      const { running, turnRunning, promptAt, resting, waiting } = this.applyScanned(paneId, tracked, state);
-      tracked.sig = !waiting && !this.loopHolds(paneId) && after !== null && before.sig === after.sig
-        ? `${after.sig}:${tracked.startedAt}` : null;
-      this.publishTracked(paneId, tracked, running, turnRunning, promptAt, resting);
-    })().finally(() => { if (tracked.latestPoll === run) delete tracked.latestPoll; });
-    tracked.latestPoll = run;
-    return run;
+      || tracked.committedGen >= gen;
+    if (tracked.path === null || !tracked.live) {
+      tracked.committedGen = gen;
+      this.publishTracked(paneId, tracked, 0, 0, null, false);
+      return;
+    }
+    const path = tracked.path;
+    const scanAt = this.now();
+    const before = await subagentsSignatureAsync(path, tracked.watch, scanAt);
+    if (stale()) return;
+    if (`${before.sig}:${tracked.startedAt}` === tracked.sig) {
+      tracked.committedGen = gen;
+      return;
+    }
+    const state = await claudeSubagentStateAsync(path, true, this.now(), tracked.startedAt);
+    if (stale()) return;
+    const after = state.settled && scanAt - before.latestMs >= 1000
+      ? await subagentsSignatureAsync(path, state.watch, this.now())
+      : null;
+    if (stale()) return;
+    tracked.committedGen = gen;
+    const { running, turnRunning, promptAt, resting, waiting } = this.applyScanned(paneId, tracked, state);
+    tracked.sig = !waiting && !this.loopHolds(paneId) && after !== null && before.sig === after.sig
+      ? `${after.sig}:${tracked.startedAt}` : null;
+    this.publishTracked(paneId, tracked, running, turnRunning, promptAt, resting);
   }
 
   private applyScanned(paneId: string, tracked: Tracked, state: ClaudeSubagentStateResult): { running: number; turnRunning: number; promptAt: number | null; resting: boolean; waiting: boolean } {
