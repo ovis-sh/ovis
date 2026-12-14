@@ -451,6 +451,51 @@ describe("an answer and the menu it was made for (2/4)", () => {
     const plain = (state: string) => panel(state).replace(ANSI_RE, "");
     const row = (screen: string, index: number) => screen.replace(/^  ❯ /m, "    ").replace(`    ${index}. `, `  ❯ ${index}. `);
 
+    test("refuses an outdated Types pick after Lint was checked in the terminal before POST", async () => {
+      await withPane("claude", "blocked", panel("tabs-first"), async pane => {
+        const old = (await card())!;
+        pane.screen = panel("tabs-ticked");
+        expect(await answer(old.id, { option_indices: [1] })).toEqual({ status: 409, code: "prompt_changed" });
+        expect(pane.sent).toEqual([]);
+        const fresh = (await card())!;
+        expect(fresh.id).not.toBe(old.id);
+        pane.onSent = key => { if (key === "right") pane.screen = panel("tabs-second"); };
+        expect(await answer(fresh.id, { option_indices: [0] })).toMatchObject({ status: 200 });
+        expect(pane.sent).toEqual(["right"]);
+      });
+    });
+
+    test("accepts a planned Types toggle while the current tab becomes answered", async () => {
+      await withPane("claude", "blocked", panel("tabs-first"), async pane => {
+        const prompt = (await card())!;
+        pane.onSent = key => {
+          if (key === "down") pane.screen = row(panel("tabs-first"), 2);
+          if (key === "enter") pane.screen = row(panel("tabs-ticked"), 2).replace("[✔] Lint", "[ ] Lint").replace("[ ] Types", "[✔] Types");
+          if (key === "right") pane.screen = panel("tabs-second");
+        };
+        expect(await answer(prompt.id, { option_indices: [1] })).toMatchObject({ status: 200 });
+        expect(pane.sent).toEqual(["down", "enter", "right"]);
+      });
+    });
+
+    test("refuses an old pick when the checked rows change but the tab stays answered", async () => {
+      await withPane("claude", "blocked", panel("tabs-ticked"), async pane => {
+        const old = (await card())!;
+        pane.screen = pane.screen.replace("[✔] Lint", "[ ] Lint").replace("[ ] Unit", "[✔] Unit");
+        expect(await answer(old.id, { option_indices: [1] })).toEqual({ status: 409, code: "prompt_changed" });
+        expect(pane.sent).toEqual([]);
+      });
+    });
+
+    test("keeps a newer write-in intact when an earlier card is answered", async () => {
+      await withPane("claude", "blocked", plain("one-typed"), async pane => {
+        const old = (await card())!;
+        pane.screen = pane.screen.replace("only the newest month", "keep both months");
+        expect(await answer(old.id, { custom_text: "old" })).toEqual({ status: 409, code: "prompt_changed" });
+        expect(pane.sent).toEqual([]);
+      });
+    });
+
     test.each([true, false])("checks the question and ticks after the first toggle (replaced: %s)", async (replaced) => {
       await withPane("claude", "blocked", plain("multi"), async (pane) => {
         const prompt = (await card())!;
