@@ -125,7 +125,7 @@ export function AlertWebhookGroup() {
             <input
               key={preset}
               ref={secret}
-              className="input alert-webhook-input flex-[1_1_14rem] max-[640px]:basis-full min-w-0"
+              className="input alert-webhook-input flex-[1_1_14rem] [@media(max-width:640px)]:basis-full min-w-0"
               type="password"
               placeholder={saved ? view.target ?? "" : preset === "telegram" ? "123456:ABC…" : URL_PLACEHOLDER[preset]}
               aria-label={preset === "telegram" ? t("Bot token") : t("Webhook URL")}

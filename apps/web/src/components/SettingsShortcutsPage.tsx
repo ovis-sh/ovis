@@ -81,7 +81,7 @@ export function ShortcutsPage() {
           };
           return (
             <SettingsRow key={shortcut.id} label={t(shortcut.label)} onReset={Object.hasOwn(settings.shortcutOverrides, shortcut.id) && !shortcutConflict(shortcut.id, shortcutKeys(shortcut.id, {}), settings.shortcutOverrides) ? resetShortcut : undefined} held={recording?.id === shortcut.id || confirming !== null} wide description={rowText === undefined ? undefined : <span role="status">{rowText}</span>}>
-                <span className="settings-shortcut-control inline-flex items-center gap-2 max-[640px]:w-full">
+                <span className="settings-shortcut-control inline-flex items-center gap-2 [@media(max-width:640px)]:w-full">
                 {!fixed && <button type="button" className="btn settings-shortcut-record aria-pressed:border-accent aria-pressed:text-text-strong" ref={(button) => { if (button) recordButtons.current.set(shortcut.id, button); else recordButtons.current.delete(shortcut.id); }} aria-pressed={recording?.id === shortcut.id} aria-label={t("Record shortcut for {name}", { name: t(shortcut.label) })} onClick={() => { setPending(null); setRecording(recording?.id === shortcut.id ? null : { id: shortcut.id, problem: null }); }}>{recording?.id === shortcut.id ? t("Press keys…") : t("Record")}</button>}
                 {confirming ? <>
                   <button type="button" className="btn settings-shortcut-confirm" onClick={() => {
@@ -89,7 +89,7 @@ export function ShortcutsPage() {
                     update({ shortcutOverrides: { ...settings.shortcutOverrides, [confirming.id]: confirming.value } });
                   }}>{t("Save anyway")}</button>
                   <button type="button" className="btn" onClick={() => settlePending(confirming.id)}>{t("Cancel")}</button>
-                </> : <SettingsSelect className="settings-shortcut-select w-[14rem] max-[640px]:w-full max-[640px]:flex-1 max-[640px]:min-w-0" aria-label={t(shortcut.label)} value={override ?? (unbound || displayedKeys.length > 0 ? "default" : "off")} onChange={(event) => {
+                </> : <SettingsSelect className="settings-shortcut-select w-[14rem] [@media(max-width:640px)]:w-full [@media(max-width:640px)]:flex-1 [@media(max-width:640px)]:min-w-0" aria-label={t(shortcut.label)} value={override ?? (unbound || displayedKeys.length > 0 ? "default" : "off")} onChange={(event) => {
                   const next = { ...settings.shortcutOverrides };
                   if (event.target.value === "default") delete next[shortcut.id];
                   else next[shortcut.id] = event.target.value === "off" ? null : event.target.value;

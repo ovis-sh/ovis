@@ -83,7 +83,7 @@ function FontFamilyInput({ value, label, onCommit, placeholder = FONT_FAMILY_PLA
     if (next !== value) onCommit(next);
   };
   return (
-    <div className="settings-font-field flex flex-[0_1_18rem] w-[18rem] max-w-full flex-col gap-2 min-w-0 max-[640px]:[.settings-row.is-wide>&]:flex-none max-[640px]:[.settings-row.is-wide>.settings-font-size>&]:flex-[1_1_100%] max-[640px]:[.settings-row.is-wide>.settings-font-size>&]:w-auto">
+    <div className="settings-font-field flex flex-[0_1_18rem] w-[18rem] max-w-full flex-col gap-2 min-w-0 [@media(max-width:640px)]:[.settings-row.is-wide>&]:flex-none [@media(max-width:640px)]:[.settings-row.is-wide>.settings-font-size>&]:flex-[1_1_100%] [@media(max-width:640px)]:[.settings-row.is-wide>.settings-font-size>&]:w-auto">
       <div className="settings-font-line flex gap-2 min-w-0">
         <input
           className="input settings-font-input flex-[1_1_0] min-w-0"

@@ -38,7 +38,7 @@ export function ThemeCard({ card, name, row, side, checked, focusable = checked,
       aria-label={kind}
       title={kind ?? name}
       tabIndex={focusable ? 0 : -1}
-      className="theme-card box-border flex flex-[0_0_96px] max-[640px]:basis-[84px] [.theme-strip_&]:min-w-[124px] flex-col gap-[var(--space-1-5)] min-w-0 p-1 border border-transparent rounded-md bg-transparent text-text-dim [font:inherit] text-xs [.setup-theme-cards_&]:text-sm text-left cursor-pointer snap-start hover:bg-hover hover:text-text aria-checked:bg-hover aria-checked:border-border-strong aria-checked:text-text-strong aria-checked:font-[var(--fw-selected)]"
+      className="theme-card box-border flex flex-[0_0_96px] [@media(max-width:640px)]:basis-[84px] [.theme-strip_&]:min-w-[124px] flex-col gap-[var(--space-1-5)] min-w-0 p-1 border border-transparent rounded-md bg-transparent text-text-dim [font:inherit] text-xs [.setup-theme-cards_&]:text-sm text-left cursor-pointer snap-start hover:bg-hover hover:text-text aria-checked:bg-hover aria-checked:border-border-strong aria-checked:text-text-strong aria-checked:font-[var(--fw-selected)]"
       data-theme-card={card}
       onClick={onPick}
     >

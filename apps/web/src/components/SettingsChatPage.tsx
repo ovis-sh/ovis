@@ -255,7 +255,7 @@ function VoiceMore() {
             <form className="voice-key flex flex-wrap gap-2 items-center" onSubmit={(event) => { event.preventDefault(); const typed = voiceKeyRef.current?.value.trim() ?? ""; if (typed) void changeVoiceKey(typed); }}>
               <input
                 ref={voiceKeyField}
-                className="input voice-key-input flex-[1_1_12rem] max-[640px]:basis-full min-w-0"
+                className="input voice-key-input flex-[1_1_12rem] [@media(max-width:640px)]:basis-full min-w-0"
                 type="password"
                 placeholder="sk-..."
                 aria-label={t("OpenAI API key")}

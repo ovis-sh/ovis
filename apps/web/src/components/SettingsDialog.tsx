@@ -127,21 +127,48 @@ export function SettingsDialog(props: SettingsDialogProps) {
   </RenderBoundary> : null;
 }
 
+/**
+ * Base UI's non-modal FloatingPortal disables tabbability on its descendants on focusout so
+ * external Tab order skips the portal. SettingsDialog owns Tab order via useFocusTrap (which
+ * cycles between the dialog and external .relay-pairing-prompt overlays), so keep every tab
+ * stop inside the portal reachable when focus moves out to an overlay.
+ */
+function useKeepPortalTabStops(): (node: HTMLDivElement | null) => void {
+  const [portal, setPortal] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!portal) return;
+    const restore = (): void => {
+      for (const el of portal.querySelectorAll<HTMLElement>("[data-tabindex]")) {
+        const prev = el.dataset["tabindex"];
+        delete el.dataset["tabindex"];
+        if (prev) el.setAttribute("tabindex", prev);
+        else el.removeAttribute("tabindex");
+      }
+    };
+    restore();
+    portal.addEventListener("focusout", restore);
+    return () => { portal.removeEventListener("focusout", restore); };
+  }, [portal]);
+  return setPortal;
+}
+
 function SettingsCrash({ onClose, overPreview }: { onClose: () => void; overPreview: boolean }) {
   const t = useT();
   useEffect(() => { recordSettings([{ page: null, keyBar: false }]); }, []);
   const closeRef = useRef<HTMLButtonElement>(null);
   const [mounted, setMounted] = useState(false);
-  const surface = useFocusTrap<HTMLDivElement>(mounted, { initialFocus: closeRef });
+  const surface = useFocusTrap<HTMLDivElement>(true, { initialFocus: closeRef, paused: !mounted });
   const setSurface = useCallback((node: HTMLDivElement | null) => {
     surface.current = node;
     setMounted(node !== null);
   }, [surface]);
+  const setPortal = useKeepPortalTabStops();
   useSheetSwipe(surface, onClose);
   return (
     <Dialog.Root
       open
       modal={false}
+      disablePointerDismissal
       onOpenChange={(nextOpen, details) => {
         if (nextOpen) return;
         if (details.reason === "escape-key") {
@@ -156,10 +183,10 @@ function SettingsCrash({ onClose, overPreview }: { onClose: () => void; overPrev
         onClose();
       }}
     >
-      <Dialog.Portal>
+      <Dialog.Portal ref={setPortal}>
         <Dialog.Viewport
           className={cn(
-            "modal-scrim fixed inset-0 flex items-center justify-center bg-scrim max-[640px]:items-end max-[640px]:p-0",
+            "modal-scrim fixed inset-0 flex items-center justify-center bg-scrim [@media(max-width:640px)]:items-end [@media(max-width:640px)]:p-0",
             overPreview ? "settings-over-preview z-[calc(var(--z-modal)+2)]" : "z-[var(--z-modal)]",
           )}
           onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}
@@ -172,7 +199,7 @@ function SettingsCrash({ onClose, overPreview }: { onClose: () => void; overPrev
             tabIndex={-1}
             initialFocus={false}
             finalFocus={false}
-            className="modal flex flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-menu max-[640px]:rounded-b-none"
+            className="modal flex flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-menu [@media(max-width:640px)]:rounded-b-none"
           >
             <RegionCrash message={t("Settings can't be shown.")} retry={onClose} retryLabel={t("Close")} buttonRef={closeRef} />
           </Dialog.Popup>
@@ -365,11 +392,12 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
   const settingsBodyRef = useRef<HTMLDivElement>(null);
   const settingsScrollRef = useRef(0);
   const [mounted, setMounted] = useState(false);
-  const surface = useFocusTrap<HTMLElement>(mounted, { initialFocus: backRef });
+  const surface = useFocusTrap<HTMLElement>(true, { initialFocus: backRef, paused: !mounted });
   const setSurface = useCallback((node: HTMLElement | null) => {
     surface.current = node;
     setMounted(node !== null);
   }, [surface]);
+  const setPortal = useKeepPortalTabStops();
   useSheetSwipe(surface, onClose);
   const label = (id: SettingsPage): string => t(id === "appearance" ? "Appearance" : id === "chat" ? "Chat" : id === "terminal" ? "Terminal" : id === "alerts" ? "Alerts" : id === "agents" ? "Agents" : id === "shortcuts" ? "Shortcuts" : id === "runtime" ? "Runtime" : id === "environments" ? "PCs & devices" : id === "permissions" ? "Permissions" : id === "models" ? "Models" : id === "usage" ? "Usage" : id === "experimental" ? "Experimental" : "About");
   const openPage = (id: SettingsPage): void => { setKeyBarOpen(false); setChosen(id); };
@@ -482,10 +510,10 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
         onClose();
       }}
     >
-      <Dialog.Portal>
+      <Dialog.Portal ref={setPortal}>
         <Dialog.Viewport
           className={cn(
-            "modal-scrim fixed inset-0 flex items-center justify-center bg-scrim max-[640px]:items-end max-[640px]:p-0",
+            "modal-scrim fixed inset-0 flex items-center justify-center bg-scrim [@media(max-width:640px)]:items-end [@media(max-width:640px)]:p-0",
             overPreview ? "settings-over-preview z-[calc(var(--z-modal)+2)]" : "z-[var(--z-modal)]",
           )}
           onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}
@@ -500,8 +528,8 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
             finalFocus={false}
             aria-label={keyBarOpen ? t("Key bar") : t("Settings")}
             className={cn(
-              "modal settings-dialog [&.modal]:grid grid-cols-[15rem_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-xl border border-border bg-panel shadow-menu max-[640px]:rounded-b-none w-[min(100%,calc(var(--content-w)*1.25))] h-[min(100%,50rem)] max-[640px]:grid-cols-[minmax(0,1fr)] max-[640px]:h-[92%] [&_.icon-button_svg]:w-[var(--icon-size)] [&_.icon-button_svg]:h-[var(--icon-size)] pointer-coarse:[&_.input]:min-h-[var(--touch-target)]",
-              searching && "is-searching max-[640px]:grid-rows-[auto_auto_minmax(0,1fr)]",
+              "modal settings-dialog [&.modal]:grid grid-cols-[15rem_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-xl border border-border bg-panel shadow-menu [@media(max-width:640px)]:rounded-b-none w-[min(100%,calc(var(--content-w)*1.25))] h-[min(100%,50rem)] [@media(max-width:640px)]:grid-cols-[minmax(0,1fr)] [@media(max-width:640px)]:h-[92%] [&_.icon-button_svg]:w-[var(--icon-size)] [&_.icon-button_svg]:h-[var(--icon-size)] pointer-coarse:[&_.input]:min-h-[var(--touch-target)]",
+              searching && "is-searching [@media(max-width:640px)]:grid-rows-[auto_auto_minmax(0,1fr)]",
             )}
           >
       <UiTabs
@@ -512,14 +540,14 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
         }}
         className="settings-tabs-root [&[data-orientation]]:contents"
       >
-        <UiDialogHeader className="settings-header col-start-2 row-start-1 max-[640px]:col-start-1">
+        <UiDialogHeader className="settings-header col-start-2 row-start-1 [@media(max-width:640px)]:col-start-1">
           {(keyBarOpen || (narrow && page !== null)) && <Button variant="icon" className="pointer-coarse:[&.icon-button]:w-[var(--touch-target)] pointer-coarse:[&.icon-button]:h-[var(--touch-target)]" ref={backRef} aria-label={t("Back to settings")} title={t("Back to settings")} onClick={goBack}><ArrowLeft aria-hidden="true" /></Button>}
           <h2 className="modal-title m-0 flex-1 text-section-title font-semibold text-text-strong">{keyBarOpen ? t("Key bar") : searching && !narrow ? t("Search results") : page === null ? t("Settings") : label(page)}</h2>
           <Button variant="icon" className="pointer-coarse:[&.icon-button]:w-[var(--touch-target)] pointer-coarse:[&.icon-button]:h-[var(--touch-target)]" aria-label={t("Close settings")} title={t("Close settings")} onClick={onClose}><X aria-hidden="true" /></Button>
         </UiDialogHeader>
         {listShown && (
-          <nav className={cn("settings-nav flex col-start-1 row-start-1 row-end-3 flex-col gap-3 min-h-0 px-3 py-4 overflow-y-auto bg-nav border-r border-border max-[640px]:col-start-1 max-[640px]:row-start-2 max-[640px]:row-end-auto max-[640px]:p-4 max-[640px]:bg-transparent max-[640px]:border-r-0", searching && "max-[640px]:pb-0 max-[640px]:overflow-visible")} aria-label={t("Settings")}>
-            <p className="settings-nav-title m-0 px-3 pt-1 text-text-strong text-section-title font-semibold max-[640px]:hidden" aria-hidden="true">{t("Settings")}</p>
+          <nav className={cn("settings-nav flex col-start-1 row-start-1 row-end-3 flex-col gap-3 min-h-0 px-3 py-4 overflow-y-auto bg-nav border-r border-border [@media(max-width:640px)]:col-start-1 [@media(max-width:640px)]:row-start-2 [@media(max-width:640px)]:row-end-auto [@media(max-width:640px)]:p-4 [@media(max-width:640px)]:bg-transparent [@media(max-width:640px)]:border-r-0", searching && "[@media(max-width:640px)]:pb-0 [@media(max-width:640px)]:overflow-visible")} aria-label={t("Settings")}>
+            <p className="settings-nav-title m-0 px-3 pt-1 text-text-strong text-section-title font-semibold [@media(max-width:640px)]:hidden" aria-hidden="true">{t("Settings")}</p>
             <div className="settings-search relative flex items-center">
               <Search className="absolute left-3 w-[var(--icon-size-md)] h-[var(--icon-size-md)] text-text-dim pointer-events-none" aria-hidden="true" />
               <input
@@ -539,12 +567,12 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
               {groupsOf(pages).map(({ group, members }) => (
                 <div key={group} className="settings-tab-group flex flex-col gap-[var(--space-half)]" role="presentation">
                   {(group === "agents" || group === "connections") && <p className="settings-tab-heading m-0 px-3 text-text-dim text-meta font-semibold" aria-hidden="true">{group === "agents" ? t("Agents") : t("Connections")}</p>}
-                  <div className="settings-tab-list flex flex-col gap-[var(--space-half)] max-[640px]:gap-0 max-[640px]:bg-elevated max-[640px]:border max-[640px]:border-border max-[640px]:rounded-lg" role="presentation">
+                  <div className="settings-tab-list flex flex-col gap-[var(--space-half)] [@media(max-width:640px)]:gap-0 [@media(max-width:640px)]:bg-elevated [@media(max-width:640px)]:border [@media(max-width:640px)]:border-border [@media(max-width:640px)]:rounded-lg" role="presentation">
                     {members.map(({ id, icon: Icon, index }) => (
                       <UiTabsTab
                         key={id}
                         value={id}
-                        className="settings-tab [&.settings-tab]:flex [&.settings-tab]:justify-start [&.settings-tab]:gap-3 [&.settings-tab]:h-auto [&.settings-tab]:min-h-[var(--control-h)] [&.settings-tab]:px-3 [&.settings-tab]:rounded-md [&.settings-tab]:text-text [&.settings-tab]:text-sm [&.settings-tab]:font-medium [&.settings-tab]:text-left [&.settings-tab]:hover:bg-elevated [&.settings-tab]:aria-selected:bg-hover [&.settings-tab]:aria-selected:text-text-strong [&.settings-tab]:aria-selected:font-[var(--fw-selected)] [&.settings-tab]:aria-selected:contrast-more:shadow-[inset_0_0_0_var(--hairline)_var(--text)] [&.settings-tab]:max-[640px]:min-h-[var(--keybar-h)] [&.settings-tab]:max-[640px]:ps-4 [&.settings-tab]:max-[640px]:pe-3 [&.settings-tab]:max-[640px]:rounded-none [&.settings-tab]:max-[640px]:text-md max-[640px]:[&+.settings-tab]:border-t max-[640px]:[&+.settings-tab]:border-border motion-reduce:transition-none [@media(hover:none)_and_(pointer:coarse)]:active:opacity-100 [@media(hover:none)_and_(pointer:coarse)]:active:bg-elevated [&_svg]:flex-none [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)] [&_svg]:text-text-dim max-[640px]:[&_svg]:w-[var(--icon-size)] max-[640px]:[&_svg]:h-[var(--icon-size)] aria-selected:[&_svg]:text-accent"
+                        className="settings-tab [&.settings-tab]:flex [&.settings-tab]:justify-start [&.settings-tab]:gap-3 [&.settings-tab]:h-auto [&.settings-tab]:min-h-[var(--control-h)] [&.settings-tab]:px-3 [&.settings-tab]:rounded-md [&.settings-tab]:text-text [&.settings-tab]:text-sm [&.settings-tab]:font-medium [&.settings-tab]:text-left [&.settings-tab]:hover:bg-elevated [&.settings-tab]:aria-selected:bg-hover [&.settings-tab]:aria-selected:text-text-strong [&.settings-tab]:aria-selected:font-[var(--fw-selected)] [&.settings-tab]:aria-selected:contrast-more:shadow-[inset_0_0_0_var(--hairline)_var(--text)] [&.settings-tab]:[@media(max-width:640px)]:min-h-[var(--keybar-h)] [&.settings-tab]:[@media(max-width:640px)]:ps-4 [&.settings-tab]:[@media(max-width:640px)]:pe-3 [&.settings-tab]:[@media(max-width:640px)]:rounded-none [&.settings-tab]:[@media(max-width:640px)]:text-md [@media(max-width:640px)]:[&+.settings-tab]:border-t [@media(max-width:640px)]:[&+.settings-tab]:border-border motion-reduce:transition-none [@media(hover:none)_and_(pointer:coarse)]:active:opacity-100 [@media(hover:none)_and_(pointer:coarse)]:active:bg-elevated [&_svg]:flex-none [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)] [&_svg]:text-text-dim [@media(max-width:640px)]:[&_svg]:w-[var(--icon-size)] [@media(max-width:640px)]:[&_svg]:h-[var(--icon-size)] aria-selected:[&_svg]:text-accent"
                         data-settings-page={id}
                         aria-selected={!searching && page === id}
                         aria-controls={!searching && page === id ? "settings-panel" : undefined}
@@ -554,7 +582,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
                       >
                         <Icon aria-hidden="true" />
                         <span className="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{label(id)}</span>
-                        <ChevronRight className="settings-tab-chevron hidden max-[640px]:block" aria-hidden="true" />
+                        <ChevronRight className="settings-tab-chevron hidden [@media(max-width:640px)]:block" aria-hidden="true" />
                       </UiTabsTab>
                     ))}
                   </div>
@@ -564,7 +592,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
           </nav>
         )}
         {searching ? (
-          <div id="settings-search-results" className="modal-body settings-body settings-search-results col-start-2 row-start-2 max-[640px]:col-start-1 max-[640px]:row-start-3 flex flex-col gap-5 pb-6 [&>*]:flex-none" role="region" aria-label={t("Search results")}>
+          <div id="settings-search-results" className="modal-body settings-body settings-search-results col-start-2 row-start-2 [@media(max-width:640px)]:col-start-1 [@media(max-width:640px)]:row-start-3 flex flex-col gap-5 pb-6 [&>*]:flex-none" role="region" aria-label={t("Search results")}>
             {saveError !== null && <SaveFailure error={saveError} paused={savePaused} retrying={saveRetrying} onRetry={onRetrySave} />}
             <p className="settings-search-empty m-0 text-text-dim text-sm" role="status">{t("No settings match.")}</p>
             <SettingsQuery.Provider value={words}>
@@ -588,7 +616,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
             ref={settingsBodyRef}
             id="settings-panel"
             tabIndex={-1}
-            className="modal-body settings-body col-start-2 row-start-2 max-[640px]:col-start-1 flex flex-col gap-5 pb-6 [&>*]:flex-none [&[hidden]]:hidden"
+            className="modal-body settings-body col-start-2 row-start-2 [@media(max-width:640px)]:col-start-1 flex flex-col gap-5 pb-6 [&>*]:flex-none [&[hidden]]:hidden"
             aria-label={label(page)}
             hidden={keyBarOpen}
           >
@@ -596,7 +624,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
             {body(page)}
           </UiTabsPanel>
         )}
-        {keyBarOpen && <div className="modal-body settings-key-bar-body col-start-2 row-start-2 max-[640px]:col-start-1 flex flex-col p-0 overflow-hidden"><KeyBarSettings /></div>}
+        {keyBarOpen && <div className="modal-body settings-key-bar-body col-start-2 row-start-2 [@media(max-width:640px)]:col-start-1 flex flex-col p-0 overflow-hidden"><KeyBarSettings /></div>}
       </UiTabs>
       <SettingsFocusEffect
         page={page}

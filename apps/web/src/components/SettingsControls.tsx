@@ -348,7 +348,7 @@ function RowSentence({ row, drawn, children }: { row: HTMLElement; drawn: RefObj
   }, [at]);
   const cut = at === null || at.holes.length === 0 ? undefined
     : `path(evenodd, "M0 0H${at.width}V${at.height}H0Z${at.holes.map((hole) => ` M${hole.left} ${hole.top}H${hole.right}V${hole.bottom}H${hole.left}Z`).join("")}")`;
-  const helpBase = "fixed top-0 left-0 z-[var(--z-popover)] box-border overflow-y-auto px-3 py-2 bg-elevated border border-border-strong rounded-sm shadow-menu text-text text-xs max-[640px]:text-sm font-normal leading-[var(--lh-base)] [overflow-wrap:break-word]";
+  const helpBase = "fixed top-0 left-0 z-[var(--z-popover)] box-border overflow-y-auto px-3 py-2 bg-elevated border border-border-strong rounded-sm shadow-menu text-text text-xs [@media(max-width:640px)]:text-sm font-normal leading-[var(--lh-base)] [overflow-wrap:break-word]";
   return createPortal(
     <>
       {at !== null && cut !== undefined && <div ref={copy} className={`settings-help-copy ${helpBase} max-w-none max-h-none pointer-events-none select-none`} aria-hidden="true" style={{ left: at.left, top: at.top, width: at.width, height: at.height }}>{children}</div>}
@@ -540,7 +540,7 @@ export function Stepper({ label, value, text, min, max, decreaseLabel, increaseL
     // aria-disabled at an end, not disabled: a press keeps the focus on the button instead of dropping it to the page
     <div className="settings-stepper inline-flex items-center bg-input border border-border-input contrast-more:border-border-contrast rounded-md pointer-fine:h-[var(--control-h)]" role="group" aria-label={label} aria-describedby={sentence}>
       <button type="button" className={stepperButtonClass} aria-label={decreaseLabel} title={decreaseLabel} aria-disabled={current <= min || undefined} onClick={() => { if (current > min) step(-1); }}><Minus aria-hidden="true" /></button>
-      {unit === undefined ? <output className="min-w-[3.5em] text-text-strong font-mono text-sm text-center" aria-live="polite">{text}</output> : <span className="settings-stepper-field inline-flex self-stretch items-center justify-center min-w-[3.5em] text-text-strong font-mono text-sm has-[>.settings-stepper-value[data-armed]]:text-[max(var(--fs-input),var(--fs-sm))]">
+      {unit === undefined ? <output className="min-w-[3.5em] text-text-strong font-mono text-sm text-center" aria-live="polite">{text}</output> : <span className="settings-stepper-field inline-flex self-stretch items-center justify-center min-w-[3.5em] text-text-strong font-mono text-sm has-[>.settings-stepper-value[data-armed]]:text-[length:max(var(--fs-input),var(--fs-sm))]">
         <input className="settings-stepper-value box-border self-stretch w-[2.5ch] min-w-[var(--pointer-target)] min-h-[var(--pointer-target)] pointer-coarse:min-w-[var(--touch-target)] pointer-coarse:min-h-[var(--touch-target)] p-0 border-0 rounded-sm bg-transparent text-inherit [font:inherit] text-end aria-[invalid=true]:text-status-blocked" type="text" inputMode="numeric" aria-label={label} title={range} value={shown}
           aria-describedby={range === undefined ? undefined : rangeId}
           aria-invalid={refused || (draft !== null && typed === null) ? true : undefined} autoComplete="off" spellCheck={false}

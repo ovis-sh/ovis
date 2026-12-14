@@ -112,7 +112,7 @@ export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, on
     <SettingsRow mark={mark} label={name} keywords={[t("Model"), ...(efforts.length > 0 ? [t("Effort")] : [])].join(" ")} htmlFor={modelId} wide resetAlso={{ changed: model !== "" || effort !== "" || draft !== "", restore: () => { setDraft(""); onReset(); } }}
       condition={invalid ? <span id={`${modelId}-error`} className="settings-condition" role="alert">{t("One model name, without spaces.")}</span>
         : missing !== null ? <span className="settings-condition models-missing text-text-dim">{missing === "not_installed" ? t("Not installed") : t("Sign in to {agent} to see its models", { agent: name })}</span> : undefined}>
-      <span className="models-controls grid grid-cols-[minmax(0,12rem)_minmax(0,11.5rem)] max-[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] max-[640px]:w-full gap-2 min-w-0">
+      <span className="models-controls grid grid-cols-[minmax(0,12rem)_minmax(0,11.5rem)] [@media(max-width:640px)]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] [@media(max-width:640px)]:w-full gap-2 min-w-0">
         {picking ? <SettingsSelect id={modelId} aria-label={`${name} · ${t("Model")}`} value={model} onChange={(event) => {
           if (event.target.value === OTHER_MODEL) { setTyping(true); setToBox(true); return; }
           setDraft(event.target.value);
@@ -325,7 +325,7 @@ function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, re
   const detailsId = `agents-details-${agent.id}`;
   const action = usesGeminiApiKey || (mode === "accordion" && open) || watching || !read || provider === null || (entry.missing !== null && signedIn.length === 0) ? null
     : again.length === 1 ? <UsageSignInAgain usage={again[0]!} onStarted={onLocalLogin} onFollow={onFollow} />
-      : signedIn.length === 0 ? <button type="button" className="btn agents-row-action flex-none inline-flex items-center gap-[var(--space-1-5)] [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)]" aria-label={t("Sign in to {agent}", { agent: agent.name })} onClick={() => provider === "claude" || provider === "codex" ? onFollow({ provider, default: true }) : onAddAccount(provider)}><KeyRound aria-hidden="true" /><span className="agents-row-action-label max-[640px]:hidden">{t("Sign in")}</span></button>
+      : signedIn.length === 0 ? <button type="button" className="btn agents-row-action flex-none inline-flex items-center gap-[var(--space-1-5)] [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)]" aria-label={t("Sign in to {agent}", { agent: agent.name })} onClick={() => provider === "claude" || provider === "codex" ? onFollow({ provider, default: true }) : onAddAccount(provider)}><KeyRound aria-hidden="true" /><span className="agents-row-action-label [@media(max-width:640px)]:hidden">{t("Sign in")}</span></button>
         : null;
   const signIn = agent.sign_in;
   const stateClass = (tone: "ok" | "warn" | "none" | "dim"): string => {
@@ -335,8 +335,8 @@ function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, re
     if (tone === "none") return `agents-state is-none block text-text-dim text-sm ${dot} before:shadow-[inset_0_0_0_1.5px_var(--text-dim)]`;
     return "agents-state is-dim block text-text-dim text-sm";
   };
-  const summaryClass = "agents-summary flex items-center gap-2 min-h-[var(--touch-target)] pr-4 max-[640px]:pr-3 pl-0 [&:not(:has(>.agents-row-action,>.usage-sign-in-again))]:pr-0 [&_.usage-sign-in-again]:flex-none";
-  const toggleBase = "agents-toggle group flex flex-1 items-center gap-3 min-w-0 min-h-[var(--touch-target)] px-4 py-2 max-[640px]:px-3 [.agents-summary:has(>.agents-row-action,>.usage-sign-in-again)>&]:pr-2 border-0 rounded-md bg-transparent text-inherit [font:inherit] text-start [&>.agent-mark]:inline-flex [&>.agent-mark]:flex-none";
+  const summaryClass = "agents-summary flex items-center gap-2 min-h-[var(--touch-target)] pr-4 [@media(max-width:640px)]:pr-3 pl-0 [&:not(:has(>.agents-row-action,>.usage-sign-in-again))]:pr-0 [&_.usage-sign-in-again]:flex-none";
+  const toggleBase = "agents-toggle group flex flex-1 items-center gap-3 min-w-0 min-h-[var(--touch-target)] px-4 py-2 [@media(max-width:640px)]:px-3 [.agents-summary:has(>.agents-row-action,>.usage-sign-in-again)>&]:pr-2 border-0 rounded-md bg-transparent text-inherit [font:inherit] text-start [&>.agent-mark]:inline-flex [&>.agent-mark]:flex-none";
   const details = <>
       {agent.state.meets_min_version === false && agent.min_version !== null && <p className="agents-detail-note settings-condition m-0 text-text-dim text-sm leading-[var(--lh-base)]">{t("Ovis needs {version} or later.", { version: agent.min_version.version })}</p>}
       {!usesGeminiApiKey && provider !== null && (read ? <>
@@ -367,7 +367,7 @@ function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, re
         </span>
         {action}
       </div>
-      <div className="agents-details flex flex-col gap-3 pt-0 pr-4 pb-4 pl-4 max-[640px]:px-3 max-[640px]:pb-3" id={detailsId}>{details}</div>
+      <div className="agents-details flex flex-col gap-3 pt-0 pr-4 pb-4 pl-4 [@media(max-width:640px)]:px-3 [@media(max-width:640px)]:pb-3" id={detailsId}>{details}</div>
     </section>
   );
   return (
@@ -383,7 +383,7 @@ function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, re
         </button>
         {mode === "accordion" && action}
       </div>
-      {mode === "accordion" && open && <div className="agents-details flex flex-col gap-3 pt-0 pr-4 pb-4 pl-[calc(var(--space-4)+var(--mark-size)+var(--space-3))] max-[640px]:px-3 max-[640px]:pb-3" id={detailsId}>{details}</div>}
+      {mode === "accordion" && open && <div className="agents-details flex flex-col gap-3 pt-0 pr-4 pb-4 pl-[calc(var(--space-4)+var(--mark-size)+var(--space-3))] [@media(max-width:640px)]:px-3 [@media(max-width:640px)]:pb-3" id={detailsId}>{details}</div>}
     </li>
   );
 }

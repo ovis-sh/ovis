@@ -27,7 +27,7 @@ export function PushHealthNotice({ onRepair, onOpen }: { onRepair: () => void; o
       : t("The push service refused the last alert to this device. Send a test to check whether it still does."));
   const isFailure = failure !== null;
   const actionClass = isFailure
-    ? "max-[640px]:[&.btn]:max-w-full max-[640px]:[&.btn]:h-auto max-[640px]:[&.btn]:whitespace-normal pointer-coarse:[&.btn]:min-h-[var(--touch-target)]"
+    ? "[@media(max-width:640px)]:[&.btn]:max-w-full [@media(max-width:640px)]:[&.btn]:h-auto [@media(max-width:640px)]:[&.btn]:whitespace-normal pointer-coarse:[&.btn]:min-h-[var(--touch-target)]"
     : "[&.btn]:shrink [&.btn]:h-auto min-h-[var(--control-h)] pointer-coarse:[&.btn]:min-h-[var(--touch-target)] [&.btn]:whitespace-normal text-balance";
   return (
     <div
