@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
 /**
- *   bun run scripts/generate-protocol-types.ts            # write shared/herdr-api.generated.ts
+ *   bun run scripts/generate-protocol-types.ts            # write apps/host/herdr/legacy/herdr-api.generated.ts
  *   bun run scripts/generate-protocol-types.ts --check     # fail if the committed output is stale
  *   bun run scripts/generate-protocol-types.ts --refresh   # re-read the schema from `herdr api schema --json`
  *                                                           (OVIS_HERDR_BIN picks the herdr binary)
  *   bun run scripts/generate-protocol-types.ts --refresh-hc  # re-read herdr-core's from `hc schema`
  *                                                           (OVIS_HC_BIN picks the hc binary; use the
- *                                                           newest version in the HC_RELEASES list of ci.yml's herdr-core-live job)
+ *                                                           newest version in the matrix of ci.yml's herdr-core-live job)
  *
  * - String enums become unions widened with `(string & {})`. herdr gives no
  *   stability guarantee, so a value from a future version must still flow through
@@ -24,9 +24,9 @@ import { generateHcTypes } from "./hc-types.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const SCHEMA_PATH = join(ROOT, "scripts", "herdr-schema.json");
-const OUTPUT_PATH = join(ROOT, "shared", "herdr-api.generated.ts");
+const OUTPUT_PATH = join(ROOT, "apps", "host", "herdr", "legacy", "herdr-api.generated.ts");
 const HC_SCHEMA_PATH = join(ROOT, "scripts", "hc-schema.json");
-const HC_OUTPUT_PATH = join(ROOT, "server", "herdr-core", "hc-api.generated.ts");
+const HC_OUTPUT_PATH = join(ROOT, "packages", "hc", "hc-api.generated.ts");
 
 const ROOTS: Record<string, string[]> = {
   success_response: ["SessionSnapshot", "PaneReadResult", "AgentManifestInfo", "PaneProcessInfo"],

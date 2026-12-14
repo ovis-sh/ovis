@@ -3,11 +3,13 @@ import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { WebSocket as BrowserSocket } from "playwright-core";
-import type { ServerMessage } from "../shared/protocol.ts";
+import type { ServerMessage } from "../packages/protocol/protocol.ts";
 import { withBrowser, withBrowserPage } from "./browser-page.ts";
 import { SOCKET_PATH_MAX } from "./check.ts";
+import { ensureBuiltClient, runClientDir } from "./built-client.ts";
 
 // This script stops its herdr, so it must not share even the browser lane's test session.
+await ensureBuiltClient("herdr-restart-regression");
 const root = mkdtempSync(join(tmpdir(), "herdr-restart-"));
 const session = "ovis-test-restart";
 const config = join(root, "config");
@@ -26,8 +28,8 @@ if (socketBytes > SOCKET_PATH_MAX) {
   throw new Error(`${socketPath} is too long for a unix socket (${socketBytes} > ${SOCKET_PATH_MAX} bytes); set TMPDIR to a shorter path`);
 }
 process.env.HERDR_SOCKET = socketPath;
-const { createServer } = await import("../server/index.ts");
-const { workspaceCreate, sessionSnapshot, paneRead } = await import("../server/herdr/client.ts");
+const { createServer } = await import("../apps/host/index.ts");
+const { workspaceCreate, sessionSnapshot, paneRead } = await import("../apps/host/herdr/client.ts");
 let daemon: ReturnType<typeof Bun.spawn> | undefined;
 let server: ReturnType<typeof createServer> | undefined;
 
@@ -79,7 +81,7 @@ try {
   const made = await workspaceCreate({ cwd: root, label: "restart-regression" }, socketPath);
   const pane = made.root_pane.pane_id;
   const other = (await workspaceCreate({ cwd: root, label: "restart-cached" }, socketPath)).root_pane.pane_id;
-  server = createServer({ hostname: "127.0.0.1", port: 0, stateDir: join(root, "web"), token: "" });
+  server = createServer({ distDir: runClientDir(), hostname: "127.0.0.1", port: 0, stateDir: join(root, "web"), token: "" });
   const origin = `http://127.0.0.1:${server.port}`;
   await withBrowser(undefined, async (browser) => {
     let initial: Promise<ServerMessage> | undefined;

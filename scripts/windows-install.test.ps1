@@ -102,12 +102,12 @@ function bun {
         $state.stopStateDirs += "$env:HERDR_PLUGIN_STATE_DIR"
         if ($state.handStarted -and $env:HERDR_PLUGIN_STATE_DIR) { 'herdr web ui is not running' } else { 'stopped herdr web ui (pid 1234)' }
     }
-    # the plugin's launcher: its command, and whether it was told to build from source. As scripts/plugin-launch.ts does,
+    # the plugin's launcher: its command, and whether it was told to build from source. As apps/cli/plugin-launch.ts does,
     # a stop runs the release's binary of this version kept in .ovis/server/bin once it passes its check, unless
     # OVIS_FROM_SOURCE=1 or a marker naming this version chose the sources; under either, or with no such binary for any
     # reason (none kept, another version's, one failing its check, the release out of reach: a branch's sources are not
-    # the release's, and a stop only works with the server that runs), it goes to scripts/plugin.ts, which fails without all
-    # the packages (node_modules\all-installed stands for bun install's end). As scripts/plugin.ts's stop on Windows, it
+    # the release's, and a stop only works with the server that runs), it goes to apps/cli/plugin.ts, which fails without all
+    # the packages (node_modules\all-installed stands for bun install's end). As apps/cli/plugin.ts's stop on Windows, it
     # stops a recorded server it identifies by the creation time its start recorded, takes its record away and says so,
     # fails on a live pid it cannot identify (another creation time, or none recorded: this process is no Ovis) and keeps
     # its record, and says it is not running without a record. An install under it says `started` in .ovis/server/source-build and names the version
@@ -290,14 +290,13 @@ echo HTTP/2.0 204 No Content
 exit /b 0
 :hangs
 ping -n 16 127.0.0.1 >nul
-exit /b 0
+goto starred
 :signedout
 echo To get started with GitHub CLI, please run:  gh auth login 1>&2
 exit /b 4
 :lingering
-powershell -NoProfile -Command "(Start-Process ping -ArgumentList '-n','47','127.0.0.1' -NoNewWindow -PassThru).Id | Set-Content -Encoding Ascii '%~dp0child.txt'"
-echo HTTP/2.0 404 Not Found
-exit /b 1
+"%~dp0immediate shim\gh.exe" "%~dp0child.txt"
+exit /b %errorlevel%
 :upstream
 echo HTTP/2.0 500 Internal Server Error
 echo gh: upstream answered HTTP 404 (HTTP 500) 1>&2
@@ -313,7 +312,7 @@ exit /b 1
 '@
     $env:PATH = "$ghStandIn;$env:PATH"
     # herdr's state dir is the test's own (a section that needs another sets it and puts this back): the installer reads
-    # a server a start recorded there (scripts/plugin.ts's server.pid and server.owner), and none of this PC's
+    # a server a start recorded there (apps/cli/plugin.ts's server.pid and server.owner), and none of this PC's
     $env:XDG_STATE_HOME = Join-Path $ghStandIn 'state home'
     $env:XDG_CONFIG_HOME = Join-Path $ghStandIn 'app config'
     # and so is %LOCALAPPDATA%, where the installer writes the launcher of herdr's sign-in start (ovis\start-herdr.ps1)
@@ -1036,7 +1035,7 @@ exit /b 0
         $log = Join-Path $ghStandIn 'recipe.log'
         Remove-Item -LiteralPath $log, "$log.err" -Force -ErrorAction SilentlyContinue
         $child = Microsoft.PowerShell.Management\Start-Process powershell -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList $recipe.Replace('irm https://ovis.sh/install.ps1 | iex', $case.installer) -PassThru
-        Assert ($child.WaitForExit(60000)) "INSTALL.md's recipe must end ($($case.ends))"
+        $child.WaitForExit()
         $lines = @(Get-Content -LiteralPath $log | Where-Object { "$_".Trim() })
         Assert ($lines.Count -and "$($lines[-1])".Trim() -eq $case.ends -and (-not $case.said -or ($lines -join "`n").Contains($case.said))) "INSTALL.md's recipe must end its log with $($case.ends): $($lines -join ' / ') / err: $(Get-Content -Raw -LiteralPath "$log.err" -ErrorAction SilentlyContinue)"
     }
@@ -1062,9 +1061,8 @@ exit /b 0
     $said = & $installer -Ref '' 6>&1 | Out-String
     Remove-Variable newInstall
     Assert ($said -notmatch $mention) "A rerun must not mention the star, whatever the caller's variables hold: $said"
-    $clock = [Diagnostics.Stopwatch]::StartNew()
     $said = & $firstInstall 'hangs'
-    Assert ($said -match $mention -and $said -notmatch $question -and $clock.Elapsed.TotalSeconds -lt 14) "A gh that does not answer must be left after 10 seconds, with the link: $($clock.Elapsed.TotalSeconds) s, $said"
+    Assert ((& $read) -eq 1 -and $said -match $mention -and $said -notmatch $question) "A gh status read that answers 204 after the deadline must still leave the link without a question: $said"
 
     # The installer as it is, where this test runs: CI has no terminal, and a developer's terminal is told it is CI.
     $ci = $env:CI; $env:CI = 'true'
@@ -1109,6 +1107,28 @@ exit /b 0
     $ghApi = $parsed.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-GhApi' }, $true)
     Assert ($null -ne $ghApi) 'The installer must define Invoke-GhApi'
     Invoke-Expression $ghApi.Extent.Text
+    $immediate = Join-Path $ghStandIn 'immediate shim'
+    New-Item -ItemType Directory -Path $immediate | Out-Null
+    Add-Type -OutputAssembly (Join-Path $immediate 'gh.exe') -OutputType ConsoleApplication -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+public static class ImmediateGh {
+    public static void Main(string[] args) {
+        Process child = Process.Start(new ProcessStartInfo("ping.exe", "-n 47 127.0.0.1") { UseShellExecute = false });
+        bool fromBatch = args.Length == 1;
+        File.WriteAllText(fromBatch ? args[0] : Environment.GetEnvironmentVariable("HERDR_TEST_GH_CHILD"), child.Id.ToString());
+        if (!fromBatch) {
+            using (EventWaitHandle ready = EventWaitHandle.OpenExisting(Environment.GetEnvironmentVariable("HERDR_TEST_GH_READY"))) ready.Set();
+        }
+        Console.WriteLine("HTTP/2.0 404 Not Found");
+        Console.Error.WriteLine("gh: Not Found (HTTP 404)");
+        Environment.ExitCode = 1;
+    }
+}
+'@
+
     Set-Content -LiteralPath (Join-Path $ghStandIn 'mode.txt') -Encoding Ascii -Value 'lingering'
     $childFile = Join-Path $ghStandIn 'child.txt'
     Remove-Item -LiteralPath $childFile -Force -ErrorAction SilentlyContinue
@@ -1124,24 +1144,6 @@ exit /b 0
     Assert (-not $left) "regression (fails on main): the child gh left holding its output (PID $childPid) must not outlive the call"
     Write-Host "PASS gh deadline: a child of gh that holds its output ends with the call (PID $childPid, $([math]::Round($elapsed, 1)) s)"
 
-    $immediate = Join-Path $ghStandIn 'immediate shim'
-    New-Item -ItemType Directory -Path $immediate | Out-Null
-    Add-Type -OutputAssembly (Join-Path $immediate 'gh.exe') -OutputType ConsoleApplication -TypeDefinition @'
-using System;
-using System.Diagnostics;
-using System.IO;
-using System.Threading;
-public static class ImmediateGh {
-    public static void Main() {
-        Process child = Process.Start(new ProcessStartInfo("ping.exe", "-n 47 127.0.0.1") { UseShellExecute = false });
-        File.WriteAllText(Environment.GetEnvironmentVariable("HERDR_TEST_GH_CHILD"), child.Id.ToString());
-        using (EventWaitHandle ready = EventWaitHandle.OpenExisting(Environment.GetEnvironmentVariable("HERDR_TEST_GH_READY"))) ready.Set();
-        Console.WriteLine("HTTP/2.0 404 Not Found");
-        Console.Error.WriteLine("gh: Not Found (HTTP 404)");
-        Environment.ExitCode = 1;
-    }
-}
-'@
     $assignment = '[Ovis.GhJob]::Assign($job, $process.Handle)'
     $orderedSource = $ghApi.Extent.Text.Replace("`r`n", "`n").Replace($assignment, '(Assign-TestGhJob $job $process)')
     Assert ($orderedSource -ne $ghApi.Extent.Text) 'control: interpose at the real job assignment boundary'

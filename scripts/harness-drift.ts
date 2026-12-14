@@ -1,19 +1,19 @@
 /**
  * Which agent CLIs run without Ovis's own link because their latest release is outside the versions it was measured
- * on: an approval hook's (each adapter's `supports`, server/approvals/adapters.ts) or Codex's own server's
+ * on: an approval hook's (each adapter's `supports`, apps/host/agents/agent-driver.ts) or Codex's own server's
  * (supportsCodexServer). Outside them Ovis adds nothing and falls back to reading the agent's terminal without a word
  * (and pi, which asks nothing itself, runs commands without the approval dialog the hook adds), so a new release
  * (Codex 0.172) turns cards and turn ends back into screen reading on the day it ships. Prime Agent's link is its daemon's
- * protocol, which its pane's chat depends on (server/prime.ts).
+ * protocol, which its pane's chat depends on (apps/host/agents/prime/prime.ts).
  *
  *   bun scripts/harness-drift.ts
  *
  * Reads each CLI's latest version from the npm registry (Prime Agent's from its GitHub releases), nothing else, and prints a Markdown table of every CLI whose
  * latest release Ovis does not read as data, or whose version could not be read. Exits 1 when the table has a row.
  */
-import { APPROVAL_ADAPTERS } from "../server/approvals/adapters.ts";
-import { supportsCodexServer } from "../server/approvals/codex.ts";
-import { parseVersion } from "../shared/agent-catalog.ts";
+import { driverApprovals } from "../apps/host/agents/agent-driver.ts";
+import { supportsCodexServer } from "../apps/host/approvals/codex-server-wire.ts";
+import { parseVersion } from "../packages/protocol/agent-catalog.ts";
 
 export interface Harness {
   /** the agent kind, as herdr names it */
@@ -43,7 +43,7 @@ function releasesOf(kind: string): string {
 }
 
 export const HARNESSES: readonly Harness[] = [
-  ...APPROVAL_ADAPTERS.map((adapter) => ({ kind: adapter.kind, link: "Ovis's hook", npm: releasesOf(adapter.kind), supports: (version: string) => adapter.supports(version) })),
+  ...driverApprovals.map((adapter) => ({ kind: adapter.kind, link: "Ovis's hook", npm: releasesOf(adapter.kind), supports: (version: string) => adapter.supports(version) })),
   { kind: "codex", link: "its own server", npm: releasesOf("codex"), supports: supportsCodexServer },
   // measured on 0.10.5: the daemon's `list` and direct worker link that prove which session a pane's chat shows; a
   // release past 0.10 may change either
