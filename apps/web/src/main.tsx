@@ -16,6 +16,7 @@ import { LazySurface } from "./components/LazySurface.tsx";
 import { SettingsDialog } from "./components/lazySurfaces.ts";
 import { RenderBoundary } from "./components/RenderBoundary.tsx";
 import { SignInReturn } from "./components/SignInReturn.tsx";
+import { TooltipLayer } from "./components/TooltipLayer.tsx";
 import { CALLBACK_PATH, takeReturn } from "./lib/account/ownWindow.ts";
 import { readerFromSearch, reloadWhenReaderChanges } from "./lib/fileReader.ts";
 import { lazyComponent } from "./lib/lazyChunk.ts";
@@ -62,6 +63,7 @@ function renderApp(): Root {
         <CrashProbe region="root" />
         <SettingsProvider>
           {signInReturn !== null ? <SignInReturn params={signInReturn} /> : reader !== null ? <LazySurface mode="page"><FileReader target={reader} /></LazySurface> : <App />}
+          <TooltipLayer />
         </SettingsProvider>
       </RenderBoundary>
     </StrictMode>,

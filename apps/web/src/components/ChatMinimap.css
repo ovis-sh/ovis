@@ -59,12 +59,7 @@
   width: 15rem;
   max-width: 32vw;
   padding: var(--space-2) var(--space-3);
-  border: var(--hairline) solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-pop);
   transform: translateY(-50%);
-  pointer-events: none;
 }
 
 .chat-minimap-preview-label {
