@@ -103,10 +103,10 @@ export function agyInterruptedAtRest(screen: string, customStatusRow: (row: stri
   const lines = screen.split("\n");
   let at = lines.length - 1;
   const blanks = () => { while (at >= 0 && lines[at]!.trim() === "") at--; };
-  const resting = (row: string) => /^\s*\? for shortcuts(?:\s|$)/u.test(row);
   blanks();
-  if (at >= 0 && !resting(lines[at]!) && customStatusRow(lines[at]!)) { at--; blanks(); }
-  if (at < 0 || !resting(lines[at]!)) return false;
+  // Agy's own row is never passed over as a custom one: under a resting row, a running one (`esc to cancel`) is newer
+  if (at >= 0 && !/^\s*(?:\? for shortcuts|esc to cancel)(?:\s|$)/u.test(lines[at]!) && customStatusRow(lines[at]!)) { at--; blanks(); }
+  if (at < 0 || !/^\s*\? for shortcuts(?:\s|$)/u.test(lines[at]!)) return false;
   at--;
   blanks();
   if (at < 0 || !AGY_RULE.test(lines[at]!)) return false;

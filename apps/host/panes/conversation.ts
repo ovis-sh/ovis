@@ -150,6 +150,22 @@ function bindCopilotAnswer(answer: RecognizedConversation, prefix: string): Reco
 const AGY_WRITE_RACE_MS = 5000;
 
 /**
+ * What an Agy ledger and its conversation database (with its write-ahead log) hold, by file, size and times, or null
+ * when one cannot be looked at: two that differ tell that Agy wrote between the looks.
+ */
+function agyWriteStamp(path: string): string | null {
+  const catalog = agyDatabasePath(path);
+  const stamps: string[] = [];
+  for (const file of [path, catalog, `${catalog}-wal`]) {
+    try {
+      const stat = statSync(file, { throwIfNoEntry: false });
+      stamps.push(stat === undefined ? "" : `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`);
+    } catch { return null; }
+  }
+  return stamps.join("\0");
+}
+
+/**
  * The screen to read an Agy stop on: the bottom viewport where bottomViewport read one; on a runtime whose terminals
  * do not scroll (`onCore`: capabilities().attach "hc", herdr-core), the live screen where the pane tells no scroll at
  * all, since it has no scrolled view of its own; nothing otherwise, by bottomViewport's rule (a herdr pane scrolled up,
@@ -327,6 +343,8 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   // the Agy ledger readSettled authorized (its page handle's file): every read of it below reads only that file
   let ledger = undefined as { dev: number; ino: number } | undefined;
   let answer: RecognizedConversation;
+  // what Agy had written before its page is read: a stop its screen shows later is told only if it has written nothing since
+  const agyWritten = transcript.source === "agy-transcript" ? agyWriteStamp(transcript.path) : null;
   try {
     const settled = await readSettled({ path: transcript.path, checkWindow: transcript.source === "muse-transcript", live, noLinks: transcript.source === "agy-transcript" }, () => {
       rememberPaneRead(paneId, transcript.path);
@@ -480,6 +498,9 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     if (!live() || rebound(paneId, transcript)) throw new ConversationUnavailable("no_session_id");
     agyStopped = Boolean(resolved.agy) && agyInterruptedAtRest(screen, isCustomAgyStatusRow);
   }
+  // A prompt or a rewind Agy wrote since its page was read is not on that page, and a screen read before Agy drew it
+  // still shows the stop: the page then keeps its own activity, and a turn still working is read again.
+  if (agyStopped && (agyWritten === null || agyWriteStamp(resolved.path) !== agyWritten)) agyStopped = false;
   if (identity !== null) { writtenSessions.add(`${resolved.source}\0${identity}`); rememberPaneSession(paneId, `${resolved.source}\0${identity}`); }
   // a Claude Ovis started tells its permission mode with each hook, also between the prompts its transcript records it
   // with: only for the session this transcript is (another one, resumed or cleared to, has its own)

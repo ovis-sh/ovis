@@ -46,9 +46,9 @@ afterEach(() => { db.close(); forgetTranscriptState(); rmSync(root, { recursive:
 /**
  * One Agy pane as Chat reads it: on herdr its bottom viewport (`visible`, scrolled to the bottom unless `scrolled`), on
  * herdr-core its live screen (`detection`, no scroll told). `during` runs while the live screen is read, `lookup` on each
- * store lookup after it.
+ * store lookup after it, `drawn` while either screen is read.
  */
-async function read(shown: string, options: { core?: boolean; scrolled?: boolean; during?: () => void; lookup?: () => object; paneGet?: (call: number) => void } = {}) {
+async function read(shown: string, options: { core?: boolean; scrolled?: boolean; during?: () => void; lookup?: () => object; paneGet?: (call: number) => void; drawn?: () => void } = {}) {
   const pane = { pane_id: "agy-stop", cwd: root, agent: "agy", agent_status: "working" } as HerdrPane;
   const held = { root, session: SESSION, path, pid: 2, started: "test" };
   let liveRead = false;
@@ -64,6 +64,7 @@ async function read(shown: string, options: { core?: boolean; scrolled?: boolean
     }),
     spyOn(herdr, "paneRead").mockImplementation(async ({ source }: { source?: string }) => {
       if (source === "detection") { liveRead = true; options.during?.(); }
+      options.drawn?.();
       return { text: shown } as never;
     }),
     ...(options.core ? [spyOn(served, "capabilities").mockReturnValue(HERDR_CORE)] : []),
@@ -94,6 +95,26 @@ describe("an Agy turn the person stopped, as Chat reads it", () => {
     add(0, "USER_INPUT", "read the figures");
     const stopped = screen(["> read the figures", STOP], `${STATUS}\nGemini 4 Neon (High) \u00b7 Auto \u00b7 ctx 26% \u00b7 5h 4%`);
     expect((await read(stopped)).activity).toBe("idle");
+    forgetTranscriptState();
+    expect((await read(stopped, { core: true })).activity).toBe("idle");
+  });
+
+  it("keeps working when Agy writes a prompt while its screen still shows the stop, on herdr and on herdr-core", async () => {
+    // the new prompt is in the ledger and the database before Agy draws it under the stop row
+    const prompt = (index: number) => () => add(index, "USER_INPUT", "now read the totals");
+    add(0, "USER_INPUT", "read the figures");
+    const stopped = screen(["> read the figures", STOP]);
+    expect((await read(stopped, { drawn: prompt(1) })).activity).toBe("working");
+    forgetTranscriptState();
+    expect((await read(stopped, { core: true, drawn: prompt(2) })).activity).toBe("working");
+  });
+
+  it("keeps working when Agy rewinds in its database alone while its screen still shows the stop", async () => {
+    add(0, "USER_INPUT", "read the figures");
+    add(1, "USER_INPUT", "now read the totals");
+    const stopped = screen(["> now read the totals", STOP]);
+    expect((await read(stopped, { core: true, drawn: () => db.query("DELETE FROM steps WHERE idx = 1").run() })).activity).toBe("working");
+    // with nothing written meanwhile, the same screen tells the stop
     forgetTranscriptState();
     expect((await read(stopped, { core: true })).activity).toBe("idle");
   });

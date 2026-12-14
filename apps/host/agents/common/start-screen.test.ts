@@ -241,6 +241,10 @@ describe("startScreenMetadata", () => {
     // the custom row in place of Agy's own, or under a running turn's row, tells no rest
     expect(agyInterruptedAtRest(screen(custom), isCustomAgyStatusRow)).toBe(false);
     expect(agyInterruptedAtRest(screen("esc to cancel                         auto · Gemini 4 Neon · high", custom), isCustomAgyStatusRow)).toBe(false);
+    // Agy's own running row under a resting one (a frame drawn over another) is never passed over as a custom row
+    for (const running of ["esc to cancel                         auto · Gemini 4 Neon · high", "esc to cancel   auto · Gemini 4 Neon · high ▇ 82%(3h)", "esc to cancel   Gemini 4 Neon · high · 1 task(s) · /tasks"]) {
+      expect(agyInterruptedAtRest(screen(status, running), isCustomAgyStatusRow)).toBe(false);
+    }
     // a row that is no custom status (a shell prompt after Agy exited, two of them) is none
     expect(agyInterruptedAtRest(screen(status, "user@host:~$"), isCustomAgyStatusRow)).toBe(false);
     expect(agyInterruptedAtRest(screen(status, custom, custom), isCustomAgyStatusRow)).toBe(false);
