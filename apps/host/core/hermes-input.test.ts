@@ -54,6 +54,23 @@ for (const [layout, panels] of Object.entries({ modern49, modern100, classic49, 
     await expect(read(before, before, live)).rejects.toMatchObject({ code: "input_draft" });
   });
 
+  it(`matches soft-wrapped output above the recorded ${layout} composer`, async () => {
+    const width = layout.endsWith("49") ? 49 : 100;
+    const line = "x".repeat(width);
+    const wrapped = (rows: string[]) => [line, line, "end", ...rows.slice(3)].join("\n");
+    const joined = (rows: string[]) => stripVTControlCharacters([line + line + "end", ...rows.slice(3)].join("\n"));
+    const colors = wrapped(panels.busy);
+    const confirmed = wrapped(panels["busy-next"]);
+    const before = joined(panels.busy);
+    const live = joined(panels["busy-next"]);
+    for (const offset of [null, 0]) {
+      await expect(read(before, colors, live, offset, confirmed)).resolves.toBe(live);
+      await expect(read(before, colors.replace("end", "changed"), live, offset, confirmed)).rejects.toMatchObject({ code: "input_draft" });
+      await expect(read(before, colors, live, offset, "extra\n" + confirmed)).rejects.toMatchObject({ code: "input_draft" });
+      await expect(read(before, colors, live + "\n ", offset, confirmed)).rejects.toMatchObject({ code: "input_draft" });
+    }
+  });
+
   for (const state of ["idle-draft", "busy-draft"] as const) {
     it(`protects a pasted divider and bare prompt in the recorded ${layout} ${state}`, async () => {
       const captured = panels[state].join("\n");
@@ -67,6 +84,21 @@ for (const [layout, panels] of Object.entries({ modern49, modern100, classic49, 
     });
   }
 }
+
+it("matches soft-wrapped output when the paint trimmed spaces at the edge", async () => {
+  const start = "x".repeat(47);
+  const colors = [start, "end", ...modern49.busy].join("\n");
+  const plain = stripVTControlCharacters(colors).replace(start + "\n", start + "  ");
+  await expect(read(plain, colors, plain)).resolves.toBe(plain);
+  const short = plain.replace(start + "  ", start + " ");
+  await expect(read(short, colors, short)).rejects.toMatchObject({ code: "input_draft" });
+});
+
+it("refuses an extra short row that cannot be a soft wrap", async () => {
+  const colors = ["short", "row", ...modern49.busy].join("\n");
+  const plain = stripVTControlCharacters(colors).replace("short\nrow", "shortrow");
+  await expect(read(plain, colors, plain)).rejects.toMatchObject({ code: "input_draft" });
+});
 
 it("refuses a typed status bar, divider and arrow while Hermes hides its frame during resize", async () => {
   const rule = "─".repeat(49);
