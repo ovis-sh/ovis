@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { stripVTControlCharacters } from "node:util";
 import classic49 from "../fixtures/hermes-input/classic-49.json";
 import classic100 from "../fixtures/hermes-input/classic-100.json";
+import resized from "../fixtures/hermes-input/modern-resize.json";
 import modern49 from "../fixtures/hermes-input/modern-49.json";
 import modern100 from "../fixtures/hermes-input/modern-100.json";
 import * as herdr from "../herdr/client.ts";
@@ -29,12 +30,13 @@ function working(prompt: string, input: string, frame: string): string {
   ].join("\n");
 }
 
-function read(before: string, colors: string, live: string, offset: number | null = null) {
+function read(before: string, colors: string, live: string, offset: number | null = null, confirmed = colors) {
   spyOn(herdr, "paneScrollInfo").mockResolvedValue(offset === null ? null : { offset_from_bottom: offset, max_offset_from_bottom: 20, viewport_rows: 6 });
   let detection = before;
+  let visible = colors;
   spyOn(herdr, "paneRead").mockImplementation(async ({ source }) => {
-    const text = source === "visible" ? colors : detection;
-    if (source === "visible") detection = live;
+    const text = source === "visible" ? visible : detection;
+    if (source === "visible") { detection = live; visible = confirmed; }
     return { text } as Awaited<ReturnType<typeof herdr.paneRead>>;
   });
   return freeHermesInput("p");
@@ -52,7 +54,7 @@ for (const [layout, panels] of Object.entries({ modern49, modern100, classic49, 
     const before = stripVTControlCharacters(colors);
     const live = stripVTControlCharacters(panels["busy-next"].join("\n"));
     expect(live).not.toBe(before);
-    await expect(read(before, colors, live)).resolves.toBe(live);
+    await expect(read(before, colors, live, null, panels["busy-next"].join("\n"))).resolves.toBe(live);
     await expect(read(before, before, live)).rejects.toMatchObject({ code: "input_draft" });
   });
 
@@ -69,6 +71,43 @@ for (const [layout, panels] of Object.entries({ modern49, modern100, classic49, 
     });
   }
 }
+
+it("refuses a typed status bar, divider and arrow while Hermes hides its frame during resize", async () => {
+  const rule = "─".repeat(49);
+  const footer = " ☤ fixture-model · 9s · ~/sample";
+  const draft = ["private first line", "notes", "two", "three", "four", " ☤ model", "last", rule, "❯", footer];
+  for (const rows of [
+    resized.suppressed, resized.restored, draft.slice(-8), [rule, ...draft.slice(-8), footer],
+    ["❯ private", " ☤ model", "last", rule, "❯", footer], ["❯ private", rule, "❯", footer],
+  ]) {
+    const colors = rows.join("\n");
+    const text = stripVTControlCharacters(colors);
+    await expect(read(text, colors, text)).rejects.toMatchObject({ code: "input_draft" });
+  }
+});
+
+it("checks styles in both views even when the text stays the same", async () => {
+  for (const panel of [modern49.idle, classic100.busy]) {
+    const colors = panel.join("\n");
+    const text = stripVTControlCharacters(colors);
+    await expect(read(text, colors, text, 0, text)).rejects.toMatchObject({ code: "input_draft" });
+    await expect(read(text, text, text, 0, colors)).rejects.toMatchObject({ code: "input_draft" });
+  }
+});
+
+it("refuses an unframed italic hint during an attach redraw", async () => {
+  const colors = modern49.idle.at(-2)!;
+  const text = stripVTControlCharacters(colors);
+  await expect(read(text, colors, text)).rejects.toMatchObject({ code: "input_draft" });
+});
+
+it("does not take a typed prompt and italic-looking text under unstyled rules for a Hermes frame", async () => {
+  const plain = modern49.idle.map(stripVTControlCharacters);
+  plain[plain.length - 2] = modern49.idle.at(-2)!;
+  const colors = plain.join("\n");
+  const text = stripVTControlCharacters(colors);
+  await expect(read(text, colors, text)).rejects.toMatchObject({ code: "input_draft" });
+});
 
 for (const [width, panels] of Object.entries({ 49: modern49, 100: modern100 })) {
   it(`refuses a modern ${width}-column idle prompt under a working spinner`, async () => {

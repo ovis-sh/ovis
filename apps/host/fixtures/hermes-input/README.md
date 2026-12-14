@@ -14,3 +14,8 @@ that supplies a one-pixel PNG. Hermes draws the attachment above the input.
 The separate `modern-49-clipped.ansi` capture keeps the 10 rows of the complete
 input frame. In a fresh session, Alt+Enter separated nine lines. Hermes scrolled
 the first line and its prompt off the eight-row editor. The final arrow is typed text.
+
+`modern-resize.json` records the same ten-line draft during and after a resize
+from 51 to 49 columns. Its last three lines imitate a rule, an arrow and the
+status bar. During the redraw only eight lines of draft text are visible.
+Hermes restores its own rule and status bar around them in the second frame.
