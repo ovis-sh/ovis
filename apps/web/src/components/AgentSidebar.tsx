@@ -50,7 +50,7 @@ import "./AgentSidebar.css";
 
 const SECTION_CARET_CLASS = "agent-section-caret flex-none w-[var(--space-4)] h-[var(--space-4)] mx-[calc((var(--side-box)-var(--space-4))/2)]";
 const SECTION_COUNT_CLASS = "agent-section-count w-[var(--side-box)] ml-auto tabular-nums text-center";
-const GROUP_TOGGLE_BASE = "group flex items-center w-full mt-[var(--space-2)] mx-0 mb-0 p-0 border-0 rounded-md bg-transparent text-text-dim [font:inherit] text-meta font-[var(--fw-medium)] leading-[var(--lh-tight)] cursor-pointer";
+const GROUP_TOGGLE_BASE = "group flex items-center w-full mt-[var(--space-2)] mx-0 mb-0 p-0 border-0 rounded-md bg-transparent text-text-dim text-meta font-[var(--fw-medium)] leading-[var(--lh-tight)] cursor-pointer";
 const AGENT_LIST_CLASS = "agent-list m-0 p-0 list-none";
 const FILTER_NOTE_CLASS = "sidebar-filter-note flex-none ml-[var(--space-2)] py-0 px-[var(--space-1)] [border:var(--hairline)_solid_var(--border-strong)] rounded-sm text-text-dim text-md font-[var(--fw-medium)] leading-[calc(var(--fs-md)+var(--space-1))] whitespace-nowrap";
 const PINNED_LABEL_CLASS = "sidebar-pinned-label relative z-[1] flex items-center justify-center mt-[var(--space-1)] mx-0 mb-[calc(var(--fs-meta)*var(--lh-tight)/-2)] text-text-dim text-meta font-[var(--fw-semibold)] tracking-[var(--tracking-caps)] leading-[var(--lh-tight)] uppercase pointer-events-none";
@@ -447,7 +447,7 @@ const AgentItem = memo(function AgentItem({ base, agent, agentLabel, count, rowT
     <button
       type="button"
       className={cn(
-        "agent-select agent-row flex-auto items-center min-w-0 p-0 border-0 rounded-md bg-transparent text-text [font:inherit] text-left cursor-pointer focus-visible:outline-offset-[var(--ring-offset)] focus-visible:scroll-my-[calc(var(--ring-offset)+var(--space-1))] disabled:cursor-default [@media(hover:none)_and_(pointer:coarse)]:enabled:active:opacity-100",
+        "agent-select agent-row flex-auto items-center min-w-0 p-0 border-0 rounded-md bg-transparent text-text text-left cursor-pointer focus-visible:outline-offset-[var(--ring-offset)] focus-visible:scroll-my-[calc(var(--ring-offset)+var(--space-1))] disabled:cursor-default [@media(hover:none)_and_(pointer:coarse)]:enabled:active:opacity-100",
         twoLineGrid ? "grid content-center gap-y-[var(--space-1)] min-h-[var(--side-row-2)]" : "flex min-h-[var(--side-row)]",
         depth === 1 && "ps-[var(--space-6)]",
         depth === 2 && "ps-[calc(2*var(--space-6))]",
@@ -892,7 +892,7 @@ export function AgentSidebar({ machines: structure, selectedMachineId, selectedP
     const more = helpers.some((row) => !foldedHelpers.has(row));
     const helpersOfTitle = t("Helpers of {title}", { title: describe(agentRow).title });
     return <li className="agent-helpers relative" key={`helpers:${key}`} data-helpers-of={key} data-more={more ? "" : undefined} hidden={hidden || undefined}>
-      <button type="button" className="agent-helpers-toggle flex items-center gap-[var(--space-1)] w-full min-h-[var(--side-row)] py-0 pr-0 pl-[var(--space-6)] border-0 rounded-md bg-transparent text-text-dim [font:inherit] text-xs leading-[var(--lh-tight)] text-left cursor-pointer focus-visible:outline-offset-[calc(var(--ring-offset)*-1)] hover:bg-[var(--side-hover)] hover:text-text" aria-expanded={open} title={helpersOfTitle} onClick={() => toggleHelpers(key)}>
+      <button type="button" className="agent-helpers-toggle flex items-center gap-[var(--space-1)] w-full min-h-[var(--side-row)] py-0 pr-0 pl-[var(--space-6)] border-0 rounded-md bg-transparent text-text-dim text-xs leading-[var(--lh-tight)] text-left cursor-pointer focus-visible:outline-offset-[calc(var(--ring-offset)*-1)] hover:bg-[var(--side-hover)] hover:text-text" aria-expanded={open} title={helpersOfTitle} onClick={() => toggleHelpers(key)}>
         {open ? <ChevronDown className={cn(SECTION_CARET_CLASS, "me-0")} aria-hidden="true" /> : <ChevronRight className={cn(SECTION_CARET_CLASS, "me-0")} aria-hidden="true" />}
         <span className="agent-helpers-name min-w-0 overflow-hidden text-ellipsis whitespace-nowrap" aria-hidden="true">{t("Helpers")}</span>
         <span className="visually-hidden">{helpersOfTitle}</span>
@@ -1054,7 +1054,7 @@ export function AgentSidebar({ machines: structure, selectedMachineId, selectedP
   const [sortMenu, setSortMenu] = useState<HTMLElement | null>(null);
   const closeSortMenu = useCallback(() => setSortMenu(null), []);
   return <section ref={sectionRef} onPointerEnter={() => setPointerIn(true)} onPointerLeave={() => setPointerIn(false)} onTouchEnd={holdAfterTouch} onTouchCancel={holdAfterTouch} onFocus={(event) => { setFocusIn(true); heldFocus.current = event.target; }} onBlur={(event) => { forgetFocus(event.target); if (!(typeof Node === "function" && event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setFocusIn(false); }} className={cn("agents-sidebar flex flex-col pt-[var(--space-2)] px-[var(--side-gutter)] pb-0 [--agent-since-w:calc(var(--fs-meta)*2.5+2*var(--space-1))]", !alone && "relative", folded && "is-collapsed", rows.length === 0 && "is-empty", oneLine && "is-one-line is-compact [@media(pointer:fine)]:[--side-row:calc(var(--control-h)-var(--space-1)-var(--hairline)*2)]")} aria-label={t("Agents")}>
-    {!alone && <button type="button" className="agent-section-toggle sidebar-section-label flex items-center flex-none w-full min-w-0 min-h-[var(--side-row)] m-0 py-0 pl-0 pr-[var(--side-action)] border-0 rounded-md bg-transparent text-text-dim [font:inherit] text-sm font-[var(--fw-regular)] leading-[var(--lh-tight)] text-left cursor-pointer focus-visible:outline-offset-[calc(var(--ring-offset)*-1)] hover:text-text" aria-expanded={!folded} aria-controls={listId} onClick={() => {
+    {!alone && <button type="button" className="agent-section-toggle sidebar-section-label flex items-center flex-none w-full min-w-0 min-h-[var(--side-row)] m-0 py-0 pl-0 pr-[var(--side-action)] border-0 rounded-md bg-transparent text-text-dim text-sm font-[var(--fw-regular)] leading-[var(--lh-tight)] text-left cursor-pointer focus-visible:outline-offset-[calc(var(--ring-offset)*-1)] hover:text-text" aria-expanded={!folded} aria-controls={listId} onClick={() => {
       if (filter.active) { setFilterFold(!folded); return; }
       setCollapsed(!collapsed);
       try { window.localStorage.setItem(FOLD_KEY, collapsed ? "0" : "1"); } catch {}
