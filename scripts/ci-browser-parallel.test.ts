@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { processStart } from "./check.ts";
 import { parseLaneLog } from "./ci-flakes.ts";
-import { givenDemoBuild, importClosure, needsDemoBuild, needsShellBuild, prepareClient, buildShell, demoOnlyScripts, programName, processName, failureSite, longestFirst, quarantineNote, quarantineStatus, scriptTimeoutSeconds, serialBrowserScripts, shardScripts, stopReport, stopRun } from "./ci-browser-parallel.ts";
+import { givenDemoBuild, importClosure, needsDemoBuild, needsShellBuild, partScripts, prepareClient, buildShell, type BuildNeed, demoOnlyScripts, programName, processName, failureSite, longestFirst, quarantineNote, quarantineStatus, scriptTimeoutSeconds, serialBrowserScripts, shardScripts, stopReport, stopRun } from "./ci-browser-parallel.ts";
 import { QUARANTINE, QUARANTINE_MAX_DAYS } from "./ci-browser-quarantine.ts";
 import type { StopIo } from "./ci-browser-parallel.ts";
 
@@ -489,6 +489,26 @@ describe("parallel browser shards", () => {
       for (const shard of shards) expect(shard).toEqual(listed.filter((script) => shard.includes(script)));
       expect(shards).toEqual(Array.from({ length: total }, (_, k) => shardScripts(listed, half, `${k + 1}/${total}`)));
     }
+  });
+
+  it("keeps the scripts that need the same build in the same parts, where the parts stay about even", () => {
+    const scripts = ["d1.ts", "c1.ts", "d2.ts", "s1.ts", "d3.ts", "c2.ts", "d4.ts", "s2.ts"];
+    const timings = { "d1.ts": 50, "d2.ts": 50, "d3.ts": 50, "d4.ts": 50, "c1.ts": 50, "c2.ts": 50, "s1.ts": 50, "s2.ts": 50 };
+    const need = (script: string): BuildNeed => script.startsWith("d") ? "demo" : script.startsWith("c") ? "client" : "several";
+    const parts = [1, 2, 3, 4].map((k) => partScripts(scripts, timings, `${k}/4`, need));
+    expect(parts).toEqual([["d1.ts", "d3.ts"], ["d2.ts", "d4.ts"], ["c1.ts", "c2.ts"], ["s1.ts", "s2.ts"]]);
+    // a need too small for a part of its own, or parts that would come out uneven: shardScripts' deal
+    for (const [list, total] of [[["d1.ts", "d2.ts", "d3.ts", "c1.ts"], 2], [scripts, 3], [["d1.ts", "c1.ts", "c2.ts", "s1.ts", "s2.ts", "d2.ts", "d3.ts", "d4.ts"], 7]] as const) {
+      const dealt = Array.from({ length: total }, (_, k) => partScripts([...list], timings, `${k + 1}/${total}`, need));
+      expect(dealt).toEqual(Array.from({ length: total }, (_, k) => shardScripts([...list], timings, `${k + 1}/${total}`)));
+    }
+    // every script in one part, whatever the count; no shard, or a bad one, is shardScripts' answer
+    for (const total of [2, 3, 4, 5, 8]) {
+      const dealt = Array.from({ length: total }, (_, k) => partScripts(scripts, timings, `${k + 1}/${total}`, need));
+      expect(dealt.flat().sort()).toEqual([...scripts].sort());
+    }
+    expect(partScripts(scripts, timings, undefined, need)).toEqual(scripts);
+    expect(() => partScripts(scripts, timings, "5/4", need)).toThrow("BROWSER_SHARD");
   });
 
   it("deals the scripts out in turn without timings, and keeps every script without a shard", () => {

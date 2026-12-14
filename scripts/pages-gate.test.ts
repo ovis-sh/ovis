@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { failureSite, scriptOutcome, selectBrowserScripts, serialBrowserScripts, shardScripts } from "./ci-browser-parallel.ts";
+import { buildNeed, failureSite, partScripts, scriptOutcome, selectBrowserScripts, serialBrowserScripts, type FileImports } from "./ci-browser-parallel.ts";
 import { UI_CONTEXT_GROUPS } from "./ui-contexts-run.ts";
 
 const pages = readFileSync(new URL("../.github/workflows/pages.yml", import.meta.url), "utf8");
@@ -239,12 +239,15 @@ describe("Browser lane script lists", () => {
     const job = ciJob("browser-other");
     const selected = selectBrowserScripts(serial, env(job, "BROWSER_SCRIPTS"), env(job, "BROWSER_EXCLUDE"));
     const timings = JSON.parse(readFileSync(new URL("./ci-browser-timings.json", import.meta.url), "utf8")) as Record<string, number>;
+    const imports = new Map<string, FileImports>();
+    const needs = new Map(selected.map((script) => [script, buildNeed(script, undefined, imports)]));
+    const need = (script: string) => needs.get(script)!;
     const sizes = [...env(job, "shard")!.matchAll(/'\[([\d,]*)\]'/g)].map((match) => match[1]!.split(",").map(Number));
     // the self-hosted PC, hosted runners, the VMs and the Linux runners' common pool
     expect([...new Set(sizes.map((list) => list.length))].sort((a, b) => a - b)).toEqual([3, 4, 6, 16]);
     for (const list of sizes) {
       expect(list).toEqual(list.map((_, index) => index + 1));
-      const parts = list.map((part) => shardScripts(selected, timings, `${part}/${list.length}`));
+      const parts = list.map((part) => partScripts(selected, timings, `${part}/${list.length}`, need));
       const times = new Map<string, number>();
       for (const script of parts.flat()) times.set(script, (times.get(script) ?? 0) + 1);
       expect(selected.filter((script) => times.get(script) !== 1), `${list.length} parts: in no part or in two`).toEqual([]);
