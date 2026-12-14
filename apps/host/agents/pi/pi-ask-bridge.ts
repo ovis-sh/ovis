@@ -137,8 +137,8 @@ export async function piAskActivity(paneId: string, signal?: AbortSignal): Promi
   }
   if (unknown) return "unknown";
   // the answer is for the pis in front when the reads began: another one in front now is not known
-  const after = await piPaneForegroundPids(paneId, true);
-  if (after === null || [...new Set(after)].sort().join() !== [...new Set(pids)].sort().join()) return "unknown";
+  const after = await foregroundPids(paneId, true);
+  if ([...new Set(after)].sort().join() !== [...new Set(pids)].sort().join()) return "unknown";
   return answered ? "inactive" : "absent";
 }
 

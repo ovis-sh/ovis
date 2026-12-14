@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, mock, spyOn } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, appendFileSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,6 +9,8 @@ import {
   defaultPiSessionDir, fetchPiBridge, ownSocket, piExtensionCommands, piForegroundBridge, piPaneAgentDirs, piTranscriptInStore, piTranscriptPath,
   piUnwrittenHeaderId, unwrittenSession, windowsPanePiProcesses,
 } from "./pi.ts";
+import { piAskActivity } from "./pi-ask-bridge.ts";
+import * as herdr from "../../herdr/client.ts";
 import { lockWindowsOwnerOnlyAcl } from "../../platform/windows-private-acl.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
 import { piAgentDir } from "./pi-models.ts";
@@ -1049,3 +1051,23 @@ it("leaves out a Windows pi in a console of its own, which another window shows,
   expect(await pids([shell, ...window, ...own])).toEqual([]);
 });
 
+it("lets keys reach a pane with nothing in front when herdr cannot say so again, as before the Windows bridge", async () => {
+  const profile = mkdtempSync(join(tmpdir(), "pia-"));
+  mkdirSync(join(profile, "herdr-web-ui-ask"), { mode: 0o700 });
+  const before = process.env["PI_CODING_AGENT_DIR"];
+  process.env["PI_CODING_AGENT_DIR"] = profile;
+  let reads = 0;
+  // a pane with nothing in front, then herdr's second answer fails
+  spyOn(herdr, "paneProcessInfo").mockImplementation(async () => {
+    if (++reads > 1) throw new herdr.HerdrError("unavailable", "herdr went away");
+    return { foreground_processes: [] } as never;
+  });
+  try {
+    expect(await piAskActivity("pane-no-pi")).toBe("absent");
+    expect(reads).toBe(2);
+  } finally {
+    mock.restore();
+    if (before === undefined) delete process.env["PI_CODING_AGENT_DIR"]; else process.env["PI_CODING_AGENT_DIR"] = before;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
