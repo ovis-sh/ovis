@@ -7,6 +7,8 @@ import { PI_ASK_BRIDGE_DIRECTORY, PI_ASK_EVENTS } from "../../../packages/protoc
 import type { HerdrPane, ServerMessage, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { answerPiAskUser, bindPiAsk, piAskUserPrompt } from "../agents/pi/pi-ask-bridge.ts";
 import * as pi from "../agents/pi/pi.ts";
+import * as claude from "../agents/claude/claude-sessions.ts";
+import { forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
 import * as receipts from "../agents/pi/pi-delivery.ts";
 import { piHandoff } from "./pi-handoff.fake.ts";
 import * as client from "../herdr/client.ts";
@@ -245,6 +247,54 @@ unix.each(["omp", "codex", "agy"])("a confirmed %s writer does not wait for the 
     expect(f.lookup).toHaveBeenCalledTimes(1);
   } finally { gate.resolve(null); }
 });
+
+for (const route of ["immediate", "queue"] as const) {
+  unix.each(["stable", "paste", "Enter"] as const)(route + " rechecks the foreground after Claude's last dialog read at %s", async step => {
+    const f = await fixture();
+    const discovery = Promise.withResolvers<null>();
+    f.lookup.mockReturnValue(discovery.promise);
+    const writes: string[] = [];
+    let program = "claude", attached = "";
+    const session = crypto.randomUUID();
+    spyOn(claude, "claudeForegroundSession").mockResolvedValue(session);
+    spyOn(client, "paneProcessInfo").mockImplementation(async () => ({
+      pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: program === "claude" ? 41002 : 41001, name: program, argv: [program] }],
+    }));
+    const selected = await selectedClaudePane({ ...f.pane, agent: "claude", agent_status: "idle", agent_session: null });
+    spyOn(client, "paneGet").mockResolvedValue(selected);
+    spyOn(client, "paneScrollInfo").mockResolvedValue(null);
+    const submit = createSubmitText({ options: { submitDelayMs: 0 }, attachments: new Map(), lastTyped: new Map(),
+      terminalAttach: async () => true, SUBMIT_DEADLINE_MS: 45000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
+      DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 1 });
+    const { delivery, owner, block } = writer(writes, async () => ({ ...await f.snapshot(), panes: [selected] }), submit);
+    const lane = Promise.withResolvers<void>(), reading = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    block(lane.promise);
+    spyOn(client, "paneRead").mockImplementation(async () => {
+      if (attached === step) { reading.resolve(); await resume.promise; }
+      return { text: "" } as Awaited<ReturnType<typeof client.paneRead>>;
+    });
+    cleanup.push(piHandoff(f.path, {
+      async attach() { attached = writes.length ? "Enter" : "paste"; },
+      write(enter) { writes.push((enter ? "Enter:" : "paste:") + program); attached = ""; },
+    }));
+    try {
+      const sending = delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "x", payload: "x", delivery: route });
+      await f.select(f.b);
+      lane.resolve();
+      if (step !== "stable") {
+        await reading.promise;
+        program = "pi";
+        resume.resolve();
+      }
+      await sending;
+      expect(writes).toEqual(step === "stable" ? ["paste:claude", "Enter:claude"] : step === "paste" ? [] : ["paste:claude"]);
+    } finally {
+      discovery.resolve(null);
+      resume.resolve();
+      forgetAbsentClaudePanes([]);
+    }
+  });
+}
 
 unix.each(["prompt", "node", "pi", "fallback paste", "fallback Enter", "late evidence", "settled lookup", "resend", "stable prompt", "stable fallback"] as const)(
   "checks the immediate writer at %s while Pi discovery is pending", async change => {
