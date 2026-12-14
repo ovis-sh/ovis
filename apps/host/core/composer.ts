@@ -594,6 +594,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
       return false;
     };
     const mayType = (): boolean => {
+      if (!currentCodex()) return false;
       try { authorize(); writeStarted = true; return true; } catch (error) { refused = error; return false; }
     };
     const refusal = (error: unknown): never => { throw refused ?? error; };
@@ -904,7 +905,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           if (identity?.codexSelection !== undefined && expectedTarget === undefined) codexTarget = identity;
           const viaData = await nativeText.send(pane, text, () => {
             try { inTime(); requireTarget(selected); } catch (error) { refused = error; return false; }
-            return currentCodex() && mayType() && inputController.liveRequest(paneId, writer);
+            return mayType() && inputController.liveRequest(paneId, writer);
           });
           if (viaData?.turn === "started") {
             noteSubmitted(paneId, text, recorded(command), viaData.at);

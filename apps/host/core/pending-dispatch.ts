@@ -281,8 +281,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         throw new HerdrError("pending_wait", "The agent is working again; this message still waits for its next turn");
       }
       const allowed = (): boolean => {
-        try { authorizePending(owner, paneId, lease); } catch { return false; }
-        return claude?.current() !== false && !identity.piConflict && refusedPi === undefined;
+        try { authorizePending(owner, paneId, lease); requireSelection(); return refusedPi === undefined; } catch { return false; }
       };
       // asked by the first write too, as herdr's connection opens: one that opened past the deadline types nothing.
       // Once something is typed, the rest of the message and its Enter go.
