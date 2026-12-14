@@ -307,7 +307,7 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
                       className={cn(
                         "row-sheet-item flex min-h-[var(--sheet-row-h)] items-center gap-3 rounded-md border-0 px-2 py-0 text-left font-[inherit] text-md active:opacity-100 focus-visible:bg-hover [&_svg]:h-[var(--icon-size)] [&_svg]:w-[var(--icon-size)] [&_svg]:flex-none [&_.ovis-mark]:h-[var(--icon-size)] [&_.ovis-mark]:w-[var(--icon-size)] [&_.ovis-mark]:flex-none",
                         item.aside && "min-w-0 flex-auto",
-                        item.current ? "bg-hover font-[var(--fw-selected)] text-text-strong" : item.disabled ? "bg-transparent text-text-dim" : item.danger ? "bg-transparent text-status-blocked" : "bg-transparent text-text",
+                        item.current ? "bg-hover font-[var(--fw-selected)] text-text-strong forced-colors:[border-inline-start-width:calc(2*var(--hairline))]" : item.disabled ? "bg-transparent text-text-dim" : item.danger ? "bg-transparent text-status-blocked" : "bg-transparent text-text",
                         item.danger && !item.disabled ? "[&_svg]:text-current" : "[&_svg]:text-text-dim",
                         item.danger && "is-danger",
                         item.divider && !item.aside && "has-divider",

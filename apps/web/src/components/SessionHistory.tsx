@@ -6,7 +6,7 @@
  * on the row that asked, and a bridge that gives no source (an older one, or a store it cannot
  * choose again) offers no Resume rather than one in another store.
  */
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { X } from "lucide-react";
 import { AgentPicker } from "./AgentPicker.tsx";
 import type { AgentKind, HerdrPane, SessionHistoryAgent, SessionHistoryResponse, SessionHistoryRow, TabCreated, WorkspaceInfo } from "../../../../packages/protocol/protocol.ts";
@@ -72,8 +72,9 @@ export function SessionHistory({ workspace, machineName, panes, agent: firstAgen
   const list = useRef<HTMLUListElement>(null);
   const picker = useRef<HTMLButtonElement>(null);
   const placed = useRef<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    placed.current = picker.current;
+  const setPicker = useCallback((node: HTMLButtonElement | null) => {
+    picker.current = node;
+    if (node !== null && placed.current === null) placed.current = node;
   }, []);
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -189,7 +190,7 @@ export function SessionHistory({ workspace, machineName, panes, agent: firstAgen
       <UiDialogBody>
         <div className="field session-agent mb-4">
           <span className="field-label" id={`${id}-agent`}>{t("Agent")}</span>
-          <AgentPicker ref={picker} agents={options} value={agent} shell={false} disabled={pending !== null || relisting} labelledBy={`${id}-agent`} onChange={(kind) => setAgent(kind as SessionHistoryAgent)} />
+          <AgentPicker ref={setPicker} agents={options} value={agent} shell={false} disabled={pending !== null || relisting} labelledBy={`${id}-agent`} onChange={(kind) => setAgent(kind as SessionHistoryAgent)} />
           {answer && <span className="field-hint session-folder">{t("Sessions started in {folder}", { folder: "\u0000" }).split("\u0000").map((part, index) => index === 0 ? <span key="before">{part}</span> : <span key="after"><code className="font-mono [overflow-wrap:anywhere]">{answer.cwd}</code>{part}</span>)}</span>}
         </div>
         {rows === null && !error ? (

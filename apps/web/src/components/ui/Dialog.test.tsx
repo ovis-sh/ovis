@@ -139,13 +139,16 @@ describe("UiDialog", () => {
       await dispatchEscape(input, { keyCode: 229 });
       expect(closes).toBe(0);
 
-      // focus inside another aria-modal surface
+      // focus inside another aria-modal surface: Escape propagates to window so the covering dialog closes
       const other = document.body.appendChild(document.createElement("div"));
       other.setAttribute("aria-modal", "true");
       const otherBtn = other.appendChild(document.createElement("button"));
       await act(async () => { otherBtn.focus(); });
+      windowEscapes = 0;
       await dispatchEscape(otherBtn);
       expect(closes).toBe(0);
+      expect(windowEscapes).toBe(1);
+      expect(document.querySelector("#root")?.getAttribute("aria-hidden")).not.toBe("true");
       other.remove();
 
       // native <dialog> matching :modal
@@ -209,19 +212,89 @@ describe("UiDialog", () => {
 
     await act(async () => { second.focus(); });
     await tab(false);
-    expect(document.activeElement).toBe(prompt);
+    expect(document.activeElement === prompt).toBe(true);
     await tab(false);
-    expect(document.activeElement).toBe(approve);
+    expect(document.activeElement === approve).toBe(true);
     await tab(false);
-    expect(document.activeElement).toBe(deny);
+    expect(document.activeElement === deny).toBe(true);
     await tab(false);
-    expect(document.activeElement).toBe(first);
+    expect(document.activeElement === first).toBe(true);
     // Shift+Tab from first lands on prompt container itself, never straight on Deny/Approve
     await tab(true);
-    expect(document.activeElement).toBe(prompt);
+    expect(document.activeElement === prompt).toBe(true);
     await tab(true);
-    expect(document.activeElement).toBe(second);
+    expect(document.activeElement === second).toBe(true);
     prompt.remove();
+  });
+
+  it("traps Tab and Shift+Tab synchronously inside the dialog without escaping on first/last stop", async () => {
+    const rect = [new page.window.DOMRect(0, 0, 100, 30)] as unknown as DOMRectList;
+    Object.defineProperty(page.window.HTMLElement.prototype, "getClientRects", {
+      configurable: true,
+      value: () => rect,
+    });
+
+    await page.render(
+      <UiDialog open onClose={() => {}}>
+        <UiDialogBody>
+          <button type="button" data-id="close">Close</button>
+          <input type="text" data-id="field" />
+          <button type="button" data-id="submit">Submit</button>
+        </UiDialogBody>
+      </UiDialog>,
+    );
+
+    const popup = document.querySelector<HTMLElement>(".modal")!;
+    const closeBtn = document.querySelector<HTMLButtonElement>('[data-id="close"]')!;
+    const submitBtn = document.querySelector<HTMLButtonElement>('[data-id="submit"]')!;
+    const tab = async (shiftKey = false) => {
+      await act(async () => {
+        (document.activeElement ?? document.body).dispatchEvent(
+          new window.KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true }),
+        );
+      });
+    };
+
+    await act(async () => { closeBtn.focus(); });
+    await tab(true);
+    expect(popup.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement === submitBtn).toBe(true);
+
+    await tab(false);
+    expect(popup.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement === closeBtn).toBe(true);
+  });
+
+  it("does not hide #root or close on focus-out when another modal opens over UiDialog", async () => {
+    let closes = 0;
+    const host = document.body.appendChild(document.createElement("div"));
+    host.id = "root";
+    const covering = host.appendChild(document.createElement("div"));
+    covering.setAttribute("role", "dialog");
+    covering.setAttribute("aria-modal", "true");
+    const coveringBtn = covering.appendChild(document.createElement("button"));
+    coveringBtn.type = "button";
+    coveringBtn.textContent = "Settings";
+
+    try {
+      await page.render(
+        <UiDialog open onClose={() => { closes += 1; }}>
+          <UiDialogBody><button type="button" data-id="inside">Inside</button></UiDialogBody>
+        </UiDialog>,
+      );
+
+      expect(host.getAttribute("aria-hidden")).toBeNull();
+      const inside = document.querySelector<HTMLButtonElement>('[data-id="inside"]')!;
+      await act(async () => { inside.focus(); });
+      await act(async () => {
+        inside.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true, relatedTarget: coveringBtn }));
+        coveringBtn.focus();
+        await Promise.resolve();
+      });
+      expect(closes).toBe(0);
+    } finally {
+      host.remove();
+    }
   });
 
   it("wires phone Back only when manageBack is enabled and refuses while busy or paused", async () => {
@@ -356,7 +429,7 @@ describe("UiDialog", () => {
 
       // Clicking the dialog's own Dialog.Viewport scrim DOES dismiss it
       const scrim = document.querySelector<HTMLElement>(".modal-scrim")!;
-      await pressOutside(scrim);
+      await pressOutside(scrim, true);
       expect(closes).toBe(1);
 
       // Guarded while busy or paused

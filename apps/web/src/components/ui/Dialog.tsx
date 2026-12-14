@@ -16,9 +16,12 @@ import { useSheetSwipe } from "../../lib/sheets.ts";
 import { typeAheadFocused } from "../../lib/typeAhead.ts";
 import {
   focusInOtherModal,
+  holdFocusSurface,
+  isTopFocusTrap,
   nativeModalOver,
   overlayEntry,
   overlayStops,
+  registerFocusTrap,
   tabTarget,
 } from "../../lib/useFocusTrap.ts";
 import { cn } from "./cn.ts";
@@ -36,8 +39,11 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
 function reachable(node: HTMLElement): boolean {
   if (node.hasAttribute("data-base-ui-focus-guard")) return false;
   if (node.hasAttribute("disabled") || node.getAttribute("aria-hidden") === "true") return false;
-  if (node.tabIndex < 0) return false;
-  if (node.closest("[inert]") !== null) return false;
+  // Base UI's non-modal FloatingPortal temporarily sets `tabindex="-1"` and saves the prior value in `data-tabindex`
+  // while focus sits outside the portal (e.g. in `.relay-pairing-prompt`); focusing restores it via `focusin`.
+  const savedTabIndex = node.getAttribute("data-tabindex");
+  if (node.tabIndex < 0 && (savedTabIndex === null || savedTabIndex.startsWith("-"))) return false;
+  if (node.closest("[inert], fieldset[disabled]") !== null) return false;
   return node.getClientRects().length > 0;
 }
 
@@ -103,11 +109,17 @@ export function UiDialog({
   const surface = useRef<HTMLDivElement>(null);
   const scrimRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  const heldCleanupRef = useRef<(() => void) | null>(null);
   const wasOpenRef = useRef(false);
   const focusStateRef = useRef({ open, paused, initialFocus });
   focusStateRef.current = { open, paused, initialFocus };
   const finalFocusRef = useRef(finalFocus);
   finalFocusRef.current = finalFocus;
+
+  const syncHeldSurface = useCallback((node: HTMLDivElement | null, active: boolean): void => {
+    heldCleanupRef.current?.();
+    heldCleanupRef.current = active && node ? holdFocusSurface(node) : null;
+  }, []);
 
   const captureOpener = useCallback((node: HTMLElement | null): void => {
     if (openerRef.current !== null) return;
@@ -204,9 +216,10 @@ export function UiDialog({
       const attached = node !== null && node !== surface.current;
       surface.current = node;
       assignRef(surfaceRef, node);
+      syncHeldSurface(node, focusStateRef.current.open && !focusStateRef.current.paused);
       if (attached) focusDialog(node);
     },
-    [surfaceRef, focusDialog],
+    [surfaceRef, syncHeldSurface, focusDialog],
   );
 
   // Restore focus in the layout phase (after React's commitMutationEffects / resetAfterCommit) when
@@ -238,28 +251,34 @@ export function UiDialog({
   // Own focus synchronously on open/unpause before first paint or MutationObserver delivery;
   // Base UI schedules its own initialFocus via microtask/rAF.
   useLayoutEffect(() => {
-    if (!open || paused || !surface.current) return;
-    focusDialog(surface.current);
-  }, [open, paused, focusDialog]);
+    syncHeldSurface(surface.current, open && !paused);
+    if (open && !paused && surface.current) focusDialog(surface.current);
+    return () => syncHeldSurface(null, false);
+  }, [open, paused, focusDialog, syncHeldSurface]);
 
   useSheetSwipe(surface, open && !busy && !paused ? onClose : null);
   usePhoneSheetBack(() => (busy || paused ? false : (onClose(), undefined)), open && manageBack);
 
-  // Hand Tab across an external `.relay-pairing-prompt` card when one is visible over this dialog.
+  // Trap Tab / Shift+Tab synchronously inside this dialog and any visible `.relay-pairing-prompt`
+  // overlay so focus wraps deterministically without relying on Base UI's async FocusGuard or
+  // `aria-hidden` on `#root` (which hides sibling dialogs like SettingsDialog mounted in `#root`).
   useEffect(() => {
     if (!open || paused) return;
+    const trap = {};
+    const unregisterTrap = registerFocusTrap(trap);
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== "Tab" || typeAheadFocused()) return;
       const node = surface.current;
       if (!node || nativeModalOver(node) || focusInOtherModal(node)) return;
       const overlays = overlayStops();
-      if (overlays.length === 0) return;
       const holder = document.activeElement;
+      const inSelf = holder instanceof Element && node.contains(holder);
       const inOverlay =
         holder instanceof Element && overlays.some((stop) => stop === holder || stop.contains(holder));
+      if (!inSelf && !isTopFocusTrap(trap)) return;
       if (
         holder instanceof Element &&
-        !node.contains(holder) &&
+        !inSelf &&
         !inOverlay &&
         holder.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') !== null
       ) {
@@ -268,9 +287,11 @@ export function UiDialog({
       const stops = [...dialogStops(node), ...overlays];
       const stop = tabTarget(stops, holder, event.shiftKey);
       const next = stop && overlayEntry(stop, holder);
-      if (!next) return;
       event.preventDefault();
-      event.stopPropagation();
+      if (!next) {
+        node.focus({ preventScroll: true });
+        return;
+      }
       next.focus({ preventScroll: true });
       const prompt = next.closest<HTMLElement>(".relay-pairing-prompt");
       if (!prompt) return;
@@ -278,7 +299,10 @@ export function UiDialog({
       if (next !== prompt) next.scrollIntoView({ block: "nearest" });
     };
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      unregisterTrap();
+    };
   }, [open, paused]);
 
   const zClass = zIndex && Z_CLASS.test(zIndex) ? zIndex : undefined;
@@ -287,26 +311,34 @@ export function UiDialog({
   return (
     <Dialog.Root
       open={open}
-      modal="trap-focus"
+      modal={false}
       disablePointerDismissal={busy || paused || disablePointerDismissal}
       onOpenChange={(nextOpen, details) => {
         if (nextOpen) return;
-        if (busy || paused || nativeModalOver(surface.current)) {
+        if (details.reason === "focus-out") {
+          details.allowPropagation();
+          details.cancel();
+          return;
+        }
+        if (paused || nativeModalOver(surface.current) || focusInOtherModal(surface.current)) {
+          details.allowPropagation();
+          details.cancel();
+          return;
+        }
+        if (busy) {
           details.cancel();
           return;
         }
         if (details.reason === "outside-press") {
-          if (
-            scrimRef.current === null ||
-            details.event?.target !== scrimRef.current ||
-            focusInOtherModal(surface.current)
-          ) {
+          if (scrimRef.current === null || details.event?.target !== scrimRef.current) {
+            details.allowPropagation();
             details.cancel();
             return;
           }
         }
         if (details.reason === "escape-key") {
-          if (isImeEscape(details.event) || focusInOtherModal(surface.current)) {
+          if (isImeEscape(details.event)) {
+            details.allowPropagation();
             details.cancel();
             return;
           }
