@@ -321,6 +321,8 @@ describe("Antigravity CLI 1.5.19 file approval dialogs", () => {
       "Error: connection lost at 10%",
       `${nativeFooter}\nError: connection lost at 10%`,
       `${nativeFooter}\nError: connection lost · retrying`,
+      "main · dirty",
+      `${nativeFooter}\nmain · dirty`,
     ]) {
       const candidate = `${withoutFooter}\n${staleTail}\n`;
       expect(parseInteractivePrompt("agy", candidate)).toBeNull();
