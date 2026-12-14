@@ -11,12 +11,14 @@ import { resolveAgent } from "../common/pane-context.ts";
 import { codexStartScreenUnused } from "../common/start-screen.ts";
 import { windowsHeldFile } from "../../platform/windows-held-file.ts";
 import { type RecordValue, record, string, UUID, contentText, parseCodexTranscript } from "./codex-transcript-parser.ts";
-import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedRowsMatch, CODEX_TURN_FOOTER, turnOf, askedOf, bareLetters, saidBy, completedAnswerMatches, withoutFences, idleTurnFooter, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
+import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedAnswerMatches, idleTurnFooter, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
+import { renderedCodexAnswer, verifyRenderedCodexMatch } from "./codex-rendered.ts";
+export { renderedCodexAnswer };
 import { type CodexFirstExchangeCandidate, normalizePrompt, codexExchanges, displayedFirstExchange, matchingCodexExchanges } from "./codex-first-exchange.ts";
 import { HELD_THREAD_LIMIT, heldThreadIds, tailSaid, scanSaid, HISTORY_BYTES, shownAnswers } from "./codex-held-threads.ts";
 import { rolloutHeader, ROLLOUT_NAME, codexPeersIn, storedCwdCondition, storeRolloutPath, compressedRollout, codexRolloutPath } from "./codex-rollout-paths.ts";
 import { CodexStoreChanged, openCodexStore, storeUnchanged, paneProcessStore, certainProcessCodexHome, interactive } from "./codex-home.ts";
-import { codexProcessesOf, codexAgentInfo, openRollouts, readHeldRollouts, ownServerRollout, servedRollouts, tmuxRollout } from "./codex-processes.ts";
+import { codexProcessesOf, codexAgentInfo, openRollouts, ownServerRollout, servedRollouts, tmuxRollout } from "./codex-processes.ts";
 import { type CodexThreadRow, SHORT_THREAD_LIMIT, safeShortThreads, withoutOtherCodexStores, reportedRollout } from "./codex-thread-owners.ts";
 import { footedAnswerMatches, footedTailTranscript, footedShortTranscript, footedTurnOwner } from "./codex-footed.ts";
 import { titledCandidate } from "./codex-titles.ts";
@@ -364,60 +366,6 @@ export function matchCodexTranscript(screen: string, candidates: { path: string;
     else open = true;
   }
   return !open && matching.size === 1 ? [...matching][0]! : null;
-}
-
-/** A tall answer can scroll its opening bullet away while Codex keeps the question at the
- * top. Require the exact prompt and every visible block through the end of that same turn. */
-function retainedQuestion(lines: string[], footer: number, candidates: Candidate[]): string | null {
-  const first = lines.findIndex((line) => line.trim() !== "");
-  if (first < 0 || !lines[first]!.startsWith("› ")) return null;
-  const gap = lines.findIndex((line, at) => at > first && !line.trim());
-  if (gap < 0 || gap >= footer - 1) return null;
-  const rows = lines.slice(first + 1, footer);
-  if (rows.some((line) => line.trim() && (!line.startsWith("  ") || /^\s+[└↳▸▾⌕]/.test(line) || CODEX_TURN_FOOTER.test(line)))) return null;
-  const prompt = lines.slice(first, gap).join("\n").slice(2);
-  const drawn = lines.slice(gap + 1, footer - 1).join("\n");
-  const anchor = normalizeDisplay(drawn).slice(-160);
-  if (anchor.length < 64 || new Set(anchor).size < 12) return null;
-  const matches = candidates.filter((candidate) => {
-    const turn = lastTurnOf(candidate);
-    return turn?.asked && turnOf(candidate) === false && completedRowsMatch(turn.asked, prompt)
-      && completedAnswerMatches(turn.answer, drawn, "web", true);
-  });
-  const own = matches[0];
-  if (!own || matches.length !== 1) return null;
-  const bare = bareLetters(drawn).slice(-160);
-  return candidates.some((candidate) => candidate !== own && (saidBy(candidate, anchor, bare, null)
-    || askedOf(candidate).some((asked) => collapsed(asked).startsWith(collapsed(prompt))))) ? null : own.path;
-}
-
-/** Codex 0.177 can show web labels without URLs and code without fences, even when the work
- * summary has scrolled away. Without a verified question and footer, require a complete bulleted
- * answer. A competing rendering
- * rules it out even if its many links leave no single piece long enough to identify it. */
-export function renderedCodexAnswer(screen: string, candidates: Candidate[]): string | null {
-  const view = screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v")));
-  const lines = footedView(view).split("\n");
-  const footer = idleTurnFooter(lines, true);
-  if (footer !== null) {
-    const retained = retainedQuestion(lines, footer, candidates);
-    if (retained !== null || CODEX_TURN_FOOTER.test(lines[footer]!)) return retained;
-  }
-  const part = codexScreenParts(view).reverse().find((entry) => !entry.prompt && !entry.tool);
-  const block = part && shownBlocks(part.text).at(-1);
-  if (!block?.bulleted) return null;
-  const letters = normalizeDisplay(block.text);
-  if (letters.length < 64) return null;
-  const answers = candidates.map((candidate) => answersOf(turnsOf(candidate)).slice(-8));
-  const owner = answers.findIndex((texts) => texts.some((answer) => {
-    if (!answer.includes("](") && !answer.includes("\x60\x60\x60") && !/^[-*+] /m.test(answer)) return false;
-    const anchor = answerAnchor(withoutFences(answer));
-    return anchor !== null && letters.includes(anchor.anchor) && completedAnswerMatches(answer, block.text, "web");
-  }));
-  if (owner < 0) return null;
-  const ambiguous = answers.some((texts, index) => index !== owner && texts.some((answer) =>
-    completedAnswerMatches(answer, block.text, "web") || completedAnswerMatches(answer, block.text)));
-  return ambiguous ? null : candidates[owner]!.path;
 }
 
 export function matchShortCodexAnswers(screen: string, candidates: { path: string; text: string; cut?: boolean | undefined }[]): string | null {
@@ -1420,30 +1368,12 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
   // This evidence is for display only: never cache it or use it to claim a peer's thread.
   if (matched === null && screen && !agent.unlabelled && !agent.nestedTerminal && paths.length === candidates.length
     && !codexProcesses.some(({ argv = [] }) => argv.some((arg) => arg === "--remote" || arg.startsWith("--remote=")))) {
-    const rendered = renderedCodexAnswer(screen.text, candidates);
-    if (rendered !== null) {
-      let active = open;
-      if (open.size === 0) {
-        if (process.platform === "darwin") {
-          const mac = await readHeldRollouts("all-codex", home);
-          if (!mac.complete) return null;
-          active = mac.open;
-        } else {
-          const loaded = await loadedRollouts(home);
-          if (loaded === null) return null;
-          active = new Set(loaded.keys());
-        }
-      }
-      if (!active.has(rendered) || active.size > HELD_THREAD_LIMIT) return null;
-      const extra = [...active].filter((path) => !paths.includes(path));
-      try {
-        const [now, running] = await Promise.all([paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }), codexProcessesOf(paneId)]);
-        if (running.key !== processes || shownScreen(now.text) !== shownScreen(screen.text)) return null;
-        const all = [...candidates, ...extra.map((path) => ({ path, text: codexHistoryTail(path, 1024 * 1024, home) }))];
-        if (extra.length && renderedCodexAnswer(screen.text, all) !== rendered) return null;
-      } catch { return null; }
-      return { path: rendered, how: "inferred" };
-    }
+    const verified = await verifyRenderedCodexMatch({
+      paneId, processes, screenText: screen.text, paths, candidates, open, home,
+      loadedKeys: async () => { const loaded = await loadedRollouts(home); return loaded === null ? null : new Set(loaded.keys()); },
+      historyTail: (path) => codexHistoryTail(path, 1024 * 1024, home), shownScreen,
+    });
+    if (verified !== "unmatched") return verified;
   }
   if (matched === null && screen !== null) {
     const retried = await withoutStartedThreads(paneId, processes, screen.text, candidates, scrutinized, resumedPath, folderRollouts, home);
