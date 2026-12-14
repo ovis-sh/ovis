@@ -53,14 +53,12 @@ export function UiPopover({
 }: UiPopoverProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
   const internalActions = useRef<Popover.Root.Actions | null>(null);
+  const activeActions = actionsRef ?? internalActions;
   const isOpen = open ?? uncontrolledOpen;
 
   usePhoneSheetBack(() => {
-    if (onClose) onClose();
-    else {
-      internalActions.current?.close();
-      actionsRef?.current?.close();
-    }
+    if (activeActions.current) activeActions.current.close();
+    else onClose?.();
   }, isOpen && manageBack);
 
   return (
@@ -68,7 +66,7 @@ export function UiPopover({
       open={open}
       defaultOpen={defaultOpen}
       modal={modal}
-      actionsRef={actionsRef ?? internalActions}
+      actionsRef={activeActions}
       onOpenChange={(nextOpen, details) => {
         onOpenChange?.(nextOpen, details);
         if (details.isCanceled) return;

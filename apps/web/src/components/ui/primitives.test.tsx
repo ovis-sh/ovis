@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, useState } from "react";
 
 import { SHEET_HISTORY_KEY } from "../../lib/historyKeys.ts";
 import { openPage, type Page } from "../../lib/page.fixture.ts";
 import { PANE_COVER_SELECTOR } from "../../lib/panePresentation.ts";
-import { BACK_QUERY } from "../../lib/sheetHistory.ts";
+import * as sheetHistory from "../../lib/sheetHistory.ts";
 import { Button } from "./Button.tsx";
 import { cn } from "./cn.ts";
 import { Field, FieldError, FieldHint, FieldLabel, Input, Select } from "./Field.tsx";
@@ -140,6 +140,51 @@ describe("ui primitives", () => {
     expect(region.className).toContain("max-h-[var(--available-height)]");
   });
 
+  it("UiPopover uncontrolled with manageBack and onClose closes popup and fires onClose once on Back", async () => {
+    Object.defineProperty(page.window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query === sheetHistory.BACK_QUERY,
+        addEventListener() {},
+        removeEventListener() {},
+      }),
+    });
+    let backCallback: (() => boolean | void) | null = null;
+    let backActive = false;
+    const origBack = sheetHistory.usePhoneSheetBack;
+    const backSpy = spyOn(sheetHistory, "usePhoneSheetBack").mockImplementation((onBack, open, stays, returns) => {
+      backCallback = onBack;
+      backActive = open ?? true;
+      origBack(onBack, open, stays, returns);
+    });
+    let closes = 0;
+
+    try {
+      await page.render(
+        <UiPopover manageBack onClose={() => { closes += 1; }}>
+          <UiPopoverTrigger>Details</UiPopoverTrigger>
+          <UiPopoverContent role="region" aria-label="Details panel">Body</UiPopoverContent>
+        </UiPopover>,
+      );
+      expect(backActive).toBe(false);
+      expect(document.querySelector('[aria-label="Details panel"]')).toBeNull();
+
+      const trigger = document.querySelector<HTMLButtonElement>("button")!;
+      await act(async () => { trigger.click(); });
+      expect(backActive).toBe(true);
+      expect(document.querySelector('[aria-label="Details panel"]')).not.toBeNull();
+
+      // Simulate phone Back invoking the registered callback
+      await act(async () => { backCallback?.(); });
+      expect(document.querySelector('[aria-label="Details panel"]')).toBeNull();
+      expect(closes).toBe(1);
+      expect(backActive).toBe(false);
+    } finally {
+      backSpy.mockRestore();
+    }
+  });
+
   it("UiMenu strips aria-disabled=false on enabled items and respects closeOnClick=false", async () => {
     let closes = 0;
     let clicks = 0;
@@ -166,7 +211,7 @@ describe("ui primitives", () => {
       configurable: true,
       writable: true,
       value: (query: string) => ({
-        matches: query === BACK_QUERY,
+        matches: query === sheetHistory.BACK_QUERY,
         addEventListener() {},
         removeEventListener() {},
       }),
