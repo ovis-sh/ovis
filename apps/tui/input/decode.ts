@@ -4,7 +4,7 @@
  * (ECMA-48, xterm's control sequences, the kitty keyboard protocol); pure, with no state and no clock.
  * `framer.ts` cuts the bytes into sequences and stamps the events.
  *
- * A key is named the way the shared engine's key encoder takes it (`EngineKey` in packages/ghostty-wasm/engine.ts):
+ * A key is named the way the shared engine's key encoder takes it (`EngineKey` in packages/ghostty-wasm/types.ts):
  * the physical key by its GhosttyKey name, the modifiers, the text it types and its character without
  * shift. When the key types text, shift is already in that text and is left out of `mods` (shift+a is
  * `A` with no shift), because the encoder writes a key with shift in its modifiers as a chord.
@@ -21,7 +21,7 @@ export type InputEvent =
   | { type: "key"; key: string; mods: Mods; text?: string; unshifted?: string; action: KeyAction; at: number }
   | { type: "text"; text: string; at: number }
   | { type: "paste"; text: string; complete: boolean; at: number }
-  | { type: "mouse"; action: "press" | "release" | "motion"; button?: MouseButton; mods: Mods; col: number; row: number; at: number }
+  | { type: "mouse"; action: "press" | "release" | "motion"; button?: MouseButton | undefined; mods: Mods; col: number; row: number; at: number }
   | { type: "focus"; focused: boolean; at: number }
   | { type: "reply"; kind: ReplyKind; data: string; at: number }
   /** a sequence nothing here knows, or a reply no query waits for; `raw` holds its bytes one char per byte */

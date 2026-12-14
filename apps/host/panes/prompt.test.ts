@@ -1,4 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import * as agy from "./agy-selection.ts";
+import * as claudeSessions from "../agents/claude/claude-sessions.ts";
+import { forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import { omoEditorRows } from "../dialogs/omo.ts";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
@@ -6,14 +9,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrPane, InteractivePrompt } from "../../../packages/protocol/protocol.ts";
 
-import { answerKeys, claudeBoxRows, hermesInputDraft, isHermesForeground, claudeClearableDraft, claudeInputBoxText, claudeInputDraft, claudeInputEmpty, historyEndShowsLive, viewportShowsLive, removedInvisible, noteSubmitted, codexQuestionsCollapsed, codexQueuedPrompt, handlePromptRequest, openOmoAsks, parseClaudeSuggestion, parseFallbackPrompt, parseInteractivePrompt, pendingOmoAsk, promptWaitEnded, claudeRestoredDraft, lastChatSubmitted, piListsTemplate, piRunsCommand, OpenCodePromptState, shownPromptText, onPromptAnswering, waitingCard, waitingKindOf } from "./prompt.ts";
+import { claudeBoxRows, claudeClearableDraft, claudeInputBoxText, claudeInputDraft, claudeInputEmpty, historyEndShowsLive, viewportShowsLive, parseClaudeSuggestion, claudeRestoredDraft } from "../agents/claude/claude-input.ts";
+import { codexQueuedPrompt } from "../agents/codex/codex-queue.ts";
+import { hermesInputDraft } from "../agents/hermes/hermes-input.ts";
+import { openOmoAsks, pendingOmoAsk } from "../agents/omo/omo-questions.ts";
+import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
+import { removedInvisible } from "../dialogs/claude.ts";
+import { noteSubmitted, lastChatSubmitted, piListsTemplate, piRunsCommand } from "./command-sends.ts";
+import { formsAnswered, promptWaitEnded } from "./prompt-askings.ts";
+import { answerKeys, isHermesForeground } from "./prompt-answer-keys.ts";
+import { codexQuestionsCollapsed, parseInteractivePrompt, shownPromptText, onPromptAnswering, waitingCard, waitingKindOf } from "./prompt-read.ts";
+import { handlePromptRequest } from "./prompt.ts";
 import { rememberPaneCommands } from "./commands.ts";
 import { agentPickerWaits, registry } from "../dialogs/registry.ts";
-import { gjcCustomEditorMatches } from "../dialogs/fallback.ts";
+import { gjcCustomEditorMatches, parseFallbackPrompt } from "../dialogs/fallback.ts";
 import { ompCustomEditorMatches } from "../dialogs/omp.ts";
 import { ANSI_RE, parsedByPublicPrompt, type TypedEditorAnswer } from "../dialogs/shared.ts";
 import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 import * as recordCards from "./record-cards.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
+import { inputLedger } from "../terminal/input-ledger.ts";
 
 const EARLIER_BRIDGE_CARD_ID = "cb779b7d598a";
 
@@ -3450,6 +3465,7 @@ describe("Claude's suggestion on a prompt poll", () => {
         if (request.method === "session.snapshot") {
           return answer({ snapshot: { panes: [{ pane_id: "p_1", agent: "claude", agent_status: status }], layouts: [] } });
         }
+        if (request.method === "pane.process_info") return answer({ process_info: { pane_id: "p_1", foreground_processes: [] } });
         if (request.method !== "pane.read") throw new Error(`unexpected fixture RPC: ${request.method}`);
         reads.push(request.params.format ?? "");
         if (request.params.format === "text") answer({ read: { text: "Done.\n\n────────\n❯ \n────────\n" } });
@@ -3623,7 +3639,10 @@ Claude has written up a plan and is ready to execute. Would you like to proceed?
      shift+tab to approve with this feedback
 `;
 
+  /** the keys and text the plan fixture's herdr was asked to type, in order */
+  const planTyped: unknown[] = [];
   async function planHerdr(run: (transcript: string, planFile: string) => Promise<void>): Promise<void> {
+    planTyped.length = 0;
     const root = mkdtempSync(join(tmpdir(), "herdr-prompt-plan-"));
     const path = join(root, "herdr.sock");
     mkdirSync(join(root, "claude", "projects", "-work"), { recursive: true });
@@ -3646,6 +3665,11 @@ Claude has written up a plan and is ready to execute. Would you like to proceed?
         if (request.method === "session.snapshot") {
           return answer({ snapshot: { panes: [{ pane_id: "p_1", agent: "claude", agent_status: "blocked" }], layouts: [] } });
         }
+        if (request.method === "pane.send_keys" || request.method === "pane.send_text") {
+          planTyped.push((request as unknown as { params: unknown }).params);
+          return answer({});
+        }
+        if (request.method === "pane.process_info") return answer({ process_info: { pane_id: "p_1", foreground_processes: [] } });
         if (request.method !== "pane.read") throw new Error(`unexpected fixture RPC: ${request.method}`);
         answer({ read: { text: SCREEN } });
       });
@@ -3719,6 +3743,37 @@ Claude has written up a plan and is ready to execute. Would you like to proceed?
       }), url, { claudeTranscript });
       expect(response!.status).toBe(409);
       expect(((await response!.json()) as { error: { code: string } }).error.code).toBe("prompt_changed");
+    });
+  }, 4_000);
+
+  test("refuses an answer to a plan revision rewritten off-screen while another connection's typing lease held its key, typing and recording nothing (r4b)", async () => {
+    await planHerdr(async (transcript, planFile) => {
+      const claudeTranscript = () => transcript;
+      typingLeases.fresh("p_1");
+      const before = await poll(claudeTranscript);
+      const revoked = Promise.withResolvers<number>();
+      typingLeases.request("p_1", "holder", (frame) => { if (frame.type === "lease-revoke") revoked.resolve(frame.seq); });
+      const mark = inputLedger.mark("p_1");
+      const url = new URL("http://127.0.0.1/api/pane/prompt/answer");
+      const answering = handlePromptRequest(new Request(url, {
+        method: "POST",
+        body: JSON.stringify({ pane_id: "p_1", prompt_id: before!.id, option_index: 0 }),
+      }), url, { claudeTranscript });
+      const seq = await revoked.promise;
+      // an off-screen step rewritten: the question and the selection the pane shows are the same
+      writeFileSync(planFile, "# Plan\n\n1. A different first step, off the pane.\n4. The last step that fits the pane.\n");
+      typingLeases.ack("p_1", "holder", seq);
+      const response = (await answering)!;
+      expect(response.status).toBe(409);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe("prompt_changed");
+      expect(planTyped).toEqual([]);
+      expect(inputLedger.mark("p_1")).toBe(mark);
+      // the refusal released its pass: another connection is granted at once
+      const told: string[] = [];
+      let granted = 0;
+      typingLeases.request("p_1", "other", (frame) => { told.push(frame.type); if (frame.type === "lease-grant") granted = frame.seq; });
+      expect(told).toEqual(["lease-grant"]);
+      typingLeases.release("p_1", "other", granted);
     });
   }, 4_000);
 
@@ -4760,22 +4815,22 @@ describe("Codex's model lists", () => {
 
 describe("an answer and the menu it was made for", () => {
   interface Pane {
-    agent: string; status: string; screen: string; sent: string[]; onSent?: (sent: string) => void;
+    agent: string; status: string; screen: string; sent: string[]; onSent?: ((sent: string) => void) | undefined;
     cwd?: string; rollout?: string;
     readDelay?: number;
-    onRead?: () => void;
+    onRead?: (() => void) | undefined;
     nextReadFails?: boolean;
     agentUnanswered?: boolean;
     /** what an ANSI read shows instead of `screen`: the pane's viewport, scrolled off its live screen */
     viewport?: string;
     visibleScreen?: string;
-    nextRead?: { text: string; delay: number };
-    replyLostOn?: string;
-    holdSend?: Promise<unknown>;
-    holdRead?: Promise<unknown>;
-    onReadHeld?: () => void;
+    nextRead?: { text: string; delay: number } | undefined;
+    replyLostOn?: string | undefined;
+    holdSend?: Promise<unknown> | undefined;
+    holdRead?: Promise<unknown> | undefined;
+    onReadHeld?: (() => void) | undefined;
     more?: number;
-    nextSnapshotDelay?: number;
+    nextSnapshotDelay?: number | undefined;
     root: string;
     omo?: { pid: number; path: string; live: boolean };
     /** an omp pane's omp is stopped behind its shell: herdr still names the pane omp, its foreground is the shell */
@@ -4786,13 +4841,14 @@ describe("an answer and the menu it was made for", () => {
     hermesStopped?: boolean;
     hermesArgv?: readonly string[];
     /** told of each look at the pane's foreground (pane.process_info), before it is answered */
-    onProcessInfo?: () => void;
+    onProcessInfo?: (() => void) | undefined;
   }
 
   async function withPane(agent: string, status: string, screen: string, run: (pane: Pane) => Promise<void>): Promise<void> {
     const root = mkdtempSync(join(tmpdir(), "herdr-prompt-answer-"));
     const path = join(root, "herdr.sock");
     const pane: Pane = { agent, status, screen, sent: [], root };
+    const owner = agent === "agy" ? spyOn(agy, "agySelection").mockResolvedValue("first") : undefined;
     const sockets = new Set<Socket>();
     const server = createServer((socket) => {
       sockets.add(socket);
@@ -4828,6 +4884,7 @@ describe("an answer and the menu it was made for", () => {
         if (request.method === "pane.process_info") {
           pane.onProcessInfo?.();
           return answer({ process_info: { foreground_processes: pane.omo?.live ? [{ pid: pane.omo.pid, argv: ["omo"] }]
+            : pane.agent === "claude" ? [{ pid: 4321, argv: ["claude"] }]
             : pane.agent === "omp" ? [pane.ompStopped ? { pid: 4100, argv: ["/bin/bash"] } : { pid: 4242, argv: ["omp"] }]
             : pane.agent === "pi" ? [pane.piGone ? { pid: 4100, argv: ["/bin/bash"] } : { pid: 4343, argv: ["node", "/usr/local/bin/pi"] }]
             : pane.agent === "hermes" ? [pane.hermesStopped ? { pid: 4100, argv: ["/bin/zsh"] } : { pid: 4444, argv: pane.hermesArgv ?? ["/usr/local/bin/hermes"] }]
@@ -4855,7 +4912,12 @@ describe("an answer and the menu it was made for", () => {
     await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(path, resolve); });
     const previous = process.env["HERDR_SOCKET"];
     process.env["HERDR_SOCKET"] = path;
+    formsAnswered.delete("p_1");
+    const selection = agent === "claude" ? spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue(crypto.randomUUID()) : null;
     try { await run(pane); } finally {
+      owner?.mockRestore();
+      selection?.mockRestore();
+      if (selection) forgetAbsentClaudePanes([]);
       if (previous === undefined) delete process.env["HERDR_SOCKET"];
       else process.env["HERDR_SOCKET"] = previous;
       for (const socket of sockets) socket.destroy();
@@ -4869,9 +4931,9 @@ describe("an answer and the menu it was made for", () => {
     return ((await (await handlePromptRequest(new Request(url), url, { codexHome }))!.json()) as { prompt: InteractivePrompt | null }).prompt;
   }
 
-  async function answer(promptId: string, choice: { option_index?: number; option_indices?: number[]; custom_text?: string; step_back?: boolean; step_index?: number }, more: { signal?: AbortSignal; codexHome?: string; beforeKey?: () => Promise<void> } = {}): Promise<{ status: number; code?: string }> {
+  async function answer(promptId: string, choice: { option_index?: number; option_indices?: number[]; custom_text?: string; step_back?: boolean; step_index?: number }, more: { signal?: AbortSignal; codexHome?: string; beforeKey?: () => Promise<void> } = {}): Promise<{ status: number; code?: string | undefined }> {
     const url = new URL("http://127.0.0.1/api/pane/prompt/answer");
-    const response = (await handlePromptRequest(new Request(url, { method: "POST", signal: more.signal, body: JSON.stringify({ pane_id: "p_1", prompt_id: promptId, ...choice }) }), url, { codexHome: more.codexHome, ...(more.beforeKey ? { beforeKey: more.beforeKey } : {}) }))!;
+    const response = (await handlePromptRequest(new Request(url, { method: "POST", signal: more.signal ?? null, body: JSON.stringify({ pane_id: "p_1", prompt_id: promptId, ...choice }) }), url, { codexHome: more.codexHome, ...(more.beforeKey ? { beforeKey: more.beforeKey } : {}) }))!;
     const body = await response.json() as { error?: { code: string } };
     return { status: response.status, code: body.error?.code };
   }
@@ -5434,6 +5496,26 @@ ${omoRule}
       expect(await answer(prompt.id, { custom_text: draft }, { beforeKey })).toEqual(submits
         ? { status: 200, code: undefined } : { status: 409, code: "prompt_changed" });
       expect(pane.sent).toEqual(["down", "down", "enter", text, ...(submits ? ["enter"] : [])]);
+    });
+  });
+
+  test("an identical Antigravity question in a different conversation rejects the old answer", async () => {
+    const screen = readFileSync(new URL("../fixtures/agy-1.5.6-ask.txt", import.meta.url), "utf8");
+    await withPane("agy", "blocked", screen, async (pane) => {
+      const prompt = (await card())!;
+      spyOn(agy, "agySelection").mockResolvedValue("second");
+      expect(await answer(prompt.id, { option_index: 0 })).toEqual({ status: 409, code: "prompt_changed" });
+      expect(pane.sent).toEqual([]);
+    });
+  });
+
+  test("Antigravity loses the lock after the card check but before its key", async () => {
+    const screen = readFileSync(new URL("../fixtures/agy-1.5.6-ask.txt", import.meta.url), "utf8");
+    await withPane("agy", "blocked", screen, async (pane) => {
+      const prompt = (await card())!;
+      const beforeKey = async () => { spyOn(agy, "agySelection").mockResolvedValue(null); };
+      expect(await answer(prompt.id, { option_index: 0 }, { beforeKey })).toEqual({ status: 409, code: "prompt_changed" });
+      expect(pane.sent).toEqual([]);
     });
   });
 
@@ -6312,10 +6394,18 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     });
   });
 
+  test("stops a multiple choice answer when Claude closes the dialog after the first tick", async () => {
+    await withPane("claude", "blocked", CHECKS(KINDS, 0), async (pane) => {
+      const prompt = (await card())!;
+      pane.onSent = () => { pane.screen = "Working…\n"; };
+      expect(await answer(prompt.id, { option_indices: [0, 1] })).toEqual({ status: 409, code: "prompt_changed" });
+      expect(pane.sent).toEqual(["enter"]);
+    });
+  });
+
   test("a redraw after the first committing key still lets the answer send its remaining unguarded steps", async () => {
     const cases: { agent: string; status: string; screen: string; choice: Parameters<typeof answer>[1]; verifiesEditor?: true }[] = [
       { agent: "claude", status: "blocked", screen: QUESTION(DATASETS, 2), choice: { custom_text: "the internal set" }, verifiesEditor: true },
-      { agent: "claude", status: "blocked", screen: CHECKS(KINDS, 0), choice: { option_indices: [0, 1] } },
       { agent: "pi", status: "idle", screen: input("Branch name?"), choice: { custom_text: "fix/answers" } },
       { agent: "omp", status: "blocked", screen: OMP(TARGETS, 2), choice: { custom_text: "an x86 box" }, verifiesEditor: true },
     ];
@@ -6598,7 +6688,8 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
             if ((at > 0 && during === "next read") || (at === 2 && during === "commit read")) abort.abort();
           };
           const result = await answer(prompt.id, { option_index: 2 }, { signal: abort.signal });
-          const moves = during === "asking ended" || (during === "first move" && fixture.rereadMoves) ? 1 : 2;
+          const moves = during === "asking ended" || (during === "first move" && fixture.rereadMoves)
+            || (during === "next read" && fixture.agent === "claude") ? 1 : 2;
           expect(pane.sent, `${fixture.id} must keep the parent's reversible keys without a commit`).toEqual(Array.from({ length: moves }, () => fixture.move));
           expect(result).toEqual({ status: 409, code: "prompt_changed" });
         });
@@ -7097,6 +7188,16 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
       expect(await answer(before.id, choice)).toEqual({ status: 200, code: undefined });
       const after = await card();
       expect(after === null ? null : { title: after.title, options: after.options.map((option) => option.label), sameId: after.id === before.id }).toBeNull();
+    });
+  });
+
+  test.each(["feedback", "plan"])("withholds Enter after a different %s replaces Claude's feedback editor", async change => {
+    const screen = (plan: string, edit: string) => `Ready to code?\nHere is Claude's plan:\n${plan}\nClaude has written up a plan and is ready to execute. Would you like to proceed?\n${rows(["Yes, auto-accept edits", "Yes, manually approve edits", edit], 2, true, "")}\n     shift+tab to approve with this feedback\n`;
+    await withPane("claude", "blocked", screen("First plan", "Tell Claude what to change"), async pane => {
+      const prompt = (await card())!;
+      pane.onSent = () => { pane.screen = change === "plan" ? screen("Second plan", "Keep the intro") : screen("First plan", "Remove the intro"); };
+      expect(await answer(prompt.id, { custom_text: "Keep the intro" })).toEqual({ status: 409, code: "prompt_changed" });
+      expect(pane.sent).toEqual(["text:Keep the intro"]);
     });
   });
 

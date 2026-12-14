@@ -1,47 +1,12 @@
-import type { CommandForm, HerdrPane, SlashCommand } from "../../../packages/protocol/protocol.ts";
-import { FileBusyError, fileTask } from "../platform/file-pool.ts";
-import type { FileTask } from "../services/files/file-tasks.ts";
-import { AGENT_SOURCES } from "../skills/index.ts";
-import type { AgentCommandSource, ProcessRoots } from "../skills/index.ts";
-import { ancestorsToRepoRoot } from "../skills/walk.ts";
+import { paneSessionKey } from "../../../packages/protocol/live-session.ts";
+import type { HerdrPane, SlashCommand } from "../../../packages/protocol/protocol.ts";
+import { FileBusyError, fileTask, type FileOperation } from "../platform/file-pool.ts";
+import { agentDriver } from "../agents/agent-driver.ts";
+import type { ProcessRoots } from "../skills/index.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 
-const DESCRIPTIONS: Record<string, string> = {
-  clear: "Clear the conversation", compact: "Compact conversation context", config: "Open configuration",
-  cost: "Show token usage and cost", help: "Show available commands", init: "Initialize project instructions",
-  memory: "Edit agent memory", model: "Choose a model", permissions: "Manage tool permissions", review: "Review changes",
-  status: "Show session status", doctor: "Check the installation", login: "Sign in", logout: "Sign out",
-  "pr-comments": "Fetch pull request comments", "release-notes": "Show release notes", "terminal-setup": "Configure terminal integration",
-  vim: "Toggle Vim mode", new: "Start a new session", sessions: "List sessions", exit: "Exit the agent",
-  diff: "Show the current diff", quit: "Exit the agent",
-  goal: "[condition|clear] — Keep working until a condition is met",
-  effort: "Set effort level for model usage",
-};
-
-const UNKNOWN_FORMS: readonly CommandForm[] = [{ match: "bare", interaction: "unknown" }];
-
-const majorMinor = (version: string | null | undefined): string | null => version?.match(/^(\d+)\.(\d+)(?:\D|$)/)?.slice(1, 3).join(".") ?? null;
-
-function visibility(source: AgentCommandSource, name: string): NonNullable<SlashCommand["visibility"]> {
-  if (source.agentHidden?.includes(name)) return "agent-hidden";
-  return "offered";
-}
-
-export function builtinCommands(agent: string | null | undefined, version?: string | null): SlashCommand[] {
-  if (!agent || !Object.hasOwn(AGENT_SOURCES, agent)) return [];
-  const source = AGENT_SOURCES[agent];
-  if (!source) return [];
-  const running = majorMinor(version);
-  const verified = running !== null && [source.pin ?? []].flat().some((pin) => majorMinor(pin) === running);
-  const builtinNames = [...new Set([...source.builtins, ...(source.agentHidden ?? [])])];
-  return builtinNames.map((name) => ({
-    name, description: source.descriptions?.[name] ?? DESCRIPTIONS[name] ?? `Run /${name}`, source: "builtin",
-    forms: [...(source.forms?.[name] ?? UNKNOWN_FORMS)], visibility: visibility(source, name), provenance: { transport: "static", verified },
-  }));
-}
-
 const paneCatalogs = new Map<string, { identity: string; agent: string | null; commands: SlashCommand[] }>();
-const catalogIdentity = (pane: HerdrPane): string => JSON.stringify([pane.terminal_id, pane.agent_session, pane.agent, pane.foreground_cwd ?? pane.cwd]);
+const catalogIdentity = (pane: HerdrPane): string => JSON.stringify([paneSessionKey(pane), pane.foreground_cwd ?? pane.cwd]);
 
 export function rememberPaneCommands(pane: HerdrPane, agent: string | null, commands: SlashCommand[]): void {
   paneCatalogs.delete(pane.pane_id);
@@ -104,6 +69,13 @@ export async function commandScansSettled(): Promise<void> {
 }
 
 /**
+ * The commands `agent` offers in `cwd`: its skill and command folders scanned (`paneCommands`,
+ * #2254), each a call to a disk that may be slow. `home` and `serverEnv` are the server's own, as a
+ * thread does not see what the server's environment became after the process started.
+ */
+export type CommandsOperation = FileOperation<"commands", { readonly agent: string; readonly cwd: string | null; readonly home: string; readonly roots: ProcessRoots; readonly version: string | null | undefined; readonly serverEnv: Record<string, string | undefined> }, SlashCommand[]>;
+
+/**
  * `paneCommands` run on a file thread (`file-pool.ts`), never on the server's: the scan reads every
  * skill and command folder the agent would, synchronously, and a folder on a slow mount (9p, a
  * network share) took 10-27 s there, stalling every terminal and request with it (#2254).
@@ -118,10 +90,10 @@ export async function commandScansSettled(): Promise<void> {
  * sees a skill added since. An agent with no scan answers at once, without a thread.
  */
 export function scanPaneCommands(agent: string | null | undefined, cwd: string | null | undefined, process: ProcessRoots = {}, version?: string | null, signal?: AbortSignal, began = performance.now()): Promise<SlashCommand[]> {
-  if (!agent || !Object.hasOwn(AGENT_SOURCES, agent)) return Promise.resolve([]);
+  if (!agent || !agentDriver(agent).source) return Promise.resolve([]);
   if (signal?.aborted) return Promise.reject(new FileBusyError("the request was cancelled"));
   const roots: ProcessRoots = { agentDir: process.agentDir ?? null, pluginDir: process.pluginDir ?? null, environ: process.environ ?? null };
-  const task: FileTask = { op: "commands", agent, cwd: cwd ?? null, home: userHome(), roots, version: version ?? null, serverEnv: { ...globalThis.process.env } };
+  const task: CommandsOperation["request"] = { op: "commands", agent, cwd: cwd ?? null, home: userHome(), roots, version: version ?? null, serverEnv: { ...globalThis.process.env } };
   const key = JSON.stringify(task);
   const kept = dropUnclaimed(key);
   if (kept !== undefined) return Promise.resolve(kept);
@@ -129,7 +101,7 @@ export function scanPaneCommands(agent: string | null | undefined, cwd: string |
   if (scan === undefined) {
     const abort = new AbortController();
     const started: Scan = { result: Promise.resolve([]), waiters: 0, running: false, abort };
-    started.result = fileTask<SlashCommand[]>(task, abort.signal, () => { started.running = true; });
+    started.result = fileTask(task, abort.signal, () => { started.running = true; });
     started.result.then((commands) => {
       if (scans.get(key) === started) scans.delete(key);
       if (started.waiters === 0) keepUnclaimed(key, commands);
@@ -160,28 +132,8 @@ export function scanPaneCommands(agent: string | null | undefined, cwd: string |
   });
 }
 
-export function paneCommands(agent: string | null | undefined, cwd: string | null | undefined, home = userHome(), process: ProcessRoots = {}, version?: string | null, serverEnv?: Readonly<Record<string, string | undefined>>): SlashCommand[] {
-  if (!agent || !Object.hasOwn(AGENT_SOURCES, agent)) return [];
-  const source = AGENT_SOURCES[agent];
-  if (!source) return [];
-  const builtins = new Map(builtinCommands(agent, version).map((command) => [command.name, command]));
-  const ancestors = cwd ? ancestorsToRepoRoot(cwd, home) : [];
-  const discovered = source.discover({ home, cwd, repoRoot: ancestors.at(-1) ?? null, env: process.environ ?? null, roots: process, version, ...(serverEnv ? { serverEnv } : {}) });
-  const commands: SlashCommand[] = [];
-  const seen = new Set<string>();
-  for (const found of discovered) {
-    const trigger = found.trigger ?? "/";
-    if (found.id !== undefined) {
-      const key = JSON.stringify([trigger, found.name, found.id]);
-      if (seen.has(key)) continue;
-      seen.add(key);
-    }
-    const command: SlashCommand = { ...found, forms: found.forms ?? [...UNKNOWN_FORMS], visibility: found.visibility ?? "offered", provenance: found.provenance ?? { transport: "scan", verified: false } };
-    if (trigger === "/" && source.skillsOverrideBuiltins && builtins.delete(found.name)) command.shadows = "builtin";
-    commands.push(command);
+declare module "../platform/file-pool.ts" {
+  interface FileOperations {
+    "commands": CommandsOperation;
   }
-  return [...builtins.values(), ...commands]
-    .map<SlashCommand>((command) => command.source === "builtin" && source.chatPaletteHidden?.includes(command.name)
-      ? { ...command, chatPaletteHidden: true } : command)
-    .sort((left, right) => left.name.localeCompare(right.name) || left.source.localeCompare(right.source));
 }
