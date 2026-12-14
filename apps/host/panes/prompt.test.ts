@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import * as agy from "./agy-selection.ts";
 import * as claudeSessions from "../agents/claude/claude-sessions.ts";
 import { forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import { omoEditorRows } from "../dialogs/omo.ts";
@@ -3904,6 +3905,48 @@ describe("pi's dialogs", () => {
     expect(parseInteractivePrompt("pi", select.replace("0.0%/215k (auto)", "12.3%/215k (auto)"))!.id).toBe(parseInteractivePrompt("pi", select)!.id);
   });
 
+  test.skipIf(process.platform === "win32")("reads a pi select over OmO's usage and team status rows", () => {
+    const dialog = piScreen(" Allow upload?\n\n → Yes\n   No\n ↑↓ navigate  enter select  esc/ctrl+c cancel");
+    const team = "TPS 129.5 tok/s. Cache hit 96.8%, 615.2s\nteam:abc123:omo-\n";
+    const compact = dialog.replace(FOOTER, "\n~/project • 7.8K/200K (3.9%) (auto) ...\n");
+    for (const screen of [dialog, compact]) {
+      const prompt = parseInteractivePrompt("pi", screen + team);
+      expect(prompt?.kind).toBe("approval");
+      expect(prompt?.fallback).toBeUndefined();
+      expect(labels(prompt)).toEqual(["Yes", "No"]);
+      for (const output of ["later output", "usage: git [--help]", "branch: command not found", "team: stopped", "team: build failed", "context: file missing", "worktree: unknown option"]) {
+        expect(parseInteractivePrompt("pi", screen + team + output + "\n")).toBeNull();
+      }
+      expect(parseInteractivePrompt("pi", screen + team.replace("team:abc123:omo-", "❯ next"))).toBeNull();
+      expect(parseInteractivePrompt("pi", screen + team.replace("96.8%", "988%"))).toBeNull();
+    }
+    expect(parseInteractivePrompt("pi", dialog.replace("/tmp/app\n", "") + team)).toBeNull();
+    expect(parseInteractivePrompt("pi", dialog + "later output\nteam:abc123:omo-\n")).toBeNull();
+  });
+
+  test.skipIf(process.platform === "win32")("accepts up to four labeled pi status rows without reviving a buried dialog", () => {
+    const dialog = piScreen(" Allow upload?\n\n → Yes\n   No\n ↑↓ navigate  enter select  esc/ctrl+c cancel");
+    const status = ["worktree: main", "usage: 12%", "branch: dev", "context: 42%"];
+    for (const count of [2, 3, 4]) {
+      const screen = dialog + status.slice(0, count).join("\n");
+      const prompt = parseInteractivePrompt("pi", screen);
+      expect(prompt?.kind).toBe("approval");
+      expect(prompt?.fallback).toBeUndefined();
+      expect(labels(prompt)).toEqual(["Yes", "No"]);
+      expect(parseInteractivePrompt("pi", screen + "\nMore output")).toBeNull();
+    }
+    expect(labels(parseInteractivePrompt("pi", dialog + "worktree: release/1.2\nusage: 12%\nbranch: fix/chat-2"))).toEqual(["Yes", "No"]);
+    for (const name of ["[--help]", "[deleted]", "???", "--help", "release..test", "foo.lock", "a//b", "HEAD"]) {
+      expect(parseInteractivePrompt("pi", dialog + `worktree: ${name}\nusage: 12%`)).toBeNull();
+      expect(parseInteractivePrompt("pi", dialog + `worktree: main\nusage: 12%\nbranch: ${name}`)).toBeNull();
+    }
+    expect(parseInteractivePrompt("pi", dialog + "branch: dev\nusage: 12%")).toBeNull();
+    expect(parseInteractivePrompt("pi", dialog + "worktree: main\nusage: 101%")).toBeNull();
+    expect(parseInteractivePrompt("pi", dialog + status.join("\n") + "\nusage: 20%")).toBeNull();
+    expect(parseInteractivePrompt("pi", dialog + "worktree: main\n> next\nusage: 12%")).toBeNull();
+    expect(parseInteractivePrompt("pi", dialog + "worktree: main\nError: command failed")).toBeNull();
+  });
+
   test("reads a select, confirm and input over an extension's status line in pi's footer", () => {
     for (const stats of ["0.0%/215k (auto)", "$0.000 (sub) 0.0%/215k (auto)", "$0.000 0.0%/215k (auto)"]) {
       const withStatus = (screen: string) => `${screen.replace("0.0%/215k (auto)", stats)}worktree: main · usage 12%\n`;
@@ -4847,6 +4890,7 @@ describe("an answer and the menu it was made for", () => {
     const root = mkdtempSync(join(tmpdir(), "herdr-prompt-answer-"));
     const path = join(root, "herdr.sock");
     const pane: Pane = { agent, status, screen, sent: [], root };
+    const owner = agent === "agy" ? spyOn(agy, "agySelection").mockResolvedValue("first") : undefined;
     const sockets = new Set<Socket>();
     const server = createServer((socket) => {
       sockets.add(socket);
@@ -4913,6 +4957,7 @@ describe("an answer and the menu it was made for", () => {
     formsAnswered.delete("p_1");
     const selection = agent === "claude" ? spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue(crypto.randomUUID()) : null;
     try { await run(pane); } finally {
+      owner?.mockRestore();
       selection?.mockRestore();
       if (selection) forgetAbsentClaudePanes([]);
       if (previous === undefined) delete process.env["HERDR_SOCKET"];
@@ -5496,6 +5541,26 @@ ${omoRule}
     });
   });
 
+  test("an identical Antigravity question in a different conversation rejects the old answer", async () => {
+    const screen = readFileSync(new URL("../fixtures/agy-1.5.6-ask.txt", import.meta.url), "utf8");
+    await withPane("agy", "blocked", screen, async (pane) => {
+      const prompt = (await card())!;
+      spyOn(agy, "agySelection").mockResolvedValue("second");
+      expect(await answer(prompt.id, { option_index: 0 })).toEqual({ status: 409, code: "prompt_changed" });
+      expect(pane.sent).toEqual([]);
+    });
+  });
+
+  test("Antigravity loses the lock after the card check but before its key", async () => {
+    const screen = readFileSync(new URL("../fixtures/agy-1.5.6-ask.txt", import.meta.url), "utf8");
+    await withPane("agy", "blocked", screen, async (pane) => {
+      const prompt = (await card())!;
+      const beforeKey = async () => { spyOn(agy, "agySelection").mockResolvedValue(null); };
+      expect(await answer(prompt.id, { option_index: 0 }, { beforeKey })).toEqual({ status: 409, code: "prompt_changed" });
+      expect(pane.sent).toEqual([]);
+    });
+  });
+
   // a card an earlier test answered on the same pane holds back fallback cards for a few seconds (FORM_SETTLE_MS): these
   // read on a clock well past it, moved on only by `advance`
   async function pastSettle(run: (advance: (ms: number) => void) => Promise<void>): Promise<void> {
@@ -6001,6 +6066,34 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
   const dialog = (title: string, rows: string[], at: number) =>
     `────────────────────────────────────────\n\n ${title}\n\n${rows.map((row, index) => `${index === at ? " → " : "   "}${row}`).join("\n")}\n ↑↓ navigate  enter select  escape/ctrl+c cancel\n────────────────────────────────────────${FOOTER}`;
   const ALLOW = ["Allow once", "Always allow", "Block"];
+
+  test.skipIf(process.platform === "win32")("refuses a stale Yes when branch output follows OmO usage", async () => {
+    const screen = dialog("Allow upload?", ["Yes", "No"], 0) + "TPS 129.5 tok/s. Cache hit 96.8%, 615.2s\n";
+    for (const output of ["branch: [--help]", "branch: [deleted]", "branch: ???", "worktree: --help", "branch: dev"]) {
+      await withPane("pi", "idle", screen, async (pane) => {
+        const prompt = (await card())!;
+        expect(prompt.kind).toBe("approval");
+        pane.screen += output + "\n";
+        expect(await answer(prompt.id, { option_index: 0 })).toEqual({ status: 409, code: "prompt_changed" });
+        expect(pane.sent).toEqual([]);
+      });
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("sends Yes for OmO's usage and team rows in order", async () => {
+    const select = dialog("Allow upload?", ["Yes", "No"], 0);
+    const compact = select.replace(FOOTER, "\n~/project • 7.8K/200K (3.9%) (auto) ...\n");
+    const team = "TPS 129.5 tok/s. Cache hit 96.8%, 615.2s\nteam:abc123:omo-\n";
+    for (const screen of [select, compact]) {
+      await withPane("pi", "idle", screen + team, async (pane) => {
+        const prompt = (await card())!;
+        expect(prompt.kind).toBe("approval");
+        expect(prompt.options.map(option => option.label)).toEqual(["Yes", "No"]);
+        expect(await answer(prompt.id, { option_index: 0 })).toMatchObject({ status: 200 });
+        expect(pane.sent).toEqual(["enter"]);
+      });
+    }
+  });
 
   test("offers no card and sends no key once pi has ended under its dialog's last screen", async () => {
     // pi's last dialog stays on the screen with one line of whatever came next under its footer, which reads
