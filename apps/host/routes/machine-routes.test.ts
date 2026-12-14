@@ -38,7 +38,11 @@ it("cancels only the pending remote terminal when its browser disconnects", asyn
   }), {
     ...app.context,
     requestIP: () => ({ address: "127.0.0.1" }),
-    upgrade(_request, { data }) { upgraded.push(data.relay!); return true; },
+    upgrade(_request, { data }) {
+      if ("piVoice" in data || !data.relay) throw new Error("Expected a relayed terminal socket");
+      upgraded.push(data.relay);
+      return true;
+    },
   });
   try {
     const first = new AbortController();
