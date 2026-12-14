@@ -166,6 +166,26 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
     selectionSince.current = rosterSeq.current;
   }, []);
   const selectTargetRef = useRef(selectTarget); selectTargetRef.current = selectTarget;
+  // The pane that actually held keyboard focus in this browser. Only a close that displaces this pane hands
+  // the keyboard on, so closing a background tab while following herdr focus never steals focus or breaks follow mode.
+  const keyboardOwner = useRef<{ machine: string; pane: string } | null>(null);
+  useEffect(() => {
+    const onFocusIn = (event: FocusEvent): void => {
+      const target = event.target instanceof Element ? event.target : null;
+      const frame = target?.closest<HTMLElement>(".pane-frame[data-layout-pane]");
+      const paneId = frame?.getAttribute("data-layout-pane");
+      if (paneId) {
+        keyboardOwner.current = { machine: selectedMachineRef.current, pane: paneId };
+      } else if (target && !target.closest('[role="dialog"]')) {
+        keyboardOwner.current = null;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => document.removeEventListener("focusin", onFocusIn, true);
+  }, [selectedMachineRef]);
+  const displacedKeyboard = (machine: string, pane: string): boolean => (
+    keyboardAfterClose() && keyboardOwner.current?.machine === machine && keyboardOwner.current.pane === pane
+  );
   // The pane shown in place of one that closed with the keyboard in it. It stays an automatic pick for the
   // address bar, which makes no Back entry that would lead to the closed pane
   const [closeHeir, setCloseHeir] = useState<{ machine: string; pane: string } | null>(null);
@@ -189,9 +209,18 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
     if (selectedPaneId !== null && snapshot.panes.some((pane) => pane.pane_id === selectedPaneId)) {
       const last = lastSeen.current?.machine === selectedMachineId ? lastSeen.current : null;
       const previous = last && last.pane !== selectedPaneId ? last.pane : (last?.previous ?? null);
-      // herdr's focus was followed off the pane before the roster dropped it: no fallback ran to hand the keyboard on
+      // herdr's focus was followed off the pane before the roster dropped it: only hand the keyboard on if that
+      // closed pane actually owned the keyboard (never when a background tab closes while following focus).
       const gone = (id: string): boolean => last!.roster.panes.some((pane) => pane.pane_id === id) && !snapshot.panes.some((pane) => pane.pane_id === id);
-      if (previous !== null && gone(previous) && keyboardAfterClose()) setCloseHeir({ machine: selectedMachineId, pane: selectedPaneId });
+      if (previous !== null && gone(previous)) {
+        if (displacedKeyboard(selectedMachineId, previous)) {
+          keyboardOwner.current = null;
+          setCloseHeir({ machine: selectedMachineId, pane: selectedPaneId });
+        }
+      } else if (last !== null && last.pane === selectedPaneId && previous !== null && keyboardOwner.current?.machine === selectedMachineId && keyboardOwner.current.pane === previous) {
+        // A full roster arrived while `previous` is still alive in the background: it is not a closing-in-flight pane.
+        keyboardOwner.current = null;
+      }
       lastSeen.current = { machine: selectedMachineId, pane: selectedPaneId, roster: snapshot, previous };
     }
     const linked = pendingLink.current;
@@ -255,11 +284,14 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
         heir = landed.pane ?? fallback(current);
       } else heir = fallback(current);
       // a zoomed tab shows its zoomed pane alone, and the selection is sent on to it (useSelectedLayout): the
-      // keyboard is for the pane shown
-      const typed = heir !== null && keyboardAfterClose() ? paneShownFor(current, heir) : null;
+      // keyboard is for the pane shown, only if the closed pane actually owned the keyboard
+      const typed = heir !== null && displacedKeyboard(selectedMachineId, selectedPaneId) ? paneShownFor(current, heir) : null;
       setSelectedPaneId(typed ?? heir);
       setAutoSelected(true);
-      if (typed !== null) setCloseHeir({ machine: selectedMachineId, pane: typed });
+      if (typed !== null) {
+        keyboardOwner.current = null;
+        setCloseHeir({ machine: selectedMachineId, pane: typed });
+      }
     }).catch(() => { /* a failed read is not evidence that the pane disappeared */ });
     return () => { cancelled = true; };
   }, [snapshot, selectedPaneId, selectedMachineId, selectedMachine?.state, linkTick]);

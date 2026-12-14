@@ -88,6 +88,16 @@ export async function checkClosedPaneKeyboard(page: Page): Promise<void> {
     await until(async () => await selectedPaneId() === kept, "the pane beside the closed one is open while the focus is elsewhere");
     await settled();
     assert.equal(await focusedRow(), true, "a focus outside the closed pane stays where it is");
+
+    // closing a background tab when the keyboard was not in it must not grab keyboard focus on the shown pane
+    const bg = await herdrRpc<{ tab: { tab_id: string }; root_pane: { pane_id: string } }>(
+      "tab.create", { workspace_id: workspaceId, label: "closed pane keyboard bg", focus: false });
+    tabs.push(bg.tab.tab_id);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await tabClose(bg.tab.tab_id);
+    await until(async () => !(await sessionSnapshot()).panes.some((pane) => pane.pane_id === bg.root_pane.pane_id), "the background tab is gone");
+    await settled();
+    assert.equal(await keyboardIn(kept), false, "closing a background tab without keyboard ownership does not steal focus");
     console.log("PASS a pane that closes, from this page or by herdr, hands the keyboard to the pane shown in its place, in its tab or the tab that opens, with no entry for Back, and leaves a focus that is elsewhere");
   } finally {
     for (const id of tabs) await tabClose(id).catch(() => undefined);
