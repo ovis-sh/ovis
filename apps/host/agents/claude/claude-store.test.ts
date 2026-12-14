@@ -1153,6 +1153,39 @@ describe("CLAUDE_CONFIG_DIR", () => {
     }
   });
 
+  // the session the process's PID record names, in place of the hook's, is taken only where the store's checks take a
+  // transcript: one beneath a folder they always refuse is no conversation, as for the lookup by the hook's session,
+  // never one whose read stays pending for good
+  it.skipIf(process.platform === "win32")("takes no foreground session from a folder of root's beneath root's store", async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-claude-foreground-")));
+    const store = join(home, ".claude");
+    const cwd = join(home, "project");
+    const projects = join(store, "projects");
+    const folder = join(projects, claudeProjectDir(cwd));
+    const LIVE = "11111111-2222-4333-8444-555555555555";
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, `${LIVE}.jsonl`), '{"type":"user"}\n');
+    const owners = new Map<string, number>([[store, 0], [projects, 0]]);
+    const original = fsPromises.lstat;
+    const ownership = spyOn(fsPromises, "lstat").mockImplementation((async (path: string, options?: unknown) => {
+      const info = await Reflect.apply(original, fsPromises, [path, options]);
+      const uid = owners.get(path);
+      if (uid !== undefined) info.uid = typeof info.uid === "bigint" ? BigInt(uid) : uid;
+      return info;
+    }) as typeof original);
+    try {
+      expect(await claudeTranscriptFile(home, LIVE, [cwd], store)).toBeNull();
+      // the foreground's selection, and the live session in place of a report with no transcript
+      for (const evidence of [{ selected: LIVE }, LIVE]) {
+        forgetClaudeSessions();
+        expect(await claudeTranscriptFile(home, SESSION, [cwd], store, evidence)).toBeNull();
+      }
+    } finally {
+      ownership.mockRestore(); forgetClaudeSessions();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   // another user who can write to the store's root can rename a checked folder away and put a link in its place
   describe.skipIf(process.platform === "win32")("a store folder swapped between its check and the open", () => {
     const JOB = "8e9f0a1b";

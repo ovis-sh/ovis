@@ -777,10 +777,9 @@ async function ownSessionInstead(
 async function ownTranscript(folders: readonly string[], live: string): Promise<string | null> {
   for (const folder of folders) {
     const candidate = join(folder, `${live}.jsonl`);
-    // a regular file of its own, not a link to something else
-    try { if ((await lstat(candidate)).isFile()) return candidate; } catch (error) {
-      if (!absent(error)) throw error;
-    }
+    // a regular file of its own, not a link to something else, in folders the store's checks take (ownedClaudeFile):
+    // its reads (transcriptTail) answer a file they refuse as pending, and that one would be refused on every read
+    if (await isFile(candidate)) return candidate;
   }
   return null;
 }
