@@ -3918,6 +3918,7 @@ describe("pi's dialogs", () => {
         expect(parseInteractivePrompt("pi", screen + team + output + "\n")).toBeNull();
       }
       expect(parseInteractivePrompt("pi", screen + team.replace("team:abc123:omo-", "❯ next"))).toBeNull();
+      expect(parseInteractivePrompt("pi", screen + team.replace("96.8%", "988%"))).toBeNull();
     }
     expect(parseInteractivePrompt("pi", dialog.replace("/tmp/app\n", "") + team)).toBeNull();
     expect(parseInteractivePrompt("pi", dialog + "later output\nteam:abc123:omo-\n")).toBeNull();
@@ -3940,6 +3941,7 @@ describe("pi's dialogs", () => {
       expect(parseInteractivePrompt("pi", dialog + `worktree: main\nusage: 12%\nbranch: ${name}`)).toBeNull();
     }
     expect(parseInteractivePrompt("pi", dialog + "branch: dev\nusage: 12%")).toBeNull();
+    expect(parseInteractivePrompt("pi", dialog + "worktree: main\nusage: 101%")).toBeNull();
     expect(parseInteractivePrompt("pi", dialog + status.join("\n") + "\nusage: 20%")).toBeNull();
     expect(parseInteractivePrompt("pi", dialog + "worktree: main\n> next\nusage: 12%")).toBeNull();
     expect(parseInteractivePrompt("pi", dialog + "worktree: main\nError: command failed")).toBeNull();
