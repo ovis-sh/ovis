@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { footedShortTranscript, footedTailTranscript } from "./codex-footed.ts";
-import { tipStripped, type Candidate } from "./codex-screen-match.ts";
+import type { Candidate } from "./codex-screen-match.ts";
+import { tipStripped } from "./tip/codex-tip.ts";
 import { matchCodexTranscript } from "./codex.ts";
 
 const prompt = "Start the local development server.";

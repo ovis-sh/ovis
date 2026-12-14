@@ -230,47 +230,6 @@ export function idleTurnFooter(lines: readonly string[], allowComposer = false):
 }
 
 /**
- * The screen as Codex would draw it without the tip it draws under a finished reply, from Codex 0.174 on (#5564): a
- * "  └ Tip: " row right below the reply's last row, the rows it wraps onto four spaces in, then the blank row above the
- * turn footer. Its text rotates and names keys the user can rebind, so only that shape tells it. Null for none there.
- * `quoted`: a hook's message or a turn footer stands in the last reply or its prompt, which Codex draws in neither, so
- * the turn's bounds are not sure (the prompt read as footedAnswer reads it, where a footer-shaped row ends nothing).
- */
-export function withoutCodexTip(screen: string): { screen: string; tip: string; quoted: boolean } | null {
-  if (!screen.includes("  └ Tip: ")) return null;
-  const lines = screen.split("\n");
-  let composer = -1;
-  for (let at = lines.length - 1; at >= 0; at--) if (/^[›»]/.test(lines[at]!)) { composer = at; break; }
-  const footer = idleTurnFooter(lines.map((line, at) => composer >= 0 && at > composer && HINT_ROW.test(line) ? "" : line.replace(/\r$/, "")));
-  if (footer === null) return null;
-  let tip = footer - 2;
-  while (tip > 0 && /^ {4}\S/.test(lines[tip]!)) tip--;
-  if (tip < 1 || !/^ {2}└ Tip: \S/.test(lines[tip]!) || lines[tip - 1]!.trim() === "") return null;
-  const quotedRow = (row: string) => HOOK_ROW.test(row) || CODEX_TURN_FOOTER.test(row);
-  let start = tip, quoted = false;
-  while (!quoted && --start >= 0 && /^(?:\s|$)/.test(lines[start]!)) quoted = quotedRow(lines[start]!);
-  if (!quoted && start >= 0 && lines[start]!.startsWith("• ")) {
-    let prompt = start - 1;
-    while (prompt >= 0 && !lines[prompt]!.startsWith("›")) prompt--;
-    for (let row = prompt + 1; !quoted && prompt >= 0 && row < start && /^(?:\s|$)/.test(lines[row]!); row++) quoted = quotedRow(lines[row]!);
-  }
-  return { screen: [...lines.slice(0, tip), ...lines.slice(footer - 1)].join("\n"), tip: lines.slice(tip, footer - 1).join("\n").replace(/^ {2}└ Tip:/, ""), quoted };
-}
-
-/**
- * The screen without its tip (withoutCodexTip), for a reading only where the one with it found no conversation, and only
- * while that is safe: no quoted hook or footer row in the turn, and none of the conversations it may show ended on a
- * reply that holds the tip's words, which would be no tip but the end of its reply.
- */
-export function tipStripped(screen: string, candidates: readonly Candidate[]): string | null {
-  const found = withoutCodexTip(screen);
-  if (found === null || found.quoted) return null;
-  const tip = normalizeDisplay(found.tip);
-  const quotes = (answer: string | null | undefined) => answer != null && normalizeDisplay(answer).includes(tip);
-  return tip === "" || candidates.some((candidate) => quotes(endedOn(candidate)) || quotes(answersOf(turnsOf(candidate)).at(-1))) ? null : found.screen;
-}
-
-/**
  * The answer a screen shows Codex finished last (idleTurnFooter), with the prompt of its turn, both
  * whitespace-collapsed: an answer block (its "•" line and the indented lines it wraps onto) directly above
  * that footer. Its prompt begins at the last "›" line above it, and nothing on screen tells where it ends: the
@@ -514,9 +473,9 @@ function finishedAnswerTexts(rollout: string): string[] {
 }
 
 /** A hook's message as Codex draws it under an answer: "↳ Hook · ...", wrapped at the terminal's edge. */
-const HOOK_ROW = /^\s*↳ Hook · /;
+export const HOOK_ROW = /^\s*↳ Hook · /;
 /** Codex's hint row under the composer ("← for agents · ? for shortcuts"), which a narrow pane cuts short. */
-const HINT_ROW = /^\s*(?:←|\?\s+for\b)/;
+export const HINT_ROW = /^\s*(?:←|\?\s+for\b)/;
 
 /**
  * A screen as the footer paths read it, as the reporter of #3262 saw it live (2026-11-07, Codex 0.164): without
