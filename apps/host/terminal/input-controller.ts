@@ -13,7 +13,8 @@ function confirmWrite(writer: Writer, check?: SendOptions["confirm"]): SendOptio
   const foreground = writer.kind === "ovis" ? writer.confirmForeground : undefined;
   if (!foreground) return check;
   if (!check) return foreground;
-  return async () => await foreground() && await check();
+  // A dialog read can yield while another process takes the terminal. Check the foreground last.
+  return async () => await check() && foreground();
 }
 
 /** A single ledger owns all of its native writes, including direct terminal attachment. */
