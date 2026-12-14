@@ -1,5 +1,5 @@
 import { type BigIntStats, closeSync, constants, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync } from "node:fs";
-import { lstat } from "node:fs/promises";
+import { lstat, readlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { DetailRefusal } from "../common/subagent-detail.ts";
 
@@ -133,6 +133,14 @@ export function folderId(path: string): string | null {
   } catch { return null; }
 }
 
+/** Off-event-loop equivalent of `folderId`, using `fs.promises.lstat` (#5891). */
+export async function folderIdAsync(path: string): Promise<string | null> {
+  try {
+    const stat = await lstat(path, { bigint: true });
+    return stat.isDirectory() && !stat.isSymbolicLink() ? identity(stat) : null;
+  } catch { return null; }
+}
+
 /** Whether an error says only that nothing is there (a missing entry, or a missing folder on its way), not that it cannot be read. */
 const absent = (error: unknown): boolean => {
   const code = (error as NodeJS.ErrnoException | null)?.code;
@@ -151,6 +159,10 @@ function look(path: string): { kind: "folder" | "file"; id: string; size: number
 
 function fdPath(fd: number): string | null {
   try { return readlinkSync(`${FD_DIR}/${fd}`); } catch { return null; }
+}
+
+async function fdPathAsync(fd: number): Promise<string | null> {
+  try { return await readlink(`${FD_DIR}/${fd}`); } catch { return null; }
 }
 
 /** The subagents folder of a session, as looked at: each folder on the way and its identity; open where descriptors name their files. */
@@ -193,6 +205,15 @@ export function heldFolder(parentPath: string): { folder: Folder | null; [Symbol
 /** Whether the folder is still the one looked at: every folder on the way the same, and the open one where it was. */
 export function intact(folder: Folder): boolean {
   return folder.chain.every((step) => folderId(step.path) === step.id) && (folder.fd === null || fdPath(folder.fd) === folder.path);
+}
+
+/** Off-event-loop equivalent of `intact`, verifying every folder on the way and the open fd asynchronously (#5891). */
+export async function intactAsync(folder: Folder): Promise<boolean> {
+  const [chainOk, fdOk] = await Promise.all([
+    Promise.all(folder.chain.map(async (step) => await folderIdAsync(step.path) === step.id)).then((hits) => hits.every(Boolean)),
+    folder.fd === null ? Promise.resolve(true) : fdPathAsync(folder.fd).then((target) => target === folder.path),
+  ]);
+  return chainOk && fdOk;
 }
 
 /**

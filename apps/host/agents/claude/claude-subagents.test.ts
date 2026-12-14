@@ -9,7 +9,7 @@ import type { HerdrPane, OmoTask } from "../../../../packages/protocol/protocol.
 import { BackgroundWait, WAIT_LIMIT_MS } from "../../panes/background-wait.ts";
 import { taskNotification } from "./claude-command-ends.ts";
 import { DETAIL_LIMITS } from "../common/subagent-detail.ts";
-import { backgroundCommand, claudeSubagentState, forgetSubagents, lineNotifications, subagentDetails, wholeClaudeSubagents, within } from "./claude-subagents.ts";
+import { backgroundCommand, claudeSubagentState, claudeSubagentStateAsync, forgetSubagents, lineNotifications, subagentDetails, wholeClaudeSubagents, within } from "./claude-subagents.ts";
 import { scanClaudeTasks } from "./claude-task-scan.ts";
 import { commandHistory, commandHistorySize, holdCommandHistory, waitCommandHistory, watchCommandHistory } from "./claude-command-history.ts";
 import { runFileTask } from "../../services/files/file-tasks.ts";
@@ -4080,5 +4080,53 @@ describe("ClaudeSubagentStatus async off-event-loop polling and parity (#5891)",
       expect(firstDone).toBe(true);
       expect(f.status.countOf("p1")).toBe(0);
     } finally { f.status.stop(); }
+  });
+
+  it("discovers cold and changed subagent directories without synchronous opendirSync and refuses mid-listing folder swaps (#5891)", async () => {
+    const f = makeAsyncFixture(false);
+    const opendirSyncSpy = spyOn(fs, "opendirSync");
+    const lstatSyncSpy = spyOn(fs, "lstatSync");
+    try {
+      // Cold discovery via refresh -> pollAsync
+      await f.status.refresh([f.pane]);
+      expect(f.status.countOf("p1")).toBe(1);
+      expect(opendirSyncSpy.mock.calls).toHaveLength(0);
+      expect(lstatSyncSpy.mock.calls.filter((call) => String(call[0]).includes("agent-"))).toHaveLength(0);
+
+      // Directory change (new agent spawned) after steady state
+      await f.tick();
+      f.add("b2", false);
+      expect(await f.tick()).toBe(2);
+      expect(opendirSyncSpy.mock.calls).toHaveLength(0);
+      expect(lstatSyncSpy.mock.calls.filter((call) => String(call[0]).includes("agent-"))).toHaveLength(0);
+    } finally {
+      opendirSyncSpy.mockRestore();
+      lstatSyncSpy.mockRestore();
+      f.status.stop();
+    }
+
+    // Mid-listing folder swap must be refused by intactAsync
+    const swapped = makeAsyncFixture(false);
+    const moved = join(swapped.root, "moved-subagents");
+    const origOpendir = fsp.opendir;
+    let didSwap = false;
+    const opendirSpy = spyOn(fsp, "opendir").mockImplementation((async (p: fs.PathLike, ...args: unknown[]) => {
+      const dir = await (origOpendir as (...a: unknown[]) => Promise<fs.Dir>)(p, ...args);
+      if (!didSwap) {
+        didSwap = true;
+        renameSync(swapped.dir, moved);
+        symlinkSync(moved, swapped.dir);
+      }
+      return dir;
+    }) as typeof fsp.opendir);
+    try {
+      const state = await claudeSubagentStateAsync(swapped.path, true);
+      expect(didSwap).toBe(true);
+      expect(state.running).toBe(0);
+      expect(state.tasks).toEqual([]);
+    } finally {
+      opendirSpy.mockRestore();
+      swapped.status.stop();
+    }
   });
 });

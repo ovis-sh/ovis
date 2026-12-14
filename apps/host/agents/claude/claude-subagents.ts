@@ -1,12 +1,12 @@
 import { closeSync, type Dir, lstatSync, opendirSync } from "node:fs";
-import { lstat } from "node:fs/promises";
+import { lstat, opendir } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { AGENT_ID, blocksIn, commandEnds, row, stamp, taskNotification, type Row } from "./claude-command-ends.ts";
 import { commandHistory, resetCommandHistory, sameHistory, vouchedEnds, type HistoryEvidence, type HistoryVersion } from "./claude-command-history.ts";
 import type { OmoTask } from "../../../../packages/protocol/protocol.ts";
 import type { SubagentDetail, TaskNotification } from "../common/subagent-detail.ts";
 import { hcNotes } from "../common/transcript-records.ts";
-import { FD_DIR, folderId, heldFolder, intact, openIn, openPlain, plain, plainAsync, type PlainStat, READ_BUDGET, readAt, readBytes, readLines, remember, sessionFolder, stillThere, type Folder } from "./claude-subagent-files.ts";
+import { FD_DIR, folderId, folderIdAsync, heldFolder, intact, intactAsync, openIn, openPlain, plain, plainAsync, type PlainStat, READ_BUDGET, readAt, readBytes, readLines, remember, sessionFolder, stillThere, type Folder } from "./claude-subagent-files.ts";
 
 /**
  * Claude keeps, beside the session's
@@ -709,6 +709,34 @@ function agentIds(parentPath: string, folder: Folder | null): string[] {
   return ids;
 }
 
+/** Off-event-loop equivalent of `agentIds`, using `fs.promises.opendir` and async folder-chain checks (#5891). */
+async function agentIdsAsync(parentPath: string, folder: Folder | null): Promise<string[]> {
+  const dir = subagentsDir(parentPath);
+  const { sig, latestMs } = await folderVersionAsync(dir);
+  if (sig === "-" || folder === null) { listings.delete(dir); return []; }
+  const known = listings.get(dir);
+  if (known?.sig === sig && known.readAt - latestMs >= 1000) {
+    const chainOk = (await Promise.all(known.chain.map(async (step) => await folderIdAsync(step.path) === step.id))).every(Boolean);
+    if (chainOk) return known.ids;
+  }
+  const ids: string[] = [];
+  let listing: Dir | undefined;
+  try {
+    listing = await opendir(folder.fd === null ? folder.path : `${FD_DIR}/${folder.fd}`);
+    for (let read = 0; read < MAX_NAMES; read += 1) {
+      const entry = await listing.read();
+      if (entry === null) break;
+      const id = /^agent-(.+)\.meta\.json$/.exec(entry.name)?.[1];
+      if (id !== undefined && AGENT_ID.test(id)) ids.push(id);
+    }
+    if (!await intactAsync(folder)) return [];
+  } catch { return []; } finally {
+    try { await listing?.close(); } catch {}
+  }
+  remember(listings, dir, { sig, readAt: Date.now(), ids, chain: folder.chain }, 256);
+  return ids;
+}
+
 const staleAgents = new Map<string, { at: number; ids: Set<string> }>();
 const staleFresh = (known: { at: number } | undefined, now: number): boolean => known !== undefined && now >= known.at && now - known.at < STALE_RECHECK_MS;
 
@@ -800,16 +828,16 @@ export function claudeSubagentState(parentPath: string, live: boolean, now = Dat
   return claudeSubagentStateCore(parentPath, live, now, since, history, held.folder);
 }
 
-/** Off-event-loop stat prefetch followed by the exact same state machine as `claudeSubagentState` (#5891). */
+/** Off-event-loop directory discovery and stat prefetch followed by the exact same state machine as `claudeSubagentState` (#5891). */
 export async function claudeSubagentStateAsync(parentPath: string, live: boolean, now = Date.now(), since: number | null = null, history?: HistoryEvidence | null): Promise<ClaudeSubagentStateResult> {
   const dir = subagentsDir(parentPath);
   using held = heldFolder(parentPath);
   const folder = held.folder;
   const inFolder = (name: string): string => folder === null ? join(dir, name) : folder.fd === null ? join(folder.path, name) : `${FD_DIR}/${folder.fd}/${name}`;
+  const listed = await agentIdsAsync(parentPath, folder);
   const known = staleAgents.get(dir);
   const skip = staleFresh(known, now) ? known!.ids : null;
   const stale = new Set<string>();
-  const listed = agentIds(parentPath, folder);
   const candidates: string[] = [];
   for (const id of listed) {
     if (skip?.has(id)) stale.add(id);
